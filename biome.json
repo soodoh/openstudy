@@ -6,7 +6,13 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!.agents", "!skills-lock.json", "!**/routeTree.gen.ts"]
+    "includes": [
+      "**",
+      "!.agents",
+      "!skills-lock.json",
+      "!**/routeTree.gen.ts",
+      "!packages/db/drizzle"
+    ]
   },
   "formatter": {
     "enabled": true,

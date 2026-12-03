@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "turbo run dev",
     "build": "turbo run build",
+    "db:migrate": "bun run --cwd packages/db db:migrate",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "test:browser": "turbo run test:browser",
