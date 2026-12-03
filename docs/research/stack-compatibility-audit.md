@@ -1,7 +1,7 @@
 # Research: Stack Compatibility Audit — TanStack Start + Bun + Better Auth + Drizzle + Vitest Browser + Changesets/GHCR
 
 ## Summary
-All five pillars of the `reri` stack are viable in production on Bun, but four primary-source integration constraints require explicit architectural choices up front: (1) standard `vite-plugin-pwa` does not run its service-worker build hooks in TanStack Start SSR builds (requiring `@vite-pwa/tanstack` with Nitro v3 RC or a custom Workbox build hook), (2) Drizzle ORM intentionally does not support a single dual-dialect SQLite+PostgreSQL schema or `db` object (requiring either a single dialect or a repository abstraction with separate schemas and migration trees), (3) Vitest still exhibits worker teardown hangs and 3× slowdowns under Bun's runtime compared to Node.js (making Node the recommended test runner runtime in CI/local even in a Bun workspace), and (4) `changesets/action` requires `privatePackages: { version: true, tag: true }` for non-npm app packages and a same-workflow dependent job (or PAT/GitHub App token) to trigger GHCR Docker builds because `GITHUB_TOKEN`-pushed tags do not trigger downstream GitHub Actions workflows.
+All five pillars of the OpenStudy stack are viable in production on Bun, but four primary-source integration constraints require explicit architectural choices up front: (1) standard `vite-plugin-pwa` does not run its service-worker build hooks in TanStack Start SSR builds (requiring `@vite-pwa/tanstack` with Nitro v3 RC or a custom Workbox build hook), (2) Drizzle ORM intentionally does not support a single dual-dialect SQLite+PostgreSQL schema or `db` object (requiring either a single dialect or a repository abstraction with separate schemas and migration trees), (3) Vitest still exhibits worker teardown hangs and 3× slowdowns under Bun's runtime compared to Node.js (making Node the recommended test runner runtime in CI/local even in a Bun workspace), and (4) `changesets/action` requires `privatePackages: { version: true, tag: true }` for non-npm app packages and a same-workflow dependent job (or PAT/GitHub App token) to trigger GHCR Docker builds because `GITHUB_TOKEN`-pushed tags do not trigger downstream GitHub Actions workflows.
 
 ---
 
@@ -15,7 +15,7 @@ All five pillars of the `reri` stack are viable in production on Bun, but four p
    **Confidence:** high
    - *Details:* Both Bun's official guide and TanStack Start's hosting docs show prefixing Vite CLI scripts with `bun --bun` (`bun --bun vite dev`, `bun --bun vite build`). TanStack Start's Nitro section notes that `nitro/vite` natively integrates with the Vite Environments API and is under active development. If falling back to Node.js with Nitro (`srvx` under the hood), TanStack Start documents an optional ~5% throughput optimization using `srvx`'s `FastResponse` (Node-only).
    - *Docker (`oven/bun`):* Bun's official Docker guide ([Containerize a Bun application with Docker](https://bun.com/guides/ecosystem/docker.md)) recommends a multi-stage `Dockerfile` from `oven/bun:1` with separate `install` (`bun install --frozen-lockfile` and `--production`), `prerelease` (build), and `release` stages running as non-root `USER bun`.
-   - *Researcher inference:* For a self-hostable Docker image (`ghcr.io/soodoh/reri`), either `nitro({ preset: "bun" })` outputting `.output/` or TanStack's reference `server.ts` (`dist/client` + `dist/server/server.js`) avoids shipping `devDependencies` in the final `oven/bun:1` stage; the custom `server.ts` avoids Nitro v3 RC churn and provides direct hooks for startup DB migrations and custom static/SW headers, whereas `nitro({ preset: "bun" })` is required if adopting `@vite-pwa/tanstack`.
+   - *Researcher inference:* For a self-hostable Docker image (`ghcr.io/soodoh/openstudy`), either `nitro({ preset: "bun" })` outputting `.output/` or TanStack's reference `server.ts` (`dist/client` + `dist/server/server.js`) avoids shipping `devDependencies` in the final `oven/bun:1` stage; the custom `server.ts` avoids Nitro v3 RC churn and provides direct hooks for startup DB migrations and custom static/SW headers, whereas `nitro({ preset: "bun" })` is required if adopting `@vite-pwa/tanstack`.
 
 2. **Claim:** TanStack Query SSR hydration with TanStack Start uses `@tanstack/react-router-ssr-query` (tested by TanStack with `@tanstack/react-start` `1.168.52`, `@tanstack/react-query` `5.102.0`, `react` `19.2.3`, `vite` `8.0.14`). The `QueryClient` **must** be instantiated inside `getRouter()` (per-request) rather than at module scope to prevent cross-request data leaks in SSR.
    **Sources:** [TanStack Query | TanStack Start React Docs](https://tanstack.com/start/latest/docs/framework/react/guide/tanstack-query)
@@ -35,7 +35,7 @@ All five pillars of the `reri` stack are viable in production on Bun, but four p
      1. **`@vite-pwa/tanstack` (`TanStackNitroPWAPlugin`)**: Official `vite-pwa` organization package for TanStack Start + Nitro. Requires **Nitro v3 RC `>= 3.0.261103-rc`** and **explicit route prerendering** (`nitro({ routeRules: { '/': { prerender: true } } })` + `tanstackStart({ prerender: { enabled: true } })`) so offline entry points exist in the precache manifest.
      2. **Custom Service Worker + Workbox `injectManifest` build hook**: Documented in `TanStack/router#4988` as a lightweight Vite plugin with `applyToEnvironment(e) { return e.name === 'ssr' }` (or post-build script) that bundles `src/sw.ts` and runs `workbox-build` `injectManifest` against the client build directory, then registers the SW in `src/client.tsx`.
      3. **`vite-plugin-pwa` in SPA mode only**: Works with `tanstackStart({ spa: { enabled: true } })`, `VitePWA({ integration: { closeBundleOrder: 'pre' }, outDir: '.output/public' })`, and `additionalManifestEntries` for `/_shell.html` (per `TanStack/router#4988` maintainer-acknowledged workaround, which does not solve general SSR builds).
-   - *Researcher inference:* Because `reri` is an authenticated multi-user offline-capable PWA (where dynamic SSR routes should not be statically prerendered for all users, and offline review relies on IndexedDB + an app-shell/custom SW strategy), a **custom service worker (with Workbox `injectManifest` or minimal hand-authored SW) registered in `src/client.tsx`** is lower-risk than pinning Nitro v3 RC + prerendering via `@vite-pwa/tanstack`.
+   - *Researcher inference:* Because OpenStudy is an authenticated multi-user offline-capable PWA (where dynamic SSR routes should not be statically prerendered for all users, and offline review relies on IndexedDB + an app-shell/custom SW strategy), a **custom service worker (with Workbox `injectManifest` or minimal hand-authored SW) registered in `src/client.tsx`** is lower-risk than pinning Nitro v3 RC + prerendering via `@vite-pwa/tanstack`.
 
 ---
 
@@ -88,7 +88,7 @@ All five pillars of the `reri` stack are viable in production on Bun, but four p
      1. Two separate schema files (`schema/sqlite.ts` and `schema/pg.ts`) — plus two Better Auth generated schemas (`provider: "sqlite"` vs `provider: "pg"`).
      2. Two separate `drizzle-kit` configs and migration directories (`drizzle/sqlite/` and `drizzle/pg/`).
      3. A repository/adapter abstraction layer in app code so business logic does not depend directly on dialect-specific `db` types, OR choosing a **single dialect** (e.g., SQLite via `bun:sqlite` with WAL mode for single-node self-hosting, or PostgreSQL-only via Docker Compose).
-   - *Researcher inference:* For `reri` (a self-hostable multi-user spaced repetition app where easy single-container deployment is a major adoption driver), deciding early between **SQLite-only (`bun:sqlite`)** vs **PostgreSQL-only** vs **repository-abstracted dual-dialect** will save significant rework, because Drizzle makes dual-dialect maintenance roughly 2× the schema/migration surface area.
+   - *Researcher inference:* For OpenStudy (a self-hostable multi-user spaced repetition app where easy single-container deployment is a major adoption driver), deciding early between **SQLite-only (`bun:sqlite`)** vs **PostgreSQL-only** vs **repository-abstracted dual-dialect** will save significant rework, because Drizzle makes dual-dialect maintenance roughly 2× the schema/migration surface area.
 
 ---
 
@@ -115,7 +115,7 @@ All five pillars of the `reri` stack are viable in production on Bun, but four p
     **Confidence:** high
     - *Recommended Turborepo task split:*
       - Per-package `test` (`vitest run --project unit`) and `test:browser` (`vitest run --project browser` with `passThroughEnv: ["PLAYWRIGHT_*"]`), plus non-cached `persistent: true` `test:watch`.
-      - Dedicated E2E workspace package (e.g., `apps/e2e` or `tooling/e2e`) with `"@reri/web": "workspace:*"` in `dependencies` and `turbo.json` `"e2e": { "dependsOn": ["^build"], "passThroughEnv": ["PLAYWRIGHT_*"] }`. This prevents Vitest from discovering Playwright `*.spec.ts` files and prevents Playwright from running Vitest browser component tests.
+      - Dedicated E2E workspace package (e.g., `apps/e2e` or `tooling/e2e`) with `"@openstudy/web": "workspace:*"` in `dependencies` and `turbo.json` `"e2e": { "dependsOn": ["^build"], "passThroughEnv": ["PLAYWRIGHT_*"] }`. This prevents Vitest from discovering Playwright `*.spec.ts` files and prevents Playwright from running Vitest browser component tests.
       - Note: Turborepo warns that root-level Vitest `projects` (`//#test`) invalidate cache on *any* file change in *any* package; package-level scripts + optional `blob` reporter merging (`vitest --merge-reports`) preserve Turborepo caching.
 
 ---
@@ -135,9 +135,9 @@ All five pillars of the `reri` stack are viable in production on Bun, but four p
     - *Exact version & output naming caveat (`changesets/action` v1 vs v2):*
       - `changesets/action@v1` (Changesets v2) exposes `publishedPackages` (camelCase) and input `publish: ...`.
       - `changesets/action@v2` (Changesets v3, current `main`) exposes `published-packages` (kebab-case), `published`, `has-changesets`, and input `publish-script: ...`, and also offers granular sub-actions (`select-mode`, `version`, `publish`).
-    - *Semver tags (`x.y.z`, `x.y`, `latest`) + multi-arch (`linux/amd64`, `linux/arm64`) to `ghcr.io/soodoh/reri`:*
+    - *Semver tags (`x.y.z`, `x.y`, `latest`) + multi-arch (`linux/amd64`, `linux/arm64`) to `ghcr.io/soodoh/openstudy`:*
       - Authenticate with `docker/login-action` to `ghcr.io` using `github.actor` + `secrets.GITHUB_TOKEN` with `permissions: packages: write`.
-      - Use `docker/metadata-action` with `images: ghcr.io/soodoh/reri` and:
+      - Use `docker/metadata-action` with `images: ghcr.io/soodoh/openstudy` and:
         ```yaml
         tags: |
           type=semver,pattern={{version}},value=v${{ steps.pkg.outputs.version }}
@@ -157,7 +157,7 @@ All five pillars of the `reri` stack are viable in production on Bun, but four p
 
 ## Missing Evidence
 - **Production benchmarks / edge cases of `drizzle-orm/bun-sql` with Better Auth under load:** While `drizzle-orm/bun-sql` is officially supported by Drizzle, Better Auth's issue tracker (`better-auth#2283`, `#12020`) shows more community battle-testing with `postgres` (`postgres.js`) / `pg` (`node-postgres`) than with `Bun.sql`. A quick smoke test of Better Auth + `drizzle-orm/bun-sql` (or defaulting to `postgres.js` if PostgreSQL is used) is warranted before committing to `Bun.sql` in production.
-- **Exact `oven/bun:1-alpine` vs `oven/bun:1-slim` native dependency behavior for `reri`:** Bun's official Docker guide uses `oven/bun:1` (Debian-based). If `reri` adds any native addons later, `1-slim` (glibc) is safer than `1-alpine` (musl). Not yet benchmarked for `reri`'s final dependency tree.
+- **Exact `oven/bun:1-alpine` vs `oven/bun:1-slim` native dependency behavior for OpenStudy:** Bun's official Docker guide uses `oven/bun:1` (Debian-based). If OpenStudy adds any native addons later, `1-slim` (glibc) is safer than `1-alpine` (musl). Not yet benchmarked for OpenStudy's final dependency tree.
 - **`source_check` automated semantic verification:** The `source_check` tool returned `status: unclear` because automated semantic NLI scoring is unavailable in the provider; all cited passages were manually inspected and verified against primary sources fetched via `fetch_content`.
 
 ---
