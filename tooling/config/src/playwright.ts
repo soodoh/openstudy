@@ -19,12 +19,16 @@ export interface E2EPlaywrightOptions {
 
 const isCI = Boolean(process.env.CI);
 
-export function createStoryGalleryPlaywrightConfig(
-  options: StoryGalleryPlaywrightOptions,
+function createBasePlaywrightConfig(
+  options: {
+    testDir?: string;
+    webServerCommand: string;
+    webServerUrl: string;
+    webServerCwd?: string;
+    env?: Record<string, string>;
+  },
+  overrides: Pick<PlaywrightTestConfig, "projects" | "use">,
 ): PlaywrightTestConfig {
-  const galleryPath = options.galleryPath ?? "/playwright/gallery/index.html";
-  const galleryUrl = `http://127.0.0.1:${options.port}${galleryPath}`;
-
   return defineConfig({
     testDir: options.testDir ?? "./tests",
     fullyParallel: true,
@@ -33,55 +37,72 @@ export function createStoryGalleryPlaywrightConfig(
     reporter: isCI ? "github" : "list",
     use: {
       trace: "on-first-retry",
+      ...overrides.use,
     },
-    projects: [
-      {
-        name: "components",
-        use: {
-          ...devices["Desktop Chrome"],
-          baseURL: galleryUrl,
-          serviceWorkers: "block",
-          reuseContext: true,
-        },
-      },
-    ],
+    projects: overrides.projects,
     webServer: {
       command: options.webServerCommand,
-      url: galleryUrl,
+      url: options.webServerUrl,
+      cwd: options.webServerCwd,
       reuseExistingServer: !isCI,
       env: options.env,
     },
   });
 }
 
+export function createStoryGalleryPlaywrightConfig(
+  options: StoryGalleryPlaywrightOptions,
+): PlaywrightTestConfig {
+  const galleryPath = options.galleryPath ?? "/playwright/gallery/index.html";
+  const galleryUrl = `http://127.0.0.1:${options.port}${galleryPath}`;
+
+  return createBasePlaywrightConfig(
+    {
+      testDir: options.testDir,
+      webServerCommand: options.webServerCommand,
+      webServerUrl: galleryUrl,
+      env: options.env,
+    },
+    {
+      projects: [
+        {
+          name: "components",
+          use: {
+            ...devices["Desktop Chrome"],
+            baseURL: galleryUrl,
+            serviceWorkers: "block",
+            reuseContext: true,
+          },
+        },
+      ],
+    },
+  );
+}
+
 export function createE2EPlaywrightConfig(options: E2EPlaywrightOptions): PlaywrightTestConfig {
   const baseURL = `http://127.0.0.1:${options.port}`;
   const readyPath = options.readyPath ?? "/";
 
-  return defineConfig({
-    testDir: options.testDir ?? "./tests",
-    fullyParallel: true,
-    forbidOnly: isCI,
-    retries: isCI ? 2 : 0,
-    reporter: isCI ? "github" : "list",
-    use: {
-      baseURL,
-      trace: "on-first-retry",
-    },
-    projects: [
-      {
-        name: "chromium",
-        use: {
-          ...devices["Desktop Chrome"],
-        },
-      },
-    ],
-    webServer: {
-      command: options.webServerCommand,
-      url: `${baseURL}${readyPath}`,
-      cwd: options.webServerCwd,
-      reuseExistingServer: !isCI,
+  return createBasePlaywrightConfig(
+    {
+      testDir: options.testDir,
+      webServerCommand: options.webServerCommand,
+      webServerUrl: `${baseURL}${readyPath}`,
+      webServerCwd: options.webServerCwd,
       env: options.env,
     },
-  });
+    {
+      use: {
+        baseURL,
+      },
+      projects: [
+        {
+          name: "chromium",
+          use: {
+            ...devices["Desktop Chrome"],
+          },
+        },
+      ],
+    },
+  );
 }

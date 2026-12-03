@@ -18,8 +18,8 @@ function HomePage() {
       </span>
       <h1 className="text-4xl font-semibold tracking-tight">OpenStudy</h1>
       <p className="text-base text-muted-foreground">
-        Self-hostable spaced repetition workspace (deck delimiter <code>{HIERARCHY_DELIMITER}</code>
-        , mature threshold {MATURE_INTERVAL_DAYS} days).
+        Self-hostable spaced repetition application (deck delimiter{" "}
+        <code>{HIERARCHY_DELIMITER}</code>, mature threshold {MATURE_INTERVAL_DAYS} days).
       </p>
       <div className="flex items-center gap-4">
         <Button onClick={() => setChecks((count) => count + 1)}>Verify hydration</Button>

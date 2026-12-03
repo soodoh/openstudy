@@ -1,3 +1,4 @@
+import { builtinModules } from "node:module";
 import { join, relative } from "node:path";
 
 export interface BoundaryViolation {
@@ -18,6 +19,10 @@ interface PackageJson {
 
 interface TsConfigJson {
   extends?: string | string[];
+  compilerOptions?: {
+    lib?: string[];
+    types?: string[];
+  };
 }
 
 const PURE_ISOMORPHIC_PACKAGES = new Set([
@@ -38,6 +43,7 @@ const FORBIDDEN_PURE_ALL_DEPS = new Set([
 const FORBIDDEN_PURE_RUNTIME_DEPS = new Set(["@types/bun"]);
 
 const FORBIDDEN_PURE_IMPORT_PREFIXES = ["bun:", "node:"];
+const NODE_BUILTINS = new Set(builtinModules.map((mod) => mod.replace(/^node:/, "")));
 const FORBIDDEN_PURE_IMPORTS = new Set([
   "@openstudy/db",
   "@openstudy/ui",
@@ -45,6 +51,9 @@ const FORBIDDEN_PURE_IMPORTS = new Set([
   "react",
   "react-dom",
 ]);
+
+const FORBIDDEN_PURE_TS_LIB_PREFIXES = ["dom", "webworker", "scripthost"];
+const FORBIDDEN_PURE_TS_TYPES = new Set(["bun", "node", "@types/bun", "@types/node"]);
 
 const REQUIRED_LICENSE = "AGPL-3.0-only";
 
@@ -70,6 +79,25 @@ function scanSourceImports(filePath: string, source: string): string[] {
   const loader = filePath.endsWith(".tsx") ? "tsx" : "ts";
   const transpiler = new Bun.Transpiler({ loader });
   return transpiler.scanImports(source).map((imp) => imp.path);
+}
+
+function isDisallowedLandingWorkspaceRef(specifier: string, allowConfig: boolean): boolean {
+  if (specifier === "openstudy" || specifier.startsWith("openstudy/")) {
+    return true;
+  }
+  if (!specifier.startsWith("@openstudy/")) {
+    return false;
+  }
+  if (specifier === "@openstudy/ui" || specifier.startsWith("@openstudy/ui/")) {
+    return false;
+  }
+  if (
+    allowConfig &&
+    (specifier === "@openstudy/config" || specifier.startsWith("@openstudy/config/"))
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function checkPackageMetadata(
@@ -128,6 +156,7 @@ async function checkPurePackage(
   }
 
   const tsconfigPath = join(pkgDir, "tsconfig.json");
+  const relTsconfigPath = relative(repoRoot, tsconfigPath);
   const tsconfig = await readJson<TsConfigJson>(tsconfigPath);
   const extendsList = Array.isArray(tsconfig?.extends)
     ? tsconfig.extends
@@ -137,9 +166,30 @@ async function checkPurePackage(
   if (!extendsList.some((ext) => ext.endsWith("tsconfig/base.json"))) {
     violations.push({
       packageName,
-      file: relative(repoRoot, tsconfigPath),
+      file: relTsconfigPath,
       reason: `Pure isomorphic package tsconfig must extend "@openstudy/config/tsconfig/base.json"`,
     });
+  }
+
+  for (const lib of tsconfig?.compilerOptions?.lib ?? []) {
+    const normalized = lib.toLowerCase();
+    if (FORBIDDEN_PURE_TS_LIB_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+      violations.push({
+        packageName,
+        file: relTsconfigPath,
+        reason: `Pure isomorphic package tsconfig must not enable browser/DOM lib "${lib}"`,
+      });
+    }
+  }
+
+  for (const typePkg of tsconfig?.compilerOptions?.types ?? []) {
+    if (FORBIDDEN_PURE_TS_TYPES.has(typePkg.toLowerCase())) {
+      violations.push({
+        packageName,
+        file: relTsconfigPath,
+        reason: `Pure isomorphic package tsconfig must not enable runtime types "${typePkg}"`,
+      });
+    }
   }
 
   const sourceGlob = new Bun.Glob("src/**/*.{ts,tsx}");
@@ -150,11 +200,14 @@ async function checkPurePackage(
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
     for (const specifier of scanSourceImports(fullPath, source)) {
+      const rootModule = specifier.split("/")[0] ?? specifier;
       const forbiddenPrefix = FORBIDDEN_PURE_IMPORT_PREFIXES.some((prefix) =>
         specifier.startsWith(prefix),
       );
       const forbiddenExact =
         FORBIDDEN_PURE_IMPORTS.has(specifier) ||
+        NODE_BUILTINS.has(specifier) ||
+        NODE_BUILTINS.has(rootModule) ||
         specifier.startsWith("@openstudy/db/") ||
         specifier.startsWith("@openstudy/ui/");
       if (forbiddenPrefix || forbiddenExact) {
@@ -178,11 +231,21 @@ async function checkLandingApp(
   const packageName = pkg.name ?? relPkgPath;
 
   for (const dep of collectDepNames(pkg, false)) {
-    if (dep.startsWith("@openstudy/") && dep !== "@openstudy/ui") {
+    if (isDisallowedLandingWorkspaceRef(dep, false)) {
       violations.push({
         packageName,
         file: relPkgPath,
         reason: `@openstudy/landing may only depend on "@openstudy/ui" among workspace packages, found "${dep}"`,
+      });
+    }
+  }
+
+  for (const dep of Object.keys(pkg.devDependencies ?? {})) {
+    if (isDisallowedLandingWorkspaceRef(dep, true)) {
+      violations.push({
+        packageName,
+        file: relPkgPath,
+        reason: `@openstudy/landing devDependencies may only reference "@openstudy/config" or "@openstudy/ui", found "${dep}"`,
       });
     }
   }
@@ -192,11 +255,7 @@ async function checkLandingApp(
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
     for (const specifier of scanSourceImports(fullPath, source)) {
-      if (
-        specifier.startsWith("@openstudy/") &&
-        specifier !== "@openstudy/ui" &&
-        !specifier.startsWith("@openstudy/ui/")
-      ) {
+      if (isDisallowedLandingWorkspaceRef(specifier, false)) {
         violations.push({
           packageName,
           file: relative(repoRoot, fullPath),

@@ -144,6 +144,72 @@ describe("checkWorkspaceBoundaries", () => {
     );
   });
 
+  test("rejects bare Node built-ins and DOM/Bun tsconfig overrides inside pure isomorphic packages", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["packages/*"],
+      }),
+      "packages/scheduler/package.json": JSON.stringify({
+        name: "@openstudy/scheduler",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "packages/scheduler/tsconfig.json": JSON.stringify({
+        extends: "@openstudy/config/tsconfig/base.json",
+        compilerOptions: {
+          lib: ["ES2023", "DOM"],
+          types: ["bun"],
+        },
+      }),
+      "packages/scheduler/src/index.ts": `import { readFileSync } from "fs";\nexport { readFileSync };\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map((v) => v.reason)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('"fs"'),
+        expect.stringContaining("DOM"),
+        expect.stringContaining("bun"),
+      ]),
+    );
+  });
+
+  test("rejects apps/landing depending on openstudy or disallowed workspace devDependencies", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/landing/package.json": JSON.stringify({
+        name: "@openstudy/landing",
+        private: true,
+        license: "AGPL-3.0-only",
+        dependencies: {
+          "@openstudy/ui": "workspace:*",
+          openstudy: "workspace:*",
+        },
+        devDependencies: {
+          "@openstudy/config": "workspace:*",
+          "@openstudy/db": "workspace:*",
+        },
+      }),
+      "apps/landing/src/app.tsx": `import { getRouter } from "openstudy";\nexport { getRouter };\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map((v) => v.reason)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('"openstudy"'),
+        expect.stringContaining("@openstudy/db"),
+      ]),
+    );
+  });
+
   test("enforces all workspace dependency-direction and license invariants on the OpenStudy repo", async () => {
     const repoRoot = resolve(import.meta.dir, "../../..");
     const violations = await checkWorkspaceBoundaries(repoRoot);
