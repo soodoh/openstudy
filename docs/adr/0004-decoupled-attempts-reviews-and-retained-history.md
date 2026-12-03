@@ -1,6 +1,6 @@
 # Decouple Attempts from Reviews and retain Review history permanently
 
-`reri` separates study execution into three distinct concepts: mutable **Scheduling State** on a **Card**, learner **Attempts** (prompt seed, submitted answer, automated grading/diff output), and immutable append-only **Reviews** (rated or logged spaced-repetition transitions optionally linked to an **Attempt**, carrying a before/after snapshot for undo and analytics). **Reviews** are retained permanently even after their parent **Card** or **Note** is deleted or purged from **Trash**.
+OpenStudy separates study execution into three distinct concepts: mutable **Scheduling State** on a **Card**, learner **Attempts** (prompt seed, submitted answer, automated grading/diff output), and immutable append-only **Reviews** (rated or logged spaced-repetition transitions optionally linked to an **Attempt**, carrying a before/after snapshot for undo and analytics). **Reviews** are retained permanently even after their parent **Card** or **Note** is deleted or purged from **Trash**.
 
 ## Considered Options
 

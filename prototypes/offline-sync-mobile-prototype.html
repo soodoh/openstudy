@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>reri Prototype — Offline Readiness &amp; Sync Recovery (Mobile PWA)</title>
+  <title>OpenStudy Prototype — Offline Readiness &amp; Sync Recovery (Mobile PWA)</title>
   <!--
     THROWAWAY UI PROTOTYPE (Wayfinder #18):
     "Three radically different mobile PWA variants for offline readiness, local-vs-synced status,
@@ -641,7 +641,7 @@
       <div>
         <div class="harness-badge">
           <span class="pill">THROWAWAY PROTOTYPE</span>
-          <span>reri · Issue #18</span>
+          <span>OpenStudy · Issue #18</span>
         </div>
         <div class="harness-title">Compare mobile PWA placement, wording, keyboard nav &amp; ARIA announcements across 3 offline/sync flows.</div>
       </div>
@@ -1383,7 +1383,7 @@
         return `
           <header class="pwa-header">
             <div class="pwa-brand">
-              <span class="pwa-logo">reri</span>
+              <span class="pwa-logo">OpenStudy</span>
               <span class="pwa-instance">${esc(state.instance)}</span>
             </div>
             <button class="btn btn-sm" id="va-signout-btn" data-action="open-signout">Sign out</button>
@@ -1748,7 +1748,7 @@
         return `
           <header class="pwa-header">
             <div class="pwa-brand">
-              <span class="pwa-logo">reri</span>
+              <span class="pwa-logo">OpenStudy</span>
               <span class="chip ${state.online ? 'chip-ok' : 'chip-warn'}">${state.online ? 'Online' : 'Offline'}</span>
             </div>
             <span class="tiny">${esc(state.userEmail)}</span>
@@ -1923,7 +1923,7 @@
         return `
           <header class="pwa-header">
             <div class="pwa-brand">
-              <span class="pwa-logo">reri</span>
+              <span class="pwa-logo">OpenStudy</span>
               <span class="pwa-instance">${esc(state.instance)}</span>
             </div>
             <button class="chip ${pillClass}" id="vc-drawer-btn" data-action="open-status-drawer" aria-label="Open device sync and user drawer (${pillText})">${esc(pillText)} ▾</button>
@@ -2065,7 +2065,7 @@
       function renderSignedOutScreen(variantKey) {
         return `
           <header class="pwa-header">
-            <span class="pwa-logo">reri</span>
+            <span class="pwa-logo">OpenStudy</span>
             <span class="chip chip-neutral">Signed out</span>
           </header>
           <main class="pwa-body white" style="display:flex;flex-direction:column;justify-content:center;gap:12px;">
@@ -2082,7 +2082,7 @@
         const pCount = state.pending.length;
         return `
           <header class="pwa-header">
-            <span class="pwa-logo">reri</span>
+            <span class="pwa-logo">OpenStudy</span>
             <span class="chip chip-danger">Access revoked</span>
           </header>
           <main class="pwa-body white lock-screen" aria-label="Revoked access lock screen">

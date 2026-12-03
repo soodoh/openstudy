@@ -1,17 +1,17 @@
-# reri
+# OpenStudy
 
-The core spaced-repetition domain for `reri`, an open-source, self-hostable, multi-user web/PWA flashcard application.
+The core spaced-repetition domain for OpenStudy, an open-source, self-hostable, multi-user web/PWA flashcard application.
 
 ## Language
 
 ### Ownership & Organization
 
 **Instance**:
-An independently administered `reri` service and the authority for its **Users** and their **Collections**.
+An independently administered OpenStudy service and the authority for its **Users** and their **Collections**.
 _Avoid_: Host, Container
 
 **User**:
-An authenticated person with an isolated **Collection** on a reri **Instance**.
+An authenticated person with an isolated **Collection** on an OpenStudy **Instance**.
 _Avoid_: Account, Profile, Tenant
 
 **Collection**:

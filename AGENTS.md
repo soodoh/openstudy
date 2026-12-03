@@ -1,10 +1,10 @@
-# reri
+# OpenStudy
 
 ## Agent skills
 
 ### Issue tracker
 
-Issues, specs, and wayfinder maps are tracked in GitHub Issues for `soodoh/reri` via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues, specs, and wayfinder maps are tracked in GitHub Issues for `soodoh/openstudy` via the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

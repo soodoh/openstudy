@@ -9,4 +9,4 @@ A trusted browser stores the full structured **Collection** in IndexedDB and rec
 - Server replay shares the pure scheduler. A **Review** retains its original answer time; incompatible Scheduling State or rules make it a conflict. Deterministic fuzz reproduces results for identical inputs, not for changed Easy Days load; the latter can change the final due date without invalidating the Review.
 - An expired online session does not erase offline work. If revocation is confirmed, lock local access and sync. Never upload one User's changes under another User's session.
 
-Decision details: [Decide PWA offline study & sync architecture](https://github.com/soodoh/reri/issues/12).
+Decision details: [Decide PWA offline study & sync architecture](https://github.com/soodoh/openstudy/issues/12).

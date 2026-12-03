@@ -1,6 +1,6 @@
 # Clean native domain model with an `.apkg`/`.colpkg` Anti-Corruption Layer
 
-`reri` models its core entities cleanly for a multi-user web/PWA from day one—explicit parent-child **Deck** trees, Card-level **Home Deck** ownership, a distinct **Filtered Deck** concept, typed **Note** fields with structured native Image Occlusion geometry, explicit **Scheduling State**, and ID-referenced **Media Assets**—while isolating `.apkg`/`.colpkg` import and export behind an Anti-Corruption Layer (ACL) backed by explicit interop provenance (such as Anki note GUID mappings). No legacy Anki storage quirks (`\x1f`-delimited field strings, `col.crt` day offsets, `did`/`odid` deck swaps, `::` string-encoded deck hierarchy, bitmasked flags, packed `left` counters, overloaded `revlog.factor`, or SM-2 ease columns) are permitted in the native domain model.
+OpenStudy models its core entities cleanly for a multi-user web/PWA from day one—explicit parent-child **Deck** trees, Card-level **Home Deck** ownership, a distinct **Filtered Deck** concept, typed **Note** fields with structured native Image Occlusion geometry, explicit **Scheduling State**, and ID-referenced **Media Assets**—while isolating `.apkg`/`.colpkg` import and export behind an Anti-Corruption Layer (ACL) backed by explicit interop provenance (such as Anki note GUID mappings). No legacy Anki storage quirks (`\x1f`-delimited field strings, `col.crt` day offsets, `did`/`odid` deck swaps, `::` string-encoded deck hierarchy, bitmasked flags, packed `left` counters, overloaded `revlog.factor`, or SM-2 ease columns) are permitted in the native domain model.
 
 ## Considered Options
 
@@ -10,5 +10,5 @@
 ## Consequences
 
 - Imported custom Anki HTML/CSS/Mustache templates live cleanly as an explicit **Note Type** configuration rendered by `CardRuntime`, without distorting native built-in **Note Types**.
-- Re-importing `.apkg` packages remains idempotent via isolated provenance metadata rather than overloading `reri` entity primary keys with Anki millisecond timestamps.
-- `reri`-only native concepts with no Anki equivalent (**Exam Deadlines**, **Attempts**, **Trash** items, and **Orphaned Cards**) are cleanly omitted on `.apkg`/`.colpkg` export, and Anki `cards.flags` are ignored on import.
+- Re-importing `.apkg` packages remains idempotent via isolated provenance metadata rather than overloading OpenStudy entity primary keys with Anki millisecond timestamps.
+- OpenStudy-only native concepts with no Anki equivalent (**Exam Deadlines**, **Attempts**, **Trash** items, and **Orphaned Cards**) are cleanly omitted on `.apkg`/`.colpkg` export, and Anki `cards.flags` are ignored on import.
