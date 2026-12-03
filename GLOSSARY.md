@@ -6,8 +6,12 @@ The core spaced-repetition domain for `reri`, an open-source, self-hostable, mul
 
 ### Ownership & Organization
 
+**Instance**:
+An independently administered `reri` service and the authority for its **Users** and their **Collections**.
+_Avoid_: Host, Container
+
 **User**:
-An authenticated person with an isolated **Collection** on a `reri` instance.
+An authenticated person with an isolated **Collection** on a reri **Instance**.
 _Avoid_: Account, Profile, Tenant
 
 **Collection**:
@@ -38,6 +42,12 @@ _Avoid_: Due Date, Goal, Milestone
 A hierarchical, `::`-delimited label attached to a **Note** and shared across all of its **Cards**.
 _Avoid_: Label, Category, Flag
 
+### Offline Work
+
+**Pending Change**:
+A change to a **Collection** saved on a device but not yet accepted by its Instance. It remains pending if it needs the **User** to resolve a conflict.
+_Avoid_: Draft
+
 ### Content & Card Generation
 
 **Note**:
@@ -56,8 +66,12 @@ _Avoid_: Face, Card Type, Layout
 An individual schedulable study unit generated from one **Note** and assigned to one **Home Deck**.
 _Avoid_: Flashcard (when referring to a **Note**), Prompt
 
+**Occlusion Group**:
+One or more mask shapes sharing a stable identity on an Image Occlusion **Note** field that generate a single **Card** and preserve its identity across shape or base-image edits.
+_Avoid_: Mask Set, Shape Group
+
 **Orphaned Card**:
-A **Card** whose generating **Card Template**, cloze ordinal, or occlusion group no longer produces output after a **Note** edit; moved to **Trash** rather than auto-deleted, and reactivated with its **Scheduling State** intact if restored before purge.
+A **Card** whose generating **Card Template**, cloze ordinal, or **Occlusion Group** no longer produces output after a **Note** edit; moved to **Trash** rather than auto-deleted, and reactivated with its **Scheduling State** intact if restored before purge.
 _Avoid_: Empty Card, Leftover Card, Dead Card
 
 **Trash**:
