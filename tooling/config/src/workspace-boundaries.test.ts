@@ -210,6 +210,84 @@ describe("checkWorkspaceBoundaries", () => {
     );
   });
 
+  test("rejects banned Node-only tools and npx scripts across the workspace", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        scripts: {
+          bad: "npx vitest run",
+        },
+        devDependencies: {
+          vitest: "^3.0.0",
+          tsx: "^4.0.0",
+        },
+        workspaces: ["packages/*"],
+      }),
+      "packages/domain/package.json": JSON.stringify({
+        name: "@openstudy/domain",
+        private: true,
+        license: "AGPL-3.0-only",
+        scripts: {
+          check: "npx tsc --noEmit",
+        },
+      }),
+      "packages/domain/tsconfig.json": JSON.stringify({
+        extends: "@openstudy/config/tsconfig/base.json",
+      }),
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map((v) => v.reason)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("vitest"),
+        expect.stringContaining("tsx"),
+        expect.stringContaining("npx"),
+      ]),
+    );
+  });
+
+  test("rejects components.json with missing tailwind css or unmapped aliases", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["packages/*"],
+      }),
+      "packages/ui/package.json": JSON.stringify({
+        name: "@openstudy/ui",
+        private: true,
+        license: "AGPL-3.0-only",
+        exports: {
+          ".": "./src/index.ts",
+        },
+      }),
+      "packages/ui/tsconfig.json": JSON.stringify({
+        extends: "@openstudy/config/tsconfig/react.json",
+      }),
+      "packages/ui/components.json": JSON.stringify({
+        tailwind: {
+          css: "src/styles/missing.css",
+        },
+        aliases: {
+          components: "@openstudy/ui/components",
+          utils: "@openstudy/ui/lib/utils",
+        },
+      }),
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map((v) => v.reason)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("src/styles/missing.css"),
+        expect.stringContaining("@openstudy/ui/components"),
+        expect.stringContaining("@openstudy/ui/lib/utils"),
+      ]),
+    );
+  });
+
   test("enforces all workspace dependency-direction and license invariants on the OpenStudy repo", async () => {
     const repoRoot = resolve(import.meta.dir, "../../..");
     const violations = await checkWorkspaceBoundaries(repoRoot);

@@ -10,5 +10,5 @@ We run unit and database integration tests with `bun test`, real-browser UI test
 ## Consequences
 
 - Local development and CI require only Bun (zero Node.js runtime dependency), and `bun:sqlite` / `Bun.sql` integration tests run natively without driver shims.
-- Real-browser UI tests require authoring lightweight `*.story.tsx` exports served by a Vite story gallery (which also doubles as a local UI catalog), rather than inline JSX inside test files.
+- Real-browser UI tests require authoring lightweight `*.story.tsx` exports served by a Vite story gallery (which also doubles as a local UI catalog), rather than inline JSX inside test files. See `packages/ui/playwright/gallery/main.tsx` for the working harness and Playwright's bundled `gallery-spec.md` (`node_modules/.bun/playwright-core@*/node_modules/playwright-core/lib/tools/skills/playwright-component-testing/references/gallery-spec.md`) for the `window.mount` / `window.unmount` contract.
 - Running `@playwright/test` under `--bun` currently lacks watch-mode auto-rerun on file save and omits test `console.log` output from traces; both are upstream Playwright/Bun limitations to revisit as Bun support matures.

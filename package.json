@@ -18,6 +18,7 @@
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
+    "verify": "bun run lint && bun run typecheck && bun run test && bun run build && bun run test:browser && bun run e2e",
     "prepare": "if git rev-parse --git-dir >/dev/null 2>&1; then bunx --bun lefthook install; fi"
   },
   "devDependencies": {

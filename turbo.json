@@ -4,24 +4,32 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": [".output/**", "dist/**"]
+      "outputs": [".output/**", "dist/**"],
+      "outputLogs": "errors-only"
     },
     "dev": {
       "cache": false,
       "persistent": true
     },
-    "typecheck": {},
-    "test": {},
+    "typecheck": {
+      "outputLogs": "errors-only"
+    },
+    "test": {
+      "outputLogs": "errors-only"
+    },
     "@openstudy/config#test": {
+      "outputLogs": "errors-only",
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/commitlint.config.mjs",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/apps/*/tsconfig.json",
+        "$TURBO_ROOT$/apps/*/components.json",
         "$TURBO_ROOT$/apps/*/src/**",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/packages/*/tsconfig.json",
+        "$TURBO_ROOT$/packages/*/components.json",
         "$TURBO_ROOT$/packages/*/src/**",
         "$TURBO_ROOT$/tooling/*/package.json"
       ]

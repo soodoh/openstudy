@@ -11,6 +11,8 @@ interface PackageJson {
   name?: string;
   license?: string;
   workspaces?: string[];
+  scripts?: Record<string, string>;
+  exports?: Record<string, unknown>;
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
@@ -22,7 +24,15 @@ interface TsConfigJson {
   compilerOptions?: {
     lib?: string[];
     types?: string[];
+    paths?: Record<string, string[]>;
   };
+}
+
+interface ShadcnComponentsJson {
+  tailwind?: {
+    css?: string;
+  };
+  aliases?: Record<string, string>;
 }
 
 const PURE_ISOMORPHIC_PACKAGES = new Set([
@@ -56,6 +66,9 @@ const FORBIDDEN_PURE_TS_LIB_PREFIXES = ["dom", "webworker", "scripthost"];
 const FORBIDDEN_PURE_TS_TYPES = new Set(["bun", "node", "@types/bun", "@types/node"]);
 
 const REQUIRED_LICENSE = "AGPL-3.0-only";
+const FORBIDDEN_WORKSPACE_TOOLS = new Set(["@types/node", "vitest", "tsx", "ts-node", "nodemon"]);
+const FORBIDDEN_WORKSPACE_TOOL_PREFIXES = ["@vitest/"];
+const FORBIDDEN_SCRIPT_RUNNERS = [/\bnpx\b/];
 
 async function readJson<T>(filePath: string): Promise<T | null> {
   const file = Bun.file(filePath);
@@ -100,6 +113,23 @@ function isDisallowedLandingWorkspaceRef(specifier: string, allowConfig: boolean
   return true;
 }
 
+function matchesWildcardPattern(pattern: string, value: string): boolean {
+  if (pattern === value) {
+    return true;
+  }
+  const starIndex = pattern.indexOf("*");
+  if (starIndex === -1) {
+    return false;
+  }
+  const prefix = pattern.slice(0, starIndex);
+  const suffix = pattern.slice(starIndex + 1);
+  return (
+    value.length >= prefix.length + suffix.length &&
+    value.startsWith(prefix) &&
+    value.endsWith(suffix)
+  );
+}
+
 function checkPackageMetadata(
   pkg: PackageJson,
   relPkgPath: string,
@@ -116,12 +146,88 @@ function checkPackageMetadata(
   }
 
   for (const dep of collectDepNames(pkg, true)) {
-    if (dep === "@types/node") {
+    const forbidden =
+      FORBIDDEN_WORKSPACE_TOOLS.has(dep) ||
+      FORBIDDEN_WORKSPACE_TOOL_PREFIXES.some((prefix) => dep.startsWith(prefix));
+    if (forbidden) {
       violations.push({
         packageName,
         file: relPkgPath,
-        reason: `Forbidden Node.js type dependency "${dep}" (zero Node.js runtime policy)`,
+        reason: `Forbidden Node.js tool dependency "${dep}" (pure-Bun policy, ADR-0002)`,
       });
+    }
+  }
+
+  for (const [scriptName, scriptCmd] of Object.entries(pkg.scripts ?? {})) {
+    if (FORBIDDEN_SCRIPT_RUNNERS.some((pattern) => pattern.test(scriptCmd))) {
+      violations.push({
+        packageName,
+        file: relPkgPath,
+        reason: `Script "${scriptName}" uses forbidden Node runner "npx" (use "bunx --bun" instead)`,
+      });
+    }
+  }
+}
+
+async function checkShadcnConfig(
+  repoRoot: string,
+  pkgDir: string,
+  pkg: PackageJson,
+  violations: BoundaryViolation[],
+): Promise<void> {
+  const componentsPath = join(pkgDir, "components.json");
+  const config = await readJson<ShadcnComponentsJson>(componentsPath);
+  if (!config) {
+    return;
+  }
+
+  const packageName = pkg.name ?? relative(repoRoot, pkgDir);
+  const relComponentsPath = relative(repoRoot, componentsPath);
+
+  if (config.tailwind?.css) {
+    const cssPath = join(pkgDir, config.tailwind.css);
+    if (!(await Bun.file(cssPath).exists())) {
+      violations.push({
+        packageName,
+        file: relComponentsPath,
+        reason: `components.json tailwind.css "${config.tailwind.css}" does not exist`,
+      });
+    }
+  }
+
+  const tsconfig = await readJson<TsConfigJson>(join(pkgDir, "tsconfig.json"));
+  const tsPaths = tsconfig?.compilerOptions?.paths ?? {};
+  const tsPathKeys = Object.keys(tsPaths).filter((key) => (tsPaths[key]?.length ?? 0) > 0);
+  const exportKeys = Object.keys(pkg.exports ?? {});
+
+  for (const [aliasName, aliasTarget] of Object.entries(config.aliases ?? {})) {
+    if (aliasTarget.startsWith("./") || aliasTarget.startsWith("../")) {
+      continue;
+    }
+
+    const mappedInTsconfig = tsPathKeys.some((pattern) =>
+      matchesWildcardPattern(pattern, aliasTarget),
+    );
+    if (!mappedInTsconfig) {
+      violations.push({
+        packageName,
+        file: relComponentsPath,
+        reason: `components.json alias "${aliasName}" ("${aliasTarget}") is not mapped in tsconfig.json compilerOptions.paths`,
+      });
+    }
+
+    if (pkg.name && aliasTarget.startsWith(`${pkg.name}/`)) {
+      const subpath = `./${aliasTarget.slice(pkg.name.length + 1)}`;
+      const mappedInExports = exportKeys.some(
+        (key) => key === subpath || key === `${subpath}/*` || matchesWildcardPattern(key, subpath),
+      );
+      if (!mappedInExports) {
+        violations.push({
+          packageName,
+          file: relComponentsPath,
+          reason: `components.json alias "${aliasName}" ("${aliasTarget}") has no matching package.json exports entry`,
+        });
+      }
     }
   }
 }
@@ -294,6 +400,7 @@ export async function checkWorkspaceBoundaries(repoRoot: string): Promise<Bounda
 
       checkPackageMetadata(pkg, match, violations);
       const pkgDir = join(fullPkgPath, "..");
+      await checkShadcnConfig(repoRoot, pkgDir, pkg, violations);
 
       if (pkg.name && PURE_ISOMORPHIC_PACKAGES.has(pkg.name)) {
         await checkPurePackage(repoRoot, pkgDir, pkg, match, violations);

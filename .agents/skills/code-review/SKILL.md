@@ -14,13 +14,24 @@ The issue tracker should have been provided to you. If not, tell the user to run
 
 ## Process
 
-### 1. Pin the fixed point
+### 1. Pin the fixed point & materialize the diff artifact
 
 Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main`, `HEAD~5`, etc.). If they didn't specify one, ask for it.
 
-Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..HEAD --oneline`.
-
 Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside two parallel sub-agents.
+
+Capture the commit list (`git log <fixed-point>..HEAD --oneline`) and write the committed diff artifact once to a temp file so read-only `reviewer` sub-agents (which have no shell/git tool, and whose `watchdog_diff` only inspects uncommitted working-tree changes) can read the exact committed range directly:
+
+```sh
+DIFF_FILE=$(mktemp /tmp/code-review-XXXXXX.diff)
+{
+  git diff --stat <fixed-point>...HEAD
+  echo ""
+  git diff <fixed-point>...HEAD -- . ':!bun.lock' ':!LICENSE'
+} > "$DIFF_FILE"
+```
+
+Include any extra noisy generated files in the pathspec exclusions if the diff would otherwise be huge, and note excluded paths in the prompt.
 
 ### 2. Identify the spec source
 
@@ -57,17 +68,17 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Spawn both sub-agents in parallel
 
-Issue both sub-agent calls together, in the foreground, and aggregate the reports they return.
+Spawn both `reviewer` sub-agents together in one parallel workflow call (`subagent({ workflow: "parallel", args: { tasks: [...] } })`) and aggregate the reports they return. Clean up the temporary diff file after aggregation.
 
 **Standards sub-agent prompt** should include:
 
-- The full diff command and commit list.
+- The diff artifact file path (`$DIFF_FILE`), excluded paths (if any), and commit list — instruct it to `read` the diff artifact first rather than relying on `watchdog_diff` or crawling the repository.
 - The list of standards-source files you found in step 3, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).
 - The brief: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces. Under 400 words."
 
 **Spec sub-agent prompt** should include:
 
-- The diff command and commit list.
+- The diff artifact file path (`$DIFF_FILE`), excluded paths (if any), and commit list — instruct it to `read` the diff artifact first rather than relying on `watchdog_diff` or crawling the repository.
 - The path or fetched contents of the spec.
 - The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words."
 
