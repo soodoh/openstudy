@@ -1,0 +1,2369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>reri Prototype — Offline Readiness &amp; Sync Recovery (Mobile PWA)</title>
+  <!--
+    THROWAWAY UI PROTOTYPE (Wayfinder #18):
+    "Three radically different mobile PWA variants for offline readiness, local-vs-synced status,
+    conflict recovery, and session expiry / sign-out, switchable via ?variant=A|B|C."
+    Zero dependencies. In-memory state only. Not production UI or sync logic.
+  -->
+  <style>
+    :root {
+      --bg: #f4f5f7;
+      --surface: #ffffff;
+      --surface-muted: #f8fafc;
+      --border: #dde3ea;
+      --border-strong: #bcc6d4;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-subtle: #64748b;
+      --accent: #1d4ed8;
+      --accent-soft: #eff6ff;
+      --accent-border: #bfdbfe;
+      --ok: #15803d;
+      --ok-soft: #f0fdf4;
+      --ok-border: #bbf7d0;
+      --warn: #b45309;
+      --warn-soft: #fffbeb;
+      --warn-border: #fde68a;
+      --danger: #b91c1c;
+      --danger-soft: #fef2f2;
+      --danger-border: #fecaca;
+      --held: #6d28d9;
+      --held-soft: #f5f3ff;
+      --held-border: #ddd6fe;
+      --focus: #2563eb;
+      --radius: 12px;
+      --radius-sm: 8px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    :focus-visible {
+      outline: 2.5px solid var(--focus);
+      outline-offset: 2px;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    /* Harness Header */
+    .harness-top {
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 12px 18px;
+      border-bottom: 1px solid #1e293b;
+    }
+    .harness-top-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+    }
+    .harness-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: #93c5fd;
+    }
+    .harness-badge span.pill {
+      background: #1e3a8a;
+      color: #dbeafe;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+    }
+    .harness-title {
+      font-size: 14px;
+      color: #e2e8f0;
+      margin: 2px 0 0;
+    }
+    .flow-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .flow-tab {
+      background: #1e293b;
+      color: #cbd5e1;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .flow-tab:hover { background: #283548; color: #fff; }
+    .flow-tab[aria-selected="true"] {
+      background: #2563eb;
+      border-color: #60a5fa;
+      color: #ffffff;
+    }
+
+    /* Main Workspace */
+    .workspace {
+      max-width: 1180px;
+      margin: 18px auto 96px;
+      padding: 0 16px;
+      display: grid;
+      grid-template-columns: 396px minmax(300px, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 860px) {
+      .workspace {
+        grid-template-columns: 1fr;
+        justify-items: center;
+      }
+      .inspector-col { width: 100%; max-width: 560px; }
+    }
+
+    /* Mobile PWA Frame */
+    .phone-shell {
+      width: 396px;
+      max-width: 100%;
+      background: #111827;
+      border-radius: 30px;
+      padding: 10px;
+      box-shadow: 0 18px 40px rgba(15, 23, 42, 0.18);
+      position: relative;
+    }
+    .phone-statusbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: #e5e7eb;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 12px 6px;
+    }
+    .phone-screen {
+      background: var(--surface);
+      border-radius: 22px;
+      height: 700px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+      color: var(--text);
+    }
+
+    /* Shared PWA primitives */
+    .pwa-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .pwa-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .pwa-logo {
+      font-weight: 800;
+      font-size: 16px;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+    .pwa-instance {
+      font-size: 11px;
+      color: var(--text-subtle);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pwa-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 14px 20px;
+      background: var(--surface-muted);
+    }
+    .pwa-body.white { background: var(--surface); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 7px 11px;
+      cursor: pointer;
+      min-height: 34px;
+      text-align: center;
+      font-family: inherit;
+    }
+    .btn:hover:not(:disabled) { background: #f1f5f9; }
+    .btn:disabled { opacity: 0.48; cursor: not-allowed; }
+    .btn-sm { padding: 5px 9px; font-size: 12px; min-height: 30px; }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover:not(:disabled) { background: #1e40af; }
+    .btn-danger {
+      background: var(--danger);
+      border-color: var(--danger);
+      color: #fff;
+    }
+    .btn-danger:hover:not(:disabled) { background: #991b1b; }
+    .btn-danger-outline {
+      background: var(--danger-soft);
+      border-color: var(--danger-border);
+      color: var(--danger);
+    }
+    .btn-danger-outline:hover:not(:disabled) { background: #fee2e2; }
+    .btn-ghost {
+      border-color: transparent;
+      background: transparent;
+      color: var(--text-muted);
+    }
+    .btn-ghost:hover:not(:disabled) { background: #e2e8f0; color: var(--text); }
+    .btn-full { width: 100%; }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .chip-ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-border); }
+    .chip-warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-border); }
+    .chip-danger { background: var(--danger-soft); color: var(--danger); border-color: var(--danger-border); }
+    .chip-neutral { background: #f1f5f9; color: var(--text-muted); border-color: var(--border); }
+    .chip-accent { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+    .chip-held { background: var(--held-soft); color: var(--held); border-color: var(--held-border); }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .dot-ok { background: var(--ok); }
+    .dot-warn { background: #d97706; }
+    .dot-danger { background: var(--danger); }
+    .dot-neutral { background: #64748b; }
+    .dot-accent { background: var(--accent); }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    .card-warn { background: var(--warn-soft); border-color: var(--warn-border); }
+    .card-danger { background: var(--danger-soft); border-color: var(--danger-border); }
+    .card-ok { background: var(--ok-soft); border-color: var(--ok-border); }
+    .card-accent { background: var(--accent-soft); border-color: var(--accent-border); }
+    .card-held { background: var(--held-soft); border-color: var(--held-border); }
+
+    .section-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--text-subtle);
+      margin: 12px 0 6px;
+    }
+    .section-label:first-child { margin-top: 2px; }
+
+    .row-between {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .row-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .muted { color: var(--text-muted); font-size: 12.5px; }
+    .small { font-size: 12px; }
+    .tiny { font-size: 11px; color: var(--text-subtle); }
+
+    .progress-track {
+      height: 6px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 999px;
+    }
+    .progress-fill.warn { background: #d97706; }
+    .progress-fill.ok { background: var(--ok); }
+    .progress-fill.danger { background: var(--danger); }
+
+    /* Ambient top strip (Variant A) */
+    .ambient-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .ambient-strip.ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-border); }
+    .ambient-strip.warn { background: var(--warn-soft); color: #92400e; border-color: var(--warn-border); }
+    .ambient-strip.danger { background: var(--danger-soft); color: var(--danger); border-color: var(--danger-border); }
+    .ambient-strip.neutral { background: #f1f5f9; color: var(--text-muted); }
+
+    /* Bottom tab bar (Variant B) */
+    .bottom-tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      flex-shrink: 0;
+    }
+    .bottom-tab {
+      border: 0;
+      background: transparent;
+      padding: 9px 4px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      position: relative;
+      font-family: inherit;
+    }
+    .bottom-tab[aria-current="page"] {
+      color: var(--accent);
+      box-shadow: inset 0 2px 0 var(--accent);
+      background: #f8fbff;
+    }
+    .tab-badge {
+      position: absolute;
+      top: 5px;
+      right: 12px;
+      min-width: 17px;
+      height: 17px;
+      padding: 0 5px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--warn);
+      color: #fff;
+    }
+    .tab-badge.danger { background: var(--danger); }
+
+    /* Overlay Sheet / Drawer / Modal inside phone screen */
+    .overlay-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.52);
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      z-index: 20;
+    }
+    .overlay-backdrop.drawer-mode {
+      justify-content: flex-start;
+      align-items: flex-end;
+    }
+    .sheet {
+      background: var(--surface);
+      border-radius: 18px 18px 0 0;
+      padding: 14px 16px 18px;
+      max-height: 86%;
+      overflow-y: auto;
+      box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.2);
+    }
+    .drawer {
+      background: var(--surface);
+      width: 88%;
+      height: 100%;
+      padding: 16px;
+      overflow-y: auto;
+      box-shadow: -8px 0 24px rgba(15, 23, 42, 0.2);
+    }
+    .sheet-handle {
+      width: 38px;
+      height: 4px;
+      border-radius: 999px;
+      background: #cbd5e1;
+      margin: 0 auto 10px;
+    }
+
+    /* Diff boxes */
+    .diff-box {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+      background: #fff;
+      margin-top: 6px;
+    }
+    .diff-box.server { border-left: 3px solid var(--accent); }
+    .diff-box.local { border-left: 3px solid #d97706; }
+    .diff-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-subtle);
+      margin-bottom: 3px;
+    }
+    .diff-val {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    textarea, input[type="text"] {
+      width: 100%;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--text);
+      background: #fff;
+    }
+
+    /* Variant C Split Status Grid */
+    .split-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .split-cell {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 8px;
+    }
+    .split-cell.warn { background: var(--warn-soft); border-color: var(--warn-border); }
+    .split-cell.ok { background: var(--ok-soft); border-color: var(--ok-border); }
+
+    /* Inspector Column */
+    .inspector-col {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+    }
+    .panel h2 {
+      margin: 0 0 6px;
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .panel p.desc {
+      margin: 0 0 10px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    .sim-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .state-kv {
+      display: grid;
+      grid-template-columns: 126px 1fr;
+      gap: 5px 10px;
+      font-size: 12.5px;
+      margin-top: 6px;
+    }
+    .state-k { color: var(--text-subtle); font-weight: 600; }
+    .state-v { color: var(--text); font-weight: 500; }
+
+    .a11y-log {
+      max-height: 190px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .a11y-entry {
+      font-size: 12px;
+      padding: 7px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-muted);
+    }
+    .a11y-entry.assertive {
+      background: var(--danger-soft);
+      border-color: var(--danger-border);
+    }
+    .a11y-meta {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--text-subtle);
+      margin-bottom: 2px;
+    }
+    .focus-pill {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      background: #f1f5f9;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 9px;
+      color: var(--text);
+      margin-top: 6px;
+    }
+
+    /* Floating Prototype Variant Switcher */
+    .proto-switcher {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 100;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 7px 10px;
+      border-radius: 999px;
+      box-shadow: 0 12px 30px rgba(15, 23, 42, 0.34);
+      border: 1px solid #334155;
+      max-width: calc(100vw - 24px);
+    }
+    .proto-switcher button {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      border-radius: 999px;
+      width: 32px;
+      height: 32px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .proto-switcher button:hover { background: #334155; }
+    .proto-switcher-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 0 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .proto-switcher-hint {
+      font-size: 11px;
+      color: #94a3b8;
+      border-left: 1px solid #334155;
+      padding-left: 9px;
+      white-space: nowrap;
+    }
+    @media (max-width: 600px) {
+      .proto-switcher-hint { display: none; }
+    }
+
+    /* Revocation lock overlay */
+    .lock-screen {
+      padding: 20px 16px;
+      text-align: left;
+    }
+  </style>
+</head>
+<body>
+  <header class="harness-top" aria-label="Prototype harness controls">
+    <div class="harness-top-inner">
+      <div>
+        <div class="harness-badge">
+          <span class="pill">THROWAWAY PROTOTYPE</span>
+          <span>reri · Issue #18</span>
+        </div>
+        <div class="harness-title">Compare mobile PWA placement, wording, keyboard nav &amp; ARIA announcements across 3 offline/sync flows.</div>
+      </div>
+      <div class="flow-tabs" role="tablist" aria-label="Prototype scenarios">
+        <button class="flow-tab" role="tab" id="flow-tab-1" data-flow="1" aria-selected="true">1. Partial Deck → Offline</button>
+        <button class="flow-tab" role="tab" id="flow-tab-2" data-flow="2" aria-selected="false">2. Note Conflict + Sync</button>
+        <button class="flow-tab" role="tab" id="flow-tab-3" data-flow="3" aria-selected="false">3. Expiry &amp; Sign-out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left: Mobile PWA Viewport -->
+    <section aria-label="Mobile PWA preview">
+      <div class="phone-shell">
+        <div class="phone-statusbar" aria-hidden="true">
+          <span>9:41</span>
+          <span id="phone-net-indicator">5G · Online</span>
+        </div>
+        <div class="phone-screen" id="pwa-root">
+          <!-- Rendered dynamically by variant -->
+        </div>
+        <!-- Real ARIA live regions scoped to the mobile PWA -->
+        <div id="pwa-live-polite" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+        <div id="pwa-live-assertive" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+      </div>
+    </section>
+
+    <!-- Right: Simulation Controls, Live State & Accessibility Inspector -->
+    <aside class="inspector-col" aria-label="Prototype inspector and simulation controls">
+      <div class="panel">
+        <h2 id="variant-heading">Variant A — Ambient Bar &amp; Slide-Up Sheets</h2>
+        <p class="desc" id="variant-desc"></p>
+        <div class="sim-grid" aria-label="Environment simulation triggers">
+          <button class="btn btn-sm" id="sim-toggle-net">Go Offline</button>
+          <button class="btn btn-sm" id="sim-sync">Run Sync</button>
+          <button class="btn btn-sm" id="sim-expire">Expire Session</button>
+          <button class="btn btn-sm" id="sim-revoke">Confirm Revocation</button>
+          <button class="btn btn-sm" id="sim-unsaved">Simulate Unsaved Write</button>
+          <button class="btn btn-sm" id="sim-reset">Reset Current Flow</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Accessibility Inspector (Keyboard &amp; ARIA Live)</h2>
+        <p class="desc">Use <kbd>Tab</kbd>, <kbd>Shift+Tab</kbd>, <kbd>Enter</kbd>, and <kbd>Esc</kbd> inside the phone frame. Watch live region announcements and focus movement below.</p>
+        <div class="tiny" style="font-weight:700;text-transform:uppercase;">Active Focus</div>
+        <div class="focus-pill" id="focus-tracker">None yet — press Tab or click inside the phone</div>
+        <div class="row-between" style="margin-top:10px;">
+          <div class="tiny" style="font-weight:700;text-transform:uppercase;">ARIA Live Announcements</div>
+          <button class="btn btn-sm btn-ghost" id="clear-a11y-log">Clear</button>
+        </div>
+        <div class="a11y-log" id="a11y-log" aria-label="Captured ARIA live announcements"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Replica &amp; Queue State (In-Memory)</h2>
+        <div class="state-kv" id="state-panel"></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Floating Variant Switcher -->
+  <nav class="proto-switcher" aria-label="Prototype variant switcher">
+    <button id="prev-variant" type="button" aria-label="Previous variant">←</button>
+    <div class="proto-switcher-label" id="switcher-label">A (Ambient Bar &amp; Sheets)</div>
+    <button id="next-variant" type="button" aria-label="Next variant">→</button>
+    <span class="proto-switcher-hint">Keys: ← / →</span>
+  </nav>
+
+  <script>
+    (function () {
+      const VARIANTS = [
+        {
+          key: 'A',
+          name: 'Ambient Bar & Sheets',
+          desc: 'Calm contextual pattern: a single ambient status strip under the header, inline Deck readiness pills, and slide-up bottom sheets for media details, conflict diffs, and sign-out choices.'
+        },
+        {
+          key: 'B',
+          name: 'Sync Hub Tab & Ledger',
+          desc: 'Explicit audit pattern: a dedicated "Sync & Offline" bottom tab with a storage gauge and 3-bucket Pending Changes ledger (Needs resolution / Held / Synced), plus a full-screen Sign-out Preflight Checklist.'
+        },
+        {
+          key: 'C',
+          name: 'Home Triage Stack & Wizard',
+          desc: 'Zero-chrome-when-healthy pattern: a conditional Home Triage Stack, 2-part Notes/Media cards with inline 1-tap fixes, a merged-first Conflict Wizard, and a progressive-disclosure Sign-out drawer.'
+        }
+      ];
+
+      const FLOWS = {
+        1: {
+          title: 'Partially prepared Deck before going offline',
+          makeState: () => ({
+            flow: 1,
+            online: true,
+            session: 'active', // 'active' | 'expired' | 'revoked' | 'signed-out'
+            userEmail: 'alex@example.org',
+            instance: 'study.example.org',
+            mediaBudgetMiB: 250,
+            unsavedError: null,
+            activeTab: 'decks', // Variant B tabs: 'decks' | 'study' | 'sync' | 'user'
+            overlay: null, // { type: 'deck-sheet'|'conflict-sheet'|'signout-sheet'|'status-drawer'|'edit-note'|'study-preview'|'conflict-wizard'|'signout-preflight', ... }
+            studyDeckId: null,
+            editingDeckId: null,
+            discardConfirmed: false,
+            discardDisclosed: false,
+            mergedDraft: '',
+            decks: [
+              {
+                id: 'jp',
+                name: 'Japanese::Core 2k',
+                dueCount: 24,
+                prepared: true,
+                mediaDownloaded: 18,
+                mediaTotal: 24,
+                missingBudget: 4,
+                missingNewlyEligible: 2,
+                mediaMiB: 130,
+                notesOfflineEditable: true
+              },
+              {
+                id: 'anat',
+                name: 'Anatomy::Upper Limb',
+                dueCount: 9,
+                prepared: true,
+                mediaDownloaded: 12,
+                mediaTotal: 12,
+                missingBudget: 0,
+                missingNewlyEligible: 0,
+                mediaMiB: 64,
+                notesOfflineEditable: true
+              },
+              {
+                id: 'es',
+                name: 'Spanish::Verbs',
+                dueCount: 15,
+                prepared: false,
+                mediaDownloaded: 0,
+                mediaTotal: 9,
+                missingBudget: 0,
+                missingNewlyEligible: 0,
+                mediaMiB: 0,
+                notesOfflineEditable: true
+              },
+              {
+                id: 'hist',
+                name: 'History::Modern (inactive)',
+                dueCount: 0,
+                prepared: true,
+                mediaDownloaded: 14,
+                mediaTotal: 14,
+                missingBudget: 0,
+                missingNewlyEligible: 0,
+                mediaMiB: 48,
+                reclaimable: true,
+                notesOfflineEditable: true
+              }
+            ],
+            pending: [],
+            syncedRecent: [
+              { id: 's0', kind: 'Review', summary: 'Anatomy::Upper Limb · "Deltoid" rated Good', when: '8m ago' }
+            ]
+          })
+        },
+        2: {
+          title: 'Note edit conflicts while unrelated changes sync',
+          makeState: () => ({
+            flow: 2,
+            online: true,
+            session: 'active',
+            userEmail: 'alex@example.org',
+            instance: 'study.example.org',
+            mediaBudgetMiB: 250,
+            unsavedError: null,
+            activeTab: 'sync',
+            overlay: null,
+            studyDeckId: null,
+            editingDeckId: null,
+            discardConfirmed: false,
+            discardDisclosed: false,
+            mergedDraft: 'to eat; to dine (ichidan verb)',
+            decks: [
+              {
+                id: 'jp',
+                name: 'Japanese::Core 2k',
+                dueCount: 24,
+                prepared: true,
+                mediaDownloaded: 24,
+                mediaTotal: 24,
+                missingBudget: 0,
+                missingNewlyEligible: 0,
+                mediaMiB: 142,
+                notesOfflineEditable: true
+              },
+              {
+                id: 'anat',
+                name: 'Anatomy::Upper Limb',
+                dueCount: 8,
+                prepared: true,
+                mediaDownloaded: 12,
+                mediaTotal: 12,
+                missingBudget: 0,
+                missingNewlyEligible: 0,
+                mediaMiB: 64,
+                notesOfflineEditable: true
+              },
+              {
+                id: 'es',
+                name: 'Spanish::Verbs',
+                dueCount: 15,
+                prepared: false,
+                mediaDownloaded: 0,
+                mediaTotal: 9,
+                missingBudget: 0,
+                missingNewlyEligible: 0,
+                mediaMiB: 0,
+                notesOfflineEditable: true
+              }
+            ],
+            pending: [
+              {
+                id: 'p1',
+                status: 'conflict',
+                kind: 'Note edit',
+                deckName: 'Japanese::Core 2k',
+                noteTitle: '食べる',
+                field: 'Meaning',
+                serverValue: 'to eat (ichidan verb)',
+                serverMeta: 'Updated on Instance 22m ago (rev 14)',
+                localValue: 'to eat; to dine (v. ichidan)',
+                localMeta: 'Edited on this device 14m ago (base rev 13)',
+                summary: 'Edit Note "食べる" → Meaning field'
+              },
+              {
+                id: 'p2',
+                status: 'held',
+                blockedBy: 'p1',
+                kind: 'Note update',
+                deckName: 'Japanese::Core 2k',
+                noteTitle: '食べる',
+                summary: 'Update Note "食べる" → Add Tag jlpt::n5 + example note'
+              }
+            ],
+            syncedRecent: [
+              { id: 's1', kind: 'Review', summary: 'Anatomy::Upper Limb · "Brachial plexus" rated Good', when: 'Just synced' },
+              { id: 's2', kind: 'Note edit', summary: 'Spanish::Verbs · "hablar" added Tag verb::ar', when: 'Just synced' }
+            ]
+          })
+        },
+        3: {
+          title: 'Pending work at session expiry or explicit sign-out',
+          makeState: () => ({
+            flow: 3,
+            online: true,
+            session: 'expired',
+            userEmail: 'alex@example.org',
+            instance: 'study.example.org',
+            mediaBudgetMiB: 250,
+            unsavedError: null,
+            activeTab: 'user',
+            overlay: null,
+            studyDeckId: null,
+            editingDeckId: null,
+            discardConfirmed: false,
+            discardDisclosed: false,
+            mergedDraft: '',
+            decks: [
+              {
+                id: 'jp',
+                name: 'Japanese::Core 2k',
+                dueCount: 23,
+                prepared: true,
+                mediaDownloaded: 24,
+                mediaTotal: 24,
+                missingBudget: 0,
+                missingNewlyEligible: 0,
+                mediaMiB: 142,
+                notesOfflineEditable: true
+              },
+              {
+                id: 'anat',
+                name: 'Anatomy::Upper Limb',
+                dueCount: 7,
+                prepared: true,
+                mediaDownloaded: 12,
+                mediaTotal: 12,
+                missingBudget: 0,
+                missingNewlyEligible: 0,
+                mediaMiB: 64,
+                notesOfflineEditable: true
+              },
+              {
+                id: 'es',
+                name: 'Spanish::Verbs',
+                dueCount: 15,
+                prepared: false,
+                mediaDownloaded: 0,
+                mediaTotal: 9,
+                missingBudget: 0,
+                missingNewlyEligible: 0,
+                mediaMiB: 0,
+                notesOfflineEditable: true
+              }
+            ],
+            pending: [
+              { id: 'p10', status: 'queued', kind: 'Review', deckName: 'Anatomy::Upper Limb', summary: 'Card "Median nerve" rated Good' },
+              { id: 'p11', status: 'queued', kind: 'Review', deckName: 'Anatomy::Upper Limb', summary: 'Card "Ulnar nerve" rated Hard' },
+              { id: 'p12', status: 'queued', kind: 'Note edit', deckName: 'Japanese::Core 2k', summary: 'Edit Note "飲む" → Reading field' }
+            ],
+            syncedRecent: [
+              { id: 's10', kind: 'Review', summary: 'Japanese::Core 2k · "見る" rated Good', when: 'Yesterday' }
+            ]
+          })
+        }
+      };
+
+      // App state
+      function getInitialVariant() {
+        const params = new URLSearchParams(window.location.search);
+        const v = (params.get('variant') || 'A').toUpperCase();
+        return VARIANTS.some(x => x.key === v) ? v : 'A';
+      }
+
+      let currentVariant = getInitialVariant();
+      let state = FLOWS[1].makeState();
+      let a11yLog = [];
+      let lastTriggerElId = null;
+
+      // Helpers
+      function totalMediaUsedMiB() {
+        return state.decks.reduce((acc, d) => acc + d.mediaMiB, 0);
+      }
+      function conflicts() { return state.pending.filter(p => p.status === 'conflict'); }
+      function heldChanges() { return state.pending.filter(p => p.status === 'held'); }
+      function queuedChanges() { return state.pending.filter(p => p.status === 'queued'); }
+      function partialDecks() {
+        return state.decks.filter(d => d.prepared && d.mediaDownloaded < d.mediaTotal);
+      }
+
+      function announce(message, politeness = 'polite') {
+        const el = document.getElementById(politeness === 'assertive' ? 'pwa-live-assertive' : 'pwa-live-polite');
+        // Clear then set so repeated messages re-announce to screen readers
+        el.textContent = '';
+        setTimeout(() => { el.textContent = message; }, 20);
+        const now = new Date();
+        const ts = now.toTimeString().slice(0, 8);
+        a11yLog.unshift({ ts, politeness, variant: currentVariant, flow: state.flow, message });
+        if (a11yLog.length > 30) a11yLog.pop();
+        renderA11yLog();
+      }
+
+      function setVariant(key) {
+        currentVariant = key;
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set('variant', key);
+          window.history.replaceState({}, '', url);
+        } catch (_) { /* ignore on restricted file:// origins */ }
+        // Keep overlay coherent when switching variants
+        if (state.overlay && !['deck-sheet', 'edit-note', 'study-preview'].includes(state.overlay.type)) {
+          state.overlay = null;
+        }
+        render();
+        const meta = VARIANTS.find(v => v.key === key);
+        announce(`Switched preview to Variant ${key}: ${meta.name}.`, 'polite');
+      }
+
+      function loadFlow(flowNum) {
+        state = FLOWS[flowNum].makeState();
+        document.querySelectorAll('.flow-tab').forEach(btn => {
+          btn.setAttribute('aria-selected', String(Number(btn.dataset.flow) === flowNum));
+        });
+        render();
+        if (flowNum === 1) {
+          announce('Flow 1 loaded: Japanese::Core 2k is partially prepared with 18 of 24 media assets downloaded for the next 7 Study Days.', 'polite');
+        } else if (flowNum === 2) {
+          announce('Flow 2 loaded: 2 unrelated changes synced to the Instance. 1 Note edit conflicts and holds 1 dependent change.', 'polite');
+        } else if (flowNum === 3) {
+          announce('Flow 3 loaded: Session expired. 3 Pending Changes remain saved on this device. Sign in as alex@example.org to sync.', 'polite');
+        }
+      }
+
+      // Domain actions
+      function actionReclaimAndFinish(deckId) {
+        const hist = state.decks.find(d => d.reclaimable && d.mediaMiB > 0);
+        const target = state.decks.find(d => d.id === deckId);
+        if (!target) return;
+        if (!state.online) {
+          announce('Cannot download missing media while offline. Notes remain editable on this device.', 'polite');
+          return;
+        }
+        let reclaimedText = '';
+        if (hist) {
+          const freed = hist.mediaMiB;
+          hist.mediaMiB = 0;
+          hist.mediaDownloaded = 0;
+          hist.prepared = false;
+          reclaimedText = `Reclaimed ${freed} MiB from ${hist.name}. `;
+        }
+        target.mediaDownloaded = target.mediaTotal;
+        target.missingBudget = 0;
+        target.missingNewlyEligible = 0;
+        target.mediaMiB += 18;
+        state.unsavedError = null;
+        render();
+        announce(`${reclaimedText}${target.name} is now ready offline for the next 7 Study Days (${target.mediaTotal} of ${target.mediaTotal} media assets downloaded).`, 'polite');
+      }
+
+      function actionIncreaseBudgetAndFinish(deckId) {
+        if (!state.online) {
+          announce('Cannot download missing media while offline.', 'polite');
+          return;
+        }
+        state.mediaBudgetMiB = 350;
+        const target = state.decks.find(d => d.id === deckId);
+        if (target) {
+          target.mediaDownloaded = target.mediaTotal;
+          target.missingBudget = 0;
+          target.missingNewlyEligible = 0;
+          target.mediaMiB += 18;
+        }
+        render();
+        announce(`Study media budget raised to 350 MiB. ${target.name} finished downloading all ${target.mediaTotal} media assets for the next 7 Study Days.`, 'polite');
+      }
+
+      function actionSaveNoteEdit(deckId, text) {
+        if (state.session === 'revoked') {
+          announce('Collection is locked because access was revoked. Local edits are disabled until access is restored.', 'assertive');
+          return;
+        }
+        const deck = state.decks.find(d => d.id === deckId);
+        const id = 'p' + Math.floor(Math.random() * 900 + 100);
+        const summary = `Edit Note in ${deck ? deck.name : 'Collection'}: "${text.trim() || 'Updated field'}"`;
+        if (state.online && state.session === 'active') {
+          state.syncedRecent.unshift({ id, kind: 'Note edit', summary, when: 'Just synced' });
+          state.overlay = null;
+          render();
+          announce(`Saved and synced to Instance: ${summary}.`, 'polite');
+        } else {
+          state.pending.push({ id, status: 'queued', kind: 'Note edit', deckName: deck?.name || '', summary });
+          state.overlay = null;
+          render();
+          announce(`Saved on this device (not yet synced): ${summary}.`, 'polite');
+        }
+      }
+
+      function actionRunSync() {
+        if (state.session === 'signed-out') return;
+        if (state.session === 'revoked') {
+          announce('Sync blocked: access for alex@example.org was revoked on the Instance.', 'assertive');
+          return;
+        }
+        if (!state.online) {
+          announce('Offline — Pending Changes stay saved on this device until you reconnect.', 'polite');
+          return;
+        }
+        if (state.session === 'expired') {
+          announce('Session expired — sign in as alex@example.org to sync Pending Changes.', 'polite');
+          return;
+        }
+        const queued = queuedChanges();
+        if (queued.length === 0 && conflicts().length === 0) {
+          announce('Everything is already synced with study.example.org.', 'polite');
+          return;
+        }
+        if (queued.length > 0) {
+          const syncedCount = queued.length;
+          queued.forEach(item => {
+            state.syncedRecent.unshift({ id: item.id, kind: item.kind, summary: `${item.deckName ? item.deckName + ' · ' : ''}${item.summary}`, when: 'Just synced' });
+          });
+          state.pending = state.pending.filter(p => p.status !== 'queued');
+          render();
+          const cCount = conflicts().length;
+          if (cCount > 0) {
+            announce(`${syncedCount} unrelated change${syncedCount > 1 ? 's' : ''} synced. ${cCount} conflict still needs resolution.`, 'polite');
+          } else {
+            announce(`All ${syncedCount} Pending Change${syncedCount > 1 ? 's' : ''} synced to study.example.org.`, 'polite');
+          }
+        } else if (conflicts().length > 0) {
+          announce(`1 conflict still needs resolution before its held dependent change can sync.`, 'polite');
+        }
+      }
+
+      function actionResolveConflict(conflictId, choice, mergedText) {
+        const c = state.pending.find(p => p.id === conflictId);
+        if (!c) return;
+        const dependents = state.pending.filter(p => p.blockedBy === conflictId);
+        const choiceLabel = choice === 'server'
+          ? `Kept Instance value ("${c.serverValue}")`
+          : choice === 'local'
+            ? `Applied device value ("${c.localValue}")`
+            : `Saved merged value ("${(mergedText || '').trim() || c.serverValue}")`;
+
+        // Remove conflict
+        state.pending = state.pending.filter(p => p.id !== conflictId);
+        // Unblock dependents
+        dependents.forEach(d => {
+          d.status = 'queued';
+          delete d.blockedBy;
+        });
+
+        if (state.online && state.session === 'active') {
+          state.syncedRecent.unshift({
+            id: c.id,
+            kind: 'Conflict resolved',
+            summary: `${c.deckName} · "${c.noteTitle}" — ${choiceLabel}`,
+            when: 'Just synced'
+          });
+          dependents.forEach(d => {
+            state.syncedRecent.unshift({
+              id: d.id,
+              kind: d.kind,
+              summary: `${d.deckName} · ${d.summary} (unblocked)`,
+              when: 'Just synced'
+            });
+          });
+          state.pending = state.pending.filter(p => !dependents.some(d => d.id === p.id));
+          state.overlay = null;
+          render();
+          announce(`Conflict resolved (${choiceLabel}). ${dependents.length} held dependent change unblocked and synced to Instance.`, 'polite');
+        } else {
+          // Offline resolution stays queued on device
+          state.pending.unshift({
+            id: c.id + '-res',
+            status: 'queued',
+            kind: 'Conflict resolution',
+            deckName: c.deckName,
+            summary: `"${c.noteTitle}" — ${choiceLabel}`
+          });
+          state.overlay = null;
+          render();
+          announce(`Conflict resolution saved on this device (${choiceLabel}). Will sync with ${dependents.length} unblocked change once online.`, 'polite');
+        }
+      }
+
+      function actionSignInSameUser() {
+        const wasRevoked = state.session === 'revoked';
+        state.session = 'active';
+        render();
+        if (state.online && queuedChanges().length > 0) {
+          actionRunSync();
+        } else {
+          announce(
+            wasRevoked
+              ? 'Access restored for alex@example.org. Local Collection unlocked.'
+              : 'Signed back in as alex@example.org. Local Pending Changes are ready to sync.',
+            'polite'
+          );
+        }
+      }
+
+      function actionSyncAndSignOut() {
+        if (!state.online) {
+          announce('Cannot sync while offline. Connect to sync first, cancel to keep work on this device, or explicitly discard Pending Changes.', 'assertive');
+          return;
+        }
+        if (state.session === 'expired') {
+          state.session = 'active';
+        }
+        const count = state.pending.length;
+        state.pending.forEach(p => {
+          state.syncedRecent.unshift({ id: p.id, kind: p.kind, summary: p.summary, when: 'Synced before sign-out' });
+        });
+        state.pending = [];
+        state.session = 'signed-out';
+        state.overlay = null;
+        state.discardConfirmed = false;
+        state.discardDisclosed = false;
+        render();
+        announce(`Synced ${count} Pending Change${count === 1 ? '' : 's'}, cleared local Collection data, and signed out cleanly.`, 'polite');
+      }
+
+      function actionDiscardAndSignOut() {
+        const count = state.pending.length;
+        state.pending = [];
+        state.session = 'signed-out';
+        state.overlay = null;
+        state.discardConfirmed = false;
+        state.discardDisclosed = false;
+        render();
+        announce(`Discarded ${count} unsynced Pending Change${count === 1 ? '' : 's'}, cleared local Collection data on this device, and signed out.`, 'assertive');
+      }
+
+      function actionCancelSignOut() {
+        state.overlay = null;
+        state.discardConfirmed = false;
+        state.discardDisclosed = false;
+        render();
+        announce('Sign-out cancelled. You remain signed in and all Pending Changes stay saved on this device.', 'polite');
+        restoreFocus();
+      }
+
+      function openOverlay(overlayObj, triggerEl) {
+        if (triggerEl && triggerEl.id) lastTriggerElId = triggerEl.id;
+        state.overlay = overlayObj;
+        state.discardConfirmed = false;
+        state.discardDisclosed = false;
+        render();
+        focusDialog();
+      }
+
+      function closeOverlay() {
+        state.overlay = null;
+        state.discardConfirmed = false;
+        state.discardDisclosed = false;
+        render();
+        restoreFocus();
+      }
+
+      function focusDialog() {
+        setTimeout(() => {
+          const dlg = document.querySelector('#pwa-root [role="dialog"]');
+          if (!dlg) return;
+          const focusable = dlg.querySelector('button, [href], input, textarea, select, [tabindex]:not([tabindex="-1"])');
+          if (focusable) focusable.focus();
+          else dlg.focus();
+        }, 0);
+      }
+
+      function restoreFocus() {
+        if (!lastTriggerElId) return;
+        setTimeout(() => {
+          const el = document.getElementById(lastTriggerElId);
+          if (el) el.focus();
+        }, 0);
+      }
+
+      // Utility to escape HTML
+      function esc(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      // ============================================================
+      // VARIANT A — Ambient Top Bar + Inline Deck Status + Slide-Up Sheets
+      // ============================================================
+      function renderVariantA() {
+        if (state.session === 'signed-out') return renderSignedOutScreen('A');
+        if (state.session === 'revoked') return renderRevokedScreen('A');
+
+        const cList = conflicts();
+        const qList = queuedChanges();
+        const hList = heldChanges();
+        const pendingTotal = state.pending.length;
+
+        // Top ambient strip state
+        let stripClass = 'ok';
+        let stripText = 'Synced · All changes backed up to Instance';
+        let stripBtn = '';
+        if (state.unsavedError) {
+          stripClass = 'danger';
+          stripText = 'Unsaved change · Device storage full';
+          stripBtn = `<button class="btn btn-sm btn-danger" id="va-reclaim-err" data-action="reclaim-deck" data-deck="jp">Free space</button>`;
+        } else if (cList.length > 0) {
+          stripClass = 'danger';
+          stripText = `${cList.length} conflict needs review · ${state.syncedRecent.length} other changes synced`;
+          stripBtn = `<button class="btn btn-sm btn-danger" id="va-open-conflict" data-action="open-conflict">Resolve</button>`;
+        } else if (state.session === 'expired') {
+          stripClass = 'warn';
+          stripText = `Session expired · ${pendingTotal} saved on this device`;
+          stripBtn = `<button class="btn btn-sm btn-primary" id="va-signin" data-action="signin">Sign in</button>`;
+        } else if (!state.online) {
+          stripClass = 'warn';
+          stripText = pendingTotal > 0
+            ? `Offline · ${pendingTotal} saved on this device (not synced)`
+            : `Offline · Notes editable on this device`;
+        } else if (pendingTotal > 0) {
+          stripClass = 'warn';
+          stripText = `${pendingTotal} saved on this device · Waiting to sync`;
+          stripBtn = `<button class="btn btn-sm btn-primary" id="va-sync-now" data-action="sync">Sync now</button>`;
+        }
+
+        const decksHtml = state.decks.map(d => {
+          const isPartial = d.prepared && d.mediaDownloaded < d.mediaTotal;
+          const isReady = d.prepared && d.mediaDownloaded === d.mediaTotal;
+          const pct = d.mediaTotal > 0 ? Math.round((d.mediaDownloaded / d.mediaTotal) * 100) : 0;
+          let pill = '';
+          if (isReady) {
+            pill = `<button class="chip chip-ok" id="va-deck-chip-${d.id}" data-action="open-deck-sheet" data-deck="${d.id}" aria-label="${esc(d.name)} offline status: Ready for 7 Study Days">● Ready 7d</button>`;
+          } else if (isPartial) {
+            pill = `<button class="chip chip-warn" id="va-deck-chip-${d.id}" data-action="open-deck-sheet" data-deck="${d.id}" aria-label="${esc(d.name)} offline status: Partial, ${d.mediaDownloaded} of ${d.mediaTotal} media downloaded">◐ ${d.mediaDownloaded}/${d.mediaTotal} media · 7d</button>`;
+          } else {
+            pill = `<button class="chip chip-neutral" id="va-deck-chip-${d.id}" data-action="open-deck-sheet" data-deck="${d.id}" aria-label="${esc(d.name)} offline status: Notes offline, media not prepared">Notes only</button>`;
+          }
+          return `
+            <div class="card">
+              <div class="row-between">
+                <strong style="font-size:13.5px;">${esc(d.name)}</strong>
+                ${pill}
+              </div>
+              <div class="row-between" style="margin-top:6px;">
+                <span class="muted">${d.dueCount} due</span>
+                <div class="row-wrap">
+                  <button class="btn btn-sm" id="va-edit-${d.id}" data-action="open-edit-note" data-deck="${d.id}">Edit Note</button>
+                  <button class="btn btn-sm btn-primary" id="va-study-${d.id}" data-action="open-study" data-deck="${d.id}">Study</button>
+                </div>
+              </div>
+              ${isPartial ? `
+                <div class="progress-track" aria-hidden="true"><div class="progress-fill warn" style="width:${pct}%"></div></div>
+                <div class="tiny" style="margin-top:5px;">
+                  ${d.missingBudget} paused (250 MiB budget full) · ${d.missingNewlyEligible} newly eligible Card media missing. Notes remain editable offline.
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }).join('');
+
+        const pendingInline = pendingTotal > 0 ? `
+          <div class="section-label">Saved on this device (${pendingTotal})</div>
+          <div class="card ${cList.length ? 'card-danger' : 'card-warn'}">
+            ${state.pending.map(p => `
+              <div class="row-between" style="padding:5px 0; border-bottom:1px solid rgba(0,0,0,0.06);">
+                <div class="small">
+                  <strong>${esc(p.kind)}</strong>: ${esc(p.summary)}
+                  <div class="tiny">${p.status === 'conflict' ? 'Needs conflict resolution before syncing' : p.status === 'held' ? 'Held behind conflicting Note edit above' : 'Saved on this device only — not yet backed up'}</div>
+                </div>
+                ${p.status === 'conflict' ? `<button class="btn btn-sm btn-danger" id="va-inline-resolve" data-action="open-conflict">Resolve</button>` : `<span class="chip ${p.status === 'held' ? 'chip-held' : 'chip-warn'}">${p.status === 'held' ? 'Held' : 'On device'}</span>`}
+              </div>
+            `).join('')}
+          </div>
+        ` : '';
+
+        const syncedFooter = `
+          <div class="section-label">Recently synced to Instance</div>
+          <div class="card">
+            ${state.syncedRecent.slice(0, 3).map(s => `
+              <div class="row-between" style="padding:4px 0;">
+                <span class="small">✓ ${esc(s.summary)}</span>
+                <span class="tiny">${esc(s.when)}</span>
+              </div>
+            `).join('')}
+          </div>
+        `;
+
+        return `
+          <header class="pwa-header">
+            <div class="pwa-brand">
+              <span class="pwa-logo">reri</span>
+              <span class="pwa-instance">${esc(state.instance)}</span>
+            </div>
+            <button class="btn btn-sm" id="va-signout-btn" data-action="open-signout">Sign out</button>
+          </header>
+          <div class="ambient-strip ${stripClass}" role="region" aria-label="Sync and session status">
+            <span>${esc(stripText)}</span>
+            ${stripBtn}
+          </div>
+          <main class="pwa-body" aria-label="Decks and local sync status">
+            ${state.session === 'expired' ? `
+              <div class="card card-warn">
+                <strong class="small">Session expired — offline work is safe</strong>
+                <p class="muted" style="margin:4px 0 8px;">Your Collection and ${pendingTotal} Pending Changes stay saved on this device. You can keep studying or editing now, and sign in as <strong>${esc(state.userEmail)}</strong> whenever you want to sync.</p>
+                <div class="row-wrap">
+                  <button class="btn btn-sm btn-primary" id="va-card-signin" data-action="signin">Sign in as ${esc(state.userEmail)}</button>
+                  <button class="btn btn-sm" id="va-card-signout" data-action="open-signout">Sign out…</button>
+                </div>
+              </div>
+            ` : ''}
+            <div class="section-label">Decks · Full Collection stored offline</div>
+            ${decksHtml}
+            ${pendingInline}
+            ${syncedFooter}
+          </main>
+          ${renderOverlayA()}
+        `;
+      }
+
+      function renderOverlayA() {
+        if (!state.overlay) return '';
+        if (state.overlay.type === 'deck-sheet') {
+          const d = state.decks.find(x => x.id === state.overlay.deckId);
+          const used = totalMediaUsedMiB();
+          const hasReclaim = state.decks.some(x => x.reclaimable && x.mediaMiB > 0);
+          return `
+            <div class="overlay-backdrop" data-action="backdrop-close">
+              <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1">
+                <div class="sheet-handle" aria-hidden="true"></div>
+                <div class="row-between">
+                  <h3 id="sheet-title" style="margin:0;font-size:15px;">Offline readiness · ${esc(d.name)}</h3>
+                  <button class="btn btn-sm btn-ghost" data-action="close-overlay" aria-label="Close offline readiness sheet">✕</button>
+                </div>
+                <p class="muted" style="margin:6px 0 10px;">
+                  <strong>Notes &amp; Scheduling:</strong> Ready offline (full Collection is replicated on this device).<br/>
+                  <strong>Study Media (next 7 Study Days):</strong> ${d.prepared ? `${d.mediaDownloaded} of ${d.mediaTotal} Media Assets downloaded (${d.mediaMiB} MiB).` : `Not prepared (0 of ${d.mediaTotal} Media Assets downloaded).`}
+                </p>
+                ${d.prepared && d.mediaDownloaded < d.mediaTotal ? `
+                  <div class="card card-warn">
+                    <div class="small"><strong>Why it's incomplete:</strong></div>
+                    <ul class="small" style="margin:4px 0 0 16px;padding:0;">
+                      <li>${d.missingBudget} Media Assets paused — downloaded media is at <strong>${used} / ${state.mediaBudgetMiB} MiB</strong>.</li>
+                      <li>${d.missingNewlyEligible} Media Assets belong to newly eligible Cards since you last prepared this Deck.</li>
+                    </ul>
+                  </div>
+                  <div class="row-wrap" style="margin-top:8px;">
+                    ${hasReclaim ? `<button class="btn btn-primary btn-full" data-action="reclaim-deck" data-deck="${d.id}" ${!state.online ? 'disabled' : ''}>Reclaim 48 MiB from History &amp; download 6 missing</button>` : ''}
+                    <button class="btn btn-full" data-action="increase-budget" data-deck="${d.id}" ${!state.online ? 'disabled' : ''}>Raise media budget to 350 MiB &amp; finish</button>
+                  </div>
+                  ${!state.online ? `<p class="tiny" style="margin-top:6px;">You are offline. Cards with missing media will show a placeholder until you reconnect; text and Note edits still work.</p>` : ''}
+                ` : `
+                  <div class="card card-ok">
+                    <div class="small">${d.prepared ? 'All Media Assets for the next 7 Study Days are on this device.' : 'Notes in this Deck can be searched and edited offline anytime. Prepare this Deck while online to also cache study audio/images.'}</div>
+                  </div>
+                `}
+                <div class="tiny" style="margin-top:10px;">Browser media budget: ${used} / ${state.mediaBudgetMiB} MiB · Pending Changes are never pruned to make room.</div>
+              </div>
+            </div>
+          `;
+        }
+        if (state.overlay.type === 'conflict-sheet') {
+          const c = conflicts()[0];
+          const held = heldChanges();
+          if (!c) return '';
+          return `
+            <div class="overlay-backdrop" data-action="backdrop-close">
+              <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="conflict-title" tabindex="-1">
+                <div class="sheet-handle" aria-hidden="true"></div>
+                <div class="row-between">
+                  <h3 id="conflict-title" style="margin:0;font-size:15px;">Resolve Note conflict</h3>
+                  <button class="btn btn-sm btn-ghost" data-action="close-overlay" aria-label="Close conflict sheet">✕</button>
+                </div>
+                <p class="muted" style="margin:6px 0;">
+                  <strong>${esc(c.deckName)}</strong> · Note <strong>${esc(c.noteTitle)}</strong> (${esc(c.field)} field).<br/>
+                  Your ${state.syncedRecent.length} unrelated changes already synced cleanly.
+                </p>
+                <div class="diff-box server">
+                  <div class="diff-label">Current Instance value · ${esc(c.serverMeta)}</div>
+                  <div class="diff-val">${esc(c.serverValue)}</div>
+                </div>
+                <div class="diff-box local">
+                  <div class="diff-label">What this device attempted · ${esc(c.localMeta)}</div>
+                  <div class="diff-val">${esc(c.localValue)}</div>
+                </div>
+                ${held.length ? `
+                  <div class="card card-held" style="margin-top:8px;">
+                    <div class="small"><strong>Held behind this conflict (${held.length}):</strong> ${esc(held[0].summary)}</div>
+                    <div class="tiny">Will unblock and sync automatically once you resolve above.</div>
+                  </div>
+                ` : ''}
+                <div style="display:flex;flex-direction:column;gap:7px;margin-top:10px;">
+                  <button class="btn btn-primary btn-full" data-action="resolve-conflict" data-id="${c.id}" data-choice="server">Keep Instance value</button>
+                  <button class="btn btn-full" data-action="resolve-conflict" data-id="${c.id}" data-choice="local">Apply my device edit</button>
+                  <label class="tiny" for="va-merge-input" style="margin-top:4px;font-weight:700;">Or save a merged value:</label>
+                  <input type="text" id="va-merge-input" value="${esc(state.mergedDraft || c.localValue)}" />
+                  <button class="btn btn-full" data-action="resolve-conflict" data-id="${c.id}" data-choice="merged" data-input="va-merge-input">Save merged value &amp; unblock</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+        if (state.overlay.type === 'signout-sheet') {
+          const pCount = state.pending.length;
+          return `
+            <div class="overlay-backdrop" data-action="backdrop-close">
+              <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="signout-title" tabindex="-1">
+                <div class="sheet-handle" aria-hidden="true"></div>
+                <div class="row-between">
+                  <h3 id="signout-title" style="margin:0;font-size:15px;">Sign out of ${esc(state.userEmail)}?</h3>
+                  <button class="btn btn-sm btn-ghost" data-action="close-overlay" aria-label="Close sign-out sheet">✕</button>
+                </div>
+                ${pCount > 0 ? `
+                  <div class="card card-warn" style="margin-top:8px;">
+                    <strong class="small">${pCount} Pending Changes are saved only on this device</strong>
+                    <p class="muted" style="margin:4px 0 0;">Signing out removes local Collection data from this browser. Sync first or explicitly discard these changes.</p>
+                  </div>
+                  <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;">
+                    <button class="btn btn-primary btn-full" data-action="sync-and-signout" ${!state.online ? 'disabled' : ''}>
+                      ${state.online ? `Sync ${pCount} changes, then sign out` : `Sync & sign out (unavailable offline)`}
+                    </button>
+                    <button class="btn btn-full" data-action="cancel-signout">Cancel — keep me signed in &amp; keep local data</button>
+                    <label class="small" style="display:flex;align-items:flex-start;gap:8px;margin-top:6px;padding:8px;border-radius:8px;background:var(--danger-soft);border:1px solid var(--danger-border);">
+                      <input type="checkbox" id="va-discard-check" data-action="toggle-discard-confirm" ${state.discardConfirmed ? 'checked' : ''} style="margin-top:3px;" />
+                      <span>I understand ${pCount} unsynced changes on this device will be permanently lost.</span>
+                    </label>
+                    <button class="btn btn-danger btn-full" data-action="discard-and-signout" ${!state.discardConfirmed ? 'disabled' : ''}>Discard ${pCount} changes &amp; sign out</button>
+                  </div>
+                ` : `
+                  <p class="muted" style="margin:8px 0 12px;">All changes are synced to the Instance. Signing out will clear the local Collection copy on this device.</p>
+                  <div class="row-wrap">
+                    <button class="btn btn-primary btn-full" data-action="sync-and-signout">Clear local copy &amp; sign out</button>
+                    <button class="btn btn-full" data-action="cancel-signout">Cancel</button>
+                  </div>
+                `}
+              </div>
+            </div>
+          `;
+        }
+        return renderCommonMiniOverlays();
+      }
+
+      // ============================================================
+      // VARIANT B — Dedicated Sync & Offline Hub Tab + Explicit Queue Ledger
+      // ============================================================
+      function renderVariantB() {
+        if (state.session === 'signed-out') return renderSignedOutScreen('B');
+        if (state.session === 'revoked') return renderRevokedScreen('B');
+
+        // Full-screen Sign-out Preflight Checklist (no modal!)
+        if (state.overlay && state.overlay.type === 'signout-preflight') {
+          const pCount = state.pending.length;
+          return `
+            <header class="pwa-header">
+              <button class="btn btn-sm" id="vb-preflight-back" data-action="cancel-signout">← Cancel</button>
+              <strong style="font-size:14px;">Sign-out Preflight</strong>
+              <span class="tiny">Step 1/1</span>
+            </header>
+            <main class="pwa-body white" aria-label="Sign-out preflight checklist">
+              <div class="card ${pCount > 0 ? 'card-warn' : 'card-ok'}">
+                <strong class="small">${pCount > 0 ? `${pCount} Pending Changes not verified on Instance` : '0 Pending Changes — safe to clear device'}</strong>
+                <p class="muted" style="margin:4px 0 0;">Explicit sign-out wipes the IndexedDB Collection replica on this browser so another User cannot read or upload your data.</p>
+              </div>
+              ${pCount > 0 ? `
+                <div class="section-label">Changes currently only on this device</div>
+                <div class="card">
+                  ${state.pending.map(p => `
+                    <div style="padding:6px 0;border-bottom:1px solid var(--border);">
+                      <div class="small"><strong>${esc(p.kind)}</strong> · ${esc(p.summary)}</div>
+                      <div class="tiny">Status: Saved on device · Not synced</div>
+                    </div>
+                  `).join('')}
+                </div>
+                <div class="section-label">Choose how to proceed</div>
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  <button class="btn btn-primary btn-full" data-action="sync-and-signout" ${!state.online ? 'disabled' : ''}>
+                    ${state.online ? `1. ${state.session === 'expired' ? 'Sign in, sync' : 'Sync'} ${pCount} Pending Changes &amp; sign out` : '1. Sync first (requires connection)'}
+                  </button>
+                  <button class="btn btn-full" data-action="cancel-signout">2. Cancel sign-out (keep User &amp; local data intact)</button>
+                  <div class="card card-danger" style="margin-top:4px;">
+                    <label class="small" style="display:flex;gap:8px;align-items:flex-start;">
+                      <input type="checkbox" data-action="toggle-discard-confirm" ${state.discardConfirmed ? 'checked' : ''} style="margin-top:3px;" />
+                      <span><strong>3. Discard without syncing:</strong> Permanently delete these ${pCount} Pending Changes and wipe local Collection data.</span>
+                    </label>
+                    <button class="btn btn-danger btn-full" style="margin-top:8px;" data-action="discard-and-signout" ${!state.discardConfirmed ? 'disabled' : ''}>Discard ${pCount} Pending Changes &amp; sign out</button>
+                  </div>
+                </div>
+              ` : `
+                <button class="btn btn-primary btn-full" data-action="sync-and-signout">Clear local Collection &amp; sign out</button>
+              `}
+            </main>
+          `;
+        }
+
+        const cList = conflicts();
+        const hList = heldChanges();
+        const qList = queuedChanges();
+        const pTotal = state.pending.length;
+        const used = totalMediaUsedMiB();
+        const budgetPct = Math.min(100, Math.round((used / state.mediaBudgetMiB) * 100));
+        const syncBadgeCount = pTotal + (partialDecks().length > 0 ? 1 : 0);
+
+        let bodyHtml = '';
+        if (state.activeTab === 'decks') {
+          bodyHtml = `
+            ${state.unsavedError ? `<div class="card card-danger row-between"><span class="small"><strong>Unsaved local write</strong> · Storage full</span><button class="btn btn-sm btn-danger" data-action="switch-tab" data-tab="sync">Open Sync Hub</button></div>` : ''}
+            ${cList.length ? `<div class="card card-danger row-between"><span class="small"><strong>${cList.length} sync conflict</strong> · ${state.syncedRecent.length} unrelated synced</span><button class="btn btn-sm btn-danger" data-action="switch-tab" data-tab="sync">Resolve</button></div>` : ''}
+            ${state.session === 'expired' ? `<div class="card card-warn row-between"><span class="small"><strong>Session expired</strong> · Offline work intact</span><button class="btn btn-sm btn-primary" data-action="signin">Sign in</button></div>` : ''}
+            <div class="section-label">Decks · Clean list (inspect readiness in Sync tab)</div>
+            ${state.decks.map(d => {
+              const glyph = d.prepared
+                ? (d.mediaDownloaded === d.mediaTotal ? '✓ 7d' : `◐ ${d.mediaDownloaded}/${d.mediaTotal}`)
+                : 'Notes';
+              const gClass = d.prepared
+                ? (d.mediaDownloaded === d.mediaTotal ? 'chip-ok' : 'chip-warn')
+                : 'chip-neutral';
+              return `
+                <div class="card">
+                  <div class="row-between">
+                    <div>
+                      <strong style="font-size:13.5px;">${esc(d.name)}</strong>
+                      <div class="tiny">${d.dueCount} due · Notes editable offline</div>
+                    </div>
+                    <button class="chip ${gClass}" data-action="switch-tab" data-tab="sync" aria-label="Open Sync Hub for ${esc(d.name)} (${glyph})">${glyph}</button>
+                  </div>
+                  <div class="row-wrap" style="margin-top:8px;">
+                    <button class="btn btn-sm" id="vb-edit-${d.id}" data-action="open-edit-note" data-deck="${d.id}">Edit Note</button>
+                    <button class="btn btn-sm btn-primary" id="vb-study-${d.id}" data-action="open-study" data-deck="${d.id}">Study</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          `;
+        } else if (state.activeTab === 'sync') {
+          const hasReclaim = state.decks.some(x => x.reclaimable && x.mediaMiB > 0);
+          bodyHtml = `
+            <div class="card ${cList.length ? 'card-danger' : pTotal ? 'card-warn' : 'card-ok'}">
+              <div class="row-between">
+                <div>
+                  <strong class="small">${state.online ? (state.session === 'expired' ? 'Sync paused (session expired)' : cList.length ? 'Sync partial — 1 conflict needs action' : pTotal ? `${pTotal} Pending Changes on device` : 'Replica & Instance in sync') : 'Offline — saving locally to device'}</strong>
+                  <div class="tiny">Collection replica: Ready · Pending Changes: ${pTotal} · Verified on Instance: ${state.syncedRecent.length}</div>
+                </div>
+                <button class="btn btn-sm btn-primary" data-action="sync" ${!state.online || state.session === 'expired' ? 'disabled' : ''}>Sync</button>
+              </div>
+            </div>
+
+            <div class="section-label">1. Needs resolution (${cList.length})</div>
+            ${cList.length ? cList.map(c => `
+              <div class="card card-danger">
+                <div class="small"><strong>${esc(c.deckName)}</strong> · Note <strong>${esc(c.noteTitle)}</strong> (${esc(c.field)})</div>
+                <div class="diff-box server">
+                  <div class="diff-label">Current Instance · ${esc(c.serverMeta)}</div>
+                  <div class="diff-val">${esc(c.serverValue)}</div>
+                </div>
+                <div class="diff-box local">
+                  <div class="diff-label">Attempted on device · ${esc(c.localMeta)}</div>
+                  <div class="diff-val">${esc(c.localValue)}</div>
+                </div>
+                <div class="row-wrap" style="margin-top:8px;">
+                  <button class="btn btn-sm btn-primary" data-action="resolve-conflict" data-id="${c.id}" data-choice="server">Keep Instance</button>
+                  <button class="btn btn-sm" data-action="resolve-conflict" data-id="${c.id}" data-choice="local">Apply mine</button>
+                </div>
+                <div style="margin-top:7px;display:flex;gap:6px;">
+                  <input type="text" id="vb-merge-${c.id}" aria-label="Merged Meaning value" value="${esc(state.mergedDraft || c.localValue)}" />
+                  <button class="btn btn-sm" data-action="resolve-conflict" data-id="${c.id}" data-choice="merged" data-input="vb-merge-${c.id}">Save</button>
+                </div>
+              </div>
+            `).join('') : `<div class="card tiny">No conflicts.</div>`}
+
+            <div class="section-label">2. Held / Queued on device (${hList.length + qList.length})</div>
+            ${(hList.length + qList.length) ? [...hList, ...qList].map(p => `
+              <div class="card ${p.status === 'held' ? 'card-held' : 'card-warn'}">
+                <div class="row-between">
+                  <strong class="small">${esc(p.kind)}</strong>
+                  <span class="chip ${p.status === 'held' ? 'chip-held' : 'chip-warn'}">${p.status === 'held' ? 'Held on conflict' : 'On device only'}</span>
+                </div>
+                <div class="small" style="margin-top:4px;">${esc(p.summary)}</div>
+              </div>
+            `).join('') : `<div class="card tiny">Queue empty — no unacknowledged local changes.</div>`}
+
+            <div class="section-label">3. Verified on Instance (${state.syncedRecent.length})</div>
+            <div class="card">
+              ${state.syncedRecent.map(s => `
+                <div class="row-between" style="padding:4px 0;border-bottom:1px solid #f1f5f9;">
+                  <span class="small">✓ ${esc(s.summary)}</span>
+                  <span class="tiny">${esc(s.when)}</span>
+                </div>
+              `).join('')}
+            </div>
+
+            <div class="section-label">Offline Media Readiness (Next 7 Study Days)</div>
+            <div class="card">
+              <div class="row-between">
+                <strong class="small">Downloaded Media Budget</strong>
+                <span class="small"><strong>${used} / ${state.mediaBudgetMiB} MiB</strong></span>
+              </div>
+              <div class="progress-track"><div class="progress-fill ${budgetPct > 90 ? 'warn' : 'ok'}" style="width:${budgetPct}%"></div></div>
+              <div class="tiny" style="margin-top:5px;">Structured Collection Notes are always replicated offline. Only study Media Assets count toward this budget; Pending Changes are never pruned.</div>
+              ${state.decks.map(d => {
+                const partial = d.prepared && d.mediaDownloaded < d.mediaTotal;
+                return `
+                  <div style="margin-top:9px;padding-top:9px;border-top:1px solid var(--border);">
+                    <div class="row-between">
+                      <span class="small"><strong>${esc(d.name)}</strong></span>
+                      <span class="chip ${d.prepared ? (partial ? 'chip-warn' : 'chip-ok') : 'chip-neutral'}">
+                        ${d.prepared ? `${d.mediaDownloaded}/${d.mediaTotal} media · ${d.mediaMiB} MiB` : 'Notes only'}
+                      </span>
+                    </div>
+                    ${partial ? `
+                      <div class="tiny" style="margin-top:3px;">${d.missingBudget} paused by budget · ${d.missingNewlyEligible} newly eligible Card media missing.</div>
+                      <div class="row-wrap" style="margin-top:6px;">
+                        ${hasReclaim ? `<button class="btn btn-sm btn-primary" data-action="reclaim-deck" data-deck="${d.id}" ${!state.online ? 'disabled' : ''}>Reclaim 48 MiB &amp; finish</button>` : ''}
+                        <button class="btn btn-sm" data-action="increase-budget" data-deck="${d.id}" ${!state.online ? 'disabled' : ''}>Budget → 350 MiB</button>
+                      </div>
+                    ` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `;
+        } else if (state.activeTab === 'user') {
+          bodyHtml = `
+            <div class="section-label">Session &amp; Device Authority</div>
+            <div class="card ${state.session === 'expired' ? 'card-warn' : 'card-ok'}">
+              <div class="row-between">
+                <strong class="small">${esc(state.userEmail)}</strong>
+                <span class="chip ${state.session === 'expired' ? 'chip-warn' : 'chip-ok'}">${state.session === 'expired' ? 'Session expired' : 'Session active'}</span>
+              </div>
+              <div class="tiny" style="margin-top:4px;">Instance: ${esc(state.instance)} · Trusted browser offline mode: Enabled</div>
+              ${state.session === 'expired' ? `
+                <p class="muted" style="margin:8px 0;">Session expiry pauses sync only. Your local Collection and <strong>${pTotal} Pending Changes</strong> remain readable and editable on this device.</p>
+                <button class="btn btn-primary btn-full" id="vb-signin" data-action="signin">Sign in as ${esc(state.userEmail)} to resume sync</button>
+              ` : ''}
+            </div>
+
+            <div class="section-label">Local Data on This Device</div>
+            <div class="card">
+              <div class="small"><strong>Pending Changes on device:</strong> ${pTotal} ${pTotal > 0 ? '(not yet backed up to Instance)' : '(all synced)'}</div>
+              <div class="small" style="margin-top:4px;"><strong>Downloaded study media:</strong> ${used} / ${state.mediaBudgetMiB} MiB</div>
+              <div class="tiny" style="margin-top:6px;">Browser/OS storage eviction can still delete local data; only synced changes are durable on the Instance.</div>
+              <button class="btn btn-danger-outline btn-full" id="vb-open-preflight" style="margin-top:10px;" data-action="open-preflight">Sign out &amp; clear this device…</button>
+            </div>
+          `;
+        } else {
+          bodyHtml = `
+            <div class="card">
+              <strong class="small">Study Queue Preview</strong>
+              <p class="muted" style="margin:6px 0;">Select any Deck from the Decks tab to preview missing-media fallback during study, or switch to Sync &amp; Offline to inspect the Pending Changes ledger.</p>
+              <button class="btn btn-sm btn-primary" data-action="open-study" data-deck="jp">Open Japanese::Core 2k sample Card</button>
+            </div>
+          `;
+        }
+
+        return `
+          <header class="pwa-header">
+            <div class="pwa-brand">
+              <span class="pwa-logo">reri</span>
+              <span class="chip ${state.online ? 'chip-ok' : 'chip-warn'}">${state.online ? 'Online' : 'Offline'}</span>
+            </div>
+            <span class="tiny">${esc(state.userEmail)}</span>
+          </header>
+          <main class="pwa-body" aria-label="Variant B main content">
+            ${bodyHtml}
+          </main>
+          <nav class="bottom-tabs" aria-label="Primary mobile navigation">
+            <button class="bottom-tab" data-action="switch-tab" data-tab="decks" aria-current="${state.activeTab === 'decks' ? 'page' : 'false'}">
+              <span>Decks</span>
+            </button>
+            <button class="bottom-tab" data-action="switch-tab" data-tab="study" aria-current="${state.activeTab === 'study' ? 'page' : 'false'}">
+              <span>Study</span>
+            </button>
+            <button class="bottom-tab" data-action="switch-tab" data-tab="sync" aria-current="${state.activeTab === 'sync' ? 'page' : 'false'}">
+              <span>Sync Hub</span>
+              ${syncBadgeCount > 0 ? `<span class="tab-badge ${cList.length ? 'danger' : ''}" aria-label="${syncBadgeCount} items need attention">${syncBadgeCount}</span>` : ''}
+            </button>
+            <button class="bottom-tab" data-action="switch-tab" data-tab="user" aria-current="${state.activeTab === 'user' ? 'page' : 'false'}">
+              <span>User</span>
+              ${state.session === 'expired' ? `<span class="tab-badge" aria-label="Session expired">!</span>` : ''}
+            </button>
+          </nav>
+          ${renderCommonMiniOverlays()}
+        `;
+      }
+
+      // ============================================================
+      // VARIANT C — Home Triage Stack + Split Deck Cards + Merged-First Wizard + Drawer
+      // ============================================================
+      function renderVariantC() {
+        if (state.session === 'signed-out') return renderSignedOutScreen('C');
+        if (state.session === 'revoked') return renderRevokedScreen('C');
+
+        // Full-screen Merged-First Conflict Wizard
+        if (state.overlay && state.overlay.type === 'conflict-wizard') {
+          const c = conflicts()[0];
+          const held = heldChanges();
+          if (!c) { state.overlay = null; }
+          else {
+            return `
+              <header class="pwa-header">
+                <button class="btn btn-sm" data-action="close-overlay">← Back</button>
+                <strong style="font-size:13.5px;">Conflict 1 of 1</strong>
+                <span class="chip chip-ok">${state.syncedRecent.length} synced</span>
+              </header>
+              <main class="pwa-body white" aria-label="Merged-first conflict resolution wizard">
+                <div class="small"><strong>${esc(c.deckName)}</strong> · Note <strong>${esc(c.noteTitle)}</strong></div>
+                <div class="tiny" style="margin-bottom:8px;">Field <strong>${esc(c.field)}</strong> changed on two devices. Unrelated changes already synced to the Instance.</div>
+
+                <div class="diff-box server">
+                  <div class="diff-label">On Instance now · ${esc(c.serverMeta)}</div>
+                  <div class="diff-val">${esc(c.serverValue)}</div>
+                </div>
+                <div class="diff-box local">
+                  <div class="diff-label">Your device tried to save · ${esc(c.localMeta)}</div>
+                  <div class="diff-val">${esc(c.localValue)}</div>
+                </div>
+
+                <div class="section-label">Final value to save against current Instance</div>
+                <div class="row-wrap" style="margin-bottom:6px;">
+                  <button class="btn btn-sm" data-action="prefill-merge" data-val="${esc(c.serverValue)}">Use Instance</button>
+                  <button class="btn btn-sm" data-action="prefill-merge" data-val="${esc(c.localValue)}">Use Mine</button>
+                  <button class="btn btn-sm" data-action="prefill-merge" data-val="to eat; to dine (ichidan verb)">Combine both</button>
+                </div>
+                <textarea id="vc-merge-area" rows="3" aria-label="Final Meaning field text">${esc(state.mergedDraft || c.serverValue)}</textarea>
+
+                ${held.length ? `
+                  <div class="card card-held" style="margin-top:10px;">
+                    <div class="small"><strong>Unlocks on save:</strong> ${esc(held[0].summary)}</div>
+                    <div class="tiny">This dependent change was held so it applies on top of your chosen version.</div>
+                  </div>
+                ` : ''}
+
+                <button class="btn btn-primary btn-full" style="margin-top:10px;" data-action="resolve-conflict" data-id="${c.id}" data-choice="merged" data-input="vc-merge-area">
+                  Save resolution &amp; unblock (${held.length} held)
+                </button>
+              </main>
+            `;
+          }
+        }
+
+        const cList = conflicts();
+        const pTotal = state.pending.length;
+        const pDecks = partialDecks();
+        const used = totalMediaUsedMiB();
+        const hasReclaim = state.decks.some(x => x.reclaimable && x.mediaMiB > 0);
+
+        // Header status pill
+        let pillClass = 'chip-ok';
+        let pillText = 'Synced';
+        if (state.unsavedError) { pillClass = 'chip-danger'; pillText = 'Unsaved!'; }
+        else if (cList.length) { pillClass = 'chip-danger'; pillText = `${cList.length} conflict`; }
+        else if (state.session === 'expired') { pillClass = 'chip-warn'; pillText = `Paused · ${pTotal}`; }
+        else if (!state.online) { pillClass = 'chip-warn'; pillText = pTotal ? `Offline · ${pTotal}` : 'Offline'; }
+        else if (pTotal) { pillClass = 'chip-warn'; pillText = `On device · ${pTotal}`; }
+
+        // Conditional Home Triage Stack (disappears completely when healthy!)
+        const triageCards = [];
+        if (state.unsavedError) {
+          triageCards.push(`
+            <div class="card card-danger">
+              <strong class="small">Action needed: Last change could not be saved</strong>
+              <p class="muted" style="margin:4px 0 8px;">Browser storage is full. Reclaim old downloaded study media so new edits can save locally.</p>
+              <button class="btn btn-sm btn-danger" data-action="reclaim-deck" data-deck="jp">Reclaim 48 MiB now</button>
+            </div>
+          `);
+        }
+        if (cList.length) {
+          triageCards.push(`
+            <div class="card card-danger">
+              <div class="row-between">
+                <strong class="small">1 Note edit needs your choice</strong>
+                <span class="chip chip-ok">${state.syncedRecent.length} other changes synced</span>
+              </div>
+              <p class="muted" style="margin:4px 0 8px;">Note <strong>${esc(cList[0].noteTitle)}</strong> changed on the Instance while you were offline. 1 follow-up edit is waiting behind it.</p>
+              <button class="btn btn-sm btn-danger" id="vc-open-wizard" data-action="open-conflict-wizard">Compare &amp; resolve →</button>
+            </div>
+          `);
+        }
+        if (state.session === 'expired') {
+          triageCards.push(`
+            <div class="card card-warn">
+              <strong class="small">Sync paused — keep studying offline</strong>
+              <p class="muted" style="margin:4px 0 8px;">Your session expired, so <strong>${pTotal} changes exist only on this device</strong> until you sign back in as ${esc(state.userEmail)}.</p>
+              <div class="row-wrap">
+                <button class="btn btn-sm btn-primary" id="vc-signin" data-action="signin">Sign in &amp; resume sync</button>
+                <button class="btn btn-sm" id="vc-open-drawer-from-card" data-action="open-status-drawer">Account &amp; sign-out…</button>
+              </div>
+            </div>
+          `);
+        }
+
+        const decksHtml = state.decks.map(d => {
+          const partial = d.prepared && d.mediaDownloaded < d.mediaTotal;
+          const ready = d.prepared && d.mediaDownloaded === d.mediaTotal;
+          return `
+            <div class="card">
+              <div class="row-between">
+                <strong style="font-size:13.5px;">${esc(d.name)}</strong>
+                <span class="tiny">${d.dueCount} due</span>
+              </div>
+              <div class="split-grid">
+                <div class="split-cell ok">
+                  <div class="tiny" style="font-weight:700;color:var(--ok);">NOTES &amp; TEXT</div>
+                  <div class="small" style="font-weight:600;">Offline ready</div>
+                </div>
+                <div class="split-cell ${partial ? 'warn' : ready ? 'ok' : ''}">
+                  <div class="tiny" style="font-weight:700;">MEDIA (NEXT 7d)</div>
+                  <div class="small" style="font-weight:600;">
+                    ${ready ? `Ready (${d.mediaTotal}/${d.mediaTotal})` : partial ? `${d.mediaDownloaded}/${d.mediaTotal} · Incomplete` : 'Not downloaded'}
+                  </div>
+                </div>
+              </div>
+              ${partial ? `
+                <div class="tiny" style="margin-top:6px;">
+                  Missing 6 files (${d.missingBudget} budget full at ${used}/${state.mediaBudgetMiB} MiB; ${d.missingNewlyEligible} newly eligible Cards).
+                </div>
+                <div class="row-wrap" style="margin-top:7px;">
+                  ${hasReclaim ? `<button class="btn btn-sm btn-primary" data-action="reclaim-deck" data-deck="${d.id}" ${!state.online ? 'disabled' : ''}>Free 48 MiB &amp; finish</button>` : ''}
+                  <button class="btn btn-sm" data-action="increase-budget" data-deck="${d.id}" ${!state.online ? 'disabled' : ''}>Raise budget</button>
+                </div>
+              ` : ''}
+              <div class="row-wrap" style="margin-top:8px;">
+                <button class="btn btn-sm" id="vc-edit-${d.id}" data-action="open-edit-note" data-deck="${d.id}">Edit Note</button>
+                <button class="btn btn-sm btn-primary" id="vc-study-${d.id}" data-action="open-study" data-deck="${d.id}">Study</button>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        return `
+          <header class="pwa-header">
+            <div class="pwa-brand">
+              <span class="pwa-logo">reri</span>
+              <span class="pwa-instance">${esc(state.instance)}</span>
+            </div>
+            <button class="chip ${pillClass}" id="vc-drawer-btn" data-action="open-status-drawer" aria-label="Open device sync and user drawer (${pillText})">${esc(pillText)} ▾</button>
+          </header>
+          <main class="pwa-body" aria-label="Home triage stack and Decks">
+            ${triageCards.length ? `<div class="section-label">Needs attention</div>${triageCards.join('')}` : ''}
+            <div class="section-label">Your Decks</div>
+            ${decksHtml}
+          </main>
+          ${renderOverlayC()}
+        `;
+      }
+
+      function renderOverlayC() {
+        if (!state.overlay) return '';
+        if (state.overlay.type === 'status-drawer') {
+          const pCount = state.pending.length;
+          const used = totalMediaUsedMiB();
+          return `
+            <div class="overlay-backdrop drawer-mode" data-action="backdrop-close">
+              <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" tabindex="-1">
+                <div class="row-between">
+                  <h3 id="drawer-title" style="margin:0;font-size:15px;">This Device &amp; User</h3>
+                  <button class="btn btn-sm btn-ghost" data-action="close-overlay" aria-label="Close drawer">✕</button>
+                </div>
+                <div class="tiny" style="margin-top:2px;">${esc(state.userEmail)} · ${esc(state.instance)}</div>
+
+                <div class="card ${pCount ? 'card-warn' : 'card-ok'}" style="margin-top:10px;">
+                  <div class="small"><strong>${pCount ? `${pCount} changes exist ONLY on this device` : 'All changes synced to server'}</strong></div>
+                  <div class="tiny" style="margin-top:3px;">${pCount ? 'Not backed up to Instance yet. Browser eviction could remove unsynced local data.' : 'Local Collection matches the Instance.'}</div>
+                  ${state.pending.length ? `
+                    <ul class="tiny" style="margin:6px 0 0 15px;padding:0;color:var(--text);">
+                      ${state.pending.map(p => `<li>${esc(p.summary)} (${p.status})</li>`).join('')}
+                    </ul>
+                  ` : ''}
+                </div>
+
+                <div class="card">
+                  <div class="small"><strong>Synced recently (${state.syncedRecent.length})</strong></div>
+                  ${state.syncedRecent.slice(0, 2).map(s => `<div class="tiny" style="margin-top:3px;color:var(--ok);">✓ ${esc(s.summary)}</div>`).join('')}
+                </div>
+
+                <div class="card">
+                  <div class="small"><strong>Media storage:</strong> ${used} / ${state.mediaBudgetMiB} MiB</div>
+                  <div class="tiny">Pending Changes are protected from cache eviction cleanup.</div>
+                </div>
+
+                <div class="section-label">Sign out</div>
+                ${pCount > 0 ? `
+                  <div style="display:flex;flex-direction:column;gap:7px;">
+                    <button class="btn btn-primary btn-full" data-action="sync-and-signout" ${!state.online ? 'disabled' : ''}>
+                      ${state.online ? `Sync ${pCount} changes &amp; sign out` : 'Sync before signing out (offline)'}
+                    </button>
+                    <button class="btn btn-full" data-action="cancel-signout">Cancel — stay signed in</button>
+                    <button class="btn btn-sm btn-ghost" data-action="toggle-discard-disclosed" aria-expanded="${state.discardDisclosed ? 'true' : 'false'}">
+                      ${state.discardDisclosed ? '▾ Hide sign out without syncing' : '▸ Sign out without syncing…'}
+                    </button>
+                    ${state.discardDisclosed ? `
+                      <div class="card card-danger" style="margin-bottom:0;">
+                        <div class="small"><strong>Warning:</strong> ${pCount} unsynced changes exist only on this phone and will be permanently erased.</div>
+                        <button class="btn btn-danger btn-full" style="margin-top:8px;" data-action="discard-and-signout">Delete ${pCount} local changes &amp; sign out</button>
+                      </div>
+                    ` : ''}
+                  </div>
+                ` : `
+                  <button class="btn btn-danger-outline btn-full" data-action="sync-and-signout">Clear local Collection &amp; sign out</button>
+                `}
+              </div>
+            </div>
+          `;
+        }
+        return renderCommonMiniOverlays();
+      }
+
+      // Common lightweight overlays for editing a Note / previewing study missing-media across variants
+      function renderCommonMiniOverlays() {
+        if (!state.overlay) return '';
+        if (state.overlay.type === 'edit-note') {
+          const d = state.decks.find(x => x.id === state.overlay.deckId);
+          return `
+            <div class="overlay-backdrop" data-action="backdrop-close">
+              <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="edit-title" tabindex="-1">
+                <div class="sheet-handle" aria-hidden="true"></div>
+                <div class="row-between">
+                  <h3 id="edit-title" style="margin:0;font-size:15px;">Edit Note · ${esc(d.name)}</h3>
+                  <button class="btn btn-sm btn-ghost" data-action="close-overlay" aria-label="Close Note editor">✕</button>
+                </div>
+                <p class="tiny" style="margin:6px 0 8px;">
+                  ${!d.prepared ? 'This Deck has not prepared study media, but its Notes are replicated offline and fully editable.' : 'Changes save immediately to IndexedDB.'}
+                </p>
+                <label class="tiny" for="mini-note-input" style="font-weight:700;">Meaning / Field value</label>
+                <input type="text" id="mini-note-input" value="Added example phrase while ${state.online ? 'online' : 'offline'}" />
+                <div class="row-wrap" style="margin-top:10px;">
+                  <button class="btn btn-primary" data-action="save-note" data-deck="${d.id}">
+                    ${state.online && state.session === 'active' ? 'Save & sync' : 'Save on this device'}
+                  </button>
+                  <button class="btn" data-action="close-overlay">Cancel</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+        if (state.overlay.type === 'study-preview') {
+          const d = state.decks.find(x => x.id === state.overlay.deckId);
+          const missing = !d.prepared || d.mediaDownloaded < d.mediaTotal;
+          return `
+            <div class="overlay-backdrop" data-action="backdrop-close">
+              <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="study-title" tabindex="-1">
+                <div class="sheet-handle" aria-hidden="true"></div>
+                <div class="row-between">
+                  <h3 id="study-title" style="margin:0;font-size:15px;">Study · ${esc(d.name)}</h3>
+                  <button class="btn btn-sm btn-ghost" data-action="close-overlay" aria-label="Close study preview">✕</button>
+                </div>
+                <div class="card" style="margin-top:8px;">
+                  <div style="font-size:20px;font-weight:700;text-align:center;padding:8px 0;">
+                    ${d.id === 'jp' ? '食べる' : d.id === 'anat' ? 'Brachial plexus' : 'hablar'}
+                  </div>
+                  ${missing && !state.online ? `
+                    <div class="card card-warn" style="margin:8px 0 0;">
+                      <div class="small"><strong>Audio/image not downloaded for this Card</strong></div>
+                      <div class="tiny">This Card became newly eligible or was skipped by your media budget. You can still rate it now or skip it until online.</div>
+                    </div>
+                  ` : `
+                    <div class="card card-ok" style="margin:8px 0 0;">
+                      <div class="small">▶ Audio &amp; diagram loaded ${!state.online ? 'from local offline cache' : 'ready'}</div>
+                    </div>
+                  `}
+                </div>
+                <div class="row-wrap" style="margin-top:8px;">
+                  <button class="btn btn-primary btn-full" data-action="rate-card" data-deck="${d.id}">Rate "Good" (${state.online && state.session === 'active' ? 'syncs immediately' : 'saves on device'})</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+        return '';
+      }
+
+      function renderSignedOutScreen(variantKey) {
+        return `
+          <header class="pwa-header">
+            <span class="pwa-logo">reri</span>
+            <span class="chip chip-neutral">Signed out</span>
+          </header>
+          <main class="pwa-body white" style="display:flex;flex-direction:column;justify-content:center;gap:12px;">
+            <div class="card card-ok">
+              <strong class="small">Signed out &amp; local Collection cleared</strong>
+              <p class="muted" style="margin:5px 0 0;">No Collection data or Pending Changes remain on this browser. Another User can safely sign in on this device.</p>
+            </div>
+            <button class="btn btn-primary btn-full" data-action="reset-flow">Sign back in (Reset Flow)</button>
+          </main>
+        `;
+      }
+
+      function renderRevokedScreen(variantKey) {
+        const pCount = state.pending.length;
+        return `
+          <header class="pwa-header">
+            <span class="pwa-logo">reri</span>
+            <span class="chip chip-danger">Access revoked</span>
+          </header>
+          <main class="pwa-body white lock-screen" aria-label="Revoked access lock screen">
+            <div class="card card-danger">
+              <strong class="small">Local Collection locked · Sync stopped</strong>
+              <p class="muted" style="margin:6px 0 0;">
+                The Instance confirmed that access for <strong>${esc(state.userEmail)}</strong> was revoked. Unlike a normal session expiry, offline viewing and editing are locked here.
+              </p>
+            </div>
+            <div class="card">
+              <div class="small"><strong>Preserved locally:</strong> ${pCount} Pending Change${pCount === 1 ? '' : 's'} remain sealed on this device.</div>
+              <div class="tiny" style="margin-top:4px;">Only <strong>${esc(state.userEmail)}</strong> regaining access on ${esc(state.instance)} can unlock and resume sync. Another User cannot upload this queue.</div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;">
+              <button class="btn btn-primary btn-full" data-action="signin">Simulate ${esc(state.userEmail)} regaining access</button>
+              <button class="btn btn-danger-outline btn-full" data-action="discard-and-signout">Clear this device for a different User</button>
+            </div>
+          </main>
+        `;
+      }
+
+      // ============================================================
+      // Render Pipeline & Inspector
+      // ============================================================
+      function render() {
+        const root = document.getElementById('pwa-root');
+        if (currentVariant === 'A') root.innerHTML = renderVariantA();
+        else if (currentVariant === 'B') root.innerHTML = renderVariantB();
+        else root.innerHTML = renderVariantC();
+
+        // Update phone status bar & sim button labels
+        const netEl = document.getElementById('phone-net-indicator');
+        netEl.textContent = state.online ? '5G · Online' : 'Airplane · Offline';
+
+        const netBtn = document.getElementById('sim-toggle-net');
+        netBtn.textContent = state.online ? 'Go Offline' : 'Go Online';
+
+        const meta = VARIANTS.find(v => v.key === currentVariant);
+        document.getElementById('variant-heading').textContent = `Variant ${meta.key} — ${meta.name}`;
+        document.getElementById('variant-desc').textContent = meta.desc;
+        document.getElementById('switcher-label').textContent = `${meta.key} (${meta.name})`;
+
+        renderStatePanel();
+        renderA11yLog();
+      }
+
+      function renderStatePanel() {
+        const used = totalMediaUsedMiB();
+        const cCount = conflicts().length;
+        const hCount = heldChanges().length;
+        const qCount = queuedChanges().length;
+        const rows = [
+          ['Flow', `#${state.flow} — ${FLOWS[state.flow].title}`],
+          ['Network', state.online ? 'Online' : 'Offline'],
+          ['Session', state.session],
+          ['Media budget', `${used} / ${state.mediaBudgetMiB} MiB (7 Study Days target)`],
+          ['Pending Changes', `${state.pending.length} total (${cCount} conflict, ${hCount} held, ${qCount} queued on device)`],
+          ['Synced recently', `${state.syncedRecent.length} acknowledged by Instance`],
+          ['Unsaved write', state.unsavedError ? state.unsavedError : 'None']
+        ];
+        document.getElementById('state-panel').innerHTML = rows.map(([k, v]) => `
+          <div class="state-k">${esc(k)}</div>
+          <div class="state-v">${esc(v)}</div>
+        `).join('');
+      }
+
+      function renderA11yLog() {
+        const box = document.getElementById('a11y-log');
+        if (a11yLog.length === 0) {
+          box.innerHTML = '<div class="tiny">No announcements yet. Interact with the phone frame or triggers.</div>';
+          return;
+        }
+        box.innerHTML = a11yLog.map(entry => `
+          <div class="a11y-entry ${entry.politeness}">
+            <div class="a11y-meta">[${entry.ts}] aria-live="${entry.politeness}" · Variant ${entry.variant} · Flow ${entry.flow}</div>
+            <div>${esc(entry.message)}</div>
+          </div>
+        `).join('');
+      }
+
+      // ============================================================
+      // Delegated Event Handling inside Mobile Frame
+      // ============================================================
+      document.getElementById('pwa-root').addEventListener('click', (e) => {
+        const target = e.target.closest('[data-action]');
+        if (!target) return;
+        const action = target.dataset.action;
+
+        if (action === 'backdrop-close') {
+          if (e.target === target) closeOverlay();
+          return;
+        }
+        if (action === 'close-overlay') { closeOverlay(); return; }
+        if (action === 'open-deck-sheet') { openOverlay({ type: 'deck-sheet', deckId: target.dataset.deck }, target); return; }
+        if (action === 'open-conflict') { openOverlay({ type: 'conflict-sheet' }, target); return; }
+        if (action === 'open-conflict-wizard') { openOverlay({ type: 'conflict-wizard' }, target); return; }
+        if (action === 'open-signout') { openOverlay({ type: 'signout-sheet' }, target); return; }
+        if (action === 'open-preflight') { openOverlay({ type: 'signout-preflight' }, target); return; }
+        if (action === 'open-status-drawer') { openOverlay({ type: 'status-drawer' }, target); return; }
+        if (action === 'open-edit-note') { openOverlay({ type: 'edit-note', deckId: target.dataset.deck }, target); return; }
+        if (action === 'open-study') { openOverlay({ type: 'study-preview', deckId: target.dataset.deck }, target); return; }
+        if (action === 'reclaim-deck') { actionReclaimAndFinish(target.dataset.deck); return; }
+        if (action === 'increase-budget') { actionIncreaseBudgetAndFinish(target.dataset.deck); return; }
+        if (action === 'sync') { actionRunSync(); return; }
+        if (action === 'signin') { actionSignInSameUser(); return; }
+        if (action === 'sync-and-signout') { actionSyncAndSignOut(); return; }
+        if (action === 'discard-and-signout') { actionDiscardAndSignOut(); return; }
+        if (action === 'cancel-signout') { actionCancelSignOut(); return; }
+        if (action === 'reset-flow') { loadFlow(state.flow); return; }
+        if (action === 'switch-tab') {
+          state.activeTab = target.dataset.tab;
+          render();
+          announce(`Opened ${target.dataset.tab} tab.`, 'polite');
+          return;
+        }
+        if (action === 'toggle-discard-disclosed') {
+          state.discardDisclosed = !state.discardDisclosed;
+          render();
+          if (state.discardDisclosed) {
+            announce(`Destructive sign-out warning shown: ${state.pending.length} unsynced changes will be permanently deleted.`, 'assertive');
+          }
+          return;
+        }
+        if (action === 'prefill-merge') {
+          state.mergedDraft = target.dataset.val;
+          const area = document.getElementById('vc-merge-area');
+          if (area) { area.value = target.dataset.val; area.focus(); }
+          return;
+        }
+        if (action === 'resolve-conflict') {
+          const inputEl = target.dataset.input ? document.getElementById(target.dataset.input) : null;
+          actionResolveConflict(target.dataset.id, target.dataset.choice, inputEl ? inputEl.value : '');
+          return;
+        }
+        if (action === 'save-note') {
+          const inputEl = document.getElementById('mini-note-input');
+          actionSaveNoteEdit(target.dataset.deck, inputEl ? inputEl.value : '');
+          return;
+        }
+        if (action === 'rate-card') {
+          const d = state.decks.find(x => x.id === target.dataset.deck);
+          const id = 'r' + Math.floor(Math.random() * 900 + 100);
+          const summary = `Review in ${d.name} rated Good`;
+          if (state.online && state.session === 'active') {
+            state.syncedRecent.unshift({ id, kind: 'Review', summary, when: 'Just synced' });
+            state.overlay = null;
+            render();
+            announce(`Review synced to Instance: ${summary}.`, 'polite');
+          } else {
+            state.pending.push({ id, status: 'queued', kind: 'Review', deckName: d.name, summary });
+            state.overlay = null;
+            render();
+            announce(`Review saved on this device (not yet synced): ${summary}.`, 'polite');
+          }
+        }
+      });
+
+      document.getElementById('pwa-root').addEventListener('change', (e) => {
+        if (e.target.dataset.action === 'toggle-discard-confirm') {
+          state.discardConfirmed = e.target.checked;
+          render();
+          if (state.discardConfirmed) {
+            announce(`Confirmed permanent deletion of ${state.pending.length} unsynced Pending Changes on sign-out.`, 'assertive');
+          }
+        }
+      });
+
+      // Harness Flow Tabs
+      document.querySelectorAll('.flow-tab').forEach(btn => {
+        btn.addEventListener('click', () => loadFlow(Number(btn.dataset.flow)));
+      });
+
+      // Harness Simulation Controls
+      document.getElementById('sim-toggle-net').addEventListener('click', () => {
+        state.online = !state.online;
+        render();
+        if (!state.online) {
+          const partial = partialDecks();
+          announce(
+            partial.length
+              ? `Device is now offline. ${partial[0].name} has ${partial[0].mediaTotal - partial[0].mediaDownloaded} missing media files, but Notes remain editable.`
+              : `Device is now offline. Changes will be saved on this device until you reconnect.`,
+            'polite'
+          );
+        } else {
+          announce(`Connection restored.`, 'polite');
+        }
+      });
+
+      document.getElementById('sim-sync').addEventListener('click', actionRunSync);
+
+      document.getElementById('sim-expire').addEventListener('click', () => {
+        if (state.session === 'signed-out') return;
+        state.session = 'expired';
+        render();
+        announce(`Session expired. Offline work stays saved on this device; sign in as ${state.userEmail} to resume sync.`, 'polite');
+      });
+
+      document.getElementById('sim-revoke').addEventListener('click', () => {
+        if (state.session === 'signed-out') return;
+        state.session = 'revoked';
+        state.overlay = null;
+        render();
+        announce(`Access revoked by Instance for ${state.userEmail}. Local Collection is locked and sync has stopped.`, 'assertive');
+      });
+
+      document.getElementById('sim-unsaved').addEventListener('click', () => {
+        state.unsavedError = 'Quota exceeded — last Note edit was NOT saved locally';
+        render();
+        announce(`Could not save change locally: browser storage is full. Reclaim downloaded study media before retrying.`, 'assertive');
+      });
+
+      document.getElementById('sim-reset').addEventListener('click', () => loadFlow(state.flow));
+      document.getElementById('clear-a11y-log').addEventListener('click', () => { a11yLog = []; renderA11yLog(); });
+
+      // Variant Switcher Buttons & Keyboard Shortcuts
+      function cycleVariant(delta) {
+        const idx = VARIANTS.findIndex(v => v.key === currentVariant);
+        const next = VARIANTS[(idx + delta + VARIANTS.length) % VARIANTS.length];
+        setVariant(next.key);
+      }
+      document.getElementById('prev-variant').addEventListener('click', () => cycleVariant(-1));
+      document.getElementById('next-variant').addEventListener('click', () => cycleVariant(1));
+
+      document.addEventListener('keydown', (e) => {
+        // Escape closes overlays inside the phone frame
+        if (e.key === 'Escape' && state.overlay) {
+          e.preventDefault();
+          if (state.overlay.type === 'signout-sheet' || state.overlay.type === 'signout-preflight') {
+            actionCancelSignOut();
+          } else {
+            closeOverlay();
+          }
+          return;
+        }
+
+        // Focus trap inside modal dialogs
+        if (e.key === 'Tab') {
+          const dlg = document.querySelector('#pwa-root [role="dialog"]');
+          if (dlg) {
+            const focusables = [...dlg.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])')];
+            if (focusables.length > 0) {
+              const first = focusables[0];
+              const last = focusables[focusables.length - 1];
+              if (e.shiftKey && document.activeElement === first) {
+                e.preventDefault();
+                last.focus();
+              } else if (!e.shiftKey && document.activeElement === last) {
+                e.preventDefault();
+                first.focus();
+              }
+            }
+          }
+        }
+
+        // Left/Right arrow keys cycle variants unless editing text or in tablist
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          const active = document.activeElement;
+          const tag = active ? active.tagName : '';
+          if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || (active && active.isContentEditable) || (active && active.closest('[role="tablist"]'))) {
+            return;
+          }
+          e.preventDefault();
+          cycleVariant(e.key === 'ArrowLeft' ? -1 : 1);
+        }
+      });
+
+      // Live Focus Tracker for Keyboard Verification
+      document.addEventListener('focusin', (e) => {
+        const el = e.target;
+        const inPhone = !!el.closest('#pwa-root');
+        const inDialog = !!el.closest('[role="dialog"]');
+        const label = el.getAttribute('aria-label') || (el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 50) || el.id || '(unnamed)';
+        const role = el.getAttribute('role') || el.tagName.toLowerCase();
+        document.getElementById('focus-tracker').textContent =
+          `${inPhone ? (inDialog ? '[Phone · Dialog]' : '[Phone]') : '[Harness]'} <${role}> "${label}"`;
+      });
+
+      // Boot
+      loadFlow(1);
+    })();
+  </script>
+</body>
+</html>
