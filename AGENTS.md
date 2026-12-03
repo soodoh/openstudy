@@ -1,5 +1,9 @@
 # OpenStudy
 
+## Commits
+
+Write Conventional Commits (`<type>(<optional-scope>): <description>`) using `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, or `revert` and optional lowercase kebab-case scopes (e.g. `e2e`, `anki-interop`); enforced by `commitlint.config.mjs` via `lefthook` and PR-title CI.
+
 ## Agent skills
 
 ### Issue tracker
