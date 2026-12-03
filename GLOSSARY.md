@@ -111,3 +111,19 @@ _Avoid_: Problem Card, Stuck Card
 **Easy Day**:
 A weekday configured with a reduced review-load weight in a **Deck Preset**, shifting eligible due dates within the FSRS fuzz window toward lighter days.
 _Avoid_: Rest Day, Load Balance Day
+
+**Young Card**:
+A `review`-state **Card** whose scheduled interval is under 21 days, or a historical `review`-kind **Review** taken from a pre-review scheduled interval under 21 days.
+_Avoid_: Learning Card, New Review Card
+
+**Mature Card**:
+A `review`-state **Card** whose scheduled interval is 21 days or more, or a historical `review`-kind **Review** taken from a pre-review scheduled interval of 21 days or more.
+_Avoid_: Mastered Card, Learned Card
+
+**True Retention**:
+The pass rate (`Hard`, `Good`, or `Easy`) across non-undone, interday `review`-kind **Reviews**—excluding learning, relearning, cram, manual, rescheduled, and proven same-day repeat reviews—used to compare actual recall against a **Deck Preset**'s desired retention.
+_Avoid_: Accuracy, Overall Pass Rate
+
+**Retrievability**:
+The FSRS-6 estimated probability that a **Card** with initialized memory will be recalled on the current **Study Day**, evaluated from its Stability, its **Deck Preset** decay, and elapsed **Study Days** since its last **Review**.
+_Avoid_: Recall Score, Memory Strength
