@@ -1,6 +1,6 @@
 # Deterministic `(cardId, reps)` FSRS fuzz seeding and soft-retracted Reviews
 
-`@reri/scheduler` wraps `ts-fsrs` as a pure, runtime-agnostic module and overrides its fuzz RNG (`StrategyMode.SEED`) with a deterministic seed derived strictly from `(cardId, reps)`—excluding timestamps and floating-point math—so rating button previews, committed server reviews, offline PWA scheduling, and sync replays produce identical due dates across JS engines for identical scheduler inputs. Undoing a **Review** restores the card's `stateBefore` snapshot (plus buried siblings and any newly added `leech` tag) and marks the **Review** row with a soft-retraction `undoneAt` timestamp rather than hard-deleting it.
+`@openstudy/scheduler` wraps `ts-fsrs` as a pure, runtime-agnostic module and overrides its fuzz RNG (`StrategyMode.SEED`) with a deterministic seed derived strictly from `(cardId, reps)`—excluding timestamps and floating-point math—so rating button previews, committed server reviews, offline PWA scheduling, and sync replays produce identical due dates across JS engines for identical scheduler inputs. Undoing a **Review** restores the card's `stateBefore` snapshot (plus buried siblings and any newly added `leech` tag) and marks the **Review** row with a soft-retraction `undoneAt` timestamp rather than hard-deleting it.
 
 ## Considered Options
 

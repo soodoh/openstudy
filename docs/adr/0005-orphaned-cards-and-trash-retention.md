@@ -1,6 +1,6 @@
 # Unify Orphaned Cards and soft-deleted entities in Trash with scheduled retention
 
-When a **Note** edit removes a generating **Card Template**, cloze ordinal, or Image Occlusion group, `reri` warns the user on save and—upon confirmation—moves affected **Orphaned Cards** into a per-**Collection** **Trash** rather than auto-deleting them or leaving broken blank cards in study queues. **Trash** serves as the single soft-delete holding area for deleted **Notes**, **Cards**, **Decks**, and **Orphaned Cards**, governed by configurable server-run scheduled cleanup jobs: purging trashed items older than a configurable retention window (default 30 days) and deleting unreferenced **Media Assets** daily at midnight.
+When a **Note** edit removes a generating **Card Template**, cloze ordinal, or Image Occlusion group, OpenStudy warns the user on save and—upon confirmation—moves affected **Orphaned Cards** into a per-**Collection** **Trash** rather than auto-deleting them or leaving broken blank cards in study queues. **Trash** serves as the single soft-delete holding area for deleted **Notes**, **Cards**, **Decks**, and **Orphaned Cards**, governed by configurable server-run scheduled cleanup jobs: purging trashed items older than a configurable retention window (default 30 days) and deleting unreferenced **Media Assets** daily at midnight.
 
 ## Considered Options
 

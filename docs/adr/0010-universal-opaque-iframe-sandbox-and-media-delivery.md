@@ -14,4 +14,4 @@ Every **Card** face—including built-in Basic, Cloze, and Image Occlusion **Not
 - Imported decks with external `https://` images, fonts, or tracking pixels are blocked by CSP rather than exfiltrating study data; `<a href>` clicks are forwarded to the host for scheme validation (`http:`/`https:`/`mailto:`) and opened with `noopener,noreferrer`.
 - Offline PWA study works identically across Chromium, Firefox, and Safari without depending on Service Worker interception of opaque `srcdoc` frames; missing offline media degrades to an explicit placeholder.
 
-Decision details: [Design card runtime, declarative templates, sandbox security & rich authoring](https://github.com/soodoh/reri/issues/13).
+Decision details: [Design card runtime, declarative templates, sandbox security & rich authoring](https://github.com/soodoh/openstudy/issues/13).

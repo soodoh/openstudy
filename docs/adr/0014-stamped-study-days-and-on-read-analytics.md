@@ -8,4 +8,4 @@ Each **Review** persists an immutable calendar **Study Day** at review or import
 - Moving a **Card** moves its historical **Deck** statistics to its new **Home Deck**, while deleting or trashing a **Card** removes it from **Deck**/search analytics without shrinking lifetime **Collection** totals, heatmaps, or **True Retention**.
 - Avoiding rollup tables prevents invalidation drift across multi-step undo, offline sync replays, deck moves, and `.apkg`/`.colpkg` imports; queries rely on minimal denormalized scalar columns on `reviews` (`studyDay`, `kind`, `rating`, `durationMs`, `cardStateBefore`, `scheduledDaysBefore`, `elapsedDays`) and partial SQLite indexes rather than parsing `stateBefore` JSON.
 
-Decision details: [Define v1 statistics, heatmaps & retention analytics](https://github.com/soodoh/reri/issues/17).
+Decision details: [Define v1 statistics, heatmaps & retention analytics](https://github.com/soodoh/openstudy/issues/17).
