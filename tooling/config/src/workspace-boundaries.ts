@@ -1,0 +1,250 @@
+import { join, relative } from "node:path";
+
+export interface BoundaryViolation {
+  packageName: string;
+  file: string;
+  reason: string;
+}
+
+interface PackageJson {
+  name?: string;
+  license?: string;
+  workspaces?: string[];
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
+}
+
+interface TsConfigJson {
+  extends?: string | string[];
+}
+
+const PURE_ISOMORPHIC_PACKAGES = new Set([
+  "@openstudy/domain",
+  "@openstudy/scheduler",
+  "@openstudy/card-runtime",
+]);
+
+const FORBIDDEN_PURE_ALL_DEPS = new Set([
+  "@openstudy/db",
+  "@openstudy/ui",
+  "@types/node",
+  "bun",
+  "react",
+  "react-dom",
+]);
+
+const FORBIDDEN_PURE_RUNTIME_DEPS = new Set(["@types/bun"]);
+
+const FORBIDDEN_PURE_IMPORT_PREFIXES = ["bun:", "node:"];
+const FORBIDDEN_PURE_IMPORTS = new Set([
+  "@openstudy/db",
+  "@openstudy/ui",
+  "bun",
+  "react",
+  "react-dom",
+]);
+
+const REQUIRED_LICENSE = "AGPL-3.0-only";
+
+async function readJson<T>(filePath: string): Promise<T | null> {
+  const file = Bun.file(filePath);
+  if (!(await file.exists())) {
+    return null;
+  }
+  return (await file.json()) as T;
+}
+
+function collectDepNames(pkg: PackageJson, includeDev: boolean): string[] {
+  const sections = [
+    pkg.dependencies,
+    pkg.peerDependencies,
+    pkg.optionalDependencies,
+    ...(includeDev ? [pkg.devDependencies] : []),
+  ];
+  return sections.flatMap((section) => (section ? Object.keys(section) : []));
+}
+
+function scanSourceImports(filePath: string, source: string): string[] {
+  const loader = filePath.endsWith(".tsx") ? "tsx" : "ts";
+  const transpiler = new Bun.Transpiler({ loader });
+  return transpiler.scanImports(source).map((imp) => imp.path);
+}
+
+function checkPackageMetadata(
+  pkg: PackageJson,
+  relPkgPath: string,
+  violations: BoundaryViolation[],
+): void {
+  const packageName = pkg.name ?? relPkgPath;
+
+  if (pkg.license !== REQUIRED_LICENSE) {
+    violations.push({
+      packageName,
+      file: relPkgPath,
+      reason: `Expected license "${REQUIRED_LICENSE}", found "${pkg.license ?? "(missing)"}"`,
+    });
+  }
+
+  for (const dep of collectDepNames(pkg, true)) {
+    if (dep === "@types/node") {
+      violations.push({
+        packageName,
+        file: relPkgPath,
+        reason: `Forbidden Node.js type dependency "${dep}" (zero Node.js runtime policy)`,
+      });
+    }
+  }
+}
+
+async function checkPurePackage(
+  repoRoot: string,
+  pkgDir: string,
+  pkg: PackageJson,
+  relPkgPath: string,
+  violations: BoundaryViolation[],
+): Promise<void> {
+  const packageName = pkg.name ?? relPkgPath;
+
+  for (const dep of collectDepNames(pkg, true)) {
+    if (FORBIDDEN_PURE_ALL_DEPS.has(dep) || dep.startsWith("@openstudy/db")) {
+      violations.push({
+        packageName,
+        file: relPkgPath,
+        reason: `Pure isomorphic package must not depend on "${dep}"`,
+      });
+    }
+  }
+
+  for (const dep of collectDepNames(pkg, false)) {
+    if (FORBIDDEN_PURE_RUNTIME_DEPS.has(dep)) {
+      violations.push({
+        packageName,
+        file: relPkgPath,
+        reason: `Pure isomorphic package must not have runtime dependency "${dep}"`,
+      });
+    }
+  }
+
+  const tsconfigPath = join(pkgDir, "tsconfig.json");
+  const tsconfig = await readJson<TsConfigJson>(tsconfigPath);
+  const extendsList = Array.isArray(tsconfig?.extends)
+    ? tsconfig.extends
+    : tsconfig?.extends
+      ? [tsconfig.extends]
+      : [];
+  if (!extendsList.some((ext) => ext.endsWith("tsconfig/base.json"))) {
+    violations.push({
+      packageName,
+      file: relative(repoRoot, tsconfigPath),
+      reason: `Pure isomorphic package tsconfig must extend "@openstudy/config/tsconfig/base.json"`,
+    });
+  }
+
+  const sourceGlob = new Bun.Glob("src/**/*.{ts,tsx}");
+  for await (const match of sourceGlob.scan({ cwd: pkgDir })) {
+    if (match.endsWith(".test.ts") || match.endsWith(".test.tsx")) {
+      continue;
+    }
+    const fullPath = join(pkgDir, match);
+    const source = await Bun.file(fullPath).text();
+    for (const specifier of scanSourceImports(fullPath, source)) {
+      const forbiddenPrefix = FORBIDDEN_PURE_IMPORT_PREFIXES.some((prefix) =>
+        specifier.startsWith(prefix),
+      );
+      const forbiddenExact =
+        FORBIDDEN_PURE_IMPORTS.has(specifier) ||
+        specifier.startsWith("@openstudy/db/") ||
+        specifier.startsWith("@openstudy/ui/");
+      if (forbiddenPrefix || forbiddenExact) {
+        violations.push({
+          packageName,
+          file: relative(repoRoot, fullPath),
+          reason: `Pure isomorphic package must not import "${specifier}"`,
+        });
+      }
+    }
+  }
+}
+
+async function checkLandingApp(
+  repoRoot: string,
+  pkgDir: string,
+  pkg: PackageJson,
+  relPkgPath: string,
+  violations: BoundaryViolation[],
+): Promise<void> {
+  const packageName = pkg.name ?? relPkgPath;
+
+  for (const dep of collectDepNames(pkg, false)) {
+    if (dep.startsWith("@openstudy/") && dep !== "@openstudy/ui") {
+      violations.push({
+        packageName,
+        file: relPkgPath,
+        reason: `@openstudy/landing may only depend on "@openstudy/ui" among workspace packages, found "${dep}"`,
+      });
+    }
+  }
+
+  const sourceGlob = new Bun.Glob("src/**/*.{ts,tsx}");
+  for await (const match of sourceGlob.scan({ cwd: pkgDir })) {
+    const fullPath = join(pkgDir, match);
+    const source = await Bun.file(fullPath).text();
+    for (const specifier of scanSourceImports(fullPath, source)) {
+      if (
+        specifier.startsWith("@openstudy/") &&
+        specifier !== "@openstudy/ui" &&
+        !specifier.startsWith("@openstudy/ui/")
+      ) {
+        violations.push({
+          packageName,
+          file: relative(repoRoot, fullPath),
+          reason: `@openstudy/landing must not import "${specifier}" (only "@openstudy/ui" is allowed)`,
+        });
+      }
+    }
+  }
+}
+
+export async function checkWorkspaceBoundaries(repoRoot: string): Promise<BoundaryViolation[]> {
+  const violations: BoundaryViolation[] = [];
+  const rootPkgPath = join(repoRoot, "package.json");
+  const rootPkg = await readJson<PackageJson>(rootPkgPath);
+  if (!rootPkg) {
+    return [
+      {
+        packageName: "(root)",
+        file: "package.json",
+        reason: "Missing root package.json",
+      },
+    ];
+  }
+
+  checkPackageMetadata(rootPkg, "package.json", violations);
+
+  const workspaceGlobs = rootPkg.workspaces ?? [];
+  for (const pattern of workspaceGlobs) {
+    const glob = new Bun.Glob(`${pattern}/package.json`);
+    for await (const match of glob.scan({ cwd: repoRoot })) {
+      const fullPkgPath = join(repoRoot, match);
+      const pkg = await readJson<PackageJson>(fullPkgPath);
+      if (!pkg) {
+        continue;
+      }
+
+      checkPackageMetadata(pkg, match, violations);
+      const pkgDir = join(fullPkgPath, "..");
+
+      if (pkg.name && PURE_ISOMORPHIC_PACKAGES.has(pkg.name)) {
+        await checkPurePackage(repoRoot, pkgDir, pkg, match, violations);
+      }
+
+      if (pkg.name === "@openstudy/landing") {
+        await checkLandingApp(repoRoot, pkgDir, pkg, match, violations);
+      }
+    }
+  }
+
+  return violations;
+}

@@ -1,0 +1,28 @@
+{
+  "name": "@openstudy/landing",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "bunx --bun vite --port 4321",
+    "build": "bunx --bun vite build",
+    "preview": "bunx --bun vite preview --port 4321",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@openstudy/ui": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@openstudy/config": "workspace:*",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
+  }
+}

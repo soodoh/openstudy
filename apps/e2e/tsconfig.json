@@ -1,0 +1,4 @@
+{
+  "extends": "@openstudy/config/tsconfig/bun.json",
+  "include": ["tests/**/*.ts", "playwright.config.ts"]
+}

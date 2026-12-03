@@ -1,0 +1,23 @@
+{
+  "name": "@openstudy/config",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    "./tsconfig/base.json": "./tsconfig/base.json",
+    "./tsconfig/react.json": "./tsconfig/react.json",
+    "./tsconfig/bun.json": "./tsconfig/bun.json",
+    "./playwright": "./src/playwright.ts",
+    "./workspace-boundaries": "./src/workspace-boundaries.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test src"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  }
+}

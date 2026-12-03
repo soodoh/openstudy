@@ -1,0 +1,22 @@
+{
+  "name": "@openstudy/db",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test src"
+  },
+  "dependencies": {
+    "@openstudy/domain": "workspace:*"
+  },
+  "devDependencies": {
+    "@openstudy/config": "workspace:*",
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  }
+}

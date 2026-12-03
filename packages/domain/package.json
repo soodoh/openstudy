@@ -1,0 +1,19 @@
+{
+  "name": "@openstudy/domain",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "test": "bun test src"
+  },
+  "devDependencies": {
+    "@openstudy/config": "workspace:*",
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  }
+}

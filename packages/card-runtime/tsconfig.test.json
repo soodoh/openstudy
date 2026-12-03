@@ -1,0 +1,4 @@
+{
+  "extends": "@openstudy/config/tsconfig/bun.json",
+  "include": ["src/**/*.test.ts"]
+}

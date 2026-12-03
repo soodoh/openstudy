@@ -1,0 +1,7 @@
+{
+  "extends": "@openstudy/config/tsconfig/react.json",
+  "compilerOptions": {
+    "types": ["bun", "vite/client"]
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts"]
+}

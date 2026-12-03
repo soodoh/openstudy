@@ -1,0 +1,29 @@
+{
+  "name": "openstudy-workspace",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "packageManager": "bun@1.4.5",
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "tooling/*"
+  ],
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:browser": "turbo run test:browser",
+    "e2e": "turbo run e2e",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@playwright/test": "1.65.2",
+    "@types/bun": "1.4.5",
+    "turbo": "2.11.13",
+    "typescript": "7.0.2"
+  }
+}
