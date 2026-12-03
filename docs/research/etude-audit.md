@@ -4,7 +4,7 @@
 
 ## Summary
 
-`Zibhelina/etude` is an AGPL-3.0 local-first, self-hosted spaced repetition and study workspace built on Node >= 24 (native TypeScript execution + `node:sqlite`), Hono, React/Vite, and a WebAssembly browser edition (`@sqlite.org/sqlite-wasm`). Its core architectural bet is that **every card type is a small sandboxed program**—HTML/CSS/JS rendered in an opaque-origin `<iframe sandbox="allow-scripts">` paired with server-side QuickJS WebAssembly scripts (`prepare`, `grade`, `generator`, `demo`)—coupled with `ts-fsrs` (FSRS-6) + pluggable script schedulers, optional multi-provider AI grading, a comprehensive `.apkg`/`.colpkg` importer, and a 364-command JSON-first CLI / MCP / ACP agent layer. Crucially for `reri`, Etude is **strictly single-tenant** (one SQLite collection per server, bearer-token network boundary, unauthenticated `/media/*` and `/frame/*` routes), relying on an external cloud sync server (`etude-cloud`) or shared folders for multi-device sync and collaborative Notebook sharing.
+`Zibhelina/etude` is an AGPL-3.0 local-first, self-hosted spaced repetition and study workspace built on Node >= 24 (native TypeScript execution + `node:sqlite`), Hono, React/Vite, and a WebAssembly browser edition (`@sqlite.org/sqlite-wasm`). Its core architectural bet is that **every card type is a small sandboxed program**—HTML/CSS/JS rendered in an opaque-origin `<iframe sandbox="allow-scripts">` paired with server-side QuickJS WebAssembly scripts (`prepare`, `grade`, `generator`, `demo`)—coupled with `ts-fsrs` (FSRS-6) + pluggable script schedulers, optional multi-provider AI grading, a comprehensive `.apkg`/`.colpkg` importer, and a 364-command JSON-first CLI / MCP / ACP agent layer. Crucially for OpenStudy, Etude is **strictly single-tenant** (one SQLite collection per server, bearer-token network boundary, unauthenticated `/media/*` and `/frame/*` routes), relying on an external cloud sync server (`etude-cloud`) or shared folders for multi-device sync and collaborative Notebook sharing.
 
 ---
 
@@ -162,7 +162,7 @@ Defined in [`src/cli/registry.ts`](https://github.com/Zibhelina/etude/blob/main/
 
 ---
 
-## 7. Self-Hosting, Storage, Auth/Multi-User Stance & Lessons for `reri`
+## 7. Self-Hosting, Storage, Auth/Multi-User Stance & Lessons for OpenStudy
 
 ### Self-Hosting, Storage & Auth Stance
 - **Storage:** Single SQLite file (`~/.etude/etude.db`) + local `media/` directory. Dual-driver abstraction ([`src/core/sql.ts`](https://github.com/Zibhelina/etude/blob/main/src/core/sql.ts)) lets the exact same core run on `node:sqlite` (Node >= 24) and `@sqlite.org/sqlite-wasm` + OPFS (browser PWA / Capacitor mobile).
@@ -174,12 +174,12 @@ Defined in [`src/cli/registry.ts`](https://github.com/Zibhelina/etude/blob/main/
 - **Multi-device Sync & Collaboration ([`docs/sync.md`](https://github.com/Zibhelina/etude/blob/main/docs/sync.md), [`docs/sharing.md`](https://github.com/Zibhelina/etude/blob/main/docs/sharing.md)):**
   - Multi-device sync uses SQLite triggers + Hybrid Logical Clocks (HLC) + state-based field-register CRDT + deterministic FSRS replay + chunked gzipped AES-256-GCM snapshots, syncing over either a shared folder or an external `etude-cloud` server (which also handles email/passkey accounts, paid Market Stripe Connect, and E2EE Shared Spaces using ECDH P-256 + ECIES per-device epoch keys).
 
-### Key Architectural Lessons & Trade-Offs for `reri`
-Because `reri` is an **AGPL-3.0 self-hostable multi-user spaced repetition PWA**, Etude's source code offers concrete architectural lessons (and pitfalls to avoid):
+### Key Architectural Lessons & Trade-Offs for OpenStudy
+Because OpenStudy is an **AGPL-3.0 self-hostable multi-user spaced repetition PWA**, Etude's source code offers concrete architectural lessons (and pitfalls to avoid):
 
 1. **Adopt: Two-tier sandboxing for programmable cards (QuickJS WASM + opaque-origin iframe + strict CSP).**
    - Running untrusted `prepare`/`grade`/`generator` scripts in QuickJS WASM (with memory/stack/time caps and module recovery on abort) and rendering templates in `<iframe sandbox="allow-scripts">` (no `allow-same-origin`, `connect-src` locked to origin) is a clean, battle-tested security model.
-   - *Multi-user caveat for `reri`:* Unlike Etude's unauthenticated `/media/*` and `/frame/*` routes, a multi-user server **must** authorize media/asset access (e.g., via short-lived signed URLs or capability tokens scoped to the card/session) so opaque-origin iframes can fetch a user's private media without exposing it to other users or the public internet.
+   - *Multi-user caveat for OpenStudy:* Unlike Etude's unauthenticated `/media/*` and `/frame/*` routes, a multi-user server **must** authorize media/asset access (e.g., via short-lived signed URLs or capability tokens scoped to the card/session) so opaque-origin iframes can fetch a user's private media without exposing it to other users or the public internet.
 2. **Adopt: Deterministic FSRS fuzz seeding & decoupled `attempts` vs `reviews`.**
    - Seeding `ts-fsrs` fuzz with `(cardKey, reps)` guarantees identical scheduling across rating previews, offline clients, and sync replays.
    - Separating `attempts` (seed + view + answer + grade) from `reviews` (rating + `card_before` + scheduling delta) cleanly supports practice mode, AI retries, undo, and non-FSRS drills.
@@ -188,10 +188,10 @@ Because `reri` is an **AGPL-3.0 self-hostable multi-user spaced repetition PWA**
 4. **Adopt: Single-registry JSON-first CLI / MCP design with transactional `--dry-run` and prompt-injection guardrails.**
    - Generating CLI help, docs, and agent tool schemas from one typed registry—and enforcing an explicit allowlist/guard layer (`agent-guard.ts`) for agent-driven writes—scales cleanly to an API-first multi-user app.
 5. **Watch out for: Scope creep & SQLite-per-instance lock-in.**
-   - Etude has grown into a full Notion/Obsidian + Excalidraw + Kanban + Courses + Marketplace + ACP host suite (`src/core/engine.ts` alone is ~216 KB, `src/core/agent.ts` is ~125 KB). For `reri`, keeping the core focused on spaced repetition, clean multi-user data isolation, and offline-first PWA sync avoids massive maintenance surface.
+   - Etude has grown into a full Notion/Obsidian + Excalidraw + Kanban + Courses + Marketplace + ACP host suite (`src/core/engine.ts` alone is ~216 KB, `src/core/agent.ts` is ~125 KB). For OpenStudy, keeping the core focused on spaced repetition, clean multi-user data isolation, and offline-first PWA sync avoids massive maintenance surface.
    - Etude's sync architecture (SQLite triggers + HLC + CRDT projection + separate `etude-cloud` server) is a direct consequence of being single-user local-first; a multi-user self-hostable server (e.g., PostgreSQL or per-user SQLite with a first-class sync API) can simplify auth, sharing, and multi-device sync substantially if designed multi-tenant from day one.
 6. **Watch out for: Licensing & contributor terms.**
-   - Both Etude and `reri` are `AGPL-3.0`, so direct code copying would require strict AGPL-3.0 attribution/compliance (and Etude also has a `CLA.md` and `TRADEMARK.md`); treat Etude as an architectural reference rather than a copy-paste source.
+   - Both Etude and OpenStudy are `AGPL-3.0`, so direct code copying would require strict AGPL-3.0 attribution/compliance (and Etude also has a `CLA.md` and `TRADEMARK.md`); treat Etude as an architectural reference rather than a copy-paste source.
 
 ---
 
@@ -223,5 +223,5 @@ Because `reri` is an **AGPL-3.0 self-hostable multi-user spaced repetition PWA**
 
 ## Next Steps
 
-1. Decide `reri`'s card-extensibility boundary: whether `reri` wants full programmable card types (requiring a two-tier QuickJS + opaque-iframe sandbox and signed media capability URLs for multi-user isolation) or a curated set of declarative card templates first.
-2. Design `reri`'s multi-user media & iframe auth strategy early so opaque-origin card frames cannot leak private attachments across tenants.
+1. Decide OpenStudy's card-extensibility boundary: whether OpenStudy wants full programmable card types (requiring a two-tier QuickJS + opaque-iframe sandbox and signed media capability URLs for multi-user isolation) or a curated set of declarative card templates first.
+2. Design OpenStudy's multi-user media & iframe auth strategy early so opaque-origin card frames cannot leak private attachments across tenants.
