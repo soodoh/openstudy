@@ -13,6 +13,14 @@ import type { Collection, DomainCommandEnvelope, DomainCommandResult } from "@op
 import { listInstanceUsers, setInstanceUserDisabled, setInstanceUserRole } from "./admin-users";
 import { type AuthService, createAuthService } from "./auth";
 import { enforceAndRecordInstanceAuthLock } from "./auth-lock";
+import {
+  checkCollectionNoteDuplicate,
+  createCollectionDeck,
+  createCollectionStandardNote,
+  getUserCollectionOverview,
+  moveCollectionDeck,
+  renameCollectionDeck,
+} from "./collection-service";
 import { type InstanceConfig, loadInstanceConfig } from "./config";
 import {
   type ActiveSessionInfo,
@@ -21,12 +29,22 @@ import {
   type AdminMutateUserResult,
   type AdminRevokeInvitationResult,
   type AuthPublicMetadata,
+  type CheckNoteDuplicateRequest,
+  type CollectionMutationResult,
+  type CollectionOverviewData,
+  type CollectionQueryResult,
+  type CreateDeckRequest,
   type CreateInvitationInput,
   type CreateInvitationResult,
+  type CreateStandardNoteData,
+  type CreateStandardNoteRequest,
   type InstanceRuntimeHandle,
   type InvitationPreview,
+  type MoveDeckRequest,
+  type NoteDuplicateCheckResult,
   type ReadinessResult,
   type RedeemInvitationInput,
+  type RenameDeckRequest,
   type RuntimeUserRole,
   registerGlobalInstanceRuntime,
 } from "./runtime-registry";
@@ -249,6 +267,86 @@ export function createInstanceRuntime(
         return null;
       }
       return getCollectionByUserId(state.database, userId);
+    },
+
+    getCollectionOverview(
+      userId: string,
+      now?: number,
+    ): CollectionQueryResult<CollectionOverviewData> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return getUserCollectionOverview(state.database, userId, now);
+    },
+
+    createDeck(
+      userId: string,
+      input: CreateDeckRequest,
+    ): CollectionMutationResult<{ readonly deckId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return createCollectionDeck(state.database, userId, input);
+    },
+
+    renameDeck(
+      userId: string,
+      input: RenameDeckRequest,
+    ): CollectionMutationResult<{ readonly deckId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return renameCollectionDeck(state.database, userId, input);
+    },
+
+    moveDeck(
+      userId: string,
+      input: MoveDeckRequest,
+    ): CollectionMutationResult<{ readonly deckId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return moveCollectionDeck(state.database, userId, input);
+    },
+
+    checkNoteDuplicate(
+      userId: string,
+      input: CheckNoteDuplicateRequest,
+    ): CollectionQueryResult<NoteDuplicateCheckResult> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return checkCollectionNoteDuplicate(state.database, userId, input);
+    },
+
+    async createStandardNote(
+      userId: string,
+      input: CreateStandardNoteRequest,
+    ): Promise<CollectionMutationResult<CreateStandardNoteData>> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return createCollectionStandardNote(state.database, userId, input);
     },
 
     executeCollectionCommand(userId: string, envelope: DomainCommandEnvelope): DomainCommandResult {

@@ -7,12 +7,13 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
+import { postSignOut, renderAppRouterLink } from "../components/app-navigation";
 import {
-  ADD_NOTE_PLACEHOLDER_NOTICE,
-  postSignOut,
-  renderAppRouterLink,
-} from "../components/app-navigation";
-import { getServerAuthState } from "../server/auth-fns";
+  CollectionWorkspaceProvider,
+  useCollectionWorkspace,
+} from "../components/collection-workspace-context";
+import { getCollectionOverviewFn, getServerAuthState } from "../server/auth-fns";
+import type { ActiveSessionInfo } from "../server/runtime-registry";
 
 export const Route = createFileRoute("/app")({
   beforeLoad: async () => {
@@ -25,19 +26,22 @@ export const Route = createFileRoute("/app")({
       metadata: authState.metadata,
     };
   },
-  loader: ({ context }) => ({
-    session: context.session,
-    metadata: context.metadata,
-  }),
+  loader: async ({ context }) => {
+    const collectionResult = await getCollectionOverviewFn();
+    return {
+      session: context.session,
+      metadata: context.metadata,
+      initialOverview: collectionResult.status === "ok" ? collectionResult.overview : null,
+    };
+  },
   component: AuthenticatedAppLayout,
 });
 
-function AuthenticatedAppLayout() {
-  const { session } = Route.useLoaderData();
+function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessionInfo }) {
   const activePath = useRouterState({ select: (state) => state.location.pathname });
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const { openAddNote } = useCollectionWorkspace();
 
   const handleSignOut = useCallback(async () => {
     setSigningOut(true);
@@ -50,8 +54,8 @@ function AuthenticatedAppLayout() {
   }, [navigate]);
 
   const handleAddNote = useCallback(() => {
-    setStatusNotice(ADD_NOTE_PLACEHOLDER_NOTICE);
-  }, []);
+    openAddNote();
+  }, [openAddNote]);
 
   return (
     <AppShell
@@ -62,23 +66,17 @@ function AuthenticatedAppLayout() {
       onAddNote={handleAddNote}
       signingOut={signingOut}
     >
-      {statusNotice ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm text-card-foreground"
-        >
-          <span>{statusNotice}</span>
-          <button
-            type="button"
-            onClick={() => setStatusNotice(null)}
-            className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            Dismiss
-          </button>
-        </div>
-      ) : null}
       <Outlet />
     </AppShell>
+  );
+}
+
+function AuthenticatedAppLayout() {
+  const { session, initialOverview } = Route.useLoaderData();
+
+  return (
+    <CollectionWorkspaceProvider initialOverview={initialOverview}>
+      <AuthenticatedAppShellFrame session={session} />
+    </CollectionWorkspaceProvider>
   );
 }

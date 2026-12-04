@@ -35,7 +35,13 @@ import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as ApiAdminInvitationsRouteImport } from './routes/api/admin/invitations'
 import { Route as ApiAdminUsersRouteImport } from './routes/api/admin/users'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiCollectionCommandsRouteImport } from './routes/api/collection/commands'
+import { Route as ApiCollectionDecksRouteImport } from './routes/api/collection/decks'
+import { Route as ApiCollectionNotesRouteImport } from './routes/api/collection/notes'
+import { Route as ApiCollectionOverviewRouteImport } from './routes/api/collection/overview'
 import { Route as ApiInvitationsTokenRouteImport } from './routes/api/invitations.$token'
+import { Route as ApiCollectionDecksDeckIdRouteImport } from './routes/api/collection/decks.$deckId'
+import { Route as ApiCollectionNotesDuplicateCheckRouteImport } from './routes/api/collection/notes.duplicate-check'
 import { Route as ApiAdminInvitationsInvitationIdRevokeRouteImport } from './routes/api/admin/invitations.$invitationId.revoke'
 import { Route as ApiAdminUsersUserIdRoleRouteImport } from './routes/api/admin/users.$userId.role'
 import { Route as ApiAdminUsersUserIdStatusRouteImport } from './routes/api/admin/users.$userId.status'
@@ -170,11 +176,43 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCollectionCommandsRoute = ApiCollectionCommandsRouteImport.update({
+  id: '/api/collection/commands',
+  path: '/api/collection/commands',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCollectionDecksRoute = ApiCollectionDecksRouteImport.update({
+  id: '/api/collection/decks',
+  path: '/api/collection/decks',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCollectionNotesRoute = ApiCollectionNotesRouteImport.update({
+  id: '/api/collection/notes',
+  path: '/api/collection/notes',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCollectionOverviewRoute = ApiCollectionOverviewRouteImport.update({
+  id: '/api/collection/overview',
+  path: '/api/collection/overview',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiInvitationsTokenRoute = ApiInvitationsTokenRouteImport.update({
   id: '/$token',
   path: '/$token',
   getParentRoute: () => ApiInvitationsRoute,
 } as any)
+const ApiCollectionDecksDeckIdRoute =
+  ApiCollectionDecksDeckIdRouteImport.update({
+    id: '/$deckId',
+    path: '/$deckId',
+    getParentRoute: () => ApiCollectionDecksRoute,
+  } as any)
+const ApiCollectionNotesDuplicateCheckRoute =
+  ApiCollectionNotesDuplicateCheckRouteImport.update({
+    id: '/duplicate-check',
+    path: '/duplicate-check',
+    getParentRoute: () => ApiCollectionNotesRoute,
+  } as any)
 const ApiAdminInvitationsInvitationIdRevokeRoute =
   ApiAdminInvitationsInvitationIdRevokeRouteImport.update({
     id: '/$invitationId/revoke',
@@ -220,7 +258,13 @@ export interface FileRoutesByFullPath {
   '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/collection/commands': typeof ApiCollectionCommandsRoute
+  '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
+  '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
+  '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
+  '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRoute
+  '/api/collection/notes/duplicate-check': typeof ApiCollectionNotesDuplicateCheckRoute
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
   '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
   '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
@@ -251,7 +295,13 @@ export interface FileRoutesByTo {
   '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/collection/commands': typeof ApiCollectionCommandsRoute
+  '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
+  '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
+  '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
+  '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRoute
+  '/api/collection/notes/duplicate-check': typeof ApiCollectionNotesDuplicateCheckRoute
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
   '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
   '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
@@ -284,7 +334,13 @@ export interface FileRoutesById {
   '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/collection/commands': typeof ApiCollectionCommandsRoute
+  '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
+  '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
+  '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
+  '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRoute
+  '/api/collection/notes/duplicate-check': typeof ApiCollectionNotesDuplicateCheckRoute
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
   '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
   '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
@@ -318,7 +374,13 @@ export interface FileRouteTypes {
     | '/api/admin/invitations'
     | '/api/admin/users'
     | '/api/auth/$'
+    | '/api/collection/commands'
+    | '/api/collection/decks'
+    | '/api/collection/notes'
+    | '/api/collection/overview'
     | '/api/invitations/$token'
+    | '/api/collection/decks/$deckId'
+    | '/api/collection/notes/duplicate-check'
     | '/api/admin/invitations/$invitationId/revoke'
     | '/api/admin/users/$userId/role'
     | '/api/admin/users/$userId/status'
@@ -349,7 +411,13 @@ export interface FileRouteTypes {
     | '/api/admin/invitations'
     | '/api/admin/users'
     | '/api/auth/$'
+    | '/api/collection/commands'
+    | '/api/collection/decks'
+    | '/api/collection/notes'
+    | '/api/collection/overview'
     | '/api/invitations/$token'
+    | '/api/collection/decks/$deckId'
+    | '/api/collection/notes/duplicate-check'
     | '/api/admin/invitations/$invitationId/revoke'
     | '/api/admin/users/$userId/role'
     | '/api/admin/users/$userId/status'
@@ -381,7 +449,13 @@ export interface FileRouteTypes {
     | '/api/admin/invitations'
     | '/api/admin/users'
     | '/api/auth/$'
+    | '/api/collection/commands'
+    | '/api/collection/decks'
+    | '/api/collection/notes'
+    | '/api/collection/overview'
     | '/api/invitations/$token'
+    | '/api/collection/decks/$deckId'
+    | '/api/collection/notes/duplicate-check'
     | '/api/admin/invitations/$invitationId/revoke'
     | '/api/admin/users/$userId/role'
     | '/api/admin/users/$userId/status'
@@ -401,6 +475,10 @@ export interface RootRouteChildren {
   ApiAdminInvitationsRoute: typeof ApiAdminInvitationsRouteWithChildren
   ApiAdminUsersRoute: typeof ApiAdminUsersRouteWithChildren
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiCollectionCommandsRoute: typeof ApiCollectionCommandsRoute
+  ApiCollectionDecksRoute: typeof ApiCollectionDecksRouteWithChildren
+  ApiCollectionNotesRoute: typeof ApiCollectionNotesRouteWithChildren
+  ApiCollectionOverviewRoute: typeof ApiCollectionOverviewRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -587,12 +665,54 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/collection/commands': {
+      id: '/api/collection/commands'
+      path: '/api/collection/commands'
+      fullPath: '/api/collection/commands'
+      preLoaderRoute: typeof ApiCollectionCommandsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/collection/decks': {
+      id: '/api/collection/decks'
+      path: '/api/collection/decks'
+      fullPath: '/api/collection/decks'
+      preLoaderRoute: typeof ApiCollectionDecksRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/collection/notes': {
+      id: '/api/collection/notes'
+      path: '/api/collection/notes'
+      fullPath: '/api/collection/notes'
+      preLoaderRoute: typeof ApiCollectionNotesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/collection/overview': {
+      id: '/api/collection/overview'
+      path: '/api/collection/overview'
+      fullPath: '/api/collection/overview'
+      preLoaderRoute: typeof ApiCollectionOverviewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/invitations/$token': {
       id: '/api/invitations/$token'
       path: '/$token'
       fullPath: '/api/invitations/$token'
       preLoaderRoute: typeof ApiInvitationsTokenRouteImport
       parentRoute: typeof ApiInvitationsRoute
+    }
+    '/api/collection/decks/$deckId': {
+      id: '/api/collection/decks/$deckId'
+      path: '/$deckId'
+      fullPath: '/api/collection/decks/$deckId'
+      preLoaderRoute: typeof ApiCollectionDecksDeckIdRouteImport
+      parentRoute: typeof ApiCollectionDecksRoute
+    }
+    '/api/collection/notes/duplicate-check': {
+      id: '/api/collection/notes/duplicate-check'
+      path: '/duplicate-check'
+      fullPath: '/api/collection/notes/duplicate-check'
+      preLoaderRoute: typeof ApiCollectionNotesDuplicateCheckRouteImport
+      parentRoute: typeof ApiCollectionNotesRoute
     }
     '/api/admin/invitations/$invitationId/revoke': {
       id: '/api/admin/invitations/$invitationId/revoke'
@@ -690,6 +810,28 @@ const ApiAdminUsersRouteWithChildren = ApiAdminUsersRoute._addFileChildren(
   ApiAdminUsersRouteChildren,
 )
 
+interface ApiCollectionDecksRouteChildren {
+  ApiCollectionDecksDeckIdRoute: typeof ApiCollectionDecksDeckIdRoute
+}
+
+const ApiCollectionDecksRouteChildren: ApiCollectionDecksRouteChildren = {
+  ApiCollectionDecksDeckIdRoute: ApiCollectionDecksDeckIdRoute,
+}
+
+const ApiCollectionDecksRouteWithChildren =
+  ApiCollectionDecksRoute._addFileChildren(ApiCollectionDecksRouteChildren)
+
+interface ApiCollectionNotesRouteChildren {
+  ApiCollectionNotesDuplicateCheckRoute: typeof ApiCollectionNotesDuplicateCheckRoute
+}
+
+const ApiCollectionNotesRouteChildren: ApiCollectionNotesRouteChildren = {
+  ApiCollectionNotesDuplicateCheckRoute: ApiCollectionNotesDuplicateCheckRoute,
+}
+
+const ApiCollectionNotesRouteWithChildren =
+  ApiCollectionNotesRoute._addFileChildren(ApiCollectionNotesRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppRoute: AppRouteWithChildren,
@@ -704,6 +846,10 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAdminInvitationsRoute: ApiAdminInvitationsRouteWithChildren,
   ApiAdminUsersRoute: ApiAdminUsersRouteWithChildren,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiCollectionCommandsRoute: ApiCollectionCommandsRoute,
+  ApiCollectionDecksRoute: ApiCollectionDecksRouteWithChildren,
+  ApiCollectionNotesRoute: ApiCollectionNotesRouteWithChildren,
+  ApiCollectionOverviewRoute: ApiCollectionOverviewRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

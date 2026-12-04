@@ -5,6 +5,7 @@ import {
   type AdminInvitationSummary,
   type AdminUserSummary,
   type AuthPublicMetadata,
+  type CollectionOverviewData,
   getGlobalInstanceRuntime,
   type InvitationPreview,
   type RuntimeAuthMode,
@@ -76,6 +77,30 @@ export const getAdminPageData = createServerFn({ method: "GET" }).handler(
       users: usersResult.users,
       invitations,
     };
+  },
+);
+
+export type CollectionOverviewPageData =
+  | { readonly status: "unauthenticated" }
+  | { readonly status: "ok"; readonly overview: CollectionOverviewData };
+
+export const getCollectionOverviewFn = createServerFn({ method: "GET" }).handler(
+  async (): Promise<CollectionOverviewPageData> => {
+    const runtime = getGlobalInstanceRuntime();
+    const headers = getRequestHeaders();
+    const session = await runtime.getActiveSession(headers);
+    if (!session) {
+      return { status: "unauthenticated" };
+    }
+    const result = runtime.getCollectionOverview(session.user.id);
+    if (!result.ok) {
+      if (result.status === 403) {
+        setResponseStatus(403);
+        return { status: "unauthenticated" };
+      }
+      throw new Error(result.error);
+    }
+    return { status: "ok", overview: result.data };
   },
 );
 

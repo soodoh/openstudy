@@ -1,37 +1,185 @@
-import { DecksEmptyState } from "@openstudy/ui";
-import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
-import { ADD_NOTE_PLACEHOLDER_NOTICE, renderAppRouterLink } from "../../components/app-navigation";
+import { DecksEmptyState, DeckTree } from "@openstudy/ui";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { useCallback, useEffect, useState } from "react";
+import { renderAppRouterLink } from "../../components/app-navigation";
+import { useCollectionWorkspace } from "../../components/collection-workspace-context";
+import { getCollectionOverviewFn } from "../../server/auth-fns";
+import type { CollectionOverviewData } from "../../server/runtime-registry";
 
 export const Route = createFileRoute("/app/")({
+  loader: async () => {
+    const result = await getCollectionOverviewFn();
+    if (result.status !== "ok") {
+      throw redirect({ to: "/sign-in" });
+    }
+    return { overview: result.overview };
+  },
   component: DecksIndexPage,
 });
 
+function createClientOperationId(): string | undefined {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return undefined;
+}
+
 function DecksIndexPage() {
-  const [notice, setNotice] = useState<string | null>(null);
+  const loaderData = Route.useLoaderData();
+  const navigate = useNavigate();
+  const { overview: workspaceOverview, setOverview, openAddNote } = useCollectionWorkspace();
+  const [busy, setBusy] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOverview(loaderData.overview);
+  }, [loaderData.overview, setOverview]);
+
+  const activeOverview = workspaceOverview ?? loaderData.overview;
+
+  const handleSelectDeck = useCallback(
+    (deckId: string) => {
+      void navigate({
+        to: "/app/study",
+        search: { deckId },
+      });
+    },
+    [navigate],
+  );
+
+  const handleCreateDeck = useCallback(
+    async ({
+      name,
+      parentDeckId,
+    }: {
+      readonly name: string;
+      readonly parentDeckId: string | null;
+    }) => {
+      setErrorMessage(null);
+      setStatusMessage(null);
+      setBusy(true);
+      try {
+        const response = await fetch("/api/collection/decks", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            name,
+            parentDeckId,
+            operationId: createClientOperationId(),
+          }),
+        });
+        const body = (await response.json().catch(() => null)) as {
+          overview?: CollectionOverviewData;
+          error?: string;
+        } | null;
+
+        if (!response.ok) {
+          throw new Error(body?.error ?? "Could not create Deck.");
+        }
+        if (body?.overview) {
+          setOverview(body.overview);
+        }
+        setStatusMessage(`Created Deck "${name}".`);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [setOverview],
+  );
+
+  const handleRenameDeck = useCallback(
+    async ({ deckId, name }: { readonly deckId: string; readonly name: string }) => {
+      setErrorMessage(null);
+      setStatusMessage(null);
+      setBusy(true);
+      try {
+        const response = await fetch(`/api/collection/decks/${encodeURIComponent(deckId)}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            name,
+            operationId: createClientOperationId(),
+          }),
+        });
+        const body = (await response.json().catch(() => null)) as {
+          overview?: CollectionOverviewData;
+          error?: string;
+        } | null;
+
+        if (!response.ok) {
+          throw new Error(body?.error ?? "Could not rename Deck.");
+        }
+        if (body?.overview) {
+          setOverview(body.overview);
+        }
+        setStatusMessage(`Renamed Deck to "${name}".`);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [setOverview],
+  );
+
+  const handleMoveDeck = useCallback(
+    async ({
+      deckId,
+      parentDeckId,
+    }: {
+      readonly deckId: string;
+      readonly parentDeckId: string | null;
+    }) => {
+      setErrorMessage(null);
+      setStatusMessage(null);
+      setBusy(true);
+      try {
+        const response = await fetch(`/api/collection/decks/${encodeURIComponent(deckId)}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            parentDeckId,
+            operationId: createClientOperationId(),
+          }),
+        });
+        const body = (await response.json().catch(() => null)) as {
+          overview?: CollectionOverviewData;
+          error?: string;
+        } | null;
+
+        if (!response.ok) {
+          throw new Error(body?.error ?? "Could not move Deck.");
+        }
+        if (body?.overview) {
+          setOverview(body.overview);
+        }
+        setStatusMessage("Moved Deck.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [setOverview],
+  );
+
+  if (activeOverview.decks.length === 0) {
+    return <DecksEmptyState renderLink={renderAppRouterLink} onAddNote={() => openAddNote()} />;
+  }
 
   return (
-    <div className="space-y-4">
-      {notice ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm text-card-foreground"
-        >
-          <span>{notice}</span>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-          >
-            Dismiss
-          </button>
-        </div>
-      ) : null}
-      <DecksEmptyState
-        renderLink={renderAppRouterLink}
-        onAddNote={() => setNotice(ADD_NOTE_PLACEHOLDER_NOTICE)}
-      />
-    </div>
+    <DeckTree
+      decks={activeOverview.decks}
+      busy={busy}
+      statusMessage={statusMessage}
+      errorMessage={errorMessage}
+      onDismissStatus={() => setStatusMessage(null)}
+      onSelectDeck={handleSelectDeck}
+      onAddNote={(deckId) => openAddNote({ deckId })}
+      onCreateDeck={handleCreateDeck}
+      onRenameDeck={handleRenameDeck}
+      onMoveDeck={handleMoveDeck}
+      renderLink={renderAppRouterLink}
+    />
   );
 }

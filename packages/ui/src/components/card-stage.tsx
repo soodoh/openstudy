@@ -359,9 +359,11 @@ function CardStageFrame({
       return;
     }
 
-    // side === "front": reset back tracking and send updated front HTML if changed
+    // side === "front": reset back tracking and send updated front HTML if changed or returning from back
+    const wasShowingBack = lastSentBackRef.current !== null;
     lastSentBackRef.current = null;
     if (
+      wasShowingBack ||
       !lastSentFrontRef.current ||
       lastSentFrontRef.current.html !== frontHtml ||
       lastSentFrontRef.current.css !== css

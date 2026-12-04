@@ -1,4 +1,14 @@
-import type { Collection, DomainCommandEnvelope, DomainCommandResult } from "@openstudy/domain";
+import type {
+  Collection,
+  Deck,
+  DeckPreset,
+  DomainCommandEnvelope,
+  DomainCommandErrorCode,
+  DomainCommandReceipt,
+  DomainCommandResult,
+  NoteType,
+  StudyDay,
+} from "@openstudy/domain";
 
 export interface ReadinessResult {
   readonly ready: boolean;
@@ -147,6 +157,110 @@ export interface RedeemInvitationInput {
   readonly headers: Headers;
 }
 
+export interface DeckRollupCountsSummary {
+  readonly newCount: number;
+  readonly learnCount: number;
+  readonly dueCount: number;
+  readonly totalCards: number;
+}
+
+export interface DeckTreeRowSummary extends Deck {
+  readonly path: string;
+  readonly depth: number;
+  readonly hasChildren: boolean;
+  readonly counts: DeckRollupCountsSummary;
+}
+
+export interface CollectionOverviewData {
+  readonly collection: Collection;
+  readonly studyDay: StudyDay;
+  readonly defaultPresetId: string;
+  readonly defaultDeckId: string;
+  readonly presets: readonly DeckPreset[];
+  readonly decks: readonly DeckTreeRowSummary[];
+  readonly noteTypes: readonly NoteType[];
+  readonly tags: readonly string[];
+}
+
+export interface CreateDeckRequest {
+  readonly id?: string;
+  readonly name: string;
+  readonly parentDeckId?: string | null;
+  readonly presetId?: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface RenameDeckRequest {
+  readonly deckId: string;
+  readonly name: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface MoveDeckRequest {
+  readonly deckId: string;
+  readonly parentDeckId: string | null;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface CheckNoteDuplicateRequest {
+  readonly noteTypeId: string;
+  readonly sortFieldValue: string;
+}
+
+export interface NoteDuplicateCheckResult {
+  readonly isDuplicate: boolean;
+  readonly normalizedSortField: string;
+  readonly matchingCount: number;
+  readonly matchingNoteIds: readonly string[];
+}
+
+export interface CreateStandardNoteRequest {
+  readonly id?: string;
+  readonly noteTypeId: string;
+  readonly deckId: string;
+  readonly fields: Readonly<Record<string, string>>;
+  readonly tags: readonly string[];
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface GeneratedCardSummary {
+  readonly id: string;
+  readonly generationKey: string;
+  readonly templateName: string;
+  readonly deckId: string;
+}
+
+export interface CreateStandardNoteData {
+  readonly noteId: string;
+  readonly sanitizedFields: Readonly<Record<string, string>>;
+  readonly tags: readonly string[];
+  readonly generatedCards: readonly GeneratedCardSummary[];
+  readonly duplicateWarning: NoteDuplicateCheckResult;
+}
+
+export type CollectionQueryResult<TData> =
+  | { readonly ok: true; readonly data: TData }
+  | { readonly ok: false; readonly status: number; readonly error: string };
+
+export type CollectionMutationResult<TData> =
+  | {
+      readonly ok: true;
+      readonly status: number;
+      readonly data: TData;
+      readonly receipt: DomainCommandReceipt;
+    }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly code: DomainCommandErrorCode;
+      readonly error: string;
+      readonly currentRevision?: number;
+    };
+
 export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
   getAuthMetadata(): AuthPublicMetadata;
   isTrustedRequestOrigin(headers: Headers): boolean;
@@ -172,6 +286,30 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     disabled: boolean,
   ): Promise<AdminMutateUserResult>;
   getUserCollection(userId: string): Collection | null;
+  getCollectionOverview(
+    userId: string,
+    now?: number,
+  ): CollectionQueryResult<CollectionOverviewData>;
+  createDeck(
+    userId: string,
+    input: CreateDeckRequest,
+  ): CollectionMutationResult<{ readonly deckId: string }>;
+  renameDeck(
+    userId: string,
+    input: RenameDeckRequest,
+  ): CollectionMutationResult<{ readonly deckId: string }>;
+  moveDeck(
+    userId: string,
+    input: MoveDeckRequest,
+  ): CollectionMutationResult<{ readonly deckId: string }>;
+  checkNoteDuplicate(
+    userId: string,
+    input: CheckNoteDuplicateRequest,
+  ): CollectionQueryResult<NoteDuplicateCheckResult>;
+  createStandardNote(
+    userId: string,
+    input: CreateStandardNoteRequest,
+  ): Promise<CollectionMutationResult<CreateStandardNoteData>>;
   executeCollectionCommand(userId: string, envelope: DomainCommandEnvelope): DomainCommandResult;
 }
 
@@ -210,6 +348,32 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   setUserRole: async () => ({ ok: false, status: 503, error: "Instance not ready" }),
   setUserDisabled: async () => ({ ok: false, status: 503, error: "Instance not ready" }),
   getUserCollection: () => null,
+  getCollectionOverview: () => ({ ok: false, status: 503, error: "Instance not ready" }),
+  createDeck: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  renameDeck: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  moveDeck: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  checkNoteDuplicate: () => ({ ok: false, status: 503, error: "Instance not ready" }),
+  createStandardNote: async () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
   executeCollectionCommand: () => ({
     ok: false,
     code: "INVARIANT_VIOLATION",

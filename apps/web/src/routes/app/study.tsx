@@ -1,18 +1,34 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useCollectionWorkspace } from "../../components/collection-workspace-context";
 
 export const Route = createFileRoute("/app/study")({
+  validateSearch: (search: Record<string, unknown>): { readonly deckId?: string } => ({
+    deckId:
+      typeof search.deckId === "string" && search.deckId.length > 0 ? search.deckId : undefined,
+  }),
   component: StudyPlaceholderPage,
 });
 
 function StudyPlaceholderPage() {
+  const { deckId } = Route.useSearch();
+  const { overview } = useCollectionWorkspace();
+  const selectedDeck = deckId ? overview?.decks.find((deck) => deck.id === deckId) : undefined;
+  const dueTotal = selectedDeck
+    ? selectedDeck.counts.newCount + selectedDeck.counts.learnCount + selectedDeck.counts.dueCount
+    : 0;
+
   return (
     <section aria-labelledby="study-heading" className="space-y-4">
       <div>
         <h1 id="study-heading" className="text-2xl font-semibold tracking-tight sm:text-3xl">
-          All caught up
+          {selectedDeck ? selectedDeck.path : "All caught up"}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          No due Cards in your Collection right now.
+          {selectedDeck
+            ? dueTotal > 0
+              ? `${selectedDeck.counts.newCount} New · ${selectedDeck.counts.learnCount} Learn · ${selectedDeck.counts.dueCount} Due ready for Active Review.`
+              : "No due Cards in this Deck right now."
+            : "No due Cards in your Collection right now."}
         </p>
       </div>
       <div className="rounded-xl border border-dashed border-border bg-card p-6">

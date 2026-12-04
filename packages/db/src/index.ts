@@ -3,7 +3,25 @@ export {
   type OpenStudyDatabase,
   openDatabase,
 } from "./client";
+export {
+  type CollectionOverview,
+  type DeckSummaryWithCounts,
+  type DuplicateSortFieldCheck,
+  findDuplicateNotesBySortField,
+  type GetCollectionOverviewOptions,
+  getCollectionOverview,
+  getNoteTypeById,
+  listActiveDeckIds,
+} from "./collection-queries";
 export { type ExecuteCommandOptions, executeCollectionCommand } from "./commands";
+export {
+  type ComputeDeckTreeCountsInput,
+  computeDeckTreeCounts,
+  computeStudyDay,
+  type DeckCountCardInput,
+  type DeckCountReviewInput,
+  type DeckRollupCounts,
+} from "./deck-counts";
 export { runOfflineMigration, runOfflineMigrationCli } from "./migrate-cli";
 export {
   checkDatabaseReadiness,

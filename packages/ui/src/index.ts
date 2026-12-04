@@ -15,7 +15,21 @@ export {
   type CardStageShortcutEvent,
   type CardStageSide,
 } from "./components/card-stage";
+export {
+  DeckTree,
+  type DeckTreeItem,
+  type DeckTreeItemCounts,
+  type DeckTreeProps,
+} from "./components/deck-tree";
 export { DecksEmptyState, type DecksEmptyStateProps } from "./components/decks-empty-state";
+export {
+  type NoteComposerDeckOption,
+  type NoteComposerDuplicateResult,
+  type NoteComposerSubmitPayload,
+  type NoteComposerSubmitResult,
+  StandardNoteComposer,
+  type StandardNoteComposerProps,
+} from "./components/standard-note-composer";
 export {
   type ThemeContextValue,
   ThemeProvider,
