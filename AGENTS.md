@@ -18,6 +18,10 @@ Uses the five canonical triage roles (`needs-triage`, `needs-info`, `ready-for-a
 
 Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root, created lazily as terms and decisions are resolved). See `docs/agents/domain.md`.
 
+### Workflow
+
+OpenStudy verification (`bun run verify`), review diff helper (`bun run review:diff`), CI wait rules, and vendored-skills policy (`.agents/skills/` is managed by `skills-lock.json` — keep repo rules in `docs/agents/` or `CODING_STANDARDS.md`, not `.agents/skills/`). See `docs/agents/workflow.md`.
+
 ## Web runtime
 
 Split server entrypoint, Nitro route boundaries, Better Auth hooks, shutdown ownership, and startup env config: read `docs/web-runtime.md` before modifying `apps/web` routes, server handles, auth hooks, or startup env vars.
