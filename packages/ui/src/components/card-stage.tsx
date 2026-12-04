@@ -1,0 +1,451 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  buildCardSandboxCsp,
+  buildCardSandboxSrcdoc,
+  CARD_SANDBOX_POLICY,
+  type CardSandboxFrameMessage,
+  type CardSandboxHostMessage,
+  type CardSandboxThemeTokens,
+  OPENSTUDY_CARD_THEME_TOKENS,
+  validateExternalHref,
+} from "../lib/card-sandbox";
+import type { ResolvedTheme } from "../lib/theme";
+import { cn } from "../lib/utils";
+
+export type CardStageSide = "front" | "back";
+
+export interface CardStageShortcutEvent {
+  readonly key: string;
+  readonly code: string;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+}
+
+export interface CardStageExternalLinkEvent {
+  readonly href: string;
+}
+
+export interface CardStageBlockedLinkEvent {
+  readonly rawHref: string;
+}
+
+export interface CardStageAudioEvent {
+  readonly index: number;
+}
+
+export interface CardStageBackRenderedEvent {
+  readonly height: number;
+  readonly hasAnswerAnchor: boolean;
+  readonly answerOffsetTop: number | null;
+}
+
+export interface CardStageProps {
+  /**
+   * Stable identity for the active Card instance (e.g. `${cardId}:${seed}`).
+   * Changing `cardKey` mounts a fresh opaque `srcdoc` iframe with a new nonce.
+   */
+  readonly cardKey: string;
+  readonly side: CardStageSide;
+  /**
+   * Front face HTML rendered on mount. Must never contain back-only HTML or expected answers.
+   */
+  readonly frontHtml: string;
+  /**
+   * Back face HTML transmitted over `MessageChannel` ONLY when `side === "back"`.
+   */
+  readonly backHtml?: string | null;
+  /**
+   * Shared Note Type CSS.
+   */
+  readonly css?: string;
+  /**
+   * Optional back-specific CSS override.
+   */
+  readonly backCss?: string;
+  /**
+   * Explicit theme override. When omitted, automatically tracks `<html>.dark` / `data-resolved-theme`.
+   */
+  readonly resolvedTheme?: ResolvedTheme;
+  /**
+   * Optional same-instance origin allowed for signed capability media URLs.
+   */
+  readonly allowedMediaOrigin?: string | null;
+  /**
+   * Automatically focus `[data-openstudy-type-input]` when Front mounts.
+   */
+  readonly autoFocusTypeInput?: boolean;
+  /**
+   * Minimum iframe height in pixels.
+   */
+  readonly minHeight?: number;
+  /**
+   * Optional maximum iframe height in pixels (enables scrolling inside the iframe).
+   */
+  readonly maxHeight?: number;
+  readonly className?: string;
+  readonly onHeightChange?: (height: number) => void;
+  readonly onBackRendered?: (event: CardStageBackRenderedEvent) => void;
+  readonly onTypeInputChange?: (value: string) => void;
+  readonly onTypeSubmit?: (value: string) => void;
+  readonly onExternalLink?: (event: CardStageExternalLinkEvent) => void;
+  readonly onBlockedLink?: (event: CardStageBlockedLinkEvent) => void;
+  readonly onShortcut?: (event: CardStageShortcutEvent) => void;
+  readonly onPlayAudio?: (event: CardStageAudioEvent) => void;
+}
+
+function generateSandboxNonce(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return `nonce-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
+}
+
+function readHostTheme(explicitTheme?: ResolvedTheme): {
+  resolvedTheme: ResolvedTheme;
+  themeTokens: CardSandboxThemeTokens;
+} {
+  if (typeof document === "undefined" || typeof window === "undefined") {
+    return {
+      resolvedTheme: explicitTheme ?? "light",
+      themeTokens: {},
+    };
+  }
+
+  const root = document.documentElement;
+  const resolvedTheme: ResolvedTheme =
+    explicitTheme ??
+    (root.dataset.resolvedTheme === "dark" || root.classList.contains("dark") ? "dark" : "light");
+
+  const computed = window.getComputedStyle(root);
+  const tokens: Record<string, string> = {};
+  for (const token of OPENSTUDY_CARD_THEME_TOKENS) {
+    const val = computed.getPropertyValue(token).trim();
+    if (val) {
+      tokens[token] = val;
+    }
+  }
+
+  return { resolvedTheme, themeTokens: tokens };
+}
+
+function clampHeight(height: number, minHeight: number, maxHeight?: number): number {
+  const withMin = Math.max(minHeight, height);
+  return maxHeight !== undefined ? Math.min(maxHeight, withMin) : withMin;
+}
+
+function CardStageFrame({
+  side,
+  frontHtml,
+  backHtml,
+  css = "",
+  backCss,
+  resolvedTheme: explicitTheme,
+  allowedMediaOrigin,
+  autoFocusTypeInput = false,
+  minHeight = 140,
+  maxHeight,
+  className,
+  onHeightChange,
+  onBackRendered,
+  onTypeInputChange,
+  onTypeSubmit,
+  onExternalLink,
+  onBlockedLink,
+  onShortcut,
+  onPlayAudio,
+}: Omit<CardStageProps, "cardKey">) {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const portRef = useRef<MessagePort | null>(null);
+  const [portReady, setPortReady] = useState(false);
+  const [contentHeight, setContentHeight] = useState<number>(minHeight);
+
+  // Fresh per-mount nonce & static srcdoc so Front -> Back and theme updates NEVER reload the iframe.
+  const [nonce] = useState<string>(() => generateSandboxNonce());
+  const csp = useMemo(() => buildCardSandboxCsp({ allowedMediaOrigin }), [allowedMediaOrigin]);
+  const initialThemeSnapshotRef = useRef<{
+    resolvedTheme: ResolvedTheme;
+    themeTokens: CardSandboxThemeTokens;
+  } | null>(null);
+  if (initialThemeSnapshotRef.current === null) {
+    initialThemeSnapshotRef.current = readHostTheme(explicitTheme);
+  }
+
+  const srcdoc = useMemo(
+    () =>
+      buildCardSandboxSrcdoc({
+        nonce,
+        csp,
+        resolvedTheme: initialThemeSnapshotRef.current?.resolvedTheme ?? "light",
+        themeTokens: initialThemeSnapshotRef.current?.themeTokens,
+      }),
+    [nonce, csp],
+  );
+
+  // Keep latest props in refs for MessageChannel handlers without re-establishing the channel.
+  const latestPropsRef = useRef({
+    side,
+    frontHtml,
+    backHtml,
+    css,
+    backCss,
+    explicitTheme,
+    autoFocusTypeInput,
+    onHeightChange,
+    onBackRendered,
+    onTypeInputChange,
+    onTypeSubmit,
+    onExternalLink,
+    onBlockedLink,
+    onShortcut,
+    onPlayAudio,
+  });
+  latestPropsRef.current = {
+    side,
+    frontHtml,
+    backHtml,
+    css,
+    backCss,
+    explicitTheme,
+    autoFocusTypeInput,
+    onHeightChange,
+    onBackRendered,
+    onTypeInputChange,
+    onTypeSubmit,
+    onExternalLink,
+    onBlockedLink,
+    onShortcut,
+    onPlayAudio,
+  };
+
+  // Track last sent front/back payloads to avoid duplicate posts.
+  const lastSentFrontRef = useRef<{ html: string; css: string } | null>(null);
+  const lastSentBackRef = useRef<{ html: string; css: string } | null>(null);
+
+  // Establish nonce-checked MessageChannel handshake once per Card mount.
+  useEffect(() => {
+    let closed = false;
+
+    const handleFrameMessage = (event: MessageEvent<CardSandboxFrameMessage>) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== "object") {
+        return;
+      }
+      const callbacks = latestPropsRef.current;
+
+      if (msg.type === "mounted" || msg.type === "resize") {
+        if (typeof msg.height === "number" && Number.isFinite(msg.height) && msg.height > 0) {
+          setContentHeight(msg.height);
+          callbacks.onHeightChange?.(msg.height);
+        }
+      } else if (msg.type === "backRendered") {
+        if (typeof msg.height === "number" && Number.isFinite(msg.height) && msg.height > 0) {
+          setContentHeight(msg.height);
+          callbacks.onHeightChange?.(msg.height);
+        }
+        callbacks.onBackRendered?.({
+          height: msg.height,
+          hasAnswerAnchor: msg.hasAnswerAnchor,
+          answerOffsetTop: msg.answerOffsetTop,
+        });
+      } else if (msg.type === "typeInput") {
+        callbacks.onTypeInputChange?.(msg.value);
+      } else if (msg.type === "typeSubmit") {
+        callbacks.onTypeSubmit?.(msg.value);
+      } else if (msg.type === "openLink") {
+        const validated = validateExternalHref(msg.href);
+        if (validated) {
+          if (callbacks.onExternalLink) {
+            callbacks.onExternalLink({ href: validated });
+          } else {
+            window.open(validated, "_blank", "noopener,noreferrer");
+          }
+        } else {
+          callbacks.onBlockedLink?.({ rawHref: msg.href });
+        }
+      } else if (msg.type === "shortcut") {
+        callbacks.onShortcut?.({
+          key: msg.key,
+          code: msg.code,
+          ctrlKey: msg.ctrlKey,
+          metaKey: msg.metaKey,
+          shiftKey: msg.shiftKey,
+          altKey: msg.altKey,
+        });
+      } else if (msg.type === "playAudio") {
+        callbacks.onPlayAudio?.({ index: msg.index });
+      }
+    };
+
+    const handleWindowMessage = (event: MessageEvent) => {
+      if (closed || portRef.current) {
+        return;
+      }
+      const iframe = iframeRef.current;
+      if (!iframe || event.source !== iframe.contentWindow) {
+        return;
+      }
+      const data = event.data as { type?: string; nonce?: string } | null;
+      if (data?.type !== "openstudy:ready" || data.nonce !== nonce) {
+        return;
+      }
+
+      const channel = new MessageChannel();
+      portRef.current = channel.port1;
+      channel.port1.onmessage = handleFrameMessage;
+      channel.port1.start();
+
+      const props = latestPropsRef.current;
+      const hostTheme = readHostTheme(props.explicitTheme);
+      const initialMessage: CardSandboxHostMessage = {
+        type: "renderFront",
+        html: props.frontHtml,
+        css: props.css,
+        resolvedTheme: hostTheme.resolvedTheme,
+        themeTokens: hostTheme.themeTokens,
+        autoFocusTypeInput: props.autoFocusTypeInput,
+      };
+      lastSentFrontRef.current = { html: props.frontHtml, css: props.css };
+
+      iframe.contentWindow?.postMessage({ type: "openstudy:init", nonce, initialMessage }, "*", [
+        channel.port2,
+      ]);
+      setPortReady(true);
+    };
+
+    window.addEventListener("message", handleWindowMessage);
+
+    return () => {
+      closed = true;
+      window.removeEventListener("message", handleWindowMessage);
+      if (portRef.current) {
+        portRef.current.onmessage = null;
+        portRef.current.close();
+        portRef.current = null;
+      }
+    };
+  }, [nonce]);
+
+  // Transmit Front updates (e.g. live preview edits) or Back reveal over the established port.
+  useEffect(() => {
+    const port = portRef.current;
+    if (!portReady || !port) {
+      return;
+    }
+
+    if (side === "back") {
+      if (typeof backHtml === "string") {
+        const effectiveCss = backCss ?? css;
+        if (
+          !lastSentBackRef.current ||
+          lastSentBackRef.current.html !== backHtml ||
+          lastSentBackRef.current.css !== effectiveCss
+        ) {
+          lastSentBackRef.current = { html: backHtml, css: effectiveCss };
+          const msg: CardSandboxHostMessage = {
+            type: "revealBack",
+            html: backHtml,
+            css: effectiveCss,
+          };
+          port.postMessage(msg);
+        }
+      }
+      return;
+    }
+
+    // side === "front": reset back tracking and send updated front HTML if changed
+    lastSentBackRef.current = null;
+    if (
+      !lastSentFrontRef.current ||
+      lastSentFrontRef.current.html !== frontHtml ||
+      lastSentFrontRef.current.css !== css
+    ) {
+      lastSentFrontRef.current = { html: frontHtml, css };
+      const hostTheme = readHostTheme(explicitTheme);
+      const msg: CardSandboxHostMessage = {
+        type: "renderFront",
+        html: frontHtml,
+        css,
+        resolvedTheme: hostTheme.resolvedTheme,
+        themeTokens: hostTheme.themeTokens,
+        autoFocusTypeInput,
+      };
+      port.postMessage(msg);
+    }
+  }, [portReady, side, frontHtml, backHtml, css, backCss, explicitTheme, autoFocusTypeInput]);
+
+  // Live theme sync (.nightMode + OpenStudy tokens) without remounting the iframe.
+  useEffect(() => {
+    const port = portRef.current;
+    if (!portReady || !port) {
+      return;
+    }
+
+    const pushTheme = () => {
+      const hostTheme = readHostTheme(explicitTheme);
+      const msg: CardSandboxHostMessage = {
+        type: "updateTheme",
+        resolvedTheme: hostTheme.resolvedTheme,
+        themeTokens: hostTheme.themeTokens,
+      };
+      port.postMessage(msg);
+    };
+
+    pushTheme();
+
+    if (typeof MutationObserver === "undefined" || typeof document === "undefined") {
+      return;
+    }
+    const observer = new MutationObserver(() => {
+      pushTheme();
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "data-resolved-theme", "style"],
+    });
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [portReady, explicitTheme]);
+
+  const appliedHeight = clampHeight(contentHeight, minHeight, maxHeight);
+
+  return (
+    <section
+      aria-label={side === "back" ? "Card back stage" : "Card front stage"}
+      className={cn(
+        "w-full overflow-hidden rounded-lg border border-border bg-card text-card-foreground shadow-xs",
+        className,
+      )}
+      data-card-side={side}
+      tabIndex={-1}
+    >
+      <iframe
+        className="block w-full border-0 bg-transparent"
+        data-content-height={contentHeight}
+        data-side={side}
+        ref={iframeRef}
+        sandbox={CARD_SANDBOX_POLICY}
+        srcDoc={srcdoc}
+        style={{ height: `${appliedHeight}px` }}
+        title={side === "back" ? "Card back" : "Card front"}
+      />
+    </section>
+  );
+}
+
+/**
+ * Universal opaque-origin `<iframe sandbox="allow-scripts">` card stage host component (ADR-0010).
+ * Mounts a fresh `srcdoc` per `cardKey` and transitions Front -> Back inside the same iframe
+ * over a nonce-checked `MessageChannel`.
+ */
+export function CardStage({ cardKey, ...rest }: CardStageProps) {
+  return <CardStageFrame key={cardKey} {...rest} />;
+}

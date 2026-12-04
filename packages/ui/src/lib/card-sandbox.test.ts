@@ -1,0 +1,80 @@
+import { describe, expect, test } from "bun:test";
+import {
+  buildCardSandboxCsp,
+  buildCardSandboxSrcdoc,
+  CARD_SANDBOX_POLICY,
+  validateExternalHref,
+} from "./card-sandbox";
+
+describe("card-sandbox protocol & security helpers", () => {
+  test("exports strict opaque-origin sandbox policy (allow-scripts only, no allow-same-origin or allow-popups)", () => {
+    expect(CARD_SANDBOX_POLICY).toBe("allow-scripts");
+    expect(CARD_SANDBOX_POLICY).not.toContain("allow-same-origin");
+    expect(CARD_SANDBOX_POLICY).not.toContain("allow-popups");
+  });
+
+  test("buildCardSandboxCsp produces zero-exfiltration CSP directives", () => {
+    const csp = buildCardSandboxCsp();
+
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("connect-src 'none'");
+    expect(csp).toContain("form-action 'none'");
+    expect(csp).toContain("frame-src 'none'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("base-uri 'none'");
+    expect(csp).toContain("img-src blob: data:");
+    expect(csp).toContain("media-src blob: data:");
+    expect(csp).toContain("font-src blob: data:");
+    expect(csp).not.toContain("https:");
+
+    const withOrigin = buildCardSandboxCsp({
+      allowedMediaOrigin: "https://study.example.org/ignored",
+    });
+    expect(withOrigin).toContain("img-src blob: data: https://study.example.org;");
+    expect(withOrigin).toContain("connect-src 'none'");
+
+    // Rejects unsafe media origin strings
+    const withBadOrigin = buildCardSandboxCsp({ allowedMediaOrigin: "javascript:alert(1)" });
+    expect(withBadOrigin).not.toContain("javascript:");
+    expect(withBadOrigin).toContain("img-src blob: data:;");
+  });
+
+  test("validateExternalHref permits only http:, https:, and mailto: schemes", () => {
+    expect(validateExternalHref("https://openstudy.example/docs?q=1")).toBe(
+      "https://openstudy.example/docs?q=1",
+    );
+    expect(validateExternalHref("http://localhost:3000/help")).toBe("http://localhost:3000/help");
+    expect(validateExternalHref("mailto:support@openstudy.example")).toBe(
+      "mailto:support@openstudy.example",
+    );
+
+    expect(validateExternalHref("javascript:alert(1)")).toBeNull();
+    expect(validateExternalHref("JAVASCRIPT:alert(1)")).toBeNull();
+    expect(validateExternalHref("data:text/html,<script>alert(1)</script>")).toBeNull();
+    expect(validateExternalHref("vbscript:msgbox(1)")).toBeNull();
+    expect(validateExternalHref("file:///etc/passwd")).toBeNull();
+    expect(validateExternalHref("blob:https://example.com/123")).toBeNull();
+    expect(validateExternalHref("")).toBeNull();
+    expect(validateExternalHref("not a url")).toBeNull();
+  });
+
+  test("buildCardSandboxSrcdoc embeds CSP, nonce, .card/.nightMode, sessionStorage shim, and template CSS slot", () => {
+    const srcdoc = buildCardSandboxSrcdoc({
+      nonce: "nonce-abc-123",
+      resolvedTheme: "dark",
+      themeTokens: {
+        "--card": "oklch(0.2 0.01 255)",
+        "--card-foreground": "oklch(0.96 0.005 255)",
+      },
+    });
+
+    expect(srcdoc).toContain('http-equiv="Content-Security-Policy"');
+    expect(srcdoc).toContain("connect-src &#39;none&#39;");
+    expect(srcdoc).toContain('"nonce-abc-123"');
+    expect(srcdoc).toContain('class="card nightMode dark"');
+    expect(srcdoc).toContain("sessionStorage");
+    expect(srcdoc).not.toContain('Object.defineProperty(window, "localStorage"');
+    expect(srcdoc).toContain('id="openstudy-template-css"');
+    expect(srcdoc).toContain('id="qa"');
+  });
+});
