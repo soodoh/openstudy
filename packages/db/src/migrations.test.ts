@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -21,6 +21,35 @@ function createTempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "openstudy-db-mig-test-"));
   tempDirs.push(dir);
   return dir;
+}
+
+function createMigrationsCopyWithExtra(tag: string, sqlBody: string): string {
+  const migrationsDir = join(createTempDir(), "drizzle");
+  cpSync(DEFAULT_MIGRATIONS_FOLDER, migrationsDir, { recursive: true });
+
+  const journalPath = join(migrationsDir, "meta", "_journal.json");
+  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
+    version: string;
+    dialect: string;
+    entries: Array<{
+      idx: number;
+      version: string;
+      when: number;
+      tag: string;
+      breakpoints: boolean;
+    }>;
+  };
+  const lastEntry = journal.entries.at(-1);
+  journal.entries.push({
+    idx: (lastEntry?.idx ?? 0) + 1,
+    version: "6",
+    when: (lastEntry?.when ?? Date.now()) + 1000,
+    tag,
+    breakpoints: true,
+  });
+  writeFileSync(journalPath, JSON.stringify(journal, null, 2));
+  writeFileSync(join(migrationsDir, `${tag}.sql`), sqlBody);
+  return migrationsDir;
 }
 
 afterEach(() => {
@@ -156,32 +185,8 @@ describe("@openstudy/db migrations & schema compatibility", () => {
 
   test("rolls back and throws MigrationError if a migration SQL statement fails", () => {
     const dataDir = createTempDir();
-    const brokenMigrationsDir = join(createTempDir(), "drizzle");
-    cpSync(DEFAULT_MIGRATIONS_FOLDER, brokenMigrationsDir, { recursive: true });
-
-    const journalPath = join(brokenMigrationsDir, "meta", "_journal.json");
-    const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
-      version: string;
-      dialect: string;
-      entries: Array<{
-        idx: number;
-        version: string;
-        when: number;
-        tag: string;
-        breakpoints: boolean;
-      }>;
-    };
-    const lastEntry = journal.entries.at(-1);
-    journal.entries.push({
-      idx: (lastEntry?.idx ?? 0) + 1,
-      version: "6",
-      when: (lastEntry?.when ?? Date.now()) + 1000,
-      tag: "0001_broken_migration",
-      breakpoints: true,
-    });
-    writeFileSync(journalPath, JSON.stringify(journal, null, 2));
-    writeFileSync(
-      join(brokenMigrationsDir, "0001_broken_migration.sql"),
+    const brokenMigrationsDir = createMigrationsCopyWithExtra(
+      "0001_broken_migration",
       "CREATE TABLE temp_partial (id integer);\n--> statement-breakpoint\nTHIS IS INVALID SQL;",
     );
 
@@ -212,39 +217,17 @@ describe("@openstudy/db migrations & schema compatibility", () => {
     expect(checkDatabaseReadiness(conn).ok).toBe(false);
   });
 
-  test("runOfflineMigration applies forward migrations against OPENSTUDY_DATA_DIR and fails closed on missing directory", () => {
+  test("runOfflineMigration applies forward migrations against OPENSTUDY_DATA_DIR and fails closed on invalid or missing directory", () => {
     const dataDir = createTempDir();
     const result = runOfflineMigration({ OPENSTUDY_DATA_DIR: dataDir });
     expect(result.appliedCount).toBeGreaterThan(0);
 
     const missingDir = join(createTempDir(), "does-not-exist");
     expect(() => runOfflineMigration({ OPENSTUDY_DATA_DIR: missingDir })).toThrow();
+    expect(() => runOfflineMigration({ OPENSTUDY_DATA_DIR: "" })).toThrow();
 
-    // Ensure pending migrations fail when a new migration is added and AUTO_MIGRATE=false checks compatibility
-    const customMigrations = join(createTempDir(), "custom-migrations");
-    mkdirSync(join(customMigrations, "meta"), { recursive: true });
-    cpSync(DEFAULT_MIGRATIONS_FOLDER, customMigrations, { recursive: true });
-    const journalPath = join(customMigrations, "meta", "_journal.json");
-    const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
-      entries: Array<{
-        idx: number;
-        version: string;
-        when: number;
-        tag: string;
-        breakpoints: boolean;
-      }>;
-    };
-    const last = journal.entries.at(-1);
-    journal.entries.push({
-      idx: (last?.idx ?? 0) + 1,
-      version: "6",
-      when: (last?.when ?? Date.now()) + 1000,
-      tag: "0001_extra",
-      breakpoints: true,
-    });
-    writeFileSync(journalPath, JSON.stringify(journal, null, 2));
-    writeFileSync(
-      join(customMigrations, "0001_extra.sql"),
+    const customMigrations = createMigrationsCopyWithExtra(
+      "0001_extra",
       "CREATE TABLE extra_check (id integer PRIMARY KEY);",
     );
 

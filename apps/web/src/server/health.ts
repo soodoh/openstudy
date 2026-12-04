@@ -1,4 +1,4 @@
-import type { InstanceRuntime } from "./runtime";
+import type { ReadinessProbeTarget } from "./runtime-registry";
 
 const NO_STORE_HEADERS = {
   "content-type": "application/json; charset=utf-8",
@@ -13,7 +13,10 @@ export function handleLivenessProbe(method: string = "GET"): Response {
   });
 }
 
-export function handleReadinessProbe(runtime: InstanceRuntime, method: string = "GET"): Response {
+export function handleReadinessProbe(
+  runtime: ReadinessProbeTarget,
+  method: string = "GET",
+): Response {
   const { ready } = runtime.checkReadiness();
   const isHead = method.toUpperCase() === "HEAD";
 

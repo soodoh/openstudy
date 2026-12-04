@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { bootstrapGlobalInstance, getGlobalInstanceRuntime } from "../src/server/runtime";
+import { bootstrapGlobalInstance } from "../src/server/runtime";
 
 function formatStartupError(error: unknown): string {
   if (error instanceof Error) {
@@ -10,20 +10,21 @@ function formatStartupError(error: unknown): string {
 }
 
 async function main(): Promise<void> {
-  let result: ReturnType<typeof bootstrapGlobalInstance>;
+  let bootstrapped: ReturnType<typeof bootstrapGlobalInstance>;
   try {
-    result = bootstrapGlobalInstance(process.env);
+    bootstrapped = bootstrapGlobalInstance(process.env);
   } catch (error) {
     console.error(`[openstudy] Startup aborted (fail-closed):\n${formatStartupError(error)}`);
     process.exit(1);
   }
 
-  const shutdown = () => {
-    getGlobalInstanceRuntime().close();
+  const { runtime, result } = bootstrapped;
+  const closeDatabase = () => {
+    runtime.close();
   };
-  process.once("SIGINT", shutdown);
-  process.once("SIGTERM", shutdown);
-  process.once("exit", shutdown);
+  // Close SQLite only after Nitro/srvx finishes draining in-flight requests on shutdown.
+  process.once("beforeExit", closeDatabase);
+  process.once("exit", closeDatabase);
 
   console.info(
     `[openstudy] Instance ready (origin=${result.config.origin}, auth=${result.config.auth.mode}, auto_migrate=${result.config.autoMigrate}, migrations_applied=${result.migrationsApplied}).`,
@@ -35,7 +36,7 @@ async function main(): Promise<void> {
     console.error(
       `[openstudy] Built Nitro server entrypoint not found at "${serverEntryPath}". Run \`bun run build\` first.`,
     );
-    shutdown();
+    closeDatabase();
     process.exit(1);
   }
 

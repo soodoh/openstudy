@@ -6,7 +6,7 @@ export function runOfflineMigration(
   env: Record<string, string | undefined> = process.env,
   options?: { migrationsFolder?: string },
 ): MigrationResult {
-  const dataDir = env.OPENSTUDY_DATA_DIR ?? DEFAULT_DATA_DIR;
+  const dataDir = env.OPENSTUDY_DATA_DIR === undefined ? DEFAULT_DATA_DIR : env.OPENSTUDY_DATA_DIR;
   const connection = openDatabase({ dataDir });
   try {
     return migrateDatabase(connection, { migrationsFolder: options?.migrationsFolder });
@@ -15,9 +15,11 @@ export function runOfflineMigration(
   }
 }
 
-if (import.meta.main) {
+export function runOfflineMigrationCli(
+  env: Record<string, string | undefined> = process.env,
+): void {
   try {
-    const result = runOfflineMigration(process.env);
+    const result = runOfflineMigration(env);
     console.info(
       `[openstudy:db] Migrations complete (applied=${result.appliedCount}, total=${result.totalMigrations}, schema_version=${result.schemaVersion}).`,
     );
@@ -26,4 +28,8 @@ if (import.meta.main) {
     console.error(`[openstudy:db] Offline migration failed: ${message}`);
     process.exit(1);
   }
+}
+
+if (import.meta.main) {
+  runOfflineMigrationCli(process.env);
 }

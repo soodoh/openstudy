@@ -1,12 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { handleReadinessProbe } from "../server/health";
-import { getGlobalInstanceRuntime } from "../server/runtime";
+import { getGlobalReadinessTarget } from "../server/runtime-registry";
 
 export const Route = createFileRoute("/health/ready")({
   server: {
     handlers: {
-      GET: ({ request }) => handleReadinessProbe(getGlobalInstanceRuntime(), request.method),
-      HEAD: ({ request }) => handleReadinessProbe(getGlobalInstanceRuntime(), request.method),
+      GET: ({ request }) => handleReadinessProbe(getGlobalReadinessTarget(), request.method),
+      HEAD: ({ request }) => handleReadinessProbe(getGlobalReadinessTarget(), request.method),
     },
   },
 });

@@ -181,7 +181,7 @@ function parseCanonicalOrigin(raw: string | undefined, issues: ConfigIssue[]): s
     return null;
   }
 
-  if (parsed.search || parsed.hash) {
+  if (parsed.search || parsed.hash || raw.includes("?") || raw.includes("#")) {
     issues.push({
       variable: "OPENSTUDY_ORIGIN",
       message: "Must not include a query string or fragment.",
@@ -192,11 +192,8 @@ function parseCanonicalOrigin(raw: string | undefined, issues: ConfigIssue[]): s
   return parsed.origin;
 }
 
-function parseHttpsUrl(
-  variable: string,
-  raw: string | undefined,
-  issues: ConfigIssue[],
-): string | null {
+function parseOidcIssuerUrl(raw: string | undefined, issues: ConfigIssue[]): string | null {
+  const variable = "OPENSTUDY_OIDC_ISSUER";
   if (!raw) {
     issues.push({
       variable,
@@ -224,7 +221,15 @@ function parseHttpsUrl(
     return null;
   }
 
-  if (!parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash) {
+  if (
+    !parsed.hostname ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash ||
+    raw.includes("?") ||
+    raw.includes("#")
+  ) {
     issues.push({
       variable,
       message: "Must be a clean https:// issuer URL without credentials, query, or fragment.",
@@ -232,7 +237,7 @@ function parseHttpsUrl(
     return null;
   }
 
-  return raw.endsWith("/") ? raw.slice(0, -1) : raw;
+  return raw;
 }
 
 function parseAutoMigrate(raw: string | undefined, issues: ConfigIssue[]): boolean {
@@ -361,6 +366,14 @@ function readSecretFromFile(
     return null;
   }
 
+  if (value !== value.trim()) {
+    issues.push({
+      variable,
+      message: "Secret file must not have leading or trailing whitespace.",
+    });
+    return null;
+  }
+
   if (hasControlChars(value)) {
     issues.push({
       variable,
@@ -480,15 +493,17 @@ export function loadInstanceConfig(
 
   const origin = parseCanonicalOrigin(getTrimmedEnv(env, "OPENSTUDY_ORIGIN"), issues);
 
-  const rawDataDir = getTrimmedEnv(env, "OPENSTUDY_DATA_DIR") ?? DEFAULT_DATA_DIR;
   let dataDir = DEFAULT_DATA_DIR;
-  if (!isAbsolute(rawDataDir)) {
-    issues.push({
-      variable: "OPENSTUDY_DATA_DIR",
-      message: "Must be an absolute directory path.",
-    });
-  } else {
-    dataDir = resolve(rawDataDir);
+  if (env.OPENSTUDY_DATA_DIR !== undefined) {
+    const trimmedDataDir = env.OPENSTUDY_DATA_DIR.trim();
+    if (!trimmedDataDir || !isAbsolute(trimmedDataDir)) {
+      issues.push({
+        variable: "OPENSTUDY_DATA_DIR",
+        message: "Must be a non-empty absolute directory path.",
+      });
+    } else {
+      dataDir = resolve(trimmedDataDir);
+    }
   }
 
   const autoMigrate = parseAutoMigrate(getTrimmedEnv(env, "AUTO_MIGRATE"), issues);
@@ -512,11 +527,7 @@ export function loadInstanceConfig(
     }
     auth = { mode: "local" };
   } else if (rawAuthMode === "oidc") {
-    const issuer = parseHttpsUrl(
-      "OPENSTUDY_OIDC_ISSUER",
-      getTrimmedEnv(env, "OPENSTUDY_OIDC_ISSUER"),
-      issues,
-    );
+    const issuer = parseOidcIssuerUrl(getTrimmedEnv(env, "OPENSTUDY_OIDC_ISSUER"), issues);
     const clientId = getTrimmedEnv(env, "OPENSTUDY_OIDC_CLIENT_ID");
     if (!clientId || hasControlChars(clientId)) {
       issues.push({

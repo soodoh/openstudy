@@ -69,10 +69,6 @@ export function resolveMigrationsFolder(override?: string): string {
   if (override?.trim()) {
     candidates.push(resolve(override.trim()));
   } else {
-    const envOverride = process.env.OPENSTUDY_MIGRATIONS_DIR?.trim();
-    if (envOverride) {
-      candidates.push(resolve(envOverride));
-    }
     candidates.push(
       DEFAULT_MIGRATIONS_FOLDER,
       resolve(process.cwd(), "packages/db/drizzle"),

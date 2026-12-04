@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "ea2b4ae3-6cbe-4357-995e-84d77690088c",
+  "id": "a5f184e0-9792-43cd-97ab-80b5d61bb41f",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "instance_metadata": {
@@ -19,34 +19,6 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "auth_mode": {
-          "name": "auth_mode",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "oidc_issuer": {
-          "name": "oidc_issuer",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "oidc_client_id": {
-          "name": "oidc_client_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "sync_epoch": {
-          "name": "sync_epoch",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         },
         "created_at": {

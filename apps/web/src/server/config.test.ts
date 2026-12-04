@@ -1,66 +1,18 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { InstanceConfigError, loadInstanceConfig } from "./config";
+import { createTempDirTracker, createValidLocalEnv, writeSecretFile } from "./test-helpers";
 
-const tempDirs: string[] = [];
-
-function createTempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "openstudy-config-test-"));
-  tempDirs.push(dir);
-  return dir;
-}
-
-function writeSecretFile(dir: string, name: string, value: string, mode = 0o400): string {
-  const filePath = join(dir, name);
-  try {
-    chmodSync(filePath, 0o600);
-  } catch {
-    // File does not exist yet.
-  }
-  writeFileSync(filePath, value, { mode: 0o600 });
-  chmodSync(filePath, mode);
-  return filePath;
-}
-
-function createValidLocalEnv(baseDir: string): Record<string, string> {
-  const dataDir = join(baseDir, "data");
-  mkdirSync(dataDir, { recursive: true });
-  const secretsDir = join(baseDir, "secrets");
-  mkdirSync(secretsDir, { recursive: true });
-
-  return {
-    OPENSTUDY_ORIGIN: "https://study.example.com/",
-    OPENSTUDY_DATA_DIR: dataDir,
-    OPENSTUDY_AUTH_MODE: "local",
-    OPENSTUDY_BETTER_AUTH_SECRET_FILE: writeSecretFile(
-      secretsDir,
-      "better_auth_secret",
-      "ba-super-secret-value-at-least-32-chars-long-001\n",
-    ),
-    OPENSTUDY_APP_SIGNING_KEY_FILE: writeSecretFile(
-      secretsDir,
-      "app_signing_key",
-      "app-signing-key-distinct-at-least-32-chars-002\n",
-    ),
-  };
-}
+const tempDirs = createTempDirTracker("openstudy-config-test-");
 
 afterEach(() => {
-  for (const dir of tempDirs.splice(0)) {
-    try {
-      chmodSync(dir, 0o700);
-    } catch {
-      // Ignore cleanup chmod failures.
-    }
-    rmSync(dir, { recursive: true, force: true });
-  }
+  tempDirs.cleanup();
 });
 
 describe("loadInstanceConfig", () => {
   test("loads a valid local-mode configuration with canonical origin, defaults, and redacted secrets", () => {
-    const dir = createTempDir();
+    const dir = tempDirs.create();
     const env = createValidLocalEnv(dir);
 
     const config = loadInstanceConfig(env);
@@ -92,8 +44,8 @@ describe("loadInstanceConfig", () => {
     expect(inspected).not.toContain("app-signing-key-distinct");
   });
 
-  test("loads a valid OIDC + authenticated SMTP configuration and custom limits", () => {
-    const dir = createTempDir();
+  test("loads a valid OIDC + authenticated SMTP configuration preserving exact issuer URL and custom limits", () => {
+    const dir = tempDirs.create();
     const base = createValidLocalEnv(dir);
     const secretsDir = join(dir, "secrets");
 
@@ -101,7 +53,7 @@ describe("loadInstanceConfig", () => {
       ...base,
       AUTO_MIGRATE: "false",
       OPENSTUDY_AUTH_MODE: "oidc",
-      OPENSTUDY_OIDC_ISSUER: "https://idp.example.com/realms/openstudy",
+      OPENSTUDY_OIDC_ISSUER: "https://idp.example.com/realms/openstudy/",
       OPENSTUDY_OIDC_CLIENT_ID: "openstudy-web",
       OPENSTUDY_OIDC_CLIENT_SECRET_FILE: writeSecretFile(
         secretsDir,
@@ -126,7 +78,7 @@ describe("loadInstanceConfig", () => {
     expect(config.autoMigrate).toBe(false);
     expect(config.auth).toEqual({
       mode: "oidc",
-      issuer: "https://idp.example.com/realms/openstudy",
+      issuer: "https://idp.example.com/realms/openstudy/",
       clientId: "openstudy-web",
     });
     expect(config.smtp).toEqual({
@@ -154,11 +106,13 @@ describe("loadInstanceConfig", () => {
     ["http origin", "http://study.example.com"],
     ["subpath origin", "https://study.example.com/openstudy"],
     ["query string origin", "https://study.example.com/?foo=bar"],
+    ["bare trailing question mark", "https://study.example.com/?"],
     ["fragment origin", "https://study.example.com/#section"],
+    ["bare trailing hash", "https://study.example.com/#"],
     ["credentials in origin", "https://user:pass@study.example.com"],
     ["malformed URL", "not-a-url"],
   ])("fails closed on invalid canonical origin (%s)", (_label, invalidOrigin) => {
-    const dir = createTempDir();
+    const dir = tempDirs.create();
     const env = createValidLocalEnv(dir);
     if (invalidOrigin === undefined) {
       delete env.OPENSTUDY_ORIGIN;
@@ -169,8 +123,8 @@ describe("loadInstanceConfig", () => {
     expect(() => loadInstanceConfig(env)).toThrow(InstanceConfigError);
   });
 
-  test("fails closed when required secret files are missing, unreadable, directories, short, or non-independent without leaking secret material", () => {
-    const dir = createTempDir();
+  test("fails closed when required secret files are missing, unreadable, directories, padded, short, or non-independent without leaking secret material", () => {
+    const dir = tempDirs.create();
     const secretsDir = join(dir, "secrets");
 
     // Missing file
@@ -214,6 +168,22 @@ describe("loadInstanceConfig", () => {
       expect((error as Error).message).not.toContain(shortSecret);
     }
 
+    // Leading/trailing whitespace padding — verify rejected without leaking secret
+    const paddedSecret = `   ${"padded-canary-".repeat(3)}   `;
+    const paddedEnv = createValidLocalEnv(dir);
+    paddedEnv.OPENSTUDY_BETTER_AUTH_SECRET_FILE = writeSecretFile(
+      secretsDir,
+      "padded_secret",
+      paddedSecret,
+    );
+    try {
+      loadInstanceConfig(paddedEnv);
+      throw new Error("Expected loadInstanceConfig to throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(InstanceConfigError);
+      expect((error as Error).message).not.toContain("padded-canary");
+    }
+
     // Embedded newline — verify secret is NEVER leaked
     const multilineSecret = "line1-canary-secret-12345678901234567890\nline2-canary";
     const multilineEnv = createValidLocalEnv(dir);
@@ -246,7 +216,7 @@ describe("loadInstanceConfig", () => {
   });
 
   test("rejects raw secret environment variables without echoing their values", () => {
-    const dir = createTempDir();
+    const dir = tempDirs.create();
     const rawSecretCanary = "raw-env-secret-canary-must-never-appear-in-logs";
     const env = {
       ...createValidLocalEnv(dir),
@@ -263,8 +233,8 @@ describe("loadInstanceConfig", () => {
     }
   });
 
-  test("fails closed on invalid auth mode, OIDC/local mismatch, partial SMTP, and invalid limits or AUTO_MIGRATE", () => {
-    const dir = createTempDir();
+  test("fails closed on invalid auth mode, OIDC/local mismatch, partial SMTP, empty/relative data dir, and invalid limits or AUTO_MIGRATE", () => {
+    const dir = tempDirs.create();
 
     // Missing OIDC fields in oidc mode
     expect(() =>
@@ -323,11 +293,17 @@ describe("loadInstanceConfig", () => {
       }),
     ).toThrow(InstanceConfigError);
 
-    // Relative data dir
+    // Relative and empty data dir
     expect(() =>
       loadInstanceConfig({
         ...createValidLocalEnv(dir),
         OPENSTUDY_DATA_DIR: "./relative-data",
+      }),
+    ).toThrow(InstanceConfigError);
+    expect(() =>
+      loadInstanceConfig({
+        ...createValidLocalEnv(dir),
+        OPENSTUDY_DATA_DIR: "",
       }),
     ).toThrow(InstanceConfigError);
   });

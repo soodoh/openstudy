@@ -8,19 +8,20 @@ import {
   verifySchemaCompatibility,
 } from "@openstudy/db";
 import { type InstanceConfig, loadInstanceConfig } from "./config";
+import {
+  type ReadinessProbeTarget,
+  type ReadinessResult,
+  registerGlobalReadinessTarget,
+} from "./runtime-registry";
 
-export type InstanceRuntimeStatus = "starting" | "ready" | "failed" | "closed";
-
-export type InstanceRuntimeState =
-  | { readonly status: "starting" }
+type RuntimeState =
+  | { readonly status: "starting" | "failed" | "closed" }
   | {
       readonly status: "ready";
       readonly config: InstanceConfig;
       readonly database: OpenStudyDatabase;
       readonly manifest: MigrationManifest;
-    }
-  | { readonly status: "failed"; readonly code: string }
-  | { readonly status: "closed" };
+    };
 
 export interface BootstrapOptions {
   readonly migrationsFolder?: string;
@@ -31,31 +32,13 @@ export interface BootstrapResult {
   readonly migrationsApplied: number;
 }
 
-export interface ReadinessResult {
-  readonly ready: boolean;
-}
-
-export interface InstanceRuntime {
+export interface InstanceRuntime extends ReadinessProbeTarget {
   bootstrap(env?: Record<string, string | undefined>, options?: BootstrapOptions): BootstrapResult;
-  checkReadiness(): ReadinessResult;
-  getState(): InstanceRuntimeState;
-  getConfig(): InstanceConfig | null;
-  getDatabase(): OpenStudyDatabase | null;
   close(): void;
 }
 
-function classifyFailureCode(error: unknown): string {
-  if (error && typeof error === "object" && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  if (error instanceof Error) {
-    return error.name;
-  }
-  return "BOOTSTRAP_FAILED";
-}
-
 export function createInstanceRuntime(): InstanceRuntime {
-  let state: InstanceRuntimeState = { status: "starting" };
+  let state: RuntimeState = { status: "starting" };
 
   return {
     bootstrap(
@@ -93,7 +76,7 @@ export function createInstanceRuntime(): InstanceRuntime {
         if (database) {
           database.close();
         }
-        state = { status: "failed", code: classifyFailureCode(error) };
+        state = { status: "failed" };
         throw error;
       }
     },
@@ -108,18 +91,6 @@ export function createInstanceRuntime(): InstanceRuntime {
       return { ready: dbHealth.ok };
     },
 
-    getState(): InstanceRuntimeState {
-      return state;
-    },
-
-    getConfig(): InstanceConfig | null {
-      return state.status === "ready" ? state.config : null;
-    },
-
-    getDatabase(): OpenStudyDatabase | null {
-      return state.status === "ready" ? state.database : null;
-    },
-
     close(): void {
       if (state.status === "ready") {
         state.database.close();
@@ -129,35 +100,12 @@ export function createInstanceRuntime(): InstanceRuntime {
   };
 }
 
-const GLOBAL_RUNTIME_KEY = Symbol.for("openstudy.instanceRuntime");
-
-type GlobalWithRuntime = typeof globalThis & {
-  [GLOBAL_RUNTIME_KEY]?: InstanceRuntime;
-};
-
-export function getGlobalInstanceRuntime(): InstanceRuntime {
-  const holder = globalThis as GlobalWithRuntime;
-  if (!holder[GLOBAL_RUNTIME_KEY]) {
-    holder[GLOBAL_RUNTIME_KEY] = createInstanceRuntime();
-  }
-  return holder[GLOBAL_RUNTIME_KEY];
-}
-
-export function setGlobalInstanceRuntime(runtime: InstanceRuntime): void {
-  const holder = globalThis as GlobalWithRuntime;
-  holder[GLOBAL_RUNTIME_KEY] = runtime;
-}
-
-export function resetGlobalInstanceRuntime(): void {
-  const holder = globalThis as GlobalWithRuntime;
-  holder[GLOBAL_RUNTIME_KEY]?.close();
-  delete holder[GLOBAL_RUNTIME_KEY];
-}
-
 export function bootstrapGlobalInstance(
   env: Record<string, string | undefined> = process.env,
   options?: BootstrapOptions,
-): BootstrapResult {
-  const runtime = getGlobalInstanceRuntime();
-  return runtime.bootstrap(env, options);
+): { readonly runtime: InstanceRuntime; readonly result: BootstrapResult } {
+  const runtime = createInstanceRuntime();
+  registerGlobalReadinessTarget(runtime);
+  const result = runtime.bootstrap(env, options);
+  return { runtime, result };
 }

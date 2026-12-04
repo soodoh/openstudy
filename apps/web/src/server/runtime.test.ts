@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   migrateDatabase,
@@ -12,67 +11,16 @@ import {
 import { InstanceConfigError } from "./config";
 import { handleLivenessProbe, handleReadinessProbe } from "./health";
 import { createInstanceRuntime, type InstanceRuntime } from "./runtime";
+import { createTempDirTracker, createValidLocalEnv, writeSecretFile } from "./test-helpers";
 
-const tempDirs: string[] = [];
+const tempDirs = createTempDirTracker("openstudy-runtime-test-");
 const runtimes: InstanceRuntime[] = [];
-
-function createTempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "openstudy-runtime-test-"));
-  tempDirs.push(dir);
-  return dir;
-}
-
-function writeSecretFile(dir: string, name: string, value: string, mode = 0o400): string {
-  const filePath = join(dir, name);
-  try {
-    chmodSync(filePath, 0o600);
-  } catch {
-    // Ignore if file does not exist yet.
-  }
-  writeFileSync(filePath, value, { mode: 0o600 });
-  chmodSync(filePath, mode);
-  return filePath;
-}
-
-function createValidEnv(
-  baseDir: string,
-  overrides?: Record<string, string>,
-): Record<string, string> {
-  const dataDir = join(baseDir, "data");
-  const secretsDir = join(baseDir, "secrets");
-  mkdirSync(dataDir, { recursive: true });
-  mkdirSync(secretsDir, { recursive: true });
-
-  return {
-    OPENSTUDY_ORIGIN: "https://study.example.com",
-    OPENSTUDY_DATA_DIR: dataDir,
-    OPENSTUDY_AUTH_MODE: "local",
-    OPENSTUDY_BETTER_AUTH_SECRET_FILE: writeSecretFile(
-      secretsDir,
-      "better_auth_secret",
-      "runtime-better-auth-secret-canary-32-chars-0001",
-    ),
-    OPENSTUDY_APP_SIGNING_KEY_FILE: writeSecretFile(
-      secretsDir,
-      "app_signing_key",
-      "runtime-app-signing-key-canary-32-chars-0002",
-    ),
-    ...overrides,
-  };
-}
 
 afterEach(() => {
   for (const runtime of runtimes.splice(0)) {
     runtime.close();
   }
-  for (const dir of tempDirs.splice(0)) {
-    try {
-      chmodSync(dir, 0o700);
-    } catch {
-      // Ignore cleanup chmod failures.
-    }
-    rmSync(dir, { recursive: true, force: true });
-  }
+  tempDirs.cleanup();
 });
 
 describe("InstanceRuntime & health probes", () => {
@@ -92,8 +40,8 @@ describe("InstanceRuntime & health probes", () => {
   });
 
   test("bootstrapping against a fresh local data dir runs migrations before readiness turns 200", async () => {
-    const dir = createTempDir();
-    const env = createValidEnv(dir);
+    const dir = tempDirs.create();
+    const env = createValidLocalEnv(dir);
     const runtime = createInstanceRuntime();
     runtimes.push(runtime);
 
@@ -107,14 +55,14 @@ describe("InstanceRuntime & health probes", () => {
     expect(readyRes.headers.get("cache-control")).toBe("no-store");
     const bodyText = await readyRes.text();
     expect(JSON.parse(bodyText)).toEqual({ status: "ok" });
-    expect(bodyText).not.toContain("canary");
+    expect(bodyText).not.toContain("ba-super-secret");
     expect(bodyText).not.toContain(dir);
     expect(bodyText).not.toContain("study.example.com");
   });
 
   test("AUTO_MIGRATE=false fails closed on a fresh DB until offline db:migrate runs", async () => {
-    const dir = createTempDir();
-    const env = createValidEnv(dir, { AUTO_MIGRATE: "false" });
+    const dir = tempDirs.create();
+    const env = createValidLocalEnv(dir, { AUTO_MIGRATE: "false" });
 
     const failingRuntime = createInstanceRuntime();
     runtimes.push(failingRuntime);
@@ -137,8 +85,8 @@ describe("InstanceRuntime & health probes", () => {
   });
 
   test("fails closed when database schema version is newer than supported", async () => {
-    const dir = createTempDir();
-    const env = createValidEnv(dir);
+    const dir = tempDirs.create();
+    const env = createValidLocalEnv(dir);
     const dataDir = join(dir, "data");
 
     const db = openDatabase({ dataDir });
@@ -155,10 +103,10 @@ describe("InstanceRuntime & health probes", () => {
   });
 
   test("readiness succeeds without external IdP/SMTP reachability and degrades when DB closes", async () => {
-    const dir = createTempDir();
+    const dir = tempDirs.create();
     const secretsDir = join(dir, "secrets");
     mkdirSync(secretsDir, { recursive: true });
-    const env = createValidEnv(dir, {
+    const env = createValidLocalEnv(dir, {
       OPENSTUDY_AUTH_MODE: "oidc",
       OPENSTUDY_OIDC_ISSUER: "https://unreachable.invalid/realms/openstudy",
       OPENSTUDY_OIDC_CLIENT_ID: "openstudy-client",
@@ -191,11 +139,11 @@ describe("InstanceRuntime & health probes", () => {
   });
 
   test("fails closed on invalid config without leaking secret material", () => {
-    const dir = createTempDir();
+    const dir = tempDirs.create();
     const shortSecret = "too-short-runtime-secret-canary";
     const secretsDir = join(dir, "secrets");
     mkdirSync(secretsDir, { recursive: true });
-    const env = createValidEnv(dir, {
+    const env = createValidLocalEnv(dir, {
       OPENSTUDY_ORIGIN: "http://insecure.example.com",
       OPENSTUDY_BETTER_AUTH_SECRET_FILE: writeSecretFile(secretsDir, "short_secret", shortSecret),
     });
@@ -213,11 +161,9 @@ describe("InstanceRuntime & health probes", () => {
   });
 
   test("start.ts entrypoint fails closed with non-zero exit and secret-free stderr on invalid startup config", async () => {
-    const dir = createTempDir();
-    const secretsDir = join(dir, "secrets");
-    mkdirSync(secretsDir, { recursive: true });
+    const dir = tempDirs.create();
     const canary = "subprocess-secret-canary-should-never-leak";
-    const env = createValidEnv(dir, {
+    const env = createValidLocalEnv(dir, {
       OPENSTUDY_ORIGIN: "http://not-https.example.com",
       OPENSTUDY_BETTER_AUTH_SECRET: canary,
     });

@@ -3,7 +3,7 @@ export {
   type OpenStudyDatabase,
   openDatabase,
 } from "./client";
-export { runOfflineMigration } from "./migrate-cli";
+export { runOfflineMigration, runOfflineMigrationCli } from "./migrate-cli";
 export {
   checkDatabaseReadiness,
   type DatabaseReadinessResult,
