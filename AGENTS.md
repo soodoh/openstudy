@@ -17,3 +17,7 @@ Uses the five canonical triage roles (`needs-triage`, `needs-info`, `ready-for-a
 ### Domain docs
 
 Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root, created lazily as terms and decisions are resolved). See `docs/agents/domain.md`.
+
+## Web runtime
+
+Split server entrypoint, Nitro route boundaries, shutdown ownership, and startup env config: read `docs/web-runtime.md` before modifying `apps/web` routes, server handles, or startup env vars.

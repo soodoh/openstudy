@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "bunx --bun vite dev --port 3000",
-    "build": "bunx --bun vite build",
+    "build": "bunx --bun vite build && bun scripts/check-build-output.ts",
     "start": "bun scripts/start.ts",
     "db:migrate": "bun scripts/db-migrate.ts",
     "typecheck": "tsc --noEmit",

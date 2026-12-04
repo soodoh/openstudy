@@ -16,7 +16,7 @@
     "test": "turbo run test",
     "test:browser": "turbo run test:browser",
     "e2e": "turbo run e2e",
-    "lint": "biome check .",
+    "lint": "biome check --error-on-warnings .",
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
     "verify": "bun run lint && bun run typecheck && bun run test && bun run build && bun run test:browser && bun run e2e",

@@ -23,9 +23,34 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "preset": "recommended"
+      "preset": "recommended",
+      "style": {
+        "noProcessEnv": "error"
+      }
     }
   },
+  "overrides": [
+    {
+      "includes": [
+        "apps/web/src/server/config.ts",
+        "apps/web/src/server/runtime.ts",
+        "packages/db/src/migrate-cli.ts",
+        "tooling/config/src/playwright.ts",
+        "**/scripts/**",
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.spec.ts",
+        "**/*.spec.tsx"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noProcessEnv": "off"
+          }
+        }
+      }
+    }
+  ],
   "javascript": {
     "formatter": {
       "quoteStyle": "double",

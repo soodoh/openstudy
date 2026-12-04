@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { checkWorkspaceBoundaries } from "./workspace-boundaries";
+import { checkWebBuildOutput, checkWorkspaceBoundaries } from "./workspace-boundaries";
 
 const tempDirs: string[] = [];
 
@@ -210,7 +210,7 @@ describe("checkWorkspaceBoundaries", () => {
     );
   });
 
-  test("rejects banned Node-only tools and npx scripts across the workspace", async () => {
+  test("rejects banned Node-only tools, npx scripts, and invalid bun --cwd flag order across the workspace", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({
         name: "openstudy-workspace",
@@ -218,6 +218,8 @@ describe("checkWorkspaceBoundaries", () => {
         license: "AGPL-3.0-only",
         scripts: {
           bad: "npx vitest run",
+          migrate: "bun --cwd packages/db run db:migrate",
+          goodMigrate: "bun run --cwd packages/db db:migrate",
         },
         devDependencies: {
           vitest: "^3.0.0",
@@ -244,6 +246,36 @@ describe("checkWorkspaceBoundaries", () => {
         expect.stringContaining("vitest"),
         expect.stringContaining("tsx"),
         expect.stringContaining("npx"),
+        expect.stringContaining("bun --cwd"),
+      ]),
+    );
+    expect(violations.some((v) => v.reason.includes("goodMigrate"))).toBe(false);
+  });
+
+  test("rejects web routes importing server/runtime, @openstudy/db, or bun:sqlite directly", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/routes/health.ready.ts": `import { getGlobalReadinessTarget } from "../server/runtime-registry";\nexport { getGlobalReadinessTarget };\n`,
+      "apps/web/src/routes/leaky.ts": `import { createInstanceRuntime } from "../server/runtime";\nimport { openDatabase } from "@openstudy/db";\nimport { Database } from "bun:sqlite";\nexport { createInstanceRuntime, openDatabase, Database };\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations).toHaveLength(3);
+    expect(violations.map((v) => v.reason)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("../server/runtime"),
+        expect.stringContaining("@openstudy/db"),
+        expect.stringContaining("bun:sqlite"),
       ]),
     );
   });
@@ -292,5 +324,31 @@ describe("checkWorkspaceBoundaries", () => {
     const repoRoot = resolve(import.meta.dir, "../../..");
     const violations = await checkWorkspaceBoundaries(repoRoot);
     expect(violations).toEqual([]);
+  });
+});
+
+describe("checkWebBuildOutput", () => {
+  test("passes a clean Nitro build output and rejects client secret leaks or server migration leakage", async () => {
+    const cleanWebDir = await createFixtureWorkspace({
+      ".output/server/index.mjs": `export default {};\n`,
+      ".output/public/assets/app.js": `console.log("hello openstudy");\n`,
+    });
+    expect(await checkWebBuildOutput(cleanWebDir)).toEqual([]);
+
+    const leakyWebDir = await createFixtureWorkspace({
+      ".output/server/index.mjs": `export default {};\n`,
+      ".output/server/_ssr/router.mjs": `const dir = DEFAULT_MIGRATIONS_FOLDER; const t = "__drizzle_migrations";\n`,
+      ".output/public/assets/app.js": `const x = "bun:sqlite"; const s = "OPENSTUDY_BETTER_AUTH_SECRET";\n`,
+    });
+
+    const violations = await checkWebBuildOutput(leakyWebDir);
+    expect(violations.map((v) => v.reason)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("bun:sqlite"),
+        expect.stringContaining("OPENSTUDY_BETTER_AUTH_SECRET"),
+        expect.stringContaining("DEFAULT_MIGRATIONS_FOLDER"),
+        expect.stringContaining("__drizzle_migrations"),
+      ]),
+    );
   });
 });

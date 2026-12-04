@@ -190,4 +190,35 @@ describe("InstanceRuntime & health probes", () => {
     expect(stderr).not.toContain(canary);
     expect(stdout).not.toContain(canary);
   });
+
+  test("offline db:migrate CLI entrypoints apply migrations and are idempotent", () => {
+    const dir = tempDirs.create();
+    const dataDir = join(dir, "data");
+    mkdirSync(dataDir, { recursive: true });
+
+    const repoRoot = resolve(import.meta.dir, "../../../..");
+    const webMigrateScript = resolve(import.meta.dir, "../../scripts/db-migrate.ts");
+    const cliEnv = {
+      PATH: process.env.PATH ?? "",
+      OPENSTUDY_DATA_DIR: dataDir,
+    };
+
+    const rootRun = Bun.spawnSync(["bun", "run", "db:migrate"], {
+      cwd: repoRoot,
+      env: cliEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(rootRun.exitCode).toBe(0);
+    expect(new TextDecoder().decode(rootRun.stdout)).toContain("applied=");
+
+    const webRun = Bun.spawnSync(["bun", webMigrateScript], {
+      cwd: repoRoot,
+      env: cliEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(webRun.exitCode).toBe(0);
+    expect(new TextDecoder().decode(webRun.stdout)).toContain("applied=0");
+  });
 });

@@ -1,5 +1,5 @@
 import { builtinModules } from "node:module";
-import { join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
 export interface BoundaryViolation {
   packageName: string;
@@ -68,7 +68,34 @@ const FORBIDDEN_PURE_TS_TYPES = new Set(["bun", "node", "@types/bun", "@types/no
 const REQUIRED_LICENSE = "AGPL-3.0-only";
 const FORBIDDEN_WORKSPACE_TOOLS = new Set(["@types/node", "vitest", "tsx", "ts-node", "nodemon"]);
 const FORBIDDEN_WORKSPACE_TOOL_PREFIXES = ["@vitest/"];
-const FORBIDDEN_SCRIPT_RUNNERS = [/\bnpx\b/];
+const FORBIDDEN_SCRIPT_PATTERNS: ReadonlyArray<{ pattern: RegExp; reason: string }> = [
+  {
+    pattern: /\bnpx\b/,
+    reason: 'uses forbidden Node runner "npx" (use "bunx --bun" instead)',
+  },
+  {
+    pattern: /\bbun\s+--cwd\b/,
+    reason: 'uses invalid Bun flag order "bun --cwd" (use "bun run --cwd <dir> <script>" instead)',
+  },
+];
+
+const FORBIDDEN_WEB_ROUTE_IMPORTS = new Set(["@openstudy/db", "bun:sqlite"]);
+const FORBIDDEN_WEB_ROUTE_TARGETS = new Set(["src/server/runtime", "src/server/runtime.ts"]);
+
+const FORBIDDEN_CLIENT_BUNDLE_MARKERS = [
+  "bun:sqlite",
+  "@openstudy/db",
+  "OPENSTUDY_BETTER_AUTH_SECRET",
+  "OPENSTUDY_APP_SIGNING_KEY",
+  "OPENSTUDY_OIDC_CLIENT_SECRET",
+  "OPENSTUDY_SMTP_PASSWORD",
+];
+
+const FORBIDDEN_SERVER_BUNDLE_MARKERS = [
+  "DEFAULT_MIGRATIONS_FOLDER",
+  "__drizzle_migrations",
+  "drizzle-orm/bun-sqlite/migrator",
+];
 
 async function readJson<T>(filePath: string): Promise<T | null> {
   const file = Bun.file(filePath);
@@ -159,12 +186,14 @@ function checkPackageMetadata(
   }
 
   for (const [scriptName, scriptCmd] of Object.entries(pkg.scripts ?? {})) {
-    if (FORBIDDEN_SCRIPT_RUNNERS.some((pattern) => pattern.test(scriptCmd))) {
-      violations.push({
-        packageName,
-        file: relPkgPath,
-        reason: `Script "${scriptName}" uses forbidden Node runner "npx" (use "bunx --bun" instead)`,
-      });
+    for (const rule of FORBIDDEN_SCRIPT_PATTERNS) {
+      if (rule.pattern.test(scriptCmd)) {
+        violations.push({
+          packageName,
+          file: relPkgPath,
+          reason: `Script "${scriptName}" ${rule.reason}`,
+        });
+      }
     }
   }
 }
@@ -372,6 +401,113 @@ async function checkLandingApp(
   }
 }
 
+async function checkWebApp(
+  repoRoot: string,
+  pkgDir: string,
+  pkg: PackageJson,
+  violations: BoundaryViolation[],
+): Promise<void> {
+  const packageName = pkg.name ?? relative(repoRoot, pkgDir);
+  const routeGlob = new Bun.Glob("src/routes/**/*.{ts,tsx}");
+
+  for await (const match of routeGlob.scan({ cwd: pkgDir })) {
+    if (match.endsWith(".test.ts") || match.endsWith(".test.tsx")) {
+      continue;
+    }
+    const fullPath = join(pkgDir, match);
+    const source = await Bun.file(fullPath).text();
+    for (const specifier of scanSourceImports(fullPath, source)) {
+      if (FORBIDDEN_WEB_ROUTE_IMPORTS.has(specifier) || specifier.startsWith("@openstudy/db/")) {
+        violations.push({
+          packageName,
+          file: relative(repoRoot, fullPath),
+          reason: `Web route must not import "${specifier}" directly (access bootstrapped server handles via src/server/runtime-registry instead)`,
+        });
+        continue;
+      }
+
+      if (specifier.startsWith(".")) {
+        const resolvedRel = relative(pkgDir, resolve(dirname(fullPath), specifier)).replaceAll(
+          "\\",
+          "/",
+        );
+        if (FORBIDDEN_WEB_ROUTE_TARGETS.has(resolvedRel)) {
+          violations.push({
+            packageName,
+            file: relative(repoRoot, fullPath),
+            reason: `Web route must not import "${specifier}" directly (use src/server/runtime-registry so Nitro does not bundle DB bootstrap/migrations)`,
+          });
+        }
+      }
+    }
+  }
+}
+
+export async function checkWebBuildOutput(webDir: string): Promise<BoundaryViolation[]> {
+  const violations: BoundaryViolation[] = [];
+  const packageName = "openstudy";
+  const outputDir = join(webDir, ".output");
+  const serverEntry = join(outputDir, "server", "index.mjs");
+
+  if (!(await Bun.file(serverEntry).exists())) {
+    return [
+      {
+        packageName,
+        file: relative(webDir, serverEntry),
+        reason: "Missing built Nitro server entrypoint (.output/server/index.mjs)",
+      },
+    ];
+  }
+
+  const publicDir = join(outputDir, "public");
+  const publicGlob = new Bun.Glob("**/*.{js,mjs,cjs,css,html}");
+  let foundPublicFiles = false;
+  try {
+    for await (const match of publicGlob.scan({ cwd: publicDir })) {
+      foundPublicFiles = true;
+      const fullPath = join(publicDir, match);
+      const content = await Bun.file(fullPath).text();
+      for (const marker of FORBIDDEN_CLIENT_BUNDLE_MARKERS) {
+        if (content.includes(marker)) {
+          violations.push({
+            packageName,
+            file: relative(webDir, fullPath),
+            reason: `Client bundle contains forbidden server/secret marker "${marker}"`,
+          });
+        }
+      }
+    }
+  } catch {
+    // Handled below via foundPublicFiles check.
+  }
+
+  if (!foundPublicFiles) {
+    violations.push({
+      packageName,
+      file: ".output/public",
+      reason: "Expected built client assets under .output/public",
+    });
+  }
+
+  const serverDir = join(outputDir, "server");
+  const serverGlob = new Bun.Glob("**/*.{js,mjs,cjs}");
+  for await (const match of serverGlob.scan({ cwd: serverDir })) {
+    const fullPath = join(serverDir, match);
+    const content = await Bun.file(fullPath).text();
+    for (const marker of FORBIDDEN_SERVER_BUNDLE_MARKERS) {
+      if (content.includes(marker)) {
+        violations.push({
+          packageName,
+          file: relative(webDir, fullPath),
+          reason: `Nitro server bundle contains forbidden DB migration bootstrap marker "${marker}" (isolate via runtime-registry)`,
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
 export async function checkWorkspaceBoundaries(repoRoot: string): Promise<BoundaryViolation[]> {
   const violations: BoundaryViolation[] = [];
   const rootPkgPath = join(repoRoot, "package.json");
@@ -408,6 +544,10 @@ export async function checkWorkspaceBoundaries(repoRoot: string): Promise<Bounda
 
       if (pkg.name === "@openstudy/landing") {
         await checkLandingApp(repoRoot, pkgDir, pkg, match, violations);
+      }
+
+      if (pkg.name === "openstudy") {
+        await checkWebApp(repoRoot, pkgDir, pkg, violations);
       }
     }
   }

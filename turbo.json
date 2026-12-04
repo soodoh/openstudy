@@ -26,6 +26,7 @@
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/apps/*/tsconfig.json",
         "$TURBO_ROOT$/apps/*/components.json",
+        "$TURBO_ROOT$/apps/*/scripts/**",
         "$TURBO_ROOT$/apps/*/src/**",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/packages/*/tsconfig.json",

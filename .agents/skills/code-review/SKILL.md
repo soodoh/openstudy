@@ -23,7 +23,7 @@ Before going further, confirm the fixed point resolves (`git rev-parse <fixed-po
 Capture the commit list (`git log <fixed-point>..HEAD --oneline`) and write the committed diff artifact once to a temp file so read-only `reviewer` sub-agents (which have no shell/git tool, and whose `watchdog_diff` only inspects uncommitted working-tree changes) can read the exact committed range directly:
 
 ```sh
-DIFF_FILE=$(mktemp /tmp/code-review-XXXXXX.diff)
+DIFF_FILE=$(mktemp /tmp/code-review.XXXXXX)
 {
   git diff --stat <fixed-point>...HEAD
   echo ""
