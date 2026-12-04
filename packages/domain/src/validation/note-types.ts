@@ -1,0 +1,203 @@
+import type { CardTemplateInput, DomainCommand } from "../commands";
+import type {
+  BuiltInNoteTypeKind,
+  NoteFieldDefinition,
+  NoteFieldKind,
+  NoteTypeKind,
+} from "../models";
+import {
+  isNonNegativeInt,
+  isValidEntityId,
+  pushPrefixedIssues,
+  type ValidationIssue,
+  type ValidationResult,
+} from "./primitives";
+
+const VALID_NOTE_TYPE_KINDS = new Set<NoteTypeKind>([
+  "standard",
+  "cloze",
+  "image_occlusion",
+  "programmable",
+]);
+const VALID_BUILTIN_KINDS = new Set<BuiltInNoteTypeKind>([
+  "basic",
+  "basic_reversed",
+  "basic_optional_reversed",
+  "basic_type_in",
+  "cloze",
+  "image_occlusion",
+]);
+const VALID_FIELD_KINDS = new Set<NoteFieldKind>([
+  "rich_text",
+  "plain_text",
+  "cloze_text",
+  "image_occlusion",
+]);
+
+export type NoteTypeValidationCommand = Extract<
+  DomainCommand,
+  { type: "note_type.create" | "note_type.update" }
+>;
+
+export interface NoteTypeValidationInput {
+  readonly name: string;
+  readonly kind: NoteTypeKind;
+  readonly builtInKind?: BuiltInNoteTypeKind | null;
+  readonly css: string;
+  readonly fields: readonly NoteFieldDefinition[];
+  readonly cardTemplates: readonly CardTemplateInput[];
+}
+
+export function validateNoteTypeInput(
+  input: NoteTypeValidationInput,
+): ValidationResult<NoteTypeValidationInput> {
+  const issues: ValidationIssue[] = [];
+
+  if (
+    typeof input.name !== "string" ||
+    input.name.trim().length === 0 ||
+    input.name.trim().length > 120
+  ) {
+    issues.push({ path: "name", message: "Must be a non-empty string up to 120 characters." });
+  }
+  if (!VALID_NOTE_TYPE_KINDS.has(input.kind)) {
+    issues.push({ path: "kind", message: "Invalid Note Type kind." });
+  }
+  if (
+    input.builtInKind !== undefined &&
+    input.builtInKind !== null &&
+    !VALID_BUILTIN_KINDS.has(input.builtInKind)
+  ) {
+    issues.push({ path: "builtInKind", message: "Invalid builtInKind." });
+  }
+  if (typeof input.css !== "string") {
+    issues.push({ path: "css", message: "Must be a string." });
+  }
+
+  if (!Array.isArray(input.fields) || input.fields.length === 0) {
+    issues.push({ path: "fields", message: "Note Type must define at least one field." });
+  } else {
+    const fieldIds = new Set<string>();
+    const fieldNames = new Set<string>();
+    for (let i = 0; i < input.fields.length; i += 1) {
+      const field = input.fields[i];
+      if (!field) continue;
+      if (!isValidEntityId(field.id)) {
+        issues.push({ path: `fields[${i}].id`, message: "Invalid field ID." });
+      } else if (fieldIds.has(field.id)) {
+        issues.push({ path: `fields[${i}].id`, message: "Duplicate field ID." });
+      } else {
+        fieldIds.add(field.id);
+      }
+
+      const trimmedName = typeof field.name === "string" ? field.name.trim() : "";
+      if (!trimmedName || trimmedName.length > 120) {
+        issues.push({ path: `fields[${i}].name`, message: "Invalid field name." });
+      } else {
+        const lower = trimmedName.toLowerCase();
+        if (fieldNames.has(lower)) {
+          issues.push({ path: `fields[${i}].name`, message: "Duplicate field name." });
+        } else {
+          fieldNames.add(lower);
+        }
+      }
+
+      if (!VALID_FIELD_KINDS.has(field.kind)) {
+        issues.push({ path: `fields[${i}].kind`, message: "Invalid field kind." });
+      }
+      if (!isNonNegativeInt(field.ordinal)) {
+        issues.push({ path: `fields[${i}].ordinal`, message: "Must be a non-negative integer." });
+      }
+      if (typeof field.sticky !== "boolean") {
+        issues.push({ path: `fields[${i}].sticky`, message: "Must be a boolean." });
+      }
+      if (typeof field.rtl !== "boolean") {
+        issues.push({ path: `fields[${i}].rtl`, message: "Must be a boolean." });
+      }
+    }
+  }
+
+  if (!Array.isArray(input.cardTemplates) || input.cardTemplates.length === 0) {
+    issues.push({
+      path: "cardTemplates",
+      message: "Note Type must define at least one Card Template.",
+    });
+  } else {
+    const templateIds = new Set<string>();
+    const ordinals = new Set<number>();
+    for (let i = 0; i < input.cardTemplates.length; i += 1) {
+      const tpl = input.cardTemplates[i];
+      if (!tpl) continue;
+      if (!isValidEntityId(tpl.id)) {
+        issues.push({ path: `cardTemplates[${i}].id`, message: "Invalid Card Template ID." });
+      } else if (templateIds.has(tpl.id)) {
+        issues.push({ path: `cardTemplates[${i}].id`, message: "Duplicate Card Template ID." });
+      } else {
+        templateIds.add(tpl.id);
+      }
+
+      if (typeof tpl.name !== "string" || tpl.name.trim().length === 0) {
+        issues.push({ path: `cardTemplates[${i}].name`, message: "Invalid Card Template name." });
+      }
+      if (!isNonNegativeInt(tpl.ordinal)) {
+        issues.push({
+          path: `cardTemplates[${i}].ordinal`,
+          message: "Must be a non-negative integer.",
+        });
+      } else if (ordinals.has(tpl.ordinal)) {
+        issues.push({
+          path: `cardTemplates[${i}].ordinal`,
+          message: "Duplicate Card Template ordinal.",
+        });
+      } else {
+        ordinals.add(tpl.ordinal);
+      }
+
+      if (typeof tpl.frontTemplate !== "string") {
+        issues.push({ path: `cardTemplates[${i}].frontTemplate`, message: "Must be a string." });
+      }
+      if (typeof tpl.backTemplate !== "string") {
+        issues.push({ path: `cardTemplates[${i}].backTemplate`, message: "Must be a string." });
+      }
+      if (tpl.deckOverrideId !== null && !isValidEntityId(tpl.deckOverrideId)) {
+        issues.push({
+          path: `cardTemplates[${i}].deckOverrideId`,
+          message: "Must be null or a valid Deck ID.",
+        });
+      }
+    }
+  }
+
+  return issues.length === 0 ? { ok: true, value: input } : { ok: false, issues };
+}
+
+export function validateNoteTypeCommand(
+  cmd: NoteTypeValidationCommand,
+  issues: ValidationIssue[],
+): void {
+  switch (cmd.type) {
+    case "note_type.create": {
+      if (!isValidEntityId(cmd.payload.id)) {
+        issues.push({ path: "command.payload.id", message: "Invalid Note Type ID." });
+      }
+      const check = validateNoteTypeInput(cmd.payload);
+      if (!check.ok) {
+        pushPrefixedIssues(issues, "command.payload", check.issues);
+      }
+      return;
+    }
+
+    case "note_type.update": {
+      if (!isValidEntityId(cmd.payload.id)) {
+        issues.push({ path: "command.payload.id", message: "Invalid Note Type ID." });
+      }
+      if (
+        cmd.payload.name !== undefined &&
+        (typeof cmd.payload.name !== "string" || cmd.payload.name.trim().length === 0)
+      ) {
+        issues.push({ path: "command.payload.name", message: "Invalid Note Type name." });
+      }
+      return;
+    }
+  }
+}

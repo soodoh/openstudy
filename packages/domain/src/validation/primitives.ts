@@ -1,0 +1,82 @@
+import type { StudyDay } from "../models";
+
+export interface ValidationIssue {
+  readonly path: string;
+  readonly message: string;
+}
+
+export type ValidationResult<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly issues: readonly ValidationIssue[] };
+
+const STUDY_DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+export function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+export function pushPrefixedIssues(
+  target: ValidationIssue[],
+  prefix: string,
+  nested: readonly ValidationIssue[],
+): void {
+  for (const issue of nested) {
+    target.push({ path: `${prefix}.${issue.path}`, message: issue.message });
+  }
+}
+
+export function isValidEntityId(value: unknown): value is string {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const trimmed = value.trim();
+  return (
+    trimmed.length > 0 && trimmed.length <= 128 && trimmed === value && !hasControlChar(trimmed)
+  );
+}
+
+export function isValidStudyDay(value: unknown): value is StudyDay {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const match = STUDY_DAY_PATTERN.exec(value);
+  if (!match) {
+    return false;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  );
+}
+
+export function isValidIanaTimezone(value: unknown): value is string {
+  if (typeof value !== "string" || value.trim().length === 0 || value.trim() !== value) {
+    return false;
+  }
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}

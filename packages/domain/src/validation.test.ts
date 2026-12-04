@@ -362,4 +362,147 @@ describe("@openstudy/domain validators", () => {
     });
     expect(emptyBatch.ok).toBe(false);
   });
+
+  test("validates aggregate command envelopes and preserves nested issue paths across all command families", () => {
+    const emptyPrefs = validateDomainCommandEnvelope({
+      schemaVersion: 1,
+      operationId: "op-prefs",
+      collectionId: "col-1",
+      command: { type: "collection.update_preferences", payload: {} },
+    });
+    expect(emptyPrefs.ok).toBe(false);
+    if (!emptyPrefs.ok) {
+      expect(emptyPrefs.issues.map((issue) => issue.path)).toContain("command.payload");
+    }
+
+    const badPreset = validateDomainCommandEnvelope({
+      schemaVersion: 1,
+      operationId: "op-preset",
+      collectionId: "col-1",
+      command: {
+        type: "deck_preset.create",
+        payload: {
+          id: "preset-2",
+          name: "Custom",
+          config: { ...DEFAULT_DECK_PRESET_CONFIG, desiredRetention: 0.5 },
+        },
+      },
+    });
+    expect(badPreset.ok).toBe(false);
+    if (!badPreset.ok) {
+      expect(badPreset.issues.map((issue) => issue.path)).toContain(
+        "command.payload.config.desiredRetention",
+      );
+    }
+
+    const badNoteType = validateDomainCommandEnvelope({
+      schemaVersion: 1,
+      operationId: "op-nt",
+      collectionId: "col-1",
+      command: {
+        type: "note_type.create",
+        payload: {
+          id: "nt-1",
+          name: "Bad",
+          kind: "standard",
+          css: "",
+          fields: [],
+          cardTemplates: [],
+        },
+      },
+    });
+    expect(badNoteType.ok).toBe(false);
+    if (!badNoteType.ok) {
+      expect(badNoteType.issues.map((issue) => issue.path)).toEqual([
+        "command.payload.fields",
+        "command.payload.cardTemplates",
+      ]);
+    }
+
+    const badNote = validateDomainCommandEnvelope({
+      schemaVersion: 1,
+      operationId: "op-note",
+      collectionId: "col-1",
+      command: {
+        type: "note.create",
+        payload: {
+          id: "note-1",
+          noteTypeId: "nt-1",
+          fields: { Front: "Q" },
+          tags: ["bad tag"],
+          cards: [
+            {
+              id: "card-1",
+              deckId: "deck-1",
+              generationKey: "tpl-1",
+              scheduling: {
+                ...createInitialSchedulingState(0),
+                buriedUntilDay: null,
+                buryKind: "manual",
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(badNote.ok).toBe(false);
+    if (!badNote.ok) {
+      expect(badNote.issues.map((issue) => issue.path)).toEqual([
+        "command.payload.tags[0]",
+        "command.payload.cards[0].scheduling.buryKind",
+      ]);
+    }
+
+    const badReview = validateDomainCommandEnvelope({
+      schemaVersion: 1,
+      operationId: "op-review",
+      collectionId: "col-1",
+      command: {
+        type: "review.record",
+        payload: {
+          id: "rev-1",
+          cardId: "card-1",
+          attemptId: null,
+          reviewedAt: 1_750_000_000_000,
+          studyDay: "2026-06-15",
+          kind: "review",
+          rating: 3,
+          durationMs: 1200,
+          cardStateBefore: "review",
+          scheduledDaysBefore: 5,
+          elapsedDays: 5,
+          stateBefore: {
+            scheduling: createInitialSchedulingState(0),
+            buriedSiblingIds: [],
+            addedLeechTag: false,
+          },
+          nextScheduling: { ...createInitialSchedulingState(0), dueDay: "2026-99-99" },
+          burySiblings: { cardIds: [" "], untilDay: "bad-day" },
+        },
+      },
+    });
+    expect(badReview.ok).toBe(false);
+    if (!badReview.ok) {
+      expect(badReview.issues.map((issue) => issue.path)).toEqual([
+        "command.payload.nextScheduling.dueDay",
+        "command.payload.burySiblings.untilDay",
+        "command.payload.burySiblings.cardIds",
+      ]);
+    }
+
+    const unknownCmd = validateDomainCommandEnvelope({
+      schemaVersion: 1,
+      operationId: "op-unknown",
+      collectionId: "col-1",
+      command: { type: "unknown.op", payload: {} } as unknown as Parameters<
+        typeof validateDomainCommandEnvelope
+      >[0]["command"],
+    });
+    expect(unknownCmd.ok).toBe(false);
+    if (!unknownCmd.ok) {
+      expect(unknownCmd.issues).toEqual([
+        { path: "command.type", message: "Unknown domain command type." },
+      ]);
+    }
+  });
 });

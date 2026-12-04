@@ -1,0 +1,126 @@
+import { randomUUID } from "node:crypto";
+import { cardRuntime } from "@openstudy/card-runtime";
+import {
+  executeCollectionCommand,
+  loadCardStudyDetail,
+  loadCollectionStudySnapshot,
+  type OpenStudyDatabase,
+} from "@openstudy/db";
+import { DOMAIN_COMMAND_SCHEMA_VERSION, resolveDeckPath } from "@openstudy/domain";
+import { previewRatings } from "@openstudy/scheduler";
+import { resolveUserCollectionId } from "../collection-access";
+import { mapCommandErrorToHttpStatus } from "../route-helpers";
+import type {
+  CollectionQueryResult,
+  RevealStudyCardData,
+  RevealStudyCardRequest,
+} from "../runtime-registry";
+import { buildScheduleContextForCard, toStudyRatingPreviews } from "./shared";
+
+export async function revealStudyCard(
+  database: OpenStudyDatabase,
+  userId: string,
+  input: RevealStudyCardRequest,
+): Promise<CollectionQueryResult<RevealStudyCardData>> {
+  const resolved = resolveUserCollectionId(database, userId);
+  if (!resolved.ok) {
+    return resolved;
+  }
+
+  const now = input.now ?? Date.now();
+  const snapshot = loadCollectionStudySnapshot(database, resolved.collectionId, now);
+  if (!snapshot) {
+    return { ok: false, status: 404, error: "Collection not found." };
+  }
+
+  const decksById = new Map(snapshot.decks.map((d) => [d.id, d]));
+  if (!decksById.has(input.deckId)) {
+    return { ok: false, status: 404, error: `Deck "${input.deckId}" not found.` };
+  }
+
+  const detail = loadCardStudyDetail(database, resolved.collectionId, input.cardId);
+  if (!detail || detail.card.trashedAt !== null) {
+    return { ok: false, status: 404, error: `Active Card "${input.cardId}" not found.` };
+  }
+
+  const homeDeck = decksById.get(detail.card.deckId);
+  const homeDeckPath = homeDeck
+    ? (resolveDeckPath(homeDeck.id, decksById) ?? homeDeck.name)
+    : "Default";
+  const seed = input.seed?.trim() || `${detail.card.id}:${detail.card.scheduling.reps}`;
+
+  const prepared = await cardRuntime.prepare({
+    noteType: detail.noteType,
+    note: detail.note,
+    generationKey: detail.card.generationKey,
+    deckContext: {
+      deckPath: homeDeckPath,
+      subdeckName: homeDeck?.name ?? homeDeckPath,
+    },
+    seed,
+  });
+
+  const scheduleCtx = buildScheduleContextForCard(snapshot, detail.card, now);
+  const rawPreviews = previewRatings(detail.card, scheduleCtx);
+  const ratingPreviews = toStudyRatingPreviews(rawPreviews);
+
+  if (prepared.typeIn) {
+    const submittedAnswer = input.submittedAnswer ?? "";
+    const graded = await cardRuntime.grade(prepared, { submittedAnswer });
+    const attemptId = randomUUID();
+    const operationId = input.operationId?.trim() || randomUUID();
+
+    const attemptCmd = executeCollectionCommand(
+      database,
+      {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId,
+        collectionId: resolved.collectionId,
+        command: {
+          type: "attempt.create",
+          payload: {
+            id: attemptId,
+            cardId: detail.card.id,
+            seed: graded.seed,
+            submittedAnswer: graded.submittedAnswer,
+            gradingResult: graded.gradingResult,
+            createdAt: now,
+          },
+        },
+      },
+      { actorUserId: userId, now },
+    );
+
+    if (!attemptCmd.ok) {
+      return {
+        ok: false,
+        status: mapCommandErrorToHttpStatus(attemptCmd.code),
+        error: attemptCmd.message,
+      };
+    }
+
+    return {
+      ok: true,
+      data: {
+        cardId: detail.card.id,
+        backHtml: graded.backHtml,
+        backCss: prepared.back.css,
+        attemptId: attemptCmd.receipt.entityIds[0] ?? attemptId,
+        gradingResult: graded.gradingResult,
+        ratingPreviews,
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    data: {
+      cardId: detail.card.id,
+      backHtml: prepared.back.html,
+      backCss: prepared.back.css,
+      attemptId: null,
+      gradingResult: null,
+      ratingPreviews,
+    },
+  };
+}
