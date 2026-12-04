@@ -8,14 +8,35 @@ import {
   DEFAULT_REVIEW_DIFF_EXCLUDES,
   type GitCommandResult,
   materializeReviewDiff,
+  parseReviewDiffCliArgs,
+  TEST_AND_STORY_REVIEW_DIFF_EXCLUDES,
 } from "./review-diff";
 
 describe("review-diff", () => {
-  test("deduplicates and normalizes extra excluded pathspecs", () => {
+  test("deduplicates and normalizes extra excluded pathspecs and supports prodOnly mode", () => {
     expect(buildExcludedPaths([":!bun.lock", "dist/**", "  ", ":!dist/**"])).toEqual([
       ...DEFAULT_REVIEW_DIFF_EXCLUDES,
       "dist/**",
     ]);
+
+    expect(buildExcludedPaths(["dist/**"], { prodOnly: true })).toEqual([
+      ...DEFAULT_REVIEW_DIFF_EXCLUDES,
+      ...TEST_AND_STORY_REVIEW_DIFF_EXCLUDES,
+      "dist/**",
+    ]);
+  });
+
+  test("parses --prod-only flag before or after fixed point", () => {
+    expect(parseReviewDiffCliArgs(["--prod-only", "main", "dist/**"])).toEqual({
+      fixedPoint: "main",
+      prodOnly: true,
+      extraExcludes: ["dist/**"],
+    });
+    expect(parseReviewDiffCliArgs(["main", "--prod-only", "--", "generated/**"])).toEqual({
+      fixedPoint: "main",
+      prodOnly: true,
+      extraExcludes: ["generated/**"],
+    });
   });
 
   test("builds git diff args with three-dot range and negated pathspecs", () => {

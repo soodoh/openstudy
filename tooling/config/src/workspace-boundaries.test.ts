@@ -329,6 +329,69 @@ describe("checkWorkspaceBoundaries", () => {
     );
   });
 
+  test("rejects non-deterministic clock/RNG calls in @openstudy/scheduler across nested modules", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["packages/*"],
+      }),
+      "packages/scheduler/package.json": JSON.stringify({
+        name: "@openstudy/scheduler",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "packages/scheduler/tsconfig.json": JSON.stringify({
+        extends: "@openstudy/config/tsconfig/base.json",
+      }),
+      "packages/scheduler/src/nested/bad.ts": `// Comments mentioning Date.now() and Math.random() are fine\nexport const a = Date.now();\nexport const b = Math.random();\nexport const c = new Date();\nexport const ok = new Date(1700000000000);\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations).toHaveLength(3);
+    expect(violations.map((v) => v.reason)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("Date.now()"),
+        expect.stringContaining("Math.random()"),
+        expect.stringContaining("new Date()"),
+      ]),
+    );
+  });
+
+  test("requires web routes calling setResponseStatus(>=400) server functions to import getHttpErrorStatus", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/lib/http-error.ts": `export function getHttpErrorStatus(e: unknown): number | null { return null; }\n`,
+      "apps/web/src/server/collection-fns.ts": [
+        `export const getOverviewFn = createServerFn({ method: "GET" }).handler(async () => {`,
+        `  setResponseStatus(403);`,
+        `  return { status: "unauthenticated" };`,
+        `});`,
+        `export const getPublicFn = createServerFn({ method: "GET" }).handler(async () => ({ ok: true }));`,
+      ].join("\n"),
+      "apps/web/src/routes/safe.tsx": `import { getHttpErrorStatus } from "../lib/http-error";\nimport { getOverviewFn } from "../server/collection-fns";\nexport { getHttpErrorStatus, getOverviewFn };\n`,
+      "apps/web/src/routes/public.tsx": `import { getPublicFn } from "../server/collection-fns";\nexport { getPublicFn };\n`,
+      "apps/web/src/routes/unsafe.tsx": `import { getOverviewFn } from "../server/collection-fns";\nexport { getOverviewFn };\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]?.file).toBe("apps/web/src/routes/unsafe.tsx");
+    expect(violations[0]?.reason).toContain("getOverviewFn");
+    expect(violations[0]?.reason).toContain("getHttpErrorStatus");
+  });
+
   test("enforces all workspace dependency-direction and license invariants on the OpenStudy repo", async () => {
     const repoRoot = resolve(import.meta.dir, "../../..");
     const violations = await checkWorkspaceBoundaries(repoRoot);

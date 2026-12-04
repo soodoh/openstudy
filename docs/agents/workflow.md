@@ -24,4 +24,10 @@ Materialize committed diffs for `/code-review` with:
 DIFF_FILE=$(bun run --silent review:diff <fixed-point>)
 ```
 
-`bun run review:diff` validates `<fixed-point>`, confirms `<fixed-point>...HEAD` is non-empty, excludes OpenStudy's noisy/generated files (`bun.lock`, `LICENSE`, `**/routeTree.gen.ts`, `packages/db/drizzle/meta/*_snapshot.json`), and writes the stat + diff (with an `Excluded paths:` header) to a temp file. Pass extra noisy pathspecs after `<fixed-point>` if needed, and delete the temp file's parent directory after aggregating review results.
+`bun run review:diff` validates `<fixed-point>`, confirms `<fixed-point>...HEAD` is non-empty, excludes OpenStudy's noisy/generated files (`bun.lock`, `LICENSE`, `**/routeTree.gen.ts`, `packages/db/drizzle/meta/*_snapshot.json`), and writes the stat + diff (with an `Excluded paths:` header) to a temp file. For large multi-ticket milestone reviews, pass `--prod-only` (`bun run --silent review:diff --prod-only <fixed-point>`) to keep the full `--stat` while excluding `**/*.{test,spec,story}.{ts,tsx}` from the inline diff body so reviewers spend context on production code first. Pass extra noisy pathspecs after `<fixed-point>` if needed, and delete the temp file's parent directory after aggregating review results.
+
+## Worktree & PR notes
+
+- **Fresh git worktrees**: run `bun install --frozen-lockfile` immediately after `git worktree add` so workspace dependencies and lefthook hooks are present before running tests.
+- **`worker` subagents**: `worker` runs with `Inherit skills: false`, so pass `.agents/skills/tdd/SKILL.md` as an explicit file-path context pointer rather than asking it to call a Skill tool.
+- **PR creation**: use `gh pr create --body-file - <<'EOF'` (not `--body "$(cat <<'EOF'...)"`) so backticks in Markdown PR bodies never trigger shell command substitution.

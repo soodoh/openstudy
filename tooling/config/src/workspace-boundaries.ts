@@ -64,6 +64,21 @@ const FORBIDDEN_PURE_IMPORTS = new Set([
 
 const FORBIDDEN_PURE_TS_LIB_PREFIXES = ["dom", "webworker", "scripthost"];
 const FORBIDDEN_PURE_TS_TYPES = new Set(["bun", "node", "@types/bun", "@types/node"]);
+const SCHEDULER_FORBIDDEN_RUNTIME_PATTERNS: ReadonlyArray<{ pattern: RegExp; reason: string }> = [
+  {
+    pattern: /\bDate\.now\s*\(/,
+    reason: 'calls "Date.now()" (pass explicit `now` timestamp for deterministic scheduling)',
+  },
+  {
+    pattern: /\bMath\.random\s*\(/,
+    reason: 'calls "Math.random()" (use deterministic (cardId, reps) fuzz seeding per ADR-0007)',
+  },
+  {
+    pattern: /\bnew\s+Date\s*\(\s*\)/,
+    reason:
+      'calls zero-arg "new Date()" (pass explicit `now` timestamp for deterministic scheduling)',
+  },
+];
 
 const REQUIRED_LICENSE = "AGPL-3.0-only";
 const FORBIDDEN_WORKSPACE_TOOLS = new Set(["@types/node", "vitest", "tsx", "ts-node", "nodemon"]);
@@ -138,6 +153,50 @@ function scanSourceImports(filePath: string, source: string): string[] {
   const loader = filePath.endsWith(".tsx") ? "tsx" : "ts";
   const transpiler = new Bun.Transpiler({ loader });
   return transpiler.scanImports(source).map((imp) => imp.path);
+}
+
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/[^\n]*/g, "$1");
+}
+
+function findStatusSettingServerFns(source: string): Set<string> {
+  const stripped = stripComments(source);
+  const matches = [...stripped.matchAll(/export\s+const\s+(\w+)\s*=\s*createServerFn\b/g)];
+  const result = new Set<string>();
+  for (let i = 0; i < matches.length; i++) {
+    const match = matches[i];
+    const fnName = match?.[1];
+    const start = match?.index;
+    if (!fnName || start === undefined) {
+      continue;
+    }
+    const end = matches[i + 1]?.index ?? stripped.length;
+    const block = stripped.slice(start, end);
+    if (/\bsetResponseStatus\s*\(\s*[45]\d\d\b/.test(block)) {
+      result.add(fnName);
+    }
+  }
+  return result;
+}
+
+function extractNamedImports(source: string, moduleSpecifier: string): string[] {
+  const escaped = moduleSpecifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`import\\s*\\{([^}]*)\\}\\s*from\\s*["']${escaped}["']`, "g");
+  const names: string[] = [];
+  for (const match of source.matchAll(pattern)) {
+    const body = match[1] ?? "";
+    for (const part of body.split(",")) {
+      const cleaned = part
+        .trim()
+        .replace(/^type\s+/, "")
+        .split(/\s+as\s+/)[0]
+        ?.trim();
+      if (cleaned) {
+        names.push(cleaned);
+      }
+    }
+  }
+  return names;
 }
 
 function isDisallowedLandingWorkspaceRef(specifier: string, allowConfig: boolean): boolean {
@@ -372,6 +431,19 @@ async function checkPurePackage(
         });
       }
     }
+
+    if (packageName === "@openstudy/scheduler") {
+      const codeOnly = stripComments(source);
+      for (const rule of SCHEDULER_FORBIDDEN_RUNTIME_PATTERNS) {
+        if (rule.pattern.test(codeOnly)) {
+          violations.push({
+            packageName,
+            file: relative(repoRoot, fullPath),
+            reason: `Scheduler must stay deterministic: ${rule.reason}`,
+          });
+        }
+      }
+    }
   }
 }
 
@@ -458,6 +530,20 @@ async function checkWebApp(
   violations: BoundaryViolation[],
 ): Promise<void> {
   const packageName = pkg.name ?? relative(repoRoot, pkgDir);
+
+  const statusServerFnsByTarget = new Map<string, Set<string>>();
+  const serverFnsGlob = new Bun.Glob("src/server/*-fns.ts");
+  for await (const match of serverFnsGlob.scan({ cwd: pkgDir })) {
+    const fullPath = join(pkgDir, match);
+    const source = await Bun.file(fullPath).text();
+    const statusFns = findStatusSettingServerFns(source);
+    if (statusFns.size > 0) {
+      const withoutExt = match.replace(/\.ts$/, "");
+      statusServerFnsByTarget.set(match, statusFns);
+      statusServerFnsByTarget.set(withoutExt, statusFns);
+    }
+  }
+
   const routeGlob = new Bun.Glob("src/routes/**/*.{ts,tsx}");
 
   for await (const match of routeGlob.scan({ cwd: pkgDir })) {
@@ -466,6 +552,9 @@ async function checkWebApp(
     }
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
+    const importedStatusFns: string[] = [];
+    let importsHttpErrorStatusHelper = false;
+
     for (const specifier of scanSourceImports(fullPath, source)) {
       if (
         FORBIDDEN_WEB_ROUTE_IMPORTS.has(specifier) ||
@@ -485,6 +574,11 @@ async function checkWebApp(
           "\\",
           "/",
         );
+        if (resolvedRel === "src/lib/http-error" || resolvedRel === "src/lib/http-error.ts") {
+          if (extractNamedImports(source, specifier).includes("getHttpErrorStatus")) {
+            importsHttpErrorStatusHelper = true;
+          }
+        }
         if (
           resolvedRel.startsWith("src/server/") &&
           !ALLOWED_WEB_ROUTE_SERVER_TARGETS.has(resolvedRel)
@@ -495,7 +589,24 @@ async function checkWebApp(
             reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like src/server/runtime-registry, src/server/route-helpers, src/server/health, src/server/auth-fns, or src/server/collection-fns may be imported from routes so Nitro stays isolated from DB/auth internals)`,
           });
         }
+
+        const statusFns = statusServerFnsByTarget.get(resolvedRel);
+        if (statusFns) {
+          for (const imported of extractNamedImports(source, specifier)) {
+            if (statusFns.has(imported)) {
+              importedStatusFns.push(imported);
+            }
+          }
+        }
       }
+    }
+
+    if (importedStatusFns.length > 0 && !importsHttpErrorStatusHelper) {
+      violations.push({
+        packageName,
+        file: relative(repoRoot, fullPath),
+        reason: `Web route imports status-setting server function(s) (${importedStatusFns.join(", ")}) without narrowing HTTP >= 400 rejections via getHttpErrorStatus from src/lib/http-error (docs/web-runtime.md)`,
+      });
     }
   }
 }

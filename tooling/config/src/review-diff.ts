@@ -9,6 +9,14 @@ export const DEFAULT_REVIEW_DIFF_EXCLUDES = [
   "packages/db/drizzle/meta/*_snapshot.json",
 ] as const;
 
+export const TEST_AND_STORY_REVIEW_DIFF_EXCLUDES = [
+  "**/*.test.ts",
+  "**/*.test.tsx",
+  "**/*.spec.ts",
+  "**/*.spec.tsx",
+  "**/*.story.tsx",
+] as const;
+
 export interface GitCommandResult {
   readonly exitCode: number;
   readonly stdout: string;
@@ -21,8 +29,40 @@ export interface MaterializeReviewDiffOptions {
   readonly repoRoot: string;
   readonly fixedPoint: string;
   readonly extraExcludes?: readonly string[];
+  readonly prodOnly?: boolean;
   readonly tempRoot?: string;
   readonly runGit?: RunGit;
+}
+
+export interface ParsedReviewDiffCliArgs {
+  readonly fixedPoint: string;
+  readonly prodOnly: boolean;
+  readonly extraExcludes: readonly string[];
+}
+
+export function parseReviewDiffCliArgs(rawArgs: readonly string[]): ParsedReviewDiffCliArgs {
+  let prodOnly = false;
+  let fixedPoint = "";
+  const extraExcludes: string[] = [];
+  let afterDoubleDash = false;
+
+  for (const arg of rawArgs) {
+    if (!afterDoubleDash && arg === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (!afterDoubleDash && arg === "--prod-only") {
+      prodOnly = true;
+      continue;
+    }
+    if (!fixedPoint) {
+      fixedPoint = arg;
+      continue;
+    }
+    extraExcludes.push(arg);
+  }
+
+  return { fixedPoint, prodOnly, extraExcludes };
 }
 
 export type MaterializeReviewDiffResult =
@@ -50,10 +90,16 @@ async function defaultRunGit(args: readonly string[], cwd: string): Promise<GitC
   return { exitCode, stdout, stderr };
 }
 
-export function buildExcludedPaths(extraExcludes: readonly string[] = []): readonly string[] {
+export function buildExcludedPaths(
+  extraExcludes: readonly string[] = [],
+  options: { readonly prodOnly?: boolean } = {},
+): readonly string[] {
   const seen = new Set<string>();
   const combined: string[] = [];
-  for (const raw of [...DEFAULT_REVIEW_DIFF_EXCLUDES, ...extraExcludes]) {
+  const base = options.prodOnly
+    ? [...DEFAULT_REVIEW_DIFF_EXCLUDES, ...TEST_AND_STORY_REVIEW_DIFF_EXCLUDES]
+    : [...DEFAULT_REVIEW_DIFF_EXCLUDES];
+  for (const raw of [...base, ...extraExcludes]) {
     const trimmed = raw.trim().replace(/^:!/, "");
     if (!trimmed || seen.has(trimmed)) {
       continue;
@@ -78,7 +124,7 @@ export async function materializeReviewDiff(
   if (!fixedPoint) {
     return {
       ok: false,
-      error: "Usage: bun run review:diff <fixed-point> [extra-exclude-pathspec...]",
+      error: "Usage: bun run review:diff [--prod-only] <fixed-point> [extra-exclude-pathspec...]",
     };
   }
 
@@ -109,7 +155,7 @@ export async function materializeReviewDiff(
     };
   }
 
-  const excludedPaths = buildExcludedPaths(options.extraExcludes);
+  const excludedPaths = buildExcludedPaths(options.extraExcludes, { prodOnly: options.prodOnly });
   const diff = await runGit(buildReviewDiffArgs(fixedPoint, excludedPaths), options.repoRoot);
   if (diff.exitCode !== 0) {
     return {

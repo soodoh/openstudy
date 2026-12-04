@@ -1,14 +1,13 @@
 import { resolve } from "node:path";
-import { materializeReviewDiff } from "../src/review-diff";
+import { materializeReviewDiff, parseReviewDiffCliArgs } from "../src/review-diff";
 
 const repoRoot = resolve(import.meta.dir, "../../..");
-const rawArgs = process.argv.slice(2);
-const [fixedPoint = "", ...rest] = rawArgs;
-const extraExcludes = rest[0] === "--" ? rest.slice(1) : rest;
+const { fixedPoint, prodOnly, extraExcludes } = parseReviewDiffCliArgs(process.argv.slice(2));
 
 const result = await materializeReviewDiff({
   repoRoot,
   fixedPoint,
+  prodOnly,
   extraExcludes,
 });
 
