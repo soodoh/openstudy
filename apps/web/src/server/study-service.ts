@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { cardRuntime } from "@openstudy/card-runtime";
 import {
   type CollectionStudySnapshot,
-  ensureUserCollectionSeeded,
   executeCollectionCommand,
   getCollectionByUserId,
   loadCardReviewHistory,
@@ -16,6 +15,7 @@ import {
   type Card,
   type Deck,
   DOMAIN_COMMAND_SCHEMA_VERSION,
+  RATING_LABELS,
   type ReviewRating,
   resolveDeckPath,
   type SchedulingState,
@@ -34,7 +34,8 @@ import {
   summarizeDailyUsageFromReviews,
   suspendCard,
 } from "@openstudy/scheduler";
-import { mapCommandErrorToHttpStatus } from "./collection-service";
+import { resolveUserCollectionId } from "./collection-access";
+import { mapCommandErrorToHttpStatus } from "./route-helpers";
 import type {
   CollectionMutationResult,
   CollectionQueryResult,
@@ -56,43 +57,12 @@ import type {
   UndoStudyActionRequest,
 } from "./runtime-registry";
 
-const RATING_LABELS: Readonly<Record<ReviewRating, string>> = {
-  1: "Again",
-  2: "Hard",
-  3: "Good",
-  4: "Easy",
-};
-
 const ACTION_UNDO_LABELS: Readonly<Record<StudyCardActionKind, string>> = {
   bury_card: "Undo Bury Card",
   bury_note: "Undo Bury Note",
   suspend_card: "Undo Suspend Card",
   suspend_note: "Undo Suspend Note",
 };
-
-function isUserActive(database: OpenStudyDatabase, userId: string): boolean {
-  const row = database.sqlite
-    .query<{ disabled_at: number | null }, [string]>(
-      "SELECT disabled_at FROM user WHERE id = ? LIMIT 1",
-    )
-    .get(userId);
-  return Boolean(row && row.disabled_at === null);
-}
-
-function resolveUserCollectionId(
-  database: OpenStudyDatabase,
-  userId: string,
-): { ok: true; collectionId: string } | { ok: false; status: number; error: string } {
-  if (!isUserActive(database, userId)) {
-    return { ok: false, status: 403, error: "Active User account required." };
-  }
-  const existing = getCollectionByUserId(database, userId);
-  if (existing) {
-    return { ok: true, collectionId: existing.id };
-  }
-  const seeded = ensureUserCollectionSeeded(database, userId);
-  return { ok: true, collectionId: seeded.collectionId };
-}
 
 export function formatRatingIntervalLabel(preview: RatingPreview): string {
   if (preview.intervalKind === "intraday" && preview.delayMs !== null) {
@@ -557,12 +527,55 @@ export async function rateStudyCard(
   }
 
   const detail = loadCardStudyDetail(database, resolved.collectionId, input.cardId);
-  if (!detail || detail.card.trashedAt !== null) {
+  if (!detail) {
     return {
       ok: false,
       status: 404,
       code: "ENTITY_NOT_FOUND",
-      error: `Active Card "${input.cardId}" not found.`,
+      error: `Card "${input.cardId}" not found.`,
+    };
+  }
+
+  if (detail.card.trashedAt !== null) {
+    return {
+      ok: false,
+      status: 409,
+      code: "INVARIANT_VIOLATION",
+      error: "Cannot rate a trashed Card.",
+      currentRevision: snapshot.collection.revision,
+    };
+  }
+
+  if (detail.card.scheduling.suspended) {
+    return {
+      ok: false,
+      status: 409,
+      code: "INVARIANT_VIOLATION",
+      error: "Cannot rate a suspended Card.",
+      currentRevision: snapshot.collection.revision,
+    };
+  }
+
+  if (
+    detail.card.scheduling.buriedUntilDay !== null &&
+    snapshot.studyDay <= detail.card.scheduling.buriedUntilDay
+  ) {
+    return {
+      ok: false,
+      status: 409,
+      code: "INVARIANT_VIOLATION",
+      error: "Cannot rate a buried Card.",
+      currentRevision: snapshot.collection.revision,
+    };
+  }
+
+  if (detail.card.scheduling.filteredDeckId !== null) {
+    return {
+      ok: false,
+      status: 409,
+      code: "INVARIANT_VIOLATION",
+      error: "Cannot rate a Card currently in a Filtered Deck.",
+      currentRevision: snapshot.collection.revision,
     };
   }
 
@@ -578,6 +591,8 @@ export async function rateStudyCard(
 
   const reviewId = randomUUID();
   const operationId = input.operationId?.trim() || randomUUID();
+  const baseRevision =
+    input.baseRevision !== undefined ? input.baseRevision : snapshot.collection.revision;
 
   const cmdRes = executeCollectionCommand(
     database,
@@ -585,6 +600,7 @@ export async function rateStudyCard(
       schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
       operationId,
       collectionId: resolved.collectionId,
+      baseRevision,
       command: {
         type: "review.record",
         payload: {
@@ -739,12 +755,15 @@ export async function applyStudyCardAction(
   }
 
   const operationId = input.operationId?.trim() || randomUUID();
+  const baseRevision =
+    input.baseRevision !== undefined ? input.baseRevision : snapshot.collection.revision;
   const cmdRes = executeCollectionCommand(
     database,
     {
       schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
       operationId,
       collectionId: resolved.collectionId,
+      baseRevision,
       command: {
         type: "card.batch_update_scheduling",
         payload: { updates },
@@ -818,7 +837,18 @@ export async function undoStudyAction(
   }
 
   const now = input.now ?? Date.now();
+  const collection = getCollectionByUserId(database, userId);
+  if (!collection) {
+    return {
+      ok: false,
+      status: 404,
+      code: "COLLECTION_NOT_FOUND",
+      error: "Collection not found.",
+    };
+  }
+
   const operationId = input.operationId?.trim() || randomUUID();
+  const baseRevision = input.baseRevision !== undefined ? input.baseRevision : collection.revision;
   let restoredCardId: string | null = input.entry.cardId || null;
   let cmdRes: ReturnType<typeof executeCollectionCommand>;
 
@@ -839,6 +869,7 @@ export async function undoStudyAction(
         schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
         operationId,
         collectionId: resolved.collectionId,
+        baseRevision,
         command: {
           type: "review.undo",
           payload: {
@@ -864,6 +895,7 @@ export async function undoStudyAction(
         schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
         operationId,
         collectionId: resolved.collectionId,
+        baseRevision,
         command: {
           type: "card.batch_update_scheduling",
           payload: {

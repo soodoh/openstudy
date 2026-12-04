@@ -363,4 +363,102 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
 
     assertSeededCollection(join(dir, "data"), userId);
   });
+
+  test("propagates valid browser IANA timezone on invitation redemption and falls back to UTC when invalid or omitted", async () => {
+    const dir = tempDirs.create();
+    const env = createValidLocalEnv(dir);
+    const dataDir = join(dir, "data");
+
+    const conn = openDatabase({ dataDir });
+    migrateDatabase(conn);
+    conn.close();
+
+    const adminPassword = "initial-admin-password-tz";
+    const exitCode = await runAdminCli(
+      ["create-local-admin", "--email", "admin@example.com", "--name", "Admin", "--password-stdin"],
+      { OPENSTUDY_DATA_DIR: dataDir },
+      {
+        readStdin: async () => `${adminPassword}\n`,
+        stdout: () => {},
+        stderr: () => {},
+      },
+    );
+    expect(exitCode).toBe(0);
+
+    const runtime = createInstanceRuntime();
+    runtimes.push(runtime);
+    runtime.bootstrap(env);
+
+    const adminSignIn = await runtime.handleAuthRequest(
+      new Request("https://study.example.com/api/auth/sign-in/email", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://study.example.com",
+        },
+        body: JSON.stringify({ email: "admin@example.com", password: adminPassword }),
+      }),
+    );
+    expect(adminSignIn.status).toBe(200);
+    const adminSession = await runtime.getActiveSession(
+      new Headers({ cookie: collectCookieJar([adminSignIn]) }),
+    );
+    if (!adminSession) throw new Error("Expected admin session");
+
+    // 1. Valid IANA timezone -> persisted on newly seeded Collection
+    const inviteTokyo = await runtime.createInvitation(adminSession.user.id, {
+      email: "tokyo@example.com",
+      expiresInHours: 24,
+    });
+    expect(inviteTokyo.ok).toBe(true);
+    if (!inviteTokyo.ok) throw new Error(inviteTokyo.error);
+
+    const redeemTokyo = await runtime.redeemInvitation({
+      token: inviteTokyo.token,
+      name: "Tokyo Learner",
+      password: "tokyo-learner-password-123",
+      timezone: "Asia/Tokyo",
+      headers: new Headers({ "user-agent": "test-agent" }),
+    });
+    expect(redeemTokyo.status).toBe(201);
+    const tokyoBody = (await redeemTokyo.json()) as { user: { id: string } };
+    expect(runtime.getUserCollection(tokyoBody.user.id)?.timezone).toBe("Asia/Tokyo");
+
+    // 2. Invalid timezone -> falls back cleanly to "UTC"
+    const inviteInvalid = await runtime.createInvitation(adminSession.user.id, {
+      email: "invalid-tz@example.com",
+      expiresInHours: 24,
+    });
+    expect(inviteInvalid.ok).toBe(true);
+    if (!inviteInvalid.ok) throw new Error(inviteInvalid.error);
+
+    const redeemInvalid = await runtime.redeemInvitation({
+      token: inviteInvalid.token,
+      name: "Invalid TZ Learner",
+      password: "invalid-tz-password-123",
+      timezone: "Mars/Olympus_Mons",
+      headers: new Headers({ "user-agent": "test-agent" }),
+    });
+    expect(redeemInvalid.status).toBe(201);
+    const invalidBody = (await redeemInvalid.json()) as { user: { id: string } };
+    expect(runtime.getUserCollection(invalidBody.user.id)?.timezone).toBe("UTC");
+
+    // 3. Omitted timezone -> falls back cleanly to "UTC"
+    const inviteOmitted = await runtime.createInvitation(adminSession.user.id, {
+      email: "omitted-tz@example.com",
+      expiresInHours: 24,
+    });
+    expect(inviteOmitted.ok).toBe(true);
+    if (!inviteOmitted.ok) throw new Error(inviteOmitted.error);
+
+    const redeemOmitted = await runtime.redeemInvitation({
+      token: inviteOmitted.token,
+      name: "Omitted TZ Learner",
+      password: "omitted-tz-password-123",
+      headers: new Headers({ "user-agent": "test-agent" }),
+    });
+    expect(redeemOmitted.status).toBe(201);
+    const omittedBody = (await redeemOmitted.json()) as { user: { id: string } };
+    expect(runtime.getUserCollection(omittedBody.user.id)?.timezone).toBe("UTC");
+  });
 });

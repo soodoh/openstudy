@@ -1,19 +1,12 @@
 import {
-  type BuiltInNoteTypeKind,
-  type BuryKind,
   buildDeckTree,
   type CardQueueState,
   type CardTemplate,
   type Collection,
-  DEFAULT_DECK_PRESET_CONFIG,
   type Deck,
-  type DeckOverrides,
   type DeckPreset,
-  type DeckPresetConfig,
   type DeckTreeNode,
-  type NoteFieldDefinition,
   type NoteType,
-  type NoteTypeKind,
   normalizeSortField,
   type ReviewKind,
   type ReviewStateBeforeSnapshot,
@@ -28,6 +21,15 @@ import {
   type DeckCountReviewInput,
   type DeckRollupCounts,
 } from "./deck-counts";
+import {
+  mapCardSchedulingRow,
+  mapCardTemplateRow,
+  mapCollectionRow,
+  mapDeckPresetRow,
+  mapDeckRow,
+  mapNoteTypeRow,
+  parseJsonSafe,
+} from "./row-mappers";
 import {
   cards,
   cardTemplates,
@@ -69,14 +71,6 @@ export interface GetCollectionOverviewOptions {
   readonly now?: number;
 }
 
-function parseJsonSafe<T>(raw: string, fallback: T): T {
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
 function hydrateNoteTypesForCollection(
   connection: OpenStudyDatabase,
   collectionId: string,
@@ -97,15 +91,7 @@ function hydrateNoteTypesForCollection(
 
   const templatesByTypeId = new Map<string, CardTemplate[]>();
   for (const row of templateRows) {
-    const template: CardTemplate = {
-      id: row.id,
-      noteTypeId: row.noteTypeId,
-      name: row.name,
-      ordinal: row.ordinal,
-      frontTemplate: row.frontTemplate,
-      backTemplate: row.backTemplate,
-      deckOverrideId: row.deckOverrideId,
-    };
+    const template = mapCardTemplateRow(row);
     const list = templatesByTypeId.get(row.noteTypeId);
     if (list) {
       list.push(template);
@@ -114,20 +100,7 @@ function hydrateNoteTypesForCollection(
     }
   }
 
-  return typeRows.map((row) => ({
-    id: row.id,
-    collectionId: row.collectionId,
-    name: row.name,
-    kind: row.kind as NoteTypeKind,
-    builtInKind: (row.builtInKind as BuiltInNoteTypeKind | null) ?? null,
-    css: row.css,
-    fields: parseJsonSafe<NoteFieldDefinition[]>(row.fieldsJson, []).sort(
-      (a, b) => a.ordinal - b.ordinal,
-    ),
-    cardTemplates: templatesByTypeId.get(row.id) ?? [],
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  }));
+  return typeRows.map((row) => mapNoteTypeRow(row, templatesByTypeId.get(row.id) ?? []));
 }
 
 export function getNoteTypeById(
@@ -153,28 +126,7 @@ export function getNoteTypeById(
     .orderBy(asc(cardTemplates.ordinal), asc(cardTemplates.name))
     .all();
 
-  return {
-    id: row.id,
-    collectionId: row.collectionId,
-    name: row.name,
-    kind: row.kind as NoteTypeKind,
-    builtInKind: (row.builtInKind as BuiltInNoteTypeKind | null) ?? null,
-    css: row.css,
-    fields: parseJsonSafe<NoteFieldDefinition[]>(row.fieldsJson, []).sort(
-      (a, b) => a.ordinal - b.ordinal,
-    ),
-    cardTemplates: templateRows.map((tpl) => ({
-      id: tpl.id,
-      noteTypeId: tpl.noteTypeId,
-      name: tpl.name,
-      ordinal: tpl.ordinal,
-      frontTemplate: tpl.frontTemplate,
-      backTemplate: tpl.backTemplate,
-      deckOverrideId: tpl.deckOverrideId,
-    })),
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
+  return mapNoteTypeRow(row, templateRows.map(mapCardTemplateRow));
 }
 
 function flattenDeckTreeWithCounts(
@@ -216,15 +168,7 @@ export function getCollectionOverview(
     return null;
   }
 
-  const collection: Collection = {
-    id: colRow.id,
-    userId: colRow.userId,
-    timezone: colRow.timezone,
-    dayRolloverHour: colRow.dayRolloverHour,
-    revision: colRow.revision,
-    createdAt: colRow.createdAt,
-    updatedAt: colRow.updatedAt,
-  };
+  const collection = mapCollectionRow(colRow);
 
   const now = options?.now ?? Date.now();
   const studyDayContext = {
@@ -240,18 +184,8 @@ export function getCollectionOverview(
     .orderBy(asc(deckPresets.createdAt), asc(deckPresets.name))
     .all();
 
-  const presets: DeckPreset[] = presetRows.map((row) => ({
-    id: row.id,
-    collectionId: row.collectionId,
-    name: row.name,
-    isDefault: row.isDefault,
-    config: parseJsonSafe<DeckPresetConfig>(row.configJson, DEFAULT_DECK_PRESET_CONFIG),
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  }));
-  const presetsById = new Map<string, DeckPresetConfig>(
-    presets.map((preset) => [preset.id, preset.config]),
-  );
+  const presets: DeckPreset[] = presetRows.map(mapDeckPresetRow);
+  const presetsById = new Map(presets.map((preset) => [preset.id, preset.config]));
 
   const deckRows = connection.db
     .select()
@@ -259,18 +193,7 @@ export function getCollectionOverview(
     .where(and(eq(decks.collectionId, collectionId), isNull(decks.trashedAt)))
     .all();
 
-  const activeDecks: Deck[] = deckRows.map((row) => ({
-    id: row.id,
-    collectionId: row.collectionId,
-    parentDeckId: row.parentDeckId,
-    name: row.name,
-    presetId: row.presetId,
-    isDefault: row.isDefault,
-    overrides: parseJsonSafe<DeckOverrides>(row.overridesJson, {}),
-    trashedAt: row.trashedAt,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  }));
+  const activeDecks: Deck[] = deckRows.map(mapDeckRow);
 
   const cardRows = connection.db
     .select()
@@ -286,26 +209,7 @@ export function getCollectionOverview(
       noteId: row.noteId,
       deckId: row.deckId,
       trashedAt: row.trashedAt,
-      scheduling: {
-        state: row.state as CardQueueState,
-        dueAt: row.dueAt,
-        dueDay: row.dueDay,
-        newPosition: row.newPosition,
-        stepIndex: row.stepIndex,
-        stability: row.stability,
-        difficulty: row.difficulty,
-        reps: row.reps,
-        lapses: row.lapses,
-        scheduledDays: row.scheduledDays,
-        lastReviewAt: row.lastReviewAt,
-        lastReviewStudyDay: row.lastReviewStudyDay,
-        suspended: row.suspended,
-        buriedUntilDay: row.buriedUntilDay,
-        buryKind: (row.buryKind as BuryKind | null) ?? null,
-        filteredDeckId: row.filteredDeckId,
-        filteredOrder: row.filteredOrder,
-        filteredCramDueAt: row.filteredCramDueAt,
-      },
+      scheduling: mapCardSchedulingRow(row),
     };
   });
 

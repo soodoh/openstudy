@@ -1,5 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { jsonNoStore, requireAuthenticatedApiRequest } from "../../../server/route-helpers";
+import {
+  commandErrorResponse,
+  jsonNoStore,
+  requireAuthenticatedApiRequest,
+} from "../../../server/route-helpers";
 import type { StudyUndoEntry } from "../../../server/runtime-registry";
 
 function isStudyUndoEntry(value: unknown): value is StudyUndoEntry {
@@ -40,6 +44,7 @@ export const Route = createFileRoute("/api/study/undo")({
           entry?: unknown;
           studyEarly?: unknown;
           operationId?: unknown;
+          baseRevision?: unknown;
         };
         try {
           body = (await request.json()) as typeof body;
@@ -59,19 +64,16 @@ export const Route = createFileRoute("/api/study/undo")({
           entry: body.entry,
           studyEarly: body.studyEarly === true,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
+          baseRevision:
+            typeof body.baseRevision === "number"
+              ? body.baseRevision
+              : body.baseRevision === null
+                ? null
+                : undefined,
         });
 
         if (!result.ok) {
-          return jsonNoStore(
-            {
-              error: result.error,
-              code: result.code,
-              ...(result.currentRevision !== undefined
-                ? { currentRevision: result.currentRevision }
-                : {}),
-            },
-            result.status,
-          );
+          return commandErrorResponse(result);
         }
 
         return jsonNoStore({ undo: result.data, receipt: result.receipt }, result.status);

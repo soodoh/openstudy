@@ -8,11 +8,10 @@ import {
 } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import { postSignOut, renderAppRouterLink } from "../components/app-navigation";
-import {
-  CollectionWorkspaceProvider,
-  useCollectionWorkspace,
-} from "../components/collection-workspace-context";
-import { getCollectionOverviewFn, getServerAuthState } from "../server/auth-fns";
+import { CollectionProvider, useCollection } from "../components/collection-context";
+import { getHttpErrorStatus } from "../lib/http-error";
+import { getServerAuthState } from "../server/auth-fns";
+import { getCollectionOverviewFn } from "../server/collection-fns";
 import type { ActiveSessionInfo } from "../server/runtime-registry";
 
 export const Route = createFileRoute("/app")({
@@ -27,12 +26,22 @@ export const Route = createFileRoute("/app")({
     };
   },
   loader: async ({ context }) => {
-    const collectionResult = await getCollectionOverviewFn();
-    return {
-      session: context.session,
-      metadata: context.metadata,
-      initialOverview: collectionResult.status === "ok" ? collectionResult.overview : null,
-    };
+    try {
+      const collectionResult = await getCollectionOverviewFn();
+      if (collectionResult.status === "unauthenticated") {
+        throw redirect({ to: "/sign-in" });
+      }
+      return {
+        session: context.session,
+        metadata: context.metadata,
+        initialOverview: collectionResult.overview,
+      };
+    } catch (error) {
+      if (getHttpErrorStatus(error) === 403) {
+        throw redirect({ to: "/sign-in" });
+      }
+      throw error;
+    }
   },
   component: AuthenticatedAppLayout,
 });
@@ -55,7 +64,7 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
   });
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
-  const { openAddNote, distractionFree } = useCollectionWorkspace();
+  const { openAddNote, distractionFree } = useCollection();
 
   const effectiveDistractionFree =
     activePath === "/app/study" ? (distractionFree ?? ssrStudyDistractionFree) : false;
@@ -93,8 +102,8 @@ function AuthenticatedAppLayout() {
   const { session, initialOverview } = Route.useLoaderData();
 
   return (
-    <CollectionWorkspaceProvider initialOverview={initialOverview}>
+    <CollectionProvider initialOverview={initialOverview}>
       <AuthenticatedAppShellFrame session={session} />
-    </CollectionWorkspaceProvider>
+    </CollectionProvider>
   );
 }

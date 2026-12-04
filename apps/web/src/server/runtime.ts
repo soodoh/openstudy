@@ -13,6 +13,7 @@ import type { Collection, DomainCommandEnvelope, DomainCommandResult } from "@op
 import { listInstanceUsers, setInstanceUserDisabled, setInstanceUserRole } from "./admin-users";
 import { type AuthService, createAuthService } from "./auth";
 import { enforceAndRecordInstanceAuthLock } from "./auth-lock";
+import { isUserActive } from "./collection-access";
 import {
   checkCollectionNoteDuplicate,
   createCollectionDeck,
@@ -376,16 +377,11 @@ export function createInstanceRuntime(
           message: "Instance not ready",
         };
       }
-      const liveUser = state.database.sqlite
-        .query<{ disabled_at: number | null }, [string]>(
-          "SELECT disabled_at FROM user WHERE id = ? LIMIT 1",
-        )
-        .get(userId);
-      if (!liveUser || liveUser.disabled_at !== null) {
+      if (!isUserActive(state.database, userId)) {
         return {
           ok: false,
           code: "FORBIDDEN",
-          message: "Active User account required.",
+          message: "Active User required.",
         };
       }
       return executeDbCollectionCommand(state.database, envelope, {

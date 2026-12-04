@@ -229,6 +229,13 @@ export interface Attempt {
 export type ReviewKind = "learn" | "review" | "relearn" | "cram" | "manual" | "rescheduled";
 export type ReviewRating = 1 | 2 | 3 | 4;
 
+export const RATING_LABELS: Readonly<Record<ReviewRating, string>> = {
+  1: "Again",
+  2: "Hard",
+  3: "Good",
+  4: "Easy",
+};
+
 export interface ReviewStateBeforeSnapshot {
   readonly scheduling: SchedulingState;
   readonly buriedSiblingIds: readonly string[];

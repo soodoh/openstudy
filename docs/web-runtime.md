@@ -11,7 +11,7 @@ Invariants for `apps/web` that are not obvious from config files alone.
 
 ## Route import boundary (Nitro bundle isolation)
 
-Files under `apps/web/src/routes/**` may only import from `src/server/**` via the allowlisted zero-heavy-dep bridge modules (`src/server/runtime-registry.ts`, `src/server/route-helpers.ts`, `src/server/health.ts`, `src/server/auth-fns.ts`). Importing `@openstudy/db`, `bun:sqlite`, `better-auth`, `nodemailer`, or server implementation modules directly from routes drags Drizzle's migrator or server auth internals into Nitro's SSR bundle.
+Files under `apps/web/src/routes/**` may only import from `src/server/**` via the allowlisted zero-heavy-dep bridge modules (`src/server/runtime-registry.ts`, `src/server/route-helpers.ts`, `src/server/health.ts`, `src/server/auth-fns.ts`, `src/server/collection-fns.ts`). Importing `@openstudy/db`, `bun:sqlite`, `better-auth`, `nodemailer`, or server implementation modules directly from routes drags Drizzle's migrator or server auth internals into Nitro's SSR bundle.
 
 Expose narrow handle methods from `apps/web/src/server/runtime-registry.ts`, implement them in `src/server/runtime.ts`, and consume them from routes. Enforced by `tooling/config/src/workspace-boundaries.ts` and `apps/web/scripts/check-build-output.ts` during `bun run test` and `bun run build`.
 

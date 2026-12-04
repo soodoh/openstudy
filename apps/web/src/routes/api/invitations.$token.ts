@@ -25,9 +25,13 @@ export const Route = createFileRoute("/api/invitations/$token")({
         });
       },
       POST: async ({ params, request }) => {
-        let body: { name?: unknown; password?: unknown };
+        let body: { name?: unknown; password?: unknown; timezone?: unknown };
         try {
-          body = (await request.json()) as { name?: unknown; password?: unknown };
+          body = (await request.json()) as {
+            name?: unknown;
+            password?: unknown;
+            timezone?: unknown;
+          };
         } catch {
           return new Response(JSON.stringify({ error: "Invalid JSON payload." }), {
             status: 400,
@@ -46,6 +50,7 @@ export const Route = createFileRoute("/api/invitations/$token")({
           token: params.token,
           name: body.name,
           password: body.password,
+          timezone: typeof body.timezone === "string" ? body.timezone : undefined,
           headers: request.headers,
         });
       },

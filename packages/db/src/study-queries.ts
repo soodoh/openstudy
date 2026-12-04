@@ -1,27 +1,25 @@
-import {
-  type BuryKind,
-  type Card,
-  type CardQueueState,
-  type Collection,
-  createInitialSchedulingState,
-  DEFAULT_DECK_PRESET_CONFIG,
-  type Deck,
-  type DeckOverrides,
-  type DeckPreset,
-  type DeckPresetConfig,
-  type Note,
-  type NoteType,
-  type Review,
-  type ReviewKind,
-  type ReviewRating,
-  type ReviewStateBeforeSnapshot,
-  type SchedulingState,
-  type StudyDay,
+import type {
+  Card,
+  Collection,
+  Deck,
+  DeckPreset,
+  Note,
+  NoteType,
+  Review,
+  StudyDay,
 } from "@openstudy/domain";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { getNoteTypeById } from "./collection-queries";
 import { computeStudyDay } from "./deck-counts";
+import {
+  mapCardRow,
+  mapCollectionRow,
+  mapDeckPresetRow,
+  mapDeckRow,
+  mapReviewRow,
+  parseJsonSafe,
+} from "./row-mappers";
 import { cards, collections, deckPresets, decks, notes, noteTags, reviews, tags } from "./schema";
 
 export interface CollectionStudySnapshot {
@@ -43,74 +41,6 @@ export interface CardStudyDetail {
   readonly siblings: readonly Card[];
 }
 
-function parseJsonSafe<T>(raw: string, fallback: T): T {
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-function hydrateCardRow(row: typeof cards.$inferSelect): Card {
-  const scheduling: SchedulingState = {
-    state: row.state as CardQueueState,
-    dueAt: row.dueAt,
-    dueDay: row.dueDay,
-    newPosition: row.newPosition,
-    stepIndex: row.stepIndex,
-    stability: row.stability,
-    difficulty: row.difficulty,
-    reps: row.reps,
-    lapses: row.lapses,
-    scheduledDays: row.scheduledDays,
-    lastReviewAt: row.lastReviewAt,
-    lastReviewStudyDay: row.lastReviewStudyDay,
-    suspended: row.suspended,
-    buriedUntilDay: row.buriedUntilDay,
-    buryKind: (row.buryKind as BuryKind | null) ?? null,
-    filteredDeckId: row.filteredDeckId,
-    filteredOrder: row.filteredOrder,
-    filteredCramDueAt: row.filteredCramDueAt,
-  };
-
-  return {
-    id: row.id,
-    collectionId: row.collectionId,
-    noteId: row.noteId,
-    generationKey: row.generationKey,
-    deckId: row.deckId,
-    scheduling,
-    trashedAt: row.trashedAt,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function hydrateReviewRow(row: typeof reviews.$inferSelect): Review {
-  const fallbackSnapshot: ReviewStateBeforeSnapshot = {
-    scheduling: createInitialSchedulingState(0),
-    buriedSiblingIds: [],
-    addedLeechTag: false,
-  };
-
-  return {
-    id: row.id,
-    collectionId: row.collectionId,
-    cardId: row.cardId,
-    attemptId: row.attemptId,
-    reviewedAt: row.reviewedAt,
-    studyDay: row.studyDay,
-    kind: row.kind as ReviewKind,
-    rating: (row.rating as ReviewRating | null) ?? null,
-    durationMs: row.durationMs,
-    cardStateBefore: (row.cardStateBefore as CardQueueState | null) ?? null,
-    scheduledDaysBefore: row.scheduledDaysBefore,
-    elapsedDays: row.elapsedDays,
-    undoneAt: row.undoneAt,
-    stateBefore: parseJsonSafe<ReviewStateBeforeSnapshot>(row.stateBeforeJson, fallbackSnapshot),
-  };
-}
-
 export function loadCollectionStudySnapshot(
   connection: OpenStudyDatabase,
   collectionId: string,
@@ -125,16 +55,7 @@ export function loadCollectionStudySnapshot(
     return null;
   }
 
-  const collection: Collection = {
-    id: colRow.id,
-    userId: colRow.userId,
-    timezone: colRow.timezone,
-    dayRolloverHour: colRow.dayRolloverHour,
-    revision: colRow.revision,
-    createdAt: colRow.createdAt,
-    updatedAt: colRow.updatedAt,
-  };
-
+  const collection = mapCollectionRow(colRow);
   const studyDay = computeStudyDay(now, collection.timezone, collection.dayRolloverHour);
 
   const presetRows = connection.db
@@ -144,15 +65,7 @@ export function loadCollectionStudySnapshot(
     .orderBy(asc(deckPresets.createdAt), asc(deckPresets.name))
     .all();
 
-  const presets: DeckPreset[] = presetRows.map((row) => ({
-    id: row.id,
-    collectionId: row.collectionId,
-    name: row.name,
-    isDefault: row.isDefault,
-    config: parseJsonSafe<DeckPresetConfig>(row.configJson, DEFAULT_DECK_PRESET_CONFIG),
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  }));
+  const presets = presetRows.map(mapDeckPresetRow);
 
   const deckRows = connection.db
     .select()
@@ -160,18 +73,7 @@ export function loadCollectionStudySnapshot(
     .where(and(eq(decks.collectionId, collectionId), isNull(decks.trashedAt)))
     .all();
 
-  const activeDecks: Deck[] = deckRows.map((row) => ({
-    id: row.id,
-    collectionId: row.collectionId,
-    parentDeckId: row.parentDeckId,
-    name: row.name,
-    presetId: row.presetId,
-    isDefault: row.isDefault,
-    overrides: parseJsonSafe<DeckOverrides>(row.overridesJson, {}),
-    trashedAt: row.trashedAt,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  }));
+  const activeDecks = deckRows.map(mapDeckRow);
 
   const cardRows = connection.db
     .select()
@@ -179,7 +81,7 @@ export function loadCollectionStudySnapshot(
     .where(and(eq(cards.collectionId, collectionId), isNull(cards.trashedAt)))
     .all();
 
-  const activeCards = cardRows.map(hydrateCardRow);
+  const activeCards = cardRows.map(mapCardRow);
 
   const reviewRows = connection.db
     .select()
@@ -193,7 +95,7 @@ export function loadCollectionStudySnapshot(
     )
     .all();
 
-  const todayReviews = reviewRows.map(hydrateReviewRow);
+  const todayReviews = reviewRows.map(mapReviewRow);
 
   return {
     collection,
@@ -266,10 +168,10 @@ export function loadCardStudyDetail(
   };
 
   return {
-    card: hydrateCardRow(cardRow),
+    card: mapCardRow(cardRow),
     note,
     noteType,
-    siblings: siblingRows.map(hydrateCardRow),
+    siblings: siblingRows.map(mapCardRow),
   };
 }
 
@@ -285,7 +187,7 @@ export function loadCardReviewHistory(
     .orderBy(desc(reviews.reviewedAt))
     .all();
 
-  return rows.map(hydrateReviewRow);
+  return rows.map(mapReviewRow);
 }
 
 export function loadReviewById(
@@ -298,5 +200,5 @@ export function loadReviewById(
     .from(reviews)
     .where(and(eq(reviews.collectionId, collectionId), eq(reviews.id, reviewId)))
     .get();
-  return row ? hydrateReviewRow(row) : null;
+  return row ? mapReviewRow(row) : null;
 }

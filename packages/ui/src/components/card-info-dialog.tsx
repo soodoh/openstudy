@@ -1,9 +1,10 @@
-import type {
-  CardQueueState,
-  ReviewKind,
-  ReviewRating,
-  SchedulingState,
-  StudyDay,
+import {
+  type CardQueueState,
+  RATING_LABELS,
+  type ReviewKind,
+  type ReviewRating,
+  type SchedulingState,
+  type StudyDay,
 } from "@openstudy/domain";
 import { useEffect, useRef } from "react";
 import { cn } from "../lib/utils";
@@ -43,13 +44,6 @@ export interface CardInfoDialogProps {
   readonly info: CardInfoDetails | null;
   readonly onClose: () => void;
 }
-
-const RATING_LABELS: Readonly<Record<ReviewRating, string>> = {
-  1: "Again",
-  2: "Hard",
-  3: "Good",
-  4: "Easy",
-};
 
 const STATE_LABELS: Readonly<Record<CardQueueState, string>> = {
   new: "New",

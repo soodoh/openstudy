@@ -1,5 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { jsonNoStore, requireAuthenticatedApiRequest } from "../../../server/route-helpers";
+import {
+  commandErrorResponse,
+  jsonNoStore,
+  requireAuthenticatedApiRequest,
+} from "../../../server/route-helpers";
 
 export const Route = createFileRoute("/api/collection/decks/$deckId")({
   server: {
@@ -55,16 +59,7 @@ export const Route = createFileRoute("/api/collection/decks/$deckId")({
             baseRevision: nextBaseRevision,
           });
           if (!renameRes.ok) {
-            return jsonNoStore(
-              {
-                error: renameRes.error,
-                code: renameRes.code,
-                ...(renameRes.currentRevision !== undefined
-                  ? { currentRevision: renameRes.currentRevision }
-                  : {}),
-              },
-              renameRes.status,
-            );
+            return commandErrorResponse(renameRes);
           }
           lastReceipt = renameRes.receipt;
           if (nextBaseRevision !== undefined && nextBaseRevision !== null) {
@@ -83,16 +78,7 @@ export const Route = createFileRoute("/api/collection/decks/$deckId")({
             baseRevision: nextBaseRevision,
           });
           if (!moveRes.ok) {
-            return jsonNoStore(
-              {
-                error: moveRes.error,
-                code: moveRes.code,
-                ...(moveRes.currentRevision !== undefined
-                  ? { currentRevision: moveRes.currentRevision }
-                  : {}),
-              },
-              moveRes.status,
-            );
+            return commandErrorResponse(moveRes);
           }
           lastReceipt = moveRes.receipt;
         }

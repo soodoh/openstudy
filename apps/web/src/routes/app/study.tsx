@@ -1,4 +1,4 @@
-import type { ReviewRating } from "@openstudy/domain";
+import { RATING_LABELS, type ReviewRating } from "@openstudy/domain";
 import {
   ActiveReview,
   type ActiveReviewCardAction,
@@ -7,8 +7,10 @@ import {
 } from "@openstudy/ui";
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useCollectionWorkspace } from "../../components/collection-workspace-context";
-import { getStudySessionFn } from "../../server/auth-fns";
+import { useCollection } from "../../components/collection-context";
+import { getHttpErrorStatus } from "../../lib/http-error";
+import { createOperationId } from "../../lib/operation-id";
+import { getStudySessionFn } from "../../server/collection-fns";
 import type {
   RateStudyCardData,
   RevealStudyCardData,
@@ -28,20 +30,6 @@ const ACTION_TOAST_MESSAGES: Readonly<Record<ActiveReviewCardAction, string>> = 
   suspend_note: "Suspended all Cards for this Note.",
 };
 
-const RATING_LABELS: Readonly<Record<ReviewRating, string>> = {
-  1: "Again",
-  2: "Hard",
-  3: "Good",
-  4: "Easy",
-};
-
-function createOperationId(): string | undefined {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return undefined;
-}
-
 export const Route = createFileRoute("/app/study")({
   validateSearch: (search: Record<string, unknown>): { readonly deckId?: string } => ({
     deckId:
@@ -51,24 +39,40 @@ export const Route = createFileRoute("/app/study")({
     deckId: search.deckId,
   }),
   loader: async ({ deps }) => {
-    const result = await getStudySessionFn({
-      data: {
-        deckId: deps.deckId,
-      },
-    });
-    if (result.status === "unauthenticated") {
-      throw redirect({ to: "/sign-in" });
-    }
-    if (result.status === "not_found") {
+    try {
+      const result = await getStudySessionFn({
+        data: {
+          deckId: deps.deckId,
+        },
+      });
+      if (result.status === "unauthenticated") {
+        throw redirect({ to: "/sign-in" });
+      }
+      if (result.status === "not_found") {
+        return {
+          initialSession: null as StudySessionData | null,
+          notFoundError: result.error,
+        };
+      }
       return {
-        initialSession: null as StudySessionData | null,
-        notFoundError: result.error,
+        initialSession: result.session,
+        notFoundError: null as string | null,
       };
+    } catch (error) {
+      const status = getHttpErrorStatus(error);
+      if (status === 403) {
+        throw redirect({ to: "/sign-in" });
+      }
+      if (status === 404) {
+        return {
+          initialSession: null as StudySessionData | null,
+          notFoundError: deps.deckId
+            ? `Deck "${deps.deckId}" not found.`
+            : "No active Decks found.",
+        };
+      }
+      throw error;
     }
-    return {
-      initialSession: result.session,
-      notFoundError: null as string | null,
-    };
   },
   component: ActiveStudyPage,
 });
@@ -76,7 +80,7 @@ export const Route = createFileRoute("/app/study")({
 function ActiveStudyPage() {
   const { initialSession, notFoundError } = Route.useLoaderData();
   const navigate = useNavigate();
-  const { refreshOverview, openAddNote, setDistractionFree } = useCollectionWorkspace();
+  const { refreshOverview, openAddNote, setDistractionFree } = useCollection();
 
   const [session, setSession] = useState<StudySessionData | null>(initialSession);
   const [reveal, setReveal] = useState<RevealStudyCardData | null>(null);

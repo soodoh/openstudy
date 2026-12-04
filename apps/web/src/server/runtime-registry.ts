@@ -160,6 +160,7 @@ export interface RedeemInvitationInput {
   readonly token: string;
   readonly name: string;
   readonly password: string;
+  readonly timezone?: string;
   readonly headers: Headers;
 }
 
@@ -373,6 +374,7 @@ export interface RateStudyCardRequest {
   readonly attemptId?: string | null;
   readonly studyEarly?: boolean;
   readonly operationId?: string;
+  readonly baseRevision?: number | null;
   readonly now?: number;
 }
 
@@ -397,6 +399,7 @@ export interface StudyCardActionRequest {
   readonly action: StudyCardActionKind;
   readonly studyEarly?: boolean;
   readonly operationId?: string;
+  readonly baseRevision?: number | null;
   readonly now?: number;
 }
 
@@ -412,6 +415,7 @@ export interface UndoStudyActionRequest {
   readonly entry: StudyUndoEntry;
   readonly studyEarly?: boolean;
   readonly operationId?: string;
+  readonly baseRevision?: number | null;
   readonly now?: number;
 }
 

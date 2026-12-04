@@ -1,5 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { jsonNoStore, requireAuthenticatedApiRequest } from "../../../server/route-helpers";
+import {
+  commandErrorResponse,
+  jsonNoStore,
+  requireAuthenticatedApiRequest,
+} from "../../../server/route-helpers";
 
 export const Route = createFileRoute("/api/collection/notes")({
   server: {
@@ -67,16 +71,7 @@ export const Route = createFileRoute("/api/collection/notes")({
         });
 
         if (!result.ok) {
-          return jsonNoStore(
-            {
-              error: result.error,
-              code: result.code,
-              ...(result.currentRevision !== undefined
-                ? { currentRevision: result.currentRevision }
-                : {}),
-            },
-            result.status,
-          );
+          return commandErrorResponse(result);
         }
 
         const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);

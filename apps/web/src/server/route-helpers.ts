@@ -1,3 +1,4 @@
+import type { DomainCommandErrorCode } from "@openstudy/domain";
 import {
   type ActiveSessionInfo,
   getGlobalInstanceRuntime,
@@ -14,6 +15,46 @@ export function jsonNoStore(body: unknown, status: number): Response {
     status,
     headers: API_JSON_NO_STORE_HEADERS,
   });
+}
+
+export function mapCommandErrorToHttpStatus(code: DomainCommandErrorCode): number {
+  switch (code) {
+    case "INVALID_COMMAND":
+      return 400;
+    case "FORBIDDEN":
+      return 403;
+    case "COLLECTION_NOT_FOUND":
+    case "ENTITY_NOT_FOUND":
+      return 404;
+    case "STALE_BASE_REVISION":
+    case "IDEMPOTENCY_CONFLICT":
+    case "ENTITY_ALREADY_EXISTS":
+      return 409;
+    case "INVARIANT_VIOLATION":
+      return 422;
+  }
+}
+
+export interface CommandErrorPayload {
+  readonly code: DomainCommandErrorCode;
+  readonly error?: string;
+  readonly message?: string;
+  readonly status?: number;
+  readonly currentRevision?: number;
+}
+
+export function commandErrorResponse(failure: CommandErrorPayload): Response {
+  const status = failure.status ?? mapCommandErrorToHttpStatus(failure.code);
+  return jsonNoStore(
+    {
+      error: failure.error ?? failure.message ?? "Command failed.",
+      code: failure.code,
+      ...(failure.currentRevision !== undefined
+        ? { currentRevision: failure.currentRevision }
+        : {}),
+    },
+    status,
+  );
 }
 
 export type AuthenticatedApiGateResult =

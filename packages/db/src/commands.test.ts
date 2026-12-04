@@ -613,4 +613,235 @@ describe("@openstudy/db idempotent domain command seam", () => {
       conn.close();
     }
   });
+
+  test("enforces HTML sanitization on note.create/note.update, Card generation invariants on note.create, and card-matched attemptId on review.record", () => {
+    const conn = openDatabase({ dataDir: createTempDir() });
+    try {
+      migrateDatabase(conn);
+      const seed = setupSeededUser(conn, "usr-1", "alice@example.com");
+
+      const basicTemplates = conn.db
+        .select()
+        .from(cardTemplates)
+        .where(eq(cardTemplates.noteTypeId, seed.standardNoteTypeIds.basic))
+        .all();
+      const basicTpl = basicTemplates[0];
+      if (!basicTpl) throw new Error("Expected Basic card template");
+
+      const reversedTemplates = conn.db
+        .select()
+        .from(cardTemplates)
+        .where(eq(cardTemplates.noteTypeId, seed.standardNoteTypeIds.basic_reversed))
+        .all();
+      const [revTpl1, revTpl2] = reversedTemplates;
+      if (!revTpl1 || !revTpl2) throw new Error("Expected 2 Basic (and reversed card) templates");
+
+      // 1. note.create strips unsafe HTML (<script>, onerror=...) and recomputes sortFieldNormalized from sanitized HTML
+      const sanitizedCreate = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-note-xss-create",
+        collectionId: seed.collectionId,
+        command: {
+          type: "note.create",
+          payload: {
+            id: "note-xss",
+            noteTypeId: seed.standardNoteTypeIds.basic,
+            fields: {
+              Front:
+                '<b>Hello</b><script>alert("xss")</script><img src="openstudy-media://a1" onerror="evil()" alt="pic">',
+              Back: '<div onclick="steal()">World</div><script>bad()</script>',
+            },
+            tags: [],
+            cards: [{ id: "card-xss-1", generationKey: basicTpl.id, deckId: seed.defaultDeckId }],
+          },
+        },
+      });
+      expect(sanitizedCreate.ok).toBe(true);
+
+      const storedNote = conn.db.select().from(notes).where(eq(notes.id, "note-xss")).get();
+      expect(storedNote).toBeDefined();
+      const storedFields = JSON.parse(storedNote?.fieldsJson ?? "{}") as Record<string, string>;
+      expect(storedFields.Front).not.toContain("<script");
+      expect(storedFields.Front).not.toContain("onerror");
+      expect(storedFields.Front).toContain("<b>Hello</b>");
+      expect(storedFields.Back).not.toContain("<script");
+      expect(storedFields.Back).not.toContain("onclick");
+      expect(storedFields.Back).toBe("<div>World</div>");
+      expect(storedNote?.sortFieldNormalized).toBe("hello");
+
+      // 2. note.update sanitizes updated fields and recomputes sortFieldNormalized from sanitized fields
+      const sanitizedUpdate = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-note-xss-update",
+        collectionId: seed.collectionId,
+        command: {
+          type: "note.update",
+          payload: {
+            id: "note-xss",
+            fields: {
+              Front: '<script>evilSort()</script><i>Updated</i><img src="x" onerror="boom()">',
+              Back: '<span onmouseover="bad()">Answer</span>',
+            },
+          },
+        },
+      });
+      expect(sanitizedUpdate.ok).toBe(true);
+
+      const updatedNote = conn.db.select().from(notes).where(eq(notes.id, "note-xss")).get();
+      const updatedFields = JSON.parse(updatedNote?.fieldsJson ?? "{}") as Record<string, string>;
+      expect(updatedFields.Front).not.toContain("<script");
+      expect(updatedFields.Front).not.toContain("onerror");
+      expect(updatedFields.Front).toContain("<i>Updated</i>");
+      expect(updatedFields.Back).toBe("<span>Answer</span>");
+      expect(updatedNote?.sortFieldNormalized).toBe("updated");
+
+      // 3. note.create rejects script-only / empty Front (generates zero Cards)
+      const emptyFrontRes = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-note-empty-front",
+        collectionId: seed.collectionId,
+        command: {
+          type: "note.create",
+          payload: {
+            id: "note-empty",
+            noteTypeId: seed.standardNoteTypeIds.basic,
+            fields: { Front: "<script>alert(1)</script>   ", Back: "Only back" },
+            tags: [],
+            cards: [{ id: "card-empty-1", generationKey: basicTpl.id, deckId: seed.defaultDeckId }],
+          },
+        },
+      });
+      expect(emptyFrontRes.ok).toBe(false);
+      if (!emptyFrontRes.ok) {
+        expect(emptyFrontRes.code).toBe("INVARIANT_VIOLATION");
+      }
+
+      // 4. note.create rejects invalid generationKey
+      const badGenKeyRes = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-note-bad-genkey",
+        collectionId: seed.collectionId,
+        command: {
+          type: "note.create",
+          payload: {
+            id: "note-bad-key",
+            noteTypeId: seed.standardNoteTypeIds.basic,
+            fields: { Front: "Valid front", Back: "Valid back" },
+            tags: [],
+            cards: [
+              {
+                id: "card-bad-key-1",
+                generationKey: "nonexistent-tpl",
+                deckId: seed.defaultDeckId,
+              },
+            ],
+          },
+        },
+      });
+      expect(badGenKeyRes.ok).toBe(false);
+      if (!badGenKeyRes.ok) {
+        expect(badGenKeyRes.code).toBe("INVARIANT_VIOLATION");
+      }
+
+      // 5. note.create rejects missing active Card for Basic (and reversed card)
+      const incompleteCardsRes = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-note-incomplete-cards",
+        collectionId: seed.collectionId,
+        command: {
+          type: "note.create",
+          payload: {
+            id: "note-incomplete",
+            noteTypeId: seed.standardNoteTypeIds.basic_reversed,
+            fields: { Front: "Front", Back: "Back" },
+            tags: [],
+            cards: [{ id: "card-inc-1", generationKey: revTpl1.id, deckId: seed.defaultDeckId }],
+          },
+        },
+      });
+      expect(incompleteCardsRes.ok).toBe(false);
+      if (!incompleteCardsRes.ok) {
+        expect(incompleteCardsRes.code).toBe("INVARIANT_VIOLATION");
+      }
+
+      // 6. review.record rejects an attemptId belonging to a different Card in the same Collection
+      const siblingNoteRes = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-note-rev-attempt-check",
+        collectionId: seed.collectionId,
+        command: {
+          type: "note.create",
+          payload: {
+            id: "note-rev-check",
+            noteTypeId: seed.standardNoteTypeIds.basic_reversed,
+            fields: { Front: "Q", Back: "A" },
+            tags: [],
+            cards: [
+              { id: "card-a", generationKey: revTpl1.id, deckId: seed.defaultDeckId },
+              { id: "card-b", generationKey: revTpl2.id, deckId: seed.defaultDeckId },
+            ],
+          },
+        },
+      });
+      expect(siblingNoteRes.ok).toBe(true);
+
+      const attOnCardA = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-att-card-a",
+        collectionId: seed.collectionId,
+        command: {
+          type: "attempt.create",
+          payload: {
+            id: "att-card-a",
+            cardId: "card-a",
+            seed: "card-a:0",
+            submittedAnswer: "A",
+            gradingResult: { passed: true, expected: "A", submitted: "A" },
+          },
+        },
+      });
+      expect(attOnCardA.ok).toBe(true);
+
+      const crossCardReview = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-rev-cross-card-attempt",
+        collectionId: seed.collectionId,
+        command: {
+          type: "review.record",
+          payload: {
+            id: "rev-cross-card",
+            cardId: "card-b",
+            attemptId: "att-card-a",
+            reviewedAt: 1_750_000_005_000,
+            studyDay: "2026-04-20",
+            kind: "learn",
+            rating: 3,
+            durationMs: 2500,
+            cardStateBefore: "new",
+            scheduledDaysBefore: null,
+            elapsedDays: null,
+            stateBefore: {
+              scheduling: createInitialSchedulingState(0),
+              buriedSiblingIds: [],
+              addedLeechTag: false,
+            },
+            nextScheduling: {
+              ...createInitialSchedulingState(0),
+              state: "learning",
+              dueAt: 1_750_000_605_000,
+            },
+          },
+        },
+      });
+      expect(crossCardReview.ok).toBe(false);
+      if (!crossCardReview.ok) {
+        expect(crossCardReview.code).toBe("INVARIANT_VIOLATION");
+      }
+      expect(
+        conn.db.select().from(reviews).where(eq(reviews.id, "rev-cross-card")).get(),
+      ).toBeUndefined();
+    } finally {
+      conn.close();
+    }
+  });
 });

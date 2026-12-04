@@ -11,7 +11,14 @@ export {
   stripHtmlToPlainText,
 } from "./html-utils";
 export { doesStandardFrontGenerateCard, isFieldNonEmpty, parseTemplate } from "./mustache";
-export { cardRuntime, createCardRuntime, grade, listCards, prepare } from "./runtime";
+export {
+  cardRuntime,
+  createCardRuntime,
+  grade,
+  listCards,
+  listStandardCards,
+  prepare,
+} from "./runtime";
 export {
   type ExtractMediaAssetIdsInput,
   extractMediaAssetIds,

@@ -2,32 +2,34 @@ import { DecksEmptyState, DeckTree } from "@openstudy/ui";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import { renderAppRouterLink } from "../../components/app-navigation";
-import { useCollectionWorkspace } from "../../components/collection-workspace-context";
-import { getCollectionOverviewFn } from "../../server/auth-fns";
+import { useCollection } from "../../components/collection-context";
+import { getHttpErrorStatus } from "../../lib/http-error";
+import { createOperationId } from "../../lib/operation-id";
+import { getCollectionOverviewFn } from "../../server/collection-fns";
 import type { CollectionOverviewData } from "../../server/runtime-registry";
 
 export const Route = createFileRoute("/app/")({
   loader: async () => {
-    const result = await getCollectionOverviewFn();
-    if (result.status !== "ok") {
-      throw redirect({ to: "/sign-in" });
+    try {
+      const result = await getCollectionOverviewFn();
+      if (result.status !== "ok") {
+        throw redirect({ to: "/sign-in" });
+      }
+      return { overview: result.overview };
+    } catch (error) {
+      if (getHttpErrorStatus(error) === 403) {
+        throw redirect({ to: "/sign-in" });
+      }
+      throw error;
     }
-    return { overview: result.overview };
   },
   component: DecksIndexPage,
 });
 
-function createClientOperationId(): string | undefined {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return undefined;
-}
-
 function DecksIndexPage() {
   const loaderData = Route.useLoaderData();
   const navigate = useNavigate();
-  const { overview: workspaceOverview, setOverview, openAddNote } = useCollectionWorkspace();
+  const { overview: collectionOverview, setOverview, openAddNote } = useCollection();
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -36,7 +38,7 @@ function DecksIndexPage() {
     setOverview(loaderData.overview);
   }, [loaderData.overview, setOverview]);
 
-  const activeOverview = workspaceOverview ?? loaderData.overview;
+  const activeOverview = collectionOverview ?? loaderData.overview;
 
   const handleSelectDeck = useCallback(
     (deckId: string) => {
@@ -67,7 +69,7 @@ function DecksIndexPage() {
           body: JSON.stringify({
             name,
             parentDeckId,
-            operationId: createClientOperationId(),
+            operationId: createOperationId(),
           }),
         });
         const body = (await response.json().catch(() => null)) as {
@@ -101,7 +103,7 @@ function DecksIndexPage() {
           credentials: "same-origin",
           body: JSON.stringify({
             name,
-            operationId: createClientOperationId(),
+            operationId: createOperationId(),
           }),
         });
         const body = (await response.json().catch(() => null)) as {
@@ -141,7 +143,7 @@ function DecksIndexPage() {
           credentials: "same-origin",
           body: JSON.stringify({
             parentDeckId,
-            operationId: createClientOperationId(),
+            operationId: createOperationId(),
           }),
         });
         const body = (await response.json().catch(() => null)) as {

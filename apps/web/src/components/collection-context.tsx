@@ -13,6 +13,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { createOperationId } from "../lib/operation-id";
 import type {
   CollectionOverviewData,
   CreateStandardNoteData,
@@ -24,7 +25,7 @@ export interface OpenAddNoteOptions {
   readonly noteTypeId?: string;
 }
 
-export interface CollectionWorkspaceContextValue {
+export interface CollectionContextValue {
   readonly overview: CollectionOverviewData | null;
   readonly setOverview: (overview: CollectionOverviewData) => void;
   readonly refreshOverview: () => Promise<CollectionOverviewData | null>;
@@ -33,17 +34,17 @@ export interface CollectionWorkspaceContextValue {
   readonly setDistractionFree: (active: boolean | null) => void;
 }
 
-const CollectionWorkspaceContext = createContext<CollectionWorkspaceContextValue | null>(null);
+const CollectionContext = createContext<CollectionContextValue | null>(null);
 
-export function useCollectionWorkspace(): CollectionWorkspaceContextValue {
-  const ctx = useContext(CollectionWorkspaceContext);
+export function useCollection(): CollectionContextValue {
+  const ctx = useContext(CollectionContext);
   if (!ctx) {
-    throw new Error("useCollectionWorkspace must be used within CollectionWorkspaceProvider.");
+    throw new Error("useCollection must be used within CollectionProvider.");
   }
   return ctx;
 }
 
-export function CollectionWorkspaceProvider({
+export function CollectionProvider({
   initialOverview,
   children,
 }: {
@@ -155,10 +156,7 @@ export function CollectionWorkspaceProvider({
           deckId: payload.deckId,
           fields: payload.fields,
           tags: payload.tags,
-          operationId:
-            typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-              ? crypto.randomUUID()
-              : undefined,
+          operationId: createOperationId(),
         }),
       });
 
@@ -188,7 +186,7 @@ export function CollectionWorkspaceProvider({
     [overview, refreshOverview],
   );
 
-  const value = useMemo<CollectionWorkspaceContextValue>(
+  const value = useMemo<CollectionContextValue>(
     () => ({
       overview,
       setOverview,
@@ -211,7 +209,7 @@ export function CollectionWorkspaceProvider({
   );
 
   return (
-    <CollectionWorkspaceContext.Provider value={value}>
+    <CollectionContext.Provider value={value}>
       {children}
 
       {composerOpen ? (
@@ -259,6 +257,6 @@ export function CollectionWorkspaceProvider({
           </div>
         </div>
       ) : null}
-    </CollectionWorkspaceContext.Provider>
+    </CollectionContext.Provider>
   );
 }

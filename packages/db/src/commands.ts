@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { listStandardCards, sanitizeNoteFields } from "@openstudy/card-runtime";
 import {
   createInitialSchedulingState,
   type DomainCommand,
@@ -17,6 +18,7 @@ import {
 } from "@openstudy/domain";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
+import { getNoteTypeById } from "./collection-queries";
 import {
   attempts,
   cards,
@@ -95,15 +97,9 @@ function schedulingColumns(scheduling: SchedulingState) {
 }
 
 function resolveSortFieldNormalized(
-  fieldsJson: string,
+  definitions: readonly NoteFieldDefinition[],
   fieldValues: Readonly<Record<string, string>>,
 ): string {
-  let definitions: NoteFieldDefinition[] = [];
-  try {
-    definitions = JSON.parse(fieldsJson) as NoteFieldDefinition[];
-  } catch {
-    definitions = [];
-  }
   const sortField =
     definitions.find((field) => field.isSortField) ??
     [...definitions].sort((a, b) => a.ordinal - b.ordinal)[0];
@@ -786,16 +782,49 @@ function applyCommand(
       if (existing) {
         throw new CommandExecutionError("ENTITY_ALREADY_EXISTS", `Note "${id}" already exists.`);
       }
-      const noteType = connection.db
-        .select({ id: noteTypes.id, fieldsJson: noteTypes.fieldsJson })
-        .from(noteTypes)
-        .where(and(eq(noteTypes.collectionId, collectionId), eq(noteTypes.id, noteTypeId)))
-        .get();
+      const noteType = getNoteTypeById(connection, collectionId, noteTypeId);
       if (!noteType) {
         throw new CommandExecutionError(
           "ENTITY_NOT_FOUND",
           `Note Type "${noteTypeId}" not found in Collection.`,
         );
+      }
+
+      const sanitizedFields = sanitizeNoteFields(noteType, fields);
+
+      if (noteType.kind === "standard") {
+        const expectedSpecs = listStandardCards(noteType, { fields: sanitizedFields });
+        if (expectedSpecs.length === 0) {
+          throw new CommandExecutionError(
+            "INVARIANT_VIOLATION",
+            "Cannot create a Note that generates zero Cards.",
+          );
+        }
+
+        const expectedKeys = new Set(expectedSpecs.map((spec) => spec.generationKey));
+        const providedKeys = new Set<string>();
+        for (const cardInput of cardsInput) {
+          if (!expectedKeys.has(cardInput.generationKey)) {
+            throw new CommandExecutionError(
+              "INVARIANT_VIOLATION",
+              `Card generationKey "${cardInput.generationKey}" is not valid for Note Type "${noteType.name}" and the provided fields.`,
+            );
+          }
+          if (providedKeys.has(cardInput.generationKey)) {
+            throw new CommandExecutionError(
+              "INVARIANT_VIOLATION",
+              `Duplicate Card generationKey "${cardInput.generationKey}" in note.create.`,
+            );
+          }
+          providedKeys.add(cardInput.generationKey);
+        }
+
+        if (providedKeys.size !== expectedKeys.size) {
+          throw new CommandExecutionError(
+            "INVARIANT_VIOLATION",
+            `Supplied Cards (${providedKeys.size}) do not match the ${expectedKeys.size} active Card(s) generated for Note Type "${noteType.name}".`,
+          );
+        }
       }
 
       for (const cardInput of cardsInput) {
@@ -818,14 +847,14 @@ function applyCommand(
         }
       }
 
-      const sortFieldNormalized = resolveSortFieldNormalized(noteType.fieldsJson, fields);
+      const sortFieldNormalized = resolveSortFieldNormalized(noteType.fields, sanitizedFields);
       connection.db
         .insert(notes)
         .values({
           id,
           collectionId,
           noteTypeId,
-          fieldsJson: JSON.stringify(fields),
+          fieldsJson: JSON.stringify(sanitizedFields),
           sortFieldNormalized,
           trashedAt: null,
           createdAt: now,
@@ -888,17 +917,12 @@ function applyCommand(
       } = { updatedAt: now };
 
       if (fields !== undefined) {
-        const noteType = connection.db
-          .select({ fieldsJson: noteTypes.fieldsJson })
-          .from(noteTypes)
-          .where(
-            and(eq(noteTypes.collectionId, collectionId), eq(noteTypes.id, existing.noteTypeId)),
-          )
-          .get();
-        updates.fieldsJson = JSON.stringify(fields);
+        const noteType = getNoteTypeById(connection, collectionId, existing.noteTypeId);
+        const sanitizedFields = noteType ? sanitizeNoteFields(noteType, fields) : fields;
+        updates.fieldsJson = JSON.stringify(sanitizedFields);
         updates.sortFieldNormalized = resolveSortFieldNormalized(
-          noteType?.fieldsJson ?? "[]",
-          fields,
+          noteType?.fields ?? [],
+          sanitizedFields,
         );
       }
 
@@ -1162,7 +1186,7 @@ function applyCommand(
 
       if (attemptId !== null) {
         const attemptRow = connection.db
-          .select({ id: attempts.id })
+          .select({ id: attempts.id, cardId: attempts.cardId })
           .from(attempts)
           .where(and(eq(attempts.collectionId, collectionId), eq(attempts.id, attemptId)))
           .get();
@@ -1170,6 +1194,12 @@ function applyCommand(
           throw new CommandExecutionError(
             "ENTITY_NOT_FOUND",
             `Attempt "${attemptId}" not found in Collection.`,
+          );
+        }
+        if (attemptRow.cardId !== cardId) {
+          throw new CommandExecutionError(
+            "INVARIANT_VIOLATION",
+            `Attempt "${attemptId}" does not belong to Card "${cardId}".`,
           );
         }
       }

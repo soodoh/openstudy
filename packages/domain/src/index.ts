@@ -67,6 +67,7 @@ export {
   type NoteFieldKind,
   type NoteType,
   type NoteTypeKind,
+  RATING_LABELS,
   type Review,
   type ReviewKind,
   type ReviewRating,

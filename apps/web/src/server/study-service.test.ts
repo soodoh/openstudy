@@ -512,4 +512,192 @@ describe("study-service", () => {
       expect(u2InfoRes.status).toBe(404);
     }
   });
+
+  it("rejects stale baseRevision with 409 STALE_BASE_REVISION and guards against rating suspended, buried, trashed, or filtered-deck Cards", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+
+    const noteRes = await createCollectionStandardNote(db, "u1", {
+      noteTypeId: seed.standardNoteTypeIds.basic,
+      deckId: seed.defaultDeckId,
+      fields: { Front: "Question 1", Back: "Answer 1" },
+      tags: [],
+    });
+    expect(noteRes.ok).toBe(true);
+    if (!noteRes.ok) throw new Error(noteRes.error);
+    const cardId = noteRes.data.generatedCards[0]?.id ?? "";
+
+    // 1. Stale baseRevision on rateStudyCard -> 409 STALE_BASE_REVISION with currentRevision
+    const staleRate = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      rating: 3,
+      durationMs: 2000,
+      baseRevision: 0,
+      now: BASE_NOW,
+    });
+    expect(staleRate.ok).toBe(false);
+    if (staleRate.ok) throw new Error("Expected stale baseRevision rejection");
+    expect(staleRate.status).toBe(409);
+    expect(staleRate.code).toBe("STALE_BASE_REVISION");
+    expect(staleRate.currentRevision).toBe(1);
+
+    // 2. Stale baseRevision on applyStudyCardAction -> 409 STALE_BASE_REVISION with currentRevision
+    const staleAction = await applyStudyCardAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      action: "bury_card",
+      baseRevision: 0,
+      now: BASE_NOW,
+    });
+    expect(staleAction.ok).toBe(false);
+    if (staleAction.ok) throw new Error("Expected stale baseRevision rejection on action");
+    expect(staleAction.status).toBe(409);
+    expect(staleAction.code).toBe("STALE_BASE_REVISION");
+    expect(staleAction.currentRevision).toBe(1);
+
+    // 3. Buried Card cannot be rated on the buried Study Day
+    const buryRes = await applyStudyCardAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      action: "bury_card",
+      now: BASE_NOW,
+    });
+    expect(buryRes.ok).toBe(true);
+    if (!buryRes.ok) throw new Error(buryRes.error);
+
+    const rateBuried = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      rating: 3,
+      durationMs: 2000,
+      now: BASE_NOW,
+    });
+    expect(rateBuried.ok).toBe(false);
+    if (rateBuried.ok) throw new Error("Expected buried Card rating rejection");
+    expect(rateBuried.status).toBe(409);
+    expect(rateBuried.error.toLowerCase()).toContain("buried");
+
+    // 4. Stale baseRevision on undoStudyAction -> 409 STALE_BASE_REVISION with currentRevision
+    const staleUndo = await undoStudyAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      entry: buryRes.data.undoEntry,
+      baseRevision: 0,
+      now: BASE_NOW + 1_000,
+    });
+    expect(staleUndo.ok).toBe(false);
+    if (staleUndo.ok) throw new Error("Expected stale baseRevision rejection on undo");
+    expect(staleUndo.status).toBe(409);
+    expect(staleUndo.code).toBe("STALE_BASE_REVISION");
+    expect(staleUndo.currentRevision).toBe(2);
+
+    // Restore from bury via valid undo
+    const validUndo = await undoStudyAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      entry: buryRes.data.undoEntry,
+      now: BASE_NOW + 1_000,
+    });
+    expect(validUndo.ok).toBe(true);
+
+    // 5. Suspended Card cannot be rated
+    const suspendRes = await applyStudyCardAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      action: "suspend_card",
+      now: BASE_NOW + 2_000,
+    });
+    expect(suspendRes.ok).toBe(true);
+    if (!suspendRes.ok) throw new Error(suspendRes.error);
+
+    const rateSuspended = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      rating: 3,
+      durationMs: 2000,
+      now: BASE_NOW + 2_000,
+    });
+    expect(rateSuspended.ok).toBe(false);
+    if (rateSuspended.ok) throw new Error("Expected suspended Card rating rejection");
+    expect(rateSuspended.status).toBe(409);
+    expect(rateSuspended.error.toLowerCase()).toContain("suspended");
+
+    // Unsuspend via undo, then test Filtered Deck guard
+    const undoSuspend = await undoStudyAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      entry: suspendRes.data.undoEntry,
+      now: BASE_NOW + 3_000,
+    });
+    expect(undoSuspend.ok).toBe(true);
+
+    // 6. Card in a Filtered Deck cannot be rated via regular study endpoint
+    const putInFiltered = executeCollectionCommand(db, {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: "op-put-filtered",
+      collectionId: seed.collectionId,
+      command: {
+        type: "card.update_scheduling",
+        payload: {
+          id: cardId,
+          scheduling: {
+            ...createInitialSchedulingState(0),
+            filteredDeckId: "filtered-cram-1",
+            filteredOrder: 0,
+          },
+        },
+      },
+    });
+    expect(putInFiltered.ok).toBe(true);
+
+    const rateFiltered = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      rating: 3,
+      durationMs: 2000,
+      now: BASE_NOW + 3_500,
+    });
+    expect(rateFiltered.ok).toBe(false);
+    if (rateFiltered.ok) throw new Error("Expected filtered-deck Card rating rejection");
+    expect(rateFiltered.status).toBe(409);
+    expect(rateFiltered.error.toLowerCase()).toContain("filtered deck");
+
+    // Clear filtered deck, then trash the Note and verify trashed Card cannot be rated
+    expect(
+      executeCollectionCommand(db, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-clear-filtered",
+        collectionId: seed.collectionId,
+        command: {
+          type: "card.update_scheduling",
+          payload: {
+            id: cardId,
+            scheduling: createInitialSchedulingState(0),
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      executeCollectionCommand(db, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-trash-note",
+        collectionId: seed.collectionId,
+        command: {
+          type: "note.trash",
+          payload: { id: noteRes.data.noteId },
+        },
+      }).ok,
+    ).toBe(true);
+
+    const rateTrashed = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      rating: 3,
+      durationMs: 2000,
+      now: BASE_NOW + 4_000,
+    });
+    expect(rateTrashed.ok).toBe(false);
+    if (rateTrashed.ok) throw new Error("Expected trashed Card rating rejection");
+    expect(rateTrashed.status).toBe(409);
+    expect(rateTrashed.error.toLowerCase()).toContain("trashed");
+  });
 });

@@ -1,20 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { cardRuntime, sanitizeNoteFields } from "@openstudy/card-runtime";
 import {
-  ensureUserCollectionSeeded,
   executeCollectionCommand,
   findDuplicateNotesBySortField,
-  getCollectionByUserId,
   getCollectionOverview,
   getNoteTypeById,
   listActiveDeckIds,
   type OpenStudyDatabase,
 } from "@openstudy/db";
-import {
-  DOMAIN_COMMAND_SCHEMA_VERSION,
-  type DomainCommandErrorCode,
-  normalizeTagList,
-} from "@openstudy/domain";
+import { DOMAIN_COMMAND_SCHEMA_VERSION, normalizeTagList } from "@openstudy/domain";
+import { resolveUserCollectionId } from "./collection-access";
+import { mapCommandErrorToHttpStatus } from "./route-helpers";
 import type {
   CheckNoteDuplicateRequest,
   CollectionMutationResult,
@@ -28,48 +24,6 @@ import type {
   NoteDuplicateCheckResult,
   RenameDeckRequest,
 } from "./runtime-registry";
-
-export function mapCommandErrorToHttpStatus(code: DomainCommandErrorCode): number {
-  switch (code) {
-    case "INVALID_COMMAND":
-      return 400;
-    case "FORBIDDEN":
-      return 403;
-    case "COLLECTION_NOT_FOUND":
-    case "ENTITY_NOT_FOUND":
-      return 404;
-    case "STALE_BASE_REVISION":
-    case "IDEMPOTENCY_CONFLICT":
-    case "ENTITY_ALREADY_EXISTS":
-      return 409;
-    case "INVARIANT_VIOLATION":
-      return 422;
-  }
-}
-
-function isUserActive(database: OpenStudyDatabase, userId: string): boolean {
-  const row = database.sqlite
-    .query<{ disabled_at: number | null }, [string]>(
-      "SELECT disabled_at FROM user WHERE id = ? LIMIT 1",
-    )
-    .get(userId);
-  return Boolean(row && row.disabled_at === null);
-}
-
-function resolveUserCollectionId(
-  database: OpenStudyDatabase,
-  userId: string,
-): { ok: true; collectionId: string } | { ok: false; status: number; error: string } {
-  if (!isUserActive(database, userId)) {
-    return { ok: false, status: 403, error: "Active User account required." };
-  }
-  const existing = getCollectionByUserId(database, userId);
-  if (existing) {
-    return { ok: true, collectionId: existing.id };
-  }
-  const seeded = ensureUserCollectionSeeded(database, userId);
-  return { ok: true, collectionId: seeded.collectionId };
-}
 
 export function getUserCollectionOverview(
   database: OpenStudyDatabase,

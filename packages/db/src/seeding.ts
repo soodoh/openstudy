@@ -13,6 +13,7 @@ import {
 } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
+import { mapCollectionRow } from "./row-mappers";
 import { cardTemplates, collections, deckPresets, decks, noteTypes } from "./schema";
 
 export interface SeedUserCollectionOptions {
@@ -48,18 +49,7 @@ export function getCollectionByUserId(
   userId: string,
 ): Collection | null {
   const row = connection.db.select().from(collections).where(eq(collections.userId, userId)).get();
-  if (!row) {
-    return null;
-  }
-  return {
-    id: row.id,
-    userId: row.userId,
-    timezone: row.timezone,
-    dayRolloverHour: row.dayRolloverHour,
-    revision: row.revision,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
+  return row ? mapCollectionRow(row) : null;
 }
 
 /**

@@ -38,10 +38,10 @@ function assertStandardNoteType(noteType: NoteType): void {
   }
 }
 
-export async function listCards(
+export function listStandardCards(
   noteType: NoteType,
   note: Pick<Note, "fields">,
-): Promise<readonly CardSpec[]> {
+): readonly CardSpec[] {
   assertStandardNoteType(noteType);
 
   const definedFieldNames = noteType.fields.map((field) => field.name);
@@ -61,6 +61,13 @@ export async function listCards(
   }
 
   return specs;
+}
+
+export async function listCards(
+  noteType: NoteType,
+  note: Pick<Note, "fields">,
+): Promise<readonly CardSpec[]> {
+  return listStandardCards(noteType, note);
 }
 
 interface RenderContext {

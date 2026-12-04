@@ -256,11 +256,12 @@ describe("collection-service", () => {
     insertUser(db, "user-b", "b@example.com");
     insertUser(db, "user-disabled", "disabled@example.com", true);
 
-    // Disabled user rejected
+    // Disabled user rejected with GLOSSARY.md terminology
     const disabledOverview = getUserCollectionOverview(db, "user-disabled");
     expect(disabledOverview.ok).toBe(false);
     if (disabledOverview.ok) throw new Error("expected forbidden");
     expect(disabledOverview.status).toBe(403);
+    expect(disabledOverview.error).toBe("Active User required.");
 
     // User B cannot create a Note targeting User A's Deck or Note Type
     const crossUserNote = await createCollectionStandardNote(db, "user-b", {

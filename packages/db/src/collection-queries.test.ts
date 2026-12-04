@@ -117,52 +117,81 @@ describe("collection-queries", () => {
       }).ok,
     ).toBe(true);
 
+    const basicNoteType = getNoteTypeById(
+      db,
+      seeded.collectionId,
+      seeded.standardNoteTypeIds.basic,
+    );
+    const basicTplId = basicNoteType?.cardTemplates[0]?.id;
+    if (!basicTplId) throw new Error("Expected Basic card template");
+
     // Add 3 new cards + 1 learning card + 1 due review card in child deck Japanese
-    expect(
-      executeCollectionCommand(db, {
-        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-        operationId: "op-note-1",
-        collectionId: seeded.collectionId,
-        command: {
-          type: "note.create",
-          payload: {
-            id: "note-1",
-            noteTypeId: seeded.standardNoteTypeIds.basic,
-            fields: { Front: "<b>Neko</b>", Back: "Cat" },
-            tags: ["languages::japanese", "jlpt::n5"],
-            cards: [
-              { id: "c-new-1", generationKey: "t1", deckId: "deck-jp" },
-              { id: "c-new-2", generationKey: "t2", deckId: "deck-jp" },
-              { id: "c-new-3", generationKey: "t3", deckId: "deck-jp" },
-              {
-                id: "c-learn-1",
-                generationKey: "t4",
-                deckId: "deck-jp",
-                scheduling: {
-                  ...createInitialSchedulingState(0),
-                  state: "learning",
-                  dueAt: now,
-                  dueDay: null,
-                },
-              },
-              {
-                id: "c-due-1",
-                generationKey: "t5",
-                deckId: "deck-jp",
-                scheduling: {
-                  ...createInitialSchedulingState(0),
-                  state: "review",
-                  dueDay: "2026-06-15",
-                  reps: 2,
-                  stability: 4.5,
-                  difficulty: 5.0,
-                },
-              },
-            ],
-          },
+    const noteSeeds = [
+      {
+        id: "note-1",
+        cardId: "c-new-1",
+        front: "<b>Neko</b>",
+        back: "Cat",
+        tags: ["languages::japanese", "jlpt::n5"],
+      },
+      { id: "note-2", cardId: "c-new-2", front: "Inu", back: "Dog", tags: [] },
+      { id: "note-3", cardId: "c-new-3", front: "Tori", back: "Bird", tags: [] },
+      {
+        id: "note-4",
+        cardId: "c-learn-1",
+        front: "Mizu",
+        back: "Water",
+        tags: [],
+        scheduling: {
+          ...createInitialSchedulingState(0),
+          state: "learning" as const,
+          dueAt: now,
+          dueDay: null,
         },
-      }).ok,
-    ).toBe(true);
+      },
+      {
+        id: "note-5",
+        cardId: "c-due-1",
+        front: "Hi",
+        back: "Fire",
+        tags: [],
+        scheduling: {
+          ...createInitialSchedulingState(0),
+          state: "review" as const,
+          dueDay: "2026-06-15",
+          reps: 2,
+          stability: 4.5,
+          difficulty: 5.0,
+        },
+      },
+    ];
+
+    for (const item of noteSeeds) {
+      expect(
+        executeCollectionCommand(db, {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: `op-${item.id}`,
+          collectionId: seeded.collectionId,
+          command: {
+            type: "note.create",
+            payload: {
+              id: item.id,
+              noteTypeId: seeded.standardNoteTypeIds.basic,
+              fields: { Front: item.front, Back: item.back },
+              tags: item.tags,
+              cards: [
+                {
+                  id: item.cardId,
+                  generationKey: basicTplId,
+                  deckId: "deck-jp",
+                  ...(item.scheduling ? { scheduling: item.scheduling } : {}),
+                },
+              ],
+            },
+          },
+        }).ok,
+      ).toBe(true);
+    }
 
     const overview = getCollectionOverview(db, seeded.collectionId, { now });
     expect(overview).not.toBeNull();
@@ -205,6 +234,10 @@ describe("collection-queries", () => {
     const seed1 = ensureUserCollectionSeeded(db, "u1");
     const seed2 = ensureUserCollectionSeeded(db, "u2");
 
+    const basicType1 = getNoteTypeById(db, seed1.collectionId, seed1.standardNoteTypeIds.basic);
+    const basicTpl1 = basicType1?.cardTemplates[0]?.id;
+    if (!basicTpl1) throw new Error("Expected Basic template for seed1");
+
     expect(
       executeCollectionCommand(db, {
         schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
@@ -217,7 +250,7 @@ describe("collection-queries", () => {
             noteTypeId: seed1.standardNoteTypeIds.basic,
             fields: { Front: "<b>Capital of   Japan</b>", Back: "Tokyo" },
             tags: [],
-            cards: [{ id: "card-a", generationKey: "t1", deckId: seed1.defaultDeckId }],
+            cards: [{ id: "card-a", generationKey: basicTpl1, deckId: seed1.defaultDeckId }],
           },
         },
       }).ok,
