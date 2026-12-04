@@ -66,7 +66,8 @@ COPY --from=builder /app/packages/ui/src ./packages/ui/src
 
 RUN find /staging/apps /staging/packages -type f \
     \( -name '*.test.ts' -o -name '*.test.tsx' -o -name '*.spec.ts' -o -name '*.spec.tsx' \
-       -o -name '*.story.ts' -o -name '*.story.tsx' -o -name 'oidc-test-stub.ts' -o -name 'test-tls.ts' \) \
+       -o -name '*.story.ts' -o -name '*.story.tsx' -o -name 'oidc-test-stub.ts' \
+       -o -name 'test-tls.ts' -o -name 'test-helpers.ts' \) \
     -delete
 
 # Stage 5: Final lean, non-root runtime image.

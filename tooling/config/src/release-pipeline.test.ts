@@ -3,12 +3,11 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
-  computeReleaseMetadata,
-  runReleaseTag,
   validateChangesetsConfig,
   validateDockerfile,
   validateReleaseWorkflow,
-} from "./release-pipeline";
+} from "./release-contracts";
+import { computeReleaseMetadata, runReleaseTag } from "./release-pipeline";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const tempDirs: string[] = [];
@@ -230,7 +229,7 @@ describe("Changesets configuration & release tagging", () => {
       `---\n"openstudy": minor\n---\n\nAdd deployable multi-arch container image.\n`,
     );
 
-    const versionProc = Bun.spawnSync([changesetBin, "version"], {
+    const versionProc = Bun.spawnSync([process.execPath, changesetBin, "version"], {
       cwd: repoDir,
       stdout: "pipe",
       stderr: "pipe",

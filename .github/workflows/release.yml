@@ -12,10 +12,16 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ghcr.io/soodoh/openstudy
+  IMAGE_TITLE: OpenStudy
+  IMAGE_DESCRIPTION: Open-source, self-hostable spaced-repetition study server
+  IMAGE_REPO_URL: https://github.com/soodoh/openstudy
+  IMAGE_LICENSES: AGPL-3.0-only
+  IMAGE_VENDOR: OpenStudy
 
 jobs:
   release:
     name: Changesets Release & Metadata
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -107,19 +113,19 @@ jobs:
           context: .
           file: ./Dockerfile
           platforms: ${{ matrix.platform }}
-          outputs: type=image,name=ghcr.io/soodoh/openstudy,push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
           provenance: mode=max
           sbom: true
           cache-from: type=gha,scope=openstudy-${{ steps.prepare.outputs.platform_slug }}
           cache-to: type=gha,mode=max,scope=openstudy-${{ steps.prepare.outputs.platform_slug }}
           labels: |
-            org.opencontainers.image.title=OpenStudy
-            org.opencontainers.image.description=Open-source, self-hostable spaced-repetition study server
-            org.opencontainers.image.url=https://github.com/soodoh/openstudy
-            org.opencontainers.image.source=https://github.com/soodoh/openstudy
-            org.opencontainers.image.documentation=https://github.com/soodoh/openstudy
-            org.opencontainers.image.licenses=AGPL-3.0-only
-            org.opencontainers.image.vendor=OpenStudy
+            org.opencontainers.image.title=${{ env.IMAGE_TITLE }}
+            org.opencontainers.image.description=${{ env.IMAGE_DESCRIPTION }}
+            org.opencontainers.image.url=${{ env.IMAGE_REPO_URL }}
+            org.opencontainers.image.source=${{ env.IMAGE_REPO_URL }}
+            org.opencontainers.image.documentation=${{ env.IMAGE_REPO_URL }}
+            org.opencontainers.image.licenses=${{ env.IMAGE_LICENSES }}
+            org.opencontainers.image.vendor=${{ env.IMAGE_VENDOR }}
             org.opencontainers.image.version=${{ needs.release.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.created=${{ needs.release.outputs.created }}
@@ -189,13 +195,13 @@ jobs:
           fi
 
           args+=(
-            --annotation "index:org.opencontainers.image.title=OpenStudy"
-            --annotation "index:org.opencontainers.image.description=Open-source, self-hostable spaced-repetition study server"
-            --annotation "index:org.opencontainers.image.url=https://github.com/soodoh/openstudy"
-            --annotation "index:org.opencontainers.image.source=https://github.com/soodoh/openstudy"
-            --annotation "index:org.opencontainers.image.documentation=https://github.com/soodoh/openstudy"
-            --annotation "index:org.opencontainers.image.licenses=AGPL-3.0-only"
-            --annotation "index:org.opencontainers.image.vendor=OpenStudy"
+            --annotation "index:org.opencontainers.image.title=${IMAGE_TITLE}"
+            --annotation "index:org.opencontainers.image.description=${IMAGE_DESCRIPTION}"
+            --annotation "index:org.opencontainers.image.url=${IMAGE_REPO_URL}"
+            --annotation "index:org.opencontainers.image.source=${IMAGE_REPO_URL}"
+            --annotation "index:org.opencontainers.image.documentation=${IMAGE_REPO_URL}"
+            --annotation "index:org.opencontainers.image.licenses=${IMAGE_LICENSES}"
+            --annotation "index:org.opencontainers.image.vendor=${IMAGE_VENDOR}"
             --annotation "index:org.opencontainers.image.version=${IMAGE_VERSION}"
             --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}"
             --annotation "index:org.opencontainers.image.created=${IMAGE_CREATED}"

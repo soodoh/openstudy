@@ -9,7 +9,6 @@
     "./tsconfig/react.json": "./tsconfig/react.json",
     "./tsconfig/bun.json": "./tsconfig/bun.json",
     "./playwright": "./src/playwright.ts",
-    "./release-pipeline": "./src/release-pipeline.ts",
     "./workspace-boundaries": "./src/workspace-boundaries.ts"
   },
   "scripts": {
