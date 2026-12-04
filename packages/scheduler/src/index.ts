@@ -1,3 +1,74 @@
+export {
+  buryCard,
+  type EvaluateLeechInput,
+  evaluateLeech,
+  isCardBuried,
+  isInterdayLearningCard,
+  isIntradayLearningCard,
+  LEECH_TAG,
+  type LeechEvaluation,
+  type PlanReviewUndoInput,
+  planReviewUndo,
+  type ReviewUndoPlan,
+  removeLeechTagFromList,
+  type SelectEligibleSiblingsInput,
+  selectEligibleSiblingsToBury,
+  suspendCard,
+  unburyCard,
+  unsuspendCard,
+} from "./effects";
+export {
+  capReviewDurationMs,
+  computeRetrievability,
+  previewRatings,
+  type RatingPreview,
+  type RatingPreviewMap,
+  type ScheduleContext,
+  type ScheduleReviewInput,
+  type ScheduleReviewResult,
+  scheduleReview,
+} from "./fsrs";
+export {
+  type ComputeFuzzedIntervalInput,
+  capIntervalToExamDeadline,
+  computeFuzzedInterval,
+  createFuzzSeed,
+  deterministicUnitFloat,
+  getActiveExamDeadlineLimit,
+  type LoadByDayMap,
+} from "./fuzz";
+export {
+  type EffectiveDailyLimits,
+  type EffectiveDeckConfig,
+  resolveEffectiveDeckConfig,
+  type SchedulerDeckInput,
+  type SchedulerPresetInput,
+} from "./presets";
+export {
+  type BuildStudyQueueInput,
+  buildStudyQueue,
+  type ComputeDeckSubtreeCountsInput,
+  computeDeckSubtreeCounts,
+  type DailyUsageReviewInput,
+  type DeckDailyUsage,
+  type DeckStudyCounts,
+  type SchedulerCardInput,
+  type StudyQueueBucket,
+  type StudyQueueItem,
+  type StudyQueueResult,
+  summarizeDailyUsageFromReviews,
+} from "./queue";
+export {
+  addStudyDays,
+  compareStudyDays,
+  diffStudyDays,
+  getStudyDay,
+  getStudyDayStartAt,
+  getStudyDayWeekday,
+  type StudyDayContext,
+  type WeekdayKey,
+} from "./study-day";
+
 /**
  * Threshold in days separating a Young Card (< 21 days) from a Mature Card (>= 21 days).
  */

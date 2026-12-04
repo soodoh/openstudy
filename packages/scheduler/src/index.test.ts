@@ -9,4 +9,17 @@ describe("@openstudy/scheduler", () => {
     expect(isMatureInterval(21)).toBe(true);
     expect(isMatureInterval(90)).toBe(true);
   });
+
+  test("maintains pure-isomorphic runtime purity (zero Date.now, Math.random, or zero-arg new Date)", async () => {
+    const glob = new Bun.Glob("*.ts");
+    for await (const file of glob.scan({ cwd: import.meta.dir })) {
+      if (file.endsWith(".test.ts")) {
+        continue;
+      }
+      const source = await Bun.file(`${import.meta.dir}/${file}`).text();
+      expect(source).not.toMatch(/\bDate\.now\s*\(/);
+      expect(source).not.toMatch(/\bMath\.random\s*\(/);
+      expect(source).not.toMatch(/\bnew\s+Date\s*\(\s*\)/);
+    }
+  });
 });
