@@ -51,7 +51,8 @@ test.describe("OIDC auth E2E", () => {
     // 2. Full browser redirect flow through HTTPS OIDC stub -> /app
     await alicePage.getByRole("button", { name: "Sign in with OIDC" }).click();
     await expect(alicePage).toHaveURL(`${server.origin}/app`);
-    await expect(alicePage.getByRole("heading", { name: "Welcome, Alice OIDC" })).toBeVisible();
+    await expect(alicePage.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
+    await alicePage.goto(`${server.origin}/app/settings`);
     // IdP admin claims MUST be ignored
     await expect(alicePage.getByTestId("authenticated-user-role")).toHaveText("user");
 
@@ -92,9 +93,10 @@ test.describe("OIDC auth E2E", () => {
     });
     await alicePage.getByRole("button", { name: "Sign in with OIDC" }).click();
     await expect(alicePage).toHaveURL(`${server.origin}/app`);
+    await alicePage.goto(`${server.origin}/app/settings`);
     await expect(alicePage.getByTestId("authenticated-user-id")).toHaveText(aliceUserId);
     await expect(alicePage.getByTestId("authenticated-user-role")).toHaveText("admin");
-    await expect(alicePage.getByText("alice-changed@idp.test")).toBeVisible();
+    await expect(alicePage.getByText("alice-changed@idp.test").first()).toBeVisible();
     await aliceContext.close();
 
     // 6. Different subject with colliding email MUST be refused

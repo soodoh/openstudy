@@ -12,6 +12,10 @@ import { enforceAndRecordInstanceAuthLock } from "./auth-lock";
 import { type InstanceConfig, loadInstanceConfig } from "./config";
 import {
   type ActiveSessionInfo,
+  type AdminListInvitationsResult,
+  type AdminListUsersResult,
+  type AdminMutateUserResult,
+  type AdminRevokeInvitationResult,
   type AuthPublicMetadata,
   type CreateInvitationInput,
   type CreateInvitationResult,
@@ -19,6 +23,7 @@ import {
   type InvitationPreview,
   type ReadinessResult,
   type RedeemInvitationInput,
+  type RuntimeUserRole,
   registerGlobalInstanceRuntime,
 } from "./runtime-registry";
 import type { MailSender } from "./smtp";
@@ -126,6 +131,13 @@ export function createInstanceRuntime(
       return state.authService.getAuthMetadata();
     },
 
+    isTrustedRequestOrigin(headers: Headers): boolean {
+      if (state.status !== "ready") {
+        return false;
+      }
+      return state.authService.isTrustedRequestOrigin(headers);
+    },
+
     async handleAuthRequest(request: Request): Promise<Response> {
       if (state.status !== "ready") {
         return new Response(JSON.stringify({ error: "Instance not ready" }), {
@@ -168,6 +180,52 @@ export function createInstanceRuntime(
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return state.authService.createInvitation(adminUserId, input);
+    },
+
+    async listInvitations(adminUserId: string): Promise<AdminListInvitationsResult> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return state.authService.listInvitations(adminUserId);
+    },
+
+    async revokeInvitation(
+      adminUserId: string,
+      invitationId: string,
+    ): Promise<AdminRevokeInvitationResult> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return state.authService.revokeInvitation(adminUserId, invitationId);
+    },
+
+    async listUsers(adminUserId: string): Promise<AdminListUsersResult> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return state.authService.listUsers(adminUserId);
+    },
+
+    async setUserRole(
+      adminUserId: string,
+      targetUserId: string,
+      role: RuntimeUserRole,
+    ): Promise<AdminMutateUserResult> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return state.authService.setUserRole(adminUserId, targetUserId, role);
+    },
+
+    async setUserDisabled(
+      adminUserId: string,
+      targetUserId: string,
+      disabled: boolean,
+    ): Promise<AdminMutateUserResult> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return state.authService.setUserDisabled(adminUserId, targetUserId, disabled);
     },
 
     close(): void {

@@ -1,16 +1,30 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getRequestHeaders } from "@tanstack/react-start/server";
+import { getRequestHeaders, setResponseStatus } from "@tanstack/react-start/server";
 import {
   type ActiveSessionInfo,
+  type AdminInvitationSummary,
+  type AdminUserSummary,
   type AuthPublicMetadata,
   getGlobalInstanceRuntime,
   type InvitationPreview,
+  type RuntimeAuthMode,
 } from "./runtime-registry";
 
 export interface ServerAuthState {
   readonly metadata: AuthPublicMetadata;
   readonly session: ActiveSessionInfo | null;
 }
+
+export type AdminPageData =
+  | { readonly status: "unauthenticated" }
+  | { readonly status: "forbidden" }
+  | {
+      readonly status: "ok";
+      readonly mode: RuntimeAuthMode;
+      readonly currentUserId: string;
+      readonly users: readonly AdminUserSummary[];
+      readonly invitations: readonly AdminInvitationSummary[];
+    };
 
 export const getServerAuthState = createServerFn({ method: "GET" }).handler(
   async (): Promise<ServerAuthState> => {
@@ -21,6 +35,47 @@ export const getServerAuthState = createServerFn({ method: "GET" }).handler(
       runtime.getActiveSession(headers),
     ]);
     return { metadata, session };
+  },
+);
+
+export const getAdminPageData = createServerFn({ method: "GET" }).handler(
+  async (): Promise<AdminPageData> => {
+    const runtime = getGlobalInstanceRuntime();
+    const headers = getRequestHeaders();
+    const session = await runtime.getActiveSession(headers);
+    if (!session) {
+      return { status: "unauthenticated" };
+    }
+    if (session.user.role !== "admin") {
+      setResponseStatus(403);
+      return { status: "forbidden" };
+    }
+
+    const metadata = runtime.getAuthMetadata();
+    const usersResult = await runtime.listUsers(session.user.id);
+    if (!usersResult.ok) {
+      if (usersResult.status === 403) {
+        setResponseStatus(403);
+        return { status: "forbidden" };
+      }
+      throw new Error(usersResult.error);
+    }
+
+    let invitations: readonly AdminInvitationSummary[] = [];
+    if (metadata.mode === "local") {
+      const invitationsResult = await runtime.listInvitations(session.user.id);
+      if (invitationsResult.ok) {
+        invitations = invitationsResult.invitations;
+      }
+    }
+
+    return {
+      status: "ok",
+      mode: metadata.mode,
+      currentUserId: session.user.id,
+      users: usersResult.users,
+      invitations,
+    };
   },
 );
 

@@ -16,11 +16,29 @@ import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignOutRouteImport } from './routes/sign-out'
 import { Route as ApiInvitationsRouteImport } from './routes/api/invitations'
 import { Route as ApiSessionRouteImport } from './routes/api/session'
+import { Route as AppIndexRouteImport } from './routes/app/index'
+import { Route as AppAdminRouteImport } from './routes/app/admin'
+import { Route as AppBrowserRouteImport } from './routes/app/browser'
+import { Route as AppDeckPresetsRouteImport } from './routes/app/deck-presets'
+import { Route as AppImportExportRouteImport } from './routes/app/import-export'
+import { Route as AppNoteTypesRouteImport } from './routes/app/note-types'
+import { Route as AppSettingsRouteImport } from './routes/app/settings'
+import { Route as AppStatsRouteImport } from './routes/app/stats'
+import { Route as AppStudyRouteImport } from './routes/app/study'
+import { Route as AppSyncRouteImport } from './routes/app/sync'
+import { Route as AppTokensRouteImport } from './routes/app/tokens'
+import { Route as AppTrashRouteImport } from './routes/app/trash'
+import { Route as AppUserRouteImport } from './routes/app/user'
 import { Route as HealthLiveRouteImport } from './routes/health.live'
 import { Route as HealthReadyRouteImport } from './routes/health.ready'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
+import { Route as ApiAdminInvitationsRouteImport } from './routes/api/admin/invitations'
+import { Route as ApiAdminUsersRouteImport } from './routes/api/admin/users'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiInvitationsTokenRouteImport } from './routes/api/invitations.$token'
+import { Route as ApiAdminInvitationsInvitationIdRevokeRouteImport } from './routes/api/admin/invitations.$invitationId.revoke'
+import { Route as ApiAdminUsersUserIdRoleRouteImport } from './routes/api/admin/users.$userId.role'
+import { Route as ApiAdminUsersUserIdStatusRouteImport } from './routes/api/admin/users.$userId.status'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -57,6 +75,71 @@ const ApiSessionRoute = ApiSessionRouteImport.update({
   path: '/api/session',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppIndexRoute = AppIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAdminRoute = AppAdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppBrowserRoute = AppBrowserRouteImport.update({
+  id: '/browser',
+  path: '/browser',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppDeckPresetsRoute = AppDeckPresetsRouteImport.update({
+  id: '/deck-presets',
+  path: '/deck-presets',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppImportExportRoute = AppImportExportRouteImport.update({
+  id: '/import-export',
+  path: '/import-export',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppNoteTypesRoute = AppNoteTypesRouteImport.update({
+  id: '/note-types',
+  path: '/note-types',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSettingsRoute = AppSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppStatsRoute = AppStatsRouteImport.update({
+  id: '/stats',
+  path: '/stats',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppStudyRoute = AppStudyRouteImport.update({
+  id: '/study',
+  path: '/study',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSyncRoute = AppSyncRouteImport.update({
+  id: '/sync',
+  path: '/sync',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTokensRoute = AppTokensRouteImport.update({
+  id: '/tokens',
+  path: '/tokens',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTrashRoute = AppTrashRouteImport.update({
+  id: '/trash',
+  path: '/trash',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppUserRoute = AppUserRouteImport.update({
+  id: '/user',
+  path: '/user',
+  getParentRoute: () => AppRoute,
+} as any)
 const HealthLiveRoute = HealthLiveRouteImport.update({
   id: '/health/live',
   path: '/health/live',
@@ -72,6 +155,16 @@ const InviteTokenRoute = InviteTokenRouteImport.update({
   path: '/invite/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAdminInvitationsRoute = ApiAdminInvitationsRouteImport.update({
+  id: '/api/admin/invitations',
+  path: '/api/admin/invitations',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAdminUsersRoute = ApiAdminUsersRouteImport.update({
+  id: '/api/admin/users',
+  path: '/api/admin/users',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -82,49 +175,119 @@ const ApiInvitationsTokenRoute = ApiInvitationsTokenRouteImport.update({
   path: '/$token',
   getParentRoute: () => ApiInvitationsRoute,
 } as any)
+const ApiAdminInvitationsInvitationIdRevokeRoute =
+  ApiAdminInvitationsInvitationIdRevokeRouteImport.update({
+    id: '/$invitationId/revoke',
+    path: '/$invitationId/revoke',
+    getParentRoute: () => ApiAdminInvitationsRoute,
+  } as any)
+const ApiAdminUsersUserIdRoleRoute = ApiAdminUsersUserIdRoleRouteImport.update({
+  id: '/$userId/role',
+  path: '/$userId/role',
+  getParentRoute: () => ApiAdminUsersRoute,
+} as any)
+const ApiAdminUsersUserIdStatusRoute =
+  ApiAdminUsersUserIdStatusRouteImport.update({
+    id: '/$userId/status',
+    path: '/$userId/status',
+    getParentRoute: () => ApiAdminUsersRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/app': typeof AppRoute
+  '/app': typeof AppRouteWithChildren
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-out': typeof SignOutRoute
   '/api/invitations': typeof ApiInvitationsRouteWithChildren
   '/api/session': typeof ApiSessionRoute
+  '/app/admin': typeof AppAdminRoute
+  '/app/browser': typeof AppBrowserRoute
+  '/app/deck-presets': typeof AppDeckPresetsRoute
+  '/app/import-export': typeof AppImportExportRoute
+  '/app/note-types': typeof AppNoteTypesRoute
+  '/app/settings': typeof AppSettingsRoute
+  '/app/stats': typeof AppStatsRoute
+  '/app/study': typeof AppStudyRoute
+  '/app/sync': typeof AppSyncRoute
+  '/app/tokens': typeof AppTokensRoute
+  '/app/trash': typeof AppTrashRoute
+  '/app/user': typeof AppUserRoute
   '/health/live': typeof HealthLiveRoute
   '/health/ready': typeof HealthReadyRoute
   '/invite/$token': typeof InviteTokenRoute
+  '/app/': typeof AppIndexRoute
+  '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
+  '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
+  '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
+  '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
+  '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/app': typeof AppRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-out': typeof SignOutRoute
   '/api/invitations': typeof ApiInvitationsRouteWithChildren
   '/api/session': typeof ApiSessionRoute
+  '/app/admin': typeof AppAdminRoute
+  '/app/browser': typeof AppBrowserRoute
+  '/app/deck-presets': typeof AppDeckPresetsRoute
+  '/app/import-export': typeof AppImportExportRoute
+  '/app/note-types': typeof AppNoteTypesRoute
+  '/app/settings': typeof AppSettingsRoute
+  '/app/stats': typeof AppStatsRoute
+  '/app/study': typeof AppStudyRoute
+  '/app/sync': typeof AppSyncRoute
+  '/app/tokens': typeof AppTokensRoute
+  '/app/trash': typeof AppTrashRoute
+  '/app/user': typeof AppUserRoute
   '/health/live': typeof HealthLiveRoute
   '/health/ready': typeof HealthReadyRoute
   '/invite/$token': typeof InviteTokenRoute
+  '/app': typeof AppIndexRoute
+  '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
+  '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
+  '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
+  '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
+  '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/app': typeof AppRoute
+  '/app': typeof AppRouteWithChildren
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-out': typeof SignOutRoute
   '/api/invitations': typeof ApiInvitationsRouteWithChildren
   '/api/session': typeof ApiSessionRoute
+  '/app/admin': typeof AppAdminRoute
+  '/app/browser': typeof AppBrowserRoute
+  '/app/deck-presets': typeof AppDeckPresetsRoute
+  '/app/import-export': typeof AppImportExportRoute
+  '/app/note-types': typeof AppNoteTypesRoute
+  '/app/settings': typeof AppSettingsRoute
+  '/app/stats': typeof AppStatsRoute
+  '/app/study': typeof AppStudyRoute
+  '/app/sync': typeof AppSyncRoute
+  '/app/tokens': typeof AppTokensRoute
+  '/app/trash': typeof AppTrashRoute
+  '/app/user': typeof AppUserRoute
   '/health/live': typeof HealthLiveRoute
   '/health/ready': typeof HealthReadyRoute
   '/invite/$token': typeof InviteTokenRoute
+  '/app/': typeof AppIndexRoute
+  '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
+  '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
+  '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
+  '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
+  '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -136,25 +299,60 @@ export interface FileRouteTypes {
     | '/sign-out'
     | '/api/invitations'
     | '/api/session'
+    | '/app/admin'
+    | '/app/browser'
+    | '/app/deck-presets'
+    | '/app/import-export'
+    | '/app/note-types'
+    | '/app/settings'
+    | '/app/stats'
+    | '/app/study'
+    | '/app/sync'
+    | '/app/tokens'
+    | '/app/trash'
+    | '/app/user'
     | '/health/live'
     | '/health/ready'
     | '/invite/$token'
+    | '/app/'
+    | '/api/admin/invitations'
+    | '/api/admin/users'
     | '/api/auth/$'
     | '/api/invitations/$token'
+    | '/api/admin/invitations/$invitationId/revoke'
+    | '/api/admin/users/$userId/role'
+    | '/api/admin/users/$userId/status'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
-    | '/app'
     | '/reset-password'
     | '/sign-in'
     | '/sign-out'
     | '/api/invitations'
     | '/api/session'
+    | '/app/admin'
+    | '/app/browser'
+    | '/app/deck-presets'
+    | '/app/import-export'
+    | '/app/note-types'
+    | '/app/settings'
+    | '/app/stats'
+    | '/app/study'
+    | '/app/sync'
+    | '/app/tokens'
+    | '/app/trash'
+    | '/app/user'
     | '/health/live'
     | '/health/ready'
     | '/invite/$token'
+    | '/app'
+    | '/api/admin/invitations'
+    | '/api/admin/users'
     | '/api/auth/$'
     | '/api/invitations/$token'
+    | '/api/admin/invitations/$invitationId/revoke'
+    | '/api/admin/users/$userId/role'
+    | '/api/admin/users/$userId/status'
   id:
     | '__root__'
     | '/'
@@ -164,16 +362,34 @@ export interface FileRouteTypes {
     | '/sign-out'
     | '/api/invitations'
     | '/api/session'
+    | '/app/admin'
+    | '/app/browser'
+    | '/app/deck-presets'
+    | '/app/import-export'
+    | '/app/note-types'
+    | '/app/settings'
+    | '/app/stats'
+    | '/app/study'
+    | '/app/sync'
+    | '/app/tokens'
+    | '/app/trash'
+    | '/app/user'
     | '/health/live'
     | '/health/ready'
     | '/invite/$token'
+    | '/app/'
+    | '/api/admin/invitations'
+    | '/api/admin/users'
     | '/api/auth/$'
     | '/api/invitations/$token'
+    | '/api/admin/invitations/$invitationId/revoke'
+    | '/api/admin/users/$userId/role'
+    | '/api/admin/users/$userId/status'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  AppRoute: typeof AppRoute
+  AppRoute: typeof AppRouteWithChildren
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignInRoute: typeof SignInRoute
   SignOutRoute: typeof SignOutRoute
@@ -182,6 +398,8 @@ export interface RootRouteChildren {
   HealthLiveRoute: typeof HealthLiveRoute
   HealthReadyRoute: typeof HealthReadyRoute
   InviteTokenRoute: typeof InviteTokenRoute
+  ApiAdminInvitationsRoute: typeof ApiAdminInvitationsRouteWithChildren
+  ApiAdminUsersRoute: typeof ApiAdminUsersRouteWithChildren
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
 
@@ -236,6 +454,97 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSessionRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/app/': {
+      id: '/app/'
+      path: '/'
+      fullPath: '/app/'
+      preLoaderRoute: typeof AppIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/admin': {
+      id: '/app/admin'
+      path: '/admin'
+      fullPath: '/app/admin'
+      preLoaderRoute: typeof AppAdminRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/browser': {
+      id: '/app/browser'
+      path: '/browser'
+      fullPath: '/app/browser'
+      preLoaderRoute: typeof AppBrowserRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/deck-presets': {
+      id: '/app/deck-presets'
+      path: '/deck-presets'
+      fullPath: '/app/deck-presets'
+      preLoaderRoute: typeof AppDeckPresetsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/import-export': {
+      id: '/app/import-export'
+      path: '/import-export'
+      fullPath: '/app/import-export'
+      preLoaderRoute: typeof AppImportExportRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/note-types': {
+      id: '/app/note-types'
+      path: '/note-types'
+      fullPath: '/app/note-types'
+      preLoaderRoute: typeof AppNoteTypesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/settings': {
+      id: '/app/settings'
+      path: '/settings'
+      fullPath: '/app/settings'
+      preLoaderRoute: typeof AppSettingsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/stats': {
+      id: '/app/stats'
+      path: '/stats'
+      fullPath: '/app/stats'
+      preLoaderRoute: typeof AppStatsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/study': {
+      id: '/app/study'
+      path: '/study'
+      fullPath: '/app/study'
+      preLoaderRoute: typeof AppStudyRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/sync': {
+      id: '/app/sync'
+      path: '/sync'
+      fullPath: '/app/sync'
+      preLoaderRoute: typeof AppSyncRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/tokens': {
+      id: '/app/tokens'
+      path: '/tokens'
+      fullPath: '/app/tokens'
+      preLoaderRoute: typeof AppTokensRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/trash': {
+      id: '/app/trash'
+      path: '/trash'
+      fullPath: '/app/trash'
+      preLoaderRoute: typeof AppTrashRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/user': {
+      id: '/app/user'
+      path: '/user'
+      fullPath: '/app/user'
+      preLoaderRoute: typeof AppUserRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/health/live': {
       id: '/health/live'
       path: '/health/live'
@@ -257,6 +566,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InviteTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/admin/invitations': {
+      id: '/api/admin/invitations'
+      path: '/api/admin/invitations'
+      fullPath: '/api/admin/invitations'
+      preLoaderRoute: typeof ApiAdminInvitationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/admin/users': {
+      id: '/api/admin/users'
+      path: '/api/admin/users'
+      fullPath: '/api/admin/users'
+      preLoaderRoute: typeof ApiAdminUsersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -271,8 +594,63 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiInvitationsTokenRouteImport
       parentRoute: typeof ApiInvitationsRoute
     }
+    '/api/admin/invitations/$invitationId/revoke': {
+      id: '/api/admin/invitations/$invitationId/revoke'
+      path: '/$invitationId/revoke'
+      fullPath: '/api/admin/invitations/$invitationId/revoke'
+      preLoaderRoute: typeof ApiAdminInvitationsInvitationIdRevokeRouteImport
+      parentRoute: typeof ApiAdminInvitationsRoute
+    }
+    '/api/admin/users/$userId/role': {
+      id: '/api/admin/users/$userId/role'
+      path: '/$userId/role'
+      fullPath: '/api/admin/users/$userId/role'
+      preLoaderRoute: typeof ApiAdminUsersUserIdRoleRouteImport
+      parentRoute: typeof ApiAdminUsersRoute
+    }
+    '/api/admin/users/$userId/status': {
+      id: '/api/admin/users/$userId/status'
+      path: '/$userId/status'
+      fullPath: '/api/admin/users/$userId/status'
+      preLoaderRoute: typeof ApiAdminUsersUserIdStatusRouteImport
+      parentRoute: typeof ApiAdminUsersRoute
+    }
   }
 }
+
+interface AppRouteChildren {
+  AppAdminRoute: typeof AppAdminRoute
+  AppBrowserRoute: typeof AppBrowserRoute
+  AppDeckPresetsRoute: typeof AppDeckPresetsRoute
+  AppImportExportRoute: typeof AppImportExportRoute
+  AppNoteTypesRoute: typeof AppNoteTypesRoute
+  AppSettingsRoute: typeof AppSettingsRoute
+  AppStatsRoute: typeof AppStatsRoute
+  AppStudyRoute: typeof AppStudyRoute
+  AppSyncRoute: typeof AppSyncRoute
+  AppTokensRoute: typeof AppTokensRoute
+  AppTrashRoute: typeof AppTrashRoute
+  AppUserRoute: typeof AppUserRoute
+  AppIndexRoute: typeof AppIndexRoute
+}
+
+const AppRouteChildren: AppRouteChildren = {
+  AppAdminRoute: AppAdminRoute,
+  AppBrowserRoute: AppBrowserRoute,
+  AppDeckPresetsRoute: AppDeckPresetsRoute,
+  AppImportExportRoute: AppImportExportRoute,
+  AppNoteTypesRoute: AppNoteTypesRoute,
+  AppSettingsRoute: AppSettingsRoute,
+  AppStatsRoute: AppStatsRoute,
+  AppStudyRoute: AppStudyRoute,
+  AppSyncRoute: AppSyncRoute,
+  AppTokensRoute: AppTokensRoute,
+  AppTrashRoute: AppTrashRoute,
+  AppUserRoute: AppUserRoute,
+  AppIndexRoute: AppIndexRoute,
+}
+
+const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
 interface ApiInvitationsRouteChildren {
   ApiInvitationsTokenRoute: typeof ApiInvitationsTokenRoute
@@ -286,9 +664,35 @@ const ApiInvitationsRouteWithChildren = ApiInvitationsRoute._addFileChildren(
   ApiInvitationsRouteChildren,
 )
 
+interface ApiAdminInvitationsRouteChildren {
+  ApiAdminInvitationsInvitationIdRevokeRoute: typeof ApiAdminInvitationsInvitationIdRevokeRoute
+}
+
+const ApiAdminInvitationsRouteChildren: ApiAdminInvitationsRouteChildren = {
+  ApiAdminInvitationsInvitationIdRevokeRoute:
+    ApiAdminInvitationsInvitationIdRevokeRoute,
+}
+
+const ApiAdminInvitationsRouteWithChildren =
+  ApiAdminInvitationsRoute._addFileChildren(ApiAdminInvitationsRouteChildren)
+
+interface ApiAdminUsersRouteChildren {
+  ApiAdminUsersUserIdRoleRoute: typeof ApiAdminUsersUserIdRoleRoute
+  ApiAdminUsersUserIdStatusRoute: typeof ApiAdminUsersUserIdStatusRoute
+}
+
+const ApiAdminUsersRouteChildren: ApiAdminUsersRouteChildren = {
+  ApiAdminUsersUserIdRoleRoute: ApiAdminUsersUserIdRoleRoute,
+  ApiAdminUsersUserIdStatusRoute: ApiAdminUsersUserIdStatusRoute,
+}
+
+const ApiAdminUsersRouteWithChildren = ApiAdminUsersRoute._addFileChildren(
+  ApiAdminUsersRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  AppRoute: AppRoute,
+  AppRoute: AppRouteWithChildren,
   ResetPasswordRoute: ResetPasswordRoute,
   SignInRoute: SignInRoute,
   SignOutRoute: SignOutRoute,
@@ -297,6 +701,8 @@ const rootRouteChildren: RootRouteChildren = {
   HealthLiveRoute: HealthLiveRoute,
   HealthReadyRoute: HealthReadyRoute,
   InviteTokenRoute: InviteTokenRoute,
+  ApiAdminInvitationsRoute: ApiAdminInvitationsRouteWithChildren,
+  ApiAdminUsersRoute: ApiAdminUsersRouteWithChildren,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
 }
 export const routeTree = rootRouteImport

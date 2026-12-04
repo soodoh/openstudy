@@ -1,6 +1,13 @@
-import { Button } from "@openstudy/ui";
-import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { AppShell, type AppShellLinkProps } from "@openstudy/ui";
+import {
+  createFileRoute,
+  Link,
+  Outlet,
+  redirect,
+  useNavigate,
+  useRouterState,
+} from "@tanstack/react-router";
+import { useCallback, useState } from "react";
 import { getServerAuthState } from "../server/auth-fns";
 
 export const Route = createFileRoute("/app")({
@@ -18,15 +25,25 @@ export const Route = createFileRoute("/app")({
     session: context.session,
     metadata: context.metadata,
   }),
-  component: AuthenticatedAppPage,
+  component: AuthenticatedAppLayout,
 });
 
-function AuthenticatedAppPage() {
-  const { session, metadata } = Route.useLoaderData();
+function renderRouterLink({ to, children, ...rest }: AppShellLinkProps) {
+  return (
+    <Link to={to as never} {...rest}>
+      {children}
+    </Link>
+  );
+}
+
+function AuthenticatedAppLayout() {
+  const { session } = Route.useLoaderData();
+  const activePath = useRouterState({ select: (state) => state.location.pathname });
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  async function handleSignOut() {
+  const handleSignOut = useCallback(async () => {
     setSigningOut(true);
     try {
       await fetch("/api/auth/sign-out", {
@@ -39,42 +56,38 @@ function AuthenticatedAppPage() {
     } finally {
       setSigningOut(false);
     }
-  }
+  }, [navigate]);
+
+  const handleAddNote = useCallback(() => {
+    setStatusNotice("Note creation opens here once Note Types and the Note Editor are enabled.");
+  }, []);
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-2xl flex-col justify-center gap-6 px-6 py-16">
-      <div className="flex items-center justify-between gap-4">
-        <span className="rounded-md bg-secondary px-3 py-1 text-xs font-medium text-secondary-foreground">
-          {metadata.mode === "oidc" ? "OIDC Session" : "Local Session"}
-        </span>
-        <Button type="button" variant="outline" disabled={signingOut} onClick={handleSignOut}>
-          {signingOut ? "Signing out…" : "Sign out"}
-        </Button>
-      </div>
-
-      <div className="space-y-1">
-        <h1 className="text-3xl font-semibold tracking-tight">Welcome, {session.user.name}</h1>
-        <p className="text-sm text-muted-foreground">{session.user.email}</p>
-      </div>
-
-      <dl className="grid grid-cols-1 gap-3 rounded-lg border border-border p-4 text-sm sm:grid-cols-2">
-        <div>
-          <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            User ID
-          </dt>
-          <dd data-testid="authenticated-user-id" className="mt-1 font-mono text-xs break-all">
-            {session.user.id}
-          </dd>
+    <AppShell
+      user={session.user}
+      activePath={activePath}
+      renderLink={renderRouterLink}
+      onSignOut={handleSignOut}
+      onAddNote={handleAddNote}
+      signingOut={signingOut}
+    >
+      {statusNotice ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm text-card-foreground"
+        >
+          <span>{statusNotice}</span>
+          <button
+            type="button"
+            onClick={() => setStatusNotice(null)}
+            className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Dismiss
+          </button>
         </div>
-        <div>
-          <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Role
-          </dt>
-          <dd data-testid="authenticated-user-role" className="mt-1 font-medium">
-            {session.user.role}
-          </dd>
-        </div>
-      </dl>
-    </main>
+      ) : null}
+      <Outlet />
+    </AppShell>
   );
 }

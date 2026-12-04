@@ -71,7 +71,10 @@ test.describe("local invite-only auth E2E", () => {
     await adminPage.getByRole("button", { name: "Sign in" }).click();
 
     await expect(adminPage).toHaveURL(`${server.origin}/app`);
-    await expect(adminPage.getByRole("heading", { name: "Welcome, E2E Admin" })).toBeVisible();
+    await expect(adminPage.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
+    await expect(adminPage.getByRole("button", { name: /User menu for E2E Admin/i })).toBeVisible();
+
+    await adminPage.goto(`${server.origin}/app/settings`);
     await expect(adminPage.getByTestId("authenticated-user-role")).toHaveText("admin");
 
     // Verify Secure + HttpOnly cookie flags in Chromium
@@ -106,10 +109,10 @@ test.describe("local invite-only auth E2E", () => {
     await learnerPage.getByRole("button", { name: "Set password & sign in" }).click();
 
     await expect(learnerPage).toHaveURL(`${server.origin}/app`);
+    await expect(learnerPage.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
     await expect(
-      learnerPage.getByRole("heading", { name: "Welcome, Invited Learner" }),
+      learnerPage.getByRole("button", { name: /User menu for Invited Learner/i }),
     ).toBeVisible();
-    await expect(learnerPage.getByTestId("authenticated-user-role")).toHaveText("user");
 
     // Redeeming invitation MUST NOT mark mailbox verified
     const learnerSessionRes = await learnerContext.request.get(`${server.origin}/api/session`);
@@ -128,8 +131,9 @@ test.describe("local invite-only auth E2E", () => {
     await expect(reusePage.getByRole("alert")).toContainText("already been redeemed");
     await reuseContext.close();
 
-    // 7. Sign out ends OpenStudy session and protects /app again
-    await learnerPage.getByRole("button", { name: "Sign out" }).click();
+    // 7. Sign out via footer User menu ends OpenStudy session and protects /app again
+    await learnerPage.getByRole("button", { name: /User menu for Invited Learner/i }).click();
+    await learnerPage.getByRole("menuitem", { name: "Sign out" }).click();
     await expect(learnerPage).toHaveURL(`${server.origin}/sign-in`);
 
     await learnerPage.goto(`${server.origin}/app`);

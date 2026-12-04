@@ -1,61 +1,48 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { getGlobalInstanceRuntime } from "../../server/runtime-registry";
-
-const JSON_NO_STORE = {
-  "content-type": "application/json; charset=utf-8",
-  "cache-control": "no-store",
-} as const;
+import { jsonNoStore, requireAdminApiRequest } from "../../server/runtime-registry";
 
 export const Route = createFileRoute("/api/invitations")({
   server: {
     handlers: {
-      POST: async ({ request }) => {
-        const runtime = getGlobalInstanceRuntime();
-        const session = await runtime.getActiveSession(request.headers);
-        if (!session) {
-          return new Response(JSON.stringify({ error: "unauthorized" }), {
-            status: 401,
-            headers: JSON_NO_STORE,
-          });
+      GET: async ({ request }) => {
+        const gate = await requireAdminApiRequest(request);
+        if (!gate.ok) {
+          return gate.response;
         }
-        if (session.user.role !== "admin") {
-          return new Response(JSON.stringify({ error: "forbidden" }), {
-            status: 403,
-            headers: JSON_NO_STORE,
-          });
+        const result = await gate.runtime.listInvitations(gate.session.user.id);
+        if (!result.ok) {
+          return jsonNoStore({ error: result.error }, result.status);
+        }
+        return jsonNoStore({ invitations: result.invitations }, 200);
+      },
+      POST: async ({ request }) => {
+        const gate = await requireAdminApiRequest(request, { verifyOrigin: true });
+        if (!gate.ok) {
+          return gate.response;
         }
 
         let body: { email?: unknown; expiresInHours?: unknown };
         try {
           body = (await request.json()) as { email?: unknown; expiresInHours?: unknown };
         } catch {
-          return new Response(JSON.stringify({ error: "Invalid JSON payload." }), {
-            status: 400,
-            headers: JSON_NO_STORE,
-          });
+          return jsonNoStore({ error: "Invalid JSON payload." }, 400);
         }
 
         if (typeof body.email !== "string") {
-          return new Response(JSON.stringify({ error: "email is required." }), {
-            status: 400,
-            headers: JSON_NO_STORE,
-          });
+          return jsonNoStore({ error: "email is required." }, 400);
         }
 
-        const result = await runtime.createInvitation(session.user.id, {
+        const result = await gate.runtime.createInvitation(gate.session.user.id, {
           email: body.email,
           expiresInHours: typeof body.expiresInHours === "number" ? body.expiresInHours : undefined,
         });
 
         if (!result.ok) {
-          return new Response(JSON.stringify({ error: result.error }), {
-            status: result.status,
-            headers: JSON_NO_STORE,
-          });
+          return jsonNoStore({ error: result.error }, result.status);
         }
 
-        return new Response(
-          JSON.stringify({
+        return jsonNoStore(
+          {
             invitation: {
               id: result.id,
               email: result.email,
@@ -63,11 +50,8 @@ export const Route = createFileRoute("/api/invitations")({
               invitePath: result.invitePath,
               expiresAt: result.expiresAt,
             },
-          }),
-          {
-            status: 201,
-            headers: JSON_NO_STORE,
           },
+          201,
         );
       },
     },

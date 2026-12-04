@@ -1,6 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { OpenStudyDatabase } from "@openstudy/db";
 import type {
+  AdminInvitationStatus,
+  AdminInvitationSummary,
+  AdminListInvitationsResult,
+  AdminRevokeInvitationResult,
   CreateInvitationInput,
   CreateInvitationResult,
   InvitationPreview,
@@ -45,6 +49,33 @@ interface InvitationRow {
   readonly expires_at: number;
   readonly redeemed_at: number | null;
   readonly revoked_at: number | null;
+}
+
+interface InvitationAdminRow extends InvitationRow {
+  readonly created_at: number;
+}
+
+function mapInvitationSummary(row: InvitationAdminRow, now: number): AdminInvitationSummary {
+  let status: AdminInvitationStatus;
+  if (row.revoked_at !== null) {
+    status = "revoked";
+  } else if (row.redeemed_at !== null) {
+    status = "redeemed";
+  } else if (row.expires_at <= now) {
+    status = "expired";
+  } else {
+    status = "pending";
+  }
+
+  return {
+    id: row.id,
+    email: row.email,
+    status,
+    expiresAt: new Date(row.expires_at).toISOString(),
+    createdAt: new Date(row.created_at).toISOString(),
+    redeemedAt: row.redeemed_at === null ? null : new Date(row.redeemed_at).toISOString(),
+    revokedAt: row.revoked_at === null ? null : new Date(row.revoked_at).toISOString(),
+  };
 }
 
 export function createLocalInvitation(
@@ -247,4 +278,67 @@ export function redeemLocalInvitationRecord(
     }
     throw error;
   }
+}
+
+export function listLocalInvitations(connection: OpenStudyDatabase): AdminListInvitationsResult {
+  const now = Date.now();
+  const rows = connection.sqlite
+    .query<InvitationAdminRow, []>(
+      "SELECT id, email, expires_at, redeemed_at, revoked_at, created_at FROM invitation ORDER BY created_at DESC, id DESC",
+    )
+    .all();
+
+  return {
+    ok: true,
+    invitations: rows.map((row) => mapInvitationSummary(row, now)),
+  };
+}
+
+export function revokeLocalInvitation(
+  connection: OpenStudyDatabase,
+  invitationId: string,
+): AdminRevokeInvitationResult {
+  const trimmedId = invitationId.trim();
+  if (!trimmedId) {
+    return { ok: false, status: 400, error: "Invitation ID is required." };
+  }
+
+  const runTx = connection.sqlite.transaction((): AdminRevokeInvitationResult => {
+    const now = Date.now();
+    const existing = connection.sqlite
+      .query<InvitationAdminRow, [string]>(
+        "SELECT id, email, expires_at, redeemed_at, revoked_at, created_at FROM invitation WHERE id = ? LIMIT 1",
+      )
+      .get(trimmedId);
+
+    if (!existing) {
+      return { ok: false, status: 404, error: "Invitation not found." };
+    }
+    if (existing.redeemed_at !== null) {
+      return { ok: false, status: 409, error: "Invitation has already been redeemed." };
+    }
+    if (existing.revoked_at !== null) {
+      return { ok: true, invitation: mapInvitationSummary(existing, now) };
+    }
+
+    connection.sqlite
+      .query(
+        "UPDATE invitation SET revoked_at = ? WHERE id = ? AND redeemed_at IS NULL AND revoked_at IS NULL",
+      )
+      .run(now, existing.id);
+
+    const updated = connection.sqlite
+      .query<InvitationAdminRow, [string]>(
+        "SELECT id, email, expires_at, redeemed_at, revoked_at, created_at FROM invitation WHERE id = ? LIMIT 1",
+      )
+      .get(existing.id);
+
+    if (!updated) {
+      return { ok: false, status: 404, error: "Invitation not found." };
+    }
+
+    return { ok: true, invitation: mapInvitationSummary(updated, now) };
+  });
+
+  return runTx();
 }
