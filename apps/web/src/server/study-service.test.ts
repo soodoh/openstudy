@@ -1,0 +1,703 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  ensureUserCollectionSeeded,
+  executeCollectionCommand,
+  loadCardReviewHistory,
+  loadCardStudyDetail,
+  migrateDatabase,
+  type OpenStudyDatabase,
+  openDatabase,
+} from "@openstudy/db";
+import {
+  createInitialSchedulingState,
+  DEFAULT_DECK_PRESET_CONFIG,
+  DOMAIN_COMMAND_SCHEMA_VERSION,
+} from "@openstudy/domain";
+import {
+  createCollectionDeck,
+  createCollectionStandardNote,
+  getUserCollectionOverview,
+} from "./collection-service";
+import {
+  applyStudyCardAction,
+  getStudyCardInfo,
+  getStudySession,
+  rateStudyCard,
+  revealStudyCard,
+  undoStudyAction,
+} from "./study-service";
+
+const tempDirs: string[] = [];
+const openDbs: OpenStudyDatabase[] = [];
+
+afterEach(() => {
+  while (openDbs.length > 0) {
+    openDbs.pop()?.close();
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+function setupDb() {
+  const dir = mkdtempSync(join(tmpdir(), "openstudy-study-svc-"));
+  tempDirs.push(dir);
+  const db = openDatabase({ dataDir: dir });
+  openDbs.push(db);
+  migrateDatabase(db);
+  return db;
+}
+
+function insertUser(db: OpenStudyDatabase, id: string, email: string) {
+  const now = Date.now();
+  db.sqlite
+    .query(
+      `INSERT INTO user (id, name, email, email_verified, role, disabled_at, created_at, updated_at)
+       VALUES (?, ?, ?, 1, 'user', NULL, ?, ?)`,
+    )
+    .run(id, `User ${id}`, email, now, now);
+  return ensureUserCollectionSeeded(db, id);
+}
+
+const BASE_NOW = Date.UTC(2026, 5, 15, 10, 0, 0); // 2026-06-15 10:00 UTC -> studyDay "2026-06-15"
+
+describe("study-service", () => {
+  it("enforces strict Front/Back separation, matches Deck tree counts, and handles 0-due caught-up Decks", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+
+    // Empty Default Deck -> caught_up
+    const emptySession = await getStudySession(db, "u1", {
+      deckId: seed.defaultDeckId,
+      now: BASE_NOW,
+    });
+    expect(emptySession.ok).toBe(true);
+    if (!emptySession.ok) throw new Error(emptySession.error);
+    expect(emptySession.data.status).toBe("caught_up");
+    expect(emptySession.data.card).toBeNull();
+    expect(emptySession.data.counts).toEqual({
+      newCount: 0,
+      learnCount: 0,
+      dueCount: 0,
+      totalDue: 0,
+    });
+
+    // Add a Type-in Note whose expected answer MUST NOT leak in front payload
+    const typeNote = await createCollectionStandardNote(db, "u1", {
+      noteTypeId: seed.standardNoteTypeIds.basic_type_in,
+      deckId: seed.defaultDeckId,
+      fields: { Front: "Capital of France", Back: "SECRET_PARIS_ANSWER" },
+      tags: ["geo::europe"],
+    });
+    expect(typeNote.ok).toBe(true);
+
+    const overview = getUserCollectionOverview(db, "u1", BASE_NOW);
+    expect(overview.ok).toBe(true);
+    if (!overview.ok) throw new Error(overview.error);
+    const defaultDeckOverview = overview.data.decks.find((d) => d.id === seed.defaultDeckId);
+
+    const activeSession = await getStudySession(db, "u1", {
+      deckId: seed.defaultDeckId,
+      now: BASE_NOW,
+    });
+    expect(activeSession.ok).toBe(true);
+    if (!activeSession.ok) throw new Error(activeSession.error);
+
+    expect(activeSession.data.status).toBe("active");
+    expect(defaultDeckOverview).toBeDefined();
+    expect(activeSession.data.counts.newCount).toBe(defaultDeckOverview?.counts.newCount ?? -1);
+    expect(activeSession.data.counts.learnCount).toBe(defaultDeckOverview?.counts.learnCount ?? -1);
+    expect(activeSession.data.counts.dueCount).toBe(defaultDeckOverview?.counts.dueCount ?? -1);
+    expect(activeSession.data.card).not.toBeNull();
+    expect(activeSession.data.card?.hasTypeIn).toBe(true);
+    expect(activeSession.data.card?.frontHtml).toContain("Capital of France");
+    // Security invariant (ADR-0010/0011): expected answer must NOT appear anywhere in session JSON
+    expect(JSON.stringify(activeSession.data)).not.toContain("SECRET_PARIS_ANSWER");
+  });
+
+  it("grades Type-in Attempts, links attemptId on Review, caps durationMs, and commits schedules matching ratingPreviews deterministically", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+
+    const typeNote = await createCollectionStandardNote(db, "u1", {
+      noteTypeId: seed.standardNoteTypeIds.basic_type_in,
+      deckId: seed.defaultDeckId,
+      fields: { Front: "Capital of France", Back: "Paris" },
+      tags: ["geography"],
+    });
+    expect(typeNote.ok).toBe(true);
+    if (!typeNote.ok) throw new Error(typeNote.error);
+    const cardId = typeNote.data.generatedCards[0]?.id ?? "";
+
+    const session = await getStudySession(db, "u1", {
+      deckId: seed.defaultDeckId,
+      now: BASE_NOW,
+    });
+    expect(session.ok).toBe(true);
+    if (!session.ok || !session.data.card) throw new Error("Expected active card");
+
+    // Submit a slightly misspelled Type-in answer ("Parix")
+    const revealRes = await revealStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      seed: session.data.card.seed,
+      submittedAnswer: "Parix",
+      now: BASE_NOW + 5_000,
+    });
+    expect(revealRes.ok).toBe(true);
+    if (!revealRes.ok) throw new Error(revealRes.error);
+
+    expect(revealRes.data.attemptId).not.toBeNull();
+    expect(revealRes.data.gradingResult?.passed).toBe(false);
+    expect(revealRes.data.gradingResult?.expected).toBe("Paris");
+    expect(revealRes.data.gradingResult?.submitted).toBe("Parix");
+    expect(revealRes.data.backHtml).toContain("typeGood");
+    expect(revealRes.data.backHtml).toContain("typeBad");
+    expect(revealRes.data.backHtml).toContain("typeMissed");
+
+    // Verify Attempt persisted in DB
+    const attemptRow = db.sqlite
+      .query<{ submitted_answer: string }, [string]>(
+        "SELECT submitted_answer FROM attempts WHERE id = ?",
+      )
+      .get(revealRes.data.attemptId ?? "");
+    expect(attemptRow?.submitted_answer).toBe("Parix");
+
+    // Rate Easy (4) with excessive duration (999_000 ms) -> silently capped at maxAnswerSeconds (60_000 ms)
+    const easyPreview = revealRes.data.ratingPreviews[4];
+    expect(easyPreview.intervalKind).toBe("interday");
+    expect(easyPreview.intervalDays).toBeGreaterThanOrEqual(1);
+
+    const rateRes = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      rating: 4,
+      durationMs: 999_000,
+      attemptId: revealRes.data.attemptId,
+      now: BASE_NOW + 6_000,
+    });
+    expect(rateRes.ok).toBe(true);
+    if (!rateRes.ok) throw new Error(rateRes.error);
+
+    // Committed schedule MUST match the Easy preview deterministically
+    expect(rateRes.data.nextScheduling.dueDay).toBe(easyPreview.dueDay);
+    expect(rateRes.data.nextScheduling.scheduledDays).toBe(easyPreview.intervalDays);
+    expect(rateRes.data.durationMs).toBe(DEFAULT_DECK_PRESET_CONFIG.maxAnswerSeconds * 1_000);
+    expect(rateRes.data.studyDay).toBe("2026-06-15");
+
+    // Verify ADR-0014 scalar columns and linked attemptId on persisted Review row
+    const reviewRow = loadCardReviewHistory(db, seed.collectionId, cardId).find(
+      (r) => r.id === rateRes.data.reviewId,
+    );
+    expect(reviewRow).toBeDefined();
+    expect(reviewRow?.attemptId).toBe(revealRes.data.attemptId);
+    expect(reviewRow?.studyDay).toBe("2026-06-15");
+    expect(reviewRow?.cardStateBefore).toBe("new");
+    expect(reviewRow?.scheduledDaysBefore).toBeNull();
+    expect(reviewRow?.elapsedDays).toBeNull();
+    expect(reviewRow?.durationMs).toBe(60_000);
+    expect(reviewRow?.undoneAt).toBeNull();
+
+    // Next session is caught up
+    expect(rateRes.data.nextSession.status).toBe("caught_up");
+  });
+
+  it("applies cross-deck Sibling burying, soft-retracted Undo, and re-rating cleanly", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+
+    const secondDeck = createCollectionDeck(db, "u1", {
+      id: "deck-second",
+      name: "Second Deck",
+      parentDeckId: null,
+    });
+    expect(secondDeck.ok).toBe(true);
+
+    // Create Basic (and reversed card) Note -> 2 sibling cards
+    const noteRes = await createCollectionStandardNote(db, "u1", {
+      noteTypeId: seed.standardNoteTypeIds.basic_reversed,
+      deckId: seed.defaultDeckId,
+      fields: { Front: "犬", Back: "dog" },
+      tags: ["jp::vocab"],
+    });
+    expect(noteRes.ok).toBe(true);
+    if (!noteRes.ok) throw new Error(noteRes.error);
+    const [card1, card2] = noteRes.data.generatedCards;
+    if (!card1 || !card2) throw new Error("Expected 2 sibling cards");
+
+    // Move sibling card2 to deck-second to prove CROSS-DECK sibling burying
+    const moveCardRes = executeCollectionCommand(db, {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: "op-move-sib",
+      collectionId: seed.collectionId,
+      command: {
+        type: "card.update_scheduling",
+        payload: {
+          id: card2.id,
+          deckId: "deck-second",
+          scheduling: createInitialSchedulingState(1),
+        },
+      },
+    });
+    expect(moveCardRes.ok).toBe(true);
+
+    // Rate card1 Easy (4) -> should bury sibling card2 across decks
+    const rate1 = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId: card1.id,
+      rating: 4,
+      durationMs: 3200,
+      now: BASE_NOW,
+    });
+    expect(rate1.ok).toBe(true);
+    if (!rate1.ok) throw new Error(rate1.error);
+    expect(rate1.data.buriedSiblingIds).toEqual([card2.id]);
+
+    const sibAfterRate = loadCardStudyDetail(db, seed.collectionId, card2.id)?.card;
+    expect(sibAfterRate?.scheduling.buriedUntilDay).toBe("2026-06-15");
+    expect(sibAfterRate?.scheduling.buryKind).toBe("sibling");
+
+    // Second deck now reports 0 due because its sibling is buried today
+    const secondSessionWhileBuried = await getStudySession(db, "u1", {
+      deckId: "deck-second",
+      now: BASE_NOW + 1_000,
+    });
+    expect(secondSessionWhileBuried.ok).toBe(true);
+    if (!secondSessionWhileBuried.ok) throw new Error(secondSessionWhileBuried.error);
+    expect(secondSessionWhileBuried.data.status).toBe("caught_up");
+
+    // Undo the rating -> soft-retracts review.undoneAt, restores card1, unburies card2!
+    const undoRes = await undoStudyAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      entry: rate1.data.undoEntry,
+      now: BASE_NOW + 2_000,
+    });
+    expect(undoRes.ok).toBe(true);
+    if (!undoRes.ok) throw new Error(undoRes.error);
+    expect(undoRes.data.restoredCardId).toBe(card1.id);
+    expect(undoRes.data.nextSession.status).toBe("active");
+    expect(undoRes.data.nextSession.card?.cardId).toBe(card1.id);
+
+    const undoneReview = loadCardReviewHistory(db, seed.collectionId, card1.id).find(
+      (r) => r.id === rate1.data.reviewId,
+    );
+    expect(undoneReview?.undoneAt).toBe(BASE_NOW + 2_000);
+
+    const restoredCard1 = loadCardStudyDetail(db, seed.collectionId, card1.id)?.card;
+    expect(restoredCard1?.scheduling.state).toBe("new");
+    expect(restoredCard1?.scheduling.reps).toBe(0);
+
+    const unburiedSib = loadCardStudyDetail(db, seed.collectionId, card2.id)?.card;
+    expect(unburiedSib?.scheduling.buriedUntilDay).toBeNull();
+    expect(unburiedSib?.scheduling.buryKind).toBeNull();
+
+    // Re-rate card1 cleanly and inspect Card Info -> includes both active and undone review rows
+    const rate2 = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId: card1.id,
+      rating: 3,
+      durationMs: 2500,
+      now: BASE_NOW + 3_000,
+    });
+    expect(rate2.ok).toBe(true);
+
+    const infoRes = getStudyCardInfo(db, "u1", card1.id, BASE_NOW + 3_000);
+    expect(infoRes.ok).toBe(true);
+    if (!infoRes.ok) throw new Error(infoRes.error);
+    expect(infoRes.data.homeDeckPath).toBe("Default");
+    expect(infoRes.data.noteTypeName).toBe("Basic (and reversed card)");
+    expect(infoRes.data.templateName).toBe("Card 1");
+    expect(infoRes.data.tags).toEqual(["jp::vocab"]);
+    expect(infoRes.data.reviews).toHaveLength(2);
+    expect(infoRes.data.reviews[0]?.undoneAt).toBeNull();
+    expect(infoRes.data.reviews[1]?.undoneAt).toBe(BASE_NOW + 2_000);
+  });
+
+  it("triggers Leech tagging and auto-suspension on threshold crossing, and Undo removes the added leech tag and unsuspends", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+
+    const noteRes = await createCollectionStandardNote(db, "u1", {
+      noteTypeId: seed.standardNoteTypeIds.basic,
+      deckId: seed.defaultDeckId,
+      fields: { Front: "Hard vocab", Back: "Meaning" },
+      tags: ["study"],
+    });
+    expect(noteRes.ok).toBe(true);
+    if (!noteRes.ok) throw new Error(noteRes.error);
+    const cardId = noteRes.data.generatedCards[0]?.id ?? "";
+
+    // Put card into review state with lapses = 7 (default leechThreshold = 8)
+    const prep = executeCollectionCommand(db, {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: "op-prep-leech",
+      collectionId: seed.collectionId,
+      command: {
+        type: "card.update_scheduling",
+        payload: {
+          id: cardId,
+          scheduling: {
+            ...createInitialSchedulingState(0),
+            state: "review",
+            dueDay: "2026-06-15",
+            stability: 5,
+            difficulty: 7,
+            reps: 10,
+            lapses: 7,
+            scheduledDays: 5,
+            lastReviewAt: BASE_NOW - 5 * 86_400_000,
+            lastReviewStudyDay: "2026-06-10",
+          },
+        },
+      },
+    });
+    expect(prep.ok).toBe(true);
+
+    // Rate Again (1) -> lapses hits 8 -> Leech triggered, leech tag added, Card auto-suspended!
+    const lapseRes = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      rating: 1,
+      durationMs: 4000,
+      now: BASE_NOW,
+    });
+    expect(lapseRes.ok).toBe(true);
+    if (!lapseRes.ok) throw new Error(lapseRes.error);
+
+    expect(lapseRes.data.leechTriggered).toBe(true);
+    expect(lapseRes.data.leechActionApplied).toBe("suspend");
+    expect(lapseRes.data.addedLeechTag).toBe(true);
+    expect(lapseRes.data.nextScheduling.suspended).toBe(true);
+
+    const infoAfterLeech = getStudyCardInfo(db, "u1", cardId, BASE_NOW);
+    expect(infoAfterLeech.ok).toBe(true);
+    if (!infoAfterLeech.ok) throw new Error(infoAfterLeech.error);
+    expect(infoAfterLeech.data.tags).toContain("leech");
+    expect(infoAfterLeech.data.scheduling.suspended).toBe(true);
+
+    // Undo restores Card (unsuspended, lapses = 7) and removes newly-added leech tag
+    const undoLeech = await undoStudyAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      entry: lapseRes.data.undoEntry,
+      now: BASE_NOW + 1_000,
+    });
+    expect(undoLeech.ok).toBe(true);
+    if (!undoLeech.ok) throw new Error(undoLeech.error);
+    expect(undoLeech.data.nextSession.status).toBe("active");
+    expect(undoLeech.data.nextSession.card?.cardId).toBe(cardId);
+
+    const infoAfterUndo = getStudyCardInfo(db, "u1", cardId, BASE_NOW + 1_000);
+    expect(infoAfterUndo.ok).toBe(true);
+    if (!infoAfterUndo.ok) throw new Error(infoAfterUndo.error);
+    expect(infoAfterUndo.data.tags).not.toContain("leech");
+    expect(infoAfterUndo.data.scheduling.suspended).toBe(false);
+    expect(infoAfterUndo.data.scheduling.lapses).toBe(7);
+  });
+
+  it("supports Bury Card/Note, Suspend Card/Note, their Undo, learn-ahead waiting screen, and studyEarly", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+
+    const reversed = await createCollectionStandardNote(db, "u1", {
+      noteTypeId: seed.standardNoteTypeIds.basic_reversed,
+      deckId: seed.defaultDeckId,
+      fields: { Front: "水", Back: "water" },
+      tags: [],
+    });
+    expect(reversed.ok).toBe(true);
+    if (!reversed.ok) throw new Error(reversed.error);
+    const [c1, c2] = reversed.data.generatedCards;
+    if (!c1 || !c2) throw new Error("Expected 2 cards");
+
+    // Bury Note -> buries BOTH c1 and c2 atomically
+    const buryNoteRes = await applyStudyCardAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId: c1.id,
+      action: "bury_note",
+      now: BASE_NOW,
+    });
+    expect(buryNoteRes.ok).toBe(true);
+    if (!buryNoteRes.ok) throw new Error(buryNoteRes.error);
+    expect([...buryNoteRes.data.affectedCardIds].sort()).toEqual([c1.id, c2.id].sort());
+    expect(buryNoteRes.data.nextSession.status).toBe("caught_up");
+
+    // Undo Bury Note -> restores both cards cleanly
+    const undoBury = await undoStudyAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      entry: buryNoteRes.data.undoEntry,
+      now: BASE_NOW + 1_000,
+    });
+    expect(undoBury.ok).toBe(true);
+    if (!undoBury.ok) throw new Error(undoBury.error);
+    expect(undoBury.data.nextSession.status).toBe("active");
+    expect(undoBury.data.nextSession.counts.newCount).toBe(2);
+
+    // Suspend Card -> suspends only c1
+    const suspendCardRes = await applyStudyCardAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId: c1.id,
+      action: "suspend_card",
+      now: BASE_NOW + 2_000,
+    });
+    expect(suspendCardRes.ok).toBe(true);
+    if (!suspendCardRes.ok) throw new Error(suspendCardRes.error);
+    expect(suspendCardRes.data.affectedCardIds).toEqual([c1.id]);
+    expect(suspendCardRes.data.nextSession.card?.cardId).toBe(c2.id);
+
+    // Put c2 into an out-of-window intraday learning state (due in 45m, default learnAhead = 20m)
+    const makeWaiting = executeCollectionCommand(db, {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: "op-waiting-c2",
+      collectionId: seed.collectionId,
+      command: {
+        type: "card.update_scheduling",
+        payload: {
+          id: c2.id,
+          scheduling: {
+            ...createInitialSchedulingState(1),
+            state: "learning",
+            dueAt: BASE_NOW + 45 * 60_000,
+            dueDay: null,
+            stepIndex: 1,
+          },
+        },
+      },
+    });
+    expect(makeWaiting.ok).toBe(true);
+
+    // Normal session shows waiting_learning screen with exact dueAt
+    const waitingSession = await getStudySession(db, "u1", {
+      deckId: seed.defaultDeckId,
+      now: BASE_NOW + 3_000,
+    });
+    expect(waitingSession.ok).toBe(true);
+    if (!waitingSession.ok) throw new Error(waitingSession.error);
+    expect(waitingSession.data.status).toBe("waiting_learning");
+    expect(waitingSession.data.nextWaitingLearningDueAt).toBe(BASE_NOW + 45 * 60_000);
+    expect(waitingSession.data.waitingLearningCount).toBe(1);
+    expect(waitingSession.data.card).toBeNull();
+
+    // Study early admits c2 immediately
+    const earlySession = await getStudySession(db, "u1", {
+      deckId: seed.defaultDeckId,
+      studyEarly: true,
+      now: BASE_NOW + 3_000,
+    });
+    expect(earlySession.ok).toBe(true);
+    if (!earlySession.ok) throw new Error(earlySession.error);
+    expect(earlySession.data.status).toBe("active");
+    expect(earlySession.data.studyEarly).toBe(true);
+    expect(earlySession.data.card?.cardId).toBe(c2.id);
+
+    // Cross-User isolation: u2 cannot access u1's deck or card info
+    insertUser(db, "u2", "u2@example.com");
+    const u2DeckRes = await getStudySession(db, "u2", {
+      deckId: seed.defaultDeckId,
+      now: BASE_NOW,
+    });
+    expect(u2DeckRes.ok).toBe(false);
+    if (!u2DeckRes.ok) {
+      expect(u2DeckRes.status).toBe(404);
+    }
+
+    const u2InfoRes = getStudyCardInfo(db, "u2", c1.id, BASE_NOW);
+    expect(u2InfoRes.ok).toBe(false);
+    if (!u2InfoRes.ok) {
+      expect(u2InfoRes.status).toBe(404);
+    }
+  });
+
+  it("rejects stale baseRevision with 409 STALE_BASE_REVISION and guards against rating suspended, buried, trashed, or filtered-deck Cards", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+
+    const noteRes = await createCollectionStandardNote(db, "u1", {
+      noteTypeId: seed.standardNoteTypeIds.basic,
+      deckId: seed.defaultDeckId,
+      fields: { Front: "Question 1", Back: "Answer 1" },
+      tags: [],
+    });
+    expect(noteRes.ok).toBe(true);
+    if (!noteRes.ok) throw new Error(noteRes.error);
+    const cardId = noteRes.data.generatedCards[0]?.id ?? "";
+
+    // 1. Stale baseRevision on rateStudyCard -> 409 STALE_BASE_REVISION with currentRevision
+    const staleRate = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      rating: 3,
+      durationMs: 2000,
+      baseRevision: 0,
+      now: BASE_NOW,
+    });
+    expect(staleRate.ok).toBe(false);
+    if (staleRate.ok) throw new Error("Expected stale baseRevision rejection");
+    expect(staleRate.status).toBe(409);
+    expect(staleRate.code).toBe("STALE_BASE_REVISION");
+    expect(staleRate.currentRevision).toBe(1);
+
+    // 2. Stale baseRevision on applyStudyCardAction -> 409 STALE_BASE_REVISION with currentRevision
+    const staleAction = await applyStudyCardAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      action: "bury_card",
+      baseRevision: 0,
+      now: BASE_NOW,
+    });
+    expect(staleAction.ok).toBe(false);
+    if (staleAction.ok) throw new Error("Expected stale baseRevision rejection on action");
+    expect(staleAction.status).toBe(409);
+    expect(staleAction.code).toBe("STALE_BASE_REVISION");
+    expect(staleAction.currentRevision).toBe(1);
+
+    // 3. Buried Card cannot be rated on the buried Study Day
+    const buryRes = await applyStudyCardAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      action: "bury_card",
+      now: BASE_NOW,
+    });
+    expect(buryRes.ok).toBe(true);
+    if (!buryRes.ok) throw new Error(buryRes.error);
+
+    const rateBuried = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      rating: 3,
+      durationMs: 2000,
+      now: BASE_NOW,
+    });
+    expect(rateBuried.ok).toBe(false);
+    if (rateBuried.ok) throw new Error("Expected buried Card rating rejection");
+    expect(rateBuried.status).toBe(409);
+    expect(rateBuried.error.toLowerCase()).toContain("buried");
+
+    // 4. Stale baseRevision on undoStudyAction -> 409 STALE_BASE_REVISION with currentRevision
+    const staleUndo = await undoStudyAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      entry: buryRes.data.undoEntry,
+      baseRevision: 0,
+      now: BASE_NOW + 1_000,
+    });
+    expect(staleUndo.ok).toBe(false);
+    if (staleUndo.ok) throw new Error("Expected stale baseRevision rejection on undo");
+    expect(staleUndo.status).toBe(409);
+    expect(staleUndo.code).toBe("STALE_BASE_REVISION");
+    expect(staleUndo.currentRevision).toBe(2);
+
+    // Restore from bury via valid undo
+    const validUndo = await undoStudyAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      entry: buryRes.data.undoEntry,
+      now: BASE_NOW + 1_000,
+    });
+    expect(validUndo.ok).toBe(true);
+
+    // 5. Suspended Card cannot be rated
+    const suspendRes = await applyStudyCardAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      action: "suspend_card",
+      now: BASE_NOW + 2_000,
+    });
+    expect(suspendRes.ok).toBe(true);
+    if (!suspendRes.ok) throw new Error(suspendRes.error);
+
+    const rateSuspended = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      rating: 3,
+      durationMs: 2000,
+      now: BASE_NOW + 2_000,
+    });
+    expect(rateSuspended.ok).toBe(false);
+    if (rateSuspended.ok) throw new Error("Expected suspended Card rating rejection");
+    expect(rateSuspended.status).toBe(409);
+    expect(rateSuspended.error.toLowerCase()).toContain("suspended");
+
+    // Unsuspend via undo, then test Filtered Deck guard
+    const undoSuspend = await undoStudyAction(db, "u1", {
+      deckId: seed.defaultDeckId,
+      entry: suspendRes.data.undoEntry,
+      now: BASE_NOW + 3_000,
+    });
+    expect(undoSuspend.ok).toBe(true);
+
+    // 6. Card in a Filtered Deck cannot be rated via regular study endpoint
+    const putInFiltered = executeCollectionCommand(db, {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: "op-put-filtered",
+      collectionId: seed.collectionId,
+      command: {
+        type: "card.update_scheduling",
+        payload: {
+          id: cardId,
+          scheduling: {
+            ...createInitialSchedulingState(0),
+            filteredDeckId: "filtered-cram-1",
+            filteredOrder: 0,
+          },
+        },
+      },
+    });
+    expect(putInFiltered.ok).toBe(true);
+
+    const rateFiltered = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      rating: 3,
+      durationMs: 2000,
+      now: BASE_NOW + 3_500,
+    });
+    expect(rateFiltered.ok).toBe(false);
+    if (rateFiltered.ok) throw new Error("Expected filtered-deck Card rating rejection");
+    expect(rateFiltered.status).toBe(409);
+    expect(rateFiltered.error.toLowerCase()).toContain("filtered deck");
+
+    // Clear filtered deck, then trash the Note and verify trashed Card cannot be rated
+    expect(
+      executeCollectionCommand(db, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-clear-filtered",
+        collectionId: seed.collectionId,
+        command: {
+          type: "card.update_scheduling",
+          payload: {
+            id: cardId,
+            scheduling: createInitialSchedulingState(0),
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      executeCollectionCommand(db, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-trash-note",
+        collectionId: seed.collectionId,
+        command: {
+          type: "note.trash",
+          payload: { id: noteRes.data.noteId },
+        },
+      }).ok,
+    ).toBe(true);
+
+    const rateTrashed = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      rating: 3,
+      durationMs: 2000,
+      now: BASE_NOW + 4_000,
+    });
+    expect(rateTrashed.ok).toBe(false);
+    if (rateTrashed.ok) throw new Error("Expected trashed Card rating rejection");
+    expect(rateTrashed.status).toBe(409);
+    expect(rateTrashed.error.toLowerCase()).toContain("trashed");
+  });
+});

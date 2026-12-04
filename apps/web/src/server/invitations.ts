@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { OpenStudyDatabase } from "@openstudy/db";
+import { ensureUserCollectionSeeded, type OpenStudyDatabase } from "@openstudy/db";
+import { DEFAULT_TIMEZONE, isValidIanaTimezone } from "@openstudy/domain";
 import type {
   AdminInvitationStatus,
   AdminInvitationSummary,
@@ -190,6 +191,7 @@ export function redeemLocalInvitationRecord(
     readonly token: string;
     readonly name: string;
     readonly passwordHash: string;
+    readonly timezone?: string;
   },
 ): RedeemLocalInvitationResult {
   const trimmedToken = input.token.trim();
@@ -200,6 +202,10 @@ export function redeemLocalInvitationRecord(
   if (!trimmedName || trimmedName.length > 120) {
     return { ok: false, status: 400, error: "Display name must be between 1 and 120 characters." };
   }
+
+  const trimmedTimezone = input.timezone?.trim();
+  const resolvedTimezone =
+    trimmedTimezone && isValidIanaTimezone(trimmedTimezone) ? trimmedTimezone : DEFAULT_TIMEZONE;
 
   const tokenHash = hashInvitationToken(trimmedToken);
 
@@ -257,6 +263,8 @@ export function redeemLocalInvitationRecord(
     if (claim.changes !== 1) {
       throw new Error("INVITATION_CONCURRENT_REDEEM");
     }
+
+    ensureUserCollectionSeeded(connection, userId, { now, timezone: resolvedTimezone });
 
     return {
       ok: true,

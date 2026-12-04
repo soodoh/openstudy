@@ -53,7 +53,7 @@ test.describe("Instance Admin management, adaptive App Shell & 3-way no-flash th
 
     await expect(adminPage).toHaveURL(`${server.origin}/app`);
     await expect(adminPage.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
-    await expect(adminPage.getByText("No decks yet")).toBeVisible();
+    await expect(adminPage.getByRole("button", { name: /Study Default/i })).toBeVisible();
 
     // Verify collapsible desktop sidebar links & footer User menu
     const sidebar = adminPage.locator('aside[aria-label="Navigation sidebar"]');

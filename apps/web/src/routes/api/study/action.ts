@@ -1,0 +1,78 @@
+import { createFileRoute } from "@tanstack/react-router";
+import {
+  commandErrorResponse,
+  jsonNoStore,
+  requireAuthenticatedApiRequest,
+} from "../../../server/route-helpers";
+import type { StudyCardActionKind } from "../../../server/runtime-registry";
+
+const VALID_ACTIONS = new Set<StudyCardActionKind>([
+  "bury_card",
+  "bury_note",
+  "suspend_card",
+  "suspend_note",
+]);
+
+function isValidAction(value: unknown): value is StudyCardActionKind {
+  return typeof value === "string" && VALID_ACTIONS.has(value as StudyCardActionKind);
+}
+
+export const Route = createFileRoute("/api/study/action")({
+  server: {
+    handlers: {
+      POST: async ({ request }) => {
+        const gate = await requireAuthenticatedApiRequest(request, { verifyOrigin: true });
+        if (!gate.ok) {
+          return gate.response;
+        }
+
+        let body: {
+          deckId?: unknown;
+          cardId?: unknown;
+          action?: unknown;
+          studyEarly?: unknown;
+          operationId?: unknown;
+          baseRevision?: unknown;
+        };
+        try {
+          body = (await request.json()) as typeof body;
+        } catch {
+          return jsonNoStore({ error: "Invalid JSON payload." }, 400);
+        }
+
+        if (typeof body.deckId !== "string" || body.deckId.trim().length === 0) {
+          return jsonNoStore({ error: "deckId is required." }, 400);
+        }
+        if (typeof body.cardId !== "string" || body.cardId.trim().length === 0) {
+          return jsonNoStore({ error: "cardId is required." }, 400);
+        }
+        if (!isValidAction(body.action)) {
+          return jsonNoStore(
+            { error: "action must be bury_card, bury_note, suspend_card, or suspend_note." },
+            400,
+          );
+        }
+
+        const result = await gate.runtime.applyStudyCardAction(gate.session.user.id, {
+          deckId: body.deckId.trim(),
+          cardId: body.cardId.trim(),
+          action: body.action,
+          studyEarly: body.studyEarly === true,
+          operationId: typeof body.operationId === "string" ? body.operationId : undefined,
+          baseRevision:
+            typeof body.baseRevision === "number"
+              ? body.baseRevision
+              : body.baseRevision === null
+                ? null
+                : undefined,
+        });
+
+        if (!result.ok) {
+          return commandErrorResponse(result);
+        }
+
+        return jsonNoStore({ result: result.data, receipt: result.receipt }, result.status);
+      },
+    },
+  },
+});

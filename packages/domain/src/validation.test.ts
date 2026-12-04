@@ -1,0 +1,365 @@
+import { describe, expect, test } from "bun:test";
+import {
+  createInitialSchedulingState,
+  DEFAULT_DAY_ROLLOVER_HOUR,
+  DEFAULT_DECK_NAME,
+  DEFAULT_DECK_PRESET_CONFIG,
+  DEFAULT_DECK_PRESET_NAME,
+  DEFAULT_TIMEZONE,
+  DOMAIN_COMMAND_SCHEMA_VERSION,
+  FSRS_6_DEFAULT_WEIGHTS,
+  isValidIanaTimezone,
+  isValidStudyDay,
+  STANDARD_BUILTIN_NOTE_TYPES,
+  validateAttemptInput,
+  validateCollectionPreferences,
+  validateDeckOverrides,
+  validateDeckPresetConfig,
+  validateDomainCommandEnvelope,
+  validateNoteTypeInput,
+  validateReviewInput,
+  validateSchedulingState,
+} from "./index";
+
+describe("@openstudy/domain defaults & built-in Standard Note Types", () => {
+  test("exports canonical Collection, Deck, and Deck Preset defaults", () => {
+    expect(DEFAULT_TIMEZONE).toBe("UTC");
+    expect(DEFAULT_DAY_ROLLOVER_HOUR).toBe(4);
+    expect(DEFAULT_DECK_NAME).toBe("Default");
+    expect(DEFAULT_DECK_PRESET_NAME).toBe("Default");
+
+    expect(FSRS_6_DEFAULT_WEIGHTS).toHaveLength(21);
+    expect(DEFAULT_DECK_PRESET_CONFIG).toMatchObject({
+      desiredRetention: 0.9,
+      maximumInterval: 36500,
+      enableShortTerm: true,
+      newPerDay: 20,
+      reviewsPerDay: 200,
+      newCardsIgnoreReviewLimit: false,
+      learningStepsMinutes: [1, 10],
+      relearningStepsMinutes: [10],
+      learnAheadMinutes: 20,
+      newCardMix: "after_reviews",
+      newSortOrder: "sequential",
+      reviewSortOrder: "due_then_random",
+      buryNewSiblings: true,
+      buryReviewSiblings: true,
+      buryInterdayLearningSiblings: false,
+      leechThreshold: 8,
+      leechAction: "suspend",
+      maxAnswerSeconds: 60,
+      easyDays: { sun: 1, mon: 1, tue: 1, wed: 1, thu: 1, fri: 1, sat: 1 },
+    });
+    expect(validateDeckPresetConfig(DEFAULT_DECK_PRESET_CONFIG).ok).toBe(true);
+  });
+
+  test("defines the 4 M2 Standard built-in Note Types with valid fields and Card Templates", () => {
+    expect(STANDARD_BUILTIN_NOTE_TYPES.map((nt) => nt.name)).toEqual([
+      "Basic",
+      "Basic (and reversed card)",
+      "Basic (optional reversed card)",
+      "Basic (type in the answer)",
+    ]);
+    expect(STANDARD_BUILTIN_NOTE_TYPES.map((nt) => nt.builtInKind)).toEqual([
+      "basic",
+      "basic_reversed",
+      "basic_optional_reversed",
+      "basic_type_in",
+    ]);
+
+    for (const spec of STANDARD_BUILTIN_NOTE_TYPES) {
+      expect(spec.kind).toBe("standard");
+      const validated = validateNoteTypeInput({
+        name: spec.name,
+        kind: spec.kind,
+        builtInKind: spec.builtInKind,
+        css: spec.css,
+        fields: spec.fields.map((field, index) => ({
+          id: `fld-${index}`,
+          ordinal: index,
+          ...field,
+        })),
+        cardTemplates: spec.cardTemplates.map((tpl, index) => ({
+          id: `tpl-${index}`,
+          ordinal: index,
+          deckOverrideId: null,
+          ...tpl,
+        })),
+      });
+      expect(validated.ok).toBe(true);
+    }
+
+    const typeIn = STANDARD_BUILTIN_NOTE_TYPES.find((nt) => nt.builtInKind === "basic_type_in");
+    expect(typeIn?.cardTemplates[0]?.frontTemplate).toContain("{{type:Back}}");
+    expect(typeIn?.cardTemplates[0]?.backTemplate).toContain("{{type:Back}}");
+  });
+});
+
+describe("@openstudy/domain validators", () => {
+  test("validates StudyDay calendar strings strictly including leap years", () => {
+    expect(isValidStudyDay("2024-02-29")).toBe(true);
+    expect(isValidStudyDay("2025-02-28")).toBe(true);
+    expect(isValidStudyDay("2025-02-29")).toBe(false);
+    expect(isValidStudyDay("2025-13-01")).toBe(false);
+    expect(isValidStudyDay("2025-00-10")).toBe(false);
+    expect(isValidStudyDay("2025-1-5")).toBe(false);
+    expect(isValidStudyDay("not-a-date")).toBe(false);
+  });
+
+  test("validates Collection preferences (IANA timezone and dayRolloverHour 0..23)", () => {
+    expect(isValidIanaTimezone("UTC")).toBe(true);
+    expect(isValidIanaTimezone("America/New_York")).toBe(true);
+    expect(isValidIanaTimezone("Asia/Tokyo")).toBe(true);
+    expect(isValidIanaTimezone("Mars/Olympus_Mons")).toBe(false);
+
+    expect(
+      validateCollectionPreferences({ timezone: "America/Los_Angeles", dayRolloverHour: 4 }),
+    ).toEqual({
+      ok: true,
+      value: { timezone: "America/Los_Angeles", dayRolloverHour: 4 },
+    });
+
+    expect(validateCollectionPreferences({ timezone: "Invalid/Zone", dayRolloverHour: 4 }).ok).toBe(
+      false,
+    );
+    expect(validateCollectionPreferences({ timezone: "UTC", dayRolloverHour: 24 }).ok).toBe(false);
+    expect(validateCollectionPreferences({ timezone: "UTC", dayRolloverHour: -1 }).ok).toBe(false);
+    expect(validateCollectionPreferences({ timezone: "UTC", dayRolloverHour: 4.5 }).ok).toBe(false);
+  });
+
+  test("validates DeckPresetConfig FSRS-6 weights (17/19/21), bounds, and steps", () => {
+    // 17-weight and 19-weight legacy FSRS arrays are allowed alongside 21-weight FSRS-6
+    expect(
+      validateDeckPresetConfig({
+        ...DEFAULT_DECK_PRESET_CONFIG,
+        fsrsWeights: FSRS_6_DEFAULT_WEIGHTS.slice(0, 17),
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateDeckPresetConfig({
+        ...DEFAULT_DECK_PRESET_CONFIG,
+        fsrsWeights: FSRS_6_DEFAULT_WEIGHTS.slice(0, 19),
+      }).ok,
+    ).toBe(true);
+    // 18 weights is invalid
+    expect(
+      validateDeckPresetConfig({
+        ...DEFAULT_DECK_PRESET_CONFIG,
+        fsrsWeights: FSRS_6_DEFAULT_WEIGHTS.slice(0, 18),
+      }).ok,
+    ).toBe(false);
+
+    // Empty learning/relearning steps are valid (delegates short-term to FSRS-6)
+    expect(
+      validateDeckPresetConfig({
+        ...DEFAULT_DECK_PRESET_CONFIG,
+        learningStepsMinutes: [],
+        relearningStepsMinutes: [],
+      }).ok,
+    ).toBe(true);
+
+    // Non-positive steps, bad retention, or negative limits fail
+    expect(
+      validateDeckPresetConfig({
+        ...DEFAULT_DECK_PRESET_CONFIG,
+        learningStepsMinutes: [0],
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateDeckPresetConfig({
+        ...DEFAULT_DECK_PRESET_CONFIG,
+        desiredRetention: 1.05,
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateDeckPresetConfig({
+        ...DEFAULT_DECK_PRESET_CONFIG,
+        maxAnswerSeconds: 0,
+      }).ok,
+    ).toBe(false);
+  });
+
+  test("validates DeckOverrides including ExamDeadline and daily limit overrides", () => {
+    expect(
+      validateDeckOverrides({
+        desiredRetention: 0.92,
+        dailyLimits: { newPerDay: 10, reviewsPerDay: 100, studyDay: "2026-04-20" },
+        examDeadline: { targetDate: "2026-06-15", leadTimeDays: 3 },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDeckOverrides({
+        examDeadline: { targetDate: "2026-02-30", leadTimeDays: 3 },
+      }).ok,
+    ).toBe(false);
+  });
+
+  test("validates orthogonal SchedulingState and rejects inconsistent burial or invalid StudyDay", () => {
+    const initial = createInitialSchedulingState(42);
+    expect(initial.state).toBe("new");
+    expect(initial.newPosition).toBe(42);
+    expect(initial.suspended).toBe(false);
+    expect(validateSchedulingState(initial).ok).toBe(true);
+
+    expect(
+      validateSchedulingState({
+        ...initial,
+        dueDay: "2026-04-20",
+        scheduledDays: 7,
+        lastReviewStudyDay: "2026-04-13",
+        buriedUntilDay: "2026-04-20",
+        buryKind: "sibling",
+      }).ok,
+    ).toBe(true);
+
+    // Bury kind without buriedUntilDay is inconsistent
+    expect(
+      validateSchedulingState({
+        ...initial,
+        buriedUntilDay: null,
+        buryKind: "sibling",
+      }).ok,
+    ).toBe(false);
+
+    // Invalid StudyDay fails
+    expect(
+      validateSchedulingState({
+        ...initial,
+        dueDay: "2026-99-99",
+      }).ok,
+    ).toBe(false);
+  });
+
+  test("validates Review and Attempt records with ADR-0004 & ADR-0014 scalar fields", () => {
+    const validAttempt = validateAttemptInput({
+      id: "att-1",
+      cardId: "card-1",
+      seed: "card-1:0",
+      submittedAnswer: "Tokyo",
+      gradingResult: {
+        passed: true,
+        expected: "Tokyo",
+        submitted: "Tokyo",
+        segments: [{ kind: "good", text: "Tokyo" }],
+      },
+      createdAt: 1_750_000_000_000,
+    });
+    expect(validAttempt.ok).toBe(true);
+
+    const validReview = validateReviewInput({
+      id: "rev-1",
+      cardId: "card-1",
+      attemptId: "att-1",
+      reviewedAt: 1_750_000_005_000,
+      studyDay: "2026-04-20",
+      kind: "review",
+      rating: 3,
+      durationMs: 4200,
+      cardStateBefore: "review",
+      scheduledDaysBefore: 14,
+      elapsedDays: 14,
+      undoneAt: null,
+      stateBefore: {
+        scheduling: createInitialSchedulingState(0),
+        buriedSiblingIds: ["card-2"],
+        addedLeechTag: false,
+      },
+    });
+    expect(validReview.ok).toBe(true);
+
+    // Negative duration or out-of-range rating fails
+    expect(
+      validateReviewInput({
+        id: "rev-2",
+        cardId: "card-1",
+        attemptId: null,
+        reviewedAt: 1_750_000_005_000,
+        studyDay: "2026-04-20",
+        kind: "review",
+        rating: 5 as unknown as 1,
+        durationMs: -10,
+        cardStateBefore: "review",
+        scheduledDaysBefore: 14,
+        elapsedDays: 14,
+        undoneAt: null,
+        stateBefore: {
+          scheduling: createInitialSchedulingState(0),
+          buriedSiblingIds: [],
+          addedLeechTag: false,
+        },
+      }).ok,
+    ).toBe(false);
+  });
+
+  test("validates Collection-scoped DomainCommandEnvelope", () => {
+    expect(DOMAIN_COMMAND_SCHEMA_VERSION).toBe(1);
+
+    const valid = validateDomainCommandEnvelope({
+      schemaVersion: 1,
+      operationId: "op-123",
+      collectionId: "col-1",
+      baseRevision: 0,
+      command: {
+        type: "deck.create",
+        payload: {
+          id: "deck-1",
+          parentDeckId: null,
+          name: "Japanese",
+          presetId: "preset-1",
+        },
+      },
+    });
+    expect(valid.ok).toBe(true);
+
+    const invalid = validateDomainCommandEnvelope({
+      schemaVersion: 1,
+      operationId: "   ",
+      collectionId: "col-1",
+      baseRevision: -2,
+      command: {
+        type: "deck.create",
+        payload: {
+          id: "deck-1",
+          parentDeckId: null,
+          name: "Bad::Name",
+          presetId: "preset-1",
+        },
+      },
+    });
+    expect(invalid.ok).toBe(false);
+
+    const validBatch = validateDomainCommandEnvelope({
+      schemaVersion: 1,
+      operationId: "op-batch-1",
+      collectionId: "col-1",
+      command: {
+        type: "card.batch_update_scheduling",
+        payload: {
+          updates: [
+            {
+              id: "card-1",
+              scheduling: {
+                ...createInitialSchedulingState(0),
+                buriedUntilDay: "2026-06-15",
+                buryKind: "manual",
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(validBatch.ok).toBe(true);
+
+    const emptyBatch = validateDomainCommandEnvelope({
+      schemaVersion: 1,
+      operationId: "op-batch-empty",
+      collectionId: "col-1",
+      command: {
+        type: "card.batch_update_scheduling",
+        payload: { updates: [] },
+      },
+    });
+    expect(emptyBatch.ok).toBe(false);
+  });
+});

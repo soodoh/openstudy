@@ -265,7 +265,7 @@ describe("checkWorkspaceBoundaries", () => {
         private: true,
         license: "AGPL-3.0-only",
       }),
-      "apps/web/src/routes/health.ready.ts": `import { getGlobalReadinessTarget } from "../server/runtime-registry";\nimport { handleReadinessProbe } from "../server/health";\nimport { getServerAuthState } from "../server/auth-fns";\nexport { getGlobalReadinessTarget, handleReadinessProbe, getServerAuthState };\n`,
+      "apps/web/src/routes/health.ready.ts": `import { getGlobalReadinessTarget } from "../server/runtime-registry";\nimport { handleReadinessProbe } from "../server/health";\nimport { getServerAuthState } from "../server/auth-fns";\nimport { getCollectionOverviewFn } from "../server/collection-fns";\nexport { getGlobalReadinessTarget, handleReadinessProbe, getServerAuthState, getCollectionOverviewFn };\n`,
       "apps/web/src/routes/leaky.ts": `import { createInstanceRuntime } from "../server/runtime";\nimport { createAuthService } from "../server/auth";\nimport { openDatabase } from "@openstudy/db";\nimport { Database } from "bun:sqlite";\nimport { betterAuth } from "better-auth";\nexport { createInstanceRuntime, createAuthService, openDatabase, Database, betterAuth };\n`,
       "apps/e2e/package.json": JSON.stringify({
         name: "@openstudy/e2e",

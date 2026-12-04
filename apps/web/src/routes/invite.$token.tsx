@@ -72,6 +72,16 @@ function InviteRedemptionPage() {
 
     setSubmitting(true);
     try {
+      let timezone: string | undefined;
+      try {
+        const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (typeof detected === "string" && detected.trim().length > 0) {
+          timezone = detected.trim();
+        }
+      } catch {
+        timezone = undefined;
+      }
+
       const response = await fetch(`/api/invitations/${encodeURIComponent(token)}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -79,6 +89,7 @@ function InviteRedemptionPage() {
         body: JSON.stringify({
           name: name.trim(),
           password,
+          ...(timezone ? { timezone } : {}),
         }),
       });
       if (!response.ok) {

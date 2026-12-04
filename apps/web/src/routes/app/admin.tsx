@@ -1,20 +1,13 @@
 import { Button } from "@openstudy/ui";
 import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
+import { getHttpErrorStatus } from "../../lib/http-error";
 import { type AdminPageData, getAdminPageData } from "../../server/auth-fns";
 import type {
   AdminInvitationSummary,
   AdminUserSummary,
   RuntimeUserRole,
 } from "../../server/runtime-registry";
-
-function isHttpForbiddenError(error: unknown): boolean {
-  if (!error || typeof error !== "object") {
-    return false;
-  }
-  const record = error as { status?: unknown; response?: { status?: unknown } };
-  return record.status === 403 || record.response?.status === 403;
-}
 
 export const Route = createFileRoute("/app/admin")({
   loader: async (): Promise<AdminPageData> => {
@@ -25,7 +18,7 @@ export const Route = createFileRoute("/app/admin")({
       }
       return data;
     } catch (error) {
-      if (isHttpForbiddenError(error)) {
+      if (getHttpErrorStatus(error) === 403) {
         return { status: "forbidden" };
       }
       throw error;

@@ -1,0 +1,674 @@
+import { CARD_SANDBOX_POLICY, escapeHtmlAttribute } from "@openstudy/card-runtime";
+import type { ResolvedTheme } from "./theme";
+
+export { CARD_SANDBOX_POLICY };
+
+export const OPENSTUDY_CARD_THEME_TOKENS = [
+  "--background",
+  "--foreground",
+  "--card",
+  "--card-foreground",
+  "--primary",
+  "--primary-foreground",
+  "--secondary",
+  "--secondary-foreground",
+  "--muted",
+  "--muted-foreground",
+  "--accent",
+  "--accent-foreground",
+  "--destructive",
+  "--destructive-foreground",
+  "--destructive-text",
+  "--border",
+  "--input",
+  "--ring",
+  "--radius",
+] as const;
+
+export type CardSandboxThemeTokens = Readonly<Record<string, string>>;
+
+export interface BuildCardSandboxCspOptions {
+  /**
+   * Optional same-instance origin (e.g. `https://study.example.org`) permitted
+   * for signed capability media URLs in `img-src`, `media-src`, and `font-src`.
+   */
+  readonly allowedMediaOrigin?: string | null;
+}
+
+function normalizeAllowedOrigin(raw: string | null | undefined): string | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Builds the zero-exfiltration Content-Security-Policy for the opaque card iframe (ADR-0010).
+ */
+export function buildCardSandboxCsp(options: BuildCardSandboxCspOptions = {}): string {
+  const origin = normalizeAllowedOrigin(options.allowedMediaOrigin);
+  const mediaSources = origin ? `blob: data: ${origin}` : "blob: data:";
+
+  return `${[
+    "default-src 'none'",
+    "connect-src 'none'",
+    "form-action 'none'",
+    "frame-src 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    `img-src ${mediaSources}`,
+    `media-src ${mediaSources}`,
+    `font-src ${mediaSources}`,
+    "style-src 'unsafe-inline' blob:",
+    "script-src 'unsafe-inline' blob:",
+  ].join("; ")};`;
+}
+
+const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+
+/**
+ * Validates an external link clicked inside the card sandbox (ADR-0010).
+ * Accepts only `http:`, `https:`, and `mailto:` schemes.
+ */
+export function validateExternalHref(rawHref: string): string | null {
+  const trimmed = rawHref.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (!ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol.toLowerCase())) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export interface CardSandboxShortcutMessage {
+  readonly type: "shortcut";
+  readonly key: string;
+  readonly code: string;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+}
+
+export type CardSandboxHostMessage =
+  | {
+      readonly type: "renderFront";
+      readonly html: string;
+      readonly css: string;
+      readonly resolvedTheme: ResolvedTheme;
+      readonly themeTokens: CardSandboxThemeTokens;
+      readonly autoFocusTypeInput: boolean;
+    }
+  | {
+      readonly type: "revealBack";
+      readonly html: string;
+      readonly css?: string;
+    }
+  | {
+      readonly type: "updateTheme";
+      readonly resolvedTheme: ResolvedTheme;
+      readonly themeTokens: CardSandboxThemeTokens;
+    }
+  | {
+      readonly type: "focusTypeInput";
+    };
+
+export type CardSandboxFrameMessage =
+  | {
+      readonly type: "mounted";
+      readonly side: "front";
+      readonly height: number;
+    }
+  | {
+      readonly type: "backRendered";
+      readonly height: number;
+      readonly hasAnswerAnchor: boolean;
+      readonly answerOffsetTop: number | null;
+    }
+  | {
+      readonly type: "resize";
+      readonly height: number;
+    }
+  | {
+      readonly type: "typeInput";
+      readonly value: string;
+    }
+  | {
+      readonly type: "typeSubmit";
+      readonly value: string;
+    }
+  | {
+      readonly type: "openLink";
+      readonly href: string;
+    }
+  | {
+      readonly type: "playAudio";
+      readonly index: number;
+    }
+  | CardSandboxShortcutMessage;
+
+export interface BuildCardSandboxSrcdocOptions {
+  readonly nonce: string;
+  readonly resolvedTheme: ResolvedTheme;
+  readonly themeTokens?: CardSandboxThemeTokens;
+  readonly csp?: string;
+}
+
+function escapeCspAttribute(csp: string): string {
+  return escapeHtmlAttribute(csp).replaceAll("'", "&#39;");
+}
+
+function escapeJsonForInlineScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replaceAll("<", "\\u003c")
+    .replaceAll(">", "\\u003e")
+    .replaceAll("&", "\\u0026")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
+}
+
+function serializeInitialThemeStyle(
+  resolvedTheme: ResolvedTheme,
+  tokens: CardSandboxThemeTokens | undefined,
+): string {
+  const lines = [`color-scheme: ${resolvedTheme === "dark" ? "dark" : "light"};`];
+  if (tokens) {
+    for (const [name, value] of Object.entries(tokens)) {
+      if (/^--[a-zA-Z0-9-]+$/.test(name) && value && !/[{}<>]/.test(value)) {
+        lines.push(`${name}: ${value};`);
+      }
+    }
+  }
+  return `:root { ${lines.join(" ")} }`;
+}
+
+const BASE_SANDBOX_CSS = `
+html {
+  height: auto;
+  background: transparent;
+}
+body.card {
+  margin: 0;
+  padding: 24px 20px;
+  height: auto;
+  min-height: 0;
+  box-sizing: border-box;
+  background-color: var(--card, #ffffff);
+  color: var(--card-foreground, #111827);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 18px;
+  line-height: 1.55;
+  text-align: center;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+body.card.nightMode {
+  background-color: var(--card, #181a20);
+  color: var(--card-foreground, #f3f4f6);
+}
+#qa {
+  width: 100%;
+  box-sizing: border-box;
+}
+hr#answer {
+  border: 0;
+  border-top: 1px solid var(--border, #d1d5db);
+  margin: 20px 0;
+}
+img, video {
+  max-width: 100%;
+  height: auto;
+}
+table {
+  margin: 12px auto;
+  border-collapse: collapse;
+  max-width: 100%;
+}
+th, td {
+  border: 1px solid var(--border, #d1d5db);
+  padding: 6px 10px;
+}
+a {
+  color: var(--ring, #2563eb);
+}
+.openstudy-type-box {
+  margin: 16px auto 4px;
+  max-width: 440px;
+}
+input#typeans {
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 10px 14px;
+  border-radius: var(--radius, 6px);
+  border: 1px solid var(--input, #cbd5e1);
+  background-color: var(--background, #ffffff);
+  color: var(--foreground, #111827);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 16px;
+}
+input#typeans:focus {
+  outline: 2px solid var(--ring, #3b82f6);
+  outline-offset: 2px;
+}
+code#typeans {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 10px 14px;
+  border-radius: var(--radius, 6px);
+  border: 1px solid var(--border, #d1d5db);
+  background-color: var(--muted, #f3f4f6);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 16px;
+  line-height: 1.6;
+  text-align: left;
+  white-space: pre-wrap;
+}
+.typeGood {
+  background-color: #bbf7d0;
+  color: #14532d;
+  border-radius: 3px;
+  padding: 1px 2px;
+}
+.typeBad {
+  background-color: #fecaca;
+  color: #7f1d1d;
+  border-radius: 3px;
+  padding: 1px 2px;
+  text-decoration: line-through;
+}
+.typeMissed {
+  background-color: #e5e7eb;
+  color: #374151;
+  border-radius: 3px;
+  padding: 1px 2px;
+}
+.nightMode .typeGood {
+  background-color: #14532d;
+  color: #dcfce7;
+}
+.nightMode .typeBad {
+  background-color: #7f1d1d;
+  color: #fee2e2;
+}
+.nightMode .typeMissed {
+  background-color: #374151;
+  color: #e5e7eb;
+}
+#typearrow {
+  display: inline-block;
+  color: var(--muted-foreground, #6b7280);
+  margin: 2px 0;
+}
+.openstudy-hint {
+  display: inline-block;
+}
+button.hint {
+  cursor: pointer;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--radius, 6px);
+  border: 1px solid var(--border, #d1d5db);
+  background-color: var(--secondary, #f3f4f6);
+  color: var(--secondary-foreground, inherit);
+  font: inherit;
+  font-size: 0.9em;
+}
+button.hint:focus-visible {
+  outline: 2px solid var(--ring, #3b82f6);
+  outline-offset: 2px;
+}
+`;
+
+/**
+ * Generates the fresh per-Card `srcdoc` HTML for the opaque `<iframe sandbox="allow-scripts">`
+ * with zero-exfiltration CSP, ephemeral in-memory `sessionStorage` shim, nonce-checked
+ * `MessageChannel` handshake, same-iframe Front -> Back transitions, ResizeObserver,
+ * theme sync, link interception, Type-in bridging, and study-shortcut forwarding.
+ */
+export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): string {
+  const csp = options.csp ?? buildCardSandboxCsp();
+  const isDark = options.resolvedTheme === "dark";
+  const htmlClass = isDark ? "nightMode dark" : "";
+  const bodyClass = isDark ? "card nightMode dark" : "card";
+  const initialTokensCss = serializeInitialThemeStyle(options.resolvedTheme, options.themeTokens);
+  const nonceLiteral = escapeJsonForInlineScript(options.nonce);
+
+  const bootstrapScript = `
+(function () {
+  "use strict";
+  var NONCE = ${nonceLiteral};
+
+  // Ephemeral in-memory sessionStorage shim for Front -> Back state (ADR-0010).
+  // Deliberately does NOT shim localStorage or document.cookie.
+  (function installSessionStorageShim() {
+    var store = new Map();
+    var shim = {
+      get length() { return store.size; },
+      key: function (index) {
+        if (index < 0 || index >= store.size) return null;
+        return Array.from(store.keys())[index] ?? null;
+      },
+      getItem: function (key) {
+        var k = String(key);
+        return store.has(k) ? store.get(k) : null;
+      },
+      setItem: function (key, value) {
+        store.set(String(key), String(value));
+      },
+      removeItem: function (key) {
+        store.delete(String(key));
+      },
+      clear: function () {
+        store.clear();
+      }
+    };
+    try {
+      Object.defineProperty(window, "sessionStorage", {
+        value: shim,
+        configurable: false,
+        enumerable: true,
+        writable: false
+      });
+    } catch (_) {
+      // Ignore if environment already blocks redefining sessionStorage
+    }
+  })();
+
+  var port = null;
+  var lastReportedHeight = -1;
+  var qaEl = document.getElementById("qa");
+  var templateStyleEl = document.getElementById("openstudy-template-css");
+
+  function measureHeight() {
+    var bodyRect = document.body ? document.body.getBoundingClientRect().height : 0;
+    var scrollH = document.body ? document.body.scrollHeight : 0;
+    var clientH = document.body ? document.body.clientHeight : 0;
+    var h = scrollH > clientH + 1 ? Math.max(bodyRect, scrollH) : bodyRect;
+    return Math.max(1, Math.ceil(h));
+  }
+
+  function reportHeight(force) {
+    if (!port) return;
+    var height = measureHeight();
+    if (force || height !== lastReportedHeight) {
+      lastReportedHeight = height;
+      port.postMessage({ type: "resize", height: height });
+    }
+  }
+
+  function applyTheme(resolvedTheme, tokens) {
+    var dark = resolvedTheme === "dark";
+    var root = document.documentElement;
+    root.classList.toggle("nightMode", dark);
+    root.classList.toggle("dark", dark);
+    root.style.colorScheme = dark ? "dark" : "light";
+    if (document.body) {
+      document.body.classList.toggle("nightMode", dark);
+      document.body.classList.toggle("dark", dark);
+    }
+    if (tokens && typeof tokens === "object") {
+      var keys = Object.keys(tokens);
+      for (var i = 0; i < keys.length; i += 1) {
+        var key = keys[i];
+        var val = tokens[key];
+        if (/^--[a-zA-Z0-9-]+$/.test(key) && typeof val === "string") {
+          root.style.setProperty(key, val);
+        }
+      }
+    }
+  }
+
+  function executeInlineScripts(container) {
+    var scripts = container.querySelectorAll("script");
+    for (var i = 0; i < scripts.length; i += 1) {
+      var orig = scripts[i];
+      if (orig.hasAttribute("src")) {
+        continue;
+      }
+      var next = document.createElement("script");
+      if (orig.type) {
+        next.type = orig.type;
+      }
+      next.textContent = orig.textContent || "";
+      orig.parentNode.replaceChild(next, orig);
+    }
+  }
+
+  function renderHtml(html, css) {
+    if (typeof css === "string" && templateStyleEl) {
+      templateStyleEl.textContent = css;
+    }
+    if (!qaEl) return;
+    qaEl.innerHTML = typeof html === "string" ? html : "";
+    executeInlineScripts(qaEl);
+  }
+
+  function focusTypeInput() {
+    var input = document.querySelector("[data-openstudy-type-input]");
+    if (input && typeof input.focus === "function") {
+      input.focus();
+    }
+  }
+
+  function scrollToAnswerAnchor() {
+    var anchor = document.getElementById("answer");
+    if (!anchor) {
+      return { hasAnswerAnchor: false, answerOffsetTop: null };
+    }
+    if (typeof anchor.scrollIntoView === "function") {
+      anchor.scrollIntoView({ block: "start", behavior: "auto" });
+    }
+    var scrollingEl = document.scrollingElement || document.documentElement;
+    var scrollTop = scrollingEl ? scrollingEl.scrollTop : 0;
+    var offsetTop = Math.round(anchor.getBoundingClientRect().top + scrollTop);
+    return { hasAnswerAnchor: true, answerOffsetTop: offsetTop };
+  }
+
+  function isEditableTarget(el) {
+    if (!el || el.nodeType !== 1) return false;
+    var tag = el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (el.isContentEditable) return true;
+    return false;
+  }
+
+  var SINGLE_KEY_SHORTCUTS = new Set([
+    " ", "Enter", "1", "2", "3", "4", "r", "R", "e", "E", "i", "I", "-", "=", "@", "!"
+  ]);
+
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (!target || typeof target.closest !== "function") return;
+
+    var hintBtn = target.closest("[data-openstudy-hint-toggle]");
+    if (hintBtn) {
+      var wrapper = hintBtn.closest("[data-openstudy-hint]");
+      var content = wrapper ? wrapper.querySelector("[data-openstudy-hint-content]") : null;
+      if (content) {
+        content.hidden = false;
+        hintBtn.setAttribute("aria-expanded", "true");
+        hintBtn.hidden = true;
+        reportHeight(true);
+      }
+      return;
+    }
+
+    var audioBtn = target.closest("[data-openstudy-audio-index]");
+    if (audioBtn && port) {
+      var idx = Number(audioBtn.getAttribute("data-openstudy-audio-index"));
+      if (Number.isFinite(idx)) {
+        port.postMessage({ type: "playAudio", index: idx });
+      }
+      return;
+    }
+
+    var link = target.closest("a[href]");
+    if (link) {
+      var href = link.getAttribute("href") || "";
+      if (href.startsWith("#")) {
+        return;
+      }
+      event.preventDefault();
+      if (port) {
+        port.postMessage({ type: "openLink", href: href });
+      }
+    }
+  });
+
+  document.addEventListener("input", function (event) {
+    var target = event.target;
+    if (!port || !target || typeof target.matches !== "function") return;
+    if (target.matches("[data-openstudy-type-input]")) {
+      port.postMessage({ type: "typeInput", value: target.value || "" });
+    }
+  });
+
+  document.addEventListener("keydown", function (event) {
+    if (!port || event.defaultPrevented) return;
+    var target = event.target;
+
+    if (target && typeof target.matches === "function" && target.matches("[data-openstudy-type-input]")) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        port.postMessage({ type: "typeSubmit", value: target.value || "" });
+      }
+      return;
+    }
+
+    if (isEditableTarget(target) || isEditableTarget(document.activeElement)) {
+      return;
+    }
+
+    if (target && target.nodeType === 1 && (target.tagName === "BUTTON" || target.tagName === "A")) {
+      if (event.key === "Enter" || event.key === " ") {
+        return;
+      }
+    }
+
+    var isUndo = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "z";
+    var isSingleStudyKey = !event.metaKey && !event.ctrlKey && !event.altKey && SINGLE_KEY_SHORTCUTS.has(event.key);
+
+    if (isUndo || isSingleStudyKey) {
+      event.preventDefault();
+      port.postMessage({
+        type: "shortcut",
+        key: event.key,
+        code: event.code,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        shiftKey: event.shiftKey,
+        altKey: event.altKey
+      });
+    }
+  });
+
+  if (typeof ResizeObserver === "function") {
+    var ro = new ResizeObserver(function () {
+      reportHeight(false);
+    });
+    if (document.body) ro.observe(document.body);
+    if (qaEl) ro.observe(qaEl);
+  }
+
+  function onPortMessage(event) {
+    var msg = event.data;
+    if (!msg || typeof msg !== "object") return;
+
+    if (msg.type === "renderFront") {
+      applyTheme(msg.resolvedTheme, msg.themeTokens);
+      renderHtml(msg.html, msg.css);
+      if (msg.autoFocusTypeInput) {
+        focusTypeInput();
+      }
+      var frontHeight = measureHeight();
+      lastReportedHeight = frontHeight;
+      port.postMessage({ type: "mounted", side: "front", height: frontHeight });
+      requestAnimationFrame(function () { reportHeight(false); });
+    } else if (msg.type === "revealBack") {
+      renderHtml(msg.html, msg.css);
+      var backHeight = measureHeight();
+      lastReportedHeight = backHeight;
+      var anchorInfo = scrollToAnswerAnchor();
+      port.postMessage({
+        type: "backRendered",
+        height: backHeight,
+        hasAnswerAnchor: anchorInfo.hasAnswerAnchor,
+        answerOffsetTop: anchorInfo.answerOffsetTop
+      });
+      requestAnimationFrame(function () {
+        scrollToAnswerAnchor();
+        reportHeight(false);
+      });
+    } else if (msg.type === "updateTheme") {
+      applyTheme(msg.resolvedTheme, msg.themeTokens);
+      reportHeight(false);
+    } else if (msg.type === "focusTypeInput") {
+      focusTypeInput();
+    }
+  }
+
+  function onWindowMessage(event) {
+    var data = event.data;
+    if (!data || data.type !== "openstudy:init" || data.nonce !== NONCE) {
+      return;
+    }
+    if (!event.ports || event.ports.length < 1 || port) {
+      return;
+    }
+    window.removeEventListener("message", onWindowMessage);
+    port = event.ports[0];
+    port.onmessage = onPortMessage;
+    if (typeof port.start === "function") {
+      port.start();
+    }
+    if (data.initialMessage) {
+      onPortMessage({ data: data.initialMessage });
+    }
+  }
+
+  window.addEventListener("message", onWindowMessage);
+
+  function notifyReady() {
+    if (!port) {
+      window.parent.postMessage({ type: "openstudy:ready", nonce: NONCE }, "*");
+    }
+  }
+
+  notifyReady();
+  window.addEventListener("load", notifyReady);
+})();
+`;
+
+  return [
+    "<!DOCTYPE html>",
+    `<html lang="en"${htmlClass ? ` class="${htmlClass}"` : ""}>`,
+    "<head>",
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<meta http-equiv="Content-Security-Policy" content="${escapeCspAttribute(csp)}">`,
+    `<style id="openstudy-theme-tokens">${initialTokensCss}</style>`,
+    `<style id="openstudy-base-css">${BASE_SANDBOX_CSS}</style>`,
+    '<style id="openstudy-template-css"></style>',
+    "</head>",
+    `<body class="${bodyClass}">`,
+    '<main id="qa"></main>',
+    `<script>${bootstrapScript}</script>`,
+    "</body>",
+    "</html>",
+  ].join("\n");
+}

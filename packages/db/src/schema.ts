@@ -1,7 +1,18 @@
 import { relations, sql } from "drizzle-orm";
-import { check, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  check,
+  foreignKey,
+  index,
+  integer,
+  primaryKey,
+  real,
+  sqliteTable,
+  text,
+  unique,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 2;
+export const SUPPORTED_SCHEMA_VERSION = 3;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -112,9 +123,404 @@ export const invitation = sqliteTable(
   ],
 );
 
-export const userRelations = relations(user, ({ many }) => ({
+// ============================================================================
+// Core Collection-scoped Domain Tables (M2, ADR-0003..0006, ADR-0009, ADR-0014)
+// ============================================================================
+
+export const collections = sqliteTable(
+  "collections",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .unique()
+      .references(() => user.id, { onDelete: "cascade" }),
+    timezone: text("timezone").notNull().default("UTC"),
+    dayRolloverHour: integer("day_rollover_hour").notNull().default(4),
+    revision: integer("revision").notNull().default(0),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "collections_day_rollover_hour_range",
+      sql`${table.dayRolloverHour} >= 0 AND ${table.dayRolloverHour} <= 23`,
+    ),
+    check("collections_revision_non_negative", sql`${table.revision} >= 0`),
+  ],
+);
+
+export const deckPresets = sqliteTable(
+  "deck_presets",
+  {
+    id: text("id").primaryKey(),
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
+    configJson: text("config_json").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    unique("deck_presets_collection_id_id_uniq").on(table.collectionId, table.id),
+    index("deck_presets_collection_idx").on(table.collectionId),
+    uniqueIndex("deck_presets_one_default_per_collection_uidx")
+      .on(table.collectionId)
+      .where(sql`${table.isDefault} = 1`),
+  ],
+);
+
+export const decks = sqliteTable(
+  "decks",
+  {
+    id: text("id").primaryKey(),
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    parentDeckId: text("parent_deck_id"),
+    name: text("name").notNull(),
+    presetId: text("preset_id").notNull(),
+    isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
+    overridesJson: text("overrides_json").notNull().default("{}"),
+    trashedAt: integer("trashed_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    unique("decks_collection_id_id_uniq").on(table.collectionId, table.id),
+    foreignKey({
+      name: "decks_same_collection_preset_fk",
+      columns: [table.collectionId, table.presetId],
+      foreignColumns: [deckPresets.collectionId, deckPresets.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "decks_same_collection_parent_fk",
+      columns: [table.collectionId, table.parentDeckId],
+      foreignColumns: [table.collectionId, table.id],
+    }).onDelete("restrict"),
+    check(
+      "decks_no_self_parent",
+      sql`${table.parentDeckId} IS NULL OR ${table.parentDeckId} <> ${table.id}`,
+    ),
+    index("decks_collection_parent_idx").on(table.collectionId, table.parentDeckId),
+    uniqueIndex("decks_one_default_per_collection_uidx")
+      .on(table.collectionId)
+      .where(sql`${table.isDefault} = 1`),
+  ],
+);
+
+export const noteTypes = sqliteTable(
+  "note_types",
+  {
+    id: text("id").primaryKey(),
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    kind: text("kind", {
+      enum: ["standard", "cloze", "image_occlusion", "programmable"],
+    }).notNull(),
+    builtInKind: text("built_in_kind", {
+      enum: [
+        "basic",
+        "basic_reversed",
+        "basic_optional_reversed",
+        "basic_type_in",
+        "cloze",
+        "image_occlusion",
+      ],
+    }),
+    css: text("css").notNull().default(""),
+    fieldsJson: text("fields_json").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    unique("note_types_collection_id_id_uniq").on(table.collectionId, table.id),
+    index("note_types_collection_idx").on(table.collectionId),
+    uniqueIndex("note_types_builtin_per_collection_uidx")
+      .on(table.collectionId, table.builtInKind)
+      .where(sql`${table.builtInKind} IS NOT NULL`),
+  ],
+);
+
+export const cardTemplates = sqliteTable(
+  "card_templates",
+  {
+    id: text("id").primaryKey(),
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    noteTypeId: text("note_type_id").notNull(),
+    name: text("name").notNull(),
+    ordinal: integer("ordinal").notNull(),
+    frontTemplate: text("front_template").notNull(),
+    backTemplate: text("back_template").notNull(),
+    deckOverrideId: text("deck_override_id"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    foreignKey({
+      name: "card_templates_same_collection_note_type_fk",
+      columns: [table.collectionId, table.noteTypeId],
+      foreignColumns: [noteTypes.collectionId, noteTypes.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "card_templates_same_collection_deck_override_fk",
+      columns: [table.collectionId, table.deckOverrideId],
+      foreignColumns: [decks.collectionId, decks.id],
+    }).onDelete("restrict"),
+    uniqueIndex("card_templates_note_type_ordinal_uidx").on(table.noteTypeId, table.ordinal),
+    index("card_templates_collection_note_type_idx").on(table.collectionId, table.noteTypeId),
+  ],
+);
+
+export const notes = sqliteTable(
+  "notes",
+  {
+    id: text("id").primaryKey(),
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    noteTypeId: text("note_type_id").notNull(),
+    fieldsJson: text("fields_json").notNull(),
+    sortFieldNormalized: text("sort_field_normalized").notNull().default(""),
+    trashedAt: integer("trashed_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    unique("notes_collection_id_id_uniq").on(table.collectionId, table.id),
+    foreignKey({
+      name: "notes_same_collection_note_type_fk",
+      columns: [table.collectionId, table.noteTypeId],
+      foreignColumns: [noteTypes.collectionId, noteTypes.id],
+    }).onDelete("restrict"),
+    index("notes_duplicate_lookup_idx").on(
+      table.collectionId,
+      table.noteTypeId,
+      table.sortFieldNormalized,
+    ),
+    index("notes_collection_trashed_idx").on(table.collectionId, table.trashedAt),
+  ],
+);
+
+export const tags = sqliteTable(
+  "tags",
+  {
+    id: text("id").primaryKey(),
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    nameNormalized: text("name_normalized").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    unique("tags_collection_id_id_uniq").on(table.collectionId, table.id),
+    uniqueIndex("tags_collection_name_normalized_uidx").on(
+      table.collectionId,
+      table.nameNormalized,
+    ),
+  ],
+);
+
+export const noteTags = sqliteTable(
+  "note_tags",
+  {
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    noteId: text("note_id").notNull(),
+    tagId: text("tag_id").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.noteId, table.tagId] }),
+    foreignKey({
+      name: "note_tags_same_collection_note_fk",
+      columns: [table.collectionId, table.noteId],
+      foreignColumns: [notes.collectionId, notes.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "note_tags_same_collection_tag_fk",
+      columns: [table.collectionId, table.tagId],
+      foreignColumns: [tags.collectionId, tags.id],
+    }).onDelete("cascade"),
+    index("note_tags_collection_tag_idx").on(table.collectionId, table.tagId),
+  ],
+);
+
+export const cards = sqliteTable(
+  "cards",
+  {
+    id: text("id").primaryKey(),
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    noteId: text("note_id").notNull(),
+    generationKey: text("generation_key").notNull(),
+    deckId: text("deck_id").notNull(),
+    state: text("state", { enum: ["new", "learning", "review", "relearning"] })
+      .notNull()
+      .default("new"),
+    dueAt: integer("due_at"),
+    dueDay: text("due_day"),
+    newPosition: integer("new_position").notNull().default(0),
+    stepIndex: integer("step_index"),
+    stability: real("stability"),
+    difficulty: real("difficulty"),
+    reps: integer("reps").notNull().default(0),
+    lapses: integer("lapses").notNull().default(0),
+    scheduledDays: real("scheduled_days"),
+    lastReviewAt: integer("last_review_at"),
+    lastReviewStudyDay: text("last_review_study_day"),
+    suspended: integer("suspended", { mode: "boolean" }).notNull().default(false),
+    buriedUntilDay: text("buried_until_day"),
+    buryKind: text("bury_kind", { enum: ["manual", "sibling"] }),
+    filteredDeckId: text("filtered_deck_id"),
+    filteredOrder: integer("filtered_order"),
+    filteredCramDueAt: integer("filtered_cram_due_at"),
+    trashedAt: integer("trashed_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    unique("cards_collection_id_id_uniq").on(table.collectionId, table.id),
+    uniqueIndex("cards_note_generation_key_uidx").on(table.noteId, table.generationKey),
+    foreignKey({
+      name: "cards_same_collection_note_fk",
+      columns: [table.collectionId, table.noteId],
+      foreignColumns: [notes.collectionId, notes.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "cards_same_collection_deck_fk",
+      columns: [table.collectionId, table.deckId],
+      foreignColumns: [decks.collectionId, decks.id],
+    }).onDelete("restrict"),
+    check("cards_reps_non_negative", sql`${table.reps} >= 0`),
+    check("cards_lapses_non_negative", sql`${table.lapses} >= 0`),
+    check(
+      "cards_bury_consistency",
+      sql`(${table.buriedUntilDay} IS NULL AND ${table.buryKind} IS NULL) OR (${table.buriedUntilDay} IS NOT NULL AND ${table.buryKind} IS NOT NULL)`,
+    ),
+    index("cards_collection_note_idx").on(table.collectionId, table.noteId),
+    // ADR-0014 partial indexes
+    index("cards_active_collection_deck_idx")
+      .on(table.collectionId, table.deckId)
+      .where(sql`${table.trashedAt} IS NULL`),
+    index("cards_active_collection_due_day_idx")
+      .on(table.collectionId, table.dueDay)
+      .where(sql`${table.trashedAt} IS NULL AND ${table.suspended} = 0`),
+  ],
+);
+
+export const attempts = sqliteTable(
+  "attempts",
+  {
+    id: text("id").primaryKey(),
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    cardId: text("card_id"),
+    seed: text("seed").notNull(),
+    submittedAnswer: text("submitted_answer").notNull(),
+    gradingResultJson: text("grading_result_json").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    unique("attempts_collection_id_id_uniq").on(table.collectionId, table.id),
+    foreignKey({
+      name: "attempts_same_collection_card_fk",
+      columns: [table.collectionId, table.cardId],
+      foreignColumns: [cards.collectionId, cards.id],
+    }).onDelete("restrict"),
+    index("attempts_collection_card_idx").on(table.collectionId, table.cardId),
+  ],
+);
+
+export const reviews = sqliteTable(
+  "reviews",
+  {
+    id: text("id").primaryKey(),
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    cardId: text("card_id"),
+    attemptId: text("attempt_id"),
+    reviewedAt: integer("reviewed_at").notNull(),
+    studyDay: text("study_day").notNull(),
+    kind: text("kind", {
+      enum: ["learn", "review", "relearn", "cram", "manual", "rescheduled"],
+    }).notNull(),
+    rating: integer("rating"),
+    durationMs: integer("duration_ms").notNull(),
+    cardStateBefore: text("card_state_before", {
+      enum: ["new", "learning", "review", "relearning"],
+    }),
+    scheduledDaysBefore: real("scheduled_days_before"),
+    elapsedDays: real("elapsed_days"),
+    undoneAt: integer("undone_at"),
+    stateBeforeJson: text("state_before_json").notNull(),
+  },
+  (table) => [
+    foreignKey({
+      name: "reviews_same_collection_card_fk",
+      columns: [table.collectionId, table.cardId],
+      foreignColumns: [cards.collectionId, cards.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "reviews_same_collection_attempt_fk",
+      columns: [table.collectionId, table.attemptId],
+      foreignColumns: [attempts.collectionId, attempts.id],
+    }).onDelete("restrict"),
+    check("reviews_rating_range", sql`${table.rating} IS NULL OR ${table.rating} IN (1, 2, 3, 4)`),
+    check("reviews_duration_non_negative", sql`${table.durationMs} >= 0`),
+    // ADR-0014 partial indexes
+    index("reviews_active_collection_study_day_idx")
+      .on(table.collectionId, table.studyDay)
+      .where(sql`${table.undoneAt} IS NULL`),
+    index("reviews_active_collection_card_study_day_idx")
+      .on(table.collectionId, table.cardId, table.studyDay)
+      .where(sql`${table.undoneAt} IS NULL AND ${table.cardId} IS NOT NULL`),
+  ],
+);
+
+export const commandReceipts = sqliteTable(
+  "command_receipts",
+  {
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    operationId: text("operation_id").notNull(),
+    commandType: text("command_type").notNull(),
+    commandSchemaVersion: integer("command_schema_version").notNull().default(1),
+    baseRevision: integer("base_revision"),
+    resultingRevision: integer("resulting_revision").notNull(),
+    payloadHash: text("payload_hash").notNull(),
+    resultJson: text("result_json").notNull(),
+    appliedAt: integer("applied_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.collectionId, table.operationId] }),
+    uniqueIndex("command_receipts_collection_revision_uidx").on(
+      table.collectionId,
+      table.resultingRevision,
+    ),
+    check("command_receipts_resulting_revision_positive", sql`${table.resultingRevision} >= 1`),
+  ],
+);
+
+export const userRelations = relations(user, ({ many, one }) => ({
   sessions: many(session),
   accounts: many(account),
+  collection: one(collections, {
+    fields: [user.id],
+    references: [collections.userId],
+  }),
 }));
 
 export const sessionRelations = relations(session, ({ one }) => ({
@@ -138,6 +544,18 @@ export const schema = {
   account,
   verification,
   invitation,
+  collections,
+  deckPresets,
+  decks,
+  noteTypes,
+  cardTemplates,
+  notes,
+  tags,
+  noteTags,
+  cards,
+  attempts,
+  reviews,
+  commandReceipts,
   userRelations,
   sessionRelations,
   accountRelations,

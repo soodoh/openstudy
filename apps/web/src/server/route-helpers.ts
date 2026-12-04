@@ -1,3 +1,4 @@
+import type { DomainCommandErrorCode } from "@openstudy/domain";
 import {
   type ActiveSessionInfo,
   getGlobalInstanceRuntime,
@@ -16,7 +17,47 @@ export function jsonNoStore(body: unknown, status: number): Response {
   });
 }
 
-export type AdminApiGateResult =
+export function mapCommandErrorToHttpStatus(code: DomainCommandErrorCode): number {
+  switch (code) {
+    case "INVALID_COMMAND":
+      return 400;
+    case "FORBIDDEN":
+      return 403;
+    case "COLLECTION_NOT_FOUND":
+    case "ENTITY_NOT_FOUND":
+      return 404;
+    case "STALE_BASE_REVISION":
+    case "IDEMPOTENCY_CONFLICT":
+    case "ENTITY_ALREADY_EXISTS":
+      return 409;
+    case "INVARIANT_VIOLATION":
+      return 422;
+  }
+}
+
+export interface CommandErrorPayload {
+  readonly code: DomainCommandErrorCode;
+  readonly error?: string;
+  readonly message?: string;
+  readonly status?: number;
+  readonly currentRevision?: number;
+}
+
+export function commandErrorResponse(failure: CommandErrorPayload): Response {
+  const status = failure.status ?? mapCommandErrorToHttpStatus(failure.code);
+  return jsonNoStore(
+    {
+      error: failure.error ?? failure.message ?? "Command failed.",
+      code: failure.code,
+      ...(failure.currentRevision !== undefined
+        ? { currentRevision: failure.currentRevision }
+        : {}),
+    },
+    status,
+  );
+}
+
+export type AuthenticatedApiGateResult =
   | {
       readonly ok: true;
       readonly session: ActiveSessionInfo;
@@ -24,10 +65,10 @@ export type AdminApiGateResult =
     }
   | { readonly ok: false; readonly response: Response };
 
-export async function requireAdminApiRequest(
+export async function requireAuthenticatedApiRequest(
   request: Request,
   options?: { readonly verifyOrigin?: boolean },
-): Promise<AdminApiGateResult> {
+): Promise<AuthenticatedApiGateResult> {
   const runtime = getGlobalInstanceRuntime();
   if (options?.verifyOrigin && !runtime.isTrustedRequestOrigin(request.headers)) {
     return { ok: false, response: jsonNoStore({ error: "Cross-origin request rejected." }, 403) };
@@ -36,10 +77,23 @@ export async function requireAdminApiRequest(
   if (!session) {
     return { ok: false, response: jsonNoStore({ error: "unauthorized" }, 401) };
   }
-  if (session.user.role !== "admin") {
+  return { ok: true, session, runtime };
+}
+
+export type AdminApiGateResult = AuthenticatedApiGateResult;
+
+export async function requireAdminApiRequest(
+  request: Request,
+  options?: { readonly verifyOrigin?: boolean },
+): Promise<AdminApiGateResult> {
+  const gate = await requireAuthenticatedApiRequest(request, options);
+  if (!gate.ok) {
+    return gate;
+  }
+  if (gate.session.user.role !== "admin") {
     return { ok: false, response: jsonNoStore({ error: "forbidden" }, 403) };
   }
-  return { ok: true, session, runtime };
+  return gate;
 }
 
 export async function handleCreateInvitationApiRequest(request: Request): Promise<Response> {

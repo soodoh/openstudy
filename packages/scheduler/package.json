@@ -12,7 +12,8 @@
     "test": "bun test src"
   },
   "dependencies": {
-    "@openstudy/domain": "workspace:*"
+    "@openstudy/domain": "workspace:*",
+    "ts-fsrs": "^6.0.1"
   },
   "devDependencies": {
     "@openstudy/config": "workspace:*",

@@ -14,7 +14,9 @@
     "test": "bun test src"
   },
   "dependencies": {
+    "@openstudy/card-runtime": "workspace:*",
     "@openstudy/domain": "workspace:*",
+    "@openstudy/scheduler": "workspace:*",
     "drizzle-orm": "0.45.4"
   },
   "devDependencies": {

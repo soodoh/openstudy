@@ -7,12 +7,12 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
-import {
-  ADD_NOTE_PLACEHOLDER_NOTICE,
-  postSignOut,
-  renderAppRouterLink,
-} from "../components/app-navigation";
+import { postSignOut, renderAppRouterLink } from "../components/app-navigation";
+import { CollectionProvider, useCollection } from "../components/collection-context";
+import { getHttpErrorStatus } from "../lib/http-error";
 import { getServerAuthState } from "../server/auth-fns";
+import { getCollectionOverviewFn } from "../server/collection-fns";
+import type { ActiveSessionInfo } from "../server/runtime-registry";
 
 export const Route = createFileRoute("/app")({
   beforeLoad: async () => {
@@ -25,19 +25,49 @@ export const Route = createFileRoute("/app")({
       metadata: authState.metadata,
     };
   },
-  loader: ({ context }) => ({
-    session: context.session,
-    metadata: context.metadata,
-  }),
+  loader: async ({ context }) => {
+    try {
+      const collectionResult = await getCollectionOverviewFn();
+      if (collectionResult.status === "unauthenticated") {
+        throw redirect({ to: "/sign-in" });
+      }
+      return {
+        session: context.session,
+        metadata: context.metadata,
+        initialOverview: collectionResult.overview,
+      };
+    } catch (error) {
+      if (getHttpErrorStatus(error) === 403) {
+        throw redirect({ to: "/sign-in" });
+      }
+      throw error;
+    }
+  },
   component: AuthenticatedAppLayout,
 });
 
-function AuthenticatedAppLayout() {
-  const { session } = Route.useLoaderData();
-  const activePath = useRouterState({ select: (state) => state.location.pathname });
+function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessionInfo }) {
+  const { activePath, ssrStudyDistractionFree } = useRouterState({
+    select: (state) => {
+      const studyMatch = state.matches.find((match) => match.routeId === "/app/study");
+      const loaderData = studyMatch?.loaderData as
+        | { readonly initialSession?: { readonly status?: string } | null }
+        | undefined;
+      const studyStatus = loaderData?.initialSession?.status;
+      return {
+        activePath: state.location.pathname,
+        ssrStudyDistractionFree:
+          state.location.pathname === "/app/study" &&
+          (studyStatus === "active" || studyStatus === "waiting_learning"),
+      };
+    },
+  });
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const { openAddNote, distractionFree } = useCollection();
+
+  const effectiveDistractionFree =
+    activePath === "/app/study" ? (distractionFree ?? ssrStudyDistractionFree) : false;
 
   const handleSignOut = useCallback(async () => {
     setSigningOut(true);
@@ -50,35 +80,30 @@ function AuthenticatedAppLayout() {
   }, [navigate]);
 
   const handleAddNote = useCallback(() => {
-    setStatusNotice(ADD_NOTE_PLACEHOLDER_NOTICE);
-  }, []);
+    openAddNote();
+  }, [openAddNote]);
 
   return (
     <AppShell
       user={session.user}
       activePath={activePath}
+      distractionFree={effectiveDistractionFree}
       renderLink={renderAppRouterLink}
       onSignOut={handleSignOut}
       onAddNote={handleAddNote}
       signingOut={signingOut}
     >
-      {statusNotice ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm text-card-foreground"
-        >
-          <span>{statusNotice}</span>
-          <button
-            type="button"
-            onClick={() => setStatusNotice(null)}
-            className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            Dismiss
-          </button>
-        </div>
-      ) : null}
       <Outlet />
     </AppShell>
+  );
+}
+
+function AuthenticatedAppLayout() {
+  const { session, initialOverview } = Route.useLoaderData();
+
+  return (
+    <CollectionProvider initialOverview={initialOverview}>
+      <AuthenticatedAppShellFrame session={session} />
+    </CollectionProvider>
   );
 }

@@ -1,0 +1,172 @@
+import {
+  type BuiltInNoteTypeKind,
+  type BuryKind,
+  type Card,
+  type CardQueueState,
+  type CardTemplate,
+  type Collection,
+  createInitialSchedulingState,
+  DEFAULT_DECK_PRESET_CONFIG,
+  type Deck,
+  type DeckOverrides,
+  type DeckPreset,
+  type DeckPresetConfig,
+  type NoteFieldDefinition,
+  type NoteType,
+  type NoteTypeKind,
+  type Review,
+  type ReviewKind,
+  type ReviewRating,
+  type ReviewStateBeforeSnapshot,
+  type SchedulingState,
+} from "@openstudy/domain";
+import type {
+  cards,
+  cardTemplates,
+  collections,
+  deckPresets,
+  decks,
+  noteTypes,
+  reviews,
+} from "./schema";
+
+export function parseJsonSafe<T>(raw: string, fallback: T): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function mapCollectionRow(row: typeof collections.$inferSelect): Collection {
+  return {
+    id: row.id,
+    userId: row.userId,
+    timezone: row.timezone,
+    dayRolloverHour: row.dayRolloverHour,
+    revision: row.revision,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export function mapDeckPresetRow(row: typeof deckPresets.$inferSelect): DeckPreset {
+  return {
+    id: row.id,
+    collectionId: row.collectionId,
+    name: row.name,
+    isDefault: row.isDefault,
+    config: parseJsonSafe<DeckPresetConfig>(row.configJson, DEFAULT_DECK_PRESET_CONFIG),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export function mapDeckRow(row: typeof decks.$inferSelect): Deck {
+  return {
+    id: row.id,
+    collectionId: row.collectionId,
+    parentDeckId: row.parentDeckId,
+    name: row.name,
+    presetId: row.presetId,
+    isDefault: row.isDefault,
+    overrides: parseJsonSafe<DeckOverrides>(row.overridesJson, {}),
+    trashedAt: row.trashedAt,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export function mapCardSchedulingRow(row: typeof cards.$inferSelect): SchedulingState {
+  return {
+    state: row.state as CardQueueState,
+    dueAt: row.dueAt,
+    dueDay: row.dueDay,
+    newPosition: row.newPosition,
+    stepIndex: row.stepIndex,
+    stability: row.stability,
+    difficulty: row.difficulty,
+    reps: row.reps,
+    lapses: row.lapses,
+    scheduledDays: row.scheduledDays,
+    lastReviewAt: row.lastReviewAt,
+    lastReviewStudyDay: row.lastReviewStudyDay,
+    suspended: row.suspended,
+    buriedUntilDay: row.buriedUntilDay,
+    buryKind: (row.buryKind as BuryKind | null) ?? null,
+    filteredDeckId: row.filteredDeckId,
+    filteredOrder: row.filteredOrder,
+    filteredCramDueAt: row.filteredCramDueAt,
+  };
+}
+
+export function mapCardRow(row: typeof cards.$inferSelect): Card {
+  return {
+    id: row.id,
+    collectionId: row.collectionId,
+    noteId: row.noteId,
+    generationKey: row.generationKey,
+    deckId: row.deckId,
+    scheduling: mapCardSchedulingRow(row),
+    trashedAt: row.trashedAt,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export function mapCardTemplateRow(row: typeof cardTemplates.$inferSelect): CardTemplate {
+  return {
+    id: row.id,
+    noteTypeId: row.noteTypeId,
+    name: row.name,
+    ordinal: row.ordinal,
+    frontTemplate: row.frontTemplate,
+    backTemplate: row.backTemplate,
+    deckOverrideId: row.deckOverrideId,
+  };
+}
+
+export function mapNoteTypeRow(
+  row: typeof noteTypes.$inferSelect,
+  templates: readonly CardTemplate[],
+): NoteType {
+  return {
+    id: row.id,
+    collectionId: row.collectionId,
+    name: row.name,
+    kind: row.kind as NoteTypeKind,
+    builtInKind: (row.builtInKind as BuiltInNoteTypeKind | null) ?? null,
+    css: row.css,
+    fields: parseJsonSafe<NoteFieldDefinition[]>(row.fieldsJson, []).sort(
+      (a, b) => a.ordinal - b.ordinal,
+    ),
+    cardTemplates: templates,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export function mapReviewRow(row: typeof reviews.$inferSelect): Review {
+  const fallbackSnapshot: ReviewStateBeforeSnapshot = {
+    scheduling: createInitialSchedulingState(0),
+    buriedSiblingIds: [],
+    addedLeechTag: false,
+  };
+
+  return {
+    id: row.id,
+    collectionId: row.collectionId,
+    cardId: row.cardId,
+    attemptId: row.attemptId,
+    reviewedAt: row.reviewedAt,
+    studyDay: row.studyDay,
+    kind: row.kind as ReviewKind,
+    rating: (row.rating as ReviewRating | null) ?? null,
+    durationMs: row.durationMs,
+    cardStateBefore: (row.cardStateBefore as CardQueueState | null) ?? null,
+    scheduledDaysBefore: row.scheduledDaysBefore,
+    elapsedDays: row.elapsedDays,
+    undoneAt: row.undoneAt,
+    stateBefore: parseJsonSafe<ReviewStateBeforeSnapshot>(row.stateBeforeJson, fallbackSnapshot),
+  };
+}

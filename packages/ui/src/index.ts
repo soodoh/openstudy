@@ -1,11 +1,54 @@
 export {
+  ActiveReview,
+  type ActiveReviewCardAction,
+  type ActiveReviewCardFront,
+  type ActiveReviewCounts,
+  type ActiveReviewProps,
+  type ActiveReviewRatingPreview,
+  type ActiveReviewRatingPreviews,
+  type ActiveReviewRevealState,
+  type ActiveReviewStatus,
+  type ActiveReviewToast,
+  type ActiveReviewUndoSummary,
+} from "./components/active-review";
+export {
   AppShell,
   type AppShellLinkProps,
   type AppShellProps,
   type AppShellUser,
 } from "./components/app-shell";
 export { Button, type ButtonProps, buttonVariants } from "./components/button";
+export {
+  type CardInfoDetails,
+  CardInfoDialog,
+  type CardInfoDialogProps,
+  type CardInfoReviewRow,
+} from "./components/card-info-dialog";
+export {
+  CardStage,
+  type CardStageAudioEvent,
+  type CardStageBackRenderedEvent,
+  type CardStageBlockedLinkEvent,
+  type CardStageExternalLinkEvent,
+  type CardStageProps,
+  type CardStageShortcutEvent,
+  type CardStageSide,
+} from "./components/card-stage";
+export {
+  DeckTree,
+  type DeckTreeItem,
+  type DeckTreeItemCounts,
+  type DeckTreeProps,
+} from "./components/deck-tree";
 export { DecksEmptyState, type DecksEmptyStateProps } from "./components/decks-empty-state";
+export {
+  type NoteComposerDeckOption,
+  type NoteComposerDuplicateResult,
+  type NoteComposerSubmitPayload,
+  type NoteComposerSubmitResult,
+  StandardNoteComposer,
+  type StandardNoteComposerProps,
+} from "./components/standard-note-composer";
 export {
   type ThemeContextValue,
   ThemeProvider,
@@ -13,6 +56,19 @@ export {
   useTheme,
 } from "./components/theme-provider";
 export { ThemeSwitcher, type ThemeSwitcherProps } from "./components/theme-switcher";
+export {
+  type BuildCardSandboxCspOptions,
+  type BuildCardSandboxSrcdocOptions,
+  buildCardSandboxCsp,
+  buildCardSandboxSrcdoc,
+  CARD_SANDBOX_POLICY,
+  type CardSandboxFrameMessage,
+  type CardSandboxHostMessage,
+  type CardSandboxShortcutMessage,
+  type CardSandboxThemeTokens,
+  OPENSTUDY_CARD_THEME_TOKENS,
+  validateExternalHref,
+} from "./lib/card-sandbox";
 export {
   applyThemeToDocument,
   getSystemPrefersDark,

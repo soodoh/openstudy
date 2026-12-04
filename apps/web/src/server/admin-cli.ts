@@ -3,6 +3,7 @@ import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import {
   DEFAULT_DATA_DIR,
+  ensureUserCollectionSeeded,
   type OpenStudyDatabase,
   openDatabase,
   verifySchemaCompatibility,
@@ -294,6 +295,7 @@ export async function runAdminCli(
               "INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at) VALUES (?, ?, 'credential', ?, ?, ?, ?)",
             )
             .run(accountId, userId, userId, passwordHash, now, now);
+          ensureUserCollectionSeeded(connection as OpenStudyDatabase, userId, { now });
         });
         tx();
 

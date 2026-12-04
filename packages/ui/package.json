@@ -18,6 +18,8 @@
     "test:browser": "bunx --bun playwright test"
   },
   "dependencies": {
+    "@openstudy/card-runtime": "workspace:*",
+    "@openstudy/domain": "workspace:*",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "tailwind-merge": "3.7.3"
