@@ -38,10 +38,27 @@ export const Route = createFileRoute("/app")({
 });
 
 function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessionInfo }) {
-  const activePath = useRouterState({ select: (state) => state.location.pathname });
+  const { activePath, ssrStudyDistractionFree } = useRouterState({
+    select: (state) => {
+      const studyMatch = state.matches.find((match) => match.routeId === "/app/study");
+      const loaderData = studyMatch?.loaderData as
+        | { readonly initialSession?: { readonly status?: string } | null }
+        | undefined;
+      const studyStatus = loaderData?.initialSession?.status;
+      return {
+        activePath: state.location.pathname,
+        ssrStudyDistractionFree:
+          state.location.pathname === "/app/study" &&
+          (studyStatus === "active" || studyStatus === "waiting_learning"),
+      };
+    },
+  });
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
-  const { openAddNote } = useCollectionWorkspace();
+  const { openAddNote, distractionFree } = useCollectionWorkspace();
+
+  const effectiveDistractionFree =
+    activePath === "/app/study" ? (distractionFree ?? ssrStudyDistractionFree) : false;
 
   const handleSignOut = useCallback(async () => {
     setSigningOut(true);
@@ -61,6 +78,7 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
     <AppShell
       user={session.user}
       activePath={activePath}
+      distractionFree={effectiveDistractionFree}
       renderLink={renderAppRouterLink}
       onSignOut={handleSignOut}
       onAddNote={handleAddNote}

@@ -1065,6 +1065,30 @@ function applyCommand(
       return [id];
     }
 
+    case "card.batch_update_scheduling": {
+      const touchedIds: string[] = [];
+      for (const update of command.payload.updates) {
+        const target = connection.db
+          .select({ id: cards.id })
+          .from(cards)
+          .where(and(eq(cards.collectionId, collectionId), eq(cards.id, update.id)))
+          .get();
+        if (!target) {
+          throw new CommandExecutionError("ENTITY_NOT_FOUND", `Card "${update.id}" not found.`);
+        }
+        connection.db
+          .update(cards)
+          .set({
+            ...schedulingColumns(update.scheduling),
+            updatedAt: now,
+          })
+          .where(and(eq(cards.collectionId, collectionId), eq(cards.id, update.id)))
+          .run();
+        touchedIds.push(update.id);
+      }
+      return touchedIds;
+    }
+
     case "attempt.create": {
       const { id, cardId, seed, submittedAnswer, gradingResult, createdAt } = command.payload;
       const existing = connection.db

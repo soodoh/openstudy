@@ -6,6 +6,7 @@ import {
   type DeckPresetConfig,
   type SchedulingState,
 } from "@openstudy/domain";
+import { buildStudyQueue } from "@openstudy/scheduler";
 import {
   type ComputeDeckTreeCountsInput,
   computeDeckTreeCounts,
@@ -223,11 +224,12 @@ describe("computeDeckTreeCounts (Limits Start From Top)", () => {
       reviewsToday,
     });
 
-    // reviewsPerDay remaining = 5 - 3 = 2. Since newCardsIgnoreReviewLimit=false and dueCount=2 uses all 2 review slots, newCount=0!
+    // reviewsPerDay remaining = 5 - 3 = 2. With newCardsIgnoreReviewLimit=false, remaining new
+    // (6 - 2 = 4) is capped by remaining review limit (2), matching @openstudy/scheduler buildStudyQueue.
     expect(counts.get("leaf")?.dueCount).toBe(2);
-    expect(counts.get("leaf")?.newCount).toBe(0);
+    expect(counts.get("leaf")?.newCount).toBe(2);
     expect(counts.get("root")?.dueCount).toBe(2);
-    expect(counts.get("root")?.newCount).toBe(0);
+    expect(counts.get("root")?.newCount).toBe(2);
 
     // With newCardsIgnoreReviewLimit=true, newCount uses remaining new cap (6 - 2 = 4)
     const countsIgnore = computeDeckTreeCounts({
@@ -357,5 +359,88 @@ describe("computeDeckTreeCounts (Limits Start From Top)", () => {
       dueCount: 2,
       totalCards: 9,
     });
+  });
+
+  it("matches @openstudy/scheduler buildStudyQueue identically across learn-ahead, buried siblings, and DST rollover", () => {
+    // America/New_York spring-forward: 2026-03-08 08:15 UTC = 04:15 EDT -> Study Day 2026-03-08
+    const now = Date.UTC(2026, 2, 8, 8, 15, 0);
+    const studyDayContext = { timezone: "America/New_York", dayRolloverHour: 4 } as const;
+    const preset = makePresetConfig({
+      newPerDay: 5,
+      reviewsPerDay: 10,
+      learnAheadMinutes: 15,
+    });
+    const decks = [
+      makeDeck("parent", "Languages", { presetId: "p" }),
+      makeDeck("child", "Japanese", { parentDeckId: "parent", presetId: "p" }),
+    ];
+    const cards: DeckCountCardInput[] = [
+      // Due intraday (now - 1m) -> in learnCount
+      makeCard("intra-due", "child", { state: "learning", dueAt: now - 60_000, dueDay: null }),
+      // Within 15m learn-ahead (now + 10m) -> in learnCount
+      makeCard("intra-ahead", "child", {
+        state: "learning",
+        dueAt: now + 10 * 60_000,
+        dueDay: null,
+      }),
+      // Outside 15m learn-ahead (now + 30m) -> waiting, MUST NOT be in learnCount
+      makeCard("intra-waiting", "child", {
+        state: "learning",
+        dueAt: now + 30 * 60_000,
+        dueDay: null,
+      }),
+      // Buried sibling today -> excluded
+      makeCard("buried-sib", "child", {
+        state: "new",
+        buriedUntilDay: "2026-03-08",
+        buryKind: "sibling",
+      }),
+      // Active new & due review
+      makeCard("new-1", "child", { state: "new", newPosition: 1 }),
+      makeCard("rev-1", "child", { state: "review", dueDay: "2026-03-08" }),
+    ];
+
+    const treeCounts = computeDeckTreeCounts({
+      now,
+      studyDayContext,
+      studyDay: computeStudyDay(now, studyDayContext.timezone, studyDayContext.dayRolloverHour),
+      decks,
+      presetsById: new Map([["p", preset]]),
+      cards,
+      reviewsToday: [],
+    });
+
+    const parentQueue = buildStudyQueue({
+      targetDeckId: "parent",
+      decks,
+      presets: [{ id: "p", config: preset }],
+      cards: cards.map((card) => ({ ...card, noteId: `note-${card.id}` })),
+      now,
+      studyDayContext,
+    });
+
+    const childQueue = buildStudyQueue({
+      targetDeckId: "child",
+      decks,
+      presets: [{ id: "p", config: preset }],
+      cards: cards.map((card) => ({ ...card, noteId: `note-${card.id}` })),
+      now,
+      studyDayContext,
+    });
+
+    expect(treeCounts.get("parent")).toEqual({
+      newCount: parentQueue.counts.newCount,
+      learnCount: parentQueue.counts.learnCount,
+      dueCount: parentQueue.counts.dueCount,
+      totalCards: 6,
+    });
+    expect(treeCounts.get("child")).toEqual({
+      newCount: childQueue.counts.newCount,
+      learnCount: childQueue.counts.learnCount,
+      dueCount: childQueue.counts.dueCount,
+      totalCards: 6,
+    });
+    // Explicitly confirm the out-of-window learning card is NOT counted in learnCount
+    expect(treeCounts.get("child")?.learnCount).toBe(2);
   });
 });

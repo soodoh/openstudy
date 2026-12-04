@@ -1035,6 +1035,36 @@ export function validateDomainCommandEnvelope(
       break;
     }
 
+    case "card.batch_update_scheduling": {
+      if (!Array.isArray(cmd.payload.updates) || cmd.payload.updates.length === 0) {
+        issues.push({
+          path: "command.payload.updates",
+          message: "At least one Card scheduling update is required.",
+        });
+      } else {
+        for (let i = 0; i < cmd.payload.updates.length; i += 1) {
+          const item = cmd.payload.updates[i];
+          if (!item) continue;
+          if (!isValidEntityId(item.id)) {
+            issues.push({
+              path: `command.payload.updates[${i}].id`,
+              message: "Invalid Card ID.",
+            });
+          }
+          const schedCheck = validateSchedulingState(item.scheduling);
+          if (!schedCheck.ok) {
+            for (const issue of schedCheck.issues) {
+              issues.push({
+                path: `command.payload.updates[${i}].scheduling.${issue.path}`,
+                message: issue.message,
+              });
+            }
+          }
+        }
+      }
+      break;
+    }
+
     case "attempt.create": {
       const check = validateAttemptInput({
         id: cmd.payload.id,

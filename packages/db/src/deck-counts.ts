@@ -5,14 +5,24 @@ import {
   DEFAULT_TIMEZONE,
   type Deck,
   type DeckPresetConfig,
-  getDeckAncestorIds,
   type ReviewKind,
   type SchedulingState,
   type StudyDay,
 } from "@openstudy/domain";
+import {
+  computeDeckSubtreeCounts,
+  type DeckDailyUsage,
+  getStudyDay,
+  getStudyDayStartAt,
+  isInterdayLearningCard,
+  type SchedulerCardInput,
+  type SchedulerPresetInput,
+  type StudyDayContext,
+} from "@openstudy/scheduler";
 
 export interface DeckCountCardInput {
   readonly id: string;
+  readonly noteId?: string;
   readonly deckId: string;
   readonly trashedAt: number | null;
   readonly scheduling: SchedulingState;
@@ -24,6 +34,7 @@ export interface DeckCountReviewInput {
   readonly cardStateBefore: CardQueueState | null;
   readonly undoneAt: number | null;
   readonly isInterdayLearn?: boolean;
+  readonly stateBeforeScheduling?: SchedulingState | null;
 }
 
 export interface DeckRollupCounts {
@@ -35,349 +46,176 @@ export interface DeckRollupCounts {
 
 export interface ComputeDeckTreeCountsInput {
   readonly studyDay: StudyDay;
+  readonly now?: number;
+  readonly studyDayContext?: StudyDayContext;
   readonly decks: readonly Deck[];
   readonly presetsById: ReadonlyMap<string, DeckPresetConfig>;
   readonly cards: readonly DeckCountCardInput[];
   readonly reviewsToday: readonly DeckCountReviewInput[];
 }
 
-function pad2(value: number): string {
-  return String(value).padStart(2, "0");
-}
-
-function formatCalendarDate(year: number, month: number, day: number): StudyDay {
-  return `${String(year).padStart(4, "0")}-${pad2(month)}-${pad2(day)}`;
-}
-
-function subtractOneCalendarDay(year: number, month: number, day: number): StudyDay {
-  const utc = new Date(Date.UTC(year, month - 1, day));
-  utc.setUTCDate(utc.getUTCDate() - 1);
-  return formatCalendarDate(utc.getUTCFullYear(), utc.getUTCMonth() + 1, utc.getUTCDate());
-}
-
 /**
  * Computes the canonical `YYYY-MM-DD` Study Day for `(nowMs, timezone, dayRolloverHour)`
- * using local calendar date arithmetic so DST spring-forward/fall-back transitions never drift.
+ * via `@openstudy/scheduler`'s `getStudyDay`, falling back to UTC on invalid timezone strings.
  */
 export function computeStudyDay(
   nowMs: number,
   timezone: string = DEFAULT_TIMEZONE,
   dayRolloverHour: number = DEFAULT_DAY_ROLLOVER_HOUR,
 ): StudyDay {
-  let formatter: Intl.DateTimeFormat;
   try {
-    formatter = new Intl.DateTimeFormat("en-US", {
-      timeZone: timezone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      hourCycle: "h23",
-    });
+    return getStudyDay(nowMs, { timezone, dayRolloverHour });
   } catch {
-    formatter = new Intl.DateTimeFormat("en-US", {
-      timeZone: DEFAULT_TIMEZONE,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      hourCycle: "h23",
-    });
+    return getStudyDay(nowMs, { timezone: DEFAULT_TIMEZONE, dayRolloverHour });
   }
-
-  const parts = formatter.formatToParts(new Date(nowMs));
-  const year = Number(parts.find((part) => part.type === "year")?.value ?? "1970");
-  const month = Number(parts.find((part) => part.type === "month")?.value ?? "01");
-  const day = Number(parts.find((part) => part.type === "day")?.value ?? "01");
-  const rawHour = Number(parts.find((part) => part.type === "hour")?.value ?? "0");
-  const hour = rawHour === 24 ? 0 : rawHour;
-
-  if (hour < dayRolloverHour) {
-    return subtractOneCalendarDay(year, month, day);
-  }
-  return formatCalendarDate(year, month, day);
 }
 
-interface RawDeckBucket {
-  totalCards: number;
-  newCards: number;
-  intradayLearn: number;
-  interdayLearn: number;
-  dueReviews: number;
-}
+function summarizeDailyUsageByDeckId(
+  reviewsToday: readonly DeckCountReviewInput[],
+): Map<string, DeckDailyUsage> {
+  const usage = new Map<string, { newCount: number; reviewCount: number }>();
 
-interface EffectiveDeckLimit {
-  readonly remainingNew: number;
-  readonly remainingReviews: number;
-  readonly newCardsIgnoreReviewLimit: boolean;
-}
+  for (const rev of reviewsToday) {
+    if (rev.undoneAt !== null || rev.deckId === null) {
+      continue;
+    }
+    if (rev.kind === "cram" || rev.kind === "manual" || rev.kind === "rescheduled") {
+      continue;
+    }
 
-interface BottomUpSubtree {
-  readonly totalCards: number;
-  readonly intradayLearn: number;
-  readonly availInterdayLearn: number;
-  readonly availReview: number;
-  readonly availNew: number;
-}
+    let entry = usage.get(rev.deckId);
+    if (!entry) {
+      entry = { newCount: 0, reviewCount: 0 };
+      usage.set(rev.deckId, entry);
+    }
 
-function resolveEffectiveDeckLimits(
-  deck: Deck,
-  preset: DeckPresetConfig,
-  studyDay: StudyDay,
-  newDoneToday: number,
-  reviewsDoneToday: number,
-): EffectiveDeckLimit {
-  let newPerDay = preset.newPerDay;
-  let reviewsPerDay = preset.reviewsPerDay;
+    const isInterdayLearn =
+      rev.isInterdayLearn === true ||
+      (rev.stateBeforeScheduling ? isInterdayLearningCard(rev.stateBeforeScheduling) : false);
 
-  const dailyOverride = deck.overrides?.dailyLimits;
-  if (dailyOverride) {
-    const overrideApplies =
-      dailyOverride.studyDay === undefined ||
-      dailyOverride.studyDay === null ||
-      dailyOverride.studyDay === studyDay;
-    if (overrideApplies) {
-      if (typeof dailyOverride.newPerDay === "number" && dailyOverride.newPerDay >= 0) {
-        newPerDay = dailyOverride.newPerDay;
-      }
-      if (typeof dailyOverride.reviewsPerDay === "number" && dailyOverride.reviewsPerDay >= 0) {
-        reviewsPerDay = dailyOverride.reviewsPerDay;
-      }
+    if (rev.cardStateBefore === "new") {
+      entry.newCount += 1;
+    } else if (rev.cardStateBefore === "review" || isInterdayLearn) {
+      entry.reviewCount += 1;
     }
   }
 
-  return {
-    remainingNew: Math.max(0, newPerDay - newDoneToday),
-    remainingReviews: Math.max(0, reviewsPerDay - reviewsDoneToday),
-    newCardsIgnoreReviewLimit: preset.newCardsIgnoreReviewLimit,
-  };
+  return usage;
 }
 
-function isCardBuriedOnStudyDay(scheduling: SchedulingState, studyDay: StudyDay): boolean {
-  return scheduling.buriedUntilDay !== null && scheduling.buriedUntilDay >= studyDay;
+function computeSubtreeTotalCards(
+  activeDecks: readonly Deck[],
+  cards: readonly DeckCountCardInput[],
+): Map<string, number> {
+  const activeById = new Map(activeDecks.map((d) => [d.id, d]));
+  const childrenByParent = new Map<string | null, string[]>();
+  const directTotals = new Map<string, number>();
+
+  for (const deck of activeDecks) {
+    directTotals.set(deck.id, 0);
+    const parentId =
+      deck.parentDeckId !== null && activeById.has(deck.parentDeckId) ? deck.parentDeckId : null;
+    const list = childrenByParent.get(parentId);
+    if (list) {
+      list.push(deck.id);
+    } else {
+      childrenByParent.set(parentId, [deck.id]);
+    }
+  }
+
+  for (const card of cards) {
+    if (card.trashedAt !== null || !activeById.has(card.deckId)) {
+      continue;
+    }
+    directTotals.set(card.deckId, (directTotals.get(card.deckId) ?? 0) + 1);
+  }
+
+  const rollup = new Map<string, number>();
+  function visit(deckId: string): number {
+    const cached = rollup.get(deckId);
+    if (cached !== undefined) {
+      return cached;
+    }
+    let total = directTotals.get(deckId) ?? 0;
+    for (const childId of childrenByParent.get(deckId) ?? []) {
+      total += visit(childId);
+    }
+    rollup.set(deckId, total);
+    return total;
+  }
+
+  for (const deck of activeDecks) {
+    visit(deck.id);
+  }
+  return rollup;
 }
 
 /**
- * Computes rolled-up `New` / `Learn` / `Due` counts for every active Deck in a Collection
- * following Anki v3 "Limits Start From Top" semantics regardless of UI expand/collapse state.
- *
- * Pure helper over `@openstudy/domain` types so `@openstudy/scheduler` (#37/#40) can share
- * or replace the rollup seam cleanly.
+ * Computes rolled-up `New` / `Learn` / `Due` / `totalCards` counts for every active Deck in a
+ * Collection by delegating directly to `@openstudy/scheduler`'s `computeDeckSubtreeCounts`,
+ * guaranteeing exact parity with `buildStudyQueue` across DST, learn-ahead, buried siblings,
+ * daily usage, Deck overrides, and Anki v3 "Limits Start From Top".
  */
 export function computeDeckTreeCounts(
   input: ComputeDeckTreeCountsInput,
 ): Map<string, DeckRollupCounts> {
-  const { studyDay, presetsById, cards, reviewsToday } = input;
+  const studyDayContext: StudyDayContext = input.studyDayContext ?? {
+    timezone: DEFAULT_TIMEZONE,
+    dayRolloverHour: DEFAULT_DAY_ROLLOVER_HOUR,
+  };
+  const now = input.now ?? getStudyDayStartAt(input.studyDay, studyDayContext) + 60_000;
+
   const activeDecks = input.decks.filter((deck) => deck.trashedAt === null);
-  const decksById = new Map<string, Deck>(activeDecks.map((deck) => [deck.id, deck]));
 
-  const childrenByParent = new Map<string | null, Deck[]>();
+  // Ensure every referenced preset ID resolves even if a fallback preset config is needed
+  const presetsList: SchedulerPresetInput[] = [];
+  const seenPresetIds = new Set<string>();
+  for (const [id, config] of input.presetsById.entries()) {
+    presetsList.push({ id, config });
+    seenPresetIds.add(id);
+  }
   for (const deck of activeDecks) {
-    const effectiveParentId =
-      deck.parentDeckId !== null && decksById.has(deck.parentDeckId) ? deck.parentDeckId : null;
-    const list = childrenByParent.get(effectiveParentId);
-    if (list) {
-      list.push(deck);
-    } else {
-      childrenByParent.set(effectiveParentId, [deck]);
+    if (!seenPresetIds.has(deck.presetId)) {
+      presetsList.push({ id: deck.presetId, config: DEFAULT_DECK_PRESET_CONFIG });
+      seenPresetIds.add(deck.presetId);
     }
   }
 
-  // 1. Bucket own Cards per active Deck
-  const rawByDeckId = new Map<string, RawDeckBucket>();
-  for (const deck of activeDecks) {
-    rawByDeckId.set(deck.id, {
-      totalCards: 0,
-      newCards: 0,
-      intradayLearn: 0,
-      interdayLearn: 0,
-      dueReviews: 0,
-    });
-  }
+  const schedulerCards: SchedulerCardInput[] = input.cards.map((card) => ({
+    id: card.id,
+    noteId: card.noteId ?? `note-${card.id}`,
+    deckId: card.deckId,
+    scheduling: card.scheduling,
+    trashedAt: card.trashedAt,
+  }));
 
-  for (const card of cards) {
-    if (card.trashedAt !== null) {
-      continue;
-    }
-    const bucket = rawByDeckId.get(card.deckId);
-    if (!bucket) {
-      continue;
-    }
-    bucket.totalCards += 1;
+  const dailyUsageByDeckId = summarizeDailyUsageByDeckId(input.reviewsToday);
 
-    const sched = card.scheduling;
-    if (
-      sched.suspended ||
-      sched.filteredDeckId !== null ||
-      isCardBuriedOnStudyDay(sched, studyDay)
-    ) {
-      continue;
-    }
+  const schedulerCounts = computeDeckSubtreeCounts({
+    decks: activeDecks,
+    presets: presetsList,
+    cards: schedulerCards,
+    now,
+    studyDayContext,
+    dailyUsageByDeckId,
+  });
 
-    if (sched.state === "new") {
-      bucket.newCards += 1;
-    } else if (sched.state === "learning" || sched.state === "relearning") {
-      if (sched.dueDay === null) {
-        bucket.intradayLearn += 1;
-      } else if (sched.dueDay <= studyDay) {
-        bucket.interdayLearn += 1;
-      }
-    } else if (sched.state === "review") {
-      if (sched.dueDay !== null && sched.dueDay <= studyDay) {
-        bucket.dueReviews += 1;
-      }
-    }
-  }
-
-  // 2. Roll up today's non-undone reviews across Home Deck + all ancestor Decks
-  const newDoneByDeckId = new Map<string, number>();
-  const reviewsDoneByDeckId = new Map<string, number>();
-
-  for (const review of reviewsToday) {
-    if (review.undoneAt !== null || review.deckId === null || !decksById.has(review.deckId)) {
-      continue;
-    }
-    const isNewIntro = review.kind === "learn" && review.cardStateBefore === "new";
-    const isReviewCounted = review.kind === "review" || review.isInterdayLearn === true;
-    if (!isNewIntro && !isReviewCounted) {
-      continue;
-    }
-
-    const affectedIds = [review.deckId, ...getDeckAncestorIds(review.deckId, decksById)];
-    for (const id of affectedIds) {
-      if (isNewIntro) {
-        newDoneByDeckId.set(id, (newDoneByDeckId.get(id) ?? 0) + 1);
-      }
-      if (isReviewCounted) {
-        reviewsDoneByDeckId.set(id, (reviewsDoneByDeckId.get(id) ?? 0) + 1);
-      }
-    }
-  }
-
-  // 3. Resolve effective daily remaining limits per Deck
-  const limitsByDeckId = new Map<string, EffectiveDeckLimit>();
-  for (const deck of activeDecks) {
-    const preset = presetsById.get(deck.presetId) ?? DEFAULT_DECK_PRESET_CONFIG;
-    limitsByDeckId.set(
-      deck.id,
-      resolveEffectiveDeckLimits(
-        deck,
-        preset,
-        studyDay,
-        newDoneByDeckId.get(deck.id) ?? 0,
-        reviewsDoneByDeckId.get(deck.id) ?? 0,
-      ),
-    );
-  }
-
-  // 4. Bottom-up pass: compute each Deck's own-limit-bounded subtree availability
-  const bottomUpByDeckId = new Map<string, BottomUpSubtree>();
-
-  function computeBottomUp(deckId: string): BottomUpSubtree {
-    const existing = bottomUpByDeckId.get(deckId);
-    if (existing) {
-      return existing;
-    }
-
-    const bucket = rawByDeckId.get(deckId) ?? {
-      totalCards: 0,
-      newCards: 0,
-      intradayLearn: 0,
-      interdayLearn: 0,
-      dueReviews: 0,
-    };
-    const limit = limitsByDeckId.get(deckId) ?? {
-      remainingNew: DEFAULT_DECK_PRESET_CONFIG.newPerDay,
-      remainingReviews: DEFAULT_DECK_PRESET_CONFIG.reviewsPerDay,
-      newCardsIgnoreReviewLimit: DEFAULT_DECK_PRESET_CONFIG.newCardsIgnoreReviewLimit,
-    };
-
-    let totalCards = bucket.totalCards;
-    let intradayLearn = bucket.intradayLearn;
-    let sumInterdayLearn = bucket.interdayLearn;
-    let sumReview = bucket.dueReviews;
-    let sumNew = bucket.newCards;
-
-    for (const child of childrenByParent.get(deckId) ?? []) {
-      const childSub = computeBottomUp(child.id);
-      totalCards += childSub.totalCards;
-      intradayLearn += childSub.intradayLearn;
-      sumInterdayLearn += childSub.availInterdayLearn;
-      sumReview += childSub.availReview;
-      sumNew += childSub.availNew;
-    }
-
-    const availInterdayLearn = Math.min(limit.remainingReviews, sumInterdayLearn);
-    const reviewSlotsAfterInterday = Math.max(0, limit.remainingReviews - availInterdayLearn);
-    const availReview = Math.min(reviewSlotsAfterInterday, sumReview);
-
-    const newCap = limit.newCardsIgnoreReviewLimit
-      ? limit.remainingNew
-      : Math.min(
-          limit.remainingNew,
-          Math.max(0, limit.remainingReviews - availInterdayLearn - availReview),
-        );
-    const availNew = Math.min(newCap, sumNew);
-
-    const result: BottomUpSubtree = {
-      totalCards,
-      intradayLearn,
-      availInterdayLearn,
-      availReview,
-      availNew,
-    };
-    bottomUpByDeckId.set(deckId, result);
-    return result;
-  }
-
-  for (const rootDeck of childrenByParent.get(null) ?? []) {
-    computeBottomUp(rootDeck.id);
-  }
-
-  // 5. Top-down pass ("Limits Start From Top"): clamp every Deck by ancestor remaining limits
+  const totalCardsByDeckId = computeSubtreeTotalCards(activeDecks, input.cards);
   const result = new Map<string, DeckRollupCounts>();
 
-  function computeTopDown(
-    deckId: string,
-    ancestorReviewCap: number,
-    ancestorNewCap: number,
-    ancestorEnforcesReviewLimitOnNew: boolean,
-  ): void {
-    const sub = bottomUpByDeckId.get(deckId);
-    const limit = limitsByDeckId.get(deckId);
-    if (!sub || !limit) {
-      return;
-    }
-
-    const effectiveReviewCap = Math.min(ancestorReviewCap, limit.remainingReviews);
-    const effectiveNewCap = Math.min(ancestorNewCap, limit.remainingNew);
-    const enforcesReviewLimitOnNew =
-      ancestorEnforcesReviewLimitOnNew || !limit.newCardsIgnoreReviewLimit;
-
-    const cappedInterdayLearn = Math.min(sub.availInterdayLearn, effectiveReviewCap);
-    const remainingReviewAfterInterday = Math.max(0, effectiveReviewCap - cappedInterdayLearn);
-    const dueCount = Math.min(sub.availReview, remainingReviewAfterInterday);
-    const learnCount = sub.intradayLearn + cappedInterdayLearn;
-
-    const finalNewCap = enforcesReviewLimitOnNew
-      ? Math.min(effectiveNewCap, Math.max(0, effectiveReviewCap - cappedInterdayLearn - dueCount))
-      : effectiveNewCap;
-    const newCount = Math.min(sub.availNew, finalNewCap);
-
-    result.set(deckId, {
-      newCount,
-      learnCount,
-      dueCount,
-      totalCards: sub.totalCards,
+  for (const deck of activeDecks) {
+    const sc = schedulerCounts.get(deck.id) ?? {
+      newCount: 0,
+      learnCount: 0,
+      dueCount: 0,
+      totalDue: 0,
+    };
+    result.set(deck.id, {
+      newCount: sc.newCount,
+      learnCount: sc.learnCount,
+      dueCount: sc.dueCount,
+      totalCards: totalCardsByDeckId.get(deck.id) ?? 0,
     });
-
-    for (const child of childrenByParent.get(deckId) ?? []) {
-      computeTopDown(child.id, effectiveReviewCap, effectiveNewCap, enforcesReviewLimitOnNew);
-    }
-  }
-
-  for (const rootDeck of childrenByParent.get(null) ?? []) {
-    computeTopDown(rootDeck.id, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, false);
   }
 
   return result;

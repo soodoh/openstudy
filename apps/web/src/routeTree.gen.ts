@@ -40,11 +40,17 @@ import { Route as ApiCollectionDecksRouteImport } from './routes/api/collection/
 import { Route as ApiCollectionNotesRouteImport } from './routes/api/collection/notes'
 import { Route as ApiCollectionOverviewRouteImport } from './routes/api/collection/overview'
 import { Route as ApiInvitationsTokenRouteImport } from './routes/api/invitations.$token'
+import { Route as ApiStudyActionRouteImport } from './routes/api/study/action'
+import { Route as ApiStudyRateRouteImport } from './routes/api/study/rate'
+import { Route as ApiStudyRevealRouteImport } from './routes/api/study/reveal'
+import { Route as ApiStudySessionRouteImport } from './routes/api/study/session'
+import { Route as ApiStudyUndoRouteImport } from './routes/api/study/undo'
 import { Route as ApiCollectionDecksDeckIdRouteImport } from './routes/api/collection/decks.$deckId'
 import { Route as ApiCollectionNotesDuplicateCheckRouteImport } from './routes/api/collection/notes.duplicate-check'
 import { Route as ApiAdminInvitationsInvitationIdRevokeRouteImport } from './routes/api/admin/invitations.$invitationId.revoke'
 import { Route as ApiAdminUsersUserIdRoleRouteImport } from './routes/api/admin/users.$userId.role'
 import { Route as ApiAdminUsersUserIdStatusRouteImport } from './routes/api/admin/users.$userId.status'
+import { Route as ApiStudyCardsCardIdInfoRouteImport } from './routes/api/study/cards.$cardId.info'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -201,6 +207,31 @@ const ApiInvitationsTokenRoute = ApiInvitationsTokenRouteImport.update({
   path: '/$token',
   getParentRoute: () => ApiInvitationsRoute,
 } as any)
+const ApiStudyActionRoute = ApiStudyActionRouteImport.update({
+  id: '/api/study/action',
+  path: '/api/study/action',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiStudyRateRoute = ApiStudyRateRouteImport.update({
+  id: '/api/study/rate',
+  path: '/api/study/rate',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiStudyRevealRoute = ApiStudyRevealRouteImport.update({
+  id: '/api/study/reveal',
+  path: '/api/study/reveal',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiStudySessionRoute = ApiStudySessionRouteImport.update({
+  id: '/api/study/session',
+  path: '/api/study/session',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiStudyUndoRoute = ApiStudyUndoRouteImport.update({
+  id: '/api/study/undo',
+  path: '/api/study/undo',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiCollectionDecksDeckIdRoute =
   ApiCollectionDecksDeckIdRouteImport.update({
     id: '/$deckId',
@@ -230,6 +261,11 @@ const ApiAdminUsersUserIdStatusRoute =
     path: '/$userId/status',
     getParentRoute: () => ApiAdminUsersRoute,
   } as any)
+const ApiStudyCardsCardIdInfoRoute = ApiStudyCardsCardIdInfoRouteImport.update({
+  id: '/api/study/cards/$cardId/info',
+  path: '/api/study/cards/$cardId/info',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -263,11 +299,17 @@ export interface FileRoutesByFullPath {
   '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
+  '/api/study/action': typeof ApiStudyActionRoute
+  '/api/study/rate': typeof ApiStudyRateRoute
+  '/api/study/reveal': typeof ApiStudyRevealRoute
+  '/api/study/session': typeof ApiStudySessionRoute
+  '/api/study/undo': typeof ApiStudyUndoRoute
   '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRoute
   '/api/collection/notes/duplicate-check': typeof ApiCollectionNotesDuplicateCheckRoute
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
   '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
   '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
+  '/api/study/cards/$cardId/info': typeof ApiStudyCardsCardIdInfoRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -300,11 +342,17 @@ export interface FileRoutesByTo {
   '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
+  '/api/study/action': typeof ApiStudyActionRoute
+  '/api/study/rate': typeof ApiStudyRateRoute
+  '/api/study/reveal': typeof ApiStudyRevealRoute
+  '/api/study/session': typeof ApiStudySessionRoute
+  '/api/study/undo': typeof ApiStudyUndoRoute
   '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRoute
   '/api/collection/notes/duplicate-check': typeof ApiCollectionNotesDuplicateCheckRoute
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
   '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
   '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
+  '/api/study/cards/$cardId/info': typeof ApiStudyCardsCardIdInfoRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -339,11 +387,17 @@ export interface FileRoutesById {
   '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
+  '/api/study/action': typeof ApiStudyActionRoute
+  '/api/study/rate': typeof ApiStudyRateRoute
+  '/api/study/reveal': typeof ApiStudyRevealRoute
+  '/api/study/session': typeof ApiStudySessionRoute
+  '/api/study/undo': typeof ApiStudyUndoRoute
   '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRoute
   '/api/collection/notes/duplicate-check': typeof ApiCollectionNotesDuplicateCheckRoute
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
   '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
   '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
+  '/api/study/cards/$cardId/info': typeof ApiStudyCardsCardIdInfoRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -379,11 +433,17 @@ export interface FileRouteTypes {
     | '/api/collection/notes'
     | '/api/collection/overview'
     | '/api/invitations/$token'
+    | '/api/study/action'
+    | '/api/study/rate'
+    | '/api/study/reveal'
+    | '/api/study/session'
+    | '/api/study/undo'
     | '/api/collection/decks/$deckId'
     | '/api/collection/notes/duplicate-check'
     | '/api/admin/invitations/$invitationId/revoke'
     | '/api/admin/users/$userId/role'
     | '/api/admin/users/$userId/status'
+    | '/api/study/cards/$cardId/info'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -416,11 +476,17 @@ export interface FileRouteTypes {
     | '/api/collection/notes'
     | '/api/collection/overview'
     | '/api/invitations/$token'
+    | '/api/study/action'
+    | '/api/study/rate'
+    | '/api/study/reveal'
+    | '/api/study/session'
+    | '/api/study/undo'
     | '/api/collection/decks/$deckId'
     | '/api/collection/notes/duplicate-check'
     | '/api/admin/invitations/$invitationId/revoke'
     | '/api/admin/users/$userId/role'
     | '/api/admin/users/$userId/status'
+    | '/api/study/cards/$cardId/info'
   id:
     | '__root__'
     | '/'
@@ -454,11 +520,17 @@ export interface FileRouteTypes {
     | '/api/collection/notes'
     | '/api/collection/overview'
     | '/api/invitations/$token'
+    | '/api/study/action'
+    | '/api/study/rate'
+    | '/api/study/reveal'
+    | '/api/study/session'
+    | '/api/study/undo'
     | '/api/collection/decks/$deckId'
     | '/api/collection/notes/duplicate-check'
     | '/api/admin/invitations/$invitationId/revoke'
     | '/api/admin/users/$userId/role'
     | '/api/admin/users/$userId/status'
+    | '/api/study/cards/$cardId/info'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -479,6 +551,12 @@ export interface RootRouteChildren {
   ApiCollectionDecksRoute: typeof ApiCollectionDecksRouteWithChildren
   ApiCollectionNotesRoute: typeof ApiCollectionNotesRouteWithChildren
   ApiCollectionOverviewRoute: typeof ApiCollectionOverviewRoute
+  ApiStudyActionRoute: typeof ApiStudyActionRoute
+  ApiStudyRateRoute: typeof ApiStudyRateRoute
+  ApiStudyRevealRoute: typeof ApiStudyRevealRoute
+  ApiStudySessionRoute: typeof ApiStudySessionRoute
+  ApiStudyUndoRoute: typeof ApiStudyUndoRoute
+  ApiStudyCardsCardIdInfoRoute: typeof ApiStudyCardsCardIdInfoRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -700,6 +778,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiInvitationsTokenRouteImport
       parentRoute: typeof ApiInvitationsRoute
     }
+    '/api/study/action': {
+      id: '/api/study/action'
+      path: '/api/study/action'
+      fullPath: '/api/study/action'
+      preLoaderRoute: typeof ApiStudyActionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/study/rate': {
+      id: '/api/study/rate'
+      path: '/api/study/rate'
+      fullPath: '/api/study/rate'
+      preLoaderRoute: typeof ApiStudyRateRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/study/reveal': {
+      id: '/api/study/reveal'
+      path: '/api/study/reveal'
+      fullPath: '/api/study/reveal'
+      preLoaderRoute: typeof ApiStudyRevealRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/study/session': {
+      id: '/api/study/session'
+      path: '/api/study/session'
+      fullPath: '/api/study/session'
+      preLoaderRoute: typeof ApiStudySessionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/study/undo': {
+      id: '/api/study/undo'
+      path: '/api/study/undo'
+      fullPath: '/api/study/undo'
+      preLoaderRoute: typeof ApiStudyUndoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/collection/decks/$deckId': {
       id: '/api/collection/decks/$deckId'
       path: '/$deckId'
@@ -734,6 +847,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/admin/users/$userId/status'
       preLoaderRoute: typeof ApiAdminUsersUserIdStatusRouteImport
       parentRoute: typeof ApiAdminUsersRoute
+    }
+    '/api/study/cards/$cardId/info': {
+      id: '/api/study/cards/$cardId/info'
+      path: '/api/study/cards/$cardId/info'
+      fullPath: '/api/study/cards/$cardId/info'
+      preLoaderRoute: typeof ApiStudyCardsCardIdInfoRouteImport
+      parentRoute: typeof rootRouteImport
     }
   }
 }
@@ -850,6 +970,12 @@ const rootRouteChildren: RootRouteChildren = {
   ApiCollectionDecksRoute: ApiCollectionDecksRouteWithChildren,
   ApiCollectionNotesRoute: ApiCollectionNotesRouteWithChildren,
   ApiCollectionOverviewRoute: ApiCollectionOverviewRoute,
+  ApiStudyActionRoute: ApiStudyActionRoute,
+  ApiStudyRateRoute: ApiStudyRateRoute,
+  ApiStudyRevealRoute: ApiStudyRevealRoute,
+  ApiStudySessionRoute: ApiStudySessionRoute,
+  ApiStudyUndoRoute: ApiStudyUndoRoute,
+  ApiStudyCardsCardIdInfoRoute: ApiStudyCardsCardIdInfoRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

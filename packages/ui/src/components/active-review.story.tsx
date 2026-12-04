@@ -1,0 +1,320 @@
+import { gradeTypeInAnswer } from "@openstudy/card-runtime";
+import { createInitialSchedulingState, type ReviewRating } from "@openstudy/domain";
+import { useState } from "react";
+import {
+  ActiveReview,
+  type ActiveReviewCardAction,
+  type ActiveReviewCardFront,
+  type ActiveReviewRatingPreviews,
+  type ActiveReviewRevealState,
+  type ActiveReviewStatus,
+  type ActiveReviewToast,
+  type ActiveReviewUndoSummary,
+} from "./active-review";
+import type { CardInfoDetails } from "./card-info-dialog";
+import { ThemeProvider } from "./theme-provider";
+
+const SAMPLE_PREVIEWS: ActiveReviewRatingPreviews = {
+  1: {
+    rating: 1,
+    label: "1m",
+    intervalKind: "intraday",
+    delayMs: 60_000,
+    intervalDays: null,
+    dueAt: Date.now() + 60_000,
+    dueDay: null,
+  },
+  2: {
+    rating: 2,
+    label: "6m",
+    intervalKind: "intraday",
+    delayMs: 330_000,
+    intervalDays: null,
+    dueAt: Date.now() + 330_000,
+    dueDay: null,
+  },
+  3: {
+    rating: 3,
+    label: "10m",
+    intervalKind: "intraday",
+    delayMs: 600_000,
+    intervalDays: null,
+    dueAt: Date.now() + 600_000,
+    dueDay: null,
+  },
+  4: {
+    rating: 4,
+    label: "4d",
+    intervalKind: "interday",
+    delayMs: null,
+    intervalDays: 4,
+    dueAt: null,
+    dueDay: "2026-06-19",
+  },
+};
+
+const TYPE_IN_CARD: ActiveReviewCardFront = {
+  cardId: "card-type-1",
+  noteId: "note-type-1",
+  homeDeckPath: "Languages::French",
+  noteTypeName: "Basic (type in the answer)",
+  templateName: "Card 1",
+  seed: "card-type-1:0",
+  frontHtml:
+    '<div class="prompt">Capital of France</div><div class="openstudy-type-box"><input id="typeans" type="text" data-openstudy-type-input autocomplete="off" /></div>',
+  css: ".prompt { font-size: 22px; font-weight: 600; }",
+  hasTypeIn: true,
+  maxAnswerSeconds: 60,
+};
+
+const BASIC_CARD: ActiveReviewCardFront = {
+  cardId: "card-basic-2",
+  noteId: "note-basic-2",
+  homeDeckPath: "Languages::French",
+  noteTypeName: "Basic",
+  templateName: "Card 1",
+  seed: "card-basic-2:0",
+  frontHtml: '<div class="prompt">Capital of Japan</div>',
+  css: ".prompt { font-size: 22px; font-weight: 600; }",
+  hasTypeIn: false,
+  maxAnswerSeconds: 60,
+};
+
+const SAMPLE_CARD_INFO: CardInfoDetails = {
+  cardId: "card-basic-2",
+  noteId: "note-basic-2",
+  homeDeckPath: "Languages::French",
+  noteTypeName: "Basic",
+  templateName: "Card 1",
+  tags: ["geo::asia", "leech"],
+  scheduling: {
+    ...createInitialSchedulingState(1),
+    state: "review",
+    dueDay: "2026-06-15",
+    stability: 12.4,
+    difficulty: 5.3,
+    reps: 6,
+    lapses: 2,
+    scheduledDays: 10,
+    lastReviewStudyDay: "2026-06-05",
+  },
+  retrievability: 0.91,
+  createdAt: Date.UTC(2026, 4, 1, 10, 0, 0),
+  reviews: [
+    {
+      id: "rev-2",
+      reviewedAt: Date.UTC(2026, 5, 15, 10, 5, 0),
+      studyDay: "2026-06-15",
+      kind: "review",
+      rating: 3,
+      durationMs: 3200,
+      cardStateBefore: "review",
+      scheduledDaysBefore: 10,
+      elapsedDays: 10,
+      undoneAt: null,
+      attemptId: "att-1",
+    },
+    {
+      id: "rev-1",
+      reviewedAt: Date.UTC(2026, 5, 15, 10, 4, 0),
+      studyDay: "2026-06-15",
+      kind: "manual",
+      rating: 1,
+      durationMs: 5400,
+      cardStateBefore: "review",
+      scheduledDaysBefore: 10,
+      elapsedDays: 10,
+      undoneAt: Date.UTC(2026, 5, 15, 10, 4, 30),
+      attemptId: null,
+    },
+  ],
+};
+
+export function InteractiveStudyFlow() {
+  const [queueIndex, setQueueIndex] = useState(0);
+  const [reveal, setReveal] = useState<ActiveReviewRevealState | null>(null);
+  const [undoStack, setUndoStack] = useState<
+    Array<ActiveReviewUndoSummary & { readonly prevIndex: number }>
+  >([]);
+  const [toast, setToast] = useState<ActiveReviewToast | null>(null);
+  const [cardInfoOpen, setCardInfoOpen] = useState(false);
+  const [lastActionLog, setLastActionLog] = useState<string>("idle");
+  const [exited, setExited] = useState(false);
+
+  const cards = [TYPE_IN_CARD, BASIC_CARD];
+  const activeCard = queueIndex < cards.length ? (cards[queueIndex] ?? null) : null;
+  const status: ActiveReviewStatus = activeCard ? "active" : "caught_up";
+
+  const handleReveal = ({
+    cardId,
+    submittedAnswer,
+  }: {
+    readonly cardId: string;
+    readonly submittedAnswer?: string;
+  }) => {
+    if (cardId === TYPE_IN_CARD.cardId) {
+      const graded = gradeTypeInAnswer(
+        {
+          fieldName: "Back",
+          expectedAnswer: "Paris",
+          ignoreCase: false,
+          ignoreCombining: false,
+        },
+        submittedAnswer ?? "",
+      );
+      setReveal({
+        cardId,
+        backHtml: `<div class="prompt">Capital of France</div><hr id="answer"><div class="openstudy-type-result">${graded.diffHtml}</div><div class="answer">Paris</div>`,
+        backCss: TYPE_IN_CARD.css,
+        attemptId: "att-demo-1",
+        gradingResult: graded.gradingResult,
+        ratingPreviews: SAMPLE_PREVIEWS,
+      });
+      setLastActionLog(`revealed:${cardId}:${graded.gradingResult.passed ? "pass" : "diff"}`);
+    } else {
+      setReveal({
+        cardId,
+        backHtml: '<div class="prompt">Capital of Japan</div><hr id="answer"><div>Tokyo</div>',
+        backCss: BASIC_CARD.css,
+        attemptId: null,
+        gradingResult: null,
+        ratingPreviews: SAMPLE_PREVIEWS,
+      });
+      setLastActionLog(`revealed:${cardId}`);
+    }
+  };
+
+  const handleRate = ({
+    cardId,
+    rating,
+  }: {
+    readonly cardId: string;
+    readonly rating: ReviewRating;
+  }) => {
+    const labelMap: Record<ReviewRating, string> = {
+      1: "Again",
+      2: "Hard",
+      3: "Good",
+      4: "Easy",
+    };
+    const prevIndex = queueIndex;
+    setUndoStack((prev) => [
+      ...prev,
+      { id: `u-${prev.length + 1}`, label: `Undo rating (${labelMap[rating]})`, prevIndex },
+    ]);
+    setReveal(null);
+    setQueueIndex((idx) => idx + 1);
+    setLastActionLog(`rated:${cardId}:${rating}`);
+    if (rating === 1) {
+      setToast({
+        id: `leech-${Date.now()}`,
+        message: "Card tagged as Leech and suspended.",
+        tone: "warning",
+        canUndo: true,
+      });
+    } else {
+      setToast(null);
+    }
+  };
+
+  const handleAction = (action: ActiveReviewCardAction) => {
+    const prevIndex = queueIndex;
+    setUndoStack((prev) => [
+      ...prev,
+      { id: `u-${prev.length + 1}`, label: `Undo ${action}`, prevIndex },
+    ]);
+    setReveal(null);
+    setQueueIndex((idx) => idx + 1);
+    setLastActionLog(`action:${action}`);
+    setToast({
+      id: `act-${Date.now()}`,
+      message: `Applied ${action}.`,
+      tone: "info",
+      canUndo: true,
+    });
+  };
+
+  const handleUndo = () => {
+    const top = undoStack[undoStack.length - 1];
+    if (!top) return;
+    setUndoStack((prev) => prev.slice(0, -1));
+    setQueueIndex(top.prevIndex);
+    setReveal(null);
+    setToast(null);
+    setLastActionLog(`undone:${top.label}`);
+  };
+
+  return (
+    <ThemeProvider>
+      <div>
+        <span className="sr-only" data-testid="story-action-log">
+          {exited ? "exited" : lastActionLog}
+        </span>
+        <ActiveReview
+          deckName="French"
+          deckPath="Languages::French"
+          status={status}
+          counts={{
+            newCount: Math.max(0, cards.length - queueIndex),
+            learnCount: 0,
+            dueCount: 0,
+            totalDue: Math.max(0, cards.length - queueIndex),
+          }}
+          totalCardsInDeck={cards.length}
+          card={activeCard}
+          reveal={reveal}
+          nextWaitingLearningDueAt={null}
+          waitingLearningCount={0}
+          undoStack={undoStack}
+          toast={toast}
+          cardInfoOpen={cardInfoOpen}
+          cardInfo={SAMPLE_CARD_INFO}
+          onExit={() => setExited(true)}
+          onReveal={handleReveal}
+          onRate={handleRate}
+          onCardAction={handleAction}
+          onUndo={handleUndo}
+          onStudyEarly={() => {}}
+          onOpenCardInfo={() => setCardInfoOpen(true)}
+          onCloseCardInfo={() => setCardInfoOpen(false)}
+          onDismissToast={() => setToast(null)}
+        />
+      </div>
+    </ThemeProvider>
+  );
+}
+
+export function WaitingLearningScreen() {
+  const [earlyStarted, setEarlyStarted] = useState(false);
+
+  return (
+    <ThemeProvider>
+      <ActiveReview
+        deckName="Japanese"
+        deckPath="Languages::Japanese"
+        status={earlyStarted ? "active" : "waiting_learning"}
+        counts={{
+          newCount: 0,
+          learnCount: earlyStarted ? 1 : 0,
+          dueCount: 0,
+          totalDue: earlyStarted ? 1 : 0,
+        }}
+        totalCardsInDeck={1}
+        card={earlyStarted ? BASIC_CARD : null}
+        reveal={null}
+        nextWaitingLearningDueAt={Date.now() + 25 * 60_000}
+        waitingLearningCount={1}
+        studyEarly={earlyStarted}
+        undoStack={[]}
+        onExit={() => {}}
+        onReveal={() => {}}
+        onRate={() => {}}
+        onCardAction={() => {}}
+        onUndo={() => {}}
+        onStudyEarly={() => setEarlyStarted(true)}
+        onOpenCardInfo={() => {}}
+        onCloseCardInfo={() => {}}
+      />
+    </ThemeProvider>
+  );
+}

@@ -83,3 +83,11 @@ export {
   resolveDataPaths,
   verifyLocalDataDirectory,
 } from "./storage";
+export {
+  type CardStudyDetail,
+  type CollectionStudySnapshot,
+  loadCardReviewHistory,
+  loadCardStudyDetail,
+  loadCollectionStudySnapshot,
+  loadReviewById,
+} from "./study-queries";

@@ -117,4 +117,23 @@ test.describe("Adaptive AppShell stories", () => {
       "page",
     );
   });
+
+  test("distractionFree hides desktop sidebar and mobile bottom tab bar while keeping main content accessible", async ({
+    mount,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const desktopStudy = await mount("components/app-shell/DistractionFreeStudy");
+    await expect(desktopStudy.locator('aside[aria-label="Navigation sidebar"]')).toHaveCount(0);
+    await expect(desktopStudy.getByRole("navigation", { name: "Mobile navigation" })).toHaveCount(
+      0,
+    );
+    await expect(desktopStudy.getByTestId("study-canvas")).toBeVisible();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileStudy = await mount("components/app-shell/DistractionFreeStudy");
+    await expect(mobileStudy.locator('aside[aria-label="Navigation sidebar"]')).toHaveCount(0);
+    await expect(mobileStudy.getByRole("navigation", { name: "Mobile navigation" })).toHaveCount(0);
+    await expect(mobileStudy.getByTestId("study-canvas")).toBeVisible();
+  });
 });

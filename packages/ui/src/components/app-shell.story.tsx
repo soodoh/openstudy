@@ -60,3 +60,13 @@ export function DesktopUser() {
 export function MobileDecks() {
   return <InteractiveShellStory user={ORDINARY_USER} initialPath="/app" />;
 }
+
+export function DistractionFreeStudy() {
+  return (
+    <ThemeProvider>
+      <AppShell user={ORDINARY_USER} activePath="/app/study" distractionFree={true}>
+        <div data-testid="study-canvas">Active Study Canvas</div>
+      </AppShell>
+    </ThemeProvider>
+  );
+}

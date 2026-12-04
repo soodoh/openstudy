@@ -543,6 +543,72 @@ describe("@openstudy/db idempotent domain command seam", () => {
       if (!secondUndo.ok) {
         expect(secondUndo.code).toBe("INVARIANT_VIOLATION");
       }
+
+      // Batch update scheduling updates multiple cards atomically (e.g. Bury Note / Suspend Note)
+      const batchRes = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-batch-bury",
+        collectionId: seed.collectionId,
+        command: {
+          type: "card.batch_update_scheduling",
+          payload: {
+            updates: [
+              {
+                id: "card-1",
+                scheduling: {
+                  ...createInitialSchedulingState(0),
+                  buriedUntilDay: "2026-04-20",
+                  buryKind: "manual",
+                },
+              },
+              {
+                id: "card-2",
+                scheduling: {
+                  ...createInitialSchedulingState(1),
+                  buriedUntilDay: "2026-04-20",
+                  buryKind: "manual",
+                },
+              },
+            ],
+          },
+        },
+      });
+      expect(batchRes.ok).toBe(true);
+      if (batchRes.ok) {
+        expect(batchRes.receipt.entityIds).toEqual(["card-1", "card-2"]);
+      }
+      expect(conn.db.select().from(cards).where(eq(cards.id, "card-1")).get()?.buriedUntilDay).toBe(
+        "2026-04-20",
+      );
+      expect(conn.db.select().from(cards).where(eq(cards.id, "card-2")).get()?.buryKind).toBe(
+        "manual",
+      );
+
+      // Batch update rolls back atomically if any target Card is missing
+      const failedBatch = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-batch-fail",
+        collectionId: seed.collectionId,
+        command: {
+          type: "card.batch_update_scheduling",
+          payload: {
+            updates: [
+              {
+                id: "card-1",
+                scheduling: { ...createInitialSchedulingState(0), suspended: true },
+              },
+              {
+                id: "card-missing",
+                scheduling: { ...createInitialSchedulingState(1), suspended: true },
+              },
+            ],
+          },
+        },
+      });
+      expect(failedBatch.ok).toBe(false);
+      expect(conn.db.select().from(cards).where(eq(cards.id, "card-1")).get()?.suspended).toBe(
+        false,
+      );
     } finally {
       conn.close();
     }

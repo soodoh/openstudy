@@ -1,10 +1,29 @@
 export {
+  ActiveReview,
+  type ActiveReviewCardAction,
+  type ActiveReviewCardFront,
+  type ActiveReviewCounts,
+  type ActiveReviewProps,
+  type ActiveReviewRatingPreview,
+  type ActiveReviewRatingPreviews,
+  type ActiveReviewRevealState,
+  type ActiveReviewStatus,
+  type ActiveReviewToast,
+  type ActiveReviewUndoSummary,
+} from "./components/active-review";
+export {
   AppShell,
   type AppShellLinkProps,
   type AppShellProps,
   type AppShellUser,
 } from "./components/app-shell";
 export { Button, type ButtonProps, buttonVariants } from "./components/button";
+export {
+  type CardInfoDetails,
+  CardInfoDialog,
+  type CardInfoDialogProps,
+  type CardInfoReviewRow,
+} from "./components/card-info-dialog";
 export {
   CardStage,
   type CardStageAudioEvent,

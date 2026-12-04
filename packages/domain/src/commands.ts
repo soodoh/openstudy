@@ -167,6 +167,15 @@ export type DomainCommand =
       };
     }
   | {
+      readonly type: "card.batch_update_scheduling";
+      readonly payload: {
+        readonly updates: readonly {
+          readonly id: string;
+          readonly scheduling: SchedulingState;
+        }[];
+      };
+    }
+  | {
       readonly type: "attempt.create";
       readonly payload: {
         readonly id: string;

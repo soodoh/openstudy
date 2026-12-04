@@ -1,0 +1,107 @@
+import { expect, test } from "@playwright/test";
+
+test.describe("ActiveReview & CardInfoDialog browser stories", () => {
+  test("completes Type-in diff submission, FSRS rating buttons, keyboard shortcuts, Leech inline Undo, and Card Info modal", async ({
+    mount,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    const component = await mount("components/active-review/InteractiveStudyFlow");
+
+    // Top bar shows Deck path & remaining counts; elapsed timer is hidden by default
+    await expect(component.getByRole("heading", { name: "Languages::French" })).toBeVisible();
+    await expect(component.getByTestId("study-count-new")).toHaveText("2");
+    await expect(component.getByTestId("study-elapsed-timer")).toHaveCount(0);
+    await expect(component.getByTestId("study-undo-button")).toBeDisabled();
+
+    // Card 1 is Type-in: Submit Answer dock button + opaque iframe #typeans
+    const iframe = component.locator("iframe");
+    await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    const frame = component.frameLocator("iframe");
+    await expect(frame.locator("input#typeans")).toBeVisible();
+    await expect(component.getByRole("button", { name: "Submit Answer" })).toBeVisible();
+
+    // Type answer and submit via dock button -> colored diff & 4 FSRS rating buttons (>=48px tall)
+    await frame.locator("input#typeans").fill("Parix");
+    await component.getByRole("button", { name: "Submit Answer" }).click();
+
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect(frame.locator("code#typeans .typeGood").first()).toHaveText("Pari");
+    await expect(frame.locator("code#typeans .typeBad").first()).toHaveText("x");
+    await expect(frame.locator("code#typeans .typeMissed").last()).toHaveText("s");
+
+    for (const rating of [1, 2, 3, 4] as const) {
+      const btn = component.getByTestId(`rate-button-${rating}`);
+      await expect(btn).toBeVisible();
+      const box = await btn.boundingBox();
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(48);
+    }
+    await expect(component.getByTestId("rate-interval-4")).toHaveText("4d");
+
+    // Rate Again (1) -> triggers Leech warning alert toast with inline Undo button
+    await component.getByTestId("rate-button-1").click();
+    const leechToast = component.getByTestId("study-toast");
+    await expect(leechToast).toHaveAttribute("role", "alert");
+    await expect(leechToast).toContainText("Leech");
+    await expect(component.getByTestId("study-undo-button")).toHaveAttribute(
+      "title",
+      "Undo rating (Again)",
+    );
+
+    // Inline Undo restores Card 1 cleanly
+    await leechToast.getByRole("button", { name: "Undo" }).click();
+    await expect(component.getByTestId("study-count-new")).toHaveText("2");
+    await expect(component.getByRole("button", { name: "Submit Answer" })).toBeVisible();
+
+    // Rate Card 1 with Easy (4) via button -> advances to Card 2 (Basic)
+    await component.getByRole("button", { name: "Submit Answer" }).click();
+    await component.getByTestId("rate-button-4").click();
+    await expect(component.getByTestId("study-count-new")).toHaveText("1");
+    await expect(frame.locator("#qa")).toContainText("Capital of Japan");
+
+    // Opt-in timer can be toggled via overflow menu
+    await component.getByRole("button", { name: "Card actions" }).click();
+    await component.getByRole("menuitem", { name: "Show timer" }).click();
+    await expect(component.getByTestId("study-elapsed-timer")).toBeVisible();
+
+    // Open Card Info via "I" shortcut -> displays metadata, Scheduling State, and badged Review History
+    await page.keyboard.press("i");
+    const infoDialog = page.getByRole("dialog", { name: "Card Info" });
+    await expect(infoDialog).toBeVisible();
+    await expect(infoDialog.getByTestId("card-info-home-deck")).toHaveText("Languages::French");
+    await expect(infoDialog.getByTestId("card-info-note-type")).toHaveText("Basic");
+    await expect(infoDialog.getByTestId("card-info-template")).toHaveText("Card 1");
+    await expect(infoDialog.getByTestId("card-info-tags")).toContainText("geo::asia");
+    await expect(infoDialog.getByTestId("card-info-review-rows")).toContainText("Undone");
+    await expect(infoDialog.getByTestId("card-info-review-rows")).toContainText("Manual");
+    await expect(infoDialog.getByTestId("card-info-review-rows")).toContainText("Type-in");
+
+    // Close Card Info via Escape
+    await page.keyboard.press("Escape");
+    await expect(infoDialog).toHaveCount(0);
+
+    // Reveal Basic card via Space, then press Space again to rate Good (3) -> finishes Deck ("All caught up")
+    await page.keyboard.press("Space");
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await page.keyboard.press("Space");
+    await expect(component.getByText("All caught up")).toBeVisible();
+
+    // Undo from caught-up screen via Cmd/Ctrl+Z brings Card 2 back
+    await page.keyboard.press("Control+z");
+    await expect(component.getByRole("button", { name: "Show Answer" })).toBeVisible();
+  });
+
+  test("renders live learn-ahead waiting screen and transitions to early study on button click", async ({
+    mount,
+  }) => {
+    const component = await mount("components/active-review/WaitingLearningScreen");
+    await expect(component.getByTestId("study-waiting-learning")).toBeVisible();
+    await expect(component.getByTestId("waiting-countdown")).toContainText(/\d{2}:\d{2}/);
+
+    await component.getByRole("button", { name: "Study learning cards early" }).click();
+    await expect(component.getByTestId("study-waiting-learning")).toHaveCount(0);
+    await expect(component.getByRole("button", { name: "Show Answer" })).toBeVisible();
+    await expect(component.getByText("Studying learning cards early")).toBeVisible();
+  });
+});

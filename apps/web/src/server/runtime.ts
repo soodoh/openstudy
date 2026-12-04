@@ -38,17 +38,36 @@ import {
   type CreateInvitationResult,
   type CreateStandardNoteData,
   type CreateStandardNoteRequest,
+  type GetStudySessionOptions,
   type InstanceRuntimeHandle,
   type InvitationPreview,
   type MoveDeckRequest,
   type NoteDuplicateCheckResult,
+  type RateStudyCardData,
+  type RateStudyCardRequest,
   type ReadinessResult,
   type RedeemInvitationInput,
   type RenameDeckRequest,
+  type RevealStudyCardData,
+  type RevealStudyCardRequest,
   type RuntimeUserRole,
   registerGlobalInstanceRuntime,
+  type StudyCardActionData,
+  type StudyCardActionRequest,
+  type StudyCardInfoData,
+  type StudySessionData,
+  type UndoStudyActionData,
+  type UndoStudyActionRequest,
 } from "./runtime-registry";
 import type { MailSender } from "./smtp";
+import {
+  applyStudyCardAction,
+  getStudyCardInfo,
+  getStudySession,
+  rateStudyCard,
+  revealStudyCard,
+  undoStudyAction,
+} from "./study-service";
 
 type RuntimeState =
   | { readonly status: "starting" | "failed" | "closed" }
@@ -372,6 +391,82 @@ export function createInstanceRuntime(
       return executeDbCollectionCommand(state.database, envelope, {
         actorUserId: userId,
       });
+    },
+
+    async getStudySession(
+      userId: string,
+      options?: GetStudySessionOptions,
+    ): Promise<CollectionQueryResult<StudySessionData>> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return getStudySession(state.database, userId, options);
+    },
+
+    async revealStudyCard(
+      userId: string,
+      input: RevealStudyCardRequest,
+    ): Promise<CollectionQueryResult<RevealStudyCardData>> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return revealStudyCard(state.database, userId, input);
+    },
+
+    async rateStudyCard(
+      userId: string,
+      input: RateStudyCardRequest,
+    ): Promise<CollectionMutationResult<RateStudyCardData>> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return rateStudyCard(state.database, userId, input);
+    },
+
+    async applyStudyCardAction(
+      userId: string,
+      input: StudyCardActionRequest,
+    ): Promise<CollectionMutationResult<StudyCardActionData>> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return applyStudyCardAction(state.database, userId, input);
+    },
+
+    async undoStudyAction(
+      userId: string,
+      input: UndoStudyActionRequest,
+    ): Promise<CollectionMutationResult<UndoStudyActionData>> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return undoStudyAction(state.database, userId, input);
+    },
+
+    getStudyCardInfo(
+      userId: string,
+      cardId: string,
+      now?: number,
+    ): CollectionQueryResult<StudyCardInfoData> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return getStudyCardInfo(state.database, userId, cardId, now);
     },
 
     close(): void {

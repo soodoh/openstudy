@@ -67,6 +67,11 @@ export interface ComputeDeckSubtreeCountsInput {
 
 export interface BuildStudyQueueInput extends ComputeDeckSubtreeCountsInput {
   readonly targetDeckId: string;
+  /**
+   * When true, admits out-of-window intraday learning/relearning cards into the `learn_ahead`
+   * bucket ("Study learning cards early") instead of holding them in `waitingLearningCardIds`.
+   */
+  readonly includeWaitingLearning?: boolean;
 }
 
 export type DailyUsageReviewInput = Pick<
@@ -503,7 +508,7 @@ export function buildStudyQueue(input: BuildStudyQueueInput): StudyQueueResult {
       const dueAt = sched.dueAt;
       if (dueAt <= input.now) {
         intradayDue.push(card);
-      } else if (dueAt <= learnAheadCutoff) {
+      } else if (dueAt <= learnAheadCutoff || input.includeWaitingLearning === true) {
         learnAhead.push(card);
       } else {
         waitingLearning.push(card);

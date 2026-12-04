@@ -29,6 +29,8 @@ export interface CollectionWorkspaceContextValue {
   readonly setOverview: (overview: CollectionOverviewData) => void;
   readonly refreshOverview: () => Promise<CollectionOverviewData | null>;
   readonly openAddNote: (options?: OpenAddNoteOptions) => void;
+  readonly distractionFree: boolean | null;
+  readonly setDistractionFree: (active: boolean | null) => void;
 }
 
 const CollectionWorkspaceContext = createContext<CollectionWorkspaceContextValue | null>(null);
@@ -54,6 +56,7 @@ export function CollectionWorkspaceProvider({
   const [composerNoteTypeId, setComposerNoteTypeId] = useState<string | undefined>(undefined);
   const [loadingOverview, setLoadingOverview] = useState(false);
   const [composerLoadError, setComposerLoadError] = useState<string | null>(null);
+  const [distractionFree, setDistractionFree] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (initialOverview) {
@@ -191,8 +194,10 @@ export function CollectionWorkspaceProvider({
       setOverview,
       refreshOverview,
       openAddNote,
+      distractionFree,
+      setDistractionFree,
     }),
-    [overview, setOverview, refreshOverview, openAddNote],
+    [overview, setOverview, refreshOverview, openAddNote, distractionFree],
   );
 
   const deckOptions = useMemo(

@@ -328,5 +328,38 @@ describe("@openstudy/domain validators", () => {
       },
     });
     expect(invalid.ok).toBe(false);
+
+    const validBatch = validateDomainCommandEnvelope({
+      schemaVersion: 1,
+      operationId: "op-batch-1",
+      collectionId: "col-1",
+      command: {
+        type: "card.batch_update_scheduling",
+        payload: {
+          updates: [
+            {
+              id: "card-1",
+              scheduling: {
+                ...createInitialSchedulingState(0),
+                buriedUntilDay: "2026-06-15",
+                buryKind: "manual",
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(validBatch.ok).toBe(true);
+
+    const emptyBatch = validateDomainCommandEnvelope({
+      schemaVersion: 1,
+      operationId: "op-batch-empty",
+      collectionId: "col-1",
+      command: {
+        type: "card.batch_update_scheduling",
+        payload: { updates: [] },
+      },
+    });
+    expect(emptyBatch.ok).toBe(false);
   });
 });

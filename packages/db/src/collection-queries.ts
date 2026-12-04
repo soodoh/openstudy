@@ -16,6 +16,7 @@ import {
   type NoteTypeKind,
   normalizeSortField,
   type ReviewKind,
+  type ReviewStateBeforeSnapshot,
   type StudyDay,
 } from "@openstudy/domain";
 import { and, asc, eq, isNull } from "drizzle-orm";
@@ -226,6 +227,10 @@ export function getCollectionOverview(
   };
 
   const now = options?.now ?? Date.now();
+  const studyDayContext = {
+    timezone: collection.timezone,
+    dayRolloverHour: collection.dayRolloverHour,
+  };
   const studyDay = computeStudyDay(now, collection.timezone, collection.dayRolloverHour);
 
   const presetRows = connection.db
@@ -278,6 +283,7 @@ export function getCollectionOverview(
     deckIdByCardId.set(row.id, row.deckId);
     return {
       id: row.id,
+      noteId: row.noteId,
       deckId: row.deckId,
       trashedAt: row.trashedAt,
       scheduling: {
@@ -309,6 +315,7 @@ export function getCollectionOverview(
       kind: reviews.kind,
       cardStateBefore: reviews.cardStateBefore,
       undoneAt: reviews.undoneAt,
+      stateBeforeJson: reviews.stateBeforeJson,
     })
     .from(reviews)
     .where(
@@ -320,15 +327,21 @@ export function getCollectionOverview(
     )
     .all();
 
-  const reviewsToday: DeckCountReviewInput[] = reviewRows.map((row) => ({
-    deckId: row.cardId ? (deckIdByCardId.get(row.cardId) ?? null) : null,
-    kind: row.kind as ReviewKind,
-    cardStateBefore: (row.cardStateBefore as CardQueueState | null) ?? null,
-    undoneAt: row.undoneAt,
-  }));
+  const reviewsToday: DeckCountReviewInput[] = reviewRows.map((row) => {
+    const snapshot = parseJsonSafe<ReviewStateBeforeSnapshot | null>(row.stateBeforeJson, null);
+    return {
+      deckId: row.cardId ? (deckIdByCardId.get(row.cardId) ?? null) : null,
+      kind: row.kind as ReviewKind,
+      cardStateBefore: (row.cardStateBefore as CardQueueState | null) ?? null,
+      undoneAt: row.undoneAt,
+      stateBeforeScheduling: snapshot?.scheduling ?? null,
+    };
+  });
 
   const countsByDeckId = computeDeckTreeCounts({
     studyDay,
+    now,
+    studyDayContext,
     decks: activeDecks,
     presetsById,
     cards: countCards,

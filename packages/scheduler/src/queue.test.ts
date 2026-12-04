@@ -514,4 +514,51 @@ describe("Effective presets, queue priority, display sort orders & Limits Start 
     expect(queue.counts.newCount).toBe(2);
     expect(queue.items).toHaveLength(2);
   });
+
+  test("includes out-of-window intraday waiting learning cards in earliest-due order when includeWaitingLearning is true", () => {
+    const now = Date.UTC(2026, 5, 15, 10, 0, 0);
+    const presets = [makePreset("p1", { learnAheadMinutes: 10 })];
+    const decks = [makeDeck("d1", null, "p1")];
+    const cards: SchedulerCardInput[] = [
+      makeCard("c-wait-late", "d1", {
+        state: "learning",
+        dueAt: now + 45 * 60_000,
+        stepIndex: 1,
+      }),
+      makeCard("c-wait-early", "d1", {
+        state: "relearning",
+        dueAt: now + 25 * 60_000,
+        stepIndex: 0,
+      }),
+    ];
+
+    const normalQueue = buildStudyQueue({
+      targetDeckId: "d1",
+      decks,
+      presets,
+      cards,
+      now,
+      studyDayContext: UTC_PREFS,
+    });
+    expect(normalQueue.items).toEqual([]);
+    expect(normalQueue.nextCardId).toBeNull();
+    expect(normalQueue.counts).toEqual({ newCount: 0, learnCount: 0, dueCount: 0, totalDue: 0 });
+    expect(normalQueue.nextWaitingLearningDueAt).toBe(now + 25 * 60_000);
+    expect(normalQueue.waitingLearningCardIds).toEqual(["c-wait-early", "c-wait-late"]);
+
+    const earlyQueue = buildStudyQueue({
+      targetDeckId: "d1",
+      decks,
+      presets,
+      cards,
+      now,
+      studyDayContext: UTC_PREFS,
+      includeWaitingLearning: true,
+    });
+    expect(earlyQueue.items.map((item) => item.cardId)).toEqual(["c-wait-early", "c-wait-late"]);
+    expect(earlyQueue.nextCardId).toBe("c-wait-early");
+    expect(earlyQueue.counts).toEqual({ newCount: 0, learnCount: 2, dueCount: 0, totalDue: 2 });
+    expect(earlyQueue.nextWaitingLearningDueAt).toBeNull();
+    expect(earlyQueue.waitingLearningCardIds).toEqual([]);
+  });
 });
