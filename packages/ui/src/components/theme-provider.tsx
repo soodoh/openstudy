@@ -16,6 +16,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -29,20 +30,20 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export interface ThemeProviderProps {
   readonly children: ReactNode;
-  readonly defaultPreference?: ThemePreference;
 }
 
-export function ThemeProvider({ children, defaultPreference = "system" }: ThemeProviderProps) {
-  const [preference, setPreferenceState] = useState<ThemePreference>(defaultPreference);
+export function ThemeProvider({ children }: ThemeProviderProps) {
+  const [preference, setPreferenceState] = useState<ThemePreference>("system");
   const [systemPrefersDark, setSystemPrefersDark] = useState(false);
+  const preferenceRef = useRef<ThemePreference>(preference);
+  preferenceRef.current = preference;
 
   // Sync from localStorage & matchMedia after mount without overriding the
   // pre-hydration THEME_INIT_SCRIPT class on initial render.
   useEffect(() => {
-    const stored = readStoredThemePreference();
-    const initialPref =
-      stored === "system" && defaultPreference !== "system" ? defaultPreference : stored;
+    const initialPref = readStoredThemePreference();
     const prefersDark = getSystemPrefersDark();
+    preferenceRef.current = initialPref;
     setPreferenceState(initialPref);
     setSystemPrefersDark(prefersDark);
     applyThemeToDocument(initialPref);
@@ -58,8 +59,7 @@ export function ThemeProvider({ children, defaultPreference = "system" }: ThemeP
 
     const handleMediaChange = (event: MediaQueryListEvent) => {
       setSystemPrefersDark(event.matches);
-      const current = readStoredThemePreference();
-      if (current === "system") {
+      if (preferenceRef.current === "system") {
         applyThemeToDocument("system");
       }
     };
@@ -69,6 +69,7 @@ export function ThemeProvider({ children, defaultPreference = "system" }: ThemeP
         return;
       }
       const next = parseThemePreference(event.newValue);
+      preferenceRef.current = next;
       setPreferenceState(next);
       applyThemeToDocument(next);
     };
@@ -79,10 +80,11 @@ export function ThemeProvider({ children, defaultPreference = "system" }: ThemeP
       mediaQuery?.removeEventListener("change", handleMediaChange);
       window.removeEventListener("storage", handleStorage);
     };
-  }, [defaultPreference]);
+  }, []);
 
   const setPreference = useCallback((next: ThemePreference) => {
     const normalized = parseThemePreference(next);
+    preferenceRef.current = normalized;
     setPreferenceState(normalized);
     writeStoredThemePreference(normalized);
     applyThemeToDocument(normalized);

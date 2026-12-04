@@ -6,7 +6,6 @@ import { hashPassword } from "better-auth/crypto";
 import { validateAuthorizationCode } from "better-auth/oauth2";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
-import { listInstanceUsers, setInstanceUserDisabled, setInstanceUserRole } from "./admin-users";
 import type { InstanceConfig } from "./config";
 import {
   createLocalInvitation,
@@ -21,8 +20,6 @@ import {
 import type {
   ActiveSessionInfo,
   AdminListInvitationsResult,
-  AdminListUsersResult,
-  AdminMutateUserResult,
   AdminRevokeInvitationResult,
   AuthPublicMetadata,
   CreateInvitationInput,
@@ -224,17 +221,6 @@ export interface AuthService {
   ): Promise<CreateInvitationResult>;
   listInvitations(adminUserId: string): Promise<AdminListInvitationsResult>;
   revokeInvitation(adminUserId: string, invitationId: string): Promise<AdminRevokeInvitationResult>;
-  listUsers(adminUserId: string): Promise<AdminListUsersResult>;
-  setUserRole(
-    adminUserId: string,
-    targetUserId: string,
-    role: RuntimeUserRole,
-  ): Promise<AdminMutateUserResult>;
-  setUserDisabled(
-    adminUserId: string,
-    targetUserId: string,
-    disabled: boolean,
-  ): Promise<AdminMutateUserResult>;
 }
 
 interface LiveUserRow {
@@ -254,6 +240,25 @@ function readLiveUser(connection: OpenStudyDatabase, userId: string): LiveUserRo
       )
       .get(userId) ?? null
   );
+}
+
+function guardLocalAdminInvitationAccess(
+  database: OpenStudyDatabase,
+  authMode: "local" | "oidc",
+  adminUserId: string,
+): { readonly ok: false; readonly status: number; readonly error: string } | null {
+  const adminUser = readLiveUser(database, adminUserId);
+  if (!adminUser || adminUser.disabled_at !== null || adminUser.role !== "admin") {
+    return { ok: false, status: 403, error: "Instance Admin access required." };
+  }
+  if (authMode !== "local") {
+    return {
+      ok: false,
+      status: 404,
+      error: "Invitations are only available in local authentication mode.",
+    };
+  }
+  return null;
 }
 
 function isSessionTokenOwnedByDisabledUser(
@@ -799,31 +804,17 @@ export function createAuthService(
       adminUserId: string,
       input: CreateInvitationInput,
     ): Promise<CreateInvitationResult> {
-      if (config.auth.mode !== "local") {
-        return {
-          ok: false,
-          status: 404,
-          error: "Invitations are only available in local authentication mode.",
-        };
-      }
-      const adminUser = readLiveUser(database, adminUserId);
-      if (!adminUser || adminUser.disabled_at !== null || adminUser.role !== "admin") {
-        return { ok: false, status: 403, error: "Instance Admin access required." };
+      const denied = guardLocalAdminInvitationAccess(database, config.auth.mode, adminUserId);
+      if (denied) {
+        return denied;
       }
       return createLocalInvitation(database, adminUserId, input);
     },
 
     async listInvitations(adminUserId: string): Promise<AdminListInvitationsResult> {
-      const adminUser = readLiveUser(database, adminUserId);
-      if (!adminUser || adminUser.disabled_at !== null || adminUser.role !== "admin") {
-        return { ok: false, status: 403, error: "Instance Admin access required." };
-      }
-      if (config.auth.mode !== "local") {
-        return {
-          ok: false,
-          status: 404,
-          error: "Invitations are only available in local authentication mode.",
-        };
+      const denied = guardLocalAdminInvitationAccess(database, config.auth.mode, adminUserId);
+      if (denied) {
+        return denied;
       }
       return listLocalInvitations(database);
     },
@@ -832,44 +823,11 @@ export function createAuthService(
       adminUserId: string,
       invitationId: string,
     ): Promise<AdminRevokeInvitationResult> {
-      const adminUser = readLiveUser(database, adminUserId);
-      if (!adminUser || adminUser.disabled_at !== null || adminUser.role !== "admin") {
-        return { ok: false, status: 403, error: "Instance Admin access required." };
-      }
-      if (config.auth.mode !== "local") {
-        return {
-          ok: false,
-          status: 404,
-          error: "Invitations are only available in local authentication mode.",
-        };
+      const denied = guardLocalAdminInvitationAccess(database, config.auth.mode, adminUserId);
+      if (denied) {
+        return denied;
       }
       return revokeLocalInvitation(database, invitationId);
-    },
-
-    async listUsers(adminUserId: string): Promise<AdminListUsersResult> {
-      return listInstanceUsers(database, adminUserId, config.auth.mode);
-    },
-
-    async setUserRole(
-      adminUserId: string,
-      targetUserId: string,
-      role: RuntimeUserRole,
-    ): Promise<AdminMutateUserResult> {
-      return setInstanceUserRole(database, adminUserId, targetUserId, role, config.auth.mode);
-    },
-
-    async setUserDisabled(
-      adminUserId: string,
-      targetUserId: string,
-      disabled: boolean,
-    ): Promise<AdminMutateUserResult> {
-      return setInstanceUserDisabled(
-        database,
-        adminUserId,
-        targetUserId,
-        disabled,
-        config.auth.mode,
-      );
     },
 
     async redeemInvitation(input: RedeemInvitationInput): Promise<Response> {

@@ -1,6 +1,7 @@
 import { Button, ThemeSwitcher } from "@openstudy/ui";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { postSignOut } from "../../components/app-navigation";
 import { Route as AppRoute } from "../app";
 
 export const Route = createFileRoute("/app/user")({
@@ -15,12 +16,7 @@ function UserHubPage() {
   async function handleSignOut() {
     setSigningOut(true);
     try {
-      await fetch("/api/auth/sign-out", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({}),
-      });
+      await postSignOut();
       await navigate({ to: "/sign-in", replace: true });
     } finally {
       setSigningOut(false);

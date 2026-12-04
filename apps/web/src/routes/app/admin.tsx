@@ -8,6 +8,14 @@ import type {
   RuntimeUserRole,
 } from "../../server/runtime-registry";
 
+function isHttpForbiddenError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const record = error as { status?: unknown; response?: { status?: unknown } };
+  return record.status === 403 || record.response?.status === 403;
+}
+
 export const Route = createFileRoute("/app/admin")({
   loader: async (): Promise<AdminPageData> => {
     try {
@@ -17,15 +25,10 @@ export const Route = createFileRoute("/app/admin")({
       }
       return data;
     } catch (error) {
-      if (
-        error &&
-        typeof error === "object" &&
-        ("isRedirect" in error ||
-          ("options" in error && "to" in (error as { options: object }).options))
-      ) {
-        throw error;
+      if (isHttpForbiddenError(error)) {
+        return { status: "forbidden" };
       }
-      return { status: "forbidden" };
+      throw error;
     }
   },
   component: InstanceAdminPage,

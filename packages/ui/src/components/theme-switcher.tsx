@@ -12,14 +12,9 @@ const LABELS: Record<ThemePreference, string> = {
 export interface ThemeSwitcherProps {
   readonly className?: string;
   readonly label?: string;
-  readonly compact?: boolean;
 }
 
-export function ThemeSwitcher({
-  className,
-  label = "Theme preference",
-  compact = false,
-}: ThemeSwitcherProps) {
+export function ThemeSwitcher({ className, label = "Theme preference" }: ThemeSwitcherProps) {
   const { preference, setPreference } = useTheme();
   const groupName = useId();
 
@@ -38,8 +33,7 @@ export function ThemeSwitcher({
           <label
             key={option}
             className={cn(
-              "relative inline-flex cursor-pointer items-center justify-center rounded-sm font-medium transition-colors has-[:focus-visible]:outline-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring",
-              compact ? "min-h-9 px-2.5 text-xs" : "min-h-11 min-w-11 px-3 text-sm",
+              "relative inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-sm px-3 text-sm font-medium transition-colors has-[:focus-visible]:outline-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring",
               selected
                 ? "bg-background text-foreground shadow-xs"
                 : "text-muted-foreground hover:text-foreground",

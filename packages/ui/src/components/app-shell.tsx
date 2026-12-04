@@ -42,9 +42,7 @@ export interface AppShellProps {
   readonly onAddNote?: () => void;
   readonly onSignOut?: () => void;
   readonly signingOut?: boolean;
-  readonly defaultSidebarCollapsed?: boolean;
   readonly renderLink?: (props: AppShellLinkProps) => ReactNode;
-  readonly syncBadgeCount?: number;
 }
 
 interface NavItem {
@@ -131,7 +129,7 @@ function getInitials(name: string, email: string): string {
   return source.slice(0, 2).toUpperCase() || "OS";
 }
 
-function defaultRenderLink({ to, children, ...rest }: AppShellLinkProps): ReactNode {
+export function defaultAppShellRenderLink({ to, children, ...rest }: AppShellLinkProps): ReactNode {
   return (
     <a href={to} {...rest}>
       {children}
@@ -146,11 +144,9 @@ export function AppShell({
   onAddNote,
   onSignOut,
   signingOut = false,
-  defaultSidebarCollapsed = false,
-  renderLink = defaultRenderLink,
-  syncBadgeCount = 0,
+  renderLink = defaultAppShellRenderLink,
 }: AppShellProps) {
-  const [collapsed, setCollapsed] = useState(defaultSidebarCollapsed);
+  const [collapsed, setCollapsed] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuId = useId();
   const userMenuRef = useRef<HTMLDivElement>(null);
@@ -263,11 +259,6 @@ export function AppShell({
                       <>
                         <Icon className="h-4 w-4 shrink-0" />
                         {!collapsed ? <span className="flex-1 truncate">{item.label}</span> : null}
-                        {!collapsed && item.to === "/app/sync" && syncBadgeCount > 0 ? (
-                          <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground">
-                            {syncBadgeCount}
-                          </span>
-                        ) : null}
                       </>
                     ),
                   })}
@@ -445,11 +436,6 @@ export function AppShell({
                   <>
                     <span className="relative flex items-center justify-center">
                       <Icon className="h-5 w-5" />
-                      {tab.to === "/app/sync" && syncBadgeCount > 0 ? (
-                        <span className="absolute -top-1.5 -right-2.5 rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground">
-                          {syncBadgeCount}
-                        </span>
-                      ) : null}
                     </span>
                     <span>{tab.label}</span>
                   </>

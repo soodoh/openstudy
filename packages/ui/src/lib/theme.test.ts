@@ -136,9 +136,15 @@ describe("3-way theme helpers & no-flash init script", () => {
     expect(explicitDark.attrs["data-theme-preference"]).toBe("dark");
     expect(explicitDark.attrs["data-resolved-theme"]).toBe("dark");
 
-    const storageBlocked = runInit("dark", false, true);
-    expect(storageBlocked.classes.has("dark")).toBe(false);
-    expect(storageBlocked.attrs["data-theme-preference"]).toBe("system");
+    const storageBlockedLight = runInit("dark", false, true);
+    expect(storageBlockedLight.classes.has("dark")).toBe(false);
+    expect(storageBlockedLight.attrs["data-theme-preference"]).toBe("system");
+
+    const storageBlockedDark = runInit("light", true, true);
+    expect(storageBlockedDark.classes.has("dark")).toBe(true);
+    expect(storageBlockedDark.attrs["data-theme-preference"]).toBe("system");
+    expect(storageBlockedDark.attrs["data-resolved-theme"]).toBe("dark");
+    expect(storageBlockedDark.style.colorScheme).toBe("dark");
   });
 });
 

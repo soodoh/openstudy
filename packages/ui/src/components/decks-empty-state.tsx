@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { AppShellLinkProps } from "./app-shell";
+import { type AppShellLinkProps, defaultAppShellRenderLink } from "./app-shell";
 import { Button } from "./button";
 import { DecksIcon, PlusIcon } from "./icons";
 
@@ -8,17 +8,9 @@ export interface DecksEmptyStateProps {
   readonly renderLink?: (props: AppShellLinkProps) => ReactNode;
 }
 
-function defaultRenderLink({ to, children, ...rest }: AppShellLinkProps): ReactNode {
-  return (
-    <a href={to} {...rest}>
-      {children}
-    </a>
-  );
-}
-
 export function DecksEmptyState({
   onAddNote,
-  renderLink = defaultRenderLink,
+  renderLink = defaultAppShellRenderLink,
 }: DecksEmptyStateProps) {
   return (
     <section aria-labelledby="decks-heading" className="space-y-6">

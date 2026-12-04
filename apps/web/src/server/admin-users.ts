@@ -42,13 +42,16 @@ function isCallerActiveAdmin(connection: OpenStudyDatabase, adminUserId: string)
   return row !== null && row.role === "admin" && row.disabled_at === null;
 }
 
-function countActiveAdmins(connection: OpenStudyDatabase): number {
+function isLastActiveAdmin(connection: OpenStudyDatabase, target: AdminUserRow): boolean {
+  if (target.role !== "admin" || target.disabled_at !== null) {
+    return false;
+  }
   const row = connection.sqlite
     .query<{ count: number }, []>(
       "SELECT COUNT(*) AS count FROM user WHERE role = 'admin' AND disabled_at IS NULL",
     )
     .get();
-  return row?.count ?? 0;
+  return (row?.count ?? 0) <= 1;
 }
 
 function readAdminUserRow(connection: OpenStudyDatabase, userId: string): AdminUserRow | null {
@@ -63,6 +66,45 @@ function readAdminUserRow(connection: OpenStudyDatabase, userId: string): AdminU
       )
       .get(userId) ?? null
   );
+}
+
+function runAdminUserMutation(
+  connection: OpenStudyDatabase,
+  adminUserId: string,
+  targetUserId: string,
+  authMode: RuntimeAuthMode,
+  mutate: (
+    target: AdminUserRow,
+  ) => { readonly ok: false; readonly status: number; readonly error: string } | null,
+): AdminMutateUserResult {
+  const trimmedTargetId = targetUserId.trim();
+  if (!trimmedTargetId) {
+    return { ok: false, status: 400, error: "Target User ID is required." };
+  }
+
+  const runTx = connection.sqlite.transaction((): AdminMutateUserResult => {
+    if (!isCallerActiveAdmin(connection, adminUserId)) {
+      return { ok: false, status: 403, error: "Instance Admin access required." };
+    }
+
+    const target = readAdminUserRow(connection, trimmedTargetId);
+    if (!target) {
+      return { ok: false, status: 404, error: "User not found." };
+    }
+
+    const rejection = mutate(target);
+    if (rejection) {
+      return rejection;
+    }
+
+    const updated = readAdminUserRow(connection, target.id);
+    if (!updated) {
+      return { ok: false, status: 404, error: "User not found." };
+    }
+    return { ok: true, user: mapAdminUserRow(updated, authMode) };
+  });
+
+  return runTx();
 }
 
 export function listInstanceUsers(
@@ -100,29 +142,13 @@ export function setInstanceUserRole(
     return { ok: false, status: 400, error: 'Role must be "admin" or "user".' };
   }
 
-  const trimmedTargetId = targetUserId.trim();
-  if (!trimmedTargetId) {
-    return { ok: false, status: 400, error: "Target User ID is required." };
-  }
-
-  const runTx = connection.sqlite.transaction((): AdminMutateUserResult => {
-    if (!isCallerActiveAdmin(connection, adminUserId)) {
-      return { ok: false, status: 403, error: "Instance Admin access required." };
-    }
-
-    const target = readAdminUserRow(connection, trimmedTargetId);
-    if (!target) {
-      return { ok: false, status: 404, error: "User not found." };
-    }
-
-    if (target.role === "admin" && role === "user" && target.disabled_at === null) {
-      if (countActiveAdmins(connection) <= 1) {
-        return {
-          ok: false,
-          status: 409,
-          error: "Cannot demote the last active Instance Admin.",
-        };
-      }
+  return runAdminUserMutation(connection, adminUserId, targetUserId, authMode, (target) => {
+    if (role === "user" && isLastActiveAdmin(connection, target)) {
+      return {
+        ok: false,
+        status: 409,
+        error: "Cannot demote the last active Instance Admin.",
+      };
     }
 
     if (target.role !== role) {
@@ -130,15 +156,8 @@ export function setInstanceUserRole(
         .query("UPDATE user SET role = ?, updated_at = ? WHERE id = ?")
         .run(role, Date.now(), target.id);
     }
-
-    const updated = readAdminUserRow(connection, target.id);
-    if (!updated) {
-      return { ok: false, status: 404, error: "User not found." };
-    }
-    return { ok: true, user: mapAdminUserRow(updated, authMode) };
+    return null;
   });
-
-  return runTx();
 }
 
 export function setInstanceUserDisabled(
@@ -148,31 +167,15 @@ export function setInstanceUserDisabled(
   disabled: boolean,
   authMode: RuntimeAuthMode,
 ): AdminMutateUserResult {
-  const trimmedTargetId = targetUserId.trim();
-  if (!trimmedTargetId) {
-    return { ok: false, status: 400, error: "Target User ID is required." };
-  }
-
-  const runTx = connection.sqlite.transaction((): AdminMutateUserResult => {
-    if (!isCallerActiveAdmin(connection, adminUserId)) {
-      return { ok: false, status: 403, error: "Instance Admin access required." };
-    }
-
-    const target = readAdminUserRow(connection, trimmedTargetId);
-    if (!target) {
-      return { ok: false, status: 404, error: "User not found." };
-    }
-
+  return runAdminUserMutation(connection, adminUserId, targetUserId, authMode, (target) => {
     const now = Date.now();
     if (disabled) {
-      if (target.role === "admin" && target.disabled_at === null) {
-        if (countActiveAdmins(connection) <= 1) {
-          return {
-            ok: false,
-            status: 409,
-            error: "Cannot disable the last active Instance Admin.",
-          };
-        }
+      if (isLastActiveAdmin(connection, target)) {
+        return {
+          ok: false,
+          status: 409,
+          error: "Cannot disable the last active Instance Admin.",
+        };
       }
 
       // Disable the User and immediately revoke all active browser sessions while
@@ -189,13 +192,6 @@ export function setInstanceUserDisabled(
         .query("UPDATE user SET disabled_at = NULL, updated_at = ? WHERE id = ?")
         .run(now, target.id);
     }
-
-    const updated = readAdminUserRow(connection, target.id);
-    if (!updated) {
-      return { ok: false, status: 404, error: "User not found." };
-    }
-    return { ok: true, user: mapAdminUserRow(updated, authMode) };
+    return null;
   });
-
-  return runTx();
 }

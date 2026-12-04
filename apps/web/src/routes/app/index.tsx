@@ -1,18 +1,11 @@
-import { type AppShellLinkProps, DecksEmptyState } from "@openstudy/ui";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { DecksEmptyState } from "@openstudy/ui";
+import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
+import { ADD_NOTE_PLACEHOLDER_NOTICE, renderAppRouterLink } from "../../components/app-navigation";
 
 export const Route = createFileRoute("/app/")({
   component: DecksIndexPage,
 });
-
-function renderRouterLink({ to, children, ...rest }: AppShellLinkProps) {
-  return (
-    <Link to={to as never} {...rest}>
-      {children}
-    </Link>
-  );
-}
 
 function DecksIndexPage() {
   const [notice, setNotice] = useState<string | null>(null);
@@ -36,10 +29,8 @@ function DecksIndexPage() {
         </div>
       ) : null}
       <DecksEmptyState
-        renderLink={renderRouterLink}
-        onAddNote={() =>
-          setNotice("Note creation opens here once Note Types and the Note Editor are enabled.")
-        }
+        renderLink={renderAppRouterLink}
+        onAddNote={() => setNotice(ADD_NOTE_PLACEHOLDER_NOTICE)}
       />
     </div>
   );

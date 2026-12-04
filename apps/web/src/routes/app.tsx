@@ -1,13 +1,17 @@
-import { AppShell, type AppShellLinkProps } from "@openstudy/ui";
+import { AppShell } from "@openstudy/ui";
 import {
   createFileRoute,
-  Link,
   Outlet,
   redirect,
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
+import {
+  ADD_NOTE_PLACEHOLDER_NOTICE,
+  postSignOut,
+  renderAppRouterLink,
+} from "../components/app-navigation";
 import { getServerAuthState } from "../server/auth-fns";
 
 export const Route = createFileRoute("/app")({
@@ -28,14 +32,6 @@ export const Route = createFileRoute("/app")({
   component: AuthenticatedAppLayout,
 });
 
-function renderRouterLink({ to, children, ...rest }: AppShellLinkProps) {
-  return (
-    <Link to={to as never} {...rest}>
-      {children}
-    </Link>
-  );
-}
-
 function AuthenticatedAppLayout() {
   const { session } = Route.useLoaderData();
   const activePath = useRouterState({ select: (state) => state.location.pathname });
@@ -46,12 +42,7 @@ function AuthenticatedAppLayout() {
   const handleSignOut = useCallback(async () => {
     setSigningOut(true);
     try {
-      await fetch("/api/auth/sign-out", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({}),
-      });
+      await postSignOut();
       await navigate({ to: "/sign-in", replace: true });
     } finally {
       setSigningOut(false);
@@ -59,14 +50,14 @@ function AuthenticatedAppLayout() {
   }, [navigate]);
 
   const handleAddNote = useCallback(() => {
-    setStatusNotice("Note creation opens here once Note Types and the Note Editor are enabled.");
+    setStatusNotice(ADD_NOTE_PLACEHOLDER_NOTICE);
   }, []);
 
   return (
     <AppShell
       user={session.user}
       activePath={activePath}
-      renderLink={renderRouterLink}
+      renderLink={renderAppRouterLink}
       onSignOut={handleSignOut}
       onAddNote={handleAddNote}
       signingOut={signingOut}

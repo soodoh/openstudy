@@ -7,6 +7,7 @@ import {
   openDatabase,
   verifySchemaCompatibility,
 } from "@openstudy/db";
+import { listInstanceUsers, setInstanceUserDisabled, setInstanceUserRole } from "./admin-users";
 import { type AuthService, createAuthService } from "./auth";
 import { enforceAndRecordInstanceAuthLock } from "./auth-lock";
 import { type InstanceConfig, loadInstanceConfig } from "./config";
@@ -203,7 +204,7 @@ export function createInstanceRuntime(
       if (state.status !== "ready") {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
-      return state.authService.listUsers(adminUserId);
+      return listInstanceUsers(state.database, adminUserId, state.config.auth.mode);
     },
 
     async setUserRole(
@@ -214,7 +215,13 @@ export function createInstanceRuntime(
       if (state.status !== "ready") {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
-      return state.authService.setUserRole(adminUserId, targetUserId, role);
+      return setInstanceUserRole(
+        state.database,
+        adminUserId,
+        targetUserId,
+        role,
+        state.config.auth.mode,
+      );
     },
 
     async setUserDisabled(
@@ -225,7 +232,13 @@ export function createInstanceRuntime(
       if (state.status !== "ready") {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
-      return state.authService.setUserDisabled(adminUserId, targetUserId, disabled);
+      return setInstanceUserDisabled(
+        state.database,
+        adminUserId,
+        targetUserId,
+        disabled,
+        state.config.auth.mode,
+      );
     },
 
     close(): void {
