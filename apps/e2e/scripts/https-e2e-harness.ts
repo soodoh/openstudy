@@ -1,50 +1,14 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { generateSelfSignedLocalhostCert } from "openstudy/test-helpers/tls";
 
 export interface ManagedHttpsOpenStudyServer {
   readonly origin: string;
   readonly dataDir: string;
   readonly adminScriptPath: string;
   stop(): Promise<void>;
-}
-
-function generateLocalhostTlsCert(dir: string): {
-  certPath: string;
-  keyPath: string;
-  cert: string;
-  key: string;
-} {
-  const keyPath = join(dir, "server-key.pem");
-  const certPath = join(dir, "server-cert.pem");
-  const gen = Bun.spawnSync([
-    "openssl",
-    "req",
-    "-x509",
-    "-newkey",
-    "rsa:2048",
-    "-keyout",
-    keyPath,
-    "-out",
-    certPath,
-    "-days",
-    "1",
-    "-nodes",
-    "-subj",
-    "/CN=127.0.0.1",
-    "-addext",
-    "subjectAltName=IP:127.0.0.1,DNS:localhost",
-  ]);
-  if (gen.exitCode !== 0) {
-    throw new Error(`openssl cert generation failed: ${new TextDecoder().decode(gen.stderr)}`);
-  }
-  return {
-    certPath,
-    keyPath,
-    cert: readFileSync(certPath, "utf8"),
-    key: readFileSync(keyPath, "utf8"),
-  };
 }
 
 function writeReadOnlySecret(secretsDir: string, name: string, value?: string): string {
@@ -105,7 +69,7 @@ export async function startHttpsOpenStudyServer(options: {
   const appSigningKeyFile = writeReadOnlySecret(secretsDir, "app_signing_key");
   secretFiles.push(betterAuthSecretFile, appSigningKeyFile);
 
-  const tlsCert = generateLocalhostTlsCert(tempRoot);
+  const tlsCert = generateSelfSignedLocalhostCert({ dir: tempRoot });
   const internalPort = allocateEphemeralPort();
   const internalBaseUrl = `http://127.0.0.1:${internalPort}`;
 

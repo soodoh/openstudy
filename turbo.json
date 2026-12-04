@@ -28,10 +28,12 @@
         "$TURBO_ROOT$/apps/*/components.json",
         "$TURBO_ROOT$/apps/*/scripts/**",
         "$TURBO_ROOT$/apps/*/src/**",
+        "$TURBO_ROOT$/apps/*/tests/**",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/packages/*/tsconfig.json",
         "$TURBO_ROOT$/packages/*/components.json",
         "$TURBO_ROOT$/packages/*/src/**",
+        "$TURBO_ROOT$/packages/*/tests/**",
         "$TURBO_ROOT$/tooling/*/package.json"
       ]
     },

@@ -79,12 +79,25 @@ const FORBIDDEN_SCRIPT_PATTERNS: ReadonlyArray<{ pattern: RegExp; reason: string
   },
 ];
 
-const FORBIDDEN_WEB_ROUTE_IMPORTS = new Set(["@openstudy/db", "bun:sqlite"]);
-const FORBIDDEN_WEB_ROUTE_TARGETS = new Set(["src/server/runtime", "src/server/runtime.ts"]);
+const FORBIDDEN_WEB_ROUTE_IMPORTS = new Set([
+  "@openstudy/db",
+  "bun:sqlite",
+  "better-auth",
+  "nodemailer",
+]);
+const ALLOWED_WEB_ROUTE_SERVER_TARGETS = new Set([
+  "src/server/runtime-registry",
+  "src/server/runtime-registry.ts",
+  "src/server/health",
+  "src/server/health.ts",
+  "src/server/auth-fns",
+  "src/server/auth-fns.ts",
+]);
 
 const FORBIDDEN_CLIENT_BUNDLE_MARKERS = [
   "bun:sqlite",
   "@openstudy/db",
+  "nodemailer",
   "OPENSTUDY_BETTER_AUTH_SECRET",
   "OPENSTUDY_APP_SIGNING_KEY",
   "OPENSTUDY_OIDC_CLIENT_SECRET",
@@ -95,6 +108,8 @@ const FORBIDDEN_SERVER_BUNDLE_MARKERS = [
   "DEFAULT_MIGRATIONS_FOLDER",
   "__drizzle_migrations",
   "drizzle-orm/bun-sqlite/migrator",
+  "better-auth",
+  "nodemailer",
 ];
 
 async function readJson<T>(filePath: string): Promise<T | null> {
@@ -401,6 +416,37 @@ async function checkLandingApp(
   }
 }
 
+async function checkCrossWorkspaceRelativeImports(
+  repoRoot: string,
+  pkgDir: string,
+  pkg: PackageJson,
+  violations: BoundaryViolation[],
+): Promise<void> {
+  const packageName = pkg.name ?? relative(repoRoot, pkgDir);
+  const glob = new Bun.Glob("{src,tests,scripts}/**/*.{ts,tsx}");
+
+  for await (const match of glob.scan({ cwd: pkgDir })) {
+    const fullPath = join(pkgDir, match);
+    const source = await Bun.file(fullPath).text();
+    for (const specifier of scanSourceImports(fullPath, source)) {
+      if (!specifier.startsWith(".")) {
+        continue;
+      }
+      const resolvedRel = relative(pkgDir, resolve(dirname(fullPath), specifier)).replaceAll(
+        "\\",
+        "/",
+      );
+      if (resolvedRel === ".." || resolvedRel.startsWith("../")) {
+        violations.push({
+          packageName,
+          file: relative(repoRoot, fullPath),
+          reason: `Must not import across workspace boundaries via relative path "${specifier}" (export a workspace subpath in package.json instead)`,
+        });
+      }
+    }
+  }
+}
+
 async function checkWebApp(
   repoRoot: string,
   pkgDir: string,
@@ -417,7 +463,11 @@ async function checkWebApp(
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
     for (const specifier of scanSourceImports(fullPath, source)) {
-      if (FORBIDDEN_WEB_ROUTE_IMPORTS.has(specifier) || specifier.startsWith("@openstudy/db/")) {
+      if (
+        FORBIDDEN_WEB_ROUTE_IMPORTS.has(specifier) ||
+        specifier.startsWith("@openstudy/db/") ||
+        specifier.startsWith("better-auth/")
+      ) {
         violations.push({
           packageName,
           file: relative(repoRoot, fullPath),
@@ -431,11 +481,14 @@ async function checkWebApp(
           "\\",
           "/",
         );
-        if (FORBIDDEN_WEB_ROUTE_TARGETS.has(resolvedRel)) {
+        if (
+          resolvedRel.startsWith("src/server/") &&
+          !ALLOWED_WEB_ROUTE_SERVER_TARGETS.has(resolvedRel)
+        ) {
           violations.push({
             packageName,
             file: relative(repoRoot, fullPath),
-            reason: `Web route must not import "${specifier}" directly (use src/server/runtime-registry so Nitro does not bundle DB bootstrap/migrations)`,
+            reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like src/server/runtime-registry, src/server/health, or src/server/auth-fns may be imported from routes so Nitro stays isolated from DB/auth internals)`,
           });
         }
       }
@@ -537,6 +590,7 @@ export async function checkWorkspaceBoundaries(repoRoot: string): Promise<Bounda
       checkPackageMetadata(pkg, match, violations);
       const pkgDir = join(fullPkgPath, "..");
       await checkShadcnConfig(repoRoot, pkgDir, pkg, violations);
+      await checkCrossWorkspaceRelativeImports(repoRoot, pkgDir, pkg, violations);
 
       if (pkg.name && PURE_ISOMORPHIC_PACKAGES.has(pkg.name)) {
         await checkPurePackage(repoRoot, pkgDir, pkg, match, violations);

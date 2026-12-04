@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { type OidcTestStub, startOidcTestStub } from "../../web/src/server/oidc-test-stub";
+import { type OidcTestStub, startOidcTestStub } from "openstudy/test-helpers/oidc-stub";
 import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,

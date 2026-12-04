@@ -20,4 +20,4 @@ Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root, created l
 
 ## Web runtime
 
-Split server entrypoint, Nitro route boundaries, shutdown ownership, and startup env config: read `docs/web-runtime.md` before modifying `apps/web` routes, server handles, or startup env vars.
+Split server entrypoint, Nitro route boundaries, Better Auth hooks, shutdown ownership, and startup env config: read `docs/web-runtime.md` before modifying `apps/web` routes, server handles, auth hooks, or startup env vars.

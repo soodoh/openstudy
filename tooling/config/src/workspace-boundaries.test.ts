@@ -252,7 +252,7 @@ describe("checkWorkspaceBoundaries", () => {
     expect(violations.some((v) => v.reason.includes("goodMigrate"))).toBe(false);
   });
 
-  test("rejects web routes importing server/runtime, @openstudy/db, or bun:sqlite directly", async () => {
+  test("enforces an allowlist on web route server imports and rejects DB, auth, and cross-workspace relative imports", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({
         name: "openstudy-workspace",
@@ -265,17 +265,26 @@ describe("checkWorkspaceBoundaries", () => {
         private: true,
         license: "AGPL-3.0-only",
       }),
-      "apps/web/src/routes/health.ready.ts": `import { getGlobalReadinessTarget } from "../server/runtime-registry";\nexport { getGlobalReadinessTarget };\n`,
-      "apps/web/src/routes/leaky.ts": `import { createInstanceRuntime } from "../server/runtime";\nimport { openDatabase } from "@openstudy/db";\nimport { Database } from "bun:sqlite";\nexport { createInstanceRuntime, openDatabase, Database };\n`,
+      "apps/web/src/routes/health.ready.ts": `import { getGlobalReadinessTarget } from "../server/runtime-registry";\nimport { handleReadinessProbe } from "../server/health";\nimport { getServerAuthState } from "../server/auth-fns";\nexport { getGlobalReadinessTarget, handleReadinessProbe, getServerAuthState };\n`,
+      "apps/web/src/routes/leaky.ts": `import { createInstanceRuntime } from "../server/runtime";\nimport { createAuthService } from "../server/auth";\nimport { openDatabase } from "@openstudy/db";\nimport { Database } from "bun:sqlite";\nimport { betterAuth } from "better-auth";\nexport { createInstanceRuntime, createAuthService, openDatabase, Database, betterAuth };\n`,
+      "apps/e2e/package.json": JSON.stringify({
+        name: "@openstudy/e2e",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/e2e/tests/cross.spec.ts": `import { x } from "../../web/src/server/oidc-test-stub";\nexport { x };\n`,
     });
 
     const violations = await checkWorkspaceBoundaries(root);
-    expect(violations).toHaveLength(3);
+    expect(violations).toHaveLength(6);
     expect(violations.map((v) => v.reason)).toEqual(
       expect.arrayContaining([
         expect.stringContaining("../server/runtime"),
+        expect.stringContaining("../server/auth"),
         expect.stringContaining("@openstudy/db"),
         expect.stringContaining("bun:sqlite"),
+        expect.stringContaining("better-auth"),
+        expect.stringContaining("../../web/src/server/oidc-test-stub"),
       ]),
     );
   });
@@ -337,7 +346,7 @@ describe("checkWebBuildOutput", () => {
 
     const leakyWebDir = await createFixtureWorkspace({
       ".output/server/index.mjs": `export default {};\n`,
-      ".output/server/_ssr/router.mjs": `const dir = DEFAULT_MIGRATIONS_FOLDER; const t = "__drizzle_migrations";\n`,
+      ".output/server/_ssr/router.mjs": `const dir = DEFAULT_MIGRATIONS_FOLDER; const t = "__drizzle_migrations"; const a = "better-auth"; const m = "nodemailer";\n`,
       ".output/public/assets/app.js": `const x = "bun:sqlite"; const s = "OPENSTUDY_BETTER_AUTH_SECRET";\n`,
     });
 
@@ -348,6 +357,8 @@ describe("checkWebBuildOutput", () => {
         expect.stringContaining("OPENSTUDY_BETTER_AUTH_SECRET"),
         expect.stringContaining("DEFAULT_MIGRATIONS_FOLDER"),
         expect.stringContaining("__drizzle_migrations"),
+        expect.stringContaining("better-auth"),
+        expect.stringContaining("nodemailer"),
       ]),
     );
   });

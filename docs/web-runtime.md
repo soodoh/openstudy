@@ -6,20 +6,29 @@ Invariants for `apps/web` that are not obvious from config files alone.
 
 `apps/web/scripts/start.ts` is the production entrypoint (not `apps/web/.output/server/index.mjs` directly):
 
-1. `scripts/start.ts` runs `bootstrapGlobalInstance(process.env)` fail-closed (env/secret-file validation, local volume access, forward Drizzle migrations / schema compatibility gate) and registers runtime handles in `apps/web/src/server/runtime-registry.ts` via `globalThis[Symbol.for("openstudy.instanceRuntime")]`.
+1. `scripts/start.ts` runs `bootstrapGlobalInstance(process.env)` fail-closed (env/secret-file validation, local volume access, forward Drizzle migrations / schema compatibility gate, populated-Instance auth lock, and Better Auth initialization) and registers runtime handles in `apps/web/src/server/runtime-registry.ts` via `globalThis[Symbol.for("openstudy.instanceRuntime")]`.
 2. Only after bootstrap succeeds does `scripts/start.ts` dynamically import `apps/web/.output/server/index.mjs` (Nitro with `preset: "bun"`).
 
 ## Route import boundary (Nitro bundle isolation)
 
-Files under `apps/web/src/routes/**` must **not** import `src/server/runtime.ts`, `@openstudy/db`, or `bun:sqlite` directly. Importing them drags a duplicate copy of Drizzle's migrator into Nitro's SSR bundle with a broken relative `DEFAULT_MIGRATIONS_FOLDER` path (`.output/server/drizzle`).
+Files under `apps/web/src/routes/**` may only import from `src/server/**` via the allowlisted zero-heavy-dep bridge modules (`src/server/runtime-registry.ts`, `src/server/health.ts`, `src/server/auth-fns.ts`). Importing `@openstudy/db`, `bun:sqlite`, `better-auth`, `nodemailer`, or server implementation modules directly from routes drags Drizzle's migrator or server auth internals into Nitro's SSR bundle.
 
-Instead, expose the narrow runtime handle interface from `apps/web/src/server/runtime-registry.ts` (zero heavy dependencies), register it during `scripts/start.ts` bootstrap, and consume it from routes. Enforced by `tooling/config/src/workspace-boundaries.ts` and `apps/web/scripts/check-build-output.ts` during `bun run build`.
+Expose narrow handle methods from `apps/web/src/server/runtime-registry.ts`, implement them in `src/server/runtime.ts`, and consume them from routes. Enforced by `tooling/config/src/workspace-boundaries.ts` and `apps/web/scripts/check-build-output.ts` during `bun run test` and `bun run build`.
 
 ## Shutdown ownership
 
-Nitro (`srvx`) owns `SIGINT` and `SIGTERM` listeners to drain in-flight HTTP requests before exiting. Do **not** register `SIGINT`/`SIGTERM` handlers in `scripts/start.ts` that close SQLite immediately; attach synchronous DB cleanup to `process.once("beforeExit")` and `process.once("exit")` instead.
+Nitro (`srvx`) owns `SIGINT` and `SIGTERM` listeners to drain in-flight HTTP requests before exiting. Attach synchronous DB cleanup to `process.once("beforeExit")` and `process.once("exit")` instead of registering `SIGINT`/`SIGTERM` handlers in `scripts/start.ts`.
 
-## TanStack Start server routes & env config
+## TanStack Start & env config
 
-- Server-only HTTP routes (TanStack Start v1.170) use `createFileRoute(path)({ server: { handlers: { GET, HEAD, ... } } })` — see `apps/web/src/routes/health.live.ts` and `apps/web/src/routes/health.ready.ts`.
+- Server-only HTTP routes (TanStack Start v1.170) use `createFileRoute(path)({ server: { handlers: { GET, HEAD, POST, ... } } })` — see `apps/web/src/routes/health.live.ts` and `apps/web/src/routes/api/session.ts`.
+- Typed server functions in TanStack Start v1.170 use `createServerFn({ method }).validator(...)` (not `.inputValidator(...)`) and read request headers via `getRequestHeaders()` from `@tanstack/react-start/server` — see `apps/web/src/server/auth-fns.ts`.
 - All startup deployment env vars and read-only secret-file pointers are validated in `apps/web/src/server/config.ts`. Direct `process.env` reads outside `config.ts`, `runtime.ts`, `migrate-cli.ts`, `scripts/**`, and tests are blocked by Biome (`lint/style/noProcessEnv`).
+- Shared test helpers exported across workspaces (e.g. `openstudy/test-helpers/*` consumed by `@openstudy/e2e` under `tsconfig/bun.json`) must avoid DOM-only types like `RequestInfo`; use `string | URL | Request`.
+
+## Better Auth v1.7 server invariants (`apps/web/src/server/auth.ts`)
+
+- **`hooks.before` receives route templates**: `ctx.path` is the route pattern (e.g. `"/callback/:id"`), not the concrete URL (`"/callback/oidc"`). Match the template and inspect `ctx.params?.id`.
+- **`databaseHooks.*.update.before` merges return values**: Better Auth spreads `{ ...actualData, ...result.data }`. To strip a field from an `UPDATE`, explicitly assign `field: undefined` rather than using `delete`.
+- **Active-User enforcement**: Better Auth's `getSessionFromCtx` calls `getSession()` directly, bypassing `/get-session`'s `hooks.after`. Enforce live `user.disabled_at IS NULL` in `hooks.before` via `ctx.getSignedCookie(...)` + SQLite lookup across authenticated endpoints, as well as in `getActiveSession` and `databaseHooks.session.create.before`.
+- **Reset-password token fallback**: Better Auth resolves `ctx.body.token || ctx.query?.token` (truthy fallback), so treat empty strings `""` as absent when inspecting reset tokens in hooks.

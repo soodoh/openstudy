@@ -28,7 +28,7 @@ function createTempDir(): string {
   return dir;
 }
 
-function createMigrationsCopyWithExtra(tag: string, sqlBody: string): string {
+function createMigrationsCopyWithExtra(suffix: string, sqlBody: string): string {
   const migrationsDir = join(createTempDir(), "drizzle");
   cpSync(DEFAULT_MIGRATIONS_FOLDER, migrationsDir, { recursive: true });
 
@@ -45,8 +45,10 @@ function createMigrationsCopyWithExtra(tag: string, sqlBody: string): string {
     }>;
   };
   const lastEntry = journal.entries.at(-1);
+  const nextIdx = (lastEntry?.idx ?? -1) + 1;
+  const tag = `${String(nextIdx).padStart(4, "0")}_${suffix}`;
   journal.entries.push({
-    idx: (lastEntry?.idx ?? 0) + 1,
+    idx: nextIdx,
     version: "6",
     when: (lastEntry?.when ?? Date.now()) + 1000,
     tag,
@@ -191,7 +193,7 @@ describe("@openstudy/db migrations & schema compatibility", () => {
   test("rolls back and throws MigrationError if a migration SQL statement fails", () => {
     const dataDir = createTempDir();
     const brokenMigrationsDir = createMigrationsCopyWithExtra(
-      "0001_broken_migration",
+      "broken_migration",
       "CREATE TABLE temp_partial (id integer);\n--> statement-breakpoint\nTHIS IS INVALID SQL;",
     );
 
@@ -328,7 +330,7 @@ describe("@openstudy/db migrations & schema compatibility", () => {
     expect(() => runOfflineMigration({ OPENSTUDY_DATA_DIR: "" })).toThrow();
 
     const customMigrations = createMigrationsCopyWithExtra(
-      "0001_extra",
+      "extra",
       "CREATE TABLE extra_check (id integer PRIMARY KEY);",
     );
 

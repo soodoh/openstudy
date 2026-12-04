@@ -27,7 +27,7 @@ DIFF_FILE=$(mktemp /tmp/code-review.XXXXXX)
 {
   git diff --stat <fixed-point>...HEAD
   echo ""
-  git diff <fixed-point>...HEAD -- . ':!bun.lock' ':!LICENSE'
+  git diff <fixed-point>...HEAD -- . ':!bun.lock' ':!LICENSE' ':!**/routeTree.gen.ts' ':!packages/db/drizzle/meta/*_snapshot.json'
 } > "$DIFF_FILE"
 ```
 

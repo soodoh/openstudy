@@ -1,8 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { generateSelfSignedLocalhostCert } from "./test-tls";
 
 export interface OidcStubUser {
   readonly sub: string;
@@ -61,47 +59,6 @@ function sha256Base64Url(input: string): string {
   return createHash("sha256").update(input, "utf8").digest("base64url");
 }
 
-function generateSelfSignedCert(): {
-  dir: string;
-  certPath: string;
-  keyPath: string;
-  cert: string;
-  key: string;
-} {
-  const dir = mkdtempSync(join(tmpdir(), "openstudy-oidc-cert-"));
-  const keyPath = join(dir, "key.pem");
-  const certPath = join(dir, "cert.pem");
-  const result = Bun.spawnSync([
-    "openssl",
-    "req",
-    "-x509",
-    "-newkey",
-    "rsa:2048",
-    "-keyout",
-    keyPath,
-    "-out",
-    certPath,
-    "-days",
-    "1",
-    "-nodes",
-    "-subj",
-    "/CN=127.0.0.1",
-    "-addext",
-    "subjectAltName=IP:127.0.0.1,DNS:localhost",
-  ]);
-  if (result.exitCode !== 0) {
-    rmSync(dir, { recursive: true, force: true });
-    throw new Error(`Failed to generate test TLS cert: ${new TextDecoder().decode(result.stderr)}`);
-  }
-  return {
-    dir,
-    certPath,
-    keyPath,
-    cert: readFileSync(certPath, "utf8"),
-    key: readFileSync(keyPath, "utf8"),
-  };
-}
-
 export async function startOidcTestStub(options?: {
   clientId?: string;
   clientSecret?: string;
@@ -116,7 +73,7 @@ export async function startOidcTestStub(options?: {
     generateKeyPair("RS256"),
   ]);
   const publicJwk = await exportJWK(publicKey);
-  const tlsFiles = generateSelfSignedCert();
+  const tlsFiles = generateSelfSignedLocalhostCert({ prefix: "openstudy-oidc-cert-" });
 
   let nextUser: OidcStubUser = options?.initialUser ?? {
     sub: "oidc-sub-alice",
@@ -350,7 +307,7 @@ export async function startOidcTestStub(options?: {
     },
     stop() {
       server.stop(true);
-      rmSync(tlsFiles.dir, { recursive: true, force: true });
+      tlsFiles.cleanup();
     },
   };
 }

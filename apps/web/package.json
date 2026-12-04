@@ -4,6 +4,10 @@
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
+  "exports": {
+    "./test-helpers/oidc-stub": "./src/server/oidc-test-stub.ts",
+    "./test-helpers/tls": "./src/server/test-tls.ts"
+  },
   "scripts": {
     "dev": "bunx --bun vite dev --port 3000",
     "build": "bunx --bun vite build && bun scripts/check-build-output.ts",
