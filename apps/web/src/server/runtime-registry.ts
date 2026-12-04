@@ -1,3 +1,5 @@
+import type { Collection, DomainCommandEnvelope, DomainCommandResult } from "@openstudy/domain";
+
 export interface ReadinessResult {
   readonly ready: boolean;
 }
@@ -169,6 +171,8 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     targetUserId: string,
     disabled: boolean,
   ): Promise<AdminMutateUserResult>;
+  getUserCollection(userId: string): Collection | null;
+  executeCollectionCommand(userId: string, envelope: DomainCommandEnvelope): DomainCommandResult;
 }
 
 const GLOBAL_RUNTIME_KEY = Symbol.for("openstudy.instanceRuntime");
@@ -205,6 +209,12 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   listUsers: async () => ({ ok: false, status: 503, error: "Instance not ready" }),
   setUserRole: async () => ({ ok: false, status: 503, error: "Instance not ready" }),
   setUserDisabled: async () => ({ ok: false, status: 503, error: "Instance not ready" }),
+  getUserCollection: () => null,
+  executeCollectionCommand: () => ({
+    ok: false,
+    code: "INVARIANT_VIOLATION",
+    message: "Instance not ready",
+  }),
 };
 
 export function getGlobalInstanceRuntime(): InstanceRuntimeHandle {

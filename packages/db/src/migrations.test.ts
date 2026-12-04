@@ -230,8 +230,8 @@ describe("@openstudy/db migrations & schema compatibility", () => {
 
     try {
       const result = migrateDatabase(conn);
-      expect(result.schemaVersion).toBe(2);
-      expect(SUPPORTED_SCHEMA_VERSION).toBe(2);
+      expect(result.schemaVersion).toBe(SUPPORTED_SCHEMA_VERSION);
+      expect(SUPPORTED_SCHEMA_VERSION).toBeGreaterThanOrEqual(2);
 
       const now = new Date();
       conn.db

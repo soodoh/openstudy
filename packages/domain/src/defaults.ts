@@ -1,0 +1,170 @@
+import type {
+  DeckPresetConfig,
+  EasyDaysWeights,
+  NoteFieldKind,
+  StandardBuiltInNoteTypeKind,
+} from "./models";
+
+export const DEFAULT_TIMEZONE = "UTC";
+export const DEFAULT_DAY_ROLLOVER_HOUR = 4;
+export const DEFAULT_DECK_NAME = "Default";
+export const DEFAULT_DECK_PRESET_NAME = "Default";
+
+/**
+ * Canonical FSRS-6 default parameters (21 weights).
+ */
+export const FSRS_6_DEFAULT_WEIGHTS: readonly number[] = Object.freeze([
+  0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796, 1.4835,
+  0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542,
+]);
+
+export const DEFAULT_EASY_DAYS_WEIGHTS: EasyDaysWeights = Object.freeze({
+  sun: 1.0,
+  mon: 1.0,
+  tue: 1.0,
+  wed: 1.0,
+  thu: 1.0,
+  fri: 1.0,
+  sat: 1.0,
+});
+
+export const DEFAULT_DECK_PRESET_CONFIG: DeckPresetConfig = Object.freeze({
+  fsrsWeights: FSRS_6_DEFAULT_WEIGHTS,
+  desiredRetention: 0.9,
+  maximumInterval: 36500,
+  enableShortTerm: true,
+  newPerDay: 20,
+  reviewsPerDay: 200,
+  newCardsIgnoreReviewLimit: false,
+  learningStepsMinutes: Object.freeze([1, 10]),
+  relearningStepsMinutes: Object.freeze([10]),
+  learnAheadMinutes: 20,
+  newCardMix: "after_reviews",
+  newSortOrder: "sequential",
+  reviewSortOrder: "due_then_random",
+  buryNewSiblings: true,
+  buryReviewSiblings: true,
+  buryInterdayLearningSiblings: false,
+  leechThreshold: 8,
+  leechAction: "suspend",
+  maxAnswerSeconds: 60,
+  easyDays: DEFAULT_EASY_DAYS_WEIGHTS,
+});
+
+export const DEFAULT_STANDARD_CARD_CSS = [
+  ".card {",
+  "  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;",
+  "  font-size: 20px;",
+  "  line-height: 1.5;",
+  "  text-align: center;",
+  "}",
+].join("\n");
+
+export interface BuiltInNoteFieldSpec {
+  readonly name: string;
+  readonly kind: NoteFieldKind;
+  readonly sticky: boolean;
+  readonly rtl: boolean;
+  readonly isSortField?: boolean;
+}
+
+export interface BuiltInCardTemplateSpec {
+  readonly name: string;
+  readonly frontTemplate: string;
+  readonly backTemplate: string;
+}
+
+export interface StandardBuiltInNoteTypeSpec {
+  readonly builtInKind: StandardBuiltInNoteTypeKind;
+  readonly name: string;
+  readonly kind: "standard";
+  readonly css: string;
+  readonly fields: readonly BuiltInNoteFieldSpec[];
+  readonly cardTemplates: readonly BuiltInCardTemplateSpec[];
+}
+
+/**
+ * Per-User Standard built-in Note Type blueprints seeded in M2.
+ * Cloze and Image Occlusion seed in M3 when their runtime and editors ship.
+ */
+export const STANDARD_BUILTIN_NOTE_TYPES: readonly StandardBuiltInNoteTypeSpec[] = Object.freeze([
+  {
+    builtInKind: "basic",
+    name: "Basic",
+    kind: "standard",
+    css: DEFAULT_STANDARD_CARD_CSS,
+    fields: [
+      { name: "Front", kind: "rich_text", sticky: false, rtl: false, isSortField: true },
+      { name: "Back", kind: "rich_text", sticky: false, rtl: false },
+    ],
+    cardTemplates: [
+      {
+        name: "Card 1",
+        frontTemplate: "{{Front}}",
+        backTemplate: "{{FrontSide}}\n\n<hr id=answer>\n\n{{Back}}",
+      },
+    ],
+  },
+  {
+    builtInKind: "basic_reversed",
+    name: "Basic (and reversed card)",
+    kind: "standard",
+    css: DEFAULT_STANDARD_CARD_CSS,
+    fields: [
+      { name: "Front", kind: "rich_text", sticky: false, rtl: false, isSortField: true },
+      { name: "Back", kind: "rich_text", sticky: false, rtl: false },
+    ],
+    cardTemplates: [
+      {
+        name: "Card 1",
+        frontTemplate: "{{Front}}",
+        backTemplate: "{{FrontSide}}\n\n<hr id=answer>\n\n{{Back}}",
+      },
+      {
+        name: "Card 2",
+        frontTemplate: "{{Back}}",
+        backTemplate: "{{FrontSide}}\n\n<hr id=answer>\n\n{{Front}}",
+      },
+    ],
+  },
+  {
+    builtInKind: "basic_optional_reversed",
+    name: "Basic (optional reversed card)",
+    kind: "standard",
+    css: DEFAULT_STANDARD_CARD_CSS,
+    fields: [
+      { name: "Front", kind: "rich_text", sticky: false, rtl: false, isSortField: true },
+      { name: "Back", kind: "rich_text", sticky: false, rtl: false },
+      { name: "Add Reverse", kind: "plain_text", sticky: false, rtl: false },
+    ],
+    cardTemplates: [
+      {
+        name: "Card 1",
+        frontTemplate: "{{Front}}",
+        backTemplate: "{{FrontSide}}\n\n<hr id=answer>\n\n{{Back}}",
+      },
+      {
+        name: "Card 2",
+        frontTemplate: "{{#Add Reverse}}{{Back}}{{/Add Reverse}}",
+        backTemplate: "{{FrontSide}}\n\n<hr id=answer>\n\n{{Front}}",
+      },
+    ],
+  },
+  {
+    builtInKind: "basic_type_in",
+    name: "Basic (type in the answer)",
+    kind: "standard",
+    css: DEFAULT_STANDARD_CARD_CSS,
+    fields: [
+      { name: "Front", kind: "rich_text", sticky: false, rtl: false, isSortField: true },
+      { name: "Back", kind: "plain_text", sticky: false, rtl: false },
+    ],
+    cardTemplates: [
+      {
+        name: "Card 1",
+        frontTemplate: "{{Front}}\n\n{{type:Back}}",
+        backTemplate: "{{Front}}\n\n<hr id=answer>\n\n{{type:Back}}",
+      },
+    ],
+  },
+]);

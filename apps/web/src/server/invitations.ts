@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { OpenStudyDatabase } from "@openstudy/db";
+import { ensureUserCollectionSeeded, type OpenStudyDatabase } from "@openstudy/db";
 import type {
   AdminInvitationStatus,
   AdminInvitationSummary,
@@ -257,6 +257,8 @@ export function redeemLocalInvitationRecord(
     if (claim.changes !== 1) {
       throw new Error("INVITATION_CONCURRENT_REDEEM");
     }
+
+    ensureUserCollectionSeeded(connection, userId, { now });
 
     return {
       ok: true,

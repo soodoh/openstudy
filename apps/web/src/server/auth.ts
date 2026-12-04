@@ -1,4 +1,8 @@
-import { schema as dbSchema, type OpenStudyDatabase } from "@openstudy/db";
+import {
+  schema as dbSchema,
+  ensureUserCollectionSeeded,
+  type OpenStudyDatabase,
+} from "@openstudy/db";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
@@ -537,6 +541,9 @@ export function createAuthService(
             }
             return { data: sessionData };
           },
+          after: async (createdSession) => {
+            ensureUserCollectionSeeded(database, createdSession.userId);
+          },
         },
       },
       verification: {
@@ -553,6 +560,11 @@ export function createAuthService(
         },
       },
       user: {
+        create: {
+          after: async (createdUser) => {
+            ensureUserCollectionSeeded(database, createdUser.id);
+          },
+        },
         update: {
           before: async (userData) => {
             // Never allow profile syncs to escalate role or re-enable disabled users.

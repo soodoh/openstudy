@@ -3,6 +3,7 @@ export {
   type OpenStudyDatabase,
   openDatabase,
 } from "./client";
+export { type ExecuteCommandOptions, executeCollectionCommand } from "./commands";
 export { runOfflineMigration, runOfflineMigrationCli } from "./migrate-cli";
 export {
   checkDatabaseReadiness,
@@ -22,19 +23,37 @@ export {
 export {
   account,
   accountRelations,
+  attempts,
+  cards,
+  cardTemplates,
+  collections,
+  commandReceipts,
+  deckPresets,
+  decks,
   type InstanceAuthMode,
   instanceMetadata,
   invitation,
+  notes,
+  noteTags,
+  noteTypes,
   type OpenStudySchema,
+  reviews,
   SUPPORTED_SCHEMA_VERSION,
   schema,
   session,
   sessionRelations,
+  tags,
   type UserRole,
   user,
   userRelations,
   verification,
 } from "./schema";
+export {
+  ensureUserCollectionSeeded,
+  getCollectionByUserId,
+  type SeedUserCollectionOptions,
+  type SeedUserCollectionResult,
+} from "./seeding";
 export {
   DEFAULT_DATA_DIR,
   DEFAULT_DATABASE_FILENAME,

@@ -1,5 +1,7 @@
 import {
   checkDatabaseReadiness,
+  executeCollectionCommand as executeDbCollectionCommand,
+  getCollectionByUserId,
   loadMigrationManifest,
   type MigrationManifest,
   migrateDatabase,
@@ -7,6 +9,7 @@ import {
   openDatabase,
   verifySchemaCompatibility,
 } from "@openstudy/db";
+import type { Collection, DomainCommandEnvelope, DomainCommandResult } from "@openstudy/domain";
 import { listInstanceUsers, setInstanceUserDisabled, setInstanceUserRole } from "./admin-users";
 import { type AuthService, createAuthService } from "./auth";
 import { enforceAndRecordInstanceAuthLock } from "./auth-lock";
@@ -239,6 +242,38 @@ export function createInstanceRuntime(
         disabled,
         state.config.auth.mode,
       );
+    },
+
+    getUserCollection(userId: string): Collection | null {
+      if (state.status !== "ready") {
+        return null;
+      }
+      return getCollectionByUserId(state.database, userId);
+    },
+
+    executeCollectionCommand(userId: string, envelope: DomainCommandEnvelope): DomainCommandResult {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          code: "INVARIANT_VIOLATION",
+          message: "Instance not ready",
+        };
+      }
+      const liveUser = state.database.sqlite
+        .query<{ disabled_at: number | null }, [string]>(
+          "SELECT disabled_at FROM user WHERE id = ? LIMIT 1",
+        )
+        .get(userId);
+      if (!liveUser || liveUser.disabled_at !== null) {
+        return {
+          ok: false,
+          code: "FORBIDDEN",
+          message: "Active User account required.",
+        };
+      }
+      return executeDbCollectionCommand(state.database, envelope, {
+        actorUserId: userId,
+      });
     },
 
     close(): void {
