@@ -4,7 +4,7 @@ Judgement-call review rules for OpenStudy. Read during `/code-review`; mechanica
 
 ## Command-seam invariant ownership
 
-Every **Collection** write invariant belongs inside `@openstudy/db` (`executeCollectionCommand` in `packages/db/src/commands.ts`), never solely in an `apps/web` service or HTTP route:
+Every **Collection** write invariant belongs inside `@openstudy/db` (`executeCollectionCommand` in `packages/db/src/commands.ts` and its aggregate handlers in `packages/db/src/commands/*.ts`), never solely in an `apps/web` service or HTTP route:
 
 - Sanitize Rich Text **Note** fields (`sanitizeNoteFields`), validate **Card** generation against `@openstudy/card-runtime`, and recompute normalized sort fields inside command execution so direct callers, offline sync (M7), and public REST (M8) cannot bypass invariants.
 - Pass `baseRevision` on stateful mutations (study ratings, bury/suspend, undo, edits) and verify cross-entity ownership (e.g. `attempts.cardId === cardId` alongside `collectionId`).
@@ -19,8 +19,8 @@ Use the canonical terms in `GLOSSARY.md` across types, function/component names,
 
 Before adding a helper in a route, service, or DB query module, check and reuse existing seams:
 
-- Active-**User** & **Collection** resolution: `apps/web/src/server/collection-access.ts`
-- Command-error HTTP status & JSON payloads: `apps/web/src/server/route-helpers.ts` (`mapCommandErrorToHttpStatus`, `commandErrorResponse`)
+- Active-**User** & **Collection** resolution: `apps/web/src/server/collection-access.ts` (`resolveUserCollectionId`, `resolveMutationCollectionId`)
+- Command-error HTTP status, mutation failures & JSON payloads: `apps/web/src/server/route-helpers.ts` (`mapCommandErrorToHttpStatus`, `mapCommandFailure`, `commandErrorResponse`)
 - Loader HTTP `>= 400` status narrowing: `apps/web/src/lib/http-error.ts` (`getHttpErrorStatus`)
 - Client operation IDs: `apps/web/src/lib/operation-id.ts` (`createOperationId`)
 - DB row hydration & JSON parsing: `packages/db/src/row-mappers.ts`
@@ -28,4 +28,5 @@ Before adding a helper in a route, service, or DB query module, check and reuse 
 
 ## Module cohesion
 
-Keep `apps/web/src/server/*-fns.ts` split by domain concern (`auth-fns.ts` vs `collection-fns.ts`) rather than piling unrelated server functions into one bridge file. When a central file (`packages/db/src/commands.ts`, `packages/domain/src/validation.ts`, `apps/web/src/server/study-service.ts`) grows across milestones, split by aggregate/concern before adding parallel feature branches that would collide on it.
+- Keep `apps/web/src/server/*-fns.ts` split by domain concern (`auth-fns.ts` vs `collection-fns.ts`) rather than piling unrelated server functions into one bridge file.
+- Keep Collection commands (`packages/db/src/commands/*.ts` via `CommandHandlerMap`), domain validation (`packages/domain/src/validation/*.ts` via `CommandValidatorMap`), and the web study service (`apps/web/src/server/study/*.ts` behind `study-service.ts`) split by aggregate/concern. Add new commands to their aggregate handler/validator map rather than introducing central `switch` cascades or growing the thin facade/dispatcher files.

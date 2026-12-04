@@ -1,6 +1,7 @@
-import type { DomainCommandErrorCode } from "@openstudy/domain";
+import type { DomainCommandErrorCode, DomainCommandResult } from "@openstudy/domain";
 import {
   type ActiveSessionInfo,
+  type CollectionMutationResult,
   getGlobalInstanceRuntime,
   type InstanceRuntimeHandle,
 } from "./runtime-registry";
@@ -33,6 +34,18 @@ export function mapCommandErrorToHttpStatus(code: DomainCommandErrorCode): numbe
     case "INVARIANT_VIOLATION":
       return 422;
   }
+}
+
+export function mapCommandFailure(
+  cmdRes: Extract<DomainCommandResult, { ok: false }>,
+): Extract<CollectionMutationResult<never>, { ok: false }> {
+  return {
+    ok: false,
+    status: mapCommandErrorToHttpStatus(cmdRes.code),
+    code: cmdRes.code,
+    error: cmdRes.message,
+    ...(cmdRes.currentRevision !== undefined ? { currentRevision: cmdRes.currentRevision } : {}),
+  };
 }
 
 export interface CommandErrorPayload {

@@ -3,6 +3,9 @@ import {
   getCollectionByUserId,
   type OpenStudyDatabase,
 } from "@openstudy/db";
+import type { CollectionMutationResult } from "./runtime-registry";
+
+export type CollectionMutationFailure = Extract<CollectionMutationResult<never>, { ok: false }>;
 
 export function isUserActive(database: OpenStudyDatabase, userId: string): boolean {
   const row = database.sqlite
@@ -32,4 +35,20 @@ export function resolveUserCollectionId(
   }
   const seeded = ensureUserCollectionSeeded(database, userId);
   return { ok: true, collectionId: seeded.collectionId };
+}
+
+export function resolveMutationCollectionId(
+  database: OpenStudyDatabase,
+  userId: string,
+): { readonly ok: true; readonly collectionId: string } | CollectionMutationFailure {
+  const resolved = resolveUserCollectionId(database, userId);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      status: resolved.status,
+      code: resolved.status === 403 ? "FORBIDDEN" : "COLLECTION_NOT_FOUND",
+      error: resolved.error,
+    };
+  }
+  return resolved;
 }

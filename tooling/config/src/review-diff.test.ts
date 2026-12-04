@@ -89,7 +89,7 @@ describe("review-diff", () => {
     });
   });
 
-  test("materializes stat, exclusions header, and filtered diff into a temp file", async () => {
+  test("materializes exclusions header, commit list, stat, and filtered diff into a temp file", async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), "review-diff-test-"));
     const calls: (readonly string[])[] = [];
 
@@ -107,6 +107,9 @@ describe("review-diff", () => {
           if (args[1] === "--stat") {
             return { exitCode: 0, stdout: " src/a.ts | 2 +-\n 1 file changed\n", stderr: "" };
           }
+          if (args[0] === "log") {
+            return { exitCode: 0, stdout: "1111111 feat: add a\n", stderr: "" };
+          }
           return { exitCode: 0, stdout: "diff --git a/src/a.ts b/src/a.ts\n+ok\n", stderr: "" };
         },
       });
@@ -116,7 +119,8 @@ describe("review-diff", () => {
         return;
       }
 
-      expect(calls[2]).toEqual([
+      expect(calls[2]).toEqual(["log", "--oneline", "main..HEAD"]);
+      expect(calls[3]).toEqual([
         "diff",
         "main...HEAD",
         "--",
@@ -132,6 +136,7 @@ describe("review-diff", () => {
       expect(contents).toContain(
         "Excluded paths: bun.lock, LICENSE, **/routeTree.gen.ts, packages/db/drizzle/meta/*_snapshot.json, generated/**",
       );
+      expect(contents).toContain("Commits:\n1111111 feat: add a");
       expect(contents).toContain("src/a.ts | 2 +-");
       expect(contents).toContain("diff --git a/src/a.ts b/src/a.ts");
     } finally {

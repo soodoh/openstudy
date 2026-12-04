@@ -9,8 +9,8 @@ import {
   type OpenStudyDatabase,
 } from "@openstudy/db";
 import { DOMAIN_COMMAND_SCHEMA_VERSION, normalizeTagList } from "@openstudy/domain";
-import { resolveUserCollectionId } from "./collection-access";
-import { mapCommandErrorToHttpStatus } from "./route-helpers";
+import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
+import { mapCommandFailure } from "./route-helpers";
 import type {
   CheckNoteDuplicateRequest,
   CollectionMutationResult,
@@ -46,14 +46,9 @@ export function createCollectionDeck(
   userId: string,
   input: CreateDeckRequest,
 ): CollectionMutationResult<{ readonly deckId: string }> {
-  const resolved = resolveUserCollectionId(database, userId);
+  const resolved = resolveMutationCollectionId(database, userId);
   if (!resolved.ok) {
-    return {
-      ok: false,
-      status: resolved.status,
-      code: resolved.status === 403 ? "FORBIDDEN" : "COLLECTION_NOT_FOUND",
-      error: resolved.error,
-    };
+    return resolved;
   }
 
   let presetId = input.presetId;
@@ -86,13 +81,7 @@ export function createCollectionDeck(
   );
 
   if (!result.ok) {
-    return {
-      ok: false,
-      status: mapCommandErrorToHttpStatus(result.code),
-      code: result.code,
-      error: result.message,
-      ...(result.currentRevision !== undefined ? { currentRevision: result.currentRevision } : {}),
-    };
+    return mapCommandFailure(result);
   }
 
   return {
@@ -108,14 +97,9 @@ export function renameCollectionDeck(
   userId: string,
   input: RenameDeckRequest,
 ): CollectionMutationResult<{ readonly deckId: string }> {
-  const resolved = resolveUserCollectionId(database, userId);
+  const resolved = resolveMutationCollectionId(database, userId);
   if (!resolved.ok) {
-    return {
-      ok: false,
-      status: resolved.status,
-      code: resolved.status === 403 ? "FORBIDDEN" : "COLLECTION_NOT_FOUND",
-      error: resolved.error,
-    };
+    return resolved;
   }
 
   const operationId = input.operationId?.trim() || randomUUID();
@@ -138,13 +122,7 @@ export function renameCollectionDeck(
   );
 
   if (!result.ok) {
-    return {
-      ok: false,
-      status: mapCommandErrorToHttpStatus(result.code),
-      code: result.code,
-      error: result.message,
-      ...(result.currentRevision !== undefined ? { currentRevision: result.currentRevision } : {}),
-    };
+    return mapCommandFailure(result);
   }
 
   return {
@@ -160,14 +138,9 @@ export function moveCollectionDeck(
   userId: string,
   input: MoveDeckRequest,
 ): CollectionMutationResult<{ readonly deckId: string }> {
-  const resolved = resolveUserCollectionId(database, userId);
+  const resolved = resolveMutationCollectionId(database, userId);
   if (!resolved.ok) {
-    return {
-      ok: false,
-      status: resolved.status,
-      code: resolved.status === 403 ? "FORBIDDEN" : "COLLECTION_NOT_FOUND",
-      error: resolved.error,
-    };
+    return resolved;
   }
 
   const operationId = input.operationId?.trim() || randomUUID();
@@ -190,13 +163,7 @@ export function moveCollectionDeck(
   );
 
   if (!result.ok) {
-    return {
-      ok: false,
-      status: mapCommandErrorToHttpStatus(result.code),
-      code: result.code,
-      error: result.message,
-      ...(result.currentRevision !== undefined ? { currentRevision: result.currentRevision } : {}),
-    };
+    return mapCommandFailure(result);
   }
 
   return {
@@ -236,14 +203,9 @@ export async function createCollectionStandardNote(
   userId: string,
   input: CreateStandardNoteRequest,
 ): Promise<CollectionMutationResult<CreateStandardNoteData>> {
-  const resolved = resolveUserCollectionId(database, userId);
+  const resolved = resolveMutationCollectionId(database, userId);
   if (!resolved.ok) {
-    return {
-      ok: false,
-      status: resolved.status,
-      code: resolved.status === 403 ? "FORBIDDEN" : "COLLECTION_NOT_FOUND",
-      error: resolved.error,
-    };
+    return resolved;
   }
 
   const noteType = getNoteTypeById(database, resolved.collectionId, input.noteTypeId);
@@ -346,13 +308,7 @@ export async function createCollectionStandardNote(
   );
 
   if (!result.ok) {
-    return {
-      ok: false,
-      status: mapCommandErrorToHttpStatus(result.code),
-      code: result.code,
-      error: result.message,
-      ...(result.currentRevision !== undefined ? { currentRevision: result.currentRevision } : {}),
-    };
+    return mapCommandFailure(result);
   }
 
   return {

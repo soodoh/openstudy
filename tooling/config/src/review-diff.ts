@@ -155,6 +155,14 @@ export async function materializeReviewDiff(
     };
   }
 
+  const log = await runGit(["log", "--oneline", `${fixedPoint}..HEAD`], options.repoRoot);
+  if (log.exitCode !== 0) {
+    return {
+      ok: false,
+      error: log.stderr.trim() || `git log --oneline ${fixedPoint}..HEAD failed.`,
+    };
+  }
+
   const excludedPaths = buildExcludedPaths(options.extraExcludes, { prodOnly: options.prodOnly });
   const diff = await runGit(buildReviewDiffArgs(fixedPoint, excludedPaths), options.repoRoot);
   if (diff.exitCode !== 0) {
@@ -164,10 +172,12 @@ export async function materializeReviewDiff(
     };
   }
 
+  const commits = log.stdout.trim();
   const tempDir = await mkdtemp(join(options.tempRoot ?? tmpdir(), "openstudy-review-"));
   const diffFile = join(tempDir, "review.diff");
   const content = [
     `Excluded paths: ${excludedPaths.join(", ")}`,
+    ...(commits ? ["", "Commits:", commits] : []),
     "",
     stat.stdout.trimEnd(),
     "",
