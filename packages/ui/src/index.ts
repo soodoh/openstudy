@@ -5,6 +5,16 @@ export {
   type AppShellUser,
 } from "./components/app-shell";
 export { Button, type ButtonProps, buttonVariants } from "./components/button";
+export {
+  CardStage,
+  type CardStageAudioEvent,
+  type CardStageBackRenderedEvent,
+  type CardStageBlockedLinkEvent,
+  type CardStageExternalLinkEvent,
+  type CardStageProps,
+  type CardStageShortcutEvent,
+  type CardStageSide,
+} from "./components/card-stage";
 export { DecksEmptyState, type DecksEmptyStateProps } from "./components/decks-empty-state";
 export {
   type ThemeContextValue,
@@ -13,6 +23,19 @@ export {
   useTheme,
 } from "./components/theme-provider";
 export { ThemeSwitcher, type ThemeSwitcherProps } from "./components/theme-switcher";
+export {
+  type BuildCardSandboxCspOptions,
+  type BuildCardSandboxSrcdocOptions,
+  buildCardSandboxCsp,
+  buildCardSandboxSrcdoc,
+  CARD_SANDBOX_POLICY,
+  type CardSandboxFrameMessage,
+  type CardSandboxHostMessage,
+  type CardSandboxShortcutMessage,
+  type CardSandboxThemeTokens,
+  OPENSTUDY_CARD_THEME_TOKENS,
+  validateExternalHref,
+} from "./lib/card-sandbox";
 export {
   applyThemeToDocument,
   getSystemPrefersDark,
