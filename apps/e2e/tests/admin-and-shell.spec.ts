@@ -225,12 +225,15 @@ test.describe("Instance Admin management, adaptive App Shell & 3-way no-flash th
     // Verify no-flash SSR: record whether .dark is already present on DOMContentLoaded (before React hydration)
     const pageErrors: Error[] = [];
     learnerPage.on("pageerror", (err) => pageErrors.push(err));
-    await learnerPage.addInitScript(
-      'document.addEventListener("DOMContentLoaded", () => { globalThis.__hadDarkAtDomReady = document.documentElement.classList.contains("dark"); });',
-    );
+    await learnerPage.addInitScript(() => {
+      document.addEventListener("DOMContentLoaded", () => {
+        (window as unknown as Record<string, unknown>).__hadDarkAtDomReady =
+          document.documentElement.classList.contains("dark");
+      });
+    });
     await learnerPage.reload();
     const hadDarkAtDomReady = await learnerPage.evaluate(
-      () => (globalThis as Record<string, unknown>).__hadDarkAtDomReady,
+      () => (window as unknown as Record<string, unknown>).__hadDarkAtDomReady,
     );
     expect(hadDarkAtDomReady).toBe(true);
     await expect(learnerPage.locator("html")).toHaveClass(/\bdark\b/);

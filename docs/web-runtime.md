@@ -11,7 +11,7 @@ Invariants for `apps/web` that are not obvious from config files alone.
 
 ## Route import boundary (Nitro bundle isolation)
 
-Files under `apps/web/src/routes/**` may only import from `src/server/**` via the allowlisted zero-heavy-dep bridge modules (`src/server/runtime-registry.ts`, `src/server/health.ts`, `src/server/auth-fns.ts`). Importing `@openstudy/db`, `bun:sqlite`, `better-auth`, `nodemailer`, or server implementation modules directly from routes drags Drizzle's migrator or server auth internals into Nitro's SSR bundle.
+Files under `apps/web/src/routes/**` may only import from `src/server/**` via the allowlisted zero-heavy-dep bridge modules (`src/server/runtime-registry.ts`, `src/server/route-helpers.ts`, `src/server/health.ts`, `src/server/auth-fns.ts`). Importing `@openstudy/db`, `bun:sqlite`, `better-auth`, `nodemailer`, or server implementation modules directly from routes drags Drizzle's migrator or server auth internals into Nitro's SSR bundle.
 
 Expose narrow handle methods from `apps/web/src/server/runtime-registry.ts`, implement them in `src/server/runtime.ts`, and consume them from routes. Enforced by `tooling/config/src/workspace-boundaries.ts` and `apps/web/scripts/check-build-output.ts` during `bun run test` and `bun run build`.
 
@@ -23,8 +23,9 @@ Nitro (`srvx`) owns `SIGINT` and `SIGTERM` listeners to drain in-flight HTTP req
 
 - Server-only HTTP routes (TanStack Start v1.170) use `createFileRoute(path)({ server: { handlers: { GET, HEAD, POST, ... } } })` — see `apps/web/src/routes/health.live.ts` and `apps/web/src/routes/api/session.ts`.
 - Typed server functions in TanStack Start v1.170 use `createServerFn({ method }).validator(...)` (not `.inputValidator(...)`) and read request headers via `getRequestHeaders()` from `@tanstack/react-start/server` — see `apps/web/src/server/auth-fns.ts`.
+- To return non-200 SSR HTTP status codes (e.g. `403` on `/app/admin`), call `setResponseStatus(code)` from `@tanstack/react-start/server` inside a server function; during client-side navigation, server-fn RPC calls reject on status `>= 400`, so narrow caught errors by HTTP status rather than catching all errors.
 - All startup deployment env vars and read-only secret-file pointers are validated in `apps/web/src/server/config.ts`. Direct `process.env` reads outside `config.ts`, `runtime.ts`, `migrate-cli.ts`, `scripts/**`, and tests are blocked by Biome (`lint/style/noProcessEnv`).
-- Shared test helpers exported across workspaces (e.g. `openstudy/test-helpers/*` consumed by `@openstudy/e2e` under `tsconfig/bun.json`) must avoid DOM-only types like `RequestInfo`; use `string | URL | Request`.
+- Shared test helpers exported across workspaces (e.g. `openstudy/test-helpers/*` consumed by `@openstudy/e2e`) must avoid DOM-only types like `RequestInfo`; use `string | URL | Request`. For in-process `bun test` suites using `startOidcTestStub`, call `stub.installScopedFetchTls()` (and restore it in `afterEach`) because Bun reads `NODE_EXTRA_CA_CERTS` only at process startup (reserve `NODE_EXTRA_CA_CERTS` for spawned child processes).
 
 ## Better Auth v1.7 server invariants (`apps/web/src/server/auth.ts`)
 

@@ -88,6 +88,8 @@ const FORBIDDEN_WEB_ROUTE_IMPORTS = new Set([
 const ALLOWED_WEB_ROUTE_SERVER_TARGETS = new Set([
   "src/server/runtime-registry",
   "src/server/runtime-registry.ts",
+  "src/server/route-helpers",
+  "src/server/route-helpers.ts",
   "src/server/health",
   "src/server/health.ts",
   "src/server/auth-fns",
@@ -488,7 +490,7 @@ async function checkWebApp(
           violations.push({
             packageName,
             file: relative(repoRoot, fullPath),
-            reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like src/server/runtime-registry, src/server/health, or src/server/auth-fns may be imported from routes so Nitro stays isolated from DB/auth internals)`,
+            reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like src/server/runtime-registry, src/server/route-helpers, src/server/health, or src/server/auth-fns may be imported from routes so Nitro stays isolated from DB/auth internals)`,
           });
         }
       }

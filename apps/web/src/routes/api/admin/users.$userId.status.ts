@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { jsonNoStore, requireAdminApiRequest } from "../../../server/runtime-registry";
+import { jsonNoStore, requireAdminApiRequest } from "../../../server/route-helpers";
 
 export const Route = createFileRoute("/api/admin/users/$userId/status")({
   server: {

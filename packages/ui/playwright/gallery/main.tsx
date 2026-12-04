@@ -63,7 +63,26 @@ window.mount = async ({ story, props }) => {
   });
 };
 
+function resetGalleryEnvironment(): void {
+  try {
+    window.localStorage.clear();
+  } catch {
+    // Ignore storage access errors
+  }
+  try {
+    window.sessionStorage.clear();
+  } catch {
+    // Ignore storage access errors
+  }
+  const rootEl = document.documentElement;
+  rootEl.classList.remove("dark");
+  rootEl.removeAttribute("data-theme-preference");
+  rootEl.removeAttribute("data-resolved-theme");
+  rootEl.style.colorScheme = "";
+}
+
 window.unmount = async () => {
   root?.unmount();
   root = undefined;
+  resetGalleryEnvironment();
 };

@@ -3,7 +3,7 @@ import {
   handleCreateInvitationApiRequest,
   jsonNoStore,
   requireAdminApiRequest,
-} from "../../../server/runtime-registry";
+} from "../../../server/route-helpers";
 
 export const Route = createFileRoute("/api/admin/invitations")({
   server: {
