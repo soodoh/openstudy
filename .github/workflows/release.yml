@@ -1,0 +1,216 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ghcr.io/soodoh/openstudy
+
+jobs:
+  release:
+    name: Changesets Release & Metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      published: ${{ steps.meta.outputs.published }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      version: ${{ steps.meta.outputs.version }}
+      created: ${{ steps.meta.outputs.created }}
+      tags_json: ${{ steps.meta.outputs.tags_json }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Create Release PR or Git Tag
+        id: changesets
+        uses: changesets/action@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          version-script: bun run version-packages
+          publish-script: bun run release:tag
+          commit-message: "chore(release): version packages"
+          pr-title: "chore(release): version packages"
+          create-github-releases: true
+          push-git-tags: true
+
+      - name: Compute container release metadata and tags
+        id: meta
+        env:
+          IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          GITHUB_SHA: ${{ github.sha }}
+          CHANGESETS_PUBLISHED: ${{ steps.changesets.outputs.published }}
+          CHANGESETS_PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.published-packages }}
+        run: bun tooling/config/scripts/compute-release-metadata.ts
+
+  build:
+    name: Build (${{ matrix.platform }})
+    needs: release
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare platform metadata
+        id: prepare
+        run: |
+          platform="${{ matrix.platform }}"
+          echo "platform_slug=${platform//\//-}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push per-arch image by digest
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=ghcr.io/soodoh/openstudy,push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=openstudy-${{ steps.prepare.outputs.platform_slug }}
+          cache-to: type=gha,mode=max,scope=openstudy-${{ steps.prepare.outputs.platform_slug }}
+          labels: |
+            org.opencontainers.image.title=OpenStudy
+            org.opencontainers.image.description=Open-source, self-hostable spaced-repetition study server
+            org.opencontainers.image.url=https://github.com/soodoh/openstudy
+            org.opencontainers.image.source=https://github.com/soodoh/openstudy
+            org.opencontainers.image.documentation=https://github.com/soodoh/openstudy
+            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.vendor=OpenStudy
+            org.opencontainers.image.version=${{ needs.release.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ needs.release.outputs.created }}
+
+      - name: Export architecture digest
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${IMAGE_DIGEST#sha256:}"
+
+      - name: Upload architecture digest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ steps.prepare.outputs.platform_slug }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge-manifest:
+    name: Merge Multi-Arch Manifest
+    needs: [release, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Download architecture digests
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digests-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push multi-arch manifest list
+        env:
+          IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          TAGS_JSON: ${{ needs.release.outputs.tags_json }}
+          SHORT_SHA: ${{ needs.release.outputs.short_sha }}
+          IMAGE_VERSION: ${{ needs.release.outputs.version }}
+          IMAGE_CREATED: ${{ needs.release.outputs.created }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          args=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && args+=(-t "$tag")
+          done < <(jq -r '.[]' <<< "$TAGS_JSON")
+
+          if [ "${#args[@]}" -eq 0 ]; then
+            echo "No container tags computed for merge-manifest." >&2
+            exit 1
+          fi
+
+          args+=(
+            --annotation "index:org.opencontainers.image.title=OpenStudy"
+            --annotation "index:org.opencontainers.image.description=Open-source, self-hostable spaced-repetition study server"
+            --annotation "index:org.opencontainers.image.url=https://github.com/soodoh/openstudy"
+            --annotation "index:org.opencontainers.image.source=https://github.com/soodoh/openstudy"
+            --annotation "index:org.opencontainers.image.documentation=https://github.com/soodoh/openstudy"
+            --annotation "index:org.opencontainers.image.licenses=AGPL-3.0-only"
+            --annotation "index:org.opencontainers.image.vendor=OpenStudy"
+            --annotation "index:org.opencontainers.image.version=${IMAGE_VERSION}"
+            --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}"
+            --annotation "index:org.opencontainers.image.created=${IMAGE_CREATED}"
+          )
+
+          digest_files=(/tmp/digests/*)
+          if [ "${#digest_files[@]}" -ne 2 ]; then
+            echo "Expected exactly 2 architecture digests (amd64 + arm64), found ${#digest_files[@]}" >&2
+            exit 1
+          fi
+
+          for digest_file in "${digest_files[@]}"; do
+            digest="$(basename "$digest_file")"
+            args+=("${IMAGE_NAME}@sha256:${digest}")
+          done
+
+          docker buildx imagetools create "${args[@]}"
+          docker buildx imagetools inspect "${IMAGE_NAME}:sha-${SHORT_SHA}"

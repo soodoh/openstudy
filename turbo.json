@@ -21,6 +21,10 @@
       "outputLogs": "errors-only",
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/Dockerfile",
+        "$TURBO_ROOT$/.dockerignore",
+        "$TURBO_ROOT$/.changeset/**",
+        "$TURBO_ROOT$/.github/workflows/release.yml",
         "$TURBO_ROOT$/commitlint.config.mjs",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/apps/*/package.json",
