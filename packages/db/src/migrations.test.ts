@@ -3,15 +3,20 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  account,
   checkDatabaseReadiness,
   DEFAULT_MIGRATIONS_FOLDER,
   instanceMetadata,
+  invitation,
   MigrationError,
   migrateDatabase,
   openDatabase,
   runOfflineMigration,
   SchemaCompatibilityError,
   SUPPORTED_SCHEMA_VERSION,
+  session,
+  user,
+  verification,
   verifySchemaCompatibility,
 } from "./index";
 
@@ -215,6 +220,102 @@ describe("@openstudy/db migrations & schema compatibility", () => {
 
     conn.close();
     expect(checkDatabaseReadiness(conn).ok).toBe(false);
+  });
+
+  test("applies auth schema tables with unique (provider_id, account_id) and auth lock columns", () => {
+    const dataDir = createTempDir();
+    const conn = openDatabase({ dataDir });
+
+    try {
+      const result = migrateDatabase(conn);
+      expect(result.schemaVersion).toBe(2);
+      expect(SUPPORTED_SCHEMA_VERSION).toBe(2);
+
+      const now = new Date();
+      conn.db
+        .insert(user)
+        .values({
+          id: "usr-1",
+          name: "Alice",
+          email: "alice@example.com",
+          emailVerified: false,
+          role: "user",
+          disabledAt: null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      conn.db
+        .insert(account)
+        .values({
+          id: "acc-1",
+          accountId: JSON.stringify(["https://idp.example.com", "sub-1"]),
+          providerId: "oidc",
+          userId: "usr-1",
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      // Duplicate (providerId, accountId) must fail at SQLite constraint level
+      expect(() =>
+        conn.db
+          .insert(account)
+          .values({
+            id: "acc-2",
+            accountId: JSON.stringify(["https://idp.example.com", "sub-1"]),
+            providerId: "oidc",
+            userId: "usr-1",
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run(),
+      ).toThrow();
+
+      conn.db
+        .insert(session)
+        .values({
+          id: "sess-1",
+          token: "tok-1",
+          userId: "usr-1",
+          expiresAt: new Date(now.getTime() + 60_000),
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      conn.db
+        .insert(verification)
+        .values({
+          id: "ver-1",
+          identifier: "reset-password:abc",
+          value: "usr-1",
+          expiresAt: new Date(now.getTime() + 60_000),
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      conn.db
+        .insert(invitation)
+        .values({
+          id: "inv-1",
+          email: "bob@example.com",
+          tokenHash: "hash-1",
+          createdByUserId: "usr-1",
+          expiresAt: new Date(now.getTime() + 60_000),
+          createdAt: now,
+        })
+        .run();
+
+      const meta = conn.db.select().from(instanceMetadata).all()[0];
+      expect(meta?.authMode).toBeNull();
+      expect(meta?.oidcIssuer).toBeNull();
+      expect(meta?.oidcClientId).toBeNull();
+    } finally {
+      conn.close();
+    }
   });
 
   test("runOfflineMigration applies forward migrations against OPENSTUDY_DATA_DIR and fails closed on invalid or missing directory", () => {

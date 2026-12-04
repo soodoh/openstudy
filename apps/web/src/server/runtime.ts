@@ -7,12 +7,21 @@ import {
   openDatabase,
   verifySchemaCompatibility,
 } from "@openstudy/db";
+import { type AuthService, createAuthService } from "./auth";
+import { enforceAndRecordInstanceAuthLock } from "./auth-lock";
 import { type InstanceConfig, loadInstanceConfig } from "./config";
 import {
-  type ReadinessProbeTarget,
+  type ActiveSessionInfo,
+  type AuthPublicMetadata,
+  type CreateInvitationInput,
+  type CreateInvitationResult,
+  type InstanceRuntimeHandle,
+  type InvitationPreview,
   type ReadinessResult,
-  registerGlobalReadinessTarget,
+  type RedeemInvitationInput,
+  registerGlobalInstanceRuntime,
 } from "./runtime-registry";
+import type { MailSender } from "./smtp";
 
 type RuntimeState =
   | { readonly status: "starting" | "failed" | "closed" }
@@ -21,7 +30,12 @@ type RuntimeState =
       readonly config: InstanceConfig;
       readonly database: OpenStudyDatabase;
       readonly manifest: MigrationManifest;
+      readonly authService: AuthService;
     };
+
+export interface CreateInstanceRuntimeOptions {
+  readonly sendMail?: MailSender;
+}
 
 export interface BootstrapOptions {
   readonly migrationsFolder?: string;
@@ -32,12 +46,19 @@ export interface BootstrapResult {
   readonly migrationsApplied: number;
 }
 
-export interface InstanceRuntime extends ReadinessProbeTarget {
+export interface InstanceRuntime extends InstanceRuntimeHandle {
   bootstrap(env?: Record<string, string | undefined>, options?: BootstrapOptions): BootstrapResult;
   close(): void;
 }
 
-export function createInstanceRuntime(): InstanceRuntime {
+const NOT_READY_HEADERS = {
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store",
+} as const;
+
+export function createInstanceRuntime(
+  runtimeOptions?: CreateInstanceRuntimeOptions,
+): InstanceRuntime {
   let state: RuntimeState = { status: "starting" };
 
   return {
@@ -64,11 +85,18 @@ export function createInstanceRuntime(): InstanceRuntime {
           verifySchemaCompatibility(database, { manifest });
         }
 
+        enforceAndRecordInstanceAuthLock(database, config.auth);
+
+        const authService = createAuthService(database, config, {
+          sendMail: runtimeOptions?.sendMail,
+        });
+
         state = {
           status: "ready",
           config,
           database,
           manifest,
+          authService,
         };
 
         return { config, migrationsApplied };
@@ -91,6 +119,57 @@ export function createInstanceRuntime(): InstanceRuntime {
       return { ready: dbHealth.ok };
     },
 
+    getAuthMetadata(): AuthPublicMetadata {
+      if (state.status !== "ready") {
+        return { mode: "local", passwordResetEnabled: false };
+      }
+      return state.authService.getAuthMetadata();
+    },
+
+    async handleAuthRequest(request: Request): Promise<Response> {
+      if (state.status !== "ready") {
+        return new Response(JSON.stringify({ error: "Instance not ready" }), {
+          status: 503,
+          headers: NOT_READY_HEADERS,
+        });
+      }
+      return state.authService.handleAuthRequest(request);
+    },
+
+    async getActiveSession(headers: Headers): Promise<ActiveSessionInfo | null> {
+      if (state.status !== "ready") {
+        return null;
+      }
+      return state.authService.getActiveSession(headers);
+    },
+
+    previewInvitation(token: string): InvitationPreview {
+      if (state.status !== "ready") {
+        return { valid: false, reason: "unsupported_mode" };
+      }
+      return state.authService.previewInvitation(token);
+    },
+
+    async redeemInvitation(input: RedeemInvitationInput): Promise<Response> {
+      if (state.status !== "ready") {
+        return new Response(JSON.stringify({ error: "Instance not ready" }), {
+          status: 503,
+          headers: NOT_READY_HEADERS,
+        });
+      }
+      return state.authService.redeemInvitation(input);
+    },
+
+    async createInvitation(
+      adminUserId: string,
+      input: CreateInvitationInput,
+    ): Promise<CreateInvitationResult> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return state.authService.createInvitation(adminUserId, input);
+    },
+
     close(): void {
       if (state.status === "ready") {
         state.database.close();
@@ -105,7 +184,7 @@ export function bootstrapGlobalInstance(
   options?: BootstrapOptions,
 ): { readonly runtime: InstanceRuntime; readonly result: BootstrapResult } {
   const runtime = createInstanceRuntime();
-  registerGlobalReadinessTarget(runtime);
+  registerGlobalInstanceRuntime(runtime);
   const result = runtime.bootstrap(env, options);
   return { runtime, result };
 }

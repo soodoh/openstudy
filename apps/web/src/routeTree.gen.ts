@@ -10,12 +10,51 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AppRouteImport } from './routes/app'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as SignInRouteImport } from './routes/sign-in'
+import { Route as SignOutRouteImport } from './routes/sign-out'
+import { Route as ApiInvitationsRouteImport } from './routes/api/invitations'
+import { Route as ApiSessionRouteImport } from './routes/api/session'
 import { Route as HealthLiveRouteImport } from './routes/health.live'
 import { Route as HealthReadyRouteImport } from './routes/health.ready'
+import { Route as InviteTokenRouteImport } from './routes/invite.$token'
+import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiInvitationsTokenRouteImport } from './routes/api/invitations.$token'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppRoute = AppRouteImport.update({
+  id: '/app',
+  path: '/app',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignInRoute = SignInRouteImport.update({
+  id: '/sign-in',
+  path: '/sign-in',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignOutRoute = SignOutRouteImport.update({
+  id: '/sign-out',
+  path: '/sign-out',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiInvitationsRoute = ApiInvitationsRouteImport.update({
+  id: '/api/invitations',
+  path: '/api/invitations',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSessionRoute = ApiSessionRouteImport.update({
+  id: '/api/session',
+  path: '/api/session',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HealthLiveRoute = HealthLiveRouteImport.update({
@@ -28,35 +67,122 @@ const HealthReadyRoute = HealthReadyRouteImport.update({
   path: '/health/ready',
   getParentRoute: () => rootRouteImport,
 } as any)
+const InviteTokenRoute = InviteTokenRouteImport.update({
+  id: '/invite/$token',
+  path: '/invite/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
+  id: '/api/auth/$',
+  path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiInvitationsTokenRoute = ApiInvitationsTokenRouteImport.update({
+  id: '/$token',
+  path: '/$token',
+  getParentRoute: () => ApiInvitationsRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/app': typeof AppRoute
+  '/reset-password': typeof ResetPasswordRoute
+  '/sign-in': typeof SignInRoute
+  '/sign-out': typeof SignOutRoute
+  '/api/invitations': typeof ApiInvitationsRouteWithChildren
+  '/api/session': typeof ApiSessionRoute
   '/health/live': typeof HealthLiveRoute
   '/health/ready': typeof HealthReadyRoute
+  '/invite/$token': typeof InviteTokenRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/invitations/$token': typeof ApiInvitationsTokenRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/app': typeof AppRoute
+  '/reset-password': typeof ResetPasswordRoute
+  '/sign-in': typeof SignInRoute
+  '/sign-out': typeof SignOutRoute
+  '/api/invitations': typeof ApiInvitationsRouteWithChildren
+  '/api/session': typeof ApiSessionRoute
   '/health/live': typeof HealthLiveRoute
   '/health/ready': typeof HealthReadyRoute
+  '/invite/$token': typeof InviteTokenRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/invitations/$token': typeof ApiInvitationsTokenRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/app': typeof AppRoute
+  '/reset-password': typeof ResetPasswordRoute
+  '/sign-in': typeof SignInRoute
+  '/sign-out': typeof SignOutRoute
+  '/api/invitations': typeof ApiInvitationsRouteWithChildren
+  '/api/session': typeof ApiSessionRoute
   '/health/live': typeof HealthLiveRoute
   '/health/ready': typeof HealthReadyRoute
+  '/invite/$token': typeof InviteTokenRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/invitations/$token': typeof ApiInvitationsTokenRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/health/live' | '/health/ready'
+  fullPaths:
+    | '/'
+    | '/app'
+    | '/reset-password'
+    | '/sign-in'
+    | '/sign-out'
+    | '/api/invitations'
+    | '/api/session'
+    | '/health/live'
+    | '/health/ready'
+    | '/invite/$token'
+    | '/api/auth/$'
+    | '/api/invitations/$token'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/health/live' | '/health/ready'
-  id: '__root__' | '/' | '/health/live' | '/health/ready'
+  to:
+    | '/'
+    | '/app'
+    | '/reset-password'
+    | '/sign-in'
+    | '/sign-out'
+    | '/api/invitations'
+    | '/api/session'
+    | '/health/live'
+    | '/health/ready'
+    | '/invite/$token'
+    | '/api/auth/$'
+    | '/api/invitations/$token'
+  id:
+    | '__root__'
+    | '/'
+    | '/app'
+    | '/reset-password'
+    | '/sign-in'
+    | '/sign-out'
+    | '/api/invitations'
+    | '/api/session'
+    | '/health/live'
+    | '/health/ready'
+    | '/invite/$token'
+    | '/api/auth/$'
+    | '/api/invitations/$token'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AppRoute: typeof AppRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
+  SignInRoute: typeof SignInRoute
+  SignOutRoute: typeof SignOutRoute
+  ApiInvitationsRoute: typeof ApiInvitationsRouteWithChildren
+  ApiSessionRoute: typeof ApiSessionRoute
   HealthLiveRoute: typeof HealthLiveRoute
   HealthReadyRoute: typeof HealthReadyRoute
+  InviteTokenRoute: typeof InviteTokenRoute
+  ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -66,6 +192,48 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app': {
+      id: '/app'
+      path: '/app'
+      fullPath: '/app'
+      preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sign-in': {
+      id: '/sign-in'
+      path: '/sign-in'
+      fullPath: '/sign-in'
+      preLoaderRoute: typeof SignInRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sign-out': {
+      id: '/sign-out'
+      path: '/sign-out'
+      fullPath: '/sign-out'
+      preLoaderRoute: typeof SignOutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/invitations': {
+      id: '/api/invitations'
+      path: '/api/invitations'
+      fullPath: '/api/invitations'
+      preLoaderRoute: typeof ApiInvitationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/session': {
+      id: '/api/session'
+      path: '/api/session'
+      fullPath: '/api/session'
+      preLoaderRoute: typeof ApiSessionRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/health/live': {
@@ -82,13 +250,54 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HealthReadyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/invite/$token': {
+      id: '/invite/$token'
+      path: '/invite/$token'
+      fullPath: '/invite/$token'
+      preLoaderRoute: typeof InviteTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/auth/$': {
+      id: '/api/auth/$'
+      path: '/api/auth/$'
+      fullPath: '/api/auth/$'
+      preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/invitations/$token': {
+      id: '/api/invitations/$token'
+      path: '/$token'
+      fullPath: '/api/invitations/$token'
+      preLoaderRoute: typeof ApiInvitationsTokenRouteImport
+      parentRoute: typeof ApiInvitationsRoute
+    }
   }
 }
 
+interface ApiInvitationsRouteChildren {
+  ApiInvitationsTokenRoute: typeof ApiInvitationsTokenRoute
+}
+
+const ApiInvitationsRouteChildren: ApiInvitationsRouteChildren = {
+  ApiInvitationsTokenRoute: ApiInvitationsTokenRoute,
+}
+
+const ApiInvitationsRouteWithChildren = ApiInvitationsRoute._addFileChildren(
+  ApiInvitationsRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AppRoute: AppRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
+  SignInRoute: SignInRoute,
+  SignOutRoute: SignOutRoute,
+  ApiInvitationsRoute: ApiInvitationsRouteWithChildren,
+  ApiSessionRoute: ApiSessionRoute,
   HealthLiveRoute: HealthLiveRoute,
   HealthReadyRoute: HealthReadyRoute,
+  InviteTokenRoute: InviteTokenRoute,
+  ApiAuthSplatRoute: ApiAuthSplatRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

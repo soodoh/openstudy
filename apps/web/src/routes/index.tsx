@@ -1,7 +1,7 @@
 import { HIERARCHY_DELIMITER } from "@openstudy/domain";
 import { MATURE_INTERVAL_DAYS } from "@openstudy/scheduler";
 import { Button } from "@openstudy/ui";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 
 export const Route = createFileRoute("/")({
@@ -23,6 +23,12 @@ function HomePage() {
       </p>
       <div className="flex items-center gap-4">
         <Button onClick={() => setChecks((count) => count + 1)}>Verify hydration</Button>
+        <Link
+          to="/sign-in"
+          className="text-sm font-medium underline underline-offset-4 hover:text-foreground"
+        >
+          Sign in
+        </Link>
         <span data-testid="hydration-count" className="text-sm text-muted-foreground">
           Checks: {checks}
         </span>

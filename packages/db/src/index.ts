@@ -20,10 +20,20 @@ export {
   verifySchemaCompatibility,
 } from "./migrations";
 export {
+  account,
+  accountRelations,
+  type InstanceAuthMode,
   instanceMetadata,
+  invitation,
   type OpenStudySchema,
   SUPPORTED_SCHEMA_VERSION,
   schema,
+  session,
+  sessionRelations,
+  type UserRole,
+  user,
+  userRelations,
+  verification,
 } from "./schema";
 export {
   DEFAULT_DATA_DIR,

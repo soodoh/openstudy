@@ -1,0 +1,208 @@
+import { Button } from "@openstudy/ui";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { type FormEvent, useState } from "react";
+import { getServerAuthState } from "../server/auth-fns";
+
+interface ResetPasswordSearch {
+  token?: string;
+}
+
+export const Route = createFileRoute("/reset-password")({
+  validateSearch: (search: Record<string, unknown>): ResetPasswordSearch => ({
+    token: typeof search.token === "string" ? search.token : undefined,
+  }),
+  loader: async () => {
+    const { metadata } = await getServerAuthState();
+    return { metadata };
+  },
+  component: ResetPasswordPage,
+});
+
+function ResetPasswordPage() {
+  const { metadata } = Route.useLoaderData();
+  const { token } = Route.useSearch();
+
+  const [email, setEmail] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  if (metadata.mode !== "local" || !metadata.passwordResetEnabled) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-6 px-6 py-16">
+        <div className="space-y-2">
+          <h1 className="text-2xl font-semibold tracking-tight">Password reset unavailable</h1>
+          <p className="text-sm text-muted-foreground">
+            {metadata.mode === "oidc"
+              ? "Passwords are managed by your OpenID Connect identity provider."
+              : "SMTP email password reset is not configured on this Instance. Ask your host operator for CLI recovery."}
+          </p>
+        </div>
+        <Link to="/sign-in" className="text-sm underline">
+          Return to sign in
+        </Link>
+      </main>
+    );
+  }
+
+  async function handleRequestReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setStatusMessage(null);
+    setSubmitting(true);
+    try {
+      const response = await fetch("/api/auth/request-password-reset", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          email: email.trim(),
+          redirectTo: `${window.location.origin}/reset-password`,
+        }),
+      });
+      if (!response.ok) {
+        setError("Could not process password reset request.");
+        return;
+      }
+      setStatusMessage(
+        "If an active account with a verified email exists, a password reset link has been sent.",
+      );
+    } catch {
+      setError("Unable to reach the OpenStudy server.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCompleteReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setStatusMessage(null);
+
+    if (newPassword.length < 12) {
+      setError("Password must be at least 12 characters long.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const response = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          token,
+          newPassword,
+        }),
+      });
+      if (!response.ok) {
+        setError("Reset token is invalid or expired.");
+        return;
+      }
+      setStatusMessage("Password updated. You may now sign in with your new password.");
+    } catch {
+      setError("Unable to reach the OpenStudy server.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-6 px-6 py-16">
+      <div className="space-y-2">
+        <h1 className="text-3xl font-semibold tracking-tight">Reset password</h1>
+        <p className="text-sm text-muted-foreground">
+          {token
+            ? "Choose a new password for your OpenStudy account."
+            : "Password reset via email is available for accounts with a verified email address."}
+        </p>
+      </div>
+
+      {error ? (
+        <div
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          {error}
+        </div>
+      ) : null}
+
+      {statusMessage ? (
+        <div
+          role="status"
+          className="rounded-md border border-border bg-secondary px-4 py-3 text-sm text-secondary-foreground"
+        >
+          {statusMessage}
+        </div>
+      ) : null}
+
+      {token ? (
+        <form onSubmit={handleCompleteReset} className="space-y-4">
+          <div className="space-y-1.5">
+            <label htmlFor="reset-new-password" className="block text-sm font-medium">
+              New password
+            </label>
+            <input
+              id="reset-new-password"
+              type="password"
+              required
+              minLength={12}
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="reset-confirm-password" className="block text-sm font-medium">
+              Confirm new password
+            </label>
+            <input
+              id="reset-confirm-password"
+              type="password"
+              required
+              minLength={12}
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs"
+            />
+          </div>
+          <Button type="submit" className="w-full" disabled={submitting}>
+            {submitting ? "Updating…" : "Update password"}
+          </Button>
+        </form>
+      ) : (
+        <form onSubmit={handleRequestReset} className="space-y-4">
+          <div className="space-y-1.5">
+            <label htmlFor="reset-email" className="block text-sm font-medium">
+              Email
+            </label>
+            <input
+              id="reset-email"
+              type="email"
+              required
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs"
+            />
+          </div>
+          <Button type="submit" className="w-full" disabled={submitting}>
+            {submitting ? "Sending…" : "Send reset link"}
+          </Button>
+        </form>
+      )}
+
+      <Link to="/sign-in" className="text-sm underline">
+        Back to sign in
+      </Link>
+    </main>
+  );
+}
