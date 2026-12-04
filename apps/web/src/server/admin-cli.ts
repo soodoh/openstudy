@@ -155,6 +155,31 @@ async function readPasswordSecurely(
   return password;
 }
 
+function upsertLocalCredentialAndRevokeSessions(
+  connection: OpenStudyDatabase,
+  userId: string,
+  passwordHash: string,
+  now: number,
+): void {
+  const credAccount = connection.sqlite
+    .query<{ id: string }, [string]>(
+      "SELECT id FROM account WHERE user_id = ? AND provider_id = 'credential' LIMIT 1",
+    )
+    .get(userId);
+  if (credAccount) {
+    connection.sqlite
+      .query("UPDATE account SET password = ?, updated_at = ? WHERE id = ?")
+      .run(passwordHash, now, credAccount.id);
+  } else {
+    connection.sqlite
+      .query(
+        "INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at) VALUES (?, ?, 'credential', ?, ?, ?, ?)",
+      )
+      .run(randomUUID(), userId, userId, passwordHash, now, now);
+  }
+  connection.sqlite.query("DELETE FROM session WHERE user_id = ?").run(userId);
+}
+
 function openVerifiedDatabase(env: Record<string, string | undefined>): OpenStudyDatabase {
   const dataDir = (env.OPENSTUDY_DATA_DIR ?? DEFAULT_DATA_DIR).trim();
   const connection = openDatabase({ dataDir });
@@ -360,26 +385,12 @@ export async function runAdminCli(
             .run(now, target.id);
 
           if (passwordHash !== null) {
-            const credAccount = (connection as OpenStudyDatabase).sqlite
-              .query<{ id: string }, [string]>(
-                "SELECT id FROM account WHERE user_id = ? AND provider_id = 'credential' LIMIT 1",
-              )
-              .get(target.id);
-            if (credAccount) {
-              (connection as OpenStudyDatabase).sqlite
-                .query("UPDATE account SET password = ?, updated_at = ? WHERE id = ?")
-                .run(passwordHash, now, credAccount.id);
-            } else {
-              (connection as OpenStudyDatabase).sqlite
-                .query(
-                  "INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at) VALUES (?, ?, 'credential', ?, ?, ?, ?)",
-                )
-                .run(randomUUID(), target.id, target.id, passwordHash, now, now);
-            }
-            // Revoke all existing sessions whenever credentials are reset
-            (connection as OpenStudyDatabase).sqlite
-              .query("DELETE FROM session WHERE user_id = ?")
-              .run(target.id);
+            upsertLocalCredentialAndRevokeSessions(
+              connection as OpenStudyDatabase,
+              target.id,
+              passwordHash,
+              now,
+            );
           }
         });
         tx();
@@ -415,25 +426,12 @@ export async function runAdminCli(
         const now = Date.now();
 
         const tx = connection.sqlite.transaction(() => {
-          const credAccount = (connection as OpenStudyDatabase).sqlite
-            .query<{ id: string }, [string]>(
-              "SELECT id FROM account WHERE user_id = ? AND provider_id = 'credential' LIMIT 1",
-            )
-            .get(target.id);
-          if (credAccount) {
-            (connection as OpenStudyDatabase).sqlite
-              .query("UPDATE account SET password = ?, updated_at = ? WHERE id = ?")
-              .run(passwordHash, now, credAccount.id);
-          } else {
-            (connection as OpenStudyDatabase).sqlite
-              .query(
-                "INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at) VALUES (?, ?, 'credential', ?, ?, ?, ?)",
-              )
-              .run(randomUUID(), target.id, target.id, passwordHash, now, now);
-          }
-          (connection as OpenStudyDatabase).sqlite
-            .query("DELETE FROM session WHERE user_id = ?")
-            .run(target.id);
+          upsertLocalCredentialAndRevokeSessions(
+            connection as OpenStudyDatabase,
+            target.id,
+            passwordHash,
+            now,
+          );
         });
         tx();
 

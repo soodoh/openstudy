@@ -16,7 +16,7 @@ function formatSignInError(code: string | undefined): string | null {
       return "This email address is already associated with another OpenStudy User. Contact your Instance administrator.";
     case "USER_DISABLED":
     case "user_disabled":
-      return "Your account has been disabled by an Instance administrator.";
+      return "Your User access has been disabled by an Instance administrator.";
     case "state_mismatch":
     case "state_not_found":
       return "Your sign-in session expired or could not be verified. Please try again.";
@@ -75,7 +75,7 @@ function SignInPage() {
           code?: string;
         } | null;
         if (body?.code === "USER_DISABLED") {
-          setFormError("Your account has been disabled by an Instance administrator.");
+          setFormError("Your User access has been disabled by an Instance administrator.");
         } else {
           setFormError(body?.message || "Invalid email or password.");
         }
@@ -189,13 +189,13 @@ function SignInPage() {
           </Button>
 
           <div className="flex items-center justify-between pt-2 text-xs text-muted-foreground">
-            <span>Accounts are invite-only.</span>
+            <span>Sign-in is invite-only.</span>
             {metadata.passwordResetEnabled ? (
               <Link to="/reset-password" className="underline hover:text-foreground">
                 Forgot password?
               </Link>
             ) : (
-              <span>Host recovery required for lost passwords.</span>
+              <span>Instance CLI recovery required for lost passwords.</span>
             )}
           </div>
         </form>

@@ -288,6 +288,34 @@ describe("OIDC authentication (ADR-0001)", () => {
       expect(initRes.status).toBeGreaterThanOrEqual(400);
     }
 
+    // Discovery non-HTTPS token_endpoint -> fails closed
+    {
+      const stub = await startOidcTestStub({ faults: { httpTokenEndpoint: true } });
+      stubs.push(stub);
+      restoreFns.push(stub.installScopedFetchTls());
+      const dir = tempDirs.create();
+      const runtime = createInstanceRuntime();
+      runtimes.push(runtime);
+      runtime.bootstrap(createOidcEnv(dir, stub));
+
+      const { initRes } = await runOidcFlow(runtime);
+      expect(initRes.status).toBeGreaterThanOrEqual(400);
+    }
+
+    // Discovery non-HTTPS jwks_uri -> fails closed
+    {
+      const stub = await startOidcTestStub({ faults: { httpJwksUri: true } });
+      stubs.push(stub);
+      restoreFns.push(stub.installScopedFetchTls());
+      const dir = tempDirs.create();
+      const runtime = createInstanceRuntime();
+      runtimes.push(runtime);
+      runtime.bootstrap(createOidcEnv(dir, stub));
+
+      const { initRes } = await runOidcFlow(runtime);
+      expect(initRes.status).toBeGreaterThanOrEqual(400);
+    }
+
     // Valid discovery, then fault-injected callback verification failures
     const stub = await startOidcTestStub();
     stubs.push(stub);
@@ -380,7 +408,14 @@ describe("OIDC authentication (ADR-0001)", () => {
         await runtime.getActiveSession(new Headers({ cookie: first.cookieHeader })),
       ).toBeNull();
 
-      // Re-signing in via OIDC is rejected and does NOT create a second user
+      // Re-signing in via OIDC with changed name/email is rejected and does NOT mutate
+      // the disabled User's profile or create a second User
+      stub.setNextUser({
+        sub: "oidc-sub-alice",
+        email: "mutated-while-disabled@example.com",
+        name: "Mutated While Disabled",
+        emailVerified: true,
+      });
       const retry = await runOidcFlow(runtime);
       expect(retry.callbackRes.status).toBe(302);
       expect(retry.callbackRes.headers.get("location")).toContain("error=");
@@ -392,6 +427,14 @@ describe("OIDC authentication (ADR-0001)", () => {
         .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM user")
         .get();
       expect(countRow?.count).toBe(1);
+
+      const userRow = conn.sqlite
+        .query<{ email: string; name: string }, [string]>(
+          "SELECT email, name FROM user WHERE id = ?",
+        )
+        .get(userId);
+      expect(userRow?.email).toBe("alice@example.com");
+      expect(userRow?.name).toBe("Alice Learner");
     } finally {
       conn.close();
     }

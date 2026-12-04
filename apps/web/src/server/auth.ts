@@ -33,12 +33,35 @@ const JSON_NO_STORE_HEADERS = {
   "cache-control": "no-store",
 } as const;
 
+const DISABLED_BETTER_AUTH_PATHS = [
+  "/get-access-token",
+  "/refresh-token",
+  "/account-info",
+  "/delete-user",
+  "/change-email",
+];
+
+const OIDC_DISCOVERY_TIMEOUT_MS = 10_000;
+const OIDC_DISCOVERY_CACHE_TTL_MS = 5 * 60 * 1000;
+
 export function formatOidcSubjectKey(issuer: string, subject: string): string {
   return JSON.stringify([issuer, subject]);
 }
 
 function buildOidcDiscoveryUrl(issuer: string): string {
   return `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`;
+}
+
+function isValidHttpsUrl(value: unknown): value is string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
 }
 
 function parseBooleanClaim(value: unknown): boolean {
@@ -59,6 +82,117 @@ function hasAudience(aud: unknown, expectedClientId: string): boolean {
     return aud.includes(expectedClientId);
   }
   return false;
+}
+
+interface VerifiedOidcIdTokenClaims {
+  readonly iss: string;
+  readonly sub: string;
+  readonly raw: Record<string, unknown>;
+}
+
+function parseVerifiedOidcIdTokenClaims(
+  idToken: string | undefined,
+  expectedIssuer: string,
+  expectedClientId: string,
+): VerifiedOidcIdTokenClaims | null {
+  if (!idToken) {
+    return null;
+  }
+  let raw: Record<string, unknown>;
+  try {
+    raw = decodeJwt(idToken) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+
+  if (
+    raw.iss !== expectedIssuer ||
+    typeof raw.sub !== "string" ||
+    raw.sub.trim().length === 0 ||
+    !hasAudience(raw.aud, expectedClientId)
+  ) {
+    return null;
+  }
+
+  return {
+    iss: raw.iss,
+    sub: raw.sub,
+    raw,
+  };
+}
+
+interface VerifiedOidcDiscovery {
+  readonly issuer: string;
+  readonly authorizationEndpoint: string;
+  readonly tokenEndpoint: string;
+  readonly jwksUri: string;
+  readonly userInfoEndpoint: string | null;
+}
+
+function createOidcDiscoveryVerifier(expectedIssuer: string, discoveryUrl: string) {
+  let cached: { readonly doc: VerifiedOidcDiscovery; readonly expiresAt: number } | null = null;
+
+  return async function verifyDiscovery(): Promise<VerifiedOidcDiscovery | null> {
+    const now = Date.now();
+    if (cached && cached.expiresAt > now) {
+      return cached.doc;
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(discoveryUrl, {
+        method: "GET",
+        signal: AbortSignal.timeout(OIDC_DISCOVERY_TIMEOUT_MS),
+      });
+    } catch {
+      return null;
+    }
+
+    if (!response.ok) {
+      return null;
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      body = (await response.json()) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+
+    const signingAlgs = body.id_token_signing_alg_values_supported;
+    const hasSigningAlgs =
+      Array.isArray(signingAlgs) &&
+      signingAlgs.length > 0 &&
+      signingAlgs.every((alg) => typeof alg === "string" && alg.length > 0);
+
+    if (
+      body.issuer !== expectedIssuer ||
+      !isValidHttpsUrl(body.authorization_endpoint) ||
+      !isValidHttpsUrl(body.token_endpoint) ||
+      !isValidHttpsUrl(body.jwks_uri) ||
+      !hasSigningAlgs
+    ) {
+      return null;
+    }
+
+    let userInfoEndpoint: string | null = null;
+    if (body.userinfo_endpoint !== undefined && body.userinfo_endpoint !== null) {
+      if (!isValidHttpsUrl(body.userinfo_endpoint)) {
+        return null;
+      }
+      userInfoEndpoint = body.userinfo_endpoint;
+    }
+
+    const doc: VerifiedOidcDiscovery = {
+      issuer: body.issuer,
+      authorizationEndpoint: body.authorization_endpoint,
+      tokenEndpoint: body.token_endpoint,
+      jwksUri: body.jwks_uri,
+      userInfoEndpoint,
+    };
+    cached = { doc, expiresAt: now + OIDC_DISCOVERY_CACHE_TTL_MS };
+    return doc;
+  };
 }
 
 export interface CreateAuthServiceOptions {
@@ -96,6 +230,27 @@ function readLiveUser(connection: OpenStudyDatabase, userId: string): LiveUserRo
   );
 }
 
+function isSessionTokenOwnedByDisabledUser(
+  connection: OpenStudyDatabase,
+  sessionToken: string,
+): boolean {
+  const row = connection.sqlite
+    .query<{ disabled_at: number | null }, [string]>(
+      "SELECT u.disabled_at FROM session s JOIN user u ON u.id = s.user_id WHERE s.token = ? LIMIT 1",
+    )
+    .get(sessionToken);
+  return row !== null && row.disabled_at !== null;
+}
+
+function isBoundOidcSubjectDisabled(connection: OpenStudyDatabase, subjectKey: string): boolean {
+  const row = connection.sqlite
+    .query<{ disabled_at: number | null }, [string, string]>(
+      "SELECT u.disabled_at FROM account a JOIN user u ON u.id = a.user_id WHERE a.provider_id = ? AND a.account_id = ? LIMIT 1",
+    )
+    .get(OIDC_PROVIDER_ID, subjectKey);
+  return row !== null && row.disabled_at !== null;
+}
+
 export function createAuthService(
   database: OpenStudyDatabase,
   config: InstanceConfig,
@@ -108,6 +263,7 @@ export function createAuthService(
       : null;
 
   const plugins = [];
+  let verifyOidcDiscovery: (() => Promise<VerifiedOidcDiscovery | null>) | null = null;
 
   if (config.auth.mode === "oidc") {
     const oidcConfig = config.auth;
@@ -117,7 +273,7 @@ export function createAuthService(
     }
 
     const discoveryUrl = buildOidcDiscoveryUrl(oidcConfig.issuer);
-    let discoveredUserInfoUrl: string | null = null;
+    verifyOidcDiscovery = createOidcDiscoveryVerifier(oidcConfig.issuer, discoveryUrl);
 
     plugins.push(
       genericOAuth({
@@ -133,46 +289,36 @@ export function createAuthService(
             overrideUserInfo: true,
             disableProviderLogout: true,
             accountSubject: ({ tokens }) => {
-              if (!tokens.idToken) {
+              const verified = parseVerifiedOidcIdTokenClaims(
+                tokens.idToken,
+                oidcConfig.issuer,
+                oidcConfig.clientId,
+              );
+              if (!verified) {
                 return "";
               }
-              try {
-                const claims = decodeJwt(tokens.idToken);
-                if (
-                  claims.iss !== oidcConfig.issuer ||
-                  typeof claims.sub !== "string" ||
-                  claims.sub.trim().length === 0 ||
-                  !hasAudience(claims.aud, oidcConfig.clientId)
-                ) {
-                  return "";
-                }
-                return formatOidcSubjectKey(claims.iss, claims.sub);
-              } catch {
-                return "";
-              }
+              return formatOidcSubjectKey(verified.iss, verified.sub);
             },
             getUserInfo: async (tokens) => {
               // Fail closed: require a verified ID token (Better Auth verified signature,
               // issuer, audience, expiry, and nonce before invoking getUserInfo).
-              if (!tokens.idToken) {
-                return null;
-              }
-              let claims: Record<string, unknown>;
-              try {
-                claims = decodeJwt(tokens.idToken) as Record<string, unknown>;
-              } catch {
-                return null;
-              }
-
-              if (
-                claims.iss !== oidcConfig.issuer ||
-                typeof claims.sub !== "string" ||
-                claims.sub.trim().length === 0 ||
-                !hasAudience(claims.aud, oidcConfig.clientId)
-              ) {
+              const verified = parseVerifiedOidcIdTokenClaims(
+                tokens.idToken,
+                oidcConfig.issuer,
+                oidcConfig.clientId,
+              );
+              if (!verified) {
                 return null;
               }
 
+              // Reject disabled Users immediately before Better Auth can mutate their
+              // stored profile or OAuth token records, while retaining their binding.
+              const subjectKey = formatOidcSubjectKey(verified.iss, verified.sub);
+              if (isBoundOidcSubjectDisabled(database, subjectKey)) {
+                return null;
+              }
+
+              const claims = verified.raw;
               let email = typeof claims.email === "string" ? claims.email.trim() : "";
               let name =
                 typeof claims.name === "string" && claims.name.trim().length > 0
@@ -181,37 +327,17 @@ export function createAuthService(
               let picture = typeof claims.picture === "string" ? claims.picture : undefined;
               let emailVerified = parseBooleanClaim(claims.email_verified);
 
-              if (!email && tokens.accessToken) {
-                if (discoveredUserInfoUrl === null) {
+              if (!email && tokens.accessToken && verifyOidcDiscovery) {
+                const discovery = await verifyOidcDiscovery();
+                if (discovery?.userInfoEndpoint) {
                   try {
-                    const discRes = await fetch(discoveryUrl);
-                    if (discRes.ok) {
-                      const discJson = (await discRes.json()) as {
-                        issuer?: unknown;
-                        userinfo_endpoint?: unknown;
-                      };
-                      if (
-                        discJson.issuer === oidcConfig.issuer &&
-                        typeof discJson.userinfo_endpoint === "string" &&
-                        discJson.userinfo_endpoint.startsWith("https://")
-                      ) {
-                        discoveredUserInfoUrl = discJson.userinfo_endpoint;
-                      }
-                    }
-                  } catch {
-                    // Fail closed if email cannot be resolved.
-                  }
-                }
-
-                if (discoveredUserInfoUrl) {
-                  try {
-                    const uiRes = await fetch(discoveredUserInfoUrl, {
+                    const uiRes = await fetch(discovery.userInfoEndpoint, {
                       headers: { Authorization: `Bearer ${tokens.accessToken}` },
                     });
                     if (uiRes.ok) {
                       const ui = (await uiRes.json()) as Record<string, unknown>;
                       // OIDC Core 5.3.4: UserInfo sub MUST match ID token sub
-                      if (ui.sub !== claims.sub) {
+                      if (ui.sub !== verified.sub) {
                         return null;
                       }
                       if (typeof ui.email === "string") {
@@ -238,8 +364,8 @@ export function createAuthService(
               }
 
               return {
-                id: claims.sub,
-                sub: claims.sub,
+                id: verified.sub,
+                sub: verified.sub,
                 email: email.toLowerCase(),
                 emailVerified,
                 name: name || email.toLowerCase(),
@@ -257,6 +383,7 @@ export function createAuthService(
     basePath: "/api/auth",
     secret: config.secrets.getBetterAuthSecret(),
     trustedOrigins: [config.origin],
+    disabledPaths: DISABLED_BETTER_AUTH_PATHS,
     database: drizzleAdapter(database.db, {
       provider: "sqlite",
       schema: {
@@ -302,6 +429,7 @@ export function createAuthService(
             enabled: true,
             disableSignUp: true,
             requireEmailVerification: false,
+            revokeSessionsOnPasswordReset: true,
             minPasswordLength: MIN_PASSWORD_LENGTH,
             maxPasswordLength: MAX_PASSWORD_LENGTH,
             ...(mailSender
@@ -341,7 +469,7 @@ export function createAuthService(
             if (!liveUser || liveUser.disabled_at !== null) {
               throw new APIError("FORBIDDEN", {
                 code: "USER_DISABLED",
-                message: "This account is disabled.",
+                message: "This User is disabled.",
               });
             }
             return { data: sessionData };
@@ -403,8 +531,23 @@ export function createAuthService(
         if (path === "/link-social" || path === "/unlink-account") {
           throw new APIError("FORBIDDEN", {
             code: "ACCOUNT_LINKING_DISABLED",
-            message: "Self-service account linking is disabled.",
+            message: "Self-service identity linking is disabled.",
           });
+        }
+
+        // Enforce live active-User state across ALL authenticated Better Auth endpoints
+        // (except /sign-out so cookies can still be cleared, and /get-session which returns null).
+        if (path !== "/sign-out" && path !== "/get-session") {
+          const sessionToken = await ctx.getSignedCookie(
+            ctx.context.authCookies.sessionToken.name,
+            ctx.context.secret,
+          );
+          if (sessionToken && isSessionTokenOwnedByDisabledUser(database, sessionToken)) {
+            throw new APIError("FORBIDDEN", {
+              code: "USER_DISABLED",
+              message: "This User is disabled.",
+            });
+          }
         }
 
         if (config.auth.mode === "local") {
@@ -419,6 +562,32 @@ export function createAuthService(
               code: "OIDC_DISABLED",
               message: "OIDC sign-in is not enabled on this Instance.",
             });
+          }
+          if (path === "/reset-password") {
+            const body = ctx.body as { token?: unknown } | undefined;
+            const query = ctx.query as { token?: unknown } | undefined;
+            const resetToken =
+              typeof body?.token === "string"
+                ? body.token
+                : typeof query?.token === "string"
+                  ? query.token
+                  : null;
+            if (resetToken) {
+              const verificationRow = database.sqlite
+                .query<{ value: string }, [string]>(
+                  "SELECT value FROM verification WHERE identifier = ? LIMIT 1",
+                )
+                .get(`reset-password:${resetToken}`);
+              if (verificationRow) {
+                const liveUser = readLiveUser(database, verificationRow.value);
+                if (!liveUser?.email_verified || liveUser.disabled_at !== null) {
+                  throw new APIError("FORBIDDEN", {
+                    code: "USER_DISABLED",
+                    message: "Password reset is not permitted for this User.",
+                  });
+                }
+              }
+            }
           }
           return;
         }
@@ -451,6 +620,24 @@ export function createAuthService(
               message: "Only the configured OIDC provider is supported.",
             });
           }
+          // Enforce HTTPS + exact issuer on ALL discovered OIDC endpoints before redirecting
+          const discovery = verifyOidcDiscovery ? await verifyOidcDiscovery() : null;
+          if (!discovery) {
+            throw new APIError("SERVICE_UNAVAILABLE", {
+              code: "OIDC_METADATA_INVALID",
+              message: "OIDC discovery metadata failed HTTPS and issuer verification.",
+            });
+          }
+        }
+
+        if (path === `/callback/${OIDC_PROVIDER_ID}`) {
+          const discovery = verifyOidcDiscovery ? await verifyOidcDiscovery() : null;
+          if (!discovery) {
+            throw new APIError("SERVICE_UNAVAILABLE", {
+              code: "OIDC_METADATA_INVALID",
+              message: "OIDC discovery metadata failed HTTPS and issuer verification.",
+            });
+          }
         }
       }),
       after: createAuthMiddleware(async (ctx) => {
@@ -463,22 +650,11 @@ export function createAuthService(
             });
           }
           const returned = ctx.context.returned as { url?: unknown } | undefined;
-          if (typeof returned?.url === "string") {
-            let parsedUrl: URL;
-            try {
-              parsedUrl = new URL(returned.url);
-            } catch {
-              throw new APIError("SERVICE_UNAVAILABLE", {
-                code: "OIDC_METADATA_INVALID",
-                message: "OIDC authorization URL is invalid.",
-              });
-            }
-            if (parsedUrl.protocol !== "https:") {
-              throw new APIError("SERVICE_UNAVAILABLE", {
-                code: "OIDC_HTTPS_REQUIRED",
-                message: "OIDC authorization endpoint must use HTTPS.",
-              });
-            }
+          if (typeof returned?.url === "string" && !isValidHttpsUrl(returned.url)) {
+            throw new APIError("SERVICE_UNAVAILABLE", {
+              code: "OIDC_HTTPS_REQUIRED",
+              message: "OIDC authorization endpoint must use HTTPS.",
+            });
           }
         }
 

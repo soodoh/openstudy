@@ -14,6 +14,8 @@ export interface OidcStubUser {
 
 export interface OidcStubFaults {
   omitJwksUri?: boolean;
+  httpTokenEndpoint?: boolean;
+  httpJwksUri?: boolean;
   overrideDiscoveryIssuer?: string;
   overrideIdTokenIssuer?: string;
   overrideIdTokenAudience?: string;
@@ -143,7 +145,9 @@ export async function startOidcTestStub(options?: {
         const discovery: Record<string, unknown> = {
           issuer: faults.overrideDiscoveryIssuer ?? issuer,
           authorization_endpoint: `${issuer}/authorize`,
-          token_endpoint: `${issuer}/token`,
+          token_endpoint: faults.httpTokenEndpoint
+            ? `${issuer.replace("https://", "http://")}/token`
+            : `${issuer}/token`,
           userinfo_endpoint: `${issuer}/userinfo`,
           response_types_supported: ["code"],
           subject_types_supported: ["public"],
@@ -151,7 +155,9 @@ export async function startOidcTestStub(options?: {
           code_challenge_methods_supported: ["S256"],
         };
         if (!faults.omitJwksUri) {
-          discovery.jwks_uri = `${issuer}/jwks`;
+          discovery.jwks_uri = faults.httpJwksUri
+            ? `${issuer.replace("https://", "http://")}/jwks`
+            : `${issuer}/jwks`;
         }
         return Response.json(discovery);
       }

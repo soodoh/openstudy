@@ -130,14 +130,3 @@ export function registerGlobalInstanceRuntime(handle: InstanceRuntimeHandle): vo
 export function getGlobalReadinessTarget(): ReadinessProbeTarget {
   return getGlobalInstanceRuntime();
 }
-
-export function registerGlobalReadinessTarget(target: ReadinessProbeTarget): void {
-  if ("handleAuthRequest" in target) {
-    registerGlobalInstanceRuntime(target as InstanceRuntimeHandle);
-    return;
-  }
-  registerGlobalInstanceRuntime({
-    ...UNREADY_RUNTIME,
-    checkReadiness: () => target.checkReadiness(),
-  });
-}

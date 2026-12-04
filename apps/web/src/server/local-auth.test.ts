@@ -239,6 +239,66 @@ describe("local invite-only auth, sessions & SMTP password reset", () => {
       const afterDisable = await runtime.getActiveSession(new Headers({ cookie: cookieHeader }));
       expect(afterDisable).toBeNull();
 
+      // Disabled user MUST also be blocked across Better Auth authenticated endpoints
+      const disabledGetSession = await runtime.handleAuthRequest(
+        new Request("https://study.example.com/api/auth/get-session", {
+          method: "GET",
+          headers: { cookie: cookieHeader },
+        }),
+      );
+      expect(await disabledGetSession.json()).toBeNull();
+
+      const disabledUpdateUser = await runtime.handleAuthRequest(
+        new Request("https://study.example.com/api/auth/update-user", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://study.example.com",
+            cookie: cookieHeader,
+          },
+          body: JSON.stringify({ name: "Hijacked Name" }),
+        }),
+      );
+      expect(disabledUpdateUser.status).toBe(403);
+
+      const disabledChangePassword = await runtime.handleAuthRequest(
+        new Request("https://study.example.com/api/auth/change-password", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://study.example.com",
+            cookie: cookieHeader,
+          },
+          body: JSON.stringify({
+            currentPassword: "admin-super-secret-pass",
+            newPassword: "should-not-change-pass-123",
+          }),
+        }),
+      );
+      expect(disabledChangePassword.status).toBe(403);
+
+      const disabledListSessions = await runtime.handleAuthRequest(
+        new Request("https://study.example.com/api/auth/list-sessions", {
+          method: "GET",
+          headers: { cookie: cookieHeader },
+        }),
+      );
+      expect(disabledListSessions.status).toBe(403);
+
+      // Unused Better Auth endpoints are disabled
+      const unusedEndpoint = await runtime.handleAuthRequest(
+        new Request("https://study.example.com/api/auth/get-access-token", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://study.example.com",
+            cookie: cookieHeader,
+          },
+          body: JSON.stringify({ providerId: "credential" }),
+        }),
+      );
+      expect(unusedEndpoint.status).toBe(404);
+
       // Disabled user cannot sign in again
       const blockedSignIn = await runtime.handleAuthRequest(
         new Request("https://study.example.com/api/auth/sign-in/email", {
@@ -346,6 +406,26 @@ describe("local invite-only auth, sessions & SMTP password reset", () => {
     expect(unverifiedRes.status).toBe(200);
     expect(sentMessages).toHaveLength(0);
 
+    // Sign in as verified user BEFORE reset so we can confirm reset revokes active sessions
+    const preResetSignIn = await runtimeWithSmtp.handleAuthRequest(
+      new Request("https://study.example.com/api/auth/sign-in/email", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://study.example.com",
+        },
+        body: JSON.stringify({
+          email: "verified@example.com",
+          password: "verified-password-123",
+        }),
+      }),
+    );
+    expect(preResetSignIn.status).toBe(200);
+    const preResetCookie = extractCookieHeader(preResetSignIn);
+    expect(
+      await runtimeWithSmtp.getActiveSession(new Headers({ cookie: preResetCookie })),
+    ).not.toBeNull();
+
     // Request for verified user -> email sent with reset token that works end-to-end
     const verifiedRes = await runtimeWithSmtp.handleAuthRequest(
       new Request("https://study.example.com/api/auth/request-password-reset", {
@@ -367,6 +447,33 @@ describe("local invite-only auth, sessions & SMTP password reset", () => {
     const tokenMatch = sentMessages[0]?.text.match(/reset-password\/([A-Za-z0-9_-]+)/);
     expect(tokenMatch?.[1]).toBeDefined();
 
+    // If the user is disabled before redeeming the reset token, redemption MUST be rejected
+    const smtpConn = openDatabase({ dataDir: join(dirWithSmtp, "data") });
+    try {
+      smtpConn.sqlite
+        .query("UPDATE user SET disabled_at = ? WHERE email = ?")
+        .run(Date.now(), "verified@example.com");
+      const disabledResetAttempt = await runtimeWithSmtp.handleAuthRequest(
+        new Request("https://study.example.com/api/auth/reset-password", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://study.example.com",
+          },
+          body: JSON.stringify({
+            token: tokenMatch?.[1],
+            newPassword: "blocked-disabled-reset-456",
+          }),
+        }),
+      );
+      expect(disabledResetAttempt.status).toBe(403);
+      smtpConn.sqlite
+        .query("UPDATE user SET disabled_at = NULL WHERE email = ?")
+        .run("verified@example.com");
+    } finally {
+      smtpConn.close();
+    }
+
     const resetCompleteRes = await runtimeWithSmtp.handleAuthRequest(
       new Request("https://study.example.com/api/auth/reset-password", {
         method: "POST",
@@ -381,6 +488,11 @@ describe("local invite-only auth, sessions & SMTP password reset", () => {
       }),
     );
     expect(resetCompleteRes.status).toBe(200);
+
+    // Pre-existing session MUST be revoked by password reset
+    expect(
+      await runtimeWithSmtp.getActiveSession(new Headers({ cookie: preResetCookie })),
+    ).toBeNull();
 
     // Verify new password works on sign-in
     const signInNew = await runtimeWithSmtp.handleAuthRequest(

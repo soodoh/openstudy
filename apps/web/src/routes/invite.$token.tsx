@@ -2,13 +2,14 @@ import { Button } from "@openstudy/ui";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { getInvitationPreviewFn } from "../server/auth-fns";
+import type { InvitationInvalidReason } from "../server/runtime-registry";
 
 export const Route = createFileRoute("/invite/$token")({
   loader: async ({ params }) => getInvitationPreviewFn({ data: params.token }),
   component: InviteRedemptionPage,
 });
 
-function formatInvalidReason(reason: string): string {
+function formatInvalidReason(reason: InvitationInvalidReason): string {
   switch (reason) {
     case "expired":
       return "This invitation has expired. Ask an Instance administrator for a new invitation.";
@@ -180,7 +181,7 @@ function InviteRedemptionPage() {
         </div>
 
         <Button type="submit" className="w-full" disabled={submitting}>
-          {submitting ? "Creating account…" : "Set password & sign in"}
+          {submitting ? "Activating access…" : "Set password & sign in"}
         </Button>
       </form>
     </main>

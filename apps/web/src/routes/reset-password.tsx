@@ -37,7 +37,7 @@ function ResetPasswordPage() {
           <p className="text-sm text-muted-foreground">
             {metadata.mode === "oidc"
               ? "Passwords are managed by your OpenID Connect identity provider."
-              : "SMTP email password reset is not configured on this Instance. Ask your host operator for CLI recovery."}
+              : "SMTP email password reset is not configured on this Instance. Ask your Instance administrator for CLI recovery."}
           </p>
         </div>
         <Link to="/sign-in" className="text-sm underline">
@@ -67,7 +67,7 @@ function ResetPasswordPage() {
         return;
       }
       setStatusMessage(
-        "If an active account with a verified email exists, a password reset link has been sent.",
+        "If an active User with a verified email exists, a password reset link has been sent.",
       );
     } catch {
       setError("Unable to reach the OpenStudy server.");
@@ -119,8 +119,8 @@ function ResetPasswordPage() {
         <h1 className="text-3xl font-semibold tracking-tight">Reset password</h1>
         <p className="text-sm text-muted-foreground">
           {token
-            ? "Choose a new password for your OpenStudy account."
-            : "Password reset via email is available for accounts with a verified email address."}
+            ? "Choose a new password for your OpenStudy User."
+            : "Password reset via email is available for Users with a verified email address."}
         </p>
       </div>
 
