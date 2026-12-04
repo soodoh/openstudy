@@ -257,10 +257,17 @@ describe("OIDC authentication (ADR-0001)", () => {
     expect(aliceAfterCollision?.user.email).toBe("alice-renamed@example.com");
   });
 
-  test("fails closed on missing jwks_uri, mismatched issuer, forged signature, wrong nonce, wrong audience, missing id_token, and tampered state", async () => {
-    // Missing jwks_uri in discovery -> fails closed
-    {
-      const stub = await startOidcTestStub({ faults: { omitJwksUri: true } });
+  test("fails closed on missing jwks_uri, mismatched issuer, non-HTTPS discovery endpoints, forged signature, wrong nonce, wrong audience, missing id_token, and tampered state", async () => {
+    for (const [label, faults] of [
+      ["missing jwks_uri", { omitJwksUri: true }],
+      [
+        "mismatched discovery issuer",
+        { overrideDiscoveryIssuer: "https://wrong-issuer.example.com" },
+      ],
+      ["non-HTTPS token_endpoint", { httpTokenEndpoint: true }],
+      ["non-HTTPS jwks_uri", { httpJwksUri: true }],
+    ] as const) {
+      const stub = await startOidcTestStub({ faults });
       stubs.push(stub);
       restoreFns.push(stub.installScopedFetchTls());
       const dir = tempDirs.create();
@@ -269,26 +276,10 @@ describe("OIDC authentication (ADR-0001)", () => {
       runtime.bootstrap(createOidcEnv(dir, stub));
 
       const { initRes } = await runOidcFlow(runtime);
-      expect(initRes.status).toBeGreaterThanOrEqual(400);
+      expect(initRes.status, label).toBeGreaterThanOrEqual(400);
     }
 
-    // Discovery issuer mismatch -> fails closed
-    {
-      const stub = await startOidcTestStub({
-        faults: { overrideDiscoveryIssuer: "https://wrong-issuer.example.com" },
-      });
-      stubs.push(stub);
-      restoreFns.push(stub.installScopedFetchTls());
-      const dir = tempDirs.create();
-      const runtime = createInstanceRuntime();
-      runtimes.push(runtime);
-      runtime.bootstrap(createOidcEnv(dir, stub));
-
-      const { initRes } = await runOidcFlow(runtime);
-      expect(initRes.status).toBeGreaterThanOrEqual(400);
-    }
-
-    // Discovery non-HTTPS token_endpoint -> fails closed
+    // Callback route (/callback/:id) MUST also fail closed if discovery is invalid at callback time
     {
       const stub = await startOidcTestStub({ faults: { httpTokenEndpoint: true } });
       stubs.push(stub);
@@ -298,22 +289,12 @@ describe("OIDC authentication (ADR-0001)", () => {
       runtimes.push(runtime);
       runtime.bootstrap(createOidcEnv(dir, stub));
 
-      const { initRes } = await runOidcFlow(runtime);
-      expect(initRes.status).toBeGreaterThanOrEqual(400);
-    }
-
-    // Discovery non-HTTPS jwks_uri -> fails closed
-    {
-      const stub = await startOidcTestStub({ faults: { httpJwksUri: true } });
-      stubs.push(stub);
-      restoreFns.push(stub.installScopedFetchTls());
-      const dir = tempDirs.create();
-      const runtime = createInstanceRuntime();
-      runtimes.push(runtime);
-      runtime.bootstrap(createOidcEnv(dir, stub));
-
-      const { initRes } = await runOidcFlow(runtime);
-      expect(initRes.status).toBeGreaterThanOrEqual(400);
+      const cbRes = await runtime.handleAuthRequest(
+        new Request("https://study.example.com/api/auth/callback/oidc?code=abc&state=xyz", {
+          method: "GET",
+        }),
+      );
+      expect(cbRes.status).toBe(503);
     }
 
     // Valid discovery, then fault-injected callback verification failures

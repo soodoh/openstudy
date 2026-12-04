@@ -3,8 +3,9 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { hashPassword } from "better-auth/crypto";
+import { validateAuthorizationCode } from "better-auth/oauth2";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
-import { decodeJwt } from "jose";
+import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
 import type { InstanceConfig } from "./config";
 import {
   createLocalInvitation,
@@ -126,6 +127,8 @@ interface VerifiedOidcDiscovery {
   readonly authorizationEndpoint: string;
   readonly tokenEndpoint: string;
   readonly jwksUri: string;
+  readonly jwks: ReturnType<typeof createRemoteJWKSet>;
+  readonly signingAlgs: readonly string[];
   readonly userInfoEndpoint: string | null;
 }
 
@@ -163,7 +166,7 @@ function createOidcDiscoveryVerifier(expectedIssuer: string, discoveryUrl: strin
     const hasSigningAlgs =
       Array.isArray(signingAlgs) &&
       signingAlgs.length > 0 &&
-      signingAlgs.every((alg) => typeof alg === "string" && alg.length > 0);
+      signingAlgs.every((alg): alg is string => typeof alg === "string" && alg.length > 0);
 
     if (
       body.issuer !== expectedIssuer ||
@@ -188,6 +191,8 @@ function createOidcDiscoveryVerifier(expectedIssuer: string, discoveryUrl: strin
       authorizationEndpoint: body.authorization_endpoint,
       tokenEndpoint: body.token_endpoint,
       jwksUri: body.jwks_uri,
+      jwks: createRemoteJWKSet(new URL(body.jwks_uri)),
+      signingAlgs,
       userInfoEndpoint,
     };
     cached = { doc, expiresAt: now + OIDC_DISCOVERY_CACHE_TTL_MS };
@@ -288,6 +293,26 @@ export function createAuthService(
             requireIdTokenVerification: true,
             overrideUserInfo: true,
             disableProviderLogout: true,
+            getToken: async (data) => {
+              const discovery = verifyOidcDiscovery ? await verifyOidcDiscovery() : null;
+              if (!discovery) {
+                throw new APIError("SERVICE_UNAVAILABLE", {
+                  code: "OIDC_METADATA_INVALID",
+                  message: "OIDC discovery metadata failed HTTPS and issuer verification.",
+                });
+              }
+              return validateAuthorizationCode({
+                code: data.code,
+                codeVerifier: data.codeVerifier,
+                redirectURI: data.redirectURI,
+                tokenEndpoint: discovery.tokenEndpoint,
+                options: {
+                  clientId: oidcConfig.clientId,
+                  clientSecret,
+                  redirectURI: data.redirectURI,
+                },
+              });
+            },
             accountSubject: ({ tokens }) => {
               const verified = parseVerifiedOidcIdTokenClaims(
                 tokens.idToken,
@@ -300,8 +325,23 @@ export function createAuthService(
               return formatOidcSubjectKey(verified.iss, verified.sub);
             },
             getUserInfo: async (tokens) => {
-              // Fail closed: require a verified ID token (Better Auth verified signature,
-              // issuer, audience, expiry, and nonce before invoking getUserInfo).
+              // Fail closed: verify ID token cryptographically against the verified HTTPS
+              // discovery JWKS (in addition to Better Auth's nonce & JWKS verification).
+              const discovery = verifyOidcDiscovery ? await verifyOidcDiscovery() : null;
+              if (!discovery || !tokens.idToken) {
+                return null;
+              }
+              try {
+                await jwtVerify(tokens.idToken, discovery.jwks, {
+                  issuer: oidcConfig.issuer,
+                  audience: oidcConfig.clientId,
+                  algorithms: [...discovery.signingAlgs],
+                  clockTolerance: 30,
+                });
+              } catch {
+                return null;
+              }
+
               const verified = parseVerifiedOidcIdTokenClaims(
                 tokens.idToken,
                 oidcConfig.issuer,
@@ -327,35 +367,32 @@ export function createAuthService(
               let picture = typeof claims.picture === "string" ? claims.picture : undefined;
               let emailVerified = parseBooleanClaim(claims.email_verified);
 
-              if (!email && tokens.accessToken && verifyOidcDiscovery) {
-                const discovery = await verifyOidcDiscovery();
-                if (discovery?.userInfoEndpoint) {
-                  try {
-                    const uiRes = await fetch(discovery.userInfoEndpoint, {
-                      headers: { Authorization: `Bearer ${tokens.accessToken}` },
-                    });
-                    if (uiRes.ok) {
-                      const ui = (await uiRes.json()) as Record<string, unknown>;
-                      // OIDC Core 5.3.4: UserInfo sub MUST match ID token sub
-                      if (ui.sub !== verified.sub) {
-                        return null;
-                      }
-                      if (typeof ui.email === "string") {
-                        email = ui.email.trim();
-                      }
-                      if (!name && typeof ui.name === "string") {
-                        name = ui.name.trim();
-                      }
-                      if (!picture && typeof ui.picture === "string") {
-                        picture = ui.picture;
-                      }
-                      if (ui.email_verified !== undefined) {
-                        emailVerified = parseBooleanClaim(ui.email_verified);
-                      }
+              if (!email && tokens.accessToken && discovery.userInfoEndpoint) {
+                try {
+                  const uiRes = await fetch(discovery.userInfoEndpoint, {
+                    headers: { Authorization: `Bearer ${tokens.accessToken}` },
+                  });
+                  if (uiRes.ok) {
+                    const ui = (await uiRes.json()) as Record<string, unknown>;
+                    // OIDC Core 5.3.4: UserInfo sub MUST match ID token sub
+                    if (ui.sub !== verified.sub) {
+                      return null;
                     }
-                  } catch {
-                    return null;
+                    if (typeof ui.email === "string") {
+                      email = ui.email.trim();
+                    }
+                    if (!name && typeof ui.name === "string") {
+                      name = ui.name.trim();
+                    }
+                    if (!picture && typeof ui.picture === "string") {
+                      picture = ui.picture;
+                    }
+                    if (ui.email_verified !== undefined) {
+                      emailVerified = parseBooleanClaim(ui.email_verified);
+                    }
                   }
+                } catch {
+                  return null;
                 }
               }
 
@@ -567,11 +604,8 @@ export function createAuthService(
             const body = ctx.body as { token?: unknown } | undefined;
             const query = ctx.query as { token?: unknown } | undefined;
             const resetToken =
-              typeof body?.token === "string"
-                ? body.token
-                : typeof query?.token === "string"
-                  ? query.token
-                  : null;
+              (typeof body?.token === "string" && body.token.length > 0 ? body.token : null) ??
+              (typeof query?.token === "string" && query.token.length > 0 ? query.token : null);
             if (resetToken) {
               const verificationRow = database.sqlite
                 .query<{ value: string }, [string]>(
@@ -620,17 +654,14 @@ export function createAuthService(
               message: "Only the configured OIDC provider is supported.",
             });
           }
-          // Enforce HTTPS + exact issuer on ALL discovered OIDC endpoints before redirecting
-          const discovery = verifyOidcDiscovery ? await verifyOidcDiscovery() : null;
-          if (!discovery) {
-            throw new APIError("SERVICE_UNAVAILABLE", {
-              code: "OIDC_METADATA_INVALID",
-              message: "OIDC discovery metadata failed HTTPS and issuer verification.",
-            });
-          }
         }
 
-        if (path === `/callback/${OIDC_PROVIDER_ID}`) {
+        const isOidcFlowRoute =
+          path === "/sign-in/social" ||
+          (path === "/callback/:id" && ctx.params?.id === OIDC_PROVIDER_ID);
+        if (isOidcFlowRoute) {
+          // Enforce HTTPS + exact issuer on ALL discovered OIDC endpoints before redirecting
+          // or processing callbacks.
           const discovery = verifyOidcDiscovery ? await verifyOidcDiscovery() : null;
           if (!discovery) {
             throw new APIError("SERVICE_UNAVAILABLE", {

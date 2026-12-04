@@ -467,6 +467,22 @@ describe("local invite-only auth, sessions & SMTP password reset", () => {
         }),
       );
       expect(disabledResetAttempt.status).toBe(403);
+
+      // Empty body.token with valid query ?token=... MUST NOT bypass disabled check
+      const disabledQueryBypassAttempt = await runtimeWithSmtp.handleAuthRequest(
+        new Request(`https://study.example.com/api/auth/reset-password?token=${tokenMatch?.[1]}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://study.example.com",
+          },
+          body: JSON.stringify({
+            token: "",
+            newPassword: "blocked-disabled-query-bypass-456",
+          }),
+        }),
+      );
+      expect(disabledQueryBypassAttempt.status).toBe(403);
       smtpConn.sqlite
         .query("UPDATE user SET disabled_at = NULL WHERE email = ?")
         .run("verified@example.com");
