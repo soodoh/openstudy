@@ -1,4 +1,3 @@
-import type { DomainCommand } from "../commands";
 import type {
   CollectionPreferences,
   DeckPresetConfig,
@@ -9,6 +8,7 @@ import type {
   ReviewSortOrder,
 } from "../models";
 import {
+  type CommandValidatorMap,
   isFiniteNumber,
   isNonNegativeInt,
   isValidEntityId,
@@ -37,17 +37,6 @@ const EASY_DAY_KEYS: readonly (keyof EasyDaysWeights)[] = [
   "fri",
   "sat",
 ];
-
-export type CollectionPresetValidationCommand = Extract<
-  DomainCommand,
-  {
-    type:
-      | "collection.update_preferences"
-      | "deck_preset.create"
-      | "deck_preset.update"
-      | "deck_preset.delete";
-  }
->;
 
 export function validateCollectionPreferences(
   input: CollectionPreferences,
@@ -200,77 +189,73 @@ export function validateDeckPresetConfig(
   return issues.length === 0 ? { ok: true, value: input } : { ok: false, issues };
 }
 
-export function validateCollectionPresetCommand(
-  cmd: CollectionPresetValidationCommand,
-  issues: ValidationIssue[],
-): void {
-  switch (cmd.type) {
-    case "collection.update_preferences": {
-      if (cmd.payload.timezone !== undefined && !isValidIanaTimezone(cmd.payload.timezone)) {
-        issues.push({
-          path: "command.payload.timezone",
-          message: "Must be a valid IANA timezone.",
-        });
-      }
-      if (
-        cmd.payload.dayRolloverHour !== undefined &&
-        (typeof cmd.payload.dayRolloverHour !== "number" ||
-          !Number.isInteger(cmd.payload.dayRolloverHour) ||
-          cmd.payload.dayRolloverHour < 0 ||
-          cmd.payload.dayRolloverHour > 23)
-      ) {
-        issues.push({
-          path: "command.payload.dayRolloverHour",
-          message: "Must be an integer between 0 and 23.",
-        });
-      }
-      if (cmd.payload.timezone === undefined && cmd.payload.dayRolloverHour === undefined) {
-        issues.push({
-          path: "command.payload",
-          message: "At least one preference field must be provided.",
-        });
-      }
-      return;
+export const collectionPresetCommandValidators: CommandValidatorMap<
+  | "collection.update_preferences"
+  | "deck_preset.create"
+  | "deck_preset.update"
+  | "deck_preset.delete"
+> = {
+  "collection.update_preferences"(payload, issues) {
+    if (payload.timezone !== undefined && !isValidIanaTimezone(payload.timezone)) {
+      issues.push({
+        path: "command.payload.timezone",
+        message: "Must be a valid IANA timezone.",
+      });
     }
+    if (
+      payload.dayRolloverHour !== undefined &&
+      (typeof payload.dayRolloverHour !== "number" ||
+        !Number.isInteger(payload.dayRolloverHour) ||
+        payload.dayRolloverHour < 0 ||
+        payload.dayRolloverHour > 23)
+    ) {
+      issues.push({
+        path: "command.payload.dayRolloverHour",
+        message: "Must be an integer between 0 and 23.",
+      });
+    }
+    if (payload.timezone === undefined && payload.dayRolloverHour === undefined) {
+      issues.push({
+        path: "command.payload",
+        message: "At least one preference field must be provided.",
+      });
+    }
+  },
 
-    case "deck_preset.create": {
-      if (!isValidEntityId(cmd.payload.id)) {
-        issues.push({ path: "command.payload.id", message: "Invalid preset ID." });
-      }
-      if (typeof cmd.payload.name !== "string" || cmd.payload.name.trim().length === 0) {
-        issues.push({ path: "command.payload.name", message: "Preset name is required." });
-      }
-      const configCheck = validateDeckPresetConfig(cmd.payload.config);
+  "deck_preset.create"(payload, issues) {
+    if (!isValidEntityId(payload.id)) {
+      issues.push({ path: "command.payload.id", message: "Invalid preset ID." });
+    }
+    if (typeof payload.name !== "string" || payload.name.trim().length === 0) {
+      issues.push({ path: "command.payload.name", message: "Preset name is required." });
+    }
+    const configCheck = validateDeckPresetConfig(payload.config);
+    if (!configCheck.ok) {
+      pushPrefixedIssues(issues, "command.payload.config", configCheck.issues);
+    }
+  },
+
+  "deck_preset.update"(payload, issues) {
+    if (!isValidEntityId(payload.id)) {
+      issues.push({ path: "command.payload.id", message: "Invalid preset ID." });
+    }
+    if (
+      payload.name !== undefined &&
+      (typeof payload.name !== "string" || payload.name.trim().length === 0)
+    ) {
+      issues.push({ path: "command.payload.name", message: "Preset name must be non-empty." });
+    }
+    if (payload.config !== undefined) {
+      const configCheck = validateDeckPresetConfig(payload.config);
       if (!configCheck.ok) {
         pushPrefixedIssues(issues, "command.payload.config", configCheck.issues);
       }
-      return;
     }
+  },
 
-    case "deck_preset.update": {
-      if (!isValidEntityId(cmd.payload.id)) {
-        issues.push({ path: "command.payload.id", message: "Invalid preset ID." });
-      }
-      if (
-        cmd.payload.name !== undefined &&
-        (typeof cmd.payload.name !== "string" || cmd.payload.name.trim().length === 0)
-      ) {
-        issues.push({ path: "command.payload.name", message: "Preset name must be non-empty." });
-      }
-      if (cmd.payload.config !== undefined) {
-        const configCheck = validateDeckPresetConfig(cmd.payload.config);
-        if (!configCheck.ok) {
-          pushPrefixedIssues(issues, "command.payload.config", configCheck.issues);
-        }
-      }
-      return;
+  "deck_preset.delete"(payload, issues) {
+    if (!isValidEntityId(payload.id)) {
+      issues.push({ path: "command.payload.id", message: "Invalid preset ID." });
     }
-
-    case "deck_preset.delete": {
-      if (!isValidEntityId(cmd.payload.id)) {
-        issues.push({ path: "command.payload.id", message: "Invalid preset ID." });
-      }
-      return;
-    }
-  }
-}
+  },
+};

@@ -1,4 +1,3 @@
-import type { DomainCommand } from "../commands";
 import type {
   AttemptGradingResult,
   BuryKind,
@@ -10,6 +9,7 @@ import type {
   StudyDay,
 } from "../models";
 import {
+  type CommandValidatorMap,
   isFiniteNumber,
   isNonNegativeInt,
   isValidEntityId,
@@ -35,18 +35,6 @@ const VALID_REVIEW_KINDS = new Set<ReviewKind>([
   "rescheduled",
 ]);
 const VALID_REVIEW_RATINGS = new Set<number>([1, 2, 3, 4]);
-
-export type StudyValidationCommand = Extract<
-  DomainCommand,
-  {
-    type:
-      | "card.update_scheduling"
-      | "card.batch_update_scheduling"
-      | "attempt.create"
-      | "review.record"
-      | "review.undo";
-  }
->;
 
 export function validateSchedulingState(input: SchedulingState): ValidationResult<SchedulingState> {
   const issues: ValidationIssue[] = [];
@@ -260,120 +248,115 @@ export function validateReviewInput(
   return issues.length === 0 ? { ok: true, value: input } : { ok: false, issues };
 }
 
-export function validateStudyCommand(cmd: StudyValidationCommand, issues: ValidationIssue[]): void {
-  switch (cmd.type) {
-    case "card.update_scheduling": {
-      if (!isValidEntityId(cmd.payload.id)) {
-        issues.push({ path: "command.payload.id", message: "Invalid Card ID." });
+export const studyCommandValidators: CommandValidatorMap<
+  | "card.update_scheduling"
+  | "card.batch_update_scheduling"
+  | "attempt.create"
+  | "review.record"
+  | "review.undo"
+> = {
+  "card.update_scheduling"(payload, issues) {
+    if (!isValidEntityId(payload.id)) {
+      issues.push({ path: "command.payload.id", message: "Invalid Card ID." });
+    }
+    if (payload.deckId !== undefined && !isValidEntityId(payload.deckId)) {
+      issues.push({ path: "command.payload.deckId", message: "Invalid deckId." });
+    }
+    const schedCheck = validateSchedulingState(payload.scheduling);
+    if (!schedCheck.ok) {
+      pushPrefixedIssues(issues, "command.payload.scheduling", schedCheck.issues);
+    }
+  },
+
+  "card.batch_update_scheduling"(payload, issues) {
+    if (!Array.isArray(payload.updates) || payload.updates.length === 0) {
+      issues.push({
+        path: "command.payload.updates",
+        message: "At least one Card scheduling update is required.",
+      });
+      return;
+    }
+    for (let i = 0; i < payload.updates.length; i += 1) {
+      const item = payload.updates[i];
+      if (!item) continue;
+      if (!isValidEntityId(item.id)) {
+        issues.push({
+          path: `command.payload.updates[${i}].id`,
+          message: "Invalid Card ID.",
+        });
       }
-      if (cmd.payload.deckId !== undefined && !isValidEntityId(cmd.payload.deckId)) {
-        issues.push({ path: "command.payload.deckId", message: "Invalid deckId." });
-      }
-      const schedCheck = validateSchedulingState(cmd.payload.scheduling);
+      const schedCheck = validateSchedulingState(item.scheduling);
       if (!schedCheck.ok) {
-        pushPrefixedIssues(issues, "command.payload.scheduling", schedCheck.issues);
+        pushPrefixedIssues(issues, `command.payload.updates[${i}].scheduling`, schedCheck.issues);
       }
-      return;
     }
+  },
 
-    case "card.batch_update_scheduling": {
-      if (!Array.isArray(cmd.payload.updates) || cmd.payload.updates.length === 0) {
+  "attempt.create"(payload, issues) {
+    const check = validateAttemptInput({
+      id: payload.id,
+      cardId: payload.cardId,
+      seed: payload.seed,
+      submittedAnswer: payload.submittedAnswer,
+      gradingResult: payload.gradingResult,
+      createdAt: payload.createdAt ?? 0,
+    });
+    if (!check.ok) {
+      pushPrefixedIssues(issues, "command.payload", check.issues);
+    }
+  },
+
+  "review.record"(payload, issues) {
+    const revCheck = validateReviewInput({
+      id: payload.id,
+      cardId: payload.cardId,
+      attemptId: payload.attemptId,
+      reviewedAt: payload.reviewedAt,
+      studyDay: payload.studyDay,
+      kind: payload.kind,
+      rating: payload.rating,
+      durationMs: payload.durationMs,
+      cardStateBefore: payload.cardStateBefore,
+      scheduledDaysBefore: payload.scheduledDaysBefore,
+      elapsedDays: payload.elapsedDays,
+      undoneAt: null,
+      stateBefore: payload.stateBefore,
+    });
+    if (!revCheck.ok) {
+      pushPrefixedIssues(issues, "command.payload", revCheck.issues);
+    }
+    const nextCheck = validateSchedulingState(payload.nextScheduling);
+    if (!nextCheck.ok) {
+      pushPrefixedIssues(issues, "command.payload.nextScheduling", nextCheck.issues);
+    }
+    if (payload.burySiblings) {
+      if (!isValidStudyDay(payload.burySiblings.untilDay)) {
         issues.push({
-          path: "command.payload.updates",
-          message: "At least one Card scheduling update is required.",
-        });
-      } else {
-        for (let i = 0; i < cmd.payload.updates.length; i += 1) {
-          const item = cmd.payload.updates[i];
-          if (!item) continue;
-          if (!isValidEntityId(item.id)) {
-            issues.push({
-              path: `command.payload.updates[${i}].id`,
-              message: "Invalid Card ID.",
-            });
-          }
-          const schedCheck = validateSchedulingState(item.scheduling);
-          if (!schedCheck.ok) {
-            pushPrefixedIssues(
-              issues,
-              `command.payload.updates[${i}].scheduling`,
-              schedCheck.issues,
-            );
-          }
-        }
-      }
-      return;
-    }
-
-    case "attempt.create": {
-      const check = validateAttemptInput({
-        id: cmd.payload.id,
-        cardId: cmd.payload.cardId,
-        seed: cmd.payload.seed,
-        submittedAnswer: cmd.payload.submittedAnswer,
-        gradingResult: cmd.payload.gradingResult,
-        createdAt: cmd.payload.createdAt ?? 0,
-      });
-      if (!check.ok) {
-        pushPrefixedIssues(issues, "command.payload", check.issues);
-      }
-      return;
-    }
-
-    case "review.record": {
-      const revCheck = validateReviewInput({
-        id: cmd.payload.id,
-        cardId: cmd.payload.cardId,
-        attemptId: cmd.payload.attemptId,
-        reviewedAt: cmd.payload.reviewedAt,
-        studyDay: cmd.payload.studyDay,
-        kind: cmd.payload.kind,
-        rating: cmd.payload.rating,
-        durationMs: cmd.payload.durationMs,
-        cardStateBefore: cmd.payload.cardStateBefore,
-        scheduledDaysBefore: cmd.payload.scheduledDaysBefore,
-        elapsedDays: cmd.payload.elapsedDays,
-        undoneAt: null,
-        stateBefore: cmd.payload.stateBefore,
-      });
-      if (!revCheck.ok) {
-        pushPrefixedIssues(issues, "command.payload", revCheck.issues);
-      }
-      const nextCheck = validateSchedulingState(cmd.payload.nextScheduling);
-      if (!nextCheck.ok) {
-        pushPrefixedIssues(issues, "command.payload.nextScheduling", nextCheck.issues);
-      }
-      if (cmd.payload.burySiblings) {
-        if (!isValidStudyDay(cmd.payload.burySiblings.untilDay)) {
-          issues.push({
-            path: "command.payload.burySiblings.untilDay",
-            message: "Must be a valid YYYY-MM-DD StudyDay.",
-          });
-        }
-        if (
-          !Array.isArray(cmd.payload.burySiblings.cardIds) ||
-          !cmd.payload.burySiblings.cardIds.every((id) => isValidEntityId(id))
-        ) {
-          issues.push({
-            path: "command.payload.burySiblings.cardIds",
-            message: "Must be an array of valid Card IDs.",
-          });
-        }
-      }
-      return;
-    }
-
-    case "review.undo": {
-      if (!isValidEntityId(cmd.payload.reviewId)) {
-        issues.push({ path: "command.payload.reviewId", message: "Invalid reviewId." });
-      }
-      if (cmd.payload.undoneAt !== undefined && !isFiniteNumber(cmd.payload.undoneAt)) {
-        issues.push({
-          path: "command.payload.undoneAt",
-          message: "Must be a finite UTC ms timestamp.",
+          path: "command.payload.burySiblings.untilDay",
+          message: "Must be a valid YYYY-MM-DD StudyDay.",
         });
       }
-      return;
+      if (
+        !Array.isArray(payload.burySiblings.cardIds) ||
+        !payload.burySiblings.cardIds.every((id) => isValidEntityId(id))
+      ) {
+        issues.push({
+          path: "command.payload.burySiblings.cardIds",
+          message: "Must be an array of valid Card IDs.",
+        });
+      }
     }
-  }
-}
+  },
+
+  "review.undo"(payload, issues) {
+    if (!isValidEntityId(payload.reviewId)) {
+      issues.push({ path: "command.payload.reviewId", message: "Invalid reviewId." });
+    }
+    if (payload.undoneAt !== undefined && !isFiniteNumber(payload.undoneAt)) {
+      issues.push({
+        path: "command.payload.undoneAt",
+        message: "Must be a finite UTC ms timestamp.",
+      });
+    }
+  },
+};

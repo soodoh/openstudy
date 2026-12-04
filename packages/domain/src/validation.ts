@@ -1,16 +1,21 @@
-import { DOMAIN_COMMAND_SCHEMA_VERSION, type DomainCommandEnvelope } from "./commands";
-import { validateCollectionPresetCommand } from "./validation/collection-presets";
-import { validateDeckCommand } from "./validation/decks";
-import { validateNoteTypeCommand } from "./validation/note-types";
-import { validateNoteCommand } from "./validation/notes";
 import {
+  DOMAIN_COMMAND_SCHEMA_VERSION,
+  type DomainCommand,
+  type DomainCommandEnvelope,
+} from "./commands";
+import { collectionPresetCommandValidators } from "./validation/collection-presets";
+import { deckCommandValidators } from "./validation/decks";
+import { noteTypeCommandValidators } from "./validation/note-types";
+import { noteCommandValidators } from "./validation/notes";
+import {
+  type CommandValidatorMap,
   isFiniteNumber,
   isNonNegativeInt,
   isValidEntityId,
   type ValidationIssue,
   type ValidationResult,
 } from "./validation/primitives";
-import { validateStudyCommand } from "./validation/study";
+import { studyCommandValidators } from "./validation/study";
 
 export {
   validateCollectionPreferences,
@@ -32,6 +37,14 @@ export {
   validateReviewInput,
   validateSchedulingState,
 } from "./validation/study";
+
+const COMMAND_VALIDATORS: CommandValidatorMap = {
+  ...collectionPresetCommandValidators,
+  ...deckCommandValidators,
+  ...noteTypeCommandValidators,
+  ...noteCommandValidators,
+  ...studyCommandValidators,
+};
 
 export function validateDomainCommandEnvelope(
   envelope: DomainCommandEnvelope,
@@ -67,45 +80,14 @@ export function validateDomainCommandEnvelope(
     return { ok: false, issues };
   }
 
-  switch (cmd.type) {
-    case "collection.update_preferences":
-    case "deck_preset.create":
-    case "deck_preset.update":
-    case "deck_preset.delete":
-      validateCollectionPresetCommand(cmd, issues);
-      break;
-
-    case "deck.create":
-    case "deck.rename":
-    case "deck.move":
-    case "deck.update":
-    case "deck.trash":
-    case "deck.restore":
-      validateDeckCommand(cmd, issues);
-      break;
-
-    case "note_type.create":
-    case "note_type.update":
-      validateNoteTypeCommand(cmd, issues);
-      break;
-
-    case "note.create":
-    case "note.update":
-    case "note.trash":
-    case "note.restore":
-      validateNoteCommand(cmd, issues);
-      break;
-
-    case "card.update_scheduling":
-    case "card.batch_update_scheduling":
-    case "attempt.create":
-    case "review.record":
-    case "review.undo":
-      validateStudyCommand(cmd, issues);
-      break;
-
-    default:
-      issues.push({ path: "command.type", message: "Unknown domain command type." });
+  if (!Object.hasOwn(COMMAND_VALIDATORS, cmd.type)) {
+    issues.push({ path: "command.type", message: "Unknown domain command type." });
+  } else {
+    const validate = COMMAND_VALIDATORS[cmd.type] as (
+      payload: DomainCommand["payload"],
+      targetIssues: ValidationIssue[],
+    ) => void;
+    validate(cmd.payload, issues);
   }
 
   return issues.length === 0 ? { ok: true, value: envelope } : { ok: false, issues };

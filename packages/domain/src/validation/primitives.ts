@@ -1,3 +1,4 @@
+import type { DomainCommand } from "../commands";
 import type { StudyDay } from "../models";
 
 export interface ValidationIssue {
@@ -8,6 +9,15 @@ export interface ValidationIssue {
 export type ValidationResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly issues: readonly ValidationIssue[] };
+
+export type CommandPayloadValidator<K extends DomainCommand["type"]> = (
+  payload: Extract<DomainCommand, { type: K }>["payload"],
+  issues: ValidationIssue[],
+) => void;
+
+export type CommandValidatorMap<K extends DomainCommand["type"] = DomainCommand["type"]> = {
+  readonly [T in K]: CommandPayloadValidator<T>;
+};
 
 const STUDY_DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 

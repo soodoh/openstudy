@@ -8,12 +8,16 @@ import {
 } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
-import { applyCollectionPresetCommand } from "./commands/collection-presets";
-import { applyDeckCommand } from "./commands/decks";
-import { applyNoteTypeCommand } from "./commands/note-types";
-import { applyNoteCommand } from "./commands/notes";
-import { type CommandExecutionContext, CommandExecutionError } from "./commands/shared";
-import { applyStudyCommand } from "./commands/study";
+import { collectionPresetCommandHandlers } from "./commands/collection-presets";
+import { deckCommandHandlers } from "./commands/decks";
+import { noteTypeCommandHandlers } from "./commands/note-types";
+import { noteCommandHandlers } from "./commands/notes";
+import {
+  type CommandExecutionContext,
+  CommandExecutionError,
+  type CommandHandlerMap,
+} from "./commands/shared";
+import { studyCommandHandlers } from "./commands/study";
 import { collections, commandReceipts } from "./schema";
 
 export interface ExecuteCommandOptions {
@@ -21,6 +25,14 @@ export interface ExecuteCommandOptions {
   readonly actorUserId?: string;
   readonly now?: number;
 }
+
+const COMMAND_HANDLERS: CommandHandlerMap = {
+  ...collectionPresetCommandHandlers,
+  ...deckCommandHandlers,
+  ...noteTypeCommandHandlers,
+  ...noteCommandHandlers,
+  ...studyCommandHandlers,
+};
 
 function canonicalStringify(value: unknown): string {
   if (value === null || typeof value !== "object") {
@@ -46,38 +58,11 @@ function hashCommandPayload(envelope: DomainCommandEnvelope): string {
 }
 
 function applyCommand(ctx: CommandExecutionContext, command: DomainCommand): string[] {
-  switch (command.type) {
-    case "collection.update_preferences":
-    case "deck_preset.create":
-    case "deck_preset.update":
-    case "deck_preset.delete":
-      return applyCollectionPresetCommand(ctx, command);
-
-    case "deck.create":
-    case "deck.rename":
-    case "deck.move":
-    case "deck.update":
-    case "deck.trash":
-    case "deck.restore":
-      return applyDeckCommand(ctx, command);
-
-    case "note_type.create":
-    case "note_type.update":
-      return applyNoteTypeCommand(ctx, command);
-
-    case "note.create":
-    case "note.update":
-    case "note.trash":
-    case "note.restore":
-      return applyNoteCommand(ctx, command);
-
-    case "card.update_scheduling":
-    case "card.batch_update_scheduling":
-    case "attempt.create":
-    case "review.record":
-    case "review.undo":
-      return applyStudyCommand(ctx, command);
-  }
+  const handler = COMMAND_HANDLERS[command.type] as (
+    context: CommandExecutionContext,
+    payload: DomainCommand["payload"],
+  ) => string[];
+  return handler(ctx, command.payload);
 }
 
 /**

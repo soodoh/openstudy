@@ -10,10 +10,13 @@ import {
 import {
   type Card,
   DOMAIN_COMMAND_SCHEMA_VERSION,
+  type DomainCommandResult,
   RATING_LABELS,
   type SchedulingState,
 } from "@openstudy/domain";
 import { buryCard, scheduleReview, suspendCard } from "@openstudy/scheduler";
+import { resolveUserCollectionId } from "../collection-access";
+import { mapCommandErrorToHttpStatus } from "../route-helpers";
 import type {
   CollectionMutationResult,
   RateStudyCardData,
@@ -26,11 +29,7 @@ import type {
   UndoStudyActionRequest,
 } from "../runtime-registry";
 import { getStudySession } from "./session";
-import {
-  buildScheduleContextForCard,
-  mapCommandFailure,
-  resolveMutationCollectionId,
-} from "./shared";
+import { buildScheduleContextForCard } from "./shared";
 
 const ACTION_UNDO_LABELS: Readonly<Record<StudyCardActionKind, string>> = {
   bury_card: "Undo Bury Card",
@@ -38,6 +37,36 @@ const ACTION_UNDO_LABELS: Readonly<Record<StudyCardActionKind, string>> = {
   suspend_card: "Undo Suspend Card",
   suspend_note: "Undo Suspend Note",
 };
+
+type StudyMutationError = Extract<CollectionMutationResult<never>, { ok: false }>;
+
+function resolveMutationCollectionId(
+  database: OpenStudyDatabase,
+  userId: string,
+): { readonly ok: true; readonly collectionId: string } | StudyMutationError {
+  const resolved = resolveUserCollectionId(database, userId);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      status: resolved.status,
+      code: resolved.status === 403 ? "FORBIDDEN" : "COLLECTION_NOT_FOUND",
+      error: resolved.error,
+    };
+  }
+  return resolved;
+}
+
+function mapCommandFailure(
+  cmdRes: Extract<DomainCommandResult, { ok: false }>,
+): StudyMutationError {
+  return {
+    ok: false,
+    status: mapCommandErrorToHttpStatus(cmdRes.code),
+    code: cmdRes.code,
+    error: cmdRes.message,
+    ...(cmdRes.currentRevision !== undefined ? { currentRevision: cmdRes.currentRevision } : {}),
+  };
+}
 
 export async function rateStudyCard(
   database: OpenStudyDatabase,

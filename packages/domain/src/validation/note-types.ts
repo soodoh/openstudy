@@ -1,4 +1,4 @@
-import type { CardTemplateInput, DomainCommand } from "../commands";
+import type { CardTemplateInput } from "../commands";
 import type {
   BuiltInNoteTypeKind,
   NoteFieldDefinition,
@@ -6,6 +6,7 @@ import type {
   NoteTypeKind,
 } from "../models";
 import {
+  type CommandValidatorMap,
   isNonNegativeInt,
   isValidEntityId,
   pushPrefixedIssues,
@@ -33,11 +34,6 @@ const VALID_FIELD_KINDS = new Set<NoteFieldKind>([
   "cloze_text",
   "image_occlusion",
 ]);
-
-export type NoteTypeValidationCommand = Extract<
-  DomainCommand,
-  { type: "note_type.create" | "note_type.update" }
->;
 
 export interface NoteTypeValidationInput {
   readonly name: string;
@@ -171,33 +167,28 @@ export function validateNoteTypeInput(
   return issues.length === 0 ? { ok: true, value: input } : { ok: false, issues };
 }
 
-export function validateNoteTypeCommand(
-  cmd: NoteTypeValidationCommand,
-  issues: ValidationIssue[],
-): void {
-  switch (cmd.type) {
-    case "note_type.create": {
-      if (!isValidEntityId(cmd.payload.id)) {
-        issues.push({ path: "command.payload.id", message: "Invalid Note Type ID." });
-      }
-      const check = validateNoteTypeInput(cmd.payload);
-      if (!check.ok) {
-        pushPrefixedIssues(issues, "command.payload", check.issues);
-      }
-      return;
+export const noteTypeCommandValidators: CommandValidatorMap<
+  "note_type.create" | "note_type.update"
+> = {
+  "note_type.create"(payload, issues) {
+    if (!isValidEntityId(payload.id)) {
+      issues.push({ path: "command.payload.id", message: "Invalid Note Type ID." });
     }
+    const check = validateNoteTypeInput(payload);
+    if (!check.ok) {
+      pushPrefixedIssues(issues, "command.payload", check.issues);
+    }
+  },
 
-    case "note_type.update": {
-      if (!isValidEntityId(cmd.payload.id)) {
-        issues.push({ path: "command.payload.id", message: "Invalid Note Type ID." });
-      }
-      if (
-        cmd.payload.name !== undefined &&
-        (typeof cmd.payload.name !== "string" || cmd.payload.name.trim().length === 0)
-      ) {
-        issues.push({ path: "command.payload.name", message: "Invalid Note Type name." });
-      }
-      return;
+  "note_type.update"(payload, issues) {
+    if (!isValidEntityId(payload.id)) {
+      issues.push({ path: "command.payload.id", message: "Invalid Note Type ID." });
     }
-  }
-}
+    if (
+      payload.name !== undefined &&
+      (typeof payload.name !== "string" || payload.name.trim().length === 0)
+    ) {
+      issues.push({ path: "command.payload.name", message: "Invalid Note Type name." });
+    }
+  },
+};

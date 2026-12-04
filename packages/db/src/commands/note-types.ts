@@ -1,12 +1,11 @@
-import type { CardTemplateInput, DomainCommand } from "@openstudy/domain";
+import type { CardTemplateInput } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
 import { cardTemplates, decks, noteTypes } from "../schema";
-import { type CommandExecutionContext, CommandExecutionError } from "./shared";
-
-export type NoteTypeCommand = Extract<
-  DomainCommand,
-  { type: "note_type.create" | "note_type.update" }
->;
+import {
+  type CommandExecutionContext,
+  CommandExecutionError,
+  type CommandHandlerMap,
+} from "./shared";
 
 function assertTemplateDeckOverridesExist(
   ctx: CommandExecutionContext,
@@ -55,93 +54,75 @@ function insertCardTemplates(
   }
 }
 
-export function applyNoteTypeCommand(
-  ctx: CommandExecutionContext,
-  command: NoteTypeCommand,
-): string[] {
-  const { connection, collectionId, now } = ctx;
+export const noteTypeCommandHandlers: CommandHandlerMap<"note_type.create" | "note_type.update"> = {
+  "note_type.create"(ctx, payload) {
+    const { connection, collectionId, now } = ctx;
+    const { id, name, kind, builtInKind, css, fields, cardTemplates: templatesInput } = payload;
+    const existing = connection.db
+      .select({ id: noteTypes.id })
+      .from(noteTypes)
+      .where(eq(noteTypes.id, id))
+      .get();
+    if (existing) {
+      throw new CommandExecutionError("ENTITY_ALREADY_EXISTS", `Note Type "${id}" already exists.`);
+    }
 
-  switch (command.type) {
-    case "note_type.create": {
-      const {
+    assertTemplateDeckOverridesExist(ctx, templatesInput);
+
+    connection.db
+      .insert(noteTypes)
+      .values({
         id,
-        name,
+        collectionId,
+        name: name.trim(),
         kind,
-        builtInKind,
+        builtInKind: builtInKind ?? null,
         css,
-        fields,
-        cardTemplates: templatesInput,
-      } = command.payload;
-      const existing = connection.db
-        .select({ id: noteTypes.id })
-        .from(noteTypes)
-        .where(eq(noteTypes.id, id))
-        .get();
-      if (existing) {
-        throw new CommandExecutionError(
-          "ENTITY_ALREADY_EXISTS",
-          `Note Type "${id}" already exists.`,
-        );
-      }
-
-      assertTemplateDeckOverridesExist(ctx, templatesInput);
-
-      connection.db
-        .insert(noteTypes)
-        .values({
-          id,
-          collectionId,
-          name: name.trim(),
-          kind,
-          builtInKind: builtInKind ?? null,
-          css,
-          fieldsJson: JSON.stringify(fields),
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run();
-
-      insertCardTemplates(ctx, id, templatesInput);
-
-      return [id];
-    }
-
-    case "note_type.update": {
-      const { id, name, css, fields, cardTemplates: templatesInput } = command.payload;
-      const target = connection.db
-        .select({ id: noteTypes.id })
-        .from(noteTypes)
-        .where(and(eq(noteTypes.collectionId, collectionId), eq(noteTypes.id, id)))
-        .get();
-      if (!target) {
-        throw new CommandExecutionError("ENTITY_NOT_FOUND", `Note Type "${id}" not found.`);
-      }
-
-      const updates: { name?: string; css?: string; fieldsJson?: string; updatedAt: number } = {
+        fieldsJson: JSON.stringify(fields),
+        createdAt: now,
         updatedAt: now,
-      };
-      if (name !== undefined) updates.name = name.trim();
-      if (css !== undefined) updates.css = css;
-      if (fields !== undefined) updates.fieldsJson = JSON.stringify(fields);
+      })
+      .run();
 
-      connection.db
-        .update(noteTypes)
-        .set(updates)
-        .where(and(eq(noteTypes.collectionId, collectionId), eq(noteTypes.id, id)))
-        .run();
+    insertCardTemplates(ctx, id, templatesInput);
 
-      if (templatesInput !== undefined) {
-        assertTemplateDeckOverridesExist(ctx, templatesInput);
-        connection.db
-          .delete(cardTemplates)
-          .where(
-            and(eq(cardTemplates.collectionId, collectionId), eq(cardTemplates.noteTypeId, id)),
-          )
-          .run();
-        insertCardTemplates(ctx, id, templatesInput);
-      }
+    return [id];
+  },
 
-      return [id];
+  "note_type.update"(ctx, payload) {
+    const { connection, collectionId, now } = ctx;
+    const { id, name, css, fields, cardTemplates: templatesInput } = payload;
+    const target = connection.db
+      .select({ id: noteTypes.id })
+      .from(noteTypes)
+      .where(and(eq(noteTypes.collectionId, collectionId), eq(noteTypes.id, id)))
+      .get();
+    if (!target) {
+      throw new CommandExecutionError("ENTITY_NOT_FOUND", `Note Type "${id}" not found.`);
     }
-  }
-}
+
+    const updates: { name?: string; css?: string; fieldsJson?: string; updatedAt: number } = {
+      updatedAt: now,
+    };
+    if (name !== undefined) updates.name = name.trim();
+    if (css !== undefined) updates.css = css;
+    if (fields !== undefined) updates.fieldsJson = JSON.stringify(fields);
+
+    connection.db
+      .update(noteTypes)
+      .set(updates)
+      .where(and(eq(noteTypes.collectionId, collectionId), eq(noteTypes.id, id)))
+      .run();
+
+    if (templatesInput !== undefined) {
+      assertTemplateDeckOverridesExist(ctx, templatesInput);
+      connection.db
+        .delete(cardTemplates)
+        .where(and(eq(cardTemplates.collectionId, collectionId), eq(cardTemplates.noteTypeId, id)))
+        .run();
+      insertCardTemplates(ctx, id, templatesInput);
+    }
+
+    return [id];
+  },
+};

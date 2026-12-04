@@ -6,16 +6,45 @@ import {
   loadCollectionStudySnapshot,
   type OpenStudyDatabase,
 } from "@openstudy/db";
-import { DOMAIN_COMMAND_SCHEMA_VERSION, resolveDeckPath } from "@openstudy/domain";
-import { previewRatings } from "@openstudy/scheduler";
+import {
+  DOMAIN_COMMAND_SCHEMA_VERSION,
+  type ReviewRating,
+  resolveDeckPath,
+} from "@openstudy/domain";
+import { previewRatings, type RatingPreview } from "@openstudy/scheduler";
 import { resolveUserCollectionId } from "../collection-access";
 import { mapCommandErrorToHttpStatus } from "../route-helpers";
 import type {
   CollectionQueryResult,
   RevealStudyCardData,
   RevealStudyCardRequest,
+  StudyRatingPreviewOption,
+  StudyRatingPreviews,
 } from "../runtime-registry";
-import { buildScheduleContextForCard, toStudyRatingPreviews } from "./shared";
+import { buildScheduleContextForCard, formatRatingIntervalLabel } from "./shared";
+
+function toStudyRatingPreviews(
+  previews: Readonly<Record<ReviewRating, RatingPreview>>,
+): StudyRatingPreviews {
+  const mapOne = (rating: ReviewRating): StudyRatingPreviewOption => {
+    const p = previews[rating];
+    return {
+      rating,
+      label: formatRatingIntervalLabel(p),
+      intervalKind: p.intervalKind,
+      delayMs: p.delayMs,
+      intervalDays: p.intervalDays,
+      dueAt: p.nextScheduling.dueAt,
+      dueDay: p.nextScheduling.dueDay,
+    };
+  };
+  return {
+    1: mapOne(1),
+    2: mapOne(2),
+    3: mapOne(3),
+    4: mapOne(4),
+  };
+}
 
 export async function revealStudyCard(
   database: OpenStudyDatabase,

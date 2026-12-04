@@ -1,17 +1,10 @@
-import type { CollectionStudySnapshot, OpenStudyDatabase } from "@openstudy/db";
-import type { Card, DomainCommandResult, ReviewRating, StudyDay } from "@openstudy/domain";
+import type { CollectionStudySnapshot } from "@openstudy/db";
+import type { Card, StudyDay } from "@openstudy/domain";
 import {
   type RatingPreview,
   resolveEffectiveDeckConfig,
   type ScheduleContext,
 } from "@openstudy/scheduler";
-import { resolveUserCollectionId } from "../collection-access";
-import { mapCommandErrorToHttpStatus } from "../route-helpers";
-import type {
-  CollectionMutationResult,
-  StudyRatingPreviewOption,
-  StudyRatingPreviews,
-} from "../runtime-registry";
 
 export function formatRatingIntervalLabel(preview: RatingPreview): string {
   if (preview.intervalKind === "intraday" && preview.delayMs !== null) {
@@ -37,10 +30,7 @@ export function formatRatingIntervalLabel(preview: RatingPreview): string {
   return `${Number((days / 365).toFixed(1))}y`;
 }
 
-export function buildLoadByDay(
-  cards: readonly Card[],
-  currentStudyDay: StudyDay,
-): Map<StudyDay, number> {
+function buildLoadByDay(cards: readonly Card[], currentStudyDay: StudyDay): Map<StudyDay, number> {
   const loadByDay = new Map<StudyDay, number>();
   for (const card of cards) {
     if (card.trashedAt !== null || card.scheduling.suspended) {
@@ -76,58 +66,5 @@ export function buildScheduleContextForCard(
     preset: effective.preset,
     examDeadline: effective.examDeadline,
     loadByDay: buildLoadByDay(snapshot.cards, snapshot.studyDay),
-  };
-}
-
-export function toStudyRatingPreviews(
-  previews: Readonly<Record<ReviewRating, RatingPreview>>,
-): StudyRatingPreviews {
-  const mapOne = (rating: ReviewRating): StudyRatingPreviewOption => {
-    const p = previews[rating];
-    return {
-      rating,
-      label: formatRatingIntervalLabel(p),
-      intervalKind: p.intervalKind,
-      delayMs: p.delayMs,
-      intervalDays: p.intervalDays,
-      dueAt: p.nextScheduling.dueAt,
-      dueDay: p.nextScheduling.dueDay,
-    };
-  };
-  return {
-    1: mapOne(1),
-    2: mapOne(2),
-    3: mapOne(3),
-    4: mapOne(4),
-  };
-}
-
-export type StudyMutationError = Extract<CollectionMutationResult<never>, { ok: false }>;
-
-export function resolveMutationCollectionId(
-  database: OpenStudyDatabase,
-  userId: string,
-): { readonly ok: true; readonly collectionId: string } | StudyMutationError {
-  const resolved = resolveUserCollectionId(database, userId);
-  if (!resolved.ok) {
-    return {
-      ok: false,
-      status: resolved.status,
-      code: resolved.status === 403 ? "FORBIDDEN" : "COLLECTION_NOT_FOUND",
-      error: resolved.error,
-    };
-  }
-  return resolved;
-}
-
-export function mapCommandFailure(
-  cmdRes: Extract<DomainCommandResult, { ok: false }>,
-): StudyMutationError {
-  return {
-    ok: false,
-    status: mapCommandErrorToHttpStatus(cmdRes.code),
-    code: cmdRes.code,
-    error: cmdRes.message,
-    ...(cmdRes.currentRevision !== undefined ? { currentRevision: cmdRes.currentRevision } : {}),
   };
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DomainCommandErrorCode, SchedulingState } from "@openstudy/domain";
+import type { DomainCommand, DomainCommandErrorCode, SchedulingState } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
 import { tags } from "../schema";
@@ -9,6 +9,15 @@ export interface CommandExecutionContext {
   readonly collectionId: string;
   readonly now: number;
 }
+
+export type CommandPayloadHandler<K extends DomainCommand["type"]> = (
+  ctx: CommandExecutionContext,
+  payload: Extract<DomainCommand, { type: K }>["payload"],
+) => string[];
+
+export type CommandHandlerMap<K extends DomainCommand["type"] = DomainCommand["type"]> = {
+  readonly [T in K]: CommandPayloadHandler<T>;
+};
 
 export class CommandExecutionError extends Error {
   readonly code: DomainCommandErrorCode;
