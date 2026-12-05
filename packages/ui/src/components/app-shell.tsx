@@ -58,7 +58,7 @@ interface NavItem {
 }
 
 const PRIMARY_NAV_ITEMS: readonly NavItem[] = [
-  { label: "Decks", to: "/app", icon: DecksIcon, matchExact: true },
+  { label: "Decks", to: "/app", icon: DecksIcon, matchExact: true, matchPrefixes: ["/app/decks"] },
   { label: "Browser", to: "/app/browser", icon: BrowserIcon },
   { label: "Stats", to: "/app/stats", icon: StatsIcon },
   { label: "Sync Hub", to: "/app/sync", icon: SyncIcon },
@@ -77,7 +77,7 @@ const MOBILE_TABS: readonly NavItem[] = [
     to: "/app",
     icon: DecksIcon,
     matchExact: true,
-    matchPrefixes: ["/app/browser", "/app/stats", "/app/trash"],
+    matchPrefixes: ["/app/decks", "/app/browser", "/app/stats", "/app/trash"],
   },
   { label: "Study", to: "/app/study", icon: StudyIcon },
   { label: "Sync Hub", to: "/app/sync", icon: SyncIcon },

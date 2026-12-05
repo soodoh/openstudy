@@ -1,6 +1,6 @@
 import type { AudioCue } from "@openstudy/card-runtime";
 import type { AttemptGradingResult, ReviewRating, StudyDay } from "@openstudy/domain";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BLUETOOTH_KEEP_AWAKE_EVENT,
   BLUETOOTH_KEEP_AWAKE_STORAGE_KEY,
@@ -135,6 +135,8 @@ export interface ActiveReviewProps {
   readonly onEditNote?: () => void;
   readonly onDismissToast?: () => void;
   readonly onAddNote?: () => void;
+  /** Optional custom view rendered in place of the default caught-up card (e.g. Deck Overview / All caught up). */
+  readonly caughtUpContent?: ReactNode;
 }
 
 interface RatingButtonConfig {
@@ -253,6 +255,7 @@ export function ActiveReview({
   onEditNote,
   onDismissToast,
   onAddNote,
+  caughtUpContent,
 }: ActiveReviewProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [showReviewTimer, setShowReviewTimer] = useState(defaultShowReviewTimer);
@@ -763,6 +766,18 @@ export function ActiveReview({
 
   // Clean "All caught up" / Deck overview state
   if (status === "caught_up") {
+    if (caughtUpContent) {
+      return (
+        <div className="mx-auto max-w-3xl space-y-4">
+          <div className="sr-only" role="status" aria-live="polite">
+            {liveAnnouncement ?? ""}
+          </div>
+          {toastBanner}
+          {caughtUpContent}
+        </div>
+      );
+    }
+
     return (
       <section aria-labelledby="study-caught-up-heading" className="mx-auto max-w-2xl space-y-5">
         <div className="sr-only" role="status" aria-live="polite">
