@@ -17,8 +17,10 @@ import {
   type ValidationResult,
 } from "./validation/primitives";
 import { studyCommandValidators } from "./validation/study";
+import { trashCommandValidators } from "./validation/trash";
 
 export {
+  validateCleanupPreferences,
   validateCollectionPreferences,
   validateDeckPresetConfig,
 } from "./validation/collection-presets";
@@ -46,6 +48,7 @@ const COMMAND_VALIDATORS: CommandValidatorMap = {
   ...noteTypeCommandValidators,
   ...noteCommandValidators,
   ...studyCommandValidators,
+  ...trashCommandValidators,
 };
 
 export function validateDomainCommandEnvelope(

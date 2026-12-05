@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   commandErrorResponse,
   jsonNoStore,
+  parseOptionalBaseRevision,
   requireAuthenticatedApiRequest,
 } from "../../../server/route-helpers";
 
@@ -63,12 +64,7 @@ export const Route = createFileRoute("/api/study/rate")({
           attemptId: typeof body.attemptId === "string" ? body.attemptId : null,
           studyEarly: body.studyEarly === true,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
-          baseRevision:
-            typeof body.baseRevision === "number"
-              ? body.baseRevision
-              : body.baseRevision === null
-                ? null
-                : undefined,
+          baseRevision: parseOptionalBaseRevision(body.baseRevision),
         });
 
         if (!result.ok) {

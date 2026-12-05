@@ -196,7 +196,7 @@ describe("collection-queries", () => {
     const overview = getCollectionOverview(db, seeded.collectionId, { now });
     expect(overview).not.toBeNull();
     expect(overview?.studyDay).toBe("2026-06-15");
-    expect(overview?.noteTypes).toHaveLength(4);
+    expect(overview?.noteTypes).toHaveLength(6);
     expect(overview?.tags).toEqual(["jlpt::n5", "languages::japanese"]);
 
     const langDeck = overview?.decks.find((d) => d.id === "deck-lang");
@@ -266,6 +266,18 @@ describe("collection-queries", () => {
     expect(match.isDuplicate).toBe(true);
     expect(match.matchingCount).toBe(1);
     expect(match.matchingNoteIds).toEqual(["note-a"]);
+
+    // Excluding the Note itself returns non-duplicate (used while editing an existing Note)
+    const excludedSelf = findDuplicateNotesBySortField(
+      db,
+      seed1.collectionId,
+      seed1.standardNoteTypeIds.basic,
+      "Capital of Japan",
+      "note-a",
+    );
+    expect(excludedSelf.isDuplicate).toBe(false);
+    expect(excludedSelf.matchingCount).toBe(0);
+    expect(excludedSelf.matchingNoteIds).toEqual([]);
 
     // Different Note Type does NOT match
     const otherType = findDuplicateNotesBySortField(

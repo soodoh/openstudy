@@ -11,7 +11,8 @@ test.describe("StandardNoteComposer live preview, sanitization, sticky fields & 
     await expect(component.getByTestId("zero-card-notice")).toBeVisible();
     await expect(component.getByRole("button", { name: "Add Note" })).toBeDisabled();
 
-    // 1. Fill Basic Front & Back (including disallowed <script>) -> live preview updates in opaque iframe
+    // 1. Toggle Raw HTML on Front, fill HTML including disallowed <script> -> live preview updates & strips <script>
+    await component.getByRole("button", { name: "Raw HTML (Front)" }).click();
     await component
       .getByLabel("Front", { exact: true })
       .fill('<b>Capital of Japan</b><script>alert("xss")</script>');
@@ -102,7 +103,67 @@ test.describe("StandardNoteComposer live preview, sanitization, sticky fields & 
     await expect(component.getByTestId("last-submitted-tags")).toHaveText(
       "languages::japanese::n5",
     );
-    await expect(component.getByLabel("Front", { exact: true })).toHaveValue("");
-    await expect(component.getByLabel("Back", { exact: true })).toHaveValue("Shared Context");
+    await expect(component.getByLabel("Front", { exact: true })).toHaveText("");
+    await expect(component.getByLabel("Back", { exact: true })).toContainText("Shared Context");
+  });
+
+  test("authors a nested/multi-ordinal Cloze Note, blocks zero-cloze saves, and previews each generated Cloze Card Front/Back", async ({
+    mount,
+  }) => {
+    const component = await mount("components/standard-note-composer/StandardAuthoring");
+
+    // Select Cloze Note Type
+    await component.getByLabel("Note Type").selectOption({ label: "Cloze" });
+
+    // Plain text without cloze syntax -> 0 cards, Add Note disabled
+    await component.getByLabel("Text", { exact: true }).fill("No cloze deletions yet");
+    await expect(component.getByTestId("preview-card-count")).toHaveText("0 cards");
+    await expect(component.getByTestId("zero-card-notice")).toBeVisible();
+    await expect(component.getByRole("button", { name: "Add Note" })).toBeDisabled();
+
+    // Enter nested + multi-ordinal Cloze Note -> generates 3 Cards (Cloze 1, Cloze 2, Cloze 3)
+    await component
+      .getByLabel("Text", { exact: true })
+      .fill("{{c1::The {{c2::mitochondria::organelle}} produces {{c1,3::ATP}}::cell energy}}");
+    await component.getByLabel("Back Extra", { exact: true }).fill("Cellular respiration");
+
+    await expect(component.getByTestId("preview-card-count")).toHaveText("3 cards");
+    await expect(component.getByRole("button", { name: "Add Note" })).toBeEnabled();
+
+    const iframe = component.locator("iframe");
+    const frame = component.frameLocator("iframe");
+
+    // Card 1 (Cloze 1) Front hides everything under [cell energy] without leaking inner answers
+    await expect(component.getByRole("button", { name: "Cloze 1" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expect(frame.locator("#qa .cloze")).toHaveText("[cell energy]");
+    await expect(frame.locator("#qa")).not.toContainText("mitochondria");
+    await expect(frame.locator("#qa")).not.toContainText("ATP");
+
+    // Flip Cloze 1 to Back -> reveals full outer answer + Back Extra
+    await component.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect(frame.locator("#qa .cloze")).toContainText("The mitochondria produces ATP");
+    await expect(frame.locator("#qa")).toContainText("Cellular respiration");
+
+    // Switch to Cloze 2 -> resets to Front with [organelle] hint and visible surrounding text
+    await component.getByRole("button", { name: "Cloze 2" }).click();
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expect(frame.locator("#qa")).toContainText("The [organelle] produces ATP");
+    await expect(frame.locator("#qa")).not.toContainText("mitochondria");
+
+    // Switch to Cloze 3 -> multi-card c1,3 masks ATP on Front and reveals ATP on Back
+    await component.getByRole("button", { name: "Cloze 3" }).click();
+    await expect(frame.locator("#qa")).toContainText("The mitochondria produces [...]");
+    await expect(frame.locator("#qa")).not.toContainText("ATP");
+    await component.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(frame.locator("#qa .cloze")).toHaveText("ATP");
+
+    // Submit Cloze Note
+    await component.getByRole("button", { name: "Add Note" }).click();
+    await expect(component.getByTestId("submitted-count")).toHaveText("1");
   });
 });

@@ -1,8 +1,15 @@
 import { randomUUID } from "node:crypto";
-import type { DomainCommand, DomainCommandErrorCode, SchedulingState } from "@openstudy/domain";
-import { and, eq } from "drizzle-orm";
+import {
+  type DomainCommand,
+  type DomainCommandErrorCode,
+  type NoteFieldDefinition,
+  normalizeSortField,
+  type OrphanConfirmationImpact,
+  type SchedulingState,
+} from "@openstudy/domain";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
-import { tags } from "../schema";
+import { cards, decks, tags } from "../schema";
 
 export interface CommandExecutionContext {
   readonly connection: OpenStudyDatabase;
@@ -21,12 +28,49 @@ export type CommandHandlerMap<K extends DomainCommand["type"] = DomainCommand["t
 
 export class CommandExecutionError extends Error {
   readonly code: DomainCommandErrorCode;
+  readonly impact?: OrphanConfirmationImpact;
 
-  constructor(code: DomainCommandErrorCode, message: string) {
+  constructor(code: DomainCommandErrorCode, message: string, impact?: OrphanConfirmationImpact) {
     super(message);
     this.name = "CommandExecutionError";
     this.code = code;
+    this.impact = impact;
   }
+}
+
+export function collectDeckSubtreeIds(ctx: CommandExecutionContext, rootDeckId: string): string[] {
+  const { connection, collectionId } = ctx;
+  const allDecks = connection.db
+    .select({ id: decks.id, parentDeckId: decks.parentDeckId })
+    .from(decks)
+    .where(eq(decks.collectionId, collectionId))
+    .all();
+
+  const childrenByParent = new Map<string, string[]>();
+  for (const deck of allDecks) {
+    if (deck.parentDeckId) {
+      const list = childrenByParent.get(deck.parentDeckId);
+      if (list) {
+        list.push(deck.id);
+      } else {
+        childrenByParent.set(deck.parentDeckId, [deck.id]);
+      }
+    }
+  }
+
+  const visited = new Set<string>([rootDeckId]);
+  const queue = [rootDeckId];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current) continue;
+    for (const childId of childrenByParent.get(current) ?? []) {
+      if (!visited.has(childId)) {
+        visited.add(childId);
+        queue.push(childId);
+      }
+    }
+  }
+  return [...visited];
 }
 
 export function schedulingColumns(scheduling: SchedulingState) {
@@ -79,4 +123,74 @@ export function upsertCollectionTag(
     })
     .run();
   return tagId;
+}
+
+export function resolveSortFieldNormalized(
+  definitions: readonly NoteFieldDefinition[],
+  fieldValues: Readonly<Record<string, string>>,
+): string {
+  const sortField =
+    definitions.find((field) => field.isSortField) ??
+    [...definitions].sort((a, b) => a.ordinal - b.ordinal)[0];
+  if (!sortField) {
+    return "";
+  }
+  const rawValue = fieldValues[sortField.name] ?? "";
+  return normalizeSortField(rawValue);
+}
+
+export function nextNewCardPosition(ctx: CommandExecutionContext): number {
+  const { connection, collectionId } = ctx;
+  const row = connection.db
+    .select({ maxPos: sql<number | null>`max(${cards.newPosition})` })
+    .from(cards)
+    .where(eq(cards.collectionId, collectionId))
+    .get();
+  return (row?.maxPos ?? -1) + 1;
+}
+
+export function loadActiveDeckSet(ctx: CommandExecutionContext): {
+  readonly activeIds: Set<string>;
+  readonly defaultDeckId: string | null;
+} {
+  const rows = ctx.connection.db
+    .select({ id: decks.id, isDefault: decks.isDefault })
+    .from(decks)
+    .where(and(eq(decks.collectionId, ctx.collectionId), isNull(decks.trashedAt)))
+    .all();
+  const activeIds = new Set<string>();
+  let defaultDeckId: string | null = null;
+  for (const row of rows) {
+    activeIds.add(row.id);
+    if (row.isDefault) {
+      defaultDeckId = row.id;
+    }
+  }
+  if (!defaultDeckId && rows[0]) {
+    defaultDeckId = rows[0].id;
+  }
+  return { activeIds, defaultDeckId };
+}
+
+export function resolveFallbackActiveDeckId(
+  preferredDeckId: string | undefined,
+  siblingDeckIds: readonly string[],
+  activeDeckIds: ReadonlySet<string>,
+  defaultDeckId: string | null,
+): string {
+  if (preferredDeckId && activeDeckIds.has(preferredDeckId)) {
+    return preferredDeckId;
+  }
+  for (const siblingDeckId of siblingDeckIds) {
+    if (activeDeckIds.has(siblingDeckId)) {
+      return siblingDeckId;
+    }
+  }
+  if (defaultDeckId && activeDeckIds.has(defaultDeckId)) {
+    return defaultDeckId;
+  }
+  throw new CommandExecutionError(
+    "INVARIANT_VIOLATION",
+    "No active Home Deck is available in this Collection.",
+  );
 }

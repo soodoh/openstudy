@@ -12,7 +12,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 4;
+export const SUPPORTED_SCHEMA_VERSION = 6;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -137,6 +137,13 @@ export const collections = sqliteTable(
       .references(() => user.id, { onDelete: "cascade" }),
     timezone: text("timezone").notNull().default("UTC"),
     dayRolloverHour: integer("day_rollover_hour").notNull().default(4),
+    trashRetentionDays: integer("trash_retention_days").notNull().default(30),
+    unusedMediaCleanupEnabled: integer("unused_media_cleanup_enabled", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    unusedMediaCleanupHour: integer("unused_media_cleanup_hour").notNull().default(0),
+    unusedMediaGraceHours: integer("unused_media_grace_hours").notNull().default(24),
+    deletedBuiltinKindsJson: text("deleted_builtin_kinds_json").notNull().default("[]"),
     revision: integer("revision").notNull().default(0),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
@@ -385,6 +392,7 @@ export const cards = sqliteTable(
     filteredOrder: integer("filtered_order"),
     filteredCramDueAt: integer("filtered_cram_due_at"),
     trashedAt: integer("trashed_at"),
+    trashReason: text("trash_reason", { enum: ["manual", "note", "deck", "orphan"] }),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
@@ -415,6 +423,9 @@ export const cards = sqliteTable(
     index("cards_active_collection_due_day_idx")
       .on(table.collectionId, table.dueDay)
       .where(sql`${table.trashedAt} IS NULL AND ${table.suspended} = 0`),
+    index("cards_trashed_collection_idx")
+      .on(table.collectionId, table.trashedAt)
+      .where(sql`${table.trashedAt} IS NOT NULL`),
   ],
 );
 

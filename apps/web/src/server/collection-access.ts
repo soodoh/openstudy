@@ -1,6 +1,7 @@
 import {
   ensureUserCollectionSeeded,
   getCollectionByUserId,
+  hasMissingBuiltInNoteTypes,
   type OpenStudyDatabase,
 } from "@openstudy/db";
 import type { CollectionMutationResult } from "./runtime-registry";
@@ -31,6 +32,9 @@ export function resolveUserCollectionId(
   }
   const existing = getCollectionByUserId(database, userId);
   if (existing) {
+    if (hasMissingBuiltInNoteTypes(database, existing.id)) {
+      ensureUserCollectionSeeded(database, userId);
+    }
     return { ok: true, collectionId: existing.id };
   }
   const seeded = ensureUserCollectionSeeded(database, userId);

@@ -19,7 +19,11 @@ import type {
   StudyActiveCardFront,
   StudySessionData,
 } from "../runtime-registry";
-import { type StudyMediaSigningContext, signAndRewriteCardFaceMedia } from "./shared";
+import {
+  loadMediaMimeTypesForNote,
+  type StudyMediaSigningContext,
+  signAndRewriteCardFaceMedia,
+} from "./shared";
 
 function collectSubtreeDeckIds(rootDeckId: string, decks: readonly Deck[]): Set<string> {
   const childrenByParent = new Map<string | null, string[]>();
@@ -220,6 +224,12 @@ export async function getStudySession(
   );
 
   const seed = `${detail.card.id}:${detail.card.scheduling.reps}`;
+  const mediaMimeTypes = loadMediaMimeTypesForNote(
+    database,
+    resolved.collectionId,
+    detail.noteType,
+    detail.note,
+  );
   const prepared = await cardRuntime.prepare({
     noteType: detail.noteType,
     note: detail.note,
@@ -229,6 +239,7 @@ export async function getStudySession(
       subdeckName: homeDeck.name,
     },
     seed,
+    mediaMimeTypes,
   });
 
   const frontMedia = signAndRewriteCardFaceMedia({
@@ -259,6 +270,7 @@ export async function getStudySession(
     mediaAssetIds: prepared.front.mediaAssetIds,
     mediaUrls: frontMedia.mediaUrls,
     mediaUrlsExpiresAt: frontMedia.mediaUrlsExpiresAt,
+    mediaMimeTypes,
     hasTypeIn: prepared.front.hasTypeIn,
     maxAnswerSeconds: effectiveCardConfig.preset.maxAnswerSeconds,
   };

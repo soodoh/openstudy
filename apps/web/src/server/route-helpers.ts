@@ -1,4 +1,8 @@
-import type { DomainCommandErrorCode, DomainCommandResult } from "@openstudy/domain";
+import type {
+  DomainCommandErrorCode,
+  DomainCommandResult,
+  OrphanConfirmationImpact,
+} from "@openstudy/domain";
 import {
   type ActiveSessionInfo,
   type CollectionMutationResult,
@@ -18,6 +22,29 @@ export function jsonNoStore(body: unknown, status: number): Response {
   });
 }
 
+export function parseOptionalBaseRevision(value: unknown): number | null | undefined {
+  if (typeof value === "number") {
+    return value;
+  }
+  if (value === null) {
+    return null;
+  }
+  return undefined;
+}
+
+export function parseStringArray(
+  value: unknown,
+  fieldName: string,
+): string[] | Response | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
+    return jsonNoStore({ error: `${fieldName} must be an array of strings.` }, 400);
+  }
+  return value;
+}
+
 export function mapCommandErrorToHttpStatus(code: DomainCommandErrorCode): number {
   switch (code) {
     case "INVALID_COMMAND":
@@ -30,6 +57,7 @@ export function mapCommandErrorToHttpStatus(code: DomainCommandErrorCode): numbe
     case "STALE_BASE_REVISION":
     case "IDEMPOTENCY_CONFLICT":
     case "ENTITY_ALREADY_EXISTS":
+    case "ORPHAN_CONFIRMATION_REQUIRED":
       return 409;
     case "INVARIANT_VIOLATION":
       return 422;
@@ -45,6 +73,7 @@ export function mapCommandFailure(
     code: cmdRes.code,
     error: cmdRes.message,
     ...(cmdRes.currentRevision !== undefined ? { currentRevision: cmdRes.currentRevision } : {}),
+    ...(cmdRes.impact !== undefined ? { impact: cmdRes.impact } : {}),
   };
 }
 
@@ -54,6 +83,7 @@ export interface CommandErrorPayload {
   readonly message?: string;
   readonly status?: number;
   readonly currentRevision?: number;
+  readonly impact?: OrphanConfirmationImpact;
 }
 
 export function commandErrorResponse(failure: CommandErrorPayload): Response {
@@ -65,6 +95,7 @@ export function commandErrorResponse(failure: CommandErrorPayload): Response {
       ...(failure.currentRevision !== undefined
         ? { currentRevision: failure.currentRevision }
         : {}),
+      ...(failure.impact !== undefined ? { impact: failure.impact } : {}),
     },
     status,
   );

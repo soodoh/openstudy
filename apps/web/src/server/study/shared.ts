@@ -1,10 +1,45 @@
-import { type AudioCue, rewriteAudioCues, rewriteMediaAssetUris } from "@openstudy/card-runtime";
-import type { CollectionStudySnapshot, OpenStudyDatabase } from "@openstudy/db";
-import type { Card, StudyDay } from "@openstudy/domain";
+import {
+  type AudioCue,
+  extractMediaAssetIds,
+  rewriteAudioCues,
+  rewriteMediaAssetUris,
+} from "@openstudy/card-runtime";
+import {
+  type CollectionStudySnapshot,
+  getMediaAssetsByIds,
+  type OpenStudyDatabase,
+} from "@openstudy/db";
+import type { Card, Note, NoteType, StudyDay } from "@openstudy/domain";
 import { resolveEffectiveDeckConfig, type ScheduleContext } from "@openstudy/scheduler";
 import { type MediaSigningCredentials, signOwnedMediaAssets } from "../media-service";
 
 export type StudyMediaSigningContext = MediaSigningCredentials;
+
+/**
+ * Resolves authoritative `mediaAssetId -> mimeType` mappings for all Media Assets referenced
+ * by a Note and its Note Type so `@openstudy/card-runtime` renders `video/*` `[sound:]` assets
+ * inline while keeping audio assets host-owned.
+ */
+export function loadMediaMimeTypesForNote(
+  database: OpenStudyDatabase,
+  collectionId: string,
+  noteType: NoteType,
+  note: Pick<Note, "fields">,
+): Record<string, string> {
+  const referencedIds = extractMediaAssetIds({
+    noteType,
+    note: { noteType, fields: note.fields },
+  });
+  if (referencedIds.length === 0) {
+    return {};
+  }
+  const assets = getMediaAssetsByIds(database, collectionId, referencedIds);
+  const mimeTypes: Record<string, string> = {};
+  for (const [id, asset] of assets) {
+    mimeTypes[id] = asset.mimeType;
+  }
+  return mimeTypes;
+}
 
 export interface RewrittenFaceMedia {
   readonly html: string;
@@ -12,6 +47,7 @@ export interface RewrittenFaceMedia {
   readonly audio: readonly AudioCue[];
   readonly mediaUrls: Readonly<Record<string, string>>;
   readonly mediaUrlsExpiresAt: number | null;
+  readonly mediaMimeTypes: Readonly<Record<string, string>>;
 }
 
 /**
@@ -38,6 +74,7 @@ export function signAndRewriteCardFaceMedia(input: {
       audio,
       mediaUrls: {},
       mediaUrlsExpiresAt: null,
+      mediaMimeTypes: {},
     };
   }
 
@@ -57,6 +94,7 @@ export function signAndRewriteCardFaceMedia(input: {
     audio: rewriteAudioCues(audio, resolver),
     mediaUrls: signed.urls,
     mediaUrlsExpiresAt: signed.expiresAt,
+    mediaMimeTypes: signed.mimeTypes,
   };
 }
 

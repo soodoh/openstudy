@@ -1,3 +1,4 @@
+import { resolveCardTemplateName } from "@openstudy/card-runtime";
 import {
   loadCardReviewHistory,
   loadCardStudyDetail,
@@ -45,9 +46,7 @@ export function getStudyCardInfo(
     ? computeRetrievability(detail.card.scheduling, effectiveConfig.preset, snapshot.studyDay)
     : null;
 
-  const template = detail.noteType.cardTemplates.find(
-    (tpl) => tpl.id === detail.card.generationKey,
-  );
+  const templateName = resolveCardTemplateName(detail.noteType, detail.card.generationKey);
 
   const history = loadCardReviewHistory(database, resolved.collectionId, cardId);
 
@@ -60,7 +59,7 @@ export function getStudyCardInfo(
       homeDeckName: homeDeck?.name ?? homeDeckPath,
       homeDeckPath,
       noteTypeName: detail.noteType.name,
-      templateName: template?.name ?? detail.card.generationKey,
+      templateName,
       tags: detail.note.tags,
       scheduling: detail.card.scheduling,
       retrievability,

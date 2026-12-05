@@ -165,6 +165,39 @@ function DecksIndexPage() {
     [setOverview],
   );
 
+  const handleTrashDeck = useCallback(
+    async ({ deckId }: { readonly deckId: string }) => {
+      setErrorMessage(null);
+      setStatusMessage(null);
+      setBusy(true);
+      try {
+        const response = await fetch(`/api/collection/decks/${encodeURIComponent(deckId)}`, {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            operationId: createOperationId(),
+          }),
+        });
+        const body = (await response.json().catch(() => null)) as {
+          overview?: CollectionOverviewData;
+          error?: string;
+        } | null;
+
+        if (!response.ok) {
+          throw new Error(body?.error ?? "Could not move Deck to Trash.");
+        }
+        if (body?.overview) {
+          setOverview(body.overview);
+        }
+        setStatusMessage("Moved Deck to Trash.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [setOverview],
+  );
+
   if (activeOverview.decks.length === 0) {
     return <DecksEmptyState renderLink={renderAppRouterLink} onAddNote={() => openAddNote()} />;
   }
@@ -181,6 +214,7 @@ function DecksIndexPage() {
       onCreateDeck={handleCreateDeck}
       onRenameDeck={handleRenameDeck}
       onMoveDeck={handleMoveDeck}
+      onTrashDeck={handleTrashDeck}
       renderLink={renderAppRouterLink}
     />
   );

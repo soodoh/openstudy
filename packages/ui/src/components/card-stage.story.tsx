@@ -1,5 +1,6 @@
 import { grade, listCards, type PreparedCard, prepare } from "@openstudy/card-runtime";
 import {
+  CLOZE_BUILTIN_NOTE_TYPE,
   type NoteType,
   STANDARD_BUILTIN_NOTE_TYPES,
   type StandardBuiltInNoteTypeKind,
@@ -397,6 +398,303 @@ export function MediaAndCsp() {
         mediaUrls={mediaUrls}
         side="front"
       />
+    </div>
+  );
+}
+
+const TYPED_CLOZE_NOTE_TYPE: NoteType = {
+  id: "nt_typed_cloze_story",
+  collectionId: "col_story",
+  name: "Cloze (type in)",
+  kind: "cloze",
+  builtInKind: null,
+  css: CLOZE_BUILTIN_NOTE_TYPE.css,
+  fields: CLOZE_BUILTIN_NOTE_TYPE.fields.map((field, ordinal) => ({
+    id: `nt_tc_f_${ordinal}`,
+    name: field.name,
+    kind: field.kind,
+    ordinal,
+    sticky: field.sticky,
+    rtl: field.rtl,
+    ...(field.isSortField !== undefined ? { isSortField: field.isSortField } : {}),
+  })),
+  cardTemplates: [
+    {
+      id: "nt_tc_tpl_0",
+      noteTypeId: "nt_typed_cloze_story",
+      name: "Cloze",
+      ordinal: 0,
+      frontTemplate: "{{cloze:Text}}\n{{type:ci:nc:cloze:Text}}",
+      backTemplate: "{{cloze:Text}}<br>\n{{type:ci:nc:cloze:Text}}<br>\n{{Back Extra}}",
+      deckOverrideId: null,
+    },
+  ],
+  createdAt: 0,
+  updatedAt: 0,
+};
+
+export function ClozeAndTypedCloze() {
+  const [cardIndex, setCardIndex] = useState(0);
+  const [side, setSide] = useState<CardStageSide>("front");
+  const [prepared, setPrepared] = useState<PreparedCard | null>(null);
+  const [gradedBackHtml, setGradedBackHtml] = useState<string | null>(null);
+  const [gradeOutcome, setGradeOutcome] = useState("");
+  const [cardCount, setCardCount] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fields = {
+      Text: "Order a {{c1::Café::coffee}} in {{c2::São Paulo}}",
+      "Back Extra": "Typed Cloze with ci: and nc:",
+    };
+    void (async () => {
+      const specs = await listCards(TYPED_CLOZE_NOTE_TYPE, { fields });
+      if (cancelled) return;
+      setCardCount(specs.length);
+      const spec = specs[cardIndex % Math.max(1, specs.length)];
+      if (!spec) return;
+      const next = await prepare({
+        noteType: TYPED_CLOZE_NOTE_TYPE,
+        note: { fields, tags: ["cloze"] },
+        generationKey: spec.generationKey,
+        deckContext: { deckPath: "Languages" },
+        seed: `typed-cloze:${spec.generationKey}`,
+      });
+      if (cancelled) return;
+      setPrepared(next);
+      setSide("front");
+      setGradedBackHtml(null);
+      setGradeOutcome("");
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [cardIndex]);
+
+  const handleTypeSubmit = async (value: string) => {
+    if (!prepared) return;
+    const result = await grade(prepared, { submittedAnswer: value });
+    setGradedBackHtml(result.backHtml);
+    setGradeOutcome(result.gradingResult.passed ? "passed" : "mismatch");
+    setSide("back");
+  };
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4 p-6">
+      <div className="flex items-center gap-4 text-sm">
+        <span data-testid="cloze-card-count">{cardCount} cards</span>
+        <span data-testid="cloze-grade-outcome">{gradeOutcome}</span>
+        <Button onClick={() => setCardIndex((idx) => idx + 1)} size="sm" variant="secondary">
+          Next Cloze Card
+        </Button>
+      </div>
+      {prepared ? (
+        <CardStage
+          autoFocusTypeInput={prepared.front.hasTypeIn}
+          backHtml={side === "back" ? (gradedBackHtml ?? prepared.back.html) : null}
+          cardKey={`typed-cloze:${prepared.generationKey}`}
+          css={prepared.css}
+          frontHtml={prepared.front.html}
+          onTypeSubmit={handleTypeSubmit}
+          side={side}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+export function MathJaxRenderingAndTheme() {
+  const [side, setSide] = useState<CardStageSide>("front");
+  const [showCard, setShowCard] = useState(true);
+  const [heightEvents, setHeightEvents] = useState<number[]>([]);
+
+  const frontHtml = [
+    "<p>Inline physics: \\(E = mc^2\\) and currency $5 and $10 or $$100.</p>",
+    "<p>Chemistry: \\(\\ce{2H2 + O2 -> 2H2O}\\) and equilibrium \\(\\ce{A <=> B}\\).</p>",
+    "<div>\\[\\int_0^1 \\frac{x^2}{1 + x^2} \\, dx = 1 - \\frac{\\pi}{4}\\]</div>",
+    "<div>\\begin{align} f(x) &= \\frac{1}{\\sqrt{2\\pi\\sigma^2}} \\\\ v &= \\begin{pmatrix} 1 \\\\ 2 \\\\ 3 \\\\ 4 \\\\ 5 \\end{pmatrix} \\end{align}</div>",
+  ].join("\n");
+
+  const backHtml = [
+    frontHtml,
+    '<hr id="answer">',
+    "<p>Back reaction: \\(\\ce{CO2 + H2O <=> H2CO3}\\)</p>",
+  ].join("\n");
+
+  return (
+    <ThemeProvider>
+      <div className="mx-auto max-w-2xl space-y-4 p-6">
+        <div className="flex flex-wrap items-center gap-3">
+          <ThemeSwitcher />
+          <Button onClick={() => setSide("back")} size="sm">
+            Show Answer
+          </Button>
+          <Button onClick={() => setShowCard((v) => !v)} size="sm" variant="outline">
+            Toggle Mount
+          </Button>
+          <span data-testid="math-height-count">{heightEvents.length}</span>
+          <span data-testid="math-initial-height">{heightEvents[0] ?? 0}</span>
+          <span data-testid="math-latest-height">{heightEvents[heightEvents.length - 1] ?? 0}</span>
+        </div>
+        {showCard ? (
+          <CardStage
+            backHtml={side === "back" ? backHtml : null}
+            cardKey="mathjax-full-card"
+            frontHtml={frontHtml}
+            minHeight={80}
+            onHeightChange={(h) => setHeightEvents((prev) => [...prev, h])}
+            side={side}
+          />
+        ) : (
+          <div data-testid="math-unmounted">unmounted</div>
+        )}
+      </div>
+    </ThemeProvider>
+  );
+}
+
+export function MathJaxLazyNonMathVsBackOnly() {
+  const [mode, setMode] = useState<"plain" | "back-only">("plain");
+  const [side, setSide] = useState<CardStageSide>("front");
+
+  const frontHtml =
+    mode === "plain"
+      ? "<p>Plain text card: costs $5 and $10 or $$100.</p>"
+      : "<p>Question without math: What is the quadratic formula? (Budget: $50)</p>";
+
+  const backHtml =
+    mode === "plain"
+      ? "<p>Still plain text: $15 total.</p>"
+      : '<p>Question without math</p><hr id="answer"><p>\\[x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\\]</p>';
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4 p-6">
+      <div className="flex flex-wrap gap-2">
+        <Button
+          onClick={() => {
+            setMode("plain");
+            setSide("front");
+          }}
+          size="sm"
+          variant="outline"
+        >
+          Plain Card
+        </Button>
+        <Button
+          onClick={() => {
+            setMode("back-only");
+            setSide("front");
+          }}
+          size="sm"
+          variant="outline"
+        >
+          Math On Back Only
+        </Button>
+        <Button onClick={() => setSide("back")} size="sm">
+          Show Answer
+        </Button>
+      </div>
+      <CardStage
+        backHtml={side === "back" ? backHtml : null}
+        cardKey={`lazy-math-${mode}`}
+        frontHtml={frontHtml}
+        side={side}
+      />
+    </div>
+  );
+}
+
+const CLOZE_MATHJAX_NOTE_TYPE: NoteType = {
+  id: "nt_cloze_mathjax_story",
+  collectionId: "col_story",
+  name: CLOZE_BUILTIN_NOTE_TYPE.name,
+  kind: "cloze",
+  builtInKind: "cloze",
+  css: CLOZE_BUILTIN_NOTE_TYPE.css,
+  fields: CLOZE_BUILTIN_NOTE_TYPE.fields.map((field, ordinal) => ({
+    id: `nt_cm_f_${ordinal}`,
+    name: field.name,
+    kind: field.kind,
+    ordinal,
+    sticky: field.sticky,
+    rtl: field.rtl,
+    ...(field.isSortField !== undefined ? { isSortField: field.isSortField } : {}),
+  })),
+  cardTemplates: CLOZE_BUILTIN_NOTE_TYPE.cardTemplates.map((tpl, ordinal) => ({
+    id: `nt_cm_tpl_${ordinal}`,
+    noteTypeId: "nt_cloze_mathjax_story",
+    name: tpl.name,
+    ordinal,
+    frontTemplate: tpl.frontTemplate,
+    backTemplate: tpl.backTemplate,
+    deckOverrideId: null,
+  })),
+  createdAt: 0,
+  updatedAt: 0,
+};
+
+export function ClozeInsideMathJax() {
+  const [cardIndex, setCardIndex] = useState(0);
+  const [side, setSide] = useState<CardStageSide>("front");
+  const [prepared, setPrepared] = useState<PreparedCard | null>(null);
+  const [cardCount, setCardCount] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fields = {
+      Text: [
+        "Inline: \\(\\frac{1}{{{c1::\\sqrt{2}::denom}}}\\)",
+        "Reaction: \\[\\ce{2H_{2} + O_{2} -> {{c2::2H_{2}O::product}}}\\]",
+        "Vertex: \\begin{align} x &= {{c3::\\frac{-b}{2a}::vertex}} \\end{align}",
+        "Wrapped: {{c4::\\(\\ce{H_{2}O}\\)::formula}}",
+      ].join("<br>"),
+      "Back Extra": "Cloze + MathJax verification",
+    };
+
+    void (async () => {
+      const specs = await listCards(CLOZE_MATHJAX_NOTE_TYPE, { fields });
+      if (cancelled) return;
+      setCardCount(specs.length);
+      const spec = specs[cardIndex % Math.max(1, specs.length)];
+      if (!spec) return;
+      const next = await prepare({
+        noteType: CLOZE_MATHJAX_NOTE_TYPE,
+        note: { fields, tags: ["math", "chemistry"] },
+        generationKey: spec.generationKey,
+        deckContext: { deckPath: "STEM" },
+        seed: `cloze-mathjax:${spec.generationKey}`,
+      });
+      if (cancelled) return;
+      setPrepared(next);
+      setSide("front");
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [cardIndex]);
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4 p-6">
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <span data-testid="cloze-math-card-count">{cardCount} cards</span>
+        <span data-testid="cloze-math-active-key">{prepared?.generationKey ?? ""}</span>
+        <Button onClick={() => setSide("back")} size="sm">
+          Show Answer
+        </Button>
+        <Button onClick={() => setCardIndex((idx) => (idx + 1) % 4)} size="sm" variant="secondary">
+          Next Cloze Card
+        </Button>
+      </div>
+      {prepared ? (
+        <CardStage
+          backHtml={side === "back" ? prepared.back.html : null}
+          cardKey={`cloze-math:${prepared.generationKey}`}
+          css={prepared.css}
+          frontHtml={prepared.front.html}
+          side={side}
+        />
+      ) : null}
     </div>
   );
 }

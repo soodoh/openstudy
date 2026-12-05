@@ -1,4 +1,16 @@
 export {
+  DEFAULT_ABANDONED_TEMP_MAX_AGE_MS,
+  runScheduledTrashAutoPurge,
+  runScheduledUnusedMediaCleanup,
+  type SweepTempFilesOptions,
+  type SweepTempFilesSummary,
+  sweepAbandonedMediaTempFiles,
+  type TrashAutoPurgeOptions,
+  type TrashAutoPurgeSummary,
+  type UnusedMediaCleanupOptions,
+  type UnusedMediaCleanupSummary,
+} from "./cleanup-jobs";
+export {
   type OpenDatabaseOptions,
   type OpenStudyDatabase,
   openDatabase,
@@ -10,8 +22,15 @@ export {
   findDuplicateNotesBySortField,
   type GetCollectionOverviewOptions,
   getCollectionOverview,
+  getNoteDetailById,
   getNoteTypeById,
+  getNoteTypesOverview,
   listActiveDeckIds,
+  type NoteDetail,
+  type NoteTypeActiveDeckOption,
+  type NoteTypePreviewSampleNote,
+  type NoteTypesOverview,
+  type NoteTypeUsageSummary,
 } from "./collection-queries";
 export { type ExecuteCommandOptions, executeCollectionCommand } from "./commands";
 export {
@@ -93,6 +112,7 @@ export {
 export {
   ensureUserCollectionSeeded,
   getCollectionByUserId,
+  hasMissingBuiltInNoteTypes,
   type SeedUserCollectionOptions,
   type SeedUserCollectionResult,
 } from "./seeding";
@@ -115,3 +135,14 @@ export {
   loadCollectionStudySnapshot,
   loadReviewById,
 } from "./study-queries";
+export {
+  type ActiveDeckChoice,
+  type GetCollectionTrashOptions,
+  getCollectionTrash,
+  type TrashCardItem,
+  type TrashDeckItem,
+  type TrashItem,
+  type TrashNoteItem,
+  type TrashOrphanedCardItem,
+  type TrashOverview,
+} from "./trash-queries";

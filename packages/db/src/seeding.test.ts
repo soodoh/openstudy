@@ -8,6 +8,7 @@ import {
   DEFAULT_DECK_PRESET_CONFIG,
   DEFAULT_DECK_PRESET_NAME,
   DEFAULT_TIMEZONE,
+  DOMAIN_COMMAND_SCHEMA_VERSION,
 } from "@openstudy/domain";
 import { eq } from "drizzle-orm";
 import {
@@ -16,6 +17,8 @@ import {
   deckPresets,
   decks,
   ensureUserCollectionSeeded,
+  executeCollectionCommand,
+  hasMissingBuiltInNoteTypes,
   migrateDatabase,
   noteTypes,
   openDatabase,
@@ -104,21 +107,33 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
         .from(noteTypes)
         .where(eq(noteTypes.collectionId, first.collectionId))
         .all();
-      expect(ntRows).toHaveLength(4);
+      expect(ntRows).toHaveLength(6);
       expect(ntRows.map((nt) => nt.name).sort()).toEqual([
         "Basic",
         "Basic (and reversed card)",
         "Basic (optional reversed card)",
         "Basic (type in the answer)",
+        "Cloze",
+        "Image Occlusion",
       ]);
+
+      const clozeRow = ntRows.find((nt) => nt.builtInKind === "cloze");
+      expect(clozeRow?.id).toBe(first.clozeNoteTypeId);
+      expect(clozeRow?.kind).toBe("cloze");
+      expect(first.builtInNoteTypeIds.cloze).toBe(first.clozeNoteTypeId);
+
+      const ioRow = ntRows.find((nt) => nt.builtInKind === "image_occlusion");
+      expect(ioRow?.id).toBe(first.imageOcclusionNoteTypeId);
+      expect(ioRow?.kind).toBe("image_occlusion");
+      expect(first.builtInNoteTypeIds.image_occlusion).toBe(first.imageOcclusionNoteTypeId);
 
       const tplRows = conn.db
         .select()
         .from(cardTemplates)
         .where(eq(cardTemplates.collectionId, first.collectionId))
         .all();
-      // Basic (1) + Reversed (2) + Optional Reversed (2) + Type-in (1) = 6 templates
-      expect(tplRows).toHaveLength(6);
+      // Basic (1) + Reversed (2) + Optional Reversed (2) + Type-in (1) + Cloze (1) + Image Occlusion (1) = 8 templates
+      expect(tplRows).toHaveLength(8);
 
       // Second call is strictly idempotent: returns exact same IDs, no duplicate rows
       const second = ensureUserCollectionSeeded(conn, "usr-1", { timezone: "Asia/Tokyo" });
@@ -127,6 +142,9 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
       expect(second.defaultPresetId).toBe(first.defaultPresetId);
       expect(second.defaultDeckId).toBe(first.defaultDeckId);
       expect(second.standardNoteTypeIds).toEqual(first.standardNoteTypeIds);
+      expect(second.clozeNoteTypeId).toBe(first.clozeNoteTypeId);
+      expect(second.imageOcclusionNoteTypeId).toBe(first.imageOcclusionNoteTypeId);
+      expect(second.builtInNoteTypeIds).toEqual(first.builtInNoteTypeIds);
 
       // Preferences preserved on idempotent re-run
       const colAfter = conn.db
@@ -137,8 +155,8 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
       expect(colAfter?.timezone).toBe("America/New_York");
       expect(conn.db.select().from(deckPresets).all()).toHaveLength(1);
       expect(conn.db.select().from(decks).all()).toHaveLength(1);
-      expect(conn.db.select().from(noteTypes).all()).toHaveLength(4);
-      expect(conn.db.select().from(cardTemplates).all()).toHaveLength(6);
+      expect(conn.db.select().from(noteTypes).all()).toHaveLength(6);
+      expect(conn.db.select().from(cardTemplates).all()).toHaveLength(8);
     } finally {
       conn.close();
     }
@@ -175,12 +193,24 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
       expect(seedA.standardNoteTypeIds.basic_type_in).not.toBe(
         seedB.standardNoteTypeIds.basic_type_in,
       );
+      expect(seedA.clozeNoteTypeId).not.toBe(seedB.clozeNoteTypeId);
+      expect(seedA.imageOcclusionNoteTypeId).not.toBe(seedB.imageOcclusionNoteTypeId);
 
-      // Mutating User A's Basic Note Type does NOT affect User B's Basic Note Type
+      // Mutating User A's Basic, Cloze, and Image Occlusion Note Types does NOT affect User B's copies
       conn.db
         .update(noteTypes)
         .set({ name: "My Custom Basic" })
         .where(eq(noteTypes.id, seedA.standardNoteTypeIds.basic))
+        .run();
+      conn.db
+        .update(noteTypes)
+        .set({ name: "My Custom Cloze" })
+        .where(eq(noteTypes.id, seedA.clozeNoteTypeId))
+        .run();
+      conn.db
+        .update(noteTypes)
+        .set({ name: "My Custom IO" })
+        .where(eq(noteTypes.id, seedA.imageOcclusionNoteTypeId))
         .run();
 
       const userBBasic = conn.db
@@ -189,6 +219,117 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
         .where(eq(noteTypes.id, seedB.standardNoteTypeIds.basic))
         .get();
       expect(userBBasic?.name).toBe("Basic");
+      const userBCloze = conn.db
+        .select()
+        .from(noteTypes)
+        .where(eq(noteTypes.id, seedB.clozeNoteTypeId))
+        .get();
+      expect(userBCloze?.name).toBe("Cloze");
+      const userBIo = conn.db
+        .select()
+        .from(noteTypes)
+        .where(eq(noteTypes.id, seedB.imageOcclusionNoteTypeId))
+        .get();
+      expect(userBIo?.name).toBe("Image Occlusion");
+    } finally {
+      conn.close();
+    }
+  });
+
+  test("backfills Cloze & Image Occlusion built-in Note Types onto existing M2 Collections without duplicating Standard Note Types", () => {
+    const conn = openDatabase({ dataDir: createTempDir() });
+    try {
+      migrateDatabase(conn);
+      insertUser(conn, "usr-m2", "m2@example.com");
+
+      // Simulate an existing M2 Collection by seeding and then removing Cloze & Image Occlusion
+      const initial = ensureUserCollectionSeeded(conn, "usr-m2");
+      conn.db.delete(noteTypes).where(eq(noteTypes.id, initial.clozeNoteTypeId)).run();
+      conn.db.delete(noteTypes).where(eq(noteTypes.id, initial.imageOcclusionNoteTypeId)).run();
+
+      const beforeBackfill = conn.db
+        .select()
+        .from(noteTypes)
+        .where(eq(noteTypes.collectionId, initial.collectionId))
+        .all();
+      expect(beforeBackfill).toHaveLength(4);
+
+      // Re-seeding backfills only the missing built-in Note Types without altering existing IDs
+      const backfilled = ensureUserCollectionSeeded(conn, "usr-m2");
+      expect(backfilled.seeded).toBe(true);
+      expect(backfilled.collectionId).toBe(initial.collectionId);
+      expect(backfilled.standardNoteTypeIds).toEqual(initial.standardNoteTypeIds);
+      expect(backfilled.clozeNoteTypeId).not.toBe(initial.clozeNoteTypeId);
+      expect(backfilled.imageOcclusionNoteTypeId).not.toBe(initial.imageOcclusionNoteTypeId);
+
+      const afterBackfill = conn.db
+        .select()
+        .from(noteTypes)
+        .where(eq(noteTypes.collectionId, initial.collectionId))
+        .all();
+      expect(afterBackfill).toHaveLength(6);
+
+      // Repeated call after backfill is a no-op
+      const repeated = ensureUserCollectionSeeded(conn, "usr-m2");
+      expect(repeated.seeded).toBe(false);
+      expect(repeated.clozeNoteTypeId).toBe(backfilled.clozeNoteTypeId);
+      expect(repeated.imageOcclusionNoteTypeId).toBe(backfilled.imageOcclusionNoteTypeId);
+    } finally {
+      conn.close();
+    }
+  });
+
+  test("does NOT re-seed a built-in Note Type that the User intentionally deleted via note_type.delete", () => {
+    const conn = openDatabase({ dataDir: createTempDir() });
+    try {
+      migrateDatabase(conn);
+      insertUser(conn, "usr-del", "del@example.com");
+
+      const initial = ensureUserCollectionSeeded(conn, "usr-del");
+      expect(hasMissingBuiltInNoteTypes(conn, initial.collectionId)).toBe(false);
+
+      // Delete the built-in Cloze Note Type and Basic (type in the answer) Note Type
+      const del1 = executeCollectionCommand(
+        conn,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "op-del-cloze",
+          collectionId: initial.collectionId,
+          command: { type: "note_type.delete", payload: { id: initial.clozeNoteTypeId } },
+        },
+        { actorUserId: "usr-del" },
+      );
+      expect(del1.ok).toBe(true);
+
+      const del2 = executeCollectionCommand(
+        conn,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "op-del-typein",
+          collectionId: initial.collectionId,
+          command: {
+            type: "note_type.delete",
+            payload: { id: initial.standardNoteTypeIds.basic_type_in },
+          },
+        },
+        { actorUserId: "usr-del" },
+      );
+      expect(del2.ok).toBe(true);
+
+      // Must NOT report missing built-ins or resurrect deleted built-ins on re-seed / sign-in
+      expect(hasMissingBuiltInNoteTypes(conn, initial.collectionId)).toBe(false);
+
+      const reseeded = ensureUserCollectionSeeded(conn, "usr-del");
+      expect(reseeded.seeded).toBe(false);
+
+      const remaining = conn.db
+        .select()
+        .from(noteTypes)
+        .where(eq(noteTypes.collectionId, initial.collectionId))
+        .all();
+      expect(remaining).toHaveLength(4);
+      expect(remaining.some((nt) => nt.builtInKind === "cloze")).toBe(false);
+      expect(remaining.some((nt) => nt.builtInKind === "basic_type_in")).toBe(false);
     } finally {
       conn.close();
     }

@@ -38,8 +38,11 @@ import { Route as ApiAdminUsersRouteImport } from './routes/api/admin/users'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiCollectionCommandsRouteImport } from './routes/api/collection/commands'
 import { Route as ApiCollectionDecksRouteImport } from './routes/api/collection/decks'
+import { Route as ApiCollectionNoteTypesRouteImport } from './routes/api/collection/note-types'
 import { Route as ApiCollectionNotesRouteImport } from './routes/api/collection/notes'
 import { Route as ApiCollectionOverviewRouteImport } from './routes/api/collection/overview'
+import { Route as ApiCollectionPreferencesRouteImport } from './routes/api/collection/preferences'
+import { Route as ApiCollectionTrashRouteImport } from './routes/api/collection/trash'
 import { Route as ApiInvitationsTokenRouteImport } from './routes/api/invitations.$token'
 import { Route as ApiMediaMediaAssetIdRouteImport } from './routes/api/media.$mediaAssetId'
 import { Route as ApiMediaSignRouteImport } from './routes/api/media.sign'
@@ -49,7 +52,11 @@ import { Route as ApiStudyRevealRouteImport } from './routes/api/study/reveal'
 import { Route as ApiStudySessionRouteImport } from './routes/api/study/session'
 import { Route as ApiStudyUndoRouteImport } from './routes/api/study/undo'
 import { Route as ApiCollectionDecksDeckIdRouteImport } from './routes/api/collection/decks.$deckId'
+import { Route as ApiCollectionNoteTypesNoteTypeIdRouteImport } from './routes/api/collection/note-types.$noteTypeId'
+import { Route as ApiCollectionNotesNoteIdRouteImport } from './routes/api/collection/notes.$noteId'
 import { Route as ApiCollectionNotesDuplicateCheckRouteImport } from './routes/api/collection/notes.duplicate-check'
+import { Route as ApiCollectionTrashPurgeRouteImport } from './routes/api/collection/trash.purge'
+import { Route as ApiCollectionTrashRestoreRouteImport } from './routes/api/collection/trash.restore'
 import { Route as ApiAdminInvitationsInvitationIdRevokeRouteImport } from './routes/api/admin/invitations.$invitationId.revoke'
 import { Route as ApiAdminUsersUserIdRoleRouteImport } from './routes/api/admin/users.$userId.role'
 import { Route as ApiAdminUsersUserIdStatusRouteImport } from './routes/api/admin/users.$userId.status'
@@ -200,6 +207,11 @@ const ApiCollectionDecksRoute = ApiCollectionDecksRouteImport.update({
   path: '/api/collection/decks',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCollectionNoteTypesRoute = ApiCollectionNoteTypesRouteImport.update({
+  id: '/api/collection/note-types',
+  path: '/api/collection/note-types',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiCollectionNotesRoute = ApiCollectionNotesRouteImport.update({
   id: '/api/collection/notes',
   path: '/api/collection/notes',
@@ -208,6 +220,17 @@ const ApiCollectionNotesRoute = ApiCollectionNotesRouteImport.update({
 const ApiCollectionOverviewRoute = ApiCollectionOverviewRouteImport.update({
   id: '/api/collection/overview',
   path: '/api/collection/overview',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCollectionPreferencesRoute =
+  ApiCollectionPreferencesRouteImport.update({
+    id: '/api/collection/preferences',
+    path: '/api/collection/preferences',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiCollectionTrashRoute = ApiCollectionTrashRouteImport.update({
+  id: '/api/collection/trash',
+  path: '/api/collection/trash',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiInvitationsTokenRoute = ApiInvitationsTokenRouteImport.update({
@@ -256,11 +279,34 @@ const ApiCollectionDecksDeckIdRoute =
     path: '/$deckId',
     getParentRoute: () => ApiCollectionDecksRoute,
   } as any)
+const ApiCollectionNoteTypesNoteTypeIdRoute =
+  ApiCollectionNoteTypesNoteTypeIdRouteImport.update({
+    id: '/$noteTypeId',
+    path: '/$noteTypeId',
+    getParentRoute: () => ApiCollectionNoteTypesRoute,
+  } as any)
+const ApiCollectionNotesNoteIdRoute =
+  ApiCollectionNotesNoteIdRouteImport.update({
+    id: '/$noteId',
+    path: '/$noteId',
+    getParentRoute: () => ApiCollectionNotesRoute,
+  } as any)
 const ApiCollectionNotesDuplicateCheckRoute =
   ApiCollectionNotesDuplicateCheckRouteImport.update({
     id: '/duplicate-check',
     path: '/duplicate-check',
     getParentRoute: () => ApiCollectionNotesRoute,
+  } as any)
+const ApiCollectionTrashPurgeRoute = ApiCollectionTrashPurgeRouteImport.update({
+  id: '/purge',
+  path: '/purge',
+  getParentRoute: () => ApiCollectionTrashRoute,
+} as any)
+const ApiCollectionTrashRestoreRoute =
+  ApiCollectionTrashRestoreRouteImport.update({
+    id: '/restore',
+    path: '/restore',
+    getParentRoute: () => ApiCollectionTrashRoute,
   } as any)
 const ApiAdminInvitationsInvitationIdRevokeRoute =
   ApiAdminInvitationsInvitationIdRevokeRouteImport.update({
@@ -315,8 +361,11 @@ export interface FileRoutesByFullPath {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
   '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
+  '/api/collection/note-types': typeof ApiCollectionNoteTypesRouteWithChildren
   '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
+  '/api/collection/preferences': typeof ApiCollectionPreferencesRoute
+  '/api/collection/trash': typeof ApiCollectionTrashRouteWithChildren
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
   '/api/media/$mediaAssetId': typeof ApiMediaMediaAssetIdRoute
   '/api/media/sign': typeof ApiMediaSignRoute
@@ -326,7 +375,11 @@ export interface FileRoutesByFullPath {
   '/api/study/session': typeof ApiStudySessionRoute
   '/api/study/undo': typeof ApiStudyUndoRoute
   '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRoute
+  '/api/collection/note-types/$noteTypeId': typeof ApiCollectionNoteTypesNoteTypeIdRoute
+  '/api/collection/notes/$noteId': typeof ApiCollectionNotesNoteIdRoute
   '/api/collection/notes/duplicate-check': typeof ApiCollectionNotesDuplicateCheckRoute
+  '/api/collection/trash/purge': typeof ApiCollectionTrashPurgeRoute
+  '/api/collection/trash/restore': typeof ApiCollectionTrashRestoreRoute
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
   '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
   '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
@@ -361,8 +414,11 @@ export interface FileRoutesByTo {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
   '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
+  '/api/collection/note-types': typeof ApiCollectionNoteTypesRouteWithChildren
   '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
+  '/api/collection/preferences': typeof ApiCollectionPreferencesRoute
+  '/api/collection/trash': typeof ApiCollectionTrashRouteWithChildren
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
   '/api/media/$mediaAssetId': typeof ApiMediaMediaAssetIdRoute
   '/api/media/sign': typeof ApiMediaSignRoute
@@ -372,7 +428,11 @@ export interface FileRoutesByTo {
   '/api/study/session': typeof ApiStudySessionRoute
   '/api/study/undo': typeof ApiStudyUndoRoute
   '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRoute
+  '/api/collection/note-types/$noteTypeId': typeof ApiCollectionNoteTypesNoteTypeIdRoute
+  '/api/collection/notes/$noteId': typeof ApiCollectionNotesNoteIdRoute
   '/api/collection/notes/duplicate-check': typeof ApiCollectionNotesDuplicateCheckRoute
+  '/api/collection/trash/purge': typeof ApiCollectionTrashPurgeRoute
+  '/api/collection/trash/restore': typeof ApiCollectionTrashRestoreRoute
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
   '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
   '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
@@ -409,8 +469,11 @@ export interface FileRoutesById {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
   '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
+  '/api/collection/note-types': typeof ApiCollectionNoteTypesRouteWithChildren
   '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
+  '/api/collection/preferences': typeof ApiCollectionPreferencesRoute
+  '/api/collection/trash': typeof ApiCollectionTrashRouteWithChildren
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
   '/api/media/$mediaAssetId': typeof ApiMediaMediaAssetIdRoute
   '/api/media/sign': typeof ApiMediaSignRoute
@@ -420,7 +483,11 @@ export interface FileRoutesById {
   '/api/study/session': typeof ApiStudySessionRoute
   '/api/study/undo': typeof ApiStudyUndoRoute
   '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRoute
+  '/api/collection/note-types/$noteTypeId': typeof ApiCollectionNoteTypesNoteTypeIdRoute
+  '/api/collection/notes/$noteId': typeof ApiCollectionNotesNoteIdRoute
   '/api/collection/notes/duplicate-check': typeof ApiCollectionNotesDuplicateCheckRoute
+  '/api/collection/trash/purge': typeof ApiCollectionTrashPurgeRoute
+  '/api/collection/trash/restore': typeof ApiCollectionTrashRestoreRoute
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
   '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
   '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
@@ -458,8 +525,11 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/collection/commands'
     | '/api/collection/decks'
+    | '/api/collection/note-types'
     | '/api/collection/notes'
     | '/api/collection/overview'
+    | '/api/collection/preferences'
+    | '/api/collection/trash'
     | '/api/invitations/$token'
     | '/api/media/$mediaAssetId'
     | '/api/media/sign'
@@ -469,7 +539,11 @@ export interface FileRouteTypes {
     | '/api/study/session'
     | '/api/study/undo'
     | '/api/collection/decks/$deckId'
+    | '/api/collection/note-types/$noteTypeId'
+    | '/api/collection/notes/$noteId'
     | '/api/collection/notes/duplicate-check'
+    | '/api/collection/trash/purge'
+    | '/api/collection/trash/restore'
     | '/api/admin/invitations/$invitationId/revoke'
     | '/api/admin/users/$userId/role'
     | '/api/admin/users/$userId/status'
@@ -504,8 +578,11 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/collection/commands'
     | '/api/collection/decks'
+    | '/api/collection/note-types'
     | '/api/collection/notes'
     | '/api/collection/overview'
+    | '/api/collection/preferences'
+    | '/api/collection/trash'
     | '/api/invitations/$token'
     | '/api/media/$mediaAssetId'
     | '/api/media/sign'
@@ -515,7 +592,11 @@ export interface FileRouteTypes {
     | '/api/study/session'
     | '/api/study/undo'
     | '/api/collection/decks/$deckId'
+    | '/api/collection/note-types/$noteTypeId'
+    | '/api/collection/notes/$noteId'
     | '/api/collection/notes/duplicate-check'
+    | '/api/collection/trash/purge'
+    | '/api/collection/trash/restore'
     | '/api/admin/invitations/$invitationId/revoke'
     | '/api/admin/users/$userId/role'
     | '/api/admin/users/$userId/status'
@@ -551,8 +632,11 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/collection/commands'
     | '/api/collection/decks'
+    | '/api/collection/note-types'
     | '/api/collection/notes'
     | '/api/collection/overview'
+    | '/api/collection/preferences'
+    | '/api/collection/trash'
     | '/api/invitations/$token'
     | '/api/media/$mediaAssetId'
     | '/api/media/sign'
@@ -562,7 +646,11 @@ export interface FileRouteTypes {
     | '/api/study/session'
     | '/api/study/undo'
     | '/api/collection/decks/$deckId'
+    | '/api/collection/note-types/$noteTypeId'
+    | '/api/collection/notes/$noteId'
     | '/api/collection/notes/duplicate-check'
+    | '/api/collection/trash/purge'
+    | '/api/collection/trash/restore'
     | '/api/admin/invitations/$invitationId/revoke'
     | '/api/admin/users/$userId/role'
     | '/api/admin/users/$userId/status'
@@ -586,8 +674,11 @@ export interface RootRouteChildren {
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiCollectionCommandsRoute: typeof ApiCollectionCommandsRoute
   ApiCollectionDecksRoute: typeof ApiCollectionDecksRouteWithChildren
+  ApiCollectionNoteTypesRoute: typeof ApiCollectionNoteTypesRouteWithChildren
   ApiCollectionNotesRoute: typeof ApiCollectionNotesRouteWithChildren
   ApiCollectionOverviewRoute: typeof ApiCollectionOverviewRoute
+  ApiCollectionPreferencesRoute: typeof ApiCollectionPreferencesRoute
+  ApiCollectionTrashRoute: typeof ApiCollectionTrashRouteWithChildren
   ApiStudyActionRoute: typeof ApiStudyActionRoute
   ApiStudyRateRoute: typeof ApiStudyRateRoute
   ApiStudyRevealRoute: typeof ApiStudyRevealRoute
@@ -801,6 +892,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCollectionDecksRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/collection/note-types': {
+      id: '/api/collection/note-types'
+      path: '/api/collection/note-types'
+      fullPath: '/api/collection/note-types'
+      preLoaderRoute: typeof ApiCollectionNoteTypesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/collection/notes': {
       id: '/api/collection/notes'
       path: '/api/collection/notes'
@@ -813,6 +911,20 @@ declare module '@tanstack/react-router' {
       path: '/api/collection/overview'
       fullPath: '/api/collection/overview'
       preLoaderRoute: typeof ApiCollectionOverviewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/collection/preferences': {
+      id: '/api/collection/preferences'
+      path: '/api/collection/preferences'
+      fullPath: '/api/collection/preferences'
+      preLoaderRoute: typeof ApiCollectionPreferencesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/collection/trash': {
+      id: '/api/collection/trash'
+      path: '/api/collection/trash'
+      fullPath: '/api/collection/trash'
+      preLoaderRoute: typeof ApiCollectionTrashRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/invitations/$token': {
@@ -878,12 +990,40 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCollectionDecksDeckIdRouteImport
       parentRoute: typeof ApiCollectionDecksRoute
     }
+    '/api/collection/note-types/$noteTypeId': {
+      id: '/api/collection/note-types/$noteTypeId'
+      path: '/$noteTypeId'
+      fullPath: '/api/collection/note-types/$noteTypeId'
+      preLoaderRoute: typeof ApiCollectionNoteTypesNoteTypeIdRouteImport
+      parentRoute: typeof ApiCollectionNoteTypesRoute
+    }
+    '/api/collection/notes/$noteId': {
+      id: '/api/collection/notes/$noteId'
+      path: '/$noteId'
+      fullPath: '/api/collection/notes/$noteId'
+      preLoaderRoute: typeof ApiCollectionNotesNoteIdRouteImport
+      parentRoute: typeof ApiCollectionNotesRoute
+    }
     '/api/collection/notes/duplicate-check': {
       id: '/api/collection/notes/duplicate-check'
       path: '/duplicate-check'
       fullPath: '/api/collection/notes/duplicate-check'
       preLoaderRoute: typeof ApiCollectionNotesDuplicateCheckRouteImport
       parentRoute: typeof ApiCollectionNotesRoute
+    }
+    '/api/collection/trash/purge': {
+      id: '/api/collection/trash/purge'
+      path: '/purge'
+      fullPath: '/api/collection/trash/purge'
+      preLoaderRoute: typeof ApiCollectionTrashPurgeRouteImport
+      parentRoute: typeof ApiCollectionTrashRoute
+    }
+    '/api/collection/trash/restore': {
+      id: '/api/collection/trash/restore'
+      path: '/restore'
+      fullPath: '/api/collection/trash/restore'
+      preLoaderRoute: typeof ApiCollectionTrashRestoreRouteImport
+      parentRoute: typeof ApiCollectionTrashRoute
     }
     '/api/admin/invitations/$invitationId/revoke': {
       id: '/api/admin/invitations/$invitationId/revoke'
@@ -1013,16 +1153,46 @@ const ApiCollectionDecksRouteChildren: ApiCollectionDecksRouteChildren = {
 const ApiCollectionDecksRouteWithChildren =
   ApiCollectionDecksRoute._addFileChildren(ApiCollectionDecksRouteChildren)
 
+interface ApiCollectionNoteTypesRouteChildren {
+  ApiCollectionNoteTypesNoteTypeIdRoute: typeof ApiCollectionNoteTypesNoteTypeIdRoute
+}
+
+const ApiCollectionNoteTypesRouteChildren: ApiCollectionNoteTypesRouteChildren =
+  {
+    ApiCollectionNoteTypesNoteTypeIdRoute:
+      ApiCollectionNoteTypesNoteTypeIdRoute,
+  }
+
+const ApiCollectionNoteTypesRouteWithChildren =
+  ApiCollectionNoteTypesRoute._addFileChildren(
+    ApiCollectionNoteTypesRouteChildren,
+  )
+
 interface ApiCollectionNotesRouteChildren {
+  ApiCollectionNotesNoteIdRoute: typeof ApiCollectionNotesNoteIdRoute
   ApiCollectionNotesDuplicateCheckRoute: typeof ApiCollectionNotesDuplicateCheckRoute
 }
 
 const ApiCollectionNotesRouteChildren: ApiCollectionNotesRouteChildren = {
+  ApiCollectionNotesNoteIdRoute: ApiCollectionNotesNoteIdRoute,
   ApiCollectionNotesDuplicateCheckRoute: ApiCollectionNotesDuplicateCheckRoute,
 }
 
 const ApiCollectionNotesRouteWithChildren =
   ApiCollectionNotesRoute._addFileChildren(ApiCollectionNotesRouteChildren)
+
+interface ApiCollectionTrashRouteChildren {
+  ApiCollectionTrashPurgeRoute: typeof ApiCollectionTrashPurgeRoute
+  ApiCollectionTrashRestoreRoute: typeof ApiCollectionTrashRestoreRoute
+}
+
+const ApiCollectionTrashRouteChildren: ApiCollectionTrashRouteChildren = {
+  ApiCollectionTrashPurgeRoute: ApiCollectionTrashPurgeRoute,
+  ApiCollectionTrashRestoreRoute: ApiCollectionTrashRestoreRoute,
+}
+
+const ApiCollectionTrashRouteWithChildren =
+  ApiCollectionTrashRoute._addFileChildren(ApiCollectionTrashRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
@@ -1041,8 +1211,11 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiCollectionCommandsRoute: ApiCollectionCommandsRoute,
   ApiCollectionDecksRoute: ApiCollectionDecksRouteWithChildren,
+  ApiCollectionNoteTypesRoute: ApiCollectionNoteTypesRouteWithChildren,
   ApiCollectionNotesRoute: ApiCollectionNotesRouteWithChildren,
   ApiCollectionOverviewRoute: ApiCollectionOverviewRoute,
+  ApiCollectionPreferencesRoute: ApiCollectionPreferencesRoute,
+  ApiCollectionTrashRoute: ApiCollectionTrashRouteWithChildren,
   ApiStudyActionRoute: ApiStudyActionRoute,
   ApiStudyRateRoute: ApiStudyRateRoute,
   ApiStudyRevealRoute: ApiStudyRevealRoute,

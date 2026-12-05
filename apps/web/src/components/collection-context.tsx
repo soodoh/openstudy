@@ -1,5 +1,4 @@
 import {
-  type NoteComposerDuplicateResult,
   type NoteComposerSubmitPayload,
   type NoteComposerSubmitResult,
   StandardNoteComposer,
@@ -13,12 +12,14 @@ import {
   useMemo,
   useState,
 } from "react";
+import {
+  checkCollectionNoteDuplicateApi,
+  NOTE_EDITOR_CUSTOM_FIELD_EDITORS,
+  resolveCollectionMediaUrls,
+  uploadCollectionMediaFile,
+} from "../lib/note-editor-client";
 import { createOperationId } from "../lib/operation-id";
-import type {
-  CollectionOverviewData,
-  CreateStandardNoteData,
-  NoteDuplicateCheckResult,
-} from "../server/runtime-registry";
+import type { CollectionOverviewData, CreateStandardNoteData } from "../server/runtime-registry";
 
 export interface OpenAddNoteOptions {
   readonly deckId?: string;
@@ -117,33 +118,15 @@ export function CollectionProvider({
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (document.querySelector('[role="alertdialog"]')) {
+          return;
+        }
         setComposerOpen(false);
       }
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [composerOpen]);
-
-  const handleCheckDuplicate = useCallback(
-    async (noteTypeId: string, sortFieldValue: string): Promise<NoteComposerDuplicateResult> => {
-      const params = new URLSearchParams({
-        noteTypeId,
-        value: sortFieldValue,
-      });
-      const response = await fetch(`/api/collection/notes/duplicate-check?${params.toString()}`, {
-        credentials: "same-origin",
-      });
-      if (!response.ok) {
-        return { isDuplicate: false, matchingCount: 0 };
-      }
-      const payload = (await response.json()) as { duplicate?: NoteDuplicateCheckResult };
-      return {
-        isDuplicate: Boolean(payload.duplicate?.isDuplicate),
-        matchingCount: payload.duplicate?.matchingCount ?? 0,
-      };
-    },
-    [],
-  );
 
   const handleCreateNote = useCallback(
     async (payload: NoteComposerSubmitPayload): Promise<NoteComposerSubmitResult> => {
@@ -249,7 +232,10 @@ export function CollectionProvider({
                 existingTags={overview.tags}
                 initialDeckId={composerDeckId ?? overview.defaultDeckId}
                 initialNoteTypeId={composerNoteTypeId}
-                onCheckDuplicate={handleCheckDuplicate}
+                customFieldEditors={NOTE_EDITOR_CUSTOM_FIELD_EDITORS}
+                onCheckDuplicate={checkCollectionNoteDuplicateApi}
+                onUploadMedia={uploadCollectionMediaFile}
+                onResolveMediaUrls={resolveCollectionMediaUrls}
                 onSubmit={handleCreateNote}
                 onClose={() => setComposerOpen(false)}
               />

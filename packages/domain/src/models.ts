@@ -5,7 +5,14 @@ export interface CollectionPreferences {
   readonly dayRolloverHour: number;
 }
 
-export interface Collection extends CollectionPreferences {
+export interface CleanupPreferences {
+  readonly trashRetentionDays: number;
+  readonly unusedMediaCleanupEnabled: boolean;
+  readonly unusedMediaCleanupHour: number;
+  readonly unusedMediaGraceHours: number;
+}
+
+export interface Collection extends CollectionPreferences, CleanupPreferences {
   readonly id: string;
   readonly userId: string;
   readonly revision: number;
@@ -202,6 +209,8 @@ export interface SchedulingState {
   readonly filteredCramDueAt: number | null;
 }
 
+export type CardTrashReason = "manual" | "note" | "deck" | "orphan";
+
 export interface Card {
   readonly id: string;
   readonly collectionId: string;
@@ -210,6 +219,7 @@ export interface Card {
   readonly deckId: string;
   readonly scheduling: SchedulingState;
   readonly trashedAt: number | null;
+  readonly trashReason: CardTrashReason | null;
   readonly createdAt: number;
   readonly updatedAt: number;
 }

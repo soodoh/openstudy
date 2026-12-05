@@ -233,20 +233,47 @@ describe("rewriteMediaAssetUris and rewriteAudioCues", () => {
 
     const rewrittenAudio = rewriteAudioCues(
       [
-        { index: 0, src: "openstudy-media://aud-1", mediaAssetId: "aud-1" },
-        { index: 1, src: "openstudy-media://missing-aud", mediaAssetId: "missing-aud" },
-        { index: 2, src: "legacy.mp3", mediaAssetId: null },
+        { kind: "sound", index: 0, src: "openstudy-media://aud-1", mediaAssetId: "aud-1" },
+        {
+          kind: "sound",
+          index: 1,
+          src: "openstudy-media://missing-aud",
+          mediaAssetId: "missing-aud",
+        },
+        { kind: "sound", index: 2, src: "legacy.mp3", mediaAssetId: null },
+        {
+          kind: "tts",
+          index: 3,
+          text: "Bonjour",
+          lang: "fr-FR",
+          voices: ["Thomas"],
+          speed: 1,
+        },
       ],
       resolver,
     );
     expect(rewrittenAudio).toEqual([
       {
+        kind: "sound",
         index: 0,
         src: "https://study.example.com/api/media/aud-1?u=u1&exp=999&sig=ghi",
         mediaAssetId: "aud-1",
       },
-      { index: 1, src: "openstudy-media://missing-aud", mediaAssetId: "missing-aud" },
-      { index: 2, src: "legacy.mp3", mediaAssetId: null },
+      {
+        kind: "sound",
+        index: 1,
+        src: "openstudy-media://missing-aud",
+        mediaAssetId: "missing-aud",
+      },
+      { kind: "sound", index: 2, src: "legacy.mp3", mediaAssetId: null },
+      {
+        kind: "tts",
+        index: 3,
+        text: "Bonjour",
+        lang: "fr-FR",
+        voices: ["Thomas"],
+        speed: 1,
+      },
     ]);
   });
 });

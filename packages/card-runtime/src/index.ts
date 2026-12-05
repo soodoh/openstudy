@@ -3,6 +3,18 @@
  */
 export const CARD_SANDBOX_POLICY = "allow-scripts";
 
+export {
+  formatClozeGenerationKey,
+  listClozeCards,
+  parseClozeGenerationKey,
+} from "./cloze";
+export {
+  type DiagnoseCardTemplateInput,
+  diagnoseCardTemplate,
+  type TemplateDiagnostic,
+  type TemplateDiagnosticCode,
+  type TemplateDiagnosticSeverity,
+} from "./diagnostics";
 export { gradeTypeInAnswer, normalizeTypeInText } from "./grade";
 export {
   decodeHtmlEntities,
@@ -10,6 +22,11 @@ export {
   escapeHtmlText,
   stripHtmlToPlainText,
 } from "./html-utils";
+export {
+  listImageOcclusionCards,
+  renderImageOcclusionFieldHtml,
+} from "./image-occlusion";
+export { containsMathJax } from "./mathjax";
 export {
   type ExtractMediaAssetIdsInput,
   extractMediaAssetIds,
@@ -33,8 +50,10 @@ export {
   createCardRuntime,
   grade,
   listCards,
+  listCardsSync,
   listStandardCards,
   prepare,
+  resolveCardTemplateName,
 } from "./runtime";
 export {
   sanitizeNoteFieldHtml,
@@ -53,6 +72,8 @@ export type {
   GradeCardResult,
   PrepareCardInput,
   PreparedCard,
+  SoundAudioCue,
+  TtsAudioCue,
   TypeInControlMetadata,
   TypeInGradingSpec,
 } from "./types";

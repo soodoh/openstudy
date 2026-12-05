@@ -29,6 +29,20 @@
       "when": 1796428387875,
       "tag": "0003_media_assets",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796437949328,
+      "tag": "0004_trash_and_cleanup_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796440480636,
+      "tag": "0005_deleted_builtin_note_types",
+      "breakpoints": true
     }
   ]
 }

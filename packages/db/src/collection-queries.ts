@@ -1,18 +1,22 @@
+import { extractMediaAssetIdsFromNoteType } from "@openstudy/card-runtime";
 import {
   buildDeckTree,
+  type Card,
   type CardQueueState,
   type CardTemplate,
   type Collection,
   type Deck,
   type DeckPreset,
   type DeckTreeNode,
+  type MediaAsset,
+  type Note,
   type NoteType,
   normalizeSortField,
   type ReviewKind,
   type ReviewStateBeforeSnapshot,
   type StudyDay,
 } from "@openstudy/domain";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, ne } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import {
   computeDeckTreeCounts,
@@ -22,11 +26,13 @@ import {
   type DeckRollupCounts,
 } from "./deck-counts";
 import {
+  mapCardRow,
   mapCardSchedulingRow,
   mapCardTemplateRow,
   mapCollectionRow,
   mapDeckPresetRow,
   mapDeckRow,
+  mapMediaAssetRow,
   mapNoteTypeRow,
   parseJsonSafe,
 } from "./row-mappers";
@@ -36,7 +42,9 @@ import {
   collections,
   deckPresets,
   decks,
+  mediaAssets,
   notes,
+  noteTags,
   noteTypes,
   reviews,
   tags,
@@ -297,6 +305,7 @@ export function findDuplicateNotesBySortField(
   collectionId: string,
   noteTypeId: string,
   rawSortFieldValue: string,
+  excludeNoteId?: string,
 ): DuplicateSortFieldCheck {
   const normalizedSortField = normalizeSortField(rawSortFieldValue);
   if (normalizedSortField.length === 0) {
@@ -308,17 +317,20 @@ export function findDuplicateNotesBySortField(
     };
   }
 
+  const conditions = [
+    eq(notes.collectionId, collectionId),
+    eq(notes.noteTypeId, noteTypeId),
+    eq(notes.sortFieldNormalized, normalizedSortField),
+    isNull(notes.trashedAt),
+  ];
+  if (excludeNoteId) {
+    conditions.push(ne(notes.id, excludeNoteId));
+  }
+
   const matching = connection.db
     .select({ id: notes.id })
     .from(notes)
-    .where(
-      and(
-        eq(notes.collectionId, collectionId),
-        eq(notes.noteTypeId, noteTypeId),
-        eq(notes.sortFieldNormalized, normalizedSortField),
-        isNull(notes.trashedAt),
-      ),
-    )
+    .where(and(...conditions))
     .all();
 
   const matchingNoteIds = matching.map((row) => row.id);
@@ -327,5 +339,278 @@ export function findDuplicateNotesBySortField(
     normalizedSortField,
     matchingCount: matchingNoteIds.length,
     matchingNoteIds,
+  };
+}
+
+export interface NoteDetail {
+  readonly revision: number;
+  readonly note: Note;
+  readonly noteType: NoteType;
+  readonly cards: readonly Card[];
+}
+
+export function getNoteDetailById(
+  connection: OpenStudyDatabase,
+  collectionId: string,
+  noteId: string,
+): NoteDetail | null {
+  const colRow = connection.db
+    .select({ revision: collections.revision })
+    .from(collections)
+    .where(eq(collections.id, collectionId))
+    .get();
+  if (!colRow) {
+    return null;
+  }
+
+  const noteRow = connection.db
+    .select()
+    .from(notes)
+    .where(and(eq(notes.collectionId, collectionId), eq(notes.id, noteId)))
+    .get();
+  if (!noteRow) {
+    return null;
+  }
+
+  const noteType = getNoteTypeById(connection, collectionId, noteRow.noteTypeId);
+  if (!noteType) {
+    return null;
+  }
+
+  const tagRows = connection.db
+    .select({ name: tags.name })
+    .from(noteTags)
+    .innerJoin(tags, eq(noteTags.tagId, tags.id))
+    .where(and(eq(noteTags.collectionId, collectionId), eq(noteTags.noteId, noteId)))
+    .orderBy(asc(tags.nameNormalized))
+    .all();
+
+  const cardRows = connection.db
+    .select()
+    .from(cards)
+    .where(and(eq(cards.collectionId, collectionId), eq(cards.noteId, noteId)))
+    .orderBy(asc(cards.createdAt), asc(cards.id))
+    .all();
+
+  return {
+    revision: colRow.revision,
+    note: {
+      id: noteRow.id,
+      collectionId: noteRow.collectionId,
+      noteTypeId: noteRow.noteTypeId,
+      fields: parseJsonSafe<Record<string, string>>(noteRow.fieldsJson, {}),
+      sortFieldNormalized: noteRow.sortFieldNormalized,
+      tags: tagRows.map((row) => row.name),
+      trashedAt: noteRow.trashedAt,
+      createdAt: noteRow.createdAt,
+      updatedAt: noteRow.updatedAt,
+    },
+    noteType,
+    cards: cardRows.map(mapCardRow),
+  };
+}
+
+export interface NoteTypePreviewSampleNote {
+  readonly id: string;
+  readonly fields: Readonly<Record<string, string>>;
+  readonly tags: readonly string[];
+  readonly deckPath: string;
+}
+
+export interface NoteTypeUsageSummary {
+  readonly noteTypeId: string;
+  readonly activeNoteCount: number;
+  readonly trashedNoteCount: number;
+  readonly activeCardCount: number;
+  readonly sampleNotes: readonly NoteTypePreviewSampleNote[];
+}
+
+export interface NoteTypeActiveDeckOption {
+  readonly id: string;
+  readonly name: string;
+  readonly path: string;
+  readonly isDefault: boolean;
+}
+
+export interface NoteTypesOverview {
+  readonly collectionId: string;
+  readonly revision: number;
+  readonly noteTypes: readonly NoteType[];
+  readonly usageByNoteTypeId: Readonly<Record<string, NoteTypeUsageSummary>>;
+  readonly activeDecks: readonly NoteTypeActiveDeckOption[];
+  readonly staticMediaAssets: readonly MediaAsset[];
+}
+
+function flattenActiveDeckOptions(
+  nodes: readonly DeckTreeNode<Deck>[],
+  out: NoteTypeActiveDeckOption[],
+): void {
+  for (const node of nodes) {
+    out.push({
+      id: node.deck.id,
+      name: node.deck.name,
+      path: node.path,
+      isDefault: node.deck.isDefault,
+    });
+    if (node.children.length > 0) {
+      flattenActiveDeckOptions(node.children, out);
+    }
+  }
+}
+
+const MAX_SAMPLE_NOTES_PER_NOTE_TYPE = 5;
+
+export function getNoteTypesOverview(
+  connection: OpenStudyDatabase,
+  collectionId: string,
+): NoteTypesOverview | null {
+  const colRow = connection.db
+    .select({ id: collections.id, revision: collections.revision })
+    .from(collections)
+    .where(eq(collections.id, collectionId))
+    .get();
+  if (!colRow) {
+    return null;
+  }
+
+  const hydratedNoteTypes = hydrateNoteTypesForCollection(connection, collectionId);
+
+  const deckRows = connection.db
+    .select()
+    .from(decks)
+    .where(and(eq(decks.collectionId, collectionId), isNull(decks.trashedAt)))
+    .all();
+  const activeDeckList = deckRows.map(mapDeckRow);
+  const deckTree = buildDeckTree(activeDeckList);
+  const activeDecks: NoteTypeActiveDeckOption[] = [];
+  flattenActiveDeckOptions(deckTree, activeDecks);
+  const deckPathById = new Map(activeDecks.map((deck) => [deck.id, deck.path]));
+
+  const noteRows = connection.db
+    .select({
+      id: notes.id,
+      noteTypeId: notes.noteTypeId,
+      fieldsJson: notes.fieldsJson,
+      trashedAt: notes.trashedAt,
+      updatedAt: notes.updatedAt,
+    })
+    .from(notes)
+    .where(eq(notes.collectionId, collectionId))
+    .orderBy(desc(notes.updatedAt), desc(notes.id))
+    .all();
+
+  const cardRows = connection.db
+    .select({
+      noteId: cards.noteId,
+      deckId: cards.deckId,
+      trashedAt: cards.trashedAt,
+    })
+    .from(cards)
+    .where(eq(cards.collectionId, collectionId))
+    .all();
+
+  const activeCardCountByNoteId = new Map<string, number>();
+  const firstActiveDeckIdByNoteId = new Map<string, string>();
+  for (const cardRow of cardRows) {
+    if (cardRow.trashedAt === null) {
+      activeCardCountByNoteId.set(
+        cardRow.noteId,
+        (activeCardCountByNoteId.get(cardRow.noteId) ?? 0) + 1,
+      );
+      if (!firstActiveDeckIdByNoteId.has(cardRow.noteId)) {
+        firstActiveDeckIdByNoteId.set(cardRow.noteId, cardRow.deckId);
+      }
+    }
+  }
+
+  const tagRows = connection.db
+    .select({ noteId: noteTags.noteId, name: tags.name })
+    .from(noteTags)
+    .innerJoin(tags, eq(noteTags.tagId, tags.id))
+    .where(eq(noteTags.collectionId, collectionId))
+    .orderBy(asc(tags.nameNormalized))
+    .all();
+  const tagsByNoteId = new Map<string, string[]>();
+  for (const row of tagRows) {
+    const list = tagsByNoteId.get(row.noteId);
+    if (list) {
+      list.push(row.name);
+    } else {
+      tagsByNoteId.set(row.noteId, [row.name]);
+    }
+  }
+
+  const usageByNoteTypeId: Record<
+    string,
+    {
+      noteTypeId: string;
+      activeNoteCount: number;
+      trashedNoteCount: number;
+      activeCardCount: number;
+      sampleNotes: NoteTypePreviewSampleNote[];
+    }
+  > = {};
+
+  for (const nt of hydratedNoteTypes) {
+    usageByNoteTypeId[nt.id] = {
+      noteTypeId: nt.id,
+      activeNoteCount: 0,
+      trashedNoteCount: 0,
+      activeCardCount: 0,
+      sampleNotes: [],
+    };
+  }
+
+  const defaultDeckPath =
+    activeDecks.find((d) => d.isDefault)?.path ?? activeDecks[0]?.path ?? "Default";
+
+  for (const noteRow of noteRows) {
+    const bucket = usageByNoteTypeId[noteRow.noteTypeId];
+    if (!bucket) {
+      continue;
+    }
+    if (noteRow.trashedAt === null) {
+      bucket.activeNoteCount += 1;
+      bucket.activeCardCount += activeCardCountByNoteId.get(noteRow.id) ?? 0;
+      if (bucket.sampleNotes.length < MAX_SAMPLE_NOTES_PER_NOTE_TYPE) {
+        const deckId = firstActiveDeckIdByNoteId.get(noteRow.id);
+        bucket.sampleNotes.push({
+          id: noteRow.id,
+          fields: parseJsonSafe<Record<string, string>>(noteRow.fieldsJson, {}),
+          tags: tagsByNoteId.get(noteRow.id) ?? [],
+          deckPath: (deckId ? deckPathById.get(deckId) : undefined) ?? defaultDeckPath,
+        });
+      }
+    } else {
+      bucket.trashedNoteCount += 1;
+    }
+  }
+
+  // Collect static template Media Assets plus any Media Asset referenced by any Note Type
+  const referencedByNoteTypes = new Set<string>();
+  for (const nt of hydratedNoteTypes) {
+    for (const assetId of extractMediaAssetIdsFromNoteType(nt)) {
+      referencedByNoteTypes.add(assetId);
+    }
+  }
+
+  const assetRows = connection.db
+    .select()
+    .from(mediaAssets)
+    .where(eq(mediaAssets.collectionId, collectionId))
+    .orderBy(desc(mediaAssets.createdAt), desc(mediaAssets.id))
+    .all();
+
+  const staticMediaAssets = assetRows
+    .filter((row) => row.isStaticTemplateAsset || referencedByNoteTypes.has(row.id))
+    .map(mapMediaAssetRow);
+
+  return {
+    collectionId: colRow.id,
+    revision: colRow.revision,
+    noteTypes: hydratedNoteTypes,
+    usageByNoteTypeId,
+    activeDecks,
+    staticMediaAssets,
   };
 }

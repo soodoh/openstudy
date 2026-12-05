@@ -17,6 +17,16 @@ export {
   type AppShellProps,
   type AppShellUser,
 } from "./components/app-shell";
+export {
+  type AudioPlaybackStatus,
+  AudioPlayerDock,
+  type AudioPlayerDockHandle,
+  type AudioPlayerDockProps,
+} from "./components/audio-player-dock";
+export {
+  BluetoothKeepAwakeSwitch,
+  type BluetoothKeepAwakeSwitchProps,
+} from "./components/bluetooth-keep-awake-switch";
 export { Button, type ButtonProps, buttonVariants } from "./components/button";
 export {
   type CardInfoDetails,
@@ -30,10 +40,15 @@ export {
   type CardStageBackRenderedEvent,
   type CardStageBlockedLinkEvent,
   type CardStageExternalLinkEvent,
+  type CardStageHandle,
   type CardStageProps,
   type CardStageShortcutEvent,
   type CardStageSide,
 } from "./components/card-stage";
+export {
+  CleanupSettingsCard,
+  type CleanupSettingsCardProps,
+} from "./components/cleanup-settings-card";
 export {
   DeckTree,
   type DeckTreeItem,
@@ -41,6 +56,37 @@ export {
   type DeckTreeProps,
 } from "./components/deck-tree";
 export { DecksEmptyState, type DecksEmptyStateProps } from "./components/decks-empty-state";
+export { EditNoteDrawer, type EditNoteDrawerProps } from "./components/edit-note-drawer";
+export { ImageOcclusionFieldEditor } from "./components/image-occlusion-field-editor";
+export {
+  NoteEditor,
+  type NoteEditorCustomFieldRegistry,
+  type NoteEditorDeckOption,
+  type NoteEditorDuplicateResult,
+  type NoteEditorFieldProps,
+  type NoteEditorInitialNote,
+  type NoteEditorOrphanedCardInfo,
+  type NoteEditorProps,
+  type NoteEditorResolvedMedia,
+  type NoteEditorSubmitPayload,
+  type NoteEditorSubmitResult,
+} from "./components/note-editor";
+export {
+  type NoteTypeCreatePayload,
+  NoteTypeEditor,
+  type NoteTypeEditorDeckOption,
+  type NoteTypeEditorProps,
+  type NoteTypeEditorSampleNote,
+  type NoteTypeEditorUsageSummary,
+  type NoteTypeSaveResult,
+  type NoteTypeUpdatePayload,
+  type NoteTypeUploadMediaResult,
+} from "./components/note-type-editor";
+export {
+  type NoteEditorUploadedMedia,
+  RichTextFieldEditor,
+  type RichTextFieldEditorProps,
+} from "./components/rich-text-field-editor";
 export {
   type NoteComposerDeckOption,
   type NoteComposerDuplicateResult,
@@ -57,6 +103,32 @@ export {
 } from "./components/theme-provider";
 export { ThemeSwitcher, type ThemeSwitcherProps } from "./components/theme-switcher";
 export {
+  type TrashFilterTab,
+  TrashManager,
+  type TrashManagerActiveDeckOption,
+  type TrashManagerCardItem,
+  type TrashManagerDeckItem,
+  type TrashManagerItem,
+  type TrashManagerNoteItem,
+  type TrashManagerOrphanedCardItem,
+  type TrashManagerProps,
+  type TrashPurgePayload,
+  type TrashRestorePayload,
+} from "./components/trash-manager";
+export {
+  BLUETOOTH_KEEP_AWAKE_EVENT,
+  BLUETOOTH_KEEP_AWAKE_STORAGE_KEY,
+  type BluetoothKeepAwakeController,
+  type BluetoothKeepAwakeControllerOptions,
+  type BluetoothKeepAwakeState,
+  createBluetoothKeepAwakeController,
+  type KeepAwakeAudioContextConstructor,
+  type KeepAwakeAudioContextLike,
+  parseBluetoothKeepAwakePreference,
+  readStoredBluetoothKeepAwake,
+  writeStoredBluetoothKeepAwake,
+} from "./lib/bluetooth-keep-awake";
+export {
   type BuildCardSandboxCspOptions,
   type BuildCardSandboxSrcdocOptions,
   buildCardSandboxCsp,
@@ -69,6 +141,57 @@ export {
   OPENSTUDY_CARD_THEME_TOKENS,
   validateExternalHref,
 } from "./lib/card-sandbox";
+export {
+  createEllipseFromDrag,
+  createHistory,
+  createPolygonFromPoints,
+  createRectFromDrag,
+  getShapeBoundingBox,
+  groupShapesById,
+  type ImageOcclusionHistoryState,
+  movePolygonVertex,
+  pushHistory,
+  type ResizeHandle,
+  redoHistory,
+  replaceBaseImagePreservingGroups,
+  resizeEllipseShape,
+  resizeRectShape,
+  rotateShape,
+  roundExtent,
+  roundUnit,
+  type ShapeBoundingBox,
+  translateShape,
+  undoHistory,
+  ungroupShapesById,
+} from "./lib/image-occlusion-editor";
+export {
+  type LoadMathJaxBundleOptions,
+  loadMathJaxBundleBlob,
+  OPENSTUDY_MATHJAX_ASSET_PATH,
+} from "./lib/mathjax";
+export {
+  type ClassifyMediaFileResult,
+  type ClozeTextRange,
+  classifyUploadableMediaFile,
+  findClozeRangesInText,
+  findCurrentClozeOrdinal,
+  findNextClozeOrdinal,
+  findSoundCueRangesInText,
+  formatUploadedMediaSnippet,
+  insertMathJaxDelimiters,
+  normalizeEditorHtml,
+  type SoundCueTextRange,
+  type UploadableMediaCategory,
+  wrapTextInCloze,
+} from "./lib/note-editor-helpers";
+export {
+  cancelSpeechSynthesis,
+  createSpeechUtterance,
+  resolvePreferredSpeechVoice,
+  type SpeechUtteranceConstructor,
+  type SpeechUtteranceLike,
+  type SpeechVoiceLike,
+} from "./lib/speech-synthesis";
 export {
   applyThemeToDocument,
   getSystemPrefersDark,

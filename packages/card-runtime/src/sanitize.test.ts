@@ -104,6 +104,14 @@ describe("sanitizeNoteFieldHtml", () => {
     expect(result).toContain("<a>Obfuscated</a>");
     expect(result).toContain('<b title="a &quot;b&quot;">world</b>');
   });
+  test("preserves math inequalities and mhchem equilibrium arrows (<, <=, <=>) as escaped text", () => {
+    const input = "\\(a < b \\text{ and } c > d\\) and \\(\\ce{A <=> B}\\) and \\(x <= y\\)";
+    const result = sanitizeNoteFieldHtml(input);
+
+    expect(result).toBe(
+      "\\(a &lt; b \\text{ and } c &gt; d\\) and \\(\\ce{A &lt;=&gt; B}\\) and \\(x &lt;= y\\)",
+    );
+  });
 });
 
 describe("sanitizeNoteFields", () => {

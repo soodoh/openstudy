@@ -1,4 +1,5 @@
 import type {
+  CleanupPreferences,
   DeckPresetConfig,
   EasyDaysWeights,
   NoteFieldKind,
@@ -7,6 +8,16 @@ import type {
 
 export const DEFAULT_TIMEZONE = "UTC";
 export const DEFAULT_DAY_ROLLOVER_HOUR = 4;
+export const DEFAULT_TRASH_RETENTION_DAYS = 30;
+export const DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED = true;
+export const DEFAULT_UNUSED_MEDIA_CLEANUP_HOUR = 0;
+export const DEFAULT_UNUSED_MEDIA_GRACE_HOURS = 24;
+export const DEFAULT_CLEANUP_PREFERENCES: CleanupPreferences = Object.freeze({
+  trashRetentionDays: DEFAULT_TRASH_RETENTION_DAYS,
+  unusedMediaCleanupEnabled: DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED,
+  unusedMediaCleanupHour: DEFAULT_UNUSED_MEDIA_CLEANUP_HOUR,
+  unusedMediaGraceHours: DEFAULT_UNUSED_MEDIA_GRACE_HOURS,
+});
 export const DEFAULT_DECK_NAME = "Default";
 export const DEFAULT_DECK_PRESET_NAME = "Default";
 
@@ -60,6 +71,33 @@ export const DEFAULT_STANDARD_CARD_CSS = [
   "}",
 ].join("\n");
 
+export const DEFAULT_CLOZE_CARD_CSS = [
+  DEFAULT_STANDARD_CARD_CSS,
+  ".cloze {",
+  "  font-weight: 700;",
+  "  color: #2563eb;",
+  "}",
+  ".nightMode .cloze {",
+  "  color: #60a5fa;",
+  "}",
+].join("\n");
+
+export const DEFAULT_IMAGE_OCCLUSION_CARD_CSS = [
+  DEFAULT_STANDARD_CARD_CSS,
+  ".io-header {",
+  "  font-weight: 600;",
+  "  margin-bottom: 12px;",
+  "}",
+  ".io-extra {",
+  "  margin-top: 12px;",
+  "}",
+  ".io-comments {",
+  "  margin-top: 8px;",
+  "  font-size: 0.9em;",
+  "  opacity: 0.85;",
+  "}",
+].join("\n");
+
 export interface BuiltInNoteFieldSpec {
   readonly name: string;
   readonly kind: NoteFieldKind;
@@ -83,9 +121,32 @@ export interface StandardBuiltInNoteTypeSpec {
   readonly cardTemplates: readonly BuiltInCardTemplateSpec[];
 }
 
+export interface ClozeBuiltInNoteTypeSpec {
+  readonly builtInKind: "cloze";
+  readonly name: string;
+  readonly kind: "cloze";
+  readonly css: string;
+  readonly fields: readonly BuiltInNoteFieldSpec[];
+  readonly cardTemplates: readonly BuiltInCardTemplateSpec[];
+}
+
+export interface ImageOcclusionBuiltInNoteTypeSpec {
+  readonly builtInKind: "image_occlusion";
+  readonly name: string;
+  readonly kind: "image_occlusion";
+  readonly css: string;
+  readonly fields: readonly BuiltInNoteFieldSpec[];
+  readonly cardTemplates: readonly BuiltInCardTemplateSpec[];
+}
+
+export type SeededBuiltInNoteTypeSpec =
+  | StandardBuiltInNoteTypeSpec
+  | ClozeBuiltInNoteTypeSpec
+  | ImageOcclusionBuiltInNoteTypeSpec;
+export type SeededBuiltInNoteTypeKind = StandardBuiltInNoteTypeKind | "cloze" | "image_occlusion";
+
 /**
- * Per-User Standard built-in Note Type blueprints seeded in M2.
- * Cloze and Image Occlusion seed in M3 when their runtime and editors ship.
+ * Per-User Standard built-in Note Type blueprints.
  */
 export const STANDARD_BUILTIN_NOTE_TYPES: readonly StandardBuiltInNoteTypeSpec[] = Object.freeze([
   {
@@ -167,4 +228,61 @@ export const STANDARD_BUILTIN_NOTE_TYPES: readonly StandardBuiltInNoteTypeSpec[]
       },
     ],
   },
+]);
+
+/**
+ * Canonical per-User Cloze built-in Note Type blueprint.
+ */
+export const CLOZE_BUILTIN_NOTE_TYPE: ClozeBuiltInNoteTypeSpec =
+  Object.freeze<ClozeBuiltInNoteTypeSpec>({
+    builtInKind: "cloze",
+    name: "Cloze",
+    kind: "cloze",
+    css: DEFAULT_CLOZE_CARD_CSS,
+    fields: [
+      { name: "Text", kind: "cloze_text", sticky: false, rtl: false, isSortField: true },
+      { name: "Back Extra", kind: "rich_text", sticky: false, rtl: false },
+    ],
+    cardTemplates: [
+      {
+        name: "Cloze",
+        frontTemplate: "{{cloze:Text}}",
+        backTemplate: "{{cloze:Text}}<br>\n{{Back Extra}}",
+      },
+    ],
+  });
+
+/**
+ * Canonical per-User Image Occlusion built-in Note Type blueprint.
+ */
+export const IMAGE_OCCLUSION_BUILTIN_NOTE_TYPE: ImageOcclusionBuiltInNoteTypeSpec =
+  Object.freeze<ImageOcclusionBuiltInNoteTypeSpec>({
+    builtInKind: "image_occlusion",
+    name: "Image Occlusion",
+    kind: "image_occlusion",
+    css: DEFAULT_IMAGE_OCCLUSION_CARD_CSS,
+    fields: [
+      { name: "Occlusion", kind: "image_occlusion", sticky: false, rtl: false },
+      { name: "Header", kind: "rich_text", sticky: false, rtl: false, isSortField: true },
+      { name: "Back Extra", kind: "rich_text", sticky: false, rtl: false },
+      { name: "Comments", kind: "rich_text", sticky: false, rtl: false },
+    ],
+    cardTemplates: [
+      {
+        name: "Image Occlusion",
+        frontTemplate:
+          '{{#Header}}<div class="io-header">{{Header}}</div>{{/Header}}\n{{Occlusion}}',
+        backTemplate:
+          '{{#Header}}<div class="io-header">{{Header}}</div>{{/Header}}\n{{Occlusion}}\n<hr id=answer>\n{{#Back Extra}}<div class="io-extra">{{Back Extra}}</div>{{/Back Extra}}\n{{#Comments}}<div class="io-comments">{{Comments}}</div>{{/Comments}}',
+      },
+    ],
+  });
+
+/**
+ * All per-User built-in Note Types seeded for new and existing Collections.
+ */
+export const BUILTIN_NOTE_TYPES: readonly SeededBuiltInNoteTypeSpec[] = Object.freeze([
+  ...STANDARD_BUILTIN_NOTE_TYPES,
+  CLOZE_BUILTIN_NOTE_TYPE,
+  IMAGE_OCCLUSION_BUILTIN_NOTE_TYPE,
 ]);

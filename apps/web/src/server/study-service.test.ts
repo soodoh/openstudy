@@ -19,7 +19,7 @@ import {
 } from "@openstudy/domain";
 import {
   createCollectionDeck,
-  createCollectionStandardNote,
+  createCollectionNote,
   getUserCollectionOverview,
 } from "./collection-service";
 import {
@@ -90,7 +90,7 @@ describe("study-service", () => {
     });
 
     // Add a Type-in Note whose expected answer MUST NOT leak in front payload
-    const typeNote = await createCollectionStandardNote(db, "u1", {
+    const typeNote = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic_type_in,
       deckId: seed.defaultDeckId,
       fields: { Front: "Capital of France", Back: "SECRET_PARIS_ANSWER" },
@@ -126,7 +126,7 @@ describe("study-service", () => {
     const db = setupDb();
     const seed = insertUser(db, "u1", "u1@example.com");
 
-    const typeNote = await createCollectionStandardNote(db, "u1", {
+    const typeNote = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic_type_in,
       deckId: seed.defaultDeckId,
       fields: { Front: "Capital of France", Back: "Paris" },
@@ -221,7 +221,7 @@ describe("study-service", () => {
     expect(secondDeck.ok).toBe(true);
 
     // Create Basic (and reversed card) Note -> 2 sibling cards
-    const noteRes = await createCollectionStandardNote(db, "u1", {
+    const noteRes = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic_reversed,
       deckId: seed.defaultDeckId,
       fields: { Front: "犬", Back: "dog" },
@@ -324,7 +324,7 @@ describe("study-service", () => {
     const db = setupDb();
     const seed = insertUser(db, "u1", "u1@example.com");
 
-    const noteRes = await createCollectionStandardNote(db, "u1", {
+    const noteRes = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: { Front: "Hard vocab", Back: "Meaning" },
@@ -405,7 +405,7 @@ describe("study-service", () => {
     const db = setupDb();
     const seed = insertUser(db, "u1", "u1@example.com");
 
-    const reversed = await createCollectionStandardNote(db, "u1", {
+    const reversed = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic_reversed,
       deckId: seed.defaultDeckId,
       fields: { Front: "水", Back: "water" },
@@ -518,7 +518,7 @@ describe("study-service", () => {
     const db = setupDb();
     const seed = insertUser(db, "u1", "u1@example.com");
 
-    const noteRes = await createCollectionStandardNote(db, "u1", {
+    const noteRes = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: { Front: "Question 1", Back: "Answer 1" },
@@ -765,7 +765,7 @@ describe("study-service", () => {
     );
     expect(updateNt.ok).toBe(true);
 
-    const noteRes = await createCollectionStandardNote(db, "u1", {
+    const noteRes = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: {
@@ -825,7 +825,308 @@ describe("study-service", () => {
       "https://study.example.com/api/media/aud-back-1?",
     );
     expect(revealRes.data.backAudio).toHaveLength(1);
-    expect(revealRes.data.backAudio[0]?.src).toBe(revealRes.data.mediaUrls["aud-back-1"]);
+    expect(revealRes.data.backAudio[0]?.kind).toBe("sound");
+    if (revealRes.data.backAudio[0]?.kind === "sound") {
+      expect(revealRes.data.backAudio[0].src).toBe(revealRes.data.mediaUrls["aud-back-1"] ?? "");
+    }
     expect(revealRes.data.backCss).toContain(revealRes.data.mediaUrls["font-tpl-1"] ?? "");
+  });
+
+  it("studies Cloze Cards (including type:cloze: Attempt grading and Card Info template display names)", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+
+    // 1. Standard built-in Cloze Note with 2 ordinals
+    const clozeNoteRes = await createCollectionNote(db, "u1", {
+      noteTypeId: seed.clozeNoteTypeId,
+      deckId: seed.defaultDeckId,
+      fields: {
+        Text: "{{c1::Tokyo::capital}} is in {{c2::Japan}}",
+        "Back Extra": "East Asia",
+      },
+      tags: ["geo::asia"],
+    });
+    expect(clozeNoteRes.ok).toBe(true);
+    if (!clozeNoteRes.ok) return;
+
+    const session1 = await getStudySession(db, "u1", {
+      deckId: seed.defaultDeckId,
+      now: BASE_NOW,
+    });
+    expect(session1.ok).toBe(true);
+    if (!session1.ok || !session1.data.card) return;
+
+    expect(session1.data.card.noteTypeName).toBe("Cloze");
+    expect(session1.data.card.templateName).toBe("Cloze 1");
+    expect(session1.data.card.frontHtml).toContain("[capital]");
+    expect(session1.data.card.frontHtml).not.toContain("Tokyo");
+    expect(session1.data.card.frontHtml).toContain("Japan");
+
+    const info1 = getStudyCardInfo(db, "u1", session1.data.card.cardId, BASE_NOW);
+    expect(info1.ok).toBe(true);
+    if (!info1.ok) return;
+    expect(info1.data.noteTypeName).toBe("Cloze");
+    expect(info1.data.templateName).toBe("Cloze 1");
+
+    const reveal1 = await revealStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId: session1.data.card.cardId,
+      seed: session1.data.card.seed,
+      now: BASE_NOW + 3_000,
+    });
+    expect(reveal1.ok).toBe(true);
+    if (!reveal1.ok) return;
+    expect(reveal1.data.backHtml).toContain("Tokyo");
+    expect(reveal1.data.backHtml).toContain("East Asia");
+
+    const rate1 = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId: session1.data.card.cardId,
+      rating: 4,
+      durationMs: 3_000,
+      now: BASE_NOW + 4_000,
+    });
+    expect(rate1.ok).toBe(true);
+
+    // 2. Custom type:cloze: Note Type with ci:/nc: modifiers
+    const typedClozeNtId = "nt-typed-cloze";
+    const createTypedNt = executeCollectionCommand(
+      db,
+      {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-create-typed-cloze-nt",
+        collectionId: seed.collectionId,
+        command: {
+          type: "note_type.create",
+          payload: {
+            id: typedClozeNtId,
+            name: "Cloze (type in)",
+            kind: "cloze",
+            builtInKind: null,
+            css: ".card { font-size: 18px; }",
+            fields: [
+              {
+                id: "f-tc-1",
+                name: "Text",
+                kind: "cloze_text",
+                ordinal: 0,
+                sticky: false,
+                rtl: false,
+                isSortField: true,
+              },
+            ],
+            cardTemplates: [
+              {
+                id: "tpl-tc-1",
+                name: "Typed Cloze",
+                ordinal: 0,
+                frontTemplate: "{{cloze:Text}}\n{{type:ci:nc:cloze:Text}}",
+                backTemplate: "{{cloze:Text}}<br>\n{{type:ci:nc:cloze:Text}}",
+                deckOverrideId: null,
+              },
+            ],
+          },
+        },
+      },
+      { actorUserId: "u1" },
+    );
+    expect(createTypedNt.ok).toBe(true);
+
+    const typedNote = await createCollectionNote(db, "u1", {
+      noteTypeId: typedClozeNtId,
+      deckId: seed.defaultDeckId,
+      fields: { Text: "Drink {{c1::Café::beverage}}" },
+      tags: [],
+    });
+    expect(typedNote.ok).toBe(true);
+    if (!typedNote.ok) return;
+
+    const session2 = await getStudySession(db, "u1", {
+      deckId: seed.defaultDeckId,
+      now: BASE_NOW + 10_000,
+    });
+    expect(session2.ok).toBe(true);
+    if (!session2.ok || !session2.data.card) return;
+    expect(session2.data.card.hasTypeIn).toBe(true);
+    expect(session2.data.card.frontHtml).toContain("data-openstudy-type-input");
+    expect(session2.data.card.frontHtml).not.toContain("Café");
+
+    const revealTyped = await revealStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId: session2.data.card.cardId,
+      seed: session2.data.card.seed,
+      submittedAnswer: "cafe",
+      now: BASE_NOW + 12_000,
+    });
+    expect(revealTyped.ok).toBe(true);
+    if (!revealTyped.ok) return;
+    expect(revealTyped.data.attemptId).not.toBeNull();
+    expect(revealTyped.data.gradingResult?.passed).toBe(true);
+    expect(revealTyped.data.backHtml).toContain("typeGood");
+  });
+
+  it("resolves video/* [sound:] Media Assets as inline signed <video> while keeping audio/* and TTS cues host-owned", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+
+    const vidFront = await storeMediaAsset(db, {
+      id: "vid-front-1",
+      collectionId: seed.collectionId,
+      actorUserId: "u1",
+      originalFilename: "intro.webm",
+      mimeType: "video/webm",
+      bytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]),
+      maxBytes: 1024,
+    });
+    const audFront = await storeMediaAsset(db, {
+      id: "aud-front-1",
+      collectionId: seed.collectionId,
+      actorUserId: "u1",
+      originalFilename: "hello.wav",
+      mimeType: "audio/wav",
+      bytes: new Uint8Array([0x52, 0x49, 0x46, 0x46]),
+      maxBytes: 1024,
+    });
+    const vidBack = await storeMediaAsset(db, {
+      id: "vid-back-1",
+      collectionId: seed.collectionId,
+      actorUserId: "u1",
+      originalFilename: "answer.mp4",
+      mimeType: "video/mp4",
+      bytes: new Uint8Array([0x00, 0x00, 0x00, 0x18]),
+      maxBytes: 1024,
+    });
+    expect(vidFront.ok && audFront.ok && vidBack.ok).toBe(true);
+
+    const noteRes = await createCollectionNote(db, "u1", {
+      noteTypeId: seed.standardNoteTypeIds.basic,
+      deckId: seed.defaultDeckId,
+      fields: {
+        Front:
+          "Watch [sound:openstudy-media://vid-front-1] Listen [sound:openstudy-media://aud-front-1] [anki:tts lang=ja_JP speed=0.9]こんにちは[/anki:tts]",
+        Back: "Answer video [sound:openstudy-media://vid-back-1]",
+      },
+      tags: [],
+    });
+    expect(noteRes.ok).toBe(true);
+
+    const mediaSigning = {
+      origin: "https://study.example.com",
+      signingKey: "study-test-signing-key-at-least-32-chars-0001",
+    };
+
+    const sessionRes = await getStudySession(
+      db,
+      "u1",
+      { deckId: seed.defaultDeckId, now: BASE_NOW },
+      mediaSigning,
+    );
+    expect(sessionRes.ok).toBe(true);
+    if (!sessionRes.ok || !sessionRes.data.card) return;
+
+    const frontCard = sessionRes.data.card;
+    expect(frontCard.mediaUrls["vid-front-1"]).toContain(
+      "https://study.example.com/api/media/vid-front-1?",
+    );
+    expect(frontCard.frontHtml).toContain("<video ");
+    expect(frontCard.frontHtml).toContain(frontCard.mediaUrls["vid-front-1"] ?? "");
+    expect(frontCard.frontAudio).toEqual([
+      {
+        kind: "sound",
+        index: 0,
+        src: frontCard.mediaUrls["aud-front-1"] ?? "",
+        mediaAssetId: "aud-front-1",
+      },
+      {
+        kind: "tts",
+        index: 1,
+        text: "こんにちは",
+        lang: "ja-JP",
+        voices: [],
+        speed: 0.9,
+      },
+    ]);
+
+    const revealRes = await revealStudyCard(
+      db,
+      "u1",
+      {
+        deckId: seed.defaultDeckId,
+        cardId: frontCard.cardId,
+        seed: frontCard.seed,
+        now: BASE_NOW + 1_000,
+      },
+      mediaSigning,
+    );
+    expect(revealRes.ok).toBe(true);
+    if (!revealRes.ok) return;
+
+    expect(revealRes.data.backAudio).toEqual([]);
+    expect(revealRes.data.mediaUrls["vid-back-1"]).toContain(
+      "https://study.example.com/api/media/vid-back-1?",
+    );
+    expect(revealRes.data.backHtml).toContain("<video ");
+    expect(revealRes.data.backHtml).toContain(revealRes.data.mediaUrls["vid-back-1"] ?? "");
+  });
+
+  it("refreshes an already-revealed Type-in Card face without recording a duplicate Attempt", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+
+    const created = await createCollectionNote(db, "u1", {
+      noteTypeId: seed.standardNoteTypeIds.basic_type_in,
+      deckId: seed.defaultDeckId,
+      fields: { Front: "Capital of France", Back: "Paris" },
+      tags: [],
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) throw new Error(created.error);
+    const cardId = created.data.generatedCards[0]?.id ?? "";
+
+    const firstReveal = await revealStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      submittedAnswer: "Paris",
+      now: BASE_NOW,
+    });
+    expect(firstReveal.ok).toBe(true);
+    if (!firstReveal.ok) throw new Error(firstReveal.error);
+    expect(firstReveal.data.attemptId).not.toBeNull();
+    expect(firstReveal.data.gradingResult?.passed).toBe(true);
+
+    // Edit Note while revealed, then refresh the revealed Back face with refreshOnly: true
+    const editRes = executeCollectionCommand(db, {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: "op-edit-type-in-back",
+      collectionId: seed.collectionId,
+      command: {
+        type: "note.update",
+        payload: {
+          id: created.data.noteId,
+          fields: { Front: "Capital of France (updated)", Back: "Paris!" },
+        },
+      },
+    });
+    expect(editRes.ok).toBe(true);
+
+    const refreshed = await revealStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      submittedAnswer: "Paris",
+      refreshOnly: true,
+      existingAttemptId: firstReveal.data.attemptId,
+      now: BASE_NOW + 2_000,
+    });
+    expect(refreshed.ok).toBe(true);
+    if (!refreshed.ok) throw new Error(refreshed.error);
+    expect(refreshed.data.attemptId).toBe(firstReveal.data.attemptId);
+    expect(refreshed.data.backHtml).toContain("Capital of France (updated)");
+    expect(refreshed.data.backHtml).toContain('<span class="typeMissed">!</span>');
+    expect(refreshed.data.gradingResult?.passed).toBe(false);
+
+    const attemptCount = db.sqlite
+      .query<{ count: number }, []>("SELECT COUNT(*) as count FROM attempts")
+      .get();
+    expect(attemptCount?.count).toBe(1);
   });
 });

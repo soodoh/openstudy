@@ -1,16 +1,36 @@
-import { type Note, type NoteType, splitHierarchyPath } from "@openstudy/domain";
+import { type CardTemplate, type Note, type NoteType, splitHierarchyPath } from "@openstudy/domain";
 import {
+  formatClozeCardDisplayName,
+  getPrimaryClozeTemplate,
+  listClozeCards,
+  parseClozeGenerationKey,
+  parseClozeOrdinalFieldName,
+} from "./cloze";
+import {
+  analyzeTtsFilters,
   analyzeTypeFilters,
   applyFilterChain,
+  type ClozeFilterContext,
   extractAudioCues,
+  extractSpeakableTtsText,
   type FilterValue,
   renderFilterValueToHtml,
+  serializeAnkiTtsDirective,
+  stripAvDirectives,
   stripTypeInputFromFrontSide,
   TYPE_DIFF_SLOT_MARKER,
   TYPE_INPUT_HTML,
 } from "./filters";
 import { gradeTypeInAnswer, normalizeTypeInText } from "./grade";
 import { escapeHtmlText, stripHtmlToPlainText } from "./html-utils";
+import {
+  formatImageOcclusionCardDisplayName,
+  formatImageOcclusionFallbackName,
+  getPrimaryImageOcclusionField,
+  getPrimaryImageOcclusionTemplate,
+  listImageOcclusionCards,
+  renderImageOcclusionFieldHtml,
+} from "./image-occlusion";
 import {
   doesStandardFrontGenerateCard,
   isFieldNonEmpty,
@@ -63,15 +83,50 @@ export function listStandardCards(
   return specs;
 }
 
+export function listCardsSync(noteType: NoteType, note: Pick<Note, "fields">): readonly CardSpec[] {
+  if (noteType.kind === "standard") {
+    return listStandardCards(noteType, note);
+  }
+  if (noteType.kind === "cloze") {
+    return listClozeCards(noteType, note);
+  }
+  if (noteType.kind === "image_occlusion") {
+    return listImageOcclusionCards(noteType, note);
+  }
+  throw new Error(
+    `CardRuntime currently supports "standard", "cloze", and "image_occlusion" Note Types; "${noteType.kind}" is not yet implemented.`,
+  );
+}
+
 export async function listCards(
   noteType: NoteType,
   note: Pick<Note, "fields">,
 ): Promise<readonly CardSpec[]> {
-  return listStandardCards(noteType, note);
+  return listCardsSync(noteType, note);
+}
+
+export function resolveCardTemplateName(noteType: NoteType, generationKey: string): string {
+  if (noteType.kind === "cloze") {
+    const ordinal = parseClozeGenerationKey(generationKey);
+    const primary = getPrimaryClozeTemplate(noteType);
+    if (ordinal !== null && primary) {
+      return formatClozeCardDisplayName(primary.name, ordinal);
+    }
+  }
+  if (noteType.kind === "image_occlusion") {
+    const primary = getPrimaryImageOcclusionTemplate(noteType);
+    if (primary) {
+      return formatImageOcclusionFallbackName(primary.name, generationKey);
+    }
+  }
+  const template = noteType.cardTemplates.find((tpl) => tpl.id === generationKey);
+  return template?.name ?? generationKey;
 }
 
 interface RenderContext {
   readonly side: "front" | "back";
+  readonly activeClozeOrdinal: number | null;
+  readonly activeImageOcclusionGroupId: string | null;
   readonly fields: Readonly<Record<string, string>>;
   readonly fieldKindsByLowerName: ReadonlyMap<string, string>;
   readonly specialFields: Readonly<Record<string, string>>;
@@ -104,22 +159,68 @@ function resolveRawFieldValue(
     return { value: "", isHtml: false, exists: false };
   }
   const fieldKind = ctx.fieldKindsByLowerName.get(lookup.canonicalName.toLowerCase());
+  if (fieldKind === "image_occlusion") {
+    const groupId = ctx.activeImageOcclusionGroupId ?? "";
+    return {
+      value: renderImageOcclusionFieldHtml(lookup.value, groupId, ctx.side),
+      isHtml: true,
+      exists: true,
+    };
+  }
   const isHtml = fieldKind !== "plain_text";
   return { value: lookup.value, isHtml, exists: true };
 }
 
 function isSectionTruthy(ctx: RenderContext, fieldName: string): boolean {
+  if (ctx.activeClozeOrdinal !== null) {
+    const ordinalCond = parseClozeOrdinalFieldName(fieldName);
+    if (ordinalCond !== null) {
+      return ordinalCond === ctx.activeClozeOrdinal;
+    }
+  }
   const resolved = resolveRawFieldValue(ctx, fieldName);
   return isFieldNonEmpty(resolved.value);
 }
 
 function normalizeExpectedTypeAnswer(filtered: FilterValue): string {
-  const plain = filtered.isHtml ? stripHtmlToPlainText(filtered.value) : filtered.value;
+  const withoutAv = stripAvDirectives(filtered.value);
+  const plain = filtered.isHtml ? stripHtmlToPlainText(withoutAv) : withoutAv;
   return plain.replace(/\r?\n/g, " ").trim();
+}
+
+function computeExpectedTypeAnswer(
+  resolved: { value: string; isHtml: boolean },
+  remainingFilters: readonly string[],
+  fieldName: string,
+  activeClozeOrdinal: number | null,
+): string {
+  if (activeClozeOrdinal !== null) {
+    const mappedFilters = remainingFilters.map((filter) =>
+      filter.toLowerCase() === "cloze" ? "cloze-only" : filter,
+    );
+    const filtered = applyFilterChain(
+      { value: resolved.value, isHtml: resolved.isHtml },
+      mappedFilters,
+      fieldName,
+      { activeOrdinal: activeClozeOrdinal, side: "back" },
+    );
+    return normalizeExpectedTypeAnswer(filtered);
+  }
+
+  const innerFiltered = applyFilterChain(
+    { value: resolved.value, isHtml: resolved.isHtml },
+    remainingFilters,
+    fieldName,
+  );
+  return normalizeExpectedTypeAnswer(innerFiltered);
 }
 
 function renderTemplateNodes(nodes: readonly TemplateNode[], ctx: RenderContext): string {
   const parts: string[] = [];
+  const clozeContext: ClozeFilterContext | undefined =
+    ctx.activeClozeOrdinal !== null
+      ? { activeOrdinal: ctx.activeClozeOrdinal, side: ctx.side }
+      : undefined;
 
   for (const node of nodes) {
     if (node.type === "text") {
@@ -146,12 +247,12 @@ function renderTemplateNodes(nodes: readonly TemplateNode[], ctx: RenderContext)
           continue;
         }
         ctx.typeInRecorded = true;
-        const innerFiltered = applyFilterChain(
-          { value: resolved.value, isHtml: resolved.isHtml },
+        const expectedAnswer = computeExpectedTypeAnswer(
+          resolved,
           typeAnalysis.remainingFilters,
           node.fieldName,
+          ctx.activeClozeOrdinal,
         );
-        const expectedAnswer = normalizeExpectedTypeAnswer(innerFiltered);
         ctx.typeInSpec = {
           fieldName: node.fieldName,
           expectedAnswer,
@@ -173,14 +274,14 @@ function renderTemplateNodes(nodes: readonly TemplateNode[], ctx: RenderContext)
         }
         ctx.typeInRecorded = true;
         if (!ctx.typeInSpec) {
-          const innerFiltered = applyFilterChain(
-            { value: resolved.value, isHtml: resolved.isHtml },
-            typeAnalysis.remainingFilters,
-            node.fieldName,
-          );
           ctx.typeInSpec = {
             fieldName: node.fieldName,
-            expectedAnswer: normalizeExpectedTypeAnswer(innerFiltered),
+            expectedAnswer: computeExpectedTypeAnswer(
+              resolved,
+              typeAnalysis.remainingFilters,
+              node.fieldName,
+              ctx.activeClozeOrdinal,
+            ),
             ignoreCase: typeAnalysis.ignoreCase,
             ignoreCombining: typeAnalysis.ignoreCombining,
           };
@@ -190,10 +291,26 @@ function renderTemplateNodes(nodes: readonly TemplateNode[], ctx: RenderContext)
       continue;
     }
 
+    const ttsAnalysis = analyzeTtsFilters(node.filters);
+    if (ttsAnalysis.isTtsFilter && ttsAnalysis.options) {
+      const innerFiltered = applyFilterChain(
+        { value: resolved.value, isHtml: resolved.isHtml },
+        ttsAnalysis.remainingFilters,
+        node.fieldName,
+        clozeContext,
+      );
+      const speakableText = extractSpeakableTtsText(innerFiltered);
+      if (speakableText) {
+        parts.push(serializeAnkiTtsDirective(ttsAnalysis.options, speakableText));
+      }
+      continue;
+    }
+
     const filtered = applyFilterChain(
       { value: resolved.value, isHtml: resolved.isHtml },
       node.filters,
       node.fieldName,
+      clozeContext,
     );
     parts.push(renderFilterValueToHtml(filtered));
   }
@@ -205,16 +322,84 @@ function buildDefaultUnansweredTypeHtml(expectedAnswer: string): string {
   return `<div class="openstudy-type-result" data-openstudy-type-result><code id="typeans"><span class="typeMissed">${escapeHtmlText(expectedAnswer)}</span></code></div>`;
 }
 
+function resolveTemplateForPrepare(
+  noteType: NoteType,
+  note: Pick<Note, "fields">,
+  generationKey: string,
+): {
+  template: CardTemplate;
+  templateName: string;
+  activeClozeOrdinal: number | null;
+  activeImageOcclusionGroupId: string | null;
+} {
+  if (noteType.kind === "standard") {
+    const template = noteType.cardTemplates.find((tpl) => tpl.id === generationKey);
+    if (!template) {
+      throw new Error(
+        `Card Template "${generationKey}" not found on Note Type "${noteType.name}" (${noteType.id}).`,
+      );
+    }
+    return {
+      template,
+      templateName: template.name,
+      activeClozeOrdinal: null,
+      activeImageOcclusionGroupId: null,
+    };
+  }
+
+  if (noteType.kind === "cloze") {
+    const activeClozeOrdinal = parseClozeGenerationKey(generationKey);
+    if (activeClozeOrdinal === null) {
+      throw new Error(
+        `Invalid Cloze generationKey "${generationKey}" for Note Type "${noteType.name}" (${noteType.id}). Expected "c1", "c2", etc.`,
+      );
+    }
+    const template = getPrimaryClozeTemplate(noteType);
+    if (!template) {
+      throw new Error(`Cloze Note Type "${noteType.name}" (${noteType.id}) has no Card Template.`);
+    }
+    return {
+      template,
+      templateName: formatClozeCardDisplayName(template.name, activeClozeOrdinal),
+      activeClozeOrdinal,
+      activeImageOcclusionGroupId: null,
+    };
+  }
+
+  if (noteType.kind === "image_occlusion") {
+    if (!generationKey || generationKey.trim().length === 0) {
+      throw new Error(
+        `Invalid Image Occlusion generationKey "${generationKey}" for Note Type "${noteType.name}" (${noteType.id}).`,
+      );
+    }
+    const template = getPrimaryImageOcclusionTemplate(noteType);
+    if (!template) {
+      throw new Error(
+        `Image Occlusion Note Type "${noteType.name}" (${noteType.id}) has no Card Template.`,
+      );
+    }
+    const ioField = getPrimaryImageOcclusionField(noteType);
+    const matchingSpec = ioField
+      ? listImageOcclusionCards(noteType, note).find((spec) => spec.generationKey === generationKey)
+      : undefined;
+    return {
+      template,
+      templateName:
+        matchingSpec?.templateName ?? formatImageOcclusionCardDisplayName(template.name, 1, null),
+      activeClozeOrdinal: null,
+      activeImageOcclusionGroupId: generationKey,
+    };
+  }
+
+  throw new Error(
+    `CardRuntime currently supports "standard", "cloze", and "image_occlusion" Note Types; "${noteType.kind}" is not yet implemented.`,
+  );
+}
+
 export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
   const { noteType, note, generationKey, deckContext } = input;
-  assertStandardNoteType(noteType);
-
-  const template = noteType.cardTemplates.find((tpl) => tpl.id === generationKey);
-  if (!template) {
-    throw new Error(
-      `Card Template "${generationKey}" not found on Note Type "${noteType.name}" (${noteType.id}).`,
-    );
-  }
+  const { template, templateName, activeClozeOrdinal, activeImageOcclusionGroupId } =
+    resolveTemplateForPrepare(noteType, note, generationKey);
 
   const deckSegments = splitHierarchyPath(deckContext.deckPath);
   const subdeckName =
@@ -225,7 +410,7 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
     Subdeck: subdeckName,
     Tags: note.tags.join(" "),
     Type: noteType.name,
-    Card: template.name,
+    Card: templateName,
     CardFlag: "",
   };
 
@@ -237,6 +422,8 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
   const frontAst = parseTemplate(template.frontTemplate);
   const frontCtx: RenderContext = {
     side: "front",
+    activeClozeOrdinal,
+    activeImageOcclusionGroupId,
     fields: note.fields,
     fieldKindsByLowerName,
     specialFields,
@@ -247,23 +434,27 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
   };
 
   const rawFrontHtml = renderTemplateNodes(frontAst, frontCtx);
-  const frontAudioExtracted = extractAudioCues(rawFrontHtml);
+  const frontAudioExtracted = extractAudioCues(rawFrontHtml, {
+    mediaMimeTypes: input.mediaMimeTypes,
+  });
   const frontMediaAssetIds = extractMediaAssetIds({
     htmlSnippets: [frontAudioExtracted.html],
     cssSnippets: [noteType.css],
     extraAssetIds: frontAudioExtracted.audio
-      .map((cue) => cue.mediaAssetId)
+      .map((cue) => (cue.kind === "sound" ? cue.mediaAssetId : null))
       .filter((id): id is string => id !== null),
   });
 
-  // Prepare FrontSide for back: already has front [sound:] stripped so front audio never replays,
-  // and strips any front type-in <input> box so back shows only the diff.
+  // Prepare FrontSide for back: already has front [sound:] and [anki:tts] extracted so front audio
+  // and TTS never replay on Back, and strips front type-in <input> + front replay buttons.
   const frontSideForBack = stripTypeInputFromFrontSide(frontAudioExtracted.html);
 
   // Render Back
   const backAst = parseTemplate(template.backTemplate);
   const backCtx: RenderContext = {
     side: "back",
+    activeClozeOrdinal,
+    activeImageOcclusionGroupId,
     fields: note.fields,
     fieldKindsByLowerName,
     specialFields,
@@ -274,7 +465,9 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
   };
 
   const rawBackHtml = renderTemplateNodes(backAst, backCtx);
-  const backAudioExtracted = extractAudioCues(rawBackHtml);
+  const backAudioExtracted = extractAudioCues(rawBackHtml, {
+    mediaMimeTypes: input.mediaMimeTypes,
+  });
   const typeInSpec = backCtx.typeInSpec;
 
   const backHtml = typeInSpec
@@ -288,7 +481,7 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
     htmlSnippets: [backHtml],
     cssSnippets: [noteType.css],
     extraAssetIds: backAudioExtracted.audio
-      .map((cue) => cue.mediaAssetId)
+      .map((cue) => (cue.kind === "sound" ? cue.mediaAssetId : null))
       .filter((id): id is string => id !== null),
   });
 
@@ -296,15 +489,15 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
     htmlSnippets: [rawFrontHtml, rawBackHtml],
     cssSnippets: [noteType.css],
     extraAssetIds: [
-      ...frontAudioExtracted.audio.map((c) => c.mediaAssetId),
-      ...backAudioExtracted.audio.map((c) => c.mediaAssetId),
+      ...frontAudioExtracted.audio.map((c) => (c.kind === "sound" ? c.mediaAssetId : null)),
+      ...backAudioExtracted.audio.map((c) => (c.kind === "sound" ? c.mediaAssetId : null)),
     ].filter((id): id is string => id !== null),
   });
 
   return {
     generationKey,
     noteTypeKind: noteType.kind,
-    templateName: template.name,
+    templateName,
     seed: input.seed ?? `${generationKey}:0`,
     css: noteType.css,
     front: {

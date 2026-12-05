@@ -12,7 +12,7 @@ import {
 import {
   checkCollectionNoteDuplicate,
   createCollectionDeck,
-  createCollectionStandardNote,
+  createCollectionNote,
   getUserCollectionOverview,
   moveCollectionDeck,
   renameCollectionDeck,
@@ -145,7 +145,7 @@ describe("collection-service", () => {
     expect(deckRes.ok).toBe(true);
 
     // 1. Basic -> 1 card, sanitizes disallowed HTML (<script>, onerror, <iframe>)
-    const basicRes = await createCollectionStandardNote(db, "u1", {
+    const basicRes = await createCollectionNote(db, "u1", {
       noteTypeId: seeded.standardNoteTypeIds.basic,
       deckId: "deck-study",
       fields: {
@@ -174,7 +174,7 @@ describe("collection-service", () => {
     expect(dupCheck.data.matchingCount).toBe(1);
 
     // Advisory duplicate warning MUST NOT block saving a second Note with the same Front
-    const duplicateSave = await createCollectionStandardNote(db, "u1", {
+    const duplicateSave = await createCollectionNote(db, "u1", {
       noteTypeId: seeded.standardNoteTypeIds.basic,
       deckId: "deck-study",
       fields: { Front: "Capital of Japan", Back: "Tokyo (duplicate note)" },
@@ -186,7 +186,7 @@ describe("collection-service", () => {
     expect(duplicateSave.data.generatedCards).toHaveLength(1);
 
     // 2. Basic (and reversed card) -> 2 cards
-    const reversedRes = await createCollectionStandardNote(db, "u1", {
+    const reversedRes = await createCollectionNote(db, "u1", {
       noteTypeId: seeded.standardNoteTypeIds.basic_reversed,
       deckId: "deck-study",
       fields: { Front: "犬", Back: "dog" },
@@ -197,7 +197,7 @@ describe("collection-service", () => {
     expect(reversedRes.data.generatedCards).toHaveLength(2);
 
     // 3. Basic (optional reversed card) -> 1 card without Add Reverse, 2 cards with Add Reverse
-    const optOneRes = await createCollectionStandardNote(db, "u1", {
+    const optOneRes = await createCollectionNote(db, "u1", {
       noteTypeId: seeded.standardNoteTypeIds.basic_optional_reversed,
       deckId: "deck-study",
       fields: { Front: "猫", Back: "cat", "Add Reverse": "" },
@@ -207,7 +207,7 @@ describe("collection-service", () => {
     if (!optOneRes.ok) throw new Error(optOneRes.error);
     expect(optOneRes.data.generatedCards).toHaveLength(1);
 
-    const optTwoRes = await createCollectionStandardNote(db, "u1", {
+    const optTwoRes = await createCollectionNote(db, "u1", {
       noteTypeId: seeded.standardNoteTypeIds.basic_optional_reversed,
       deckId: "deck-study",
       fields: { Front: "鳥", Back: "bird", "Add Reverse": "y" },
@@ -218,7 +218,7 @@ describe("collection-service", () => {
     expect(optTwoRes.data.generatedCards).toHaveLength(2);
 
     // 4. Basic (type in the answer) -> 1 card
-    const typeInRes = await createCollectionStandardNote(db, "u1", {
+    const typeInRes = await createCollectionNote(db, "u1", {
       noteTypeId: seeded.standardNoteTypeIds.basic_type_in,
       deckId: "deck-study",
       fields: { Front: "Capital of France", Back: "Paris" },
@@ -229,7 +229,7 @@ describe("collection-service", () => {
     expect(typeInRes.data.generatedCards).toHaveLength(1);
 
     // 5. Zero-Card creation MUST be blocked (empty Front or script-only Front that sanitizes to empty)
-    const zeroCardRes = await createCollectionStandardNote(db, "u1", {
+    const zeroCardRes = await createCollectionNote(db, "u1", {
       noteTypeId: seeded.standardNoteTypeIds.basic,
       deckId: "deck-study",
       fields: { Front: "<script>alert(1)</script>", Back: "Answer only" },
@@ -264,7 +264,7 @@ describe("collection-service", () => {
     expect(disabledOverview.error).toBe("Active User required.");
 
     // User B cannot create a Note targeting User A's Deck or Note Type
-    const crossUserNote = await createCollectionStandardNote(db, "user-b", {
+    const crossUserNote = await createCollectionNote(db, "user-b", {
       noteTypeId: seedA.standardNoteTypeIds.basic,
       deckId: seedA.defaultDeckId,
       fields: { Front: "Sneaky", Back: "Note" },
@@ -273,5 +273,145 @@ describe("collection-service", () => {
     expect(crossUserNote.ok).toBe(false);
     if (crossUserNote.ok) throw new Error("expected not found");
     expect(crossUserNote.status).toBe(404);
+  });
+
+  it("backfills Cloze on existing M2 Collections on access and enforces Cloze Note creation invariants", async () => {
+    const db = setupDb();
+    const seeded = insertUser(db, "u-m2", "m2@example.com");
+
+    // Simulate an existing M2 Collection lacking the Cloze & Image Occlusion built-in Note Types
+    db.sqlite.query("DELETE FROM note_types WHERE id = ?").run(seeded.clozeNoteTypeId);
+    db.sqlite.query("DELETE FROM note_types WHERE id = ?").run(seeded.imageOcclusionNoteTypeId);
+
+    const overviewBefore = getUserCollectionOverview(db, "u-m2");
+    expect(overviewBefore.ok).toBe(true);
+    if (!overviewBefore.ok) throw new Error(overviewBefore.error);
+    expect(overviewBefore.data.noteTypes).toHaveLength(6);
+    const clozeNt = overviewBefore.data.noteTypes.find((nt) => nt.builtInKind === "cloze");
+    expect(clozeNt).toBeDefined();
+    if (!clozeNt) throw new Error("Expected backfilled Cloze Note Type");
+    const ioNt = overviewBefore.data.noteTypes.find((nt) => nt.builtInKind === "image_occlusion");
+    expect(ioNt).toBeDefined();
+    if (!ioNt) throw new Error("Expected backfilled Image Occlusion Note Type");
+
+    // Zero-cloze Note creation is rejected (422)
+    const zeroCloze = await createCollectionNote(db, "u-m2", {
+      noteTypeId: clozeNt.id,
+      deckId: seeded.defaultDeckId,
+      fields: { Text: "No clozes here", "Back Extra": "" },
+      tags: [],
+    });
+    expect(zeroCloze.ok).toBe(false);
+    if (zeroCloze.ok) throw new Error("Expected zero-cloze rejection");
+    expect(zeroCloze.status).toBe(422);
+    expect(zeroCloze.code).toBe("INVARIANT_VIOLATION");
+
+    // Multi-ordinal nested Cloze Note creates one Card per active ordinal with stable generation keys
+    const clozeRes = await createCollectionNote(db, "u-m2", {
+      noteTypeId: clozeNt.id,
+      deckId: seeded.defaultDeckId,
+      fields: {
+        Text: "{{c1::The {{c2::mitochondria::organelle}} produces {{c1,3::ATP}}::cell energy}}<script>xss()</script>",
+        "Back Extra": "<b>Biology</b>",
+      },
+      tags: ["science::bio"],
+    });
+    expect(clozeRes.ok).toBe(true);
+    if (!clozeRes.ok) throw new Error(clozeRes.error);
+    expect(clozeRes.data.sanitizedFields.Text).not.toContain("<script");
+    expect(clozeRes.data.generatedCards.map((c) => c.generationKey)).toEqual(["c1", "c2", "c3"]);
+    expect(clozeRes.data.generatedCards.map((c) => c.templateName)).toEqual([
+      "Cloze 1",
+      "Cloze 2",
+      "Cloze 3",
+    ]);
+
+    // Image Occlusion zero-shapes and malformed coordinates are rejected (422)
+    const zeroIo = await createCollectionNote(db, "u-m2", {
+      noteTypeId: ioNt.id,
+      deckId: seeded.defaultDeckId,
+      fields: {
+        Occlusion: JSON.stringify({
+          imageAssetId: "img-a",
+          naturalWidth: 800,
+          naturalHeight: 600,
+          revealMode: "hide-all-guess-one",
+          shapes: [],
+        }),
+        Header: "Empty diagram",
+      },
+      tags: [],
+    });
+    expect(zeroIo.ok).toBe(false);
+    if (!zeroIo.ok) {
+      expect(zeroIo.status).toBe(422);
+      expect(zeroIo.code).toBe("INVARIANT_VIOLATION");
+    }
+
+    const badIo = await createCollectionNote(db, "u-m2", {
+      noteTypeId: ioNt.id,
+      deckId: seeded.defaultDeckId,
+      fields: {
+        Occlusion: JSON.stringify({
+          imageAssetId: "img-a",
+          naturalWidth: 800,
+          naturalHeight: 600,
+          revealMode: "hide-all-guess-one",
+          shapes: [
+            { id: "s1", groupId: "g1", kind: "rect", x: 0.9, y: 0.1, width: 0.25, height: 0.2 },
+          ],
+        }),
+      },
+      tags: [],
+    });
+    expect(badIo.ok).toBe(false);
+    if (!badIo.ok) {
+      expect(badIo.status).toBe(422);
+      expect(badIo.code).toBe("INVARIANT_VIOLATION");
+    }
+
+    // Valid Image Occlusion Note with 3 shapes across 2 Occlusion Groups creates 2 Cards
+    const ioRes = await createCollectionNote(db, "u-m2", {
+      noteTypeId: ioNt.id,
+      deckId: seeded.defaultDeckId,
+      fields: {
+        Occlusion: JSON.stringify({
+          imageAssetId: "img-a",
+          naturalWidth: 800,
+          naturalHeight: 600,
+          revealMode: "hide-all-guess-one",
+          shapes: [
+            {
+              id: "s1",
+              groupId: "grp-1",
+              kind: "rect",
+              x: 0.1,
+              y: 0.1,
+              width: 0.2,
+              height: 0.2,
+              label: "Aorta",
+            },
+            { id: "s2", groupId: "grp-1", kind: "ellipse", cx: 0.5, cy: 0.5, rx: 0.1, ry: 0.1 },
+            {
+              id: "s3",
+              groupId: "grp-2",
+              kind: "polygon",
+              points: [
+                { x: 0.7, y: 0.7 },
+                { x: 0.9, y: 0.7 },
+                { x: 0.8, y: 0.9 },
+              ],
+            },
+          ],
+        }),
+        Header: "<b>Heart Anatomy</b><script>bad()</script>",
+        "Back Extra": "Great vessels",
+      },
+      tags: ["anatomy"],
+    });
+    expect(ioRes.ok).toBe(true);
+    if (!ioRes.ok) throw new Error(ioRes.error);
+    expect(ioRes.data.sanitizedFields.Header).not.toContain("<script");
+    expect(ioRes.data.generatedCards.map((c) => c.generationKey)).toEqual(["grp-1", "grp-2"]);
   });
 });

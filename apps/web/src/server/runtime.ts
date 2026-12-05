@@ -13,14 +13,22 @@ import type { Collection, DomainCommandEnvelope, DomainCommandResult } from "@op
 import { listInstanceUsers, setInstanceUserDisabled, setInstanceUserRole } from "./admin-users";
 import { type AuthService, createAuthService } from "./auth";
 import { enforceAndRecordInstanceAuthLock } from "./auth-lock";
+import {
+  type CleanupTickSummary,
+  type InstanceCleanupScheduler,
+  startInstanceCleanupScheduler,
+} from "./cleanup-scheduler";
 import { isUserActive } from "./collection-access";
 import {
   checkCollectionNoteDuplicate,
   createCollectionDeck,
-  createCollectionStandardNote,
+  createCollectionNote,
   getUserCollectionOverview,
+  getUserNoteDetail,
   moveCollectionDeck,
   renameCollectionDeck,
+  updateCollectionNote,
+  updateCollectionPreferences,
 } from "./collection-service";
 import { type InstanceConfig, loadInstanceConfig } from "./config";
 import {
@@ -29,6 +37,12 @@ import {
   signCollectionMediaAssets,
   uploadCollectionMediaAsset,
 } from "./media-service";
+import {
+  createCollectionNoteType,
+  deleteCollectionNoteType,
+  getUserNoteTypesOverview,
+  updateCollectionNoteType,
+} from "./note-type-service";
 import {
   type ActiveSessionInfo,
   type AdminListInvitationsResult,
@@ -43,19 +57,29 @@ import {
   type CreateDeckRequest,
   type CreateInvitationInput,
   type CreateInvitationResult,
+  type CreateNoteTypeRequest,
   type CreateStandardNoteData,
   type CreateStandardNoteRequest,
   type DeleteMediaAssetRequest,
+  type DeleteNoteTypeRequest,
+  type EmptyTrashRequest,
   type GetStudySessionOptions,
   type InstanceRuntimeHandle,
   type InvitationPreview,
   type MoveDeckRequest,
+  type NoteDetailData,
   type NoteDuplicateCheckResult,
+  type NoteTypesOverviewData,
+  type PurgeTrashItemsRequest,
   type RateStudyCardData,
   type RateStudyCardRequest,
   type ReadinessResult,
   type RedeemInvitationInput,
   type RenameDeckRequest,
+  type RestoreCardRequest,
+  type RestoreDeckRequest,
+  type RestoreNoteRequest,
+  type RestoreTrashItemsRequest,
   type RevealStudyCardData,
   type RevealStudyCardRequest,
   type RuntimeUserRole,
@@ -66,8 +90,15 @@ import {
   type StudyCardActionRequest,
   type StudyCardInfoData,
   type StudySessionData,
+  type TrashCardRequest,
+  type TrashDeckRequest,
+  type TrashNoteRequest,
+  type TrashOverviewData,
   type UndoStudyActionData,
   type UndoStudyActionRequest,
+  type UpdateCollectionPreferencesRequest,
+  type UpdateNoteRequest,
+  type UpdateNoteTypeRequest,
   type UploadMediaAssetData,
   type UploadMediaAssetRequest,
 } from "./runtime-registry";
@@ -80,6 +111,18 @@ import {
   revealStudyCard,
   undoStudyAction,
 } from "./study-service";
+import {
+  emptyCollectionTrash,
+  getUserCollectionTrash,
+  purgeCollectionTrashItems,
+  restoreCollectionCard,
+  restoreCollectionDeck,
+  restoreCollectionNote,
+  restoreCollectionTrashItems,
+  trashCollectionCard,
+  trashCollectionDeck,
+  trashCollectionNote,
+} from "./trash-service";
 
 type RuntimeState =
   | { readonly status: "starting" | "failed" | "closed" }
@@ -89,10 +132,12 @@ type RuntimeState =
       readonly database: OpenStudyDatabase;
       readonly manifest: MigrationManifest;
       readonly authService: AuthService;
+      readonly cleanupScheduler: InstanceCleanupScheduler;
     };
 
 export interface CreateInstanceRuntimeOptions {
   readonly sendMail?: MailSender;
+  readonly cleanupTickIntervalMs?: number;
 }
 
 export interface BootstrapOptions {
@@ -106,6 +151,7 @@ export interface BootstrapResult {
 
 export interface InstanceRuntime extends InstanceRuntimeHandle {
   bootstrap(env?: Record<string, string | undefined>, options?: BootstrapOptions): BootstrapResult;
+  runScheduledCleanupTick(now?: number): CleanupTickSummary | null;
   close(): void;
 }
 
@@ -125,6 +171,7 @@ export function createInstanceRuntime(
       options?: BootstrapOptions,
     ): BootstrapResult {
       if (state.status === "ready") {
+        state.cleanupScheduler.stop();
         state.database.close();
       }
       state = { status: "starting" };
@@ -149,12 +196,17 @@ export function createInstanceRuntime(
           sendMail: runtimeOptions?.sendMail,
         });
 
+        const cleanupScheduler = startInstanceCleanupScheduler(database, {
+          tickIntervalMs: runtimeOptions?.cleanupTickIntervalMs,
+        });
+
         state = {
           status: "ready",
           config,
           database,
           manifest,
           authService,
+          cleanupScheduler,
         };
 
         return { config, migrationsApplied };
@@ -165,6 +217,13 @@ export function createInstanceRuntime(
         state = { status: "failed" };
         throw error;
       }
+    },
+
+    runScheduledCleanupTick(now?: number): CleanupTickSummary | null {
+      if (state.status !== "ready") {
+        return null;
+      }
+      return state.cleanupScheduler.runTick(now);
     },
 
     checkReadiness(): ReadinessResult {
@@ -355,6 +414,240 @@ export function createInstanceRuntime(
       return moveCollectionDeck(state.database, userId, input);
     },
 
+    trashDeck(
+      userId: string,
+      input: TrashDeckRequest,
+    ): CollectionMutationResult<{ readonly deckId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return trashCollectionDeck(state.database, userId, input);
+    },
+
+    restoreDeck(
+      userId: string,
+      input: RestoreDeckRequest,
+    ): CollectionMutationResult<{ readonly deckId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return restoreCollectionDeck(state.database, userId, input);
+    },
+
+    getNoteDetail(userId: string, noteId: string): CollectionQueryResult<NoteDetailData> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return getUserNoteDetail(state.database, userId, noteId);
+    },
+
+    updateNote(
+      userId: string,
+      input: UpdateNoteRequest,
+    ): CollectionMutationResult<{ readonly noteId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return updateCollectionNote(state.database, userId, input);
+    },
+
+    trashNote(
+      userId: string,
+      input: TrashNoteRequest,
+    ): CollectionMutationResult<{ readonly noteId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return trashCollectionNote(state.database, userId, input);
+    },
+
+    restoreNote(
+      userId: string,
+      input: RestoreNoteRequest,
+    ): CollectionMutationResult<{ readonly noteId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return restoreCollectionNote(state.database, userId, input);
+    },
+
+    trashCard(
+      userId: string,
+      input: TrashCardRequest,
+    ): CollectionMutationResult<{ readonly cardId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return trashCollectionCard(state.database, userId, input);
+    },
+
+    restoreCard(
+      userId: string,
+      input: RestoreCardRequest,
+    ): CollectionMutationResult<{ readonly cardId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return restoreCollectionCard(state.database, userId, input);
+    },
+
+    getNoteTypesOverview(
+      userId: string,
+      now?: number,
+    ): CollectionQueryResult<NoteTypesOverviewData> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return getUserNoteTypesOverview(state.database, state.config, userId, now);
+    },
+
+    createNoteType(
+      userId: string,
+      input: CreateNoteTypeRequest,
+    ): CollectionMutationResult<{ readonly noteTypeId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return createCollectionNoteType(state.database, userId, input);
+    },
+
+    updateNoteType(
+      userId: string,
+      input: UpdateNoteTypeRequest,
+    ): CollectionMutationResult<{ readonly noteTypeId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return updateCollectionNoteType(state.database, userId, input);
+    },
+
+    deleteNoteType(
+      userId: string,
+      input: DeleteNoteTypeRequest,
+    ): CollectionMutationResult<{ readonly noteTypeId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return deleteCollectionNoteType(state.database, userId, input);
+    },
+
+    getCollectionTrash(userId: string, now?: number): CollectionQueryResult<TrashOverviewData> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return getUserCollectionTrash(state.database, userId, now);
+    },
+
+    restoreTrashItems(
+      userId: string,
+      input: RestoreTrashItemsRequest,
+    ): CollectionMutationResult<{ readonly restoredIds: readonly string[] }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return restoreCollectionTrashItems(state.database, userId, input);
+    },
+
+    purgeTrashItems(
+      userId: string,
+      input: PurgeTrashItemsRequest,
+    ): CollectionMutationResult<{ readonly purgedIds: readonly string[] }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return purgeCollectionTrashItems(state.database, userId, input);
+    },
+
+    emptyTrash(
+      userId: string,
+      input?: EmptyTrashRequest,
+    ): CollectionMutationResult<{ readonly purgedIds: readonly string[] }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return emptyCollectionTrash(state.database, userId, input);
+    },
+
+    updateCollectionPreferences(
+      userId: string,
+      input: UpdateCollectionPreferencesRequest,
+    ): CollectionMutationResult<{ readonly collection: Collection }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return updateCollectionPreferences(state.database, userId, input);
+    },
+
     checkNoteDuplicate(
       userId: string,
       input: CheckNoteDuplicateRequest,
@@ -377,7 +670,7 @@ export function createInstanceRuntime(
           error: "Instance not ready",
         };
       }
-      return createCollectionStandardNote(state.database, userId, input);
+      return createCollectionNote(state.database, userId, input);
     },
 
     executeCollectionCommand(userId: string, envelope: DomainCommandEnvelope): DomainCommandResult {
@@ -549,6 +842,7 @@ export function createInstanceRuntime(
 
     close(): void {
       if (state.status === "ready") {
+        state.cleanupScheduler.stop();
         state.database.close();
       }
       state = { status: "closed" };

@@ -9,7 +9,15 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
   | "deck_preset.delete"
 > = {
   "collection.update_preferences"({ connection, collectionId, now }, payload) {
-    const updates: { timezone?: string; dayRolloverHour?: number; updatedAt: number } = {
+    const updates: {
+      timezone?: string;
+      dayRolloverHour?: number;
+      trashRetentionDays?: number;
+      unusedMediaCleanupEnabled?: boolean;
+      unusedMediaCleanupHour?: number;
+      unusedMediaGraceHours?: number;
+      updatedAt: number;
+    } = {
       updatedAt: now,
     };
     if (payload.timezone !== undefined) {
@@ -17,6 +25,18 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
     }
     if (payload.dayRolloverHour !== undefined) {
       updates.dayRolloverHour = payload.dayRolloverHour;
+    }
+    if (payload.trashRetentionDays !== undefined) {
+      updates.trashRetentionDays = payload.trashRetentionDays;
+    }
+    if (payload.unusedMediaCleanupEnabled !== undefined) {
+      updates.unusedMediaCleanupEnabled = payload.unusedMediaCleanupEnabled;
+    }
+    if (payload.unusedMediaCleanupHour !== undefined) {
+      updates.unusedMediaCleanupHour = payload.unusedMediaCleanupHour;
+    }
+    if (payload.unusedMediaGraceHours !== undefined) {
+      updates.unusedMediaGraceHours = payload.unusedMediaGraceHours;
     }
     connection.db.update(collections).set(updates).where(eq(collections.id, collectionId)).run();
     return [collectionId];

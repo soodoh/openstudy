@@ -1,17 +1,26 @@
 import { describe, expect, test } from "bun:test";
 import {
+  BUILTIN_NOTE_TYPES,
+  CLOZE_BUILTIN_NOTE_TYPE,
   createInitialSchedulingState,
+  DEFAULT_CLEANUP_PREFERENCES,
+  DEFAULT_CLOZE_CARD_CSS,
   DEFAULT_DAY_ROLLOVER_HOUR,
   DEFAULT_DECK_NAME,
   DEFAULT_DECK_PRESET_CONFIG,
   DEFAULT_DECK_PRESET_NAME,
   DEFAULT_TIMEZONE,
+  DEFAULT_TRASH_RETENTION_DAYS,
+  DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED,
+  DEFAULT_UNUSED_MEDIA_CLEANUP_HOUR,
+  DEFAULT_UNUSED_MEDIA_GRACE_HOURS,
   DOMAIN_COMMAND_SCHEMA_VERSION,
   FSRS_6_DEFAULT_WEIGHTS,
   isValidIanaTimezone,
   isValidStudyDay,
   STANDARD_BUILTIN_NOTE_TYPES,
   validateAttemptInput,
+  validateCleanupPreferences,
   validateCollectionPreferences,
   validateDeckOverrides,
   validateDeckPresetConfig,
@@ -92,6 +101,50 @@ describe("@openstudy/domain defaults & built-in Standard Note Types", () => {
     const typeIn = STANDARD_BUILTIN_NOTE_TYPES.find((nt) => nt.builtInKind === "basic_type_in");
     expect(typeIn?.cardTemplates[0]?.frontTemplate).toContain("{{type:Back}}");
     expect(typeIn?.cardTemplates[0]?.backTemplate).toContain("{{type:Back}}");
+  });
+
+  test("defines the canonical Cloze built-in Note Type and includes it in BUILTIN_NOTE_TYPES", () => {
+    expect(CLOZE_BUILTIN_NOTE_TYPE.name).toBe("Cloze");
+    expect(CLOZE_BUILTIN_NOTE_TYPE.kind).toBe("cloze");
+    expect(CLOZE_BUILTIN_NOTE_TYPE.builtInKind).toBe("cloze");
+    expect(CLOZE_BUILTIN_NOTE_TYPE.css).toBe(DEFAULT_CLOZE_CARD_CSS);
+    expect(CLOZE_BUILTIN_NOTE_TYPE.css).toContain(".cloze");
+    expect(CLOZE_BUILTIN_NOTE_TYPE.fields).toEqual([
+      { name: "Text", kind: "cloze_text", sticky: false, rtl: false, isSortField: true },
+      { name: "Back Extra", kind: "rich_text", sticky: false, rtl: false },
+    ]);
+    expect(CLOZE_BUILTIN_NOTE_TYPE.cardTemplates).toHaveLength(1);
+    expect(CLOZE_BUILTIN_NOTE_TYPE.cardTemplates[0]?.frontTemplate).toContain("{{cloze:Text}}");
+    expect(CLOZE_BUILTIN_NOTE_TYPE.cardTemplates[0]?.backTemplate).toContain("{{cloze:Text}}");
+    expect(CLOZE_BUILTIN_NOTE_TYPE.cardTemplates[0]?.backTemplate).toContain("{{Back Extra}}");
+
+    const validated = validateNoteTypeInput({
+      name: CLOZE_BUILTIN_NOTE_TYPE.name,
+      kind: CLOZE_BUILTIN_NOTE_TYPE.kind,
+      builtInKind: CLOZE_BUILTIN_NOTE_TYPE.builtInKind,
+      css: CLOZE_BUILTIN_NOTE_TYPE.css,
+      fields: CLOZE_BUILTIN_NOTE_TYPE.fields.map((field, index) => ({
+        id: `fld-${index}`,
+        ordinal: index,
+        ...field,
+      })),
+      cardTemplates: CLOZE_BUILTIN_NOTE_TYPE.cardTemplates.map((tpl, index) => ({
+        id: `tpl-${index}`,
+        ordinal: index,
+        deckOverrideId: null,
+        ...tpl,
+      })),
+    });
+    expect(validated.ok).toBe(true);
+
+    expect(BUILTIN_NOTE_TYPES.map((nt) => nt.builtInKind)).toEqual([
+      "basic",
+      "basic_reversed",
+      "basic_optional_reversed",
+      "basic_type_in",
+      "cloze",
+      "image_occlusion",
+    ]);
   });
 });
 
@@ -504,5 +557,263 @@ describe("@openstudy/domain validators", () => {
         { path: "command.type", message: "Unknown domain command type." },
       ]);
     }
+  });
+
+  test("validates cleanup preferences defaults and Trash/Orphan/NoteTypeDelete commands", () => {
+    expect(DEFAULT_TRASH_RETENTION_DAYS).toBe(30);
+    expect(DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED).toBe(true);
+    expect(DEFAULT_UNUSED_MEDIA_CLEANUP_HOUR).toBe(0);
+    expect(DEFAULT_UNUSED_MEDIA_GRACE_HOURS).toBe(24);
+    expect(DEFAULT_CLEANUP_PREFERENCES).toEqual({
+      trashRetentionDays: 30,
+      unusedMediaCleanupEnabled: true,
+      unusedMediaCleanupHour: 0,
+      unusedMediaGraceHours: 24,
+    });
+
+    expect(validateCleanupPreferences(DEFAULT_CLEANUP_PREFERENCES).ok).toBe(true);
+    expect(
+      validateCleanupPreferences({
+        ...DEFAULT_CLEANUP_PREFERENCES,
+        trashRetentionDays: 0,
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateCleanupPreferences({
+        ...DEFAULT_CLEANUP_PREFERENCES,
+        unusedMediaCleanupHour: 24,
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateCleanupPreferences({
+        ...DEFAULT_CLEANUP_PREFERENCES,
+        unusedMediaGraceHours: 0,
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-clean-prefs",
+        collectionId: "col-1",
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            trashRetentionDays: 14,
+            unusedMediaCleanupEnabled: false,
+            unusedMediaCleanupHour: 3,
+            unusedMediaGraceHours: 48,
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-note-update-confirm",
+        collectionId: "col-1",
+        command: {
+          type: "note.update",
+          payload: {
+            id: "note-1",
+            fields: { Front: "Q" },
+            confirmOrphanCards: true,
+            defaultDeckId: "deck-1",
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-card-trash",
+        collectionId: "col-1",
+        command: { type: "card.trash", payload: { id: "card-1" } },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-card-restore",
+        collectionId: "col-1",
+        command: {
+          type: "card.restore",
+          payload: { id: "card-1", targetDeckId: "deck-2" },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-note-restore-target",
+        collectionId: "col-1",
+        command: {
+          type: "note.restore",
+          payload: { id: "note-1", targetDeckId: "deck-2" },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-nt-delete",
+        collectionId: "col-1",
+        command: { type: "note_type.delete", payload: { id: "nt-1" } },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-purge-empty",
+        collectionId: "col-1",
+        command: { type: "trash.purge_items", payload: {} },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-purge-valid",
+        collectionId: "col-1",
+        command: {
+          type: "trash.purge_items",
+          payload: { noteIds: ["note-1"], cardIds: ["card-1"], deckIds: ["deck-1"] },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-empty-trash",
+        collectionId: "col-1",
+        command: {
+          type: "trash.empty",
+          payload: { olderThanOrEqualTo: 1_750_000_000_000 },
+        },
+      }).ok,
+    ).toBe(true);
+  });
+
+  test("validates note_type.update fields, cardTemplates, css, and confirmOrphanCards", () => {
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-nt-update-valid",
+        collectionId: "col-1",
+        command: {
+          type: "note_type.update",
+          payload: {
+            id: "nt-1",
+            name: "Updated Basic",
+            css: ".card { color: red; }",
+            fields: [
+              {
+                id: "f-1",
+                name: "Front",
+                kind: "rich_text",
+                ordinal: 0,
+                sticky: false,
+                rtl: false,
+                isSortField: true,
+              },
+              { id: "f-2", name: "Back", kind: "rich_text", ordinal: 1, sticky: false, rtl: false },
+            ],
+            cardTemplates: [
+              {
+                id: "tpl-1",
+                name: "Card 1",
+                ordinal: 0,
+                frontTemplate: "{{Front}}",
+                backTemplate: "{{FrontSide}}<hr id=answer>{{Back}}",
+                deckOverrideId: null,
+              },
+            ],
+            confirmOrphanCards: true,
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    // Rejects empty fields array
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-nt-update-empty-fields",
+        collectionId: "col-1",
+        command: {
+          type: "note_type.update",
+          payload: { id: "nt-1", fields: [] },
+        },
+      }).ok,
+    ).toBe(false);
+
+    // Rejects duplicate field names (case-insensitive)
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-nt-update-dup-fields",
+        collectionId: "col-1",
+        command: {
+          type: "note_type.update",
+          payload: {
+            id: "nt-1",
+            fields: [
+              {
+                id: "f-1",
+                name: "Front",
+                kind: "rich_text",
+                ordinal: 0,
+                sticky: false,
+                rtl: false,
+              },
+              {
+                id: "f-2",
+                name: "front",
+                kind: "plain_text",
+                ordinal: 1,
+                sticky: false,
+                rtl: false,
+              },
+            ],
+          },
+        },
+      }).ok,
+    ).toBe(false);
+
+    // Rejects empty cardTemplates array
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-nt-update-empty-tpls",
+        collectionId: "col-1",
+        command: {
+          type: "note_type.update",
+          payload: { id: "nt-1", cardTemplates: [] },
+        },
+      }).ok,
+    ).toBe(false);
+
+    // Rejects non-boolean confirmOrphanCards
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-nt-update-bad-confirm",
+        collectionId: "col-1",
+        command: {
+          type: "note_type.update",
+          payload: {
+            id: "nt-1",
+            confirmOrphanCards: "yes" as unknown as boolean,
+          },
+        },
+      }).ok,
+    ).toBe(false);
   });
 });

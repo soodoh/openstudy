@@ -1,46 +1,7 @@
 import { normalizeDeckSegment, wouldCreateDeckCycle } from "@openstudy/domain";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { cards, deckPresets, decks, notes } from "../schema";
-import {
-  type CommandExecutionContext,
-  CommandExecutionError,
-  type CommandHandlerMap,
-} from "./shared";
-
-function collectDeckSubtreeIds(ctx: CommandExecutionContext, rootDeckId: string): string[] {
-  const { connection, collectionId } = ctx;
-  const allDecks = connection.db
-    .select({ id: decks.id, parentDeckId: decks.parentDeckId })
-    .from(decks)
-    .where(eq(decks.collectionId, collectionId))
-    .all();
-
-  const childrenByParent = new Map<string, string[]>();
-  for (const deck of allDecks) {
-    if (deck.parentDeckId) {
-      const list = childrenByParent.get(deck.parentDeckId);
-      if (list) {
-        list.push(deck.id);
-      } else {
-        childrenByParent.set(deck.parentDeckId, [deck.id]);
-      }
-    }
-  }
-
-  const visited = new Set<string>([rootDeckId]);
-  const queue = [rootDeckId];
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (!current) continue;
-    for (const childId of childrenByParent.get(current) ?? []) {
-      if (!visited.has(childId)) {
-        visited.add(childId);
-        queue.push(childId);
-      }
-    }
-  }
-  return [...visited];
-}
+import { CommandExecutionError, type CommandHandlerMap, collectDeckSubtreeIds } from "./shared";
 
 export const deckCommandHandlers: CommandHandlerMap<
   "deck.create" | "deck.rename" | "deck.move" | "deck.update" | "deck.trash" | "deck.restore"
@@ -268,7 +229,7 @@ export const deckCommandHandlers: CommandHandlerMap<
     if (affectedCards.length > 0) {
       connection.db
         .update(cards)
-        .set({ trashedAt: now, updatedAt: now })
+        .set({ trashedAt: now, trashReason: "deck", updatedAt: now })
         .where(
           and(
             eq(cards.collectionId, collectionId),
@@ -298,7 +259,13 @@ export const deckCommandHandlers: CommandHandlerMap<
           connection.db
             .update(notes)
             .set({ trashedAt: now, updatedAt: now })
-            .where(and(eq(notes.collectionId, collectionId), eq(notes.id, noteId)))
+            .where(
+              and(
+                eq(notes.collectionId, collectionId),
+                eq(notes.id, noteId),
+                isNull(notes.trashedAt),
+              ),
+            )
             .run();
         }
       }
@@ -346,6 +313,47 @@ export const deckCommandHandlers: CommandHandlerMap<
         .run();
     }
 
-    return subtreeIds;
+    // ADR-0005: restore Cards trashed because of this Deck subtree,
+    // without resurrecting already-orphaned ("orphan"), manually trashed ("manual"),
+    // or explicitly note-trashed ("note") Cards.
+    const restorableCards = connection.db
+      .select({ id: cards.id, noteId: cards.noteId })
+      .from(cards)
+      .where(
+        and(
+          eq(cards.collectionId, collectionId),
+          inArray(cards.deckId, subtreeIds),
+          isNotNull(cards.trashedAt),
+          eq(cards.trashReason, "deck"),
+        ),
+      )
+      .all();
+
+    const restoredIds = [...subtreeIds];
+    if (restorableCards.length > 0) {
+      const restorableCardIds = restorableCards.map((c) => c.id);
+      connection.db
+        .update(cards)
+        .set({ trashedAt: null, trashReason: null, updatedAt: now })
+        .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, restorableCardIds)))
+        .run();
+
+      const parentNoteIds = [...new Set(restorableCards.map((c) => c.noteId))];
+      connection.db
+        .update(notes)
+        .set({ trashedAt: null, updatedAt: now })
+        .where(
+          and(
+            eq(notes.collectionId, collectionId),
+            inArray(notes.id, parentNoteIds),
+            isNotNull(notes.trashedAt),
+          ),
+        )
+        .run();
+
+      restoredIds.push(...restorableCardIds);
+    }
+
+    return restoredIds;
   },
 };
