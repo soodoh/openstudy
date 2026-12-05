@@ -31,6 +31,7 @@ export interface AnkiImportReportEntry {
 export interface AnkiImportReport {
   readonly packageVersion: AnkiPackageVersion;
   readonly mode: AnkiImportMode;
+  readonly overwriteScheduling?: boolean;
   readonly entries: readonly AnkiImportReportEntry[];
 }
 

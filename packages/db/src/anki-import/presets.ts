@@ -56,6 +56,7 @@ export function planImportPresets(
       .all()
       .map(({ sourceKey, presetId }) => [sourceKey, presetId]),
   );
+  const configsById = new Map(local.map(({ id, config }) => [id, config]));
   const semanticsById = new Map<string, string>();
   const equivalentIds = new Map<string, string>();
   const names = new Set<string>();
@@ -101,6 +102,7 @@ export function planImportPresets(
       }
       names.add(nameKey(availableName));
       equivalentIds.set(semantics, presetId);
+      configsById.set(presetId, config);
       commands.push({
         type: "deck_preset.create",
         payload: { id: presetId, name: availableName, config },
@@ -119,5 +121,5 @@ export function planImportPresets(
     if (projection && previous !== presetId) bindings.push({ sourceKey, presetId });
     return presetId;
   }
-  return { commands, bindings, bind, hasSource: (id: number) => projections.has(id) };
+  return { commands, bindings, bind, hasSource: (id: number) => projections.has(id), configsById };
 }

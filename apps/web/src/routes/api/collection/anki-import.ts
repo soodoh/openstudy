@@ -29,12 +29,24 @@ export const Route = createFileRoute("/api/collection/anki-import")({
         if (mode !== "additive" && mode !== "skip_existing" && mode !== "copies") {
           return jsonNoStore({ error: "Choose a supported Import mode." }, 400);
         }
+        const overwriteScheduling = params.get("overwriteScheduling");
+        if (
+          overwriteScheduling !== null &&
+          overwriteScheduling !== "false" &&
+          (overwriteScheduling !== "true" || mode !== "additive")
+        ) {
+          return jsonNoStore(
+            { error: "Scheduling overwrite is only available for Additive merge." },
+            400,
+          );
+        }
         if (!request.body || !filename || filename.length > 512) {
           return jsonNoStore({ error: "An Anki archive upload is required." }, 400);
         }
         const result = await gate.runtime.stageAnkiImport(gate.session.user.id, {
           filename,
           mode,
+          overwriteScheduling: overwriteScheduling === "true",
           body: request.body,
         });
         return result.ok

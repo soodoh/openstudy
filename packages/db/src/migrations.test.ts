@@ -12,9 +12,11 @@ import {
   instanceMetadata,
   invitation,
   loadMigrationManifest,
+  loadReviewById,
   MigrationError,
   migrateDatabase,
   openDatabase,
+  reviews,
   runOfflineMigration,
   SchemaCompatibilityError,
   SUPPORTED_SCHEMA_VERSION,
@@ -121,7 +123,7 @@ describe("@openstudy/db migrations & schema compatibility", () => {
     }
   });
 
-  test("upgrades a populated v8 Collection with isolated Anki provenance and expiring Import sessions", () => {
+  test("upgrades a populated v8 Collection without losing native Review snapshots", () => {
     const legacyFolder = join(createTempDir(), "drizzle");
     cpSync(DEFAULT_MIGRATIONS_FOLDER, legacyFolder, { recursive: true });
     const journalPath = join(legacyFolder, "meta", "_journal.json");
@@ -147,10 +149,29 @@ describe("@openstudy/db migrations & schema compatibility", () => {
         .run();
       ensureUserCollectionSeeded(conn, "legacy-user", { now: 1000 });
       const prior = getCollectionByUserId(conn, "legacy-user");
-      expect(prior).not.toBeNull();
+      if (!prior) throw new Error("Expected legacy Collection");
+      conn.db
+        .insert(reviews)
+        .values({
+          id: "native-detached-review",
+          collectionId: prior.id,
+          reviewedAt: 1000,
+          studyDay: "1970-01-01",
+          kind: "review",
+          rating: 3,
+          durationMs: 200,
+          cardStateBefore: "review",
+          stateBeforeJson: JSON.stringify({ buriedSiblingIds: ["peer"], addedLeechTag: true }),
+        })
+        .run();
 
-      expect(migrateDatabase(conn).appliedCount).toBe(1);
+      expect(migrateDatabase(conn).appliedCount).toBe(SUPPORTED_SCHEMA_VERSION - 8);
       expect(getCollectionByUserId(conn, "legacy-user")).toEqual(prior);
+      expect(loadReviewById(conn, prior.id, "native-detached-review")).toMatchObject({
+        cardId: null,
+        rating: 3,
+        stateBefore: { buriedSiblingIds: ["peer"], addedLeechTag: true },
+      });
       const tables = conn.sqlite
         .query<{ name: string }, []>(
           "SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'anki_%' ORDER BY name",

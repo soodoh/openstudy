@@ -6,7 +6,6 @@ import {
   type CardTemplate,
   type CardTrashReason,
   type Collection,
-  createInitialSchedulingState,
   DEFAULT_DECK_PRESET_CONFIG,
   DEFAULT_FILTERED_DECK_CRAM_DELAYS,
   type Deck,
@@ -39,7 +38,8 @@ import type {
   reviews,
 } from "./schema";
 
-export function parseJsonSafe<T>(raw: string, fallback: T): T {
+export function parseJsonSafe<T>(raw: string | null, fallback: T): T {
+  if (raw === null) return fallback;
   try {
     return JSON.parse(raw) as T;
   } catch {
@@ -181,12 +181,6 @@ export function mapNoteTypeRow(
 }
 
 export function mapReviewRow(row: typeof reviews.$inferSelect): Review {
-  const fallbackSnapshot: ReviewStateBeforeSnapshot = {
-    scheduling: createInitialSchedulingState(0),
-    buriedSiblingIds: [],
-    addedLeechTag: false,
-  };
-
   return {
     id: row.id,
     collectionId: row.collectionId,
@@ -201,7 +195,7 @@ export function mapReviewRow(row: typeof reviews.$inferSelect): Review {
     scheduledDaysBefore: row.scheduledDaysBefore,
     elapsedDays: row.elapsedDays,
     undoneAt: row.undoneAt,
-    stateBefore: parseJsonSafe<ReviewStateBeforeSnapshot>(row.stateBeforeJson, fallbackSnapshot),
+    stateBefore: parseJsonSafe<ReviewStateBeforeSnapshot | null>(row.stateBeforeJson, null),
   };
 }
 

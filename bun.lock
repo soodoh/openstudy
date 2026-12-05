@@ -88,6 +88,7 @@
       "dependencies": {
         "@openstudy/card-runtime": "workspace:*",
         "@openstudy/domain": "workspace:*",
+        "@openstudy/scheduler": "workspace:*",
         "@resvg/resvg-wasm": "2.6.2",
         "image-size": "2.3.0",
         "saxes": "6.0.0",

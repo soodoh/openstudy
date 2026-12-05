@@ -16,8 +16,21 @@ export { mapAnkiFilteredDeck, resolveAnkiCardHomeDeck } from "./filtered-deck-im
 export { listAnkiImportArchiveFindings } from "./import-diagnostics";
 export type * from "./import-report";
 export { createAnkiMediaMapper } from "./media-import";
+export { type AnkiMemoryOutcome, migrateAnkiMemory } from "./memory-import";
 export { decodeNativeAnkiImageOcclusion } from "./native-image-occlusion";
-export { type AnkiSourceStudyDay, verifyAnkiSourceStudyDay } from "./source-study-day";
+export {
+  type AnkiImportedReview,
+  groupAnkiSourceReviews,
+  mapAnkiReviewHistory,
+} from "./review-import";
+export { mapAnkiCardSchedule } from "./scheduling-import";
+export {
+  type AnkiScheduleContext,
+  type AnkiSourceStudyDay,
+  resolveAnkiScheduleClock,
+  verifyAnkiSourceStudyDay,
+} from "./source-study-day";
+export type { AnkiRevlogEntry as AnkiSourceReview } from "./types";
 export * from "./types";
 
 export const ANKI_ARCHIVE_EXTENSIONS = [".apkg", ".colpkg"] as const;

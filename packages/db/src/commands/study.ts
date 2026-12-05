@@ -656,9 +656,16 @@ export const studyCommandHandlers: CommandHandlerMap<
       );
     }
 
+    if (reviewRow.stateBeforeJson === null) {
+      throw new CommandExecutionError(
+        "INVARIANT_VIOLATION",
+        `Review "${reviewId}" cannot be undone because it has no undo snapshot.`,
+      );
+    }
     let snapshot: ReviewStateBeforeSnapshot;
     try {
       snapshot = JSON.parse(reviewRow.stateBeforeJson) as ReviewStateBeforeSnapshot;
+      if (!snapshot?.scheduling) throw new Error("Missing Scheduling State");
     } catch {
       throw new CommandExecutionError(
         "INVARIANT_VIOLATION",
