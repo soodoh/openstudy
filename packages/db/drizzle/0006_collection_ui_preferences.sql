@@ -1,0 +1,1 @@
+ALTER TABLE `collections` ADD `ui_preferences_json` text DEFAULT '{}' NOT NULL;

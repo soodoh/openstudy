@@ -1,9 +1,22 @@
-import { normalizeDeckSegment, wouldCreateDeckCycle } from "@openstudy/domain";
+import {
+  type DeckOverrides,
+  type DeckPreset,
+  type ExamDeadline,
+  normalizeDeckSegment,
+  type StudyDay,
+  wouldCreateDeckCycle,
+} from "@openstudy/domain";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { cn } from "../lib/utils";
 import { type AppShellLinkProps, defaultAppShellRenderLink } from "./app-shell";
 import { Button } from "./button";
+import { DeckOverridesDialog } from "./deck-overrides-dialog";
+import type { DeckOverviewExamDeadlineStatus } from "./deck-overview-screen";
+import { ExamDeadlineDialog, type ExamDeadlineInheritedInfo } from "./exam-deadline-dialog";
 import {
+  BrowserIcon,
+  CalendarIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   MoreHorizontalIcon,
@@ -11,6 +24,12 @@ import {
   TrashIcon,
   XIcon,
 } from "./icons";
+import { type ShortcutBindingSpec, useShortcutBindings } from "./shortcut-provider";
+import {
+  formatCountdownLabel,
+  type UpcomingExamDeadlineItem,
+  UpcomingExamDeadlinesStrip,
+} from "./upcoming-exam-deadlines-strip";
 
 export interface DeckTreeItemCounts {
   readonly newCount: number;
@@ -27,16 +46,26 @@ export interface DeckTreeItem {
   readonly depth: number;
   readonly hasChildren: boolean;
   readonly isDefault?: boolean;
+  readonly presetId?: string;
+  readonly overrides?: DeckOverrides;
   readonly counts: DeckTreeItemCounts;
+  readonly buriedCount?: number;
+  readonly examDeadlineStatus?: DeckOverviewExamDeadlineStatus | null;
+  readonly inheritedExamDeadline?: ExamDeadlineInheritedInfo | null;
 }
 
 export interface DeckTreeProps {
   readonly decks: readonly DeckTreeItem[];
+  readonly presets?: readonly DeckPreset[];
+  readonly currentStudyDay?: StudyDay;
+  readonly upcomingExamDeadlines?: readonly UpcomingExamDeadlineItem[];
   readonly busy?: boolean;
   readonly errorMessage?: string | null;
   readonly statusMessage?: string | null;
   readonly onDismissStatus?: () => void;
   readonly onSelectDeck?: (deckId: string) => void;
+  readonly onOpenDeckOverview?: (deckId: string) => void;
+  readonly onOpenCustomStudy?: (deckId: string) => void;
   readonly onAddNote?: (deckId?: string) => void;
   readonly onCreateDeck?: (input: {
     readonly name: string;
@@ -49,6 +78,20 @@ export interface DeckTreeProps {
   readonly onMoveDeck?: (input: {
     readonly deckId: string;
     readonly parentDeckId: string | null;
+  }) => Promise<void> | void;
+  readonly onUpdateDeckOverrides?: (input: {
+    readonly deckId: string;
+    readonly presetId: string;
+    readonly overrides: DeckOverrides;
+  }) => Promise<void> | void;
+  readonly onUpdateExamDeadline?: (input: {
+    readonly deckId: string;
+    readonly examDeadline: ExamDeadline | null;
+  }) => Promise<void> | void;
+  readonly onUnburyDeck?: (input: { readonly deckId: string }) => Promise<void> | void;
+  readonly onApplyPresetToSubdecks?: (input: {
+    readonly deckId: string;
+    readonly presetId: string;
   }) => Promise<void> | void;
   readonly onTrashDeck?: (input: { readonly deckId: string }) => Promise<void> | void;
   readonly renderLink?: (props: AppShellLinkProps) => ReactNode;
@@ -65,20 +108,34 @@ const TOP_LEVEL_VALUE = "__top_level__";
 
 export function DeckTree({
   decks,
+  presets,
+  currentStudyDay = "1970-01-01",
+  upcomingExamDeadlines = [],
   busy = false,
   errorMessage,
   statusMessage,
   onDismissStatus,
   onSelectDeck,
+  onOpenDeckOverview,
+  onOpenCustomStudy,
   onAddNote,
   onCreateDeck,
   onRenameDeck,
   onMoveDeck,
+  onUpdateDeckOverrides,
+  onUpdateExamDeadline,
+  onUnburyDeck,
+  onApplyPresetToSubdecks,
   onTrashDeck,
   renderLink = defaultAppShellRenderLink,
 }: DeckTreeProps) {
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [searchQuery, setSearchQuery] = useState("");
+  const [focusedDeckId, setFocusedDeckId] = useState<string | null>(null);
+  const [selectedDeckIds, setSelectedDeckIds] = useState<ReadonlySet<string>>(() => new Set());
   const [openMenuDeckId, setOpenMenuDeckId] = useState<string | null>(null);
+  const [overridesDeckId, setOverridesDeckId] = useState<string | null>(null);
+  const [examDeadlineDeckId, setExamDeadlineDeckId] = useState<string | null>(null);
   const [modal, setModal] = useState<DeckModalState>({ kind: "closed" });
   const [nameInput, setNameInput] = useState("");
   const [parentSelectValue, setParentSelectValue] = useState<string>(TOP_LEVEL_VALUE);
@@ -86,10 +143,12 @@ export function DeckTree({
   const [submittingModal, setSubmittingModal] = useState(false);
 
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const modalDialogRef = useRef<HTMLDivElement | null>(null);
 
   const decksById = useMemo(() => new Map(decks.map((deck) => [deck.id, deck])), [decks]);
 
-  // Close open row actions menu on outside click or Escape
+  // Close open row actions menu on outside click (Escape is handled via central shortcut registry)
   useEffect(() => {
     if (!openMenuDeckId) {
       return;
@@ -99,37 +158,36 @@ export function DeckTree({
         setOpenMenuDeckId(null);
       }
     };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpenMenuDeckId(null);
-      }
-    };
     document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [openMenuDeckId]);
 
-  // Close modal on Escape
-  useEffect(() => {
-    if (modal.kind === "closed") {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !submittingModal) {
+  useModalFocusTrap({
+    open: modal.kind !== "closed",
+    containerRef: modalDialogRef,
+    onClose: () => {
+      if (!submittingModal) {
         setModal({ kind: "closed" });
         setModalError(null);
       }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [modal.kind, submittingModal]);
+    },
+  });
 
   const visibleDecks = useMemo(() => {
+    const trimmedFilter = searchQuery.trim().toLowerCase();
     const result: DeckTreeItem[] = [];
     for (const deck of decks) {
+      if (trimmedFilter.length > 0) {
+        if (
+          deck.name.toLowerCase().includes(trimmedFilter) ||
+          deck.path.toLowerCase().includes(trimmedFilter)
+        ) {
+          result.push(deck);
+        }
+        continue;
+      }
       let ancestorId = deck.parentDeckId;
       let hidden = false;
       const visited = new Set<string>([deck.id]);
@@ -149,7 +207,122 @@ export function DeckTree({
       }
     }
     return result;
-  }, [decks, collapsedIds, decksById]);
+  }, [decks, collapsedIds, decksById, searchQuery]);
+
+  // Keep focusedDeckId valid when visibleDecks change
+  useEffect(() => {
+    if (focusedDeckId && !visibleDecks.some((d) => d.id === focusedDeckId)) {
+      setFocusedDeckId(visibleDecks[0]?.id ?? null);
+    }
+  }, [focusedDeckId, visibleDecks]);
+
+  // Central Decks & Browser shortcuts: A, /, J/K/↑/↓, X, Enter, Escape
+  const deckShortcutBindings = useMemo<readonly ShortcutBindingSpec[]>(
+    () => [
+      {
+        id: "list.add_note",
+        handler: () => {
+          if (!onAddNote || busy) return false;
+          onAddNote(focusedDeckId ?? undefined);
+          return true;
+        },
+      },
+      {
+        id: "list.focus_search",
+        handler: () => {
+          if (!searchInputRef.current) return false;
+          searchInputRef.current.focus();
+          searchInputRef.current.select();
+          return true;
+        },
+      },
+      {
+        id: "list.move_down",
+        handler: () => {
+          if (visibleDecks.length === 0) return false;
+          setFocusedDeckId((curr) => {
+            if (!curr) return visibleDecks[0]?.id ?? null;
+            const idx = visibleDecks.findIndex((d) => d.id === curr);
+            return visibleDecks[Math.min(visibleDecks.length - 1, idx + 1)]?.id ?? null;
+          });
+          return true;
+        },
+      },
+      {
+        id: "list.move_up",
+        handler: () => {
+          if (visibleDecks.length === 0) return false;
+          setFocusedDeckId((curr) => {
+            if (!curr) return visibleDecks[visibleDecks.length - 1]?.id ?? null;
+            const idx = visibleDecks.findIndex((d) => d.id === curr);
+            return visibleDecks[Math.max(0, idx - 1)]?.id ?? null;
+          });
+          return true;
+        },
+      },
+      {
+        id: "list.toggle_select",
+        handler: () => {
+          const targetId = focusedDeckId ?? visibleDecks[0]?.id ?? null;
+          if (!targetId) return false;
+          setFocusedDeckId(targetId);
+          setSelectedDeckIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(targetId)) {
+              next.delete(targetId);
+            } else {
+              next.add(targetId);
+            }
+            return next;
+          });
+          return true;
+        },
+      },
+      {
+        id: "list.open",
+        handler: () => {
+          if (!focusedDeckId || !onSelectDeck) return false;
+          onSelectDeck(focusedDeckId);
+          return true;
+        },
+      },
+      {
+        id: "global.escape",
+        handler: () => {
+          if (openMenuDeckId) {
+            setOpenMenuDeckId(null);
+            return true;
+          }
+          if (document.activeElement === searchInputRef.current) {
+            searchInputRef.current?.blur();
+            return true;
+          }
+          if (selectedDeckIds.size > 0) {
+            setSelectedDeckIds(new Set());
+            return true;
+          }
+          if (searchQuery.length > 0) {
+            setSearchQuery("");
+            return true;
+          }
+          return false;
+        },
+        options: { priority: 40 },
+      },
+    ],
+    [
+      onAddNote,
+      busy,
+      focusedDeckId,
+      visibleDecks,
+      onSelectDeck,
+      openMenuDeckId,
+      selectedDeckIds.size,
+      searchQuery.length,
+    ],
+  );
+
+  useShortcutBindings(deckShortcutBindings, true);
 
   function toggleCollapsed(deckId: string) {
     setCollapsedIds((prev) => {
@@ -314,6 +487,36 @@ export function DeckTree({
     );
   }, [modal, decks, decksById]);
 
+  const activeOverridesDeck = useMemo(() => {
+    if (!overridesDeckId) {
+      return null;
+    }
+    return decksById.get(overridesDeckId) ?? null;
+  }, [overridesDeckId, decksById]);
+
+  const activeExamDeadlineDeck = useMemo(() => {
+    if (!examDeadlineDeckId) {
+      return null;
+    }
+    return decksById.get(examDeadlineDeckId) ?? null;
+  }, [examDeadlineDeckId, decksById]);
+
+  const activeOverridesDescendantCount = useMemo(() => {
+    if (!activeOverridesDeck) {
+      return 0;
+    }
+    let count = 0;
+    for (const candidate of decks) {
+      if (candidate.id === activeOverridesDeck.id) {
+        continue;
+      }
+      if (wouldCreateDeckCycle(activeOverridesDeck.id, candidate.id, decksById)) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [activeOverridesDeck, decks, decksById]);
+
   return (
     <section aria-labelledby="decks-heading" className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -376,6 +579,57 @@ export function DeckTree({
         </div>
       ) : null}
 
+      {upcomingExamDeadlines.length > 0 ? (
+        <UpcomingExamDeadlinesStrip
+          deadlines={upcomingExamDeadlines}
+          onStudyDeck={(deckId) => onSelectDeck?.(deckId)}
+          onManageDeadline={
+            onUpdateExamDeadline ? (deckId) => setExamDeadlineDeckId(deckId) : undefined
+          }
+        />
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="relative flex min-w-0 flex-1 items-center sm:max-w-sm">
+          <BrowserIcon className="pointer-events-none absolute left-3 h-4 w-4 text-muted-foreground" />
+          <input
+            ref={searchInputRef}
+            type="search"
+            aria-label="Filter Decks"
+            data-testid="deck-search-input"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Filter Decks… (/)"
+            className="min-h-11 w-full rounded-lg border border-input bg-background py-1.5 pl-9 pr-11 text-sm text-foreground shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+          {searchQuery.length > 0 ? (
+            <button
+              type="button"
+              aria-label="Clear Deck filter"
+              onClick={() => setSearchQuery("")}
+              className="absolute right-0 inline-flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+            >
+              <XIcon className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+        </div>
+        {selectedDeckIds.size > 0 ? (
+          <div
+            data-testid="deck-selected-count"
+            className="flex items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-medium text-primary"
+          >
+            <span>{selectedDeckIds.size} selected</span>
+            <button
+              type="button"
+              onClick={() => setSelectedDeckIds(new Set())}
+              className="rounded px-1 underline hover:opacity-80"
+            >
+              Clear
+            </button>
+          </div>
+        ) : null}
+      </div>
+
       <div className="rounded-xl border border-border bg-card text-card-foreground shadow-xs">
         <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-border px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           <span>Deck</span>
@@ -384,7 +638,7 @@ export function DeckTree({
             <span className="w-11">Learn</span>
             <span className="w-11">Due</span>
           </div>
-          <span className="w-10 text-right">
+          <span className="w-11 text-right">
             <span className="sr-only">Actions</span>
           </span>
         </div>
@@ -393,7 +647,9 @@ export function DeckTree({
           {visibleDecks.map((deck) => {
             const isCollapsed = collapsedIds.has(deck.id);
             const isMenuOpen = openMenuDeckId === deck.id;
-            const indentPx = Math.min(deck.depth, 6) * 20;
+            const isFocused = focusedDeckId === deck.id;
+            const isSelected = selectedDeckIds.has(deck.id);
+            const indentPx = searchQuery.trim().length > 0 ? 0 : Math.min(deck.depth, 6) * 20;
 
             return (
               <li
@@ -401,7 +657,13 @@ export function DeckTree({
                 data-testid={`deck-row-${deck.id}`}
                 data-deck-path={deck.path}
                 data-deck-depth={deck.depth}
-                className="relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-4 py-1.5 transition-colors hover:bg-accent/40"
+                data-focused={isFocused ? "true" : "false"}
+                data-selected={isSelected ? "true" : "false"}
+                className={cn(
+                  "relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-4 py-1.5 transition-colors hover:bg-accent/40",
+                  isSelected && "bg-primary/10",
+                  isFocused && "ring-2 ring-inset ring-ring/70",
+                )}
               >
                 <div
                   className="flex min-w-0 items-center gap-1.5"
@@ -413,7 +675,7 @@ export function DeckTree({
                       aria-expanded={!isCollapsed}
                       aria-label={isCollapsed ? `Expand ${deck.name}` : `Collapse ${deck.name}`}
                       onClick={() => toggleCollapsed(deck.id)}
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       {isCollapsed ? (
                         <ChevronRightIcon className="h-4 w-4" />
@@ -422,7 +684,7 @@ export function DeckTree({
                       )}
                     </button>
                   ) : (
-                    <span className="inline-block h-9 w-9 shrink-0" aria-hidden="true" />
+                    <span className="inline-block h-11 w-11 shrink-0" aria-hidden="true" />
                   )}
 
                   <button
@@ -435,6 +697,28 @@ export function DeckTree({
                     {deck.isDefault ? (
                       <span className="hidden rounded bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-secondary-foreground sm:inline">
                         Default
+                      </span>
+                    ) : null}
+                    {deck.examDeadlineStatus?.isActiveFuture ? (
+                      <span
+                        data-testid={`deck-exam-pill-${deck.id}`}
+                        title={
+                          deck.examDeadlineStatus.isInherited
+                            ? `Inherited Exam Deadline from ${deck.examDeadlineStatus.sourceDeckPath}: ${deck.examDeadlineStatus.examDeadline.targetDate}`
+                            : `Exam Deadline: ${deck.examDeadlineStatus.examDeadline.targetDate}`
+                        }
+                        className={cn(
+                          "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] font-medium",
+                          deck.examDeadlineStatus.isInherited
+                            ? "border border-dashed border-primary/40 bg-primary/5 text-primary"
+                            : "bg-primary/10 text-primary",
+                        )}
+                      >
+                        <CalendarIcon className="h-3 w-3" />
+                        <span>
+                          {formatCountdownLabel(deck.examDeadlineStatus.daysUntilTarget)}
+                          {deck.examDeadlineStatus.isInherited ? " (inherited)" : ""}
+                        </span>
                       </span>
                     ) : null}
                   </button>
@@ -480,7 +764,7 @@ export function DeckTree({
                 </div>
 
                 <div
-                  className="relative flex w-10 justify-end"
+                  className="relative flex w-11 justify-end"
                   ref={isMenuOpen ? menuContainerRef : undefined}
                 >
                   <button
@@ -490,7 +774,7 @@ export function DeckTree({
                     aria-expanded={isMenuOpen}
                     disabled={busy}
                     onClick={() => setOpenMenuDeckId((curr) => (curr === deck.id ? null : deck.id))}
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <MoreHorizontalIcon className="h-4 w-4" />
                   </button>
@@ -499,8 +783,35 @@ export function DeckTree({
                     <div
                       role="menu"
                       aria-label={`${deck.name} actions`}
-                      className="absolute right-0 top-11 z-30 w-48 rounded-lg border border-border bg-card p-1 text-card-foreground shadow-lg"
+                      className="absolute right-0 top-12 z-30 w-48 rounded-lg border border-border bg-card p-1 text-card-foreground shadow-lg"
                     >
+                      {onOpenDeckOverview ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenuDeckId(null);
+                            onOpenDeckOverview(deck.id);
+                          }}
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          Deck Overview
+                        </button>
+                      ) : null}
+                      {onOpenCustomStudy ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid={`deck-menu-custom-study-${deck.id}`}
+                          onClick={() => {
+                            setOpenMenuDeckId(null);
+                            onOpenCustomStudy(deck.id);
+                          }}
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          Custom Study
+                        </button>
+                      ) : null}
                       {onAddNote ? (
                         <button
                           type="button"
@@ -509,7 +820,7 @@ export function DeckTree({
                             setOpenMenuDeckId(null);
                             onAddNote(deck.id);
                           }}
-                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           Add Note
                         </button>
@@ -519,7 +830,7 @@ export function DeckTree({
                           type="button"
                           role="menuitem"
                           onClick={() => openCreateDialog(deck)}
-                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           Create subdeck
                         </button>
@@ -529,7 +840,7 @@ export function DeckTree({
                           type="button"
                           role="menuitem"
                           onClick={() => openRenameDialog(deck)}
-                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           Rename deck
                         </button>
@@ -539,9 +850,51 @@ export function DeckTree({
                           type="button"
                           role="menuitem"
                           onClick={() => openMoveDialog(deck)}
-                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           Move deck
+                        </button>
+                      ) : null}
+                      {onUpdateDeckOverrides && presets && presets.length > 0 ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenuDeckId(null);
+                            setOverridesDeckId(deck.id);
+                          }}
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          Preset &amp; overrides
+                        </button>
+                      ) : null}
+                      {onUpdateExamDeadline ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenuDeckId(null);
+                            setExamDeadlineDeckId(deck.id);
+                          }}
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          Exam Deadline
+                        </button>
+                      ) : null}
+                      {onUnburyDeck && (deck.buriedCount ?? 0) > 0 ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenuDeckId(null);
+                            void onUnburyDeck({ deckId: deck.id });
+                          }}
+                          className="flex min-h-11 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <span>Unbury</span>
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {deck.buriedCount}
+                          </span>
                         </button>
                       ) : null}
                       {onTrashDeck && !deck.isDefault ? (
@@ -596,6 +949,7 @@ export function DeckTree({
             className="fixed inset-0 bg-black/50"
           />
           <div
+            ref={modalDialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="deck-modal-title"
@@ -766,6 +1120,44 @@ export function DeckTree({
             </form>
           </div>
         </div>
+      ) : null}
+
+      {onUpdateDeckOverrides && presets && presets.length > 0 && activeOverridesDeck ? (
+        <DeckOverridesDialog
+          key={activeOverridesDeck.id}
+          open
+          deck={{
+            id: activeOverridesDeck.id,
+            name: activeOverridesDeck.name,
+            path: activeOverridesDeck.path,
+            presetId: activeOverridesDeck.presetId ?? presets[0]?.id ?? "",
+            overrides: activeOverridesDeck.overrides,
+            hasChildren: activeOverridesDeck.hasChildren,
+          }}
+          descendantCount={activeOverridesDescendantCount}
+          presets={presets}
+          currentStudyDay={currentStudyDay}
+          onClose={() => setOverridesDeckId(null)}
+          onSave={onUpdateDeckOverrides}
+          onApplyPresetToSubdecks={onApplyPresetToSubdecks}
+        />
+      ) : null}
+
+      {onUpdateExamDeadline && activeExamDeadlineDeck ? (
+        <ExamDeadlineDialog
+          key={activeExamDeadlineDeck.id}
+          open
+          deck={{
+            id: activeExamDeadlineDeck.id,
+            name: activeExamDeadlineDeck.name,
+            path: activeExamDeadlineDeck.path,
+            ownExamDeadline: activeExamDeadlineDeck.overrides?.examDeadline ?? null,
+            inheritedExamDeadline: activeExamDeadlineDeck.inheritedExamDeadline ?? null,
+          }}
+          currentStudyDay={currentStudyDay}
+          onClose={() => setExamDeadlineDeckId(null)}
+          onSave={onUpdateExamDeadline}
+        />
       ) : null}
     </section>
   );

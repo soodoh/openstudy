@@ -12,7 +12,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 6;
+export const SUPPORTED_SCHEMA_VERSION = 8;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -144,6 +144,7 @@ export const collections = sqliteTable(
     unusedMediaCleanupHour: integer("unused_media_cleanup_hour").notNull().default(0),
     unusedMediaGraceHours: integer("unused_media_grace_hours").notNull().default(24),
     deletedBuiltinKindsJson: text("deleted_builtin_kinds_json").notNull().default("[]"),
+    uiPreferencesJson: text("ui_preferences_json").notNull().default("{}"),
     revision: integer("revision").notNull().default(0),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
@@ -215,6 +216,27 @@ export const decks = sqliteTable(
     uniqueIndex("decks_one_default_per_collection_uidx")
       .on(table.collectionId)
       .where(sql`${table.isDefault} = 1`),
+  ],
+);
+
+export const filteredDecks = sqliteTable(
+  "filtered_decks",
+  {
+    id: text("id").primaryKey(),
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    filtersJson: text("filters_json").notNull(),
+    reschedule: integer("reschedule", { mode: "boolean" }).notNull().default(true),
+    cramDelaysJson: text("cram_delays_json").notNull(),
+    lastBuiltAt: integer("last_built_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    unique("filtered_decks_collection_id_id_uniq").on(table.collectionId, table.id),
+    index("filtered_decks_collection_idx").on(table.collectionId),
   ],
 );
 
@@ -426,6 +448,9 @@ export const cards = sqliteTable(
     index("cards_trashed_collection_idx")
       .on(table.collectionId, table.trashedAt)
       .where(sql`${table.trashedAt} IS NOT NULL`),
+    index("cards_active_collection_filtered_deck_idx")
+      .on(table.collectionId, table.filteredDeckId, table.filteredOrder)
+      .where(sql`${table.filteredDeckId} IS NOT NULL AND ${table.trashedAt} IS NULL`),
   ],
 );
 
@@ -582,6 +607,7 @@ export const schema = {
   collections,
   deckPresets,
   decks,
+  filteredDecks,
   noteTypes,
   cardTemplates,
   notes,

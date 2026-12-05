@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useRef } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 
 export interface EditNoteDrawerProps {
   readonly open: boolean;
@@ -17,23 +18,14 @@ export function EditNoteDrawer({
   onClose,
   children,
 }: EditNoteDrawerProps) {
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        // Leave inner alertdialog (e.g. Orphaned Card confirmation) to handle its own dismissal first
-        if (document.querySelector('[role="alertdialog"]')) {
-          return;
-        }
-        event.preventDefault();
-        onClose();
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose]);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+
+  useModalFocusTrap({
+    open,
+    containerRef: drawerRef,
+    onClose,
+    yieldToAlertDialog: true,
+  });
 
   if (!open) {
     return null;
@@ -49,6 +41,7 @@ export function EditNoteDrawer({
         className="fixed inset-0 bg-black/50"
       />
       <div
+        ref={drawerRef}
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}

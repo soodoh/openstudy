@@ -31,6 +31,7 @@ import type {
   NoteDetailData,
   NoteDuplicateCheckResult,
   RenameDeckRequest,
+  UnburyDeckRequest,
   UpdateCollectionPreferencesRequest,
   UpdateNoteRequest,
 } from "./runtime-registry";
@@ -64,7 +65,10 @@ export function createCollectionDeck(
   let presetId = input.presetId;
   if (!presetId) {
     const overview = getCollectionOverview(database, resolved.collectionId);
-    presetId = overview?.defaultPresetId ?? "";
+    const parentDeck = input.parentDeckId
+      ? overview?.decks.find((deck) => deck.id === input.parentDeckId)
+      : undefined;
+    presetId = parentDeck?.presetId ?? overview?.defaultPresetId ?? "";
   }
 
   const deckId = input.id?.trim() || randomUUID();
@@ -180,6 +184,46 @@ export function moveCollectionDeck(
     ok: true,
     status: 200,
     data: { deckId: input.deckId },
+    receipt: result.receipt,
+  };
+}
+
+export function unburyCollectionDeck(
+  database: OpenStudyDatabase,
+  userId: string,
+  input: UnburyDeckRequest,
+): CollectionMutationResult<{ readonly unburiedCardIds: readonly string[] }> {
+  const resolved = resolveMutationCollectionId(database, userId);
+  if (!resolved.ok) {
+    return resolved;
+  }
+
+  const operationId = input.operationId?.trim() || randomUUID();
+  const result = executeCollectionCommand(
+    database,
+    {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId,
+      collectionId: resolved.collectionId,
+      baseRevision: input.baseRevision ?? null,
+      command: {
+        type: "deck.unbury",
+        payload: {
+          id: input.deckId,
+        },
+      },
+    },
+    { actorUserId: userId, now: input.now },
+  );
+
+  if (!result.ok) {
+    return mapCommandFailure(result);
+  }
+
+  return {
+    ok: true,
+    status: 200,
+    data: { unburiedCardIds: result.receipt.entityIds },
     receipt: result.receipt,
   };
 }
@@ -443,6 +487,7 @@ export function updateCollectionPreferences(
     ...(input.unusedMediaGraceHours !== undefined
       ? { unusedMediaGraceHours: input.unusedMediaGraceHours }
       : {}),
+    ...(input.uiPreferences !== undefined ? { uiPreferences: input.uiPreferences } : {}),
   };
 
   const res = executeCollectionCommand(

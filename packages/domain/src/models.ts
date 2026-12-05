@@ -12,9 +12,71 @@ export interface CleanupPreferences {
   readonly unusedMediaGraceHours: number;
 }
 
+export type BrowserMode = "cards" | "notes";
+export type BrowserSortDirection = "asc" | "desc";
+export type BrowserInspectorPosition = "right" | "bottom";
+
+export type BrowserCardColumnKey =
+  | "sortField"
+  | "templateName"
+  | "homeDeck"
+  | "due"
+  | "state"
+  | "intervalStability"
+  | "lapses"
+  | "tags"
+  | "difficulty"
+  | "retrievability"
+  | "reps"
+  | "noteType"
+  | "createdAt"
+  | "updatedAt";
+
+export type BrowserNoteColumnKey =
+  | "sortField"
+  | "noteType"
+  | "cardCount"
+  | "tags"
+  | "updatedAt"
+  | "homeDecks"
+  | "createdAt";
+
+export interface BrowserPreferences {
+  readonly cardsVisibleColumns: readonly BrowserCardColumnKey[];
+  readonly notesVisibleColumns: readonly BrowserNoteColumnKey[];
+  readonly cardsSortBy: BrowserCardColumnKey;
+  readonly cardsSortDirection: BrowserSortDirection;
+  readonly notesSortBy: BrowserNoteColumnKey;
+  readonly notesSortDirection: BrowserSortDirection;
+  readonly inspectorPosition: BrowserInspectorPosition;
+}
+
+export type BrowserPreferencesPatch = Partial<BrowserPreferences>;
+
+export interface StudyPreferences {
+  readonly showRemainingCounts: boolean;
+  readonly showNextIntervals: boolean;
+  readonly showReviewTimer: boolean;
+  readonly swipeGesturesEnabled: boolean;
+  readonly wakeLockEnabled: boolean;
+}
+
+export type StudyPreferencesPatch = Partial<StudyPreferences>;
+
+export interface CollectionUiPreferences {
+  readonly browser: BrowserPreferences;
+  readonly study: StudyPreferences;
+}
+
+export interface CollectionUiPreferencesPatch {
+  readonly browser?: BrowserPreferencesPatch;
+  readonly study?: StudyPreferencesPatch;
+}
+
 export interface Collection extends CollectionPreferences, CleanupPreferences {
   readonly id: string;
   readonly userId: string;
+  readonly uiPreferences: CollectionUiPreferences;
   readonly revision: number;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -50,13 +112,51 @@ export interface Deck {
   readonly updatedAt: number;
 }
 
+export type FilteredDeckSortOrder =
+  | "order_due"
+  | "oldest_seen_first"
+  | "random"
+  | "increasing_intervals"
+  | "decreasing_intervals"
+  | "most_lapses"
+  | "order_added"
+  | "latest_added_first"
+  | "relative_overdueness";
+
+export interface FilteredDeckFilter {
+  readonly search: string;
+  readonly limit: number;
+  readonly order: FilteredDeckSortOrder;
+}
+
+export interface FilteredDeckCramDelays {
+  readonly againMinutes: number;
+  readonly hardMinutes: number;
+  readonly goodMinutes: number;
+}
+
+export interface FilteredDeck {
+  readonly id: string;
+  readonly collectionId: string;
+  readonly name: string;
+  readonly filters: readonly FilteredDeckFilter[];
+  readonly reschedule: boolean;
+  readonly cramDelays: FilteredDeckCramDelays;
+  readonly lastBuiltAt: number | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
 export type NewCardMix = "after_reviews" | "before_reviews" | "mix";
 export type NewSortOrder = "sequential" | "random";
 export type ReviewSortOrder =
   | "due_then_random"
   | "due_then_descending_retrievability"
   | "due_then_ascending_retrievability"
+  | "ascending_intervals"
+  | "descending_intervals"
   | "random";
+export type RescheduleMode = "memory_state" | "replay_history";
 export type LeechAction = "suspend" | "tag_only";
 
 export interface EasyDaysWeights {

@@ -9,6 +9,7 @@ import {
   DEFAULT_DECK_NAME,
   DEFAULT_DECK_PRESET_CONFIG,
   DEFAULT_DECK_PRESET_NAME,
+  DEFAULT_STUDY_PREFERENCES,
   DEFAULT_TIMEZONE,
   DEFAULT_TRASH_RETENTION_DAYS,
   DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED,
@@ -18,6 +19,7 @@ import {
   FSRS_6_DEFAULT_WEIGHTS,
   isValidIanaTimezone,
   isValidStudyDay,
+  normalizeCollectionUiPreferences,
   STANDARD_BUILTIN_NOTE_TYPES,
   validateAttemptInput,
   validateCleanupPreferences,
@@ -812,6 +814,464 @@ describe("@openstudy/domain validators", () => {
             id: "nt-1",
             confirmOrphanCards: "yes" as unknown as boolean,
           },
+        },
+      }).ok,
+    ).toBe(false);
+  });
+
+  test("validates uiPreferences browser column visibility and sort order in collection.update_preferences", () => {
+    const valid = validateDomainCommandEnvelope({
+      schemaVersion: 1,
+      operationId: "op-ui-prefs-ok",
+      collectionId: "col-1",
+      command: {
+        type: "collection.update_preferences",
+        payload: {
+          uiPreferences: {
+            browser: {
+              cardsVisibleColumns: ["sortField", "homeDeck", "difficulty", "retrievability"],
+              cardsSortBy: "difficulty",
+              cardsSortDirection: "desc",
+              notesVisibleColumns: ["sortField", "noteType", "homeDecks"],
+              notesSortBy: "createdAt",
+              notesSortDirection: "asc",
+              inspectorPosition: "bottom",
+            },
+          },
+        },
+      },
+    });
+    expect(valid.ok).toBe(true);
+
+    // Rejects empty column list, unknown column key, or duplicate column key
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-ui-prefs-empty-cols",
+        collectionId: "col-1",
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            uiPreferences: {
+              browser: {
+                cardsVisibleColumns: [],
+              },
+            },
+          },
+        },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-ui-prefs-bad-col",
+        collectionId: "col-1",
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            uiPreferences: {
+              browser: {
+                cardsSortBy: "unknownCol" as unknown as "due",
+              },
+            },
+          },
+        },
+      }).ok,
+    ).toBe(false);
+  });
+
+  test("hydrates and validates uiPreferences.study defaults and patches safely", () => {
+    expect(DEFAULT_STUDY_PREFERENCES).toEqual({
+      showRemainingCounts: true,
+      showNextIntervals: true,
+      showReviewTimer: false,
+      swipeGesturesEnabled: false,
+      wakeLockEnabled: true,
+    });
+
+    // Legacy persisted rows lacking `study` hydrate cleanly with defaults
+    const hydratedLegacy = normalizeCollectionUiPreferences({
+      browser: { cardsSortBy: "lapses" },
+    });
+    expect(hydratedLegacy.study).toEqual(DEFAULT_STUDY_PREFERENCES);
+    expect(hydratedLegacy.browser.cardsSortBy).toBe("lapses");
+
+    // Partial/malformed values fall back cleanly per field
+    const hydratedPartial = normalizeCollectionUiPreferences({
+      study: {
+        showRemainingCounts: false,
+        showNextIntervals: "yes",
+        showReviewTimer: true,
+        swipeGesturesEnabled: true,
+        wakeLockEnabled: false,
+      },
+    });
+    expect(hydratedPartial.study).toEqual({
+      showRemainingCounts: false,
+      showNextIntervals: true,
+      showReviewTimer: true,
+      swipeGesturesEnabled: true,
+      wakeLockEnabled: false,
+    });
+
+    // Valid study-only patch
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-study-prefs-ok",
+        collectionId: "col-1",
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            uiPreferences: {
+              study: {
+                showRemainingCounts: false,
+                showNextIntervals: false,
+                showReviewTimer: true,
+                swipeGesturesEnabled: true,
+                wakeLockEnabled: false,
+              },
+            },
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    // Rejects non-boolean study preference values and empty study patches
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-study-prefs-bad-type",
+        collectionId: "col-1",
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            uiPreferences: {
+              study: {
+                swipeGesturesEnabled: "true" as unknown as boolean,
+              },
+            },
+          },
+        },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-study-prefs-empty",
+        collectionId: "col-1",
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            uiPreferences: {
+              study: {},
+            },
+          },
+        },
+      }).ok,
+    ).toBe(false);
+  });
+
+  test("accepts ascending_intervals and descending_intervals reviewSortOrder values", () => {
+    expect(
+      validateDeckPresetConfig({
+        ...DEFAULT_DECK_PRESET_CONFIG,
+        reviewSortOrder: "ascending_intervals",
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateDeckPresetConfig({
+        ...DEFAULT_DECK_PRESET_CONFIG,
+        reviewSortOrder: "descending_intervals",
+      }).ok,
+    ).toBe(true);
+  });
+
+  test("validates deck.apply_preset_to_subdecks and deck_preset.reschedule_cards commands", () => {
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-apply-subdecks",
+        collectionId: "col-1",
+        command: {
+          type: "deck.apply_preset_to_subdecks",
+          payload: { id: "deck-root", presetId: "preset-custom" },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-apply-subdecks-invalid",
+        collectionId: "col-1",
+        command: {
+          type: "deck.apply_preset_to_subdecks",
+          payload: { id: "", presetId: "preset-custom" },
+        },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-reschedule-mem",
+        collectionId: "col-1",
+        command: {
+          type: "deck_preset.reschedule_cards",
+          payload: { presetId: "preset-1", mode: "memory_state" },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-reschedule-replay",
+        collectionId: "col-1",
+        command: {
+          type: "deck_preset.reschedule_cards",
+          payload: { presetId: "preset-1", mode: "replay_history" },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-reschedule-bad-mode",
+        collectionId: "col-1",
+        command: {
+          type: "deck_preset.reschedule_cards",
+          payload: {
+            presetId: "preset-1",
+            mode: "invalid_mode" as unknown as "memory_state",
+          },
+        },
+      }).ok,
+    ).toBe(false);
+
+    // #55 Manual scheduling & bulk action commands
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-set-due-1",
+        collectionId: "col-1",
+        command: {
+          type: "card.set_due_date",
+          payload: {
+            cardIds: ["card-1", "card-2"],
+            minOffsetDays: 2,
+            maxOffsetDays: 5,
+            updateInterval: true,
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-set-due-invalid-range",
+        collectionId: "col-1",
+        command: {
+          type: "card.set_due_date",
+          payload: {
+            cardIds: ["card-1"],
+            minOffsetDays: 5,
+            maxOffsetDays: 2,
+            updateInterval: false,
+          },
+        },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-reset-1",
+        collectionId: "col-1",
+        command: {
+          type: "card.reset",
+          payload: {
+            cardIds: ["card-1"],
+            restoreNewPosition: true,
+            resetCounts: false,
+            reviewIds: ["rev-manual-1"],
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-bulk-deck-1",
+        collectionId: "col-1",
+        command: {
+          type: "card.bulk_change_home_deck",
+          payload: {
+            cardIds: ["card-1", "card-2"],
+            targetDeckId: "deck-2",
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-bulk-state-1",
+        collectionId: "col-1",
+        command: {
+          type: "card.bulk_set_state",
+          payload: {
+            cardIds: ["card-1"],
+            action: "suspend",
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-bulk-state-bad",
+        collectionId: "col-1",
+        command: {
+          type: "card.bulk_set_state",
+          payload: {
+            cardIds: ["card-1"],
+            action: "freeze" as unknown as "suspend",
+          },
+        },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-bulk-tags-1",
+        collectionId: "col-1",
+        command: {
+          type: "note.bulk_update_tags",
+          payload: {
+            noteIds: ["note-1"],
+            addTags: ["biology::cells"],
+            removeTags: ["draft"],
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-bulk-tags-empty",
+        collectionId: "col-1",
+        command: {
+          type: "note.bulk_update_tags",
+          payload: {
+            noteIds: ["note-1"],
+          },
+        },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-bulk-trash-1",
+        collectionId: "col-1",
+        command: {
+          type: "note.bulk_trash",
+          payload: {
+            noteIds: ["note-1", "note-2"],
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-change-nt-1",
+        collectionId: "col-1",
+        command: {
+          type: "note.bulk_change_note_type",
+          payload: {
+            noteIds: ["note-1"],
+            targetNoteTypeId: "nt-2",
+            fieldMapping: { Front: "Front", Back: null },
+            templateMapping: { "tpl-1": "tpl-target-1" },
+            confirmOrphanCards: false,
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-find-replace-1",
+        collectionId: "col-1",
+        command: {
+          type: "note.bulk_find_replace",
+          payload: {
+            noteIds: ["note-1"],
+            find: "old",
+            replace: "new",
+            fieldName: null,
+            useRegex: false,
+            caseSensitive: false,
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-find-replace-bad-regex",
+        collectionId: "col-1",
+        command: {
+          type: "note.bulk_find_replace",
+          payload: {
+            noteIds: ["note-1"],
+            find: "(unclosed",
+            replace: "new",
+            fieldName: null,
+            useRegex: true,
+            caseSensitive: false,
+          },
+        },
+      }).ok,
+    ).toBe(false);
+  });
+
+  test("validates deck.unbury command envelopes", () => {
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-unbury-ok",
+        collectionId: "col-1",
+        command: {
+          type: "deck.unbury",
+          payload: { id: "deck-root" },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-unbury-bad",
+        collectionId: "col-1",
+        command: {
+          type: "deck.unbury",
+          payload: { id: "  " },
         },
       }).ok,
     ).toBe(false);

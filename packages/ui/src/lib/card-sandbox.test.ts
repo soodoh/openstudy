@@ -103,4 +103,46 @@ describe("card-sandbox protocol & security helpers", () => {
     expect(srcdoc).not.toContain("cdn.jsdelivr.net");
     expect(srcdoc).not.toContain("cdnjs.cloudflare.com");
   });
+
+  test("buildCardSandboxSrcdoc embeds prefers-reduced-motion, prefers-contrast, hint reveal (H), mediaError reporting, and full Active Review + Global shortcut forwarding", () => {
+    const srcdoc = buildCardSandboxSrcdoc({
+      nonce: "nonce-a11y-1",
+      resolvedTheme: "light",
+    });
+
+    // Motion & contrast media query parity inside opaque iframe
+    expect(srcdoc).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(srcdoc).toContain("@media (prefers-contrast: more)");
+    expect(srcdoc).toContain("prefers-reduced-motion: reduce");
+    expect(srcdoc).toContain('behavior: reducedMotion ? "auto" : "smooth"');
+
+    // Hint reveal (H), IO toggle, and media error reporting
+    expect(srcdoc).toContain("revealNextHint");
+    expect(srcdoc).toContain("hintRevealed");
+    expect(srcdoc).toContain("mediaError");
+
+    // Global & Active Review shortcut forwarding (Cmd/Ctrl+K, ?, Escape, chords, Cmd/Ctrl+Shift+D, Cmd/Ctrl+Alt+N, H)
+    expect(srcdoc).toContain('"?"');
+    expect(srcdoc).toContain('"Escape"');
+    expect(srcdoc).toContain('"h", "H"');
+    expect(srcdoc).toContain('"KeyK"');
+    expect(srcdoc).toContain('"KeyD"');
+    expect(srcdoc).toContain('"KeyN"');
+  });
+
+  test("buildCardSandboxSrcdoc bridges post-reveal swipe gestures, IO pan/zoom suppression, Type-in scroll-into-view, and 44px touch targets", () => {
+    const srcdoc = buildCardSandboxSrcdoc({
+      nonce: "nonce-mobile-58",
+      resolvedTheme: "light",
+    });
+
+    // IO pan/zoom state reporting & post-reveal swipe bridge
+    expect(srcdoc).toContain("ioInteractionState");
+    expect(srcdoc).toContain("setSwipeEnabled");
+    expect(srcdoc).toContain("swipeGesture");
+    expect(srcdoc).toContain("scrollTypeInputIntoView");
+
+    // 44px minimum touch hit targets on interactive card controls
+    expect(srcdoc).toContain("min-height: 44px");
+  });
 });

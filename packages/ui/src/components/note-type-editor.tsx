@@ -12,6 +12,7 @@ import {
   type OrphanConfirmationImpact,
 } from "@openstudy/domain";
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 import { NoteTypeLivePreview, type NoteTypePreviewSampleNote } from "./note-type-editor-preview";
@@ -358,22 +359,25 @@ export function NoteTypeEditor({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const createDialogRef = useRef<HTMLDivElement | null>(null);
+  const deleteDialogRef = useRef<HTMLDivElement | null>(null);
+  const orphanDialogRef = useRef<HTMLDivElement | null>(null);
 
-  // Escape closes dialogs
-  useEffect(() => {
-    if (!createDialogOpen && !deleteConfirmOpen && !pendingOrphanImpact) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setCreateDialogOpen(false);
-        setDeleteConfirmOpen(false);
-        setPendingOrphanImpact(null);
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [createDialogOpen, deleteConfirmOpen, pendingOrphanImpact]);
+  useModalFocusTrap({
+    open: createDialogOpen,
+    containerRef: createDialogRef,
+    onClose: () => setCreateDialogOpen(false),
+  });
+  useModalFocusTrap({
+    open: deleteConfirmOpen && Boolean(selectedNoteType),
+    containerRef: deleteDialogRef,
+    onClose: () => setDeleteConfirmOpen(false),
+  });
+  useModalFocusTrap({
+    open: Boolean(pendingOrphanImpact),
+    containerRef: orphanDialogRef,
+    onClose: () => setPendingOrphanImpact(null),
+  });
 
   const isDirty = useMemo(() => {
     if (!selectedNoteType) {
@@ -1677,6 +1681,7 @@ export function NoteTypeEditor({
             className="fixed inset-0 bg-black/50"
           />
           <div
+            ref={createDialogRef}
             role="dialog"
             aria-modal="true"
             aria-label="Create Note Type"
@@ -1737,6 +1742,7 @@ export function NoteTypeEditor({
             className="fixed inset-0 bg-black/50"
           />
           <div
+            ref={deleteDialogRef}
             role="dialog"
             aria-modal="true"
             aria-label="Delete Note Type"
@@ -1780,6 +1786,7 @@ export function NoteTypeEditor({
             className="fixed inset-0 bg-black/50"
           />
           <div
+            ref={orphanDialogRef}
             role="dialog"
             aria-modal="true"
             aria-label="Confirm Orphaned Cards"

@@ -11,7 +11,12 @@ import {
   type ReviewRating,
   resolveDeckPath,
 } from "@openstudy/domain";
-import { previewRatings, type RatingPreview } from "@openstudy/scheduler";
+import {
+  type FilteredDeckRatingPreview,
+  previewFilteredDeckRatings,
+  previewRatings,
+  type RatingPreview,
+} from "@openstudy/scheduler";
 import { resolveUserCollectionId } from "../collection-access";
 import { mapCommandErrorToHttpStatus } from "../route-helpers";
 import type {
@@ -28,7 +33,15 @@ import {
   signAndRewriteCardFaceMedia,
 } from "./shared";
 
-export function formatRatingIntervalLabel(preview: RatingPreview): string {
+export function formatRatingIntervalLabel(
+  preview: Pick<
+    RatingPreview | FilteredDeckRatingPreview,
+    "intervalKind" | "delayMs" | "intervalDays"
+  >,
+): string {
+  if (preview.intervalKind === "exit") {
+    return "Exit";
+  }
   if (preview.intervalKind === "intraday" && preview.delayMs !== null) {
     const seconds = Math.max(1, Math.round(preview.delayMs / 1_000));
     if (seconds < 60) {
@@ -53,7 +66,7 @@ export function formatRatingIntervalLabel(preview: RatingPreview): string {
 }
 
 function toStudyRatingPreviews(
-  previews: Readonly<Record<ReviewRating, RatingPreview>>,
+  previews: Readonly<Record<ReviewRating, RatingPreview | FilteredDeckRatingPreview>>,
 ): StudyRatingPreviews {
   const mapOne = (rating: ReviewRating): StudyRatingPreviewOption => {
     const p = previews[rating];
@@ -93,8 +106,20 @@ export async function revealStudyCard(
   }
 
   const decksById = new Map(snapshot.decks.map((d) => [d.id, d]));
-  if (!decksById.has(input.deckId)) {
-    return { ok: false, status: 404, error: `Deck "${input.deckId}" not found.` };
+  const activeFilteredDeck = input.filteredDeckId
+    ? (snapshot.filteredDecks.find((fd) => fd.id === input.filteredDeckId) ?? null)
+    : null;
+
+  if (input.filteredDeckId) {
+    if (!activeFilteredDeck) {
+      return {
+        ok: false,
+        status: 404,
+        error: `Filtered Deck "${input.filteredDeckId}" not found.`,
+      };
+    }
+  } else if (!input.deckId || !decksById.has(input.deckId)) {
+    return { ok: false, status: 404, error: `Deck "${input.deckId ?? ""}" not found.` };
   }
 
   const detail = loadCardStudyDetail(database, resolved.collectionId, input.cardId);
@@ -127,13 +152,20 @@ export async function revealStudyCard(
   });
 
   const scheduleCtx = buildScheduleContextForCard(snapshot, detail.card, now);
-  const rawPreviews = previewRatings(detail.card, scheduleCtx);
+  const rawPreviews = activeFilteredDeck
+    ? previewFilteredDeckRatings({
+        filteredDeck: activeFilteredDeck,
+        card: detail.card,
+        context: scheduleCtx,
+      })
+    : previewRatings(detail.card, scheduleCtx);
   const ratingPreviews = toStudyRatingPreviews(rawPreviews);
 
   if (prepared.typeIn) {
     const submittedAnswer = input.submittedAnswer ?? "";
     const graded = await cardRuntime.grade(prepared, { submittedAnswer });
     let resolvedAttemptId: string | null = input.existingAttemptId ?? null;
+    let resolvedRevision = snapshot.collection.revision;
 
     if (!input.refreshOnly) {
       const attemptId = randomUUID();
@@ -168,6 +200,7 @@ export async function revealStudyCard(
         };
       }
       resolvedAttemptId = attemptCmd.receipt.entityIds[0] ?? attemptId;
+      resolvedRevision = attemptCmd.receipt.resultingRevision;
     }
 
     const backMedia = signAndRewriteCardFaceMedia({
@@ -193,6 +226,7 @@ export async function revealStudyCard(
         mediaUrls: backMedia.mediaUrls,
         mediaUrlsExpiresAt: backMedia.mediaUrlsExpiresAt,
         mediaMimeTypes,
+        collectionRevision: resolvedRevision,
         attemptId: resolvedAttemptId,
         gradingResult: graded.gradingResult,
         ratingPreviews,
@@ -223,6 +257,7 @@ export async function revealStudyCard(
       mediaUrls: backMedia.mediaUrls,
       mediaUrlsExpiresAt: backMedia.mediaUrlsExpiresAt,
       mediaMimeTypes,
+      collectionRevision: snapshot.collection.revision,
       attemptId: null,
       gradingResult: null,
       ratingPreviews,

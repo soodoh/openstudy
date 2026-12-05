@@ -230,6 +230,17 @@ export function ClockIcon(props: IconProps) {
   );
 }
 
+export function CalendarIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="3" y="4" width="18" height="18" rx="2" />
+      <line x1="16" y1="2" x2="16" y2="6" />
+      <line x1="8" y1="2" x2="8" y2="6" />
+      <line x1="3" y1="10" x2="21" y2="10" />
+    </BaseIcon>
+  );
+}
+
 export function InfoIcon(props: IconProps) {
   return (
     <BaseIcon {...props}>
@@ -363,6 +374,23 @@ export function ListOrderedIcon(props: IconProps) {
       <path d="M4 6h1v4" />
       <path d="M4 10h2" />
       <path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1" />
+    </BaseIcon>
+  );
+}
+
+export function KeyboardIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="M6 8h.01" />
+      <path d="M10 8h.01" />
+      <path d="M14 8h.01" />
+      <path d="M18 8h.01" />
+      <path d="M6 12h.01" />
+      <path d="M10 12h.01" />
+      <path d="M14 12h.01" />
+      <path d="M18 12h.01" />
+      <path d="M7 16h10" />
     </BaseIcon>
   );
 }

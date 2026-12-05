@@ -1,7 +1,9 @@
 import {
+  type CommandPaletteItem,
   type NoteComposerSubmitPayload,
   type NoteComposerSubmitResult,
   StandardNoteComposer,
+  useModalFocusTrap,
 } from "@openstudy/ui";
 import {
   createContext,
@@ -10,6 +12,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -33,6 +36,8 @@ export interface CollectionContextValue {
   readonly openAddNote: (options?: OpenAddNoteOptions) => void;
   readonly distractionFree: boolean | null;
   readonly setDistractionFree: (active: boolean | null) => void;
+  readonly contextualPaletteActions: readonly CommandPaletteItem[];
+  readonly setContextualPaletteActions: (actions: readonly CommandPaletteItem[]) => void;
 }
 
 const CollectionContext = createContext<CollectionContextValue | null>(null);
@@ -59,6 +64,10 @@ export function CollectionProvider({
   const [loadingOverview, setLoadingOverview] = useState(false);
   const [composerLoadError, setComposerLoadError] = useState<string | null>(null);
   const [distractionFree, setDistractionFree] = useState<boolean | null>(null);
+  const [contextualPaletteActions, setContextualPaletteActions] = useState<
+    readonly CommandPaletteItem[]
+  >([]);
+  const composerDialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (initialOverview) {
@@ -111,22 +120,12 @@ export function CollectionProvider({
     [overview, refreshOverview],
   );
 
-  // Escape closes Add Note dialog
-  useEffect(() => {
-    if (!composerOpen) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        if (document.querySelector('[role="alertdialog"]')) {
-          return;
-        }
-        setComposerOpen(false);
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [composerOpen]);
+  useModalFocusTrap({
+    open: composerOpen,
+    containerRef: composerDialogRef,
+    onClose: () => setComposerOpen(false),
+    yieldToAlertDialog: true,
+  });
 
   const handleCreateNote = useCallback(
     async (payload: NoteComposerSubmitPayload): Promise<NoteComposerSubmitResult> => {
@@ -177,8 +176,17 @@ export function CollectionProvider({
       openAddNote,
       distractionFree,
       setDistractionFree,
+      contextualPaletteActions,
+      setContextualPaletteActions,
     }),
-    [overview, setOverview, refreshOverview, openAddNote, distractionFree],
+    [
+      overview,
+      setOverview,
+      refreshOverview,
+      openAddNote,
+      distractionFree,
+      contextualPaletteActions,
+    ],
   );
 
   const deckOptions = useMemo(
@@ -205,6 +213,7 @@ export function CollectionProvider({
             className="fixed inset-0 bg-black/50"
           />
           <div
+            ref={composerDialogRef}
             role="dialog"
             aria-modal="true"
             aria-label="Add Note"

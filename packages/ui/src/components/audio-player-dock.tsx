@@ -560,7 +560,7 @@ export const AudioPlayerDock = forwardRef<AudioPlayerDockHandle, AudioPlayerDock
           onClick={togglePlayPause}
           className={cn(
             "inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-border bg-background font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            compact ? "min-h-9 px-2.5 text-xs" : "min-h-10 px-3 text-xs sm:text-sm",
+            compact ? "min-h-9 px-2.5 text-xs" : "min-h-11 min-w-11 px-3 text-xs sm:text-sm",
           )}
         >
           {isPlaying ? <PauseIcon className="h-3.5 w-3.5" /> : <PlayIcon className="h-3.5 w-3.5" />}
@@ -581,7 +581,7 @@ export const AudioPlayerDock = forwardRef<AudioPlayerDockHandle, AudioPlayerDock
           onClick={replay}
           className={cn(
             "inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-border bg-background font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            compact ? "min-h-9 px-2 text-xs" : "min-h-10 px-2.5 text-xs sm:text-sm",
+            compact ? "min-h-9 px-2 text-xs" : "min-h-11 min-w-11 px-2.5 text-xs sm:text-sm",
           )}
         >
           <ReplayIcon className="h-3.5 w-3.5" />
@@ -639,7 +639,7 @@ export const AudioPlayerDock = forwardRef<AudioPlayerDockHandle, AudioPlayerDock
             onChange={(event) => playIndex(Number(event.target.value))}
             className={cn(
               "shrink-0 rounded-lg border border-input bg-background px-2 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              compact ? "min-h-9" : "min-h-10",
+              compact ? "min-h-9" : "min-h-11",
             )}
           >
             {cues.map((cue, idx) => (
@@ -671,7 +671,7 @@ export const AudioPlayerDock = forwardRef<AudioPlayerDockHandle, AudioPlayerDock
           onClick={handleToggleAutoplayMute}
           className={cn(
             "inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            compact ? "min-h-9" : "min-h-10",
+            compact ? "min-h-9" : "min-h-11 min-w-11",
             autoplayMuted
               ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200"
               : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-accent-foreground",

@@ -5,6 +5,7 @@ import {
 } from "./commands";
 import { collectionPresetCommandValidators } from "./validation/collection-presets";
 import { deckCommandValidators } from "./validation/decks";
+import { filteredDeckCommandValidators } from "./validation/filtered-decks";
 import { mediaCommandValidators } from "./validation/media";
 import { noteTypeCommandValidators } from "./validation/note-types";
 import { noteCommandValidators } from "./validation/notes";
@@ -22,9 +23,15 @@ import { trashCommandValidators } from "./validation/trash";
 export {
   validateCleanupPreferences,
   validateCollectionPreferences,
+  validateCollectionUiPreferencesPatch,
   validateDeckPresetConfig,
 } from "./validation/collection-presets";
 export { validateDeckOverrides } from "./validation/decks";
+export {
+  validateFilteredDeckCramDelays,
+  validateFilteredDeckFilter,
+  validateFilteredDeckFilters,
+} from "./validation/filtered-decks";
 export { type NoteTypeValidationInput, validateNoteTypeInput } from "./validation/note-types";
 export {
   isValidEntityId,
@@ -44,6 +51,7 @@ export {
 const COMMAND_VALIDATORS: CommandValidatorMap = {
   ...collectionPresetCommandValidators,
   ...deckCommandValidators,
+  ...filteredDeckCommandValidators,
   ...mediaCommandValidators,
   ...noteTypeCommandValidators,
   ...noteCommandValidators,

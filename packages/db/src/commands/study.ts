@@ -1,16 +1,63 @@
-import type { ReviewStateBeforeSnapshot } from "@openstudy/domain";
+import { randomUUID } from "node:crypto";
+import type { BulkCardStateAction, ReviewStateBeforeSnapshot } from "@openstudy/domain";
+import {
+  buryCard,
+  planResetCard,
+  planSetDueDate,
+  suspendCard,
+  unburyCard,
+  unsuspendCard,
+} from "@openstudy/scheduler";
 import { and, eq, inArray } from "drizzle-orm";
-import { attempts, cards, decks, noteTags, reviews, tags } from "../schema";
+import { computeStudyDay } from "../deck-counts";
+import { mapCardRow } from "../row-mappers";
+import {
+  attempts,
+  cards,
+  collections,
+  decks,
+  filteredDecks,
+  noteTags,
+  reviews,
+  tags,
+} from "../schema";
 import {
   CommandExecutionError,
   type CommandHandlerMap,
+  nextNewCardPosition,
   schedulingColumns,
   upsertCollectionTag,
 } from "./shared";
 
+function applyBulkCardStateTransition(
+  action: BulkCardStateAction,
+  scheduling: ReturnType<typeof mapCardRow>["scheduling"],
+  studyDay: string,
+) {
+  switch (action) {
+    case "suspend":
+      return suspendCard(scheduling);
+    case "unsuspend":
+      return unsuspendCard(scheduling);
+    case "bury":
+      // Respect ADR-0006 orthogonal invariant: suspended cards remain suspended without burial
+      return scheduling.suspended ? scheduling : buryCard(scheduling, studyDay, "manual");
+    case "unbury":
+      return unburyCard(scheduling);
+    default: {
+      const exhaustive: never = action;
+      return exhaustive;
+    }
+  }
+}
+
 export const studyCommandHandlers: CommandHandlerMap<
   | "card.update_scheduling"
   | "card.batch_update_scheduling"
+  | "card.set_due_date"
+  | "card.reset"
+  | "card.bulk_change_home_deck"
+  | "card.bulk_set_state"
   | "attempt.create"
   | "review.record"
   | "review.undo"
@@ -75,6 +122,301 @@ export const studyCommandHandlers: CommandHandlerMap<
     return touchedIds;
   },
 
+  "card.set_due_date"({ connection, collectionId, now }, payload) {
+    const { cardIds, minOffsetDays, maxOffsetDays, updateInterval, reviewIds } = payload;
+    const colRow = connection.db
+      .select({ timezone: collections.timezone, dayRolloverHour: collections.dayRolloverHour })
+      .from(collections)
+      .where(eq(collections.id, collectionId))
+      .get();
+    if (!colRow) {
+      throw new CommandExecutionError("COLLECTION_NOT_FOUND", "Collection not found.");
+    }
+
+    const currentStudyDay = computeStudyDay(now, colRow.timezone, colRow.dayRolloverHour);
+    const cardRows = connection.db
+      .select()
+      .from(cards)
+      .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, [...cardIds])))
+      .all();
+
+    const byId = new Map(cardRows.map((row) => [row.id, row]));
+    for (const cardId of cardIds) {
+      const row = byId.get(cardId);
+      if (!row || row.trashedAt !== null) {
+        throw new CommandExecutionError("ENTITY_NOT_FOUND", `Active Card "${cardId}" not found.`);
+      }
+    }
+
+    const createdReviewIds: string[] = [];
+    for (let i = 0; i < cardIds.length; i += 1) {
+      const cardId = cardIds[i];
+      if (!cardId) continue;
+      const rawRow = byId.get(cardId);
+      if (!rawRow) continue;
+      const mapped = mapCardRow(rawRow);
+      const reviewId = reviewIds?.[i] ?? randomUUID();
+
+      const existingRev = connection.db
+        .select({ id: reviews.id })
+        .from(reviews)
+        .where(eq(reviews.id, reviewId))
+        .get();
+      if (existingRev) {
+        throw new CommandExecutionError(
+          "ENTITY_ALREADY_EXISTS",
+          `Review "${reviewId}" already exists.`,
+        );
+      }
+
+      const planned = planSetDueDate({
+        cardId: mapped.id,
+        scheduling: mapped.scheduling,
+        currentStudyDay,
+        now,
+        minOffsetDays,
+        maxOffsetDays,
+        updateInterval,
+      });
+
+      const stateBefore: ReviewStateBeforeSnapshot = {
+        scheduling: mapped.scheduling,
+        buriedSiblingIds: [],
+        addedLeechTag: false,
+      };
+
+      connection.db
+        .insert(reviews)
+        .values({
+          id: reviewId,
+          collectionId,
+          cardId: mapped.id,
+          attemptId: null,
+          reviewedAt: now,
+          studyDay: currentStudyDay,
+          kind: "manual",
+          rating: null,
+          durationMs: 0,
+          cardStateBefore: mapped.scheduling.state,
+          scheduledDaysBefore: mapped.scheduling.scheduledDays,
+          elapsedDays: null,
+          undoneAt: null,
+          stateBeforeJson: JSON.stringify(stateBefore),
+        })
+        .run();
+
+      connection.db
+        .update(cards)
+        .set({
+          ...schedulingColumns(planned.nextScheduling),
+          updatedAt: now,
+        })
+        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, mapped.id)))
+        .run();
+
+      createdReviewIds.push(reviewId);
+    }
+
+    return [...createdReviewIds, ...cardIds];
+  },
+
+  "card.reset"(ctx, payload) {
+    const { connection, collectionId, now } = ctx;
+    const { cardIds, restoreNewPosition, resetCounts, reviewIds } = payload;
+
+    const colRow = connection.db
+      .select({ timezone: collections.timezone, dayRolloverHour: collections.dayRolloverHour })
+      .from(collections)
+      .where(eq(collections.id, collectionId))
+      .get();
+    if (!colRow) {
+      throw new CommandExecutionError("COLLECTION_NOT_FOUND", "Collection not found.");
+    }
+
+    const currentStudyDay = computeStudyDay(now, colRow.timezone, colRow.dayRolloverHour);
+    const cardRows = connection.db
+      .select()
+      .from(cards)
+      .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, [...cardIds])))
+      .all();
+
+    const byId = new Map(cardRows.map((row) => [row.id, row]));
+    for (const cardId of cardIds) {
+      const row = byId.get(cardId);
+      if (!row || row.trashedAt !== null) {
+        throw new CommandExecutionError("ENTITY_NOT_FOUND", `Active Card "${cardId}" not found.`);
+      }
+    }
+
+    let nextPosition = restoreNewPosition ? 0 : nextNewCardPosition(ctx);
+    const createdReviewIds: string[] = [];
+
+    for (let i = 0; i < cardIds.length; i += 1) {
+      const cardId = cardIds[i];
+      if (!cardId) continue;
+      const rawRow = byId.get(cardId);
+      if (!rawRow) continue;
+      const mapped = mapCardRow(rawRow);
+      const reviewId = reviewIds?.[i] ?? randomUUID();
+
+      const existingRev = connection.db
+        .select({ id: reviews.id })
+        .from(reviews)
+        .where(eq(reviews.id, reviewId))
+        .get();
+      if (existingRev) {
+        throw new CommandExecutionError(
+          "ENTITY_ALREADY_EXISTS",
+          `Review "${reviewId}" already exists.`,
+        );
+      }
+
+      const nextScheduling = planResetCard({
+        scheduling: mapped.scheduling,
+        restoreNewPosition,
+        resetCounts,
+        assignedNewPosition: restoreNewPosition ? undefined : nextPosition,
+      });
+      if (!restoreNewPosition) {
+        nextPosition += 1;
+      }
+
+      const stateBefore: ReviewStateBeforeSnapshot = {
+        scheduling: mapped.scheduling,
+        buriedSiblingIds: [],
+        addedLeechTag: false,
+      };
+
+      connection.db
+        .insert(reviews)
+        .values({
+          id: reviewId,
+          collectionId,
+          cardId: mapped.id,
+          attemptId: null,
+          reviewedAt: now,
+          studyDay: currentStudyDay,
+          kind: "manual",
+          rating: null,
+          durationMs: 0,
+          cardStateBefore: mapped.scheduling.state,
+          scheduledDaysBefore: mapped.scheduling.scheduledDays,
+          elapsedDays: null,
+          undoneAt: null,
+          stateBeforeJson: JSON.stringify(stateBefore),
+        })
+        .run();
+
+      connection.db
+        .update(cards)
+        .set({
+          ...schedulingColumns(nextScheduling),
+          updatedAt: now,
+        })
+        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, mapped.id)))
+        .run();
+
+      createdReviewIds.push(reviewId);
+    }
+
+    return [...createdReviewIds, ...cardIds];
+  },
+
+  "card.bulk_change_home_deck"({ connection, collectionId, now }, payload) {
+    const { cardIds, targetDeckId } = payload;
+    const targetDeck = connection.db
+      .select({ id: decks.id, trashedAt: decks.trashedAt })
+      .from(decks)
+      .where(and(eq(decks.collectionId, collectionId), eq(decks.id, targetDeckId)))
+      .get();
+    if (!targetDeck || targetDeck.trashedAt !== null) {
+      throw new CommandExecutionError(
+        "ENTITY_NOT_FOUND",
+        `Active Home Deck "${targetDeckId}" not found in Collection.`,
+      );
+    }
+
+    const foundCards = connection.db
+      .select({ id: cards.id, trashedAt: cards.trashedAt })
+      .from(cards)
+      .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, [...cardIds])))
+      .all();
+
+    if (foundCards.length !== cardIds.length) {
+      throw new CommandExecutionError(
+        "ENTITY_NOT_FOUND",
+        "One or more selected Cards were not found in this Collection.",
+      );
+    }
+    for (const card of foundCards) {
+      if (card.trashedAt !== null) {
+        throw new CommandExecutionError(
+          "INVARIANT_VIOLATION",
+          `Cannot change Home Deck for trashed Card "${card.id}".`,
+        );
+      }
+    }
+
+    connection.db
+      .update(cards)
+      .set({ deckId: targetDeckId, updatedAt: now })
+      .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, [...cardIds])))
+      .run();
+
+    return [...cardIds];
+  },
+
+  "card.bulk_set_state"({ connection, collectionId, now }, payload) {
+    const { cardIds, action } = payload;
+    const colRow = connection.db
+      .select({ timezone: collections.timezone, dayRolloverHour: collections.dayRolloverHour })
+      .from(collections)
+      .where(eq(collections.id, collectionId))
+      .get();
+    if (!colRow) {
+      throw new CommandExecutionError("COLLECTION_NOT_FOUND", "Collection not found.");
+    }
+
+    const currentStudyDay = computeStudyDay(now, colRow.timezone, colRow.dayRolloverHour);
+    const foundCards = connection.db
+      .select()
+      .from(cards)
+      .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, [...cardIds])))
+      .all();
+
+    if (foundCards.length !== cardIds.length) {
+      throw new CommandExecutionError(
+        "ENTITY_NOT_FOUND",
+        "One or more selected Cards were not found in this Collection.",
+      );
+    }
+
+    for (const rawCard of foundCards) {
+      if (rawCard.trashedAt !== null) {
+        throw new CommandExecutionError(
+          "INVARIANT_VIOLATION",
+          `Cannot update state for trashed Card "${rawCard.id}".`,
+        );
+      }
+      const mapped = mapCardRow(rawCard);
+      const nextScheduling = applyBulkCardStateTransition(
+        action,
+        mapped.scheduling,
+        currentStudyDay,
+      );
+      connection.db
+        .update(cards)
+        .set({
+          ...schedulingColumns(nextScheduling),
+          updatedAt: now,
+        })
+        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, mapped.id)))
+        .run();
+    }
+
+    return [...cardIds];
+  },
+
   "attempt.create"({ connection, collectionId, now }, payload) {
     const { id, cardId, seed, submittedAnswer, gradingResult, createdAt } = payload;
     const existing = connection.db
@@ -125,6 +467,7 @@ export const studyCommandHandlers: CommandHandlerMap<
       elapsedDays,
       stateBefore,
       nextScheduling,
+      expectedFilteredDeckId,
       burySiblings,
       addLeechTagToNote,
     } = payload;
@@ -139,12 +482,74 @@ export const studyCommandHandlers: CommandHandlerMap<
     }
 
     const card = connection.db
-      .select({ id: cards.id, noteId: cards.noteId, trashedAt: cards.trashedAt })
+      .select({
+        id: cards.id,
+        noteId: cards.noteId,
+        trashedAt: cards.trashedAt,
+        suspended: cards.suspended,
+        buriedUntilDay: cards.buriedUntilDay,
+        filteredDeckId: cards.filteredDeckId,
+      })
       .from(cards)
       .where(and(eq(cards.collectionId, collectionId), eq(cards.id, cardId)))
       .get();
     if (!card || card.trashedAt !== null) {
       throw new CommandExecutionError("ENTITY_NOT_FOUND", `Active Card "${cardId}" not found.`);
+    }
+
+    if (card.suspended) {
+      throw new CommandExecutionError("INVARIANT_VIOLATION", "Cannot rate a suspended Card.");
+    }
+
+    if (card.buriedUntilDay !== null && card.buriedUntilDay >= studyDay) {
+      throw new CommandExecutionError("INVARIANT_VIOLATION", "Cannot rate a buried Card.");
+    }
+
+    if (expectedFilteredDeckId !== undefined && expectedFilteredDeckId !== card.filteredDeckId) {
+      throw new CommandExecutionError(
+        "INVARIANT_VIOLATION",
+        expectedFilteredDeckId !== null
+          ? "Card is not currently in this Filtered Deck."
+          : "Cannot rate a Card currently in a Filtered Deck outside that Filtered Deck.",
+      );
+    }
+
+    if (kind === "cram" && card.filteredDeckId === null) {
+      throw new CommandExecutionError(
+        "INVARIANT_VIOLATION",
+        "Cannot record a cram Review on a Card outside a Filtered Deck.",
+      );
+    }
+
+    if (card.filteredDeckId !== null) {
+      const fd = connection.db
+        .select({ id: filteredDecks.id, reschedule: filteredDecks.reschedule })
+        .from(filteredDecks)
+        .where(
+          and(
+            eq(filteredDecks.collectionId, collectionId),
+            eq(filteredDecks.id, card.filteredDeckId),
+          ),
+        )
+        .get();
+      if (!fd) {
+        throw new CommandExecutionError(
+          "INVARIANT_VIOLATION",
+          `Filtered Deck "${card.filteredDeckId}" not found in Collection.`,
+        );
+      }
+      if (!fd.reschedule && kind !== "cram") {
+        throw new CommandExecutionError(
+          "INVARIANT_VIOLATION",
+          "Filtered Deck in cram mode requires a cram Review.",
+        );
+      }
+      if (fd.reschedule && kind === "cram") {
+        throw new CommandExecutionError(
+          "INVARIANT_VIOLATION",
+          "Filtered Deck in reschedule mode cannot record a cram Review.",
+        );
+      }
     }
 
     if (attemptId !== null) {
@@ -280,10 +685,32 @@ export const studyCommandHandlers: CommandHandlerMap<
         .get();
 
       if (cardRow) {
+        let restoredScheduling = snapshot.scheduling;
+        if (restoredScheduling.filteredDeckId !== null) {
+          const fdExists = connection.db
+            .select({ id: filteredDecks.id })
+            .from(filteredDecks)
+            .where(
+              and(
+                eq(filteredDecks.collectionId, collectionId),
+                eq(filteredDecks.id, restoredScheduling.filteredDeckId),
+              ),
+            )
+            .get();
+          if (!fdExists) {
+            restoredScheduling = {
+              ...restoredScheduling,
+              filteredDeckId: null,
+              filteredOrder: null,
+              filteredCramDueAt: null,
+            };
+          }
+        }
+
         connection.db
           .update(cards)
           .set({
-            ...schedulingColumns(snapshot.scheduling),
+            ...schedulingColumns(restoredScheduling),
             updatedAt: now,
           })
           .where(and(eq(cards.collectionId, collectionId), eq(cards.id, cardRow.id)))

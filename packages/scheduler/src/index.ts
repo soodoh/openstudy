@@ -18,6 +18,29 @@ export {
   unsuspendCard,
 } from "./effects";
 export {
+  type ComputeDeckExamDeadlineMetricsInput,
+  computeDeckExamDeadlineMetrics,
+  type ExamDeadlineDeckMetrics,
+  type ResolvedExamDeadline,
+  resolveEffectiveExamDeadline,
+  resolveInheritedExamDeadline,
+} from "./exam-deadline";
+export {
+  type BuildFilteredDeckQueueInput,
+  buildFilteredDeckQueue,
+  type FilteredDeckCandidateCard,
+  type FilteredDeckQueueResult,
+  type FilteredDeckRatingPreview,
+  type FilteredDeckRatingPreviewMap,
+  type PreviewFilteredDeckRatingsInput,
+  previewFilteredDeckRatings,
+  type ScheduleFilteredDeckReviewInput,
+  type ScheduleFilteredDeckReviewResult,
+  type SortFilteredDeckCandidatesOptions,
+  scheduleFilteredDeckReview,
+  sortFilteredDeckCandidates,
+} from "./filtered-deck";
+export {
   capReviewDurationMs,
   computeRetrievability,
   previewRatings,
@@ -37,6 +60,17 @@ export {
   getActiveExamDeadlineLimit,
   type LoadByDayMap,
 } from "./fuzz";
+export {
+  MAX_MANUAL_DUE_OFFSET_DAYS,
+  type ParseSetDueDateSpecResult,
+  type PlanResetCardInput,
+  type PlanSetDueDateInput,
+  type PlanSetDueDateResult,
+  parseSetDueDateSpec,
+  planResetCard,
+  planSetDueDate,
+  type SetDueDateSpec,
+} from "./manual";
 export {
   type EffectiveDailyLimits,
   type EffectiveDeckConfig,
@@ -58,6 +92,13 @@ export {
   type StudyQueueResult,
   summarizeDailyUsageFromReviews,
 } from "./queue";
+export {
+  type BulkRescheduleCardChange,
+  type BulkReschedulePlan,
+  type PlanBulkRescheduleInput,
+  planBulkReschedule,
+  type RescheduleReviewHistoryEntry,
+} from "./reschedule";
 export {
   addStudyDays,
   compareStudyDays,

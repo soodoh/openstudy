@@ -1,0 +1,108 @@
+import { expect, test } from "@playwright/test";
+
+test.describe("DeckPresetManager, DeckOverridesDialog & StudyDaySettingsCard", () => {
+  test("creates, clones, edits scheduling controls & Easy Days, blocks Default delete, previews reassignment on non-default delete, and runs opt-in Reschedule cards", async ({
+    mount,
+  }) => {
+    const component = await mount("components/deck-preset-manager/InteractivePresetManager");
+
+    // 1. Default preset Delete button is disabled
+    const deleteBtn = component.getByRole("button", { name: "Delete" });
+    await expect(deleteBtn).toBeDisabled();
+
+    // 2. Create a new preset
+    await component.getByRole("button", { name: "New Preset" }).click();
+    const createDialog = component.getByRole("dialog", { name: "Create Deck Preset" });
+    await createDialog.getByLabel("Preset name").fill("Language Sprint");
+    await createDialog.getByRole("button", { name: "Create Preset" }).click();
+    await expect(component.getByTestId("deck-presets-status")).toContainText("Language Sprint");
+
+    // 3. Edit review sort order (descending_intervals), desired retention, and Easy Days (Sunday = Minimum 0%, Saturday = Custom 25%)
+    await component.getByLabel("Desired retention (0.70–0.99)").fill("0.93");
+    await component.getByLabel("Review sort order").selectOption("descending_intervals");
+    await component.getByLabel("Sunday Easy Day load").selectOption("minimum");
+    await component.getByLabel("Saturday Easy Day load").selectOption("custom");
+    await component.getByLabel("Saturday custom percentage").fill("25");
+
+    await component.getByRole("button", { name: "Save Preset" }).click();
+    await expect(component.getByTestId("deck-presets-status")).toContainText(
+      "Existing Cards were not automatically rescheduled",
+    );
+
+    // 4. Opt-in Reschedule cards opens preview dialog, toggles mode, and applies
+    await component.getByRole("button", { name: "Reschedule cards..." }).click();
+    const reschedDialog = component.getByRole("dialog", { name: /Reschedule Cards/i });
+    await expect(reschedDialog.getByTestId("reschedule-affected-count")).toHaveText("3");
+
+    await reschedDialog.getByLabel(/Replay Review history/i).check();
+    await expect(reschedDialog.getByTestId("reschedule-affected-count")).toHaveText("5");
+
+    await reschedDialog.getByRole("button", { name: "Reschedule 5 Cards" }).click();
+    await expect(component.getByTestId("story-last-reschedule")).toContainText("replay_history:5");
+
+    // 5. Clone the preset
+    await component.getByRole("button", { name: "Clone" }).click();
+    await expect(component.getByTestId("deck-presets-status")).toContainText(
+      "Language Sprint (Copy)",
+    );
+
+    // 6. Select Exam Intensive (assigned to 2 Decks) and verify delete dialog shows exact reassignment count
+    await component.getByTestId("preset-item-preset-intensive").click();
+    await component.getByRole("button", { name: "Delete" }).click();
+    const delDialog = component.getByRole("dialog", { name: "Delete Deck Preset" });
+    await expect(delDialog.getByTestId("delete-preset-reassignment-notice")).toContainText(
+      "2 Decks will be reassigned to the Default Deck Preset",
+    );
+    await delDialog.getByRole("button", { name: "Delete Preset" }).click();
+    await expect(component.getByTestId("preset-item-preset-intensive")).toHaveCount(0);
+    await expect(component.getByTestId("preset-item-preset-default")).toContainText("3 Decks");
+  });
+
+  test("DeckOverridesDialog switches preset, applies preset to subdecks, and saves today-only & retention overrides", async ({
+    mount,
+  }) => {
+    const component = await mount("components/deck-preset-manager/InteractiveDeckOverrides");
+    const dialog = component.getByRole("dialog", { name: /Deck Preset & Overrides/i });
+    await expect(dialog).toBeVisible();
+
+    await dialog.getByLabel("Deck Preset").selectOption("preset-intensive");
+    await dialog.getByRole("button", { name: "Apply preset to subdecks" }).click();
+    await expect(dialog.getByTestId("deck-overrides-status")).toContainText("2 subdecks");
+    await expect(component.getByTestId("overrides-subtree-applied")).toHaveText("preset-intensive");
+
+    await dialog.getByLabel("Override duration").selectOption("today");
+    await dialog.getByLabel("New cards / day override").fill("50");
+    await dialog.getByLabel("Reviews / day override").fill("300");
+    await dialog.getByLabel(/Desired retention override/i).fill("0.95");
+    await dialog.getByRole("button", { name: "Save Deck settings" }).click();
+
+    await expect(component.getByTestId("overrides-saved-preset")).toHaveText("preset-intensive");
+    await expect(component.getByTestId("overrides-saved-json")).toContainText(
+      '"studyDay":"2026-06-15"',
+    );
+    await expect(component.getByTestId("overrides-saved-json")).toContainText(
+      '"desiredRetention":0.95',
+    );
+  });
+
+  test("StudyDaySettingsCard validates IANA timezone and saves timezone & dayRolloverHour", async ({
+    mount,
+  }) => {
+    const component = await mount("components/deck-preset-manager/InteractiveStudyDaySettings");
+
+    await component.getByLabel("Timezone (IANA)").fill("Not/A_Zone");
+    await component.getByRole("button", { name: "Save Study Day settings" }).click();
+    await expect(component.getByTestId("study-day-settings-error")).toContainText(
+      "Invalid IANA timezone",
+    );
+
+    await component.getByLabel("Timezone (IANA)").fill("Asia/Tokyo");
+    await component.getByLabel("Next Study Day starts at").selectOption("5");
+    await component.getByRole("button", { name: "Save Study Day settings" }).click();
+
+    await expect(component.getByTestId("study-day-settings-status")).toContainText("Asia/Tokyo");
+    await expect(component.getByTestId("study-day-saved-json")).toContainText(
+      '"timezone":"Asia/Tokyo","dayRolloverHour":5',
+    );
+  });
+});

@@ -4,10 +4,14 @@ import type {
   CardQueueState,
   CleanupPreferences,
   CollectionPreferences,
+  CollectionUiPreferencesPatch,
   DeckOverrides,
   DeckPresetConfig,
+  FilteredDeckCramDelays,
+  FilteredDeckFilter,
   NoteFieldDefinition,
   NoteTypeKind,
+  RescheduleMode,
   ReviewKind,
   ReviewRating,
   ReviewStateBeforeSnapshot,
@@ -47,10 +51,14 @@ export interface OrphanConfirmationImpact {
   readonly affectedCount: number;
 }
 
+export type BulkCardStateAction = "suspend" | "unsuspend" | "bury" | "unbury";
+
 export type DomainCommand =
   | {
       readonly type: "collection.update_preferences";
-      readonly payload: Partial<CollectionPreferences & CleanupPreferences>;
+      readonly payload: Partial<CollectionPreferences & CleanupPreferences> & {
+        readonly uiPreferences?: CollectionUiPreferencesPatch;
+      };
     }
   | {
       readonly type: "deck_preset.create";
@@ -72,6 +80,13 @@ export type DomainCommand =
       readonly type: "deck_preset.delete";
       readonly payload: {
         readonly id: string;
+      };
+    }
+  | {
+      readonly type: "deck_preset.reschedule_cards";
+      readonly payload: {
+        readonly presetId: string;
+        readonly mode: RescheduleMode;
       };
     }
   | {
@@ -107,6 +122,19 @@ export type DomainCommand =
       };
     }
   | {
+      readonly type: "deck.apply_preset_to_subdecks";
+      readonly payload: {
+        readonly id: string;
+        readonly presetId: string;
+      };
+    }
+  | {
+      readonly type: "deck.unbury";
+      readonly payload: {
+        readonly id: string;
+      };
+    }
+  | {
       readonly type: "deck.trash";
       readonly payload: {
         readonly id: string;
@@ -114,6 +142,46 @@ export type DomainCommand =
     }
   | {
       readonly type: "deck.restore";
+      readonly payload: {
+        readonly id: string;
+      };
+    }
+  | {
+      readonly type: "filtered_deck.create";
+      readonly payload: {
+        readonly id: string;
+        readonly name: string;
+        readonly filters: readonly FilteredDeckFilter[];
+        readonly reschedule: boolean;
+        readonly cramDelays?: FilteredDeckCramDelays;
+        readonly buildNow?: boolean;
+      };
+    }
+  | {
+      readonly type: "filtered_deck.update";
+      readonly payload: {
+        readonly id: string;
+        readonly name?: string;
+        readonly filters?: readonly FilteredDeckFilter[];
+        readonly reschedule?: boolean;
+        readonly cramDelays?: FilteredDeckCramDelays;
+        readonly rebuildNow?: boolean;
+      };
+    }
+  | {
+      readonly type: "filtered_deck.build";
+      readonly payload: {
+        readonly id: string;
+      };
+    }
+  | {
+      readonly type: "filtered_deck.empty";
+      readonly payload: {
+        readonly id: string;
+      };
+    }
+  | {
+      readonly type: "filtered_deck.delete";
       readonly payload: {
         readonly id: string;
       };
@@ -182,6 +250,42 @@ export type DomainCommand =
       };
     }
   | {
+      readonly type: "note.bulk_update_tags";
+      readonly payload: {
+        readonly noteIds: readonly string[];
+        readonly addTags?: readonly string[];
+        readonly removeTags?: readonly string[];
+      };
+    }
+  | {
+      readonly type: "note.bulk_trash";
+      readonly payload: {
+        readonly noteIds: readonly string[];
+      };
+    }
+  | {
+      readonly type: "note.bulk_change_note_type";
+      readonly payload: {
+        readonly noteIds: readonly string[];
+        readonly targetNoteTypeId: string;
+        readonly fieldMapping: Readonly<Record<string, string | null>>;
+        readonly templateMapping: Readonly<Record<string, string | null>>;
+        readonly confirmOrphanCards?: boolean;
+      };
+    }
+  | {
+      readonly type: "note.bulk_find_replace";
+      readonly payload: {
+        readonly noteIds: readonly string[];
+        readonly find: string;
+        readonly replace: string;
+        readonly fieldName: string | null;
+        readonly useRegex: boolean;
+        readonly caseSensitive: boolean;
+        readonly confirmOrphanCards?: boolean;
+      };
+    }
+  | {
       readonly type: "card.trash";
       readonly payload: {
         readonly id: string;
@@ -226,6 +330,39 @@ export type DomainCommand =
       };
     }
   | {
+      readonly type: "card.set_due_date";
+      readonly payload: {
+        readonly cardIds: readonly string[];
+        readonly minOffsetDays: number;
+        readonly maxOffsetDays: number;
+        readonly updateInterval: boolean;
+        readonly reviewIds?: readonly string[];
+      };
+    }
+  | {
+      readonly type: "card.reset";
+      readonly payload: {
+        readonly cardIds: readonly string[];
+        readonly restoreNewPosition: boolean;
+        readonly resetCounts: boolean;
+        readonly reviewIds?: readonly string[];
+      };
+    }
+  | {
+      readonly type: "card.bulk_change_home_deck";
+      readonly payload: {
+        readonly cardIds: readonly string[];
+        readonly targetDeckId: string;
+      };
+    }
+  | {
+      readonly type: "card.bulk_set_state";
+      readonly payload: {
+        readonly cardIds: readonly string[];
+        readonly action: BulkCardStateAction;
+      };
+    }
+  | {
       readonly type: "attempt.create";
       readonly payload: {
         readonly id: string;
@@ -252,6 +389,7 @@ export type DomainCommand =
         readonly elapsedDays: number | null;
         readonly stateBefore: ReviewStateBeforeSnapshot;
         readonly nextScheduling: SchedulingState;
+        readonly expectedFilteredDeckId?: string | null;
         readonly burySiblings?: {
           readonly cardIds: readonly string[];
           readonly untilDay: StudyDay;

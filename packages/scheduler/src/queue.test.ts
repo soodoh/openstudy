@@ -561,4 +561,58 @@ describe("Effective presets, queue priority, display sort orders & Limits Start 
     expect(earlyQueue.nextWaitingLearningDueAt).toBeNull();
     expect(earlyQueue.waitingLearningCardIds).toEqual([]);
   });
+
+  test("sorts due reviews by ascending_intervals and descending_intervals", () => {
+    const now = Date.UTC(2026, 5, 15, 10, 0, 0);
+    const decks = [makeDeck("d1", null, "p1")];
+    const cards: SchedulerCardInput[] = [
+      makeCard("c-ivl-30", "d1", {
+        state: "review",
+        dueDay: "2026-06-14",
+        scheduledDays: 30,
+        stability: 30,
+        difficulty: 4,
+        reps: 6,
+        lastReviewStudyDay: "2026-05-15",
+      }),
+      makeCard("c-ivl-5", "d1", {
+        state: "review",
+        dueDay: "2026-06-15",
+        scheduledDays: 5,
+        stability: 5,
+        difficulty: 6,
+        reps: 2,
+        lastReviewStudyDay: "2026-06-10",
+      }),
+      makeCard("c-ivl-14", "d1", {
+        state: "review",
+        dueDay: "2026-06-13",
+        scheduledDays: 14,
+        stability: 14,
+        difficulty: 5,
+        reps: 4,
+        lastReviewStudyDay: "2026-05-30",
+      }),
+    ];
+
+    const ascQueue = buildStudyQueue({
+      targetDeckId: "d1",
+      decks,
+      presets: [makePreset("p1", { reviewSortOrder: "ascending_intervals" })],
+      cards,
+      now,
+      studyDayContext: UTC_PREFS,
+    });
+    expect(ascQueue.items.map((item) => item.cardId)).toEqual(["c-ivl-5", "c-ivl-14", "c-ivl-30"]);
+
+    const descQueue = buildStudyQueue({
+      targetDeckId: "d1",
+      decks,
+      presets: [makePreset("p1", { reviewSortOrder: "descending_intervals" })],
+      cards,
+      now,
+      studyDayContext: UTC_PREFS,
+    });
+    expect(descQueue.items.map((item) => item.cardId)).toEqual(["c-ivl-30", "c-ivl-14", "c-ivl-5"]);
+  });
 });

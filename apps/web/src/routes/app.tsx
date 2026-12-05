@@ -1,4 +1,9 @@
-import { AppShell } from "@openstudy/ui";
+import {
+  AppShell,
+  type CommandPaletteDeckTarget,
+  type CommandPaletteFilteredDeckTarget,
+  useTheme,
+} from "@openstudy/ui";
 import {
   createFileRoute,
   Outlet,
@@ -6,7 +11,7 @@ import {
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { postSignOut, renderAppRouterLink } from "../components/app-navigation";
 import { CollectionProvider, useCollection } from "../components/collection-context";
 import { getHttpErrorStatus } from "../lib/http-error";
@@ -64,10 +69,62 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
   });
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
-  const { openAddNote, distractionFree } = useCollection();
+  const { overview, openAddNote, distractionFree, contextualPaletteActions } = useCollection();
+  const { preference: themePreference, setPreference: setThemePreference } = useTheme();
 
   const effectiveDistractionFree =
     activePath === "/app/study" ? (distractionFree ?? ssrStudyDistractionFree) : false;
+
+  const paletteDecks = useMemo<readonly CommandPaletteDeckTarget[]>(
+    () =>
+      (overview?.decks ?? []).map((deck) => ({
+        id: deck.id,
+        name: deck.name,
+        path: deck.path,
+        totalDue: deck.counts.newCount + deck.counts.learnCount + deck.counts.dueCount,
+      })),
+    [overview?.decks],
+  );
+
+  const paletteFilteredDecks = useMemo<readonly CommandPaletteFilteredDeckTarget[]>(
+    () =>
+      (overview?.filteredDecks ?? []).map((fdeck) => ({
+        id: fdeck.id,
+        name: fdeck.name,
+        reschedule: fdeck.reschedule,
+        remainingCount: fdeck.counts.newCount + fdeck.counts.learnCount + fdeck.counts.dueCount,
+      })),
+    [overview?.filteredDecks],
+  );
+
+  const handleNavigate = useCallback(
+    (to: string) => {
+      void navigate({ to });
+    },
+    [navigate],
+  );
+
+  const handleSelectDeckFromPalette = useCallback(
+    (deckId: string) => {
+      const target = overview?.decks.find((deck) => deck.id === deckId);
+      const totalDue = target
+        ? target.counts.newCount + target.counts.learnCount + target.counts.dueCount
+        : 0;
+      if (totalDue === 0) {
+        void navigate({ to: "/app/decks/$deckId", params: { deckId } });
+        return;
+      }
+      void navigate({ to: "/app/study", search: { deckId } });
+    },
+    [overview?.decks, navigate],
+  );
+
+  const handleSelectFilteredDeckFromPalette = useCallback(
+    (filteredDeckId: string) => {
+      void navigate({ to: "/app/study", search: { filteredDeckId } });
+    },
+    [navigate],
+  );
 
   const handleSignOut = useCallback(async () => {
     setSigningOut(true);
@@ -91,6 +148,14 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
       renderLink={renderAppRouterLink}
       onSignOut={handleSignOut}
       onAddNote={handleAddNote}
+      onNavigate={handleNavigate}
+      decks={paletteDecks}
+      filteredDecks={paletteFilteredDecks}
+      contextualActions={contextualPaletteActions}
+      themePreference={themePreference}
+      onSelectDeck={handleSelectDeckFromPalette}
+      onSelectFilteredDeck={handleSelectFilteredDeckFromPalette}
+      onSelectTheme={setThemePreference}
       signingOut={signingOut}
     >
       <Outlet />

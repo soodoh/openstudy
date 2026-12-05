@@ -1,11 +1,29 @@
 import { cn } from "@openstudy/ui/lib/utils";
-import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  type ComponentType,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { CommandPaletteItem } from "../lib/command-palette";
+import { formatPrimaryShortcutLabel } from "../lib/shortcuts";
+import type { ThemePreference } from "../lib/theme";
 import { Button } from "./button";
+import {
+  CommandPalette,
+  type CommandPaletteDeckTarget,
+  type CommandPaletteFilteredDeckTarget,
+} from "./command-palette";
 import {
   BrowserIcon,
   ChevronUpDownIcon,
   DecksIcon,
   ImportExportIcon,
+  KeyboardIcon,
   NoteTypesIcon,
   PlusIcon,
   PresetsIcon,
@@ -16,6 +34,14 @@ import {
   TrashIcon,
   UserIcon,
 } from "./icons";
+import { ShortcutCheatSheetDialog } from "./shortcut-cheat-sheet-dialog";
+import {
+  type ShortcutBindingSpec,
+  ShortcutRegistryProvider,
+  useMacPlatform,
+  useOptionalShortcutRegistry,
+  useShortcutBindings,
+} from "./shortcut-provider";
 
 export interface AppShellUser {
   readonly id: string;
@@ -47,6 +73,15 @@ export interface AppShellProps {
   readonly onSignOut?: () => void;
   readonly signingOut?: boolean;
   readonly renderLink?: (props: AppShellLinkProps) => ReactNode;
+  /** Route navigation callback for Global chords (`g d`, `g b`, `g s`, `g y`, `g t`) & Command Palette. */
+  readonly onNavigate?: (to: string) => void;
+  readonly decks?: readonly CommandPaletteDeckTarget[];
+  readonly filteredDecks?: readonly CommandPaletteFilteredDeckTarget[];
+  readonly contextualActions?: readonly CommandPaletteItem[];
+  readonly themePreference?: ThemePreference;
+  readonly onSelectDeck?: (deckId: string) => void;
+  readonly onSelectFilteredDeck?: (filteredDeckId: string) => void;
+  readonly onSelectTheme?: (preference: ThemePreference) => void;
 }
 
 interface NavItem {
@@ -58,7 +93,7 @@ interface NavItem {
 }
 
 const PRIMARY_NAV_ITEMS: readonly NavItem[] = [
-  { label: "Decks", to: "/app", icon: DecksIcon, matchExact: true },
+  { label: "Decks", to: "/app", icon: DecksIcon, matchExact: true, matchPrefixes: ["/app/decks"] },
   { label: "Browser", to: "/app/browser", icon: BrowserIcon },
   { label: "Stats", to: "/app/stats", icon: StatsIcon },
   { label: "Sync Hub", to: "/app/sync", icon: SyncIcon },
@@ -77,7 +112,7 @@ const MOBILE_TABS: readonly NavItem[] = [
     to: "/app",
     icon: DecksIcon,
     matchExact: true,
-    matchPrefixes: ["/app/browser", "/app/stats", "/app/trash"],
+    matchPrefixes: ["/app/decks", "/app/browser", "/app/stats", "/app/trash"],
   },
   { label: "Study", to: "/app/study", icon: StudyIcon },
   { label: "Sync Hub", to: "/app/sync", icon: SyncIcon },
@@ -141,7 +176,7 @@ export function defaultAppShellRenderLink({ to, children, ...rest }: AppShellLin
   );
 }
 
-export function AppShell({
+function AppShellInner({
   user,
   activePath,
   children,
@@ -150,9 +185,20 @@ export function AppShell({
   onSignOut,
   signingOut = false,
   renderLink = defaultAppShellRenderLink,
+  onNavigate,
+  decks = [],
+  filteredDecks = [],
+  contextualActions = [],
+  themePreference,
+  onSelectDeck,
+  onSelectFilteredDeck,
+  onSelectTheme,
 }: AppShellProps) {
+  const isMac = useMacPlatform();
   const [collapsed, setCollapsed] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [cheatSheetOpen, setCheatSheetOpen] = useState(false);
   const userMenuId = useId();
   const userMenuRef = useRef<HTMLDivElement>(null);
   const userMenuTriggerRef = useRef<HTMLButtonElement>(null);
@@ -168,20 +214,96 @@ export function AppShell({
       }
     }
 
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setUserMenuOpen(false);
-        userMenuTriggerRef.current?.focus();
-      }
-    }
-
     document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [userMenuOpen]);
+
+  const handleCloseUserMenu = useCallback(() => {
+    setUserMenuOpen(false);
+    userMenuTriggerRef.current?.focus();
+  }, []);
+
+  const globalShortcutBindings = useMemo<readonly ShortcutBindingSpec[]>(
+    () => [
+      {
+        id: "global.command_palette",
+        handler: () => {
+          setCheatSheetOpen(false);
+          setUserMenuOpen(false);
+          setPaletteOpen((open) => !open);
+          return true;
+        },
+        options: { priority: 110, allowInDialog: true },
+      },
+      {
+        id: "global.cheat_sheet",
+        handler: () => {
+          setPaletteOpen(false);
+          setUserMenuOpen(false);
+          setCheatSheetOpen((open) => !open);
+          return true;
+        },
+      },
+      {
+        id: "global.nav_decks",
+        handler: () => {
+          if (!onNavigate) return false;
+          onNavigate("/app");
+          return true;
+        },
+      },
+      {
+        id: "global.nav_browser",
+        handler: () => {
+          if (!onNavigate) return false;
+          onNavigate("/app/browser");
+          return true;
+        },
+      },
+      {
+        id: "global.nav_stats",
+        handler: () => {
+          if (!onNavigate) return false;
+          onNavigate("/app/stats");
+          return true;
+        },
+      },
+      {
+        id: "global.nav_sync",
+        handler: () => {
+          if (!onNavigate) return false;
+          onNavigate("/app/sync");
+          return true;
+        },
+      },
+      {
+        id: "global.nav_trash",
+        handler: () => {
+          if (!onNavigate) return false;
+          onNavigate("/app/trash");
+          return true;
+        },
+      },
+      {
+        id: "global.escape",
+        handler: () => {
+          if (userMenuOpen) {
+            handleCloseUserMenu();
+            return true;
+          }
+          return false;
+        },
+        options: { priority: 50, enabled: userMenuOpen },
+      },
+    ],
+    [onNavigate, userMenuOpen, handleCloseUserMenu],
+  );
+
+  useShortcutBindings(globalShortcutBindings, true);
+
+  const commandPaletteShortcutLabel = formatPrimaryShortcutLabel("global.command_palette", isMac);
 
   const normalizedActivePath = normalizePath(activePath);
   const showMobileAddNote =
@@ -235,7 +357,7 @@ export function AppShell({
             </button>
           </div>
 
-          <div className="p-3">
+          <div className="space-y-2 p-3">
             <Button
               type="button"
               className={cn("w-full", collapsed ? "px-0" : "justify-start")}
@@ -246,6 +368,27 @@ export function AppShell({
               <PlusIcon className="h-4 w-4 shrink-0" />
               {!collapsed ? <span>+ Add Note</span> : <span className="sr-only">+ Add Note</span>}
             </Button>
+            <button
+              type="button"
+              data-testid="shell-command-palette-trigger"
+              aria-label={`Open Command Palette (${commandPaletteShortcutLabel})`}
+              title={`Command Palette (${commandPaletteShortcutLabel})`}
+              onClick={() => setPaletteOpen(true)}
+              className={cn(
+                "flex min-h-9 w-full items-center gap-2 rounded-md border border-sidebar-border bg-background/80 px-2.5 text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                collapsed ? "justify-center px-0" : "justify-between",
+              )}
+            >
+              <span className="inline-flex items-center gap-2">
+                <BrowserIcon className="h-3.5 w-3.5 shrink-0" />
+                {!collapsed ? <span>Search…</span> : null}
+              </span>
+              {!collapsed ? (
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                  {commandPaletteShortcutLabel}
+                </kbd>
+              ) : null}
+            </button>
           </div>
 
           <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-2 pb-4">
@@ -364,6 +507,21 @@ export function AppShell({
                         children: "Admin",
                       })
                     : null}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setCheatSheetOpen(true);
+                    }}
+                    className="flex min-h-9 w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <KeyboardIcon className="h-3.5 w-3.5" />
+                      <span>Keyboard Shortcuts</span>
+                    </span>
+                    <kbd className="font-mono text-xs text-muted-foreground">?</kbd>
+                  </button>
                 </div>
                 <div className="mt-1 border-t border-border pt-1">
                   <button
@@ -477,6 +635,35 @@ export function AppShell({
           })}
         </nav>
       ) : null}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        userRole={user.role}
+        decks={decks}
+        filteredDecks={filteredDecks}
+        contextualActions={contextualActions}
+        themePreference={themePreference}
+        onNavigate={onNavigate}
+        onSelectDeck={onSelectDeck}
+        onSelectFilteredDeck={onSelectFilteredDeck}
+        onAddNote={onAddNote}
+        onSelectTheme={onSelectTheme}
+        onOpenCheatSheet={() => setCheatSheetOpen(true)}
+      />
+
+      <ShortcutCheatSheetDialog open={cheatSheetOpen} onClose={() => setCheatSheetOpen(false)} />
     </div>
+  );
+}
+
+export function AppShell(props: AppShellProps) {
+  const existingRegistry = useOptionalShortcutRegistry();
+  if (existingRegistry) {
+    return <AppShellInner {...props} />;
+  }
+  return (
+    <ShortcutRegistryProvider>
+      <AppShellInner {...props} />
+    </ShortcutRegistryProvider>
   );
 }

@@ -1,768 +1,96 @@
-import type { AudioCue } from "@openstudy/card-runtime";
+import type { Collection, DomainCommandEnvelope, DomainCommandResult } from "@openstudy/domain";
 import type {
-  AttemptGradingResult,
-  Card,
-  CardQueueState,
-  CardTemplateInput,
-  CardTrashReason,
-  CleanupPreferences,
-  Collection,
-  CollectionPreferences,
-  Deck,
-  DeckPreset,
-  DomainCommandEnvelope,
-  DomainCommandErrorCode,
-  DomainCommandReceipt,
-  DomainCommandResult,
-  LeechAction,
-  MediaAsset,
-  Note,
-  NoteFieldDefinition,
-  NoteType,
-  NoteTypeKind,
-  OrphanConfirmationImpact,
-  ReviewKind,
-  ReviewRating,
-  SchedulingState,
-  StudyDay,
-} from "@openstudy/domain";
-
-export interface ReadinessResult {
-  readonly ready: boolean;
-}
-
-export interface ReadinessProbeTarget {
-  checkReadiness(): ReadinessResult;
-}
-
-export type RuntimeAuthMode = "local" | "oidc";
-export type RuntimeUserRole = "user" | "admin";
-
-export interface AuthPublicMetadata {
-  readonly mode: RuntimeAuthMode;
-  readonly passwordResetEnabled: boolean;
-}
-
-export interface ActiveSessionUser {
-  readonly id: string;
-  readonly email: string;
-  readonly name: string;
-  readonly role: RuntimeUserRole;
-  readonly emailVerified: boolean;
-}
-
-export interface ActiveSessionInfo {
-  readonly user: ActiveSessionUser;
-  readonly session: {
-    readonly id: string;
-    readonly expiresAt: string;
-  };
-}
-
-export type InvitationInvalidReason =
-  | "not_found"
-  | "expired"
-  | "used"
-  | "revoked"
-  | "unsupported_mode";
-
-export type InvitationPreview =
-  | {
-      readonly valid: true;
-      readonly email: string;
-      readonly expiresAt: string;
-    }
-  | {
-      readonly valid: false;
-      readonly reason: InvitationInvalidReason;
-    };
-
-export interface CreateInvitationInput {
-  readonly email: string;
-  readonly expiresInHours?: number;
-}
-
-export type AdminUserStatus = "active" | "disabled";
-
-export interface AdminUserSummary {
-  readonly id: string;
-  readonly name: string;
-  readonly email: string;
-  readonly role: RuntimeUserRole;
-  readonly emailVerified: boolean;
-  readonly status: AdminUserStatus;
-  readonly disabledAt: string | null;
-  readonly identityProvider: RuntimeAuthMode;
-  readonly createdAt: string;
-}
-
-export type AdminListUsersResult =
-  | {
-      readonly ok: true;
-      readonly users: readonly AdminUserSummary[];
-    }
-  | {
-      readonly ok: false;
-      readonly status: number;
-      readonly error: string;
-    };
-
-export type AdminMutateUserResult =
-  | {
-      readonly ok: true;
-      readonly user: AdminUserSummary;
-    }
-  | {
-      readonly ok: false;
-      readonly status: number;
-      readonly error: string;
-    };
-
-export type AdminInvitationStatus = "pending" | "redeemed" | "revoked" | "expired";
-
-export interface AdminInvitationSummary {
-  readonly id: string;
-  readonly email: string;
-  readonly status: AdminInvitationStatus;
-  readonly expiresAt: string;
-  readonly createdAt: string;
-  readonly redeemedAt: string | null;
-  readonly revokedAt: string | null;
-}
-
-export type AdminListInvitationsResult =
-  | {
-      readonly ok: true;
-      readonly invitations: readonly AdminInvitationSummary[];
-    }
-  | {
-      readonly ok: false;
-      readonly status: number;
-      readonly error: string;
-    };
-
-export type AdminRevokeInvitationResult =
-  | {
-      readonly ok: true;
-      readonly invitation: AdminInvitationSummary;
-    }
-  | {
-      readonly ok: false;
-      readonly status: number;
-      readonly error: string;
-    };
-
-export type CreateInvitationResult =
-  | {
-      readonly ok: true;
-      readonly id: string;
-      readonly email: string;
-      readonly token: string;
-      readonly invitePath: string;
-      readonly expiresAt: string;
-    }
-  | {
-      readonly ok: false;
-      readonly status: number;
-      readonly error: string;
-    };
-
-export interface RedeemInvitationInput {
-  readonly token: string;
-  readonly name: string;
-  readonly password: string;
-  readonly timezone?: string;
-  readonly headers: Headers;
-}
-
-export interface DeckRollupCountsSummary {
-  readonly newCount: number;
-  readonly learnCount: number;
-  readonly dueCount: number;
-  readonly totalCards: number;
-}
-
-export interface DeckTreeRowSummary extends Deck {
-  readonly path: string;
-  readonly depth: number;
-  readonly hasChildren: boolean;
-  readonly counts: DeckRollupCountsSummary;
-}
-
-export interface CollectionOverviewData {
-  readonly collection: Collection;
-  readonly studyDay: StudyDay;
-  readonly defaultPresetId: string;
-  readonly defaultDeckId: string;
-  readonly presets: readonly DeckPreset[];
-  readonly decks: readonly DeckTreeRowSummary[];
-  readonly noteTypes: readonly NoteType[];
-  readonly tags: readonly string[];
-}
-
-export interface CreateDeckRequest {
-  readonly id?: string;
-  readonly name: string;
-  readonly parentDeckId?: string | null;
-  readonly presetId?: string;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface RenameDeckRequest {
-  readonly deckId: string;
-  readonly name: string;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface MoveDeckRequest {
-  readonly deckId: string;
-  readonly parentDeckId: string | null;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface TrashDeckRequest {
-  readonly deckId: string;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface RestoreDeckRequest {
-  readonly deckId: string;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface NoteDetailData {
-  readonly revision: number;
-  readonly note: Note;
-  readonly noteType: NoteType;
-  readonly cards: readonly Card[];
-}
-
-export interface UpdateNoteRequest {
-  readonly noteId: string;
-  readonly fields?: Readonly<Record<string, string>>;
-  readonly tags?: readonly string[];
-  readonly defaultDeckId?: string;
-  readonly confirmOrphanCards?: boolean;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface TrashNoteRequest {
-  readonly noteId: string;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface RestoreNoteRequest {
-  readonly noteId: string;
-  readonly targetDeckId?: string;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface TrashCardRequest {
-  readonly cardId: string;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface RestoreCardRequest {
-  readonly cardId: string;
-  readonly targetDeckId?: string;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface DeleteNoteTypeRequest {
-  readonly noteTypeId: string;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface CreateNoteTypeRequest {
-  readonly id?: string;
-  readonly name: string;
-  readonly kind: NoteTypeKind;
-  readonly css: string;
-  readonly fields: readonly NoteFieldDefinition[];
-  readonly cardTemplates: readonly CardTemplateInput[];
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface UpdateNoteTypeRequest {
-  readonly noteTypeId: string;
-  readonly name?: string;
-  readonly css?: string;
-  readonly fields?: readonly NoteFieldDefinition[];
-  readonly cardTemplates?: readonly CardTemplateInput[];
-  readonly confirmOrphanCards?: boolean;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface NoteTypePreviewSampleNoteData {
-  readonly id: string;
-  readonly fields: Readonly<Record<string, string>>;
-  readonly tags: readonly string[];
-  readonly deckPath: string;
-}
-
-export interface NoteTypeUsageSummaryData {
-  readonly noteTypeId: string;
-  readonly activeNoteCount: number;
-  readonly trashedNoteCount: number;
-  readonly activeCardCount: number;
-  readonly sampleNotes: readonly NoteTypePreviewSampleNoteData[];
-}
-
-export interface NoteTypeActiveDeckOptionData {
-  readonly id: string;
-  readonly name: string;
-  readonly path: string;
-  readonly isDefault: boolean;
-}
-
-export interface NoteTypesOverviewData {
-  readonly collectionId: string;
-  readonly revision: number;
-  readonly noteTypes: readonly NoteType[];
-  readonly usageByNoteTypeId: Readonly<Record<string, NoteTypeUsageSummaryData>>;
-  readonly activeDecks: readonly NoteTypeActiveDeckOptionData[];
-  readonly staticMediaAssets: readonly MediaAsset[];
-  readonly mediaUrls: Readonly<Record<string, string>>;
-  readonly mediaUrlsExpiresAt: number | null;
-  readonly mediaMimeTypes: Readonly<Record<string, string>>;
-  readonly allowedMediaOrigin: string;
-}
-
-export interface TrashActiveDeckChoice {
-  readonly id: string;
-  readonly name: string;
-  readonly path: string;
-  readonly isDefault: boolean;
-}
-
-export interface TrashDeckItemData {
-  readonly kind: "deck";
-  readonly id: string;
-  readonly name: string;
-  readonly path: string;
-  readonly parentDeckId: string | null;
-  readonly parentIsTrashed: boolean;
-  readonly containedCardCount: number;
-  readonly trashedAt: number;
-  readonly purgeAt: number;
-  readonly daysUntilPurge: number;
-}
-
-export interface TrashNoteItemData {
-  readonly kind: "note";
-  readonly id: string;
-  readonly noteTypeId: string;
-  readonly noteTypeName: string;
-  readonly previewText: string;
-  readonly cardCount: number;
-  readonly tags: readonly string[];
-  readonly originalDeckIds: readonly string[];
-  readonly needsTargetDeck: boolean;
-  readonly trashedAt: number;
-  readonly purgeAt: number;
-  readonly daysUntilPurge: number;
-}
-
-export interface TrashCardItemData {
-  readonly kind: "card";
-  readonly id: string;
-  readonly noteId: string;
-  readonly noteTypeId: string;
-  readonly noteTypeName: string;
-  readonly templateName: string;
-  readonly generationKey: string;
-  readonly notePreviewText: string;
-  readonly deckId: string;
-  readonly deckPath: string;
-  readonly trashReason: Exclude<CardTrashReason, "orphan"> | null;
-  readonly needsTargetDeck: boolean;
-  readonly trashedAt: number;
-  readonly purgeAt: number;
-  readonly daysUntilPurge: number;
-}
-
-export interface TrashOrphanedCardItemData {
-  readonly kind: "orphaned_card";
-  readonly id: string;
-  readonly noteId: string;
-  readonly noteTypeId: string;
-  readonly noteTypeName: string;
-  readonly templateName: string;
-  readonly generationKey: string;
-  readonly notePreviewText: string;
-  readonly deckId: string;
-  readonly deckPath: string;
-  readonly noteIsTrashed: boolean;
-  readonly reps: number;
-  readonly lapses: number;
-  readonly trashedAt: number;
-  readonly purgeAt: number;
-  readonly daysUntilPurge: number;
-}
-
-export type TrashItemData =
-  | TrashDeckItemData
-  | TrashNoteItemData
-  | TrashCardItemData
-  | TrashOrphanedCardItemData;
-
-export interface TrashOverviewData {
-  readonly collectionId: string;
-  readonly revision: number;
-  readonly retentionDays: number;
-  readonly now: number;
-  readonly activeDecks: readonly TrashActiveDeckChoice[];
-  readonly items: readonly TrashItemData[];
-}
-
-export interface RestoreTrashItemsRequest {
-  readonly deckIds?: readonly string[];
-  readonly noteIds?: readonly string[];
-  readonly cardIds?: readonly string[];
-  readonly targetDeckId?: string;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface PurgeTrashItemsRequest {
-  readonly deckIds?: readonly string[];
-  readonly noteIds?: readonly string[];
-  readonly cardIds?: readonly string[];
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface EmptyTrashRequest {
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export type UpdateCollectionPreferencesRequest = Partial<
-  CollectionPreferences & CleanupPreferences
-> & {
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-};
-
-export interface CheckNoteDuplicateRequest {
-  readonly noteTypeId: string;
-  readonly sortFieldValue: string;
-  readonly excludeNoteId?: string;
-}
-
-export interface NoteDuplicateCheckResult {
-  readonly isDuplicate: boolean;
-  readonly normalizedSortField: string;
-  readonly matchingCount: number;
-  readonly matchingNoteIds: readonly string[];
-}
-
-export interface CreateStandardNoteRequest {
-  readonly id?: string;
-  readonly noteTypeId: string;
-  readonly deckId: string;
-  readonly fields: Readonly<Record<string, string>>;
-  readonly tags: readonly string[];
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface GeneratedCardSummary {
-  readonly id: string;
-  readonly generationKey: string;
-  readonly templateName: string;
-  readonly deckId: string;
-}
-
-export interface CreateStandardNoteData {
-  readonly noteId: string;
-  readonly sanitizedFields: Readonly<Record<string, string>>;
-  readonly tags: readonly string[];
-  readonly generatedCards: readonly GeneratedCardSummary[];
-  readonly duplicateWarning: NoteDuplicateCheckResult;
-}
-
-export type CollectionQueryResult<TData> =
-  | { readonly ok: true; readonly data: TData }
-  | { readonly ok: false; readonly status: number; readonly error: string };
-
-export type CollectionMutationResult<TData> =
-  | {
-      readonly ok: true;
-      readonly status: number;
-      readonly data: TData;
-      readonly receipt: DomainCommandReceipt;
-    }
-  | {
-      readonly ok: false;
-      readonly status: number;
-      readonly code: DomainCommandErrorCode;
-      readonly error: string;
-      readonly currentRevision?: number;
-      readonly impact?: OrphanConfirmationImpact;
-    };
-
-export type StudySessionStatus = "active" | "waiting_learning" | "caught_up";
-
-export interface StudyQueueCounts {
-  readonly newCount: number;
-  readonly learnCount: number;
-  readonly dueCount: number;
-  readonly totalDue: number;
-}
-
-export type MediaUploadByteSource =
-  | Uint8Array
-  | ReadableStream<Uint8Array>
-  | AsyncIterable<Uint8Array>;
-
-export interface UploadMediaAssetRequest {
-  readonly id?: string;
-  readonly originalFilename: string;
-  readonly mimeType: string;
-  readonly bytes: MediaUploadByteSource;
-  readonly isStaticTemplateAsset?: boolean;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-  readonly now?: number;
-}
-
-export interface UploadMediaAssetData {
-  readonly mediaAsset: MediaAsset;
-  readonly uri: string;
-  readonly url: string;
-  readonly expiresAt: number;
-}
-
-export interface SignMediaAssetsRequest {
-  readonly mediaAssetIds: readonly string[];
-  readonly now?: number;
-}
-
-export interface SignedMediaUrlsData {
-  readonly urls: Readonly<Record<string, string>>;
-  readonly mimeTypes: Readonly<Record<string, string>>;
-  readonly expiresAt: number | null;
-  readonly allowedMediaOrigin: string;
-}
-
-export interface DeleteMediaAssetRequest {
-  readonly mediaAssetId: string;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-}
-
-export interface StudyActiveCardFront {
-  readonly cardId: string;
-  readonly noteId: string;
-  readonly homeDeckId: string;
-  readonly homeDeckName: string;
-  readonly homeDeckPath: string;
-  readonly noteTypeName: string;
-  readonly templateName: string;
-  readonly seed: string;
-  readonly frontHtml: string;
-  readonly css: string;
-  readonly frontAudio: readonly AudioCue[];
-  readonly mediaAssetIds: readonly string[];
-  readonly mediaUrls: Readonly<Record<string, string>>;
-  readonly mediaUrlsExpiresAt: number | null;
-  readonly mediaMimeTypes?: Readonly<Record<string, string>>;
-  readonly hasTypeIn: boolean;
-  readonly maxAnswerSeconds: number;
-}
-
-export interface StudySessionData {
-  readonly deckId: string;
-  readonly deckName: string;
-  readonly deckPath: string;
-  readonly studyDay: StudyDay;
-  readonly status: StudySessionStatus;
-  readonly studyEarly: boolean;
-  readonly counts: StudyQueueCounts;
-  readonly totalCardsInDeck: number;
-  readonly card: StudyActiveCardFront | null;
-  readonly nextWaitingLearningDueAt: number | null;
-  readonly waitingLearningCount: number;
-  readonly allowedMediaOrigin: string | null;
-}
-
-export interface GetStudySessionOptions {
-  readonly deckId?: string;
-  readonly studyEarly?: boolean;
-  readonly preferredCardId?: string;
-  readonly now?: number;
-}
-
-export interface StudyRatingPreviewOption {
-  readonly rating: ReviewRating;
-  readonly label: string;
-  readonly intervalKind: "intraday" | "interday";
-  readonly delayMs: number | null;
-  readonly intervalDays: number | null;
-  readonly dueAt: number | null;
-  readonly dueDay: StudyDay | null;
-}
-
-export type StudyRatingPreviews = Readonly<Record<ReviewRating, StudyRatingPreviewOption>>;
-
-export interface RevealStudyCardRequest {
-  readonly deckId: string;
-  readonly cardId: string;
-  readonly seed?: string;
-  readonly submittedAnswer?: string;
-  readonly refreshOnly?: boolean;
-  readonly existingAttemptId?: string | null;
-  readonly operationId?: string;
-  readonly now?: number;
-}
-
-export interface RevealStudyCardData {
-  readonly cardId: string;
-  readonly backHtml: string;
-  readonly backCss: string;
-  readonly backAudio: readonly AudioCue[];
-  readonly mediaAssetIds: readonly string[];
-  readonly mediaUrls: Readonly<Record<string, string>>;
-  readonly mediaUrlsExpiresAt: number | null;
-  readonly mediaMimeTypes?: Readonly<Record<string, string>>;
-  readonly attemptId: string | null;
-  readonly gradingResult: AttemptGradingResult | null;
-  readonly ratingPreviews: StudyRatingPreviews;
-}
-
-export type StudyCardActionKind =
-  | "bury_card"
-  | "bury_note"
-  | "suspend_card"
-  | "suspend_note"
-  | "trash_note";
-
-export type StudyUndoActionPayload =
-  | {
-      readonly kind: "review";
-      readonly reviewId: string;
-    }
-  | {
-      readonly kind: "scheduling_restore";
-      readonly actionKind: StudyCardActionKind;
-      readonly snapshots: readonly {
-        readonly cardId: string;
-        readonly previousScheduling: SchedulingState;
-      }[];
-    }
-  | {
-      readonly kind: "note_restore";
-      readonly noteId: string;
-    };
-
-export interface StudyUndoEntry {
-  readonly id: string;
-  readonly label: string;
-  readonly cardId: string;
-  readonly action: StudyUndoActionPayload;
-}
-
-export interface RateStudyCardRequest {
-  readonly deckId: string;
-  readonly cardId: string;
-  readonly rating: ReviewRating;
-  readonly durationMs: number;
-  readonly attemptId?: string | null;
-  readonly studyEarly?: boolean;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-  readonly now?: number;
-}
-
-export interface RateStudyCardData {
-  readonly reviewId: string;
-  readonly cardId: string;
-  readonly rating: ReviewRating;
-  readonly studyDay: StudyDay;
-  readonly durationMs: number;
-  readonly nextScheduling: SchedulingState;
-  readonly buriedSiblingIds: readonly string[];
-  readonly leechTriggered: boolean;
-  readonly leechActionApplied: LeechAction | null;
-  readonly addedLeechTag: boolean;
-  readonly undoEntry: StudyUndoEntry;
-  readonly nextSession: StudySessionData;
-}
-
-export interface StudyCardActionRequest {
-  readonly deckId: string;
-  readonly cardId: string;
-  readonly action: StudyCardActionKind;
-  readonly studyEarly?: boolean;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-  readonly now?: number;
-}
-
-export interface StudyCardActionData {
-  readonly action: StudyCardActionKind;
-  readonly affectedCardIds: readonly string[];
-  readonly undoEntry: StudyUndoEntry;
-  readonly nextSession: StudySessionData;
-}
-
-export interface UndoStudyActionRequest {
-  readonly deckId: string;
-  readonly entry: StudyUndoEntry;
-  readonly studyEarly?: boolean;
-  readonly operationId?: string;
-  readonly baseRevision?: number | null;
-  readonly now?: number;
-}
-
-export interface UndoStudyActionData {
-  readonly undoneLabel: string;
-  readonly restoredCardId: string | null;
-  readonly nextSession: StudySessionData;
-}
-
-export interface StudyCardInfoReviewEntry {
-  readonly id: string;
-  readonly reviewedAt: number;
-  readonly studyDay: StudyDay;
-  readonly kind: ReviewKind;
-  readonly rating: ReviewRating | null;
-  readonly durationMs: number;
-  readonly cardStateBefore: CardQueueState | null;
-  readonly scheduledDaysBefore: number | null;
-  readonly elapsedDays: number | null;
-  readonly undoneAt: number | null;
-  readonly attemptId: string | null;
-}
-
-export interface StudyCardInfoData {
-  readonly cardId: string;
-  readonly noteId: string;
-  readonly homeDeckId: string;
-  readonly homeDeckName: string;
-  readonly homeDeckPath: string;
-  readonly noteTypeName: string;
-  readonly templateName: string;
-  readonly tags: readonly string[];
-  readonly scheduling: SchedulingState;
-  readonly retrievability: number | null;
-  readonly createdAt: number;
-  readonly reviews: readonly StudyCardInfoReviewEntry[];
-}
+  ActiveSessionInfo,
+  AdminListInvitationsResult,
+  AdminListUsersResult,
+  AdminMutateUserResult,
+  AdminRevokeInvitationResult,
+  AuthPublicMetadata,
+  CreateInvitationInput,
+  CreateInvitationResult,
+  InvitationPreview,
+  ReadinessProbeTarget,
+  RedeemInvitationInput,
+  RuntimeUserRole,
+} from "./runtime-types/auth-admin";
+import type {
+  BrowserBulkActionData,
+  BrowserBulkActionRequest,
+  BrowserChangeNoteTypePreviewData,
+  BrowserFindReplacePreviewData,
+  CollectionBrowserData,
+  PreviewBrowserChangeNoteTypeRequest,
+  PreviewBrowserFindReplaceRequest,
+  QueryCollectionBrowserRequest,
+} from "./runtime-types/browser";
+import type {
+  ApplyPresetToSubdecksRequest,
+  CheckNoteDuplicateRequest,
+  CollectionMutationResult,
+  CollectionOverviewData,
+  CollectionQueryResult,
+  CreateDeckPresetRequest,
+  CreateDeckRequest,
+  CreateFilteredDeckRequest,
+  CreateNoteTypeRequest,
+  CreateStandardNoteData,
+  CreateStandardNoteRequest,
+  DeckPresetReschedulePreviewData,
+  DeleteDeckPresetRequest,
+  DeleteFilteredDeckRequest,
+  DeleteMediaAssetRequest,
+  DeleteNoteTypeRequest,
+  EmptyFilteredDeckRequest,
+  EmptyTrashRequest,
+  FilteredDeckMatchPreviewData,
+  MoveDeckRequest,
+  NoteDetailData,
+  NoteDuplicateCheckResult,
+  NoteTypesOverviewData,
+  PreviewDeckPresetRescheduleRequest,
+  PreviewFilteredDeckRequest,
+  PurgeTrashItemsRequest,
+  RebuildFilteredDeckRequest,
+  RenameDeckRequest,
+  RescheduleDeckPresetCardsRequest,
+  RestoreCardRequest,
+  RestoreDeckRequest,
+  RestoreNoteRequest,
+  RestoreTrashItemsRequest,
+  SignedMediaUrlsData,
+  SignMediaAssetsRequest,
+  TrashCardRequest,
+  TrashDeckRequest,
+  TrashNoteRequest,
+  TrashOverviewData,
+  UnburyDeckRequest,
+  UpdateCollectionPreferencesRequest,
+  UpdateDeckPresetRequest,
+  UpdateDeckSettingsRequest,
+  UpdateFilteredDeckRequest,
+  UpdateNoteRequest,
+  UpdateNoteTypeRequest,
+  UploadMediaAssetData,
+  UploadMediaAssetRequest,
+} from "./runtime-types/collection";
+import type {
+  GetStudySessionOptions,
+  RateStudyCardData,
+  RateStudyCardRequest,
+  RevealStudyCardData,
+  RevealStudyCardRequest,
+  StudyCardActionData,
+  StudyCardActionRequest,
+  StudyCardInfoData,
+  StudySessionData,
+  UndoStudyActionData,
+  UndoStudyActionRequest,
+} from "./runtime-types/study";
+
+export type * from "./runtime-types/auth-admin";
+export type * from "./runtime-types/browser";
+export type * from "./runtime-types/collection";
+export type * from "./runtime-types/study";
 
 export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
   getAuthMetadata(): AuthPublicMetadata;
@@ -805,6 +133,77 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     userId: string,
     input: MoveDeckRequest,
   ): CollectionMutationResult<{ readonly deckId: string }>;
+  updateDeckSettings(
+    userId: string,
+    input: UpdateDeckSettingsRequest,
+  ): CollectionMutationResult<{ readonly deckId: string }>;
+  applyPresetToSubdecks(
+    userId: string,
+    input: ApplyPresetToSubdecksRequest,
+  ): CollectionMutationResult<{ readonly updatedDeckIds: readonly string[] }>;
+  unburyDeck(
+    userId: string,
+    input: UnburyDeckRequest,
+  ): CollectionMutationResult<{ readonly unburiedCardIds: readonly string[] }>;
+  previewFilteredDeck(
+    userId: string,
+    input: PreviewFilteredDeckRequest,
+  ): CollectionQueryResult<FilteredDeckMatchPreviewData>;
+  createFilteredDeck(
+    userId: string,
+    input: CreateFilteredDeckRequest,
+  ): CollectionMutationResult<{
+    readonly filteredDeckId: string;
+    readonly pulledCount: number;
+  }>;
+  updateFilteredDeck(
+    userId: string,
+    input: UpdateFilteredDeckRequest,
+  ): CollectionMutationResult<{
+    readonly filteredDeckId: string;
+    readonly pulledCount: number;
+  }>;
+  rebuildFilteredDeck(
+    userId: string,
+    input: RebuildFilteredDeckRequest,
+  ): CollectionMutationResult<{
+    readonly filteredDeckId: string;
+    readonly pulledCount: number;
+  }>;
+  emptyFilteredDeck(
+    userId: string,
+    input: EmptyFilteredDeckRequest,
+  ): CollectionMutationResult<{
+    readonly filteredDeckId: string;
+    readonly returnedCount: number;
+  }>;
+  deleteFilteredDeck(
+    userId: string,
+    input: DeleteFilteredDeckRequest,
+  ): CollectionMutationResult<{
+    readonly filteredDeckId: string;
+    readonly returnedCount: number;
+  }>;
+  createDeckPreset(
+    userId: string,
+    input: CreateDeckPresetRequest,
+  ): CollectionMutationResult<{ readonly presetId: string }>;
+  updateDeckPreset(
+    userId: string,
+    input: UpdateDeckPresetRequest,
+  ): CollectionMutationResult<{ readonly presetId: string }>;
+  deleteDeckPreset(
+    userId: string,
+    input: DeleteDeckPresetRequest,
+  ): CollectionMutationResult<{ readonly presetId: string }>;
+  previewDeckPresetReschedule(
+    userId: string,
+    input: PreviewDeckPresetRescheduleRequest,
+  ): CollectionQueryResult<DeckPresetReschedulePreviewData>;
+  rescheduleDeckPresetCards(
+    userId: string,
+    input: RescheduleDeckPresetCardsRequest,
+  ): CollectionMutationResult<{ readonly affectedCardIds: readonly string[] }>;
   trashDeck(
     userId: string,
     input: TrashDeckRequest,
@@ -848,6 +247,22 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     input: DeleteNoteTypeRequest,
   ): CollectionMutationResult<{ readonly noteTypeId: string }>;
   getCollectionTrash(userId: string, now?: number): CollectionQueryResult<TrashOverviewData>;
+  queryCollectionBrowser(
+    userId: string,
+    input?: QueryCollectionBrowserRequest,
+  ): CollectionQueryResult<CollectionBrowserData>;
+  executeBrowserBulkAction(
+    userId: string,
+    input: BrowserBulkActionRequest,
+  ): CollectionMutationResult<BrowserBulkActionData>;
+  previewBrowserChangeNoteType(
+    userId: string,
+    input: PreviewBrowserChangeNoteTypeRequest,
+  ): CollectionQueryResult<BrowserChangeNoteTypePreviewData>;
+  previewBrowserFindReplace(
+    userId: string,
+    input: PreviewBrowserFindReplaceRequest,
+  ): CollectionQueryResult<BrowserFindReplacePreviewData>;
   restoreTrashItems(
     userId: string,
     input: RestoreTrashItemsRequest,
@@ -919,195 +334,100 @@ type GlobalWithRuntime = typeof globalThis & {
   [GLOBAL_RUNTIME_KEY]?: InstanceRuntimeHandle;
 };
 
+const NOT_READY_QUERY = {
+  ok: false,
+  status: 503,
+  error: "Instance not ready",
+} as const;
+
+const NOT_READY_MUTATION = {
+  ok: false,
+  status: 503,
+  code: "INVARIANT_VIOLATION",
+  error: "Instance not ready",
+} as const;
+
+function notReadyResponse(): Response {
+  return new Response(JSON.stringify({ error: "Instance not ready" }), {
+    status: 503,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    },
+  });
+}
+
 const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   checkReadiness: () => ({ ready: false }),
   getAuthMetadata: () => ({ mode: "local", passwordResetEnabled: false }),
   isTrustedRequestOrigin: () => false,
-  handleAuthRequest: async () =>
-    new Response(JSON.stringify({ error: "Instance not ready" }), {
-      status: 503,
-      headers: {
-        "content-type": "application/json; charset=utf-8",
-        "cache-control": "no-store",
-      },
-    }),
+  handleAuthRequest: async () => notReadyResponse(),
   getActiveSession: async () => null,
   previewInvitation: () => ({ valid: false, reason: "unsupported_mode" }),
-  redeemInvitation: async () =>
-    new Response(JSON.stringify({ error: "Instance not ready" }), {
-      status: 503,
-      headers: {
-        "content-type": "application/json; charset=utf-8",
-        "cache-control": "no-store",
-      },
-    }),
-  createInvitation: async () => ({ ok: false, status: 503, error: "Instance not ready" }),
-  listInvitations: async () => ({ ok: false, status: 503, error: "Instance not ready" }),
-  revokeInvitation: async () => ({ ok: false, status: 503, error: "Instance not ready" }),
-  listUsers: async () => ({ ok: false, status: 503, error: "Instance not ready" }),
-  setUserRole: async () => ({ ok: false, status: 503, error: "Instance not ready" }),
-  setUserDisabled: async () => ({ ok: false, status: 503, error: "Instance not ready" }),
+  redeemInvitation: async () => notReadyResponse(),
+  createInvitation: async () => NOT_READY_QUERY,
+  listInvitations: async () => NOT_READY_QUERY,
+  revokeInvitation: async () => NOT_READY_QUERY,
+  listUsers: async () => NOT_READY_QUERY,
+  setUserRole: async () => NOT_READY_QUERY,
+  setUserDisabled: async () => NOT_READY_QUERY,
   getUserCollection: () => null,
-  getCollectionOverview: () => ({ ok: false, status: 503, error: "Instance not ready" }),
-  createDeck: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  renameDeck: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  moveDeck: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  trashDeck: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  restoreDeck: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  getNoteDetail: () => ({ ok: false, status: 503, error: "Instance not ready" }),
-  updateNote: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  trashNote: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  restoreNote: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  trashCard: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  restoreCard: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  getNoteTypesOverview: () => ({ ok: false, status: 503, error: "Instance not ready" }),
-  createNoteType: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  updateNoteType: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  deleteNoteType: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  getCollectionTrash: () => ({ ok: false, status: 503, error: "Instance not ready" }),
-  restoreTrashItems: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  purgeTrashItems: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  emptyTrash: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  updateCollectionPreferences: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  checkNoteDuplicate: () => ({ ok: false, status: 503, error: "Instance not ready" }),
-  createStandardNote: async () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
+  getCollectionOverview: () => NOT_READY_QUERY,
+  createDeck: () => NOT_READY_MUTATION,
+  renameDeck: () => NOT_READY_MUTATION,
+  moveDeck: () => NOT_READY_MUTATION,
+  updateDeckSettings: () => NOT_READY_MUTATION,
+  applyPresetToSubdecks: () => NOT_READY_MUTATION,
+  unburyDeck: () => NOT_READY_MUTATION,
+  previewFilteredDeck: () => NOT_READY_QUERY,
+  createFilteredDeck: () => NOT_READY_MUTATION,
+  updateFilteredDeck: () => NOT_READY_MUTATION,
+  rebuildFilteredDeck: () => NOT_READY_MUTATION,
+  emptyFilteredDeck: () => NOT_READY_MUTATION,
+  deleteFilteredDeck: () => NOT_READY_MUTATION,
+  createDeckPreset: () => NOT_READY_MUTATION,
+  updateDeckPreset: () => NOT_READY_MUTATION,
+  deleteDeckPreset: () => NOT_READY_MUTATION,
+  previewDeckPresetReschedule: () => NOT_READY_QUERY,
+  rescheduleDeckPresetCards: () => NOT_READY_MUTATION,
+  trashDeck: () => NOT_READY_MUTATION,
+  restoreDeck: () => NOT_READY_MUTATION,
+  getNoteDetail: () => NOT_READY_QUERY,
+  updateNote: () => NOT_READY_MUTATION,
+  trashNote: () => NOT_READY_MUTATION,
+  restoreNote: () => NOT_READY_MUTATION,
+  trashCard: () => NOT_READY_MUTATION,
+  restoreCard: () => NOT_READY_MUTATION,
+  getNoteTypesOverview: () => NOT_READY_QUERY,
+  createNoteType: () => NOT_READY_MUTATION,
+  updateNoteType: () => NOT_READY_MUTATION,
+  deleteNoteType: () => NOT_READY_MUTATION,
+  getCollectionTrash: () => NOT_READY_QUERY,
+  queryCollectionBrowser: () => NOT_READY_QUERY,
+  executeBrowserBulkAction: () => NOT_READY_MUTATION,
+  previewBrowserChangeNoteType: () => NOT_READY_QUERY,
+  previewBrowserFindReplace: () => NOT_READY_QUERY,
+  restoreTrashItems: () => NOT_READY_MUTATION,
+  purgeTrashItems: () => NOT_READY_MUTATION,
+  emptyTrash: () => NOT_READY_MUTATION,
+  updateCollectionPreferences: () => NOT_READY_MUTATION,
+  checkNoteDuplicate: () => NOT_READY_QUERY,
+  createStandardNote: async () => NOT_READY_MUTATION,
   executeCollectionCommand: () => ({
     ok: false,
     code: "INVARIANT_VIOLATION",
     message: "Instance not ready",
   }),
-  getStudySession: async () => ({ ok: false, status: 503, error: "Instance not ready" }),
-  revealStudyCard: async () => ({ ok: false, status: 503, error: "Instance not ready" }),
-  rateStudyCard: async () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  applyStudyCardAction: async () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  undoStudyAction: async () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  getStudyCardInfo: () => ({ ok: false, status: 503, error: "Instance not ready" }),
-  uploadMediaAsset: async () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  signMediaAssets: () => ({ ok: false, status: 503, error: "Instance not ready" }),
-  deleteMediaAsset: () => ({
-    ok: false,
-    status: 503,
-    code: "INVARIANT_VIOLATION",
-    error: "Instance not ready",
-  }),
-  serveSignedMediaRequest: async () =>
-    new Response(JSON.stringify({ error: "Instance not ready" }), {
-      status: 503,
-      headers: {
-        "content-type": "application/json; charset=utf-8",
-        "cache-control": "no-store",
-      },
-    }),
+  getStudySession: async () => NOT_READY_QUERY,
+  revealStudyCard: async () => NOT_READY_QUERY,
+  rateStudyCard: async () => NOT_READY_MUTATION,
+  applyStudyCardAction: async () => NOT_READY_MUTATION,
+  undoStudyAction: async () => NOT_READY_MUTATION,
+  getStudyCardInfo: () => NOT_READY_QUERY,
+  uploadMediaAsset: async () => NOT_READY_MUTATION,
+  signMediaAssets: () => NOT_READY_QUERY,
+  deleteMediaAsset: () => NOT_READY_MUTATION,
+  serveSignedMediaRequest: async () => notReadyResponse(),
 };
 
 export function getGlobalInstanceRuntime(): InstanceRuntimeHandle {

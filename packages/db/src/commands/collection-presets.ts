@@ -1,12 +1,20 @@
+import { randomUUID } from "node:crypto";
+import {
+  normalizeCollectionUiPreferences,
+  type ReviewStateBeforeSnapshot,
+} from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
-import { collections, deckPresets, decks } from "../schema";
-import { CommandExecutionError, type CommandHandlerMap } from "./shared";
+import { computeBulkReschedulePlanForCollection } from "../preset-queries";
+import { parseJsonSafe } from "../row-mappers";
+import { cards, collections, deckPresets, decks, reviews } from "../schema";
+import { CommandExecutionError, type CommandHandlerMap, schedulingColumns } from "./shared";
 
 export const collectionPresetCommandHandlers: CommandHandlerMap<
   | "collection.update_preferences"
   | "deck_preset.create"
   | "deck_preset.update"
   | "deck_preset.delete"
+  | "deck_preset.reschedule_cards"
 > = {
   "collection.update_preferences"({ connection, collectionId, now }, payload) {
     const updates: {
@@ -16,6 +24,7 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
       unusedMediaCleanupEnabled?: boolean;
       unusedMediaCleanupHour?: number;
       unusedMediaGraceHours?: number;
+      uiPreferencesJson?: string;
       updatedAt: number;
     } = {
       updatedAt: now,
@@ -37,6 +46,30 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
     }
     if (payload.unusedMediaGraceHours !== undefined) {
       updates.unusedMediaGraceHours = payload.unusedMediaGraceHours;
+    }
+    if (payload.uiPreferences !== undefined) {
+      const currentRow = connection.db
+        .select({ uiPreferencesJson: collections.uiPreferencesJson })
+        .from(collections)
+        .where(eq(collections.id, collectionId))
+        .get();
+      const rawCurrent = parseJsonSafe<Record<string, unknown>>(
+        currentRow?.uiPreferencesJson ?? "{}",
+        {},
+      );
+      const currentNormalized = normalizeCollectionUiPreferences(rawCurrent);
+      const merged = {
+        ...rawCurrent,
+        browser: {
+          ...currentNormalized.browser,
+          ...(payload.uiPreferences.browser ?? {}),
+        },
+        study: {
+          ...currentNormalized.study,
+          ...(payload.uiPreferences.study ?? {}),
+        },
+      };
+      updates.uiPreferencesJson = JSON.stringify(merged);
     }
     connection.db.update(collections).set(updates).where(eq(collections.id, collectionId)).run();
     return [collectionId];
@@ -137,5 +170,68 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
       .run();
 
     return [id];
+  },
+
+  "deck_preset.reschedule_cards"({ connection, collectionId, now }, payload) {
+    const { presetId, mode } = payload;
+    const presetRow = connection.db
+      .select({ id: deckPresets.id })
+      .from(deckPresets)
+      .where(and(eq(deckPresets.collectionId, collectionId), eq(deckPresets.id, presetId)))
+      .get();
+    if (!presetRow) {
+      throw new CommandExecutionError("ENTITY_NOT_FOUND", `Deck Preset "${presetId}" not found.`);
+    }
+
+    const computed = computeBulkReschedulePlanForCollection(connection, collectionId, {
+      presetId,
+      mode,
+      now,
+    });
+    if (!computed) {
+      throw new CommandExecutionError("ENTITY_NOT_FOUND", `Deck Preset "${presetId}" not found.`);
+    }
+
+    const touchedCardIds: string[] = [];
+    for (const change of computed.plan.changes) {
+      const stateBefore: ReviewStateBeforeSnapshot = {
+        scheduling: change.previousScheduling,
+        buriedSiblingIds: [],
+        addedLeechTag: false,
+      };
+
+      connection.db
+        .insert(reviews)
+        .values({
+          id: randomUUID(),
+          collectionId,
+          cardId: change.cardId,
+          attemptId: null,
+          reviewedAt: now,
+          studyDay: computed.plan.studyDay,
+          kind: "rescheduled",
+          rating: null,
+          durationMs: 0,
+          cardStateBefore: change.previousScheduling.state,
+          scheduledDaysBefore: change.oldIntervalDays,
+          elapsedDays: change.elapsedDays,
+          undoneAt: null,
+          stateBeforeJson: JSON.stringify(stateBefore),
+        })
+        .run();
+
+      connection.db
+        .update(cards)
+        .set({
+          ...schedulingColumns(change.nextScheduling),
+          updatedAt: now,
+        })
+        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, change.cardId)))
+        .run();
+
+      touchedCardIds.push(change.cardId);
+    }
+
+    return touchedCardIds;
   },
 };

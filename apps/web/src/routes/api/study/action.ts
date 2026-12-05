@@ -12,6 +12,8 @@ const VALID_ACTIONS = new Set<StudyCardActionKind>([
   "bury_note",
   "suspend_card",
   "suspend_note",
+  "set_due_date",
+  "reset_card",
   "trash_note",
 ]);
 
@@ -30,8 +32,11 @@ export const Route = createFileRoute("/api/study/action")({
 
         let body: {
           deckId?: unknown;
+          filteredDeckId?: unknown;
           cardId?: unknown;
           action?: unknown;
+          setDueDate?: unknown;
+          resetCard?: unknown;
           studyEarly?: unknown;
           operationId?: unknown;
           baseRevision?: unknown;
@@ -42,8 +47,16 @@ export const Route = createFileRoute("/api/study/action")({
           return jsonNoStore({ error: "Invalid JSON payload." }, 400);
         }
 
-        if (typeof body.deckId !== "string" || body.deckId.trim().length === 0) {
-          return jsonNoStore({ error: "deckId is required." }, 400);
+        const deckId =
+          typeof body.deckId === "string" && body.deckId.trim().length > 0
+            ? body.deckId.trim()
+            : undefined;
+        const filteredDeckId =
+          typeof body.filteredDeckId === "string" && body.filteredDeckId.trim().length > 0
+            ? body.filteredDeckId.trim()
+            : undefined;
+        if (!deckId && !filteredDeckId) {
+          return jsonNoStore({ error: "deckId or filteredDeckId is required." }, 400);
         }
         if (typeof body.cardId !== "string" || body.cardId.trim().length === 0) {
           return jsonNoStore({ error: "cardId is required." }, 400);
@@ -52,16 +65,68 @@ export const Route = createFileRoute("/api/study/action")({
           return jsonNoStore(
             {
               error:
-                "action must be bury_card, bury_note, suspend_card, suspend_note, or trash_note.",
+                "action must be bury_card, bury_note, suspend_card, suspend_note, set_due_date, reset_card, or trash_note.",
             },
             400,
           );
         }
 
+        let parsedSetDueDate:
+          | {
+              readonly minOffsetDays: number;
+              readonly maxOffsetDays: number;
+              readonly updateInterval: boolean;
+            }
+          | undefined;
+        if (body.action === "set_due_date") {
+          const raw = body.setDueDate as
+            | { minOffsetDays?: unknown; maxOffsetDays?: unknown; updateInterval?: unknown }
+            | undefined;
+          if (
+            !raw ||
+            typeof raw !== "object" ||
+            typeof raw.minOffsetDays !== "number" ||
+            typeof raw.maxOffsetDays !== "number" ||
+            !Number.isInteger(raw.minOffsetDays) ||
+            !Number.isInteger(raw.maxOffsetDays) ||
+            raw.minOffsetDays < 0 ||
+            raw.maxOffsetDays < raw.minOffsetDays
+          ) {
+            return jsonNoStore(
+              {
+                error:
+                  "setDueDate requires valid non-negative integers minOffsetDays <= maxOffsetDays.",
+              },
+              400,
+            );
+          }
+          parsedSetDueDate = {
+            minOffsetDays: raw.minOffsetDays,
+            maxOffsetDays: raw.maxOffsetDays,
+            updateInterval: raw.updateInterval === true,
+          };
+        }
+
+        let parsedResetCard:
+          | { readonly restoreNewPosition: boolean; readonly resetCounts: boolean }
+          | undefined;
+        if (body.action === "reset_card") {
+          const raw = body.resetCard as
+            | { restoreNewPosition?: unknown; resetCounts?: unknown }
+            | undefined;
+          parsedResetCard = {
+            restoreNewPosition: raw?.restoreNewPosition !== false,
+            resetCounts: raw?.resetCounts === true,
+          };
+        }
+
         const result = await gate.runtime.applyStudyCardAction(gate.session.user.id, {
-          deckId: body.deckId.trim(),
+          deckId,
+          filteredDeckId,
           cardId: body.cardId.trim(),
           action: body.action,
+          ...(parsedSetDueDate ? { setDueDate: parsedSetDueDate } : {}),
+          ...(parsedResetCard ? { resetCard: parsedResetCard } : {}),
           studyEarly: body.studyEarly === true,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
           baseRevision: parseOptionalBaseRevision(body.baseRevision),

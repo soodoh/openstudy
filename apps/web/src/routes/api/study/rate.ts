@@ -22,6 +22,7 @@ export const Route = createFileRoute("/api/study/rate")({
 
         let body: {
           deckId?: unknown;
+          filteredDeckId?: unknown;
           cardId?: unknown;
           rating?: unknown;
           durationMs?: unknown;
@@ -36,8 +37,16 @@ export const Route = createFileRoute("/api/study/rate")({
           return jsonNoStore({ error: "Invalid JSON payload." }, 400);
         }
 
-        if (typeof body.deckId !== "string" || body.deckId.trim().length === 0) {
-          return jsonNoStore({ error: "deckId is required." }, 400);
+        const deckId =
+          typeof body.deckId === "string" && body.deckId.trim().length > 0
+            ? body.deckId.trim()
+            : undefined;
+        const filteredDeckId =
+          typeof body.filteredDeckId === "string" && body.filteredDeckId.trim().length > 0
+            ? body.filteredDeckId.trim()
+            : undefined;
+        if (!deckId && !filteredDeckId) {
+          return jsonNoStore({ error: "deckId or filteredDeckId is required." }, 400);
         }
         if (typeof body.cardId !== "string" || body.cardId.trim().length === 0) {
           return jsonNoStore({ error: "cardId is required." }, 400);
@@ -57,7 +66,8 @@ export const Route = createFileRoute("/api/study/rate")({
         }
 
         const result = await gate.runtime.rateStudyCard(gate.session.user.id, {
-          deckId: body.deckId.trim(),
+          deckId,
+          filteredDeckId,
           cardId: body.cardId.trim(),
           rating: body.rating,
           durationMs: body.durationMs,

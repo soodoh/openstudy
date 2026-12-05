@@ -1,4 +1,31 @@
 export {
+  type BrowserCardRow,
+  type BrowserDeckFacet,
+  type BrowserNoteRow,
+  type BrowserNoteTypeFacet,
+  type BrowserSidebarFacets,
+  type BrowserTagFacetNode,
+  type CollectionBrowserQueryResult,
+  evaluateCollectionSearchCardIds,
+  type QueryCollectionBrowserOptions,
+  queryCollectionBrowser,
+  type SearchCardIdsEvaluationResult,
+} from "./browser-queries";
+export {
+  type BulkChangeNoteTypePlan,
+  type BulkChangeNoteTypePreview,
+  type BulkFindReplacePreview,
+  type ChangeNoteTypePlanInput,
+  type ComputeChangeNoteTypePlanResult,
+  computeBulkChangeNoteTypePlan,
+  type FindReplacePreviewInput,
+  type FindReplacePreviewSample,
+  listActiveCardIdsForNotes,
+  listActiveNoteIdsForCards,
+  previewBulkChangeNoteType,
+  previewBulkFindReplace,
+} from "./bulk-previews";
+export {
   DEFAULT_ABANDONED_TEMP_MAX_AGE_MS,
   runScheduledTrashAutoPurge,
   runScheduledUnusedMediaCleanup,
@@ -17,6 +44,7 @@ export {
 } from "./client";
 export {
   type CollectionOverview,
+  type DeckExamDeadlineStatus,
   type DeckSummaryWithCounts,
   type DuplicateSortFieldCheck,
   findDuplicateNotesBySortField,
@@ -25,22 +53,35 @@ export {
   getNoteDetailById,
   getNoteTypeById,
   getNoteTypesOverview,
+  type InheritedExamDeadlineInfo,
   listActiveDeckIds,
   type NoteDetail,
   type NoteTypeActiveDeckOption,
   type NoteTypePreviewSampleNote,
   type NoteTypesOverview,
   type NoteTypeUsageSummary,
+  type UpcomingExamDeadlineSummary,
 } from "./collection-queries";
 export { type ExecuteCommandOptions, executeCollectionCommand } from "./commands";
 export {
   type ComputeDeckTreeCountsInput,
   computeDeckTreeCounts,
   computeStudyDay,
+  computeSubtreeBuriedCounts,
   type DeckCountCardInput,
   type DeckCountReviewInput,
   type DeckRollupCounts,
 } from "./deck-counts";
+export {
+  type FilteredDeckFilterMatchPreview,
+  type FilteredDeckMatchPreview,
+  type FilteredDeckSummary,
+  listFilteredDeckSummaries,
+  previewFilteredDeckMatch,
+  type SelectedFilteredDeckCardsResult,
+  type SelectFilteredDeckCardsOptions,
+  selectFilteredDeckCardsForBuild,
+} from "./filtered-deck-queries";
 export {
   getMediaAssetById,
   getMediaAssetsByIds,
@@ -81,6 +122,12 @@ export {
   verifySchemaCompatibility,
 } from "./migrations";
 export {
+  type DeckPresetReschedulePreview,
+  type DeckPresetRescheduleSampleChange,
+  type PreviewDeckPresetRescheduleInput,
+  previewDeckPresetReschedule,
+} from "./preset-queries";
+export {
   account,
   accountRelations,
   attempts,
@@ -90,6 +137,7 @@ export {
   commandReceipts,
   deckPresets,
   decks,
+  filteredDecks,
   type InstanceAuthMode,
   instanceMetadata,
   invitation,

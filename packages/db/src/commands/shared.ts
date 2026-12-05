@@ -38,12 +38,20 @@ export class CommandExecutionError extends Error {
   }
 }
 
-export function collectDeckSubtreeIds(ctx: CommandExecutionContext, rootDeckId: string): string[] {
+export function collectDeckSubtreeIds(
+  ctx: CommandExecutionContext,
+  rootDeckId: string,
+  options?: { readonly activeOnly?: boolean },
+): string[] {
   const { connection, collectionId } = ctx;
   const allDecks = connection.db
     .select({ id: decks.id, parentDeckId: decks.parentDeckId })
     .from(decks)
-    .where(eq(decks.collectionId, collectionId))
+    .where(
+      options?.activeOnly
+        ? and(eq(decks.collectionId, collectionId), isNull(decks.trashedAt))
+        : eq(decks.collectionId, collectionId),
+    )
     .all();
 
   const childrenByParent = new Map<string, string[]>();

@@ -43,8 +43,32 @@ export interface CardStageAudioEvent {
   readonly index: number;
 }
 
+export interface CardStageHintRevealedEvent {
+  readonly label: string;
+  readonly remainingHidden: number;
+}
+
+export interface CardStageMediaErrorEvent {
+  readonly tagName: string;
+  readonly src: string;
+}
+
+export interface CardStageIoInteractionEvent {
+  readonly zoomed: boolean;
+  readonly panning: boolean;
+}
+
+export interface CardStageSwipeGestureEvent {
+  readonly phase: "start" | "move" | "end" | "cancel";
+  readonly pointerId: number;
+  readonly clientX: number;
+  readonly clientY: number;
+}
+
 export interface CardStageHandle {
   toggleIoMasks(): void;
+  revealNextHint(): void;
+  scrollTypeInputIntoView(): void;
 }
 
 export interface CardStageBackRenderedEvent {
@@ -99,6 +123,10 @@ export interface CardStageProps {
    */
   readonly autoFocusTypeInput?: boolean;
   /**
+   * Enable opt-in post-reveal horizontal swipe forwarding from inside the iframe.
+   */
+  readonly swipeGesturesEnabled?: boolean;
+  /**
    * Minimum iframe height in pixels.
    */
   readonly minHeight?: number;
@@ -115,6 +143,10 @@ export interface CardStageProps {
   readonly onBlockedLink?: (event: CardStageBlockedLinkEvent) => void;
   readonly onShortcut?: (event: CardStageShortcutEvent) => void;
   readonly onPlayAudio?: (event: CardStageAudioEvent) => void;
+  readonly onHintRevealed?: (event: CardStageHintRevealedEvent) => void;
+  readonly onMediaError?: (event: CardStageMediaErrorEvent) => void;
+  readonly onIoInteractionChange?: (event: CardStageIoInteractionEvent) => void;
+  readonly onSwipeGesture?: (event: CardStageSwipeGestureEvent) => void;
 }
 
 function generateSandboxNonce(): string {
@@ -218,6 +250,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       mediaUrls,
       mathJaxAssetUrl,
       autoFocusTypeInput = false,
+      swipeGesturesEnabled = false,
       minHeight = 140,
       maxHeight,
       className,
@@ -229,6 +262,10 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       onBlockedLink,
       onShortcut,
       onPlayAudio,
+      onHintRevealed,
+      onMediaError,
+      onIoInteractionChange,
+      onSwipeGesture,
     },
     ref,
   ) {
@@ -236,6 +273,8 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
     const portRef = useRef<MessagePort | null>(null);
     const [portReady, setPortReady] = useState(false);
     const [contentHeight, setContentHeight] = useState<number>(minHeight);
+    const [pendingBackRendered, setPendingBackRendered] =
+      useState<CardStageBackRenderedEvent | null>(null);
 
     useImperativeHandle(
       ref,
@@ -246,6 +285,22 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
             return;
           }
           const msg: CardSandboxHostMessage = { type: "toggleIoMasks" };
+          port.postMessage(msg);
+        },
+        revealNextHint() {
+          const port = portRef.current;
+          if (!port) {
+            return;
+          }
+          const msg: CardSandboxHostMessage = { type: "revealNextHint" };
+          port.postMessage(msg);
+        },
+        scrollTypeInputIntoView() {
+          const port = portRef.current;
+          if (!port) {
+            return;
+          }
+          const msg: CardSandboxHostMessage = { type: "scrollTypeInputIntoView" };
           port.postMessage(msg);
         },
       }),
@@ -291,6 +346,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       mediaUrls,
       explicitTheme,
       autoFocusTypeInput,
+      swipeGesturesEnabled,
       onHeightChange,
       onBackRendered,
       onTypeInputChange,
@@ -299,6 +355,10 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       onBlockedLink,
       onShortcut,
       onPlayAudio,
+      onHintRevealed,
+      onMediaError,
+      onIoInteractionChange,
+      onSwipeGesture,
     });
     latestPropsRef.current = {
       side,
@@ -309,6 +369,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       mediaUrls,
       explicitTheme,
       autoFocusTypeInput,
+      swipeGesturesEnabled,
       onHeightChange,
       onBackRendered,
       onTypeInputChange,
@@ -317,6 +378,10 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       onBlockedLink,
       onShortcut,
       onPlayAudio,
+      onHintRevealed,
+      onMediaError,
+      onIoInteractionChange,
+      onSwipeGesture,
     };
 
     // Track last sent front/back payloads, active media URLs, and whether MathJax Blob was sent to this iframe.
@@ -349,7 +414,9 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
             setContentHeight(msg.height);
             callbacks.onHeightChange?.(msg.height);
           }
-          callbacks.onBackRendered?.({
+          // Defer onBackRendered until after React commits the expanded iframe height so host
+          // scrolling toward #answer is never clamped by pre-reveal document height.
+          setPendingBackRendered({
             height: msg.height,
             hasAnswerAnchor: msg.hasAnswerAnchor,
             answerOffsetTop: msg.answerOffsetTop,
@@ -380,6 +447,28 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           });
         } else if (msg.type === "playAudio") {
           callbacks.onPlayAudio?.({ index: msg.index });
+        } else if (msg.type === "hintRevealed") {
+          callbacks.onHintRevealed?.({
+            label: msg.label,
+            remainingHidden: msg.remainingHidden,
+          });
+        } else if (msg.type === "mediaError") {
+          callbacks.onMediaError?.({
+            tagName: msg.tagName,
+            src: msg.src,
+          });
+        } else if (msg.type === "ioInteractionState") {
+          callbacks.onIoInteractionChange?.({
+            zoomed: Boolean(msg.zoomed),
+            panning: Boolean(msg.panning),
+          });
+        } else if (msg.type === "swipeGesture") {
+          callbacks.onSwipeGesture?.({
+            phase: msg.phase,
+            pointerId: msg.pointerId,
+            clientX: msg.clientX,
+            clientY: msg.clientY,
+          });
         }
       };
 
@@ -411,6 +500,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           resolvedTheme: hostTheme.resolvedTheme,
           themeTokens: hostTheme.themeTokens,
           autoFocusTypeInput: props.autoFocusTypeInput,
+          swipeEnabled: props.swipeGesturesEnabled,
           hasMath: containsMathJax(rewrittenFrontHtml),
         };
         lastSentFrontRef.current = { html: props.frontHtml, css: props.css };
@@ -466,6 +556,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
               html: rewrittenBackHtml,
               css: rewriteWithMediaUrls(effectiveCss, latestMediaUrls),
               hasMath: containsMathJax(rewrittenBackHtml),
+              scrollToAnswerInternally: maxHeight !== undefined,
             };
             if (latestMediaUrls) {
               lastSentMediaUrlsRef.current = {
@@ -499,6 +590,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           resolvedTheme: hostTheme.resolvedTheme,
           themeTokens: hostTheme.themeTokens,
           autoFocusTypeInput,
+          swipeEnabled: latestPropsRef.current.swipeGesturesEnabled,
           hasMath: containsMathJax(rewrittenFrontHtml),
         };
         if (latestMediaUrls) {
@@ -509,7 +601,17 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         }
         port.postMessage(msg);
       }
-    }, [portReady, side, frontHtml, backHtml, css, backCss, explicitTheme, autoFocusTypeInput]);
+    }, [
+      portReady,
+      side,
+      frontHtml,
+      backHtml,
+      css,
+      backCss,
+      explicitTheme,
+      autoFocusTypeInput,
+      maxHeight,
+    ]);
 
     // Lazily fetch & transfer bundled MathJax as a Blob over MessageChannel ONLY when the active
     // card face contains MathJax delimiters/environments (ADR-0010).
@@ -569,6 +671,19 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       port.postMessage(msg);
     }, [portReady, mediaUrls]);
 
+    // Live swipe-gestures toggle sync over MessageChannel without remounting the iframe.
+    useEffect(() => {
+      const port = portRef.current;
+      if (!portReady || !port) {
+        return;
+      }
+      const msg: CardSandboxHostMessage = {
+        type: "setSwipeEnabled",
+        enabled: swipeGesturesEnabled,
+      };
+      port.postMessage(msg);
+    }, [portReady, swipeGesturesEnabled]);
+
     // Live theme sync (.nightMode + OpenStudy tokens) without remounting the iframe.
     useEffect(() => {
       const port = portRef.current;
@@ -606,6 +721,15 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
 
     const appliedHeight = clampHeight(contentHeight, minHeight, maxHeight);
 
+    useEffect(() => {
+      if (!pendingBackRendered) {
+        return;
+      }
+      const event = pendingBackRendered;
+      setPendingBackRendered(null);
+      latestPropsRef.current.onBackRendered?.(event);
+    }, [pendingBackRendered]);
+
     return (
       <section
         aria-label={side === "back" ? "Card back stage" : "Card front stage"}
@@ -617,7 +741,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         tabIndex={-1}
       >
         <iframe
-          className="block w-full border-0 bg-transparent"
+          className="block w-full border-0 bg-transparent transition-none"
           data-content-height={contentHeight}
           data-side={side}
           onLoad={() => {

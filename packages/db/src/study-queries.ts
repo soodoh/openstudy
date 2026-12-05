@@ -3,6 +3,7 @@ import type {
   Collection,
   Deck,
   DeckPreset,
+  FilteredDeck,
   Note,
   NoteType,
   Review,
@@ -17,16 +18,28 @@ import {
   mapCollectionRow,
   mapDeckPresetRow,
   mapDeckRow,
+  mapFilteredDeckRow,
   mapReviewRow,
   parseJsonSafe,
 } from "./row-mappers";
-import { cards, collections, deckPresets, decks, notes, noteTags, reviews, tags } from "./schema";
+import {
+  cards,
+  collections,
+  deckPresets,
+  decks,
+  filteredDecks,
+  notes,
+  noteTags,
+  reviews,
+  tags,
+} from "./schema";
 
 export interface CollectionStudySnapshot {
   readonly collection: Collection;
   readonly studyDay: StudyDay;
   readonly presets: readonly DeckPreset[];
   readonly decks: readonly Deck[];
+  readonly filteredDecks: readonly FilteredDeck[];
   readonly cards: readonly Card[];
   readonly todayReviews: readonly Pick<
     Review,
@@ -75,6 +88,15 @@ export function loadCollectionStudySnapshot(
 
   const activeDecks = deckRows.map(mapDeckRow);
 
+  const fdRows = connection.db
+    .select()
+    .from(filteredDecks)
+    .where(eq(filteredDecks.collectionId, collectionId))
+    .orderBy(asc(filteredDecks.createdAt), asc(filteredDecks.name))
+    .all();
+
+  const activeFilteredDecks = fdRows.map(mapFilteredDeckRow);
+
   const cardRows = connection.db
     .select()
     .from(cards)
@@ -102,6 +124,7 @@ export function loadCollectionStudySnapshot(
     studyDay,
     presets,
     decks: activeDecks,
+    filteredDecks: activeFilteredDecks,
     cards: activeCards,
     todayReviews,
   };

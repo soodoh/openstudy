@@ -25,6 +25,7 @@ import {
   normalizeEditorHtml,
   wrapTextInCloze,
 } from "../lib/note-editor-helpers";
+import { matchShortcutById } from "../lib/shortcuts";
 import {
   ClozeHighlightExtension,
   createMediaUrlRegistry,
@@ -84,14 +85,6 @@ function extractFilesFromTransfer(dataTransfer: DataTransfer | null): File[] {
     }
   }
   return files;
-}
-
-function isShortcutKey(
-  event: { key: string; code: string },
-  letter: string,
-  code: string,
-): boolean {
-  return event.code === code || event.key.toLowerCase() === letter;
 }
 
 const TOOLBAR_BTN_CLASS =
@@ -207,24 +200,25 @@ export function RichTextFieldEditor({
         class: "openstudy-tiptap px-3 py-2",
       },
       handleKeyDown: (_view, event) => {
-        const mod = event.metaKey || event.ctrlKey;
-        if (!mod) {
-          return false;
-        }
-        if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
+        if (matchShortcutById(event, "editor.save")) {
           event.preventDefault();
           event.stopPropagation();
           onRequestSubmitRef.current?.();
           return true;
         }
-        if (event.shiftKey && !event.altKey && isShortcutKey(event, "h", "KeyH")) {
+        if (matchShortcutById(event, "editor.toggle_raw_html")) {
           event.preventDefault();
           toggleRawHtmlRef.current();
           return true;
         }
-        if (enableClozeRef.current && event.shiftKey && isShortcutKey(event, "c", "KeyC")) {
+        if (enableClozeRef.current && matchShortcutById(event, "editor.same_cloze")) {
           event.preventDefault();
-          triggerClozeRef.current(event.altKey ? "same" : "next");
+          triggerClozeRef.current("same");
+          return true;
+        }
+        if (enableClozeRef.current && matchShortcutById(event, "editor.next_cloze")) {
+          event.preventDefault();
+          triggerClozeRef.current("next");
           return true;
         }
         return false;
@@ -413,6 +407,20 @@ export function RichTextFieldEditor({
     [disabled, editor, insertRawTextareaText, rawHtmlMode],
   );
 
+  // Keep focus inside the field immediately ONLY when toggling between WYSIWYG and Raw HTML
+  const prevRawHtmlModeRef = useRef(rawHtmlMode);
+  useEffect(() => {
+    if (prevRawHtmlModeRef.current === rawHtmlMode) {
+      return;
+    }
+    prevRawHtmlModeRef.current = rawHtmlMode;
+    if (rawHtmlMode) {
+      rawTextareaRef.current?.focus();
+    } else if (editor) {
+      editor.commands.focus();
+    }
+  }, [rawHtmlMode, editor]);
+
   const toggleRawHtml = useCallback(() => {
     setLinkBarOpen(false);
     setRawHtmlMode((prev) => {
@@ -421,13 +429,6 @@ export function RichTextFieldEditor({
         // Switching Raw HTML -> WYSIWYG: sync current raw value into TipTap cleanly
         lastEmittedHtmlRef.current = valueRef.current;
         editor.commands.setContent(valueRef.current || "", { emitUpdate: false });
-        window.requestAnimationFrame(() => {
-          editor.commands.focus();
-        });
-      } else if (next) {
-        window.requestAnimationFrame(() => {
-          rawTextareaRef.current?.focus();
-        });
       }
       return next;
     });
@@ -474,24 +475,25 @@ export function RichTextFieldEditor({
   };
 
   const handleRawKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    const mod = event.metaKey || event.ctrlKey;
-    if (!mod) {
-      return;
-    }
-    if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
+    if (matchShortcutById(event, "editor.save")) {
       event.preventDefault();
       event.stopPropagation();
       onRequestSubmit?.();
       return;
     }
-    if (event.shiftKey && !event.altKey && isShortcutKey(event, "h", "KeyH")) {
+    if (matchShortcutById(event, "editor.toggle_raw_html")) {
       event.preventDefault();
       toggleRawHtml();
       return;
     }
-    if (enableCloze && event.shiftKey && isShortcutKey(event, "c", "KeyC")) {
+    if (enableCloze && matchShortcutById(event, "editor.same_cloze")) {
       event.preventDefault();
-      triggerCloze(event.altKey ? "same" : "next");
+      triggerCloze("same");
+      return;
+    }
+    if (enableCloze && matchShortcutById(event, "editor.next_cloze")) {
+      event.preventDefault();
+      triggerCloze("next");
     }
   };
 

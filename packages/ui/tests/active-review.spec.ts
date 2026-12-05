@@ -90,6 +90,27 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
     // Undo from caught-up screen via Cmd/Ctrl+Z brings Card 2 back
     await page.keyboard.press("Control+z");
     await expect(component.getByRole("button", { name: "Show Answer" })).toBeVisible();
+
+    // Active Review overflow menu: Set Due Date (confirmation dialog) & Undo
+    await component.getByRole("button", { name: "Card actions" }).click();
+    await component.getByTestId("study-menu-set-due-date").click();
+    const dueDialog = page.getByTestId("set-due-date-dialog");
+    await expect(dueDialog).toBeVisible();
+    await dueDialog.getByTestId("set-due-date-input").fill("5!");
+    await dueDialog.getByTestId("set-due-date-confirm").click();
+    await expect(dueDialog).toHaveCount(0);
+    await expect(component.getByTestId("story-action-log")).toHaveText("set_due_date:5-5:true");
+    await component.getByRole("button", { name: "Undo Set Due Date" }).click();
+
+    // Active Review overflow menu: Reset Card (confirmation dialog) & Undo
+    await component.getByRole("button", { name: "Card actions" }).click();
+    await component.getByTestId("study-menu-reset-card").click();
+    const resetDialog = page.getByTestId("reset-cards-dialog");
+    await expect(resetDialog).toBeVisible();
+    await resetDialog.getByTestId("reset-cards-zero-counts").check();
+    await resetDialog.getByTestId("reset-cards-confirm").click();
+    await expect(resetDialog).toHaveCount(0);
+    await expect(component.getByTestId("story-action-log")).toHaveText("reset_card:true:true");
   });
 
   test("renders live learn-ahead waiting screen and transitions to early study on button click", async ({
@@ -103,5 +124,47 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
     await expect(component.getByTestId("study-waiting-learning")).toHaveCount(0);
     await expect(component.getByRole("button", { name: "Show Answer" })).toBeVisible();
     await expect(component.getByText("Studying learning cards early")).toBeVisible();
+  });
+
+  test("back reveal scrolls host viewport toward #answer without focusing rating buttons", async ({
+    mount,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 520 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const component = await mount("components/active-review/TallAnswerAnchorScroll");
+
+    const iframe = component.locator("iframe");
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expect(component.getByRole("button", { name: "Show Answer" })).toBeVisible();
+
+    const initialScrollY = await page.evaluate(() => window.scrollY);
+    expect(initialScrollY).toBe(0);
+
+    // Reveal via Space shortcut so no button click triggers browser scroll
+    await page.keyboard.press("Space");
+    await expect(iframe).toHaveAttribute("title", "Card back");
+
+    // Host viewport must scroll so #answer is positioned near the top of the viewport (below sticky header),
+    // NOT stuck at y=0 behind the sticky header and NOT left off-screen below.
+    await expect
+      .poll(
+        async () => {
+          const answerBox = await component.frameLocator("iframe").locator("#answer").boundingBox();
+          if (!answerBox) {
+            return false;
+          }
+          const y = Math.round(answerBox.y);
+          return y >= 40 && y <= 180;
+        },
+        { timeout: 5_000 },
+      )
+      .toBe(true);
+
+    // Focus must stay on the non-interactive reveal focus anchor (NOT on a rating button)
+    const activeTestId = await page.evaluate(() =>
+      document.activeElement?.getAttribute("data-testid"),
+    );
+    expect(activeTestId).toBe("study-revealed-focus-anchor");
   });
 });

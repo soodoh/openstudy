@@ -156,6 +156,7 @@ export type CardSandboxHostMessage =
       readonly resolvedTheme: ResolvedTheme;
       readonly themeTokens: CardSandboxThemeTokens;
       readonly autoFocusTypeInput: boolean;
+      readonly swipeEnabled?: boolean;
       readonly hasMath?: boolean;
     }
   | {
@@ -163,6 +164,7 @@ export type CardSandboxHostMessage =
       readonly html: string;
       readonly css?: string;
       readonly hasMath?: boolean;
+      readonly scrollToAnswerInternally?: boolean;
     }
   | {
       readonly type: "updateTheme";
@@ -177,7 +179,17 @@ export type CardSandboxHostMessage =
       readonly type: "focusTypeInput";
     }
   | {
+      readonly type: "scrollTypeInputIntoView";
+    }
+  | {
+      readonly type: "setSwipeEnabled";
+      readonly enabled: boolean;
+    }
+  | {
       readonly type: "toggleIoMasks";
+    }
+  | {
+      readonly type: "revealNextHint";
     }
   | {
       readonly type: "loadMathJax";
@@ -218,6 +230,28 @@ export type CardSandboxFrameMessage =
   | {
       readonly type: "playAudio";
       readonly index: number;
+    }
+  | {
+      readonly type: "hintRevealed";
+      readonly label: string;
+      readonly remainingHidden: number;
+    }
+  | {
+      readonly type: "mediaError";
+      readonly tagName: string;
+      readonly src: string;
+    }
+  | {
+      readonly type: "ioInteractionState";
+      readonly zoomed: boolean;
+      readonly panning: boolean;
+    }
+  | {
+      readonly type: "swipeGesture";
+      readonly phase: "start" | "move" | "end" | "cancel";
+      readonly pointerId: number;
+      readonly clientX: number;
+      readonly clientY: number;
     }
   | CardSandboxShortcutMessage;
 
@@ -385,9 +419,13 @@ code#typeans {
   color: #60a5fa;
 }
 button.hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  min-height: 36px;
-  padding: 6px 12px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 14px;
   border-radius: var(--radius, 6px);
   border: 1px solid var(--border, #d1d5db);
   background-color: var(--secondary, #f3f4f6);
@@ -414,11 +452,13 @@ mjx-container[jax="SVG"] > svg {
 button.openstudy-audio-replay {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   cursor: pointer;
-  min-height: 36px;
+  min-height: 44px;
+  min-width: 44px;
   margin: 4px 3px;
-  padding: 5px 12px;
+  padding: 6px 14px;
   border-radius: 9999px;
   border: 1px solid var(--border, #d1d5db);
   background-color: var(--secondary, #f3f4f6);
@@ -493,10 +533,12 @@ button.openstudy-io-btn[hidden] {
 button.openstudy-io-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   cursor: pointer;
-  min-height: 32px;
-  padding: 4px 10px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
   border-radius: var(--radius, 6px);
   border: 1px solid var(--border, #d1d5db);
   background-color: var(--secondary, #f3f4f6);
@@ -505,6 +547,9 @@ button.openstudy-io-btn {
   font-size: 12px;
   font-weight: 500;
   line-height: 1.2;
+}
+body.openstudy-swipe-ready {
+  touch-action: pan-y;
 }
 button.openstudy-io-btn:hover {
   background-color: var(--accent, #e5e7eb);
@@ -606,6 +651,45 @@ button.openstudy-io-btn kbd {
   fill: #d97706;
   stroke: #fef3c7;
 }
+@media (prefers-contrast: more) {
+  :root {
+    --foreground: oklch(0.1 0 0);
+    --card-foreground: oklch(0.1 0 0);
+    --muted-foreground: oklch(0.35 0 0);
+    --border: oklch(0.55 0 0);
+    --input: oklch(0.45 0 0);
+  }
+  :root.dark,
+  body.nightMode {
+    --foreground: oklch(0.99 0 0);
+    --card-foreground: oklch(0.99 0 0);
+    --muted-foreground: oklch(0.84 0 0);
+    --border: oklch(0.62 0 0);
+    --input: oklch(0.68 0 0);
+  }
+  input#typeans,
+  button.hint,
+  button.openstudy-audio-replay,
+  button.openstudy-io-btn,
+  .openstudy-io-stage,
+  code#typeans {
+    border-width: 2px;
+  }
+  a {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 `;
 
 /**
@@ -668,6 +752,13 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   var qaEl = document.getElementById("qa");
   var templateStyleEl = document.getElementById("openstudy-template-css");
   var activeSide = "front";
+  var swipeEnabled = false;
+  var lastReportedIoZoomed = false;
+  var lastReportedIoPanning = false;
+  var iframeSwipe = {
+    activePointerId: null,
+    pointers: new Set()
+  };
   var renderGeneration = 0;
   var mintedBlobUrls = [];
   var mathJaxState = "idle";
@@ -722,6 +813,72 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     if (zoomLabel) {
       zoomLabel.textContent = Math.round(ioPanZoom.scale * 100) + "%";
     }
+    reportIoInteractionState();
+  }
+
+  function reportIoInteractionState() {
+    if (!port) return;
+    var zoomed = ioPanZoom.scale > 1.005;
+    var panning = ioPanZoom.dragPointerId !== null || ioPanZoom.pointers.size >= 2;
+    if (zoomed !== lastReportedIoZoomed || panning !== lastReportedIoPanning) {
+      lastReportedIoZoomed = zoomed;
+      lastReportedIoPanning = panning;
+      port.postMessage({
+        type: "ioInteractionState",
+        zoomed: zoomed,
+        panning: panning
+      });
+    }
+  }
+
+  function syncBodySwipeClass() {
+    if (!document.body) return;
+    var ready = swipeEnabled && activeSide === "back" && !getActiveIoStage();
+    document.body.classList.toggle("openstudy-swipe-ready", ready);
+  }
+
+  function isSwipeSuppressedTarget(el) {
+    var curr = el && el.nodeType === 1 ? el : el && el.parentElement ? el.parentElement : null;
+    while (curr && curr !== document.body) {
+      var tag = curr.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        tag === "OPTION" ||
+        tag === "BUTTON" ||
+        tag === "A" ||
+        tag === "AUDIO" ||
+        tag === "VIDEO" ||
+        curr.isContentEditable
+      ) {
+        return true;
+      }
+      var role = curr.getAttribute ? curr.getAttribute("role") : null;
+      if (role && (role === "button" || role === "link" || role === "slider" || role === "textbox")) {
+        return true;
+      }
+      if (
+        curr.hasAttribute &&
+        (curr.hasAttribute("data-openstudy-io-stage") ||
+          curr.hasAttribute("data-openstudy-io-viewport") ||
+          curr.hasAttribute("data-openstudy-no-swipe"))
+      ) {
+        return true;
+      }
+      if (curr.scrollWidth > curr.clientWidth + 2) {
+        try {
+          var ox = window.getComputedStyle(curr).overflowX;
+          if (ox === "auto" || ox === "scroll") {
+            return true;
+          }
+        } catch (_) {
+          // Ignore computed style errors
+        }
+      }
+      curr = curr.parentElement;
+    }
+    return false;
   }
 
   function resetIoPanZoom(stage) {
@@ -1195,18 +1352,71 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
   }
 
-  function scrollToAnswerAnchor() {
+  function scrollTypeInputIntoView() {
+    var input = document.querySelector("[data-openstudy-type-input]");
+    if (input && typeof input.scrollIntoView === "function") {
+      input.scrollIntoView({ block: "center", behavior: "auto" });
+    }
+  }
+
+  function scrollToAnswerAnchor(shouldScroll) {
     var anchor = document.getElementById("answer");
     if (!anchor) {
       return { hasAnswerAnchor: false, answerOffsetTop: null };
     }
-    if (typeof anchor.scrollIntoView === "function") {
-      anchor.scrollIntoView({ block: "start", behavior: "auto" });
-    }
     var scrollingEl = document.scrollingElement || document.documentElement;
     var scrollTop = scrollingEl ? scrollingEl.scrollTop : 0;
-    var offsetTop = Math.round(anchor.getBoundingClientRect().top + scrollTop);
+    var offsetTop = Math.max(0, Math.round(anchor.getBoundingClientRect().top + scrollTop));
+    if (shouldScroll) {
+      var reducedMotion =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (scrollingEl && scrollingEl.scrollHeight > scrollingEl.clientHeight + 1) {
+        window.scrollTo({ top: offsetTop, behavior: reducedMotion ? "auto" : "smooth" });
+      }
+    }
     return { hasAnswerAnchor: true, answerOffsetTop: offsetTop };
+  }
+
+  function revealHintWrapper(wrapper) {
+    if (!wrapper) return null;
+    var content = wrapper.querySelector("[data-openstudy-hint-content]");
+    var hintBtn = wrapper.querySelector("[data-openstudy-hint-toggle]");
+    if (!content || !content.hidden) {
+      return null;
+    }
+    content.hidden = false;
+    var label = "";
+    if (hintBtn) {
+      label = (hintBtn.textContent || "").trim();
+      hintBtn.setAttribute("aria-expanded", "true");
+      hintBtn.hidden = true;
+    }
+    reportHeight(true);
+    var remaining = qaEl
+      ? qaEl.querySelectorAll("[data-openstudy-hint] [data-openstudy-hint-content][hidden]").length
+      : 0;
+    if (port) {
+      port.postMessage({
+        type: "hintRevealed",
+        label: label || "Hint",
+        remainingHidden: remaining
+      });
+    }
+    return { label: label || "Hint", remainingHidden: remaining };
+  }
+
+  function revealNextHint() {
+    if (!qaEl) return false;
+    var wrappers = qaEl.querySelectorAll("[data-openstudy-hint]");
+    for (var i = 0; i < wrappers.length; i += 1) {
+      var content = wrappers[i].querySelector("[data-openstudy-hint-content]");
+      if (content && content.hidden) {
+        revealHintWrapper(wrappers[i]);
+        return true;
+      }
+    }
+    return false;
   }
 
   function isEditableTarget(el) {
@@ -1218,8 +1428,24 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   }
 
   var SINGLE_KEY_SHORTCUTS = new Set([
-    " ", "Enter", "1", "2", "3", "4", "p", "P", "r", "R", "e", "E", "i", "I", "-", "=", "@", "!"
+    " ", "Enter", "1", "2", "3", "4", "p", "P", "r", "R", "e", "E", "i", "I", "h", "H", "-", "=", "@", "!", "?", "Escape"
   ]);
+  var G_CHORD_SECOND_KEYS = new Set(["d", "D", "b", "B", "s", "S", "y", "Y", "t", "T"]);
+  var gChordExpiresAt = 0;
+
+  document.addEventListener("error", function (event) {
+    if (!port) return;
+    var target = event.target;
+    if (!target || target.nodeType !== 1 || !qaEl || !qaEl.contains(target)) return;
+    var tag = target.tagName;
+    if (tag === "IMG" || tag === "VIDEO" || tag === "AUDIO") {
+      port.postMessage({
+        type: "mediaError",
+        tagName: tag,
+        src: target.getAttribute("src") || ""
+      });
+    }
+  }, true);
 
   document.addEventListener("click", function (event) {
     var target = event.target;
@@ -1254,13 +1480,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     var hintBtn = target.closest("[data-openstudy-hint-toggle]");
     if (hintBtn) {
       var wrapper = hintBtn.closest("[data-openstudy-hint]");
-      var content = wrapper ? wrapper.querySelector("[data-openstudy-hint-content]") : null;
-      if (content) {
-        content.hidden = false;
-        hintBtn.setAttribute("aria-expanded", "true");
-        hintBtn.hidden = true;
-        reportHeight(true);
-      }
+      revealHintWrapper(wrapper);
       return;
     }
 
@@ -1320,7 +1540,49 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     var target = event.target;
     if (!target || typeof target.closest !== "function") return;
     var viewport = target.closest("[data-openstudy-io-viewport]");
-    if (!viewport) return;
+    if (!viewport) {
+      if (
+        port &&
+        swipeEnabled &&
+        activeSide === "back" &&
+        event.isPrimary !== false &&
+        (event.pointerType !== "mouse" || event.button === 0) &&
+        ioPanZoom.scale <= 1.005 &&
+        ioPanZoom.pointers.size === 0 &&
+        !isSwipeSuppressedTarget(target)
+      ) {
+        iframeSwipe.pointers.add(event.pointerId);
+        if (iframeSwipe.pointers.size > 1) {
+          if (iframeSwipe.activePointerId !== null) {
+            port.postMessage({
+              type: "swipeGesture",
+              phase: "cancel",
+              pointerId: iframeSwipe.activePointerId,
+              clientX: event.clientX,
+              clientY: event.clientY
+            });
+            iframeSwipe.activePointerId = null;
+          }
+          return;
+        }
+        iframeSwipe.activePointerId = event.pointerId;
+        if (document.documentElement && typeof document.documentElement.setPointerCapture === "function") {
+          try {
+            document.documentElement.setPointerCapture(event.pointerId);
+          } catch (_) {
+            // Ignore pointer capture errors on synthetic events
+          }
+        }
+        port.postMessage({
+          type: "swipeGesture",
+          phase: "start",
+          pointerId: event.pointerId,
+          clientX: event.clientX,
+          clientY: event.clientY
+        });
+      }
+      return;
+    }
     var stage = viewport.closest("[data-openstudy-io-stage]");
     if (!stage) return;
 
@@ -1333,6 +1595,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       ioPanZoom.pinchStartDist = Math.hypot(dx, dy) || 1;
       ioPanZoom.pinchStartScale = ioPanZoom.scale;
       ioPanZoom.dragPointerId = null;
+      reportIoInteractionState();
       return;
     }
 
@@ -1343,6 +1606,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       ioPanZoom.dragOrigTx = ioPanZoom.tx;
       ioPanZoom.dragOrigTy = ioPanZoom.ty;
       stage.setAttribute("data-openstudy-io-panning", "true");
+      reportIoInteractionState();
       if (typeof viewport.setPointerCapture === "function") {
         try {
           viewport.setPointerCapture(event.pointerId);
@@ -1354,6 +1618,26 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   });
 
   document.addEventListener("pointermove", function (event) {
+    if (iframeSwipe.activePointerId === event.pointerId && port) {
+      if (!swipeEnabled || activeSide !== "back" || ioPanZoom.scale > 1.005 || ioPanZoom.pointers.size > 0) {
+        port.postMessage({
+          type: "swipeGesture",
+          phase: "cancel",
+          pointerId: event.pointerId,
+          clientX: event.clientX,
+          clientY: event.clientY
+        });
+        iframeSwipe.activePointerId = null;
+      } else {
+        port.postMessage({
+          type: "swipeGesture",
+          phase: "move",
+          pointerId: event.pointerId,
+          clientX: event.clientX,
+          clientY: event.clientY
+        });
+      }
+    }
     if (!ioPanZoom.pointers.has(event.pointerId)) return;
     ioPanZoom.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     var stage = getActiveIoStage();
@@ -1377,6 +1661,18 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   });
 
   function endIoPointer(event) {
+    iframeSwipe.pointers.delete(event.pointerId);
+    if (iframeSwipe.activePointerId === event.pointerId && port) {
+      var phase = event.type === "pointercancel" ? "cancel" : "end";
+      port.postMessage({
+        type: "swipeGesture",
+        phase: phase,
+        pointerId: event.pointerId,
+        clientX: event.clientX,
+        clientY: event.clientY
+      });
+      iframeSwipe.activePointerId = null;
+    }
     ioPanZoom.pointers.delete(event.pointerId);
     if (ioPanZoom.dragPointerId === event.pointerId) {
       ioPanZoom.dragPointerId = null;
@@ -1385,10 +1681,24 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
         stage.removeAttribute("data-openstudy-io-panning");
       }
     }
+    reportIoInteractionState();
   }
 
   document.addEventListener("pointerup", endIoPointer);
   document.addEventListener("pointercancel", endIoPointer);
+  window.addEventListener("blur", function () {
+    if (iframeSwipe.activePointerId !== null && port) {
+      port.postMessage({
+        type: "swipeGesture",
+        phase: "cancel",
+        pointerId: iframeSwipe.activePointerId,
+        clientX: 0,
+        clientY: 0
+      });
+    }
+    iframeSwipe.activePointerId = null;
+    iframeSwipe.pointers.clear();
+  });
 
   document.addEventListener("input", function (event) {
     var target = event.target;
@@ -1398,19 +1708,50 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
   });
 
+  function forwardShortcut(event) {
+    port.postMessage({
+      type: "shortcut",
+      key: event.key,
+      code: event.code,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      shiftKey: event.shiftKey,
+      altKey: event.altKey
+    });
+  }
+
   document.addEventListener("keydown", function (event) {
     if (!port || event.defaultPrevented) return;
     var target = event.target;
+    var mod = Boolean(event.metaKey || event.ctrlKey);
+    var lower = (event.key || "").toLowerCase();
+
+    // Global Command Palette (Cmd/Ctrl+K) works even when focused inside card inputs
+    var isCommandPalette = mod && !event.altKey && !event.shiftKey && (lower === "k" || event.code === "KeyK");
+    if (isCommandPalette) {
+      event.preventDefault();
+      forwardShortcut(event);
+      return;
+    }
 
     if (target && typeof target.matches === "function" && target.matches("[data-openstudy-type-input]")) {
-      if (event.key === "Enter") {
+      if (event.key === "Enter" && !mod && !event.altKey) {
         event.preventDefault();
         port.postMessage({ type: "typeSubmit", value: target.value || "" });
+      } else if (event.key === "Escape") {
+        target.blur();
+        forwardShortcut(event);
       }
       return;
     }
 
     if (isEditableTarget(target) || isEditableTarget(document.activeElement)) {
+      if (event.key === "Escape") {
+        if (document.activeElement && typeof document.activeElement.blur === "function") {
+          document.activeElement.blur();
+        }
+        forwardShortcut(event);
+      }
       return;
     }
 
@@ -1420,34 +1761,44 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       }
     }
 
-    if (
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      (event.key === "g" || event.key === "G") &&
-      activeSide === "back" &&
-      getActiveIoStage()
-    ) {
+    // In-card H reveals the next hidden hint directly (and reports hintRevealed to host)
+    if (!mod && !event.altKey && (event.key === "h" || event.key === "H")) {
       event.preventDefault();
-      toggleIoMasks();
+      revealNextHint();
       return;
     }
 
-    var isUndo = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "z";
-    var isTrashNote = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === "Backspace";
-    var isSingleStudyKey = !event.metaKey && !event.ctrlKey && !event.altKey && SINGLE_KEY_SHORTCUTS.has(event.key);
-
-    if (isUndo || isTrashNote || isSingleStudyKey) {
+    // In-card G toggles Image Occlusion masks on Back when an IO stage is active;
+    // otherwise starts Global g-chord and forwards to host
+    if (!mod && !event.altKey && (event.key === "g" || event.key === "G")) {
+      if (activeSide === "back" && getActiveIoStage()) {
+        event.preventDefault();
+        toggleIoMasks();
+        return;
+      }
+      gChordExpiresAt = Date.now() + 1000;
       event.preventDefault();
-      port.postMessage({
-        type: "shortcut",
-        key: event.key,
-        code: event.code,
-        ctrlKey: event.ctrlKey,
-        metaKey: event.metaKey,
-        shiftKey: event.shiftKey,
-        altKey: event.altKey
-      });
+      forwardShortcut(event);
+      return;
+    }
+
+    // Second key of a Global g-chord (g d, g b, g s, g y, g t)
+    if (!mod && !event.altKey && Date.now() <= gChordExpiresAt && G_CHORD_SECOND_KEYS.has(event.key)) {
+      gChordExpiresAt = 0;
+      event.preventDefault();
+      forwardShortcut(event);
+      return;
+    }
+
+    var isUndo = mod && !event.altKey && !event.shiftKey && (lower === "z" || event.code === "KeyZ");
+    var isTrashNote = mod && !event.altKey && !event.shiftKey && event.key === "Backspace";
+    var isSetDueDate = mod && !event.altKey && event.shiftKey && (lower === "d" || event.code === "KeyD");
+    var isResetCard = mod && event.altKey && !event.shiftKey && (lower === "n" || event.code === "KeyN");
+    var isSingleStudyOrGlobalKey = !mod && !event.altKey && SINGLE_KEY_SHORTCUTS.has(event.key);
+
+    if (isUndo || isTrashNote || isSetDueDate || isResetCard || isSingleStudyOrGlobalKey) {
+      event.preventDefault();
+      forwardShortcut(event);
     }
   });
 
@@ -1465,8 +1816,15 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
 
     if (msg.type === "renderFront") {
       activeSide = "front";
+      iframeSwipe.activePointerId = null;
+      iframeSwipe.pointers.clear();
+      if (typeof msg.swipeEnabled === "boolean") {
+        swipeEnabled = msg.swipeEnabled;
+      }
       applyTheme(msg.resolvedTheme, msg.themeTokens);
       renderHtml(msg.html, msg.css, Boolean(msg.hasMath), true);
+      syncBodySwipeClass();
+      reportIoInteractionState();
       if (msg.autoFocusTypeInput) {
         focusTypeInput();
       }
@@ -1476,10 +1834,15 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       requestAnimationFrame(function () { reportHeight(false); });
     } else if (msg.type === "revealBack") {
       activeSide = "back";
+      iframeSwipe.activePointerId = null;
+      iframeSwipe.pointers.clear();
       renderHtml(msg.html, msg.css, Boolean(msg.hasMath), true);
+      syncBodySwipeClass();
+      reportIoInteractionState();
       var backHeight = measureHeight();
       lastReportedHeight = backHeight;
-      var anchorInfo = scrollToAnswerAnchor();
+      var scrollInternally = msg.scrollToAnswerInternally !== false;
+      var anchorInfo = scrollToAnswerAnchor(scrollInternally);
       port.postMessage({
         type: "backRendered",
         height: backHeight,
@@ -1487,11 +1850,20 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
         answerOffsetTop: anchorInfo.answerOffsetTop
       });
       requestAnimationFrame(function () {
-        scrollToAnswerAnchor();
+        if (scrollInternally) {
+          scrollToAnswerAnchor(true);
+        }
         reportHeight(false);
       });
+    } else if (msg.type === "setSwipeEnabled") {
+      swipeEnabled = Boolean(msg.enabled);
+      syncBodySwipeClass();
+    } else if (msg.type === "scrollTypeInputIntoView") {
+      scrollTypeInputIntoView();
     } else if (msg.type === "toggleIoMasks") {
       toggleIoMasks();
+    } else if (msg.type === "revealNextHint") {
+      revealNextHint();
     } else if (msg.type === "loadMathJax") {
       loadMathJaxBundle(msg.bundle);
     } else if (msg.type === "cleanup") {
