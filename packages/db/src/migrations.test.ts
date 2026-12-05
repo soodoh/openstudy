@@ -184,6 +184,67 @@ describe("@openstudy/db migrations & schema compatibility", () => {
     }
   });
 
+  test("backfills only actually bound Card generation keys when upgrading Anki Note provenance", () => {
+    const legacyFolder = join(createTempDir(), "drizzle");
+    cpSync(DEFAULT_MIGRATIONS_FOLDER, legacyFolder, { recursive: true });
+    const journalPath = join(legacyFolder, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries: unknown[] };
+    journal.entries = journal.entries.slice(0, 11);
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const conn = openDatabase({ dataDir: createTempDir() });
+    try {
+      migrate(conn.db, { migrationsFolder: legacyFolder });
+      conn.sqlite.run(
+        "INSERT INTO instance_metadata (id, schema_version, created_at, updated_at) VALUES (1, 11, 1000, 1000)",
+      );
+      conn.sqlite.exec("PRAGMA user_version = 11");
+      conn.db
+        .insert(user)
+        .values({
+          id: "legacy-user",
+          name: "Legacy User",
+          email: "legacy@example.test",
+          createdAt: new Date(1000),
+          updatedAt: new Date(1000),
+        })
+        .run();
+      const { collectionId, defaultDeckId, clozeNoteTypeId } = ensureUserCollectionSeeded(
+        conn,
+        "legacy-user",
+        { now: 1000 },
+      );
+      conn.sqlite.run(
+        "INSERT INTO notes (id, collection_id, note_type_id, fields_json, created_at, updated_at) VALUES ('note', ?, ?, '{}', 1000, 1000)",
+        [collectionId, clozeNoteTypeId],
+      );
+      for (const key of ["c1", "c2", "c3"])
+        conn.sqlite.run(
+          "INSERT INTO cards (id, collection_id, note_id, generation_key, deck_id, created_at, updated_at) VALUES (?, ?, 'note', ?, ?, 1000, 1000)",
+          [key, collectionId, key, defaultDeckId],
+        );
+      conn.sqlite.run("INSERT INTO anki_note_provenance VALUES (?, 'guid', 'note', '{}')", [
+        collectionId,
+      ]);
+      for (const key of ["c1", "c2"])
+        conn.sqlite.run("INSERT INTO anki_card_provenance VALUES (?, 'guid', ?, ?, ?)", [
+          collectionId,
+          key,
+          key,
+          key,
+        ]);
+
+      expect(migrateDatabase(conn).appliedCount).toBe(1);
+      expect(
+        conn.sqlite
+          .query("SELECT observed_card_generation_keys_json AS keys FROM anki_note_provenance")
+          .get(),
+      ).toEqual({ keys: '["c1","c2"]' });
+      expect(conn.sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      conn.close();
+    }
+  });
+
   test("fails closed on an unmigrated database without mutating schema state", () => {
     const dataDir = createTempDir();
     const conn = openDatabase({ dataDir });

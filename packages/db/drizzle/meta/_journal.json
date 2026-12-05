@@ -78,6 +78,13 @@
       "when": 1796503408504,
       "tag": "0010_anki_export_review_evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796504324630,
+      "tag": "0011_anki_observed_card_generation_keys",
+      "breakpoints": true
     }
   ]
 }

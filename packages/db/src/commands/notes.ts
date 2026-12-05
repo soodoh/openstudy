@@ -223,6 +223,7 @@ export const noteCommandHandlers: CommandHandlerMap<
         id: notes.id,
         noteTypeId: notes.noteTypeId,
         trashedAt: notes.trashedAt,
+        fieldsJson: notes.fieldsJson,
       })
       .from(notes)
       .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
@@ -238,17 +239,22 @@ export const noteCommandHandlers: CommandHandlerMap<
       updatedAt: number;
     } = { updatedAt: now };
 
-    if (fields !== undefined) {
+    if (fields !== undefined || (ctx.importNoteCardsOnly && createCards?.length)) {
       const noteType = getNoteTypeById(connection, collectionId, existing.noteTypeId);
-      const sanitizedFields = noteType ? sanitizeNoteFields(noteType, fields) : fields;
-      if (noteType) {
-        validateImageOcclusionNoteFields(noteType, sanitizedFields);
+      const sanitizedFields =
+        fields === undefined
+          ? parseJsonSafe<Record<string, string>>(existing.fieldsJson, {})
+          : noteType
+            ? sanitizeNoteFields(noteType, fields)
+            : fields;
+      if (fields !== undefined) {
+        if (noteType) validateImageOcclusionNoteFields(noteType, sanitizedFields);
+        updates.fieldsJson = JSON.stringify(sanitizedFields);
+        updates.sortFieldNormalized = resolveSortFieldNormalized(
+          noteType?.fields ?? [],
+          sanitizedFields,
+        );
       }
-      updates.fieldsJson = JSON.stringify(sanitizedFields);
-      updates.sortFieldNormalized = resolveSortFieldNormalized(
-        noteType?.fields ?? [],
-        sanitizedFields,
-      );
 
       // Command-seam CardRuntime.listCards() reconciliation (ADR-0005)
       if (
@@ -275,9 +281,12 @@ export const noteCommandHandlers: CommandHandlerMap<
         const existingByKey = new Map(existingCards.map((card) => [card.generationKey, card]));
 
         // 1. Identify active Cards that would become Orphaned Cards
-        const toOrphan = existingCards.filter(
-          (card) => card.trashedAt === null && !expectedByKey.has(card.generationKey),
-        );
+        const toOrphan =
+          fields === undefined
+            ? []
+            : existingCards.filter(
+                (card) => card.trashedAt === null && !expectedByKey.has(card.generationKey),
+              );
 
         if (toOrphan.length > 0 && confirmOrphanCards !== true) {
           const affectedCards: OrphanedCardImpactEntry[] = toOrphan.map((card) => ({
@@ -333,12 +342,15 @@ export const noteCommandHandlers: CommandHandlerMap<
         // 3. Seamlessly reactivate previously Orphaned Cards whose generationKey has returned
         //    (preserving FSRS Scheduling State completely intact; only when Note itself is active)
         if (existing.trashedAt === null) {
-          const toReactivate = existingCards.filter(
-            (card) =>
-              card.trashedAt !== null &&
-              card.trashReason === "orphan" &&
-              expectedByKey.has(card.generationKey),
-          );
+          const toReactivate =
+            fields === undefined
+              ? []
+              : existingCards.filter(
+                  (card) =>
+                    card.trashedAt !== null &&
+                    card.trashReason === "orphan" &&
+                    expectedByKey.has(card.generationKey),
+                );
           for (const card of toReactivate) {
             const nextDeckId = activeDeckIds.has(card.deckId)
               ? card.deckId

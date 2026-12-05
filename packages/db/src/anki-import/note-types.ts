@@ -3,9 +3,10 @@ import {
   type AnkiNoteTypeBinding,
   type AnkiNotetype,
   mapAnkiNoteType,
+  matchAnkiBuiltInNoteType,
   matchAnkiNoteTypeSchema,
 } from "@openstudy/anki-interop";
-import type { DomainCommand, NoteType } from "@openstudy/domain";
+import type { DomainCommand, NoteType, SeededBuiltInNoteTypeKind } from "@openstudy/domain";
 import { eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
 import { getNoteTypeById } from "../collection-queries";
@@ -120,6 +121,7 @@ export function createAnkiNoteTypePlanner({
       .map((binding) => [binding.sourceKey, binding]),
   );
   const registeredTypes = new Set<string>();
+  const registeredBuiltInKinds = new Set<SeededBuiltInNoteTypeKind>();
   const representedSourceTypes = new Set<number>();
 
   function projectType(source: AnkiNotetype, nativeEnhanced: boolean) {
@@ -136,7 +138,25 @@ export function createAnkiNoteTypePlanner({
       },
       nativeEnhanced,
     );
-    const projection = mapped.ok ? { ...mapped, sourceKey: typeSourceKey(source, mapped) } : mapped;
+    const stock = matchAnkiBuiltInNoteType(source);
+    const projected =
+      mapped.ok && stock
+        ? {
+            ...mapped,
+            noteType: {
+              ...mapped.noteType,
+              builtInKind: replacing ? stock.builtInKind : null,
+              css: stock.css,
+              fields: mapped.noteType.fields.map((field) => ({
+                ...field,
+                kind: stock.fields[field.ordinal]?.kind ?? field.kind,
+              })),
+            },
+          }
+        : mapped;
+    const projection = projected.ok
+      ? { ...projected, sourceKey: typeSourceKey(source, projected) }
+      : projected;
     sourceProjections.set(key, projection);
     if (projection.ok)
       for (const issue of projection.issues)
@@ -149,12 +169,16 @@ export function createAnkiNoteTypePlanner({
     if (registeredTypes.has(noteType.id)) return;
     registeredTypes.add(noteType.id);
     representedSourceTypes.add(source.id);
+    const builtInKind = noteType.builtInKind;
+    const registerBuiltIn = builtInKind !== null && !registeredBuiltInKinds.has(builtInKind);
+    if (registerBuiltIn) registeredBuiltInKinds.add(builtInKind);
     commands.push({
       type: "note_type.create",
       payload: {
         id: noteType.id,
         name: noteType.name,
         kind: noteType.kind,
+        ...(registerBuiltIn ? { builtInKind } : {}),
         css: noteType.css,
         fields: noteType.fields,
         cardTemplates: noteType.cardTemplates,

@@ -3,6 +3,7 @@ export { type AnkiArchiveContent, writeAnkiArchive } from "./archive-writer";
 
 export {
   type AnkiExportCollection,
+  allocateAnkiCardIds,
   createAnkiExport,
   InvalidAnkiExportScope,
 } from "./content-export";
@@ -18,10 +19,12 @@ export type * from "./import-report";
 export { createAnkiMediaMapper } from "./media-import";
 export { type AnkiMemoryOutcome, migrateAnkiMemory } from "./memory-import";
 export { decodeNativeAnkiImageOcclusion } from "./native-image-occlusion";
+export { matchAnkiBuiltInNoteType } from "./note-type-stock";
 export {
   type AnkiExportReview,
   type AnkiSourceReviewEvidence,
   captureAnkiSourceReviewEvidence,
+  encodeAnkiReview,
   type NativeReviewTransition,
 } from "./review-export";
 export {

@@ -22,7 +22,11 @@ import {
   type PlannedAnkiNoteBinding,
 } from "./reconcile-notes";
 import { createImportReport } from "./report";
-import { createAnkiReviewPlanner, type PlannedAnkiReview } from "./reviews";
+import {
+  createAnkiReviewPlanner,
+  type PlannedAnkiReview,
+  type RetainedAnkiReviewAlias,
+} from "./reviews";
 import { projectAnkiScheduling } from "./scheduling";
 
 export interface AnkiImportOptions {
@@ -36,6 +40,7 @@ export interface AnkiImportPlan {
   readonly media?: AnkiImportMediaPlan;
   readonly sourceStudyDayEndsAt?: number;
   readonly reviews: readonly PlannedAnkiReview[];
+  readonly retainedReviewAliases?: readonly RetainedAnkiReviewAlias[];
   readonly scheduleBaselineCardIds: readonly string[];
   readonly deckBindings: ReturnType<typeof planImportDecks>["bindings"];
   readonly presetBindings: ReturnType<typeof planImportPresets>["bindings"];
@@ -184,15 +189,14 @@ export function planAnkiImport(
     ...reconciled.commands,
   ];
   const plannedMedia = media.finish(commands, reconciled.updatedNoteTypes);
-  const plannedReviews = history.finish();
   return {
+    ...history.finish(),
     commands,
     media: plannedMedia,
     sourceStudyDayEndsAt:
       plannedDecks.carriesTransientLimits || reconciled.usesSourceStudyDay
         ? scheduleClock?.endsAt
         : undefined,
-    reviews: plannedReviews,
     scheduleBaselineCardIds: reconciled.scheduleBaselineCardIds,
     report: {
       packageVersion: archive.packageVersion,

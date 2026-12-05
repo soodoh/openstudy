@@ -6,13 +6,16 @@ import {
   type AnkiScheduleContext,
   type AnkiSourceReview,
   type AnkiSourceReviewEvidence,
+  allocateAnkiCardIds,
   captureAnkiSourceReviewEvidence,
+  encodeAnkiReview,
   groupAnkiSourceReviews,
   mapAnkiReviewHistory,
   type resolveAnkiScheduleClock,
 } from "@openstudy/anki-interop";
 import type { Card, SchedulingState } from "@openstudy/domain";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { loadAnkiExportReviews } from "../anki-export";
 import type { OpenStudyDatabase } from "../client";
 import { mapCardSchedulingRow } from "../row-mappers";
 import { ankiImportBaselines, ankiReviewProvenance, cards, reviews } from "../schema";
@@ -34,9 +37,50 @@ export interface PlannedAnkiReview {
   readonly eventEvidence: AnkiSourceReviewEvidence;
 }
 
-type SavedSourceEvent = Pick<typeof ankiReviewProvenance.$inferSelect, "reviewId" | "eventHash"> & {
+export type RetainedAnkiReviewAlias = Pick<
+  typeof ankiReviewProvenance.$inferSelect,
+  "reviewId" | "sourceKey" | "eventHash"
+>;
+
+type SavedSourceEvent = Pick<RetainedAnkiReviewAlias, "reviewId" | "eventHash"> & {
   readonly cardId: string | null;
 };
+
+function reviewEventFields(row: AnkiSourceReview) {
+  return [row.interval, row.lastInterval, row.factor, row.durationMs, row.reviewKind] as const;
+}
+
+function wireEventKey(row: AnkiSourceReview): string {
+  return JSON.stringify([row.cardId, row.id, row.ease, ...reviewEventFields(row)]);
+}
+
+function matchExportedReviews(
+  connection: OpenStudyDatabase,
+  collectionId: string,
+  byCard: ReadonlyMap<number, readonly AnkiSourceReview[]>,
+  now: number,
+) {
+  const matched = new Map<string, string>();
+  if (byCard.size === 0) return matched;
+  const activeCards = connection.db
+    .select({ id: cards.id })
+    .from(cards)
+    .where(and(eq(cards.collectionId, collectionId), isNull(cards.trashedAt)))
+    .all();
+  const cardId = allocateAnkiCardIds(activeCards.map(({ id }) => id));
+  const sourceKeys = new Set<string>();
+  for (const rows of byCard.values()) for (const row of rows) sourceKeys.add(wireEventKey(row));
+  for (const review of loadAnkiExportReviews(connection, collectionId)) {
+    if (review.cardId === null) continue;
+    const wireId = cardId(review.cardId);
+    if (!byCard.has(wireId)) continue;
+    const wire = encodeAnkiReview(review, wireId, now, () => {});
+    if (!wire) continue;
+    const key = wireEventKey(wire);
+    if (sourceKeys.has(key)) matched.set(key, review.id);
+  }
+  return matched;
+}
 
 function loadReviewBaseline(connection: OpenStudyDatabase, collectionId: string, cardId: string) {
   return connection.db
@@ -62,21 +106,20 @@ export function createAnkiReviewPlanner(
     report.add("omission", "Review", "Invalid source Review fields", String(id));
   const handled = new Set<number>();
   const planned: PlannedAnkiReview[] = [];
+  const retainedReviewAliases: RetainedAnkiReviewAlias[] = [];
+  const exportedEvents =
+    replacing && archive.packageVersion === 3 && archive.collection.sourceSchedulerVersion === 2
+      ? matchExportedReviews(connection, collectionId, byCard, context.now)
+      : undefined;
 
   function inspect(source: ReviewSource) {
     const candidates = mapAnkiReviewHistory(source.history, context, clock).map(
       ({ source: row, review }) => {
-        const eventHash = importHash([
-          review.rating,
-          row.interval,
-          row.lastInterval,
-          row.factor,
-          row.durationMs,
-          row.reviewKind,
-        ]);
+        const eventHash = importHash([review.rating, ...reviewEventFields(row)]);
         return {
           review,
           eventHash,
+          exportedReviewId: exportedEvents?.get(wireEventKey(row)),
           eventEvidence: captureAnkiSourceReviewEvidence(row),
           identityKey:
             source.cardKey === null ? null : JSON.stringify(["card", source.cardKey, row.id]),
@@ -113,7 +156,7 @@ export function createAnkiReviewPlanner(
         .all();
       for (const item of saved) known.set(item.key, item);
     }
-    return candidates.map((candidate) => {
+    return candidates.map(({ exportedReviewId, ...candidate }) => {
       const identity =
         candidate.identityKey === null ? undefined : known.get(candidate.identityKey);
       const raw = known.get(candidate.eventKey);
@@ -125,18 +168,28 @@ export function createAnkiReviewPlanner(
       return {
         candidate,
         duplicate,
+        exportedReviewId,
         conflict: identity !== undefined && identity.eventHash !== candidate.eventHash,
       };
     });
   }
 
   function append(cardId: string | null, entries: ReturnType<typeof inspect>) {
-    for (const { candidate, duplicate, conflict } of entries) {
+    for (const { candidate, duplicate, exportedReviewId, conflict } of entries) {
       const id = String(candidate.review.reviewedAt);
       if (conflict)
         report.add("degradation", "Review", "Source Review conflicts with retained history", id);
-      else if (duplicate) report.add("preserve", "Review", "Source Review already retained", id);
-      else {
+      else if (duplicate || exportedReviewId !== undefined) {
+        if (!duplicate && exportedReviewId !== undefined) {
+          // Keep the wire identity after detachment so repeated imports find the same Review.
+          retainedReviewAliases.push({
+            reviewId: exportedReviewId,
+            sourceKey: candidate.eventKey,
+            eventHash: candidate.eventHash,
+          });
+        }
+        report.add("preserve", "Review", "Source Review already retained", id);
+      } else {
         planned.push({ ...candidate, id: randomUUID(), cardId });
         report.add(
           "create",
@@ -229,7 +282,7 @@ export function createAnkiReviewPlanner(
           : "Detached Review requires a .colpkg archive";
         for (const row of history) report.add("omission", "Review", reason, String(row.id));
       }
-      return planned;
+      return { reviews: planned, retainedReviewAliases };
     },
   };
 }
@@ -238,7 +291,15 @@ export function persistAnkiReviews(
   connection: OpenStudyDatabase,
   collectionId: string,
   planned: readonly PlannedAnkiReview[],
+  retainedReviewAliases: readonly RetainedAnkiReviewAlias[] = [],
 ) {
+  for (const alias of retainedReviewAliases) {
+    connection.db
+      .insert(ankiReviewProvenance)
+      .values({ collectionId, ...alias })
+      .onConflictDoNothing()
+      .run();
+  }
   for (const { id, cardId, review, identityKey, eventKey, eventHash, eventEvidence } of planned) {
     connection.db
       .insert(reviews)

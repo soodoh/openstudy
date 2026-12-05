@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 11;
+export const SUPPORTED_SCHEMA_VERSION = 12;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -627,6 +627,9 @@ export const ankiNoteProvenance = sqliteTable(
     guid: text("guid").notNull(),
     noteId: text("note_id").notNull(),
     fieldHashesJson: text("field_hashes_json").notNull(),
+    observedCardGenerationKeysJson: text("observed_card_generation_keys_json")
+      .notNull()
+      .default("[]"),
   },
   (table) => [
     primaryKey({ columns: [table.collectionId, table.guid] }),

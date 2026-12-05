@@ -20,6 +20,7 @@ import { and, eq, or } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
 import { getNoteDetailById } from "../collection-queries";
 import { nextNewCardPosition } from "../commands/shared";
+import { parseJsonSafe } from "../row-mappers";
 import { ankiCardProvenance, ankiNoteProvenance } from "../schema";
 import { importHash } from "./hash";
 import type { planAnkiImportMedia } from "./media";
@@ -39,6 +40,20 @@ export interface PlannedAnkiCardBinding {
   readonly cardId: string;
   readonly generationKey: string;
   readonly sourceCardId: string;
+}
+
+function parseFieldHashes(json: string): Record<string, string> {
+  const value = parseJsonSafe<unknown>(json, null);
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  const entries = Object.entries(value);
+  if (entries.some(([, hash]) => typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)))
+    return {};
+  return Object.fromEntries(entries);
+}
+
+export function parseObservedCardGenerationKeys(json: string | null): Set<string> {
+  const value = parseJsonSafe<unknown>(json, null);
+  return new Set(Array.isArray(value) ? value.filter((key) => typeof key === "string") : []);
 }
 
 function mergeFields(
@@ -211,7 +226,7 @@ export function createAnkiNoteReconciler({
       noteType,
       content.fields,
       existing?.note.fields ?? content.fields,
-      provenance ? JSON.parse(provenance.fieldHashesJson) : {},
+      provenance ? parseFieldHashes(provenance.fieldHashesJson) : {},
     );
     const tags = normalizeTagList([...(existing?.note.tags ?? []), ...content.tags]);
     const generated = listCardsSync(noteType, { fields: merged.fields });
@@ -233,11 +248,18 @@ export function createAnkiNoteReconciler({
         );
     }
     const currentByKey = new Map(existing?.cards.map((card) => [card.generationKey, card]));
-    const needReconciliation = !existing || merged.changed;
+    const observed =
+      !merged.changed && provenance
+        ? parseObservedCardGenerationKeys(provenance.observedCardGenerationKeysJson)
+        : undefined;
     const creations: CreateCardInput[] = [];
-    const newSpecs = needReconciliation
-      ? generated.filter((spec) => !currentByKey.has(spec.generationKey))
-      : [];
+    const newSpecs = generated.filter(
+      ({ generationKey }) =>
+        !currentByKey.has(generationKey) &&
+        (!existing ||
+          merged.changed ||
+          (incomingByKey.has(generationKey) && !observed?.has(generationKey))),
+    );
     for (const spec of newSpecs) {
       const sourceCard = incomingByKey.get(spec.generationKey);
       const deckId = sourceCard && homeDeckIds.get(sourceCard.id);
@@ -308,18 +330,25 @@ export function createAnkiNoteReconciler({
         noteId,
         guid,
       );
-    } else if (merged.changed || tags.length !== existing.note.tags.length) {
+    } else if (merged.changed || creations.length || tags.length !== existing.note.tags.length) {
       commands.push({
         type: "note.update",
         payload: {
           id: noteId,
-          ...(merged.changed
-            ? { fields: merged.fields, createCards: creations, confirmOrphanCards: true }
-            : {}),
+          ...(merged.changed ? { fields: merged.fields, confirmOrphanCards: true } : {}),
+          createCards: creations,
           tags,
         },
       });
-      report.add("update", "Note", "Matched Note fields or Tags updated", noteId, guid);
+      report.add(
+        "update",
+        "Note",
+        merged.changed || tags.length !== existing.note.tags.length
+          ? "Matched Note fields or Tags updated"
+          : "Missing Sibling Cards imported",
+        noteId,
+        guid,
+      );
     } else {
       report.add("preserve", "Note", "No incoming changes to apply", noteId, guid);
     }

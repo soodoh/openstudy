@@ -14,10 +14,11 @@ import {
   validateNoteTypeInput,
 } from "@openstudy/domain";
 import {
-  hasStockIoEnhancedPresentation,
+  hasVerifiedIoEnhancedPresentation,
   IO_ENHANCED_MASK_CSS,
   isIoEnhanced,
   labelLegacyIoEnhanced,
+  legacyEnhancedFieldRole,
   nativeEnhancedFieldName,
   prepareIoEnhancedNote,
 } from "./io-enhanced-import";
@@ -169,7 +170,7 @@ export function mapAnkiNoteType(
       reason: "Unsupported native Anki Image Occlusion fields, templates, or mask styles",
     };
   const enhanced = isIoEnhanced(source);
-  if ((enhanced || nativeEnhanced) && !hasStockIoEnhancedPresentation(source))
+  if ((enhanced || nativeEnhanced) && !hasVerifiedIoEnhancedPresentation(source))
     return UNVERIFIED_ENHANCED;
   const isImageOcclusion = native !== null || nativeEnhanced;
   const kind = isImageOcclusion ? "image_occlusion" : NOTE_TYPE_KINDS[source.kind];
@@ -324,15 +325,29 @@ export function matchAnkiNoteTypeSchema(
   const sourceFields = orderedMembers(source.fields);
   const sourceTemplates = orderedMembers(source.templates);
   if (!sourceFields || !sourceTemplates) return null;
-  const fields = matchMembers(
-    sourceFields.filter(({ ordinal }) =>
-      nativeEnhanced
-        ? nativeEnhancedFieldName(ordinal) !== undefined
-        : ordinal !== native?.image.ordinal,
-    ),
-    schema.fields,
-    target.fields,
+  const importedFields = sourceFields.filter(({ ordinal }) =>
+    nativeEnhanced
+      ? nativeEnhancedFieldName(ordinal) !== undefined
+      : ordinal !== native?.image.ordinal,
   );
+  let fields = matchMembers(importedFields, schema.fields, target.fields);
+  if (!fields && native && hasStockNativeOcclusionPresentation(source)) {
+    // Converted IO Enhanced bindings can predate member IDs. On native V3 export
+    // their ordinals change, but the verified native tags still identify the same roles.
+    const legacyRoles = new Map(
+      schema.fields.map((member) => [legacyEnhancedFieldRole(member.ordinal, member.name), member]),
+    );
+    if (schema.fields.length === 3 && legacyRoles.size === 3 && !legacyRoles.has(undefined)) {
+      const binding = importedFields.flatMap(({ id, tag, name, ordinal }) => {
+        const member = legacyRoles.get(native.fieldName(tag));
+        return member && (id === null || member.sourceId === null || member.sourceId === String(id))
+          ? [{ ...member, name, ordinal }]
+          : [];
+      });
+      if (binding.length === schema.fields.length)
+        fields = matchMembers(importedFields, binding, target.fields);
+    }
+  }
   const templates = matchMembers(sourceTemplates, schema.templates, target.cardTemplates);
   const occlusionOrdinal = nativeEnhanced ? 3 : native?.occlusion.ordinal;
   if (
@@ -381,7 +396,7 @@ export function prepareAnkiImportNote(
   | { ok: true; note: AnkiNote; nativeEnhanced?: true; issues: string[] }
   | { ok: false; reason: string } {
   if (isIoEnhanced(source)) {
-    if (!hasStockIoEnhancedPresentation(source)) return UNVERIFIED_ENHANCED;
+    if (!hasVerifiedIoEnhancedPresentation(source)) return UNVERIFIED_ENHANCED;
     return prepareIoEnhancedNote(note, media, allowNativeEnhanced);
   }
   const native = nativeImageOcclusionSchema(source);

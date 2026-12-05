@@ -134,6 +134,40 @@ function nativeFields(review: AnkiExportReview): ReviewWireFields | null {
   }
 }
 
+export function encodeAnkiReview(
+  review: AnkiExportReview,
+  cardId: number,
+  now: number,
+  finding: ExportFinding,
+): AnkiRevlogEntry | null {
+  if (review.undoneAt !== null || review.cardId === null) return null;
+  const fields = review.ankiSource
+    ? sourceFields(review.ankiSource, finding)
+    : nativeFields(review);
+  const id = review.reviewedAt;
+  const ease = review.rating ?? 0;
+  if (
+    !fields ||
+    !Number.isSafeInteger(id) ||
+    id <= 0 ||
+    id > now ||
+    !Number.isSafeInteger(review.durationMs) ||
+    review.durationMs < 0 ||
+    review.durationMs > MAX_U32 ||
+    [fields.interval, fields.lastInterval].some(
+      (value) => !Number.isInteger(value) || value < -MAX_I32 - 1 || value > MAX_I32,
+    ) ||
+    (fields.reviewKind < 4 ? ease < 1 || ease > 4 : ease !== 0)
+  ) {
+    finding(
+      "omission",
+      "Reviews without enough evidence for an Anki rating, interval, or scheduling action were omitted.",
+    );
+    return null;
+  }
+  return { ...fields, cardId, ease, id, durationMs: review.durationMs };
+}
+
 export function encodeAnkiReviews(
   reviews: readonly AnkiExportReview[],
   cardIds: ReadonlyMap<string, number>,
@@ -145,42 +179,19 @@ export function encodeAnkiReviews(
   for (const review of reviews.toSorted(
     (a, b) => a.reviewedAt - b.reviewedAt || a.id.localeCompare(b.id),
   )) {
-    if (review.undoneAt !== null || review.cardId === null) continue;
-    const cardId = cardIds.get(review.cardId);
+    const cardId = review.cardId === null ? undefined : cardIds.get(review.cardId);
     if (cardId === undefined) continue;
-    const fields = review.ankiSource
-      ? sourceFields(review.ankiSource, finding)
-      : nativeFields(review);
-    const id = review.reviewedAt;
-    const ease = review.rating ?? 0;
-    if (
-      !fields ||
-      !Number.isSafeInteger(id) ||
-      id <= 0 ||
-      id > now ||
-      !Number.isSafeInteger(review.durationMs) ||
-      review.durationMs < 0 ||
-      review.durationMs > MAX_U32 ||
-      [fields.interval, fields.lastInterval].some(
-        (value) => !Number.isInteger(value) || value < -MAX_I32 - 1 || value > MAX_I32,
-      ) ||
-      (fields.reviewKind < 4 ? ease < 1 || ease > 4 : ease !== 0)
-    ) {
-      finding(
-        "omission",
-        "Reviews without enough evidence for an Anki rating, interval, or scheduling action were omitted.",
-      );
-      continue;
-    }
-    if (seen.has(id)) {
+    const row = encodeAnkiReview(review, cardId, now, finding);
+    if (!row) continue;
+    if (seen.has(row.id)) {
       finding(
         "omission",
         "Reviews sharing an Anki timestamp were omitted rather than changing their recorded time.",
       );
       continue;
     }
-    seen.add(id);
-    rows.push({ ...fields, cardId, ease, id, durationMs: review.durationMs });
+    seen.add(row.id);
+    rows.push(row);
   }
   return rows;
 }

@@ -311,6 +311,38 @@ test.each(["{malformed", '{"fields":{},"templates":[]}'])(
   },
 );
 
+test.each(["{malformed", "null"])(
+  "keeps locally diverging fields if Anki field hashes are unreadable: %s",
+  async (fieldHashesJson) => {
+    const database = setup();
+    const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+    const stage = async (front: string) =>
+      success(
+        await stageCollectionAnkiImport(database, "alice", archiveInput("additive", front), NOW),
+      );
+    const first = await stage("Local value");
+    const noteId = createdNoteId(first.report);
+    success(confirmCollectionAnkiImport(database, "alice", first.sessionId, NOW));
+    database.sqlite.run("UPDATE anki_note_provenance SET field_hashes_json = ? WHERE note_id = ?", [
+      fieldHashesJson,
+      noteId,
+    ]);
+
+    const repeat = await stage("Incoming value");
+    expect(repeat.report.entries).toContainEqual(
+      expect.objectContaining({
+        entity: "Note",
+        category: "degradation",
+        reason: "Conflicting fields kept their local values",
+      }),
+    );
+    success(confirmCollectionAnkiImport(database, "alice", repeat.sessionId, NOW));
+    expect(getNoteDetailById(database, collectionId, noteId)?.note.fields.Front).toBe(
+      "Local value",
+    );
+  },
+);
+
 test("Skip existing does not modify its Note and copies do not repoint GUID provenance", async () => {
   const database = setup();
   const { collectionId } = ensureUserCollectionSeeded(database, "alice");
@@ -1127,7 +1159,7 @@ test("re-exports attached signed Anki Reviews in target FSRS encoding without de
   );
 });
 
-test("round-trips the selected Sibling Card and its Schedule from a split-Home-Deck V3 export", async () => {
+test("imports split-Home-Deck Sibling Cards and their Schedules from sequential scoped V3 exports", async () => {
   const database = setup();
   const alice = ensureUserCollectionSeeded(database, "alice");
   const bob = ensureUserCollectionSeeded(database, "bob");
@@ -1139,6 +1171,7 @@ test("round-trips the selected Sibling Card and its Schedule from a split-Home-D
       db.run(`UPDATE col SET models = json_insert(models, '$."100".tmpls[1]',
       json('{"name":"Reverse","ord":1,"qfmt":"{{Back}}","afmt":"{{Front}}"}')),
       decks = json_insert(decks, '$."2"', json('{"id":2,"name":"Selected","dyn":0,"conf":1}'))`);
+      db.run("UPDATE cards SET type = 1 WHERE id = 20");
       db.run(
         `INSERT INTO cards SELECT 21,nid,2,1,mod,usn,1,1,?,ivl,factor,reps,lapses,left,odue,odid,flags,data
       FROM cards WHERE id=20`,
@@ -1166,20 +1199,20 @@ test("round-trips the selected Sibling Card and its Schedule from a split-Home-D
   const selected = detail?.cards.find(({ scheduling }) => scheduling.dueAt === dueAt);
   if (!detail || !selected)
     throw new Error("Expected a scheduled Sibling Card in the selected Deck");
-  const exportSelected = () =>
+  const exportScope = (deckId: string) =>
     success(
       prepareCollectionAnkiExport(
         database,
         "alice",
         {
-          scope: { format: "apkg", deckIds: [selected.deckId] },
+          scope: { format: "apkg", deckIds: [deckId] },
           includeMedia: false,
           includeScheduling: true,
         },
         NOW,
       ),
     );
-  const transfer = exportSelected();
+  const transfer = exportScope(selected.deckId);
   using wire = readAnkiArchive(transfer.bytes);
   expect(wire.decoded.cards).toEqual([expect.objectContaining({ ordinal: 1 })]);
   expect(wire.decoded.notetypes[0]?.templates).toHaveLength(2);
@@ -1208,6 +1241,28 @@ test("round-trips the selected Sibling Card and its Schedule from a split-Home-D
     )?.path,
   ).toBe("Selected");
 
+  const sibling = detail.cards.find(({ id }) => id !== selected.id);
+  if (!sibling) throw new Error("Expected the other Sibling Card");
+  const otherScope = exportScope(sibling.deckId);
+  using otherWire = readAnkiArchive(otherScope.bytes);
+  expect(otherWire.decoded.cards).toEqual([expect.objectContaining({ ordinal: 0 })]);
+  const otherImport = await stage("bob", otherScope.bytes);
+  success(confirmCollectionAnkiImport(database, "bob", otherImport.sessionId, NOW));
+  const both = getNoteDetailById(database, bob.collectionId, restoredId);
+  expect(both?.note.fields).toEqual(restored?.note.fields);
+  expect(both?.cards).toHaveLength(2);
+  expect(both?.cards).toContainEqual(restored?.cards[0]);
+  const other = both?.cards.find(
+    ({ generationKey }) => generationKey === restored?.noteType.cardTemplates[0]?.id,
+  );
+  if (!other) throw new Error("Expected the newly imported Sibling Card");
+  expect(other.scheduling).toMatchObject({ state: "learning", dueAt: 1_700_000_600_000 });
+  expect(
+    success(getUserCollectionOverview(database, "bob", NOW)).decks.find(
+      ({ id }) => id === other.deckId,
+    )?.path,
+  ).toBe("Default::Child");
+
   const updated = executeCollectionCommand(
     database,
     {
@@ -1222,11 +1277,19 @@ test("round-trips the selected Sibling Card and its Schedule from a split-Home-D
     { now: NOW },
   );
   expect(updated.ok).toBe(true);
-  const incomingUpdate = await stage("bob", exportSelected().bytes);
+  const incomingUpdate = await stage("bob", exportScope(selected.deckId).bytes);
   success(confirmCollectionAnkiImport(database, "bob", incomingUpdate.sessionId, NOW));
   const restoredUpdate = getNoteDetailById(database, bob.collectionId, restoredId);
   expect(restoredUpdate?.note.fields.Back).toBe("Updated Back");
-  expect(restoredUpdate?.cards).toEqual(restored?.cards);
+  expect(restoredUpdate?.cards).toEqual(both?.cards);
+
+  const firstCard = restored?.cards[0];
+  if (!firstCard) throw new Error("Expected the first imported Sibling Card");
+  success(trashCollectionCard(database, "bob", { cardId: firstCard.id }));
+  success(purgeCollectionTrashItems(database, "bob", { cardIds: [firstCard.id] }));
+  const repeat = await stage("bob", exportScope(selected.deckId).bytes);
+  success(confirmCollectionAnkiImport(database, "bob", repeat.sessionId, NOW));
+  expect(getNoteDetailById(database, bob.collectionId, restoredId)?.cards).toEqual([other]);
 });
 
 test("exports fresh native rated and cram Reviews and distinguishes Set Due Date from Reset", async () => {
@@ -1699,6 +1762,26 @@ test.each(["ao", "oa"] as const)(
         NOW,
       ),
     );
+    const selfImport = await stage("alice", exported.bytes);
+    expect(selfImport.report.entries).toContainEqual(
+      expect.objectContaining({ entity: "Card", category: "preserve", count: 1 }),
+    );
+    expect(selfImport.report.entries).not.toContainEqual(
+      expect.objectContaining({ entity: "Note", category: "skip" }),
+    );
+    success(confirmCollectionAnkiImport(database, "alice", selfImport.sessionId, NOW));
+    const merged = getNoteDetailById(database, alice.collectionId, noteId);
+    expect(merged?.note.fields).toMatchObject({ Header: "Enhanced 1", "Back Extra": "Remarks" });
+    expect(parseImageOcclusionPayload(merged?.note.fields.Occlusion ?? "")).toMatchObject({
+      ok: true,
+      value: {
+        imageAssetId: assets[0]?.id,
+        revealMode: singleTarget === "ao" ? "hide-all-guess-one" : "hide-one-guess-one",
+        shapes: [{ groupId: "c1" }],
+      },
+    });
+    expect(merged?.cards).toEqual(imported?.cards);
+
     const roundTrip = await stage("bob", exported.bytes);
     success(confirmCollectionAnkiImport(database, "bob", roundTrip.sessionId, NOW));
     const roundTripped = getNoteDetailById(
@@ -1711,7 +1794,7 @@ test.each(["ao", "oa"] as const)(
   },
 );
 
-test("keeps the Standard IO Enhanced fallback when packaged target geometries differ", async () => {
+test("keeps the Standard IO Enhanced fallback with presentation-equivalent CSS and differing target geometry", async () => {
   const database = setup();
   const { collectionId } = ensureUserCollectionSeeded(database, "alice");
   const staged = success(
@@ -1723,7 +1806,11 @@ test("keeps the Standard IO Enhanced fallback when packaged target geometries di
         mode: "additive",
         body: new Blob([
           new Uint8Array(
-            buildImageOcclusionEnhancedFixture({ singleTarget: "ao", shiftedQuestion: true }),
+            buildImageOcclusionEnhancedFixture({
+              singleTarget: "ao",
+              shiftedQuestion: true,
+              cssSuffix: "\n/* Retain the original mask styling. */",
+            }),
           ),
         ]).stream(),
       },
@@ -1733,6 +1820,8 @@ test("keeps the Standard IO Enhanced fallback when packaged target geometries di
   success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
   const detail = getNoteDetailById(database, collectionId, createdNoteId(staged.report));
   expect(detail?.noteType.kind).toBe("standard");
+  expect(detail?.noteType.css).toEndWith("/* Retain the original mask styling. */");
+  expect(detail?.note.fields["Question Mask"]).toMatch(/^<img src="openstudy-media:\/\/[^"]+">$/);
   expect(detail?.cards).toHaveLength(1);
 });
 
@@ -1782,6 +1871,11 @@ test.each([
   [{ unsafeMask: true }, 1, "Unsafe, unsupported, or oversized IO Enhanced mask"],
   [
     { customTemplate: true },
+    2,
+    "IO Enhanced templates or styles are not verified playable in the sandbox",
+  ],
+  [
+    { cssSuffix: "\n/* comment */ #io-overlay { display: none; }" },
     2,
     "IO Enhanced templates or styles are not verified playable in the sandbox",
   ],
@@ -2050,6 +2144,78 @@ test("full Collection export and replacement retain unused Note Types and distin
   });
 });
 
+test("keeps exactly one of each built-in Note Type across two full Collection replacements", async () => {
+  const database = setup();
+  const { collectionId, standardNoteTypeIds } = ensureUserCollectionSeeded(database, "alice");
+  const basic = getNoteTypeById(database, collectionId, standardNoteTypeIds.basic);
+  if (!basic) throw new Error("Expected the Basic Note Type");
+  const customCss = ".card { color: navy; }";
+  expect(
+    executeCollectionCommand(
+      database,
+      {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: crypto.randomUUID(),
+        collectionId,
+        command: {
+          type: "note_type.create",
+          payload: {
+            id: crypto.randomUUID(),
+            name: basic.name,
+            kind: "standard",
+            css: customCss,
+            fields: basic.fields.map((field) => ({ ...field, id: crypto.randomUUID() })),
+            cardTemplates: basic.cardTemplates.map((template) => ({
+              ...template,
+              id: crypto.randomUUID(),
+            })),
+          },
+        },
+      },
+      { now: NOW },
+    ).ok,
+  ).toBe(true);
+  const loadTypes = () => getNoteTypesOverview(database, collectionId)?.noteTypes ?? [];
+  const builtIns = loadTypes().filter(({ builtInKind }) => builtInKind !== null);
+  expect(builtIns).toHaveLength(6);
+  let priorIds = new Set(loadTypes().map(({ id }) => id));
+  for (let round = 0; round < 2; round++) {
+    const transfer = success(
+      prepareCollectionAnkiExport(
+        database,
+        "alice",
+        {
+          scope: { format: "colpkg" },
+          includeMedia: false,
+          includeScheduling: false,
+        },
+        NOW,
+      ),
+    );
+    const staged = success(
+      await stageCollectionAnkiImport(
+        database,
+        "alice",
+        {
+          filename: "built-ins.colpkg",
+          mode: "replace",
+          body: new Blob([new Uint8Array(transfer.bytes)]).stream(),
+        },
+        NOW,
+      ),
+    );
+    success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW, true));
+    const types = loadTypes();
+    expect(types).toHaveLength(7);
+    expect(types.some(({ id }) => priorIds.has(id))).toBe(false);
+    for (const { name, kind, builtInKind } of builtIns)
+      expect(types).toContainEqual(expect.objectContaining({ name, kind, builtInKind }));
+    const custom = types.find(({ builtInKind }) => builtInKind === null);
+    expect(getNoteTypeById(database, collectionId, custom?.id ?? "")?.css).toBe(customCss);
+    priorIds = new Set(types.map(({ id }) => id));
+  }
+});
+
 test("retains detached lifetime Reviews without duplicating overlapping replacement history", async () => {
   const database = setup();
   const { collectionId } = ensureUserCollectionSeeded(database, "alice");
@@ -2113,6 +2279,100 @@ test("retains detached lifetime Reviews without duplicating overlapping replacem
   expect(repeated).toEqual(
     expect.arrayContaining(after.map((review) => ({ ...review, cardId: null }))),
   );
+});
+
+test("retains each Review once when replacing a Collection twice with its own scheduling export", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  const original = success(
+    await stageCollectionAnkiImport(database, "alice", scheduledArchive({ detached: true }), NOW),
+  );
+  success(confirmCollectionAnkiImport(database, "alice", original.sessionId, NOW));
+  const card = getNoteDetailById(database, collectionId, createdNoteId(original.report))?.cards[0];
+  if (!card) throw new Error("Expected an original Card");
+  success(
+    await rateStudyCard(database, "alice", {
+      cardId: card.id,
+      deckId: card.deckId,
+      rating: 4,
+      durationMs: 1000,
+      attemptId: null,
+      now: NOW,
+    }),
+  );
+  const retained = () =>
+    loadCollectionStudySnapshot(database, collectionId, NOW)?.todayReviews ?? [];
+  const before = retained();
+  expect(before).toHaveLength(3);
+  const transfer = success(
+    prepareCollectionAnkiExport(
+      database,
+      "alice",
+      {
+        scope: { format: "colpkg" },
+        includeMedia: false,
+        includeScheduling: true,
+      },
+      NOW,
+    ),
+  );
+  using wire = readAnkiArchive(transfer.bytes);
+  expect(wire.decoded.revlogs).toHaveLength(2);
+  const event = wire.decoded.revlogs.find(({ id }) => id === NOW);
+  if (!event) throw new Error("Expected the native Review in the archive");
+  const replace = async (bytes: Uint8Array) =>
+    success(
+      await stageCollectionAnkiImport(
+        database,
+        "alice",
+        {
+          filename: "own-export.colpkg",
+          mode: "replace",
+          body: new Blob([new Uint8Array(bytes)]).stream(),
+        },
+        NOW,
+      ),
+    );
+
+  for (const [cardId, durationMs] of [
+    [event.cardId, event.durationMs + 1],
+    [event.cardId + 1, event.durationMs],
+  ] as const) {
+    const distinct = await replace(
+      buildAnkiArchiveFixture({
+        version: 3,
+        media: [],
+        configureDatabase(db) {
+          db.run("UPDATE cards SET id = ?", [cardId]);
+          db.run("DELETE FROM revlog");
+          db.run("INSERT INTO revlog VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)", [
+            event.id,
+            cardId,
+            event.ease,
+            event.interval,
+            event.lastInterval,
+            event.factor,
+            durationMs,
+            event.reviewKind,
+          ]);
+        },
+      }),
+    );
+    expect(distinct.report.entries).toContainEqual(
+      expect.objectContaining({ entity: "Review", category: "create", count: 1 }),
+    );
+  }
+  for (let round = 0; round < 2; round++) {
+    const staged = await replace(transfer.bytes);
+    expect(staged.report.entries).toContainEqual(
+      expect.objectContaining({ entity: "Review", category: "preserve", count: 2 }),
+    );
+    success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW, true));
+    expect(retained()).toHaveLength(before.length);
+    expect(retained()).toEqual(
+      expect.arrayContaining(before.map((review) => ({ ...review, cardId: null }))),
+    );
+  }
 });
 
 test("a failed or stale replacement preserves all live study data and Media Assets", async () => {

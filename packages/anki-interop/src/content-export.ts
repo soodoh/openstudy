@@ -43,6 +43,7 @@ import {
   ANKI_IO_FRONT,
   encodeNativeAnkiImageOcclusion,
 } from "./native-image-occlusion-export";
+import { ANKI_STOCK_KIND } from "./note-type-stock";
 import { type AnkiExportReview, encodeAnkiReviews } from "./review-export";
 import {
   type AnkiExportClock,
@@ -74,15 +75,6 @@ const ANKI_NOTE_TYPE_KIND: Record<NoteTypeKind, AnkiNotetypeKind | null> = {
   programmable: null,
 };
 
-const STOCK_KIND = {
-  basic: "basic",
-  basic_reversed: "basic_and_reversed",
-  basic_optional_reversed: "basic_optional_reversed",
-  basic_type_in: "basic_typing",
-  cloze: "cloze",
-  image_occlusion: "image_occlusion",
-} as const;
-
 function byId<T extends { id: string }>(records: readonly T[]): Map<string, T> {
   return new Map(records.map((record) => [record.id, record]));
 }
@@ -111,6 +103,10 @@ function ankiIds(ids: Iterable<string>, kind: string, defaultId?: string) {
     if (mapped === undefined) throw new Error(`Missing Anki ${kind} ID`);
     return mapped;
   };
+}
+
+export function allocateAnkiCardIds(activeCardIds: Iterable<string>) {
+  return ankiIds(activeCardIds, "Card");
 }
 
 function noteGuids(collection: AnkiExportCollection, finding: ExportFinding) {
@@ -310,7 +306,7 @@ function projectNoteType(
     originalStockKind: isIo
       ? "image_occlusion"
       : type.builtInKind
-        ? STOCK_KIND[type.builtInKind]
+        ? ANKI_STOCK_KIND[type.builtInKind]
         : "unknown",
     requirements: [],
     fields,
@@ -613,10 +609,7 @@ export function createAnkiExport(
     finding,
   );
   const noteId = ankiIds(activeNotes.keys(), "Note");
-  const cardId = ankiIds(
-    collection.cards.map(({ id }) => id),
-    "Card",
-  );
+  const cardId = allocateAnkiCardIds(collection.cards.map(({ id }) => id));
   const typeId = ankiIds(typesById.keys(), "Note Type");
   const guid = noteGuids(collection, finding);
   const names = allocateAnkiNames(

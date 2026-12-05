@@ -3,6 +3,7 @@ import {
   type DeckPresetConfig,
   type FilteredDeck,
   type NewCardMix,
+  type NewSortOrder,
   parseSearchQuery,
   type ReviewSortOrder,
   type SearchExpr,
@@ -23,6 +24,7 @@ export const ANKI_EMPTY_DECK_COMMON: AnkiDeckCommon = {
 };
 
 const NEW_MIX: Record<NewCardMix, number> = { mix: 0, after_reviews: 1, before_reviews: 2 };
+const NEW_ORDER: Record<NewSortOrder, number> = { sequential: 1, random: 4 };
 const REVIEW_ORDER: Record<ReviewSortOrder, number | null> = {
   due_then_random: 0,
   ascending_intervals: 3,
@@ -76,7 +78,7 @@ export function encodeAnkiDeckPreset(config: DeckPresetConfig) {
     buryInterdayLearning: config.buryInterdayLearningSiblings,
     newMix: NEW_MIX[config.newCardMix],
     interdayLearningMix: 0,
-    newCardSortOrder: config.newSortOrder === "random" ? 4 : 1,
+    newCardSortOrder: NEW_ORDER[config.newSortOrder],
     newCardGatherPriority: 1,
     reviewOrder: REVIEW_ORDER[config.reviewSortOrder] ?? 0,
     desiredRetention: config.desiredRetention,

@@ -42,7 +42,18 @@ export function isIoEnhanced(source: AnkiNotetype): boolean {
   );
 }
 
-export function hasStockIoEnhancedPresentation(source: AnkiNotetype): boolean {
+function stockCssCandidate(css: string): string {
+  const normalized = css.replaceAll("\r\n", "\n").trim();
+  const rulesEnd = normalized.lastIndexOf("}") + 1;
+  const suffix = normalized.slice(rulesEnd);
+  // Only allow plain-text comments after the complete stock stylesheet. Never strip
+  // comments inside CSS tokens or normalize HTML/JavaScript beyond line endings.
+  return /^(?:[ \t\n\f]*\/\*[\w \t\n.,!?'-]*\*\/)+$/.test(suffix)
+    ? normalized.slice(0, rulesEnd)
+    : normalized;
+}
+
+export function hasVerifiedIoEnhancedPresentation(source: AnkiNotetype): boolean {
   const template = source.templates[0];
   if (
     source.kind !== "normal" ||
@@ -51,10 +62,12 @@ export function hasStockIoEnhancedPresentation(source: AnkiNotetype): boolean {
     !hasStockFieldRoles(source)
   )
     return false;
-  return [template.questionFormat, template.answerFormat, source.css].every(
-    (value, index) =>
-      createHash("sha256").update(value.replaceAll("\r\n", "\n").trim()).digest("hex") ===
-      STOCK_HASHES[index],
+  return [
+    template.questionFormat.replaceAll("\r\n", "\n").trim(),
+    template.answerFormat.replaceAll("\r\n", "\n").trim(),
+    stockCssCandidate(source.css),
+  ].every(
+    (value, index) => createHash("sha256").update(value).digest("hex") === STOCK_HASHES[index],
   );
 }
 
@@ -70,6 +83,10 @@ const NATIVE_FIELD_NAMES: Readonly<Partial<Record<number, string>>> = {
 
 export function nativeEnhancedFieldName(ordinal: number): string | undefined {
   return NATIVE_FIELD_NAMES[ordinal];
+}
+
+export function legacyEnhancedFieldRole(ordinal: number, name: string): string | undefined {
+  return FIELD_NAMES[ordinal] === name ? nativeEnhancedFieldName(ordinal) : undefined;
 }
 
 export const IO_ENHANCED_MASK_CSS = `

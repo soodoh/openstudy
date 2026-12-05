@@ -89,6 +89,7 @@ export function buildImageOcclusionEnhancedFixture(options?: {
   readonly unsafeMask?: boolean;
   readonly missingMask?: boolean;
   readonly customTemplate?: boolean;
+  readonly cssSuffix?: string;
   readonly singleTarget?: "ao" | "oa";
   readonly shiftedQuestion?: boolean;
 }) {
@@ -151,7 +152,7 @@ export function buildImageOcclusionEnhancedFixture(options?: {
             sortf: 1,
             type: 0,
             mod: 1700000000,
-            css: IOE_CSS,
+            css: IOE_CSS + (options?.cssSuffix ?? ""),
             flds: fields.map((name, ord) => ({
               name,
               ord,

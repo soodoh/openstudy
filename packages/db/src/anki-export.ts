@@ -1,4 +1,8 @@
-import type { AnkiExportCollection, AnkiNoteTypeBinding } from "@openstudy/anki-interop";
+import type {
+  AnkiExportCollection,
+  AnkiExportReview,
+  AnkiNoteTypeBinding,
+} from "@openstudy/anki-interop";
 import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { hydrateNoteTypesForCollection } from "./collection-queries";
@@ -25,6 +29,38 @@ import {
   reviews,
   tags,
 } from "./schema";
+
+export function loadAnkiExportReviews(
+  { db }: OpenStudyDatabase,
+  collectionId: string,
+): AnkiExportReview[] {
+  return db
+    .select({ row: reviews, ankiSource: ankiReviewProvenance.eventEvidence })
+    .from(reviews)
+    .innerJoin(
+      cards,
+      and(
+        eq(cards.collectionId, reviews.collectionId),
+        eq(cards.id, reviews.cardId),
+        isNull(cards.trashedAt),
+      ),
+    )
+    .leftJoin(
+      ankiReviewProvenance,
+      and(
+        eq(ankiReviewProvenance.collectionId, reviews.collectionId),
+        eq(ankiReviewProvenance.reviewId, reviews.id),
+        isNotNull(ankiReviewProvenance.eventEvidence),
+      ),
+    )
+    .where(and(eq(reviews.collectionId, collectionId), isNull(reviews.undoneAt)))
+    .all()
+    .map(({ row, ankiSource }) => ({
+      ...mapReviewRow(row),
+      nativeTransition: row.nativeTransition,
+      ankiSource,
+    }));
+}
 
 export function getAnkiExportCollection(
   connection: OpenStudyDatabase,
@@ -55,34 +91,7 @@ export function getAnkiExportCollection(
     return {
       timestampMs,
       ...collection,
-      reviews: includeScheduling
-        ? db
-            .select({ row: reviews, ankiSource: ankiReviewProvenance.eventEvidence })
-            .from(reviews)
-            .innerJoin(
-              cards,
-              and(
-                eq(cards.collectionId, reviews.collectionId),
-                eq(cards.id, reviews.cardId),
-                isNull(cards.trashedAt),
-              ),
-            )
-            .leftJoin(
-              ankiReviewProvenance,
-              and(
-                eq(ankiReviewProvenance.collectionId, reviews.collectionId),
-                eq(ankiReviewProvenance.reviewId, reviews.id),
-                isNotNull(ankiReviewProvenance.eventEvidence),
-              ),
-            )
-            .where(and(eq(reviews.collectionId, collectionId), isNull(reviews.undoneAt)))
-            .all()
-            .map(({ row, ankiSource }) => ({
-              ...mapReviewRow(row),
-              nativeTransition: row.nativeTransition,
-              ankiSource,
-            }))
-        : [],
+      reviews: includeScheduling ? loadAnkiExportReviews(connection, collectionId) : [],
       decks: db
         .select()
         .from(decks)
