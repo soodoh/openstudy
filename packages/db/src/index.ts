@@ -172,6 +172,14 @@ export {
   type SeedUserCollectionOptions,
   type SeedUserCollectionResult,
 } from "./seeding";
+export { eligibleReviewsWhere, scheduledReviewKind } from "./stats/eligible-reviews";
+export {
+  type ResolvedStatsScope,
+  resolveStatsScope,
+  type StatsScope,
+  type StatsScopeResolution,
+} from "./stats/scope";
+export { queryTodaySummary, type TodaySummary } from "./stats/today-summary";
 export {
   DEFAULT_DATA_DIR,
   DEFAULT_DATABASE_FILENAME,

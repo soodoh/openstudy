@@ -80,6 +80,7 @@ import type {
   UploadMediaAssetData,
   UploadMediaAssetRequest,
 } from "./runtime-types/collection";
+import type { CollectionStatsData, StatsScope } from "./runtime-types/stats";
 import type {
   GetStudySessionOptions,
   RateStudyCardData,
@@ -99,6 +100,7 @@ export type * from "./runtime-types/anki-import";
 export type * from "./runtime-types/auth-admin";
 export type * from "./runtime-types/browser";
 export type * from "./runtime-types/collection";
+export type * from "./runtime-types/stats";
 export type * from "./runtime-types/study";
 
 export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
@@ -138,6 +140,7 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     userId: string,
     now?: number,
   ): CollectionQueryResult<CollectionOverviewData>;
+  getCollectionStats(userId: string, scope: StatsScope): CollectionQueryResult<CollectionStatsData>;
   createDeck(
     userId: string,
     input: CreateDeckRequest,
@@ -394,6 +397,7 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   cancelAnkiImport: () => NOT_READY_QUERY,
   getUserCollection: () => null,
   getCollectionOverview: () => NOT_READY_QUERY,
+  getCollectionStats: () => NOT_READY_QUERY,
   createDeck: () => NOT_READY_MUTATION,
   renameDeck: () => NOT_READY_MUTATION,
   moveDeck: () => NOT_READY_MUTATION,
