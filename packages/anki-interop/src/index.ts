@@ -8,6 +8,7 @@ export { mapAnkiFilteredDeck, resolveAnkiCardHomeDeck } from "./filtered-deck-im
 export { listAnkiImportArchiveFindings } from "./import-diagnostics";
 export type * from "./import-report";
 export { createAnkiMediaMapper } from "./media-import";
+export { decodeNativeAnkiImageOcclusion } from "./native-image-occlusion";
 export { type AnkiSourceStudyDay, verifyAnkiSourceStudyDay } from "./source-study-day";
 export * from "./types";
 

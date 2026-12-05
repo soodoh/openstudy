@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./import-report": "./src/import-report.ts",
-    "./test-fixtures": "./src/archive-fixtures.ts"
+    "./test-fixtures": "./src/archive-fixtures.ts",
+    "./image-occlusion-fixtures": "./src/image-occlusion-fixtures.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -15,7 +16,10 @@
   },
   "dependencies": {
     "@openstudy/card-runtime": "workspace:*",
-    "@openstudy/domain": "workspace:*"
+    "@openstudy/domain": "workspace:*",
+    "@resvg/resvg-wasm": "2.6.2",
+    "image-size": "2.3.0",
+    "saxes": "6.0.0"
   },
   "devDependencies": {
     "@openstudy/config": "workspace:*",
