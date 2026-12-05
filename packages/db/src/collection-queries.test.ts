@@ -196,7 +196,7 @@ describe("collection-queries", () => {
     const overview = getCollectionOverview(db, seeded.collectionId, { now });
     expect(overview).not.toBeNull();
     expect(overview?.studyDay).toBe("2026-06-15");
-    expect(overview?.noteTypes).toHaveLength(5);
+    expect(overview?.noteTypes).toHaveLength(6);
     expect(overview?.tags).toEqual(["jlpt::n5", "languages::japanese"]);
 
     const langDeck = overview?.decks.find((d) => d.id === "deck-lang");

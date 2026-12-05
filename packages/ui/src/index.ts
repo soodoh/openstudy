@@ -40,6 +40,7 @@ export {
   type CardStageBackRenderedEvent,
   type CardStageBlockedLinkEvent,
   type CardStageExternalLinkEvent,
+  type CardStageHandle,
   type CardStageProps,
   type CardStageShortcutEvent,
   type CardStageSide,
@@ -56,6 +57,7 @@ export {
 } from "./components/deck-tree";
 export { DecksEmptyState, type DecksEmptyStateProps } from "./components/decks-empty-state";
 export { EditNoteDrawer, type EditNoteDrawerProps } from "./components/edit-note-drawer";
+export { ImageOcclusionFieldEditor } from "./components/image-occlusion-field-editor";
 export {
   NoteEditor,
   type NoteEditorCustomFieldRegistry,
@@ -127,6 +129,29 @@ export {
   OPENSTUDY_CARD_THEME_TOKENS,
   validateExternalHref,
 } from "./lib/card-sandbox";
+export {
+  createEllipseFromDrag,
+  createHistory,
+  createPolygonFromPoints,
+  createRectFromDrag,
+  getShapeBoundingBox,
+  groupShapesById,
+  type ImageOcclusionHistoryState,
+  movePolygonVertex,
+  pushHistory,
+  type ResizeHandle,
+  redoHistory,
+  replaceBaseImagePreservingGroups,
+  resizeEllipseShape,
+  resizeRectShape,
+  rotateShape,
+  roundExtent,
+  roundUnit,
+  type ShapeBoundingBox,
+  translateShape,
+  undoHistory,
+  ungroupShapesById,
+} from "./lib/image-occlusion-editor";
 export {
   type LoadMathJaxBundleOptions,
   loadMathJaxBundleBlob,

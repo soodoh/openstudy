@@ -13,6 +13,7 @@ import { useCollection } from "../../components/collection-context";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import {
   checkCollectionNoteDuplicateApi,
+  NOTE_EDITOR_CUSTOM_FIELD_EDITORS,
   patchCollectionNoteApi,
   resolveCollectionMediaUrls,
   uploadCollectionMediaFile,
@@ -272,12 +273,13 @@ function TrashPage() {
             <NoteEditor
               mode="edit"
               heading="Edit Note to Restore Orphaned Card"
-              subtitle={`Orphaned Card: ${editModal.targetOrphan.templateName}. Restore the missing template trigger or cloze ordinal to reactivate this Card with its FSRS Scheduling State intact.`}
+              subtitle={`Orphaned Card: ${editModal.targetOrphan.templateName}. Restore the missing template trigger, cloze ordinal, or Occlusion Group to reactivate this Card with its FSRS Scheduling State intact.`}
               submitLabel="Save Note"
               closeLabel="Cancel"
               noteTypes={[editModal.noteDetail.noteType]}
               decks={deckOptions}
               existingTags={overview?.tags ?? []}
+              customFieldEditors={NOTE_EDITOR_CUSTOM_FIELD_EDITORS}
               initialNote={{
                 id: editModal.noteDetail.note.id,
                 noteTypeId: editModal.noteDetail.note.noteTypeId,

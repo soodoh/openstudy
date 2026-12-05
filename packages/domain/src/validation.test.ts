@@ -143,6 +143,7 @@ describe("@openstudy/domain defaults & built-in Standard Note Types", () => {
       "basic_optional_reversed",
       "basic_type_in",
       "cloze",
+      "image_occlusion",
     ]);
   });
 });

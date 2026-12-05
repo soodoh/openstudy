@@ -1,8 +1,10 @@
 import type { OrphanConfirmationImpact } from "@openstudy/domain";
-import type {
-  NoteEditorDuplicateResult,
-  NoteEditorResolvedMedia,
-  NoteEditorUploadedMedia,
+import {
+  ImageOcclusionFieldEditor,
+  type NoteEditorCustomFieldRegistry,
+  type NoteEditorDuplicateResult,
+  type NoteEditorResolvedMedia,
+  type NoteEditorUploadedMedia,
 } from "@openstudy/ui";
 import type {
   CollectionOverviewData,
@@ -13,6 +15,10 @@ import type {
   UploadMediaAssetData,
 } from "../server/runtime-registry";
 import { createOperationId } from "./operation-id";
+
+export const NOTE_EDITOR_CUSTOM_FIELD_EDITORS: NoteEditorCustomFieldRegistry = {
+  image_occlusion: ImageOcclusionFieldEditor,
+};
 
 export async function uploadCollectionMediaFile(file: File): Promise<NoteEditorUploadedMedia> {
   const formData = new FormData();

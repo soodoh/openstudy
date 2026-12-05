@@ -14,6 +14,7 @@ import {
 } from "react";
 import {
   checkCollectionNoteDuplicateApi,
+  NOTE_EDITOR_CUSTOM_FIELD_EDITORS,
   resolveCollectionMediaUrls,
   uploadCollectionMediaFile,
 } from "../lib/note-editor-client";
@@ -231,6 +232,7 @@ export function CollectionProvider({
                 existingTags={overview.tags}
                 initialDeckId={composerDeckId ?? overview.defaultDeckId}
                 initialNoteTypeId={composerNoteTypeId}
+                customFieldEditors={NOTE_EDITOR_CUSTOM_FIELD_EDITORS}
                 onCheckDuplicate={checkCollectionNoteDuplicateApi}
                 onUploadMedia={uploadCollectionMediaFile}
                 onResolveMediaUrls={resolveCollectionMediaUrls}

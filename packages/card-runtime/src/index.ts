@@ -15,6 +15,10 @@ export {
   escapeHtmlText,
   stripHtmlToPlainText,
 } from "./html-utils";
+export {
+  listImageOcclusionCards,
+  renderImageOcclusionFieldHtml,
+} from "./image-occlusion";
 export { containsMathJax } from "./mathjax";
 export {
   type ExtractMediaAssetIdsInput,

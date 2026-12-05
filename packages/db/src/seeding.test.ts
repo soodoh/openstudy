@@ -104,13 +104,14 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
         .from(noteTypes)
         .where(eq(noteTypes.collectionId, first.collectionId))
         .all();
-      expect(ntRows).toHaveLength(5);
+      expect(ntRows).toHaveLength(6);
       expect(ntRows.map((nt) => nt.name).sort()).toEqual([
         "Basic",
         "Basic (and reversed card)",
         "Basic (optional reversed card)",
         "Basic (type in the answer)",
         "Cloze",
+        "Image Occlusion",
       ]);
 
       const clozeRow = ntRows.find((nt) => nt.builtInKind === "cloze");
@@ -118,13 +119,18 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
       expect(clozeRow?.kind).toBe("cloze");
       expect(first.builtInNoteTypeIds.cloze).toBe(first.clozeNoteTypeId);
 
+      const ioRow = ntRows.find((nt) => nt.builtInKind === "image_occlusion");
+      expect(ioRow?.id).toBe(first.imageOcclusionNoteTypeId);
+      expect(ioRow?.kind).toBe("image_occlusion");
+      expect(first.builtInNoteTypeIds.image_occlusion).toBe(first.imageOcclusionNoteTypeId);
+
       const tplRows = conn.db
         .select()
         .from(cardTemplates)
         .where(eq(cardTemplates.collectionId, first.collectionId))
         .all();
-      // Basic (1) + Reversed (2) + Optional Reversed (2) + Type-in (1) + Cloze (1) = 7 templates
-      expect(tplRows).toHaveLength(7);
+      // Basic (1) + Reversed (2) + Optional Reversed (2) + Type-in (1) + Cloze (1) + Image Occlusion (1) = 8 templates
+      expect(tplRows).toHaveLength(8);
 
       // Second call is strictly idempotent: returns exact same IDs, no duplicate rows
       const second = ensureUserCollectionSeeded(conn, "usr-1", { timezone: "Asia/Tokyo" });
@@ -134,6 +140,7 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
       expect(second.defaultDeckId).toBe(first.defaultDeckId);
       expect(second.standardNoteTypeIds).toEqual(first.standardNoteTypeIds);
       expect(second.clozeNoteTypeId).toBe(first.clozeNoteTypeId);
+      expect(second.imageOcclusionNoteTypeId).toBe(first.imageOcclusionNoteTypeId);
       expect(second.builtInNoteTypeIds).toEqual(first.builtInNoteTypeIds);
 
       // Preferences preserved on idempotent re-run
@@ -145,8 +152,8 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
       expect(colAfter?.timezone).toBe("America/New_York");
       expect(conn.db.select().from(deckPresets).all()).toHaveLength(1);
       expect(conn.db.select().from(decks).all()).toHaveLength(1);
-      expect(conn.db.select().from(noteTypes).all()).toHaveLength(5);
-      expect(conn.db.select().from(cardTemplates).all()).toHaveLength(7);
+      expect(conn.db.select().from(noteTypes).all()).toHaveLength(6);
+      expect(conn.db.select().from(cardTemplates).all()).toHaveLength(8);
     } finally {
       conn.close();
     }
@@ -184,8 +191,9 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
         seedB.standardNoteTypeIds.basic_type_in,
       );
       expect(seedA.clozeNoteTypeId).not.toBe(seedB.clozeNoteTypeId);
+      expect(seedA.imageOcclusionNoteTypeId).not.toBe(seedB.imageOcclusionNoteTypeId);
 
-      // Mutating User A's Basic and Cloze Note Types does NOT affect User B's copies
+      // Mutating User A's Basic, Cloze, and Image Occlusion Note Types does NOT affect User B's copies
       conn.db
         .update(noteTypes)
         .set({ name: "My Custom Basic" })
@@ -195,6 +203,11 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
         .update(noteTypes)
         .set({ name: "My Custom Cloze" })
         .where(eq(noteTypes.id, seedA.clozeNoteTypeId))
+        .run();
+      conn.db
+        .update(noteTypes)
+        .set({ name: "My Custom IO" })
+        .where(eq(noteTypes.id, seedA.imageOcclusionNoteTypeId))
         .run();
 
       const userBBasic = conn.db
@@ -209,20 +222,27 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
         .where(eq(noteTypes.id, seedB.clozeNoteTypeId))
         .get();
       expect(userBCloze?.name).toBe("Cloze");
+      const userBIo = conn.db
+        .select()
+        .from(noteTypes)
+        .where(eq(noteTypes.id, seedB.imageOcclusionNoteTypeId))
+        .get();
+      expect(userBIo?.name).toBe("Image Occlusion");
     } finally {
       conn.close();
     }
   });
 
-  test("backfills Cloze built-in Note Type onto existing M2 Collections without duplicating Standard Note Types", () => {
+  test("backfills Cloze & Image Occlusion built-in Note Types onto existing M2 Collections without duplicating Standard Note Types", () => {
     const conn = openDatabase({ dataDir: createTempDir() });
     try {
       migrateDatabase(conn);
       insertUser(conn, "usr-m2", "m2@example.com");
 
-      // Simulate an existing M2 Collection by seeding and then removing its Cloze Note Type
+      // Simulate an existing M2 Collection by seeding and then removing Cloze & Image Occlusion
       const initial = ensureUserCollectionSeeded(conn, "usr-m2");
       conn.db.delete(noteTypes).where(eq(noteTypes.id, initial.clozeNoteTypeId)).run();
+      conn.db.delete(noteTypes).where(eq(noteTypes.id, initial.imageOcclusionNoteTypeId)).run();
 
       const beforeBackfill = conn.db
         .select()
@@ -231,24 +251,26 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
         .all();
       expect(beforeBackfill).toHaveLength(4);
 
-      // Re-seeding backfills only the missing Cloze Note Type without altering existing IDs
+      // Re-seeding backfills only the missing built-in Note Types without altering existing IDs
       const backfilled = ensureUserCollectionSeeded(conn, "usr-m2");
       expect(backfilled.seeded).toBe(true);
       expect(backfilled.collectionId).toBe(initial.collectionId);
       expect(backfilled.standardNoteTypeIds).toEqual(initial.standardNoteTypeIds);
       expect(backfilled.clozeNoteTypeId).not.toBe(initial.clozeNoteTypeId);
+      expect(backfilled.imageOcclusionNoteTypeId).not.toBe(initial.imageOcclusionNoteTypeId);
 
       const afterBackfill = conn.db
         .select()
         .from(noteTypes)
         .where(eq(noteTypes.collectionId, initial.collectionId))
         .all();
-      expect(afterBackfill).toHaveLength(5);
+      expect(afterBackfill).toHaveLength(6);
 
       // Repeated call after backfill is a no-op
       const repeated = ensureUserCollectionSeeded(conn, "usr-m2");
       expect(repeated.seeded).toBe(false);
       expect(repeated.clozeNoteTypeId).toBe(backfilled.clozeNoteTypeId);
+      expect(repeated.imageOcclusionNoteTypeId).toBe(backfilled.imageOcclusionNoteTypeId);
     } finally {
       conn.close();
     }

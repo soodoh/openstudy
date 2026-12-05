@@ -3,7 +3,7 @@ import {
   OPENSTUDY_MEDIA_SCHEME,
   rewriteMediaAssetUris,
 } from "@openstudy/card-runtime";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   buildCardSandboxCsp,
   buildCardSandboxSrcdoc,
@@ -39,6 +39,10 @@ export interface CardStageBlockedLinkEvent {
 
 export interface CardStageAudioEvent {
   readonly index: number;
+}
+
+export interface CardStageHandle {
+  toggleIoMasks(): void;
 }
 
 export interface CardStageBackRenderedEvent {
@@ -186,422 +190,445 @@ function buildMediaUrlReplacements(
   return replacements;
 }
 
-function CardStageFrame({
-  side,
-  frontHtml,
-  backHtml,
-  css = "",
-  backCss,
-  resolvedTheme: explicitTheme,
-  allowedMediaOrigin,
-  mediaUrls,
-  mathJaxAssetUrl,
-  autoFocusTypeInput = false,
-  minHeight = 140,
-  maxHeight,
-  className,
-  onHeightChange,
-  onBackRendered,
-  onTypeInputChange,
-  onTypeSubmit,
-  onExternalLink,
-  onBlockedLink,
-  onShortcut,
-  onPlayAudio,
-}: Omit<CardStageProps, "cardKey">) {
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const portRef = useRef<MessagePort | null>(null);
-  const [portReady, setPortReady] = useState(false);
-  const [contentHeight, setContentHeight] = useState<number>(minHeight);
+const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey">>(
+  function CardStageFrame(
+    {
+      side,
+      frontHtml,
+      backHtml,
+      css = "",
+      backCss,
+      resolvedTheme: explicitTheme,
+      allowedMediaOrigin,
+      mediaUrls,
+      mathJaxAssetUrl,
+      autoFocusTypeInput = false,
+      minHeight = 140,
+      maxHeight,
+      className,
+      onHeightChange,
+      onBackRendered,
+      onTypeInputChange,
+      onTypeSubmit,
+      onExternalLink,
+      onBlockedLink,
+      onShortcut,
+      onPlayAudio,
+    },
+    ref,
+  ) {
+    const iframeRef = useRef<HTMLIFrameElement | null>(null);
+    const portRef = useRef<MessagePort | null>(null);
+    const [portReady, setPortReady] = useState(false);
+    const [contentHeight, setContentHeight] = useState<number>(minHeight);
 
-  // Generate a fresh per-mount cryptographic nonce client-side so SSR hydration never mismatches
-  // and Front -> Back / theme updates NEVER reload the iframe.
-  const [nonce, setNonce] = useState<string | null>(null);
-  useEffect(() => {
-    setNonce(generateSandboxNonce());
-  }, []);
-
-  const csp = useMemo(() => buildCardSandboxCsp({ allowedMediaOrigin }), [allowedMediaOrigin]);
-  const initialThemeSnapshotRef = useRef<{
-    resolvedTheme: ResolvedTheme;
-    themeTokens: CardSandboxThemeTokens;
-  } | null>(null);
-  if (nonce !== null && initialThemeSnapshotRef.current === null) {
-    initialThemeSnapshotRef.current = readHostTheme(explicitTheme);
-  }
-
-  const srcdoc = useMemo(
-    () =>
-      nonce
-        ? buildCardSandboxSrcdoc({
-            nonce,
-            csp,
-            resolvedTheme: initialThemeSnapshotRef.current?.resolvedTheme ?? "light",
-            themeTokens: initialThemeSnapshotRef.current?.themeTokens,
-          })
-        : undefined,
-    [nonce, csp],
-  );
-
-  // Keep latest props in refs for MessageChannel handlers without re-establishing the channel.
-  const latestPropsRef = useRef({
-    side,
-    frontHtml,
-    backHtml,
-    css,
-    backCss,
-    mediaUrls,
-    explicitTheme,
-    autoFocusTypeInput,
-    onHeightChange,
-    onBackRendered,
-    onTypeInputChange,
-    onTypeSubmit,
-    onExternalLink,
-    onBlockedLink,
-    onShortcut,
-    onPlayAudio,
-  });
-  latestPropsRef.current = {
-    side,
-    frontHtml,
-    backHtml,
-    css,
-    backCss,
-    mediaUrls,
-    explicitTheme,
-    autoFocusTypeInput,
-    onHeightChange,
-    onBackRendered,
-    onTypeInputChange,
-    onTypeSubmit,
-    onExternalLink,
-    onBlockedLink,
-    onShortcut,
-    onPlayAudio,
-  };
-
-  // Track last sent front/back payloads, active media URLs, and whether MathJax Blob was sent to this iframe.
-  const lastSentFrontRef = useRef<{ html: string; css: string } | null>(null);
-  const lastSentBackRef = useRef<{ html: string; css: string } | null>(null);
-  const lastSentMediaUrlsRef = useRef<Record<string, string>>({});
-  const mathJaxSentRef = useRef(false);
-
-  // Establish nonce-checked MessageChannel handshake once per Card mount.
-  useEffect(() => {
-    if (!nonce) {
-      return;
-    }
-    let closed = false;
-
-    const handleFrameMessage = (event: MessageEvent<CardSandboxFrameMessage>) => {
-      const msg = event.data;
-      if (!msg || typeof msg !== "object") {
-        return;
-      }
-      const callbacks = latestPropsRef.current;
-
-      if (msg.type === "mounted" || msg.type === "resize") {
-        if (typeof msg.height === "number" && Number.isFinite(msg.height) && msg.height > 0) {
-          setContentHeight(msg.height);
-          callbacks.onHeightChange?.(msg.height);
-        }
-      } else if (msg.type === "backRendered") {
-        if (typeof msg.height === "number" && Number.isFinite(msg.height) && msg.height > 0) {
-          setContentHeight(msg.height);
-          callbacks.onHeightChange?.(msg.height);
-        }
-        callbacks.onBackRendered?.({
-          height: msg.height,
-          hasAnswerAnchor: msg.hasAnswerAnchor,
-          answerOffsetTop: msg.answerOffsetTop,
-        });
-      } else if (msg.type === "typeInput") {
-        callbacks.onTypeInputChange?.(msg.value);
-      } else if (msg.type === "typeSubmit") {
-        callbacks.onTypeSubmit?.(msg.value);
-      } else if (msg.type === "openLink") {
-        const validated = validateExternalHref(msg.href);
-        if (validated) {
-          if (callbacks.onExternalLink) {
-            callbacks.onExternalLink({ href: validated });
-          } else {
-            window.open(validated, "_blank", "noopener,noreferrer");
+    useImperativeHandle(
+      ref,
+      () => ({
+        toggleIoMasks() {
+          const port = portRef.current;
+          if (!port) {
+            return;
           }
-        } else {
-          callbacks.onBlockedLink?.({ rawHref: msg.href });
-        }
-      } else if (msg.type === "shortcut") {
-        callbacks.onShortcut?.({
-          key: msg.key,
-          code: msg.code,
-          ctrlKey: msg.ctrlKey,
-          metaKey: msg.metaKey,
-          shiftKey: msg.shiftKey,
-          altKey: msg.altKey,
-        });
-      } else if (msg.type === "playAudio") {
-        callbacks.onPlayAudio?.({ index: msg.index });
-      }
-    };
-
-    const handleWindowMessage = (event: MessageEvent) => {
-      if (closed || portRef.current) {
-        return;
-      }
-      const iframe = iframeRef.current;
-      if (!iframe || event.source !== iframe.contentWindow) {
-        return;
-      }
-      const data = event.data as { type?: string; nonce?: string } | null;
-      if (data?.type !== "openstudy:ready" || data.nonce !== nonce) {
-        return;
-      }
-
-      const channel = new MessageChannel();
-      portRef.current = channel.port1;
-      channel.port1.onmessage = handleFrameMessage;
-      channel.port1.start();
-
-      const props = latestPropsRef.current;
-      const hostTheme = readHostTheme(props.explicitTheme);
-      const rewrittenFrontHtml = rewriteWithMediaUrls(props.frontHtml, props.mediaUrls);
-      const initialMessage: CardSandboxHostMessage = {
-        type: "renderFront",
-        html: rewrittenFrontHtml,
-        css: rewriteWithMediaUrls(props.css, props.mediaUrls),
-        resolvedTheme: hostTheme.resolvedTheme,
-        themeTokens: hostTheme.themeTokens,
-        autoFocusTypeInput: props.autoFocusTypeInput,
-        hasMath: containsMathJax(rewrittenFrontHtml),
-      };
-      lastSentFrontRef.current = { html: props.frontHtml, css: props.css };
-      lastSentMediaUrlsRef.current = { ...(props.mediaUrls ?? {}) };
-
-      iframe.contentWindow?.postMessage({ type: "openstudy:init", nonce, initialMessage }, "*", [
-        channel.port2,
-      ]);
-      setPortReady(true);
-    };
-
-    window.addEventListener("message", handleWindowMessage);
-    // Ping the iframe in case its inline script fired openstudy:ready before this effect attached.
-    iframeRef.current?.contentWindow?.postMessage({ type: "openstudy:ping", nonce }, "*");
-
-    return () => {
-      closed = true;
-      window.removeEventListener("message", handleWindowMessage);
-      if (portRef.current) {
-        try {
-          const cleanupMsg: CardSandboxHostMessage = { type: "cleanup" };
-          portRef.current.postMessage(cleanupMsg);
-        } catch {
-          // Ignore if port is already closed
-        }
-        portRef.current.onmessage = null;
-        portRef.current.close();
-        portRef.current = null;
-      }
-    };
-  }, [nonce]);
-
-  // Transmit Front updates (e.g. live preview edits) or Back reveal over the established port.
-  useEffect(() => {
-    const port = portRef.current;
-    if (!portReady || !port) {
-      return;
-    }
-
-    if (side === "back") {
-      if (typeof backHtml === "string") {
-        const effectiveCss = backCss ?? css;
-        if (
-          !lastSentBackRef.current ||
-          lastSentBackRef.current.html !== backHtml ||
-          lastSentBackRef.current.css !== effectiveCss
-        ) {
-          lastSentBackRef.current = { html: backHtml, css: effectiveCss };
-          const latestMediaUrls = latestPropsRef.current.mediaUrls;
-          const rewrittenBackHtml = rewriteWithMediaUrls(backHtml, latestMediaUrls);
-          const msg: CardSandboxHostMessage = {
-            type: "revealBack",
-            html: rewrittenBackHtml,
-            css: rewriteWithMediaUrls(effectiveCss, latestMediaUrls),
-            hasMath: containsMathJax(rewrittenBackHtml),
-          };
-          if (latestMediaUrls) {
-            lastSentMediaUrlsRef.current = {
-              ...lastSentMediaUrlsRef.current,
-              ...latestMediaUrls,
-            };
-          }
+          const msg: CardSandboxHostMessage = { type: "toggleIoMasks" };
           port.postMessage(msg);
-        }
+        },
+      }),
+      [],
+    );
+
+    // Generate a fresh per-mount cryptographic nonce client-side so SSR hydration never mismatches
+    // and Front -> Back / theme updates NEVER reload the iframe.
+    const [nonce, setNonce] = useState<string | null>(null);
+    useEffect(() => {
+      setNonce(generateSandboxNonce());
+    }, []);
+
+    const csp = useMemo(() => buildCardSandboxCsp({ allowedMediaOrigin }), [allowedMediaOrigin]);
+    const initialThemeSnapshotRef = useRef<{
+      resolvedTheme: ResolvedTheme;
+      themeTokens: CardSandboxThemeTokens;
+    } | null>(null);
+    if (nonce !== null && initialThemeSnapshotRef.current === null) {
+      initialThemeSnapshotRef.current = readHostTheme(explicitTheme);
+    }
+
+    const srcdoc = useMemo(
+      () =>
+        nonce
+          ? buildCardSandboxSrcdoc({
+              nonce,
+              csp,
+              resolvedTheme: initialThemeSnapshotRef.current?.resolvedTheme ?? "light",
+              themeTokens: initialThemeSnapshotRef.current?.themeTokens,
+            })
+          : undefined,
+      [nonce, csp],
+    );
+
+    // Keep latest props in refs for MessageChannel handlers without re-establishing the channel.
+    const latestPropsRef = useRef({
+      side,
+      frontHtml,
+      backHtml,
+      css,
+      backCss,
+      mediaUrls,
+      explicitTheme,
+      autoFocusTypeInput,
+      onHeightChange,
+      onBackRendered,
+      onTypeInputChange,
+      onTypeSubmit,
+      onExternalLink,
+      onBlockedLink,
+      onShortcut,
+      onPlayAudio,
+    });
+    latestPropsRef.current = {
+      side,
+      frontHtml,
+      backHtml,
+      css,
+      backCss,
+      mediaUrls,
+      explicitTheme,
+      autoFocusTypeInput,
+      onHeightChange,
+      onBackRendered,
+      onTypeInputChange,
+      onTypeSubmit,
+      onExternalLink,
+      onBlockedLink,
+      onShortcut,
+      onPlayAudio,
+    };
+
+    // Track last sent front/back payloads, active media URLs, and whether MathJax Blob was sent to this iframe.
+    const lastSentFrontRef = useRef<{ html: string; css: string } | null>(null);
+    const lastSentBackRef = useRef<{ html: string; css: string } | null>(null);
+    const lastSentMediaUrlsRef = useRef<Record<string, string>>({});
+    const mathJaxSentRef = useRef(false);
+
+    // Establish nonce-checked MessageChannel handshake once per Card mount.
+    useEffect(() => {
+      if (!nonce) {
+        return;
       }
-      return;
-    }
+      let closed = false;
 
-    // side === "front": reset back tracking and send updated front HTML if changed or returning from back
-    const wasShowingBack = lastSentBackRef.current !== null;
-    lastSentBackRef.current = null;
-    if (
-      wasShowingBack ||
-      !lastSentFrontRef.current ||
-      lastSentFrontRef.current.html !== frontHtml ||
-      lastSentFrontRef.current.css !== css
-    ) {
-      lastSentFrontRef.current = { html: frontHtml, css };
-      const latestMediaUrls = latestPropsRef.current.mediaUrls;
-      const hostTheme = readHostTheme(explicitTheme);
-      const rewrittenFrontHtml = rewriteWithMediaUrls(frontHtml, latestMediaUrls);
-      const msg: CardSandboxHostMessage = {
-        type: "renderFront",
-        html: rewrittenFrontHtml,
-        css: rewriteWithMediaUrls(css, latestMediaUrls),
-        resolvedTheme: hostTheme.resolvedTheme,
-        themeTokens: hostTheme.themeTokens,
-        autoFocusTypeInput,
-        hasMath: containsMathJax(rewrittenFrontHtml),
-      };
-      if (latestMediaUrls) {
-        lastSentMediaUrlsRef.current = {
-          ...lastSentMediaUrlsRef.current,
-          ...latestMediaUrls,
-        };
-      }
-      port.postMessage(msg);
-    }
-  }, [portReady, side, frontHtml, backHtml, css, backCss, explicitTheme, autoFocusTypeInput]);
-
-  // Lazily fetch & transfer bundled MathJax as a Blob over MessageChannel ONLY when the active
-  // card face contains MathJax delimiters/environments (ADR-0010).
-  const activeFaceHasMath = useMemo(() => {
-    if (side === "back") {
-      return typeof backHtml === "string" && containsMathJax(backHtml);
-    }
-    return containsMathJax(frontHtml);
-  }, [side, frontHtml, backHtml]);
-
-  useEffect(() => {
-    const port = portRef.current;
-    if (!portReady || !port || !activeFaceHasMath || mathJaxSentRef.current) {
-      return;
-    }
-
-    let cancelled = false;
-    void loadMathJaxBundleBlob({ assetUrl: mathJaxAssetUrl })
-      .then((bundle) => {
-        if (cancelled || mathJaxSentRef.current || !portRef.current) {
+      const handleFrameMessage = (event: MessageEvent<CardSandboxFrameMessage>) => {
+        const msg = event.data;
+        if (!msg || typeof msg !== "object") {
           return;
         }
-        mathJaxSentRef.current = true;
-        const msg: CardSandboxHostMessage = {
-          type: "loadMathJax",
-          bundle,
+        const callbacks = latestPropsRef.current;
+
+        if (msg.type === "mounted" || msg.type === "resize") {
+          if (typeof msg.height === "number" && Number.isFinite(msg.height) && msg.height > 0) {
+            setContentHeight(msg.height);
+            callbacks.onHeightChange?.(msg.height);
+          }
+        } else if (msg.type === "backRendered") {
+          if (typeof msg.height === "number" && Number.isFinite(msg.height) && msg.height > 0) {
+            setContentHeight(msg.height);
+            callbacks.onHeightChange?.(msg.height);
+          }
+          callbacks.onBackRendered?.({
+            height: msg.height,
+            hasAnswerAnchor: msg.hasAnswerAnchor,
+            answerOffsetTop: msg.answerOffsetTop,
+          });
+        } else if (msg.type === "typeInput") {
+          callbacks.onTypeInputChange?.(msg.value);
+        } else if (msg.type === "typeSubmit") {
+          callbacks.onTypeSubmit?.(msg.value);
+        } else if (msg.type === "openLink") {
+          const validated = validateExternalHref(msg.href);
+          if (validated) {
+            if (callbacks.onExternalLink) {
+              callbacks.onExternalLink({ href: validated });
+            } else {
+              window.open(validated, "_blank", "noopener,noreferrer");
+            }
+          } else {
+            callbacks.onBlockedLink?.({ rawHref: msg.href });
+          }
+        } else if (msg.type === "shortcut") {
+          callbacks.onShortcut?.({
+            key: msg.key,
+            code: msg.code,
+            ctrlKey: msg.ctrlKey,
+            metaKey: msg.metaKey,
+            shiftKey: msg.shiftKey,
+            altKey: msg.altKey,
+          });
+        } else if (msg.type === "playAudio") {
+          callbacks.onPlayAudio?.({ index: msg.index });
+        }
+      };
+
+      const handleWindowMessage = (event: MessageEvent) => {
+        if (closed || portRef.current) {
+          return;
+        }
+        const iframe = iframeRef.current;
+        if (!iframe || event.source !== iframe.contentWindow) {
+          return;
+        }
+        const data = event.data as { type?: string; nonce?: string } | null;
+        if (data?.type !== "openstudy:ready" || data.nonce !== nonce) {
+          return;
+        }
+
+        const channel = new MessageChannel();
+        portRef.current = channel.port1;
+        channel.port1.onmessage = handleFrameMessage;
+        channel.port1.start();
+
+        const props = latestPropsRef.current;
+        const hostTheme = readHostTheme(props.explicitTheme);
+        const rewrittenFrontHtml = rewriteWithMediaUrls(props.frontHtml, props.mediaUrls);
+        const initialMessage: CardSandboxHostMessage = {
+          type: "renderFront",
+          html: rewrittenFrontHtml,
+          css: rewriteWithMediaUrls(props.css, props.mediaUrls),
+          resolvedTheme: hostTheme.resolvedTheme,
+          themeTokens: hostTheme.themeTokens,
+          autoFocusTypeInput: props.autoFocusTypeInput,
+          hasMath: containsMathJax(rewrittenFrontHtml),
         };
-        portRef.current.postMessage(msg);
-      })
-      .catch(() => {
-        // Leave mathJaxSentRef false so a later retry or card update can recover.
-      });
+        lastSentFrontRef.current = { html: props.frontHtml, css: props.css };
+        lastSentMediaUrlsRef.current = { ...(props.mediaUrls ?? {}) };
 
-    return () => {
-      cancelled = true;
-    };
-  }, [portReady, activeFaceHasMath, mathJaxAssetUrl]);
+        iframe.contentWindow?.postMessage({ type: "openstudy:init", nonce, initialMessage }, "*", [
+          channel.port2,
+        ]);
+        setPortReady(true);
+      };
 
-  // Refresh expiring signed capability URLs in-place inside the iframe without remounting or losing JS state.
-  useEffect(() => {
-    const port = portRef.current;
-    if (!portReady || !port || !mediaUrls) {
-      return;
-    }
-    const replacements = buildMediaUrlReplacements(lastSentMediaUrlsRef.current, mediaUrls);
-    if (replacements.length === 0) {
-      return;
-    }
-    lastSentMediaUrlsRef.current = {
-      ...lastSentMediaUrlsRef.current,
-      ...mediaUrls,
-    };
-    const msg: CardSandboxHostMessage = {
-      type: "refreshMediaUrls",
-      replacements,
-    };
-    port.postMessage(msg);
-  }, [portReady, mediaUrls]);
+      window.addEventListener("message", handleWindowMessage);
+      // Ping the iframe in case its inline script fired openstudy:ready before this effect attached.
+      iframeRef.current?.contentWindow?.postMessage({ type: "openstudy:ping", nonce }, "*");
 
-  // Live theme sync (.nightMode + OpenStudy tokens) without remounting the iframe.
-  useEffect(() => {
-    const port = portRef.current;
-    if (!portReady || !port) {
-      return;
-    }
+      return () => {
+        closed = true;
+        window.removeEventListener("message", handleWindowMessage);
+        if (portRef.current) {
+          try {
+            const cleanupMsg: CardSandboxHostMessage = { type: "cleanup" };
+            portRef.current.postMessage(cleanupMsg);
+          } catch {
+            // Ignore if port is already closed
+          }
+          portRef.current.onmessage = null;
+          portRef.current.close();
+          portRef.current = null;
+        }
+      };
+    }, [nonce]);
 
-    const pushTheme = () => {
-      const hostTheme = readHostTheme(explicitTheme);
+    // Transmit Front updates (e.g. live preview edits) or Back reveal over the established port.
+    useEffect(() => {
+      const port = portRef.current;
+      if (!portReady || !port) {
+        return;
+      }
+
+      if (side === "back") {
+        if (typeof backHtml === "string") {
+          const effectiveCss = backCss ?? css;
+          if (
+            !lastSentBackRef.current ||
+            lastSentBackRef.current.html !== backHtml ||
+            lastSentBackRef.current.css !== effectiveCss
+          ) {
+            lastSentBackRef.current = { html: backHtml, css: effectiveCss };
+            const latestMediaUrls = latestPropsRef.current.mediaUrls;
+            const rewrittenBackHtml = rewriteWithMediaUrls(backHtml, latestMediaUrls);
+            const msg: CardSandboxHostMessage = {
+              type: "revealBack",
+              html: rewrittenBackHtml,
+              css: rewriteWithMediaUrls(effectiveCss, latestMediaUrls),
+              hasMath: containsMathJax(rewrittenBackHtml),
+            };
+            if (latestMediaUrls) {
+              lastSentMediaUrlsRef.current = {
+                ...lastSentMediaUrlsRef.current,
+                ...latestMediaUrls,
+              };
+            }
+            port.postMessage(msg);
+          }
+        }
+        return;
+      }
+
+      // side === "front": reset back tracking and send updated front HTML if changed or returning from back
+      const wasShowingBack = lastSentBackRef.current !== null;
+      lastSentBackRef.current = null;
+      if (
+        wasShowingBack ||
+        !lastSentFrontRef.current ||
+        lastSentFrontRef.current.html !== frontHtml ||
+        lastSentFrontRef.current.css !== css
+      ) {
+        lastSentFrontRef.current = { html: frontHtml, css };
+        const latestMediaUrls = latestPropsRef.current.mediaUrls;
+        const hostTheme = readHostTheme(explicitTheme);
+        const rewrittenFrontHtml = rewriteWithMediaUrls(frontHtml, latestMediaUrls);
+        const msg: CardSandboxHostMessage = {
+          type: "renderFront",
+          html: rewrittenFrontHtml,
+          css: rewriteWithMediaUrls(css, latestMediaUrls),
+          resolvedTheme: hostTheme.resolvedTheme,
+          themeTokens: hostTheme.themeTokens,
+          autoFocusTypeInput,
+          hasMath: containsMathJax(rewrittenFrontHtml),
+        };
+        if (latestMediaUrls) {
+          lastSentMediaUrlsRef.current = {
+            ...lastSentMediaUrlsRef.current,
+            ...latestMediaUrls,
+          };
+        }
+        port.postMessage(msg);
+      }
+    }, [portReady, side, frontHtml, backHtml, css, backCss, explicitTheme, autoFocusTypeInput]);
+
+    // Lazily fetch & transfer bundled MathJax as a Blob over MessageChannel ONLY when the active
+    // card face contains MathJax delimiters/environments (ADR-0010).
+    const activeFaceHasMath = useMemo(() => {
+      if (side === "back") {
+        return typeof backHtml === "string" && containsMathJax(backHtml);
+      }
+      return containsMathJax(frontHtml);
+    }, [side, frontHtml, backHtml]);
+
+    useEffect(() => {
+      const port = portRef.current;
+      if (!portReady || !port || !activeFaceHasMath || mathJaxSentRef.current) {
+        return;
+      }
+
+      let cancelled = false;
+      void loadMathJaxBundleBlob({ assetUrl: mathJaxAssetUrl })
+        .then((bundle) => {
+          if (cancelled || mathJaxSentRef.current || !portRef.current) {
+            return;
+          }
+          mathJaxSentRef.current = true;
+          const msg: CardSandboxHostMessage = {
+            type: "loadMathJax",
+            bundle,
+          };
+          portRef.current.postMessage(msg);
+        })
+        .catch(() => {
+          // Leave mathJaxSentRef false so a later retry or card update can recover.
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }, [portReady, activeFaceHasMath, mathJaxAssetUrl]);
+
+    // Refresh expiring signed capability URLs in-place inside the iframe without remounting or losing JS state.
+    useEffect(() => {
+      const port = portRef.current;
+      if (!portReady || !port || !mediaUrls) {
+        return;
+      }
+      const replacements = buildMediaUrlReplacements(lastSentMediaUrlsRef.current, mediaUrls);
+      if (replacements.length === 0) {
+        return;
+      }
+      lastSentMediaUrlsRef.current = {
+        ...lastSentMediaUrlsRef.current,
+        ...mediaUrls,
+      };
       const msg: CardSandboxHostMessage = {
-        type: "updateTheme",
-        resolvedTheme: hostTheme.resolvedTheme,
-        themeTokens: hostTheme.themeTokens,
+        type: "refreshMediaUrls",
+        replacements,
       };
       port.postMessage(msg);
-    };
+    }, [portReady, mediaUrls]);
 
-    pushTheme();
+    // Live theme sync (.nightMode + OpenStudy tokens) without remounting the iframe.
+    useEffect(() => {
+      const port = portRef.current;
+      if (!portReady || !port) {
+        return;
+      }
 
-    if (typeof MutationObserver === "undefined" || typeof document === "undefined") {
-      return;
-    }
-    const observer = new MutationObserver(() => {
+      const pushTheme = () => {
+        const hostTheme = readHostTheme(explicitTheme);
+        const msg: CardSandboxHostMessage = {
+          type: "updateTheme",
+          resolvedTheme: hostTheme.resolvedTheme,
+          themeTokens: hostTheme.themeTokens,
+        };
+        port.postMessage(msg);
+      };
+
       pushTheme();
-    });
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "data-resolved-theme", "style"],
-    });
 
-    return () => {
-      observer.disconnect();
-    };
-  }, [portReady, explicitTheme]);
+      if (typeof MutationObserver === "undefined" || typeof document === "undefined") {
+        return;
+      }
+      const observer = new MutationObserver(() => {
+        pushTheme();
+      });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["class", "data-resolved-theme", "style"],
+      });
 
-  const appliedHeight = clampHeight(contentHeight, minHeight, maxHeight);
+      return () => {
+        observer.disconnect();
+      };
+    }, [portReady, explicitTheme]);
 
-  return (
-    <section
-      aria-label={side === "back" ? "Card back stage" : "Card front stage"}
-      className={cn(
-        "w-full overflow-hidden rounded-lg border border-border bg-card text-card-foreground shadow-xs",
-        className,
-      )}
-      data-card-side={side}
-      tabIndex={-1}
-    >
-      <iframe
-        className="block w-full border-0 bg-transparent"
-        data-content-height={contentHeight}
-        data-side={side}
-        onLoad={() => {
-          if (nonce && !portRef.current) {
-            iframeRef.current?.contentWindow?.postMessage({ type: "openstudy:ping", nonce }, "*");
-          }
-        }}
-        ref={iframeRef}
-        sandbox={CARD_SANDBOX_POLICY}
-        srcDoc={srcdoc}
-        style={{ height: `${appliedHeight}px` }}
-        title={side === "back" ? "Card back" : "Card front"}
-      />
-    </section>
-  );
-}
+    const appliedHeight = clampHeight(contentHeight, minHeight, maxHeight);
+
+    return (
+      <section
+        aria-label={side === "back" ? "Card back stage" : "Card front stage"}
+        className={cn(
+          "w-full overflow-hidden rounded-lg border border-border bg-card text-card-foreground shadow-xs",
+          className,
+        )}
+        data-card-side={side}
+        tabIndex={-1}
+      >
+        <iframe
+          className="block w-full border-0 bg-transparent"
+          data-content-height={contentHeight}
+          data-side={side}
+          onLoad={() => {
+            if (nonce && !portRef.current) {
+              iframeRef.current?.contentWindow?.postMessage({ type: "openstudy:ping", nonce }, "*");
+            }
+          }}
+          ref={iframeRef}
+          sandbox={CARD_SANDBOX_POLICY}
+          srcDoc={srcdoc}
+          style={{ height: `${appliedHeight}px` }}
+          title={side === "back" ? "Card back" : "Card front"}
+        />
+      </section>
+    );
+  },
+);
 
 /**
  * Universal opaque-origin `<iframe sandbox="allow-scripts">` card stage host component (ADR-0010).
  * Mounts a fresh `srcdoc` per `cardKey` and transitions Front -> Back inside the same iframe
  * over a nonce-checked `MessageChannel`.
  */
-export function CardStage({ cardKey, ...rest }: CardStageProps) {
-  return <CardStageFrame key={cardKey} {...rest} />;
-}
+export const CardStage = forwardRef<CardStageHandle, CardStageProps>(function CardStage(
+  { cardKey, ...rest },
+  ref,
+) {
+  return <CardStageFrame key={cardKey} ref={ref} {...rest} />;
+});

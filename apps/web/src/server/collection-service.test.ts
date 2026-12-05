@@ -279,16 +279,20 @@ describe("collection-service", () => {
     const db = setupDb();
     const seeded = insertUser(db, "u-m2", "m2@example.com");
 
-    // Simulate an existing M2 Collection lacking the Cloze built-in Note Type
+    // Simulate an existing M2 Collection lacking the Cloze & Image Occlusion built-in Note Types
     db.sqlite.query("DELETE FROM note_types WHERE id = ?").run(seeded.clozeNoteTypeId);
+    db.sqlite.query("DELETE FROM note_types WHERE id = ?").run(seeded.imageOcclusionNoteTypeId);
 
     const overviewBefore = getUserCollectionOverview(db, "u-m2");
     expect(overviewBefore.ok).toBe(true);
     if (!overviewBefore.ok) throw new Error(overviewBefore.error);
-    expect(overviewBefore.data.noteTypes).toHaveLength(5);
+    expect(overviewBefore.data.noteTypes).toHaveLength(6);
     const clozeNt = overviewBefore.data.noteTypes.find((nt) => nt.builtInKind === "cloze");
     expect(clozeNt).toBeDefined();
     if (!clozeNt) throw new Error("Expected backfilled Cloze Note Type");
+    const ioNt = overviewBefore.data.noteTypes.find((nt) => nt.builtInKind === "image_occlusion");
+    expect(ioNt).toBeDefined();
+    if (!ioNt) throw new Error("Expected backfilled Image Occlusion Note Type");
 
     // Zero-cloze Note creation is rejected (422)
     const zeroCloze = await createCollectionStandardNote(db, "u-m2", {
@@ -321,5 +325,93 @@ describe("collection-service", () => {
       "Cloze 2",
       "Cloze 3",
     ]);
+
+    // Image Occlusion zero-shapes and malformed coordinates are rejected (422)
+    const zeroIo = await createCollectionStandardNote(db, "u-m2", {
+      noteTypeId: ioNt.id,
+      deckId: seeded.defaultDeckId,
+      fields: {
+        Occlusion: JSON.stringify({
+          imageAssetId: "img-a",
+          naturalWidth: 800,
+          naturalHeight: 600,
+          revealMode: "hide-all-guess-one",
+          shapes: [],
+        }),
+        Header: "Empty diagram",
+      },
+      tags: [],
+    });
+    expect(zeroIo.ok).toBe(false);
+    if (!zeroIo.ok) {
+      expect(zeroIo.status).toBe(422);
+      expect(zeroIo.code).toBe("INVARIANT_VIOLATION");
+    }
+
+    const badIo = await createCollectionStandardNote(db, "u-m2", {
+      noteTypeId: ioNt.id,
+      deckId: seeded.defaultDeckId,
+      fields: {
+        Occlusion: JSON.stringify({
+          imageAssetId: "img-a",
+          naturalWidth: 800,
+          naturalHeight: 600,
+          revealMode: "hide-all-guess-one",
+          shapes: [
+            { id: "s1", groupId: "g1", kind: "rect", x: 0.9, y: 0.1, width: 0.25, height: 0.2 },
+          ],
+        }),
+      },
+      tags: [],
+    });
+    expect(badIo.ok).toBe(false);
+    if (!badIo.ok) {
+      expect(badIo.status).toBe(422);
+      expect(badIo.code).toBe("INVARIANT_VIOLATION");
+    }
+
+    // Valid Image Occlusion Note with 3 shapes across 2 Occlusion Groups creates 2 Cards
+    const ioRes = await createCollectionStandardNote(db, "u-m2", {
+      noteTypeId: ioNt.id,
+      deckId: seeded.defaultDeckId,
+      fields: {
+        Occlusion: JSON.stringify({
+          imageAssetId: "img-a",
+          naturalWidth: 800,
+          naturalHeight: 600,
+          revealMode: "hide-all-guess-one",
+          shapes: [
+            {
+              id: "s1",
+              groupId: "grp-1",
+              kind: "rect",
+              x: 0.1,
+              y: 0.1,
+              width: 0.2,
+              height: 0.2,
+              label: "Aorta",
+            },
+            { id: "s2", groupId: "grp-1", kind: "ellipse", cx: 0.5, cy: 0.5, rx: 0.1, ry: 0.1 },
+            {
+              id: "s3",
+              groupId: "grp-2",
+              kind: "polygon",
+              points: [
+                { x: 0.7, y: 0.7 },
+                { x: 0.9, y: 0.7 },
+                { x: 0.8, y: 0.9 },
+              ],
+            },
+          ],
+        }),
+        Header: "<b>Heart Anatomy</b><script>bad()</script>",
+        "Back Extra": "Great vessels",
+      },
+      tags: ["anatomy"],
+    });
+    expect(ioRes.ok).toBe(true);
+    if (!ioRes.ok) throw new Error(ioRes.error);
+    expect(ioRes.data.sanitizedFields.Header).not.toContain("<script");
+    expect(ioRes.data.generatedCards.map((c) => c.generationKey)).toEqual(["grp-1", "grp-2"]);
   });
 });

@@ -16,6 +16,7 @@ import { getHttpErrorStatus } from "../../lib/http-error";
 import { useSignedMediaUrlRefresh } from "../../lib/media-capability-refresh";
 import {
   checkCollectionNoteDuplicateApi,
+  NOTE_EDITOR_CUSTOM_FIELD_EDITORS,
   patchCollectionNoteApi,
   resolveCollectionMediaUrls,
   uploadCollectionMediaFile,
@@ -734,6 +735,7 @@ function ActiveStudyPage() {
             noteTypes={[editNoteDetail.noteType]}
             decks={editDeckOptions}
             existingTags={overview?.tags ?? []}
+            customFieldEditors={NOTE_EDITOR_CUSTOM_FIELD_EDITORS}
             allowedMediaOrigin={allowedMediaOrigin}
             initialMediaUrls={activeMediaUrls}
             initialNote={{

@@ -1187,9 +1187,13 @@ export function NoteEditor({
                 ? isEditMode
                   ? "This edit generates zero active Cards. Saving will prompt to move all existing active Cards to Trash as Orphaned Cards."
                   : "No Cards generated yet. Add at least one cloze deletion such as {{c1::answer}} to preview and save this Note."
-                : isEditMode
-                  ? "This edit generates zero active Cards. Saving will prompt to move affected active Cards to Trash as Orphaned Cards."
-                  : "No Cards generated yet. Fill in the required fields to preview and save this Note."}
+                : selectedNoteType?.kind === "image_occlusion"
+                  ? isEditMode
+                    ? "This edit generates zero active Cards. Saving will prompt to move all existing active Cards to Trash as Orphaned Cards."
+                    : "No Cards generated yet. Upload a base image and draw at least one occlusion shape to preview and save this Note."
+                  : isEditMode
+                    ? "This edit generates zero active Cards. Saving will prompt to move affected active Cards to Trash as Orphaned Cards."
+                    : "No Cards generated yet. Fill in the required fields to preview and save this Note."}
             </div>
           )}
         </section>

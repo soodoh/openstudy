@@ -34,6 +34,7 @@ export interface SeedUserCollectionResult {
   readonly defaultDeckId: string;
   readonly standardNoteTypeIds: Readonly<Record<StandardBuiltInNoteTypeKind, string>>;
   readonly clozeNoteTypeId: string;
+  readonly imageOcclusionNoteTypeId: string;
   readonly builtInNoteTypeIds: Readonly<Record<SeededBuiltInNoteTypeKind, string>>;
 }
 
@@ -280,6 +281,7 @@ export function ensureUserCollectionSeeded(
       defaultDeckId: defaultDeck.id,
       standardNoteTypeIds,
       clozeNoteTypeId: builtInNoteTypeIds.cloze,
+      imageOcclusionNoteTypeId: builtInNoteTypeIds.image_occlusion,
       builtInNoteTypeIds,
     };
   });

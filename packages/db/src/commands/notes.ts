@@ -8,9 +8,11 @@ import {
   type CreateCardInput,
   createInitialSchedulingState,
   type NoteFieldDefinition,
+  type NoteType,
   normalizeSortField,
   normalizeTagList,
   type OrphanedCardImpactEntry,
+  parseImageOcclusionPayload,
 } from "@openstudy/domain";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getNoteTypeById } from "../collection-queries";
@@ -22,6 +24,29 @@ import {
   schedulingColumns,
   upsertCollectionTag,
 } from "./shared";
+
+function validateImageOcclusionNoteFields(
+  noteType: NoteType,
+  fields: Readonly<Record<string, string>>,
+): void {
+  for (const field of noteType.fields) {
+    if (field.kind !== "image_occlusion") {
+      continue;
+    }
+    const rawValue = fields[field.name] ?? "";
+    if (!rawValue.trim()) {
+      continue;
+    }
+    const check = parseImageOcclusionPayload(rawValue);
+    if (!check.ok) {
+      const firstIssue = check.issues[0];
+      throw new CommandExecutionError(
+        "INVARIANT_VIOLATION",
+        `Invalid Image Occlusion payload in field "${field.name}": ${firstIssue ? `${firstIssue.path ? `${firstIssue.path}: ` : ""}${firstIssue.message}` : "malformed payload."}`,
+      );
+    }
+  }
+}
 
 function resolveSortFieldNormalized(
   definitions: readonly NoteFieldDefinition[],
@@ -138,8 +163,13 @@ export const noteCommandHandlers: CommandHandlerMap<
     }
 
     const sanitizedFields = sanitizeNoteFields(noteType, fields);
+    validateImageOcclusionNoteFields(noteType, sanitizedFields);
 
-    if (noteType.kind === "standard" || noteType.kind === "cloze") {
+    if (
+      noteType.kind === "standard" ||
+      noteType.kind === "cloze" ||
+      noteType.kind === "image_occlusion"
+    ) {
       const expectedSpecs = listCardsSync(noteType, { fields: sanitizedFields });
       if (expectedSpecs.length === 0) {
         throw new CommandExecutionError(
@@ -266,6 +296,9 @@ export const noteCommandHandlers: CommandHandlerMap<
     if (fields !== undefined) {
       const noteType = getNoteTypeById(connection, collectionId, existing.noteTypeId);
       const sanitizedFields = noteType ? sanitizeNoteFields(noteType, fields) : fields;
+      if (noteType) {
+        validateImageOcclusionNoteFields(noteType, sanitizedFields);
+      }
       updates.fieldsJson = JSON.stringify(sanitizedFields);
       updates.sortFieldNormalized = resolveSortFieldNormalized(
         noteType?.fields ?? [],
@@ -273,7 +306,12 @@ export const noteCommandHandlers: CommandHandlerMap<
       );
 
       // Command-seam CardRuntime.listCards() reconciliation (ADR-0005)
-      if (noteType && (noteType.kind === "standard" || noteType.kind === "cloze")) {
+      if (
+        noteType &&
+        (noteType.kind === "standard" ||
+          noteType.kind === "cloze" ||
+          noteType.kind === "image_occlusion")
+      ) {
         const expectedSpecs = listCardsSync(noteType, { fields: sanitizedFields });
         const expectedByKey = new Map(expectedSpecs.map((spec) => [spec.generationKey, spec]));
 

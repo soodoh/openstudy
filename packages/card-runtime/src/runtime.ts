@@ -24,6 +24,14 @@ import {
 import { gradeTypeInAnswer, normalizeTypeInText } from "./grade";
 import { escapeHtmlText, stripHtmlToPlainText } from "./html-utils";
 import {
+  formatImageOcclusionCardDisplayName,
+  formatImageOcclusionFallbackName,
+  getPrimaryImageOcclusionField,
+  getPrimaryImageOcclusionTemplate,
+  listImageOcclusionCards,
+  renderImageOcclusionFieldHtml,
+} from "./image-occlusion";
+import {
   doesStandardFrontGenerateCard,
   isFieldNonEmpty,
   lookupNoteField,
@@ -82,8 +90,11 @@ export function listCardsSync(noteType: NoteType, note: Pick<Note, "fields">): r
   if (noteType.kind === "cloze") {
     return listClozeCards(noteType, note);
   }
+  if (noteType.kind === "image_occlusion") {
+    return listImageOcclusionCards(noteType, note);
+  }
   throw new Error(
-    `CardRuntime currently supports "standard" and "cloze" Note Types; "${noteType.kind}" is not yet implemented.`,
+    `CardRuntime currently supports "standard", "cloze", and "image_occlusion" Note Types; "${noteType.kind}" is not yet implemented.`,
   );
 }
 
@@ -102,6 +113,12 @@ export function resolveCardTemplateName(noteType: NoteType, generationKey: strin
       return formatClozeCardDisplayName(primary.name, ordinal);
     }
   }
+  if (noteType.kind === "image_occlusion") {
+    const primary = getPrimaryImageOcclusionTemplate(noteType);
+    if (primary) {
+      return formatImageOcclusionFallbackName(primary.name, generationKey);
+    }
+  }
   const template = noteType.cardTemplates.find((tpl) => tpl.id === generationKey);
   return template?.name ?? generationKey;
 }
@@ -109,6 +126,7 @@ export function resolveCardTemplateName(noteType: NoteType, generationKey: strin
 interface RenderContext {
   readonly side: "front" | "back";
   readonly activeClozeOrdinal: number | null;
+  readonly activeImageOcclusionGroupId: string | null;
   readonly fields: Readonly<Record<string, string>>;
   readonly fieldKindsByLowerName: ReadonlyMap<string, string>;
   readonly specialFields: Readonly<Record<string, string>>;
@@ -141,6 +159,14 @@ function resolveRawFieldValue(
     return { value: "", isHtml: false, exists: false };
   }
   const fieldKind = ctx.fieldKindsByLowerName.get(lookup.canonicalName.toLowerCase());
+  if (fieldKind === "image_occlusion") {
+    const groupId = ctx.activeImageOcclusionGroupId ?? "";
+    return {
+      value: renderImageOcclusionFieldHtml(lookup.value, groupId, ctx.side),
+      isHtml: true,
+      exists: true,
+    };
+  }
   const isHtml = fieldKind !== "plain_text";
   return { value: lookup.value, isHtml, exists: true };
 }
@@ -298,8 +324,14 @@ function buildDefaultUnansweredTypeHtml(expectedAnswer: string): string {
 
 function resolveTemplateForPrepare(
   noteType: NoteType,
+  note: Pick<Note, "fields">,
   generationKey: string,
-): { template: CardTemplate; templateName: string; activeClozeOrdinal: number | null } {
+): {
+  template: CardTemplate;
+  templateName: string;
+  activeClozeOrdinal: number | null;
+  activeImageOcclusionGroupId: string | null;
+} {
   if (noteType.kind === "standard") {
     const template = noteType.cardTemplates.find((tpl) => tpl.id === generationKey);
     if (!template) {
@@ -307,7 +339,12 @@ function resolveTemplateForPrepare(
         `Card Template "${generationKey}" not found on Note Type "${noteType.name}" (${noteType.id}).`,
       );
     }
-    return { template, templateName: template.name, activeClozeOrdinal: null };
+    return {
+      template,
+      templateName: template.name,
+      activeClozeOrdinal: null,
+      activeImageOcclusionGroupId: null,
+    };
   }
 
   if (noteType.kind === "cloze") {
@@ -325,20 +362,44 @@ function resolveTemplateForPrepare(
       template,
       templateName: formatClozeCardDisplayName(template.name, activeClozeOrdinal),
       activeClozeOrdinal,
+      activeImageOcclusionGroupId: null,
+    };
+  }
+
+  if (noteType.kind === "image_occlusion") {
+    if (!generationKey || generationKey.trim().length === 0) {
+      throw new Error(
+        `Invalid Image Occlusion generationKey "${generationKey}" for Note Type "${noteType.name}" (${noteType.id}).`,
+      );
+    }
+    const template = getPrimaryImageOcclusionTemplate(noteType);
+    if (!template) {
+      throw new Error(
+        `Image Occlusion Note Type "${noteType.name}" (${noteType.id}) has no Card Template.`,
+      );
+    }
+    const ioField = getPrimaryImageOcclusionField(noteType);
+    const matchingSpec = ioField
+      ? listImageOcclusionCards(noteType, note).find((spec) => spec.generationKey === generationKey)
+      : undefined;
+    return {
+      template,
+      templateName:
+        matchingSpec?.templateName ?? formatImageOcclusionCardDisplayName(template.name, 1, null),
+      activeClozeOrdinal: null,
+      activeImageOcclusionGroupId: generationKey,
     };
   }
 
   throw new Error(
-    `CardRuntime currently supports "standard" and "cloze" Note Types; "${noteType.kind}" is not yet implemented.`,
+    `CardRuntime currently supports "standard", "cloze", and "image_occlusion" Note Types; "${noteType.kind}" is not yet implemented.`,
   );
 }
 
 export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
   const { noteType, note, generationKey, deckContext } = input;
-  const { template, templateName, activeClozeOrdinal } = resolveTemplateForPrepare(
-    noteType,
-    generationKey,
-  );
+  const { template, templateName, activeClozeOrdinal, activeImageOcclusionGroupId } =
+    resolveTemplateForPrepare(noteType, note, generationKey);
 
   const deckSegments = splitHierarchyPath(deckContext.deckPath);
   const subdeckName =
@@ -362,6 +423,7 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
   const frontCtx: RenderContext = {
     side: "front",
     activeClozeOrdinal,
+    activeImageOcclusionGroupId,
     fields: note.fields,
     fieldKindsByLowerName,
     specialFields,
@@ -392,6 +454,7 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
   const backCtx: RenderContext = {
     side: "back",
     activeClozeOrdinal,
+    activeImageOcclusionGroupId,
     fields: note.fields,
     fieldKindsByLowerName,
     specialFields,

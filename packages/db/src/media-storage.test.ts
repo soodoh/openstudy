@@ -387,7 +387,17 @@ describe("@openstudy/db Media Asset storage, write-before-publish & delete prote
                 naturalWidth: 100,
                 naturalHeight: 100,
                 revealMode: "hide-all-guess-one",
-                shapes: [{ id: "s1", groupId: "g1", kind: "rect", x: 0.1, y: 0.1, w: 0.2, h: 0.2 }],
+                shapes: [
+                  {
+                    id: "s1",
+                    groupId: "g1",
+                    kind: "rect",
+                    x: 0.1,
+                    y: 0.1,
+                    width: 0.2,
+                    height: 0.2,
+                  },
+                ],
               }),
             },
             tags: [],

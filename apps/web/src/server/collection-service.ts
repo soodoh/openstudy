@@ -8,7 +8,11 @@ import {
   listActiveDeckIds,
   type OpenStudyDatabase,
 } from "@openstudy/db";
-import { DOMAIN_COMMAND_SCHEMA_VERSION, normalizeTagList } from "@openstudy/domain";
+import {
+  DOMAIN_COMMAND_SCHEMA_VERSION,
+  normalizeTagList,
+  parseImageOcclusionPayload,
+} from "@openstudy/domain";
 import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
 import { mapCommandFailure } from "./route-helpers";
 import type {
@@ -219,7 +223,11 @@ export async function createCollectionStandardNote(
     };
   }
 
-  if (noteType.kind !== "standard" && noteType.kind !== "cloze") {
+  if (
+    noteType.kind !== "standard" &&
+    noteType.kind !== "cloze" &&
+    noteType.kind !== "image_occlusion"
+  ) {
     return {
       ok: false,
       status: 422,
@@ -241,6 +249,27 @@ export async function createCollectionStandardNote(
   // 1. Sanitize all Note fields according to NoteType field kinds (Rich Text / Cloze Text allowlist, Plain Text preserved)
   const sanitizedFields = sanitizeNoteFields(noteType, input.fields);
 
+  // 1b. Validate structured Image Occlusion payloads when present
+  for (const field of noteType.fields) {
+    if (field.kind !== "image_occlusion") {
+      continue;
+    }
+    const rawValue = sanitizedFields[field.name] ?? "";
+    if (!rawValue.trim()) {
+      continue;
+    }
+    const check = parseImageOcclusionPayload(rawValue);
+    if (!check.ok) {
+      const firstIssue = check.issues[0];
+      return {
+        ok: false,
+        status: 422,
+        code: "INVARIANT_VIOLATION",
+        error: `Invalid Image Occlusion payload in field "${field.name}": ${firstIssue ? `${firstIssue.path ? `${firstIssue.path}: ` : ""}${firstIssue.message}` : "malformed payload."}`,
+      };
+    }
+  }
+
   // 2. Deterministically compute generated Cards via @openstudy/card-runtime
   const cardSpecs = await cardRuntime.listCards(noteType, { fields: sanitizedFields });
   if (cardSpecs.length === 0) {
@@ -251,7 +280,9 @@ export async function createCollectionStandardNote(
       error:
         noteType.kind === "cloze"
           ? "Cannot create a Cloze Note with zero cloze deletions. Wrap at least one answer with {{c1::...}}."
-          : "Cannot create a Note that generates zero Cards. Fill in the required fields first.",
+          : noteType.kind === "image_occlusion"
+            ? "Cannot create an Image Occlusion Note with zero occlusion shapes. Upload a base image and draw at least one mask shape."
+            : "Cannot create a Note that generates zero Cards. Fill in the required fields first.",
     };
   }
 

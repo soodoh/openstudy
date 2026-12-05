@@ -12,7 +12,7 @@ import { cn } from "../lib/utils";
 import { AudioPlayerDock, type AudioPlayerDockHandle } from "./audio-player-dock";
 import { Button } from "./button";
 import { type CardInfoDetails, CardInfoDialog } from "./card-info-dialog";
-import { CardStage, type CardStageShortcutEvent } from "./card-stage";
+import { CardStage, type CardStageHandle, type CardStageShortcutEvent } from "./card-stage";
 import {
   AlertTriangleIcon,
   ArrowLeftIcon,
@@ -269,6 +269,7 @@ export function ActiveReview({
 
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const stageLandmarkRef = useRef<HTMLDivElement | null>(null);
+  const cardStageRef = useRef<CardStageHandle | null>(null);
   const audioDockRef = useRef<AudioPlayerDockHandle | null>(null);
   const keepAwakeControllerRef = useRef<BluetoothKeepAwakeController | null>(null);
   const cardStartedAtRef = useRef<number>(Date.now());
@@ -530,6 +531,13 @@ export function ActiveReview({
         return;
       }
 
+      if (lower === "g") {
+        if (isRevealed) {
+          cardStageRef.current?.toggleIoMasks();
+        }
+        return;
+      }
+
       if (lower === "p") {
         audioDockRef.current?.togglePlayPause();
         return;
@@ -666,6 +674,8 @@ export function ActiveReview({
         "2",
         "3",
         "4",
+        "g",
+        "G",
         "p",
         "P",
         "r",
@@ -1138,6 +1148,7 @@ export function ActiveReview({
             ) : null}
 
             <CardStage
+              ref={cardStageRef}
               cardKey={`${card.cardId}:${card.seed}`}
               side={isRevealed ? "back" : "front"}
               frontHtml={card.frontHtml}

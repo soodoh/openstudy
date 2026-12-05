@@ -133,6 +133,9 @@ export type CardSandboxHostMessage =
       readonly type: "focusTypeInput";
     }
   | {
+      readonly type: "toggleIoMasks";
+    }
+  | {
       readonly type: "loadMathJax";
       readonly bundle: Blob;
     }
@@ -402,6 +405,163 @@ video.openstudy-inline-video {
   border-radius: var(--radius, 8px);
   background-color: #000000;
 }
+.openstudy-io-stage {
+  margin: 8px auto;
+  max-width: 100%;
+  border-radius: var(--radius, 8px);
+  border: 1px solid var(--border, #d1d5db);
+  background-color: var(--muted, #f8fafc);
+  overflow: hidden;
+  text-align: left;
+}
+.nightMode .openstudy-io-stage {
+  background-color: var(--muted, #111318);
+}
+.openstudy-io-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border, #d1d5db);
+  background-color: var(--card, #ffffff);
+  font-size: 13px;
+}
+.nightMode .openstudy-io-controls {
+  background-color: var(--card, #181a20);
+}
+.openstudy-io-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.openstudy-io-zoom-label {
+  min-width: 44px;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: var(--muted-foreground, #6b7280);
+}
+button.openstudy-io-btn[hidden] {
+  display: none;
+}
+button.openstudy-io-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: var(--radius, 6px);
+  border: 1px solid var(--border, #d1d5db);
+  background-color: var(--secondary, #f3f4f6);
+  color: var(--secondary-foreground, inherit);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+button.openstudy-io-btn:hover {
+  background-color: var(--accent, #e5e7eb);
+}
+button.openstudy-io-btn:focus-visible {
+  outline: 2px solid var(--ring, #3b82f6);
+  outline-offset: 2px;
+}
+button.openstudy-io-toggle-btn[aria-pressed="true"] {
+  border-color: var(--primary, #2563eb);
+  background-color: var(--primary, #2563eb);
+  color: var(--primary-foreground, #ffffff);
+}
+button.openstudy-io-btn kbd {
+  padding: 1px 4px;
+  border-radius: 3px;
+  border: 1px solid currentColor;
+  opacity: 0.75;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+}
+.openstudy-io-viewport {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.openstudy-io-stage[data-openstudy-io-zoom]:not([data-openstudy-io-zoom="1"]) .openstudy-io-viewport {
+  cursor: grab;
+}
+.openstudy-io-stage[data-openstudy-io-panning="true"] .openstudy-io-viewport {
+  cursor: grabbing;
+}
+.openstudy-io-canvas {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  transform-origin: center center;
+  will-change: transform;
+}
+.openstudy-io-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
+.openstudy-io-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.openstudy-io-mask {
+  vector-effect: non-scaling-stroke;
+  transition: fill 120ms ease, opacity 120ms ease;
+}
+.openstudy-io-mask-target[data-io-visible="true"] {
+  fill: #e11d48;
+  stroke: #881337;
+  stroke-width: 2;
+  opacity: 0.96;
+}
+.openstudy-io-mask-target[data-io-visible="false"] {
+  fill: rgba(225, 29, 72, 0.08);
+  stroke: #e11d48;
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  opacity: 1;
+}
+.openstudy-io-mask-sibling[data-io-visible="true"] {
+  fill: #f59e0b;
+  stroke: #78350f;
+  stroke-width: 2;
+  opacity: 0.94;
+}
+.openstudy-io-mask-sibling[data-io-visible="false"] {
+  fill: transparent;
+  stroke: transparent;
+  opacity: 0;
+}
+.nightMode .openstudy-io-mask-target[data-io-visible="true"] {
+  fill: #f43f5e;
+  stroke: #ffe4e6;
+}
+.nightMode .openstudy-io-mask-target[data-io-visible="false"] {
+  fill: rgba(244, 63, 94, 0.14);
+  stroke: #fb7185;
+}
+.nightMode .openstudy-io-mask-sibling[data-io-visible="true"] {
+  fill: #d97706;
+  stroke: #fef3c7;
+}
 `;
 
 /**
@@ -469,6 +629,90 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   var mathJaxState = "idle";
   var pendingMathTypeset = false;
   var mathTypesetQueue = Promise.resolve();
+  var ioPanZoom = {
+    scale: 1,
+    tx: 0,
+    ty: 0,
+    pointers: new Map(),
+    dragPointerId: null,
+    dragStartX: 0,
+    dragStartY: 0,
+    dragOrigTx: 0,
+    dragOrigTy: 0,
+    pinchStartDist: 0,
+    pinchStartScale: 1
+  };
+
+  function getActiveIoStage() {
+    return qaEl ? qaEl.querySelector("[data-openstudy-io-stage]") : null;
+  }
+
+  function applyIoPanZoom(stage) {
+    if (!stage) return;
+    var canvas = stage.querySelector("[data-openstudy-io-canvas]");
+    var viewport = stage.querySelector("[data-openstudy-io-viewport]");
+    var zoomLabel = stage.querySelector("[data-openstudy-io-zoom-label]");
+    var clampedScale = Math.max(1, Math.min(5, ioPanZoom.scale));
+    if (clampedScale <= 1.005) {
+      ioPanZoom.scale = 1;
+      ioPanZoom.tx = 0;
+      ioPanZoom.ty = 0;
+    } else {
+      ioPanZoom.scale = Math.round(clampedScale * 100) / 100;
+      if (viewport) {
+        var rect = viewport.getBoundingClientRect();
+        var maxX = (rect.width * (ioPanZoom.scale - 1)) / 2;
+        var maxY = (rect.height * (ioPanZoom.scale - 1)) / 2;
+        ioPanZoom.tx = Math.max(-maxX, Math.min(maxX, ioPanZoom.tx));
+        ioPanZoom.ty = Math.max(-maxY, Math.min(maxY, ioPanZoom.ty));
+      }
+    }
+    if (canvas) {
+      if (ioPanZoom.scale === 1 && ioPanZoom.tx === 0 && ioPanZoom.ty === 0) {
+        canvas.style.transform = "";
+      } else {
+        canvas.style.transform = "translate3d(" + Math.round(ioPanZoom.tx) + "px, " + Math.round(ioPanZoom.ty) + "px, 0) scale(" + ioPanZoom.scale + ")";
+      }
+    }
+    stage.setAttribute("data-openstudy-io-zoom", String(ioPanZoom.scale));
+    if (zoomLabel) {
+      zoomLabel.textContent = Math.round(ioPanZoom.scale * 100) + "%";
+    }
+  }
+
+  function resetIoPanZoom(stage) {
+    ioPanZoom.scale = 1;
+    ioPanZoom.tx = 0;
+    ioPanZoom.ty = 0;
+    ioPanZoom.dragPointerId = null;
+    ioPanZoom.pointers.clear();
+    applyIoPanZoom(stage || getActiveIoStage());
+  }
+
+  function toggleIoMasks() {
+    var stage = getActiveIoStage();
+    if (!stage) return;
+    if (stage.getAttribute("data-openstudy-io-side") !== "back") return;
+    var nextToggled = stage.getAttribute("data-openstudy-io-masks-toggled") !== "true";
+    stage.setAttribute("data-openstudy-io-masks-toggled", nextToggled ? "true" : "false");
+    var toggleBtn = stage.querySelector("[data-openstudy-io-toggle-masks]");
+    if (toggleBtn) {
+      toggleBtn.setAttribute("aria-pressed", nextToggled ? "true" : "false");
+    }
+    var revealMode = stage.getAttribute("data-openstudy-io-reveal-mode") || "hide-all-guess-one";
+    var shapes = stage.querySelectorAll("[data-io-shape-id]");
+    for (var i = 0; i < shapes.length; i += 1) {
+      var shapeEl = shapes[i];
+      var role = shapeEl.getAttribute("data-io-role");
+      var visible;
+      if (revealMode === "hide-one-guess-one") {
+        visible = role === "target" ? nextToggled : false;
+      } else {
+        visible = nextToggled ? false : role === "sibling";
+      }
+      shapeEl.setAttribute("data-io-visible", visible ? "true" : "false");
+    }
+  }
 
   function revokeAllBlobUrls() {
     while (mintedBlobUrls.length > 0) {
@@ -672,7 +916,61 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
   }
 
-  function renderHtml(html, css, hasMath) {
+  function syncIoStageInPlace(existingStage, incomingStage) {
+    var attrs = [
+      "data-openstudy-io-side",
+      "data-openstudy-io-reveal-mode",
+      "data-openstudy-io-active-group",
+      "data-openstudy-io-masks-toggled"
+    ];
+    for (var i = 0; i < attrs.length; i += 1) {
+      var attr = attrs[i];
+      var val = incomingStage.getAttribute(attr);
+      if (val !== null) {
+        existingStage.setAttribute(attr, val);
+      }
+    }
+
+    var existingToggle = existingStage.querySelector("[data-openstudy-io-toggle-masks]");
+    var incomingToggle = incomingStage.querySelector("[data-openstudy-io-toggle-masks]");
+    if (existingToggle && incomingToggle) {
+      existingToggle.hidden = incomingToggle.hidden;
+      existingToggle.setAttribute("aria-pressed", incomingToggle.getAttribute("aria-pressed") || "false");
+    }
+
+    var existingOverlay = existingStage.querySelector("[data-openstudy-io-overlay]");
+    var incomingOverlay = incomingStage.querySelector("[data-openstudy-io-overlay]");
+    if (existingOverlay && incomingOverlay) {
+      var existingShapes = existingOverlay.querySelectorAll("[data-io-shape-id]");
+      var incomingShapes = incomingOverlay.querySelectorAll("[data-io-shape-id]");
+      var sameOrder = existingShapes.length === incomingShapes.length;
+      if (sameOrder) {
+        for (var s = 0; s < existingShapes.length; s += 1) {
+          if (
+            existingShapes[s].getAttribute("data-io-shape-id") !==
+            incomingShapes[s].getAttribute("data-io-shape-id")
+          ) {
+            sameOrder = false;
+            break;
+          }
+        }
+      }
+      if (sameOrder) {
+        for (var k = 0; k < existingShapes.length; k += 1) {
+          var ex = existingShapes[k];
+          var inc = incomingShapes[k];
+          ex.setAttribute("data-io-role", inc.getAttribute("data-io-role") || "sibling");
+          ex.setAttribute("data-io-visible", inc.getAttribute("data-io-visible") || "false");
+          ex.setAttribute("class", inc.getAttribute("class") || "");
+        }
+      } else {
+        existingOverlay.replaceWith(incomingOverlay.cloneNode(true));
+      }
+    }
+    applyIoPanZoom(existingStage);
+  }
+
+  function renderHtml(html, css, hasMath, preserveIoStage) {
     renderGeneration += 1;
     if (
       mathJaxState === "ready" &&
@@ -690,8 +988,74 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       templateStyleEl.textContent = css;
     }
     if (!qaEl) return;
-    qaEl.innerHTML = typeof html === "string" ? html : "";
-    executeInlineScripts(qaEl);
+
+    var incomingHtml = typeof html === "string" ? html : "";
+    var preserved = false;
+    if (preserveIoStage) {
+      var existingStage = getActiveIoStage();
+      var existingAssetId = existingStage
+        ? existingStage.getAttribute("data-openstudy-io-asset-id")
+        : null;
+      if (existingStage && existingAssetId && existingStage.parentNode === qaEl) {
+        var tpl = document.createElement("template");
+        tpl.innerHTML = incomingHtml;
+        var incomingStage = tpl.content.querySelector("[data-openstudy-io-stage]");
+        if (
+          incomingStage &&
+          incomingStage.parentNode === tpl.content &&
+          incomingStage.getAttribute("data-openstudy-io-asset-id") === existingAssetId
+        ) {
+          syncIoStageInPlace(existingStage, incomingStage);
+
+          // Remove all direct children of #qa EXCEPT the live existingStage so the base <img> is NEVER detached
+          var cursor = qaEl.firstChild;
+          while (cursor) {
+            var nextSibling = cursor.nextSibling;
+            if (cursor !== existingStage) {
+              qaEl.removeChild(cursor);
+            }
+            cursor = nextSibling;
+          }
+
+          var beforeNodes = [];
+          var afterNodes = [];
+          var seenStage = false;
+          var child = tpl.content.firstChild;
+          while (child) {
+            var nextChild = child.nextSibling;
+            if (child === incomingStage) {
+              seenStage = true;
+            } else if (!seenStage) {
+              beforeNodes.push(child);
+            } else {
+              afterNodes.push(child);
+            }
+            child = nextChild;
+          }
+
+          for (var b = 0; b < beforeNodes.length; b += 1) {
+            qaEl.insertBefore(beforeNodes[b], existingStage);
+            if (beforeNodes[b].nodeType === 1) {
+              executeInlineScripts(beforeNodes[b]);
+            }
+          }
+          for (var a = 0; a < afterNodes.length; a += 1) {
+            qaEl.appendChild(afterNodes[a]);
+            if (afterNodes[a].nodeType === 1) {
+              executeInlineScripts(afterNodes[a]);
+            }
+          }
+          preserved = true;
+        }
+      }
+    }
+
+    if (!preserved) {
+      qaEl.innerHTML = incomingHtml;
+      resetIoPanZoom(getActiveIoStage());
+      executeInlineScripts(qaEl);
+    }
+
     if (hasMath) {
       pendingMathTypeset = true;
       if (mathJaxState === "ready") {
@@ -791,6 +1155,32 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     var target = event.target;
     if (!target || typeof target.closest !== "function") return;
 
+    var ioToggleBtn = target.closest("[data-openstudy-io-toggle-masks]");
+    if (ioToggleBtn) {
+      toggleIoMasks();
+      return;
+    }
+
+    var ioZoomInBtn = target.closest("[data-openstudy-io-zoom-in]");
+    if (ioZoomInBtn) {
+      ioPanZoom.scale = Math.min(5, ioPanZoom.scale * 1.25);
+      applyIoPanZoom(getActiveIoStage());
+      return;
+    }
+
+    var ioZoomOutBtn = target.closest("[data-openstudy-io-zoom-out]");
+    if (ioZoomOutBtn) {
+      ioPanZoom.scale = Math.max(1, ioPanZoom.scale / 1.25);
+      applyIoPanZoom(getActiveIoStage());
+      return;
+    }
+
+    var ioZoomResetBtn = target.closest("[data-openstudy-io-zoom-reset]");
+    if (ioZoomResetBtn) {
+      resetIoPanZoom(getActiveIoStage());
+      return;
+    }
+
     var hintBtn = target.closest("[data-openstudy-hint-toggle]");
     if (hintBtn) {
       var wrapper = hintBtn.closest("[data-openstudy-hint]");
@@ -826,6 +1216,110 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
   });
 
+  document.addEventListener("dblclick", function (event) {
+    var target = event.target;
+    if (!target || typeof target.closest !== "function") return;
+    var viewport = target.closest("[data-openstudy-io-viewport]");
+    if (!viewport) return;
+    var stage = viewport.closest("[data-openstudy-io-stage]");
+    if (!stage) return;
+    if (ioPanZoom.scale > 1.05) {
+      resetIoPanZoom(stage);
+    } else {
+      ioPanZoom.scale = 2;
+      applyIoPanZoom(stage);
+    }
+  });
+
+  document.addEventListener("wheel", function (event) {
+    var target = event.target;
+    if (!target || typeof target.closest !== "function") return;
+    var viewport = target.closest("[data-openstudy-io-viewport]");
+    if (!viewport) return;
+    if (!event.ctrlKey && !event.metaKey && ioPanZoom.scale <= 1.005) {
+      return;
+    }
+    event.preventDefault();
+    var stage = viewport.closest("[data-openstudy-io-stage]");
+    var factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
+    ioPanZoom.scale = Math.max(1, Math.min(5, ioPanZoom.scale * factor));
+    applyIoPanZoom(stage);
+  }, { passive: false });
+
+  document.addEventListener("pointerdown", function (event) {
+    var target = event.target;
+    if (!target || typeof target.closest !== "function") return;
+    var viewport = target.closest("[data-openstudy-io-viewport]");
+    if (!viewport) return;
+    var stage = viewport.closest("[data-openstudy-io-stage]");
+    if (!stage) return;
+
+    ioPanZoom.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+    if (ioPanZoom.pointers.size === 2) {
+      var pts = Array.from(ioPanZoom.pointers.values());
+      var dx = pts[0].x - pts[1].x;
+      var dy = pts[0].y - pts[1].y;
+      ioPanZoom.pinchStartDist = Math.hypot(dx, dy) || 1;
+      ioPanZoom.pinchStartScale = ioPanZoom.scale;
+      ioPanZoom.dragPointerId = null;
+      return;
+    }
+
+    if (ioPanZoom.pointers.size === 1 && ioPanZoom.scale > 1.005) {
+      ioPanZoom.dragPointerId = event.pointerId;
+      ioPanZoom.dragStartX = event.clientX;
+      ioPanZoom.dragStartY = event.clientY;
+      ioPanZoom.dragOrigTx = ioPanZoom.tx;
+      ioPanZoom.dragOrigTy = ioPanZoom.ty;
+      stage.setAttribute("data-openstudy-io-panning", "true");
+      if (typeof viewport.setPointerCapture === "function") {
+        try {
+          viewport.setPointerCapture(event.pointerId);
+        } catch (_) {
+          // Ignore capture errors on synthetic events
+        }
+      }
+    }
+  });
+
+  document.addEventListener("pointermove", function (event) {
+    if (!ioPanZoom.pointers.has(event.pointerId)) return;
+    ioPanZoom.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    var stage = getActiveIoStage();
+    if (!stage) return;
+
+    if (ioPanZoom.pointers.size === 2) {
+      var pts = Array.from(ioPanZoom.pointers.values());
+      var dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (ioPanZoom.pinchStartDist > 0) {
+        ioPanZoom.scale = Math.max(1, Math.min(5, ioPanZoom.pinchStartScale * (dist / ioPanZoom.pinchStartDist)));
+        applyIoPanZoom(stage);
+      }
+      return;
+    }
+
+    if (ioPanZoom.dragPointerId === event.pointerId && ioPanZoom.scale > 1.005) {
+      ioPanZoom.tx = ioPanZoom.dragOrigTx + (event.clientX - ioPanZoom.dragStartX);
+      ioPanZoom.ty = ioPanZoom.dragOrigTy + (event.clientY - ioPanZoom.dragStartY);
+      applyIoPanZoom(stage);
+    }
+  });
+
+  function endIoPointer(event) {
+    ioPanZoom.pointers.delete(event.pointerId);
+    if (ioPanZoom.dragPointerId === event.pointerId) {
+      ioPanZoom.dragPointerId = null;
+      var stage = getActiveIoStage();
+      if (stage) {
+        stage.removeAttribute("data-openstudy-io-panning");
+      }
+    }
+  }
+
+  document.addEventListener("pointerup", endIoPointer);
+  document.addEventListener("pointercancel", endIoPointer);
+
   document.addEventListener("input", function (event) {
     var target = event.target;
     if (!port || !target || typeof target.matches !== "function") return;
@@ -854,6 +1348,19 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       if (event.key === "Enter" || event.key === " ") {
         return;
       }
+    }
+
+    if (
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      (event.key === "g" || event.key === "G") &&
+      activeSide === "back" &&
+      getActiveIoStage()
+    ) {
+      event.preventDefault();
+      toggleIoMasks();
+      return;
     }
 
     var isUndo = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "z";
@@ -889,7 +1396,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     if (msg.type === "renderFront") {
       activeSide = "front";
       applyTheme(msg.resolvedTheme, msg.themeTokens);
-      renderHtml(msg.html, msg.css, Boolean(msg.hasMath));
+      renderHtml(msg.html, msg.css, Boolean(msg.hasMath), true);
       if (msg.autoFocusTypeInput) {
         focusTypeInput();
       }
@@ -899,7 +1406,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       requestAnimationFrame(function () { reportHeight(false); });
     } else if (msg.type === "revealBack") {
       activeSide = "back";
-      renderHtml(msg.html, msg.css, Boolean(msg.hasMath));
+      renderHtml(msg.html, msg.css, Boolean(msg.hasMath), true);
       var backHeight = measureHeight();
       lastReportedHeight = backHeight;
       var anchorInfo = scrollToAnswerAnchor();
@@ -913,6 +1420,8 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
         scrollToAnswerAnchor();
         reportHeight(false);
       });
+    } else if (msg.type === "toggleIoMasks") {
+      toggleIoMasks();
     } else if (msg.type === "loadMathJax") {
       loadMathJaxBundle(msg.bundle);
     } else if (msg.type === "cleanup") {
