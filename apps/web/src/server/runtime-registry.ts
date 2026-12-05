@@ -24,6 +24,9 @@ import type {
   DomainCommandReceipt,
   DomainCommandResult,
   ExamDeadline,
+  FilteredDeck,
+  FilteredDeckCramDelays,
+  FilteredDeckFilter,
   LeechAction,
   MediaAsset,
   Note,
@@ -251,6 +254,79 @@ export interface DeckTreeRowSummary extends Deck {
   readonly inheritedExamDeadline: InheritedExamDeadlineData | null;
 }
 
+export interface FilteredDeckSummaryData extends FilteredDeck {
+  readonly counts: StudyQueueCounts;
+  readonly totalCards: number;
+  readonly waitingLearningCount: number;
+  readonly nextWaitingLearningDueAt: number | null;
+}
+
+export interface FilteredDeckFilterPreviewData {
+  readonly search: string;
+  readonly valid: boolean;
+  readonly diagnostics: readonly SearchDiagnostic[];
+  readonly rawMatchedCount: number;
+  readonly eligibleCount: number;
+  readonly selectedCount: number;
+}
+
+export interface FilteredDeckMatchPreviewData {
+  readonly valid: boolean;
+  readonly filters: readonly FilteredDeckFilterPreviewData[];
+  readonly totalSelectedCount: number;
+}
+
+export interface PreviewFilteredDeckRequest {
+  readonly filters: readonly FilteredDeckFilter[];
+  readonly excludeFilteredDeckId?: string | null;
+  readonly now?: number;
+}
+
+export interface CreateFilteredDeckRequest {
+  readonly id?: string;
+  readonly name: string;
+  readonly filters: readonly FilteredDeckFilter[];
+  readonly reschedule: boolean;
+  readonly cramDelays?: FilteredDeckCramDelays;
+  readonly buildNow?: boolean;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+  readonly now?: number;
+}
+
+export interface UpdateFilteredDeckRequest {
+  readonly filteredDeckId: string;
+  readonly name?: string;
+  readonly filters?: readonly FilteredDeckFilter[];
+  readonly reschedule?: boolean;
+  readonly cramDelays?: FilteredDeckCramDelays;
+  readonly rebuildNow?: boolean;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+  readonly now?: number;
+}
+
+export interface RebuildFilteredDeckRequest {
+  readonly filteredDeckId: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+  readonly now?: number;
+}
+
+export interface EmptyFilteredDeckRequest {
+  readonly filteredDeckId: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+  readonly now?: number;
+}
+
+export interface DeleteFilteredDeckRequest {
+  readonly filteredDeckId: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+  readonly now?: number;
+}
+
 export interface CollectionOverviewData {
   readonly collection: Collection;
   readonly studyDay: StudyDay;
@@ -258,6 +334,7 @@ export interface CollectionOverviewData {
   readonly defaultDeckId: string;
   readonly presets: readonly DeckPreset[];
   readonly decks: readonly DeckTreeRowSummary[];
+  readonly filteredDecks: readonly FilteredDeckSummaryData[];
   readonly upcomingExamDeadlines: readonly UpcomingExamDeadlineData[];
   readonly noteTypes: readonly NoteType[];
   readonly tags: readonly string[];
@@ -920,12 +997,18 @@ export type CollectionMutationResult<TData> =
     };
 
 export type StudySessionStatus = "active" | "waiting_learning" | "caught_up";
-export type StudySessionScope = "deck" | "collection";
+export type StudySessionScope = "deck" | "filtered_deck" | "collection";
+export type FilteredDeckStudyMode = "reschedule" | "cram";
 
-export type StudyLastActiveTarget = {
-  readonly kind: "deck";
-  readonly deckId: string;
-};
+export type StudyLastActiveTarget =
+  | {
+      readonly kind: "deck";
+      readonly deckId: string;
+    }
+  | {
+      readonly kind: "filtered_deck";
+      readonly filteredDeckId: string;
+    };
 
 export interface StudyQueueCounts {
   readonly newCount: number;
@@ -998,6 +1081,8 @@ export interface StudyActiveCardFront {
 export interface StudySessionData {
   readonly scope: StudySessionScope;
   readonly deckId: string;
+  readonly filteredDeckId?: string | null;
+  readonly filteredDeckMode?: FilteredDeckStudyMode | null;
   readonly deckName: string;
   readonly deckPath: string;
   readonly studyDay: StudyDay;
@@ -1013,6 +1098,7 @@ export interface StudySessionData {
 
 export interface GetStudySessionOptions {
   readonly deckId?: string;
+  readonly filteredDeckId?: string;
   readonly lastActiveTarget?: StudyLastActiveTarget | null;
   readonly studyEarly?: boolean;
   readonly preferredCardId?: string;
@@ -1022,7 +1108,7 @@ export interface GetStudySessionOptions {
 export interface StudyRatingPreviewOption {
   readonly rating: ReviewRating;
   readonly label: string;
-  readonly intervalKind: "intraday" | "interday";
+  readonly intervalKind: "intraday" | "interday" | "exit";
   readonly delayMs: number | null;
   readonly intervalDays: number | null;
   readonly dueAt: number | null;
@@ -1032,7 +1118,8 @@ export interface StudyRatingPreviewOption {
 export type StudyRatingPreviews = Readonly<Record<ReviewRating, StudyRatingPreviewOption>>;
 
 export interface RevealStudyCardRequest {
-  readonly deckId: string;
+  readonly deckId?: string;
+  readonly filteredDeckId?: string;
   readonly cardId: string;
   readonly seed?: string;
   readonly submittedAnswer?: string;
@@ -1091,7 +1178,8 @@ export interface StudyUndoEntry {
 }
 
 export interface RateStudyCardRequest {
-  readonly deckId: string;
+  readonly deckId?: string;
+  readonly filteredDeckId?: string;
   readonly cardId: string;
   readonly rating: ReviewRating;
   readonly durationMs: number;
@@ -1118,7 +1206,8 @@ export interface RateStudyCardData {
 }
 
 export interface StudyCardActionRequest {
-  readonly deckId: string;
+  readonly deckId?: string;
+  readonly filteredDeckId?: string;
   readonly cardId: string;
   readonly action: StudyCardActionKind;
   readonly setDueDate?: {
@@ -1144,7 +1233,8 @@ export interface StudyCardActionData {
 }
 
 export interface UndoStudyActionRequest {
-  readonly deckId: string;
+  readonly deckId?: string;
+  readonly filteredDeckId?: string;
   readonly entry: StudyUndoEntry;
   readonly studyEarly?: boolean;
   readonly operationId?: string;
@@ -1240,6 +1330,45 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     userId: string,
     input: UnburyDeckRequest,
   ): CollectionMutationResult<{ readonly unburiedCardIds: readonly string[] }>;
+  previewFilteredDeck(
+    userId: string,
+    input: PreviewFilteredDeckRequest,
+  ): CollectionQueryResult<FilteredDeckMatchPreviewData>;
+  createFilteredDeck(
+    userId: string,
+    input: CreateFilteredDeckRequest,
+  ): CollectionMutationResult<{
+    readonly filteredDeckId: string;
+    readonly pulledCount: number;
+  }>;
+  updateFilteredDeck(
+    userId: string,
+    input: UpdateFilteredDeckRequest,
+  ): CollectionMutationResult<{
+    readonly filteredDeckId: string;
+    readonly pulledCount: number;
+  }>;
+  rebuildFilteredDeck(
+    userId: string,
+    input: RebuildFilteredDeckRequest,
+  ): CollectionMutationResult<{
+    readonly filteredDeckId: string;
+    readonly pulledCount: number;
+  }>;
+  emptyFilteredDeck(
+    userId: string,
+    input: EmptyFilteredDeckRequest,
+  ): CollectionMutationResult<{
+    readonly filteredDeckId: string;
+    readonly returnedCount: number;
+  }>;
+  deleteFilteredDeck(
+    userId: string,
+    input: DeleteFilteredDeckRequest,
+  ): CollectionMutationResult<{
+    readonly filteredDeckId: string;
+    readonly returnedCount: number;
+  }>;
   createDeckPreset(
     userId: string,
     input: CreateDeckPresetRequest,
@@ -1451,6 +1580,41 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
     error: "Instance not ready",
   }),
   unburyDeck: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  previewFilteredDeck: () => ({
+    ok: false,
+    status: 503,
+    error: "Instance not ready",
+  }),
+  createFilteredDeck: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  updateFilteredDeck: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  rebuildFilteredDeck: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  emptyFilteredDeck: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  deleteFilteredDeck: () => ({
     ok: false,
     status: 503,
     code: "INVARIANT_VIOLATION",

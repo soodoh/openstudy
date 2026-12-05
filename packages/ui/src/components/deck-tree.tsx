@@ -65,6 +65,7 @@ export interface DeckTreeProps {
   readonly onDismissStatus?: () => void;
   readonly onSelectDeck?: (deckId: string) => void;
   readonly onOpenDeckOverview?: (deckId: string) => void;
+  readonly onOpenCustomStudy?: (deckId: string) => void;
   readonly onAddNote?: (deckId?: string) => void;
   readonly onCreateDeck?: (input: {
     readonly name: string;
@@ -116,6 +117,7 @@ export function DeckTree({
   onDismissStatus,
   onSelectDeck,
   onOpenDeckOverview,
+  onOpenCustomStudy,
   onAddNote,
   onCreateDeck,
   onRenameDeck,
@@ -794,6 +796,20 @@ export function DeckTree({
                           className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           Deck Overview
+                        </button>
+                      ) : null}
+                      {onOpenCustomStudy ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid={`deck-menu-custom-study-${deck.id}`}
+                          onClick={() => {
+                            setOpenMenuDeckId(null);
+                            onOpenCustomStudy(deck.id);
+                          }}
+                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          Custom Study
                         </button>
                       ) : null}
                       {onAddNote ? (

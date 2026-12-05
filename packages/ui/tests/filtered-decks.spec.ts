@@ -1,0 +1,98 @@
+import { expect, test } from "@playwright/test";
+
+test.describe("Filtered Decks, Builder Dialog, Custom Study & Cram Active Review (#56)", () => {
+  test("creates a 2-filter Cram Filtered Deck with inline diagnostics & live preview, then empties, rebuilds, and deletes", async ({
+    mount,
+  }) => {
+    const component = await mount("components/filtered-decks/FilteredDecksLifecycleStory");
+
+    await expect(component.getByTestId("filtered-decks-section")).toBeVisible();
+    await expect(component.getByTestId("filtered-deck-mode-badge-fd-1")).toHaveText("Reschedule");
+
+    // Empty and Rebuild inline actions
+    await component.getByTestId("filtered-deck-empty-fd-1").click();
+    await expect(component.getByTestId("filtered-deck-remaining-fd-1")).toHaveText("0 Cards");
+    await component.getByTestId("filtered-deck-rebuild-fd-1").click();
+    await expect(component.getByTestId("filtered-deck-remaining-fd-1")).toHaveText("7 Cards");
+
+    // Open New Filtered Deck builder
+    await component.getByTestId("new-filtered-deck-button").click();
+    const dialog = component.getByTestId("filtered-deck-builder-dialog");
+    await expect(dialog).toBeVisible();
+
+    await dialog.getByTestId("filtered-deck-name-input").fill("Bio Cram Two-Filter");
+    // Invalid token triggers inline diagnostic and disables submit
+    await dialog.getByTestId("filtered-deck-filter-0-search").fill("flag:1");
+    await expect(dialog.getByTestId("filtered-deck-filter-0-diagnostics")).toContainText("flag:1");
+    await expect(dialog.getByTestId("filtered-deck-submit")).toBeDisabled();
+
+    // Fix filter 1, add filter 2, verify live preview total updates
+    await dialog.getByTestId("filtered-deck-filter-0-search").fill("deck:Science::Biology is:due");
+    await dialog.getByTestId("filtered-deck-toggle-filter-2").click();
+    await dialog.getByTestId("filtered-deck-filter-1-search").fill("tag:exam");
+    await expect(dialog.getByTestId("filtered-deck-preview-total")).toContainText("13 Cards");
+
+    // Switch to Cram mode and customize repeat delays
+    await dialog.getByTestId("filtered-deck-mode-cram").click();
+    await expect(dialog.getByTestId("filtered-deck-cram-delays")).toBeVisible();
+    await dialog.getByTestId("filtered-deck-cram-again").fill("2");
+    await dialog.getByTestId("filtered-deck-submit").click();
+
+    await expect(dialog).toHaveCount(0);
+    await expect(component.getByTestId("story-last-action")).toHaveText("create:fd-2:cram:2");
+    await expect(component.getByTestId("filtered-deck-mode-badge-fd-2")).toHaveText("Cram");
+
+    // Delete with confirmation
+    await component.getByTestId("filtered-deck-delete-fd-2").click();
+    await component.getByTestId("confirm-delete-filtered-deck-button").click();
+    await expect(component.getByTestId("filtered-deck-row-fd-2")).toHaveCount(0);
+  });
+
+  test("Custom Study dialog supports increasing today's limits and rebuilding/creating Filtered Decks for presets 2-5", async ({
+    mount,
+  }) => {
+    const component = await mount("components/filtered-decks/CustomStudyPresetsStory");
+
+    // Preset 1: Increase today's limits
+    await component.getByTestId("custom-study-extra-new").fill("15");
+    await component.getByTestId("custom-study-extra-reviews").fill("30");
+    await component.getByTestId("custom-study-submit").click();
+    await expect(component.getByTestId("custom-study-story-result")).toHaveText(
+      "limits:d-bio:35:130",
+    );
+
+    // Re-open and test Preset 3 (Review ahead) -> detects matching existing Filtered Deck to rebuild
+    await component.getByRole("button", { name: "Open Custom Study" }).click();
+    await component.getByTestId("custom-study-preset-review_ahead").click();
+    await component.getByTestId("custom-study-days").fill("3");
+    await expect(component.getByTestId("custom-study-preview-count")).toContainText("9 Cards");
+    await component.getByTestId("custom-study-submit").click();
+    await expect(component.getByTestId("custom-study-story-result")).toHaveText(
+      "fd:fd-existing:reschedule:deck:Science::Biology prop:due<=3",
+    );
+
+    // Re-open and test Preset 5 (Study by state or Tag) creating a new Filtered Deck
+    await component.getByRole("button", { name: "Open Custom Study" }).click();
+    await component.getByTestId("custom-study-preset-study_by_state_or_tag").click();
+    await component.getByTestId("custom-study-tag-include-exam").click();
+    await component.getByTestId("custom-study-tag-exclude-leech").click();
+    await component.getByTestId("custom-study-target-filtered-deck").selectOption("__new__");
+    await component.getByTestId("custom-study-submit").click();
+    await expect(component.getByTestId("custom-study-story-result")).toHaveText(
+      "fd:new:reschedule:deck:Science::Biology is:due tag:exam -tag:leech",
+    );
+  });
+
+  test("Active Review renders Filtered · Cram pill and Easy -> Exit rating button", async ({
+    mount,
+  }) => {
+    const component = await mount("components/filtered-decks/FilteredCramActiveReviewStory");
+
+    await expect(component.getByTestId("study-filtered-mode-pill")).toHaveText("Filtered · Cram");
+    await component.getByRole("button", { name: "Show Answer" }).click();
+    await expect(component.getByTestId("rate-interval-1")).toHaveText("2m");
+    await expect(component.getByTestId("rate-interval-2")).toHaveText("6m");
+    await expect(component.getByTestId("rate-interval-3")).toHaveText("12m");
+    await expect(component.getByTestId("rate-interval-4")).toHaveText("Exit");
+  });
+});

@@ -1,7 +1,12 @@
-export type LastActiveStudyTarget = {
-  readonly kind: "deck";
-  readonly deckId: string;
-};
+export type LastActiveStudyTarget =
+  | {
+      readonly kind: "deck";
+      readonly deckId: string;
+    }
+  | {
+      readonly kind: "filtered_deck";
+      readonly filteredDeckId: string;
+    };
 
 export const LAST_ACTIVE_STUDY_COOKIE = "openstudy_last_study";
 const STORAGE_KEY_PREFIX = "openstudy:last-active-study:";
@@ -19,6 +24,9 @@ function isValidLastActiveStudyTarget(value: unknown): value is LastActiveStudyT
   const record = value as Record<string, unknown>;
   if (record.kind === "deck") {
     return typeof record.deckId === "string" && record.deckId.trim().length > 0;
+  }
+  if (record.kind === "filtered_deck") {
+    return typeof record.filteredDeckId === "string" && record.filteredDeckId.trim().length > 0;
   }
   return false;
 }

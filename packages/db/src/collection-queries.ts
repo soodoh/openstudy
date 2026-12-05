@@ -32,6 +32,7 @@ import {
   type DeckCountReviewInput,
   type DeckRollupCounts,
 } from "./deck-counts";
+import { type FilteredDeckSummary, listFilteredDeckSummaries } from "./filtered-deck-queries";
 import {
   mapCardRow,
   mapCardSchedulingRow,
@@ -102,6 +103,7 @@ export interface CollectionOverview {
   readonly defaultDeckId: string;
   readonly presets: readonly DeckPreset[];
   readonly decks: readonly DeckSummaryWithCounts[];
+  readonly filteredDecks: readonly FilteredDeckSummary[];
   readonly upcomingExamDeadlines: readonly UpcomingExamDeadlineSummary[];
   readonly noteTypes: readonly NoteType[];
   readonly tags: readonly string[];
@@ -414,6 +416,7 @@ export function getCollectionOverview(
 
   const defaultPresetId = presets.find((p) => p.isDefault)?.id ?? presets[0]?.id ?? "";
   const defaultDeckId = activeDecks.find((d) => d.isDefault)?.id ?? activeDecks[0]?.id ?? "";
+  const filteredDeckSummaries = listFilteredDeckSummaries(connection, collectionId, now);
 
   return {
     collection,
@@ -422,6 +425,7 @@ export function getCollectionOverview(
     defaultDeckId,
     presets,
     decks: flatDecks,
+    filteredDecks: filteredDeckSummaries,
     upcomingExamDeadlines,
     noteTypes: hydratedNoteTypes,
     tags: tagRows.map((t) => t.name),

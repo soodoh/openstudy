@@ -13,6 +13,7 @@ export interface BrowserSearchBarProps {
   readonly diagnostics: readonly SearchDiagnostic[];
   readonly inputRef?: RefObject<HTMLInputElement | null>;
   readonly onQueryChange: (nextQuery: string) => void;
+  readonly onSaveAsFilteredDeck?: (query: string) => void;
 }
 
 interface HighlightSegment {
@@ -71,6 +72,7 @@ export function BrowserSearchBar({
   diagnostics,
   inputRef,
   onQueryChange,
+  onSaveAsFilteredDeck,
 }: BrowserSearchBarProps) {
   const hasErrors = diagnostics.length > 0;
   const highlightedSegments = useMemo(
@@ -80,35 +82,48 @@ export function BrowserSearchBar({
 
   return (
     <div className="space-y-2 border-b border-border bg-card/40 px-3 py-2.5 sm:px-4">
-      {/* Raw query input */}
-      <div className="relative flex items-center">
-        <BrowserIcon className="pointer-events-none absolute left-3 h-4 w-4 text-muted-foreground" />
-        <input
-          ref={inputRef}
-          type="search"
-          aria-label="Search Collection"
-          aria-invalid={hasErrors ? "true" : "false"}
-          aria-describedby={hasErrors ? "browser-search-diagnostics" : undefined}
-          data-testid="browser-search-input"
-          value={query}
-          onChange={(event) => onQueryChange(event.target.value)}
-          placeholder="Search Cards & Notes (e.g. deck:Biology tag:exam is:due -is:suspended mito)"
-          className={cn(
-            "min-h-11 w-full rounded-lg border bg-background py-2 pl-9 pr-10 font-mono text-sm text-foreground shadow-xs transition-colors placeholder:font-sans placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2",
-            hasErrors
-              ? "border-destructive focus-visible:ring-destructive/40"
-              : "border-input focus-visible:ring-ring",
-          )}
-        />
-        {query.length > 0 ? (
+      {/* Raw query input + optional Save search as Filtered Deck */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="relative flex flex-1 items-center">
+          <BrowserIcon className="pointer-events-none absolute left-3 h-4 w-4 text-muted-foreground" />
+          <input
+            ref={inputRef}
+            type="search"
+            aria-label="Search Collection"
+            aria-invalid={hasErrors ? "true" : "false"}
+            aria-describedby={hasErrors ? "browser-search-diagnostics" : undefined}
+            data-testid="browser-search-input"
+            value={query}
+            onChange={(event) => onQueryChange(event.target.value)}
+            placeholder="Search Cards & Notes (e.g. deck:Biology tag:exam is:due -is:suspended mito)"
+            className={cn(
+              "min-h-11 w-full rounded-lg border bg-background py-2 pl-9 pr-10 font-mono text-sm text-foreground shadow-xs transition-colors placeholder:font-sans placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2",
+              hasErrors
+                ? "border-destructive focus-visible:ring-destructive/40"
+                : "border-input focus-visible:ring-ring",
+            )}
+          />
+          {query.length > 0 ? (
+            <button
+              type="button"
+              aria-label="Clear search query"
+              data-testid="browser-search-clear"
+              onClick={() => onQueryChange("")}
+              className="absolute right-1.5 inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+            >
+              <XIcon className="h-4 w-4" />
+            </button>
+          ) : null}
+        </div>
+        {onSaveAsFilteredDeck ? (
           <button
             type="button"
-            aria-label="Clear search query"
-            data-testid="browser-search-clear"
-            onClick={() => onQueryChange("")}
-            className="absolute right-1.5 inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+            disabled={hasErrors}
+            data-testid="browser-save-filtered-deck"
+            onClick={() => onSaveAsFilteredDeck(query)}
+            className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-input bg-background px-3 py-2 text-xs font-semibold text-foreground shadow-xs transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
           >
-            <XIcon className="h-4 w-4" />
+            Save search as Filtered Deck
           </button>
         ) : null}
       </div>

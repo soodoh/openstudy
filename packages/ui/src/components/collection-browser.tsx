@@ -65,6 +65,7 @@ export function CollectionBrowser({
   onQueryChange,
   onSortChange,
   onPreferencesChange,
+  onSaveAsFilteredDeck,
   inspector,
   bulkActions,
   initialInspectorPosition,
@@ -583,6 +584,7 @@ export function CollectionBrowser({
               diagnostics={diagnostics}
               inputRef={searchInputRef}
               onQueryChange={onQueryChange}
+              onSaveAsFilteredDeck={onSaveAsFilteredDeck}
             />
 
             {bulkActions ? (

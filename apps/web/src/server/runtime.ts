@@ -48,6 +48,14 @@ import {
   updateCollectionDeckSettings,
 } from "./deck-preset-service";
 import {
+  createCollectionFilteredDeck,
+  deleteCollectionFilteredDeck,
+  emptyCollectionFilteredDeck,
+  previewCollectionFilteredDeck,
+  rebuildCollectionFilteredDeck,
+  updateCollectionFilteredDeck,
+} from "./filtered-deck-service";
+import {
   deleteCollectionMediaAsset,
   serveSignedMediaAsset,
   signCollectionMediaAssets,
@@ -74,6 +82,7 @@ import {
   type CollectionQueryResult,
   type CreateDeckPresetRequest,
   type CreateDeckRequest,
+  type CreateFilteredDeckRequest,
   type CreateInvitationInput,
   type CreateInvitationResult,
   type CreateNoteTypeRequest,
@@ -81,9 +90,12 @@ import {
   type CreateStandardNoteRequest,
   type DeckPresetReschedulePreviewData,
   type DeleteDeckPresetRequest,
+  type DeleteFilteredDeckRequest,
   type DeleteMediaAssetRequest,
   type DeleteNoteTypeRequest,
+  type EmptyFilteredDeckRequest,
   type EmptyTrashRequest,
+  type FilteredDeckMatchPreviewData,
   type GetStudySessionOptions,
   type InstanceRuntimeHandle,
   type InvitationPreview,
@@ -92,11 +104,13 @@ import {
   type NoteDuplicateCheckResult,
   type NoteTypesOverviewData,
   type PreviewDeckPresetRescheduleRequest,
+  type PreviewFilteredDeckRequest,
   type PurgeTrashItemsRequest,
   type QueryCollectionBrowserRequest,
   type RateStudyCardData,
   type RateStudyCardRequest,
   type ReadinessResult,
+  type RebuildFilteredDeckRequest,
   type RedeemInvitationInput,
   type RenameDeckRequest,
   type RescheduleDeckPresetCardsRequest,
@@ -124,6 +138,7 @@ import {
   type UpdateCollectionPreferencesRequest,
   type UpdateDeckPresetRequest,
   type UpdateDeckSettingsRequest,
+  type UpdateFilteredDeckRequest,
   type UpdateNoteRequest,
   type UpdateNoteTypeRequest,
   type UploadMediaAssetData,
@@ -584,6 +599,106 @@ export function createInstanceRuntime(
         };
       }
       return restoreCollectionDeck(state.database, userId, input);
+    },
+
+    previewFilteredDeck(
+      userId: string,
+      input: PreviewFilteredDeckRequest,
+    ): CollectionQueryResult<FilteredDeckMatchPreviewData> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return previewCollectionFilteredDeck(state.database, userId, input);
+    },
+
+    createFilteredDeck(
+      userId: string,
+      input: CreateFilteredDeckRequest,
+    ): CollectionMutationResult<{
+      readonly filteredDeckId: string;
+      readonly pulledCount: number;
+    }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return createCollectionFilteredDeck(state.database, userId, input);
+    },
+
+    updateFilteredDeck(
+      userId: string,
+      input: UpdateFilteredDeckRequest,
+    ): CollectionMutationResult<{
+      readonly filteredDeckId: string;
+      readonly pulledCount: number;
+    }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return updateCollectionFilteredDeck(state.database, userId, input);
+    },
+
+    rebuildFilteredDeck(
+      userId: string,
+      input: RebuildFilteredDeckRequest,
+    ): CollectionMutationResult<{
+      readonly filteredDeckId: string;
+      readonly pulledCount: number;
+    }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return rebuildCollectionFilteredDeck(state.database, userId, input);
+    },
+
+    emptyFilteredDeck(
+      userId: string,
+      input: EmptyFilteredDeckRequest,
+    ): CollectionMutationResult<{
+      readonly filteredDeckId: string;
+      readonly returnedCount: number;
+    }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return emptyCollectionFilteredDeck(state.database, userId, input);
+    },
+
+    deleteFilteredDeck(
+      userId: string,
+      input: DeleteFilteredDeckRequest,
+    ): CollectionMutationResult<{
+      readonly filteredDeckId: string;
+      readonly returnedCount: number;
+    }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return deleteCollectionFilteredDeck(state.database, userId, input);
     },
 
     getNoteDetail(userId: string, noteId: string): CollectionQueryResult<NoteDetailData> {

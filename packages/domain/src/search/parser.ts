@@ -1,3 +1,4 @@
+import type { ReviewRating } from "../models";
 import {
   type ParsedSearchQuery,
   SEARCH_HAS_MEDIA_KINDS,
@@ -476,18 +477,40 @@ function parseTermToPredicate(
     }
 
     case "rated": {
-      const days = parsePositiveIntegerDays(unquoteValue(rest));
-      if (days === null) {
+      const cleaned = unquoteValue(rest).trim();
+      const colonIdx = cleaned.indexOf(":");
+      if (colonIdx === -1) {
+        const days = parsePositiveIntegerDays(cleaned);
+        if (days === null) {
+          pushDiag(
+            diagnostics,
+            "INVALID_DAYS_VALUE",
+            'Expected a positive whole number of Study Days after "rated:" (e.g. rated:1 or rated:1:1).',
+            span,
+            raw,
+          );
+          return null;
+        }
+        return { type: "rated", days };
+      }
+      const daysPart = cleaned.slice(0, colonIdx);
+      const ratingPart = cleaned.slice(colonIdx + 1);
+      const days = parsePositiveIntegerDays(daysPart);
+      if (days === null || !/^[1-4]$/.test(ratingPart)) {
         pushDiag(
           diagnostics,
           "INVALID_DAYS_VALUE",
-          'Expected a positive whole number of Study Days after "rated:" (e.g. rated:1).',
+          "Expected rated:<days> or rated:<days>:<1|2|3|4> (e.g. rated:1 or rated:3:1).",
           span,
           raw,
         );
         return null;
       }
-      return { type: "rated", days };
+      return {
+        type: "rated",
+        days,
+        rating: Number(ratingPart) as ReviewRating,
+      };
     }
 
     default:

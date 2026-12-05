@@ -17,6 +17,7 @@ export {
   SEARCH_PROP_NAMES,
   type SearchableCardDocument,
   type SearchableMediaFlags,
+  type SearchableRatedEvent,
   type SearchComparisonOp,
   type SearchDiagnostic,
   type SearchDiagnosticCode,

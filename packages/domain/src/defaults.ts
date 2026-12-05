@@ -8,6 +8,8 @@ import type {
   CollectionUiPreferences,
   DeckPresetConfig,
   EasyDaysWeights,
+  FilteredDeckCramDelays,
+  FilteredDeckSortOrder,
   NoteFieldKind,
   StandardBuiltInNoteTypeKind,
 } from "./models";
@@ -83,6 +85,26 @@ export const DEFAULT_BROWSER_PREFERENCES: BrowserPreferences = Object.freeze({
 
 export const DEFAULT_COLLECTION_UI_PREFERENCES: CollectionUiPreferences = Object.freeze({
   browser: DEFAULT_BROWSER_PREFERENCES,
+});
+
+export const FILTERED_DECK_SORT_ORDERS: readonly FilteredDeckSortOrder[] = Object.freeze([
+  "order_due",
+  "oldest_seen_first",
+  "random",
+  "increasing_intervals",
+  "decreasing_intervals",
+  "most_lapses",
+  "order_added",
+  "latest_added_first",
+  "relative_overdueness",
+]);
+
+export const DEFAULT_FILTERED_DECK_LIMIT = 100;
+export const DEFAULT_FILTERED_DECK_ORDER: FilteredDeckSortOrder = "order_due";
+export const DEFAULT_FILTERED_DECK_CRAM_DELAYS: FilteredDeckCramDelays = Object.freeze({
+  againMinutes: 1,
+  hardMinutes: 6,
+  goodMinutes: 10,
 });
 
 const CARD_COL_SET = new Set<string>(BROWSER_CARD_COLUMN_KEYS);

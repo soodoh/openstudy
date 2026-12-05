@@ -10,6 +10,7 @@ import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { collectionPresetCommandHandlers } from "./commands/collection-presets";
 import { deckCommandHandlers } from "./commands/decks";
+import { filteredDeckCommandHandlers } from "./commands/filtered-decks";
 import { mediaCommandHandlers } from "./commands/media";
 import { noteTypeCommandHandlers } from "./commands/note-types";
 import { noteCommandHandlers } from "./commands/notes";
@@ -31,6 +32,7 @@ export interface ExecuteCommandOptions {
 const COMMAND_HANDLERS: CommandHandlerMap = {
   ...collectionPresetCommandHandlers,
   ...deckCommandHandlers,
+  ...filteredDeckCommandHandlers,
   ...mediaCommandHandlers,
   ...noteTypeCommandHandlers,
   ...noteCommandHandlers,

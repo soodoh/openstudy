@@ -13,7 +13,12 @@ import {
   RATING_LABELS,
   type SchedulingState,
 } from "@openstudy/domain";
-import { buryCard, scheduleReview, suspendCard } from "@openstudy/scheduler";
+import {
+  buryCard,
+  scheduleFilteredDeckReview,
+  scheduleReview,
+  suspendCard,
+} from "@openstudy/scheduler";
 import { resolveMutationCollectionId } from "../collection-access";
 import { mapCommandFailure } from "../route-helpers";
 import type {
@@ -105,7 +110,30 @@ export async function rateStudyCard(
     };
   }
 
-  if (detail.card.scheduling.filteredDeckId !== null) {
+  const activeFilteredDeck = input.filteredDeckId
+    ? (snapshot.filteredDecks.find((fd) => fd.id === input.filteredDeckId) ?? null)
+    : null;
+
+  if (input.filteredDeckId) {
+    if (!activeFilteredDeck) {
+      return {
+        ok: false,
+        status: 404,
+        code: "ENTITY_NOT_FOUND",
+        error: `Filtered Deck "${input.filteredDeckId}" not found.`,
+        currentRevision: snapshot.collection.revision,
+      };
+    }
+    if (detail.card.scheduling.filteredDeckId !== activeFilteredDeck.id) {
+      return {
+        ok: false,
+        status: 409,
+        code: "INVARIANT_VIOLATION",
+        error: "Card is not currently in this Filtered Deck.",
+        currentRevision: snapshot.collection.revision,
+      };
+    }
+  } else if (detail.card.scheduling.filteredDeckId !== null) {
     return {
       ok: false,
       status: 409,
@@ -116,14 +144,24 @@ export async function rateStudyCard(
   }
 
   const scheduleCtx = buildScheduleContextForCard(snapshot, detail.card, now);
-  const scheduled = scheduleReview({
-    card: detail.card,
-    rating: input.rating,
-    durationMs: input.durationMs,
-    context: scheduleCtx,
-    siblings: detail.siblings,
-    noteTags: detail.note.tags,
-  });
+  const scheduled = activeFilteredDeck
+    ? scheduleFilteredDeckReview({
+        filteredDeck: activeFilteredDeck,
+        card: detail.card,
+        rating: input.rating,
+        durationMs: input.durationMs,
+        context: scheduleCtx,
+        siblings: detail.siblings,
+        noteTags: detail.note.tags,
+      })
+    : scheduleReview({
+        card: detail.card,
+        rating: input.rating,
+        durationMs: input.durationMs,
+        context: scheduleCtx,
+        siblings: detail.siblings,
+        noteTags: detail.note.tags,
+      });
 
   const reviewId = randomUUID();
   const operationId = input.operationId?.trim() || randomUUID();
@@ -187,7 +225,8 @@ export async function rateStudyCard(
     database,
     userId,
     {
-      deckId: input.deckId,
+      deckId: input.filteredDeckId ? undefined : input.deckId,
+      filteredDeckId: input.filteredDeckId,
       studyEarly: input.studyEarly,
       now,
     },
@@ -318,7 +357,8 @@ export async function applyStudyCardAction(
       database,
       userId,
       {
-        deckId: input.deckId,
+        deckId: input.filteredDeckId ? undefined : input.deckId,
+        filteredDeckId: input.filteredDeckId,
         studyEarly: input.studyEarly,
         now,
       },
@@ -391,7 +431,8 @@ export async function applyStudyCardAction(
       database,
       userId,
       {
-        deckId: input.deckId,
+        deckId: input.filteredDeckId ? undefined : input.deckId,
+        filteredDeckId: input.filteredDeckId,
         studyEarly: input.studyEarly,
         now,
       },
@@ -456,7 +497,8 @@ export async function applyStudyCardAction(
       database,
       userId,
       {
-        deckId: input.deckId,
+        deckId: input.filteredDeckId ? undefined : input.deckId,
+        filteredDeckId: input.filteredDeckId,
         studyEarly: input.studyEarly,
         now,
       },
@@ -548,7 +590,8 @@ export async function applyStudyCardAction(
     database,
     userId,
     {
-      deckId: input.deckId,
+      deckId: input.filteredDeckId ? undefined : input.deckId,
+      filteredDeckId: input.filteredDeckId,
       studyEarly: input.studyEarly,
       now,
     },
@@ -685,7 +728,8 @@ export async function undoStudyAction(
     database,
     userId,
     {
-      deckId: input.deckId,
+      deckId: input.filteredDeckId ? undefined : input.deckId,
+      filteredDeckId: input.filteredDeckId,
       studyEarly: input.studyEarly,
       preferredCardId: restoredCardId ?? undefined,
       now,

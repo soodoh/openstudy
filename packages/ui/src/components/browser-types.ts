@@ -288,6 +288,7 @@ export interface CollectionBrowserProps {
     sortDirection: BrowserSortDirection,
   ) => void;
   readonly onPreferencesChange: (patch: BrowserPreferencesPatch) => void;
+  readonly onSaveAsFilteredDeck?: (query: string) => void;
   readonly inspector: BrowserInspectorCallbacks;
   readonly bulkActions?: BrowserBulkActionCallbacks;
   readonly initialInspectorPosition?: BrowserInspectorPosition;

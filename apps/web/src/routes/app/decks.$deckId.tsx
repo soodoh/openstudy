@@ -1,8 +1,9 @@
 import type { ExamDeadline } from "@openstudy/domain";
-import { DeckOverviewScreen } from "@openstudy/ui";
+import { Button, DeckOverviewScreen } from "@openstudy/ui";
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import { useCollection } from "../../components/collection-context";
+import { CustomStudyLauncher } from "../../components/custom-study-launcher";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import { createOperationId } from "../../lib/operation-id";
 import { getCollectionOverviewFn } from "../../server/collection-fns";
@@ -35,6 +36,7 @@ function DeckOverviewPage() {
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [customStudyOpen, setCustomStudyOpen] = useState(false);
 
   useEffect(() => {
     setOverview(loaderData.overview);
@@ -230,21 +232,42 @@ function DeckOverviewPage() {
   }
 
   return (
-    <DeckOverviewScreen
-      deck={deck}
-      preset={preset}
-      currentStudyDay={activeOverview.studyDay}
-      busy={busy}
-      statusMessage={statusMessage}
-      errorMessage={errorMessage}
-      onDismissStatus={() => setStatusMessage(null)}
-      onStudyNow={handleStudyNow}
-      onBackToDecks={handleBackToDecks}
-      onAddNote={() => openAddNote({ deckId: deck.id })}
-      onUnburySubtree={handleUnburySubtree}
-      onSaveTodayLimits={handleSaveTodayLimits}
-      onClearTodayLimits={handleClearTodayLimits}
-      onSaveExamDeadline={handleSaveExamDeadline}
-    />
+    <>
+      <DeckOverviewScreen
+        deck={deck}
+        preset={preset}
+        currentStudyDay={activeOverview.studyDay}
+        busy={busy}
+        statusMessage={statusMessage}
+        errorMessage={errorMessage}
+        customStudySlot={
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            data-testid="open-custom-study-button"
+            onClick={() => setCustomStudyOpen(true)}
+            className="min-h-11"
+          >
+            Custom Study
+          </Button>
+        }
+        onDismissStatus={() => setStatusMessage(null)}
+        onStudyNow={handleStudyNow}
+        onBackToDecks={handleBackToDecks}
+        onAddNote={() => openAddNote({ deckId: deck.id })}
+        onUnburySubtree={handleUnburySubtree}
+        onSaveTodayLimits={handleSaveTodayLimits}
+        onClearTodayLimits={handleClearTodayLimits}
+        onSaveExamDeadline={handleSaveExamDeadline}
+      />
+
+      <CustomStudyLauncher
+        open={customStudyOpen}
+        overview={activeOverview}
+        initialDeckId={deck.id}
+        onClose={() => setCustomStudyOpen(false)}
+      />
+    </>
   );
 }

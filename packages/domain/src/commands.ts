@@ -7,6 +7,8 @@ import type {
   CollectionUiPreferencesPatch,
   DeckOverrides,
   DeckPresetConfig,
+  FilteredDeckCramDelays,
+  FilteredDeckFilter,
   NoteFieldDefinition,
   NoteTypeKind,
   RescheduleMode,
@@ -140,6 +142,46 @@ export type DomainCommand =
     }
   | {
       readonly type: "deck.restore";
+      readonly payload: {
+        readonly id: string;
+      };
+    }
+  | {
+      readonly type: "filtered_deck.create";
+      readonly payload: {
+        readonly id: string;
+        readonly name: string;
+        readonly filters: readonly FilteredDeckFilter[];
+        readonly reschedule: boolean;
+        readonly cramDelays?: FilteredDeckCramDelays;
+        readonly buildNow?: boolean;
+      };
+    }
+  | {
+      readonly type: "filtered_deck.update";
+      readonly payload: {
+        readonly id: string;
+        readonly name?: string;
+        readonly filters?: readonly FilteredDeckFilter[];
+        readonly reschedule?: boolean;
+        readonly cramDelays?: FilteredDeckCramDelays;
+        readonly rebuildNow?: boolean;
+      };
+    }
+  | {
+      readonly type: "filtered_deck.build";
+      readonly payload: {
+        readonly id: string;
+      };
+    }
+  | {
+      readonly type: "filtered_deck.empty";
+      readonly payload: {
+        readonly id: string;
+      };
+    }
+  | {
+      readonly type: "filtered_deck.delete";
       readonly payload: {
         readonly id: string;
       };

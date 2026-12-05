@@ -1,3 +1,4 @@
+import { RATING_LABELS } from "../models";
 import { parseSearchQuery } from "./parser";
 import type { SearchExpr, SearchFilterChip, SearchIsState, SearchPredicate } from "./types";
 
@@ -55,7 +56,9 @@ export function serializeSearchPredicate(predicate: SearchPredicate, negated = f
     case "added":
       return `${prefix}added:${predicate.days}`;
     case "rated":
-      return `${prefix}rated:${predicate.days}`;
+      return predicate.rating !== undefined
+        ? `${prefix}rated:${predicate.days}:${predicate.rating}`
+        : `${prefix}rated:${predicate.days}`;
     default: {
       const exhaustive: never = predicate;
       return exhaustive;
@@ -89,7 +92,9 @@ export function formatSearchPredicateLabel(predicate: SearchPredicate, negated =
     case "added":
       return `${notPrefix}Added: ${predicate.days}d`;
     case "rated":
-      return `${notPrefix}Rated: ${predicate.days}d`;
+      return predicate.rating !== undefined
+        ? `${notPrefix}Rated ${RATING_LABELS[predicate.rating]}: ${predicate.days}d`
+        : `${notPrefix}Rated: ${predicate.days}d`;
     default: {
       const exhaustive: never = predicate;
       return exhaustive;

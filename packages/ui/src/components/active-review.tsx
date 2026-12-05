@@ -68,7 +68,7 @@ export interface ActiveReviewCardFront {
 export interface ActiveReviewRatingPreview {
   readonly rating: ReviewRating;
   readonly label: string;
-  readonly intervalKind: "intraday" | "interday";
+  readonly intervalKind: "intraday" | "interday" | "exit";
   readonly delayMs: number | null;
   readonly intervalDays: number | null;
   readonly dueAt: number | null;
@@ -102,6 +102,7 @@ export interface ActiveReviewToast {
 export interface ActiveReviewProps {
   readonly deckName: string;
   readonly deckPath: string;
+  readonly filteredDeckMode?: "reschedule" | "cram" | null;
   readonly studyDay?: StudyDay;
   readonly status: ActiveReviewStatus;
   readonly counts: ActiveReviewCounts;
@@ -200,6 +201,7 @@ function formatTimerClock(totalSeconds: number): string {
 export function ActiveReview({
   deckName,
   deckPath,
+  filteredDeckMode = null,
   studyDay,
   status,
   counts,
@@ -1068,6 +1070,19 @@ export function ActiveReview({
             >
               {deckPath}
             </h1>
+            {filteredDeckMode ? (
+              <span
+                data-testid="study-filtered-mode-pill"
+                className={cn(
+                  "inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                  filteredDeckMode === "reschedule"
+                    ? "bg-primary/15 text-primary"
+                    : "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+                )}
+              >
+                {filteredDeckMode === "reschedule" ? "Filtered · Reschedule" : "Filtered · Cram"}
+              </span>
+            ) : null}
           </div>
 
           {/* Right: Remaining counts, opt-in timer, Undo, and overflow menu */}

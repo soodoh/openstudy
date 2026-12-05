@@ -1,4 +1,4 @@
-import type { SchedulingState, StudyDay } from "../models";
+import type { ReviewRating, SchedulingState, StudyDay } from "../models";
 
 export interface SearchDiagnosticSpan {
   readonly start: number;
@@ -52,9 +52,16 @@ export type SearchHasMediaKind = "media" | "audio" | "image";
 
 export const SEARCH_HAS_MEDIA_KINDS: readonly SearchHasMediaKind[] = ["media", "audio", "image"];
 
-export type SearchPropName = "lapses" | "ivl" | "reps" | "d" | "s";
+export type SearchPropName = "lapses" | "ivl" | "reps" | "d" | "s" | "due";
 
-export const SEARCH_PROP_NAMES: readonly SearchPropName[] = ["lapses", "ivl", "reps", "d", "s"];
+export const SEARCH_PROP_NAMES: readonly SearchPropName[] = [
+  "lapses",
+  "ivl",
+  "reps",
+  "d",
+  "s",
+  "due",
+];
 
 export type SearchComparisonOp = "=" | "<" | "<=" | ">" | ">=";
 
@@ -75,7 +82,7 @@ export type SearchPredicate =
       readonly value: number;
     }
   | { readonly type: "added"; readonly days: number }
-  | { readonly type: "rated"; readonly days: number };
+  | { readonly type: "rated"; readonly days: number; readonly rating?: ReviewRating };
 
 export type SearchExpr =
   | {
@@ -136,6 +143,11 @@ export interface SearchableMediaFlags {
   readonly hasImage: boolean;
 }
 
+export interface SearchableRatedEvent {
+  readonly studyDay: StudyDay;
+  readonly rating: ReviewRating | null;
+}
+
 export interface SearchableCardDocument {
   readonly cardId: string;
   readonly noteId: string;
@@ -153,6 +165,7 @@ export interface SearchableCardDocument {
   readonly media: SearchableMediaFlags;
   readonly createdStudyDay: StudyDay;
   readonly ratedStudyDays: readonly StudyDay[];
+  readonly ratedEvents?: readonly SearchableRatedEvent[];
 }
 
 export interface SearchEvaluationContext {

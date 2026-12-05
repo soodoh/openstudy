@@ -15,14 +15,18 @@ import {
   type BrowserFindReplacePreviewResult,
   type BrowserNoteDetailSnapshot,
   type BrowserNoteTypeOption,
+  Button,
   type CardInfoDetails,
   CollectionBrowser,
+  FilteredDeckBuilderDialog,
+  type FilteredDeckBuilderSubmitPayload,
   type NoteEditorSubmitPayload,
   type NoteEditorSubmitResult,
 } from "@openstudy/ui";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCollection } from "../../components/collection-context";
+import { createFilteredDeckApi, previewFilteredDeckApi } from "../../lib/filtered-deck-client";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import {
   checkCollectionNoteDuplicateApi,
@@ -78,6 +82,12 @@ function BrowserPage() {
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const [savedFilteredDeckNotice, setSavedFilteredDeckNotice] = useState<{
+    readonly filteredDeckId: string;
+    readonly name: string;
+    readonly pulledCount: number;
+  } | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const firstRenderRef = useRef(true);
@@ -515,6 +525,40 @@ function BrowserPage() {
     [deckOptions, existingTags, handleLoadNoteDetail, handleLoadCardInfo, handleSaveNote],
   );
 
+  const handleCreateFilteredDeckFromBrowser = useCallback(
+    async (payload: FilteredDeckBuilderSubmitPayload) => {
+      const res = await createFilteredDeckApi({
+        name: payload.name,
+        filters: payload.filters,
+        reschedule: payload.reschedule,
+        cramDelays: payload.cramDelays,
+        buildNow: true,
+        baseRevision: overview?.collection.revision ?? null,
+      });
+      if (res.overview) {
+        setOverview(res.overview);
+      }
+      setSavedFilteredDeckNotice({
+        filteredDeckId: res.filteredDeckId,
+        name: payload.name,
+        pulledCount: res.pulledCount,
+      });
+      if (liveValid) {
+        void fetchBrowser({ mode, query, sortBy, sortDirection });
+      }
+    },
+    [
+      overview?.collection.revision,
+      setOverview,
+      liveValid,
+      fetchBrowser,
+      mode,
+      query,
+      sortBy,
+      sortDirection,
+    ],
+  );
+
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-3">
@@ -525,6 +569,43 @@ function BrowserPage() {
           </p>
         </div>
       </div>
+
+      {savedFilteredDeckNotice ? (
+        <div
+          role="status"
+          data-testid="browser-saved-filtered-deck-banner"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm"
+        >
+          <span>
+            Created Filtered Deck <strong>{savedFilteredDeckNotice.name}</strong> (
+            {savedFilteredDeckNotice.pulledCount}{" "}
+            {savedFilteredDeckNotice.pulledCount === 1 ? "Card" : "Cards"}).
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              data-testid="browser-study-saved-filtered-deck"
+              onClick={() =>
+                void navigate({
+                  to: "/app/study",
+                  search: { filteredDeckId: savedFilteredDeckNotice.filteredDeckId },
+                })
+              }
+            >
+              Study now
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setSavedFilteredDeckNotice(null)}
+            >
+              Dismiss
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       <CollectionBrowser
         mode={mode}
@@ -551,8 +632,18 @@ function BrowserPage() {
         onQueryChange={setQuery}
         onSortChange={handleSortChange}
         onPreferencesChange={persistBrowserPreferences}
+        onSaveAsFilteredDeck={() => setBuilderOpen(true)}
         inspector={inspectorCallbacks}
         bulkActions={bulkActionsCallbacks}
+      />
+
+      <FilteredDeckBuilderDialog
+        open={builderOpen}
+        mode="create"
+        initialSearch={query}
+        onPreview={previewFilteredDeckApi}
+        onSubmit={handleCreateFilteredDeckFromBrowser}
+        onClose={() => setBuilderOpen(false)}
       />
     </section>
   );

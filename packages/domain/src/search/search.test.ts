@@ -535,4 +535,36 @@ describe("@openstudy/domain structured search — evaluator", () => {
     expect(removeSearchFilterChip(explicitAnd, andChips[0]?.id ?? "")).toBe("is:due");
     expect(removeSearchFilterChip(explicitAnd, andChips[1]?.id ?? "")).toBe("deck:Science");
   });
+
+  test("evaluates prop:due and rated:N:rating for Review Ahead and Review Forgotten queries", () => {
+    const dueIn2Days = makeDoc({
+      scheduling: { state: "review", dueDay: "2026-07-12", scheduledDays: 5 },
+      ratedStudyDays: ["2026-07-09"],
+      ratedEvents: [{ studyDay: "2026-07-09", rating: 1 }],
+    });
+    const dueIn5Days = makeDoc({
+      scheduling: { state: "review", dueDay: "2026-07-15", scheduledDays: 10 },
+      ratedStudyDays: ["2026-07-09"],
+      ratedEvents: [{ studyDay: "2026-07-09", rating: 3 }],
+    });
+    const brandNew = makeDoc({
+      scheduling: { state: "new", dueDay: null, dueAt: null },
+      ratedStudyDays: [],
+      ratedEvents: [],
+    });
+
+    expect(evaluateSearchQuery("prop:due<=3", dueIn2Days, EVAL_CTX)).toBe(true);
+    expect(evaluateSearchQuery("prop:due<=3", dueIn5Days, EVAL_CTX)).toBe(false);
+    expect(evaluateSearchQuery("prop:due<=3", brandNew, EVAL_CTX)).toBe(false);
+    expect(evaluateSearchQuery("prop:due=2", dueIn2Days, EVAL_CTX)).toBe(true);
+
+    expect(evaluateSearchQuery("rated:2:1", dueIn2Days, EVAL_CTX)).toBe(true);
+    expect(evaluateSearchQuery("rated:2:1", dueIn5Days, EVAL_CTX)).toBe(false);
+    expect(evaluateSearchQuery("rated:2:3", dueIn5Days, EVAL_CTX)).toBe(true);
+    expect(evaluateSearchQuery("rated:1:1", dueIn2Days, EVAL_CTX)).toBe(false);
+
+    const invalidRated = parseSearchQuery("rated:2:5");
+    expect(invalidRated.diagnostics).toHaveLength(1);
+    expect(invalidRated.diagnostics[0]?.code).toBe("INVALID_DAYS_VALUE");
+  });
 });
