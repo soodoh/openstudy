@@ -443,6 +443,7 @@ export function updateCollectionPreferences(
     ...(input.unusedMediaGraceHours !== undefined
       ? { unusedMediaGraceHours: input.unusedMediaGraceHours }
       : {}),
+    ...(input.uiPreferences !== undefined ? { uiPreferences: input.uiPreferences } : {}),
   };
 
   const res = executeCollectionCommand(

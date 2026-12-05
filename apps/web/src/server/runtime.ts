@@ -13,6 +13,7 @@ import type { Collection, DomainCommandEnvelope, DomainCommandResult } from "@op
 import { listInstanceUsers, setInstanceUserDisabled, setInstanceUserRole } from "./admin-users";
 import { type AuthService, createAuthService } from "./auth";
 import { enforceAndRecordInstanceAuthLock } from "./auth-lock";
+import { queryUserCollectionBrowser } from "./browser-service";
 import {
   type CleanupTickSummary,
   type InstanceCleanupScheduler,
@@ -51,6 +52,7 @@ import {
   type AdminRevokeInvitationResult,
   type AuthPublicMetadata,
   type CheckNoteDuplicateRequest,
+  type CollectionBrowserData,
   type CollectionMutationResult,
   type CollectionOverviewData,
   type CollectionQueryResult,
@@ -71,6 +73,7 @@ import {
   type NoteDuplicateCheckResult,
   type NoteTypesOverviewData,
   type PurgeTrashItemsRequest,
+  type QueryCollectionBrowserRequest,
   type RateStudyCardData,
   type RateStudyCardRequest,
   type ReadinessResult,
@@ -586,6 +589,16 @@ export function createInstanceRuntime(
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return getUserCollectionTrash(state.database, userId, now);
+    },
+
+    queryCollectionBrowser(
+      userId: string,
+      input?: QueryCollectionBrowserRequest,
+    ): CollectionQueryResult<CollectionBrowserData> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return queryUserCollectionBrowser(state.database, userId, input);
     },
 
     restoreTrashItems(

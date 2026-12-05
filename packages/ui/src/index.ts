@@ -27,6 +27,39 @@ export {
   BluetoothKeepAwakeSwitch,
   type BluetoothKeepAwakeSwitchProps,
 } from "./components/bluetooth-keep-awake-switch";
+export {
+  BrowserFilterSidebar,
+  type BrowserFilterSidebarProps,
+} from "./components/browser-filter-sidebar";
+export {
+  BrowserInspector,
+  type BrowserInspectorProps,
+  type BrowserInspectorSelection,
+  type BrowserInspectorTab,
+} from "./components/browser-inspector";
+export {
+  BrowserResultsTable,
+  type BrowserResultsTableProps,
+} from "./components/browser-results-table";
+export {
+  BrowserSearchBar,
+  type BrowserSearchBarProps,
+} from "./components/browser-search-bar";
+export {
+  BROWSER_CARD_COLUMNS,
+  BROWSER_NOTE_COLUMNS,
+  BROWSER_QUICK_STATES,
+  type BrowserCardRowItem,
+  type BrowserColumnMetadata,
+  type BrowserDeckFacetItem,
+  type BrowserInspectorCallbacks,
+  type BrowserNoteDetailSnapshot,
+  type BrowserNoteRowItem,
+  type BrowserNoteTypeFacetItem,
+  type BrowserSidebarFacets,
+  type BrowserTagFacetItem,
+  type CollectionBrowserProps,
+} from "./components/browser-types";
 export { Button, type ButtonProps, buttonVariants } from "./components/button";
 export {
   type CardInfoDetails,
@@ -34,6 +67,10 @@ export {
   type CardInfoDialogProps,
   type CardInfoReviewRow,
 } from "./components/card-info-dialog";
+export {
+  CardSchedulingInfoPanel,
+  type CardSchedulingInfoPanelProps,
+} from "./components/card-scheduling-info-panel";
 export {
   CardStage,
   type CardStageAudioEvent,
@@ -49,6 +86,7 @@ export {
   CleanupSettingsCard,
   type CleanupSettingsCardProps,
 } from "./components/cleanup-settings-card";
+export { CollectionBrowser } from "./components/collection-browser";
 export {
   DeckTree,
   type DeckTreeItem,
@@ -206,3 +244,11 @@ export {
   writeStoredThemePreference,
 } from "./lib/theme";
 export { cn } from "./lib/utils";
+export {
+  computeVirtualWindow,
+  type UseVirtualListOptions,
+  type UseVirtualListResult,
+  useVirtualList,
+  type VirtualWindow,
+  type VirtualWindowInput,
+} from "./lib/virtual-list";
