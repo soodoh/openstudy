@@ -79,4 +79,25 @@ describe("card-sandbox protocol & security helpers", () => {
     expect(srcdoc).toContain("refreshMediaUrls");
     expect(srcdoc).toContain("applyMediaUrlReplacements");
   });
+
+  test("buildCardSandboxSrcdoc configures lazy MessageChannel Blob MathJax with strict \\(\\) / \\[\\] delimiters and blob revocation", () => {
+    const srcdoc = buildCardSandboxSrcdoc({
+      nonce: "nonce-math-1",
+      resolvedTheme: "light",
+    });
+
+    // Strict Anki delimiters only; no external CDN URLs
+    expect(srcdoc).toContain('inlineMath: [["\\\\(", "\\\\)"]]');
+    expect(srcdoc).toContain('displayMath: [["\\\\[", "\\\\]"]]');
+    expect(srcdoc).toContain("processEscapes: false");
+    expect(srcdoc).toContain("enableMenu: false");
+    expect(srcdoc).toContain("loadMathJax");
+    expect(srcdoc).toContain("URL.createObjectURL");
+    expect(srcdoc).toContain("URL.revokeObjectURL");
+    expect(srcdoc).toContain("typesetPromise");
+    expect(srcdoc).toContain("pagehide");
+    expect(srcdoc).toContain("mjx-container");
+    expect(srcdoc).not.toContain("cdn.jsdelivr.net");
+    expect(srcdoc).not.toContain("cdnjs.cloudflare.com");
+  });
 });

@@ -52,7 +52,27 @@ export function formatClozeCardDisplayName(templateName: string, ordinal: number
   return `${templateName} ${ordinal}`;
 }
 
-type MathDelimiter = "\\)" | "\\]" | null;
+type MathDelimiter = "\\)" | "\\]" | `\\end{${string}}` | null;
+
+const LATEX_BEGIN_ENV_PATTERN = /^\\begin\{([A-Za-z*]+)\}/;
+
+function matchLatexBeginEnvironment(
+  source: string,
+  index: number,
+): { endToken: `\\end{${string}}`; length: number } | null {
+  if (!source.startsWith("\\begin{", index)) {
+    return null;
+  }
+  const match = LATEX_BEGIN_ENV_PATTERN.exec(source.slice(index));
+  const envName = match?.[1];
+  if (!envName) {
+    return null;
+  }
+  return {
+    endToken: `\\end{${envName}}`,
+    length: match[0].length,
+  };
+}
 
 function matchClozeHeader(
   source: string,
@@ -154,12 +174,26 @@ function tryParseClozeSpan(
         i += 2;
         continue;
       }
+      if (mathDelimiter === null && nextChar === "b") {
+        const env = matchLatexBeginEnvironment(source, i);
+        if (env) {
+          mathDelimiter = env.endToken;
+          sawInnerMath = true;
+          i += env.length;
+          continue;
+        }
+      }
       if (
         (mathDelimiter === "\\)" && nextChar === ")") ||
         (mathDelimiter === "\\]" && nextChar === "]")
       ) {
         mathDelimiter = null;
         i += 2;
+        continue;
+      }
+      if (mathDelimiter?.startsWith("\\end{") && source.startsWith(mathDelimiter, i)) {
+        i += mathDelimiter.length;
+        mathDelimiter = null;
         continue;
       }
     }
@@ -264,12 +298,25 @@ export function parseClozeText(source: string): ClozeAstNode[] {
         i += 2;
         continue;
       }
+      if (mathDelimiter === null && nextChar === "b") {
+        const env = matchLatexBeginEnvironment(source, i);
+        if (env) {
+          mathDelimiter = env.endToken;
+          i += env.length;
+          continue;
+        }
+      }
       if (
         (mathDelimiter === "\\)" && nextChar === ")") ||
         (mathDelimiter === "\\]" && nextChar === "]")
       ) {
         mathDelimiter = null;
         i += 2;
+        continue;
+      }
+      if (mathDelimiter?.startsWith("\\end{") && source.startsWith(mathDelimiter, i)) {
+        i += mathDelimiter.length;
+        mathDelimiter = null;
         continue;
       }
     }

@@ -70,6 +70,11 @@ export {
   validateExternalHref,
 } from "./lib/card-sandbox";
 export {
+  type LoadMathJaxBundleOptions,
+  loadMathJaxBundleBlob,
+  OPENSTUDY_MATHJAX_ASSET_PATH,
+} from "./lib/mathjax";
+export {
   applyThemeToDocument,
   getSystemPrefersDark,
   parseThemePreference,

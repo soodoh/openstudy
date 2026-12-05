@@ -15,6 +15,7 @@ export {
   escapeHtmlText,
   stripHtmlToPlainText,
 } from "./html-utils";
+export { containsMathJax } from "./mathjax";
 export {
   type ExtractMediaAssetIdsInput,
   extractMediaAssetIds,
