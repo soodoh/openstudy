@@ -1,5 +1,6 @@
 import {
   type OpenStudyDatabase,
+  queryCardCounts,
   queryTodaySummary,
   queryTrueRetention,
   resolveStatsScope,
@@ -30,6 +31,7 @@ export function getUserCollectionStats(
           status: "ready",
           currentStudyDay: resolved.currentStudyDay,
           today: queryTodaySummary(database, resolved),
+          cardCounts: queryCardCounts(database, resolved),
           trueRetention: queryTrueRetention(database, resolved),
         },
       };
