@@ -180,6 +180,7 @@ export {
   type FsrsHistogramBin,
   queryFsrsDistributions,
 } from "./stats/fsrs-distributions";
+export { type FutureDue, type FutureDueBucket, queryFutureDue } from "./stats/future-due";
 export {
   historicalReviewDayBounds,
   type ResolvedHistoricalStatsWindow,

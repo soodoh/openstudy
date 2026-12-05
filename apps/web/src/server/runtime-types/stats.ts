@@ -2,6 +2,7 @@ import type {
   CalendarHeatmap,
   CardCounts,
   FsrsDistributions,
+  FutureDue,
   ReviewHistoryBucket,
   StatsScope,
   StatsScopeResolution,
@@ -15,6 +16,8 @@ export type {
   CardCounts,
   FsrsDistributions,
   FsrsHistogramBin,
+  FutureDue,
+  FutureDueBucket,
   ReviewHistoryBucket,
   ReviewHistorySeries,
   StatsScope,
@@ -37,6 +40,7 @@ export type CollectionStatsData =
       readonly heatmap: CalendarHeatmap;
       readonly reviewHistory: readonly ReviewHistoryBucket[];
       readonly cardCounts: CardCounts;
+      readonly futureDue: FutureDue;
       readonly trueRetention: TrueRetention;
       readonly fsrsDistributions: FsrsDistributions;
     }

@@ -4,6 +4,7 @@ import { useCollection } from "../../components/collection-context";
 import { CalendarHeatmapPanel } from "../../components/stats/calendar-heatmap-panel";
 import { CardCountsPanel } from "../../components/stats/card-counts-panel";
 import { FsrsDistributionsPanel } from "../../components/stats/fsrs-distributions-panel";
+import { FutureDuePanel } from "../../components/stats/future-due-panel";
 import { HistoricalStatsWindowControl } from "../../components/stats/historical-stats-window-control";
 import { ReviewHistoryPanel } from "../../components/stats/review-history-panel";
 import { StatsScopeControls } from "../../components/stats/stats-scope-controls";
@@ -130,6 +131,7 @@ function StatsPage() {
             <ReviewHistoryPanel buckets={stats.reviewHistory} />
           </div>
           <CardCountsPanel counts={stats.cardCounts} />
+          <FutureDuePanel currentStudyDay={stats.currentStudyDay} futureDue={stats.futureDue} />
           <TrueRetentionPanel retention={stats.trueRetention} />
           <FsrsDistributionsPanel
             distributions={stats.fsrsDistributions}
