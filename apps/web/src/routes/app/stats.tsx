@@ -1,8 +1,10 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useCollection } from "../../components/collection-context";
 import { CalendarHeatmapPanel } from "../../components/stats/calendar-heatmap-panel";
+import { CardCountsPanel } from "../../components/stats/card-counts-panel";
 import { StatsScopeControls } from "../../components/stats/stats-scope-controls";
 import { TodaySummaryPanel } from "../../components/stats/today-summary-panel";
+import { TrueRetentionPanel } from "../../components/stats/true-retention-panel";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import type { StatsScope } from "../../server/runtime-registry";
 import { getCollectionStatsFn } from "../../server/stats-fns";
@@ -97,6 +99,8 @@ function StatsPage() {
               })
             }
           />
+          <CardCountsPanel counts={stats.cardCounts} />
+          <TrueRetentionPanel retention={stats.trueRetention} />
         </>
       ) : (
         <div

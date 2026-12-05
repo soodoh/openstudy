@@ -1,7 +1,9 @@
 import {
   type OpenStudyDatabase,
   queryCalendarHeatmap,
+  queryCardCounts,
   queryTodaySummary,
+  queryTrueRetention,
   resolveStatsScope,
 } from "@openstudy/db";
 import { resolveUserCollectionId } from "./collection-access";
@@ -35,6 +37,8 @@ export function getUserCollectionStats(
           currentStudyDay: resolved.currentStudyDay,
           today: queryTodaySummary(database, resolved),
           heatmap: queryCalendarHeatmap(database, resolved, heatmapYear),
+          cardCounts: queryCardCounts(database, resolved),
+          trueRetention: queryTrueRetention(database, resolved),
         },
       };
   }
