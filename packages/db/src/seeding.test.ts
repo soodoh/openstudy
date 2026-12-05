@@ -327,7 +327,7 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
         .from(noteTypes)
         .where(eq(noteTypes.collectionId, initial.collectionId))
         .all();
-      expect(remaining).toHaveLength(3);
+      expect(remaining).toHaveLength(4);
       expect(remaining.some((nt) => nt.builtInKind === "cloze")).toBe(false);
       expect(remaining.some((nt) => nt.builtInKind === "basic_type_in")).toBe(false);
     } finally {

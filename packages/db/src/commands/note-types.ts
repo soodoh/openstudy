@@ -309,7 +309,9 @@ export const noteTypeCommandHandlers: CommandHandlerMap<
     }
 
     const canReconcileCards =
-      updatedNoteType.kind === "standard" || updatedNoteType.kind === "cloze";
+      updatedNoteType.kind === "standard" ||
+      updatedNoteType.kind === "cloze" ||
+      updatedNoteType.kind === "image_occlusion";
 
     const noteFieldUpdates: Array<{
       readonly noteId: string;
