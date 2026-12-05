@@ -22,6 +22,7 @@ import { trashCommandValidators } from "./validation/trash";
 export {
   validateCleanupPreferences,
   validateCollectionPreferences,
+  validateCollectionUiPreferencesPatch,
   validateDeckPresetConfig,
 } from "./validation/collection-presets";
 export { validateDeckOverrides } from "./validation/decks";

@@ -1,5 +1,11 @@
 import type {
+  BrowserCardColumnKey,
+  BrowserInspectorPosition,
+  BrowserNoteColumnKey,
+  BrowserPreferences,
+  BrowserSortDirection,
   CleanupPreferences,
+  CollectionUiPreferences,
   DeckPresetConfig,
   EasyDaysWeights,
   NoteFieldKind,
@@ -18,6 +24,147 @@ export const DEFAULT_CLEANUP_PREFERENCES: CleanupPreferences = Object.freeze({
   unusedMediaCleanupHour: DEFAULT_UNUSED_MEDIA_CLEANUP_HOUR,
   unusedMediaGraceHours: DEFAULT_UNUSED_MEDIA_GRACE_HOURS,
 });
+
+export const BROWSER_CARD_COLUMN_KEYS: readonly BrowserCardColumnKey[] = Object.freeze([
+  "sortField",
+  "templateName",
+  "homeDeck",
+  "due",
+  "state",
+  "intervalStability",
+  "lapses",
+  "tags",
+  "difficulty",
+  "retrievability",
+  "reps",
+  "noteType",
+  "createdAt",
+  "updatedAt",
+]);
+
+export const DEFAULT_BROWSER_CARD_VISIBLE_COLUMNS: readonly BrowserCardColumnKey[] = Object.freeze([
+  "sortField",
+  "templateName",
+  "homeDeck",
+  "due",
+  "state",
+  "intervalStability",
+  "lapses",
+  "tags",
+]);
+
+export const BROWSER_NOTE_COLUMN_KEYS: readonly BrowserNoteColumnKey[] = Object.freeze([
+  "sortField",
+  "noteType",
+  "cardCount",
+  "tags",
+  "updatedAt",
+  "homeDecks",
+  "createdAt",
+]);
+
+export const DEFAULT_BROWSER_NOTE_VISIBLE_COLUMNS: readonly BrowserNoteColumnKey[] = Object.freeze([
+  "sortField",
+  "noteType",
+  "cardCount",
+  "tags",
+  "updatedAt",
+]);
+
+export const DEFAULT_BROWSER_PREFERENCES: BrowserPreferences = Object.freeze({
+  cardsVisibleColumns: DEFAULT_BROWSER_CARD_VISIBLE_COLUMNS,
+  notesVisibleColumns: DEFAULT_BROWSER_NOTE_VISIBLE_COLUMNS,
+  cardsSortBy: "due",
+  cardsSortDirection: "asc",
+  notesSortBy: "updatedAt",
+  notesSortDirection: "desc",
+  inspectorPosition: "right",
+});
+
+export const DEFAULT_COLLECTION_UI_PREFERENCES: CollectionUiPreferences = Object.freeze({
+  browser: DEFAULT_BROWSER_PREFERENCES,
+});
+
+const CARD_COL_SET = new Set<string>(BROWSER_CARD_COLUMN_KEYS);
+const NOTE_COL_SET = new Set<string>(BROWSER_NOTE_COLUMN_KEYS);
+
+function sanitizeColumnSelection<T extends string>(
+  raw: unknown,
+  allowed: ReadonlySet<string>,
+  fallback: readonly T[],
+): readonly T[] {
+  if (!Array.isArray(raw)) {
+    return fallback;
+  }
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of raw) {
+    if (typeof item === "string" && allowed.has(item) && !seen.has(item)) {
+      seen.add(item);
+      out.push(item as T);
+    }
+  }
+  return out.length > 0 ? out : fallback;
+}
+
+function sanitizeSortDirection(raw: unknown, fallback: BrowserSortDirection): BrowserSortDirection {
+  return raw === "asc" || raw === "desc" ? raw : fallback;
+}
+
+function sanitizeInspectorPosition(
+  raw: unknown,
+  fallback: BrowserInspectorPosition,
+): BrowserInspectorPosition {
+  return raw === "right" || raw === "bottom" ? raw : fallback;
+}
+
+/**
+ * Hydrates persisted `ui_preferences_json` safely into canonical `CollectionUiPreferences`
+ * with defaults for any missing or unrecognized fields.
+ */
+export function normalizeCollectionUiPreferences(raw: unknown): CollectionUiPreferences {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const rawBrowser =
+    obj.browser && typeof obj.browser === "object" ? (obj.browser as Record<string, unknown>) : {};
+
+  const cardsSortBy =
+    typeof rawBrowser.cardsSortBy === "string" && CARD_COL_SET.has(rawBrowser.cardsSortBy)
+      ? (rawBrowser.cardsSortBy as BrowserCardColumnKey)
+      : DEFAULT_BROWSER_PREFERENCES.cardsSortBy;
+  const notesSortBy =
+    typeof rawBrowser.notesSortBy === "string" && NOTE_COL_SET.has(rawBrowser.notesSortBy)
+      ? (rawBrowser.notesSortBy as BrowserNoteColumnKey)
+      : DEFAULT_BROWSER_PREFERENCES.notesSortBy;
+
+  return {
+    browser: {
+      cardsVisibleColumns: sanitizeColumnSelection<BrowserCardColumnKey>(
+        rawBrowser.cardsVisibleColumns,
+        CARD_COL_SET,
+        DEFAULT_BROWSER_PREFERENCES.cardsVisibleColumns,
+      ),
+      notesVisibleColumns: sanitizeColumnSelection<BrowserNoteColumnKey>(
+        rawBrowser.notesVisibleColumns,
+        NOTE_COL_SET,
+        DEFAULT_BROWSER_PREFERENCES.notesVisibleColumns,
+      ),
+      cardsSortBy,
+      cardsSortDirection: sanitizeSortDirection(
+        rawBrowser.cardsSortDirection,
+        DEFAULT_BROWSER_PREFERENCES.cardsSortDirection,
+      ),
+      notesSortBy,
+      notesSortDirection: sanitizeSortDirection(
+        rawBrowser.notesSortDirection,
+        DEFAULT_BROWSER_PREFERENCES.notesSortDirection,
+      ),
+      inspectorPosition: sanitizeInspectorPosition(
+        rawBrowser.inspectorPosition,
+        DEFAULT_BROWSER_PREFERENCES.inspectorPosition,
+      ),
+    },
+  };
+}
 export const DEFAULT_DECK_NAME = "Default";
 export const DEFAULT_DECK_PRESET_NAME = "Default";
 

@@ -12,9 +12,59 @@ export interface CleanupPreferences {
   readonly unusedMediaGraceHours: number;
 }
 
+export type BrowserMode = "cards" | "notes";
+export type BrowserSortDirection = "asc" | "desc";
+export type BrowserInspectorPosition = "right" | "bottom";
+
+export type BrowserCardColumnKey =
+  | "sortField"
+  | "templateName"
+  | "homeDeck"
+  | "due"
+  | "state"
+  | "intervalStability"
+  | "lapses"
+  | "tags"
+  | "difficulty"
+  | "retrievability"
+  | "reps"
+  | "noteType"
+  | "createdAt"
+  | "updatedAt";
+
+export type BrowserNoteColumnKey =
+  | "sortField"
+  | "noteType"
+  | "cardCount"
+  | "tags"
+  | "updatedAt"
+  | "homeDecks"
+  | "createdAt";
+
+export interface BrowserPreferences {
+  readonly cardsVisibleColumns: readonly BrowserCardColumnKey[];
+  readonly notesVisibleColumns: readonly BrowserNoteColumnKey[];
+  readonly cardsSortBy: BrowserCardColumnKey;
+  readonly cardsSortDirection: BrowserSortDirection;
+  readonly notesSortBy: BrowserNoteColumnKey;
+  readonly notesSortDirection: BrowserSortDirection;
+  readonly inspectorPosition: BrowserInspectorPosition;
+}
+
+export type BrowserPreferencesPatch = Partial<BrowserPreferences>;
+
+export interface CollectionUiPreferences {
+  readonly browser: BrowserPreferences;
+}
+
+export interface CollectionUiPreferencesPatch {
+  readonly browser?: BrowserPreferencesPatch;
+}
+
 export interface Collection extends CollectionPreferences, CleanupPreferences {
   readonly id: string;
   readonly userId: string;
+  readonly uiPreferences: CollectionUiPreferences;
   readonly revision: number;
   readonly createdAt: number;
   readonly updatedAt: number;

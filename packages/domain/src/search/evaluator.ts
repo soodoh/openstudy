@@ -1,0 +1,272 @@
+import {
+  canonicalizeTagKey,
+  formatDeckPath,
+  HIERARCHY_DELIMITER,
+  isTagMatchOrDescendant,
+  splitHierarchyPath,
+} from "../hierarchy";
+import { diffStudyDayCalendar, normalizeSearchText } from "./normalize";
+import { parseSearchQuery } from "./parser";
+import type {
+  SearchableCardDocument,
+  SearchComparisonOp,
+  SearchEvaluationContext,
+  SearchExpr,
+  SearchHasMediaKind,
+  SearchIsState,
+  SearchPredicate,
+  SearchPropName,
+} from "./types";
+
+function normalizeDeckPathKey(path: string): string {
+  return formatDeckPath(splitHierarchyPath(path)).toLowerCase();
+}
+
+function compareNumber(actual: number, operator: SearchComparisonOp, expected: number): boolean {
+  switch (operator) {
+    case "=":
+      return actual === expected;
+    case "<":
+      return actual < expected;
+    case "<=":
+      return actual <= expected;
+    case ">":
+      return actual > expected;
+    case ">=":
+      return actual >= expected;
+    default: {
+      const exhaustive: never = operator;
+      return exhaustive;
+    }
+  }
+}
+
+function isCardCurrentlyBuried(doc: SearchableCardDocument, ctx: SearchEvaluationContext): boolean {
+  const until = doc.scheduling.buriedUntilDay;
+  return until !== null && until >= ctx.currentStudyDay;
+}
+
+function evaluateIsState(
+  state: SearchIsState,
+  doc: SearchableCardDocument,
+  ctx: SearchEvaluationContext,
+): boolean {
+  const { scheduling } = doc;
+  switch (state) {
+    case "new":
+      return scheduling.state === "new";
+    case "learn":
+      return scheduling.state === "learning" || scheduling.state === "relearning";
+    case "review":
+      return scheduling.state === "review";
+    case "due": {
+      if (scheduling.suspended || isCardCurrentlyBuried(doc, ctx)) {
+        return false;
+      }
+      if (scheduling.state === "review") {
+        return scheduling.dueDay !== null && scheduling.dueDay <= ctx.currentStudyDay;
+      }
+      if (scheduling.state === "learning" || scheduling.state === "relearning") {
+        if (scheduling.dueDay !== null) {
+          return scheduling.dueDay <= ctx.currentStudyDay;
+        }
+        if (scheduling.dueAt !== null) {
+          return scheduling.dueAt <= ctx.now;
+        }
+      }
+      return false;
+    }
+    case "suspended":
+      return scheduling.suspended;
+    case "buried":
+      return isCardCurrentlyBuried(doc, ctx);
+    case "leech":
+      return doc.tags.some((tag) => canonicalizeTagKey(tag) === "leech");
+    case "filtered":
+      return scheduling.filteredDeckId !== null;
+    default: {
+      const exhaustive: never = state;
+      return exhaustive;
+    }
+  }
+}
+
+function evaluateHasMedia(kind: SearchHasMediaKind, doc: SearchableCardDocument): boolean {
+  switch (kind) {
+    case "media":
+      return doc.media.hasMedia;
+    case "audio":
+      return doc.media.hasAudio;
+    case "image":
+      return doc.media.hasImage;
+    default: {
+      const exhaustive: never = kind;
+      return exhaustive;
+    }
+  }
+}
+
+function getPropValue(property: SearchPropName, doc: SearchableCardDocument): number | null {
+  switch (property) {
+    case "lapses":
+      return doc.scheduling.lapses;
+    case "ivl":
+      return doc.scheduling.scheduledDays ?? 0;
+    case "reps":
+      return doc.scheduling.reps;
+    case "d":
+      return doc.scheduling.difficulty;
+    case "s":
+      return doc.scheduling.stability;
+    default: {
+      const exhaustive: never = property;
+      return exhaustive;
+    }
+  }
+}
+
+function getNormalizedFieldEntries(doc: SearchableCardDocument): Readonly<Record<string, string>> {
+  if (doc.normalizedFields) {
+    return doc.normalizedFields;
+  }
+  const normalized: Record<string, string> = {};
+  for (const [key, value] of Object.entries(doc.fields)) {
+    normalized[key] = normalizeSearchText(value);
+  }
+  return normalized;
+}
+
+function evaluatePredicate(
+  predicate: SearchPredicate,
+  doc: SearchableCardDocument,
+  ctx: SearchEvaluationContext,
+): boolean {
+  switch (predicate.type) {
+    case "text": {
+      const needle = normalizeSearchText(predicate.value);
+      if (!needle) {
+        return true;
+      }
+      const fields = getNormalizedFieldEntries(doc);
+      for (const fieldText of Object.values(fields)) {
+        if (fieldText.includes(needle)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    case "deck": {
+      const docDeckKey = normalizeDeckPathKey(doc.deckPath);
+      const targetKey = normalizeDeckPathKey(predicate.path);
+      if (!targetKey) {
+        return false;
+      }
+      if (predicate.exact) {
+        return docDeckKey === targetKey;
+      }
+      return (
+        docDeckKey === targetKey || docDeckKey.startsWith(`${targetKey}${HIERARCHY_DELIMITER}`)
+      );
+    }
+
+    case "tag":
+      return doc.tags.some((tag) => isTagMatchOrDescendant(tag, predicate.tag));
+
+    case "tag_none":
+      return doc.tags.length === 0;
+
+    case "note_type":
+      return doc.noteTypeName.trim().toLowerCase() === predicate.name.trim().toLowerCase();
+
+    case "card_template":
+      return doc.templateName.trim().toLowerCase() === predicate.name.trim().toLowerCase();
+
+    case "field": {
+      const targetFieldLower = predicate.fieldName.trim().toLowerCase();
+      const needle = normalizeSearchText(predicate.value);
+      if (!needle) {
+        return true;
+      }
+      const fields = getNormalizedFieldEntries(doc);
+      for (const [fieldName, fieldText] of Object.entries(fields)) {
+        if (fieldName.trim().toLowerCase() === targetFieldLower) {
+          return fieldText.includes(needle);
+        }
+      }
+      return false;
+    }
+
+    case "is":
+      return evaluateIsState(predicate.state, doc, ctx);
+
+    case "has":
+      return evaluateHasMedia(predicate.mediaKind, doc);
+
+    case "prop": {
+      const actual = getPropValue(predicate.property, doc);
+      if (actual === null || !Number.isFinite(actual)) {
+        return false;
+      }
+      return compareNumber(actual, predicate.operator, predicate.value);
+    }
+
+    case "added": {
+      const diff = diffStudyDayCalendar(doc.createdStudyDay, ctx.currentStudyDay);
+      return diff !== null && diff >= 0 && diff < predicate.days;
+    }
+
+    case "rated":
+      return doc.ratedStudyDays.some((day) => {
+        const diff = diffStudyDayCalendar(day, ctx.currentStudyDay);
+        return diff !== null && diff >= 0 && diff < predicate.days;
+      });
+
+    default: {
+      const exhaustive: never = predicate;
+      return exhaustive;
+    }
+  }
+}
+
+export function evaluateSearchExpr(
+  expr: SearchExpr | null,
+  doc: SearchableCardDocument,
+  ctx: SearchEvaluationContext,
+): boolean {
+  if (!expr) {
+    return true;
+  }
+  switch (expr.kind) {
+    case "and":
+      return expr.children.every((child) => evaluateSearchExpr(child, doc, ctx));
+    case "or":
+      return expr.children.some((child) => evaluateSearchExpr(child, doc, ctx));
+    case "not":
+      return !evaluateSearchExpr(expr.child, doc, ctx);
+    case "group":
+      return evaluateSearchExpr(expr.child, doc, ctx);
+    case "predicate":
+      return evaluatePredicate(expr.predicate, doc, ctx);
+    default: {
+      const exhaustive: never = expr;
+      return exhaustive;
+    }
+  }
+}
+
+/**
+ * Convenience helper that parses and evaluates a search query against a Card document.
+ * Returns `false` if the query contains syntax diagnostics.
+ */
+export function evaluateSearchQuery(
+  query: string,
+  doc: SearchableCardDocument,
+  ctx: SearchEvaluationContext,
+): boolean {
+  const parsed = parseSearchQuery(query);
+  if (parsed.diagnostics.length > 0) {
+    return false;
+  }
+  return evaluateSearchExpr(parsed.ast, doc, ctx);
+}
