@@ -12,6 +12,10 @@ Every **Collection** write invariant belongs inside `@openstudy/db` (`executeCol
 - Whenever adding a new `ReviewKind` or logging `rating: null` **Reviews** (`manual`, `rescheduled`), audit every `reviews`-reading query (`rated:<N>`, bulk `replay_history`, analytics/True Retention) so null-rating rows and `Reset / Forget` (`cardStateBefore === "new"`) boundaries are handled explicitly.
 - When adding M3+ write invariants (**Media Asset** write-before-publish, **Orphaned Card** moves to **Trash**, **Trash** media pinning), enforce them inside the command transaction rather than relying on caller pre-checks alone.
 
+## Destructive identity changes
+
+When a diff reconciles imported identity or changes replacement, Trash, or purge, review the affected lifecycle paths: active, trashed, purged, and detached. For replacement, include a repeated confirmation, an exact overlap, and a near-match from a distinct Card or event. Assert observable outcomes: lifetime Review counts stay correct, retained history stays detached, and a repeat import does not recreate deliberately purged Cards. Match on verified identity and event evidence; report ambiguity rather than equating records by timestamp or display text.
+
 ## Glossary vocabulary
 
 Use the canonical terms in `GLOSSARY.md` across types, function/component names, API payloads, error messages, and UI copy. Unambiguous banned compounds (`Workspace`, `EmptyCard`, `RecycleBin`, `CramDeck`, `VirtualDeck`, `SmartDeck`, `OptionsGroup`, `Revlog`, `CardType`, `MaskSet`, `ShapeGroup`, `BaseDeck`, `ProblemCard`, `StuckCard`) are rejected automatically by `workspace-boundaries.ts`; reviewers still catch contextual single-word drift (e.g. `Account` -> **User**, `Model` -> **Note Type**, `Folder` -> **Deck**, `Archive` -> **Trash**, `Draft` -> **Pending Change**).
