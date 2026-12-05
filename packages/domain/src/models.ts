@@ -56,7 +56,10 @@ export type ReviewSortOrder =
   | "due_then_random"
   | "due_then_descending_retrievability"
   | "due_then_ascending_retrievability"
+  | "ascending_intervals"
+  | "descending_intervals"
   | "random";
+export type RescheduleMode = "memory_state" | "replay_history";
 export type LeechAction = "suspend" | "tag_only";
 
 export interface EasyDaysWeights {

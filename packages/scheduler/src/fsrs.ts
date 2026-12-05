@@ -79,7 +79,7 @@ export interface ScheduleReviewResult {
   readonly addedLeechTag: boolean;
 }
 
-function createFsrsModel(preset: DeckPresetConfig) {
+export function createFsrsModel(preset: DeckPresetConfig) {
   const migrated = migrateFSRS6Parameters(preset.fsrsWeights);
   const clipped = clipFSRS6Parameters(
     migrated,
@@ -127,7 +127,7 @@ function resolveReviewKind(state: CardQueueState): "learn" | "review" | "relearn
   }
 }
 
-function computeRawIntervalDays(
+export function computeRawIntervalDays(
   stability: number,
   weights: readonly number[],
   desiredRetention: number,

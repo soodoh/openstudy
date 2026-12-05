@@ -4,7 +4,13 @@ import { cards, deckPresets, decks, notes } from "../schema";
 import { CommandExecutionError, type CommandHandlerMap, collectDeckSubtreeIds } from "./shared";
 
 export const deckCommandHandlers: CommandHandlerMap<
-  "deck.create" | "deck.rename" | "deck.move" | "deck.update" | "deck.trash" | "deck.restore"
+  | "deck.create"
+  | "deck.rename"
+  | "deck.move"
+  | "deck.update"
+  | "deck.apply_preset_to_subdecks"
+  | "deck.trash"
+  | "deck.restore"
 > = {
   "deck.create"({ connection, collectionId, now }, payload) {
     const { id, parentDeckId, name, presetId, overrides } = payload;
@@ -169,6 +175,72 @@ export const deckCommandHandlers: CommandHandlerMap<
       .where(and(eq(decks.collectionId, collectionId), eq(decks.id, id)))
       .run();
     return [id];
+  },
+
+  "deck.apply_preset_to_subdecks"({ connection, collectionId, now }, payload) {
+    const { id, presetId } = payload;
+    const target = connection.db
+      .select({ id: decks.id, trashedAt: decks.trashedAt })
+      .from(decks)
+      .where(and(eq(decks.collectionId, collectionId), eq(decks.id, id)))
+      .get();
+    if (!target || target.trashedAt !== null) {
+      throw new CommandExecutionError("ENTITY_NOT_FOUND", `Active Deck "${id}" not found.`);
+    }
+
+    const preset = connection.db
+      .select({ id: deckPresets.id })
+      .from(deckPresets)
+      .where(and(eq(deckPresets.collectionId, collectionId), eq(deckPresets.id, presetId)))
+      .get();
+    if (!preset) {
+      throw new CommandExecutionError(
+        "ENTITY_NOT_FOUND",
+        `Deck Preset "${presetId}" not found in Collection.`,
+      );
+    }
+
+    // Collect only active Decks in target's subtree (never traversing into trashed subdecks)
+    const activeDecks = connection.db
+      .select({ id: decks.id, parentDeckId: decks.parentDeckId })
+      .from(decks)
+      .where(and(eq(decks.collectionId, collectionId), isNull(decks.trashedAt)))
+      .all();
+
+    const childrenByParent = new Map<string, string[]>();
+    for (const row of activeDecks) {
+      if (row.parentDeckId !== null) {
+        const list = childrenByParent.get(row.parentDeckId);
+        if (list) {
+          list.push(row.id);
+        } else {
+          childrenByParent.set(row.parentDeckId, [row.id]);
+        }
+      }
+    }
+
+    const activeSubtreeIds: string[] = [];
+    const visited = new Set<string>([id]);
+    const queue = [id];
+    while (queue.length > 0) {
+      const current = queue.shift();
+      if (!current) continue;
+      activeSubtreeIds.push(current);
+      for (const childId of childrenByParent.get(current) ?? []) {
+        if (!visited.has(childId)) {
+          visited.add(childId);
+          queue.push(childId);
+        }
+      }
+    }
+
+    connection.db
+      .update(decks)
+      .set({ presetId, updatedAt: now })
+      .where(and(eq(decks.collectionId, collectionId), inArray(decks.id, activeSubtreeIds)))
+      .run();
+
+    return activeSubtreeIds;
   },
 
   "deck.trash"(ctx, payload) {

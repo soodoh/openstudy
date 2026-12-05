@@ -816,4 +816,84 @@ describe("@openstudy/domain validators", () => {
       }).ok,
     ).toBe(false);
   });
+
+  test("accepts ascending_intervals and descending_intervals reviewSortOrder values", () => {
+    expect(
+      validateDeckPresetConfig({
+        ...DEFAULT_DECK_PRESET_CONFIG,
+        reviewSortOrder: "ascending_intervals",
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateDeckPresetConfig({
+        ...DEFAULT_DECK_PRESET_CONFIG,
+        reviewSortOrder: "descending_intervals",
+      }).ok,
+    ).toBe(true);
+  });
+
+  test("validates deck.apply_preset_to_subdecks and deck_preset.reschedule_cards commands", () => {
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-apply-subdecks",
+        collectionId: "col-1",
+        command: {
+          type: "deck.apply_preset_to_subdecks",
+          payload: { id: "deck-root", presetId: "preset-custom" },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-apply-subdecks-invalid",
+        collectionId: "col-1",
+        command: {
+          type: "deck.apply_preset_to_subdecks",
+          payload: { id: "", presetId: "preset-custom" },
+        },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-reschedule-mem",
+        collectionId: "col-1",
+        command: {
+          type: "deck_preset.reschedule_cards",
+          payload: { presetId: "preset-1", mode: "memory_state" },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-reschedule-replay",
+        collectionId: "col-1",
+        command: {
+          type: "deck_preset.reschedule_cards",
+          payload: { presetId: "preset-1", mode: "replay_history" },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-reschedule-bad-mode",
+        collectionId: "col-1",
+        command: {
+          type: "deck_preset.reschedule_cards",
+          payload: {
+            presetId: "preset-1",
+            mode: "invalid_mode" as unknown as "memory_state",
+          },
+        },
+      }).ok,
+    ).toBe(false);
+  });
 });

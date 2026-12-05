@@ -8,6 +8,7 @@ import type {
   DeckPresetConfig,
   NoteFieldDefinition,
   NoteTypeKind,
+  RescheduleMode,
   ReviewKind,
   ReviewRating,
   ReviewStateBeforeSnapshot,
@@ -75,6 +76,13 @@ export type DomainCommand =
       };
     }
   | {
+      readonly type: "deck_preset.reschedule_cards";
+      readonly payload: {
+        readonly presetId: string;
+        readonly mode: RescheduleMode;
+      };
+    }
+  | {
       readonly type: "deck.create";
       readonly payload: {
         readonly id: string;
@@ -104,6 +112,13 @@ export type DomainCommand =
         readonly id: string;
         readonly presetId?: string;
         readonly overrides?: DeckOverrides;
+      };
+    }
+  | {
+      readonly type: "deck.apply_preset_to_subdecks";
+      readonly payload: {
+        readonly id: string;
+        readonly presetId: string;
       };
     }
   | {

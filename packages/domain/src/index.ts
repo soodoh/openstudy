@@ -112,6 +112,7 @@ export {
   type NoteType,
   type NoteTypeKind,
   RATING_LABELS,
+  type RescheduleMode,
   type Review,
   type ReviewKind,
   type ReviewRating,

@@ -81,6 +81,12 @@ export {
   verifySchemaCompatibility,
 } from "./migrations";
 export {
+  type DeckPresetReschedulePreview,
+  type DeckPresetRescheduleSampleChange,
+  type PreviewDeckPresetRescheduleInput,
+  previewDeckPresetReschedule,
+} from "./preset-queries";
+export {
   account,
   accountRelations,
   attempts,
