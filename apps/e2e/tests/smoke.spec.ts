@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { attachPageErrorGuard } from "./page-error-guard";
 
 test("exposes non-cached /health/live and /health/ready probes with terse status", async ({
   request,
@@ -28,8 +29,7 @@ test("exposes non-cached /health/live and /health/ready probes with terse status
 test("boots the built Nitro Bun server, serves SSR HTML, and hydrates cleanly", async ({
   page,
 }) => {
-  const pageErrors: Error[] = [];
-  page.on("pageerror", (err) => pageErrors.push(err));
+  const guard = attachPageErrorGuard(page);
 
   const response = await page.goto("/");
   expect(response?.status()).toBe(200);
@@ -41,5 +41,5 @@ test("boots the built Nitro Bun server, serves SSR HTML, and hydrates cleanly", 
 
   await verifyButton.click();
   await expect(page.getByTestId("hydration-count")).toHaveText("Checks: 1");
-  expect(pageErrors).toEqual([]);
+  guard.assertClean();
 });

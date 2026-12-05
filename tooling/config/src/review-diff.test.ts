@@ -133,6 +133,7 @@ describe("review-diff", () => {
       ]);
 
       const contents = await readFile(result.diffFile, "utf8");
+      expect(result.lineCount).toBe(contents.split("\n").length);
       expect(contents).toContain(
         "Excluded paths: bun.lock, LICENSE, **/routeTree.gen.ts, packages/db/drizzle/meta/*_snapshot.json, generated/**",
       );

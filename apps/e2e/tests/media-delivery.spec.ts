@@ -7,6 +7,7 @@ import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
+import { attachPageErrorGuard } from "./page-error-guard";
 
 test.describe("Private Media Asset storage, signed capability delivery & opaque iframe rendering E2E (#43)", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -66,6 +67,7 @@ test.describe("Private Media Asset storage, signed capability delivery & opaque 
     // 2. Learner redeems invitation and signs in
     const learnerContext = await browser.newContext({ ignoreHTTPSErrors: true });
     const learnerPage = await learnerContext.newPage();
+    const learnerGuard = attachPageErrorGuard(learnerPage);
     await learnerPage.goto(`${server.origin}${inviteJson.invitation.invitePath}`);
     await learnerPage.getByLabel("Display name").fill("Media Learner");
     await learnerPage.getByLabel("Password (minimum 12 characters)").fill(learnerPassword);
@@ -397,6 +399,7 @@ test.describe("Private Media Asset storage, signed capability delivery & opaque 
       await revokedContext.close();
     }
 
+    learnerGuard.assertClean();
     await learnerContext.close();
     await adminContext.close();
   });

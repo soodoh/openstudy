@@ -8,6 +8,7 @@ import {
   DEFAULT_MIGRATIONS_FOLDER,
   instanceMetadata,
   invitation,
+  loadMigrationManifest,
   MigrationError,
   migrateDatabase,
   openDatabase,
@@ -81,6 +82,7 @@ describe("@openstudy/db migrations & schema compatibility", () => {
       expect(foreignKeys?.foreign_keys).toBe(1);
 
       const result = migrateDatabase(conn);
+      expect(SUPPORTED_SCHEMA_VERSION).toBe(loadMigrationManifest().entries.length);
       expect(result.appliedCount).toBeGreaterThan(0);
       expect(result.schemaVersion).toBe(SUPPORTED_SCHEMA_VERSION);
 

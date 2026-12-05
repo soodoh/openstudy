@@ -24,7 +24,10 @@ Before adding a helper in a route, service, or DB query module, check and reuse 
 - Loader HTTP `>= 400` status narrowing: `apps/web/src/lib/http-error.ts` (`getHttpErrorStatus`)
 - Client operation IDs: `apps/web/src/lib/operation-id.ts` (`createOperationId`)
 - DB row hydration & JSON parsing: `packages/db/src/row-mappers.ts`
-- Domain labels & constants: `@openstudy/domain` (e.g. `RATING_LABELS`)
+- Domain labels, constants & Media Asset validators: `@openstudy/domain` (`RATING_LABELS`, `normalizeMediaFilename`, `normalizeMediaMimeType`, `isValidMediaAssetIdentifier`)
+- Canonical `openstudy-media://` extraction/rewriting & HTML tag/attribute scanning: `@openstudy/card-runtime` (`extractMediaAssetIds*`, `rewriteMediaAssetUris`, `rewriteAudioCues`, `findHtmlTagEnd`, `parseHtmlTagAttributes`)
+- Collection-owned Media Asset capability signing: `apps/web/src/server/media-service.ts` (`signOwnedMediaAssets`)
+- Binary PNG/TTF browser test fixtures: `@openstudy/config/test-media-fixtures` (`createTestPngBytes`, `createTestTrueTypeFontBytes`)
 
 ## Module cohesion
 

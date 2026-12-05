@@ -17,6 +17,8 @@ export const TEST_AND_STORY_REVIEW_DIFF_EXCLUDES = [
   "**/*.story.tsx",
 ] as const;
 
+export const LARGE_REVIEW_DIFF_LINE_THRESHOLD = 2_000;
+
 export interface GitCommandResult {
   readonly exitCode: number;
   readonly stdout: string;
@@ -70,6 +72,7 @@ export type MaterializeReviewDiffResult =
       readonly ok: true;
       readonly diffFile: string;
       readonly excludedPaths: readonly string[];
+      readonly lineCount: number;
     }
   | {
       readonly ok: false;
@@ -185,10 +188,12 @@ export async function materializeReviewDiff(
   ].join("\n");
 
   await writeFile(diffFile, content, "utf8");
+  const lineCount = content.length === 0 ? 0 : content.split("\n").length;
 
   return {
     ok: true,
     diffFile,
     excludedPaths,
+    lineCount,
   };
 }
