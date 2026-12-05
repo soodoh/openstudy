@@ -6,6 +6,7 @@ import type {
   BrowserNoteColumnKey,
   BrowserPreferences,
   BrowserSortDirection,
+  BulkCardStateAction,
   Card,
   CardQueueState,
   CardTemplateInput,
@@ -33,6 +34,7 @@ import type {
   NoteType,
   NoteTypeKind,
   OrphanConfirmationImpact,
+  OrphanedCardImpactEntry,
   RescheduleMode,
   ReviewKind,
   ReviewRating,
@@ -719,6 +721,7 @@ export interface BrowserSidebarFacetsData {
 export interface BrowserCardRowData {
   readonly cardId: string;
   readonly noteId: string;
+  readonly noteCardCount: number;
   readonly sortField: string;
   readonly templateName: string;
   readonly noteTypeId: string;
@@ -786,6 +789,154 @@ export interface CollectionBrowserData {
   readonly notes: readonly BrowserNoteRowData[];
   readonly facets: BrowserSidebarFacetsData;
 }
+
+export interface BrowserBulkActionBaseRequest {
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+  readonly now?: number;
+}
+
+export type BrowserBulkActionRequest =
+  | (BrowserBulkActionBaseRequest & {
+      readonly action: "change_home_deck";
+      readonly mode: BrowserMode;
+      readonly ids: readonly string[];
+      readonly targetDeckId: string;
+    })
+  | (BrowserBulkActionBaseRequest & {
+      readonly action: "set_card_state";
+      readonly cardIds: readonly string[];
+      readonly stateAction: BulkCardStateAction;
+    })
+  | (BrowserBulkActionBaseRequest & {
+      readonly action: "set_due_date";
+      readonly cardIds: readonly string[];
+      readonly minOffsetDays: number;
+      readonly maxOffsetDays: number;
+      readonly updateInterval: boolean;
+    })
+  | (BrowserBulkActionBaseRequest & {
+      readonly action: "reset_cards";
+      readonly cardIds: readonly string[];
+      readonly restoreNewPosition: boolean;
+      readonly resetCounts: boolean;
+    })
+  | (BrowserBulkActionBaseRequest & {
+      readonly action: "update_tags";
+      readonly mode: BrowserMode;
+      readonly ids: readonly string[];
+      readonly addTags?: readonly string[];
+      readonly removeTags?: readonly string[];
+    })
+  | (BrowserBulkActionBaseRequest & {
+      readonly action: "trash_notes";
+      readonly mode: BrowserMode;
+      readonly ids: readonly string[];
+    })
+  | (BrowserBulkActionBaseRequest & {
+      readonly action: "change_note_type";
+      readonly noteIds: readonly string[];
+      readonly targetNoteTypeId: string;
+      readonly fieldMapping: Readonly<Record<string, string | null>>;
+      readonly templateMapping: Readonly<Record<string, string | null>>;
+      readonly confirmOrphanCards?: boolean;
+    })
+  | (BrowserBulkActionBaseRequest & {
+      readonly action: "find_replace";
+      readonly noteIds: readonly string[];
+      readonly find: string;
+      readonly replace: string;
+      readonly fieldName: string | null;
+      readonly useRegex: boolean;
+      readonly caseSensitive: boolean;
+      readonly confirmOrphanCards?: boolean;
+    });
+
+export interface BrowserBulkActionData {
+  readonly action: BrowserBulkActionRequest["action"];
+  readonly affectedCardCount: number;
+  readonly affectedNoteCount: number;
+  readonly summary: string;
+}
+
+export interface PreviewBrowserChangeNoteTypeRequest {
+  readonly noteIds: readonly string[];
+  readonly targetNoteTypeId: string;
+  readonly fieldMapping: Readonly<Record<string, string | null>>;
+  readonly templateMapping: Readonly<Record<string, string | null>>;
+}
+
+export type BrowserChangeNoteTypePreviewData =
+  | {
+      readonly compatible: true;
+      readonly sourceNoteType: {
+        readonly id: string;
+        readonly name: string;
+        readonly kind: NoteTypeKind;
+        readonly fields: readonly NoteFieldDefinition[];
+        readonly cardTemplates: readonly {
+          readonly id: string;
+          readonly name: string;
+          readonly ordinal: number;
+        }[];
+      };
+      readonly targetNoteType: {
+        readonly id: string;
+        readonly name: string;
+        readonly kind: NoteTypeKind;
+        readonly fields: readonly NoteFieldDefinition[];
+        readonly cardTemplates: readonly {
+          readonly id: string;
+          readonly name: string;
+          readonly ordinal: number;
+        }[];
+      };
+      readonly totalSelectedNotes: number;
+      readonly preservedCardCount: number;
+      readonly newCardCount: number;
+      readonly orphanedCardCount: number;
+      readonly orphanedCards: readonly OrphanedCardImpactEntry[];
+    }
+  | {
+      readonly compatible: false;
+      readonly reason: string;
+      readonly sourceNoteTypes: readonly { readonly id: string; readonly name: string }[];
+    };
+
+export interface PreviewBrowserFindReplaceRequest {
+  readonly noteIds: readonly string[];
+  readonly find: string;
+  readonly replace: string;
+  readonly fieldName: string | null;
+  readonly useRegex: boolean;
+  readonly caseSensitive: boolean;
+}
+
+export interface BrowserFindReplacePreviewSampleData {
+  readonly noteId: string;
+  readonly sortField: string;
+  readonly fieldName: string;
+  readonly before: string;
+  readonly after: string;
+  readonly matchCount: number;
+}
+
+export type BrowserFindReplacePreviewData =
+  | {
+      readonly ok: true;
+      readonly totalSelectedNotes: number;
+      readonly affectedNoteCount: number;
+      readonly totalMatchCount: number;
+      readonly orphanedCardCount: number;
+      readonly orphanedCards: readonly OrphanedCardImpactEntry[];
+      readonly availableFields: readonly string[];
+      readonly samples: readonly BrowserFindReplacePreviewSampleData[];
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly availableFields: readonly string[];
+    };
 
 export interface CheckNoteDuplicateRequest {
   readonly noteTypeId: string;
@@ -997,6 +1148,8 @@ export type StudyCardActionKind =
   | "bury_note"
   | "suspend_card"
   | "suspend_note"
+  | "set_due_date"
+  | "reset_card"
   | "trash_note";
 
 export type StudyUndoActionPayload =
@@ -1057,6 +1210,15 @@ export interface StudyCardActionRequest {
   readonly filteredDeckId?: string;
   readonly cardId: string;
   readonly action: StudyCardActionKind;
+  readonly setDueDate?: {
+    readonly minOffsetDays: number;
+    readonly maxOffsetDays: number;
+    readonly updateInterval: boolean;
+  };
+  readonly resetCard?: {
+    readonly restoreNewPosition: boolean;
+    readonly resetCounts: boolean;
+  };
   readonly studyEarly?: boolean;
   readonly operationId?: string;
   readonly baseRevision?: number | null;
@@ -1274,6 +1436,18 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     userId: string,
     input?: QueryCollectionBrowserRequest,
   ): CollectionQueryResult<CollectionBrowserData>;
+  executeBrowserBulkAction(
+    userId: string,
+    input: BrowserBulkActionRequest,
+  ): CollectionMutationResult<BrowserBulkActionData>;
+  previewBrowserChangeNoteType(
+    userId: string,
+    input: PreviewBrowserChangeNoteTypeRequest,
+  ): CollectionQueryResult<BrowserChangeNoteTypePreviewData>;
+  previewBrowserFindReplace(
+    userId: string,
+    input: PreviewBrowserFindReplaceRequest,
+  ): CollectionQueryResult<BrowserFindReplacePreviewData>;
   restoreTrashItems(
     userId: string,
     input: RestoreTrashItemsRequest,
@@ -1539,6 +1713,14 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   }),
   getCollectionTrash: () => ({ ok: false, status: 503, error: "Instance not ready" }),
   queryCollectionBrowser: () => ({ ok: false, status: 503, error: "Instance not ready" }),
+  executeBrowserBulkAction: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  previewBrowserChangeNoteType: () => ({ ok: false, status: 503, error: "Instance not ready" }),
+  previewBrowserFindReplace: () => ({ ok: false, status: 503, error: "Instance not ready" }),
   restoreTrashItems: () => ({
     ok: false,
     status: 503,

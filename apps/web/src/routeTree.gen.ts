@@ -55,6 +55,9 @@ import { Route as ApiStudyRevealRouteImport } from './routes/api/study/reveal'
 import { Route as ApiStudySessionRouteImport } from './routes/api/study/session'
 import { Route as ApiStudyUndoRouteImport } from './routes/api/study/undo'
 import { Route as AppDecksDeckIdRouteImport } from './routes/app/decks.$deckId'
+import { Route as ApiCollectionBrowserBulkRouteImport } from './routes/api/collection/browser.bulk'
+import { Route as ApiCollectionBrowserChangeNoteTypePreviewRouteImport } from './routes/api/collection/browser.change-note-type-preview'
+import { Route as ApiCollectionBrowserFindReplacePreviewRouteImport } from './routes/api/collection/browser.find-replace-preview'
 import { Route as ApiCollectionDeckPresetsPresetIdRouteImport } from './routes/api/collection/deck-presets.$presetId'
 import { Route as ApiCollectionDecksDeckIdRouteImport } from './routes/api/collection/decks.$deckId'
 import { Route as ApiCollectionFilteredDecksFilteredDeckIdRouteImport } from './routes/api/collection/filtered-decks.$filteredDeckId'
@@ -308,6 +311,24 @@ const AppDecksDeckIdRoute = AppDecksDeckIdRouteImport.update({
   path: '/decks/$deckId',
   getParentRoute: () => AppRoute,
 } as any)
+const ApiCollectionBrowserBulkRoute =
+  ApiCollectionBrowserBulkRouteImport.update({
+    id: '/bulk',
+    path: '/bulk',
+    getParentRoute: () => ApiCollectionBrowserRoute,
+  } as any)
+const ApiCollectionBrowserChangeNoteTypePreviewRoute =
+  ApiCollectionBrowserChangeNoteTypePreviewRouteImport.update({
+    id: '/change-note-type-preview',
+    path: '/change-note-type-preview',
+    getParentRoute: () => ApiCollectionBrowserRoute,
+  } as any)
+const ApiCollectionBrowserFindReplacePreviewRoute =
+  ApiCollectionBrowserFindReplacePreviewRouteImport.update({
+    id: '/find-replace-preview',
+    path: '/find-replace-preview',
+    getParentRoute: () => ApiCollectionBrowserRoute,
+  } as any)
 const ApiCollectionDeckPresetsPresetIdRoute =
   ApiCollectionDeckPresetsPresetIdRouteImport.update({
     id: '/$presetId',
@@ -448,7 +469,7 @@ export interface FileRoutesByFullPath {
   '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
-  '/api/collection/browser': typeof ApiCollectionBrowserRoute
+  '/api/collection/browser': typeof ApiCollectionBrowserRouteWithChildren
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
   '/api/collection/deck-presets': typeof ApiCollectionDeckPresetsRouteWithChildren
   '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
@@ -467,6 +488,9 @@ export interface FileRoutesByFullPath {
   '/api/study/session': typeof ApiStudySessionRoute
   '/api/study/undo': typeof ApiStudyUndoRoute
   '/app/decks/$deckId': typeof AppDecksDeckIdRoute
+  '/api/collection/browser/bulk': typeof ApiCollectionBrowserBulkRoute
+  '/api/collection/browser/change-note-type-preview': typeof ApiCollectionBrowserChangeNoteTypePreviewRoute
+  '/api/collection/browser/find-replace-preview': typeof ApiCollectionBrowserFindReplacePreviewRoute
   '/api/collection/deck-presets/$presetId': typeof ApiCollectionDeckPresetsPresetIdRouteWithChildren
   '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRouteWithChildren
   '/api/collection/filtered-decks/$filteredDeckId': typeof ApiCollectionFilteredDecksFilteredDeckIdRouteWithChildren
@@ -514,7 +538,7 @@ export interface FileRoutesByTo {
   '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
-  '/api/collection/browser': typeof ApiCollectionBrowserRoute
+  '/api/collection/browser': typeof ApiCollectionBrowserRouteWithChildren
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
   '/api/collection/deck-presets': typeof ApiCollectionDeckPresetsRouteWithChildren
   '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
@@ -533,6 +557,9 @@ export interface FileRoutesByTo {
   '/api/study/session': typeof ApiStudySessionRoute
   '/api/study/undo': typeof ApiStudyUndoRoute
   '/app/decks/$deckId': typeof AppDecksDeckIdRoute
+  '/api/collection/browser/bulk': typeof ApiCollectionBrowserBulkRoute
+  '/api/collection/browser/change-note-type-preview': typeof ApiCollectionBrowserChangeNoteTypePreviewRoute
+  '/api/collection/browser/find-replace-preview': typeof ApiCollectionBrowserFindReplacePreviewRoute
   '/api/collection/deck-presets/$presetId': typeof ApiCollectionDeckPresetsPresetIdRouteWithChildren
   '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRouteWithChildren
   '/api/collection/filtered-decks/$filteredDeckId': typeof ApiCollectionFilteredDecksFilteredDeckIdRouteWithChildren
@@ -582,7 +609,7 @@ export interface FileRoutesById {
   '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
-  '/api/collection/browser': typeof ApiCollectionBrowserRoute
+  '/api/collection/browser': typeof ApiCollectionBrowserRouteWithChildren
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
   '/api/collection/deck-presets': typeof ApiCollectionDeckPresetsRouteWithChildren
   '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
@@ -601,6 +628,9 @@ export interface FileRoutesById {
   '/api/study/session': typeof ApiStudySessionRoute
   '/api/study/undo': typeof ApiStudyUndoRoute
   '/app/decks/$deckId': typeof AppDecksDeckIdRoute
+  '/api/collection/browser/bulk': typeof ApiCollectionBrowserBulkRoute
+  '/api/collection/browser/change-note-type-preview': typeof ApiCollectionBrowserChangeNoteTypePreviewRoute
+  '/api/collection/browser/find-replace-preview': typeof ApiCollectionBrowserFindReplacePreviewRoute
   '/api/collection/deck-presets/$presetId': typeof ApiCollectionDeckPresetsPresetIdRouteWithChildren
   '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRouteWithChildren
   '/api/collection/filtered-decks/$filteredDeckId': typeof ApiCollectionFilteredDecksFilteredDeckIdRouteWithChildren
@@ -670,6 +700,9 @@ export interface FileRouteTypes {
     | '/api/study/session'
     | '/api/study/undo'
     | '/app/decks/$deckId'
+    | '/api/collection/browser/bulk'
+    | '/api/collection/browser/change-note-type-preview'
+    | '/api/collection/browser/find-replace-preview'
     | '/api/collection/deck-presets/$presetId'
     | '/api/collection/decks/$deckId'
     | '/api/collection/filtered-decks/$filteredDeckId'
@@ -736,6 +769,9 @@ export interface FileRouteTypes {
     | '/api/study/session'
     | '/api/study/undo'
     | '/app/decks/$deckId'
+    | '/api/collection/browser/bulk'
+    | '/api/collection/browser/change-note-type-preview'
+    | '/api/collection/browser/find-replace-preview'
     | '/api/collection/deck-presets/$presetId'
     | '/api/collection/decks/$deckId'
     | '/api/collection/filtered-decks/$filteredDeckId'
@@ -803,6 +839,9 @@ export interface FileRouteTypes {
     | '/api/study/session'
     | '/api/study/undo'
     | '/app/decks/$deckId'
+    | '/api/collection/browser/bulk'
+    | '/api/collection/browser/change-note-type-preview'
+    | '/api/collection/browser/find-replace-preview'
     | '/api/collection/deck-presets/$presetId'
     | '/api/collection/decks/$deckId'
     | '/api/collection/filtered-decks/$filteredDeckId'
@@ -839,7 +878,7 @@ export interface RootRouteChildren {
   ApiAdminInvitationsRoute: typeof ApiAdminInvitationsRouteWithChildren
   ApiAdminUsersRoute: typeof ApiAdminUsersRouteWithChildren
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
-  ApiCollectionBrowserRoute: typeof ApiCollectionBrowserRoute
+  ApiCollectionBrowserRoute: typeof ApiCollectionBrowserRouteWithChildren
   ApiCollectionCommandsRoute: typeof ApiCollectionCommandsRoute
   ApiCollectionDeckPresetsRoute: typeof ApiCollectionDeckPresetsRouteWithChildren
   ApiCollectionDecksRoute: typeof ApiCollectionDecksRouteWithChildren
@@ -1181,6 +1220,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppDecksDeckIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/api/collection/browser/bulk': {
+      id: '/api/collection/browser/bulk'
+      path: '/bulk'
+      fullPath: '/api/collection/browser/bulk'
+      preLoaderRoute: typeof ApiCollectionBrowserBulkRouteImport
+      parentRoute: typeof ApiCollectionBrowserRoute
+    }
+    '/api/collection/browser/change-note-type-preview': {
+      id: '/api/collection/browser/change-note-type-preview'
+      path: '/change-note-type-preview'
+      fullPath: '/api/collection/browser/change-note-type-preview'
+      preLoaderRoute: typeof ApiCollectionBrowserChangeNoteTypePreviewRouteImport
+      parentRoute: typeof ApiCollectionBrowserRoute
+    }
+    '/api/collection/browser/find-replace-preview': {
+      id: '/api/collection/browser/find-replace-preview'
+      path: '/find-replace-preview'
+      fullPath: '/api/collection/browser/find-replace-preview'
+      preLoaderRoute: typeof ApiCollectionBrowserFindReplacePreviewRouteImport
+      parentRoute: typeof ApiCollectionBrowserRoute
+    }
     '/api/collection/deck-presets/$presetId': {
       id: '/api/collection/deck-presets/$presetId'
       path: '/$presetId'
@@ -1405,6 +1465,23 @@ const ApiAdminUsersRouteWithChildren = ApiAdminUsersRoute._addFileChildren(
   ApiAdminUsersRouteChildren,
 )
 
+interface ApiCollectionBrowserRouteChildren {
+  ApiCollectionBrowserBulkRoute: typeof ApiCollectionBrowserBulkRoute
+  ApiCollectionBrowserChangeNoteTypePreviewRoute: typeof ApiCollectionBrowserChangeNoteTypePreviewRoute
+  ApiCollectionBrowserFindReplacePreviewRoute: typeof ApiCollectionBrowserFindReplacePreviewRoute
+}
+
+const ApiCollectionBrowserRouteChildren: ApiCollectionBrowserRouteChildren = {
+  ApiCollectionBrowserBulkRoute: ApiCollectionBrowserBulkRoute,
+  ApiCollectionBrowserChangeNoteTypePreviewRoute:
+    ApiCollectionBrowserChangeNoteTypePreviewRoute,
+  ApiCollectionBrowserFindReplacePreviewRoute:
+    ApiCollectionBrowserFindReplacePreviewRoute,
+}
+
+const ApiCollectionBrowserRouteWithChildren =
+  ApiCollectionBrowserRoute._addFileChildren(ApiCollectionBrowserRouteChildren)
+
 interface ApiCollectionDeckPresetsPresetIdRouteChildren {
   ApiCollectionDeckPresetsPresetIdRescheduleRoute: typeof ApiCollectionDeckPresetsPresetIdRescheduleRoute
   ApiCollectionDeckPresetsPresetIdReschedulePreviewRoute: typeof ApiCollectionDeckPresetsPresetIdReschedulePreviewRoute
@@ -1558,7 +1635,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAdminInvitationsRoute: ApiAdminInvitationsRouteWithChildren,
   ApiAdminUsersRoute: ApiAdminUsersRouteWithChildren,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
-  ApiCollectionBrowserRoute: ApiCollectionBrowserRoute,
+  ApiCollectionBrowserRoute: ApiCollectionBrowserRouteWithChildren,
   ApiCollectionCommandsRoute: ApiCollectionCommandsRoute,
   ApiCollectionDeckPresetsRoute: ApiCollectionDeckPresetsRouteWithChildren,
   ApiCollectionDecksRoute: ApiCollectionDecksRouteWithChildren,

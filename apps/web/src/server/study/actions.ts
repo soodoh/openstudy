@@ -40,6 +40,8 @@ const ACTION_UNDO_LABELS: Readonly<Record<StudyCardActionKind, string>> = {
   bury_note: "Undo Bury Note",
   suspend_card: "Undo Suspend Card",
   suspend_note: "Undo Suspend Note",
+  set_due_date: "Undo Set Due Date",
+  reset_card: "Undo Reset Card",
   trash_note: "Undo Delete to Trash",
 };
 
@@ -296,6 +298,168 @@ export async function applyStudyCardAction(
   const operationId = input.operationId?.trim() || randomUUID();
   const baseRevision =
     input.baseRevision !== undefined ? input.baseRevision : snapshot.collection.revision;
+
+  if (input.action === "set_due_date") {
+    const spec = input.setDueDate;
+    if (
+      !spec ||
+      !Number.isInteger(spec.minOffsetDays) ||
+      !Number.isInteger(spec.maxOffsetDays) ||
+      spec.minOffsetDays < 0 ||
+      spec.maxOffsetDays < spec.minOffsetDays
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        code: "INVALID_COMMAND",
+        error: "Valid setDueDate offsets (minOffsetDays <= maxOffsetDays) are required.",
+      };
+    }
+
+    const reviewId = randomUUID();
+    const cmdRes = executeCollectionCommand(
+      database,
+      {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId,
+        collectionId: resolved.collectionId,
+        baseRevision,
+        command: {
+          type: "card.set_due_date",
+          payload: {
+            cardIds: [detail.card.id],
+            minOffsetDays: spec.minOffsetDays,
+            maxOffsetDays: spec.maxOffsetDays,
+            updateInterval: Boolean(spec.updateInterval),
+            reviewIds: [reviewId],
+          },
+        },
+      },
+      { actorUserId: userId, now },
+    );
+
+    if (!cmdRes.ok) {
+      return mapCommandFailure(cmdRes);
+    }
+
+    const persistedReviewId = cmdRes.receipt.entityIds[0] ?? reviewId;
+    const undoEntry: StudyUndoEntry = {
+      id: randomUUID(),
+      label: ACTION_UNDO_LABELS.set_due_date,
+      cardId: detail.card.id,
+      action: {
+        kind: "review",
+        reviewId: persistedReviewId,
+      },
+    };
+
+    const nextSessionRes = await getStudySession(
+      database,
+      userId,
+      {
+        deckId: input.filteredDeckId ? undefined : input.deckId,
+        filteredDeckId: input.filteredDeckId,
+        studyEarly: input.studyEarly,
+        now,
+      },
+      mediaSigning,
+    );
+
+    if (!nextSessionRes.ok) {
+      return {
+        ok: false,
+        status: nextSessionRes.status,
+        code: "ENTITY_NOT_FOUND",
+        error: nextSessionRes.error,
+      };
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        action: input.action,
+        affectedCardIds: [detail.card.id],
+        undoEntry,
+        nextSession: nextSessionRes.data,
+      },
+      receipt: cmdRes.receipt,
+    };
+  }
+
+  if (input.action === "reset_card") {
+    const restoreNewPosition = input.resetCard?.restoreNewPosition ?? true;
+    const resetCounts = input.resetCard?.resetCounts ?? false;
+    const reviewId = randomUUID();
+
+    const cmdRes = executeCollectionCommand(
+      database,
+      {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId,
+        collectionId: resolved.collectionId,
+        baseRevision,
+        command: {
+          type: "card.reset",
+          payload: {
+            cardIds: [detail.card.id],
+            restoreNewPosition,
+            resetCounts,
+            reviewIds: [reviewId],
+          },
+        },
+      },
+      { actorUserId: userId, now },
+    );
+
+    if (!cmdRes.ok) {
+      return mapCommandFailure(cmdRes);
+    }
+
+    const persistedReviewId = cmdRes.receipt.entityIds[0] ?? reviewId;
+    const undoEntry: StudyUndoEntry = {
+      id: randomUUID(),
+      label: ACTION_UNDO_LABELS.reset_card,
+      cardId: detail.card.id,
+      action: {
+        kind: "review",
+        reviewId: persistedReviewId,
+      },
+    };
+
+    const nextSessionRes = await getStudySession(
+      database,
+      userId,
+      {
+        deckId: input.filteredDeckId ? undefined : input.deckId,
+        filteredDeckId: input.filteredDeckId,
+        studyEarly: input.studyEarly,
+        now,
+      },
+      mediaSigning,
+    );
+
+    if (!nextSessionRes.ok) {
+      return {
+        ok: false,
+        status: nextSessionRes.status,
+        code: "ENTITY_NOT_FOUND",
+        error: nextSessionRes.error,
+      };
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        action: input.action,
+        affectedCardIds: [detail.card.id],
+        undoEntry,
+        nextSession: nextSessionRes.data,
+      },
+      receipt: cmdRes.receipt,
+    };
+  }
 
   if (input.action === "trash_note") {
     const activeNoteCardIds = detail.siblings.filter((c) => c.trashedAt === null).map((c) => c.id);

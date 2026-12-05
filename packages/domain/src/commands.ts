@@ -51,6 +51,8 @@ export interface OrphanConfirmationImpact {
   readonly affectedCount: number;
 }
 
+export type BulkCardStateAction = "suspend" | "unsuspend" | "bury" | "unbury";
+
 export type DomainCommand =
   | {
       readonly type: "collection.update_preferences";
@@ -248,6 +250,42 @@ export type DomainCommand =
       };
     }
   | {
+      readonly type: "note.bulk_update_tags";
+      readonly payload: {
+        readonly noteIds: readonly string[];
+        readonly addTags?: readonly string[];
+        readonly removeTags?: readonly string[];
+      };
+    }
+  | {
+      readonly type: "note.bulk_trash";
+      readonly payload: {
+        readonly noteIds: readonly string[];
+      };
+    }
+  | {
+      readonly type: "note.bulk_change_note_type";
+      readonly payload: {
+        readonly noteIds: readonly string[];
+        readonly targetNoteTypeId: string;
+        readonly fieldMapping: Readonly<Record<string, string | null>>;
+        readonly templateMapping: Readonly<Record<string, string | null>>;
+        readonly confirmOrphanCards?: boolean;
+      };
+    }
+  | {
+      readonly type: "note.bulk_find_replace";
+      readonly payload: {
+        readonly noteIds: readonly string[];
+        readonly find: string;
+        readonly replace: string;
+        readonly fieldName: string | null;
+        readonly useRegex: boolean;
+        readonly caseSensitive: boolean;
+        readonly confirmOrphanCards?: boolean;
+      };
+    }
+  | {
       readonly type: "card.trash";
       readonly payload: {
         readonly id: string;
@@ -289,6 +327,39 @@ export type DomainCommand =
           readonly id: string;
           readonly scheduling: SchedulingState;
         }[];
+      };
+    }
+  | {
+      readonly type: "card.set_due_date";
+      readonly payload: {
+        readonly cardIds: readonly string[];
+        readonly minOffsetDays: number;
+        readonly maxOffsetDays: number;
+        readonly updateInterval: boolean;
+        readonly reviewIds?: readonly string[];
+      };
+    }
+  | {
+      readonly type: "card.reset";
+      readonly payload: {
+        readonly cardIds: readonly string[];
+        readonly restoreNewPosition: boolean;
+        readonly resetCounts: boolean;
+        readonly reviewIds?: readonly string[];
+      };
+    }
+  | {
+      readonly type: "card.bulk_change_home_deck";
+      readonly payload: {
+        readonly cardIds: readonly string[];
+        readonly targetDeckId: string;
+      };
+    }
+  | {
+      readonly type: "card.bulk_set_state";
+      readonly payload: {
+        readonly cardIds: readonly string[];
+        readonly action: BulkCardStateAction;
       };
     }
   | {

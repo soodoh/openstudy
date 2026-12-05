@@ -5,7 +5,10 @@ import {
   sanitizeNoteFields,
 } from "@openstudy/card-runtime";
 import {
+  applyFindReplaceToNoteFields,
   type CreateCardInput,
+  canonicalizeTagKey,
+  compileFindReplacePattern,
   createInitialSchedulingState,
   type NoteType,
   normalizeTagList,
@@ -13,8 +16,10 @@ import {
   parseImageOcclusionPayload,
 } from "@openstudy/domain";
 import { and, eq, inArray, isNull } from "drizzle-orm";
+import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
 import { getNoteTypeById } from "../collection-queries";
-import { cards, decks, notes, noteTags } from "../schema";
+import { parseJsonSafe } from "../row-mappers";
+import { cards, decks, notes, noteTags, tags } from "../schema";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
@@ -73,7 +78,14 @@ function syncNoteTags(
 }
 
 export const noteCommandHandlers: CommandHandlerMap<
-  "note.create" | "note.update" | "note.trash" | "note.restore"
+  | "note.create"
+  | "note.update"
+  | "note.trash"
+  | "note.restore"
+  | "note.bulk_update_tags"
+  | "note.bulk_trash"
+  | "note.bulk_change_note_type"
+  | "note.bulk_find_replace"
 > = {
   "note.create"(ctx, payload) {
     const { connection, collectionId, now } = ctx;
@@ -519,5 +531,539 @@ export const noteCommandHandlers: CommandHandlerMap<
     }
 
     return restoredIds;
+  },
+
+  "note.bulk_update_tags"(ctx, payload) {
+    const { connection, collectionId, now } = ctx;
+    const { noteIds, addTags = [], removeTags = [] } = payload;
+
+    const foundNotes = connection.db
+      .select({ id: notes.id, trashedAt: notes.trashedAt })
+      .from(notes)
+      .where(and(eq(notes.collectionId, collectionId), inArray(notes.id, [...noteIds])))
+      .all();
+
+    if (foundNotes.length !== noteIds.length) {
+      throw new CommandExecutionError(
+        "ENTITY_NOT_FOUND",
+        "One or more selected Notes were not found in this Collection.",
+      );
+    }
+    for (const noteRow of foundNotes) {
+      if (noteRow.trashedAt !== null) {
+        throw new CommandExecutionError(
+          "INVARIANT_VIOLATION",
+          `Cannot update Tags for trashed Note "${noteRow.id}".`,
+        );
+      }
+    }
+
+    const normalizedToAdd = normalizeTagList(addTags);
+    const removeKeys = normalizeTagList(removeTags).map((tag) => canonicalizeTagKey(tag));
+
+    // Resolve Tag IDs to add
+    const addTagIds = normalizedToAdd.map((tagName) => upsertCollectionTag(ctx, tagName));
+
+    // Resolve Tag IDs to remove (case-insensitive via nameNormalized)
+    const removeTagIds =
+      removeKeys.length > 0
+        ? connection.db
+            .select({ id: tags.id })
+            .from(tags)
+            .where(
+              and(eq(tags.collectionId, collectionId), inArray(tags.nameNormalized, removeKeys)),
+            )
+            .all()
+            .map((t) => t.id)
+        : [];
+
+    if (removeTagIds.length > 0) {
+      connection.db
+        .delete(noteTags)
+        .where(
+          and(
+            eq(noteTags.collectionId, collectionId),
+            inArray(noteTags.noteId, [...noteIds]),
+            inArray(noteTags.tagId, removeTagIds),
+          ),
+        )
+        .run();
+    }
+
+    for (const noteId of noteIds) {
+      for (const tagId of addTagIds) {
+        connection.db
+          .insert(noteTags)
+          .values({ collectionId, noteId, tagId })
+          .onConflictDoNothing()
+          .run();
+      }
+    }
+
+    connection.db
+      .update(notes)
+      .set({ updatedAt: now })
+      .where(and(eq(notes.collectionId, collectionId), inArray(notes.id, [...noteIds])))
+      .run();
+
+    return [...noteIds];
+  },
+
+  "note.bulk_trash"({ connection, collectionId, now }, payload) {
+    const { noteIds } = payload;
+    const foundNotes = connection.db
+      .select({ id: notes.id })
+      .from(notes)
+      .where(and(eq(notes.collectionId, collectionId), inArray(notes.id, [...noteIds])))
+      .all();
+
+    if (foundNotes.length !== noteIds.length) {
+      throw new CommandExecutionError(
+        "ENTITY_NOT_FOUND",
+        "One or more selected Notes were not found in this Collection.",
+      );
+    }
+
+    connection.db
+      .update(notes)
+      .set({ trashedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(notes.collectionId, collectionId),
+          inArray(notes.id, [...noteIds]),
+          isNull(notes.trashedAt),
+        ),
+      )
+      .run();
+
+    // Only stamp currently active Cards with trashReason = "note"; preserve already-orphaned Cards
+    connection.db
+      .update(cards)
+      .set({ trashedAt: now, trashReason: "note", updatedAt: now })
+      .where(
+        and(
+          eq(cards.collectionId, collectionId),
+          inArray(cards.noteId, [...noteIds]),
+          isNull(cards.trashedAt),
+        ),
+      )
+      .run();
+
+    return [...noteIds];
+  },
+
+  "note.bulk_change_note_type"(ctx, payload) {
+    const { connection, collectionId, now } = ctx;
+    const { noteIds, targetNoteTypeId, fieldMapping, templateMapping, confirmOrphanCards } =
+      payload;
+
+    const computed = computeBulkChangeNoteTypePlan(connection, collectionId, {
+      noteIds,
+      targetNoteTypeId,
+      fieldMapping,
+      templateMapping,
+    });
+    if (!computed.ok) {
+      throw new CommandExecutionError(computed.code, computed.message);
+    }
+
+    const { plan } = computed;
+    if (plan.orphanedCards.length > 0 && confirmOrphanCards !== true) {
+      throw new CommandExecutionError(
+        "ORPHAN_CONFIRMATION_REQUIRED",
+        `Changing Note Type will move ${plan.orphanedCards.length} Orphaned ${plan.orphanedCards.length === 1 ? "Card" : "Cards"} to Trash. Confirm to proceed.`,
+        {
+          kind: "orphan_cards_confirmation_required",
+          affectedCards: plan.orphanedCards,
+          affectedCount: plan.orphanedCards.length,
+        },
+      );
+    }
+
+    const touchedIds: string[] = [...noteIds];
+
+    // 1. Update Note Type & remapped sanitized fields on all Notes
+    for (const update of plan.noteUpdates) {
+      connection.db
+        .update(notes)
+        .set({
+          noteTypeId: targetNoteTypeId,
+          fieldsJson: update.fieldsJson,
+          sortFieldNormalized: update.sortFieldNormalized,
+          updatedAt: now,
+        })
+        .where(and(eq(notes.collectionId, collectionId), eq(notes.id, update.noteId)))
+        .run();
+    }
+
+    // 2. Disambiguate any already-trashed Cards whose generationKey collides with target keys
+    for (const collision of plan.trashedCollisions) {
+      connection.db
+        .update(cards)
+        .set({
+          generationKey: `archived:${collision.previousGenerationKey}:${collision.cardId}`,
+          updatedAt: now,
+        })
+        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, collision.cardId)))
+        .run();
+    }
+
+    // 3. Move confirmed Orphaned Cards to Trash (and disambiguate if their old key collides with a migrated/new key)
+    if (plan.orphanedCards.length > 0) {
+      const claimedKeysByNote = new Map<string, Set<string>>();
+      for (const m of plan.cardMigrations) {
+        const set = claimedKeysByNote.get(m.noteId) ?? new Set<string>();
+        set.add(m.nextGenerationKey);
+        claimedKeysByNote.set(m.noteId, set);
+      }
+      for (const c of plan.newCards) {
+        const set = claimedKeysByNote.get(c.noteId) ?? new Set<string>();
+        set.add(c.generationKey);
+        claimedKeysByNote.set(c.noteId, set);
+      }
+
+      for (const orphan of plan.orphanedCards) {
+        const collides = claimedKeysByNote.get(orphan.noteId)?.has(orphan.generationKey) ?? false;
+        connection.db
+          .update(cards)
+          .set({
+            ...(collides
+              ? { generationKey: `orphan:${orphan.generationKey}:${orphan.cardId}` }
+              : {}),
+            trashedAt: now,
+            trashReason: "orphan",
+            updatedAt: now,
+          })
+          .where(and(eq(cards.collectionId, collectionId), eq(cards.id, orphan.cardId)))
+          .run();
+        touchedIds.push(orphan.cardId);
+      }
+    }
+
+    // 4. Two-phase re-key for migrated active Cards so swaps never trip UNIQUE(noteId, generationKey)
+    const rekeyedMigrations = plan.cardMigrations.filter(
+      (m) => m.previousGenerationKey !== m.nextGenerationKey,
+    );
+    for (const migration of rekeyedMigrations) {
+      connection.db
+        .update(cards)
+        .set({
+          generationKey: `__migrate__:${migration.cardId}`,
+          updatedAt: now,
+        })
+        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, migration.cardId)))
+        .run();
+    }
+    for (const migration of rekeyedMigrations) {
+      connection.db
+        .update(cards)
+        .set({
+          generationKey: migration.nextGenerationKey,
+          updatedAt: now,
+        })
+        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, migration.cardId)))
+        .run();
+      touchedIds.push(migration.cardId);
+    }
+
+    // 5. Create newly generated Cards for unmapped target templates/ordinals
+    if (plan.newCards.length > 0) {
+      const { activeIds: activeDeckIds, defaultDeckId: collectionDefaultDeckId } =
+        loadActiveDeckSet(ctx);
+      let nextPosition = nextNewCardPosition(ctx);
+      for (const item of plan.newCards) {
+        const resolvedDeckId =
+          item.deckOverrideId && activeDeckIds.has(item.deckOverrideId)
+            ? item.deckOverrideId
+            : resolveFallbackActiveDeckId(
+                undefined,
+                item.siblingDeckIds,
+                activeDeckIds,
+                collectionDefaultDeckId,
+              );
+        const newCardId = randomUUID();
+        const scheduling = createInitialSchedulingState(nextPosition);
+        nextPosition += 1;
+
+        connection.db
+          .insert(cards)
+          .values({
+            id: newCardId,
+            collectionId,
+            noteId: item.noteId,
+            generationKey: item.generationKey,
+            deckId: resolvedDeckId,
+            ...schedulingColumns(scheduling),
+            trashedAt: null,
+            trashReason: null,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run();
+        touchedIds.push(newCardId);
+      }
+    }
+
+    return touchedIds;
+  },
+
+  "note.bulk_find_replace"(ctx, payload) {
+    const { connection, collectionId, now } = ctx;
+    const { noteIds, find, replace, fieldName, useRegex, caseSensitive, confirmOrphanCards } =
+      payload;
+
+    const compiledRes = compileFindReplacePattern({ find, useRegex, caseSensitive });
+    if (!compiledRes.ok) {
+      throw new CommandExecutionError("INVARIANT_VIOLATION", compiledRes.error);
+    }
+
+    const noteRows = connection.db
+      .select({
+        id: notes.id,
+        noteTypeId: notes.noteTypeId,
+        fieldsJson: notes.fieldsJson,
+        trashedAt: notes.trashedAt,
+      })
+      .from(notes)
+      .where(and(eq(notes.collectionId, collectionId), inArray(notes.id, [...noteIds])))
+      .all();
+
+    if (noteRows.length !== noteIds.length) {
+      throw new CommandExecutionError(
+        "ENTITY_NOT_FOUND",
+        "One or more selected Notes were not found in this Collection.",
+      );
+    }
+    for (const row of noteRows) {
+      if (row.trashedAt !== null) {
+        throw new CommandExecutionError(
+          "INVARIANT_VIOLATION",
+          `Cannot run Find & Replace on trashed Note "${row.id}".`,
+        );
+      }
+    }
+
+    const noteTypeCache = new Map<string, NoteType>();
+    const allCardRows = connection.db
+      .select({
+        id: cards.id,
+        noteId: cards.noteId,
+        generationKey: cards.generationKey,
+        deckId: cards.deckId,
+        trashedAt: cards.trashedAt,
+        trashReason: cards.trashReason,
+      })
+      .from(cards)
+      .where(and(eq(cards.collectionId, collectionId), inArray(cards.noteId, [...noteIds])))
+      .all();
+
+    const cardsByNoteId = new Map<string, typeof allCardRows>();
+    for (const cardRow of allCardRows) {
+      const list = cardsByNoteId.get(cardRow.noteId);
+      if (list) {
+        list.push(cardRow);
+      } else {
+        cardsByNoteId.set(cardRow.noteId, [cardRow]);
+      }
+    }
+
+    const plannedNoteUpdates: Array<{
+      readonly noteId: string;
+      readonly fieldsJson: string;
+      readonly sortFieldNormalized: string;
+    }> = [];
+    const plannedOrphans: OrphanedCardImpactEntry[] = [];
+    const plannedReactivations: Array<{
+      readonly cardId: string;
+      readonly deckId: string;
+      readonly siblingDeckIds: readonly string[];
+    }> = [];
+    const plannedCreations: Array<{
+      readonly noteId: string;
+      readonly generationKey: string;
+      readonly deckOverrideId: string | null;
+      readonly siblingDeckIds: readonly string[];
+    }> = [];
+
+    for (const noteRow of noteRows) {
+      let noteType = noteTypeCache.get(noteRow.noteTypeId);
+      if (!noteType) {
+        const loaded = getNoteTypeById(connection, collectionId, noteRow.noteTypeId);
+        if (loaded) {
+          noteType = loaded;
+          noteTypeCache.set(noteRow.noteTypeId, loaded);
+        }
+      }
+      if (!noteType) {
+        continue;
+      }
+
+      const rawFields = parseJsonSafe<Record<string, string>>(noteRow.fieldsJson, {});
+      const applied = applyFindReplaceToNoteFields({
+        fields: rawFields,
+        fieldDefinitions: noteType.fields,
+        compiled: compiledRes.pattern,
+        replace,
+        fieldName,
+      });
+
+      if (!applied.changed) {
+        continue;
+      }
+
+      const sanitizedFields = sanitizeNoteFields(noteType, applied.nextFields);
+      validateImageOcclusionNoteFields(noteType, sanitizedFields);
+      const nextFieldsJson = JSON.stringify(sanitizedFields);
+      const nextSortField = resolveSortFieldNormalized(noteType.fields, sanitizedFields);
+
+      plannedNoteUpdates.push({
+        noteId: noteRow.id,
+        fieldsJson: nextFieldsJson,
+        sortFieldNormalized: nextSortField,
+      });
+
+      if (
+        noteType.kind === "standard" ||
+        noteType.kind === "cloze" ||
+        noteType.kind === "image_occlusion"
+      ) {
+        const expectedSpecs = listCardsSync(noteType, { fields: sanitizedFields });
+        const expectedByKey = new Map(expectedSpecs.map((spec) => [spec.generationKey, spec]));
+        const existingCards = cardsByNoteId.get(noteRow.id) ?? [];
+        const existingByKey = new Map(existingCards.map((c) => [c.generationKey, c]));
+        const siblingDeckIds = existingCards
+          .filter((c) => c.trashedAt === null)
+          .map((c) => c.deckId);
+
+        for (const card of existingCards) {
+          if (card.trashedAt === null && !expectedByKey.has(card.generationKey)) {
+            plannedOrphans.push({
+              cardId: card.id,
+              noteId: noteRow.id,
+              generationKey: card.generationKey,
+              templateName: resolveCardTemplateName(noteType, card.generationKey),
+              deckId: card.deckId,
+            });
+          } else if (
+            card.trashedAt !== null &&
+            card.trashReason === "orphan" &&
+            expectedByKey.has(card.generationKey)
+          ) {
+            plannedReactivations.push({
+              cardId: card.id,
+              deckId: card.deckId,
+              siblingDeckIds,
+            });
+          }
+        }
+
+        for (const spec of expectedSpecs) {
+          if (!existingByKey.has(spec.generationKey)) {
+            plannedCreations.push({
+              noteId: noteRow.id,
+              generationKey: spec.generationKey,
+              deckOverrideId: spec.deckOverrideId,
+              siblingDeckIds,
+            });
+          }
+        }
+      }
+    }
+
+    if (plannedOrphans.length > 0 && confirmOrphanCards !== true) {
+      throw new CommandExecutionError(
+        "ORPHAN_CONFIRMATION_REQUIRED",
+        `Applying Find & Replace will move ${plannedOrphans.length} Orphaned ${plannedOrphans.length === 1 ? "Card" : "Cards"} to Trash. Confirm to proceed.`,
+        {
+          kind: "orphan_cards_confirmation_required",
+          affectedCards: plannedOrphans,
+          affectedCount: plannedOrphans.length,
+        },
+      );
+    }
+
+    const touchedIds: string[] = [];
+
+    for (const update of plannedNoteUpdates) {
+      connection.db
+        .update(notes)
+        .set({
+          fieldsJson: update.fieldsJson,
+          sortFieldNormalized: update.sortFieldNormalized,
+          updatedAt: now,
+        })
+        .where(and(eq(notes.collectionId, collectionId), eq(notes.id, update.noteId)))
+        .run();
+      touchedIds.push(update.noteId);
+    }
+
+    if (plannedOrphans.length > 0) {
+      const orphanIds = plannedOrphans.map((o) => o.cardId);
+      connection.db
+        .update(cards)
+        .set({ trashedAt: now, trashReason: "orphan", updatedAt: now })
+        .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, orphanIds)))
+        .run();
+      touchedIds.push(...orphanIds);
+    }
+
+    if (plannedReactivations.length > 0 || plannedCreations.length > 0) {
+      const { activeIds: activeDeckIds, defaultDeckId: collectionDefaultDeckId } =
+        loadActiveDeckSet(ctx);
+
+      for (const reactivate of plannedReactivations) {
+        const nextDeckId = activeDeckIds.has(reactivate.deckId)
+          ? reactivate.deckId
+          : resolveFallbackActiveDeckId(
+              undefined,
+              reactivate.siblingDeckIds,
+              activeDeckIds,
+              collectionDefaultDeckId,
+            );
+        connection.db
+          .update(cards)
+          .set({ trashedAt: null, trashReason: null, deckId: nextDeckId, updatedAt: now })
+          .where(and(eq(cards.collectionId, collectionId), eq(cards.id, reactivate.cardId)))
+          .run();
+        touchedIds.push(reactivate.cardId);
+      }
+
+      if (plannedCreations.length > 0) {
+        let nextPosition = nextNewCardPosition(ctx);
+        for (const creation of plannedCreations) {
+          const resolvedDeckId =
+            creation.deckOverrideId && activeDeckIds.has(creation.deckOverrideId)
+              ? creation.deckOverrideId
+              : resolveFallbackActiveDeckId(
+                  undefined,
+                  creation.siblingDeckIds,
+                  activeDeckIds,
+                  collectionDefaultDeckId,
+                );
+          const newCardId = randomUUID();
+          const scheduling = createInitialSchedulingState(nextPosition);
+          nextPosition += 1;
+
+          connection.db
+            .insert(cards)
+            .values({
+              id: newCardId,
+              collectionId,
+              noteId: creation.noteId,
+              generationKey: creation.generationKey,
+              deckId: resolvedDeckId,
+              ...schedulingColumns(scheduling),
+              trashedAt: null,
+              trashReason: null,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .run();
+          touchedIds.push(newCardId);
+        }
+      }
+    }
+
+    return touchedIds;
   },
 };

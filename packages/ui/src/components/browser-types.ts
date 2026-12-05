@@ -6,6 +6,7 @@ import type {
   BrowserPreferences,
   BrowserPreferencesPatch,
   BrowserSortDirection,
+  BulkCardStateAction,
   Card,
   CardQueueState,
   Note,
@@ -15,6 +16,15 @@ import type {
   SearchIsState,
   StudyDay,
 } from "@openstudy/domain";
+import type {
+  BrowserChangeNoteTypePreviewResult,
+  BrowserChangeNoteTypeSubmitPayload,
+  BrowserNoteTypeOption,
+} from "./browser-change-note-type-dialog";
+import type {
+  BrowserFindReplacePreviewResult,
+  BrowserFindReplaceSubmitPayload,
+} from "./browser-find-replace-dialog";
 import type { CardInfoDetails } from "./card-scheduling-info-panel";
 import type {
   NoteEditorCustomFieldRegistry,
@@ -24,7 +34,9 @@ import type {
   NoteEditorSubmitPayload,
   NoteEditorSubmitResult,
 } from "./note-editor";
+import type { ResetCardsDialogSubmitPayload } from "./reset-cards-dialog";
 import type { NoteEditorUploadedMedia } from "./rich-text-field-editor";
+import type { SetDueDateDialogSubmitPayload } from "./set-due-date-dialog";
 
 export interface BrowserDeckFacetItem {
   readonly id: string;
@@ -64,6 +76,7 @@ export interface BrowserSidebarFacets {
 export interface BrowserCardRowItem {
   readonly cardId: string;
   readonly noteId: string;
+  readonly noteCardCount: number;
   readonly sortField: string;
   readonly templateName: string;
   readonly noteTypeId: string;
@@ -194,9 +207,63 @@ export interface BrowserInspectorCallbacks {
   ) => Promise<NoteEditorResolvedMedia>;
 }
 
+export interface BrowserBulkActionExecutionResult {
+  readonly summary: string;
+}
+
+export interface BrowserBulkActionCallbacks {
+  readonly noteTypes: readonly BrowserNoteTypeOption[];
+  readonly onChangeHomeDeck: (input: {
+    readonly mode: BrowserMode;
+    readonly ids: readonly string[];
+    readonly targetDeckId: string;
+  }) => Promise<BrowserBulkActionExecutionResult>;
+  readonly onSetCardState: (input: {
+    readonly cardIds: readonly string[];
+    readonly stateAction: BulkCardStateAction;
+  }) => Promise<BrowserBulkActionExecutionResult>;
+  readonly onSetDueDate: (
+    input: { readonly cardIds: readonly string[] } & SetDueDateDialogSubmitPayload,
+  ) => Promise<BrowserBulkActionExecutionResult>;
+  readonly onResetCards: (
+    input: { readonly cardIds: readonly string[] } & ResetCardsDialogSubmitPayload,
+  ) => Promise<BrowserBulkActionExecutionResult>;
+  readonly onUpdateTags: (input: {
+    readonly mode: BrowserMode;
+    readonly ids: readonly string[];
+    readonly addTags: readonly string[];
+    readonly removeTags: readonly string[];
+  }) => Promise<BrowserBulkActionExecutionResult>;
+  readonly onTrashNotes: (input: {
+    readonly mode: BrowserMode;
+    readonly ids: readonly string[];
+  }) => Promise<BrowserBulkActionExecutionResult>;
+  readonly onPreviewChangeNoteType: (input: {
+    readonly noteIds: readonly string[];
+    readonly targetNoteTypeId: string;
+    readonly fieldMapping: Readonly<Record<string, string | null>>;
+    readonly templateMapping: Readonly<Record<string, string | null>>;
+  }) => Promise<BrowserChangeNoteTypePreviewResult>;
+  readonly onChangeNoteType: (
+    input: { readonly noteIds: readonly string[] } & BrowserChangeNoteTypeSubmitPayload,
+  ) => Promise<BrowserBulkActionExecutionResult>;
+  readonly onPreviewFindReplace: (input: {
+    readonly noteIds: readonly string[];
+    readonly find: string;
+    readonly replace: string;
+    readonly fieldName: string | null;
+    readonly useRegex: boolean;
+    readonly caseSensitive: boolean;
+  }) => Promise<BrowserFindReplacePreviewResult>;
+  readonly onFindReplace: (
+    input: { readonly noteIds: readonly string[] } & BrowserFindReplaceSubmitPayload,
+  ) => Promise<BrowserBulkActionExecutionResult>;
+}
+
 export interface CollectionBrowserProps {
   readonly mode: BrowserMode;
   readonly query: string;
+  readonly studyDay?: StudyDay;
   readonly valid: boolean;
   readonly diagnostics: readonly SearchDiagnostic[];
   readonly chips: readonly SearchFilterChip[];
@@ -222,5 +289,6 @@ export interface CollectionBrowserProps {
   readonly onPreferencesChange: (patch: BrowserPreferencesPatch) => void;
   readonly onSaveAsFilteredDeck?: (query: string) => void;
   readonly inspector: BrowserInspectorCallbacks;
+  readonly bulkActions?: BrowserBulkActionCallbacks;
   readonly initialInspectorPosition?: BrowserInspectorPosition;
 }

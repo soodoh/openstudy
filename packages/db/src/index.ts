@@ -12,6 +12,20 @@ export {
   type SearchCardIdsEvaluationResult,
 } from "./browser-queries";
 export {
+  type BulkChangeNoteTypePlan,
+  type BulkChangeNoteTypePreview,
+  type BulkFindReplacePreview,
+  type ChangeNoteTypePlanInput,
+  type ComputeChangeNoteTypePlanResult,
+  computeBulkChangeNoteTypePlan,
+  type FindReplacePreviewInput,
+  type FindReplacePreviewSample,
+  listActiveCardIdsForNotes,
+  listActiveNoteIdsForCards,
+  previewBulkChangeNoteType,
+  previewBulkFindReplace,
+} from "./bulk-previews";
+export {
   DEFAULT_ABANDONED_TEMP_MAX_AGE_MS,
   runScheduledTrashAutoPurge,
   runScheduledUnusedMediaCleanup,

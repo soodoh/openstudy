@@ -32,9 +32,27 @@ export {
   type BluetoothKeepAwakeSwitchProps,
 } from "./components/bluetooth-keep-awake-switch";
 export {
+  BrowserBulkActionBar,
+  type BrowserBulkActionBarProps,
+} from "./components/browser-bulk-action-bar";
+export {
+  BrowserChangeNoteTypeDialog,
+  type BrowserChangeNoteTypeDialogProps,
+  type BrowserChangeNoteTypePreviewResult,
+  type BrowserChangeNoteTypeSubmitPayload,
+  type BrowserNoteTypeOption,
+} from "./components/browser-change-note-type-dialog";
+export {
   BrowserFilterSidebar,
   type BrowserFilterSidebarProps,
 } from "./components/browser-filter-sidebar";
+export {
+  BrowserFindReplaceDialog,
+  type BrowserFindReplaceDialogProps,
+  type BrowserFindReplacePreviewResult,
+  type BrowserFindReplacePreviewSampleItem,
+  type BrowserFindReplaceSubmitPayload,
+} from "./components/browser-find-replace-dialog";
 export {
   BrowserInspector,
   type BrowserInspectorProps,
@@ -50,9 +68,15 @@ export {
   type BrowserSearchBarProps,
 } from "./components/browser-search-bar";
 export {
+  BrowserTrashConfirmDialog,
+  type BrowserTrashConfirmDialogProps,
+} from "./components/browser-trash-confirm-dialog";
+export {
   BROWSER_CARD_COLUMNS,
   BROWSER_NOTE_COLUMNS,
   BROWSER_QUICK_STATES,
+  type BrowserBulkActionCallbacks,
+  type BrowserBulkActionExecutionResult,
   type BrowserCardRowItem,
   type BrowserColumnMetadata,
   type BrowserDeckFacetItem,
@@ -176,10 +200,20 @@ export {
   type NoteTypeUploadMediaResult,
 } from "./components/note-type-editor";
 export {
+  ResetCardsDialog,
+  type ResetCardsDialogProps,
+  type ResetCardsDialogSubmitPayload,
+} from "./components/reset-cards-dialog";
+export {
   type NoteEditorUploadedMedia,
   RichTextFieldEditor,
   type RichTextFieldEditorProps,
 } from "./components/rich-text-field-editor";
+export {
+  SetDueDateDialog,
+  type SetDueDateDialogProps,
+  type SetDueDateDialogSubmitPayload,
+} from "./components/set-due-date-dialog";
 export {
   type NoteComposerDeckOption,
   type NoteComposerDuplicateResult,

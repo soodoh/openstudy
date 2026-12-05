@@ -125,4 +125,113 @@ test.describe("CollectionBrowser browser stories", () => {
     await component.getByTestId("browser-inspector-close").click();
     await expect(component.getByTestId("browser-card-row-card-mito-1")).toBeVisible();
   });
+
+  test("executes desktop Cards-mode & Notes-mode bulk actions including partial-Sibling warning, Change Note Type orphan confirmation, and Find & Replace live preview", async ({
+    mount,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 900 });
+    const component = await mount("components/collection-browser/InteractiveBrowser");
+
+    // Select 1 of 2 Sibling Cards of Chloroplast -> verify Cards-mode bulk bar & Tags "Affects 1 Note"
+    await component.getByTestId("browser-select-row-card-chloro-1").check();
+    await expect(component.getByTestId("browser-desktop-bulk-bar")).toBeVisible();
+
+    // Reversible immediate action: Suspend with toast feedback (no confirmation modal)
+    await component.getByTestId("bulk-desktop-suspend").click();
+    await expect(component.getByTestId("browser-toast")).toContainText("Applied suspend");
+
+    // Tags panel shows "Affects 1 Note (Tags belong to Notes)"
+    await component.getByTestId("bulk-desktop-tags").click();
+    await expect(component.getByTestId("bulk-tags-affects-notes")).toContainText("Affects 1 Note");
+    await component.getByTestId("bulk-add-tags-input").fill("exam-prep");
+    await component.getByTestId("bulk-tags-apply").click();
+    await expect(component.getByTestId("browser-toast")).toContainText("Updated Tags on 1 Note");
+
+    // Set Due Date confirmation dialog with min-max! syntax
+    await component.getByTestId("bulk-desktop-set-due-date").click();
+    const dueDialog = page.getByTestId("set-due-date-dialog");
+    await expect(dueDialog).toBeVisible();
+    await dueDialog.getByTestId("set-due-date-input").fill("3-5!");
+    await expect(dueDialog.getByTestId("set-due-date-align-interval")).toBeChecked();
+    await dueDialog.getByTestId("set-due-date-confirm").click();
+    await expect(dueDialog).toHaveCount(0);
+    await expect(component.getByTestId("browser-toast")).toContainText("Updated due dates");
+
+    // Reset / Forget confirmation dialog
+    await component.getByTestId("bulk-desktop-reset").click();
+    const resetDialog = page.getByTestId("reset-cards-dialog");
+    await expect(resetDialog).toBeVisible();
+    await resetDialog.getByTestId("reset-cards-zero-counts").check();
+    await resetDialog.getByTestId("reset-cards-confirm").click();
+    await expect(resetDialog).toHaveCount(0);
+    await expect(component.getByTestId("browser-toast")).toContainText("Reset 1 Card");
+
+    // Move Notes to Trash with ONLY 1 of 2 Siblings selected -> shows partial-Sibling warning!
+    await component.getByTestId("bulk-desktop-trash").click();
+    const trashDialog = page.getByTestId("browser-trash-confirm-dialog");
+    await expect(trashDialog).toBeVisible();
+    await expect(trashDialog.getByTestId("browser-partial-sibling-warning")).toContainText(
+      "1 unselected Sibling Card",
+    );
+    await trashDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(trashDialog).toHaveCount(0);
+
+    // Switch to Notes mode -> test Change Note Type (Basic Reversed -> Basic orphans 1 Card) & Find & Replace
+    await component.getByTestId("browser-mode-notes").click();
+    await component.getByTestId("browser-select-row-note-chloro").check();
+
+    // Find & Replace with live match preview
+    await component.getByTestId("bulk-desktop-find-replace").click();
+    const frDialog = page.getByTestId("find-replace-dialog");
+    await expect(frDialog).toBeVisible();
+    await frDialog.getByTestId("find-replace-find-input").fill("Chloroplast");
+    await frDialog.getByTestId("find-replace-replace-input").fill("Plastid");
+    await expect(frDialog.getByTestId("find-replace-match-summary")).toContainText("1 match");
+    await expect(frDialog.getByTestId("find-replace-preview-row")).toContainText("Plastid");
+    await frDialog.getByTestId("find-replace-submit").click();
+    await expect(frDialog).toHaveCount(0);
+    await expect(component.getByTestId("browser-note-row-note-chloro")).toContainText("Plastid");
+
+    // Change Note Type: Basic (and reversed card) -> Basic shows 1 Orphaned Card & requires checkbox confirmation
+    await component.getByTestId("bulk-desktop-change-note-type").click();
+    const ntDialog = page.getByTestId("change-note-type-dialog");
+    await expect(ntDialog).toBeVisible();
+    await expect(ntDialog.getByTestId("change-note-type-orphan-warning")).toBeVisible();
+    await expect(ntDialog.getByTestId("change-note-type-orphan-count")).toHaveText("1");
+    await expect(ntDialog.getByTestId("change-note-type-submit")).toBeDisabled();
+    await ntDialog.getByTestId("change-note-type-confirm-orphans").check();
+    await expect(ntDialog.getByTestId("change-note-type-submit")).toBeEnabled();
+    await ntDialog.getByTestId("change-note-type-submit").click();
+    await expect(ntDialog).toHaveCount(0);
+    await expect(component.getByTestId("browser-toast")).toContainText("Changed Note Type");
+  });
+
+  test("supports explicit multi-select mode with sticky bottom bulk-action bar on mobile viewports", async ({
+    mount,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const component = await mount("components/collection-browser/InteractiveBrowser");
+
+    // Multi-select bar hidden initially; tap "Select" enters explicit multi-select mode
+    await expect(component.getByTestId("browser-mobile-bulk-bar")).toHaveCount(0);
+    await component.getByTestId("browser-mobile-multiselect-toggle").click();
+    await expect(component.getByTestId("browser-mobile-bulk-bar")).toBeVisible();
+
+    // Tapping a row in mobile multi-select mode selects it instead of opening Inspector
+    await component.getByTestId("browser-card-row-card-mito-1").click();
+    await expect(component.getByTestId("browser-mobile-selected-summary")).toHaveText(
+      "1 Card selected",
+    );
+    await expect(component.getByTestId("browser-inspector")).not.toBeVisible();
+
+    // Execute immediate Bury action from sticky bottom bar
+    await component.getByTestId("bulk-mobile-bury").click();
+    await expect(component.getByTestId("browser-toast")).toContainText("Applied bury");
+
+    // Exit multi-select mode via Done
+    await component.getByTestId("browser-mobile-select-done").click();
+    await expect(component.getByTestId("browser-mobile-bulk-bar")).toHaveCount(0);
+  });
 });

@@ -957,6 +957,203 @@ describe("@openstudy/domain validators", () => {
         },
       }).ok,
     ).toBe(false);
+
+    // #55 Manual scheduling & bulk action commands
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-set-due-1",
+        collectionId: "col-1",
+        command: {
+          type: "card.set_due_date",
+          payload: {
+            cardIds: ["card-1", "card-2"],
+            minOffsetDays: 2,
+            maxOffsetDays: 5,
+            updateInterval: true,
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-set-due-invalid-range",
+        collectionId: "col-1",
+        command: {
+          type: "card.set_due_date",
+          payload: {
+            cardIds: ["card-1"],
+            minOffsetDays: 5,
+            maxOffsetDays: 2,
+            updateInterval: false,
+          },
+        },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-reset-1",
+        collectionId: "col-1",
+        command: {
+          type: "card.reset",
+          payload: {
+            cardIds: ["card-1"],
+            restoreNewPosition: true,
+            resetCounts: false,
+            reviewIds: ["rev-manual-1"],
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-bulk-deck-1",
+        collectionId: "col-1",
+        command: {
+          type: "card.bulk_change_home_deck",
+          payload: {
+            cardIds: ["card-1", "card-2"],
+            targetDeckId: "deck-2",
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-bulk-state-1",
+        collectionId: "col-1",
+        command: {
+          type: "card.bulk_set_state",
+          payload: {
+            cardIds: ["card-1"],
+            action: "suspend",
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-bulk-state-bad",
+        collectionId: "col-1",
+        command: {
+          type: "card.bulk_set_state",
+          payload: {
+            cardIds: ["card-1"],
+            action: "freeze" as unknown as "suspend",
+          },
+        },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-bulk-tags-1",
+        collectionId: "col-1",
+        command: {
+          type: "note.bulk_update_tags",
+          payload: {
+            noteIds: ["note-1"],
+            addTags: ["biology::cells"],
+            removeTags: ["draft"],
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-bulk-tags-empty",
+        collectionId: "col-1",
+        command: {
+          type: "note.bulk_update_tags",
+          payload: {
+            noteIds: ["note-1"],
+          },
+        },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-bulk-trash-1",
+        collectionId: "col-1",
+        command: {
+          type: "note.bulk_trash",
+          payload: {
+            noteIds: ["note-1", "note-2"],
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-change-nt-1",
+        collectionId: "col-1",
+        command: {
+          type: "note.bulk_change_note_type",
+          payload: {
+            noteIds: ["note-1"],
+            targetNoteTypeId: "nt-2",
+            fieldMapping: { Front: "Front", Back: null },
+            templateMapping: { "tpl-1": "tpl-target-1" },
+            confirmOrphanCards: false,
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-find-replace-1",
+        collectionId: "col-1",
+        command: {
+          type: "note.bulk_find_replace",
+          payload: {
+            noteIds: ["note-1"],
+            find: "old",
+            replace: "new",
+            fieldName: null,
+            useRegex: false,
+            caseSensitive: false,
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-find-replace-bad-regex",
+        collectionId: "col-1",
+        command: {
+          type: "note.bulk_find_replace",
+          payload: {
+            noteIds: ["note-1"],
+            find: "(unclosed",
+            replace: "new",
+            fieldName: null,
+            useRegex: true,
+            caseSensitive: false,
+          },
+        },
+      }).ok,
+    ).toBe(false);
   });
 
   test("validates deck.unbury command envelopes", () => {
