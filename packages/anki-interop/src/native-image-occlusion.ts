@@ -15,7 +15,7 @@ export interface AnkiOcclusionImage {
 }
 
 // Anki clamps generated Card ordinals to 499; c501 and later do not have distinct Cards.
-const MAX_CLOZE_NUMBER = 500;
+export const MAX_CLOZE_NUMBER = 500;
 // Stock CSS from 23.10 and later releases, respectively.
 const STOCK_CSS_HASHES = new Set([
   "0a4ad33c8736e5fb434dbdef52fe249298d99910011aebebd8d83edcfc291472",
