@@ -38,6 +38,17 @@ export {
   type LoadByDayMap,
 } from "./fuzz";
 export {
+  MAX_MANUAL_DUE_OFFSET_DAYS,
+  type ParseSetDueDateSpecResult,
+  type PlanResetCardInput,
+  type PlanSetDueDateInput,
+  type PlanSetDueDateResult,
+  parseSetDueDateSpec,
+  planResetCard,
+  planSetDueDate,
+  type SetDueDateSpec,
+} from "./manual";
+export {
   type EffectiveDailyLimits,
   type EffectiveDeckConfig,
   resolveEffectiveDeckConfig,

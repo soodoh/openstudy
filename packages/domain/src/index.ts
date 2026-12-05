@@ -1,4 +1,5 @@
 export {
+  type BulkCardStateAction,
   type CardTemplateInput,
   type CreateCardInput,
   DOMAIN_COMMAND_SCHEMA_VERSION,
@@ -46,6 +47,14 @@ export {
   type StandardBuiltInNoteTypeSpec,
 } from "./defaults";
 export {
+  type ApplyFindReplaceResult,
+  applyFindReplaceToNoteFields,
+  type CompiledFindReplacePattern,
+  type CompileFindReplacePatternResult,
+  compileFindReplacePattern,
+  type FindReplaceFieldChange,
+} from "./find-replace";
+export {
   buildDeckTree,
   canonicalizeTagKey,
   type DeckTreeInput,
@@ -80,6 +89,12 @@ export {
   serializeImageOcclusionPayload,
   validateImageOcclusionPayload,
 } from "./image-occlusion";
+export {
+  MAX_MANUAL_DUE_OFFSET_DAYS,
+  type ParseSetDueDateSpecResult,
+  parseSetDueDateSpec,
+  type SetDueDateSpec,
+} from "./manual-scheduling";
 export {
   ALLOWED_MEDIA_MIME_TYPES,
   isAllowedMediaMimeType,

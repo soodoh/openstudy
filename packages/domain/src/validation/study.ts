@@ -1,3 +1,4 @@
+import type { BulkCardStateAction } from "../commands";
 import type {
   AttemptGradingResult,
   BuryKind,
@@ -35,6 +36,60 @@ const VALID_REVIEW_KINDS = new Set<ReviewKind>([
   "rescheduled",
 ]);
 const VALID_REVIEW_RATINGS = new Set<number>([1, 2, 3, 4]);
+const VALID_BULK_CARD_STATE_ACTIONS = new Set<BulkCardStateAction>([
+  "suspend",
+  "unsuspend",
+  "bury",
+  "unbury",
+]);
+const MAX_DUE_OFFSET_DAYS = 36_500;
+
+function validateUniqueCardIds(cardIds: unknown, path: string, issues: ValidationIssue[]): void {
+  if (!Array.isArray(cardIds) || cardIds.length === 0) {
+    issues.push({ path, message: "At least one Card ID is required." });
+    return;
+  }
+  const seen = new Set<string>();
+  for (let i = 0; i < cardIds.length; i += 1) {
+    const id = cardIds[i];
+    if (!isValidEntityId(id)) {
+      issues.push({ path: `${path}[${i}]`, message: "Invalid Card ID." });
+    } else if (seen.has(id)) {
+      issues.push({ path: `${path}[${i}]`, message: `Duplicate Card ID "${id}".` });
+    } else {
+      seen.add(id);
+    }
+  }
+}
+
+function validateOptionalReviewIds(
+  reviewIds: unknown,
+  expectedLength: number,
+  path: string,
+  issues: ValidationIssue[],
+): void {
+  if (reviewIds === undefined) {
+    return;
+  }
+  if (!Array.isArray(reviewIds) || reviewIds.length !== expectedLength) {
+    issues.push({
+      path,
+      message: "reviewIds length must match cardIds length.",
+    });
+    return;
+  }
+  const seen = new Set<string>();
+  for (let i = 0; i < reviewIds.length; i += 1) {
+    const id = reviewIds[i];
+    if (!isValidEntityId(id)) {
+      issues.push({ path: `${path}[${i}]`, message: "Invalid Review ID." });
+    } else if (seen.has(id)) {
+      issues.push({ path: `${path}[${i}]`, message: `Duplicate Review ID "${id}".` });
+    } else {
+      seen.add(id);
+    }
+  }
+}
 
 export function validateSchedulingState(input: SchedulingState): ValidationResult<SchedulingState> {
   const issues: ValidationIssue[] = [];
@@ -251,6 +306,10 @@ export function validateReviewInput(
 export const studyCommandValidators: CommandValidatorMap<
   | "card.update_scheduling"
   | "card.batch_update_scheduling"
+  | "card.set_due_date"
+  | "card.reset"
+  | "card.bulk_change_home_deck"
+  | "card.bulk_set_state"
   | "attempt.create"
   | "review.record"
   | "review.undo"
@@ -289,6 +348,86 @@ export const studyCommandValidators: CommandValidatorMap<
       if (!schedCheck.ok) {
         pushPrefixedIssues(issues, `command.payload.updates[${i}].scheduling`, schedCheck.issues);
       }
+    }
+  },
+
+  "card.set_due_date"(payload, issues) {
+    validateUniqueCardIds(payload.cardIds, "command.payload.cardIds", issues);
+    if (!isNonNegativeInt(payload.minOffsetDays) || payload.minOffsetDays > MAX_DUE_OFFSET_DAYS) {
+      issues.push({
+        path: "command.payload.minOffsetDays",
+        message: `Must be an integer between 0 and ${MAX_DUE_OFFSET_DAYS}.`,
+      });
+    }
+    if (!isNonNegativeInt(payload.maxOffsetDays) || payload.maxOffsetDays > MAX_DUE_OFFSET_DAYS) {
+      issues.push({
+        path: "command.payload.maxOffsetDays",
+        message: `Must be an integer between 0 and ${MAX_DUE_OFFSET_DAYS}.`,
+      });
+    }
+    if (
+      isNonNegativeInt(payload.minOffsetDays) &&
+      isNonNegativeInt(payload.maxOffsetDays) &&
+      payload.minOffsetDays > payload.maxOffsetDays
+    ) {
+      issues.push({
+        path: "command.payload.maxOffsetDays",
+        message: "maxOffsetDays cannot be less than minOffsetDays.",
+      });
+    }
+    if (typeof payload.updateInterval !== "boolean") {
+      issues.push({
+        path: "command.payload.updateInterval",
+        message: "Must be a boolean.",
+      });
+    }
+    validateOptionalReviewIds(
+      payload.reviewIds,
+      Array.isArray(payload.cardIds) ? payload.cardIds.length : 0,
+      "command.payload.reviewIds",
+      issues,
+    );
+  },
+
+  "card.reset"(payload, issues) {
+    validateUniqueCardIds(payload.cardIds, "command.payload.cardIds", issues);
+    if (typeof payload.restoreNewPosition !== "boolean") {
+      issues.push({
+        path: "command.payload.restoreNewPosition",
+        message: "Must be a boolean.",
+      });
+    }
+    if (typeof payload.resetCounts !== "boolean") {
+      issues.push({
+        path: "command.payload.resetCounts",
+        message: "Must be a boolean.",
+      });
+    }
+    validateOptionalReviewIds(
+      payload.reviewIds,
+      Array.isArray(payload.cardIds) ? payload.cardIds.length : 0,
+      "command.payload.reviewIds",
+      issues,
+    );
+  },
+
+  "card.bulk_change_home_deck"(payload, issues) {
+    validateUniqueCardIds(payload.cardIds, "command.payload.cardIds", issues);
+    if (!isValidEntityId(payload.targetDeckId)) {
+      issues.push({
+        path: "command.payload.targetDeckId",
+        message: "Invalid targetDeckId.",
+      });
+    }
+  },
+
+  "card.bulk_set_state"(payload, issues) {
+    validateUniqueCardIds(payload.cardIds, "command.payload.cardIds", issues);
+    if (!VALID_BULK_CARD_STATE_ACTIONS.has(payload.action)) {
+      issues.push({
+        path: "command.payload.action",
+        message: "Action must be suspend, unsuspend, bury, or unbury.",
+      });
     }
   },
 

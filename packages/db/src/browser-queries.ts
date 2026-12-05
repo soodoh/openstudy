@@ -97,6 +97,8 @@ export interface BrowserSidebarFacets {
 export interface BrowserCardRow {
   readonly cardId: string;
   readonly noteId: string;
+  /** Total number of active Cards belonging to this Card's parent Note across the Collection. */
+  readonly noteCardCount: number;
   readonly sortField: string;
   readonly templateName: string;
   readonly noteTypeId: string;
@@ -508,6 +510,17 @@ function loadCollectionBrowserDataset(
 
   const effectivePresetByDeckId = new Map<string, ReturnType<typeof resolveEffectiveDeckConfig>>();
 
+  const activeCardCountByNoteId = new Map<string, number>();
+  for (const rawCard of cardRows) {
+    if (!noteCacheById.has(rawCard.noteId) || !deckPathById.has(rawCard.deckId)) {
+      continue;
+    }
+    activeCardCountByNoteId.set(
+      rawCard.noteId,
+      (activeCardCountByNoteId.get(rawCard.noteId) ?? 0) + 1,
+    );
+  }
+
   const cardEntries: LoadedBrowserCardEntry[] = [];
   for (const rawCard of cardRows) {
     const noteInfo = noteCacheById.get(rawCard.noteId);
@@ -565,6 +578,7 @@ function loadCollectionBrowserDataset(
     const row: BrowserCardRow = {
       cardId: mapped.id,
       noteId: mapped.noteId,
+      noteCardCount: activeCardCountByNoteId.get(mapped.noteId) ?? 1,
       sortField: noteInfo.sortFieldDisplay,
       templateName,
       noteTypeId: noteInfo.noteType.id,
