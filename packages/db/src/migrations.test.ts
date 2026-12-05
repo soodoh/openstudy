@@ -184,7 +184,7 @@ describe("@openstudy/db migrations & schema compatibility", () => {
     }
   });
 
-  test("backfills only actually bound Card generation keys when upgrading Anki Note provenance", () => {
+  test("backfills surviving Anki Card generation keys without treating legacy observations as complete", () => {
     const legacyFolder = join(createTempDir(), "drizzle");
     cpSync(DEFAULT_MIGRATIONS_FOLDER, legacyFolder, { recursive: true });
     const journalPath = join(legacyFolder, "meta", "_journal.json");
@@ -233,12 +233,13 @@ describe("@openstudy/db migrations & schema compatibility", () => {
           key,
         ]);
 
-      expect(migrateDatabase(conn).appliedCount).toBe(1);
+      expect(migrateDatabase(conn).appliedCount).toBe(SUPPORTED_SCHEMA_VERSION - 11);
       expect(
         conn.sqlite
-          .query("SELECT observed_card_generation_keys_json AS keys FROM anki_note_provenance")
+          .query(`SELECT observed_card_generation_keys_json AS keys,
+            card_generation_observations_complete AS complete FROM anki_note_provenance`)
           .get(),
-      ).toEqual({ keys: '["c1","c2"]' });
+      ).toEqual({ keys: '["c1","c2"]', complete: 0 });
       expect(conn.sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       conn.close();

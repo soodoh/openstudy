@@ -3,7 +3,7 @@ import type {
   AnkiExportReview,
   AnkiNoteTypeBinding,
 } from "@openstudy/anki-interop";
-import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, or } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { hydrateNoteTypesForCollection } from "./collection-queries";
 import { listMediaAssets } from "./media-queries";
@@ -30,20 +30,17 @@ import {
   tags,
 } from "./schema";
 
-export function loadAnkiExportReviews(
+export function loadAnkiReviewOrigins(
   { db }: OpenStudyDatabase,
   collectionId: string,
-): AnkiExportReview[] {
+  activeOnly: boolean,
+): { review: AnkiExportReview; cardId: string | null; noteId: string | null }[] {
   return db
-    .select({ row: reviews, ankiSource: ankiReviewProvenance.eventEvidence })
+    .select({ row: reviews, noteId: cards.noteId, ankiSource: ankiReviewProvenance.eventEvidence })
     .from(reviews)
-    .innerJoin(
+    .leftJoin(
       cards,
-      and(
-        eq(cards.collectionId, reviews.collectionId),
-        eq(cards.id, reviews.cardId),
-        isNull(cards.trashedAt),
-      ),
+      and(eq(cards.collectionId, reviews.collectionId), eq(cards.id, reviews.cardId)),
     )
     .leftJoin(
       ankiReviewProvenance,
@@ -53,12 +50,19 @@ export function loadAnkiExportReviews(
         isNotNull(ankiReviewProvenance.eventEvidence),
       ),
     )
-    .where(and(eq(reviews.collectionId, collectionId), isNull(reviews.undoneAt)))
+    .where(
+      and(
+        eq(reviews.collectionId, collectionId),
+        activeOnly
+          ? and(isNotNull(cards.id), isNull(cards.trashedAt), isNull(reviews.undoneAt))
+          : or(isNotNull(cards.id), isNotNull(reviews.detachedCardId)),
+      ),
+    )
     .all()
-    .map(({ row, ankiSource }) => ({
-      ...mapReviewRow(row),
-      nativeTransition: row.nativeTransition,
-      ankiSource,
+    .map(({ row, noteId, ankiSource }) => ({
+      review: { ...mapReviewRow(row), nativeTransition: row.nativeTransition, ankiSource },
+      cardId: row.cardId ?? row.detachedCardId,
+      noteId: noteId ?? row.detachedNoteId,
     }));
 }
 
@@ -91,7 +95,9 @@ export function getAnkiExportCollection(
     return {
       timestampMs,
       ...collection,
-      reviews: includeScheduling ? loadAnkiExportReviews(connection, collectionId) : [],
+      reviews: includeScheduling
+        ? loadAnkiReviewOrigins(connection, collectionId, true).map(({ review }) => review)
+        : [],
       decks: db
         .select()
         .from(decks)

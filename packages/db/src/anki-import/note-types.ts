@@ -146,7 +146,6 @@ export function createAnkiNoteTypePlanner({
             noteType: {
               ...mapped.noteType,
               builtInKind: replacing ? stock.builtInKind : null,
-              css: stock.css,
               fields: mapped.noteType.fields.map((field) => ({
                 ...field,
                 kind: stock.fields[field.ordinal]?.kind ?? field.kind,

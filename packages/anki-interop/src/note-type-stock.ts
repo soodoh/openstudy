@@ -1,11 +1,22 @@
-import { BUILTIN_NOTE_TYPES, type SeededBuiltInNoteTypeKind } from "@openstudy/domain";
+import {
+  BUILTIN_NOTE_TYPES,
+  type NoteTypeKind,
+  type SeededBuiltInNoteTypeKind,
+} from "@openstudy/domain";
 import {
   ANKI_IO_BACK,
   ANKI_IO_CSS,
   ANKI_IO_FIELDS,
   ANKI_IO_FRONT,
 } from "./native-image-occlusion-export";
-import type { AnkiNotetype, AnkiOriginalStockKind } from "./types";
+import type { AnkiNotetype, AnkiNotetypeKind, AnkiOriginalStockKind } from "./types";
+
+export const ANKI_NOTE_TYPE_KIND: Record<NoteTypeKind, AnkiNotetypeKind | null> = {
+  standard: "normal",
+  cloze: "cloze",
+  image_occlusion: "cloze",
+  programmable: null,
+};
 
 export const ANKI_STOCK_KIND: Record<SeededBuiltInNoteTypeKind, AnkiOriginalStockKind> = {
   basic: "basic",
@@ -24,7 +35,7 @@ export function matchAnkiBuiltInNoteType(source: AnkiNotetype) {
   if (!spec) return undefined;
   const isIo = spec.kind === "image_occlusion";
   if (
-    source.kind !== (spec.kind === "standard" ? "normal" : "cloze") ||
+    source.kind !== ANKI_NOTE_TYPE_KIND[spec.kind] ||
     source.css !== (isIo ? ANKI_IO_CSS : spec.css) ||
     source.sortFieldIndex !==
       (isIo ? 2 : spec.fields.findIndex(({ isSortField }) => isSortField)) ||

@@ -20,10 +20,10 @@ import {
   ankiPresetProvenance,
   collections,
 } from "../schema";
+import { parseObservedCardGenerationKeys } from "./card-observations";
 import { markImportedStaticMediaAssets } from "./media";
 import { promoteAnkiMediaAsset, removeStagedAnkiMedia, stageAnkiMedia } from "./media-storage";
 import { type AnkiImportOptions, type AnkiImportPlan, planAnkiImport } from "./plan";
-import { parseObservedCardGenerationKeys } from "./reconcile-notes";
 import { clearReplacedStudyData, restoreReplacementDefaults } from "./replacement";
 import { persistAnkiReviews, persistAnkiScheduleBaseline } from "./reviews";
 
@@ -210,6 +210,7 @@ function persistImportProvenance(
   for (const { guid, noteId, hashes } of plan.noteBindings) {
     const keys = newlyBoundKeys.get(guid);
     let observedCardGenerationKeysJson: string | undefined;
+    let cardGenerationObservationsComplete: false | undefined;
     if (keys) {
       const previous = connection.db
         .select({ json: ankiNoteProvenance.observedCardGenerationKeysJson })
@@ -218,17 +219,19 @@ function persistImportProvenance(
           and(eq(ankiNoteProvenance.collectionId, collectionId), eq(ankiNoteProvenance.guid, guid)),
         )
         .get();
-      const allKeys = parseObservedCardGenerationKeys(previous?.json ?? null);
+      const observed = previous && parseObservedCardGenerationKeys(previous.json);
+      if (previous && !observed) cardGenerationObservationsComplete = false;
+      const allKeys = observed ?? new Set();
       for (const key of keys) allKeys.add(key);
       observedCardGenerationKeysJson = JSON.stringify([...allKeys]);
     }
     const changes = { fieldHashesJson: JSON.stringify(hashes), observedCardGenerationKeysJson };
     connection.db
       .insert(ankiNoteProvenance)
-      .values({ collectionId, guid, noteId, ...changes })
+      .values({ collectionId, guid, noteId, ...changes, cardGenerationObservationsComplete: true })
       .onConflictDoUpdate({
         target: [ankiNoteProvenance.collectionId, ankiNoteProvenance.guid],
-        set: changes,
+        set: { ...changes, cardGenerationObservationsComplete },
       })
       .run();
   }
@@ -314,7 +317,7 @@ export function confirmAnkiImport(
           plan.media?.markStaticAssetIds ?? [],
         );
         persistImportProvenance(connection, collectionId, plan);
-        persistAnkiReviews(connection, collectionId, plan.reviews, plan.retainedReviewAliases);
+        persistAnkiReviews(connection, collectionId, plan.reviews);
         for (const cardId of plan.scheduleBaselineCardIds)
           persistAnkiScheduleBaseline(connection, collectionId, cardId);
         if (replacing) restoreReplacementDefaults(connection, collectionId, actorUserId, now);

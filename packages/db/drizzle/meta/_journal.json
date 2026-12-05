@@ -85,6 +85,13 @@
       "when": 1796504324630,
       "tag": "0011_anki_observed_card_generation_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796504648612,
+      "tag": "0012_anki_retained_history",
+      "breakpoints": true
     }
   ]
 }

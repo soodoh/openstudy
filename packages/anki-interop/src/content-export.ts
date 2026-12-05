@@ -16,7 +16,6 @@ import {
   type MediaAsset,
   type Note,
   type NoteType,
-  type NoteTypeKind,
   parseImageOcclusionPayload,
   resolveDeckPath,
 } from "@openstudy/domain";
@@ -43,14 +42,14 @@ import {
   ANKI_IO_FRONT,
   encodeNativeAnkiImageOcclusion,
 } from "./native-image-occlusion-export";
-import { ANKI_STOCK_KIND } from "./note-type-stock";
+import { ANKI_NOTE_TYPE_KIND, ANKI_STOCK_KIND } from "./note-type-stock";
 import { type AnkiExportReview, encodeAnkiReviews } from "./review-export";
 import {
   type AnkiExportClock,
   createAnkiExportClock,
   encodeAnkiCardSchedule,
 } from "./scheduling-export";
-import type { AnkiDeck, AnkiNotetype, AnkiNotetypeField, AnkiNotetypeKind } from "./types";
+import type { AnkiDeck, AnkiNotetype, AnkiNotetypeField } from "./types";
 
 export interface AnkiExportCollection {
   readonly timestampMs: number;
@@ -68,15 +67,19 @@ export interface AnkiExportCollection {
   readonly mediaAssets: readonly MediaAsset[];
 }
 
-const ANKI_NOTE_TYPE_KIND: Record<NoteTypeKind, AnkiNotetypeKind | null> = {
-  standard: "normal",
-  cloze: "cloze",
-  image_occlusion: "cloze",
-  programmable: null,
-};
-
 function byId<T extends { id: string }>(records: readonly T[]): Map<string, T> {
   return new Map(records.map((record) => [record.id, record]));
+}
+
+function ankiIdCandidate(kind: string, id: string, salt: number) {
+  return createHash("sha256")
+    .update(JSON.stringify([kind, id, salt]))
+    .digest()
+    .readUIntBE(0, 6);
+}
+
+export function primaryAnkiId(kind: "Card" | "Note", id: string): number {
+  return ankiIdCandidate(kind, id, 0);
 }
 
 function ankiIds(ids: Iterable<string>, kind: string, defaultId?: string) {
@@ -90,10 +93,7 @@ function ankiIds(ids: Iterable<string>, kind: string, defaultId?: string) {
     let salt = 0;
     let candidate: number;
     do {
-      candidate = createHash("sha256")
-        .update(JSON.stringify([kind, id, salt++]))
-        .digest()
-        .readUIntBE(0, 6);
+      candidate = ankiIdCandidate(kind, id, salt++);
     } while (candidate < 2 || used.has(candidate));
     used.add(candidate);
     mapping.set(id, candidate);

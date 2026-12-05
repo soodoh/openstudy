@@ -1,5 +1,7 @@
 import { and, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
-import { attempts, cards, cardTemplates, decks, notes, reviews } from "../schema";
+import { recordPurgedAnkiCardGenerationKeys } from "../anki-import/card-observations";
+import { detachCardHistory } from "../detach-card-history";
+import { cards, cardTemplates, decks, notes } from "../schema";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
@@ -165,19 +167,10 @@ function purgeTrashedEntities(ctx: CommandExecutionContext, targets: PurgeTarget
 
   // 5. Detach Reviews & Attempts BEFORE deleting Cards (ADR-0004)
   if (finalCardIds.length > 0) {
-    connection.db
-      .update(reviews)
-      .set({ cardId: null })
-      .where(and(eq(reviews.collectionId, collectionId), inArray(reviews.cardId, finalCardIds)))
-      .run();
+    detachCardHistory(connection, collectionId, finalCardIds);
 
-    connection.db
-      .update(attempts)
-      .set({ cardId: null })
-      .where(and(eq(attempts.collectionId, collectionId), inArray(attempts.cardId, finalCardIds)))
-      .run();
-
-    // 6. Delete Cards
+    // 6. Remember purged Siblings before the Card and its binding disappear.
+    recordPurgedAnkiCardGenerationKeys(connection, collectionId, finalCardIds);
     connection.db
       .delete(cards)
       .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, finalCardIds)))

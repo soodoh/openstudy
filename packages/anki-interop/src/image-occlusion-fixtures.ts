@@ -1,6 +1,12 @@
 import { createTestPngBytes } from "@openstudy/config/test-media-fixtures";
 import { buildAnkiArchiveFixture } from "./archive-fixtures";
 import { IOE_BACK, IOE_CSS, IOE_FRONT } from "./io-enhanced-stock-fixture";
+import {
+  ANKI_IO_BACK,
+  ANKI_IO_CSS,
+  ANKI_IO_FIELDS,
+  ANKI_IO_FRONT,
+} from "./native-image-occlusion-export";
 import { ProtobufWriter } from "./protobuf";
 
 export const NATIVE_IO_MASKS = [
@@ -15,18 +21,25 @@ function config(write: (writer: ProtobufWriter) => void) {
   return writer.finish();
 }
 
-export function buildNativeImageOcclusionFixture(masks = NATIVE_IO_MASKS, ordinals = [0, 2]) {
+export function buildNativeImageOcclusionFixture(
+  masks = NATIVE_IO_MASKS,
+  ordinals = [0, 2],
+  canonical = false,
+) {
   return buildAnkiArchiveFixture({
     version: 3,
     media: [{ filename: "diagram.png", bytes: createTestPngBytes(100, 50) }],
     configureDatabase(db) {
-      db.run("UPDATE notetypes SET name = 'Anki Native IO', config = ?", [
+      db.run("UPDATE notetypes SET name = ?, config = ?", [
+        canonical ? "Image Occlusion" : "Anki Native IO",
         config((writer) => {
           writer.writeUint32(1, 1);
           writer.writeUint32(2, 2);
           writer.writeString(
             3,
-            `#image-occlusion-canvas {
+            canonical
+              ? ANKI_IO_CSS
+              : `#image-occlusion-canvas {
     --inactive-shape-color: #ffeba2;
     --active-shape-color: #ff8e8e;
     --inactive-shape-border: 1px #212121;
@@ -40,7 +53,8 @@ export function buildNativeImageOcclusionFixture(masks = NATIVE_IO_MASKS, ordina
         }),
       ]);
       db.run("DELETE FROM fields");
-      for (const [ordinal, name] of ["Regions", "Bild", "Title", "Extra", "Comments"].entries()) {
+      const names = canonical ? ANKI_IO_FIELDS : ["Regions", "Bild", "Title", "Extra", "Comments"];
+      for (const [ordinal, name] of names.entries()) {
         db.run("INSERT INTO fields VALUES (100, ?, ?, ?)", [
           ordinal,
           name,
@@ -58,12 +72,15 @@ try {
     document.getElementById("err").innerHTML = \`Error loading image occlusion<br><br>\${exc}\`;
 }
 </script>`;
-      db.run("UPDATE templates SET config = ?", [
+      db.run("UPDATE templates SET name = ?, config = ?", [
+        canonical ? "Image Occlusion" : "Card 1",
         config((writer) => {
-          writer.writeString(1, front);
+          writer.writeString(1, canonical ? ANKI_IO_FRONT : front);
           writer.writeString(
             2,
-            `${front}\n<div><button id="toggle">Toggle Masks</button></div>\n{{#Extra}}<div>{{Extra}}</div>{{/Extra}}`,
+            canonical
+              ? ANKI_IO_BACK
+              : `${front}\n<div><button id="toggle">Toggle Masks</button></div>\n{{#Extra}}<div>{{Extra}}</div>{{/Extra}}`,
           );
         }),
       ]);

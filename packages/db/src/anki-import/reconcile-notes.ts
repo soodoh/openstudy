@@ -22,6 +22,7 @@ import { getNoteDetailById } from "../collection-queries";
 import { nextNewCardPosition } from "../commands/shared";
 import { parseJsonSafe } from "../row-mappers";
 import { ankiCardProvenance, ankiNoteProvenance } from "../schema";
+import { parseObservedCardGenerationKeys } from "./card-observations";
 import { importHash } from "./hash";
 import type { planAnkiImportMedia } from "./media";
 import { createAnkiNoteTypePlanner } from "./note-types";
@@ -49,11 +50,6 @@ function parseFieldHashes(json: string): Record<string, string> {
   if (entries.some(([, hash]) => typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)))
     return {};
   return Object.fromEntries(entries);
-}
-
-export function parseObservedCardGenerationKeys(json: string | null): Set<string> {
-  const value = parseJsonSafe<unknown>(json, null);
-  return new Set(Array.isArray(value) ? value.filter((key) => typeof key === "string") : []);
 }
 
 function mergeFields(
@@ -249,16 +245,16 @@ export function createAnkiNoteReconciler({
     }
     const currentByKey = new Map(existing?.cards.map((card) => [card.generationKey, card]));
     const observed =
-      !merged.changed && provenance
+      !merged.changed && provenance?.cardGenerationObservationsComplete
         ? parseObservedCardGenerationKeys(provenance.observedCardGenerationKeysJson)
-        : undefined;
+        : null;
     const creations: CreateCardInput[] = [];
     const newSpecs = generated.filter(
       ({ generationKey }) =>
         !currentByKey.has(generationKey) &&
         (!existing ||
           merged.changed ||
-          (incomingByKey.has(generationKey) && !observed?.has(generationKey))),
+          (observed !== null && incomingByKey.has(generationKey) && !observed.has(generationKey))),
     );
     for (const spec of newSpecs) {
       const sourceCard = incomingByKey.get(spec.generationKey);
@@ -270,7 +266,7 @@ export function createAnkiNoteReconciler({
     const missingSiblings = newSpecs.length - suppliedSpecs.length;
     if (
       (!existing && creations.length === 0) ||
-      suppliedSpecs.length !== creations.length ||
+      ((!existing || merged.changed) && suppliedSpecs.length !== creations.length) ||
       (missingSiblings > 0 &&
         (mappedSourceIds.size === 0 || mappedSourceIds.size !== incomingCards.length))
     ) {

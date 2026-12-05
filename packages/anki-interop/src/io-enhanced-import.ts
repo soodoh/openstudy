@@ -20,11 +20,10 @@ const FIELD_NAMES = [
   "Original Mask",
 ];
 // Exact English stock faces/CSS from IO Enhanced 33711026 (allowing surrounding whitespace and CRLF).
-const STOCK_HASHES = [
-  "a1807e48ce87ade0e207770858b760dfe0edb5a4c03980f28c27a8762067ceaa",
-  "aaa5a796be4fcd627d65d6593d14cc23f1d364a3088607167bcb4b3e7f1a5111",
-  "4275af3a45fe5e1a6c47af439f0d8db67dc52ca9cc7d8b0498510e82387fefee",
-];
+const STOCK_FRONT_HASH = "a1807e48ce87ade0e207770858b760dfe0edb5a4c03980f28c27a8762067ceaa";
+const STOCK_BACK_HASH = "aaa5a796be4fcd627d65d6593d14cc23f1d364a3088607167bcb4b3e7f1a5111";
+const STOCK_CSS_HASH = "4275af3a45fe5e1a6c47af439f0d8db67dc52ca9cc7d8b0498510e82387fefee";
+const STOCK_CSS_LENGTH = 1299;
 
 function hasStockFieldRoles(source: AnkiNotetype): boolean {
   return (
@@ -42,15 +41,27 @@ export function isIoEnhanced(source: AnkiNotetype): boolean {
   );
 }
 
-function stockCssCandidate(css: string): string {
-  const normalized = css.replaceAll("\r\n", "\n").trim();
-  const rulesEnd = normalized.lastIndexOf("}") + 1;
-  const suffix = normalized.slice(rulesEnd);
-  // Only allow plain-text comments after the complete stock stylesheet. Never strip
-  // comments inside CSS tokens or normalize HTML/JavaScript beyond line endings.
-  return /^(?:[ \t\n\f]*\/\*[\w \t\n.,!?'-]*\*\/)+$/.test(suffix)
-    ? normalized.slice(0, rulesEnd)
-    : normalized;
+function hash(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function hasStockCss(css: string): boolean {
+  const normalized = css.replaceAll("\r\n", "\n").replace(/^[ \t\n\f\r]+/, "");
+  if (hash(normalized.slice(0, STOCK_CSS_LENGTH)) !== STOCK_CSS_HASH) return false;
+  // Match the complete stock prefix before reading any suffix. Each comment ends at its
+  // first closing delimiter, so active CSS between comments cannot pass the check.
+  const whitespace = /[ \t\n\f\r]*/y;
+  for (let offset = STOCK_CSS_LENGTH; offset < normalized.length; ) {
+    whitespace.lastIndex = offset;
+    whitespace.exec(normalized);
+    offset = whitespace.lastIndex;
+    if (offset === normalized.length) return true;
+    if (!normalized.startsWith("/*", offset)) return false;
+    const end = normalized.indexOf("*/", offset + 2);
+    if (end === -1) return false;
+    offset = end + 2;
+  }
+  return true;
 }
 
 export function hasVerifiedIoEnhancedPresentation(source: AnkiNotetype): boolean {
@@ -62,12 +73,10 @@ export function hasVerifiedIoEnhancedPresentation(source: AnkiNotetype): boolean
     !hasStockFieldRoles(source)
   )
     return false;
-  return [
-    template.questionFormat.replaceAll("\r\n", "\n").trim(),
-    template.answerFormat.replaceAll("\r\n", "\n").trim(),
-    stockCssCandidate(source.css),
-  ].every(
-    (value, index) => createHash("sha256").update(value).digest("hex") === STOCK_HASHES[index],
+  return (
+    hash(template.questionFormat.replaceAll("\r\n", "\n").trim()) === STOCK_FRONT_HASH &&
+    hash(template.answerFormat.replaceAll("\r\n", "\n").trim()) === STOCK_BACK_HASH &&
+    hasStockCss(source.css)
   );
 }
 

@@ -6,6 +6,7 @@ export {
   allocateAnkiCardIds,
   createAnkiExport,
   InvalidAnkiExportScope,
+  primaryAnkiId,
 } from "./content-export";
 
 export * from "./content-import";

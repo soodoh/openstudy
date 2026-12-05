@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 12;
+export const SUPPORTED_SCHEMA_VERSION = 13;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -488,6 +488,8 @@ export const reviews = sqliteTable(
       .references(() => collections.id, { onDelete: "cascade" }),
     cardId: text("card_id"),
     attemptId: text("attempt_id"),
+    detachedCardId: text("detached_card_id"),
+    detachedNoteId: text("detached_note_id"),
     reviewedAt: integer("reviewed_at").notNull(),
     studyDay: text("study_day").notNull(),
     kind: text("kind", {
@@ -630,6 +632,11 @@ export const ankiNoteProvenance = sqliteTable(
     observedCardGenerationKeysJson: text("observed_card_generation_keys_json")
       .notNull()
       .default("[]"),
+    cardGenerationObservationsComplete: integer("card_generation_observations_complete", {
+      mode: "boolean",
+    })
+      .notNull()
+      .default(false),
   },
   (table) => [
     primaryKey({ columns: [table.collectionId, table.guid] }),
