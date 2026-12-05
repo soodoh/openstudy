@@ -1,4 +1,10 @@
-import type { CardCounts, FutureDue, StatsScopeResolution, TodaySummary } from "@openstudy/db";
+import type {
+  CardCounts,
+  FutureDue,
+  StatsScopeResolution,
+  TodaySummary,
+  TrueRetention,
+} from "@openstudy/db";
 import type { StudyDay } from "@openstudy/domain";
 
 export type {
@@ -7,6 +13,7 @@ export type {
   FutureDueBucket,
   StatsScope,
   TodaySummary,
+  TrueRetention,
 } from "@openstudy/db";
 
 export type CollectionStatsData =
@@ -16,5 +23,6 @@ export type CollectionStatsData =
       readonly today: TodaySummary;
       readonly cardCounts: CardCounts;
       readonly futureDue: FutureDue;
+      readonly trueRetention: TrueRetention;
     }
   | Extract<StatsScopeResolution, { status: "invalid_search" | "deck_not_found" }>;
