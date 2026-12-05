@@ -248,3 +248,49 @@ export function CheckCircleIcon(props: IconProps) {
     </BaseIcon>
   );
 }
+
+export function PlayIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none" />
+    </BaseIcon>
+  );
+}
+
+export function PauseIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none" />
+      <rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none" />
+    </BaseIcon>
+  );
+}
+
+export function ReplayIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+    </BaseIcon>
+  );
+}
+
+export function VolumeOnIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+    </BaseIcon>
+  );
+}
+
+export function VolumeOffIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+      <line x1="22" y1="9" x2="16" y2="15" />
+      <line x1="16" y1="9" x2="22" y2="15" />
+    </BaseIcon>
+  );
+}

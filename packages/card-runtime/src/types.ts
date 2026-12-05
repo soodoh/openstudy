@@ -24,13 +24,31 @@ export interface PrepareCardInput {
   readonly generationKey: string;
   readonly deckContext: CardDeckContext;
   readonly seed?: string;
+  /**
+   * Optional map of `mediaAssetId -> MIME type` so `video/*` `[sound:openstudy-media://<id>]`
+   * Media Assets render as inline `<video controls>` elements inside the card face while audio
+   * assets remain host-owned cues.
+   */
+  readonly mediaMimeTypes?: Readonly<Record<string, string>>;
 }
 
-export interface AudioCue {
+export interface SoundAudioCue {
+  readonly kind: "sound";
   readonly index: number;
   readonly src: string;
   readonly mediaAssetId: string | null;
 }
+
+export interface TtsAudioCue {
+  readonly kind: "tts";
+  readonly index: number;
+  readonly text: string;
+  readonly lang: string;
+  readonly voices: readonly string[];
+  readonly speed: number;
+}
+
+export type AudioCue = SoundAudioCue | TtsAudioCue;
 
 export interface TypeInControlMetadata {
   readonly kind: "type_in";

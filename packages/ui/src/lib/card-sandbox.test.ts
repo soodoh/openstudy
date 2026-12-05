@@ -78,6 +78,9 @@ describe("card-sandbox protocol & security helpers", () => {
     expect(srcdoc).toContain('id="qa"');
     expect(srcdoc).toContain("refreshMediaUrls");
     expect(srcdoc).toContain("applyMediaUrlReplacements");
+    expect(srcdoc).toContain('"p", "P"');
+    expect(srcdoc).toContain(".openstudy-audio-replay");
+    expect(srcdoc).toContain(".openstudy-inline-video");
   });
 
   test("buildCardSandboxSrcdoc configures lazy MessageChannel Blob MathJax with strict \\(\\) / \\[\\] delimiters and blob revocation", () => {

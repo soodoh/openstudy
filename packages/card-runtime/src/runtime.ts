@@ -7,12 +7,16 @@ import {
   parseClozeOrdinalFieldName,
 } from "./cloze";
 import {
+  analyzeTtsFilters,
   analyzeTypeFilters,
   applyFilterChain,
   type ClozeFilterContext,
   extractAudioCues,
+  extractSpeakableTtsText,
   type FilterValue,
   renderFilterValueToHtml,
+  serializeAnkiTtsDirective,
+  stripAvDirectives,
   stripTypeInputFromFrontSide,
   TYPE_DIFF_SLOT_MARKER,
   TYPE_INPUT_HTML,
@@ -153,7 +157,8 @@ function isSectionTruthy(ctx: RenderContext, fieldName: string): boolean {
 }
 
 function normalizeExpectedTypeAnswer(filtered: FilterValue): string {
-  const plain = filtered.isHtml ? stripHtmlToPlainText(filtered.value) : filtered.value;
+  const withoutAv = stripAvDirectives(filtered.value);
+  const plain = filtered.isHtml ? stripHtmlToPlainText(withoutAv) : withoutAv;
   return plain.replace(/\r?\n/g, " ").trim();
 }
 
@@ -260,6 +265,21 @@ function renderTemplateNodes(nodes: readonly TemplateNode[], ctx: RenderContext)
       continue;
     }
 
+    const ttsAnalysis = analyzeTtsFilters(node.filters);
+    if (ttsAnalysis.isTtsFilter && ttsAnalysis.options) {
+      const innerFiltered = applyFilterChain(
+        { value: resolved.value, isHtml: resolved.isHtml },
+        ttsAnalysis.remainingFilters,
+        node.fieldName,
+        clozeContext,
+      );
+      const speakableText = extractSpeakableTtsText(innerFiltered);
+      if (speakableText) {
+        parts.push(serializeAnkiTtsDirective(ttsAnalysis.options, speakableText));
+      }
+      continue;
+    }
+
     const filtered = applyFilterChain(
       { value: resolved.value, isHtml: resolved.isHtml },
       node.filters,
@@ -352,17 +372,19 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
   };
 
   const rawFrontHtml = renderTemplateNodes(frontAst, frontCtx);
-  const frontAudioExtracted = extractAudioCues(rawFrontHtml);
+  const frontAudioExtracted = extractAudioCues(rawFrontHtml, {
+    mediaMimeTypes: input.mediaMimeTypes,
+  });
   const frontMediaAssetIds = extractMediaAssetIds({
     htmlSnippets: [frontAudioExtracted.html],
     cssSnippets: [noteType.css],
     extraAssetIds: frontAudioExtracted.audio
-      .map((cue) => cue.mediaAssetId)
+      .map((cue) => (cue.kind === "sound" ? cue.mediaAssetId : null))
       .filter((id): id is string => id !== null),
   });
 
-  // Prepare FrontSide for back: already has front [sound:] stripped so front audio never replays,
-  // and strips any front type-in <input> box so back shows only the diff.
+  // Prepare FrontSide for back: already has front [sound:] and [anki:tts] extracted so front audio
+  // and TTS never replay on Back, and strips front type-in <input> + front replay buttons.
   const frontSideForBack = stripTypeInputFromFrontSide(frontAudioExtracted.html);
 
   // Render Back
@@ -380,7 +402,9 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
   };
 
   const rawBackHtml = renderTemplateNodes(backAst, backCtx);
-  const backAudioExtracted = extractAudioCues(rawBackHtml);
+  const backAudioExtracted = extractAudioCues(rawBackHtml, {
+    mediaMimeTypes: input.mediaMimeTypes,
+  });
   const typeInSpec = backCtx.typeInSpec;
 
   const backHtml = typeInSpec
@@ -394,7 +418,7 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
     htmlSnippets: [backHtml],
     cssSnippets: [noteType.css],
     extraAssetIds: backAudioExtracted.audio
-      .map((cue) => cue.mediaAssetId)
+      .map((cue) => (cue.kind === "sound" ? cue.mediaAssetId : null))
       .filter((id): id is string => id !== null),
   });
 
@@ -402,8 +426,8 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
     htmlSnippets: [rawFrontHtml, rawBackHtml],
     cssSnippets: [noteType.css],
     extraAssetIds: [
-      ...frontAudioExtracted.audio.map((c) => c.mediaAssetId),
-      ...backAudioExtracted.audio.map((c) => c.mediaAssetId),
+      ...frontAudioExtracted.audio.map((c) => (c.kind === "sound" ? c.mediaAssetId : null)),
+      ...backAudioExtracted.audio.map((c) => (c.kind === "sound" ? c.mediaAssetId : null)),
     ].filter((id): id is string => id !== null),
   });
 

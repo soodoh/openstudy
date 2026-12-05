@@ -1,4 +1,4 @@
-import { ThemeSwitcher, useTheme } from "@openstudy/ui";
+import { BluetoothKeepAwakeSwitch, ThemeSwitcher, useTheme } from "@openstudy/ui";
 import { createFileRoute } from "@tanstack/react-router";
 import { Route as AppRoute } from "../app";
 
@@ -15,7 +15,8 @@ function SettingsPage() {
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Settings</h1>
         <p className="text-sm text-muted-foreground">
-          Manage your appearance preferences and inspect your OpenStudy User identity.
+          Manage your appearance and study audio preferences, and inspect your OpenStudy User
+          identity.
         </p>
       </header>
 
@@ -36,6 +37,18 @@ function SettingsPage() {
           </p>
         </div>
         <ThemeSwitcher />
+      </section>
+
+      <section
+        aria-labelledby="audio-heading"
+        className="space-y-4 rounded-xl border border-border bg-card p-6"
+      >
+        <div className="space-y-1">
+          <h2 id="audio-heading" className="text-base font-semibold text-card-foreground">
+            Study audio
+          </h2>
+        </div>
+        <BluetoothKeepAwakeSwitch />
       </section>
 
       <section
