@@ -2,6 +2,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useCollection } from "../../components/collection-context";
 import { StatsScopeControls } from "../../components/stats/stats-scope-controls";
 import { TodaySummaryPanel } from "../../components/stats/today-summary-panel";
+import { TrueRetentionPanel } from "../../components/stats/true-retention-panel";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import type { StatsScope } from "../../server/runtime-registry";
 import { getCollectionStatsFn } from "../../server/stats-fns";
@@ -71,7 +72,10 @@ function StatsPage() {
         }
       />
       {stats.status === "ready" ? (
-        <TodaySummaryPanel currentStudyDay={stats.currentStudyDay} today={stats.today} />
+        <>
+          <TodaySummaryPanel currentStudyDay={stats.currentStudyDay} today={stats.today} />
+          <TrueRetentionPanel retention={stats.trueRetention} />
+        </>
       ) : (
         <div
           role="alert"
