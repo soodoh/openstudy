@@ -2,8 +2,8 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders, setResponseStatus } from "@tanstack/react-start/server";
 import {
   type CollectionStatsData,
+  type CollectionStatsRequest,
   getGlobalInstanceRuntime,
-  type StatsScope,
 } from "./runtime-registry";
 
 type CollectionStatsPageData =
@@ -11,17 +11,19 @@ type CollectionStatsPageData =
   | { readonly status: "ok"; readonly stats: CollectionStatsData };
 
 export const getCollectionStatsFn = createServerFn({ method: "GET" })
-  .validator((input: StatsScope): StatsScope => {
+  .validator((input: CollectionStatsRequest): CollectionStatsRequest => {
+    const heatmapYear = Number.isInteger(input?.heatmapYear) ? input.heatmapYear : undefined;
     switch (input?.kind) {
       case "collection":
-        return { kind: "collection" };
+        return { kind: "collection", heatmapYear };
       case "deck":
         if (typeof input.deckId === "string" && input.deckId.length > 0) {
-          return { kind: "deck", deckId: input.deckId };
+          return { kind: "deck", deckId: input.deckId, heatmapYear };
         }
         break;
       case "search":
-        if (typeof input.query === "string") return { kind: "search", query: input.query };
+        if (typeof input.query === "string")
+          return { kind: "search", query: input.query, heatmapYear };
         break;
     }
     throw new Error("Invalid Stats scope.");

@@ -1,5 +1,6 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useCollection } from "../../components/collection-context";
+import { CalendarHeatmapPanel } from "../../components/stats/calendar-heatmap-panel";
 import { StatsScopeControls } from "../../components/stats/stats-scope-controls";
 import { TodaySummaryPanel } from "../../components/stats/today-summary-panel";
 import { getHttpErrorStatus } from "../../lib/http-error";
@@ -9,6 +10,7 @@ import { getCollectionStatsFn } from "../../server/stats-fns";
 interface StatsSearchParams {
   readonly deckId?: string;
   readonly q?: string;
+  readonly heatmapYear?: number;
 }
 
 function scopeFromSearch(search: StatsSearchParams): StatsScope {
@@ -29,13 +31,17 @@ function searchFromScope(scope: StatsScope): StatsSearchParams {
 }
 
 export const Route = createFileRoute("/app/stats")({
-  validateSearch: (search: Record<string, unknown>): StatsSearchParams =>
-    typeof search.q === "string"
-      ? { q: search.q }
-      : typeof search.deckId === "string" && search.deckId.length > 0
-        ? { deckId: search.deckId }
-        : {},
-  loaderDeps: ({ search }) => scopeFromSearch(search),
+  validateSearch: (search: Record<string, unknown>): StatsSearchParams => {
+    const heatmapYear =
+      typeof search.heatmapYear === "number" && Number.isInteger(search.heatmapYear)
+        ? search.heatmapYear
+        : undefined;
+    if (typeof search.q === "string") return { q: search.q, heatmapYear };
+    if (typeof search.deckId === "string" && search.deckId.length > 0)
+      return { deckId: search.deckId, heatmapYear };
+    return { heatmapYear };
+  },
+  loaderDeps: ({ search }) => ({ ...scopeFromSearch(search), heatmapYear: search.heatmapYear }),
   loader: async ({ deps }) => {
     try {
       const result = await getCollectionStatsFn({ data: deps });
@@ -60,18 +66,38 @@ function StatsPage() {
       <header>
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Stats</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          See what you studied on the current Study Day.
+          See what you studied today and explore your study history.
         </p>
       </header>
       <StatsScopeControls
         scope={scope}
         decks={overview?.decks ?? []}
         onScopeChange={(nextScope) =>
-          void navigate({ to: "/app/stats", search: searchFromScope(nextScope) })
+          void navigate({
+            to: "/app/stats",
+            search: (previous) => ({
+              ...previous,
+              q: undefined,
+              deckId: undefined,
+              ...searchFromScope(nextScope),
+            }),
+          })
         }
       />
       {stats.status === "ready" ? (
-        <TodaySummaryPanel currentStudyDay={stats.currentStudyDay} today={stats.today} />
+        <>
+          <TodaySummaryPanel currentStudyDay={stats.currentStudyDay} today={stats.today} />
+          <CalendarHeatmapPanel
+            heatmap={stats.heatmap}
+            currentStudyDay={stats.currentStudyDay}
+            onYearChange={(heatmapYear) =>
+              void navigate({
+                to: "/app/stats",
+                search: (previous) => ({ ...previous, heatmapYear }),
+              })
+            }
+          />
+        </>
       ) : (
         <div
           role="alert"
