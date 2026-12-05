@@ -1,11 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders, setResponseStatus } from "@tanstack/react-start/server";
+import { readLastActiveStudyTargetFromCookieHeader } from "../lib/last-active-study";
 import {
   type CollectionBrowserData,
   type CollectionOverviewData,
   getGlobalInstanceRuntime,
   type NoteTypesOverviewData,
   type QueryCollectionBrowserRequest,
+  type StudyLastActiveTarget,
   type StudySessionData,
   type TrashOverviewData,
 } from "./runtime-registry";
@@ -40,10 +42,21 @@ export type StudySessionPageData =
   | { readonly status: "ok"; readonly session: StudySessionData };
 
 export const getStudySessionFn = createServerFn({ method: "GET" })
-  .validator((input: { readonly deckId?: string; readonly studyEarly?: boolean }) => ({
-    deckId: typeof input?.deckId === "string" && input.deckId.length > 0 ? input.deckId : undefined,
-    studyEarly: input?.studyEarly === true,
-  }))
+  .validator(
+    (input: {
+      readonly deckId?: string;
+      readonly lastDeckId?: string;
+      readonly studyEarly?: boolean;
+    }) => ({
+      deckId:
+        typeof input?.deckId === "string" && input.deckId.length > 0 ? input.deckId : undefined,
+      lastDeckId:
+        typeof input?.lastDeckId === "string" && input.lastDeckId.length > 0
+          ? input.lastDeckId
+          : undefined,
+      studyEarly: input?.studyEarly === true,
+    }),
+  )
   .handler(async ({ data }): Promise<StudySessionPageData> => {
     const runtime = getGlobalInstanceRuntime();
     const headers = getRequestHeaders();
@@ -51,8 +64,13 @@ export const getStudySessionFn = createServerFn({ method: "GET" })
     if (!session) {
       return { status: "unauthenticated" };
     }
+    const lastActiveTarget: StudyLastActiveTarget | null = data.lastDeckId
+      ? { kind: "deck", deckId: data.lastDeckId }
+      : readLastActiveStudyTargetFromCookieHeader(headers.get("cookie"), session.user.id);
+
     const result = await runtime.getStudySession(session.user.id, {
       deckId: data.deckId,
+      lastActiveTarget,
       studyEarly: data.studyEarly,
     });
     if (!result.ok) {

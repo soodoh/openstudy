@@ -12,6 +12,10 @@ export {
   type ActiveReviewUndoSummary,
 } from "./components/active-review";
 export {
+  AllCaughtUpScreen,
+  type AllCaughtUpScreenProps,
+} from "./components/all-caught-up-screen";
+export {
   AppShell,
   type AppShellLinkProps,
   type AppShellProps,
@@ -117,6 +121,12 @@ export {
   type DeckOverridesTarget,
 } from "./components/deck-overrides-dialog";
 export {
+  type DeckOverviewExamDeadlineStatus,
+  DeckOverviewScreen,
+  type DeckOverviewScreenProps,
+  type DeckOverviewTarget,
+} from "./components/deck-overview-screen";
+export {
   DeckPresetEasyDaysEditor,
   type DeckPresetEasyDaysEditorProps,
 } from "./components/deck-preset-easy-days-editor";
@@ -139,6 +149,12 @@ export {
 } from "./components/deck-tree";
 export { DecksEmptyState, type DecksEmptyStateProps } from "./components/decks-empty-state";
 export { EditNoteDrawer, type EditNoteDrawerProps } from "./components/edit-note-drawer";
+export {
+  ExamDeadlineDialog,
+  type ExamDeadlineDialogProps,
+  type ExamDeadlineDialogTarget,
+  type ExamDeadlineInheritedInfo,
+} from "./components/exam-deadline-dialog";
 export { ImageOcclusionFieldEditor } from "./components/image-occlusion-field-editor";
 export {
   NoteEditor,
@@ -211,6 +227,12 @@ export {
   type TrashPurgePayload,
   type TrashRestorePayload,
 } from "./components/trash-manager";
+export {
+  formatCountdownLabel,
+  type UpcomingExamDeadlineItem,
+  UpcomingExamDeadlinesStrip,
+  type UpcomingExamDeadlinesStripProps,
+} from "./components/upcoming-exam-deadlines-strip";
 export {
   BLUETOOTH_KEEP_AWAKE_EVENT,
   BLUETOOTH_KEEP_AWAKE_STORAGE_KEY,

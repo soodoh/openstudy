@@ -208,13 +208,11 @@ export function DeckOverridesDialog({
       desiredRetention = parsedRetention;
     }
 
-    // Preserve any existing Exam Deadline override untouched (#53 compatibility)
+    // Pass explicit null when clearing dailyLimits / desiredRetention, and omit examDeadline
+    // so the @openstudy/db deck.update command handler preserves Exam Deadline atomically.
     const nextOverrides: DeckOverrides = {
-      ...(deck.overrides?.examDeadline !== undefined
-        ? { examDeadline: deck.overrides.examDeadline }
-        : {}),
-      ...(dailyLimits !== null ? { dailyLimits } : {}),
-      ...(desiredRetention !== null ? { desiredRetention } : {}),
+      dailyLimits,
+      desiredRetention,
     };
 
     setSubmitting(true);

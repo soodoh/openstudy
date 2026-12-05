@@ -23,6 +23,7 @@ import type {
   DomainCommandErrorCode,
   DomainCommandReceipt,
   DomainCommandResult,
+  ExamDeadline,
   LeechAction,
   MediaAsset,
   Note,
@@ -196,11 +197,58 @@ export interface DeckRollupCountsSummary {
   readonly totalCards: number;
 }
 
+export interface InheritedExamDeadlineData {
+  readonly examDeadline: ExamDeadline;
+  readonly sourceDeckId: string;
+  readonly sourceDeckPath: string;
+}
+
+export interface DeckExamDeadlineStatusData {
+  readonly deckId: string;
+  readonly examDeadline: ExamDeadline;
+  readonly sourceDeckId: string;
+  readonly sourceDeckPath: string;
+  readonly isInherited: boolean;
+  readonly isActiveFuture: boolean;
+  readonly daysUntilTarget: number;
+  readonly marginDate: StudyDay;
+  readonly daysUntilMargin: number;
+  readonly paceDays: number;
+  readonly remainingNewCount: number;
+  readonly remainingDueCount: number;
+  readonly backlogCount: number;
+  readonly requiredDailyPace: number;
+  readonly requiredNewPerDay: number;
+  readonly effectiveNewPerDay: number;
+  readonly lowNewPerDayWarning: boolean;
+}
+
+export interface UpcomingExamDeadlineData {
+  readonly deckId: string;
+  readonly deckName: string;
+  readonly deckPath: string;
+  readonly examDeadline: ExamDeadline;
+  readonly daysUntilTarget: number;
+  readonly marginDate: StudyDay;
+  readonly paceDays: number;
+  readonly remainingNewCount: number;
+  readonly remainingDueCount: number;
+  readonly backlogCount: number;
+  readonly requiredDailyPace: number;
+  readonly requiredNewPerDay: number;
+  readonly effectiveNewPerDay: number;
+  readonly lowNewPerDayWarning: boolean;
+  readonly todayDueTotal: number;
+}
+
 export interface DeckTreeRowSummary extends Deck {
   readonly path: string;
   readonly depth: number;
   readonly hasChildren: boolean;
   readonly counts: DeckRollupCountsSummary;
+  readonly buriedCount: number;
+  readonly examDeadlineStatus: DeckExamDeadlineStatusData | null;
+  readonly inheritedExamDeadline: InheritedExamDeadlineData | null;
 }
 
 export interface CollectionOverviewData {
@@ -210,6 +258,7 @@ export interface CollectionOverviewData {
   readonly defaultDeckId: string;
   readonly presets: readonly DeckPreset[];
   readonly decks: readonly DeckTreeRowSummary[];
+  readonly upcomingExamDeadlines: readonly UpcomingExamDeadlineData[];
   readonly noteTypes: readonly NoteType[];
   readonly tags: readonly string[];
 }
@@ -250,6 +299,13 @@ export interface ApplyPresetToSubdecksRequest {
   readonly presetId: string;
   readonly operationId?: string;
   readonly baseRevision?: number | null;
+}
+
+export interface UnburyDeckRequest {
+  readonly deckId: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+  readonly now?: number;
 }
 
 export interface CreateDeckPresetRequest {
@@ -864,6 +920,12 @@ export type CollectionMutationResult<TData> =
     };
 
 export type StudySessionStatus = "active" | "waiting_learning" | "caught_up";
+export type StudySessionScope = "deck" | "collection";
+
+export type StudyLastActiveTarget = {
+  readonly kind: "deck";
+  readonly deckId: string;
+};
 
 export interface StudyQueueCounts {
   readonly newCount: number;
@@ -934,6 +996,7 @@ export interface StudyActiveCardFront {
 }
 
 export interface StudySessionData {
+  readonly scope: StudySessionScope;
   readonly deckId: string;
   readonly deckName: string;
   readonly deckPath: string;
@@ -950,6 +1013,7 @@ export interface StudySessionData {
 
 export interface GetStudySessionOptions {
   readonly deckId?: string;
+  readonly lastActiveTarget?: StudyLastActiveTarget | null;
   readonly studyEarly?: boolean;
   readonly preferredCardId?: string;
   readonly now?: number;
@@ -1172,6 +1236,10 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     userId: string,
     input: ApplyPresetToSubdecksRequest,
   ): CollectionMutationResult<{ readonly updatedDeckIds: readonly string[] }>;
+  unburyDeck(
+    userId: string,
+    input: UnburyDeckRequest,
+  ): CollectionMutationResult<{ readonly unburiedCardIds: readonly string[] }>;
   createDeckPreset(
     userId: string,
     input: CreateDeckPresetRequest,
@@ -1377,6 +1445,12 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
     error: "Instance not ready",
   }),
   applyPresetToSubdecks: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  unburyDeck: () => ({
     ok: false,
     status: 503,
     code: "INVARIANT_VIOLATION",

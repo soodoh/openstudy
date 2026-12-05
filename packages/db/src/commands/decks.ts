@@ -1,7 +1,73 @@
-import { normalizeDeckSegment, wouldCreateDeckCycle } from "@openstudy/domain";
-import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
-import { cards, deckPresets, decks, notes } from "../schema";
+import { type DeckOverrides, normalizeDeckSegment, wouldCreateDeckCycle } from "@openstudy/domain";
+import { and, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
+import { computeStudyDay } from "../deck-counts";
+import { parseJsonSafe } from "../row-mappers";
+import { cards, collections, deckPresets, decks, notes } from "../schema";
 import { CommandExecutionError, type CommandHandlerMap, collectDeckSubtreeIds } from "./shared";
+
+function mergeDeckOverrides(existing: DeckOverrides, patch: DeckOverrides): DeckOverrides {
+  const merged: {
+    dailyLimits?: DeckOverrides["dailyLimits"];
+    desiredRetention?: DeckOverrides["desiredRetention"];
+    examDeadline?: DeckOverrides["examDeadline"];
+  } = {};
+
+  const applyField = <K extends keyof DeckOverrides>(key: K) => {
+    if (patch[key] !== undefined) {
+      if (patch[key] !== null) {
+        merged[key] = patch[key];
+      }
+    } else if (existing[key] !== undefined && existing[key] !== null) {
+      merged[key] = existing[key];
+    }
+  };
+
+  applyField("dailyLimits");
+  applyField("desiredRetention");
+  applyField("examDeadline");
+
+  return merged;
+}
+
+function collectActiveDeckSubtreeIds(
+  connection: Parameters<CommandHandlerMap["deck.update"]>[0]["connection"],
+  collectionId: string,
+  rootDeckId: string,
+): string[] {
+  const activeDecks = connection.db
+    .select({ id: decks.id, parentDeckId: decks.parentDeckId })
+    .from(decks)
+    .where(and(eq(decks.collectionId, collectionId), isNull(decks.trashedAt)))
+    .all();
+
+  const childrenByParent = new Map<string, string[]>();
+  for (const row of activeDecks) {
+    if (row.parentDeckId !== null) {
+      const list = childrenByParent.get(row.parentDeckId);
+      if (list) {
+        list.push(row.id);
+      } else {
+        childrenByParent.set(row.parentDeckId, [row.id]);
+      }
+    }
+  }
+
+  const activeSubtreeIds: string[] = [];
+  const visited = new Set<string>([rootDeckId]);
+  const queue = [rootDeckId];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current) continue;
+    activeSubtreeIds.push(current);
+    for (const childId of childrenByParent.get(current) ?? []) {
+      if (!visited.has(childId)) {
+        visited.add(childId);
+        queue.push(childId);
+      }
+    }
+  }
+  return activeSubtreeIds;
+}
 
 export const deckCommandHandlers: CommandHandlerMap<
   | "deck.create"
@@ -9,6 +75,7 @@ export const deckCommandHandlers: CommandHandlerMap<
   | "deck.move"
   | "deck.update"
   | "deck.apply_preset_to_subdecks"
+  | "deck.unbury"
   | "deck.trash"
   | "deck.restore"
 > = {
@@ -142,7 +209,7 @@ export const deckCommandHandlers: CommandHandlerMap<
   "deck.update"({ connection, collectionId, now }, payload) {
     const { id, presetId, overrides } = payload;
     const target = connection.db
-      .select({ id: decks.id })
+      .select({ id: decks.id, overridesJson: decks.overridesJson })
       .from(decks)
       .where(and(eq(decks.collectionId, collectionId), eq(decks.id, id)))
       .get();
@@ -167,7 +234,9 @@ export const deckCommandHandlers: CommandHandlerMap<
       updates.presetId = presetId;
     }
     if (overrides !== undefined) {
-      updates.overridesJson = JSON.stringify(overrides);
+      const existingOverrides = parseJsonSafe<DeckOverrides>(target.overridesJson, {});
+      const mergedOverrides = mergeDeckOverrides(existingOverrides, overrides);
+      updates.overridesJson = JSON.stringify(mergedOverrides);
     }
     connection.db
       .update(decks)
@@ -201,38 +270,7 @@ export const deckCommandHandlers: CommandHandlerMap<
     }
 
     // Collect only active Decks in target's subtree (never traversing into trashed subdecks)
-    const activeDecks = connection.db
-      .select({ id: decks.id, parentDeckId: decks.parentDeckId })
-      .from(decks)
-      .where(and(eq(decks.collectionId, collectionId), isNull(decks.trashedAt)))
-      .all();
-
-    const childrenByParent = new Map<string, string[]>();
-    for (const row of activeDecks) {
-      if (row.parentDeckId !== null) {
-        const list = childrenByParent.get(row.parentDeckId);
-        if (list) {
-          list.push(row.id);
-        } else {
-          childrenByParent.set(row.parentDeckId, [row.id]);
-        }
-      }
-    }
-
-    const activeSubtreeIds: string[] = [];
-    const visited = new Set<string>([id]);
-    const queue = [id];
-    while (queue.length > 0) {
-      const current = queue.shift();
-      if (!current) continue;
-      activeSubtreeIds.push(current);
-      for (const childId of childrenByParent.get(current) ?? []) {
-        if (!visited.has(childId)) {
-          visited.add(childId);
-          queue.push(childId);
-        }
-      }
-    }
+    const activeSubtreeIds = collectActiveDeckSubtreeIds(connection, collectionId, id);
 
     connection.db
       .update(decks)
@@ -241,6 +279,59 @@ export const deckCommandHandlers: CommandHandlerMap<
       .run();
 
     return activeSubtreeIds;
+  },
+
+  "deck.unbury"({ connection, collectionId, now }, payload) {
+    const { id } = payload;
+    const target = connection.db
+      .select({ id: decks.id, trashedAt: decks.trashedAt })
+      .from(decks)
+      .where(and(eq(decks.collectionId, collectionId), eq(decks.id, id)))
+      .get();
+    if (!target || target.trashedAt !== null) {
+      throw new CommandExecutionError("ENTITY_NOT_FOUND", `Active Deck "${id}" not found.`);
+    }
+
+    const col = connection.db
+      .select({ timezone: collections.timezone, dayRolloverHour: collections.dayRolloverHour })
+      .from(collections)
+      .where(eq(collections.id, collectionId))
+      .get();
+    const currentStudyDay = computeStudyDay(now, col?.timezone, col?.dayRolloverHour);
+
+    const activeSubtreeIds = collectActiveDeckSubtreeIds(connection, collectionId, id);
+    const buriedCards = connection.db
+      .select({ id: cards.id })
+      .from(cards)
+      .where(
+        and(
+          eq(cards.collectionId, collectionId),
+          inArray(cards.deckId, activeSubtreeIds),
+          isNull(cards.trashedAt),
+          eq(cards.suspended, false),
+          isNull(cards.filteredDeckId),
+          isNotNull(cards.buriedUntilDay),
+          gte(cards.buriedUntilDay, currentStudyDay),
+        ),
+      )
+      .all();
+
+    if (buriedCards.length === 0) {
+      return [];
+    }
+
+    const unburiedCardIds = buriedCards.map((row) => row.id);
+    connection.db
+      .update(cards)
+      .set({
+        buriedUntilDay: null,
+        buryKind: null,
+        updatedAt: now,
+      })
+      .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, unburiedCardIds)))
+      .run();
+
+    return unburiedCardIds;
   },
 
   "deck.trash"(ctx, payload) {

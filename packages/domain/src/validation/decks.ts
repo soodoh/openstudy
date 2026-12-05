@@ -84,6 +84,7 @@ export const deckCommandValidators: CommandValidatorMap<
   | "deck.move"
   | "deck.update"
   | "deck.apply_preset_to_subdecks"
+  | "deck.unbury"
   | "deck.trash"
   | "deck.restore"
 > = {
@@ -156,6 +157,7 @@ export const deckCommandValidators: CommandValidatorMap<
     }
   },
 
+  "deck.unbury": validateDeckIdOnly,
   "deck.trash": validateDeckIdOnly,
   "deck.restore": validateDeckIdOnly,
 };

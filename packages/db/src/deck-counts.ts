@@ -14,6 +14,7 @@ import {
   type DeckDailyUsage,
   getStudyDay,
   getStudyDayStartAt,
+  isCardBuried,
   isInterdayLearningCard,
   type SchedulerCardInput,
   type SchedulerPresetInput,
@@ -137,6 +138,65 @@ function computeSubtreeTotalCards(
       return cached;
     }
     let total = directTotals.get(deckId) ?? 0;
+    for (const childId of childrenByParent.get(deckId) ?? []) {
+      total += visit(childId);
+    }
+    rollup.set(deckId, total);
+    return total;
+  }
+
+  for (const deck of activeDecks) {
+    visit(deck.id);
+  }
+  return rollup;
+}
+
+/**
+ * Computes rolled-up counts of actively buried eligible Cards (manual + sibling, excluding
+ * trashed, suspended, and Filtered Deck Cards) per active Deck subtree on `studyDay`.
+ */
+export function computeSubtreeBuriedCounts(
+  decks: readonly Deck[],
+  cards: readonly DeckCountCardInput[],
+  studyDay: StudyDay,
+): Map<string, number> {
+  const activeDecks = decks.filter((deck) => deck.trashedAt === null);
+  const activeById = new Map(activeDecks.map((d) => [d.id, d]));
+  const childrenByParent = new Map<string | null, string[]>();
+  const directBuried = new Map<string, number>();
+
+  for (const deck of activeDecks) {
+    directBuried.set(deck.id, 0);
+    const parentId =
+      deck.parentDeckId !== null && activeById.has(deck.parentDeckId) ? deck.parentDeckId : null;
+    const list = childrenByParent.get(parentId);
+    if (list) {
+      list.push(deck.id);
+    } else {
+      childrenByParent.set(parentId, [deck.id]);
+    }
+  }
+
+  for (const card of cards) {
+    if (card.trashedAt !== null || !activeById.has(card.deckId)) {
+      continue;
+    }
+    const sched = card.scheduling;
+    if (sched.suspended || sched.filteredDeckId !== null) {
+      continue;
+    }
+    if (isCardBuried(sched, studyDay)) {
+      directBuried.set(card.deckId, (directBuried.get(card.deckId) ?? 0) + 1);
+    }
+  }
+
+  const rollup = new Map<string, number>();
+  function visit(deckId: string): number {
+    const cached = rollup.get(deckId);
+    if (cached !== undefined) {
+      return cached;
+    }
+    let total = directBuried.get(deckId) ?? 0;
     for (const childId of childrenByParent.get(deckId) ?? []) {
       total += visit(childId);
     }

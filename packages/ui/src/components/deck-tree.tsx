@@ -1,6 +1,7 @@
 import {
   type DeckOverrides,
   type DeckPreset,
+  type ExamDeadline,
   normalizeDeckSegment,
   type StudyDay,
   wouldCreateDeckCycle,
@@ -10,7 +11,10 @@ import { cn } from "../lib/utils";
 import { type AppShellLinkProps, defaultAppShellRenderLink } from "./app-shell";
 import { Button } from "./button";
 import { DeckOverridesDialog } from "./deck-overrides-dialog";
+import type { DeckOverviewExamDeadlineStatus } from "./deck-overview-screen";
+import { ExamDeadlineDialog, type ExamDeadlineInheritedInfo } from "./exam-deadline-dialog";
 import {
+  CalendarIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   MoreHorizontalIcon,
@@ -18,6 +22,11 @@ import {
   TrashIcon,
   XIcon,
 } from "./icons";
+import {
+  formatCountdownLabel,
+  type UpcomingExamDeadlineItem,
+  UpcomingExamDeadlinesStrip,
+} from "./upcoming-exam-deadlines-strip";
 
 export interface DeckTreeItemCounts {
   readonly newCount: number;
@@ -37,17 +46,22 @@ export interface DeckTreeItem {
   readonly presetId?: string;
   readonly overrides?: DeckOverrides;
   readonly counts: DeckTreeItemCounts;
+  readonly buriedCount?: number;
+  readonly examDeadlineStatus?: DeckOverviewExamDeadlineStatus | null;
+  readonly inheritedExamDeadline?: ExamDeadlineInheritedInfo | null;
 }
 
 export interface DeckTreeProps {
   readonly decks: readonly DeckTreeItem[];
   readonly presets?: readonly DeckPreset[];
   readonly currentStudyDay?: StudyDay;
+  readonly upcomingExamDeadlines?: readonly UpcomingExamDeadlineItem[];
   readonly busy?: boolean;
   readonly errorMessage?: string | null;
   readonly statusMessage?: string | null;
   readonly onDismissStatus?: () => void;
   readonly onSelectDeck?: (deckId: string) => void;
+  readonly onOpenDeckOverview?: (deckId: string) => void;
   readonly onAddNote?: (deckId?: string) => void;
   readonly onCreateDeck?: (input: {
     readonly name: string;
@@ -66,6 +80,11 @@ export interface DeckTreeProps {
     readonly presetId: string;
     readonly overrides: DeckOverrides;
   }) => Promise<void> | void;
+  readonly onUpdateExamDeadline?: (input: {
+    readonly deckId: string;
+    readonly examDeadline: ExamDeadline | null;
+  }) => Promise<void> | void;
+  readonly onUnburyDeck?: (input: { readonly deckId: string }) => Promise<void> | void;
   readonly onApplyPresetToSubdecks?: (input: {
     readonly deckId: string;
     readonly presetId: string;
@@ -87,16 +106,20 @@ export function DeckTree({
   decks,
   presets,
   currentStudyDay = "1970-01-01",
+  upcomingExamDeadlines = [],
   busy = false,
   errorMessage,
   statusMessage,
   onDismissStatus,
   onSelectDeck,
+  onOpenDeckOverview,
   onAddNote,
   onCreateDeck,
   onRenameDeck,
   onMoveDeck,
   onUpdateDeckOverrides,
+  onUpdateExamDeadline,
+  onUnburyDeck,
   onApplyPresetToSubdecks,
   onTrashDeck,
   renderLink = defaultAppShellRenderLink,
@@ -104,6 +127,7 @@ export function DeckTree({
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [openMenuDeckId, setOpenMenuDeckId] = useState<string | null>(null);
   const [overridesDeckId, setOverridesDeckId] = useState<string | null>(null);
+  const [examDeadlineDeckId, setExamDeadlineDeckId] = useState<string | null>(null);
   const [modal, setModal] = useState<DeckModalState>({ kind: "closed" });
   const [nameInput, setNameInput] = useState("");
   const [parentSelectValue, setParentSelectValue] = useState<string>(TOP_LEVEL_VALUE);
@@ -346,6 +370,13 @@ export function DeckTree({
     return decksById.get(overridesDeckId) ?? null;
   }, [overridesDeckId, decksById]);
 
+  const activeExamDeadlineDeck = useMemo(() => {
+    if (!examDeadlineDeckId) {
+      return null;
+    }
+    return decksById.get(examDeadlineDeckId) ?? null;
+  }, [examDeadlineDeckId, decksById]);
+
   const activeOverridesDescendantCount = useMemo(() => {
     if (!activeOverridesDeck) {
       return 0;
@@ -424,6 +455,16 @@ export function DeckTree({
         </div>
       ) : null}
 
+      {upcomingExamDeadlines.length > 0 ? (
+        <UpcomingExamDeadlinesStrip
+          deadlines={upcomingExamDeadlines}
+          onStudyDeck={(deckId) => onSelectDeck?.(deckId)}
+          onManageDeadline={
+            onUpdateExamDeadline ? (deckId) => setExamDeadlineDeckId(deckId) : undefined
+          }
+        />
+      ) : null}
+
       <div className="rounded-xl border border-border bg-card text-card-foreground shadow-xs">
         <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-border px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           <span>Deck</span>
@@ -483,6 +524,28 @@ export function DeckTree({
                     {deck.isDefault ? (
                       <span className="hidden rounded bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-secondary-foreground sm:inline">
                         Default
+                      </span>
+                    ) : null}
+                    {deck.examDeadlineStatus?.isActiveFuture ? (
+                      <span
+                        data-testid={`deck-exam-pill-${deck.id}`}
+                        title={
+                          deck.examDeadlineStatus.isInherited
+                            ? `Inherited Exam Deadline from ${deck.examDeadlineStatus.sourceDeckPath}: ${deck.examDeadlineStatus.examDeadline.targetDate}`
+                            : `Exam Deadline: ${deck.examDeadlineStatus.examDeadline.targetDate}`
+                        }
+                        className={cn(
+                          "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] font-medium",
+                          deck.examDeadlineStatus.isInherited
+                            ? "border border-dashed border-primary/40 bg-primary/5 text-primary"
+                            : "bg-primary/10 text-primary",
+                        )}
+                      >
+                        <CalendarIcon className="h-3 w-3" />
+                        <span>
+                          {formatCountdownLabel(deck.examDeadlineStatus.daysUntilTarget)}
+                          {deck.examDeadlineStatus.isInherited ? " (inherited)" : ""}
+                        </span>
                       </span>
                     ) : null}
                   </button>
@@ -549,6 +612,19 @@ export function DeckTree({
                       aria-label={`${deck.name} actions`}
                       className="absolute right-0 top-11 z-30 w-48 rounded-lg border border-border bg-card p-1 text-card-foreground shadow-lg"
                     >
+                      {onOpenDeckOverview ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenuDeckId(null);
+                            onOpenDeckOverview(deck.id);
+                          }}
+                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          Deck Overview
+                        </button>
+                      ) : null}
                       {onAddNote ? (
                         <button
                           type="button"
@@ -603,6 +679,35 @@ export function DeckTree({
                           className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           Preset &amp; overrides
+                        </button>
+                      ) : null}
+                      {onUpdateExamDeadline ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenuDeckId(null);
+                            setExamDeadlineDeckId(deck.id);
+                          }}
+                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          Exam Deadline
+                        </button>
+                      ) : null}
+                      {onUnburyDeck && (deck.buriedCount ?? 0) > 0 ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenuDeckId(null);
+                            void onUnburyDeck({ deckId: deck.id });
+                          }}
+                          className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <span>Unbury</span>
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {deck.buriedCount}
+                          </span>
                         </button>
                       ) : null}
                       {onTrashDeck && !deck.isDefault ? (
@@ -847,6 +952,23 @@ export function DeckTree({
           onClose={() => setOverridesDeckId(null)}
           onSave={onUpdateDeckOverrides}
           onApplyPresetToSubdecks={onApplyPresetToSubdecks}
+        />
+      ) : null}
+
+      {onUpdateExamDeadline && activeExamDeadlineDeck ? (
+        <ExamDeadlineDialog
+          key={activeExamDeadlineDeck.id}
+          open
+          deck={{
+            id: activeExamDeadlineDeck.id,
+            name: activeExamDeadlineDeck.name,
+            path: activeExamDeadlineDeck.path,
+            ownExamDeadline: activeExamDeadlineDeck.overrides?.examDeadline ?? null,
+            inheritedExamDeadline: activeExamDeadlineDeck.inheritedExamDeadline ?? null,
+          }}
+          currentStudyDay={currentStudyDay}
+          onClose={() => setExamDeadlineDeckId(null)}
+          onSave={onUpdateExamDeadline}
         />
       ) : null}
     </section>

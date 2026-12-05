@@ -53,6 +53,7 @@ import { Route as ApiStudyRateRouteImport } from './routes/api/study/rate'
 import { Route as ApiStudyRevealRouteImport } from './routes/api/study/reveal'
 import { Route as ApiStudySessionRouteImport } from './routes/api/study/session'
 import { Route as ApiStudyUndoRouteImport } from './routes/api/study/undo'
+import { Route as AppDecksDeckIdRouteImport } from './routes/app/decks.$deckId'
 import { Route as ApiCollectionBrowserBulkRouteImport } from './routes/api/collection/browser.bulk'
 import { Route as ApiCollectionBrowserChangeNoteTypePreviewRouteImport } from './routes/api/collection/browser.change-note-type-preview'
 import { Route as ApiCollectionBrowserFindReplacePreviewRouteImport } from './routes/api/collection/browser.find-replace-preview'
@@ -69,6 +70,7 @@ import { Route as ApiAdminUsersUserIdStatusRouteImport } from './routes/api/admi
 import { Route as ApiCollectionDeckPresetsPresetIdRescheduleRouteImport } from './routes/api/collection/deck-presets.$presetId.reschedule'
 import { Route as ApiCollectionDeckPresetsPresetIdReschedulePreviewRouteImport } from './routes/api/collection/deck-presets.$presetId.reschedule-preview'
 import { Route as ApiCollectionDecksDeckIdApplyPresetRouteImport } from './routes/api/collection/decks.$deckId.apply-preset'
+import { Route as ApiCollectionDecksDeckIdUnburyRouteImport } from './routes/api/collection/decks.$deckId.unbury'
 import { Route as ApiStudyCardsCardIdInfoRouteImport } from './routes/api/study/cards.$cardId.info'
 
 const IndexRoute = IndexRouteImport.update({
@@ -293,6 +295,11 @@ const ApiStudyUndoRoute = ApiStudyUndoRouteImport.update({
   path: '/api/study/undo',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppDecksDeckIdRoute = AppDecksDeckIdRouteImport.update({
+  id: '/decks/$deckId',
+  path: '/decks/$deckId',
+  getParentRoute: () => AppRoute,
+} as any)
 const ApiCollectionBrowserBulkRoute =
   ApiCollectionBrowserBulkRouteImport.update({
     id: '/bulk',
@@ -387,6 +394,12 @@ const ApiCollectionDecksDeckIdApplyPresetRoute =
     path: '/apply-preset',
     getParentRoute: () => ApiCollectionDecksDeckIdRoute,
   } as any)
+const ApiCollectionDecksDeckIdUnburyRoute =
+  ApiCollectionDecksDeckIdUnburyRouteImport.update({
+    id: '/unbury',
+    path: '/unbury',
+    getParentRoute: () => ApiCollectionDecksDeckIdRoute,
+  } as any)
 const ApiStudyCardsCardIdInfoRoute = ApiStudyCardsCardIdInfoRouteImport.update({
   id: '/api/study/cards/$cardId/info',
   path: '/api/study/cards/$cardId/info',
@@ -438,6 +451,7 @@ export interface FileRoutesByFullPath {
   '/api/study/reveal': typeof ApiStudyRevealRoute
   '/api/study/session': typeof ApiStudySessionRoute
   '/api/study/undo': typeof ApiStudyUndoRoute
+  '/app/decks/$deckId': typeof AppDecksDeckIdRoute
   '/api/collection/browser/bulk': typeof ApiCollectionBrowserBulkRoute
   '/api/collection/browser/change-note-type-preview': typeof ApiCollectionBrowserChangeNoteTypePreviewRoute
   '/api/collection/browser/find-replace-preview': typeof ApiCollectionBrowserFindReplacePreviewRoute
@@ -454,6 +468,7 @@ export interface FileRoutesByFullPath {
   '/api/collection/deck-presets/$presetId/reschedule': typeof ApiCollectionDeckPresetsPresetIdRescheduleRoute
   '/api/collection/deck-presets/$presetId/reschedule-preview': typeof ApiCollectionDeckPresetsPresetIdReschedulePreviewRoute
   '/api/collection/decks/$deckId/apply-preset': typeof ApiCollectionDecksDeckIdApplyPresetRoute
+  '/api/collection/decks/$deckId/unbury': typeof ApiCollectionDecksDeckIdUnburyRoute
   '/api/study/cards/$cardId/info': typeof ApiStudyCardsCardIdInfoRoute
 }
 export interface FileRoutesByTo {
@@ -500,6 +515,7 @@ export interface FileRoutesByTo {
   '/api/study/reveal': typeof ApiStudyRevealRoute
   '/api/study/session': typeof ApiStudySessionRoute
   '/api/study/undo': typeof ApiStudyUndoRoute
+  '/app/decks/$deckId': typeof AppDecksDeckIdRoute
   '/api/collection/browser/bulk': typeof ApiCollectionBrowserBulkRoute
   '/api/collection/browser/change-note-type-preview': typeof ApiCollectionBrowserChangeNoteTypePreviewRoute
   '/api/collection/browser/find-replace-preview': typeof ApiCollectionBrowserFindReplacePreviewRoute
@@ -516,6 +532,7 @@ export interface FileRoutesByTo {
   '/api/collection/deck-presets/$presetId/reschedule': typeof ApiCollectionDeckPresetsPresetIdRescheduleRoute
   '/api/collection/deck-presets/$presetId/reschedule-preview': typeof ApiCollectionDeckPresetsPresetIdReschedulePreviewRoute
   '/api/collection/decks/$deckId/apply-preset': typeof ApiCollectionDecksDeckIdApplyPresetRoute
+  '/api/collection/decks/$deckId/unbury': typeof ApiCollectionDecksDeckIdUnburyRoute
   '/api/study/cards/$cardId/info': typeof ApiStudyCardsCardIdInfoRoute
 }
 export interface FileRoutesById {
@@ -564,6 +581,7 @@ export interface FileRoutesById {
   '/api/study/reveal': typeof ApiStudyRevealRoute
   '/api/study/session': typeof ApiStudySessionRoute
   '/api/study/undo': typeof ApiStudyUndoRoute
+  '/app/decks/$deckId': typeof AppDecksDeckIdRoute
   '/api/collection/browser/bulk': typeof ApiCollectionBrowserBulkRoute
   '/api/collection/browser/change-note-type-preview': typeof ApiCollectionBrowserChangeNoteTypePreviewRoute
   '/api/collection/browser/find-replace-preview': typeof ApiCollectionBrowserFindReplacePreviewRoute
@@ -580,6 +598,7 @@ export interface FileRoutesById {
   '/api/collection/deck-presets/$presetId/reschedule': typeof ApiCollectionDeckPresetsPresetIdRescheduleRoute
   '/api/collection/deck-presets/$presetId/reschedule-preview': typeof ApiCollectionDeckPresetsPresetIdReschedulePreviewRoute
   '/api/collection/decks/$deckId/apply-preset': typeof ApiCollectionDecksDeckIdApplyPresetRoute
+  '/api/collection/decks/$deckId/unbury': typeof ApiCollectionDecksDeckIdUnburyRoute
   '/api/study/cards/$cardId/info': typeof ApiStudyCardsCardIdInfoRoute
 }
 export interface FileRouteTypes {
@@ -629,6 +648,7 @@ export interface FileRouteTypes {
     | '/api/study/reveal'
     | '/api/study/session'
     | '/api/study/undo'
+    | '/app/decks/$deckId'
     | '/api/collection/browser/bulk'
     | '/api/collection/browser/change-note-type-preview'
     | '/api/collection/browser/find-replace-preview'
@@ -645,6 +665,7 @@ export interface FileRouteTypes {
     | '/api/collection/deck-presets/$presetId/reschedule'
     | '/api/collection/deck-presets/$presetId/reschedule-preview'
     | '/api/collection/decks/$deckId/apply-preset'
+    | '/api/collection/decks/$deckId/unbury'
     | '/api/study/cards/$cardId/info'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -691,6 +712,7 @@ export interface FileRouteTypes {
     | '/api/study/reveal'
     | '/api/study/session'
     | '/api/study/undo'
+    | '/app/decks/$deckId'
     | '/api/collection/browser/bulk'
     | '/api/collection/browser/change-note-type-preview'
     | '/api/collection/browser/find-replace-preview'
@@ -707,6 +729,7 @@ export interface FileRouteTypes {
     | '/api/collection/deck-presets/$presetId/reschedule'
     | '/api/collection/deck-presets/$presetId/reschedule-preview'
     | '/api/collection/decks/$deckId/apply-preset'
+    | '/api/collection/decks/$deckId/unbury'
     | '/api/study/cards/$cardId/info'
   id:
     | '__root__'
@@ -754,6 +777,7 @@ export interface FileRouteTypes {
     | '/api/study/reveal'
     | '/api/study/session'
     | '/api/study/undo'
+    | '/app/decks/$deckId'
     | '/api/collection/browser/bulk'
     | '/api/collection/browser/change-note-type-preview'
     | '/api/collection/browser/find-replace-preview'
@@ -770,6 +794,7 @@ export interface FileRouteTypes {
     | '/api/collection/deck-presets/$presetId/reschedule'
     | '/api/collection/deck-presets/$presetId/reschedule-preview'
     | '/api/collection/decks/$deckId/apply-preset'
+    | '/api/collection/decks/$deckId/unbury'
     | '/api/study/cards/$cardId/info'
   fileRoutesById: FileRoutesById
 }
@@ -1115,6 +1140,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiStudyUndoRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/app/decks/$deckId': {
+      id: '/app/decks/$deckId'
+      path: '/decks/$deckId'
+      fullPath: '/app/decks/$deckId'
+      preLoaderRoute: typeof AppDecksDeckIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/api/collection/browser/bulk': {
       id: '/api/collection/browser/bulk'
       path: '/bulk'
@@ -1227,6 +1259,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCollectionDecksDeckIdApplyPresetRouteImport
       parentRoute: typeof ApiCollectionDecksDeckIdRoute
     }
+    '/api/collection/decks/$deckId/unbury': {
+      id: '/api/collection/decks/$deckId/unbury'
+      path: '/unbury'
+      fullPath: '/api/collection/decks/$deckId/unbury'
+      preLoaderRoute: typeof ApiCollectionDecksDeckIdUnburyRouteImport
+      parentRoute: typeof ApiCollectionDecksDeckIdRoute
+    }
     '/api/study/cards/$cardId/info': {
       id: '/api/study/cards/$cardId/info'
       path: '/api/study/cards/$cardId/info'
@@ -1251,6 +1290,7 @@ interface AppRouteChildren {
   AppTrashRoute: typeof AppTrashRoute
   AppUserRoute: typeof AppUserRoute
   AppIndexRoute: typeof AppIndexRoute
+  AppDecksDeckIdRoute: typeof AppDecksDeckIdRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -1267,6 +1307,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppTrashRoute: AppTrashRoute,
   AppUserRoute: AppUserRoute,
   AppIndexRoute: AppIndexRoute,
+  AppDecksDeckIdRoute: AppDecksDeckIdRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
@@ -1375,12 +1416,14 @@ const ApiCollectionDeckPresetsRouteWithChildren =
 
 interface ApiCollectionDecksDeckIdRouteChildren {
   ApiCollectionDecksDeckIdApplyPresetRoute: typeof ApiCollectionDecksDeckIdApplyPresetRoute
+  ApiCollectionDecksDeckIdUnburyRoute: typeof ApiCollectionDecksDeckIdUnburyRoute
 }
 
 const ApiCollectionDecksDeckIdRouteChildren: ApiCollectionDecksDeckIdRouteChildren =
   {
     ApiCollectionDecksDeckIdApplyPresetRoute:
       ApiCollectionDecksDeckIdApplyPresetRoute,
+    ApiCollectionDecksDeckIdUnburyRoute: ApiCollectionDecksDeckIdUnburyRoute,
   }
 
 const ApiCollectionDecksDeckIdRouteWithChildren =

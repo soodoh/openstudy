@@ -1,9 +1,11 @@
-import { RATING_LABELS, type ReviewRating } from "@openstudy/domain";
+import { type ExamDeadline, RATING_LABELS, type ReviewRating } from "@openstudy/domain";
 import {
   ActiveReview,
   type ActiveReviewCardAction,
   type ActiveReviewToast,
+  AllCaughtUpScreen,
   type CardInfoDetails,
+  DeckOverviewScreen,
   EditNoteDrawer,
   NoteEditor,
   type NoteEditorSubmitPayload,
@@ -15,6 +17,10 @@ import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-ro
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCollection } from "../../components/collection-context";
 import { getHttpErrorStatus } from "../../lib/http-error";
+import {
+  readLastActiveStudyTargetFromStorage,
+  writeLastActiveStudyTarget,
+} from "../../lib/last-active-study";
 import { useSignedMediaUrlRefresh } from "../../lib/media-capability-refresh";
 import {
   checkCollectionNoteDuplicateApi,
@@ -27,6 +33,7 @@ import {
 import { createOperationId } from "../../lib/operation-id";
 import { getStudySessionFn } from "../../server/collection-fns";
 import type {
+  CollectionOverviewData,
   NoteDetailData,
   RateStudyCardData,
   RevealStudyCardData,
@@ -55,11 +62,18 @@ export const Route = createFileRoute("/app/study")({
   loaderDeps: ({ search }) => ({
     deckId: search.deckId,
   }),
-  loader: async ({ deps }) => {
+  loader: async ({ deps, context }) => {
     try {
+      const userId = context.session.user.id;
+      const storedTarget =
+        !deps.deckId && typeof window !== "undefined"
+          ? readLastActiveStudyTargetFromStorage(userId)
+          : null;
+
       const result = await getStudySessionFn({
         data: {
           deckId: deps.deckId,
+          lastDeckId: storedTarget?.kind === "deck" ? storedTarget.deckId : undefined,
         },
       });
       if (result.status === "unauthenticated") {
@@ -67,11 +81,13 @@ export const Route = createFileRoute("/app/study")({
       }
       if (result.status === "not_found") {
         return {
+          userId,
           initialSession: null as StudySessionData | null,
           notFoundError: result.error,
         };
       }
       return {
+        userId,
         initialSession: result.session,
         notFoundError: null as string | null,
       };
@@ -82,6 +98,7 @@ export const Route = createFileRoute("/app/study")({
       }
       if (status === 404) {
         return {
+          userId: context.session.user.id,
           initialSession: null as StudySessionData | null,
           notFoundError: deps.deckId
             ? `Deck "${deps.deckId}" not found.`
@@ -95,7 +112,7 @@ export const Route = createFileRoute("/app/study")({
 });
 
 function ActiveStudyPage() {
-  const { initialSession, notFoundError } = Route.useLoaderData();
+  const { userId, initialSession, notFoundError } = Route.useLoaderData();
   const navigate = useNavigate();
   const { overview, setOverview, refreshOverview, openAddNote, setDistractionFree } =
     useCollection();
@@ -136,6 +153,24 @@ function ActiveStudyPage() {
       setUndoStack([]);
     }
   }, [initialSession]);
+
+  // Remember the last active studied Deck for smart mobile Study tab resume
+  useEffect(() => {
+    if (
+      session &&
+      session.scope === "deck" &&
+      (session.status === "active" || session.status === "waiting_learning")
+    ) {
+      writeLastActiveStudyTarget(userId, { kind: "deck", deckId: session.deckId });
+    }
+  }, [session, userId]);
+
+  // Refresh Collection overview when reaching caught_up so Deck Overview displays live buried/deadline/limit data
+  useEffect(() => {
+    if (session?.status === "caught_up") {
+      void refreshOverview();
+    }
+  }, [session?.status, refreshOverview]);
 
   // Keep AppShell distraction-free chrome synced while studying; reset on unmount
   useEffect(() => {
@@ -537,6 +572,192 @@ function ActiveStudyPage() {
     [session],
   );
 
+  const handleUnburyFromCaughtUp = useCallback(async () => {
+    if (!session) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await fetch(
+        `/api/collection/decks/${encodeURIComponent(session.deckId)}/unbury`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            baseRevision: overview?.collection.revision,
+            operationId: createOperationId(),
+          }),
+        },
+      );
+      const body = (await response.json().catch(() => null)) as {
+        unburiedCardIds?: readonly string[];
+        overview?: CollectionOverviewData;
+        error?: string;
+      } | null;
+      if (!response.ok) {
+        throw new Error(body?.error ?? "Could not unbury Cards.");
+      }
+      if (body?.overview) {
+        setOverview(body.overview);
+      }
+      const count = body?.unburiedCardIds?.length ?? 0;
+      const message =
+        count > 0
+          ? `Unburied ${count} ${count === 1 ? "Card" : "Cards"}. Click Study Now to continue.`
+          : "No buried Cards to unbury.";
+      setLiveAnnouncement(message);
+      setToast({
+        id: `unbury-${Date.now()}`,
+        message,
+        tone: "info",
+      });
+    } catch (error) {
+      setToast({
+        id: `err-${Date.now()}`,
+        message: error instanceof Error ? error.message : "Could not unbury Cards.",
+        tone: "error",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }, [overview?.collection.revision, session, setOverview]);
+
+  const handleSaveTodayLimitsFromCaughtUp = useCallback(
+    async ({
+      newPerDay,
+      reviewsPerDay,
+    }: {
+      readonly newPerDay: number | null;
+      readonly reviewsPerDay: number | null;
+    }) => {
+      if (!session) {
+        return;
+      }
+      setBusy(true);
+      try {
+        const studyDay = overview?.studyDay ?? session.studyDay;
+        const response = await fetch(
+          `/api/collection/decks/${encodeURIComponent(session.deckId)}`,
+          {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({
+              overrides: {
+                dailyLimits: {
+                  ...(newPerDay !== null ? { newPerDay } : {}),
+                  ...(reviewsPerDay !== null ? { reviewsPerDay } : {}),
+                  studyDay,
+                },
+              },
+              baseRevision: overview?.collection.revision,
+              operationId: createOperationId(),
+            }),
+          },
+        );
+        const body = (await response.json().catch(() => null)) as {
+          overview?: CollectionOverviewData;
+          error?: string;
+        } | null;
+        if (!response.ok) {
+          throw new Error(body?.error ?? "Could not save today's daily limits.");
+        }
+        if (body?.overview) {
+          setOverview(body.overview);
+        }
+        setToast({
+          id: `limits-${Date.now()}`,
+          message: `Updated today-only limits for ${studyDay}.`,
+          tone: "info",
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [overview?.collection.revision, overview?.studyDay, session, setOverview],
+  );
+
+  const handleClearTodayLimitsFromCaughtUp = useCallback(async () => {
+    if (!session) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/collection/decks/${encodeURIComponent(session.deckId)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          overrides: { dailyLimits: null },
+          baseRevision: overview?.collection.revision,
+          operationId: createOperationId(),
+        }),
+      });
+      const body = (await response.json().catch(() => null)) as {
+        overview?: CollectionOverviewData;
+        error?: string;
+      } | null;
+      if (!response.ok) {
+        throw new Error(body?.error ?? "Could not reset today's daily limits.");
+      }
+      if (body?.overview) {
+        setOverview(body.overview);
+      }
+      setToast({
+        id: `limits-clear-${Date.now()}`,
+        message: "Reset today-only daily limits.",
+        tone: "info",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }, [overview?.collection.revision, session, setOverview]);
+
+  const handleSaveExamDeadlineFromCaughtUp = useCallback(
+    async (examDeadline: ExamDeadline | null) => {
+      if (!session) {
+        return;
+      }
+      setBusy(true);
+      try {
+        const response = await fetch(
+          `/api/collection/decks/${encodeURIComponent(session.deckId)}`,
+          {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({
+              overrides: { examDeadline },
+              baseRevision: overview?.collection.revision,
+              operationId: createOperationId(),
+            }),
+          },
+        );
+        const body = (await response.json().catch(() => null)) as {
+          overview?: CollectionOverviewData;
+          error?: string;
+        } | null;
+        if (!response.ok) {
+          throw new Error(body?.error ?? "Could not save Exam Deadline.");
+        }
+        if (body?.overview) {
+          setOverview(body.overview);
+        }
+        setToast({
+          id: `exam-${Date.now()}`,
+          message: examDeadline
+            ? `Saved Exam Deadline (${examDeadline.targetDate}).`
+            : "Removed Exam Deadline.",
+          tone: "info",
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [overview?.collection.revision, session, setOverview],
+  );
+
   const handleOpenCardInfo = useCallback(() => {
     const activeCardId = session?.card?.cardId;
     if (!activeCardId) {
@@ -635,8 +856,6 @@ function ActiveStudyPage() {
         void refreshOverview();
       }
 
-      // Refresh the study session preferring the active Card if it still exists & is active,
-      // or cleanly advancing to the next due Card if the active Card was orphaned!
       const params = new URLSearchParams({
         deckId: session.deckId,
         cardId: activeCardId,
@@ -664,7 +883,6 @@ function ActiveStudyPage() {
       setSession(nextSession);
 
       if (stayedOnSameCard && wasRevealed && nextSession.card) {
-        // Refresh the revealed Back face in place without recording a duplicate Attempt
         const revealResponse = await fetch("/api/study/reveal", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -797,6 +1015,52 @@ function ActiveStudyPage() {
     );
   }
 
+  // Smart mobile Study tab entry when zero Decks across the Collection have cards due
+  if (session.status === "caught_up" && session.scope === "collection") {
+    const collectionTotalBuried = (overview?.decks ?? [])
+      .filter((d) => d.parentDeckId === null)
+      .reduce((sum, d) => sum + d.buriedCount, 0);
+
+    return (
+      <AllCaughtUpScreen
+        totalCardsInCollection={session.totalCardsInDeck}
+        totalBuriedCount={collectionTotalBuried}
+        studyDay={session.studyDay}
+        onBackToDecks={handleExit}
+        onAddNote={() => openAddNote()}
+      />
+    );
+  }
+
+  const caughtUpDeckSummary =
+    session.status === "caught_up"
+      ? (overview?.decks.find((d) => d.id === session.deckId) ?? null)
+      : null;
+  const caughtUpPreset =
+    caughtUpDeckSummary && overview
+      ? (overview.presets.find((p) => p.id === caughtUpDeckSummary.presetId) ?? null)
+      : null;
+  const topUndo = undoStack.length > 0 ? undoStack[undoStack.length - 1] : null;
+
+  const caughtUpDeckOverviewContent =
+    session.status === "caught_up" && caughtUpDeckSummary ? (
+      <DeckOverviewScreen
+        deck={caughtUpDeckSummary}
+        preset={caughtUpPreset}
+        currentStudyDay={overview?.studyDay ?? session.studyDay}
+        busy={busy}
+        topUndoLabel={topUndo?.label ?? null}
+        onStudyNow={() => void fetchStudySession(false)}
+        onBackToDecks={handleExit}
+        onAddNote={() => openAddNote({ deckId: session.deckId })}
+        onUndo={topUndo ? () => void handleUndo() : undefined}
+        onUnburySubtree={handleUnburyFromCaughtUp}
+        onSaveTodayLimits={handleSaveTodayLimitsFromCaughtUp}
+        onClearTodayLimits={handleClearTodayLimitsFromCaughtUp}
+        onSaveExamDeadline={handleSaveExamDeadlineFromCaughtUp}
+      />
+    ) : undefined;
+
   return (
     <>
       <ActiveReview
@@ -822,6 +1086,7 @@ function ActiveStudyPage() {
         editNoteOpen={editNoteOpen}
         allowedMediaOrigin={allowedMediaOrigin}
         mediaUrls={activeMediaUrls}
+        caughtUpContent={caughtUpDeckOverviewContent}
         onExit={handleExit}
         onReveal={handleReveal}
         onRate={handleRate}

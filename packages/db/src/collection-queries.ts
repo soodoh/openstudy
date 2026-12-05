@@ -8,6 +8,7 @@ import {
   type Deck,
   type DeckPreset,
   type DeckTreeNode,
+  type ExamDeadline,
   type MediaAsset,
   type Note,
   type NoteType,
@@ -16,11 +17,17 @@ import {
   type ReviewStateBeforeSnapshot,
   type StudyDay,
 } from "@openstudy/domain";
+import {
+  computeDeckExamDeadlineMetrics,
+  type ExamDeadlineDeckMetrics,
+  resolveInheritedExamDeadline,
+} from "@openstudy/scheduler";
 import { and, asc, desc, eq, isNull, ne } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import {
   computeDeckTreeCounts,
   computeStudyDay,
+  computeSubtreeBuriedCounts,
   type DeckCountCardInput,
   type DeckCountReviewInput,
   type DeckRollupCounts,
@@ -50,11 +57,42 @@ import {
   tags,
 } from "./schema";
 
+export interface InheritedExamDeadlineInfo {
+  readonly examDeadline: ExamDeadline;
+  readonly sourceDeckId: string;
+  readonly sourceDeckPath: string;
+}
+
+export interface DeckExamDeadlineStatus extends ExamDeadlineDeckMetrics {
+  readonly sourceDeckPath: string;
+}
+
+export interface UpcomingExamDeadlineSummary {
+  readonly deckId: string;
+  readonly deckName: string;
+  readonly deckPath: string;
+  readonly examDeadline: ExamDeadline;
+  readonly daysUntilTarget: number;
+  readonly marginDate: StudyDay;
+  readonly paceDays: number;
+  readonly remainingNewCount: number;
+  readonly remainingDueCount: number;
+  readonly backlogCount: number;
+  readonly requiredDailyPace: number;
+  readonly requiredNewPerDay: number;
+  readonly effectiveNewPerDay: number;
+  readonly lowNewPerDayWarning: boolean;
+  readonly todayDueTotal: number;
+}
+
 export interface DeckSummaryWithCounts extends Deck {
   readonly path: string;
   readonly depth: number;
   readonly hasChildren: boolean;
   readonly counts: DeckRollupCounts;
+  readonly buriedCount: number;
+  readonly examDeadlineStatus: DeckExamDeadlineStatus | null;
+  readonly inheritedExamDeadline: InheritedExamDeadlineInfo | null;
 }
 
 export interface CollectionOverview {
@@ -64,6 +102,7 @@ export interface CollectionOverview {
   readonly defaultDeckId: string;
   readonly presets: readonly DeckPreset[];
   readonly decks: readonly DeckSummaryWithCounts[];
+  readonly upcomingExamDeadlines: readonly UpcomingExamDeadlineSummary[];
   readonly noteTypes: readonly NoteType[];
   readonly tags: readonly string[];
 }
@@ -137,9 +176,22 @@ export function getNoteTypeById(
   return mapNoteTypeRow(row, templateRows.map(mapCardTemplateRow));
 }
 
+function collectDeckPaths(nodes: readonly DeckTreeNode<Deck>[], out: Map<string, string>): void {
+  for (const node of nodes) {
+    out.set(node.deck.id, node.path);
+    if (node.children.length > 0) {
+      collectDeckPaths(node.children, out);
+    }
+  }
+}
+
 function flattenDeckTreeWithCounts(
   nodes: readonly DeckTreeNode<Deck>[],
   countsByDeckId: ReadonlyMap<string, DeckRollupCounts>,
+  buriedCountsByDeckId: ReadonlyMap<string, number>,
+  examMetricsByDeckId: ReadonlyMap<string, ExamDeadlineDeckMetrics>,
+  decksById: ReadonlyMap<string, Deck>,
+  deckPathsById: ReadonlyMap<string, string>,
   out: DeckSummaryWithCounts[],
 ): void {
   for (const node of nodes) {
@@ -149,15 +201,43 @@ function flattenDeckTreeWithCounts(
       dueCount: 0,
       totalCards: 0,
     };
+    const metric = examMetricsByDeckId.get(node.deck.id) ?? null;
+    const examDeadlineStatus: DeckExamDeadlineStatus | null = metric
+      ? {
+          ...metric,
+          sourceDeckPath: deckPathsById.get(metric.sourceDeckId) ?? node.path,
+        }
+      : null;
+
+    const inherited = resolveInheritedExamDeadline(node.deck.id, decksById);
+    const inheritedExamDeadline: InheritedExamDeadlineInfo | null = inherited
+      ? {
+          examDeadline: inherited.examDeadline,
+          sourceDeckId: inherited.sourceDeckId,
+          sourceDeckPath: deckPathsById.get(inherited.sourceDeckId) ?? inherited.sourceDeckId,
+        }
+      : null;
+
     out.push({
       ...node.deck,
       path: node.path,
       depth: node.depth,
       hasChildren: node.children.length > 0,
       counts,
+      buriedCount: buriedCountsByDeckId.get(node.deck.id) ?? 0,
+      examDeadlineStatus,
+      inheritedExamDeadline,
     });
     if (node.children.length > 0) {
-      flattenDeckTreeWithCounts(node.children, countsByDeckId, out);
+      flattenDeckTreeWithCounts(
+        node.children,
+        countsByDeckId,
+        buriedCountsByDeckId,
+        examMetricsByDeckId,
+        decksById,
+        deckPathsById,
+        out,
+      );
     }
   }
 }
@@ -260,9 +340,68 @@ export function getCollectionOverview(
     reviewsToday,
   });
 
+  const buriedCountsByDeckId = computeSubtreeBuriedCounts(activeDecks, countCards, studyDay);
+  const examMetricsByDeckId = computeDeckExamDeadlineMetrics({
+    decks: activeDecks,
+    presets,
+    cards: countCards.map((c) => ({
+      id: c.id,
+      noteId: c.noteId ?? `note-${c.id}`,
+      deckId: c.deckId,
+      scheduling: c.scheduling,
+      trashedAt: c.trashedAt,
+    })),
+    now,
+    studyDayContext,
+  });
+
   const tree = buildDeckTree(activeDecks);
+  const deckPathsById = new Map<string, string>();
+  collectDeckPaths(tree, deckPathsById);
+  const activeDecksById = new Map(activeDecks.map((d) => [d.id, d]));
+
   const flatDecks: DeckSummaryWithCounts[] = [];
-  flattenDeckTreeWithCounts(tree, countsByDeckId, flatDecks);
+  flattenDeckTreeWithCounts(
+    tree,
+    countsByDeckId,
+    buriedCountsByDeckId,
+    examMetricsByDeckId,
+    activeDecksById,
+    deckPathsById,
+    flatDecks,
+  );
+
+  // Upcoming Exam Deadlines strip: active future own deadlines, sorted soonest targetDate first
+  const upcomingExamDeadlines: UpcomingExamDeadlineSummary[] = [];
+  for (const deck of flatDecks) {
+    const status = deck.examDeadlineStatus;
+    if (!status || status.isInherited || !status.isActiveFuture) {
+      continue;
+    }
+    upcomingExamDeadlines.push({
+      deckId: deck.id,
+      deckName: deck.name,
+      deckPath: deck.path,
+      examDeadline: status.examDeadline,
+      daysUntilTarget: status.daysUntilTarget,
+      marginDate: status.marginDate,
+      paceDays: status.paceDays,
+      remainingNewCount: status.remainingNewCount,
+      remainingDueCount: status.remainingDueCount,
+      backlogCount: status.backlogCount,
+      requiredDailyPace: status.requiredDailyPace,
+      requiredNewPerDay: status.requiredNewPerDay,
+      effectiveNewPerDay: status.effectiveNewPerDay,
+      lowNewPerDayWarning: status.lowNewPerDayWarning,
+      todayDueTotal: deck.counts.newCount + deck.counts.learnCount + deck.counts.dueCount,
+    });
+  }
+  upcomingExamDeadlines.sort((a, b) => {
+    if (a.examDeadline.targetDate !== b.examDeadline.targetDate) {
+      return a.examDeadline.targetDate < b.examDeadline.targetDate ? -1 : 1;
+    }
+    return a.deckPath.localeCompare(b.deckPath);
+  });
 
   const hydratedNoteTypes = hydrateNoteTypesForCollection(connection, collectionId);
 
@@ -283,6 +422,7 @@ export function getCollectionOverview(
     defaultDeckId,
     presets,
     decks: flatDecks,
+    upcomingExamDeadlines,
     noteTypes: hydratedNoteTypes,
     tags: tagRows.map((t) => t.name),
   };
