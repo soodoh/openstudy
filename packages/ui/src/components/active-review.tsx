@@ -1,29 +1,8 @@
 import type { AudioCue } from "@openstudy/card-runtime";
 import type { ReviewRating } from "@openstudy/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  BLUETOOTH_KEEP_AWAKE_EVENT,
-  BLUETOOTH_KEEP_AWAKE_STORAGE_KEY,
-  type BluetoothKeepAwakeController,
-  createBluetoothKeepAwakeController,
-  readStoredBluetoothKeepAwake,
-} from "../lib/bluetooth-keep-awake";
-import {
-  cancelReviewSwipe,
-  endReviewSwipe,
-  INITIAL_REVIEW_SWIPE_STATE,
-  isSwipeSuppressedDomTarget,
-  moveReviewSwipe,
-  type ReviewSwipeState,
-  startReviewSwipe,
-} from "../lib/review-swipe";
-import {
-  createScreenWakeLockController,
-  type ScreenWakeLockController,
-  type ScreenWakeLockState,
-} from "../lib/screen-wake-lock";
+import { isSwipeSuppressedDomTarget } from "../lib/review-swipe";
 import { cn } from "../lib/utils";
-import { subscribeVisualViewportMetrics, type VisualViewportMetrics } from "../lib/visual-viewport";
 import {
   ActiveReviewCaughtUp,
   ActiveReviewDock,
@@ -40,13 +19,12 @@ import {
   type CardStageBackRenderedEvent,
   type CardStageHandle,
   type CardStageHintRevealedEvent,
-  type CardStageIoInteractionEvent,
   type CardStageMediaErrorEvent,
-  type CardStageSwipeGestureEvent,
 } from "./card-stage";
 import { ResetCardsDialog } from "./reset-cards-dialog";
 import { SetDueDateDialog } from "./set-due-date-dialog";
 import { useMacPlatform } from "./shortcut-provider";
+import { useActiveReviewDevice } from "./use-active-review-device";
 import { useActiveReviewShortcuts } from "./use-active-review-shortcuts";
 
 export type {
@@ -127,13 +105,6 @@ export function ActiveReview({
   );
 
   const [autoplayMuted, setAutoplayMuted] = useState(!defaultAutoplayAudio);
-  const [storedKeepAwake, setStoredKeepAwake] = useState(false);
-  const [wakeLockState, setWakeLockState] = useState<ScreenWakeLockState>("idle");
-  const [ioPanZoomActive, setIoPanZoomActive] = useState(false);
-  const [swipeState, setSwipeState] = useState<ReviewSwipeState>(INITIAL_REVIEW_SWIPE_STATE);
-  const [visualViewportMetrics, setVisualViewportMetrics] = useState<VisualViewportMetrics | null>(
-    null,
-  );
 
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const stageLandmarkRef = useRef<HTMLDivElement | null>(null);
@@ -142,17 +113,9 @@ export function ActiveReview({
   const answerScrollRafRef = useRef<number | null>(null);
   const cardStageRef = useRef<CardStageHandle | null>(null);
   const audioDockRef = useRef<AudioPlayerDockHandle | null>(null);
-  const keepAwakeControllerRef = useRef<BluetoothKeepAwakeController | null>(null);
-  const wakeLockControllerRef = useRef<ScreenWakeLockController | null>(null);
-  const swipeStateRef = useRef<ReviewSwipeState>(INITIAL_REVIEW_SWIPE_STATE);
   const cardStartedAtRef = useRef<number>(Date.now());
   const typedAnswerRef = useRef<string>("");
   const waitingTriggeredForDueAtRef = useRef<number | null>(null);
-
-  const updateSwipeState = useCallback((next: ReviewSwipeState) => {
-    swipeStateRef.current = next;
-    setSwipeState(next);
-  }, []);
 
   // Sync review timer visibility whenever the persisted preference prop updates
   useEffect(() => {
@@ -161,8 +124,6 @@ export function ActiveReview({
 
   const isRevealed = Boolean(card && reveal && reveal.cardId === card.cardId);
   const topUndo = undoStack.length > 0 ? (undoStack[undoStack.length - 1] ?? null) : null;
-  const effectiveBluetoothKeepAwake =
-    bluetoothKeepAwake !== undefined ? bluetoothKeepAwake : storedKeepAwake;
   const hasIoStageOnBack = Boolean(
     isRevealed && reveal?.backHtml.includes("data-openstudy-io-stage"),
   );
@@ -185,109 +146,52 @@ export function ActiveReview({
     ? `${card.cardId}:${card.seed}:${isRevealed ? "back" : "front"}`
     : "";
 
-  // Hydrate persisted Bluetooth keep-awake preference client-side when uncontrolled
-  useEffect(() => {
-    if (bluetoothKeepAwake !== undefined) {
-      return;
-    }
-    setStoredKeepAwake(readStoredBluetoothKeepAwake());
-
-    const handleCustom = (event: Event) => {
-      const detail = (event as CustomEvent<boolean>).detail;
-      if (typeof detail === "boolean") {
-        setStoredKeepAwake(detail);
+  const triggerRate = useCallback(
+    (rating: ReviewRating) => {
+      if (!card || !isRevealed || !reveal || busy) {
+        return;
       }
-    };
-    const handleStorage = (event: StorageEvent) => {
-      if (event.key === BLUETOOTH_KEEP_AWAKE_STORAGE_KEY) {
-        setStoredKeepAwake(readStoredBluetoothKeepAwake());
-      }
-    };
-    window.addEventListener(BLUETOOTH_KEEP_AWAKE_EVENT, handleCustom);
-    window.addEventListener("storage", handleStorage);
-    return () => {
-      window.removeEventListener(BLUETOOTH_KEEP_AWAKE_EVENT, handleCustom);
-      window.removeEventListener("storage", handleStorage);
-    };
-  }, [bluetoothKeepAwake]);
-
-  // Initialize and tear down Web Audio API Bluetooth headphone keep-awake cleanly around study
-  useEffect(() => {
-    const shouldKeepAwake =
-      effectiveBluetoothKeepAwake && (status === "active" || status === "waiting_learning");
-
-    if (!shouldKeepAwake) {
-      void keepAwakeControllerRef.current?.stop();
-      return;
-    }
-
-    if (!keepAwakeControllerRef.current) {
-      keepAwakeControllerRef.current = createBluetoothKeepAwakeController();
-    }
-    const controller = keepAwakeControllerRef.current;
-    void controller.start();
-
-    return () => {
-      void controller.stop();
-    };
-  }, [effectiveBluetoothKeepAwake, status]);
-
-  useEffect(() => {
-    return () => {
-      void keepAwakeControllerRef.current?.stop();
-      keepAwakeControllerRef.current = null;
-    };
-  }, []);
-
-  // Acquire and release Screen Wake Lock around active study sessions (respects Settings opt-out & visibilitychange)
-  useEffect(() => {
-    const shouldHoldWakeLock =
-      wakeLockEnabled && (status === "active" || status === "waiting_learning");
-
-    if (!shouldHoldWakeLock) {
-      void wakeLockControllerRef.current?.stop();
-      return;
-    }
-
-    if (!wakeLockControllerRef.current) {
-      const controller = createScreenWakeLockController({
-        onStateChange: (nextState) => setWakeLockState(nextState),
+      audioDockRef.current?.stop();
+      const rawDurationMs = Math.max(0, Date.now() - cardStartedAtRef.current);
+      void onRate({
+        cardId: card.cardId,
+        rating,
+        durationMs: rawDurationMs,
+        attemptId: reveal.attemptId,
       });
-      wakeLockControllerRef.current = controller;
-      setWakeLockState(controller.state);
-    }
-    const controller = wakeLockControllerRef.current;
-    void controller.start();
+    },
+    [card, isRevealed, reveal, busy, onRate],
+  );
 
-    return () => {
-      void controller.stop();
-    };
-  }, [wakeLockEnabled, status]);
-
-  useEffect(() => {
-    return () => {
-      void wakeLockControllerRef.current?.stop();
-      wakeLockControllerRef.current = null;
-    };
-  }, []);
-
-  // Track window.visualViewport resize/scroll so Type-in inputs & Submit Answer remain visible above software keyboards
-  useEffect(() => {
-    if (status !== "active" && status !== "waiting_learning") {
-      setVisualViewportMetrics(null);
-      return;
-    }
-    return subscribeVisualViewportMetrics((metrics) => {
-      setVisualViewportMetrics(metrics);
-    });
-  }, [status]);
-
-  // Keep Type-in input scrolled cleanly into view when software keyboard opens
-  useEffect(() => {
-    if (visualViewportMetrics?.keyboardOpen && card?.hasTypeIn && !isRevealed) {
-      cardStageRef.current?.scrollTypeInputIntoView();
-    }
-  }, [visualViewportMetrics?.keyboardOpen, card?.hasTypeIn, isRevealed]);
+  const {
+    effectiveBluetoothKeepAwake,
+    wakeLockState,
+    visualViewportMetrics,
+    swipeState,
+    swipeInteractiveAllowed,
+    handleSwipeStart,
+    handleSwipeMove,
+    handleSwipeEnd,
+    handleIframeSwipeGesture,
+    handleIoInteractionChange,
+    resetCardInteractionState,
+    stopDeviceControllers,
+    cancelActiveSwipe,
+  } = useActiveReviewDevice({
+    status,
+    hasActiveCard: Boolean(card),
+    hasTypeIn: Boolean(card?.hasTypeIn),
+    isRevealed,
+    busy,
+    swipeGesturesEnabled,
+    wakeLockEnabled,
+    bluetoothKeepAwake,
+    modalOrMenuOpen: cardInfoOpen || editNoteOpen || setDueDateOpen || resetCardOpen || menuOpen,
+    stageLandmarkRef,
+    cardStageRef,
+    onCommitRating: triggerRate,
+    onLiveStatus: setInternalLiveStatus,
+  });
 
   // Reset per-card elapsed timer, typed input, swipe state, IO zoom state, and deterministic focus whenever a Card loads
   const activeCardIdentity = card ? `${card.cardId}:${card.seed}` : null;
@@ -303,8 +207,7 @@ export function ActiveReview({
     typedAnswerRef.current = "";
     setMenuOpen(false);
     setInternalMediaAlert(null);
-    setIoPanZoomActive(false);
-    updateSwipeState(cancelReviewSwipe());
+    resetCardInteractionState();
 
     if (
       status === "active" &&
@@ -325,7 +228,7 @@ export function ActiveReview({
     editNoteOpen,
     setDueDateOpen,
     resetCardOpen,
-    updateSwipeState,
+    resetCardInteractionState,
   ]);
 
   // On Reveal, place focus on the non-interactive anchor right before the rating dock
@@ -399,10 +302,9 @@ export function ActiveReview({
 
   const handleExitStudy = useCallback(() => {
     audioDockRef.current?.stop();
-    void keepAwakeControllerRef.current?.stop();
-    void wakeLockControllerRef.current?.stop();
+    stopDeviceControllers();
     onExit();
-  }, [onExit]);
+  }, [onExit, stopDeviceControllers]);
 
   const triggerReveal = useCallback(
     (explicitSubmission?: string) => {
@@ -419,23 +321,6 @@ export function ActiveReview({
       }
     },
     [card, isRevealed, busy, onReveal],
-  );
-
-  const triggerRate = useCallback(
-    (rating: ReviewRating) => {
-      if (!card || !isRevealed || !reveal || busy) {
-        return;
-      }
-      audioDockRef.current?.stop();
-      const rawDurationMs = Math.max(0, Date.now() - cardStartedAtRef.current);
-      void onRate({
-        cardId: card.cardId,
-        rating,
-        durationMs: rawDurationMs,
-        attemptId: reveal.attemptId,
-      });
-    },
-    [card, isRevealed, reveal, busy, onRate],
   );
 
   const handleHintRevealed = useCallback((event: CardStageHintRevealedEvent) => {
@@ -512,124 +397,6 @@ export function ActiveReview({
       onMediaError?.(event);
     },
     [onMediaError],
-  );
-
-  const swipeInteractiveAllowed =
-    swipeGesturesEnabled &&
-    status === "active" &&
-    Boolean(card) &&
-    isRevealed &&
-    !busy &&
-    !ioPanZoomActive &&
-    !cardInfoOpen &&
-    !editNoteOpen &&
-    !setDueDateOpen &&
-    !resetCardOpen &&
-    !menuOpen;
-
-  // Cancel any in-progress swipe if swipe eligibility drops (e.g. IO zoom starts, modal opens, or card flips)
-  useEffect(() => {
-    if (!swipeInteractiveAllowed && swipeStateRef.current.phase !== "idle") {
-      updateSwipeState(cancelReviewSwipe());
-    }
-  }, [swipeInteractiveAllowed, updateSwipeState]);
-
-  const getSwipeContainerWidth = useCallback(() => {
-    const rect = stageLandmarkRef.current?.getBoundingClientRect();
-    if (rect && rect.width > 0) {
-      return rect.width;
-    }
-    return typeof window !== "undefined" ? window.innerWidth : 390;
-  }, []);
-
-  const handleSwipeStart = useCallback(
-    (input: {
-      readonly pointerId: number;
-      readonly x: number;
-      readonly y: number;
-      readonly isSuppressedTarget: boolean;
-    }) => {
-      const next = startReviewSwipe({
-        pointerId: input.pointerId,
-        x: input.x,
-        y: input.y,
-        enabled: swipeInteractiveAllowed,
-        isRevealed,
-        ioPanZoomActive,
-        isSuppressedTarget: input.isSuppressedTarget,
-      });
-      updateSwipeState(next);
-    },
-    [swipeInteractiveAllowed, isRevealed, ioPanZoomActive, updateSwipeState],
-  );
-
-  const handleSwipeMove = useCallback(
-    (input: { readonly pointerId: number; readonly x: number; readonly y: number }) => {
-      const current = swipeStateRef.current;
-      if (current.phase === "idle" || current.phase === "cancelled") {
-        return;
-      }
-      const next = moveReviewSwipe(current, {
-        pointerId: input.pointerId,
-        x: input.x,
-        y: input.y,
-        containerWidth: getSwipeContainerWidth(),
-      });
-      updateSwipeState(next);
-    },
-    [getSwipeContainerWidth, updateSwipeState],
-  );
-
-  const handleSwipeEnd = useCallback(
-    (pointerId: number) => {
-      const current = swipeStateRef.current;
-      if (current.phase === "idle") {
-        return;
-      }
-      const result = endReviewSwipe(current, { pointerId });
-      updateSwipeState(result.nextState);
-      if (result.committedRating !== null) {
-        triggerRate(result.committedRating);
-      } else if (result.cancelledByDragBack) {
-        setInternalLiveStatus("Swipe cancelled.");
-      }
-    },
-    [triggerRate, updateSwipeState],
-  );
-
-  const handleIframeSwipeGesture = useCallback(
-    (event: CardStageSwipeGestureEvent) => {
-      if (event.phase === "start") {
-        handleSwipeStart({
-          pointerId: event.pointerId,
-          x: event.clientX,
-          y: event.clientY,
-          isSuppressedTarget: false,
-        });
-      } else if (event.phase === "move") {
-        handleSwipeMove({
-          pointerId: event.pointerId,
-          x: event.clientX,
-          y: event.clientY,
-        });
-      } else if (event.phase === "end") {
-        handleSwipeEnd(event.pointerId);
-      } else {
-        updateSwipeState(cancelReviewSwipe());
-      }
-    },
-    [handleSwipeStart, handleSwipeMove, handleSwipeEnd, updateSwipeState],
-  );
-
-  const handleIoInteractionChange = useCallback(
-    (event: CardStageIoInteractionEvent) => {
-      const active = event.zoomed || event.panning;
-      setIoPanZoomActive(active);
-      if (active && swipeStateRef.current.phase !== "idle") {
-        updateSwipeState(cancelReviewSwipe());
-      }
-    },
-    [updateSwipeState],
   );
 
   const closeMenu = useCallback(() => setMenuOpen(false), []);
@@ -814,7 +581,7 @@ export function ActiveReview({
               handleSwipeEnd(event.pointerId);
             }}
             onPointerCancel={() => {
-              updateSwipeState(cancelReviewSwipe());
+              cancelActiveSwipe();
             }}
             className={cn(
               "relative flex flex-1 flex-col gap-3 outline-none",
