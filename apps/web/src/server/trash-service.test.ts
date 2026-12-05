@@ -12,22 +12,25 @@ import {
   storeMediaAsset,
   user,
 } from "@openstudy/db";
-import { createCollectionDeck, createCollectionStandardNote } from "./collection-service";
+import {
+  createCollectionDeck,
+  createCollectionNote,
+  getUserNoteDetail,
+  updateCollectionNote,
+  updateCollectionPreferences,
+} from "./collection-service";
 import { loadInstanceConfig } from "./config";
+import { deleteCollectionNoteType } from "./note-type-service";
 import { createInstanceRuntime, type InstanceRuntime } from "./runtime";
 import { applyStudyCardAction, getStudySession, undoStudyAction } from "./study-service";
 import { createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 import {
-  deleteCollectionNoteType,
   emptyCollectionTrash,
   getUserCollectionTrash,
-  getUserNoteDetail,
   purgeCollectionTrashItems,
   restoreCollectionTrashItems,
   trashCollectionDeck,
   trashCollectionNote,
-  updateCollectionNote,
-  updateCollectionPreferences,
 } from "./trash-service";
 
 const tempTracker = createTempDirTracker("openstudy-web-trash-");
@@ -79,7 +82,7 @@ describe("apps/web trash-service, study trash_note & instance cleanup scheduler"
     if (!deckRes.ok) return;
     const bioDeckId = deckRes.data.deckId;
 
-    const noteRes = await createCollectionStandardNote(database, "user-1", {
+    const noteRes = await createCollectionNote(database, "user-1", {
       noteTypeId: seed.clozeNoteTypeId,
       deckId: bioDeckId,
       fields: {
@@ -181,7 +184,7 @@ describe("apps/web trash-service, study trash_note & instance cleanup scheduler"
 
   test("supports trash_note action in Active Review and clean undo back to study queue", async () => {
     const { database, seed } = setupDb();
-    const created = await createCollectionStandardNote(database, "user-1", {
+    const created = await createCollectionNote(database, "user-1", {
       noteTypeId: seed.standardNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: { Front: "Capital of Japan", Back: "Tokyo" },

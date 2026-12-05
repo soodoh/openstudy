@@ -255,4 +255,18 @@ test.describe("TipTap WYSIWYG NoteEditor, Media Paste/Drop, Cloze Shortcuts & Ed
     await expect(frame.locator("#qa")).toContainText("Mitochondria powers every [...]");
     await expect(component.getByTestId("study-undo-button")).toBeEnabled();
   });
+
+  test("resolves missing mimeTypes for pre-signed video/* [sound:] assets so Edit-in-Review live preview renders inline <video>", async ({
+    mount,
+  }) => {
+    const component = await mount("components/note-editor/EditInReviewPresignedVideoPreview");
+
+    await expect(component.getByTestId("video-resolve-calls")).toContainText("video-clip-1");
+
+    const frame = component.frameLocator("iframe");
+    const videoEl = frame.locator("#qa video");
+    await expect(videoEl).toBeVisible();
+    await expect(videoEl).toHaveAttribute("src", "data:video/mp4;base64,AAAA");
+    await expect(component.getByTestId("audio-player-dock")).toHaveCount(0);
+  });
 });

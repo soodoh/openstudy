@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   commandErrorResponse,
   jsonNoStore,
+  parseOptionalBaseRevision,
   requireAuthenticatedApiRequest,
 } from "../../../server/route-helpers";
 
@@ -37,12 +38,7 @@ export const Route = createFileRoute("/api/collection/decks/$deckId")({
           return jsonNoStore({ error: "Provide name (rename) and/or parentDeckId (move)." }, 400);
         }
 
-        const baseRevision =
-          typeof body.baseRevision === "number"
-            ? body.baseRevision
-            : body.baseRevision === null
-              ? null
-              : undefined;
+        const baseRevision = parseOptionalBaseRevision(body.baseRevision);
         const operationId = typeof body.operationId === "string" ? body.operationId : undefined;
 
         let lastReceipt: unknown = null;
@@ -117,12 +113,7 @@ export const Route = createFileRoute("/api/collection/decks/$deckId")({
         const result = gate.runtime.trashDeck(gate.session.user.id, {
           deckId,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
-          baseRevision:
-            typeof body.baseRevision === "number"
-              ? body.baseRevision
-              : body.baseRevision === null
-                ? null
-                : undefined,
+          baseRevision: parseOptionalBaseRevision(body.baseRevision),
         });
 
         if (!result.ok) {

@@ -22,6 +22,29 @@ export function jsonNoStore(body: unknown, status: number): Response {
   });
 }
 
+export function parseOptionalBaseRevision(value: unknown): number | null | undefined {
+  if (typeof value === "number") {
+    return value;
+  }
+  if (value === null) {
+    return null;
+  }
+  return undefined;
+}
+
+export function parseStringArray(
+  value: unknown,
+  fieldName: string,
+): string[] | Response | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
+    return jsonNoStore({ error: `${fieldName} must be an array of strings.` }, 400);
+  }
+  return value;
+}
+
 export function mapCommandErrorToHttpStatus(code: DomainCommandErrorCode): number {
   switch (code) {
     case "INVALID_COMMAND":

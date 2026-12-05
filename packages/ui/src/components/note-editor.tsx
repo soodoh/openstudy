@@ -48,12 +48,18 @@ export interface NoteEditorResolvedMedia {
   readonly allowedMediaOrigin?: string | null;
 }
 
+export interface NoteEditorOrphanedCardInfo {
+  readonly generationKey: string;
+  readonly label: string;
+}
+
 export interface NoteEditorInitialNote {
   readonly id: string;
   readonly noteTypeId: string;
   readonly deckId?: string;
   readonly fields: Readonly<Record<string, string>>;
   readonly tags: readonly string[];
+  readonly orphanedCards?: readonly NoteEditorOrphanedCardInfo[];
 }
 
 export interface NoteEditorSubmitPayload {
@@ -90,6 +96,7 @@ export interface NoteEditorFieldProps {
   readonly labelId: string;
   readonly disabled: boolean;
   readonly mediaUrls: Readonly<Record<string, string>>;
+  readonly orphanedCards?: readonly NoteEditorOrphanedCardInfo[];
   readonly onUploadMedia?: (file: File) => Promise<NoteEditorUploadedMedia>;
   readonly onRegisterMedia?: (media: NoteEditorUploadedMedia) => void;
   readonly onRequestSubmit?: () => void;
@@ -283,10 +290,12 @@ export function NoteEditor({
   const previewAudioRef = useRef<AudioPlayerDockHandle | null>(null);
   const requestedMediaIdsRef = useRef<Set<string>>(new Set());
   const mediaUrlsRef = useRef<Record<string, string>>(mediaUrls);
+  const mediaMimeTypesRef = useRef<Record<string, string>>(mediaMimeTypes);
   const onResolveMediaUrlsRef = useRef(onResolveMediaUrls);
   const mountedRef = useRef(true);
 
   mediaUrlsRef.current = mediaUrls;
+  mediaMimeTypesRef.current = mediaMimeTypes;
   onResolveMediaUrlsRef.current = onResolveMediaUrls;
 
   useEffect(() => {
@@ -426,7 +435,9 @@ export function NoteEditor({
     }
     const ids = referencedMediaIdsKey.split(",").filter(Boolean);
     const missingIds = ids.filter(
-      (id) => !mediaUrlsRef.current[id] && !requestedMediaIdsRef.current.has(id),
+      (id) =>
+        (!mediaUrlsRef.current[id] || !mediaMimeTypesRef.current[id]) &&
+        !requestedMediaIdsRef.current.has(id),
     );
     if (missingIds.length === 0) {
       return;
@@ -921,6 +932,7 @@ export function NoteEditor({
                       labelId={labelId}
                       disabled={submitting}
                       mediaUrls={mediaUrls}
+                      orphanedCards={initialNote?.orphanedCards}
                       onUploadMedia={onUploadMedia}
                       onRegisterMedia={handleRegisterMedia}
                       onRequestSubmit={() => void executeSubmit(false)}

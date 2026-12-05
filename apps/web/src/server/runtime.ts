@@ -22,10 +22,13 @@ import { isUserActive } from "./collection-access";
 import {
   checkCollectionNoteDuplicate,
   createCollectionDeck,
-  createCollectionStandardNote,
+  createCollectionNote,
   getUserCollectionOverview,
+  getUserNoteDetail,
   moveCollectionDeck,
   renameCollectionDeck,
+  updateCollectionNote,
+  updateCollectionPreferences,
 } from "./collection-service";
 import { type InstanceConfig, loadInstanceConfig } from "./config";
 import {
@@ -36,7 +39,8 @@ import {
 } from "./media-service";
 import {
   createCollectionNoteType,
-  getUserNoteTypesWorkspace,
+  deleteCollectionNoteType,
+  getUserNoteTypesOverview,
   updateCollectionNoteType,
 } from "./note-type-service";
 import {
@@ -65,7 +69,7 @@ import {
   type MoveDeckRequest,
   type NoteDetailData,
   type NoteDuplicateCheckResult,
-  type NoteTypesWorkspaceData,
+  type NoteTypesOverviewData,
   type PurgeTrashItemsRequest,
   type RateStudyCardData,
   type RateStudyCardRequest,
@@ -108,10 +112,8 @@ import {
   undoStudyAction,
 } from "./study-service";
 import {
-  deleteCollectionNoteType,
   emptyCollectionTrash,
   getUserCollectionTrash,
-  getUserNoteDetail,
   purgeCollectionTrashItems,
   restoreCollectionCard,
   restoreCollectionDeck,
@@ -120,8 +122,6 @@ import {
   trashCollectionCard,
   trashCollectionDeck,
   trashCollectionNote,
-  updateCollectionNote,
-  updateCollectionPreferences,
 } from "./trash-service";
 
 type RuntimeState =
@@ -526,14 +526,14 @@ export function createInstanceRuntime(
       return restoreCollectionCard(state.database, userId, input);
     },
 
-    getNoteTypesWorkspace(
+    getNoteTypesOverview(
       userId: string,
       now?: number,
-    ): CollectionQueryResult<NoteTypesWorkspaceData> {
+    ): CollectionQueryResult<NoteTypesOverviewData> {
       if (state.status !== "ready") {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
-      return getUserNoteTypesWorkspace(state.database, state.config, userId, now);
+      return getUserNoteTypesOverview(state.database, state.config, userId, now);
     },
 
     createNoteType(
@@ -670,7 +670,7 @@ export function createInstanceRuntime(
           error: "Instance not ready",
         };
       }
-      return createCollectionStandardNote(state.database, userId, input);
+      return createCollectionNote(state.database, userId, input);
     },
 
     executeCollectionCommand(userId: string, envelope: DomainCommandEnvelope): DomainCommandResult {

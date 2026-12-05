@@ -101,4 +101,47 @@ test.describe("NoteTypeEditor browser stories", () => {
       'Deleted Note Type "Basic (and reversed card) (Copy)"',
     );
   });
+
+  test("renders interactive Light/Dark live preview for the seeded Image Occlusion Note Type without errors", async ({
+    mount,
+  }) => {
+    const component = await mount("components/note-type-editor/InteractiveNoteTypeEditor");
+
+    // Select the seeded Image Occlusion Note Type from the list
+    await component
+      .getByTestId("note-type-list")
+      .getByRole("button", { name: /Image Occlusion/ })
+      .click();
+
+    // Must NOT show any preview error alert
+    await expect(component.getByTestId("note-type-live-preview").getByRole("alert")).toHaveCount(0);
+
+    const frontFrame = component
+      .getByTestId("preview-front-pane")
+      .frameLocator('iframe[title="Card front"]');
+    const backFrame = component
+      .getByTestId("preview-back-pane")
+      .frameLocator('iframe[title="Card back"]');
+
+    await expect(frontFrame.locator("[data-openstudy-io-stage]")).toHaveAttribute(
+      "data-openstudy-io-side",
+      "front",
+    );
+    await expect(frontFrame.locator("[data-openstudy-io-image]")).toBeVisible();
+    await expect(frontFrame.locator("[data-io-shape-id]")).toHaveCount(2);
+
+    await expect(backFrame.locator("[data-openstudy-io-stage]")).toHaveAttribute(
+      "data-openstudy-io-side",
+      "back",
+    );
+    await expect(backFrame.locator("[data-openstudy-io-image]")).toBeVisible();
+
+    // Toggle Light / Dark preview theme on Image Occlusion Note Type
+    await component.getByTestId("preview-theme-dark").click();
+    await expect(frontFrame.locator("body.card.nightMode")).toBeVisible();
+    await expect(backFrame.locator("body.card.nightMode")).toBeVisible();
+
+    await component.getByTestId("preview-theme-light").click();
+    await expect(frontFrame.locator("body.card.nightMode")).toHaveCount(0);
+  });
 });

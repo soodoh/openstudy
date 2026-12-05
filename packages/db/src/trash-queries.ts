@@ -106,6 +106,7 @@ export type TrashItem = TrashDeckItem | TrashNoteItem | TrashCardItem | TrashOrp
 
 export interface TrashOverview {
   readonly collectionId: string;
+  readonly revision: number;
   readonly retentionDays: number;
   readonly now: number;
   readonly activeDecks: readonly ActiveDeckChoice[];
@@ -383,6 +384,7 @@ export function getCollectionTrash(
 
   return {
     collectionId,
+    revision: collection.revision,
     retentionDays,
     now,
     activeDecks,

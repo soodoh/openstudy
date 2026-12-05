@@ -47,6 +47,7 @@ export interface RewrittenFaceMedia {
   readonly audio: readonly AudioCue[];
   readonly mediaUrls: Readonly<Record<string, string>>;
   readonly mediaUrlsExpiresAt: number | null;
+  readonly mediaMimeTypes: Readonly<Record<string, string>>;
 }
 
 /**
@@ -73,6 +74,7 @@ export function signAndRewriteCardFaceMedia(input: {
       audio,
       mediaUrls: {},
       mediaUrlsExpiresAt: null,
+      mediaMimeTypes: {},
     };
   }
 
@@ -92,6 +94,7 @@ export function signAndRewriteCardFaceMedia(input: {
     audio: rewriteAudioCues(audio, resolver),
     mediaUrls: signed.urls,
     mediaUrlsExpiresAt: signed.expiresAt,
+    mediaMimeTypes: signed.mimeTypes,
   };
 }
 

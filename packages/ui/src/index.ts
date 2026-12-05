@@ -65,6 +65,7 @@ export {
   type NoteEditorDuplicateResult,
   type NoteEditorFieldProps,
   type NoteEditorInitialNote,
+  type NoteEditorOrphanedCardInfo,
   type NoteEditorProps,
   type NoteEditorResolvedMedia,
   type NoteEditorSubmitPayload,

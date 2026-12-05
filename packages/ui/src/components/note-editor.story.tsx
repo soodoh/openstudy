@@ -456,3 +456,50 @@ export function EditInReviewDrawer() {
     </div>
   );
 }
+
+export function EditInReviewPresignedVideoPreview() {
+  const [resolveCalls, setResolveCalls] = useState<string[]>([]);
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-3 p-4">
+      <div data-testid="video-resolve-calls" className="text-xs text-muted-foreground">
+        {resolveCalls.join(",")}
+      </div>
+      <NoteEditor
+        mode="edit"
+        layout="stacked"
+        noteTypes={STORY_NOTE_TYPES}
+        decks={STORY_DECKS}
+        initialMediaUrls={{
+          "video-clip-1": "data:video/mp4;base64,AAAA",
+        }}
+        initialNote={{
+          id: "note-video-1",
+          noteTypeId: "nt-basic",
+          deckId: "deck-default",
+          fields: {
+            Front: "Watch this clip [sound:openstudy-media://video-clip-1]",
+            Back: "Explanation",
+          },
+          tags: [],
+        }}
+        onResolveMediaUrls={async (ids) => {
+          setResolveCalls((prev) => [...prev, ...ids]);
+          return {
+            urls: {
+              "video-clip-1": "data:video/mp4;base64,AAAA",
+            },
+            mimeTypes: {
+              "video-clip-1": "video/mp4",
+            },
+          };
+        }}
+        onSubmit={async () => ({
+          status: "saved",
+          noteId: "note-video-1",
+          cardCount: 1,
+        })}
+      />
+    </div>
+  );
+}

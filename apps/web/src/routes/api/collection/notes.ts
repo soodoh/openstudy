@@ -2,6 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   commandErrorResponse,
   jsonNoStore,
+  parseOptionalBaseRevision,
+  parseStringArray,
   requireAuthenticatedApiRequest,
 } from "../../../server/route-helpers";
 
@@ -47,13 +49,9 @@ export const Route = createFileRoute("/api/collection/notes")({
           fields[key] = value;
         }
 
-        let tags: string[] = [];
-        if (body.tags !== undefined) {
-          if (!Array.isArray(body.tags) || !body.tags.every((item) => typeof item === "string")) {
-            return jsonNoStore({ error: "tags must be an array of strings." }, 400);
-          }
-          tags = body.tags;
-        }
+        const parsedTags = parseStringArray(body.tags, "tags");
+        if (parsedTags instanceof Response) return parsedTags;
+        const tags = parsedTags ?? [];
 
         const result = await gate.runtime.createStandardNote(gate.session.user.id, {
           id: typeof body.id === "string" ? body.id : undefined,
@@ -62,12 +60,7 @@ export const Route = createFileRoute("/api/collection/notes")({
           fields,
           tags,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
-          baseRevision:
-            typeof body.baseRevision === "number"
-              ? body.baseRevision
-              : body.baseRevision === null
-                ? null
-                : undefined,
+          baseRevision: parseOptionalBaseRevision(body.baseRevision),
         });
 
         if (!result.ok) {

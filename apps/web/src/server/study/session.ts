@@ -270,6 +270,7 @@ export async function getStudySession(
     mediaAssetIds: prepared.front.mediaAssetIds,
     mediaUrls: frontMedia.mediaUrls,
     mediaUrlsExpiresAt: frontMedia.mediaUrlsExpiresAt,
+    mediaMimeTypes,
     hasTypeIn: prepared.front.hasTypeIn,
     maxAnswerSeconds: effectiveCardConfig.preset.maxAnswerSeconds,
   };

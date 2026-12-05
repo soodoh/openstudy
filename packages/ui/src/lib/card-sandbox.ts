@@ -985,6 +985,10 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     var existingOverlay = existingStage.querySelector("[data-openstudy-io-overlay]");
     var incomingOverlay = incomingStage.querySelector("[data-openstudy-io-overlay]");
     if (existingOverlay && incomingOverlay) {
+      var incomingViewBox = incomingOverlay.getAttribute("viewBox");
+      if (incomingViewBox !== null) {
+        existingOverlay.setAttribute("viewBox", incomingViewBox);
+      }
       var existingShapes = existingOverlay.querySelectorAll("[data-io-shape-id]");
       var incomingShapes = incomingOverlay.querySelectorAll("[data-io-shape-id]");
       var sameOrder = existingShapes.length === incomingShapes.length;
@@ -992,7 +996,8 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
         for (var s = 0; s < existingShapes.length; s += 1) {
           if (
             existingShapes[s].getAttribute("data-io-shape-id") !==
-            incomingShapes[s].getAttribute("data-io-shape-id")
+              incomingShapes[s].getAttribute("data-io-shape-id") ||
+            existingShapes[s].tagName !== incomingShapes[s].tagName
           ) {
             sameOrder = false;
             break;
@@ -1000,12 +1005,33 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
         }
       }
       if (sameOrder) {
+        var syncedShapeAttrs = [
+          "x",
+          "y",
+          "width",
+          "height",
+          "cx",
+          "cy",
+          "rx",
+          "ry",
+          "points",
+          "transform",
+          "data-io-group-id",
+          "data-io-role",
+          "data-io-visible",
+          "class"
+        ];
         for (var k = 0; k < existingShapes.length; k += 1) {
           var ex = existingShapes[k];
           var inc = incomingShapes[k];
-          ex.setAttribute("data-io-role", inc.getAttribute("data-io-role") || "sibling");
-          ex.setAttribute("data-io-visible", inc.getAttribute("data-io-visible") || "false");
-          ex.setAttribute("class", inc.getAttribute("class") || "");
+          for (var a = 0; a < syncedShapeAttrs.length; a += 1) {
+            var shapeAttr = syncedShapeAttrs[a];
+            if (inc.hasAttribute(shapeAttr)) {
+              ex.setAttribute(shapeAttr, inc.getAttribute(shapeAttr) || "");
+            } else {
+              ex.removeAttribute(shapeAttr);
+            }
+          }
         }
       } else {
         existingOverlay.replaceWith(incomingOverlay.cloneNode(true));

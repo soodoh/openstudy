@@ -236,6 +236,7 @@ export interface RestoreDeckRequest {
 }
 
 export interface NoteDetailData {
+  readonly revision: number;
   readonly note: Note;
   readonly noteType: NoteType;
   readonly cards: readonly Card[];
@@ -327,7 +328,7 @@ export interface NoteTypeActiveDeckOptionData {
   readonly isDefault: boolean;
 }
 
-export interface NoteTypesWorkspaceData {
+export interface NoteTypesOverviewData {
   readonly collectionId: string;
   readonly revision: number;
   readonly noteTypes: readonly NoteType[];
@@ -420,6 +421,7 @@ export type TrashItemData =
 
 export interface TrashOverviewData {
   readonly collectionId: string;
+  readonly revision: number;
   readonly retentionDays: number;
   readonly now: number;
   readonly activeDecks: readonly TrashActiveDeckChoice[];
@@ -578,6 +580,7 @@ export interface StudyActiveCardFront {
   readonly mediaAssetIds: readonly string[];
   readonly mediaUrls: Readonly<Record<string, string>>;
   readonly mediaUrlsExpiresAt: number | null;
+  readonly mediaMimeTypes?: Readonly<Record<string, string>>;
   readonly hasTypeIn: boolean;
   readonly maxAnswerSeconds: number;
 }
@@ -635,6 +638,7 @@ export interface RevealStudyCardData {
   readonly mediaAssetIds: readonly string[];
   readonly mediaUrls: Readonly<Record<string, string>>;
   readonly mediaUrlsExpiresAt: number | null;
+  readonly mediaMimeTypes?: Readonly<Record<string, string>>;
   readonly attemptId: string | null;
   readonly gradingResult: AttemptGradingResult | null;
   readonly ratingPreviews: StudyRatingPreviews;
@@ -830,10 +834,7 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     userId: string,
     input: RestoreCardRequest,
   ): CollectionMutationResult<{ readonly cardId: string }>;
-  getNoteTypesWorkspace(
-    userId: string,
-    now?: number,
-  ): CollectionQueryResult<NoteTypesWorkspaceData>;
+  getNoteTypesOverview(userId: string, now?: number): CollectionQueryResult<NoteTypesOverviewData>;
   createNoteType(
     userId: string,
     input: CreateNoteTypeRequest,
@@ -1009,7 +1010,7 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
     code: "INVARIANT_VIOLATION",
     error: "Instance not ready",
   }),
-  getNoteTypesWorkspace: () => ({ ok: false, status: 503, error: "Instance not ready" }),
+  getNoteTypesOverview: () => ({ ok: false, status: 503, error: "Instance not ready" }),
   createNoteType: () => ({
     ok: false,
     status: 503,

@@ -2,6 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   commandErrorResponse,
   jsonNoStore,
+  parseOptionalBaseRevision,
+  parseStringArray,
   requireAuthenticatedApiRequest,
 } from "../../../server/route-helpers";
 
@@ -66,13 +68,8 @@ export const Route = createFileRoute("/api/collection/notes/$noteId")({
           }
         }
 
-        let tags: string[] | undefined;
-        if (body.tags !== undefined) {
-          if (!Array.isArray(body.tags) || !body.tags.every((item) => typeof item === "string")) {
-            return jsonNoStore({ error: "tags must be an array of strings." }, 400);
-          }
-          tags = body.tags;
-        }
+        const tags = parseStringArray(body.tags, "tags");
+        if (tags instanceof Response) return tags;
 
         const result = gate.runtime.updateNote(gate.session.user.id, {
           noteId,
@@ -81,12 +78,7 @@ export const Route = createFileRoute("/api/collection/notes/$noteId")({
           defaultDeckId: typeof body.defaultDeckId === "string" ? body.defaultDeckId : undefined,
           confirmOrphanCards: body.confirmOrphanCards === true,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
-          baseRevision:
-            typeof body.baseRevision === "number"
-              ? body.baseRevision
-              : body.baseRevision === null
-                ? null
-                : undefined,
+          baseRevision: parseOptionalBaseRevision(body.baseRevision),
         });
 
         if (!result.ok) {
@@ -132,12 +124,7 @@ export const Route = createFileRoute("/api/collection/notes/$noteId")({
         const result = gate.runtime.trashNote(gate.session.user.id, {
           noteId,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
-          baseRevision:
-            typeof body.baseRevision === "number"
-              ? body.baseRevision
-              : body.baseRevision === null
-                ? null
-                : undefined,
+          baseRevision: parseOptionalBaseRevision(body.baseRevision),
         });
 
         if (!result.ok) {

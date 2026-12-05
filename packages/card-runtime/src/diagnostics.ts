@@ -1,6 +1,6 @@
 import type { CardTemplate, NoteFieldDefinition, NoteTypeKind } from "@openstudy/domain";
 import { parseClozeOrdinalFieldName } from "./cloze";
-import { doesStandardFrontGenerateCard, SPECIAL_FIELD_NAMES } from "./mustache";
+import { doesStandardFrontGenerateCard, parseTagExpression, SPECIAL_FIELD_NAMES } from "./mustache";
 
 export type TemplateDiagnosticSeverity = "warning" | "error";
 
@@ -29,44 +29,6 @@ export interface DiagnoseCardTemplateInput {
   readonly fields: readonly Pick<NoteFieldDefinition, "name" | "kind">[];
   readonly template: Pick<CardTemplate, "id" | "name" | "frontTemplate" | "backTemplate">;
   readonly sampleFields?: Readonly<Record<string, string>>;
-}
-
-function splitTagExpressionOutsideQuotes(rawInner: string): string[] {
-  const parts: string[] = [];
-  let current = "";
-  let quote: string | null = null;
-
-  for (let i = 0; i < rawInner.length; i += 1) {
-    const ch = rawInner[i] ?? "";
-    if (quote) {
-      current += ch;
-      if (ch === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      current += ch;
-      continue;
-    }
-    if (ch === ":") {
-      parts.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += ch;
-  }
-
-  parts.push(current.trim());
-  return parts;
-}
-
-function parseTagExpression(rawInner: string): { filters: string[]; fieldName: string } {
-  const parts = splitTagExpressionOutsideQuotes(rawInner);
-  const fieldName = parts.pop() ?? "";
-  const filters = parts.filter((part) => part.length > 0);
-  return { filters, fieldName };
 }
 
 function isSpecialField(name: string): boolean {

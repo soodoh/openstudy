@@ -12,17 +12,17 @@ import { useCollection } from "../../components/collection-context";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import { useSignedMediaUrlRefresh } from "../../lib/media-capability-refresh";
 import { createOperationId } from "../../lib/operation-id";
-import { getNoteTypesWorkspaceFn } from "../../server/collection-fns";
-import type { CollectionOverviewData, NoteTypesWorkspaceData } from "../../server/runtime-registry";
+import { getNoteTypesOverviewFn } from "../../server/collection-fns";
+import type { CollectionOverviewData, NoteTypesOverviewData } from "../../server/runtime-registry";
 
 export const Route = createFileRoute("/app/note-types")({
   loader: async () => {
     try {
-      const result = await getNoteTypesWorkspaceFn();
+      const result = await getNoteTypesOverviewFn();
       if (result.status !== "ok") {
         throw redirect({ to: "/sign-in" });
       }
-      return { workspace: result.workspace };
+      return { overview: result.overview };
     } catch (error) {
       if (getHttpErrorStatus(error) === 403) {
         throw redirect({ to: "/sign-in" });
@@ -35,28 +35,35 @@ export const Route = createFileRoute("/app/note-types")({
 
 function NoteTypesPage() {
   const loaderData = Route.useLoaderData();
-  const { setOverview } = useCollection();
+  const { overview, setOverview } = useCollection();
 
-  const [workspace, setWorkspace] = useState<NoteTypesWorkspaceData>(loaderData.workspace);
+  const [noteTypesOverview, setNoteTypesOverview] = useState<NoteTypesOverviewData>(
+    loaderData.overview,
+  );
 
   useEffect(() => {
-    setWorkspace(loaderData.workspace);
-  }, [loaderData.workspace]);
+    setNoteTypesOverview(loaderData.overview);
+  }, [loaderData.overview]);
 
-  const mediaAssetIds = useMemo(() => Object.keys(workspace.mediaUrls), [workspace.mediaUrls]);
+  const currentRevision = Math.max(noteTypesOverview.revision, overview?.collection.revision ?? 0);
+
+  const mediaAssetIds = useMemo(
+    () => Object.keys(noteTypesOverview.mediaUrls),
+    [noteTypesOverview.mediaUrls],
+  );
 
   const signedSources = useMemo(
     () => [
       {
-        urls: workspace.mediaUrls,
-        expiresAt: workspace.mediaUrlsExpiresAt,
+        urls: noteTypesOverview.mediaUrls,
+        expiresAt: noteTypesOverview.mediaUrlsExpiresAt,
       },
     ],
-    [workspace.mediaUrls, workspace.mediaUrlsExpiresAt],
+    [noteTypesOverview.mediaUrls, noteTypesOverview.mediaUrlsExpiresAt],
   );
 
   const activeMediaUrls = useSignedMediaUrlRefresh({
-    cardKey: `note-types-workspace:${workspace.collectionId}`,
+    cardKey: `note-types-overview:${noteTypesOverview.collectionId}`,
     mediaAssetIds,
     sources: signedSources,
   });
@@ -74,7 +81,7 @@ function NoteTypesPage() {
       });
       const body = (await response.json().catch(() => null)) as {
         noteTypeId?: string;
-        workspace?: NoteTypesWorkspaceData;
+        noteTypesOverview?: NoteTypesOverviewData;
         overview?: CollectionOverviewData;
         error?: string;
       } | null;
@@ -83,8 +90,8 @@ function NoteTypesPage() {
         throw new Error(body?.error ?? "Could not create Note Type.");
       }
 
-      if (body.workspace) {
-        setWorkspace(body.workspace);
+      if (body.noteTypesOverview) {
+        setNoteTypesOverview(body.noteTypesOverview);
       }
       if (body.overview) {
         setOverview(body.overview);
@@ -108,6 +115,7 @@ function NoteTypesPage() {
             fields: payload.fields,
             cardTemplates: payload.cardTemplates,
             confirmOrphanCards: payload.confirmOrphanCards,
+            baseRevision: currentRevision,
             operationId: createOperationId(),
           }),
         },
@@ -116,7 +124,7 @@ function NoteTypesPage() {
         code?: string;
         error?: string;
         impact?: OrphanConfirmationImpact;
-        workspace?: NoteTypesWorkspaceData;
+        noteTypesOverview?: NoteTypesOverviewData;
         overview?: CollectionOverviewData;
       } | null;
 
@@ -137,15 +145,15 @@ function NoteTypesPage() {
         };
       }
 
-      if (body?.workspace) {
-        setWorkspace(body.workspace);
+      if (body?.noteTypesOverview) {
+        setNoteTypesOverview(body.noteTypesOverview);
       }
       if (body?.overview) {
         setOverview(body.overview);
       }
       return { ok: true };
     },
-    [setOverview],
+    [currentRevision, setOverview],
   );
 
   const handleDeleteNoteType = useCallback(
@@ -155,12 +163,13 @@ function NoteTypesPage() {
         headers: { "content-type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({
+          baseRevision: currentRevision,
           operationId: createOperationId(),
         }),
       });
       const body = (await response.json().catch(() => null)) as {
         error?: string;
-        workspace?: NoteTypesWorkspaceData;
+        noteTypesOverview?: NoteTypesOverviewData;
         overview?: CollectionOverviewData;
       } | null;
 
@@ -168,14 +177,14 @@ function NoteTypesPage() {
         throw new Error(body?.error ?? "Could not delete Note Type.");
       }
 
-      if (body?.workspace) {
-        setWorkspace(body.workspace);
+      if (body?.noteTypesOverview) {
+        setNoteTypesOverview(body.noteTypesOverview);
       }
       if (body?.overview) {
         setOverview(body.overview);
       }
     },
-    [setOverview],
+    [currentRevision, setOverview],
   );
 
   const handleUploadStaticMediaAsset = useCallback(
@@ -198,6 +207,7 @@ function NoteTypesPage() {
         uri?: string;
         url?: string;
         expiresAt?: number;
+        receipt?: { resultingRevision?: number };
         error?: string;
       } | null;
 
@@ -208,9 +218,11 @@ function NoteTypesPage() {
       const uploadedAsset = body.mediaAsset;
       const uploadedUrl = body.url;
       const uploadedExpiresAt = typeof body.expiresAt === "number" ? body.expiresAt : null;
+      const nextRevision = body.receipt?.resultingRevision;
 
-      setWorkspace((prev) => ({
+      setNoteTypesOverview((prev) => ({
         ...prev,
+        revision: typeof nextRevision === "number" ? nextRevision : prev.revision,
         staticMediaAssets: [
           uploadedAsset,
           ...prev.staticMediaAssets.filter((item) => item.id !== uploadedAsset.id),
@@ -248,6 +260,7 @@ function NoteTypesPage() {
       }),
     });
     const body = (await response.json().catch(() => null)) as {
+      receipt?: { resultingRevision?: number };
       error?: string;
     } | null;
 
@@ -255,13 +268,15 @@ function NoteTypesPage() {
       throw new Error(body?.error ?? "Could not delete Media Asset.");
     }
 
-    setWorkspace((prev) => {
+    const nextRevision = body?.receipt?.resultingRevision;
+    setNoteTypesOverview((prev) => {
       const nextUrls = { ...prev.mediaUrls };
       delete nextUrls[mediaAssetId];
       const nextMimes = { ...prev.mediaMimeTypes };
       delete nextMimes[mediaAssetId];
       return {
         ...prev,
+        revision: typeof nextRevision === "number" ? nextRevision : prev.revision,
         staticMediaAssets: prev.staticMediaAssets.filter((item) => item.id !== mediaAssetId),
         mediaUrls: nextUrls,
         mediaMimeTypes: nextMimes,
@@ -271,13 +286,13 @@ function NoteTypesPage() {
 
   return (
     <NoteTypeEditor
-      noteTypes={workspace.noteTypes}
-      usageByNoteTypeId={workspace.usageByNoteTypeId}
-      activeDecks={workspace.activeDecks}
-      staticMediaAssets={workspace.staticMediaAssets}
+      noteTypes={noteTypesOverview.noteTypes}
+      usageByNoteTypeId={noteTypesOverview.usageByNoteTypeId}
+      activeDecks={noteTypesOverview.activeDecks}
+      staticMediaAssets={noteTypesOverview.staticMediaAssets}
       mediaUrls={activeMediaUrls}
-      mediaMimeTypes={workspace.mediaMimeTypes}
-      allowedMediaOrigin={workspace.allowedMediaOrigin}
+      mediaMimeTypes={noteTypesOverview.mediaMimeTypes}
+      allowedMediaOrigin={noteTypesOverview.allowedMediaOrigin}
       onCreateNoteType={handleCreateNoteType}
       onUpdateNoteType={handleUpdateNoteType}
       onDeleteNoteType={handleDeleteNoteType}

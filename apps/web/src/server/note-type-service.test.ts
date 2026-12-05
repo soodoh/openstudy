@@ -12,19 +12,20 @@ import {
 } from "@openstudy/db";
 import {
   createCollectionDeck,
-  createCollectionStandardNote,
+  createCollectionNote,
   getUserCollectionOverview,
 } from "./collection-service";
 import { loadInstanceConfig } from "./config";
 import { uploadCollectionMediaAsset } from "./media-service";
 import {
   createCollectionNoteType,
-  getUserNoteTypesWorkspace,
+  deleteCollectionNoteType,
+  getUserNoteTypesOverview,
   updateCollectionNoteType,
 } from "./note-type-service";
 import { getStudySession } from "./study-service";
 import { createTempDirTracker, createValidLocalEnv } from "./test-helpers";
-import { deleteCollectionNoteType, trashCollectionNote } from "./trash-service";
+import { trashCollectionNote } from "./trash-service";
 
 const tempTracker = createTempDirTracker("openstudy-web-note-types-");
 const openDbs: OpenStudyDatabase[] = [];
@@ -65,7 +66,7 @@ describe("apps/web note-type-service", () => {
   test("creates, updates with orphan confirmation & deck override, deletes unreferenced built-ins without re-seeding, and blocks deleting referenced Note Types", async () => {
     const { config, database, seed } = setupDb();
 
-    // 1. Delete an unreferenced built-in Note Type -> must stay deleted on subsequent overview/workspace loads!
+    // 1. Delete an unreferenced built-in Note Type -> must stay deleted on subsequent overview loads!
     const delBuiltIn = deleteCollectionNoteType(database, "user-1", {
       noteTypeId: seed.standardNoteTypeIds.basic_type_in,
     });
@@ -121,7 +122,7 @@ describe("apps/web note-type-service", () => {
     const vocabNtId = createdNt.data.noteTypeId;
 
     // 3. Create a Note of this custom Note Type
-    const createdNote = await createCollectionStandardNote(database, "user-1", {
+    const createdNote = await createCollectionNote(database, "user-1", {
       noteTypeId: vocabNtId,
       deckId: seed.defaultDeckId,
       fields: { Term: "ubiquitous", Definition: "present everywhere" },
@@ -165,13 +166,13 @@ describe("apps/web note-type-service", () => {
     });
     expect(addTplRes.ok).toBe(true);
 
-    // 6. Workspace reflects activeNoteCount=1, activeCardCount=2, and sampleNotes
-    const wsRes = getUserNoteTypesWorkspace(database, config, "user-1");
-    expect(wsRes.ok).toBe(true);
-    if (!wsRes.ok) return;
-    expect(wsRes.data.usageByNoteTypeId[vocabNtId]?.activeNoteCount).toBe(1);
-    expect(wsRes.data.usageByNoteTypeId[vocabNtId]?.activeCardCount).toBe(2);
-    expect(wsRes.data.usageByNoteTypeId[vocabNtId]?.sampleNotes).toHaveLength(1);
+    // 6. Overview reflects activeNoteCount=1, activeCardCount=2, and sampleNotes
+    const overviewRes = getUserNoteTypesOverview(database, config, "user-1");
+    expect(overviewRes.ok).toBe(true);
+    if (!overviewRes.ok) return;
+    expect(overviewRes.data.usageByNoteTypeId[vocabNtId]?.activeNoteCount).toBe(1);
+    expect(overviewRes.data.usageByNoteTypeId[vocabNtId]?.activeCardCount).toBe(2);
+    expect(overviewRes.data.usageByNoteTypeId[vocabNtId]?.sampleNotes).toHaveLength(1);
 
     // 7. Unconfirmed removal of 2nd template returns 409 ORPHAN_CONFIRMATION_REQUIRED
     const unconfirmed = updateCollectionNoteType(database, "user-1", {
@@ -222,7 +223,7 @@ describe("apps/web note-type-service", () => {
     }
   });
 
-  test("signs static template Media Assets in both Note Types workspace and Active Review", async () => {
+  test("signs static template Media Assets in both Note Types overview and Active Review", async () => {
     const { config, database, seed } = setupDb();
 
     const pngUpload = await uploadCollectionMediaAsset(database, config, "user-1", {
@@ -253,17 +254,23 @@ describe("apps/web note-type-service", () => {
     });
     expect(updateRes.ok).toBe(true);
 
-    // Workspace lists static template assets with signed capability URLs
-    const wsRes = getUserNoteTypesWorkspace(database, config, "user-1");
-    expect(wsRes.ok).toBe(true);
-    if (!wsRes.ok) return;
-    expect(wsRes.data.staticMediaAssets.map((a) => a.id)).toContain(pngUpload.data.mediaAsset.id);
-    expect(wsRes.data.staticMediaAssets.map((a) => a.id)).toContain(fontUpload.data.mediaAsset.id);
-    expect(wsRes.data.mediaUrls[pngUpload.data.mediaAsset.id]).toContain("/api/media/");
-    expect(wsRes.data.mediaUrls[fontUpload.data.mediaAsset.id]).toContain("/api/media/");
+    // Overview lists static template assets with signed capability URLs and MIME types
+    const overviewRes = getUserNoteTypesOverview(database, config, "user-1");
+    expect(overviewRes.ok).toBe(true);
+    if (!overviewRes.ok) return;
+    expect(overviewRes.data.staticMediaAssets.map((a) => a.id)).toContain(
+      pngUpload.data.mediaAsset.id,
+    );
+    expect(overviewRes.data.staticMediaAssets.map((a) => a.id)).toContain(
+      fontUpload.data.mediaAsset.id,
+    );
+    expect(overviewRes.data.mediaUrls[pngUpload.data.mediaAsset.id]).toContain("/api/media/");
+    expect(overviewRes.data.mediaUrls[fontUpload.data.mediaAsset.id]).toContain("/api/media/");
+    expect(overviewRes.data.mediaMimeTypes[pngUpload.data.mediaAsset.id]).toBe("image/png");
+    expect(overviewRes.data.mediaMimeTypes[fontUpload.data.mediaAsset.id]).toBe("font/ttf");
 
     // Active Review ALSO signs static template Media Assets referenced in Note Type CSS!
-    const noteRes = await createCollectionStandardNote(database, "user-1", {
+    const noteRes = await createCollectionNote(database, "user-1", {
       noteTypeId: basicId,
       deckId: seed.defaultDeckId,
       fields: { Front: "Styled Question", Back: "Styled Answer" },

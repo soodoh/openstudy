@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   commandErrorResponse,
   jsonNoStore,
+  parseOptionalBaseRevision,
   requireAuthenticatedApiRequest,
 } from "../../../server/route-helpers";
 
@@ -50,26 +51,21 @@ export const Route = createFileRoute("/api/collection/note-types/$noteTypeId")({
           cardTemplates: body.cardTemplates as readonly CardTemplateInput[] | undefined,
           confirmOrphanCards: body.confirmOrphanCards === true,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
-          baseRevision:
-            typeof body.baseRevision === "number"
-              ? body.baseRevision
-              : body.baseRevision === null
-                ? null
-                : undefined,
+          baseRevision: parseOptionalBaseRevision(body.baseRevision),
         });
 
         if (!result.ok) {
           return commandErrorResponse(result);
         }
 
-        const workspaceRes = gate.runtime.getNoteTypesWorkspace(gate.session.user.id);
+        const noteTypesOverviewRes = gate.runtime.getNoteTypesOverview(gate.session.user.id);
         const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
 
         return jsonNoStore(
           {
             noteTypeId,
             receipt: result.receipt,
-            ...(workspaceRes.ok ? { workspace: workspaceRes.data } : {}),
+            ...(noteTypesOverviewRes.ok ? { noteTypesOverview: noteTypesOverviewRes.data } : {}),
             ...(overviewRes.ok ? { overview: overviewRes.data } : {}),
           },
           200,
@@ -99,25 +95,20 @@ export const Route = createFileRoute("/api/collection/note-types/$noteTypeId")({
         const result = gate.runtime.deleteNoteType(gate.session.user.id, {
           noteTypeId,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
-          baseRevision:
-            typeof body.baseRevision === "number"
-              ? body.baseRevision
-              : body.baseRevision === null
-                ? null
-                : undefined,
+          baseRevision: parseOptionalBaseRevision(body.baseRevision),
         });
 
         if (!result.ok) {
           return commandErrorResponse(result);
         }
 
-        const workspaceRes = gate.runtime.getNoteTypesWorkspace(gate.session.user.id);
+        const noteTypesOverviewRes = gate.runtime.getNoteTypesOverview(gate.session.user.id);
         const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
         return jsonNoStore(
           {
             noteTypeId,
             receipt: result.receipt,
-            ...(workspaceRes.ok ? { workspace: workspaceRes.data } : {}),
+            ...(noteTypesOverviewRes.ok ? { noteTypesOverview: noteTypesOverviewRes.data } : {}),
             ...(overviewRes.ok ? { overview: overviewRes.data } : {}),
           },
           200,

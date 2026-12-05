@@ -7,20 +7,22 @@ import {
 import {
   type CreateCardInput,
   createInitialSchedulingState,
-  type NoteFieldDefinition,
   type NoteType,
-  normalizeSortField,
   normalizeTagList,
   type OrphanedCardImpactEntry,
   parseImageOcclusionPayload,
 } from "@openstudy/domain";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getNoteTypeById } from "../collection-queries";
 import { cards, decks, notes, noteTags } from "../schema";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
   type CommandHandlerMap,
+  loadActiveDeckSet,
+  nextNewCardPosition,
+  resolveFallbackActiveDeckId,
+  resolveSortFieldNormalized,
   schedulingColumns,
   upsertCollectionTag,
 } from "./shared";
@@ -48,20 +50,6 @@ function validateImageOcclusionNoteFields(
   }
 }
 
-function resolveSortFieldNormalized(
-  definitions: readonly NoteFieldDefinition[],
-  fieldValues: Readonly<Record<string, string>>,
-): string {
-  const sortField =
-    definitions.find((field) => field.isSortField) ??
-    [...definitions].sort((a, b) => a.ordinal - b.ordinal)[0];
-  if (!sortField) {
-    return "";
-  }
-  const rawValue = fieldValues[sortField.name] ?? "";
-  return normalizeSortField(rawValue);
-}
-
 function syncNoteTags(
   ctx: CommandExecutionContext,
   noteId: string,
@@ -82,62 +70,6 @@ function syncNoteTags(
       .onConflictDoNothing()
       .run();
   }
-}
-
-function nextNewCardPosition(ctx: CommandExecutionContext): number {
-  const { connection, collectionId } = ctx;
-  const row = connection.db
-    .select({ maxPos: sql<number | null>`max(${cards.newPosition})` })
-    .from(cards)
-    .where(eq(cards.collectionId, collectionId))
-    .get();
-  return (row?.maxPos ?? -1) + 1;
-}
-
-function loadActiveDeckSet(ctx: CommandExecutionContext): {
-  readonly activeIds: Set<string>;
-  readonly defaultDeckId: string | null;
-} {
-  const rows = ctx.connection.db
-    .select({ id: decks.id, isDefault: decks.isDefault })
-    .from(decks)
-    .where(and(eq(decks.collectionId, ctx.collectionId), isNull(decks.trashedAt)))
-    .all();
-  const activeIds = new Set<string>();
-  let defaultDeckId: string | null = null;
-  for (const row of rows) {
-    activeIds.add(row.id);
-    if (row.isDefault) {
-      defaultDeckId = row.id;
-    }
-  }
-  if (!defaultDeckId && rows[0]) {
-    defaultDeckId = rows[0].id;
-  }
-  return { activeIds, defaultDeckId };
-}
-
-function resolveFallbackActiveDeckId(
-  preferredDeckId: string | undefined,
-  siblingDeckIds: readonly string[],
-  activeDeckIds: ReadonlySet<string>,
-  defaultDeckId: string | null,
-): string {
-  if (preferredDeckId && activeDeckIds.has(preferredDeckId)) {
-    return preferredDeckId;
-  }
-  for (const siblingDeckId of siblingDeckIds) {
-    if (activeDeckIds.has(siblingDeckId)) {
-      return siblingDeckId;
-    }
-  }
-  if (defaultDeckId && activeDeckIds.has(defaultDeckId)) {
-    return defaultDeckId;
-  }
-  throw new CommandExecutionError(
-    "INVARIANT_VIOLATION",
-    "No active Home Deck is available in this Collection.",
-  );
 }
 
 export const noteCommandHandlers: CommandHandlerMap<

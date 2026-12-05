@@ -16,6 +16,7 @@ import { getHttpErrorStatus } from "../../lib/http-error";
 import { useSignedMediaUrlRefresh } from "../../lib/media-capability-refresh";
 import {
   checkCollectionNoteDuplicateApi,
+  extractOrphanedCardsForEditor,
   NOTE_EDITOR_CUSTOM_FIELD_EDITORS,
   patchCollectionNoteApi,
   resolveCollectionMediaUrls,
@@ -487,6 +488,14 @@ function ActiveStudyPage() {
       });
   }, [session]);
 
+  const handleUploadMediaInReview = useCallback((file: File) => {
+    return uploadCollectionMediaFile(file, {
+      onRevisionChange: (revision) => {
+        setEditNoteDetail((prev) => (prev ? { ...prev, revision } : prev));
+      },
+    });
+  }, []);
+
   const handleSaveEditInReview = useCallback(
     async (payload: NoteEditorSubmitPayload): Promise<NoteEditorSubmitResult> => {
       if (!session?.card || !editNoteDetail) {
@@ -503,6 +512,7 @@ function ActiveStudyPage() {
         tags: payload.tags,
         defaultDeckId: session.card.homeDeckId,
         confirmOrphanCards: payload.confirmOrphanCards,
+        baseRevision: editNoteDetail.revision,
       });
 
       if (patchResult.status === "orphan_confirmation_required") {
@@ -632,6 +642,13 @@ function ActiveStudyPage() {
     sources: mediaSources,
   });
 
+  const activeMediaMimeTypes = useMemo<Readonly<Record<string, string>>>(() => {
+    return {
+      ...(session?.card?.mediaMimeTypes ?? {}),
+      ...(reveal?.mediaMimeTypes ?? {}),
+    };
+  }, [session?.card?.mediaMimeTypes, reveal?.mediaMimeTypes]);
+
   const allowedMediaOrigin =
     session?.allowedMediaOrigin ?? (typeof window !== "undefined" ? window.location.origin : null);
 
@@ -738,15 +755,17 @@ function ActiveStudyPage() {
             customFieldEditors={NOTE_EDITOR_CUSTOM_FIELD_EDITORS}
             allowedMediaOrigin={allowedMediaOrigin}
             initialMediaUrls={activeMediaUrls}
+            initialMediaMimeTypes={activeMediaMimeTypes}
             initialNote={{
               id: editNoteDetail.note.id,
               noteTypeId: editNoteDetail.note.noteTypeId,
               deckId: session.card?.homeDeckId ?? editNoteDetail.cards[0]?.deckId,
               fields: editNoteDetail.note.fields,
               tags: editNoteDetail.note.tags,
+              orphanedCards: extractOrphanedCardsForEditor(editNoteDetail),
             }}
             onCheckDuplicate={checkCollectionNoteDuplicateApi}
-            onUploadMedia={uploadCollectionMediaFile}
+            onUploadMedia={handleUploadMediaInReview}
             onResolveMediaUrls={resolveCollectionMediaUrls}
             onSubmit={handleSaveEditInReview}
             onClose={() => setEditNoteOpen(false)}

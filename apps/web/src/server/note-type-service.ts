@@ -5,8 +5,7 @@ import {
 } from "@openstudy/card-runtime";
 import {
   executeCollectionCommand,
-  getMediaAssetsByIds,
-  getNoteTypesWorkspace,
+  getNoteTypesOverview,
   type OpenStudyDatabase,
 } from "@openstudy/db";
 import { DOMAIN_COMMAND_SCHEMA_VERSION } from "@openstudy/domain";
@@ -18,35 +17,36 @@ import type {
   CollectionMutationResult,
   CollectionQueryResult,
   CreateNoteTypeRequest,
-  NoteTypesWorkspaceData,
+  DeleteNoteTypeRequest,
+  NoteTypesOverviewData,
   UpdateNoteTypeRequest,
 } from "./runtime-registry";
 
-export function getUserNoteTypesWorkspace(
+export function getUserNoteTypesOverview(
   database: OpenStudyDatabase,
   config: InstanceConfig,
   userId: string,
   now?: number,
-): CollectionQueryResult<NoteTypesWorkspaceData> {
+): CollectionQueryResult<NoteTypesOverviewData> {
   const resolved = resolveUserCollectionId(database, userId);
   if (!resolved.ok) {
     return resolved;
   }
 
-  const workspace = getNoteTypesWorkspace(database, resolved.collectionId);
-  if (!workspace) {
+  const overview = getNoteTypesOverview(database, resolved.collectionId);
+  if (!overview) {
     return { ok: false, status: 404, error: "Collection not found." };
   }
 
   const assetIdsToSign = new Set<string>();
-  for (const asset of workspace.staticMediaAssets) {
+  for (const asset of overview.staticMediaAssets) {
     assetIdsToSign.add(asset.id);
   }
-  for (const nt of workspace.noteTypes) {
+  for (const nt of overview.noteTypes) {
     for (const id of extractMediaAssetIdsFromNoteType(nt)) {
       assetIdsToSign.add(id);
     }
-    const usage = workspace.usageByNoteTypeId[nt.id];
+    const usage = overview.usageByNoteTypeId[nt.id];
     if (usage) {
       for (const sample of usage.sampleNotes) {
         for (const id of extractMediaAssetIdsFromNote(nt, sample.fields)) {
@@ -69,19 +69,13 @@ export function getUserNoteTypesWorkspace(
     now,
   );
 
-  const ownedAssets = getMediaAssetsByIds(database, resolved.collectionId, ids);
-  const mediaMimeTypes: Record<string, string> = {};
-  for (const [assetId, asset] of ownedAssets.entries()) {
-    mediaMimeTypes[assetId] = asset.mimeType;
-  }
-
   return {
     ok: true,
     data: {
-      ...workspace,
+      ...overview,
       mediaUrls: signed.urls,
       mediaUrlsExpiresAt: signed.expiresAt,
-      mediaMimeTypes,
+      mediaMimeTypes: signed.mimeTypes,
       allowedMediaOrigin: config.origin,
     },
   };
@@ -180,4 +174,30 @@ export function updateCollectionNoteType(
     data: { noteTypeId: input.noteTypeId },
     receipt: res.receipt,
   };
+}
+
+export function deleteCollectionNoteType(
+  database: OpenStudyDatabase,
+  userId: string,
+  input: DeleteNoteTypeRequest,
+): CollectionMutationResult<{ readonly noteTypeId: string }> {
+  const resolved = resolveMutationCollectionId(database, userId);
+  if (!resolved.ok) {
+    return resolved;
+  }
+  const res = executeCollectionCommand(
+    database,
+    {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: input.operationId?.trim() || randomUUID(),
+      collectionId: resolved.collectionId,
+      baseRevision: input.baseRevision ?? null,
+      command: { type: "note_type.delete", payload: { id: input.noteTypeId } },
+    },
+    { actorUserId: userId },
+  );
+  if (!res.ok) {
+    return mapCommandFailure(res);
+  }
+  return { ok: true, status: 200, data: { noteTypeId: input.noteTypeId }, receipt: res.receipt };
 }

@@ -238,10 +238,15 @@ test.describe("Image Occlusion Authoring, Study Viewer, Base-Image Replacement &
     await expect(editDrawer).toBeHidden();
     await expect(stage).toHaveAttribute("data-openstudy-io-asset-id", secondAssetId);
 
-    // 7. Edit-in-Review again: remove Occlusion Group 2 -> Orphaned Card confirmation -> moves to Trash
+    // 7. Rate Card 1 (Good) so it acquires FSRS Scheduling State (reps=1, learning),
+    //    then Edit-in-Review to remove Occlusion Group 1 -> Orphaned Card confirmation -> moves to Trash
+    await page.getByRole("button", { name: /^Good\b/i }).click();
+    await expect(stage).toHaveAttribute("data-openstudy-io-side", "front");
+    await expect(stage).toHaveAttribute("data-openstudy-io-active-group", rectGroupId);
+
     await page.keyboard.press("e");
     await expect(editDrawer).toBeVisible();
-    await editDrawer.getByTestId("io-remove-group-2").click();
+    await editDrawer.getByTestId("io-remove-group-1").click();
     await expect(editDrawer.getByTestId("io-group-count")).toHaveText("1");
     await editDrawer.getByRole("button", { name: "Save Note" }).click();
 
@@ -250,10 +255,13 @@ test.describe("Image Occlusion Authoring, Study Viewer, Base-Image Replacement &
     await orphanConfirm.getByRole("button", { name: "Confirm & move to Trash" }).click();
     await expect(editDrawer).toBeHidden();
 
-    // 8. Visit /app/trash -> verify the Orphaned Image Occlusion Card is listed and opens IO editor
+    // 8. Visit /app/trash -> verify the Orphaned Image Occlusion Card is listed -> Edit Note to restore
+    //    -> restore the exact orphaned Occlusion Group in the UI -> verify Card reactivates with FSRS Scheduling State intact!
     await page.goto(`${server.origin}/app/trash`);
     await page.getByRole("tab", { name: /Orphaned Cards/i }).click();
-    await expect(page.getByText(/Image Occlusion \(grp-.*\) — Heart Vessels Quiz/)).toBeVisible();
+    await expect(
+      page.getByText(new RegExp(`Image Occlusion \\(${rectGroupId}\\) — Heart Vessels Quiz`)),
+    ).toBeVisible();
     await page
       .getByRole("button", { name: /Edit Note to restore/i })
       .first()
@@ -262,7 +270,44 @@ test.describe("Image Occlusion Authoring, Study Viewer, Base-Image Replacement &
     const restoreDialog = page.getByRole("dialog", { name: "Edit Note to Restore Orphaned Card" });
     await expect(restoreDialog).toBeVisible();
     await expect(restoreDialog.getByTestId("image-occlusion-editor")).toBeVisible();
-    await restoreDialog.getByRole("button", { name: "Cancel" }).click();
+
+    const orphanPanel = restoreDialog.getByTestId("io-orphaned-groups-panel");
+    await expect(orphanPanel).toBeVisible();
+    await expect(orphanPanel).toContainText(rectGroupId);
+    await expect(orphanPanel).toContainText("1 review");
+
+    await restoreDialog.getByTestId(`io-restore-orphan-new-${rectGroupId}`).click();
+    await expect(orphanPanel).toHaveCount(0);
+    await expect(restoreDialog.getByTestId("io-group-count")).toHaveText("2");
+
+    const patchPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/collection/notes/") && res.request().method() === "PATCH",
+    );
+    await restoreDialog.getByRole("button", { name: "Save Note" }).click();
+    const patchResponse = await patchPromise;
+    expect(patchResponse.status()).toBe(200);
+    const patchBody = (await patchResponse.json()) as {
+      noteDetail?: {
+        cards: ReadonlyArray<{
+          generationKey: string;
+          trashedAt: number | null;
+          scheduling: { reps: number; state: string };
+        }>;
+      };
+    };
+    const reactivatedCard = patchBody.noteDetail?.cards.find(
+      (card) => card.generationKey === rectGroupId,
+    );
+    expect(reactivatedCard).toBeDefined();
+    expect(reactivatedCard?.trashedAt).toBeNull();
+    expect(reactivatedCard?.scheduling.reps).toBe(1);
+    expect(reactivatedCard?.scheduling.state).toBe("learning");
+
+    await expect(restoreDialog).toBeHidden();
+    await expect(page.getByText(/reactivated with Scheduling State intact/i)).toBeVisible();
+    await expect(
+      page.getByText(new RegExp(`Image Occlusion \\(${rectGroupId}\\) — Heart Vessels Quiz`)),
+    ).toHaveCount(0);
 
     errorGuard.assertClean();
     await context.close();

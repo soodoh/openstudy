@@ -3,6 +3,7 @@ import {
   ImageOcclusionFieldEditor,
   type NoteEditorCustomFieldRegistry,
   type NoteEditorDuplicateResult,
+  type NoteEditorOrphanedCardInfo,
   type NoteEditorResolvedMedia,
   type NoteEditorUploadedMedia,
 } from "@openstudy/ui";
@@ -20,7 +21,10 @@ export const NOTE_EDITOR_CUSTOM_FIELD_EDITORS: NoteEditorCustomFieldRegistry = {
   image_occlusion: ImageOcclusionFieldEditor,
 };
 
-export async function uploadCollectionMediaFile(file: File): Promise<NoteEditorUploadedMedia> {
+export async function uploadCollectionMediaFile(
+  file: File,
+  options?: { readonly onRevisionChange?: (revision: number) => void },
+): Promise<NoteEditorUploadedMedia> {
   const formData = new FormData();
   formData.append("file", file, file.name || "upload");
   const operationId = createOperationId();
@@ -35,12 +39,19 @@ export async function uploadCollectionMediaFile(file: File): Promise<NoteEditorU
   });
 
   const body = (await response.json().catch(() => null)) as
-    | (UploadMediaAssetData & { error?: string })
+    | (UploadMediaAssetData & {
+        receipt?: { resultingRevision?: number };
+        error?: string;
+      })
     | { error?: string }
     | null;
 
   if (!response.ok || !body || !("mediaAsset" in body) || !body.mediaAsset) {
     throw new Error(body?.error ?? `Could not upload "${file.name}".`);
+  }
+
+  if (typeof body.receipt?.resultingRevision === "number") {
+    options?.onRevisionChange?.(body.receipt.resultingRevision);
   }
 
   return {
@@ -123,12 +134,32 @@ export type PatchCollectionNoteResult =
       readonly impact: OrphanConfirmationImpact;
     };
 
+export function extractOrphanedCardsForEditor(
+  noteDetail: NoteDetailData,
+  preferredLabelsByCardId?: Readonly<Record<string, string>>,
+): readonly NoteEditorOrphanedCardInfo[] {
+  return noteDetail.cards
+    .filter((card) => card.trashedAt !== null && card.trashReason === "orphan")
+    .map((card) => {
+      const preferred = preferredLabelsByCardId?.[card.id];
+      const repsSuffix =
+        card.scheduling.reps > 0
+          ? ` (${card.scheduling.reps} ${card.scheduling.reps === 1 ? "review" : "reviews"})`
+          : "";
+      return {
+        generationKey: card.generationKey,
+        label: preferred ? `${preferred}${repsSuffix}` : `Orphaned Card${repsSuffix}`,
+      };
+    });
+}
+
 export async function patchCollectionNoteApi(input: {
   readonly noteId: string;
   readonly fields: Readonly<Record<string, string>>;
   readonly tags: readonly string[];
   readonly defaultDeckId?: string;
   readonly confirmOrphanCards: boolean;
+  readonly baseRevision?: number | null;
 }): Promise<PatchCollectionNoteResult> {
   const response = await fetch(`/api/collection/notes/${encodeURIComponent(input.noteId)}`, {
     method: "PATCH",
@@ -139,6 +170,7 @@ export async function patchCollectionNoteApi(input: {
       tags: input.tags,
       defaultDeckId: input.defaultDeckId,
       confirmOrphanCards: input.confirmOrphanCards,
+      ...(input.baseRevision !== undefined ? { baseRevision: input.baseRevision } : {}),
       operationId: createOperationId(),
     }),
   });

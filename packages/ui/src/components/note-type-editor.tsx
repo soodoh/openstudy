@@ -872,7 +872,7 @@ export function NoteTypeEditor({
         </div>
       ) : null}
 
-      {/* Main Layout: Note Type List + Editor Workspace */}
+      {/* Main Layout: Note Type List + Editor Panel */}
       <div className="grid gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
         {/* Left List */}
         <aside

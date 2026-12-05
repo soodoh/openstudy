@@ -1,6 +1,7 @@
 import {
   DEFAULT_CLOZE_CARD_CSS,
   DEFAULT_STANDARD_CARD_CSS,
+  IMAGE_OCCLUSION_BUILTIN_NOTE_TYPE,
   type MediaAsset,
   type NoteType,
 } from "@openstudy/domain";
@@ -106,6 +107,28 @@ const INITIAL_NOTE_TYPES: readonly NoteType[] = [
     createdAt: NOW,
     updatedAt: NOW,
   },
+  {
+    id: "nt-io",
+    collectionId: "col-1",
+    name: IMAGE_OCCLUSION_BUILTIN_NOTE_TYPE.name,
+    kind: "image_occlusion",
+    builtInKind: "image_occlusion",
+    css: IMAGE_OCCLUSION_BUILTIN_NOTE_TYPE.css,
+    fields: IMAGE_OCCLUSION_BUILTIN_NOTE_TYPE.fields.map((field, ordinal) => ({
+      id: `fld-io-${ordinal}`,
+      ordinal,
+      ...field,
+    })),
+    cardTemplates: IMAGE_OCCLUSION_BUILTIN_NOTE_TYPE.cardTemplates.map((tpl, ordinal) => ({
+      id: `tpl-io-${ordinal}`,
+      noteTypeId: "nt-io",
+      ordinal,
+      deckOverrideId: null,
+      ...tpl,
+    })),
+    createdAt: NOW,
+    updatedAt: NOW,
+  },
 ];
 
 const ACTIVE_DECKS: readonly NoteTypeEditorDeckOption[] = [
@@ -130,6 +153,13 @@ const INITIAL_USAGE: Readonly<Record<string, NoteTypeEditorUsageSummary>> = {
   },
   "nt-cloze": {
     noteTypeId: "nt-cloze",
+    activeNoteCount: 0,
+    trashedNoteCount: 0,
+    activeCardCount: 0,
+    sampleNotes: [],
+  },
+  "nt-io": {
+    noteTypeId: "nt-io",
     activeNoteCount: 0,
     trashedNoteCount: 0,
     activeCardCount: 0,

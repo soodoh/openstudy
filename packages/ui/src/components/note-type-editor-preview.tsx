@@ -5,12 +5,59 @@ import {
   type PreparedCard,
   type TemplateDiagnostic,
 } from "@openstudy/card-runtime";
-import type { CardTemplate, NoteFieldDefinition, NoteType } from "@openstudy/domain";
+import {
+  type CardTemplate,
+  type NoteFieldDefinition,
+  type NoteType,
+  serializeImageOcclusionPayload,
+} from "@openstudy/domain";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ResolvedTheme } from "../lib/theme";
 import { cn } from "../lib/utils";
 import { AudioPlayerDock, type AudioPlayerDockHandle } from "./audio-player-dock";
 import { CardStage } from "./card-stage";
+
+const SAMPLE_IO_IMAGE_ASSET_ID = "sample-io-diagram";
+const SAMPLE_IO_IMAGE_SVG = [
+  '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="260" viewBox="0 0 400 260">',
+  '<rect width="400" height="260" rx="12" fill="#f1f5f9"/>',
+  '<rect x="20" y="20" width="360" height="220" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>',
+  '<rect x="36" y="64" width="140" height="68" rx="8" fill="#dbeafe" stroke="#3b82f6" stroke-width="2"/>',
+  '<text x="106" y="103" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="600" fill="#1e3a8a">Region A</text>',
+  '<ellipse cx="288" cy="160" rx="68" ry="44" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>',
+  '<text x="288" y="165" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="600" fill="#14532d">Region B</text>',
+  '<path d="M176 98 C215 98, 220 160, 220 160" fill="none" stroke="#64748b" stroke-width="2" stroke-dasharray="4 4"/>',
+  "</svg>",
+].join("");
+const SAMPLE_IO_IMAGE_DATA_URI = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(SAMPLE_IO_IMAGE_SVG)}`;
+const SAMPLE_IO_PAYLOAD_JSON = serializeImageOcclusionPayload({
+  imageAssetId: SAMPLE_IO_IMAGE_ASSET_ID,
+  naturalWidth: 400,
+  naturalHeight: 260,
+  revealMode: "hide-all-guess-one",
+  shapes: [
+    {
+      id: "sample-io-shape-1",
+      groupId: "grp-sample-1",
+      kind: "rect",
+      x: 0.08,
+      y: 0.23,
+      width: 0.37,
+      height: 0.28,
+      label: "Region A",
+    },
+    {
+      id: "sample-io-shape-2",
+      groupId: "grp-sample-2",
+      kind: "ellipse",
+      cx: 0.72,
+      cy: 0.615,
+      rx: 0.18,
+      ry: 0.18,
+      label: "Region B",
+    },
+  ],
+});
 
 export interface NoteTypePreviewSampleNote {
   readonly id: string;
@@ -37,7 +84,7 @@ function buildSyntheticSampleFields(
     if (field.kind === "cloze_text") {
       out[field.name] = `Sample {{c1::${field.name} answer::hint}} text`;
     } else if (field.kind === "image_occlusion") {
-      out[field.name] = "";
+      out[field.name] = SAMPLE_IO_PAYLOAD_JSON;
     } else {
       out[field.name] = `Sample ${field.name}`;
     }
@@ -98,9 +145,20 @@ export function NoteTypeLivePreview({
   const [showSampleEditor, setShowSampleEditor] = useState(false);
   const [prepared, setPrepared] = useState<PreparedCard | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewNotice, setPreviewNotice] = useState<string | null>(null);
 
   const frontAudioDockRef = useRef<AudioPlayerDockHandle | null>(null);
   const backAudioDockRef = useRef<AudioPlayerDockHandle | null>(null);
+
+  const effectiveMediaUrls = useMemo<Readonly<Record<string, string>>>(() => {
+    if (draftNoteType.kind !== "image_occlusion") {
+      return mediaUrls ?? {};
+    }
+    return {
+      [SAMPLE_IO_IMAGE_ASSET_ID]: SAMPLE_IO_IMAGE_DATA_URI,
+      ...(mediaUrls ?? {}),
+    };
+  }, [draftNoteType.kind, mediaUrls]);
 
   // Reset preview source to "sample" when switching to a Note Type whose sample Notes don't include current selection
   useEffect(() => {
@@ -149,10 +207,16 @@ export function NoteTypeLivePreview({
     if (!activeTemplate) {
       setPrepared(null);
       setPreviewError(null);
+      setPreviewNotice(null);
       return;
     }
-    if (draftNoteType.kind !== "standard" && draftNoteType.kind !== "cloze") {
+    if (
+      draftNoteType.kind !== "standard" &&
+      draftNoteType.kind !== "cloze" &&
+      draftNoteType.kind !== "image_occlusion"
+    ) {
       setPrepared(null);
+      setPreviewNotice(null);
       setPreviewError(
         `Live template preview is not yet available for "${draftNoteType.kind}" Note Types.`,
       );
@@ -169,6 +233,17 @@ export function NoteTypeLivePreview({
       } catch {
         generationKey = "c1";
       }
+    } else if (draftNoteType.kind === "image_occlusion") {
+      const specs = listCardsSync(draftNoteType, { fields: previewFields });
+      if (specs.length === 0) {
+        setPrepared(null);
+        setPreviewError(null);
+        setPreviewNotice(
+          "This Image Occlusion Note has no masks yet. Select Sample data or add a mask to preview.",
+        );
+        return;
+      }
+      generationKey = specs[0]?.generationKey ?? "grp-sample-1";
     }
 
     const deckPath = selectedSampleNote?.deckPath ?? "Default";
@@ -194,11 +269,13 @@ export function NoteTypeLivePreview({
         if (!cancelled) {
           setPrepared(result);
           setPreviewError(null);
+          setPreviewNotice(null);
         }
       })
       .catch((err) => {
         if (!cancelled) {
           setPrepared(null);
+          setPreviewNotice(null);
           setPreviewError(err instanceof Error ? err.message : "Could not render preview.");
         }
       });
@@ -302,19 +379,21 @@ export function NoteTypeLivePreview({
           data-testid="preview-sample-editor"
           className="grid gap-2 rounded-lg border border-border bg-muted/40 p-3 sm:grid-cols-2"
         >
-          {draftNoteType.fields.map((field) => (
-            <label key={field.id} className="space-y-1 text-xs">
-              <span className="font-medium text-foreground">{field.name}</span>
-              <input
-                type="text"
-                value={previewFields[field.name] ?? ""}
-                onChange={(event) =>
-                  setSampleOverrides((prev) => ({ ...prev, [field.id]: event.target.value }))
-                }
-                className="min-h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              />
-            </label>
-          ))}
+          {draftNoteType.fields
+            .filter((field) => field.kind !== "image_occlusion")
+            .map((field) => (
+              <label key={field.id} className="space-y-1 text-xs">
+                <span className="font-medium text-foreground">{field.name}</span>
+                <input
+                  type="text"
+                  value={previewFields[field.name] ?? ""}
+                  onChange={(event) =>
+                    setSampleOverrides((prev) => ({ ...prev, [field.id]: event.target.value }))
+                  }
+                  className="min-h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </label>
+            ))}
         </div>
       ) : null}
 
@@ -365,6 +444,13 @@ export function NoteTypeLivePreview({
         >
           {previewError}
         </div>
+      ) : previewNotice ? (
+        <div
+          data-testid="preview-empty-notice"
+          className="rounded-lg border border-border bg-muted/40 px-3 py-3 text-xs text-muted-foreground"
+        >
+          {previewNotice}
+        </div>
       ) : prepared && activeTemplate ? (
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="space-y-2" data-testid="preview-front-pane">
@@ -379,7 +465,7 @@ export function NoteTypeLivePreview({
               css={prepared.css}
               resolvedTheme={previewTheme}
               allowedMediaOrigin={allowedMediaOrigin}
-              mediaUrls={mediaUrls}
+              mediaUrls={effectiveMediaUrls}
               minHeight={160}
               maxHeight={360}
               onPlayAudio={({ index }) => frontAudioDockRef.current?.playIndex(index)}
@@ -389,7 +475,7 @@ export function NoteTypeLivePreview({
                 ref={frontAudioDockRef}
                 cues={prepared.front.audio}
                 faceKey={`nt-preview-front:${draftNoteType.id}:${activeTemplate.id}:${prepared.front.audio.length}`}
-                mediaUrls={mediaUrls}
+                mediaUrls={effectiveMediaUrls}
                 autoplay={false}
                 compact
               />
@@ -410,7 +496,7 @@ export function NoteTypeLivePreview({
               backCss={prepared.back.css}
               resolvedTheme={previewTheme}
               allowedMediaOrigin={allowedMediaOrigin}
-              mediaUrls={mediaUrls}
+              mediaUrls={effectiveMediaUrls}
               minHeight={160}
               maxHeight={360}
               onPlayAudio={({ index }) => backAudioDockRef.current?.playIndex(index)}
@@ -420,7 +506,7 @@ export function NoteTypeLivePreview({
                 ref={backAudioDockRef}
                 cues={prepared.back.audio}
                 faceKey={`nt-preview-back:${draftNoteType.id}:${activeTemplate.id}:${prepared.back.audio.length}`}
-                mediaUrls={mediaUrls}
+                mediaUrls={effectiveMediaUrls}
                 autoplay={false}
                 compact
               />

@@ -55,7 +55,7 @@ export function lookupNoteField(
   return { found: false, canonicalName: fieldName, value: "" };
 }
 
-function splitTagExpressionOutsideQuotes(rawInner: string): string[] {
+export function splitTagExpressionOutsideQuotes(rawInner: string): string[] {
   const parts: string[] = [];
   let current = "";
   let quote: string | null = null;
@@ -86,7 +86,7 @@ function splitTagExpressionOutsideQuotes(rawInner: string): string[] {
   return parts;
 }
 
-function parseTagExpression(rawInner: string): { filters: string[]; fieldName: string } {
+export function parseTagExpression(rawInner: string): { filters: string[]; fieldName: string } {
   const parts = splitTagExpressionOutsideQuotes(rawInner);
   const fieldName = parts.pop() ?? "";
   const filters = parts.filter((part) => part.length > 0);

@@ -343,6 +343,7 @@ export function findDuplicateNotesBySortField(
 }
 
 export interface NoteDetail {
+  readonly revision: number;
   readonly note: Note;
   readonly noteType: NoteType;
   readonly cards: readonly Card[];
@@ -353,6 +354,15 @@ export function getNoteDetailById(
   collectionId: string,
   noteId: string,
 ): NoteDetail | null {
+  const colRow = connection.db
+    .select({ revision: collections.revision })
+    .from(collections)
+    .where(eq(collections.id, collectionId))
+    .get();
+  if (!colRow) {
+    return null;
+  }
+
   const noteRow = connection.db
     .select()
     .from(notes)
@@ -383,6 +393,7 @@ export function getNoteDetailById(
     .all();
 
   return {
+    revision: colRow.revision,
     note: {
       id: noteRow.id,
       collectionId: noteRow.collectionId,
@@ -421,7 +432,7 @@ export interface NoteTypeActiveDeckOption {
   readonly isDefault: boolean;
 }
 
-export interface NoteTypesWorkspace {
+export interface NoteTypesOverview {
   readonly collectionId: string;
   readonly revision: number;
   readonly noteTypes: readonly NoteType[];
@@ -449,10 +460,10 @@ function flattenActiveDeckOptions(
 
 const MAX_SAMPLE_NOTES_PER_NOTE_TYPE = 5;
 
-export function getNoteTypesWorkspace(
+export function getNoteTypesOverview(
   connection: OpenStudyDatabase,
   collectionId: string,
-): NoteTypesWorkspace | null {
+): NoteTypesOverview | null {
   const colRow = connection.db
     .select({ id: collections.id, revision: collections.revision })
     .from(collections)

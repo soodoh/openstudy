@@ -223,4 +223,93 @@ test.describe("Image Occlusion Editor & Flicker-Free Opaque-Iframe Viewer (#47)"
     await expect(frame.locator("[data-openstudy-io-zoom-label]")).toHaveText("100%");
     await expect(stage).toHaveAttribute("data-openstudy-io-zoom", "1");
   });
+
+  test("syncs moved, resized, and rotated IO shape geometry in Live Preview without remounting <img> and restores orphaned Occlusion Groups", async ({
+    mount,
+    page,
+  }) => {
+    const component = await mount(
+      "components/image-occlusion/ImageOcclusionOrphanRestoreWorkbench",
+    );
+
+    const previewFrame = component.frameLocator("iframe");
+    const previewImg = previewFrame.locator("[data-openstudy-io-image]");
+    const previewShape = previewFrame.locator('[data-io-shape-id="shp-active-1"]');
+
+    await expect(previewShape).toBeVisible();
+    await expect(previewShape).toHaveAttribute("x", "80");
+    await expect(previewShape).toHaveAttribute("y", "75");
+    await expect(previewShape).toHaveAttribute("width", "200");
+
+    // Mark the live preview <img> node so we prove geometry updates NEVER remount <img>
+    await previewImg.evaluate((el) => {
+      (el as HTMLImageElement & { __samePreviewImg?: boolean }).__samePreviewImg = true;
+    });
+
+    // Select the active rect in editor
+    await component.getByTestId("io-tool-select").click();
+    const editorShape = component.getByTestId("io-shape-shp-active-1");
+    await editorShape.click();
+
+    // 1. Move shape by dragging -> preview SVG x/y update in place
+    const shapeBox = await editorShape.boundingBox();
+    expect(shapeBox).not.toBeNull();
+    if (!shapeBox) return;
+    await page.mouse.move(shapeBox.x + shapeBox.width / 2, shapeBox.y + shapeBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(
+      shapeBox.x + shapeBox.width / 2 + 60,
+      shapeBox.y + shapeBox.height / 2 + 30,
+      { steps: 4 },
+    );
+    await page.mouse.up();
+
+    await expect.poll(async () => Number(await previewShape.getAttribute("x"))).toBeGreaterThan(80);
+    await expect.poll(async () => Number(await previewShape.getAttribute("y"))).toBeGreaterThan(75);
+
+    // 2. Resize shape using SE handle -> preview SVG width updates in place
+    const seHandle = component.getByTestId("io-resize-handle-se");
+    const seBox = await seHandle.boundingBox();
+    expect(seBox).not.toBeNull();
+    if (!seBox) return;
+    await page.mouse.move(seBox.x + seBox.width / 2, seBox.y + seBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(seBox.x + seBox.width / 2 + 50, seBox.y + seBox.height / 2 + 25, {
+      steps: 4,
+    });
+    await page.mouse.up();
+
+    await expect
+      .poll(async () => Number(await previewShape.getAttribute("width")))
+      .toBeGreaterThan(200);
+
+    // 3. Rotate shape via rotation input -> preview SVG transform updates in place
+    const rotationInput = component.getByLabel("Rotation");
+    await rotationInput.fill("30");
+    await expect(previewShape).toHaveAttribute("transform", /^rotate\(30 /);
+
+    // Confirm <img> was NEVER detached/remounted across move, resize, and rotate!
+    const imgPreserved = await previewImg.evaluate((el) =>
+      Boolean((el as HTMLImageElement & { __samePreviewImg?: boolean }).__samePreviewImg),
+    );
+    expect(imgPreserved).toBe(true);
+
+    // 4. Restore orphaned Occlusion Group via "Add mask for group"
+    const orphanPanel = component.getByTestId("io-orphaned-groups-panel");
+    await expect(orphanPanel).toBeVisible();
+    await expect(orphanPanel).toContainText("grp-orphaned-fsrs");
+    await component.getByTestId("io-restore-orphan-new-grp-orphaned-fsrs").click();
+
+    await expect(orphanPanel).toHaveCount(0);
+    await expect(component.getByTestId("io-group-count")).toHaveText("2");
+    await expect(component.getByTestId("preview-card-count")).toHaveText("2 cards");
+    await expect(previewFrame.locator('[data-io-group-id="grp-orphaned-fsrs"]')).toHaveCount(1);
+
+    // Save Note and confirm submitted payload preserves the exact orphaned groupId
+    await component.getByRole("button", { name: "Save Note", exact: true }).click();
+    const submittedText =
+      (await component.getByTestId("io-orphan-submitted-occlusion").textContent()) ?? "";
+    const parsed = JSON.parse(submittedText);
+    expect(parsed.shapes.map((s: { groupId: string }) => s.groupId)).toContain("grp-orphaned-fsrs");
+  });
 });

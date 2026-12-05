@@ -19,7 +19,7 @@ import {
 } from "@openstudy/domain";
 import {
   createCollectionDeck,
-  createCollectionStandardNote,
+  createCollectionNote,
   getUserCollectionOverview,
 } from "./collection-service";
 import {
@@ -90,7 +90,7 @@ describe("study-service", () => {
     });
 
     // Add a Type-in Note whose expected answer MUST NOT leak in front payload
-    const typeNote = await createCollectionStandardNote(db, "u1", {
+    const typeNote = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic_type_in,
       deckId: seed.defaultDeckId,
       fields: { Front: "Capital of France", Back: "SECRET_PARIS_ANSWER" },
@@ -126,7 +126,7 @@ describe("study-service", () => {
     const db = setupDb();
     const seed = insertUser(db, "u1", "u1@example.com");
 
-    const typeNote = await createCollectionStandardNote(db, "u1", {
+    const typeNote = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic_type_in,
       deckId: seed.defaultDeckId,
       fields: { Front: "Capital of France", Back: "Paris" },
@@ -221,7 +221,7 @@ describe("study-service", () => {
     expect(secondDeck.ok).toBe(true);
 
     // Create Basic (and reversed card) Note -> 2 sibling cards
-    const noteRes = await createCollectionStandardNote(db, "u1", {
+    const noteRes = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic_reversed,
       deckId: seed.defaultDeckId,
       fields: { Front: "犬", Back: "dog" },
@@ -324,7 +324,7 @@ describe("study-service", () => {
     const db = setupDb();
     const seed = insertUser(db, "u1", "u1@example.com");
 
-    const noteRes = await createCollectionStandardNote(db, "u1", {
+    const noteRes = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: { Front: "Hard vocab", Back: "Meaning" },
@@ -405,7 +405,7 @@ describe("study-service", () => {
     const db = setupDb();
     const seed = insertUser(db, "u1", "u1@example.com");
 
-    const reversed = await createCollectionStandardNote(db, "u1", {
+    const reversed = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic_reversed,
       deckId: seed.defaultDeckId,
       fields: { Front: "水", Back: "water" },
@@ -518,7 +518,7 @@ describe("study-service", () => {
     const db = setupDb();
     const seed = insertUser(db, "u1", "u1@example.com");
 
-    const noteRes = await createCollectionStandardNote(db, "u1", {
+    const noteRes = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: { Front: "Question 1", Back: "Answer 1" },
@@ -765,7 +765,7 @@ describe("study-service", () => {
     );
     expect(updateNt.ok).toBe(true);
 
-    const noteRes = await createCollectionStandardNote(db, "u1", {
+    const noteRes = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: {
@@ -837,7 +837,7 @@ describe("study-service", () => {
     const seed = insertUser(db, "u1", "u1@example.com");
 
     // 1. Standard built-in Cloze Note with 2 ordinals
-    const clozeNoteRes = await createCollectionStandardNote(db, "u1", {
+    const clozeNoteRes = await createCollectionNote(db, "u1", {
       noteTypeId: seed.clozeNoteTypeId,
       deckId: seed.defaultDeckId,
       fields: {
@@ -932,7 +932,7 @@ describe("study-service", () => {
     );
     expect(createTypedNt.ok).toBe(true);
 
-    const typedNote = await createCollectionStandardNote(db, "u1", {
+    const typedNote = await createCollectionNote(db, "u1", {
       noteTypeId: typedClozeNtId,
       deckId: seed.defaultDeckId,
       fields: { Text: "Drink {{c1::Café::beverage}}" },
@@ -998,7 +998,7 @@ describe("study-service", () => {
     });
     expect(vidFront.ok && audFront.ok && vidBack.ok).toBe(true);
 
-    const noteRes = await createCollectionStandardNote(db, "u1", {
+    const noteRes = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: {
@@ -1073,7 +1073,7 @@ describe("study-service", () => {
     const db = setupDb();
     const seed = insertUser(db, "u1", "u1@example.com");
 
-    const created = await createCollectionStandardNote(db, "u1", {
+    const created = await createCollectionNote(db, "u1", {
       noteTypeId: seed.standardNoteTypeIds.basic_type_in,
       deckId: seed.defaultDeckId,
       fields: { Front: "Capital of France", Back: "Paris" },

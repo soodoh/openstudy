@@ -268,3 +268,71 @@ export function ImageOcclusionStudyStage() {
     />
   );
 }
+
+const ORPHAN_EDIT_INITIAL_PAYLOAD: ImageOcclusionPayload = {
+  imageAssetId: "study-diagram-1",
+  naturalWidth: 800,
+  naturalHeight: 500,
+  revealMode: "hide-all-guess-one",
+  shapes: [
+    {
+      id: "shp-active-1",
+      groupId: "grp-active",
+      kind: "rect",
+      x: 0.1,
+      y: 0.15,
+      width: 0.25,
+      height: 0.2,
+      label: "Aorta",
+    },
+  ],
+};
+
+export function ImageOcclusionOrphanRestoreWorkbench() {
+  const [submittedJson, setSubmittedJson] = useState<string>("");
+
+  const mediaUrls = {
+    "study-diagram-1": createSampleSvgDataUrl("Heart Diagram", "#e2e8f0"),
+  };
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-4 p-4">
+      <NoteEditor
+        mode="edit"
+        noteTypes={[IO_NOTE_TYPE]}
+        decks={STORY_DECKS}
+        customFieldEditors={{ image_occlusion: ImageOcclusionFieldEditor }}
+        initialMediaUrls={mediaUrls}
+        initialNote={{
+          id: "note-io-orphan-1",
+          noteTypeId: IO_NOTE_TYPE.id,
+          deckId: STORY_DECKS[0]?.id,
+          fields: {
+            Occlusion: serializeImageOcclusionPayload(ORPHAN_EDIT_INITIAL_PAYLOAD),
+            Header: "Heart Diagram",
+            "Back Extra": "Vessels",
+            Comments: "",
+          },
+          tags: [],
+          orphanedCards: [
+            {
+              generationKey: "grp-orphaned-fsrs",
+              label: "Image Occlusion (3 reviews)",
+            },
+          ],
+        }}
+        onSubmit={async (payload) => {
+          setSubmittedJson(payload.fields.Occlusion ?? "");
+          return {
+            status: "saved",
+            noteId: "note-io-orphan-1",
+            cardCount: 2,
+          };
+        }}
+      />
+      <pre data-testid="io-orphan-submitted-occlusion" className="font-mono text-xs">
+        {submittedJson}
+      </pre>
+    </div>
+  );
+}

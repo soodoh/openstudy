@@ -24,12 +24,12 @@ export {
   getCollectionOverview,
   getNoteDetailById,
   getNoteTypeById,
-  getNoteTypesWorkspace,
+  getNoteTypesOverview,
   listActiveDeckIds,
   type NoteDetail,
   type NoteTypeActiveDeckOption,
   type NoteTypePreviewSampleNote,
-  type NoteTypesWorkspace,
+  type NoteTypesOverview,
   type NoteTypeUsageSummary,
 } from "./collection-queries";
 export { type ExecuteCommandOptions, executeCollectionCommand } from "./commands";

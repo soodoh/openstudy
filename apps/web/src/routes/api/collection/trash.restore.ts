@@ -2,18 +2,10 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   commandErrorResponse,
   jsonNoStore,
+  parseOptionalBaseRevision,
+  parseStringArray,
   requireAuthenticatedApiRequest,
 } from "../../../server/route-helpers";
-
-function parseStringArray(value: unknown, fieldName: string): string[] | Response | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
-    return jsonNoStore({ error: `${fieldName} must be an array of strings.` }, 400);
-  }
-  return value;
-}
 
 export const Route = createFileRoute("/api/collection/trash/restore")({
   server: {
@@ -55,12 +47,7 @@ export const Route = createFileRoute("/api/collection/trash/restore")({
           cardIds,
           targetDeckId: typeof body.targetDeckId === "string" ? body.targetDeckId : undefined,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
-          baseRevision:
-            typeof body.baseRevision === "number"
-              ? body.baseRevision
-              : body.baseRevision === null
-                ? null
-                : undefined,
+          baseRevision: parseOptionalBaseRevision(body.baseRevision),
         });
 
         if (!result.ok) {

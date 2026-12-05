@@ -13,6 +13,7 @@ import { useCollection } from "../../components/collection-context";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import {
   checkCollectionNoteDuplicateApi,
+  extractOrphanedCardsForEditor,
   NOTE_EDITOR_CUSTOM_FIELD_EDITORS,
   patchCollectionNoteApi,
   resolveCollectionMediaUrls,
@@ -63,6 +64,8 @@ function TrashPage() {
     setTrash(loaderData.trash);
   }, [loaderData.trash]);
 
+  const currentTrashRevision = Math.max(trash.revision, overview?.collection.revision ?? 0);
+
   // Escape closes Edit Note dialog unless an Orphaned Card confirmation alertdialog is open
   useEffect(() => {
     if (!editModal) {
@@ -92,6 +95,7 @@ function TrashPage() {
           credentials: "same-origin",
           body: JSON.stringify({
             ...payload,
+            baseRevision: currentTrashRevision,
             operationId: createOperationId(),
           }),
         });
@@ -120,7 +124,7 @@ function TrashPage() {
         setBusy(false);
       }
     },
-    [setOverview],
+    [setOverview, currentTrashRevision],
   );
 
   const handlePurgeItems = useCallback(
@@ -135,6 +139,7 @@ function TrashPage() {
           credentials: "same-origin",
           body: JSON.stringify({
             ...payload,
+            baseRevision: currentTrashRevision,
             operationId: createOperationId(),
           }),
         });
@@ -167,7 +172,7 @@ function TrashPage() {
         setBusy(false);
       }
     },
-    [setOverview],
+    [setOverview, currentTrashRevision],
   );
 
   const handleOpenEditOrphanNote = useCallback(async (item: TrashManagerOrphanedCardItem) => {
@@ -196,6 +201,17 @@ function TrashPage() {
     }
   }, []);
 
+  const handleUploadMediaInTrashEdit = useCallback((file: File) => {
+    return uploadCollectionMediaFile(file, {
+      onRevisionChange: (revision) => {
+        setTrash((prev) => ({ ...prev, revision }));
+        setEditModal((prev) =>
+          prev ? { ...prev, noteDetail: { ...prev.noteDetail, revision } } : prev,
+        );
+      },
+    });
+  }, []);
+
   const handleEditOrphanSubmit = useCallback(
     async (payload: NoteEditorSubmitPayload): Promise<NoteEditorSubmitResult> => {
       if (!editModal) {
@@ -208,6 +224,7 @@ function TrashPage() {
         tags: payload.tags,
         defaultDeckId: payload.deckId,
         confirmOrphanCards: payload.confirmOrphanCards,
+        baseRevision: editModal.noteDetail.revision,
       });
 
       if (result.status === "orphan_confirmation_required") {
@@ -289,9 +306,12 @@ function TrashPage() {
                   deckOptions[0]?.id,
                 fields: editModal.noteDetail.note.fields,
                 tags: editModal.noteDetail.note.tags,
+                orphanedCards: extractOrphanedCardsForEditor(editModal.noteDetail, {
+                  [editModal.targetOrphan.id]: editModal.targetOrphan.templateName,
+                }),
               }}
               onCheckDuplicate={checkCollectionNoteDuplicateApi}
-              onUploadMedia={uploadCollectionMediaFile}
+              onUploadMedia={handleUploadMediaInTrashEdit}
               onResolveMediaUrls={resolveCollectionMediaUrls}
               onSubmit={handleEditOrphanSubmit}
               onClose={() => setEditModal(null)}

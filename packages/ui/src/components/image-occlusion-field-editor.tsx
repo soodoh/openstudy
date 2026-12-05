@@ -199,6 +199,7 @@ export function ImageOcclusionFieldEditor({
   labelId,
   disabled,
   mediaUrls,
+  orphanedCards,
   onUploadMedia,
   onRegisterMedia,
 }: NoteEditorFieldProps) {
@@ -484,6 +485,59 @@ export function ImageOcclusionFieldEditor({
       commitPayload({ ...payload, shapes: nextShapes });
     },
     [payload, commitPayload],
+  );
+
+  const restorableOrphanedGroups = useMemo(() => {
+    if (!orphanedCards || orphanedCards.length === 0) {
+      return [];
+    }
+    const seen = new Set<string>();
+    return orphanedCards.filter((orphan) => {
+      if (!orphan.generationKey || groupIndexById.has(orphan.generationKey)) {
+        return false;
+      }
+      if (seen.has(orphan.generationKey)) {
+        return false;
+      }
+      seen.add(orphan.generationKey);
+      return true;
+    });
+  }, [orphanedCards, groupIndexById]);
+
+  const handleRestoreOrphanedGroupAsNewShape = useCallback(
+    (groupId: string) => {
+      if (!payload || disabled) {
+        return;
+      }
+      const offset = (payload.shapes.length % 5) * 0.04;
+      const newShape: ImageOcclusionShape = {
+        id: createUniqueId("shp"),
+        groupId,
+        kind: "rect",
+        x: roundUnit(Math.min(0.62, 0.25 + offset)),
+        y: roundUnit(Math.min(0.62, 0.25 + offset)),
+        width: 0.24,
+        height: 0.2,
+      };
+      commitPayload({ ...payload, shapes: [...payload.shapes, newShape] });
+      setTool("select");
+      setSelectedIds([newShape.id]);
+    },
+    [payload, disabled, commitPayload],
+  );
+
+  const handleAssignSelectedShapesToOrphanedGroup = useCallback(
+    (groupId: string) => {
+      if (!payload || disabled || selectedIds.length === 0) {
+        return;
+      }
+      const idSet = new Set(selectedIds);
+      const nextShapes = payload.shapes.map((shape) =>
+        idSet.has(shape.id) ? { ...shape, groupId } : shape,
+      );
+      commitPayload({ ...payload, shapes: nextShapes });
+    },
+    [payload, disabled, selectedIds, commitPayload],
   );
 
   const handleRevealModeChange = useCallback(
@@ -1627,6 +1681,65 @@ export function ImageOcclusionFieldEditor({
                 Card.
               </p>
             )}
+
+            {restorableOrphanedGroups.length > 0 ? (
+              <div
+                data-testid="io-orphaned-groups-panel"
+                className="mt-2 space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-amber-950 dark:text-amber-100">
+                    Restore orphaned Occlusion Group from Trash
+                  </p>
+                  <p className="text-amber-900/90 dark:text-amber-200/90">
+                    Add a mask or assign your selected shape to an orphaned group ID below, then
+                    save the Note to reactivate its Card with Scheduling State intact.
+                  </p>
+                </div>
+                <ul className="space-y-1.5" aria-label="Orphaned Occlusion Groups">
+                  {restorableOrphanedGroups.map((orphan) => (
+                    <li
+                      key={orphan.generationKey}
+                      data-testid={`io-orphan-group-item-${orphan.generationKey}`}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-background/80 px-2.5 py-1.5"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-medium text-foreground">{orphan.label}</span>
+                        <span className="ml-2 font-mono text-[11px] text-muted-foreground">
+                          {orphan.generationKey}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={disabled}
+                          data-testid={`io-restore-orphan-new-${orphan.generationKey}`}
+                          onClick={() => handleRestoreOrphanedGroupAsNewShape(orphan.generationKey)}
+                        >
+                          Add mask for group
+                        </Button>
+                        {selectedShapes.length > 0 ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={disabled}
+                            data-testid={`io-restore-orphan-assign-${orphan.generationKey}`}
+                            onClick={() =>
+                              handleAssignSelectedShapesToOrphanedGroup(orphan.generationKey)
+                            }
+                          >
+                            Assign selected shape
+                          </Button>
+                        ) : null}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
           </div>
         </>
       )}

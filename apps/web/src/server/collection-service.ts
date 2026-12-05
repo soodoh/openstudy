@@ -3,12 +3,15 @@ import { cardRuntime, sanitizeNoteFields } from "@openstudy/card-runtime";
 import {
   executeCollectionCommand,
   findDuplicateNotesBySortField,
+  getCollectionByUserId,
   getCollectionOverview,
+  getNoteDetailById,
   getNoteTypeById,
   listActiveDeckIds,
   type OpenStudyDatabase,
 } from "@openstudy/db";
 import {
+  type Collection,
   DOMAIN_COMMAND_SCHEMA_VERSION,
   normalizeTagList,
   parseImageOcclusionPayload,
@@ -25,8 +28,11 @@ import type {
   CreateStandardNoteRequest,
   GeneratedCardSummary,
   MoveDeckRequest,
+  NoteDetailData,
   NoteDuplicateCheckResult,
   RenameDeckRequest,
+  UpdateCollectionPreferencesRequest,
+  UpdateNoteRequest,
 } from "./runtime-registry";
 
 export function getUserCollectionOverview(
@@ -203,7 +209,7 @@ export function checkCollectionNoteDuplicate(
   return { ok: true, data: check };
 }
 
-export async function createCollectionStandardNote(
+export async function createCollectionNote(
   database: OpenStudyDatabase,
   userId: string,
   input: CreateStandardNoteRequest,
@@ -357,5 +363,120 @@ export async function createCollectionStandardNote(
       duplicateWarning,
     },
     receipt: result.receipt,
+  };
+}
+
+export function getUserNoteDetail(
+  database: OpenStudyDatabase,
+  userId: string,
+  noteId: string,
+): CollectionQueryResult<NoteDetailData> {
+  const resolved = resolveUserCollectionId(database, userId);
+  if (!resolved.ok) {
+    return resolved;
+  }
+  const detail = getNoteDetailById(database, resolved.collectionId, noteId);
+  if (!detail) {
+    return { ok: false, status: 404, error: `Note "${noteId}" not found.` };
+  }
+  return { ok: true, data: detail };
+}
+
+export function updateCollectionNote(
+  database: OpenStudyDatabase,
+  userId: string,
+  input: UpdateNoteRequest,
+): CollectionMutationResult<{ readonly noteId: string }> {
+  const resolved = resolveMutationCollectionId(database, userId);
+  if (!resolved.ok) {
+    return resolved;
+  }
+  const res = executeCollectionCommand(
+    database,
+    {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: input.operationId?.trim() || randomUUID(),
+      collectionId: resolved.collectionId,
+      baseRevision: input.baseRevision ?? null,
+      command: {
+        type: "note.update",
+        payload: {
+          id: input.noteId,
+          ...(input.fields !== undefined ? { fields: input.fields } : {}),
+          ...(input.tags !== undefined ? { tags: input.tags } : {}),
+          ...(input.defaultDeckId !== undefined ? { defaultDeckId: input.defaultDeckId } : {}),
+          ...(input.confirmOrphanCards !== undefined
+            ? { confirmOrphanCards: input.confirmOrphanCards }
+            : {}),
+        },
+      },
+    },
+    { actorUserId: userId },
+  );
+  if (!res.ok) {
+    return mapCommandFailure(res);
+  }
+  return { ok: true, status: 200, data: { noteId: input.noteId }, receipt: res.receipt };
+}
+
+export function updateCollectionPreferences(
+  database: OpenStudyDatabase,
+  userId: string,
+  input: UpdateCollectionPreferencesRequest,
+): CollectionMutationResult<{ readonly collection: Collection }> {
+  const resolved = resolveMutationCollectionId(database, userId);
+  if (!resolved.ok) {
+    return resolved;
+  }
+  const payload = {
+    ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+    ...(input.dayRolloverHour !== undefined ? { dayRolloverHour: input.dayRolloverHour } : {}),
+    ...(input.trashRetentionDays !== undefined
+      ? { trashRetentionDays: input.trashRetentionDays }
+      : {}),
+    ...(input.unusedMediaCleanupEnabled !== undefined
+      ? { unusedMediaCleanupEnabled: input.unusedMediaCleanupEnabled }
+      : {}),
+    ...(input.unusedMediaCleanupHour !== undefined
+      ? { unusedMediaCleanupHour: input.unusedMediaCleanupHour }
+      : {}),
+    ...(input.unusedMediaGraceHours !== undefined
+      ? { unusedMediaGraceHours: input.unusedMediaGraceHours }
+      : {}),
+  };
+
+  const res = executeCollectionCommand(
+    database,
+    {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: input.operationId?.trim() || randomUUID(),
+      collectionId: resolved.collectionId,
+      baseRevision: input.baseRevision ?? null,
+      command: {
+        type: "collection.update_preferences",
+        payload,
+      },
+    },
+    { actorUserId: userId },
+  );
+  if (!res.ok) {
+    return mapCommandFailure(res);
+  }
+
+  const updated = getCollectionByUserId(database, userId);
+  if (!updated) {
+    return {
+      ok: false,
+      status: 404,
+      code: "COLLECTION_NOT_FOUND",
+      error: "Collection not found.",
+    };
+  }
+
+  return {
+    ok: true,
+    status: 200,
+    data: { collection: updated },
+    receipt: res.receipt,
   };
 }
