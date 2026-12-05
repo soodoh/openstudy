@@ -46,6 +46,14 @@ export function validateCollectionHeader(bytes: Uint8Array): void {
     );
   }
   const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const writeVersion = header.getUint8(18);
+  const readVersion = header.getUint8(19);
+  if (readVersion !== writeVersion || (readVersion !== 1 && readVersion !== 2)) {
+    throw new AnkiArchiveError(
+      "CORRUPT_COLLECTION_DATABASE",
+      "Expected matching SQLite read and write format versions (rollback or WAL)",
+    );
+  }
   const encodedPageSize = header.getUint16(16);
   const pageSize = encodedPageSize === 1 ? 65_536 : encodedPageSize;
   if (pageSize < 512 || (pageSize & (pageSize - 1)) !== 0 || bytes.length % pageSize !== 0) {

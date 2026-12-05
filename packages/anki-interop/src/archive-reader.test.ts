@@ -68,19 +68,36 @@ test("reads a standalone WAL-mode V3 database exported by Anki Desktop", () => {
   }, "Anki # acceptance % ? ");
 });
 
-test("normalizing a stored WAL image does not mutate the input archive Buffer", () => {
+function legacyArchiveWithSqliteVersions(writeVersion: number, readVersion: number): Buffer {
   const original = buildAnkiArchiveFixture({ version: 1 });
   const zip = parseZipArchive(original, DEFAULT_ANKI_READER_LIMITS);
   const payload = extractZipEntry(zip, "collection.anki2", {
     maxOutputLength: DEFAULT_ANKI_READER_LIMITS.maxDatabaseExpandedBytes,
   });
-  payload.set([2, 2], 18);
-  const bytes = Buffer.from(buildAnkiArchiveFixture({ version: 1, collectionPayload: payload }));
+  payload.set([writeVersion, readVersion], 18);
+  return Buffer.from(buildAnkiArchiveFixture({ version: 1, collectionPayload: payload }));
+}
+
+test("normalizing a stored WAL image does not mutate the input archive Buffer", () => {
+  const bytes = legacyArchiveWithSqliteVersions(2, 2);
   const before = Buffer.from(bytes);
   using staged = readAnkiArchive(bytes);
   expect(staged.decoded.notes[0]?.fields).toEqual(["Front V1", "Back"]);
   expect(bytes.equals(before)).toBe(true);
 });
+
+test.each([
+  [1, 2],
+  [2, 1],
+] as const)(
+  "rejects mixed SQLite format versions %i/%i before opening the collection",
+  (writeVersion, readVersion) => {
+    expectReadFailure(
+      legacyArchiveWithSqliteVersions(writeVersion, readVersion),
+      "CORRUPT_COLLECTION_DATABASE",
+    );
+  },
+);
 
 test("prefers an explicit V1 metadata version over a present V2 database", () => {
   using staged = readAnkiArchive(buildAnkiArchiveFixture({ version: 2, metadataVersion: 1 }));
