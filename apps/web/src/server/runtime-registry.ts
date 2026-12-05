@@ -15,7 +15,9 @@ import type {
   CollectionPreferences,
   CollectionUiPreferencesPatch,
   Deck,
+  DeckOverrides,
   DeckPreset,
+  DeckPresetConfig,
   DomainCommandEnvelope,
   DomainCommandErrorCode,
   DomainCommandReceipt,
@@ -27,6 +29,7 @@ import type {
   NoteType,
   NoteTypeKind,
   OrphanConfirmationImpact,
+  RescheduleMode,
   ReviewKind,
   ReviewRating,
   SchedulingState,
@@ -230,6 +233,84 @@ export interface MoveDeckRequest {
   readonly parentDeckId: string | null;
   readonly operationId?: string;
   readonly baseRevision?: number | null;
+}
+
+export interface UpdateDeckSettingsRequest {
+  readonly deckId: string;
+  readonly presetId?: string;
+  readonly overrides?: DeckOverrides;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface ApplyPresetToSubdecksRequest {
+  readonly deckId: string;
+  readonly presetId: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface CreateDeckPresetRequest {
+  readonly id?: string;
+  readonly name: string;
+  readonly config: DeckPresetConfig;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface UpdateDeckPresetRequest {
+  readonly presetId: string;
+  readonly name?: string;
+  readonly config?: DeckPresetConfig;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface DeleteDeckPresetRequest {
+  readonly presetId: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface PreviewDeckPresetRescheduleRequest {
+  readonly presetId: string;
+  readonly mode: RescheduleMode;
+  readonly configOverride?: DeckPresetConfig;
+  readonly now?: number;
+}
+
+export interface DeckPresetRescheduleSampleChangeData {
+  readonly cardId: string;
+  readonly homeDeckId: string;
+  readonly deckPath: string;
+  readonly notePreview: string;
+  readonly oldDueDay: StudyDay | null;
+  readonly newDueDay: StudyDay | null;
+  readonly shiftDays: number | null;
+  readonly oldIntervalDays: number | null;
+  readonly newIntervalDays: number | null;
+}
+
+export interface DeckPresetReschedulePreviewData {
+  readonly presetId: string;
+  readonly mode: RescheduleMode;
+  readonly studyDay: StudyDay;
+  readonly totalEvaluatedCount: number;
+  readonly affectedCount: number;
+  readonly movedEarlierCount: number;
+  readonly movedLaterCount: number;
+  readonly becameDueTodayOrOverdueCount: number;
+  readonly unchangedDueDateCount: number;
+  readonly averageShiftDays: number;
+  readonly sampleChanges: readonly DeckPresetRescheduleSampleChangeData[];
+}
+
+export interface RescheduleDeckPresetCardsRequest {
+  readonly presetId: string;
+  readonly mode: RescheduleMode;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+  readonly now?: number;
 }
 
 export interface TrashDeckRequest {
@@ -921,6 +1002,34 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     userId: string,
     input: MoveDeckRequest,
   ): CollectionMutationResult<{ readonly deckId: string }>;
+  updateDeckSettings(
+    userId: string,
+    input: UpdateDeckSettingsRequest,
+  ): CollectionMutationResult<{ readonly deckId: string }>;
+  applyPresetToSubdecks(
+    userId: string,
+    input: ApplyPresetToSubdecksRequest,
+  ): CollectionMutationResult<{ readonly updatedDeckIds: readonly string[] }>;
+  createDeckPreset(
+    userId: string,
+    input: CreateDeckPresetRequest,
+  ): CollectionMutationResult<{ readonly presetId: string }>;
+  updateDeckPreset(
+    userId: string,
+    input: UpdateDeckPresetRequest,
+  ): CollectionMutationResult<{ readonly presetId: string }>;
+  deleteDeckPreset(
+    userId: string,
+    input: DeleteDeckPresetRequest,
+  ): CollectionMutationResult<{ readonly presetId: string }>;
+  previewDeckPresetReschedule(
+    userId: string,
+    input: PreviewDeckPresetRescheduleRequest,
+  ): CollectionQueryResult<DeckPresetReschedulePreviewData>;
+  rescheduleDeckPresetCards(
+    userId: string,
+    input: RescheduleDeckPresetCardsRequest,
+  ): CollectionMutationResult<{ readonly affectedCardIds: readonly string[] }>;
   trashDeck(
     userId: string,
     input: TrashDeckRequest,
@@ -1082,6 +1191,47 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
     error: "Instance not ready",
   }),
   moveDeck: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  updateDeckSettings: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  applyPresetToSubdecks: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  createDeckPreset: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  updateDeckPreset: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  deleteDeckPreset: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  previewDeckPresetReschedule: () => ({
+    ok: false,
+    status: 503,
+    error: "Instance not ready",
+  }),
+  rescheduleDeckPresetCards: () => ({
     ok: false,
     status: 503,
     code: "INVARIANT_VIOLATION",

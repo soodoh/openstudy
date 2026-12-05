@@ -79,7 +79,13 @@ function validateDeckIdOnly(payload: { readonly id: string }, issues: Validation
 }
 
 export const deckCommandValidators: CommandValidatorMap<
-  "deck.create" | "deck.rename" | "deck.move" | "deck.update" | "deck.trash" | "deck.restore"
+  | "deck.create"
+  | "deck.rename"
+  | "deck.move"
+  | "deck.update"
+  | "deck.apply_preset_to_subdecks"
+  | "deck.trash"
+  | "deck.restore"
 > = {
   "deck.create"(payload, issues) {
     if (!isValidEntityId(payload.id)) {
@@ -138,6 +144,15 @@ export const deckCommandValidators: CommandValidatorMap<
       if (!check.ok) {
         pushPrefixedIssues(issues, "command.payload.overrides", check.issues);
       }
+    }
+  },
+
+  "deck.apply_preset_to_subdecks"(payload, issues) {
+    if (!isValidEntityId(payload.id)) {
+      issues.push({ path: "command.payload.id", message: "Invalid Deck ID." });
+    }
+    if (!isValidEntityId(payload.presetId)) {
+      issues.push({ path: "command.payload.presetId", message: "Invalid presetId." });
     }
   },
 

@@ -1,3 +1,4 @@
+import type { DeckOverrides } from "@openstudy/domain";
 import { DecksEmptyState, DeckTree } from "@openstudy/ui";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
@@ -165,6 +166,92 @@ function DecksIndexPage() {
     [setOverview],
   );
 
+  const handleUpdateDeckOverrides = useCallback(
+    async ({
+      deckId,
+      presetId,
+      overrides,
+    }: {
+      readonly deckId: string;
+      readonly presetId: string;
+      readonly overrides: DeckOverrides;
+    }) => {
+      setErrorMessage(null);
+      setStatusMessage(null);
+      setBusy(true);
+      try {
+        const response = await fetch(`/api/collection/decks/${encodeURIComponent(deckId)}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            presetId,
+            overrides,
+            baseRevision: activeOverview.collection.revision,
+            operationId: createOperationId(),
+          }),
+        });
+        const body = (await response.json().catch(() => null)) as {
+          overview?: CollectionOverviewData;
+          error?: string;
+        } | null;
+
+        if (!response.ok) {
+          throw new Error(body?.error ?? "Could not save Deck Preset & overrides.");
+        }
+        if (body?.overview) {
+          setOverview(body.overview);
+        }
+        setStatusMessage("Updated Deck Preset & overrides.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [activeOverview.collection.revision, setOverview],
+  );
+
+  const handleApplyPresetToSubdecks = useCallback(
+    async ({ deckId, presetId }: { readonly deckId: string; readonly presetId: string }) => {
+      setErrorMessage(null);
+      setStatusMessage(null);
+      setBusy(true);
+      try {
+        const response = await fetch(
+          `/api/collection/decks/${encodeURIComponent(deckId)}/apply-preset`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({
+              presetId,
+              baseRevision: activeOverview.collection.revision,
+              operationId: createOperationId(),
+            }),
+          },
+        );
+        const body = (await response.json().catch(() => null)) as {
+          updatedDeckIds?: readonly string[];
+          overview?: CollectionOverviewData;
+          error?: string;
+        } | null;
+
+        if (!response.ok) {
+          throw new Error(body?.error ?? "Could not apply preset to subdecks.");
+        }
+        if (body?.overview) {
+          setOverview(body.overview);
+        }
+        const count = body?.updatedDeckIds?.length ?? 1;
+        setStatusMessage(
+          `Applied preset to ${count} ${count === 1 ? "Deck" : "Decks"} in subtree.`,
+        );
+      } finally {
+        setBusy(false);
+      }
+    },
+    [activeOverview.collection.revision, setOverview],
+  );
+
   const handleTrashDeck = useCallback(
     async ({ deckId }: { readonly deckId: string }) => {
       setErrorMessage(null);
@@ -205,6 +292,8 @@ function DecksIndexPage() {
   return (
     <DeckTree
       decks={activeOverview.decks}
+      presets={activeOverview.presets}
+      currentStudyDay={activeOverview.studyDay}
       busy={busy}
       statusMessage={statusMessage}
       errorMessage={errorMessage}
@@ -214,6 +303,8 @@ function DecksIndexPage() {
       onCreateDeck={handleCreateDeck}
       onRenameDeck={handleRenameDeck}
       onMoveDeck={handleMoveDeck}
+      onUpdateDeckOverrides={handleUpdateDeckOverrides}
+      onApplyPresetToSubdecks={handleApplyPresetToSubdecks}
       onTrashDeck={handleTrashDeck}
       renderLink={renderAppRouterLink}
     />

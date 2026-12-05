@@ -585,8 +585,24 @@ export function buildStudyQueue(input: BuildStudyQueueInput): StudyQueueResult {
         const rb = getCardRetrievability(b);
         return ra !== rb ? rb - ra : compareStrings(a.id, b.id);
       }
-      default:
-        return compareStrings(a.id, b.id);
+      case "ascending_intervals": {
+        const ivlA = a.scheduling.scheduledDays ?? 0;
+        const ivlB = b.scheduling.scheduledDays ?? 0;
+        if (ivlA !== ivlB) return ivlA - ivlB;
+        const byDay = compareStudyDays(dayA, dayB);
+        return byDay !== 0 ? byDay : compareStrings(a.id, b.id);
+      }
+      case "descending_intervals": {
+        const ivlA = a.scheduling.scheduledDays ?? 0;
+        const ivlB = b.scheduling.scheduledDays ?? 0;
+        if (ivlA !== ivlB) return ivlB - ivlA;
+        const byDay = compareStudyDays(dayA, dayB);
+        return byDay !== 0 ? byDay : compareStrings(a.id, b.id);
+      }
+      default: {
+        const exhaustive: never = targetPreset.reviewSortOrder;
+        return exhaustive;
+      }
     }
   });
 

@@ -38,6 +38,7 @@ import { Route as ApiAdminUsersRouteImport } from './routes/api/admin/users'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiCollectionBrowserRouteImport } from './routes/api/collection/browser'
 import { Route as ApiCollectionCommandsRouteImport } from './routes/api/collection/commands'
+import { Route as ApiCollectionDeckPresetsRouteImport } from './routes/api/collection/deck-presets'
 import { Route as ApiCollectionDecksRouteImport } from './routes/api/collection/decks'
 import { Route as ApiCollectionNoteTypesRouteImport } from './routes/api/collection/note-types'
 import { Route as ApiCollectionNotesRouteImport } from './routes/api/collection/notes'
@@ -52,6 +53,7 @@ import { Route as ApiStudyRateRouteImport } from './routes/api/study/rate'
 import { Route as ApiStudyRevealRouteImport } from './routes/api/study/reveal'
 import { Route as ApiStudySessionRouteImport } from './routes/api/study/session'
 import { Route as ApiStudyUndoRouteImport } from './routes/api/study/undo'
+import { Route as ApiCollectionDeckPresetsPresetIdRouteImport } from './routes/api/collection/deck-presets.$presetId'
 import { Route as ApiCollectionDecksDeckIdRouteImport } from './routes/api/collection/decks.$deckId'
 import { Route as ApiCollectionNoteTypesNoteTypeIdRouteImport } from './routes/api/collection/note-types.$noteTypeId'
 import { Route as ApiCollectionNotesNoteIdRouteImport } from './routes/api/collection/notes.$noteId'
@@ -61,6 +63,9 @@ import { Route as ApiCollectionTrashRestoreRouteImport } from './routes/api/coll
 import { Route as ApiAdminInvitationsInvitationIdRevokeRouteImport } from './routes/api/admin/invitations.$invitationId.revoke'
 import { Route as ApiAdminUsersUserIdRoleRouteImport } from './routes/api/admin/users.$userId.role'
 import { Route as ApiAdminUsersUserIdStatusRouteImport } from './routes/api/admin/users.$userId.status'
+import { Route as ApiCollectionDeckPresetsPresetIdRescheduleRouteImport } from './routes/api/collection/deck-presets.$presetId.reschedule'
+import { Route as ApiCollectionDeckPresetsPresetIdReschedulePreviewRouteImport } from './routes/api/collection/deck-presets.$presetId.reschedule-preview'
+import { Route as ApiCollectionDecksDeckIdApplyPresetRouteImport } from './routes/api/collection/decks.$deckId.apply-preset'
 import { Route as ApiStudyCardsCardIdInfoRouteImport } from './routes/api/study/cards.$cardId.info'
 
 const IndexRoute = IndexRouteImport.update({
@@ -208,6 +213,12 @@ const ApiCollectionCommandsRoute = ApiCollectionCommandsRouteImport.update({
   path: '/api/collection/commands',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCollectionDeckPresetsRoute =
+  ApiCollectionDeckPresetsRouteImport.update({
+    id: '/api/collection/deck-presets',
+    path: '/api/collection/deck-presets',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiCollectionDecksRoute = ApiCollectionDecksRouteImport.update({
   id: '/api/collection/decks',
   path: '/api/collection/decks',
@@ -279,6 +290,12 @@ const ApiStudyUndoRoute = ApiStudyUndoRouteImport.update({
   path: '/api/study/undo',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCollectionDeckPresetsPresetIdRoute =
+  ApiCollectionDeckPresetsPresetIdRouteImport.update({
+    id: '/$presetId',
+    path: '/$presetId',
+    getParentRoute: () => ApiCollectionDeckPresetsRoute,
+  } as any)
 const ApiCollectionDecksDeckIdRoute =
   ApiCollectionDecksDeckIdRouteImport.update({
     id: '/$deckId',
@@ -331,6 +348,24 @@ const ApiAdminUsersUserIdStatusRoute =
     path: '/$userId/status',
     getParentRoute: () => ApiAdminUsersRoute,
   } as any)
+const ApiCollectionDeckPresetsPresetIdRescheduleRoute =
+  ApiCollectionDeckPresetsPresetIdRescheduleRouteImport.update({
+    id: '/reschedule',
+    path: '/reschedule',
+    getParentRoute: () => ApiCollectionDeckPresetsPresetIdRoute,
+  } as any)
+const ApiCollectionDeckPresetsPresetIdReschedulePreviewRoute =
+  ApiCollectionDeckPresetsPresetIdReschedulePreviewRouteImport.update({
+    id: '/reschedule-preview',
+    path: '/reschedule-preview',
+    getParentRoute: () => ApiCollectionDeckPresetsPresetIdRoute,
+  } as any)
+const ApiCollectionDecksDeckIdApplyPresetRoute =
+  ApiCollectionDecksDeckIdApplyPresetRouteImport.update({
+    id: '/apply-preset',
+    path: '/apply-preset',
+    getParentRoute: () => ApiCollectionDecksDeckIdRoute,
+  } as any)
 const ApiStudyCardsCardIdInfoRoute = ApiStudyCardsCardIdInfoRouteImport.update({
   id: '/api/study/cards/$cardId/info',
   path: '/api/study/cards/$cardId/info',
@@ -367,6 +402,7 @@ export interface FileRoutesByFullPath {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/collection/browser': typeof ApiCollectionBrowserRoute
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
+  '/api/collection/deck-presets': typeof ApiCollectionDeckPresetsRouteWithChildren
   '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
   '/api/collection/note-types': typeof ApiCollectionNoteTypesRouteWithChildren
   '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
@@ -381,7 +417,8 @@ export interface FileRoutesByFullPath {
   '/api/study/reveal': typeof ApiStudyRevealRoute
   '/api/study/session': typeof ApiStudySessionRoute
   '/api/study/undo': typeof ApiStudyUndoRoute
-  '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRoute
+  '/api/collection/deck-presets/$presetId': typeof ApiCollectionDeckPresetsPresetIdRouteWithChildren
+  '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRouteWithChildren
   '/api/collection/note-types/$noteTypeId': typeof ApiCollectionNoteTypesNoteTypeIdRoute
   '/api/collection/notes/$noteId': typeof ApiCollectionNotesNoteIdRoute
   '/api/collection/notes/duplicate-check': typeof ApiCollectionNotesDuplicateCheckRoute
@@ -390,6 +427,9 @@ export interface FileRoutesByFullPath {
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
   '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
   '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
+  '/api/collection/deck-presets/$presetId/reschedule': typeof ApiCollectionDeckPresetsPresetIdRescheduleRoute
+  '/api/collection/deck-presets/$presetId/reschedule-preview': typeof ApiCollectionDeckPresetsPresetIdReschedulePreviewRoute
+  '/api/collection/decks/$deckId/apply-preset': typeof ApiCollectionDecksDeckIdApplyPresetRoute
   '/api/study/cards/$cardId/info': typeof ApiStudyCardsCardIdInfoRoute
 }
 export interface FileRoutesByTo {
@@ -421,6 +461,7 @@ export interface FileRoutesByTo {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/collection/browser': typeof ApiCollectionBrowserRoute
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
+  '/api/collection/deck-presets': typeof ApiCollectionDeckPresetsRouteWithChildren
   '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
   '/api/collection/note-types': typeof ApiCollectionNoteTypesRouteWithChildren
   '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
@@ -435,7 +476,8 @@ export interface FileRoutesByTo {
   '/api/study/reveal': typeof ApiStudyRevealRoute
   '/api/study/session': typeof ApiStudySessionRoute
   '/api/study/undo': typeof ApiStudyUndoRoute
-  '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRoute
+  '/api/collection/deck-presets/$presetId': typeof ApiCollectionDeckPresetsPresetIdRouteWithChildren
+  '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRouteWithChildren
   '/api/collection/note-types/$noteTypeId': typeof ApiCollectionNoteTypesNoteTypeIdRoute
   '/api/collection/notes/$noteId': typeof ApiCollectionNotesNoteIdRoute
   '/api/collection/notes/duplicate-check': typeof ApiCollectionNotesDuplicateCheckRoute
@@ -444,6 +486,9 @@ export interface FileRoutesByTo {
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
   '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
   '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
+  '/api/collection/deck-presets/$presetId/reschedule': typeof ApiCollectionDeckPresetsPresetIdRescheduleRoute
+  '/api/collection/deck-presets/$presetId/reschedule-preview': typeof ApiCollectionDeckPresetsPresetIdReschedulePreviewRoute
+  '/api/collection/decks/$deckId/apply-preset': typeof ApiCollectionDecksDeckIdApplyPresetRoute
   '/api/study/cards/$cardId/info': typeof ApiStudyCardsCardIdInfoRoute
 }
 export interface FileRoutesById {
@@ -477,6 +522,7 @@ export interface FileRoutesById {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/collection/browser': typeof ApiCollectionBrowserRoute
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
+  '/api/collection/deck-presets': typeof ApiCollectionDeckPresetsRouteWithChildren
   '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
   '/api/collection/note-types': typeof ApiCollectionNoteTypesRouteWithChildren
   '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
@@ -491,7 +537,8 @@ export interface FileRoutesById {
   '/api/study/reveal': typeof ApiStudyRevealRoute
   '/api/study/session': typeof ApiStudySessionRoute
   '/api/study/undo': typeof ApiStudyUndoRoute
-  '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRoute
+  '/api/collection/deck-presets/$presetId': typeof ApiCollectionDeckPresetsPresetIdRouteWithChildren
+  '/api/collection/decks/$deckId': typeof ApiCollectionDecksDeckIdRouteWithChildren
   '/api/collection/note-types/$noteTypeId': typeof ApiCollectionNoteTypesNoteTypeIdRoute
   '/api/collection/notes/$noteId': typeof ApiCollectionNotesNoteIdRoute
   '/api/collection/notes/duplicate-check': typeof ApiCollectionNotesDuplicateCheckRoute
@@ -500,6 +547,9 @@ export interface FileRoutesById {
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
   '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
   '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
+  '/api/collection/deck-presets/$presetId/reschedule': typeof ApiCollectionDeckPresetsPresetIdRescheduleRoute
+  '/api/collection/deck-presets/$presetId/reschedule-preview': typeof ApiCollectionDeckPresetsPresetIdReschedulePreviewRoute
+  '/api/collection/decks/$deckId/apply-preset': typeof ApiCollectionDecksDeckIdApplyPresetRoute
   '/api/study/cards/$cardId/info': typeof ApiStudyCardsCardIdInfoRoute
 }
 export interface FileRouteTypes {
@@ -534,6 +584,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/collection/browser'
     | '/api/collection/commands'
+    | '/api/collection/deck-presets'
     | '/api/collection/decks'
     | '/api/collection/note-types'
     | '/api/collection/notes'
@@ -548,6 +599,7 @@ export interface FileRouteTypes {
     | '/api/study/reveal'
     | '/api/study/session'
     | '/api/study/undo'
+    | '/api/collection/deck-presets/$presetId'
     | '/api/collection/decks/$deckId'
     | '/api/collection/note-types/$noteTypeId'
     | '/api/collection/notes/$noteId'
@@ -557,6 +609,9 @@ export interface FileRouteTypes {
     | '/api/admin/invitations/$invitationId/revoke'
     | '/api/admin/users/$userId/role'
     | '/api/admin/users/$userId/status'
+    | '/api/collection/deck-presets/$presetId/reschedule'
+    | '/api/collection/deck-presets/$presetId/reschedule-preview'
+    | '/api/collection/decks/$deckId/apply-preset'
     | '/api/study/cards/$cardId/info'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -588,6 +643,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/collection/browser'
     | '/api/collection/commands'
+    | '/api/collection/deck-presets'
     | '/api/collection/decks'
     | '/api/collection/note-types'
     | '/api/collection/notes'
@@ -602,6 +658,7 @@ export interface FileRouteTypes {
     | '/api/study/reveal'
     | '/api/study/session'
     | '/api/study/undo'
+    | '/api/collection/deck-presets/$presetId'
     | '/api/collection/decks/$deckId'
     | '/api/collection/note-types/$noteTypeId'
     | '/api/collection/notes/$noteId'
@@ -611,6 +668,9 @@ export interface FileRouteTypes {
     | '/api/admin/invitations/$invitationId/revoke'
     | '/api/admin/users/$userId/role'
     | '/api/admin/users/$userId/status'
+    | '/api/collection/deck-presets/$presetId/reschedule'
+    | '/api/collection/deck-presets/$presetId/reschedule-preview'
+    | '/api/collection/decks/$deckId/apply-preset'
     | '/api/study/cards/$cardId/info'
   id:
     | '__root__'
@@ -643,6 +703,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/collection/browser'
     | '/api/collection/commands'
+    | '/api/collection/deck-presets'
     | '/api/collection/decks'
     | '/api/collection/note-types'
     | '/api/collection/notes'
@@ -657,6 +718,7 @@ export interface FileRouteTypes {
     | '/api/study/reveal'
     | '/api/study/session'
     | '/api/study/undo'
+    | '/api/collection/deck-presets/$presetId'
     | '/api/collection/decks/$deckId'
     | '/api/collection/note-types/$noteTypeId'
     | '/api/collection/notes/$noteId'
@@ -666,6 +728,9 @@ export interface FileRouteTypes {
     | '/api/admin/invitations/$invitationId/revoke'
     | '/api/admin/users/$userId/role'
     | '/api/admin/users/$userId/status'
+    | '/api/collection/deck-presets/$presetId/reschedule'
+    | '/api/collection/deck-presets/$presetId/reschedule-preview'
+    | '/api/collection/decks/$deckId/apply-preset'
     | '/api/study/cards/$cardId/info'
   fileRoutesById: FileRoutesById
 }
@@ -686,6 +751,7 @@ export interface RootRouteChildren {
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiCollectionBrowserRoute: typeof ApiCollectionBrowserRoute
   ApiCollectionCommandsRoute: typeof ApiCollectionCommandsRoute
+  ApiCollectionDeckPresetsRoute: typeof ApiCollectionDeckPresetsRouteWithChildren
   ApiCollectionDecksRoute: typeof ApiCollectionDecksRouteWithChildren
   ApiCollectionNoteTypesRoute: typeof ApiCollectionNoteTypesRouteWithChildren
   ApiCollectionNotesRoute: typeof ApiCollectionNotesRouteWithChildren
@@ -905,6 +971,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCollectionCommandsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/collection/deck-presets': {
+      id: '/api/collection/deck-presets'
+      path: '/api/collection/deck-presets'
+      fullPath: '/api/collection/deck-presets'
+      preLoaderRoute: typeof ApiCollectionDeckPresetsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/collection/decks': {
       id: '/api/collection/decks'
       path: '/api/collection/decks'
@@ -1003,6 +1076,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiStudyUndoRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/collection/deck-presets/$presetId': {
+      id: '/api/collection/deck-presets/$presetId'
+      path: '/$presetId'
+      fullPath: '/api/collection/deck-presets/$presetId'
+      preLoaderRoute: typeof ApiCollectionDeckPresetsPresetIdRouteImport
+      parentRoute: typeof ApiCollectionDeckPresetsRoute
+    }
     '/api/collection/decks/$deckId': {
       id: '/api/collection/decks/$deckId'
       path: '/$deckId'
@@ -1065,6 +1145,27 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/admin/users/$userId/status'
       preLoaderRoute: typeof ApiAdminUsersUserIdStatusRouteImport
       parentRoute: typeof ApiAdminUsersRoute
+    }
+    '/api/collection/deck-presets/$presetId/reschedule': {
+      id: '/api/collection/deck-presets/$presetId/reschedule'
+      path: '/reschedule'
+      fullPath: '/api/collection/deck-presets/$presetId/reschedule'
+      preLoaderRoute: typeof ApiCollectionDeckPresetsPresetIdRescheduleRouteImport
+      parentRoute: typeof ApiCollectionDeckPresetsPresetIdRoute
+    }
+    '/api/collection/deck-presets/$presetId/reschedule-preview': {
+      id: '/api/collection/deck-presets/$presetId/reschedule-preview'
+      path: '/reschedule-preview'
+      fullPath: '/api/collection/deck-presets/$presetId/reschedule-preview'
+      preLoaderRoute: typeof ApiCollectionDeckPresetsPresetIdReschedulePreviewRouteImport
+      parentRoute: typeof ApiCollectionDeckPresetsPresetIdRoute
+    }
+    '/api/collection/decks/$deckId/apply-preset': {
+      id: '/api/collection/decks/$deckId/apply-preset'
+      path: '/apply-preset'
+      fullPath: '/api/collection/decks/$deckId/apply-preset'
+      preLoaderRoute: typeof ApiCollectionDecksDeckIdApplyPresetRouteImport
+      parentRoute: typeof ApiCollectionDecksDeckIdRoute
     }
     '/api/study/cards/$cardId/info': {
       id: '/api/study/cards/$cardId/info'
@@ -1162,12 +1263,60 @@ const ApiAdminUsersRouteWithChildren = ApiAdminUsersRoute._addFileChildren(
   ApiAdminUsersRouteChildren,
 )
 
+interface ApiCollectionDeckPresetsPresetIdRouteChildren {
+  ApiCollectionDeckPresetsPresetIdRescheduleRoute: typeof ApiCollectionDeckPresetsPresetIdRescheduleRoute
+  ApiCollectionDeckPresetsPresetIdReschedulePreviewRoute: typeof ApiCollectionDeckPresetsPresetIdReschedulePreviewRoute
+}
+
+const ApiCollectionDeckPresetsPresetIdRouteChildren: ApiCollectionDeckPresetsPresetIdRouteChildren =
+  {
+    ApiCollectionDeckPresetsPresetIdRescheduleRoute:
+      ApiCollectionDeckPresetsPresetIdRescheduleRoute,
+    ApiCollectionDeckPresetsPresetIdReschedulePreviewRoute:
+      ApiCollectionDeckPresetsPresetIdReschedulePreviewRoute,
+  }
+
+const ApiCollectionDeckPresetsPresetIdRouteWithChildren =
+  ApiCollectionDeckPresetsPresetIdRoute._addFileChildren(
+    ApiCollectionDeckPresetsPresetIdRouteChildren,
+  )
+
+interface ApiCollectionDeckPresetsRouteChildren {
+  ApiCollectionDeckPresetsPresetIdRoute: typeof ApiCollectionDeckPresetsPresetIdRouteWithChildren
+}
+
+const ApiCollectionDeckPresetsRouteChildren: ApiCollectionDeckPresetsRouteChildren =
+  {
+    ApiCollectionDeckPresetsPresetIdRoute:
+      ApiCollectionDeckPresetsPresetIdRouteWithChildren,
+  }
+
+const ApiCollectionDeckPresetsRouteWithChildren =
+  ApiCollectionDeckPresetsRoute._addFileChildren(
+    ApiCollectionDeckPresetsRouteChildren,
+  )
+
+interface ApiCollectionDecksDeckIdRouteChildren {
+  ApiCollectionDecksDeckIdApplyPresetRoute: typeof ApiCollectionDecksDeckIdApplyPresetRoute
+}
+
+const ApiCollectionDecksDeckIdRouteChildren: ApiCollectionDecksDeckIdRouteChildren =
+  {
+    ApiCollectionDecksDeckIdApplyPresetRoute:
+      ApiCollectionDecksDeckIdApplyPresetRoute,
+  }
+
+const ApiCollectionDecksDeckIdRouteWithChildren =
+  ApiCollectionDecksDeckIdRoute._addFileChildren(
+    ApiCollectionDecksDeckIdRouteChildren,
+  )
+
 interface ApiCollectionDecksRouteChildren {
-  ApiCollectionDecksDeckIdRoute: typeof ApiCollectionDecksDeckIdRoute
+  ApiCollectionDecksDeckIdRoute: typeof ApiCollectionDecksDeckIdRouteWithChildren
 }
 
 const ApiCollectionDecksRouteChildren: ApiCollectionDecksRouteChildren = {
-  ApiCollectionDecksDeckIdRoute: ApiCollectionDecksDeckIdRoute,
+  ApiCollectionDecksDeckIdRoute: ApiCollectionDecksDeckIdRouteWithChildren,
 }
 
 const ApiCollectionDecksRouteWithChildren =
@@ -1231,6 +1380,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiCollectionBrowserRoute: ApiCollectionBrowserRoute,
   ApiCollectionCommandsRoute: ApiCollectionCommandsRoute,
+  ApiCollectionDeckPresetsRoute: ApiCollectionDeckPresetsRouteWithChildren,
   ApiCollectionDecksRoute: ApiCollectionDecksRouteWithChildren,
   ApiCollectionNoteTypesRoute: ApiCollectionNoteTypesRouteWithChildren,
   ApiCollectionNotesRoute: ApiCollectionNotesRouteWithChildren,

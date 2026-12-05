@@ -59,6 +59,13 @@ export {
   summarizeDailyUsageFromReviews,
 } from "./queue";
 export {
+  type BulkRescheduleCardChange,
+  type BulkReschedulePlan,
+  type PlanBulkRescheduleInput,
+  planBulkReschedule,
+  type RescheduleReviewHistoryEntry,
+} from "./reschedule";
+export {
   addStudyDays,
   compareStudyDays,
   diffStudyDays,

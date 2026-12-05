@@ -1,7 +1,14 @@
-import { type CleanupPreferences, DEFAULT_CLEANUP_PREFERENCES } from "@openstudy/domain";
+import {
+  type CleanupPreferences,
+  type CollectionPreferences,
+  DEFAULT_CLEANUP_PREFERENCES,
+  DEFAULT_DAY_ROLLOVER_HOUR,
+  DEFAULT_TIMEZONE,
+} from "@openstudy/domain";
 import {
   BluetoothKeepAwakeSwitch,
   CleanupSettingsCard,
+  StudyDaySettingsCard,
   ThemeSwitcher,
   useTheme,
 } from "@openstudy/ui";
@@ -20,11 +27,24 @@ function SettingsPage() {
   const { session, metadata, initialOverview } = AppRoute.useLoaderData();
   const { overview, setOverview } = useCollection();
   const { preference, resolvedTheme } = useTheme();
+  const [savingStudyDay, setSavingStudyDay] = useState(false);
+  const [studyDayStatus, setStudyDayStatus] = useState<string | null>(null);
+  const [studyDayError, setStudyDayError] = useState<string | null>(null);
   const [savingCleanup, setSavingCleanup] = useState(false);
   const [cleanupStatus, setCleanupStatus] = useState<string | null>(null);
   const [cleanupError, setCleanupError] = useState<string | null>(null);
 
-  const activeCollection = (overview ?? initialOverview)?.collection;
+  const activeOverview = overview ?? initialOverview;
+  const activeCollection = activeOverview?.collection;
+  const studyDayPrefs: CollectionPreferences = activeCollection
+    ? {
+        timezone: activeCollection.timezone,
+        dayRolloverHour: activeCollection.dayRolloverHour,
+      }
+    : {
+        timezone: DEFAULT_TIMEZONE,
+        dayRolloverHour: DEFAULT_DAY_ROLLOVER_HOUR,
+      };
   const cleanupPrefs: CleanupPreferences = activeCollection
     ? {
         trashRetentionDays: activeCollection.trashRetentionDays,
@@ -33,6 +53,46 @@ function SettingsPage() {
         unusedMediaGraceHours: activeCollection.unusedMediaGraceHours,
       }
     : DEFAULT_CLEANUP_PREFERENCES;
+
+  const handleSaveStudyDay = useCallback(
+    async (next: CollectionPreferences) => {
+      setSavingStudyDay(true);
+      setStudyDayStatus(null);
+      setStudyDayError(null);
+      try {
+        const response = await fetch("/api/collection/preferences", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            ...next,
+            baseRevision: activeCollection?.revision,
+            operationId: createOperationId(),
+          }),
+        });
+        const body = (await response.json().catch(() => null)) as {
+          overview?: CollectionOverviewData;
+          error?: string;
+        } | null;
+        if (!response.ok) {
+          throw new Error(body?.error ?? "Could not save Study Day settings.");
+        }
+        if (body?.overview) {
+          setOverview(body.overview);
+        }
+        setStudyDayStatus(
+          `Study Day settings saved (${next.timezone}, rollover at ${String(next.dayRolloverHour).padStart(2, "0")}:00).`,
+        );
+      } catch (error) {
+        setStudyDayError(
+          error instanceof Error ? error.message : "Could not save Study Day settings.",
+        );
+      } finally {
+        setSavingStudyDay(false);
+      }
+    },
+    [activeCollection?.revision, setOverview],
+  );
 
   const handleSaveCleanup = useCallback(
     async (next: CleanupPreferences) => {
@@ -99,6 +159,15 @@ function SettingsPage() {
         </div>
         <ThemeSwitcher />
       </section>
+
+      <StudyDaySettingsCard
+        preferences={studyDayPrefs}
+        currentStudyDay={activeOverview?.studyDay}
+        busy={savingStudyDay}
+        statusMessage={studyDayStatus}
+        errorMessage={studyDayError}
+        onSave={handleSaveStudyDay}
+      />
 
       <CleanupSettingsCard
         preferences={cleanupPrefs}

@@ -64,7 +64,10 @@ export function createCollectionDeck(
   let presetId = input.presetId;
   if (!presetId) {
     const overview = getCollectionOverview(database, resolved.collectionId);
-    presetId = overview?.defaultPresetId ?? "";
+    const parentDeck = input.parentDeckId
+      ? overview?.decks.find((deck) => deck.id === input.parentDeckId)
+      : undefined;
+    presetId = parentDeck?.presetId ?? overview?.defaultPresetId ?? "";
   }
 
   const deckId = input.id?.trim() || randomUUID();

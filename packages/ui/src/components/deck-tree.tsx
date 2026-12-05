@@ -1,8 +1,15 @@
-import { normalizeDeckSegment, wouldCreateDeckCycle } from "@openstudy/domain";
+import {
+  type DeckOverrides,
+  type DeckPreset,
+  normalizeDeckSegment,
+  type StudyDay,
+  wouldCreateDeckCycle,
+} from "@openstudy/domain";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/utils";
 import { type AppShellLinkProps, defaultAppShellRenderLink } from "./app-shell";
 import { Button } from "./button";
+import { DeckOverridesDialog } from "./deck-overrides-dialog";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -27,11 +34,15 @@ export interface DeckTreeItem {
   readonly depth: number;
   readonly hasChildren: boolean;
   readonly isDefault?: boolean;
+  readonly presetId?: string;
+  readonly overrides?: DeckOverrides;
   readonly counts: DeckTreeItemCounts;
 }
 
 export interface DeckTreeProps {
   readonly decks: readonly DeckTreeItem[];
+  readonly presets?: readonly DeckPreset[];
+  readonly currentStudyDay?: StudyDay;
   readonly busy?: boolean;
   readonly errorMessage?: string | null;
   readonly statusMessage?: string | null;
@@ -50,6 +61,15 @@ export interface DeckTreeProps {
     readonly deckId: string;
     readonly parentDeckId: string | null;
   }) => Promise<void> | void;
+  readonly onUpdateDeckOverrides?: (input: {
+    readonly deckId: string;
+    readonly presetId: string;
+    readonly overrides: DeckOverrides;
+  }) => Promise<void> | void;
+  readonly onApplyPresetToSubdecks?: (input: {
+    readonly deckId: string;
+    readonly presetId: string;
+  }) => Promise<void> | void;
   readonly onTrashDeck?: (input: { readonly deckId: string }) => Promise<void> | void;
   readonly renderLink?: (props: AppShellLinkProps) => ReactNode;
 }
@@ -65,6 +85,8 @@ const TOP_LEVEL_VALUE = "__top_level__";
 
 export function DeckTree({
   decks,
+  presets,
+  currentStudyDay = "1970-01-01",
   busy = false,
   errorMessage,
   statusMessage,
@@ -74,11 +96,14 @@ export function DeckTree({
   onCreateDeck,
   onRenameDeck,
   onMoveDeck,
+  onUpdateDeckOverrides,
+  onApplyPresetToSubdecks,
   onTrashDeck,
   renderLink = defaultAppShellRenderLink,
 }: DeckTreeProps) {
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [openMenuDeckId, setOpenMenuDeckId] = useState<string | null>(null);
+  const [overridesDeckId, setOverridesDeckId] = useState<string | null>(null);
   const [modal, setModal] = useState<DeckModalState>({ kind: "closed" });
   const [nameInput, setNameInput] = useState("");
   const [parentSelectValue, setParentSelectValue] = useState<string>(TOP_LEVEL_VALUE);
@@ -314,6 +339,29 @@ export function DeckTree({
     );
   }, [modal, decks, decksById]);
 
+  const activeOverridesDeck = useMemo(() => {
+    if (!overridesDeckId) {
+      return null;
+    }
+    return decksById.get(overridesDeckId) ?? null;
+  }, [overridesDeckId, decksById]);
+
+  const activeOverridesDescendantCount = useMemo(() => {
+    if (!activeOverridesDeck) {
+      return 0;
+    }
+    let count = 0;
+    for (const candidate of decks) {
+      if (candidate.id === activeOverridesDeck.id) {
+        continue;
+      }
+      if (wouldCreateDeckCycle(activeOverridesDeck.id, candidate.id, decksById)) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [activeOverridesDeck, decks, decksById]);
+
   return (
     <section aria-labelledby="decks-heading" className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -544,6 +592,19 @@ export function DeckTree({
                           Move deck
                         </button>
                       ) : null}
+                      {onUpdateDeckOverrides && presets && presets.length > 0 ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenuDeckId(null);
+                            setOverridesDeckId(deck.id);
+                          }}
+                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          Preset &amp; overrides
+                        </button>
+                      ) : null}
                       {onTrashDeck && !deck.isDefault ? (
                         <>
                           <div className="my-1 border-t border-border" />
@@ -766,6 +827,27 @@ export function DeckTree({
             </form>
           </div>
         </div>
+      ) : null}
+
+      {onUpdateDeckOverrides && presets && presets.length > 0 && activeOverridesDeck ? (
+        <DeckOverridesDialog
+          key={activeOverridesDeck.id}
+          open
+          deck={{
+            id: activeOverridesDeck.id,
+            name: activeOverridesDeck.name,
+            path: activeOverridesDeck.path,
+            presetId: activeOverridesDeck.presetId ?? presets[0]?.id ?? "",
+            overrides: activeOverridesDeck.overrides,
+            hasChildren: activeOverridesDeck.hasChildren,
+          }}
+          descendantCount={activeOverridesDescendantCount}
+          presets={presets}
+          currentStudyDay={currentStudyDay}
+          onClose={() => setOverridesDeckId(null)}
+          onSave={onUpdateDeckOverrides}
+          onApplyPresetToSubdecks={onApplyPresetToSubdecks}
+        />
       ) : null}
     </section>
   );

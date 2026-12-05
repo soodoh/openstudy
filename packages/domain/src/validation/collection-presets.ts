@@ -8,6 +8,7 @@ import type {
   LeechAction,
   NewCardMix,
   NewSortOrder,
+  RescheduleMode,
   ReviewSortOrder,
 } from "../models";
 import {
@@ -28,8 +29,11 @@ const VALID_REVIEW_SORT_ORDERS = new Set<ReviewSortOrder>([
   "due_then_random",
   "due_then_descending_retrievability",
   "due_then_ascending_retrievability",
+  "ascending_intervals",
+  "descending_intervals",
   "random",
 ]);
+const VALID_RESCHEDULE_MODES = new Set<RescheduleMode>(["memory_state", "replay_history"]);
 const VALID_LEECH_ACTIONS = new Set<LeechAction>(["suspend", "tag_only"]);
 const VALID_BROWSER_CARD_COLUMNS = new Set<string>(BROWSER_CARD_COLUMN_KEYS);
 const VALID_BROWSER_NOTE_COLUMNS = new Set<string>(BROWSER_NOTE_COLUMN_KEYS);
@@ -368,6 +372,7 @@ export const collectionPresetCommandValidators: CommandValidatorMap<
   | "deck_preset.create"
   | "deck_preset.update"
   | "deck_preset.delete"
+  | "deck_preset.reschedule_cards"
 > = {
   "collection.update_preferences"(payload, issues) {
     if (payload.timezone !== undefined && !isValidIanaTimezone(payload.timezone)) {
@@ -489,6 +494,18 @@ export const collectionPresetCommandValidators: CommandValidatorMap<
   "deck_preset.delete"(payload, issues) {
     if (!isValidEntityId(payload.id)) {
       issues.push({ path: "command.payload.id", message: "Invalid preset ID." });
+    }
+  },
+
+  "deck_preset.reschedule_cards"(payload, issues) {
+    if (!isValidEntityId(payload.presetId)) {
+      issues.push({ path: "command.payload.presetId", message: "Invalid presetId." });
+    }
+    if (!VALID_RESCHEDULE_MODES.has(payload.mode)) {
+      issues.push({
+        path: "command.payload.mode",
+        message: 'Must be "memory_state" or "replay_history".',
+      });
     }
   },
 };
