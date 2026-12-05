@@ -89,6 +89,17 @@ describe("sanitizeNoteFieldHtml", () => {
     expect(result).not.toContain("expression");
   });
 
+  test("preserves inline background layers with canonical Media Asset URLs only", () => {
+    const input = [
+      '<p style="background: url(openstudy-media://one) center/cover no-repeat, url(openstudy-media://two)">Layers</p>',
+      '<p style="background: url(openstudy-media://one), url(https://outside.invalid/pixel)">Mixed</p>',
+      "<p style=\"background-image: image-set('https://outside.invalid/pixel' 1x)\">External</p>",
+    ].join("");
+    expect(sanitizeNoteFieldHtml(input)).toBe(
+      '<p style="background: url(openstudy-media://one) center/cover no-repeat, url(openstudy-media://two)">Layers</p><p>Mixed</p><p>External</p>',
+    );
+  });
+
   test("handles malformed tags, HTML comments, and entity-encoded javascript: URLs safely", () => {
     const input = [
       "<!-- secret comment -->",

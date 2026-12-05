@@ -2,6 +2,7 @@ export { readAnkiArchive } from "./archive-reader";
 export * from "./content-import";
 export { listAnkiImportArchiveFindings } from "./import-diagnostics";
 export type * from "./import-report";
+export { createAnkiMediaMapper } from "./media-import";
 export * from "./types";
 
 export const ANKI_ARCHIVE_EXTENSIONS = [".apkg", ".colpkg"] as const;

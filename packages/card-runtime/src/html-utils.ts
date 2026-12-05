@@ -64,6 +64,8 @@ export interface ParsedHtmlAttribute {
   readonly name: string;
   readonly value: string;
   readonly hasValue: boolean;
+  readonly valueStart: number;
+  readonly valueEnd: number;
 }
 
 export function findHtmlTagEnd(html: string, startIndex: number): number {
@@ -115,6 +117,7 @@ export function parseHtmlTagAttributes(rawAttrs: string): ParsedHtmlAttribute[] 
       while (i < len && /\s/.test(rawAttrs[i] ?? "")) {
         i += 1;
       }
+      const valueStart = i;
       let value = "";
       if (i < len && (rawAttrs[i] === '"' || rawAttrs[i] === "'")) {
         const quote = rawAttrs[i];
@@ -134,9 +137,9 @@ export function parseHtmlTagAttributes(rawAttrs: string): ParsedHtmlAttribute[] 
         }
         value = rawAttrs.slice(valStart, i);
       }
-      attrs.push({ name, value, hasValue: true });
+      attrs.push({ name, value, hasValue: true, valueStart, valueEnd: i });
     } else {
-      attrs.push({ name, value: "", hasValue: false });
+      attrs.push({ name, value: "", hasValue: false, valueStart: i, valueEnd: i });
     }
   }
 

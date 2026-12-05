@@ -58,14 +58,11 @@ export async function stageCollectionAnkiImport(
     });
     const current = resolveUserCollectionId(database, userId);
     if (!current.ok) return current;
-    return stageAnkiImport(
-      database,
-      current.collectionId,
-      archive.decoded,
-      input.mode,
-      now ?? Date.now(),
-    );
+    return stageAnkiImport(database, current.collectionId, archive, input.mode, now ?? Date.now());
   } catch (error) {
+    if (error instanceof AnkiArchiveError && error.code === "MEDIA_FILENAME_COLLISION") {
+      return { ok: false, status: 422, error: error.message };
+    }
     if (error instanceof AnkiArchiveError)
       return {
         ok: false,

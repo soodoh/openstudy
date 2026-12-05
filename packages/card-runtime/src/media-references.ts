@@ -1,5 +1,10 @@
-import { isValidMediaAssetIdentifier, type NoteType } from "@openstudy/domain";
-import { decodeHtmlEntities, findHtmlTagEnd, parseHtmlTagAttributes } from "./html-utils";
+import { type CardTemplate, isValidMediaAssetIdentifier, type NoteType } from "@openstudy/domain";
+import {
+  decodeHtmlEntities,
+  escapeHtmlAttribute,
+  findHtmlTagEnd,
+  parseHtmlTagAttributes,
+} from "./html-utils";
 import type { AudioCue } from "./types";
 
 export const OPENSTUDY_MEDIA_SCHEME = "openstudy-media://";
@@ -7,7 +12,8 @@ export const OPENSTUDY_MEDIA_SCHEME = "openstudy-media://";
 const MEDIA_URI_EXACT_PATTERN = /^openstudy-media:\/\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/;
 const MEDIA_URI_GLOBAL_PATTERN = /openstudy-media:\/\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/g;
 const SOUND_TAG_PATTERN = /\[sound:([^\]]+)\]/gi;
-const CSS_URL_PATTERN = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]+))\s*\)/gi;
+const CSS_REFERENCE_PATTERN =
+  /\/\*[\s\S]*?(?:\*\/|$)|(?<![\w-])url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]+))\s*\)|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/gi;
 
 const HTML_MEDIA_ATTR_NAMES = new Set(["src", "data", "poster"]);
 
@@ -65,136 +71,142 @@ function createIdCollector(): {
   };
 }
 
-function stripCssComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, "");
+type MediaReferenceResolver = (reference: string) => string | null | undefined;
+
+function rewriteSoundReferences(text: string, resolve: MediaReferenceResolver): string {
+  return text.replace(SOUND_TAG_PATTERN, (full, raw: string) => {
+    const resolved = resolve(decodeHtmlEntities(raw).trim());
+    return resolved == null ? full : `[sound:${resolved}]`;
+  });
 }
 
-function collectSoundTagMediaIds(
-  text: string,
-  collector: ReturnType<typeof createIdCollector>,
-): void {
-  if (!text?.toLowerCase().includes("[sound:")) {
-    return;
-  }
-  const regex = new RegExp(SOUND_TAG_PATTERN.source, "gi");
-  for (let match = regex.exec(text); match !== null; match = regex.exec(text)) {
-    const inner = decodeHtmlEntities(match[1] ?? "").trim();
-    collector.addFromUri(inner);
-  }
+/** Visits CSS url(...) references, but not comments or CSS string literals. */
+export function rewriteMediaReferencesInCss(css: string, resolve: MediaReferenceResolver): string {
+  return css.replace(CSS_REFERENCE_PATTERN, (full, double, single, bare) => {
+    const raw: string | undefined = double ?? single ?? bare;
+    if (raw === undefined) return full;
+    const resolved = resolve(raw.trim());
+    if (resolved == null) return full;
+    return `url("${resolved.replace(/["\\\n\r\f]/g, (char) => `\\${char.charCodeAt(0).toString(16)} `)}")`;
+  });
 }
 
-function collectCssUrlMediaIds(css: string, collector: ReturnType<typeof createIdCollector>): void {
-  if (!css?.includes(OPENSTUDY_MEDIA_SCHEME)) {
-    return;
-  }
-  const cleaned = stripCssComments(css);
-  const regex = new RegExp(CSS_URL_PATTERN.source, "gi");
-  for (let match = regex.exec(cleaned); match !== null; match = regex.exec(cleaned)) {
-    const rawUrl = (match[1] ?? match[2] ?? match[3] ?? "").trim();
-    collector.addFromUri(rawUrl);
-  }
+export function isSafeInlineMediaStyleValue(value: string): boolean {
+  const otherTokens = value.replace(CSS_REFERENCE_PATTERN, (full, double, single, bare) => {
+    const raw: string | undefined = double ?? single ?? bare;
+    return raw !== undefined && parseMediaAssetUri(raw) ? " " : full;
+  });
+  // Allow positions, sizes and other shorthand tokens, but no additional CSS functions.
+  return otherTokens !== value && /^[a-z\d\s.,#%/+-]*$/i.test(otherTokens);
 }
 
 export function extractMediaAssetIdsFromCss(css: string): string[] {
+  if (!css?.includes(OPENSTUDY_MEDIA_SCHEME)) return [];
   const collector = createIdCollector();
-  collectCssUrlMediaIds(css, collector);
+  rewriteMediaReferencesInCss(css, (uri) => {
+    collector.addFromUri(uri);
+    return undefined;
+  });
   return collector.values();
 }
 
-function parseAttributesForMedia(
+function rewriteAttributeReferences(
   rawAttrs: string,
-  collector: ReturnType<typeof createIdCollector>,
-): void {
+  resolve: MediaReferenceResolver,
+  inspectScript?: (script: string) => void,
+): string {
+  let result = "";
+  let cursor = 0;
   for (const attr of parseHtmlTagAttributes(rawAttrs)) {
-    if (!attr.hasValue || !attr.value) {
-      continue;
-    }
-
-    const decoded = decodeHtmlEntities(attr.value).trim();
-    if (HTML_MEDIA_ATTR_NAMES.has(attr.name)) {
-      collector.addFromUri(decoded);
-    } else if (attr.name === "style") {
-      collectCssUrlMediaIds(decoded, collector);
-    }
+    if (!attr.hasValue || !attr.value) continue;
+    const decoded = decodeHtmlEntities(attr.value);
+    if (attr.name.startsWith("on")) inspectScript?.(decoded);
+    const resolved = HTML_MEDIA_ATTR_NAMES.has(attr.name)
+      ? resolve(decoded.trim())
+      : attr.name === "style"
+        ? rewriteMediaReferencesInCss(decoded, resolve)
+        : null;
+    if (resolved == null || resolved === decoded) continue;
+    result += `${rawAttrs.slice(cursor, attr.valueStart)}"${escapeHtmlAttribute(resolved)}"`;
+    cursor = attr.valueEnd;
   }
+  return result + rawAttrs.slice(cursor);
 }
 
-/**
- * Extracts `openstudy-media://<mediaAssetId>` references from HTML (`src`, `data`, `poster`
- * attributes, inline `style` / `<style>` CSS `url(...)`, and `[sound:openstudy-media://...]`),
- * ignoring HTML comments and plain body text mentions (ADR-0011).
- */
-export function extractMediaAssetIdsFromHtml(html: string): string[] {
-  if (!html) {
-    return [];
-  }
-
-  const collector = createIdCollector();
+/** Visits HTML media attributes, CSS URLs and audio cues, preserving comments and script bodies. */
+export function rewriteMediaReferencesInHtml(
+  html: string,
+  resolve: MediaReferenceResolver,
+  inspectScript?: (script: string) => void,
+): string {
+  const parts: string[] = [];
+  const tagStart = /<(?=[!?]|\/?[a-z])/gi;
   let i = 0;
-  const len = html.length;
-
-  while (i < len) {
-    const lt = html.indexOf("<", i);
-    if (lt === -1) {
-      collectSoundTagMediaIds(html.slice(i), collector);
+  while (i < html.length) {
+    tagStart.lastIndex = i;
+    const lt = tagStart.exec(html)?.index;
+    if (lt === undefined) {
+      parts.push(rewriteSoundReferences(html.slice(i), resolve));
       break;
     }
-
-    if (lt > i) {
-      collectSoundTagMediaIds(html.slice(i, lt), collector);
-    }
-
-    // Skip HTML comments
+    parts.push(rewriteSoundReferences(html.slice(i, lt), resolve));
     if (html.startsWith("<!--", lt)) {
-      const endComment = html.indexOf("-->", lt + 4);
-      i = endComment === -1 ? len : endComment + 3;
+      const end = html.indexOf("-->", lt + 4);
+      i = end === -1 ? html.length : end + 3;
+      parts.push(html.slice(lt, i));
       continue;
     }
-
-    // Skip declarations / processing instructions
-    if (html[lt + 1] === "!" || html[lt + 1] === "?") {
-      const gt = html.indexOf(">", lt + 2);
-      i = gt === -1 ? len : gt + 1;
-      continue;
-    }
-
     const gt = findHtmlTagEnd(html, lt + 1);
     if (gt === -1) {
-      collectSoundTagMediaIds(html.slice(lt), collector);
+      parts.push(rewriteSoundReferences(html.slice(lt), resolve));
       break;
     }
 
-    const inside = html.slice(lt + 1, gt).trim();
     i = gt + 1;
-
-    if (!inside || inside.startsWith("/")) {
+    const openMatch = /^([a-zA-Z][a-zA-Z0-9-]*)([\s\S]*)$/.exec(html.slice(lt + 1, gt));
+    const name = openMatch?.[1];
+    if (!name) {
+      parts.push(html.slice(lt, i));
       continue;
     }
+    const tagName = name.toLowerCase();
+    const rest = openMatch[2] ?? "";
+    const selfClosing = rest.trimEnd().endsWith("/");
+    const attrEnd = selfClosing ? rest.trimEnd().length - 1 : rest.length;
+    parts.push(
+      `<${name}${rewriteAttributeReferences(rest.slice(0, attrEnd), resolve, inspectScript)}${rest.slice(attrEnd)}>`,
+    );
 
-    const openMatch = /^([a-zA-Z][a-zA-Z0-9-]*)([\s\S]*)$/.exec(inside);
-    if (!openMatch) {
-      continue;
-    }
-
-    const tagName = (openMatch[1] ?? "").toLowerCase();
-    const rawRest = openMatch[2] ?? "";
-    const selfClosing = rawRest.trimEnd().endsWith("/");
-    const attrSource = selfClosing ? rawRest.trimEnd().slice(0, -1) : rawRest;
-
-    if (attrSource) {
-      parseAttributesForMedia(attrSource, collector);
-    }
-
-    if (tagName === "style" && !selfClosing) {
-      const closePattern = /<\/\s*style\b[^>]*>/i;
-      const remaining = html.slice(i);
-      const closeMatch = closePattern.exec(remaining);
-      const cssBody = closeMatch ? remaining.slice(0, closeMatch.index) : remaining;
-      collectCssUrlMediaIds(cssBody, collector);
-      i = closeMatch ? i + closeMatch.index + closeMatch[0].length : len;
+    if (tagName === "style" || tagName === "script") {
+      // In HTML, even a slash on an opening raw-text tag does not close it.
+      const close =
+        tagName === "style"
+          ? /<\/style(?:\s[^>]*|\/[^>]*)?>/gi
+          : /<\/script(?:\s[^>]*|\/[^>]*)?>/gi;
+      close.lastIndex = i;
+      const match = close.exec(html);
+      const body = html.slice(i, match?.index ?? html.length);
+      if (tagName === "style") {
+        parts.push(rewriteMediaReferencesInCss(body, resolve));
+      } else {
+        inspectScript?.(body);
+        parts.push(body);
+      }
+      if (match) parts.push(match[0]);
+      i = match ? close.lastIndex : html.length;
     }
   }
+  return parts.join("");
+}
 
+/** Extracts canonical references from HTML media attributes, CSS URLs and audio cues (ADR-0011). */
+export function extractMediaAssetIdsFromHtml(html: string): string[] {
+  if (!html?.includes(OPENSTUDY_MEDIA_SCHEME) && !html?.includes("&#")) return [];
+  const collector = createIdCollector();
+  rewriteMediaReferencesInHtml(html, (uri) => {
+    collector.addFromUri(uri);
+    return undefined;
+  });
   return collector.values();
 }
 
@@ -276,7 +288,10 @@ export function extractMediaAssetIdsFromNote(
         collector.add(id);
       }
     } else if (kind === "plain_text") {
-      collectSoundTagMediaIds(value, collector);
+      rewriteSoundReferences(value, (uri) => {
+        collector.addFromUri(uri);
+        return undefined;
+      });
     } else {
       for (const id of extractMediaAssetIdsFromHtml(value)) {
         collector.add(id);
@@ -287,9 +302,12 @@ export function extractMediaAssetIdsFromNote(
   return collector.values();
 }
 
-export function extractMediaAssetIdsFromNoteType(
-  noteType: Pick<NoteType, "css" | "cardTemplates">,
-): string[] {
+interface NoteTypeMedia {
+  readonly css: string;
+  readonly cardTemplates: readonly Pick<CardTemplate, "frontTemplate" | "backTemplate">[];
+}
+
+export function extractMediaAssetIdsFromNoteType(noteType: NoteTypeMedia): string[] {
   const collector = createIdCollector();
 
   for (const id of extractMediaAssetIdsFromCss(noteType.css)) {
@@ -312,7 +330,7 @@ export interface ExtractMediaAssetIdsInput {
   readonly htmlSnippets?: readonly string[];
   readonly cssSnippets?: readonly string[];
   readonly imageOcclusionPayloads?: readonly ImageOcclusionMediaPayload[];
-  readonly noteType?: Pick<NoteType, "css" | "cardTemplates">;
+  readonly noteType?: NoteTypeMedia;
   readonly note?: {
     readonly noteType: Pick<NoteType, "fields">;
     readonly fields: Readonly<Record<string, string>>;

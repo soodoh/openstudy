@@ -12,6 +12,7 @@ import {
   parseMediaAssetUri,
   rewriteAudioCues,
   rewriteMediaAssetUris,
+  rewriteMediaReferencesInHtml,
 } from "./media-references";
 
 describe("media reference URI formatting and parsing", () => {
@@ -204,6 +205,46 @@ describe("extractMediaAssetIds across Note, NoteType, and unified inputs", () =>
       "extra-1",
     ]);
   });
+});
+
+test("rewrites supported markup without editing script text, comments, or other attributes", () => {
+  const script = `<script>const markup = '<img src="caf&#233;.png"> [sound:clip.wav]';</script>`;
+  const comment = '<!-- <img src="café.png"> -->';
+  const input = [
+    script,
+    comment,
+    `1 < 2 <img alt='caf&#233;.png' SRC='caf&#233;.png'>`,
+    `<object data=café.png></object>`,
+    `<video poster="café.png"><source src="movie.webm"></video>`,
+    `<div style="color: red; background-image: url(&quot;café.png&quot;)"></div>`,
+    `[sound: clip.wav]`,
+    `<style>/* url(café.png) */ .icon { background-image: url(café.png) }</style>`,
+  ].join("\n");
+  const visited: string[] = [];
+  const rewritten = rewriteMediaReferencesInHtml(input, (url) => {
+    visited.push(url);
+    return url === "café.png" ? "openstudy-media://image" : undefined;
+  });
+  expect(visited).toEqual([
+    "café.png",
+    "café.png",
+    "café.png",
+    "movie.webm",
+    "café.png",
+    "clip.wav",
+    "café.png",
+  ]);
+  expect(rewritten).toContain(script);
+  expect(rewritten).toContain(comment);
+  expect(rewritten).toContain(`alt='caf&#233;.png' SRC="openstudy-media://image"`);
+  expect(rewritten).toContain(`<object data="openstudy-media://image">`);
+  expect(rewritten).toContain(`<video poster="openstudy-media://image">`);
+  expect(rewritten).toContain(`<source src="movie.webm">`);
+  expect(rewritten).toContain(`background-image: url(&quot;openstudy-media://image&quot;)`);
+  expect(rewritten).toContain(
+    `/* url(café.png) */ .icon { background-image: url("openstudy-media://image") }`,
+  );
+  expect(extractMediaAssetIdsFromHtml(rewritten)).toEqual(["image"]);
 });
 
 describe("rewriteMediaAssetUris and rewriteAudioCues", () => {

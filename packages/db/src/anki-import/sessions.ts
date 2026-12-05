@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
 import type {
-  AnkiDecodedArchive,
   AnkiImportMode,
   AnkiImportPreflight,
   AnkiImportReport,
+  StagedAnkiArchive,
 } from "@openstudy/anki-interop";
 import { DOMAIN_COMMAND_SCHEMA_VERSION } from "@openstudy/domain";
 import { and, eq, lte } from "drizzle-orm";
@@ -21,6 +22,8 @@ import {
   cards,
   collections,
 } from "../schema";
+import { markImportedStaticMediaAssets } from "./media";
+import { promoteAnkiMediaAsset, removeStagedAnkiMedia, stageAnkiMedia } from "./media-storage";
 import { type AnkiImportPlan, importHash, planAnkiImport } from "./plan";
 
 const IMPORT_TTL_MS = 30 * 60 * 1000;
@@ -65,41 +68,59 @@ function collectionImportContext(
 export function stageAnkiImport(
   connection: OpenStudyDatabase,
   collectionId: string,
-  archive: AnkiDecodedArchive,
+  archive: StagedAnkiArchive,
   mode: AnkiImportMode,
   now: number,
 ): ImportResult<AnkiImportPreflight> {
-  return connection.sqlite
-    .transaction((): ImportResult<AnkiImportPreflight> => {
-      const context = collectionImportContext(connection, collectionId, now);
-      if (!context) return COLLECTION_NOT_FOUND;
-      const plan = planAnkiImport(connection, collectionId, archive, mode, now);
-      const planJson = JSON.stringify(plan);
-      if (Buffer.byteLength(planJson) > MAX_STAGED_PLAN_BYTES) {
-        return {
-          ok: false,
-          status: 413,
-          error: "The preflight is too large to stage. Split the archive and try again.",
-        };
-      }
-      const sessionId = randomUUID();
-      const expiresAt = now + IMPORT_TTL_MS;
-      // Keep only the latest preflight per Collection, even across browser tabs.
-      connection.db
-        .delete(ankiImportSessions)
-        .where(eq(ankiImportSessions.collectionId, collectionId))
-        .run();
-      connection.db
-        .insert(ankiImportSessions)
-        .values({ collectionId, id: sessionId, ...context, expiresAt, planJson })
-        .run();
-      return { ok: true, data: { sessionId, expiresAt, report: plan.report } };
-    })
-    .immediate();
+  const sessionId = randomUUID();
+  const { mediaDir } = connection.paths;
+  try {
+    return connection.sqlite
+      .transaction((): ImportResult<AnkiImportPreflight> => {
+        const context = collectionImportContext(connection, collectionId, now);
+        if (!context) return COLLECTION_NOT_FOUND;
+        const plan = planAnkiImport(connection, collectionId, archive, mode, now);
+        const planJson = JSON.stringify(plan);
+        if (Buffer.byteLength(planJson) > MAX_STAGED_PLAN_BYTES) {
+          return {
+            ok: false,
+            status: 413,
+            error: "The preflight is too large to stage. Split the archive and try again.",
+          };
+        }
+        stageAnkiMedia(mediaDir, sessionId, archive, plan.media?.newAssets ?? []);
+        const expiresAt = now + IMPORT_TTL_MS;
+        // Keep only the latest preflight per Collection, even across browser tabs.
+        const previous = connection.db
+          .delete(ankiImportSessions)
+          .where(eq(ankiImportSessions.collectionId, collectionId))
+          .returning({ id: ankiImportSessions.id })
+          .all();
+        connection.db
+          .insert(ankiImportSessions)
+          .values({ collectionId, id: sessionId, ...context, expiresAt, planJson })
+          .run();
+        for (const { id } of previous) removeStagedAnkiMedia(mediaDir, id);
+        return { ok: true, data: { sessionId, expiresAt, report: plan.report } };
+      })
+      .immediate();
+  } catch (error) {
+    removeStagedAnkiMedia(mediaDir, sessionId);
+    throw error;
+  }
 }
 
 export function cleanupExpiredAnkiImports(connection: OpenStudyDatabase, now: number): void {
-  connection.db.delete(ankiImportSessions).where(lte(ankiImportSessions.expiresAt, now)).run();
+  connection.sqlite
+    .transaction(() => {
+      const expired = connection.db
+        .delete(ankiImportSessions)
+        .where(lte(ankiImportSessions.expiresAt, now))
+        .returning({ id: ankiImportSessions.id })
+        .all();
+      for (const { id } of expired) removeStagedAnkiMedia(connection.paths.mediaDir, id);
+    })
+    .immediate();
 }
 
 export function cancelAnkiImport(
@@ -107,7 +128,16 @@ export function cancelAnkiImport(
   collectionId: string,
   sessionId: string,
 ): void {
-  connection.db.delete(ankiImportSessions).where(sessionScope(collectionId, sessionId)).run();
+  connection.sqlite
+    .transaction(() => {
+      const cancelled = connection.db
+        .delete(ankiImportSessions)
+        .where(sessionScope(collectionId, sessionId))
+        .returning({ id: ankiImportSessions.id })
+        .get();
+      if (cancelled) removeStagedAnkiMedia(connection.paths.mediaDir, cancelled.id);
+    })
+    .immediate();
 }
 
 function sessionScope(collectionId: string, sessionId: string) {
@@ -180,40 +210,75 @@ export function confirmAnkiImport(
   actorUserId: string,
   now: number,
 ): ImportResult<AnkiImportReport> {
-  return connection.sqlite
-    .transaction((): ImportResult<AnkiImportReport> => {
-      const scope = sessionScope(collectionId, sessionId);
-      const session = connection.db.select().from(ankiImportSessions).where(scope).get();
-      if (!session || session.expiresAt <= now) return SESSION_NOT_FOUND;
-      const context = collectionImportContext(connection, collectionId, now, actorUserId);
-      if (!context) return COLLECTION_NOT_FOUND;
-      if (context.revision !== session.revision || context.studyDay !== session.studyDay) {
-        return {
-          ok: false,
-          status: 409,
-          error: "The Collection or Study Day changed. Refresh preflight before confirming.",
-        };
-      }
-      const plan = JSON.parse(session.planJson) as AnkiImportPlan;
-      let revision = context.revision;
-      for (const [index, command] of plan.commands.entries()) {
-        const result = executeCollectionCommand(
+  const { mediaDir } = connection.paths;
+  const promotedPaths: string[] = [];
+  let discardOnFailure = false;
+  let committed = false;
+  try {
+    const result = connection.sqlite
+      .transaction((): ImportResult<AnkiImportReport> => {
+        const scope = sessionScope(collectionId, sessionId);
+        const session = connection.db.select().from(ankiImportSessions).where(scope).get();
+        if (!session) return SESSION_NOT_FOUND;
+        const context = collectionImportContext(connection, collectionId, now, actorUserId);
+        if (!context) return COLLECTION_NOT_FOUND;
+        discardOnFailure = true;
+        if (session.expiresAt <= now) return SESSION_NOT_FOUND;
+        if (context.revision !== session.revision || context.studyDay !== session.studyDay) {
+          return {
+            ok: false,
+            status: 409,
+            error: "The Collection or Study Day changed. Refresh preflight before confirming.",
+          };
+        }
+        const plan = JSON.parse(session.planJson) as AnkiImportPlan;
+        const newAssets = plan.media?.newAssets ?? [];
+        discardOnFailure = newAssets.length > 0;
+        const commands = [
+          ...newAssets.map(({ payload }) => ({ type: "media_asset.create" as const, payload })),
+          ...plan.commands,
+        ];
+        let revision = context.revision;
+        for (const [index, command] of commands.entries()) {
+          if (index < newAssets.length && command.type === "media_asset.create") {
+            promotedPaths.push(
+              promoteAnkiMediaAsset(mediaDir, collectionId, session.id, command.payload.id),
+            );
+          }
+          const result = executeCollectionCommand(
+            connection,
+            {
+              schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+              operationId: `anki:${session.id}:${index}`,
+              collectionId,
+              baseRevision: revision,
+              command,
+            },
+            { actorUserId, now },
+          );
+          if (!result.ok) throw new Error(`Could not apply import command: ${result.code}`);
+          revision = result.receipt.resultingRevision;
+        }
+        markImportedStaticMediaAssets(
           connection,
-          {
-            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-            operationId: `anki:${session.id}:${index}`,
-            collectionId,
-            baseRevision: revision,
-            command,
-          },
-          { actorUserId, now },
+          collectionId,
+          plan.media?.markStaticAssetIds ?? [],
         );
-        if (!result.ok) throw new Error(`Could not apply import command: ${result.code}`);
-        revision = result.receipt.resultingRevision;
+        persistImportProvenance(connection, collectionId, plan);
+        removeStagedAnkiMedia(mediaDir, session.id);
+        connection.db.delete(ankiImportSessions).where(scope).run();
+        return { ok: true, data: plan.report };
+      })
+      .immediate();
+    committed = result.ok;
+    return result;
+  } finally {
+    if (!committed) {
+      try {
+        for (const path of promotedPaths) rmSync(path, { force: true });
+      } finally {
+        if (discardOnFailure) cancelAnkiImport(connection, collectionId, sessionId);
       }
-      persistImportProvenance(connection, collectionId, plan);
-      connection.db.delete(ankiImportSessions).where(scope).run();
-      return { ok: true, data: plan.report };
-    })
-    .immediate();
+    }
+  }
 }

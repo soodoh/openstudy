@@ -43,6 +43,8 @@ export {
   parseMediaAssetUri,
   rewriteAudioCues,
   rewriteMediaAssetUris,
+  rewriteMediaReferencesInCss,
+  rewriteMediaReferencesInHtml,
 } from "./media-references";
 export { doesStandardFrontGenerateCard, isFieldNonEmpty, parseTemplate } from "./mustache";
 export {

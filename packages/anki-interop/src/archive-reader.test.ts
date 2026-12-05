@@ -338,3 +338,40 @@ test("uses Anki's scheduler V1 default only when the source key is absent", () =
 test("builds byte-identical modern archive fixtures", () => {
   expect(buildAnkiArchiveFixture({ version: 3 })).toEqual(buildAnkiArchiveFixture({ version: 3 }));
 });
+
+test.each([1, 2, 3] as const)(
+  "normalizes V%i manifest filenames while accepting identical byte aliases",
+  (version) => {
+    const image = Uint8Array.of(1, 2, 3);
+    using staged = readAnkiArchive(
+      buildAnkiArchiveFixture({
+        version,
+        media: [
+          { filename: "cafe\u0301.png", bytes: image },
+          { filename: "café.png", bytes: image },
+        ],
+      }),
+    );
+    expect(staged.decoded.mediaManifest.map(({ filename }) => filename)).toEqual([
+      "café.png",
+      "café.png",
+    ]);
+    expect(staged.readMediaPayload("0")).toEqual(staged.readMediaPayload("1"));
+  },
+);
+
+test.each([1, 2, 3] as const)(
+  "rejects V%i NFC-equivalent filenames with different payloads",
+  (version) => {
+    expectReadFailure(
+      buildAnkiArchiveFixture({
+        version,
+        media: [
+          { filename: "cafe\u0301.png", bytes: Uint8Array.of(1, 2, 3) },
+          { filename: "café.png", bytes: Uint8Array.of(1, 2, 4) },
+        ],
+      }),
+      "MEDIA_FILENAME_COLLISION",
+    );
+  },
+);

@@ -6,7 +6,11 @@ import {
   findHtmlTagEnd,
   parseHtmlTagAttributes,
 } from "./html-utils";
-import { OPENSTUDY_MEDIA_SCHEME, parseMediaAssetUri } from "./media-references";
+import {
+  isSafeInlineMediaStyleValue,
+  OPENSTUDY_MEDIA_SCHEME,
+  parseMediaAssetUri,
+} from "./media-references";
 
 export {
   type ExtractMediaAssetIdsInput,
@@ -219,6 +223,10 @@ function sanitizeInlineStyle(raw: string): string | null {
     const prop = decl.slice(0, colonIndex).trim().toLowerCase();
     const val = decl.slice(colonIndex + 1).trim();
     if (!prop || !val) {
+      continue;
+    }
+    if (prop === "background-image" || prop === "background") {
+      if (isSafeInlineMediaStyleValue(val)) safeParts.push(`${prop}: ${val}`);
       continue;
     }
     if (!ALLOWED_STYLE_PROPERTIES.has(prop)) {
