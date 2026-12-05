@@ -39,6 +39,7 @@ export const Route = createFileRoute("/api/collection/preferences")({
           !Array.isArray(body.uiPreferences)
             ? (body.uiPreferences as {
                 readonly browser?: Record<string, unknown>;
+                readonly study?: Record<string, unknown>;
               })
             : undefined;
 

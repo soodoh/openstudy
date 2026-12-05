@@ -71,10 +71,7 @@ export function BluetoothKeepAwakeSwitch({ className, onChange }: BluetoothKeepA
         aria-describedby={`${id}-description`}
         data-testid="bluetooth-keep-awake-switch"
         onClick={handleToggle}
-        className={cn(
-          "relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-          enabled ? "bg-primary" : "bg-input",
-        )}
+        className="inline-flex min-h-11 min-w-12 shrink-0 cursor-pointer items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="sr-only">
           {enabled
@@ -84,10 +81,17 @@ export function BluetoothKeepAwakeSwitch({ className, onChange }: BluetoothKeepA
         <span
           aria-hidden="true"
           className={cn(
-            "pointer-events-none inline-block h-5 w-5 rounded-full bg-background shadow-xs transition-transform",
-            enabled ? "translate-x-5" : "translate-x-0.5",
+            "relative inline-flex h-7 w-12 items-center rounded-full border-2 border-transparent transition-colors",
+            enabled ? "bg-primary" : "bg-input",
           )}
-        />
+        >
+          <span
+            className={cn(
+              "pointer-events-none inline-block h-5 w-5 rounded-full bg-background shadow-xs transition-transform",
+              enabled ? "translate-x-5" : "translate-x-0.5",
+            )}
+          />
+        </span>
       </button>
     </div>
   );

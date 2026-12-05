@@ -9,8 +9,23 @@ import {
   readStoredBluetoothKeepAwake,
 } from "../lib/bluetooth-keep-awake";
 import type { CommandPaletteItem } from "../lib/command-palette";
+import {
+  cancelReviewSwipe,
+  endReviewSwipe,
+  INITIAL_REVIEW_SWIPE_STATE,
+  isSwipeSuppressedDomTarget,
+  moveReviewSwipe,
+  type ReviewSwipeState,
+  startReviewSwipe,
+} from "../lib/review-swipe";
+import {
+  createScreenWakeLockController,
+  type ScreenWakeLockController,
+  type ScreenWakeLockState,
+} from "../lib/screen-wake-lock";
 import { formatPrimaryShortcutLabel } from "../lib/shortcuts";
 import { cn } from "../lib/utils";
+import { subscribeVisualViewportMetrics, type VisualViewportMetrics } from "../lib/visual-viewport";
 import { AudioPlayerDock, type AudioPlayerDockHandle } from "./audio-player-dock";
 import { Button } from "./button";
 import { type CardInfoDetails, CardInfoDialog } from "./card-info-dialog";
@@ -18,7 +33,9 @@ import {
   CardStage,
   type CardStageHandle,
   type CardStageHintRevealedEvent,
+  type CardStageIoInteractionEvent,
   type CardStageMediaErrorEvent,
+  type CardStageSwipeGestureEvent,
 } from "./card-stage";
 import {
   AlertTriangleIcon,
@@ -117,7 +134,10 @@ export interface ActiveReviewProps {
   readonly toast?: ActiveReviewToast | null;
   readonly liveAnnouncement?: string | null;
   readonly showRemainingCounts?: boolean;
+  readonly showNextIntervals?: boolean;
   readonly defaultShowReviewTimer?: boolean;
+  readonly swipeGesturesEnabled?: boolean;
+  readonly wakeLockEnabled?: boolean;
   readonly cardInfoOpen?: boolean;
   readonly cardInfo?: CardInfoDetails | null;
   readonly cardInfoLoading?: boolean;
@@ -216,7 +236,10 @@ export function ActiveReview({
   toast = null,
   liveAnnouncement = null,
   showRemainingCounts = true,
+  showNextIntervals = true,
   defaultShowReviewTimer = false,
+  swipeGesturesEnabled = false,
+  wakeLockEnabled = true,
   cardInfoOpen = false,
   cardInfo = null,
   cardInfoLoading = false,
@@ -261,6 +284,12 @@ export function ActiveReview({
 
   const [autoplayMuted, setAutoplayMuted] = useState(!defaultAutoplayAudio);
   const [storedKeepAwake, setStoredKeepAwake] = useState(false);
+  const [wakeLockState, setWakeLockState] = useState<ScreenWakeLockState>("idle");
+  const [ioPanZoomActive, setIoPanZoomActive] = useState(false);
+  const [swipeState, setSwipeState] = useState<ReviewSwipeState>(INITIAL_REVIEW_SWIPE_STATE);
+  const [visualViewportMetrics, setVisualViewportMetrics] = useState<VisualViewportMetrics | null>(
+    null,
+  );
 
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const stageLandmarkRef = useRef<HTMLDivElement | null>(null);
@@ -268,9 +297,21 @@ export function ActiveReview({
   const cardStageRef = useRef<CardStageHandle | null>(null);
   const audioDockRef = useRef<AudioPlayerDockHandle | null>(null);
   const keepAwakeControllerRef = useRef<BluetoothKeepAwakeController | null>(null);
+  const wakeLockControllerRef = useRef<ScreenWakeLockController | null>(null);
+  const swipeStateRef = useRef<ReviewSwipeState>(INITIAL_REVIEW_SWIPE_STATE);
   const cardStartedAtRef = useRef<number>(Date.now());
   const typedAnswerRef = useRef<string>("");
   const waitingTriggeredForDueAtRef = useRef<number | null>(null);
+
+  const updateSwipeState = useCallback((next: ReviewSwipeState) => {
+    swipeStateRef.current = next;
+    setSwipeState(next);
+  }, []);
+
+  // Sync review timer visibility whenever the persisted preference prop updates
+  useEffect(() => {
+    setShowReviewTimer(defaultShowReviewTimer);
+  }, [defaultShowReviewTimer]);
 
   const isRevealed = Boolean(card && reveal && reveal.cardId === card.cardId);
   const topUndo = undoStack.length > 0 ? undoStack[undoStack.length - 1] : null;
@@ -353,7 +394,57 @@ export function ActiveReview({
     };
   }, []);
 
-  // Reset per-card elapsed timer, typed input, and deterministic focus whenever a Card loads
+  // Acquire and release Screen Wake Lock around active study sessions (respects Settings opt-out & visibilitychange)
+  useEffect(() => {
+    const shouldHoldWakeLock =
+      wakeLockEnabled && (status === "active" || status === "waiting_learning");
+
+    if (!shouldHoldWakeLock) {
+      void wakeLockControllerRef.current?.stop();
+      return;
+    }
+
+    if (!wakeLockControllerRef.current) {
+      const controller = createScreenWakeLockController({
+        onStateChange: (nextState) => setWakeLockState(nextState),
+      });
+      wakeLockControllerRef.current = controller;
+      setWakeLockState(controller.state);
+    }
+    const controller = wakeLockControllerRef.current;
+    void controller.start();
+
+    return () => {
+      void controller.stop();
+    };
+  }, [wakeLockEnabled, status]);
+
+  useEffect(() => {
+    return () => {
+      void wakeLockControllerRef.current?.stop();
+      wakeLockControllerRef.current = null;
+    };
+  }, []);
+
+  // Track window.visualViewport resize/scroll so Type-in inputs & Submit Answer remain visible above software keyboards
+  useEffect(() => {
+    if (status !== "active" && status !== "waiting_learning") {
+      setVisualViewportMetrics(null);
+      return;
+    }
+    return subscribeVisualViewportMetrics((metrics) => {
+      setVisualViewportMetrics(metrics);
+    });
+  }, [status]);
+
+  // Keep Type-in input scrolled cleanly into view when software keyboard opens
+  useEffect(() => {
+    if (visualViewportMetrics?.keyboardOpen && card?.hasTypeIn && !isRevealed) {
+      cardStageRef.current?.scrollTypeInputIntoView();
+    }
+  }, [visualViewportMetrics?.keyboardOpen, card?.hasTypeIn, isRevealed]);
+
+  // Reset per-card elapsed timer, typed input, swipe state, IO zoom state, and deterministic focus whenever a Card loads
   const activeCardIdentity = card ? `${card.cardId}:${card.seed}` : null;
   const prevCardIdentityRef = useRef<string | null>(null);
   useEffect(() => {
@@ -367,6 +458,8 @@ export function ActiveReview({
     typedAnswerRef.current = "";
     setMenuOpen(false);
     setInternalMediaAlert(null);
+    setIoPanZoomActive(false);
+    updateSwipeState(cancelReviewSwipe());
 
     if (
       status === "active" &&
@@ -379,7 +472,16 @@ export function ActiveReview({
     ) {
       stageLandmarkRef.current?.focus();
     }
-  }, [activeCardIdentity, status, card, cardInfoOpen, editNoteOpen, setDueDateOpen, resetCardOpen]);
+  }, [
+    activeCardIdentity,
+    status,
+    card,
+    cardInfoOpen,
+    editNoteOpen,
+    setDueDateOpen,
+    resetCardOpen,
+    updateSwipeState,
+  ]);
 
   // On Reveal, place focus on the non-interactive anchor right before the rating dock
   // so focus stays OFF individual rating buttons (Space -> Good) and Tab immediately traverses
@@ -442,6 +544,7 @@ export function ActiveReview({
   const handleExitStudy = useCallback(() => {
     audioDockRef.current?.stop();
     void keepAwakeControllerRef.current?.stop();
+    void wakeLockControllerRef.current?.stop();
     onExit();
   }, [onExit]);
 
@@ -495,6 +598,124 @@ export function ActiveReview({
       onMediaError?.(event);
     },
     [onMediaError],
+  );
+
+  const swipeInteractiveAllowed =
+    swipeGesturesEnabled &&
+    status === "active" &&
+    Boolean(card) &&
+    isRevealed &&
+    !busy &&
+    !ioPanZoomActive &&
+    !cardInfoOpen &&
+    !editNoteOpen &&
+    !setDueDateOpen &&
+    !resetCardOpen &&
+    !menuOpen;
+
+  // Cancel any in-progress swipe if swipe eligibility drops (e.g. IO zoom starts, modal opens, or card flips)
+  useEffect(() => {
+    if (!swipeInteractiveAllowed && swipeStateRef.current.phase !== "idle") {
+      updateSwipeState(cancelReviewSwipe());
+    }
+  }, [swipeInteractiveAllowed, updateSwipeState]);
+
+  const getSwipeContainerWidth = useCallback(() => {
+    const rect = stageLandmarkRef.current?.getBoundingClientRect();
+    if (rect && rect.width > 0) {
+      return rect.width;
+    }
+    return typeof window !== "undefined" ? window.innerWidth : 390;
+  }, []);
+
+  const handleSwipeStart = useCallback(
+    (input: {
+      readonly pointerId: number;
+      readonly x: number;
+      readonly y: number;
+      readonly isSuppressedTarget: boolean;
+    }) => {
+      const next = startReviewSwipe({
+        pointerId: input.pointerId,
+        x: input.x,
+        y: input.y,
+        enabled: swipeInteractiveAllowed,
+        isRevealed,
+        ioPanZoomActive,
+        isSuppressedTarget: input.isSuppressedTarget,
+      });
+      updateSwipeState(next);
+    },
+    [swipeInteractiveAllowed, isRevealed, ioPanZoomActive, updateSwipeState],
+  );
+
+  const handleSwipeMove = useCallback(
+    (input: { readonly pointerId: number; readonly x: number; readonly y: number }) => {
+      const current = swipeStateRef.current;
+      if (current.phase === "idle" || current.phase === "cancelled") {
+        return;
+      }
+      const next = moveReviewSwipe(current, {
+        pointerId: input.pointerId,
+        x: input.x,
+        y: input.y,
+        containerWidth: getSwipeContainerWidth(),
+      });
+      updateSwipeState(next);
+    },
+    [getSwipeContainerWidth, updateSwipeState],
+  );
+
+  const handleSwipeEnd = useCallback(
+    (pointerId: number) => {
+      const current = swipeStateRef.current;
+      if (current.phase === "idle") {
+        return;
+      }
+      const result = endReviewSwipe(current, { pointerId });
+      updateSwipeState(result.nextState);
+      if (result.committedRating !== null) {
+        triggerRate(result.committedRating);
+      } else if (result.cancelledByDragBack) {
+        setInternalLiveStatus("Swipe cancelled.");
+      }
+    },
+    [triggerRate, updateSwipeState],
+  );
+
+  const handleIframeSwipeGesture = useCallback(
+    (event: CardStageSwipeGestureEvent) => {
+      if (event.phase === "start") {
+        handleSwipeStart({
+          pointerId: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+          isSuppressedTarget: false,
+        });
+      } else if (event.phase === "move") {
+        handleSwipeMove({
+          pointerId: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+        });
+      } else if (event.phase === "end") {
+        handleSwipeEnd(event.pointerId);
+      } else {
+        updateSwipeState(cancelReviewSwipe());
+      }
+    },
+    [handleSwipeStart, handleSwipeMove, handleSwipeEnd, updateSwipeState],
+  );
+
+  const handleIoInteractionChange = useCallback(
+    (event: CardStageIoInteractionEvent) => {
+      const active = event.zoomed || event.panning;
+      setIoPanZoomActive(active);
+      if (active && swipeStateRef.current.phase !== "idle") {
+        updateSwipeState(cancelReviewSwipe());
+      }
+    },
+    [updateSwipeState],
   );
 
   const isActiveCardAvailable = status === "active" && Boolean(card) && !editNoteOpen;
@@ -938,7 +1159,7 @@ export function ActiveReview({
             variant="outline"
             disabled={busy}
             onClick={() => void onUndo()}
-            className="min-h-9"
+            className="min-h-11 min-w-11"
           >
             Undo
           </Button>
@@ -947,7 +1168,7 @@ export function ActiveReview({
           <button
             type="button"
             onClick={onDismissToast}
-            className="rounded-md px-2 py-1 text-xs font-medium opacity-80 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-3 py-1 text-xs font-medium opacity-80 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             Dismiss
           </button>
@@ -1034,11 +1255,35 @@ export function ActiveReview({
     );
   }
 
+  const keyboardOpen = Boolean(visualViewportMetrics?.keyboardOpen);
+  const keyboardPinnedStyle =
+    keyboardOpen && visualViewportMetrics
+      ? {
+          height: `${visualViewportMetrics.viewportHeight}px`,
+          minHeight: 0,
+          maxHeight: `${visualViewportMetrics.viewportHeight}px`,
+          transform:
+            visualViewportMetrics.offsetTop > 0
+              ? `translateY(${visualViewportMetrics.offsetTop}px)`
+              : undefined,
+        }
+      : undefined;
+
   // Distraction-free Active Review & Learn-Ahead Waiting layout
   return (
     <div
       data-bluetooth-keep-awake={effectiveBluetoothKeepAwake ? "on" : "off"}
-      className="flex min-h-screen flex-col bg-background text-foreground"
+      data-screen-wake-lock={wakeLockState}
+      data-swipe-gestures={swipeGesturesEnabled ? "on" : "off"}
+      data-visual-viewport-keyboard={keyboardOpen ? "open" : "closed"}
+      data-visual-viewport-height={
+        visualViewportMetrics ? String(visualViewportMetrics.viewportHeight) : undefined
+      }
+      style={keyboardPinnedStyle}
+      className={cn(
+        "flex flex-col bg-background text-foreground",
+        keyboardOpen ? "overflow-hidden" : "min-h-dvh",
+      )}
     >
       {/* Polite live region for reveal, Type-in diff, rating, hint, and undo announcements */}
       <div className="sr-only" role="status" aria-live="polite" data-testid="study-live-status">
@@ -1051,7 +1296,7 @@ export function ActiveReview({
       ) : null}
 
       {/* Distraction-free top bar */}
-      <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-xs">
+      <header className="sticky top-0 z-30 shrink-0 border-b border-border bg-background/95 backdrop-blur-xs">
         <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-2 px-3 sm:px-5">
           {/* Left: Exit + Deck path */}
           <div className="flex min-w-0 items-center gap-2">
@@ -1204,7 +1449,7 @@ export function ActiveReview({
                             setMenuOpen(false);
                             onEditNote();
                           }}
-                          className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-h-11 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <span className="inline-flex items-center gap-2">
                             <EditIcon className="h-3.5 w-3.5" />
@@ -1222,7 +1467,7 @@ export function ActiveReview({
                         setMenuOpen(false);
                         void onCardAction("bury_card");
                       }}
-                      className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex min-h-11 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <span>Bury Card</span>
                       <kbd className="font-mono text-xs text-muted-foreground">-</kbd>
@@ -1234,7 +1479,7 @@ export function ActiveReview({
                         setMenuOpen(false);
                         void onCardAction("bury_note");
                       }}
-                      className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex min-h-11 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <span>Bury Note</span>
                       <kbd className="font-mono text-xs text-muted-foreground">=</kbd>
@@ -1246,7 +1491,7 @@ export function ActiveReview({
                         setMenuOpen(false);
                         void onCardAction("suspend_card");
                       }}
-                      className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex min-h-11 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <span>Suspend Card</span>
                       <kbd className="font-mono text-xs text-muted-foreground">@</kbd>
@@ -1258,7 +1503,7 @@ export function ActiveReview({
                         setMenuOpen(false);
                         void onCardAction("suspend_note");
                       }}
-                      className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex min-h-11 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <span>Suspend Note</span>
                       <kbd className="font-mono text-xs text-muted-foreground">!</kbd>
@@ -1275,7 +1520,7 @@ export function ActiveReview({
                               setMenuOpen(false);
                               setSetDueDateOpen(true);
                             }}
-                            className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="flex min-h-11 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <span>Set Due Date…</span>
                             <kbd className="font-mono text-xs text-muted-foreground">
@@ -1292,7 +1537,7 @@ export function ActiveReview({
                               setMenuOpen(false);
                               setResetCardOpen(true);
                             }}
-                            className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="flex min-h-11 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <span>Reset Card…</span>
                             <kbd className="font-mono text-xs text-muted-foreground">
@@ -1310,7 +1555,7 @@ export function ActiveReview({
                         setMenuOpen(false);
                         onOpenCardInfo();
                       }}
-                      className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex min-h-11 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <span>Card Info</span>
                       <kbd className="font-mono text-xs text-muted-foreground">I</kbd>
@@ -1322,7 +1567,7 @@ export function ActiveReview({
                         setMenuOpen(false);
                         setShowReviewTimer((prev) => !prev);
                       }}
-                      className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex min-h-11 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <span>{showReviewTimer ? "Hide timer" : "Show timer"}</span>
                     </button>
@@ -1334,7 +1579,7 @@ export function ActiveReview({
                         setMenuOpen(false);
                         void onCardAction("trash_note");
                       }}
-                      className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex min-h-11 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <span className="inline-flex items-center gap-2">
                         <TrashIcon className="h-3.5 w-3.5" />
@@ -1351,7 +1596,12 @@ export function ActiveReview({
       </header>
 
       {/* Main centered reading column (~720px max-width) */}
-      <div className="mx-auto flex w-full max-w-[720px] flex-1 flex-col gap-4 px-4 py-5 sm:px-6 sm:py-8">
+      <div
+        className={cn(
+          "mx-auto flex w-full max-w-[720px] min-h-0 flex-1 flex-col gap-4 px-4 py-5 sm:px-6 sm:py-8",
+          keyboardOpen && "overflow-y-auto py-3",
+        )}
+      >
         {toastBanner}
 
         {status === "waiting_learning" ? (
@@ -1403,7 +1653,38 @@ export function ActiveReview({
             ref={stageLandmarkRef}
             tabIndex={-1}
             data-testid="study-card-stage-landmark"
-            className="flex flex-1 flex-col gap-3 outline-none"
+            data-swipe-eligible={swipeInteractiveAllowed ? "true" : "false"}
+            onPointerDown={(event) => {
+              if (!event.isPrimary || (event.pointerType === "mouse" && event.button !== 0)) {
+                return;
+              }
+              handleSwipeStart({
+                pointerId: event.pointerId,
+                x: event.clientX,
+                y: event.clientY,
+                isSuppressedTarget: isSwipeSuppressedDomTarget(
+                  event.target,
+                  stageLandmarkRef.current,
+                ),
+              });
+            }}
+            onPointerMove={(event) => {
+              handleSwipeMove({
+                pointerId: event.pointerId,
+                x: event.clientX,
+                y: event.clientY,
+              });
+            }}
+            onPointerUp={(event) => {
+              handleSwipeEnd(event.pointerId);
+            }}
+            onPointerCancel={() => {
+              updateSwipeState(cancelReviewSwipe());
+            }}
+            className={cn(
+              "relative flex flex-1 flex-col gap-3 outline-none",
+              swipeInteractiveAllowed && "touch-pan-y select-none",
+            )}
           >
             {studyEarly ? (
               <p className="text-center text-xs font-medium text-muted-foreground">
@@ -1411,43 +1692,99 @@ export function ActiveReview({
               </p>
             ) : null}
 
-            <CardStage
-              ref={cardStageRef}
-              cardKey={`${card.cardId}:${card.seed}`}
-              side={isRevealed ? "back" : "front"}
-              frontHtml={card.frontHtml}
-              backHtml={isRevealed && reveal ? reveal.backHtml : null}
-              css={card.css}
-              backCss={isRevealed && reveal ? reveal.backCss : undefined}
-              allowedMediaOrigin={allowedMediaOrigin}
-              mediaUrls={mediaUrls}
-              autoFocusTypeInput={card.hasTypeIn && !isRevealed}
-              minHeight={220}
-              onTypeInputChange={(value) => {
-                typedAnswerRef.current = value;
-                setTypedAnswer(value);
-              }}
-              onTypeSubmit={(value) => {
-                typedAnswerRef.current = value;
-                setTypedAnswer(value);
-                triggerReveal(value);
-              }}
-              onShortcut={(event) => {
-                dispatchExternalShortcut(event);
-              }}
-              onPlayAudio={({ index }) => {
-                audioDockRef.current?.playIndex(index);
-              }}
-              onHintRevealed={handleHintRevealed}
-              onMediaError={handleCardMediaError}
-            />
+            {swipeState.phase === "dragging" ? (
+              <div
+                data-testid="study-swipe-preview"
+                data-swipe-direction={swipeState.direction}
+                data-swipe-will-commit={swipeState.willCommit ? "true" : "false"}
+                className={cn(
+                  "pointer-events-none absolute inset-x-0 top-2 z-20 flex items-center justify-between rounded-xl border px-4 py-2.5 text-sm font-semibold shadow-md backdrop-blur-xs transition-colors",
+                  swipeState.direction === "left"
+                    ? swipeState.willCommit
+                      ? "border-destructive bg-destructive/95 text-destructive-foreground"
+                      : "border-destructive/50 bg-card/95 text-destructive"
+                    : swipeState.willCommit
+                      ? "border-emerald-600 bg-emerald-600 text-white"
+                      : "border-emerald-600/50 bg-card/95 text-emerald-700 dark:text-emerald-300",
+                )}
+              >
+                <span>
+                  {swipeState.direction === "left"
+                    ? swipeState.willCommit
+                      ? "← Release to rate Again"
+                      : "← Swipe further for Again (drag back to cancel)"
+                    : swipeState.willCommit
+                      ? "Release to rate Good →"
+                      : "Swipe further for Good → (drag back to cancel)"}
+                </span>
+                <span className="font-mono text-xs tabular-nums">
+                  {Math.round(swipeState.progress * 100)}%
+                </span>
+              </div>
+            ) : null}
+
+            <div
+              data-testid="study-swipe-surface"
+              style={
+                swipeState.phase === "dragging"
+                  ? { transform: `translate3d(${Math.round(swipeState.offsetX)}px, 0, 0)` }
+                  : undefined
+              }
+              className="transition-transform duration-100 motion-reduce:transition-none"
+            >
+              <CardStage
+                ref={cardStageRef}
+                cardKey={`${card.cardId}:${card.seed}`}
+                side={isRevealed ? "back" : "front"}
+                frontHtml={card.frontHtml}
+                backHtml={isRevealed && reveal ? reveal.backHtml : null}
+                css={card.css}
+                backCss={isRevealed && reveal ? reveal.backCss : undefined}
+                allowedMediaOrigin={allowedMediaOrigin}
+                mediaUrls={mediaUrls}
+                autoFocusTypeInput={card.hasTypeIn && !isRevealed}
+                swipeGesturesEnabled={swipeGesturesEnabled}
+                minHeight={keyboardOpen ? 120 : 220}
+                onTypeInputChange={(value) => {
+                  typedAnswerRef.current = value;
+                  setTypedAnswer(value);
+                }}
+                onTypeSubmit={(value) => {
+                  typedAnswerRef.current = value;
+                  setTypedAnswer(value);
+                  triggerReveal(value);
+                }}
+                onShortcut={(event) => {
+                  dispatchExternalShortcut(event);
+                }}
+                onPlayAudio={({ index }) => {
+                  audioDockRef.current?.playIndex(index);
+                }}
+                onHintRevealed={handleHintRevealed}
+                onMediaError={handleCardMediaError}
+                onIoInteractionChange={handleIoInteractionChange}
+                onSwipeGesture={handleIframeSwipeGesture}
+              />
+            </div>
+
+            {swipeInteractiveAllowed && swipeState.phase === "idle" ? (
+              <p
+                data-testid="study-swipe-hint"
+                className="text-center text-xs text-muted-foreground"
+              >
+                Swipe left for Again · Swipe right for Good
+              </p>
+            ) : null}
           </div>
         ) : null}
       </div>
 
       {/* Sticky bottom action dock (with docked Audio/TTS bar directly above when active face has cues) */}
       {status === "active" && card ? (
-        <footer className="sticky bottom-0 z-20 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xs">
+        <footer
+          data-testid="study-action-dock"
+          className="sticky bottom-0 z-20 shrink-0 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xs"
+        >
           <div className="mx-auto max-w-[720px] space-y-2.5 px-4 py-3 sm:px-6 sm:py-4">
             {activeAudioCues.length > 0 ? (
               <AudioPlayerDock
@@ -1465,6 +1802,7 @@ export function ActiveReview({
                 <Button
                   type="button"
                   disabled={busy}
+                  data-testid="study-reveal-button"
                   onClick={() => triggerReveal(card.hasTypeIn ? typedAnswer : undefined)}
                   className="min-h-12 w-full text-base sm:max-w-sm"
                 >
@@ -1501,12 +1839,14 @@ export function ActiveReview({
                             {btn.keyHint}
                           </kbd>
                         </span>
-                        <span
-                          data-testid={`rate-interval-${btn.rating}`}
-                          className="mt-0.5 font-mono text-xs opacity-85"
-                        >
-                          {preview.label}
-                        </span>
+                        {showNextIntervals ? (
+                          <span
+                            data-testid={`rate-interval-${btn.rating}`}
+                            className="mt-0.5 font-mono text-xs opacity-85"
+                          >
+                            {preview.label}
+                          </span>
+                        ) : null}
                       </button>
                     );
                   })}

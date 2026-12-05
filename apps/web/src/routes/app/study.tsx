@@ -1,4 +1,9 @@
-import { type ExamDeadline, RATING_LABELS, type ReviewRating } from "@openstudy/domain";
+import {
+  DEFAULT_STUDY_PREFERENCES,
+  type ExamDeadline,
+  RATING_LABELS,
+  type ReviewRating,
+} from "@openstudy/domain";
 import {
   ActiveReview,
   type ActiveReviewCardAction,
@@ -1271,6 +1276,8 @@ function ActiveStudyPage() {
       />
     ) : undefined);
 
+  const studyPrefs = overview?.collection.uiPreferences.study ?? DEFAULT_STUDY_PREFERENCES;
+
   return (
     <>
       <ActiveReview
@@ -1290,6 +1297,11 @@ function ActiveStudyPage() {
         undoStack={undoStack}
         toast={toast}
         liveAnnouncement={liveAnnouncement}
+        showRemainingCounts={studyPrefs.showRemainingCounts}
+        showNextIntervals={studyPrefs.showNextIntervals}
+        defaultShowReviewTimer={studyPrefs.showReviewTimer}
+        swipeGesturesEnabled={studyPrefs.swipeGesturesEnabled}
+        wakeLockEnabled={studyPrefs.wakeLockEnabled}
         cardInfoOpen={cardInfoOpen}
         cardInfo={cardInfo}
         cardInfoLoading={cardInfoLoading}

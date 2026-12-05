@@ -107,10 +107,12 @@ export {
   type CardStageExternalLinkEvent,
   type CardStageHandle,
   type CardStageHintRevealedEvent,
+  type CardStageIoInteractionEvent,
   type CardStageMediaErrorEvent,
   type CardStageProps,
   type CardStageShortcutEvent,
   type CardStageSide,
+  type CardStageSwipeGestureEvent,
 } from "./components/card-stage";
 export {
   CleanupSettingsCard,
@@ -249,6 +251,10 @@ export {
   type StudyDaySettingsCardProps,
 } from "./components/study-day-settings-card";
 export {
+  StudyPreferencesSettingsCard,
+  type StudyPreferencesSettingsCardProps,
+} from "./components/study-preferences-settings-card";
+export {
   type ThemeContextValue,
   ThemeProvider,
   type ThemeProviderProps,
@@ -372,6 +378,37 @@ export {
   wrapTextInCloze,
 } from "./lib/note-editor-helpers";
 export {
+  cancelReviewSwipe,
+  computeSwipeCommitThreshold,
+  type EndReviewSwipeResult,
+  endReviewSwipe,
+  INITIAL_REVIEW_SWIPE_STATE,
+  isSwipeSuppressedDomTarget,
+  isSwipeSuppressedElement,
+  type MoveReviewSwipeInput,
+  moveReviewSwipe,
+  type ReviewSwipeDirection,
+  type ReviewSwipeRating,
+  type ReviewSwipeState,
+  type StartReviewSwipeInput,
+  SWIPE_ACTIVATE_THRESHOLD_PX,
+  SWIPE_MAX_COMMIT_THRESHOLD_PX,
+  SWIPE_MAX_VISUAL_OFFSET_PX,
+  SWIPE_MIN_COMMIT_THRESHOLD_PX,
+  type SwipeInspectableElement,
+  startReviewSwipe,
+} from "./lib/review-swipe";
+export {
+  type CreateScreenWakeLockControllerOptions,
+  createScreenWakeLockController,
+  type ScreenWakeLockController,
+  type ScreenWakeLockDocumentLike,
+  type ScreenWakeLockNavigatorLike,
+  type ScreenWakeLockState,
+  type WakeLockApiLike,
+  type WakeLockSentinelLike,
+} from "./lib/screen-wake-lock";
+export {
   type CreateShortcutManagerOptions,
   createShortcutManager,
   detectMacPlatform,
@@ -431,3 +468,12 @@ export {
   type VirtualWindow,
   type VirtualWindowInput,
 } from "./lib/virtual-list";
+export {
+  computeVisualViewportMetrics,
+  KEYBOARD_OPEN_THRESHOLD_PX,
+  readVisualViewportMetrics,
+  subscribeVisualViewportMetrics,
+  type VisualViewportLike,
+  type VisualViewportMetrics,
+  type VisualViewportWindowLike,
+} from "./lib/visual-viewport";

@@ -600,14 +600,14 @@ export function DeckTree({
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             placeholder="Filter Decks… (/)"
-            className="min-h-10 w-full rounded-lg border border-input bg-background py-1.5 pl-9 pr-9 text-sm text-foreground shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="min-h-11 w-full rounded-lg border border-input bg-background py-1.5 pl-9 pr-11 text-sm text-foreground shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           {searchQuery.length > 0 ? (
             <button
               type="button"
               aria-label="Clear Deck filter"
               onClick={() => setSearchQuery("")}
-              className="absolute right-1.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+              className="absolute right-0 inline-flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
             >
               <XIcon className="h-3.5 w-3.5" />
             </button>
@@ -638,7 +638,7 @@ export function DeckTree({
             <span className="w-11">Learn</span>
             <span className="w-11">Due</span>
           </div>
-          <span className="w-10 text-right">
+          <span className="w-11 text-right">
             <span className="sr-only">Actions</span>
           </span>
         </div>
@@ -675,7 +675,7 @@ export function DeckTree({
                       aria-expanded={!isCollapsed}
                       aria-label={isCollapsed ? `Expand ${deck.name}` : `Collapse ${deck.name}`}
                       onClick={() => toggleCollapsed(deck.id)}
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       {isCollapsed ? (
                         <ChevronRightIcon className="h-4 w-4" />
@@ -684,7 +684,7 @@ export function DeckTree({
                       )}
                     </button>
                   ) : (
-                    <span className="inline-block h-9 w-9 shrink-0" aria-hidden="true" />
+                    <span className="inline-block h-11 w-11 shrink-0" aria-hidden="true" />
                   )}
 
                   <button
@@ -764,7 +764,7 @@ export function DeckTree({
                 </div>
 
                 <div
-                  className="relative flex w-10 justify-end"
+                  className="relative flex w-11 justify-end"
                   ref={isMenuOpen ? menuContainerRef : undefined}
                 >
                   <button
@@ -774,7 +774,7 @@ export function DeckTree({
                     aria-expanded={isMenuOpen}
                     disabled={busy}
                     onClick={() => setOpenMenuDeckId((curr) => (curr === deck.id ? null : deck.id))}
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <MoreHorizontalIcon className="h-4 w-4" />
                   </button>
@@ -783,7 +783,7 @@ export function DeckTree({
                     <div
                       role="menu"
                       aria-label={`${deck.name} actions`}
-                      className="absolute right-0 top-11 z-30 w-48 rounded-lg border border-border bg-card p-1 text-card-foreground shadow-lg"
+                      className="absolute right-0 top-12 z-30 w-48 rounded-lg border border-border bg-card p-1 text-card-foreground shadow-lg"
                     >
                       {onOpenDeckOverview ? (
                         <button
@@ -793,7 +793,7 @@ export function DeckTree({
                             setOpenMenuDeckId(null);
                             onOpenDeckOverview(deck.id);
                           }}
-                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           Deck Overview
                         </button>
@@ -807,7 +807,7 @@ export function DeckTree({
                             setOpenMenuDeckId(null);
                             onOpenCustomStudy(deck.id);
                           }}
-                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           Custom Study
                         </button>
@@ -820,7 +820,7 @@ export function DeckTree({
                             setOpenMenuDeckId(null);
                             onAddNote(deck.id);
                           }}
-                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           Add Note
                         </button>
@@ -830,7 +830,7 @@ export function DeckTree({
                           type="button"
                           role="menuitem"
                           onClick={() => openCreateDialog(deck)}
-                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           Create subdeck
                         </button>
@@ -840,7 +840,7 @@ export function DeckTree({
                           type="button"
                           role="menuitem"
                           onClick={() => openRenameDialog(deck)}
-                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           Rename deck
                         </button>
@@ -850,7 +850,7 @@ export function DeckTree({
                           type="button"
                           role="menuitem"
                           onClick={() => openMoveDialog(deck)}
-                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           Move deck
                         </button>
@@ -863,7 +863,7 @@ export function DeckTree({
                             setOpenMenuDeckId(null);
                             setOverridesDeckId(deck.id);
                           }}
-                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           Preset &amp; overrides
                         </button>
@@ -876,7 +876,7 @@ export function DeckTree({
                             setOpenMenuDeckId(null);
                             setExamDeadlineDeckId(deck.id);
                           }}
-                          className="flex min-h-10 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           Exam Deadline
                         </button>
@@ -889,7 +889,7 @@ export function DeckTree({
                             setOpenMenuDeckId(null);
                             void onUnburyDeck({ deckId: deck.id });
                           }}
-                          className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-h-11 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <span>Unbury</span>
                           <span className="font-mono text-xs text-muted-foreground">

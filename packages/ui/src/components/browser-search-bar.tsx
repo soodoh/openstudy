@@ -109,7 +109,7 @@ export function BrowserSearchBar({
               aria-label="Clear search query"
               data-testid="browser-search-clear"
               onClick={() => onQueryChange("")}
-              className="absolute right-1.5 inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+              className="absolute right-0 inline-flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
             >
               <XIcon className="h-4 w-4" />
             </button>
@@ -197,7 +197,7 @@ export function BrowserSearchBar({
                 aria-label={`Remove filter ${chip.label}`}
                 data-testid={`browser-filter-chip-remove-${chip.token}`}
                 onClick={() => onQueryChange(removeSearchFilterChip(query, chip.id))}
-                className="inline-flex h-4 w-4 items-center justify-center rounded-full hover:bg-black/10 dark:hover:bg-white/10"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full hover:bg-black/10 dark:hover:bg-white/10"
               >
                 <XIcon className="h-3 w-3" />
               </button>
@@ -208,7 +208,7 @@ export function BrowserSearchBar({
               type="button"
               data-testid="browser-filter-chips-clear-all"
               onClick={() => onQueryChange("")}
-              className="rounded-full px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+              className="inline-flex min-h-11 items-center rounded-full px-3 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground sm:min-h-8"
             >
               Clear all
             </button>

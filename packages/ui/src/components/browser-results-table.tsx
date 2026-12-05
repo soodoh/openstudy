@@ -445,7 +445,7 @@ export function BrowserResultsTable({
             type="button"
             data-testid="browser-open-sidebar-mobile"
             onClick={onOpenMobileSidebar}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-xs font-medium text-foreground hover:bg-accent hover:text-accent-foreground lg:hidden"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md border border-input bg-background px-3 text-xs font-medium text-foreground hover:bg-accent hover:text-accent-foreground lg:hidden"
           >
             Filters
           </button>
@@ -458,7 +458,7 @@ export function BrowserResultsTable({
               aria-pressed={mobileSelectMode}
               onClick={onToggleMobileSelectMode}
               className={cn(
-                "inline-flex min-h-10 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors lg:hidden",
+                "inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors lg:hidden",
                 mobileSelectMode
                   ? "border-primary bg-primary text-primary-foreground"
                   : "border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground",
@@ -479,7 +479,7 @@ export function BrowserResultsTable({
               aria-pressed={mode === "cards"}
               onClick={() => onModeChange("cards")}
               className={cn(
-                "min-h-8 rounded-md px-3 text-xs font-medium transition-colors",
+                "min-h-11 min-w-11 rounded-md px-3 text-xs font-medium transition-colors sm:min-h-8",
                 mode === "cards"
                   ? "bg-background text-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground",
@@ -493,7 +493,7 @@ export function BrowserResultsTable({
               aria-pressed={mode === "notes"}
               onClick={() => onModeChange("notes")}
               className={cn(
-                "min-h-8 rounded-md px-3 text-xs font-medium transition-colors",
+                "min-h-11 min-w-11 rounded-md px-3 text-xs font-medium transition-colors sm:min-h-8",
                 mode === "notes"
                   ? "bg-background text-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground",
@@ -511,7 +511,7 @@ export function BrowserResultsTable({
               aria-haspopup="menu"
               data-testid="browser-columns-button"
               onClick={() => setColumnsMenuOpen((prev) => !prev)}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground hover:bg-accent hover:text-accent-foreground"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground hover:bg-accent hover:text-accent-foreground sm:min-h-9"
             >
               <span>Columns</span>
               <ChevronDownIcon className="h-3.5 w-3.5 text-muted-foreground" />
@@ -660,7 +660,7 @@ export function BrowserResultsTable({
               type="button"
               data-testid="browser-toolbar-trash-link"
               onClick={onNavigateTrash}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground sm:min-h-9"
             >
               <TrashIcon className="h-3.5 w-3.5" />
               <span>Trash</span>
@@ -669,7 +669,7 @@ export function BrowserResultsTable({
             <a
               href={trashHref}
               data-testid="browser-toolbar-trash-link"
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground sm:min-h-9"
             >
               <TrashIcon className="h-3.5 w-3.5" />
               <span>Trash</span>

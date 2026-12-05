@@ -3,12 +3,16 @@ import {
   type CollectionPreferences,
   DEFAULT_CLEANUP_PREFERENCES,
   DEFAULT_DAY_ROLLOVER_HOUR,
+  DEFAULT_STUDY_PREFERENCES,
   DEFAULT_TIMEZONE,
+  type StudyPreferences,
+  type StudyPreferencesPatch,
 } from "@openstudy/domain";
 import {
   BluetoothKeepAwakeSwitch,
   CleanupSettingsCard,
   StudyDaySettingsCard,
+  StudyPreferencesSettingsCard,
   ThemeSwitcher,
   useTheme,
 } from "@openstudy/ui";
@@ -33,9 +37,14 @@ function SettingsPage() {
   const [savingCleanup, setSavingCleanup] = useState(false);
   const [cleanupStatus, setCleanupStatus] = useState<string | null>(null);
   const [cleanupError, setCleanupError] = useState<string | null>(null);
+  const [savingStudyPrefs, setSavingStudyPrefs] = useState(false);
+  const [studyPrefsStatus, setStudyPrefsStatus] = useState<string | null>(null);
+  const [studyPrefsError, setStudyPrefsError] = useState<string | null>(null);
 
   const activeOverview = overview ?? initialOverview;
   const activeCollection = activeOverview?.collection;
+  const studyPrefs: StudyPreferences =
+    activeCollection?.uiPreferences.study ?? DEFAULT_STUDY_PREFERENCES;
   const studyDayPrefs: CollectionPreferences = activeCollection
     ? {
         timezone: activeCollection.timezone,
@@ -92,6 +101,43 @@ function SettingsPage() {
       }
     },
     [activeCollection?.revision, setOverview],
+  );
+
+  const handleUpdateStudyPreferences = useCallback(
+    async (patch: StudyPreferencesPatch) => {
+      setSavingStudyPrefs(true);
+      setStudyPrefsStatus(null);
+      setStudyPrefsError(null);
+      try {
+        const response = await fetch("/api/collection/preferences", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            uiPreferences: { study: patch },
+            operationId: createOperationId(),
+          }),
+        });
+        const body = (await response.json().catch(() => null)) as {
+          overview?: CollectionOverviewData;
+          error?: string;
+        } | null;
+        if (!response.ok) {
+          throw new Error(body?.error ?? "Could not save study preferences.");
+        }
+        if (body?.overview) {
+          setOverview(body.overview);
+        }
+        setStudyPrefsStatus("Study preferences saved.");
+      } catch (error) {
+        setStudyPrefsError(
+          error instanceof Error ? error.message : "Could not save study preferences.",
+        );
+      } finally {
+        setSavingStudyPrefs(false);
+      }
+    },
+    [setOverview],
   );
 
   const handleSaveCleanup = useCallback(
@@ -159,6 +205,14 @@ function SettingsPage() {
         </div>
         <ThemeSwitcher />
       </section>
+
+      <StudyPreferencesSettingsCard
+        preferences={studyPrefs}
+        busy={savingStudyPrefs}
+        statusMessage={studyPrefsStatus}
+        errorMessage={studyPrefsError}
+        onChange={handleUpdateStudyPreferences}
+      />
 
       <StudyDaySettingsCard
         preferences={studyDayPrefs}
