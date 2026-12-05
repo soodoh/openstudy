@@ -50,7 +50,14 @@ const THEME_OPTIONS: readonly { readonly value: ThemePreference; readonly label:
   { value: "dark", label: "Theme: Dark" },
 ];
 
-export function CommandPalette({
+export function CommandPalette(props: CommandPaletteProps) {
+  if (!props.open) {
+    return null;
+  }
+  return <CommandPaletteDialog {...props} />;
+}
+
+function CommandPaletteDialog({
   open,
   onClose,
   userRole = "user",
@@ -76,14 +83,6 @@ export function CommandPalette({
 
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
-
-  // Reset search query when palette opens
-  useEffect(() => {
-    if (open) {
-      setQuery("");
-      setActiveIndex(0);
-    }
-  }, [open]);
 
   useModalFocusTrap({
     open,

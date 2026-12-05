@@ -1,4 +1,9 @@
-import { AppShell, type CommandPaletteDeckTarget, useTheme } from "@openstudy/ui";
+import {
+  AppShell,
+  type CommandPaletteDeckTarget,
+  type CommandPaletteFilteredDeckTarget,
+  useTheme,
+} from "@openstudy/ui";
 import {
   createFileRoute,
   Outlet,
@@ -81,6 +86,17 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
     [overview?.decks],
   );
 
+  const paletteFilteredDecks = useMemo<readonly CommandPaletteFilteredDeckTarget[]>(
+    () =>
+      (overview?.filteredDecks ?? []).map((fdeck) => ({
+        id: fdeck.id,
+        name: fdeck.name,
+        reschedule: fdeck.reschedule,
+        remainingCount: fdeck.counts.newCount + fdeck.counts.learnCount + fdeck.counts.dueCount,
+      })),
+    [overview?.filteredDecks],
+  );
+
   const handleNavigate = useCallback(
     (to: string) => {
       void navigate({ to });
@@ -101,6 +117,13 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
       void navigate({ to: "/app/study", search: { deckId } });
     },
     [overview?.decks, navigate],
+  );
+
+  const handleSelectFilteredDeckFromPalette = useCallback(
+    (filteredDeckId: string) => {
+      void navigate({ to: "/app/study", search: { filteredDeckId } });
+    },
+    [navigate],
   );
 
   const handleSignOut = useCallback(async () => {
@@ -127,9 +150,11 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
       onAddNote={handleAddNote}
       onNavigate={handleNavigate}
       decks={paletteDecks}
+      filteredDecks={paletteFilteredDecks}
       contextualActions={contextualPaletteActions}
       themePreference={themePreference}
       onSelectDeck={handleSelectDeckFromPalette}
+      onSelectFilteredDeck={handleSelectFilteredDeckFromPalette}
       onSelectTheme={setThemePreference}
       signingOut={signingOut}
     >

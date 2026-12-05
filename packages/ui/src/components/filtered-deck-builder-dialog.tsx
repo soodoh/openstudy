@@ -11,7 +11,8 @@ import {
   parseSearchQuery,
   type SearchDiagnostic,
 } from "@openstudy/domain";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 import { AlertTriangleIcon, PlusIcon, XIcon } from "./icons";
@@ -131,18 +132,16 @@ export function FilteredDeckBuilderDialog({
     }
   }, [open, mode, initialFilteredDeck, initialSearch, initialName]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !submitting) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalFocusTrap({
+    open,
+    containerRef: dialogRef,
+    onClose: () => {
+      if (!submitting) {
         onClose();
       }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [open, submitting, onClose]);
+    },
+  });
 
   const parsedFilter1 = useMemo(() => parseSearchQuery(filter1.search), [filter1.search]);
   const parsedFilter2 = useMemo(
@@ -415,6 +414,7 @@ export function FilteredDeckBuilderDialog({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="filtered-deck-builder-heading"

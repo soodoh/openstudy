@@ -9,7 +9,8 @@ import {
   type FilteredDeckFilter,
   type StudyDay,
 } from "@openstudy/domain";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 import type { FilteredDeckBuilderPreview } from "./filtered-deck-builder-dialog";
@@ -176,18 +177,16 @@ export function CustomStudyDialog({
     setPreview(null);
   }, [open, initialDeckId]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !submitting) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalFocusTrap({
+    open,
+    containerRef: dialogRef,
+    onClose: () => {
+      if (!submitting) {
         onClose();
       }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [open, submitting, onClose]);
+    },
+  });
 
   const activeDeck = useMemo(
     () =>
@@ -382,6 +381,7 @@ export function CustomStudyDialog({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="custom-study-dialog-heading"
