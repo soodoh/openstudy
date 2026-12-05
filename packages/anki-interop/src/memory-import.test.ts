@@ -78,7 +78,7 @@ test("matches the pinned FSRS-6 complete sequence with two grades on one source 
   // fsrs-rs v6.6.2 inference.rs: test_memory_state; logged intervals are deliberately unrelated.
   const memory = migrate([
     row(8, 1),
-    row(41, 0, { ease: 3, interval: -600 }),
+    row(41, 0, { ease: 3, interval: -600, id: NEXT_DAY_AT - 41 * 86_400_000 + 123 }),
     row(40, 1),
     row(29, 1),
     row(41, 0, { ease: 1, id: NEXT_DAY_AT - 41 * 86_400_000 - 1_000, interval: -60 }),

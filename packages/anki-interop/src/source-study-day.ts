@@ -81,8 +81,9 @@ export function resolveAnkiScheduleClock({ collection, now, receiving }: AnkiSch
     return {
       ...verified,
       fallback: false,
+      // Anki's FSRS elapsed-day calculation converts Review IDs to seconds first.
       daysAgo: (timestamp: number) =>
-        Math.max(0, Math.floor((verified.endsAt - timestamp) / DAY_MS)),
+        Math.max(0, Math.floor((verified.endsAt - Math.floor(timestamp / 1000) * 1000) / DAY_MS)),
     };
   }
   const creation = collection.creationTimestampSecs * 1000;

@@ -23,6 +23,7 @@ import {
   migrateDatabase,
   type OpenStudyDatabase,
   openDatabase,
+  previewDeckPresetReschedule,
   storeMediaAsset,
   user,
 } from "@openstudy/db";
@@ -38,7 +39,7 @@ import {
   updateCollectionNote,
 } from "./collection-service";
 import { updateCollectionDeckSettings } from "./deck-preset-service";
-import { rateStudyCard } from "./study-service";
+import { getStudySession, rateStudyCard } from "./study-service";
 import { createTempDirTracker } from "./test-helpers";
 import { purgeCollectionTrashItems, trashCollectionCard } from "./trash-service";
 
@@ -812,6 +813,7 @@ function scheduledArchive({
   later = false,
   detached = false,
   overwrite = false,
+  rewriteFirstGrade = false,
   filename = "schedule.colpkg",
 } = {}) {
   const bytes = buildAnkiArchiveFixture({
@@ -827,7 +829,10 @@ function scheduledArchive({
         later ? 2 : 1,
       ]);
       db.run("DELETE FROM revlog");
-      db.run("INSERT INTO revlog VALUES (?, 20, 0, 3, 10, 0, 2500, 1200, 0)", [NOW - 7_200_000]);
+      db.run("INSERT INTO revlog VALUES (?, 20, 0, ?, 10, 0, 2500, 1200, 0)", [
+        NOW - 7_200_000,
+        rewriteFirstGrade ? 1 : 3,
+      ]);
       if (later)
         db.run("INSERT INTO revlog VALUES (?, 20, 0, 3, 15, 10, 2500, 1200, 1)", [NOW - 1_000]);
       if (detached)
@@ -943,7 +948,19 @@ test("merges unseen source history only with opt-in and protects divergent Revie
   const keep = await stage({ later: true });
   confirm(keep.sessionId);
   expect(load().scheduling).toEqual(before.scheduling);
-  expect(loadCardReviewHistory(database, collectionId, before.id)).toHaveLength(1);
+  const originalHistory = loadCardReviewHistory(database, collectionId, before.id);
+  expect(originalHistory).toHaveLength(1);
+  const rewritten = await stage({ later: true, overwrite: true, rewriteFirstGrade: true });
+  expect(rewritten.report.entries).toContainEqual(
+    expect.objectContaining({
+      entity: "Card",
+      category: "degradation",
+      reason: "Scheduling conflict; local Scheduling State and Reviews kept",
+    }),
+  );
+  confirm(rewritten.sessionId);
+  expect(load().scheduling).toEqual(before.scheduling);
+  expect(loadCardReviewHistory(database, collectionId, before.id)).toEqual(originalHistory);
   const overwrite = await stage({ later: true, overwrite: true });
   expect(overwrite.report.entries).toContainEqual(
     expect.objectContaining({
@@ -980,6 +997,62 @@ test("merges unseen source history only with opt-in and protects divergent Revie
   confirm(conflict.sessionId);
   expect(load()).toEqual(local);
   expect(loadCardReviewHistory(database, collectionId, before.id)).toHaveLength(3);
+});
+
+test("counts attached interday Reviews toward daily limits and does not bulk replay detached or incomplete history", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  const bytes = buildAnkiArchiveFixture({
+    version: 2,
+    media: [],
+    configureDatabase(db) {
+      db.run(
+        "UPDATE col SET crt = ?, conf = json_set(conf, '$.localOffset', 0, '$.creationOffset', 0)",
+        [Date.UTC(2026, 0, 1) / 1000],
+      );
+      db.run(`UPDATE col SET dconf = json_set(dconf, '$."1".rev.perDay', 2)`);
+      db.run("UPDATE cards SET type = 2, queue = 2, due = 6, ivl = 10, reps = 2");
+      db.run(
+        "INSERT INTO notes SELECT 11, 'no-memory', mid, mod, usn, tags, flds, sfld, csum, flags, data FROM notes",
+      );
+      db.run(
+        'INSERT INTO cards SELECT 21, 11, did, ord, mod, usn, type, queue, due, ivl, 600, reps, lapses, "left", odue, odid, flags, data FROM cards',
+      );
+      db.run("DELETE FROM revlog");
+      db.run(
+        "INSERT INTO revlog VALUES (?, 20, 0, 3, 10, 2, 2500, 1200, 2), (?, 199, 0, 3, 10, 3, 2500, 1200, 1)",
+        [NOW - 7200_000, NOW - 1000],
+      );
+    },
+  });
+  const importPlan = success(
+    await stageCollectionAnkiImport(
+      database,
+      "alice",
+      {
+        filename: "daily-usage.colpkg",
+        mode: "additive",
+        body: new Blob([new Uint8Array(bytes)]).stream(),
+      },
+      NOW,
+    ),
+  );
+  success(confirmCollectionAnkiImport(database, "alice", importPlan.sessionId, NOW));
+  const overview = success(getUserCollectionOverview(database, "alice", NOW));
+  const target = overview.decks.find(({ path }) => path === "Default::Child");
+  if (!target) throw new Error("Expected imported Home Deck");
+  expect(target.counts).toMatchObject({ totalCards: 2, dueCount: 1 });
+  const study = success(await getStudySession(database, "alice", { deckId: target.id, now: NOW }));
+  expect(study.counts).toMatchObject({ dueCount: 1 });
+  const preview = (mode: "memory_state" | "replay_history") =>
+    previewDeckPresetReschedule(database, collectionId, {
+      presetId: target.presetId,
+      mode,
+      now: NOW,
+    });
+  const seeded = preview("memory_state");
+  expect(seeded?.sampleChanges).toHaveLength(1);
+  expect(preview("replay_history")?.sampleChanges).toEqual(seeded?.sampleChanges);
 });
 
 test("imports tagged native Anki IO with exact source ordinals, grouped masks and top-left rotations", async () => {
