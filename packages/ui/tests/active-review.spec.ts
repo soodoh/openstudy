@@ -125,4 +125,46 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
     await expect(component.getByRole("button", { name: "Show Answer" })).toBeVisible();
     await expect(component.getByText("Studying learning cards early")).toBeVisible();
   });
+
+  test("back reveal scrolls host viewport toward #answer without focusing rating buttons", async ({
+    mount,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 520 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const component = await mount("components/active-review/TallAnswerAnchorScroll");
+
+    const iframe = component.locator("iframe");
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expect(component.getByRole("button", { name: "Show Answer" })).toBeVisible();
+
+    const initialScrollY = await page.evaluate(() => window.scrollY);
+    expect(initialScrollY).toBe(0);
+
+    // Reveal via Space shortcut so no button click triggers browser scroll
+    await page.keyboard.press("Space");
+    await expect(iframe).toHaveAttribute("title", "Card back");
+
+    // Host viewport must scroll so #answer is positioned near the top of the viewport (below sticky header),
+    // NOT stuck at y=0 behind the sticky header and NOT left off-screen below.
+    await expect
+      .poll(
+        async () => {
+          const answerBox = await component.frameLocator("iframe").locator("#answer").boundingBox();
+          if (!answerBox) {
+            return false;
+          }
+          const y = Math.round(answerBox.y);
+          return y >= 40 && y <= 180;
+        },
+        { timeout: 5_000 },
+      )
+      .toBe(true);
+
+    // Focus must stay on the non-interactive reveal focus anchor (NOT on a rating button)
+    const activeTestId = await page.evaluate(() =>
+      document.activeElement?.getAttribute("data-testid"),
+    );
+    expect(activeTestId).toBe("study-revealed-focus-anchor");
+  });
 });

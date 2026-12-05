@@ -29,46 +29,6 @@ function mergeDeckOverrides(existing: DeckOverrides, patch: DeckOverrides): Deck
   return merged;
 }
 
-function collectActiveDeckSubtreeIds(
-  connection: Parameters<CommandHandlerMap["deck.update"]>[0]["connection"],
-  collectionId: string,
-  rootDeckId: string,
-): string[] {
-  const activeDecks = connection.db
-    .select({ id: decks.id, parentDeckId: decks.parentDeckId })
-    .from(decks)
-    .where(and(eq(decks.collectionId, collectionId), isNull(decks.trashedAt)))
-    .all();
-
-  const childrenByParent = new Map<string, string[]>();
-  for (const row of activeDecks) {
-    if (row.parentDeckId !== null) {
-      const list = childrenByParent.get(row.parentDeckId);
-      if (list) {
-        list.push(row.id);
-      } else {
-        childrenByParent.set(row.parentDeckId, [row.id]);
-      }
-    }
-  }
-
-  const activeSubtreeIds: string[] = [];
-  const visited = new Set<string>([rootDeckId]);
-  const queue = [rootDeckId];
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (!current) continue;
-    activeSubtreeIds.push(current);
-    for (const childId of childrenByParent.get(current) ?? []) {
-      if (!visited.has(childId)) {
-        visited.add(childId);
-        queue.push(childId);
-      }
-    }
-  }
-  return activeSubtreeIds;
-}
-
 export const deckCommandHandlers: CommandHandlerMap<
   | "deck.create"
   | "deck.rename"
@@ -246,7 +206,8 @@ export const deckCommandHandlers: CommandHandlerMap<
     return [id];
   },
 
-  "deck.apply_preset_to_subdecks"({ connection, collectionId, now }, payload) {
+  "deck.apply_preset_to_subdecks"(ctx, payload) {
+    const { connection, collectionId, now } = ctx;
     const { id, presetId } = payload;
     const target = connection.db
       .select({ id: decks.id, trashedAt: decks.trashedAt })
@@ -270,7 +231,7 @@ export const deckCommandHandlers: CommandHandlerMap<
     }
 
     // Collect only active Decks in target's subtree (never traversing into trashed subdecks)
-    const activeSubtreeIds = collectActiveDeckSubtreeIds(connection, collectionId, id);
+    const activeSubtreeIds = collectDeckSubtreeIds(ctx, id, { activeOnly: true });
 
     connection.db
       .update(decks)
@@ -281,7 +242,8 @@ export const deckCommandHandlers: CommandHandlerMap<
     return activeSubtreeIds;
   },
 
-  "deck.unbury"({ connection, collectionId, now }, payload) {
+  "deck.unbury"(ctx, payload) {
+    const { connection, collectionId, now } = ctx;
     const { id } = payload;
     const target = connection.db
       .select({ id: decks.id, trashedAt: decks.trashedAt })
@@ -299,7 +261,7 @@ export const deckCommandHandlers: CommandHandlerMap<
       .get();
     const currentStudyDay = computeStudyDay(now, col?.timezone, col?.dayRolloverHour);
 
-    const activeSubtreeIds = collectActiveDeckSubtreeIds(connection, collectionId, id);
+    const activeSubtreeIds = collectDeckSubtreeIds(ctx, id, { activeOnly: true });
     const buriedCards = connection.db
       .select({ id: cards.id })
       .from(cards)

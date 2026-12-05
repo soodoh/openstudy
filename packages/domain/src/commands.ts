@@ -389,6 +389,7 @@ export type DomainCommand =
         readonly elapsedDays: number | null;
         readonly stateBefore: ReviewStateBeforeSnapshot;
         readonly nextScheduling: SchedulingState;
+        readonly expectedFilteredDeckId?: string | null;
         readonly burySiblings?: {
           readonly cardIds: readonly string[];
           readonly untilDay: StudyDay;

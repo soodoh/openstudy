@@ -28,6 +28,7 @@ import type {
   StudyCardActionData,
   StudyCardActionKind,
   StudyCardActionRequest,
+  StudySessionData,
   StudyUndoEntry,
   UndoStudyActionData,
   UndoStudyActionRequest,
@@ -44,6 +45,49 @@ const ACTION_UNDO_LABELS: Readonly<Record<StudyCardActionKind, string>> = {
   reset_card: "Undo Reset Card",
   trash_note: "Undo Delete to Trash",
 };
+
+async function loadNextSessionOrError(
+  database: OpenStudyDatabase,
+  userId: string,
+  options: {
+    readonly deckId?: string;
+    readonly filteredDeckId?: string;
+    readonly studyEarly?: boolean;
+    readonly preferredCardId?: string;
+    readonly now: number;
+  },
+  mediaSigning?: StudyMediaSigningContext,
+): Promise<
+  | { readonly ok: true; readonly session: StudySessionData }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly code: "ENTITY_NOT_FOUND";
+      readonly error: string;
+    }
+> {
+  const nextSessionRes = await getStudySession(
+    database,
+    userId,
+    {
+      deckId: options.filteredDeckId ? undefined : options.deckId,
+      filteredDeckId: options.filteredDeckId,
+      studyEarly: options.studyEarly,
+      preferredCardId: options.preferredCardId,
+      now: options.now,
+    },
+    mediaSigning,
+  );
+  if (!nextSessionRes.ok) {
+    return {
+      ok: false,
+      status: nextSessionRes.status,
+      code: "ENTITY_NOT_FOUND",
+      error: nextSessionRes.error,
+    };
+  }
+  return { ok: true, session: nextSessionRes.data };
+}
 
 export async function rateStudyCard(
   database: OpenStudyDatabase,
@@ -191,6 +235,7 @@ export async function rateStudyCard(
           elapsedDays: scheduled.elapsedDays,
           stateBefore: scheduled.stateBefore,
           nextScheduling: scheduled.nextScheduling,
+          expectedFilteredDeckId: input.filteredDeckId ?? null,
           ...(scheduled.buriedSiblingIds.length > 0 && scheduled.buriedUntilDay
             ? {
                 burySiblings: {
@@ -221,25 +266,19 @@ export async function rateStudyCard(
     },
   };
 
-  const nextSessionRes = await getStudySession(
+  const nextSessionRes = await loadNextSessionOrError(
     database,
     userId,
     {
-      deckId: input.filteredDeckId ? undefined : input.deckId,
+      deckId: input.deckId,
       filteredDeckId: input.filteredDeckId,
       studyEarly: input.studyEarly,
       now,
     },
     mediaSigning,
   );
-
   if (!nextSessionRes.ok) {
-    return {
-      ok: false,
-      status: nextSessionRes.status,
-      code: "ENTITY_NOT_FOUND",
-      error: nextSessionRes.error,
-    };
+    return nextSessionRes;
   }
 
   return {
@@ -257,7 +296,7 @@ export async function rateStudyCard(
       leechActionApplied: scheduled.leechActionApplied,
       addedLeechTag: scheduled.addedLeechTag,
       undoEntry,
-      nextSession: nextSessionRes.data,
+      nextSession: nextSessionRes.session,
     },
     receipt: cmdRes.receipt,
   };
@@ -299,322 +338,241 @@ export async function applyStudyCardAction(
   const baseRevision =
     input.baseRevision !== undefined ? input.baseRevision : snapshot.collection.revision;
 
-  if (input.action === "set_due_date") {
-    const spec = input.setDueDate;
-    if (
-      !spec ||
-      !Number.isInteger(spec.minOffsetDays) ||
-      !Number.isInteger(spec.maxOffsetDays) ||
-      spec.minOffsetDays < 0 ||
-      spec.maxOffsetDays < spec.minOffsetDays
-    ) {
-      return {
-        ok: false,
-        status: 400,
-        code: "INVALID_COMMAND",
-        error: "Valid setDueDate offsets (minOffsetDays <= maxOffsetDays) are required.",
-      };
-    }
+  let cmdRes: ReturnType<typeof executeCollectionCommand>;
+  let affectedCardIds: readonly string[];
+  let undoEntry: StudyUndoEntry;
 
-    const reviewId = randomUUID();
-    const cmdRes = executeCollectionCommand(
-      database,
-      {
-        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-        operationId,
-        collectionId: resolved.collectionId,
-        baseRevision,
-        command: {
-          type: "card.set_due_date",
-          payload: {
-            cardIds: [detail.card.id],
-            minOffsetDays: spec.minOffsetDays,
-            maxOffsetDays: spec.maxOffsetDays,
-            updateInterval: Boolean(spec.updateInterval),
-            reviewIds: [reviewId],
+  const action: StudyCardActionKind = input.action;
+  switch (action) {
+    case "set_due_date": {
+      const spec = input.setDueDate;
+      if (
+        !spec ||
+        !Number.isInteger(spec.minOffsetDays) ||
+        !Number.isInteger(spec.maxOffsetDays) ||
+        spec.minOffsetDays < 0 ||
+        spec.maxOffsetDays < spec.minOffsetDays
+      ) {
+        return {
+          ok: false,
+          status: 400,
+          code: "INVALID_COMMAND",
+          error: "Valid setDueDate offsets (minOffsetDays <= maxOffsetDays) are required.",
+        };
+      }
+
+      const reviewId = randomUUID();
+      cmdRes = executeCollectionCommand(
+        database,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId,
+          collectionId: resolved.collectionId,
+          baseRevision,
+          command: {
+            type: "card.set_due_date",
+            payload: {
+              cardIds: [detail.card.id],
+              minOffsetDays: spec.minOffsetDays,
+              maxOffsetDays: spec.maxOffsetDays,
+              updateInterval: Boolean(spec.updateInterval),
+              reviewIds: [reviewId],
+            },
           },
         },
-      },
-      { actorUserId: userId, now },
-    );
+        { actorUserId: userId, now },
+      );
+      if (!cmdRes.ok) {
+        return mapCommandFailure(cmdRes);
+      }
 
-    if (!cmdRes.ok) {
-      return mapCommandFailure(cmdRes);
-    }
-
-    const persistedReviewId = cmdRes.receipt.entityIds[0] ?? reviewId;
-    const undoEntry: StudyUndoEntry = {
-      id: randomUUID(),
-      label: ACTION_UNDO_LABELS.set_due_date,
-      cardId: detail.card.id,
-      action: {
-        kind: "review",
-        reviewId: persistedReviewId,
-      },
-    };
-
-    const nextSessionRes = await getStudySession(
-      database,
-      userId,
-      {
-        deckId: input.filteredDeckId ? undefined : input.deckId,
-        filteredDeckId: input.filteredDeckId,
-        studyEarly: input.studyEarly,
-        now,
-      },
-      mediaSigning,
-    );
-
-    if (!nextSessionRes.ok) {
-      return {
-        ok: false,
-        status: nextSessionRes.status,
-        code: "ENTITY_NOT_FOUND",
-        error: nextSessionRes.error,
+      const persistedReviewId = cmdRes.receipt.entityIds[0] ?? reviewId;
+      affectedCardIds = [detail.card.id];
+      undoEntry = {
+        id: randomUUID(),
+        label: ACTION_UNDO_LABELS.set_due_date,
+        cardId: detail.card.id,
+        action: {
+          kind: "review",
+          reviewId: persistedReviewId,
+        },
       };
+      break;
     }
 
-    return {
-      ok: true,
-      status: 200,
-      data: {
-        action: input.action,
-        affectedCardIds: [detail.card.id],
-        undoEntry,
-        nextSession: nextSessionRes.data,
-      },
-      receipt: cmdRes.receipt,
-    };
-  }
+    case "reset_card": {
+      const restoreNewPosition = input.resetCard?.restoreNewPosition ?? true;
+      const resetCounts = input.resetCard?.resetCounts ?? false;
+      const reviewId = randomUUID();
 
-  if (input.action === "reset_card") {
-    const restoreNewPosition = input.resetCard?.restoreNewPosition ?? true;
-    const resetCounts = input.resetCard?.resetCounts ?? false;
-    const reviewId = randomUUID();
-
-    const cmdRes = executeCollectionCommand(
-      database,
-      {
-        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-        operationId,
-        collectionId: resolved.collectionId,
-        baseRevision,
-        command: {
-          type: "card.reset",
-          payload: {
-            cardIds: [detail.card.id],
-            restoreNewPosition,
-            resetCounts,
-            reviewIds: [reviewId],
+      cmdRes = executeCollectionCommand(
+        database,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId,
+          collectionId: resolved.collectionId,
+          baseRevision,
+          command: {
+            type: "card.reset",
+            payload: {
+              cardIds: [detail.card.id],
+              restoreNewPosition,
+              resetCounts,
+              reviewIds: [reviewId],
+            },
           },
         },
-      },
-      { actorUserId: userId, now },
-    );
+        { actorUserId: userId, now },
+      );
+      if (!cmdRes.ok) {
+        return mapCommandFailure(cmdRes);
+      }
 
-    if (!cmdRes.ok) {
-      return mapCommandFailure(cmdRes);
-    }
-
-    const persistedReviewId = cmdRes.receipt.entityIds[0] ?? reviewId;
-    const undoEntry: StudyUndoEntry = {
-      id: randomUUID(),
-      label: ACTION_UNDO_LABELS.reset_card,
-      cardId: detail.card.id,
-      action: {
-        kind: "review",
-        reviewId: persistedReviewId,
-      },
-    };
-
-    const nextSessionRes = await getStudySession(
-      database,
-      userId,
-      {
-        deckId: input.filteredDeckId ? undefined : input.deckId,
-        filteredDeckId: input.filteredDeckId,
-        studyEarly: input.studyEarly,
-        now,
-      },
-      mediaSigning,
-    );
-
-    if (!nextSessionRes.ok) {
-      return {
-        ok: false,
-        status: nextSessionRes.status,
-        code: "ENTITY_NOT_FOUND",
-        error: nextSessionRes.error,
-      };
-    }
-
-    return {
-      ok: true,
-      status: 200,
-      data: {
-        action: input.action,
-        affectedCardIds: [detail.card.id],
-        undoEntry,
-        nextSession: nextSessionRes.data,
-      },
-      receipt: cmdRes.receipt,
-    };
-  }
-
-  if (input.action === "trash_note") {
-    const activeNoteCardIds = detail.siblings.filter((c) => c.trashedAt === null).map((c) => c.id);
-
-    const cmdRes = executeCollectionCommand(
-      database,
-      {
-        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-        operationId,
-        collectionId: resolved.collectionId,
-        baseRevision,
-        command: {
-          type: "note.trash",
-          payload: { id: detail.note.id },
+      const persistedReviewId = cmdRes.receipt.entityIds[0] ?? reviewId;
+      affectedCardIds = [detail.card.id];
+      undoEntry = {
+        id: randomUUID(),
+        label: ACTION_UNDO_LABELS.reset_card,
+        cardId: detail.card.id,
+        action: {
+          kind: "review",
+          reviewId: persistedReviewId,
         },
-      },
-      { actorUserId: userId, now },
-    );
-
-    if (!cmdRes.ok) {
-      return mapCommandFailure(cmdRes);
-    }
-
-    const undoEntry: StudyUndoEntry = {
-      id: randomUUID(),
-      label: ACTION_UNDO_LABELS.trash_note,
-      cardId: detail.card.id,
-      action: {
-        kind: "note_restore",
-        noteId: detail.note.id,
-      },
-    };
-
-    const nextSessionRes = await getStudySession(
-      database,
-      userId,
-      {
-        deckId: input.filteredDeckId ? undefined : input.deckId,
-        filteredDeckId: input.filteredDeckId,
-        studyEarly: input.studyEarly,
-        now,
-      },
-      mediaSigning,
-    );
-
-    if (!nextSessionRes.ok) {
-      return {
-        ok: false,
-        status: nextSessionRes.status,
-        code: "ENTITY_NOT_FOUND",
-        error: nextSessionRes.error,
       };
+      break;
     }
 
-    return {
-      ok: true,
-      status: 200,
-      data: {
-        action: input.action,
-        affectedCardIds: activeNoteCardIds,
-        undoEntry,
-        nextSession: nextSessionRes.data,
-      },
-      receipt: cmdRes.receipt,
-    };
-  }
+    case "trash_note": {
+      const activeNoteCardIds = detail.siblings
+        .filter((c) => c.trashedAt === null)
+        .map((c) => c.id);
 
-  let targets: readonly Card[];
-  if (input.action === "bury_card" || input.action === "suspend_card") {
-    targets = [detail.card];
-  } else if (input.action === "bury_note") {
-    targets = detail.siblings.filter((c) => c.trashedAt === null && !c.scheduling.suspended);
-    if (targets.length === 0) {
-      targets = [detail.card];
+      cmdRes = executeCollectionCommand(
+        database,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId,
+          collectionId: resolved.collectionId,
+          baseRevision,
+          command: {
+            type: "note.trash",
+            payload: { id: detail.note.id },
+          },
+        },
+        { actorUserId: userId, now },
+      );
+      if (!cmdRes.ok) {
+        return mapCommandFailure(cmdRes);
+      }
+
+      affectedCardIds = activeNoteCardIds;
+      undoEntry = {
+        id: randomUUID(),
+        label: ACTION_UNDO_LABELS.trash_note,
+        cardId: detail.card.id,
+        action: {
+          kind: "note_restore",
+          noteId: detail.note.id,
+        },
+      };
+      break;
     }
-  } else {
-    targets = detail.siblings.filter((c) => c.trashedAt === null);
+
+    case "bury_card":
+    case "bury_note":
+    case "suspend_card":
+    case "suspend_note": {
+      let targets: readonly Card[];
+      if (action === "bury_card" || action === "suspend_card") {
+        targets = [detail.card];
+      } else if (action === "bury_note") {
+        targets = detail.siblings.filter((c) => c.trashedAt === null && !c.scheduling.suspended);
+        if (targets.length === 0) {
+          targets = [detail.card];
+        }
+      } else {
+        targets = detail.siblings.filter((c) => c.trashedAt === null);
+      }
+
+      const isBury = action === "bury_card" || action === "bury_note";
+      const snapshots: { readonly cardId: string; readonly previousScheduling: SchedulingState }[] =
+        [];
+      const updates: { readonly id: string; readonly scheduling: SchedulingState }[] = [];
+
+      for (const target of targets) {
+        snapshots.push({
+          cardId: target.id,
+          previousScheduling: { ...target.scheduling },
+        });
+        updates.push({
+          id: target.id,
+          scheduling: isBury
+            ? buryCard(target.scheduling, snapshot.studyDay, "manual")
+            : suspendCard(target.scheduling),
+        });
+      }
+
+      cmdRes = executeCollectionCommand(
+        database,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId,
+          collectionId: resolved.collectionId,
+          baseRevision,
+          command: {
+            type: "card.batch_update_scheduling",
+            payload: { updates },
+          },
+        },
+        { actorUserId: userId, now },
+      );
+      if (!cmdRes.ok) {
+        return mapCommandFailure(cmdRes);
+      }
+
+      affectedCardIds = updates.map((u) => u.id);
+      undoEntry = {
+        id: randomUUID(),
+        label: ACTION_UNDO_LABELS[action],
+        cardId: detail.card.id,
+        action: {
+          kind: "scheduling_restore",
+          actionKind: action,
+          snapshots,
+        },
+      };
+      break;
+    }
+
+    default: {
+      const exhaustive: never = action;
+      throw new Error(`Unhandled StudyCardActionKind: ${String(exhaustive)}`);
+    }
   }
 
-  const isBury = input.action === "bury_card" || input.action === "bury_note";
-  const snapshots: { readonly cardId: string; readonly previousScheduling: SchedulingState }[] = [];
-  const updates: { readonly id: string; readonly scheduling: SchedulingState }[] = [];
-
-  for (const target of targets) {
-    snapshots.push({
-      cardId: target.id,
-      previousScheduling: { ...target.scheduling },
-    });
-    updates.push({
-      id: target.id,
-      scheduling: isBury
-        ? buryCard(target.scheduling, snapshot.studyDay, "manual")
-        : suspendCard(target.scheduling),
-    });
-  }
-
-  const cmdRes = executeCollectionCommand(
-    database,
-    {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: resolved.collectionId,
-      baseRevision,
-      command: {
-        type: "card.batch_update_scheduling",
-        payload: { updates },
-      },
-    },
-    { actorUserId: userId, now },
-  );
-
-  if (!cmdRes.ok) {
-    return mapCommandFailure(cmdRes);
-  }
-
-  const undoEntry: StudyUndoEntry = {
-    id: randomUUID(),
-    label: ACTION_UNDO_LABELS[input.action],
-    cardId: detail.card.id,
-    action: {
-      kind: "scheduling_restore",
-      actionKind: input.action,
-      snapshots,
-    },
-  };
-
-  const nextSessionRes = await getStudySession(
+  const nextSessionRes = await loadNextSessionOrError(
     database,
     userId,
     {
-      deckId: input.filteredDeckId ? undefined : input.deckId,
+      deckId: input.deckId,
       filteredDeckId: input.filteredDeckId,
       studyEarly: input.studyEarly,
       now,
     },
     mediaSigning,
   );
-
   if (!nextSessionRes.ok) {
-    return {
-      ok: false,
-      status: nextSessionRes.status,
-      code: "ENTITY_NOT_FOUND",
-      error: nextSessionRes.error,
-    };
+    return nextSessionRes;
   }
 
   return {
     ok: true,
     status: 200,
     data: {
-      action: input.action,
-      affectedCardIds: updates.map((u) => u.id),
+      action,
+      affectedCardIds,
       undoEntry,
-      nextSession: nextSessionRes.data,
+      nextSession: nextSessionRes.session,
     },
     receipt: cmdRes.receipt,
   };
@@ -724,11 +682,11 @@ export async function undoStudyAction(
     return mapCommandFailure(cmdRes);
   }
 
-  const nextSessionRes = await getStudySession(
+  const nextSessionRes = await loadNextSessionOrError(
     database,
     userId,
     {
-      deckId: input.filteredDeckId ? undefined : input.deckId,
+      deckId: input.deckId,
       filteredDeckId: input.filteredDeckId,
       studyEarly: input.studyEarly,
       preferredCardId: restoredCardId ?? undefined,
@@ -736,14 +694,8 @@ export async function undoStudyAction(
     },
     mediaSigning,
   );
-
   if (!nextSessionRes.ok) {
-    return {
-      ok: false,
-      status: nextSessionRes.status,
-      code: "ENTITY_NOT_FOUND",
-      error: nextSessionRes.error,
-    };
+    return nextSessionRes;
   }
 
   return {
@@ -752,7 +704,7 @@ export async function undoStudyAction(
     data: {
       undoneLabel: input.entry.label,
       restoredCardId,
-      nextSession: nextSessionRes.data,
+      nextSession: nextSessionRes.session,
     },
     receipt: cmdRes.receipt,
   };

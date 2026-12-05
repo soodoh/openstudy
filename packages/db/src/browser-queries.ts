@@ -35,7 +35,7 @@ import {
   splitHierarchyPath,
 } from "@openstudy/domain";
 import { computeRetrievability, resolveEffectiveDeckConfig } from "@openstudy/scheduler";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { computeStudyDay } from "./deck-counts";
 import {
@@ -489,12 +489,25 @@ function loadCollectionBrowserDataset(
   const reviewDayRows = connection.db
     .select({ cardId: reviews.cardId, studyDay: reviews.studyDay, rating: reviews.rating })
     .from(reviews)
-    .where(and(eq(reviews.collectionId, collectionId), isNull(reviews.undoneAt)))
+    .where(
+      and(
+        eq(reviews.collectionId, collectionId),
+        isNull(reviews.undoneAt),
+        isNotNull(reviews.rating),
+      ),
+    )
     .all();
   const ratedDaysByCardId = new Map<string, Set<StudyDay>>();
   const ratedEventsByCardId = new Map<string, SearchableRatedEvent[]>();
   for (const rev of reviewDayRows) {
     if (!rev.cardId) {
+      continue;
+    }
+    const rating =
+      rev.rating === 1 || rev.rating === 2 || rev.rating === 3 || rev.rating === 4
+        ? (rev.rating as ReviewRating)
+        : null;
+    if (rating === null) {
       continue;
     }
     let set = ratedDaysByCardId.get(rev.cardId);
@@ -504,10 +517,6 @@ function loadCollectionBrowserDataset(
     }
     set.add(rev.studyDay);
 
-    const rating =
-      rev.rating === 1 || rev.rating === 2 || rev.rating === 3 || rev.rating === 4
-        ? (rev.rating as ReviewRating)
-        : null;
     const evList = ratedEventsByCardId.get(rev.cardId);
     const ev: SearchableRatedEvent = { studyDay: rev.studyDay, rating };
     if (evList) {

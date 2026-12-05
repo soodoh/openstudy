@@ -62,7 +62,7 @@ export function UpcomingExamDeadlinesStrip({
           aria-expanded={!collapsed}
           data-testid="exam-deadlines-strip-toggle"
           onClick={() => setCollapsed((prev) => !prev)}
-          className="flex min-h-10 flex-1 items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-h-11 flex-1 items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {collapsed ? (
             <ChevronRightIcon className="h-4 w-4 text-muted-foreground" />
@@ -144,7 +144,7 @@ export function UpcomingExamDeadlinesStrip({
                   <button
                     type="button"
                     onClick={() => onManageDeadline(item.deckId)}
-                    className="min-h-9 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="min-h-11 rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     Edit deadline
                   </button>
@@ -154,7 +154,7 @@ export function UpcomingExamDeadlinesStrip({
                 <Button
                   type="button"
                   size="sm"
-                  className="min-h-10 px-4"
+                  className="min-h-11 px-4"
                   data-testid={`exam-deadline-study-${item.deckId}`}
                   onClick={() => onStudyDeck(item.deckId)}
                 >

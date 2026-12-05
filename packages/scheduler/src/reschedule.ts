@@ -27,7 +27,7 @@ const MEMORY_EPSILON = 1e-6;
 
 export type RescheduleReviewHistoryEntry = Pick<
   Review,
-  "id" | "cardId" | "reviewedAt" | "studyDay" | "kind" | "rating" | "undoneAt"
+  "id" | "cardId" | "reviewedAt" | "studyDay" | "kind" | "rating" | "cardStateBefore" | "undoneAt"
 >;
 
 export interface PlanBulkRescheduleInput {
@@ -92,23 +92,33 @@ function replayCardMemoryState(
   readonly lastReviewStudyDay: StudyDay;
   readonly lastReviewAt: number;
 } | null {
-  const valid = history.filter(isReplayableRatingReview).sort((a, b) => {
-    if (a.reviewedAt !== b.reviewedAt) {
-      return a.reviewedAt - b.reviewedAt;
-    }
-    return compareStrings(a.id, b.id);
-  });
+  const ordered = history
+    .filter((entry) => entry.undoneAt === null)
+    .sort((a, b) => {
+      if (a.reviewedAt !== b.reviewedAt) {
+        return a.reviewedAt - b.reviewedAt;
+      }
+      return compareStrings(a.id, b.id);
+    });
 
-  if (valid.length === 0) {
+  if (ordered.length === 0) {
     return null;
   }
 
   const model = createFsrsModel(preset);
   let memoryState: { stability: number; difficulty: number } | null = null;
   let prevStudyDay: StudyDay | null = null;
-  let lastReviewAt = valid[0]?.reviewedAt ?? 0;
+  let lastReviewAt = 0;
 
-  for (const rev of valid) {
+  for (const rev of ordered) {
+    // Any non-undone Review starting from "new" marks a fresh learning lifecycle (e.g. after Reset / Forget).
+    if (rev.cardStateBefore === "new") {
+      memoryState = null;
+      prevStudyDay = null;
+    }
+    if (!isReplayableRatingReview(rev)) {
+      continue;
+    }
     const rating = rev.rating;
     if (rating === null) {
       continue;

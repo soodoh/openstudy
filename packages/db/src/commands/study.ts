@@ -467,6 +467,7 @@ export const studyCommandHandlers: CommandHandlerMap<
       elapsedDays,
       stateBefore,
       nextScheduling,
+      expectedFilteredDeckId,
       burySiblings,
       addLeechTagToNote,
     } = payload;
@@ -481,12 +482,74 @@ export const studyCommandHandlers: CommandHandlerMap<
     }
 
     const card = connection.db
-      .select({ id: cards.id, noteId: cards.noteId, trashedAt: cards.trashedAt })
+      .select({
+        id: cards.id,
+        noteId: cards.noteId,
+        trashedAt: cards.trashedAt,
+        suspended: cards.suspended,
+        buriedUntilDay: cards.buriedUntilDay,
+        filteredDeckId: cards.filteredDeckId,
+      })
       .from(cards)
       .where(and(eq(cards.collectionId, collectionId), eq(cards.id, cardId)))
       .get();
     if (!card || card.trashedAt !== null) {
       throw new CommandExecutionError("ENTITY_NOT_FOUND", `Active Card "${cardId}" not found.`);
+    }
+
+    if (card.suspended) {
+      throw new CommandExecutionError("INVARIANT_VIOLATION", "Cannot rate a suspended Card.");
+    }
+
+    if (card.buriedUntilDay !== null && card.buriedUntilDay >= studyDay) {
+      throw new CommandExecutionError("INVARIANT_VIOLATION", "Cannot rate a buried Card.");
+    }
+
+    if (expectedFilteredDeckId !== undefined && expectedFilteredDeckId !== card.filteredDeckId) {
+      throw new CommandExecutionError(
+        "INVARIANT_VIOLATION",
+        expectedFilteredDeckId !== null
+          ? "Card is not currently in this Filtered Deck."
+          : "Cannot rate a Card currently in a Filtered Deck outside that Filtered Deck.",
+      );
+    }
+
+    if (kind === "cram" && card.filteredDeckId === null) {
+      throw new CommandExecutionError(
+        "INVARIANT_VIOLATION",
+        "Cannot record a cram Review on a Card outside a Filtered Deck.",
+      );
+    }
+
+    if (card.filteredDeckId !== null) {
+      const fd = connection.db
+        .select({ id: filteredDecks.id, reschedule: filteredDecks.reschedule })
+        .from(filteredDecks)
+        .where(
+          and(
+            eq(filteredDecks.collectionId, collectionId),
+            eq(filteredDecks.id, card.filteredDeckId),
+          ),
+        )
+        .get();
+      if (!fd) {
+        throw new CommandExecutionError(
+          "INVARIANT_VIOLATION",
+          `Filtered Deck "${card.filteredDeckId}" not found in Collection.`,
+        );
+      }
+      if (!fd.reschedule && kind !== "cram") {
+        throw new CommandExecutionError(
+          "INVARIANT_VIOLATION",
+          "Filtered Deck in cram mode requires a cram Review.",
+        );
+      }
+      if (fd.reschedule && kind === "cram") {
+        throw new CommandExecutionError(
+          "INVARIANT_VIOLATION",
+          "Filtered Deck in reschedule mode cannot record a cram Review.",
+        );
+      }
     }
 
     if (attemptId !== null) {

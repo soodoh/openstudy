@@ -238,6 +238,11 @@ function ActiveStudyPage() {
     return { deckId: current.deckId };
   }, []);
 
+  const observedRevision =
+    session?.collectionRevision !== undefined && overview?.collection.revision !== undefined
+      ? Math.max(session.collectionRevision, overview.collection.revision)
+      : (session?.collectionRevision ?? overview?.collection.revision);
+
   const handleReveal = useCallback(
     async (input: { readonly cardId: string; readonly submittedAnswer?: string }) => {
       if (!session) {
@@ -268,6 +273,10 @@ function ActiveStudyPage() {
         }
 
         setReveal(body.reveal);
+        const revealRevision = body.reveal.collectionRevision;
+        if (revealRevision !== undefined) {
+          setSession((prev) => (prev ? { ...prev, collectionRevision: revealRevision } : prev));
+        }
         if (body.reveal.gradingResult) {
           const grading = body.reveal.gradingResult;
           if (grading.passed) {
@@ -318,6 +327,7 @@ function ActiveStudyPage() {
             durationMs: input.durationMs,
             attemptId: input.attemptId,
             studyEarly: session.studyEarly,
+            baseRevision: observedRevision,
             operationId: createOperationId(),
           }),
         });
@@ -373,7 +383,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, getSessionTargetBody, pushUndoEntry, reveal],
+    [session, getSessionTargetBody, observedRevision, pushUndoEntry, reveal],
   );
 
   const handleCardAction = useCallback(
@@ -392,6 +402,7 @@ function ActiveStudyPage() {
             cardId: session.card.cardId,
             action,
             studyEarly: session.studyEarly,
+            baseRevision: observedRevision,
             operationId: createOperationId(),
           }),
         });
@@ -426,7 +437,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, getSessionTargetBody, pushUndoEntry],
+    [session, getSessionTargetBody, observedRevision, pushUndoEntry],
   );
 
   const handleSetDueDate = useCallback(
@@ -446,6 +457,7 @@ function ActiveStudyPage() {
             action: "set_due_date",
             setDueDate: payload,
             studyEarly: session.studyEarly,
+            baseRevision: observedRevision,
             operationId: createOperationId(),
           }),
         });
@@ -480,7 +492,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, getSessionTargetBody, pushUndoEntry],
+    [session, getSessionTargetBody, observedRevision, pushUndoEntry],
   );
 
   const handleResetCard = useCallback(
@@ -500,6 +512,7 @@ function ActiveStudyPage() {
             action: "reset_card",
             resetCard: payload,
             studyEarly: session.studyEarly,
+            baseRevision: observedRevision,
             operationId: createOperationId(),
           }),
         });
@@ -534,7 +547,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, getSessionTargetBody, pushUndoEntry],
+    [session, getSessionTargetBody, observedRevision, pushUndoEntry],
   );
 
   const handleUndo = useCallback(async () => {
@@ -556,6 +569,7 @@ function ActiveStudyPage() {
           ...getSessionTargetBody(session),
           entry: topEntry,
           studyEarly: session.studyEarly,
+          baseRevision: observedRevision,
           operationId: createOperationId(),
         }),
       });
@@ -588,7 +602,7 @@ function ActiveStudyPage() {
     } finally {
       setBusy(false);
     }
-  }, [session, getSessionTargetBody, undoStack]);
+  }, [session, getSessionTargetBody, observedRevision, undoStack]);
 
   const fetchStudySession = useCallback(
     async (studyEarly: boolean, overrideDeckId?: string) => {
@@ -647,7 +661,7 @@ function ActiveStudyPage() {
           headers: { "content-type": "application/json" },
           credentials: "same-origin",
           body: JSON.stringify({
-            baseRevision: overview?.collection.revision,
+            baseRevision: observedRevision,
             operationId: createOperationId(),
           }),
         },
@@ -683,7 +697,7 @@ function ActiveStudyPage() {
     } finally {
       setBusy(false);
     }
-  }, [overview?.collection.revision, session, setOverview]);
+  }, [observedRevision, session, setOverview]);
 
   const handleSaveTodayLimitsFromCaughtUp = useCallback(
     async ({
@@ -713,7 +727,7 @@ function ActiveStudyPage() {
                   studyDay,
                 },
               },
-              baseRevision: overview?.collection.revision,
+              baseRevision: observedRevision,
               operationId: createOperationId(),
             }),
           },
@@ -737,7 +751,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [overview?.collection.revision, overview?.studyDay, session, setOverview],
+    [observedRevision, overview?.studyDay, session, setOverview],
   );
 
   const handleClearTodayLimitsFromCaughtUp = useCallback(async () => {
@@ -752,7 +766,7 @@ function ActiveStudyPage() {
         credentials: "same-origin",
         body: JSON.stringify({
           overrides: { dailyLimits: null },
-          baseRevision: overview?.collection.revision,
+          baseRevision: observedRevision,
           operationId: createOperationId(),
         }),
       });
@@ -774,7 +788,7 @@ function ActiveStudyPage() {
     } finally {
       setBusy(false);
     }
-  }, [overview?.collection.revision, session, setOverview]);
+  }, [observedRevision, session, setOverview]);
 
   const handleSaveExamDeadlineFromCaughtUp = useCallback(
     async (examDeadline: ExamDeadline | null) => {
@@ -791,7 +805,7 @@ function ActiveStudyPage() {
             credentials: "same-origin",
             body: JSON.stringify({
               overrides: { examDeadline },
-              baseRevision: overview?.collection.revision,
+              baseRevision: observedRevision,
               operationId: createOperationId(),
             }),
           },
@@ -817,7 +831,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [overview?.collection.revision, session, setOverview],
+    [observedRevision, session, setOverview],
   );
 
   const handleOpenCardInfo = useCallback(() => {
@@ -1004,10 +1018,7 @@ function ActiveStudyPage() {
     }
     setBusy(true);
     try {
-      const res = await rebuildFilteredDeckApi(
-        session.filteredDeckId,
-        overview?.collection.revision ?? null,
-      );
+      const res = await rebuildFilteredDeckApi(session.filteredDeckId, observedRevision ?? null);
       if (res.overview) {
         setOverview(res.overview);
       }
@@ -1021,7 +1032,7 @@ function ActiveStudyPage() {
     } finally {
       setBusy(false);
     }
-  }, [session?.filteredDeckId, overview?.collection.revision, setOverview, fetchStudySession]);
+  }, [session?.filteredDeckId, observedRevision, setOverview, fetchStudySession]);
 
   const handleEmptyActiveFilteredDeck = useCallback(async () => {
     if (!session?.filteredDeckId) {
@@ -1029,10 +1040,7 @@ function ActiveStudyPage() {
     }
     setBusy(true);
     try {
-      const res = await emptyFilteredDeckApi(
-        session.filteredDeckId,
-        overview?.collection.revision ?? null,
-      );
+      const res = await emptyFilteredDeckApi(session.filteredDeckId, observedRevision ?? null);
       if (res.overview) {
         setOverview(res.overview);
       }
@@ -1051,7 +1059,7 @@ function ActiveStudyPage() {
     } finally {
       setBusy(false);
     }
-  }, [session?.filteredDeckId, overview?.collection.revision, setOverview, fetchStudySession]);
+  }, [session?.filteredDeckId, observedRevision, setOverview, fetchStudySession]);
 
   const activeCardKey = session?.card ? `${session.card.cardId}:${session.card.seed}` : null;
   const activeMediaAssetIds = useMemo(() => {

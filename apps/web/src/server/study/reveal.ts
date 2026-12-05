@@ -165,6 +165,7 @@ export async function revealStudyCard(
     const submittedAnswer = input.submittedAnswer ?? "";
     const graded = await cardRuntime.grade(prepared, { submittedAnswer });
     let resolvedAttemptId: string | null = input.existingAttemptId ?? null;
+    let resolvedRevision = snapshot.collection.revision;
 
     if (!input.refreshOnly) {
       const attemptId = randomUUID();
@@ -199,6 +200,7 @@ export async function revealStudyCard(
         };
       }
       resolvedAttemptId = attemptCmd.receipt.entityIds[0] ?? attemptId;
+      resolvedRevision = attemptCmd.receipt.resultingRevision;
     }
 
     const backMedia = signAndRewriteCardFaceMedia({
@@ -224,6 +226,7 @@ export async function revealStudyCard(
         mediaUrls: backMedia.mediaUrls,
         mediaUrlsExpiresAt: backMedia.mediaUrlsExpiresAt,
         mediaMimeTypes,
+        collectionRevision: resolvedRevision,
         attemptId: resolvedAttemptId,
         gradingResult: graded.gradingResult,
         ratingPreviews,
@@ -254,6 +257,7 @@ export async function revealStudyCard(
       mediaUrls: backMedia.mediaUrls,
       mediaUrlsExpiresAt: backMedia.mediaUrlsExpiresAt,
       mediaMimeTypes,
+      collectionRevision: snapshot.collection.revision,
       attemptId: null,
       gradingResult: null,
       ratingPreviews,

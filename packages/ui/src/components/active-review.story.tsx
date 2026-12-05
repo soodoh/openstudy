@@ -353,3 +353,74 @@ export function WaitingLearningScreen() {
     </ThemeProvider>
   );
 }
+
+export function TallAnswerAnchorScroll() {
+  const [revealed, setRevealed] = useState(false);
+
+  const tallFrontHtml = `<div class="front-block">
+    <h2>Long Clinical Vignette</h2>
+    ${Array.from(
+      { length: 24 },
+      (_, idx) =>
+        `<p style="margin: 18px 0; line-height: 1.6;">Paragraph ${idx + 1}: Detailed context paragraph to make the front face taller than a single viewport before revealing the answer anchor.</p>`,
+    ).join("")}
+  </div>`;
+
+  const tallBackHtml = `${tallFrontHtml}
+  <hr id="answer" />
+  <div id="answer-section" style="padding: 24px 0 1200px;">
+    <h3>Diagnosis &amp; Explanation</h3>
+    <p>This answer section sits below the #answer anchor and should be scrolled into view upon reveal.</p>
+  </div>`;
+
+  const card: ActiveReviewCardFront = {
+    cardId: "card-tall-1",
+    noteId: "note-tall-1",
+    homeDeckPath: "Medicine",
+    noteTypeName: "Basic",
+    templateName: "Card 1",
+    seed: "card-tall-1:0",
+    frontHtml: tallFrontHtml,
+    css: ".card { font-family: sans-serif; padding: 16px; }",
+    frontAudio: [],
+    hasTypeIn: false,
+    maxAnswerSeconds: 60,
+  };
+
+  return (
+    <ThemeProvider>
+      <ActiveReview
+        deckName="Medicine"
+        deckPath="Medicine"
+        status="active"
+        counts={{ newCount: 1, learnCount: 0, dueCount: 0, totalDue: 1 }}
+        totalCardsInDeck={1}
+        nextWaitingLearningDueAt={null}
+        waitingLearningCount={0}
+        card={card}
+        reveal={
+          revealed
+            ? {
+                cardId: card.cardId,
+                backHtml: tallBackHtml,
+                backCss: card.css,
+                backAudio: [],
+                attemptId: null,
+                gradingResult: null,
+                ratingPreviews: SAMPLE_PREVIEWS,
+              }
+            : null
+        }
+        undoStack={[]}
+        onExit={() => {}}
+        onReveal={() => setRevealed(true)}
+        onRate={() => {}}
+        onStudyEarly={() => {}}
+        onCardAction={() => {}}
+        onUndo={() => {}}
+        onOpenCardInfo={() => {}}
+        onCloseCardInfo={() => {}}
+      />
+    </ThemeProvider>
+  );
+}

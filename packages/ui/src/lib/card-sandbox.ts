@@ -164,6 +164,7 @@ export type CardSandboxHostMessage =
       readonly html: string;
       readonly css?: string;
       readonly hasMath?: boolean;
+      readonly scrollToAnswerInternally?: boolean;
     }
   | {
       readonly type: "updateTheme";
@@ -1358,20 +1359,22 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
   }
 
-  function scrollToAnswerAnchor() {
+  function scrollToAnswerAnchor(shouldScroll) {
     var anchor = document.getElementById("answer");
     if (!anchor) {
       return { hasAnswerAnchor: false, answerOffsetTop: null };
     }
-    var reducedMotion =
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (typeof anchor.scrollIntoView === "function") {
-      anchor.scrollIntoView({ block: "start", behavior: reducedMotion ? "auto" : "smooth" });
-    }
     var scrollingEl = document.scrollingElement || document.documentElement;
     var scrollTop = scrollingEl ? scrollingEl.scrollTop : 0;
-    var offsetTop = Math.round(anchor.getBoundingClientRect().top + scrollTop);
+    var offsetTop = Math.max(0, Math.round(anchor.getBoundingClientRect().top + scrollTop));
+    if (shouldScroll) {
+      var reducedMotion =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (scrollingEl && scrollingEl.scrollHeight > scrollingEl.clientHeight + 1) {
+        window.scrollTo({ top: offsetTop, behavior: reducedMotion ? "auto" : "smooth" });
+      }
+    }
     return { hasAnswerAnchor: true, answerOffsetTop: offsetTop };
   }
 
@@ -1838,7 +1841,8 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       reportIoInteractionState();
       var backHeight = measureHeight();
       lastReportedHeight = backHeight;
-      var anchorInfo = scrollToAnswerAnchor();
+      var scrollInternally = msg.scrollToAnswerInternally !== false;
+      var anchorInfo = scrollToAnswerAnchor(scrollInternally);
       port.postMessage({
         type: "backRendered",
         height: backHeight,
@@ -1846,7 +1850,9 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
         answerOffsetTop: anchorInfo.answerOffsetTop
       });
       requestAnimationFrame(function () {
-        scrollToAnswerAnchor();
+        if (scrollInternally) {
+          scrollToAnswerAnchor(true);
+        }
         reportHeight(false);
       });
     } else if (msg.type === "setSwipeEnabled") {

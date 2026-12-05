@@ -535,7 +535,7 @@ export function BrowserBulkActionBar({
                 type="button"
                 data-testid="browser-mobile-select-all"
                 onClick={onSelectAll}
-                className="min-h-9 rounded-md px-2 text-xs font-medium text-primary hover:bg-accent"
+                className="min-h-11 rounded-md px-2.5 text-xs font-medium text-primary hover:bg-accent"
               >
                 Toggle All
               </button>
@@ -543,7 +543,7 @@ export function BrowserBulkActionBar({
                 type="button"
                 data-testid="browser-mobile-select-done"
                 onClick={onExitMobileSelectMode}
-                className="min-h-9 rounded-md border border-input bg-background px-3 text-xs font-medium text-foreground hover:bg-accent"
+                className="min-h-11 rounded-md border border-input bg-background px-3 text-xs font-medium text-foreground hover:bg-accent"
               >
                 Done
               </button>

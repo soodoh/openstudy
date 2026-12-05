@@ -115,6 +115,7 @@ function SettingsPage() {
           credentials: "same-origin",
           body: JSON.stringify({
             uiPreferences: { study: patch },
+            baseRevision: activeCollection?.revision,
             operationId: createOperationId(),
           }),
         });
@@ -137,7 +138,7 @@ function SettingsPage() {
         setSavingStudyPrefs(false);
       }
     },
-    [setOverview],
+    [activeCollection?.revision, setOverview],
   );
 
   const handleSaveCleanup = useCallback(
@@ -152,6 +153,7 @@ function SettingsPage() {
           credentials: "same-origin",
           body: JSON.stringify({
             ...next,
+            baseRevision: activeCollection?.revision,
             operationId: createOperationId(),
           }),
         });
@@ -174,7 +176,7 @@ function SettingsPage() {
         setSavingCleanup(false);
       }
     },
-    [setOverview],
+    [activeCollection?.revision, setOverview],
   );
 
   return (

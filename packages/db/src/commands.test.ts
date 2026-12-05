@@ -845,6 +845,226 @@ describe("@openstudy/db idempotent domain command seam", () => {
     }
   });
 
+  test("rejects review.record on suspended, currently buried, or mismatched Filtered Deck Cards", () => {
+    const conn = openDatabase({ dataDir: createTempDir() });
+    const now = Date.UTC(2026, 6, 10, 12, 0, 0); // 2026-07-10 UTC
+    try {
+      migrateDatabase(conn);
+      const seed = setupSeededUser(conn, "usr-rev-guard", "rev-guard@example.com");
+      const basicTpl = conn.db
+        .select()
+        .from(cardTemplates)
+        .where(eq(cardTemplates.noteTypeId, seed.standardNoteTypeIds.basic))
+        .all()[0];
+      if (!basicTpl) {
+        throw new Error("Expected Basic template");
+      }
+
+      const createCard = (
+        noteId: string,
+        cardId: string,
+        front: string,
+        schedulingOverrides: Partial<ReturnType<typeof createInitialSchedulingState>> = {},
+      ) => {
+        expect(
+          executeCollectionCommand(
+            conn,
+            {
+              schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+              operationId: `op-note-${cardId}`,
+              collectionId: seed.collectionId,
+              command: {
+                type: "note.create",
+                payload: {
+                  id: noteId,
+                  noteTypeId: seed.standardNoteTypeIds.basic,
+                  fields: { Front: front, Back: "Back" },
+                  tags: [],
+                  cards: [
+                    {
+                      id: cardId,
+                      generationKey: basicTpl.id,
+                      deckId: seed.defaultDeckId,
+                      scheduling: {
+                        ...createInitialSchedulingState(0),
+                        ...schedulingOverrides,
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+            { now },
+          ).ok,
+        ).toBe(true);
+      };
+
+      createCard("n-susp", "c-susp", "Suspended card", { suspended: true });
+      createCard("n-buried", "c-buried", "Buried card", {
+        buriedUntilDay: "2026-07-10",
+        buryKind: "manual",
+      });
+      createCard("n-normal", "c-normal", "Normal card");
+      createCard("n-cram", "c-cram", "Cram deck card");
+      createCard("n-resched", "c-resched", "Reschedule deck card");
+
+      // Create cram-mode and reschedule-mode Filtered Decks pulling c-cram and c-resched
+      expect(
+        executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: "op-fd-cram",
+            collectionId: seed.collectionId,
+            command: {
+              type: "filtered_deck.create",
+              payload: {
+                id: "fd-cram",
+                name: "Cram Session",
+                filters: [{ search: '"Cram deck card"', limit: 10, order: "order_added" }],
+                reschedule: false,
+                buildNow: true,
+              },
+            },
+          },
+          { now },
+        ).ok,
+      ).toBe(true);
+
+      expect(
+        executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: "op-fd-resched",
+            collectionId: seed.collectionId,
+            command: {
+              type: "filtered_deck.create",
+              payload: {
+                id: "fd-resched",
+                name: "Focused Session",
+                filters: [{ search: '"Reschedule deck card"', limit: 10, order: "order_added" }],
+                reschedule: true,
+                buildNow: true,
+              },
+            },
+          },
+          { now },
+        ).ok,
+      ).toBe(true);
+
+      const makeReviewCmd = (
+        opId: string,
+        revId: string,
+        cardId: string,
+        opts: {
+          studyDay?: string;
+          kind?: "learn" | "review" | "relearn" | "cram";
+          expectedFilteredDeckId?: string | null;
+        } = {},
+      ) =>
+        executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: opId,
+            collectionId: seed.collectionId,
+            command: {
+              type: "review.record",
+              payload: {
+                id: revId,
+                cardId,
+                attemptId: null,
+                reviewedAt: now,
+                studyDay: opts.studyDay ?? "2026-07-10",
+                kind: opts.kind ?? "learn",
+                rating: 3,
+                durationMs: 1200,
+                cardStateBefore: "new",
+                scheduledDaysBefore: null,
+                elapsedDays: null,
+                stateBefore: {
+                  scheduling: createInitialSchedulingState(0),
+                  buriedSiblingIds: [],
+                  addedLeechTag: false,
+                },
+                nextScheduling: {
+                  ...createInitialSchedulingState(0),
+                  state: "learning",
+                  dueAt: now + 600_000,
+                },
+                ...(opts.expectedFilteredDeckId !== undefined
+                  ? { expectedFilteredDeckId: opts.expectedFilteredDeckId }
+                  : {}),
+              },
+            },
+          },
+          { now },
+        );
+
+      // 1. Reject suspended Card
+      const suspRes = makeReviewCmd("op-rev-susp", "rev-susp", "c-susp");
+      expect(suspRes.ok).toBe(false);
+      if (!suspRes.ok) expect(suspRes.code).toBe("INVARIANT_VIOLATION");
+
+      // 2. Reject currently buried Card (buriedUntilDay >= studyDay)
+      const buriedRes = makeReviewCmd("op-rev-buried", "rev-buried", "c-buried", {
+        studyDay: "2026-07-10",
+      });
+      expect(buriedRes.ok).toBe(false);
+      if (!buriedRes.ok) expect(buriedRes.code).toBe("INVARIANT_VIOLATION");
+
+      // 2b. Allow once burial expired (buriedUntilDay < studyDay)
+      const expiredBuriedRes = makeReviewCmd("op-rev-buried-nextday", "rev-buried-ok", "c-buried", {
+        studyDay: "2026-07-11",
+      });
+      expect(expiredBuriedRes.ok).toBe(true);
+
+      // 3. Reject cram Review on Card outside a Filtered Deck
+      const cramNormalRes = makeReviewCmd("op-rev-cram-normal", "rev-cram-normal", "c-normal", {
+        kind: "cram",
+      });
+      expect(cramNormalRes.ok).toBe(false);
+      if (!cramNormalRes.ok) expect(cramNormalRes.code).toBe("INVARIANT_VIOLATION");
+
+      // 4. Reject non-cram Review on Card in a cram-mode Filtered Deck
+      const nonCramOnCramFd = makeReviewCmd("op-rev-cram-mismatch", "rev-cram-bad", "c-cram", {
+        kind: "learn",
+      });
+      expect(nonCramOnCramFd.ok).toBe(false);
+      if (!nonCramOnCramFd.ok) expect(nonCramOnCramFd.code).toBe("INVARIANT_VIOLATION");
+
+      // 5. Reject cram Review on Card in a reschedule-mode Filtered Deck
+      const cramOnReschedFd = makeReviewCmd(
+        "op-rev-resched-mismatch",
+        "rev-resched-bad",
+        "c-resched",
+        {
+          kind: "cram",
+        },
+      );
+      expect(cramOnReschedFd.ok).toBe(false);
+      if (!cramOnReschedFd.ok) expect(cramOnReschedFd.code).toBe("INVARIANT_VIOLATION");
+
+      // 6. Reject mismatched expectedFilteredDeckId (e.g. rating outside Filtered Deck or wrong Filtered Deck)
+      const wrongFdRes = makeReviewCmd("op-rev-wrong-fd", "rev-wrong-fd", "c-resched", {
+        kind: "learn",
+        expectedFilteredDeckId: null,
+      });
+      expect(wrongFdRes.ok).toBe(false);
+      if (!wrongFdRes.ok) expect(wrongFdRes.code).toBe("INVARIANT_VIOLATION");
+
+      // 7. Valid cram Review on cram-mode Filtered Deck with matching expectedFilteredDeckId succeeds
+      const validCramRes = makeReviewCmd("op-rev-cram-valid", "rev-cram-ok", "c-cram", {
+        kind: "cram",
+        expectedFilteredDeckId: "fd-cram",
+      });
+      expect(validCramRes.ok).toBe(true);
+    } finally {
+      conn.close();
+    }
+  });
+
   test("enforces CardRuntime Cloze listCards invariants and HTML sanitization inside note.create", () => {
     const conn = openDatabase({ dataDir: createTempDir() });
     try {

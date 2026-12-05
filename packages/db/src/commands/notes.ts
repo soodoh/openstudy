@@ -11,6 +11,7 @@ import {
   compileFindReplacePattern,
   createInitialSchedulingState,
   type NoteType,
+  type NoteTypeKind,
   normalizeTagList,
   type OrphanedCardImpactEntry,
   parseImageOcclusionPayload,
@@ -701,7 +702,7 @@ export const noteCommandHandlers: CommandHandlerMap<
       connection.db
         .update(cards)
         .set({
-          generationKey: `archived:${collision.previousGenerationKey}:${collision.cardId}`,
+          generationKey: `trashed:${collision.previousGenerationKey}:${collision.cardId}`,
           updatedAt: now,
         })
         .where(and(eq(cards.collectionId, collectionId), eq(cards.id, collision.cardId)))
@@ -922,50 +923,58 @@ export const noteCommandHandlers: CommandHandlerMap<
         sortFieldNormalized: nextSortField,
       });
 
-      if (
-        noteType.kind === "standard" ||
-        noteType.kind === "cloze" ||
-        noteType.kind === "image_occlusion"
-      ) {
-        const expectedSpecs = listCardsSync(noteType, { fields: sanitizedFields });
-        const expectedByKey = new Map(expectedSpecs.map((spec) => [spec.generationKey, spec]));
-        const existingCards = cardsByNoteId.get(noteRow.id) ?? [];
-        const existingByKey = new Map(existingCards.map((c) => [c.generationKey, c]));
-        const siblingDeckIds = existingCards
-          .filter((c) => c.trashedAt === null)
-          .map((c) => c.deckId);
+      const kind: NoteTypeKind = noteType.kind;
+      switch (kind) {
+        case "standard":
+        case "cloze":
+        case "image_occlusion": {
+          const expectedSpecs = listCardsSync(noteType, { fields: sanitizedFields });
+          const expectedByKey = new Map(expectedSpecs.map((spec) => [spec.generationKey, spec]));
+          const existingCards = cardsByNoteId.get(noteRow.id) ?? [];
+          const existingByKey = new Map(existingCards.map((c) => [c.generationKey, c]));
+          const siblingDeckIds = existingCards
+            .filter((c) => c.trashedAt === null)
+            .map((c) => c.deckId);
 
-        for (const card of existingCards) {
-          if (card.trashedAt === null && !expectedByKey.has(card.generationKey)) {
-            plannedOrphans.push({
-              cardId: card.id,
-              noteId: noteRow.id,
-              generationKey: card.generationKey,
-              templateName: resolveCardTemplateName(noteType, card.generationKey),
-              deckId: card.deckId,
-            });
-          } else if (
-            card.trashedAt !== null &&
-            card.trashReason === "orphan" &&
-            expectedByKey.has(card.generationKey)
-          ) {
-            plannedReactivations.push({
-              cardId: card.id,
-              deckId: card.deckId,
-              siblingDeckIds,
-            });
+          for (const card of existingCards) {
+            if (card.trashedAt === null && !expectedByKey.has(card.generationKey)) {
+              plannedOrphans.push({
+                cardId: card.id,
+                noteId: noteRow.id,
+                generationKey: card.generationKey,
+                templateName: resolveCardTemplateName(noteType, card.generationKey),
+                deckId: card.deckId,
+              });
+            } else if (
+              card.trashedAt !== null &&
+              card.trashReason === "orphan" &&
+              expectedByKey.has(card.generationKey)
+            ) {
+              plannedReactivations.push({
+                cardId: card.id,
+                deckId: card.deckId,
+                siblingDeckIds,
+              });
+            }
           }
+
+          for (const spec of expectedSpecs) {
+            if (!existingByKey.has(spec.generationKey)) {
+              plannedCreations.push({
+                noteId: noteRow.id,
+                generationKey: spec.generationKey,
+                deckOverrideId: spec.deckOverrideId,
+                siblingDeckIds,
+              });
+            }
+          }
+          break;
         }
-
-        for (const spec of expectedSpecs) {
-          if (!existingByKey.has(spec.generationKey)) {
-            plannedCreations.push({
-              noteId: noteRow.id,
-              generationKey: spec.generationKey,
-              deckOverrideId: spec.deckOverrideId,
-              siblingDeckIds,
-            });
-          }
+        case "programmable":
+          break;
+        default: {
+          const exhaustive: never = kind;
+          throw new Error(`Unhandled NoteTypeKind: ${String(exhaustive)}`);
         }
       }
     }

@@ -9,6 +9,7 @@ import {
   compileFindReplacePattern,
   type NoteFieldDefinition,
   type NoteType,
+  type NoteTypeKind,
   type OrphanedCardImpactEntry,
   parseImageOcclusionPayload,
 } from "@openstudy/domain";
@@ -380,7 +381,7 @@ export function computeBulkChangeNoteTypePlan(
     const claimedTargetKeys = new Set<string>();
     const migratedActiveCardIds = new Set<string>();
 
-    if (sourceNoteType.kind === "standard" && targetNoteType.kind === "standard") {
+    const migrateStandardToStandard = () => {
       for (const activeCard of activeCards) {
         const mappedTargetId = input.templateMapping[activeCard.generationKey] ?? null;
         if (
@@ -398,8 +399,9 @@ export function computeBulkChangeNoteTypePlan(
           });
         }
       }
-    } else if (sourceNoteType.kind === targetNoteType.kind) {
-      // cloze -> cloze or image_occlusion -> image_occlusion
+    };
+
+    const migrateSameGeneratedKind = () => {
       const primaryUnmapped =
         primarySourceTplId !== undefined &&
         Object.hasOwn(input.templateMapping, primarySourceTplId) &&
@@ -421,8 +423,9 @@ export function computeBulkChangeNoteTypePlan(
           }
         }
       }
-    } else if (sourceNoteType.kind === "standard") {
-      // standard -> cloze | image_occlusion
+    };
+
+    const migrateStandardToGenerated = () => {
       const firstExpected = expectedSpecs[0];
       if (firstExpected && primaryTargetTplId) {
         const mappedSourceCard = activeCards.find(
@@ -439,8 +442,9 @@ export function computeBulkChangeNoteTypePlan(
           });
         }
       }
-    } else if (targetNoteType.kind === "standard") {
-      // cloze | image_occlusion -> standard
+    };
+
+    const migrateGeneratedToStandard = () => {
       const mappedTargetId =
         primarySourceTplId !== undefined
           ? (input.templateMapping[primarySourceTplId] ?? null)
@@ -455,6 +459,68 @@ export function computeBulkChangeNoteTypePlan(
           previousGenerationKey: firstActive.generationKey,
           nextGenerationKey: mappedTargetId,
         });
+      }
+    };
+
+    const sourceKind: NoteTypeKind = sourceNoteType.kind;
+    const targetKind: NoteTypeKind = targetNoteType.kind;
+    switch (sourceKind) {
+      case "standard":
+        switch (targetKind) {
+          case "standard":
+            migrateStandardToStandard();
+            break;
+          case "cloze":
+          case "image_occlusion":
+            migrateStandardToGenerated();
+            break;
+          case "programmable":
+            break;
+          default: {
+            const exhaustive: never = targetKind;
+            throw new Error(`Unhandled target NoteTypeKind: ${String(exhaustive)}`);
+          }
+        }
+        break;
+      case "cloze":
+        switch (targetKind) {
+          case "standard":
+            migrateGeneratedToStandard();
+            break;
+          case "cloze":
+            migrateSameGeneratedKind();
+            break;
+          case "image_occlusion":
+          case "programmable":
+            break;
+          default: {
+            const exhaustive: never = targetKind;
+            throw new Error(`Unhandled target NoteTypeKind: ${String(exhaustive)}`);
+          }
+        }
+        break;
+      case "image_occlusion":
+        switch (targetKind) {
+          case "standard":
+            migrateGeneratedToStandard();
+            break;
+          case "image_occlusion":
+            migrateSameGeneratedKind();
+            break;
+          case "cloze":
+          case "programmable":
+            break;
+          default: {
+            const exhaustive: never = targetKind;
+            throw new Error(`Unhandled target NoteTypeKind: ${String(exhaustive)}`);
+          }
+        }
+        break;
+      case "programmable":
+        break;
+      default: {
+        const exhaustive: never = sourceKind;
+        throw new Error(`Unhandled source NoteTypeKind: ${String(exhaustive)}`);
       }
     }
 
@@ -755,23 +821,32 @@ export function previewBulkFindReplace(
       }
     }
 
-    if (
-      applied.changed &&
-      (noteType.kind === "standard" ||
-        noteType.kind === "cloze" ||
-        noteType.kind === "image_occlusion")
-    ) {
-      const expectedSpecs = listCardsSync(noteType, { fields: sanitized });
-      const expectedKeys = new Set(expectedSpecs.map((spec) => spec.generationKey));
-      for (const activeCard of activeCardsByNoteId.get(noteRow.id) ?? []) {
-        if (!expectedKeys.has(activeCard.generationKey)) {
-          orphanedCards.push({
-            cardId: activeCard.id,
-            noteId: noteRow.id,
-            generationKey: activeCard.generationKey,
-            templateName: resolveCardTemplateName(noteType, activeCard.generationKey),
-            deckId: activeCard.deckId,
-          });
+    if (applied.changed) {
+      const kind: NoteTypeKind = noteType.kind;
+      switch (kind) {
+        case "standard":
+        case "cloze":
+        case "image_occlusion": {
+          const expectedSpecs = listCardsSync(noteType, { fields: sanitized });
+          const expectedKeys = new Set(expectedSpecs.map((spec) => spec.generationKey));
+          for (const activeCard of activeCardsByNoteId.get(noteRow.id) ?? []) {
+            if (!expectedKeys.has(activeCard.generationKey)) {
+              orphanedCards.push({
+                cardId: activeCard.id,
+                noteId: noteRow.id,
+                generationKey: activeCard.generationKey,
+                templateName: resolveCardTemplateName(noteType, activeCard.generationKey),
+                deckId: activeCard.deckId,
+              });
+            }
+          }
+          break;
+        }
+        case "programmable":
+          break;
+        default: {
+          const exhaustive: never = kind;
+          throw new Error(`Unhandled NoteTypeKind: ${String(exhaustive)}`);
         }
       }
     }

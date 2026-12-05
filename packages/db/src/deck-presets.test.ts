@@ -566,4 +566,266 @@ describe("@openstudy/db Deck Presets, apply_preset_to_subdecks & bulk reschedule
       conn.close();
     }
   });
+
+  test("deck_preset.reschedule_cards in replay_history mode replays only post-reset history after card.reset", () => {
+    const conn = openDatabase({ dataDir: createTempDir() });
+    const tPre1 = Date.UTC(2026, 4, 1, 10, 0, 0);
+    const tPre2 = Date.UTC(2026, 4, 15, 10, 0, 0);
+    const tPre3 = Date.UTC(2026, 5, 10, 10, 0, 0);
+    const tReset = Date.UTC(2026, 5, 20, 10, 0, 0);
+    const tPost1 = Date.UTC(2026, 5, 24, 10, 0, 0);
+    const now = Date.UTC(2026, 5, 25, 10, 0, 0);
+
+    try {
+      migrateDatabase(conn);
+      const seed = setupSeededUser(conn, "usr-1", "reset-replay@openstudy.test");
+      const basicType = getNoteTypeById(conn, seed.collectionId, seed.builtInNoteTypeIds.basic);
+      const basicTpl = basicType?.cardTemplates[0];
+      if (!basicType || !basicTpl) throw new Error("Missing Basic template");
+
+      // Create two cards: card-reset-relearned (reviewed, reset, re-learned) and card-reset-only (reviewed, reset, still new)
+      for (const [noteId, cardId, front] of [
+        ["note-rr", "card-reset-relearned", "Reset and relearned"],
+        ["note-ro", "card-reset-only", "Reset only"],
+      ] as const) {
+        expect(
+          executeCollectionCommand(
+            conn,
+            {
+              schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+              operationId: `op-note-${cardId}`,
+              collectionId: seed.collectionId,
+              command: {
+                type: "note.create",
+                payload: {
+                  id: noteId,
+                  noteTypeId: basicType.id,
+                  fields: { Front: front, Back: "Back" },
+                  tags: [],
+                  cards: [
+                    {
+                      id: cardId,
+                      generationKey: basicTpl.id,
+                      deckId: seed.defaultDeckId,
+                    },
+                  ],
+                },
+              },
+            },
+            { actorUserId: "usr-1", now: tPre1 },
+          ).ok,
+        ).toBe(true);
+      }
+
+      // Give both cards strong pre-reset review histories
+      for (const cardId of ["card-reset-relearned", "card-reset-only"]) {
+        const pre1Sched = {
+          ...createInitialSchedulingState(0),
+          state: "review" as const,
+          stability: 14,
+          difficulty: 2,
+          reps: 1,
+          scheduledDays: 14,
+          lastReviewAt: tPre1,
+          lastReviewStudyDay: "2026-05-01" as const,
+          dueDay: "2026-05-15" as const,
+        };
+        const pre2Sched = {
+          ...pre1Sched,
+          stability: 45,
+          reps: 2,
+          scheduledDays: 26,
+          lastReviewAt: tPre2,
+          lastReviewStudyDay: "2026-05-15" as const,
+          dueDay: "2026-06-10" as const,
+        };
+        const pre3Sched = {
+          ...pre2Sched,
+          stability: 180,
+          reps: 3,
+          scheduledDays: 180,
+          lastReviewAt: tPre3,
+          lastReviewStudyDay: "2026-06-10" as const,
+          dueDay: "2026-12-07" as const,
+        };
+
+        for (const [idx, rev] of [
+          {
+            id: `rev-${cardId}-pre-1`,
+            at: tPre1,
+            day: "2026-05-01" as const,
+            kind: "learn" as const,
+            before: createInitialSchedulingState(0),
+            after: pre1Sched,
+            cardStateBefore: "new" as const,
+            scheduledDaysBefore: 0,
+            elapsedDays: 0,
+          },
+          {
+            id: `rev-${cardId}-pre-2`,
+            at: tPre2,
+            day: "2026-05-15" as const,
+            kind: "review" as const,
+            before: pre1Sched,
+            after: pre2Sched,
+            cardStateBefore: "review" as const,
+            scheduledDaysBefore: 14,
+            elapsedDays: 14,
+          },
+          {
+            id: `rev-${cardId}-pre-3`,
+            at: tPre3,
+            day: "2026-06-10" as const,
+            kind: "review" as const,
+            before: pre2Sched,
+            after: pre3Sched,
+            cardStateBefore: "review" as const,
+            scheduledDaysBefore: 26,
+            elapsedDays: 26,
+          },
+        ].entries()) {
+          expect(
+            executeCollectionCommand(
+              conn,
+              {
+                schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+                operationId: `op-pre-${cardId}-${idx}`,
+                collectionId: seed.collectionId,
+                command: {
+                  type: "review.record",
+                  payload: {
+                    id: rev.id,
+                    cardId,
+                    attemptId: null,
+                    reviewedAt: rev.at,
+                    studyDay: rev.day,
+                    kind: rev.kind,
+                    rating: 4,
+                    durationMs: 1000,
+                    cardStateBefore: rev.cardStateBefore,
+                    scheduledDaysBefore: rev.scheduledDaysBefore,
+                    elapsedDays: rev.elapsedDays,
+                    stateBefore: {
+                      scheduling: rev.before,
+                      buriedSiblingIds: [],
+                      addedLeechTag: false,
+                    },
+                    nextScheduling: rev.after,
+                  },
+                },
+              },
+              { actorUserId: "usr-1", now: rev.at },
+            ).ok,
+          ).toBe(true);
+        }
+      }
+
+      // Reset both cards via card.reset
+      expect(
+        executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: "op-reset-both",
+            collectionId: seed.collectionId,
+            command: {
+              type: "card.reset",
+              payload: {
+                cardIds: ["card-reset-relearned", "card-reset-only"],
+                restoreNewPosition: false,
+                resetCounts: true,
+              },
+            },
+          },
+          { actorUserId: "usr-1", now: tReset },
+        ).ok,
+      ).toBe(true);
+
+      // Re-learn ONLY card-reset-relearned (cardStateBefore: "new", rating: Good -> small initial stability)
+      expect(
+        executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: "op-post-relearn",
+            collectionId: seed.collectionId,
+            command: {
+              type: "review.record",
+              payload: {
+                id: "rev-post-1",
+                cardId: "card-reset-relearned",
+                attemptId: null,
+                reviewedAt: tPost1,
+                studyDay: "2026-06-24",
+                kind: "learn",
+                rating: 3,
+                durationMs: 1000,
+                cardStateBefore: "new",
+                scheduledDaysBefore: 0,
+                elapsedDays: 0,
+                stateBefore: {
+                  scheduling: createInitialSchedulingState(0),
+                  buriedSiblingIds: [],
+                  addedLeechTag: false,
+                },
+                nextScheduling: {
+                  ...createInitialSchedulingState(0),
+                  state: "review",
+                  stability: 1.0, // intentionally different so replay_history records a change
+                  difficulty: 5.0,
+                  reps: 1,
+                  scheduledDays: 1,
+                  lastReviewAt: tPost1,
+                  lastReviewStudyDay: "2026-06-24",
+                  dueDay: "2026-06-25",
+                },
+              },
+            },
+          },
+          { actorUserId: "usr-1", now: tPost1 },
+        ).ok,
+      ).toBe(true);
+
+      // Execute replay_history reschedule
+      const res = executeCollectionCommand(
+        conn,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "op-resched-after-reset",
+          collectionId: seed.collectionId,
+          command: {
+            type: "deck_preset.reschedule_cards",
+            payload: {
+              presetId: seed.defaultPresetId,
+              mode: "replay_history",
+            },
+          },
+        },
+        { actorUserId: "usr-1", now },
+      );
+      expect(res.ok).toBe(true);
+      if (!res.ok) throw new Error(res.message);
+      // Only card-reset-relearned is evaluated/updated; card-reset-only remains new and untouched
+      expect(res.receipt.entityIds).toEqual(["card-reset-relearned"]);
+
+      const relearnedCard = conn.db
+        .select()
+        .from(cards)
+        .where(and(eq(cards.collectionId, seed.collectionId), eq(cards.id, "card-reset-relearned")))
+        .get();
+      // Initial Good stability (~2.31 days), NOT pre-reset >100 day stability!
+      expect(relearnedCard?.stability ?? 0).toBeCloseTo(2.3065, 2);
+      expect(relearnedCard?.scheduledDays ?? 0).toBeLessThanOrEqual(4);
+
+      const resetOnlyCard = conn.db
+        .select()
+        .from(cards)
+        .where(and(eq(cards.collectionId, seed.collectionId), eq(cards.id, "card-reset-only")))
+        .get();
+      expect(resetOnlyCard?.state).toBe("new");
+      expect(resetOnlyCard?.stability).toBeNull();
+    } finally {
+      conn.close();
+    }
+  });
 });

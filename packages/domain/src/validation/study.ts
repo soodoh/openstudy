@@ -468,6 +468,16 @@ export const studyCommandValidators: CommandValidatorMap<
     if (!nextCheck.ok) {
       pushPrefixedIssues(issues, "command.payload.nextScheduling", nextCheck.issues);
     }
+    if (
+      payload.expectedFilteredDeckId !== undefined &&
+      payload.expectedFilteredDeckId !== null &&
+      !isValidEntityId(payload.expectedFilteredDeckId)
+    ) {
+      issues.push({
+        path: "command.payload.expectedFilteredDeckId",
+        message: "Must be null or a valid Filtered Deck ID.",
+      });
+    }
     if (payload.burySiblings) {
       if (!isValidStudyDay(payload.burySiblings.untilDay)) {
         issues.push({

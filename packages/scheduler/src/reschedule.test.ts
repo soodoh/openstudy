@@ -264,6 +264,7 @@ describe("Bulk Reschedule planner (memory_state & replay_history)", () => {
             studyDay: "2026-06-15",
             kind: "learn",
             rating: 3,
+            cardStateBefore: "new",
             undoneAt: null,
           },
           // Undone review -> MUST be ignored
@@ -274,6 +275,7 @@ describe("Bulk Reschedule planner (memory_state & replay_history)", () => {
             studyDay: "2026-06-16",
             kind: "review",
             rating: 1,
+            cardStateBefore: "review",
             undoneAt: Date.UTC(2026, 5, 16, 10, 1, 0),
           },
           // Cram & rescheduled reviews -> MUST be ignored
@@ -284,6 +286,7 @@ describe("Bulk Reschedule planner (memory_state & replay_history)", () => {
             studyDay: "2026-06-17",
             kind: "cram",
             rating: 1,
+            cardStateBefore: "review",
             undoneAt: null,
           },
           {
@@ -293,6 +296,7 @@ describe("Bulk Reschedule planner (memory_state & replay_history)", () => {
             studyDay: "2026-06-17",
             kind: "rescheduled",
             rating: null,
+            cardStateBefore: "review",
             undoneAt: null,
           },
           // Valid second review
@@ -303,6 +307,7 @@ describe("Bulk Reschedule planner (memory_state & replay_history)", () => {
             studyDay: "2026-06-18",
             kind: "review",
             rating: 3,
+            cardStateBefore: "review",
             undoneAt: null,
           },
         ],
@@ -341,5 +346,115 @@ describe("Bulk Reschedule planner (memory_state & replay_history)", () => {
     expect(change?.newIntervalDays ?? 0).toBeGreaterThan(10);
     expect(change?.shiftDays ?? 0).toBeGreaterThan(0);
     expect(firstPlan.movedLaterCount).toBe(1);
+  });
+
+  test("replay_history mode resets memory state at Reset / Forget boundaries (cardStateBefore === 'new')", () => {
+    const now = Date.UTC(2026, 5, 25, 10, 0, 0);
+    const presets = [makePreset("p-reset", { desiredRetention: 0.9 })];
+    const decks = [makeDeck("d-1", null, "p-reset")];
+
+    const sharedScheduling: Partial<SchedulingState> = {
+      state: "review",
+      stability: 1.0, // intentionally stale so both cards produce a material change
+      difficulty: 5.0,
+      reps: 1,
+      scheduledDays: 1,
+      lastReviewAt: Date.UTC(2026, 5, 24, 10, 0, 0),
+      lastReviewStudyDay: "2026-06-24",
+      dueDay: "2026-06-25",
+    };
+
+    const cardWithPreReset = makeCard("c-same-id", "d-1", sharedScheduling);
+    const cardPostResetOnly = makeCard("c-same-id", "d-1", sharedScheduling);
+
+    const postResetReviews: readonly RescheduleReviewHistoryEntry[] = [
+      {
+        id: "r-post-1",
+        cardId: "c-same-id",
+        reviewedAt: Date.UTC(2026, 5, 24, 10, 0, 0),
+        studyDay: "2026-06-24",
+        kind: "learn",
+        rating: 3,
+        cardStateBefore: "new",
+        undoneAt: null,
+      },
+    ];
+
+    const fullHistoryWithReset: readonly RescheduleReviewHistoryEntry[] = [
+      // Pre-reset history that built very high stability
+      {
+        id: "r-pre-1",
+        cardId: "c-same-id",
+        reviewedAt: Date.UTC(2026, 4, 1, 10, 0, 0),
+        studyDay: "2026-05-01",
+        kind: "learn",
+        rating: 4,
+        cardStateBefore: "new",
+        undoneAt: null,
+      },
+      {
+        id: "r-pre-2",
+        cardId: "c-same-id",
+        reviewedAt: Date.UTC(2026, 4, 15, 10, 0, 0),
+        studyDay: "2026-05-15",
+        kind: "review",
+        rating: 4,
+        cardStateBefore: "review",
+        undoneAt: null,
+      },
+      {
+        id: "r-pre-3",
+        cardId: "c-same-id",
+        reviewedAt: Date.UTC(2026, 5, 10, 10, 0, 0),
+        studyDay: "2026-06-10",
+        kind: "review",
+        rating: 4,
+        cardStateBefore: "review",
+        undoneAt: null,
+      },
+      // Manual reset review logged by card.reset
+      {
+        id: "r-reset",
+        cardId: "c-same-id",
+        reviewedAt: Date.UTC(2026, 5, 20, 10, 0, 0),
+        studyDay: "2026-06-20",
+        kind: "manual",
+        rating: null,
+        cardStateBefore: "review",
+        undoneAt: null,
+      },
+      // Post-reset re-learning starts from cardStateBefore === "new"
+      ...postResetReviews,
+    ];
+
+    const planWithReset = planBulkReschedule({
+      presetId: "p-reset",
+      mode: "replay_history",
+      decks,
+      presets,
+      cards: [cardWithPreReset],
+      reviewsByCardId: new Map([["c-same-id", fullHistoryWithReset]]),
+      now,
+      studyDayContext: UTC_PREFS,
+      enableFuzz: false,
+    });
+
+    const planPostResetOnly = planBulkReschedule({
+      presetId: "p-reset",
+      mode: "replay_history",
+      decks,
+      presets,
+      cards: [cardPostResetOnly],
+      reviewsByCardId: new Map([["c-same-id", postResetReviews]]),
+      now,
+      studyDayContext: UTC_PREFS,
+      enableFuzz: false,
+    });
+
+    expect(planWithReset.changes).toHaveLength(1);
+    expect(planPostResetOnly.changes).toHaveLength(1);
+    expect(planWithReset.changes[0]?.nextScheduling).toEqual(
+      planPostResetOnly.changes[0]?.nextScheduling,
+    );
   });
 });

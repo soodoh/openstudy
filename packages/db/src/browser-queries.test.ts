@@ -441,4 +441,221 @@ describe("@openstudy/db browser-queries & shared Collection search", () => {
       conn.close();
     }
   });
+
+  test("rated:<N> excludes unrated manual and rescheduled Reviews (card.set_due_date, card.reset, deck_preset.reschedule_cards)", () => {
+    const conn = openDatabase({ dataDir: createTempDir() });
+    const now = Date.UTC(2026, 6, 10, 12, 0, 0); // Study Day 2026-07-10 in UTC
+
+    try {
+      migrateDatabase(conn);
+      const alice = setupUser(conn, "usr-rated", "rated@openstudy.test", now - 86_400_000);
+      const basicTpl = conn.db
+        .select()
+        .from(cardTemplates)
+        .where(eq(cardTemplates.noteTypeId, alice.standardNoteTypeIds.basic))
+        .all()[0];
+      if (!basicTpl) {
+        throw new Error("Expected Basic card template");
+      }
+
+      // Create 3 cards: one rated, one manually set due date, one reset
+      const createCard = (noteId: string, cardId: string, front: string, opId: string) => {
+        expect(
+          executeCollectionCommand(
+            conn,
+            {
+              schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+              operationId: opId,
+              collectionId: alice.collectionId,
+              command: {
+                type: "note.create",
+                payload: {
+                  id: noteId,
+                  noteTypeId: alice.standardNoteTypeIds.basic,
+                  fields: { Front: front, Back: "Back" },
+                  tags: [],
+                  cards: [
+                    {
+                      id: cardId,
+                      generationKey: basicTpl.id,
+                      deckId: alice.defaultDeckId,
+                    },
+                  ],
+                },
+              },
+            },
+            { now },
+          ).ok,
+        ).toBe(true);
+      };
+
+      createCard("note-rated", "card-rated", "Rated card", "op-note-rated");
+      createCard("note-manual", "card-manual", "Manual due card", "op-note-manual");
+      createCard("note-reset", "card-reset", "Reset card", "op-note-reset");
+      createCard("note-rescheduled", "card-rescheduled", "Rescheduled card", "op-note-rescheduled");
+
+      // Make card-rescheduled an older review card (rated 10 days ago, outside rated:1)
+      expect(
+        executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: "op-rate-old",
+            collectionId: alice.collectionId,
+            command: {
+              type: "review.record",
+              payload: {
+                id: "rev-old-1",
+                cardId: "card-rescheduled",
+                attemptId: null,
+                reviewedAt: now - 10 * 86_400_000,
+                studyDay: "2026-06-30",
+                kind: "learn",
+                rating: 3,
+                durationMs: 1200,
+                cardStateBefore: "new",
+                scheduledDaysBefore: 0,
+                elapsedDays: 0,
+                stateBefore: {
+                  scheduling: createInitialSchedulingState(4),
+                  buriedSiblingIds: [],
+                  addedLeechTag: false,
+                },
+                nextScheduling: {
+                  ...createInitialSchedulingState(4),
+                  state: "review",
+                  dueDay: "2026-07-15",
+                  reps: 1,
+                  scheduledDays: 15,
+                  lastReviewAt: now - 10 * 86_400_000,
+                  lastReviewStudyDay: "2026-06-30",
+                  stability: 15,
+                  difficulty: 5,
+                },
+              },
+            },
+          },
+          { now: now - 10 * 86_400_000 },
+        ).ok,
+      ).toBe(true);
+
+      // 1. Actually rate card-rated today
+      expect(
+        executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: "op-rate-1",
+            collectionId: alice.collectionId,
+            command: {
+              type: "review.record",
+              payload: {
+                id: "rev-rated-1",
+                cardId: "card-rated",
+                attemptId: null,
+                reviewedAt: now,
+                studyDay: "2026-07-10",
+                kind: "learn",
+                rating: 3,
+                durationMs: 1200,
+                cardStateBefore: "new",
+                scheduledDaysBefore: 0,
+                elapsedDays: 0,
+                stateBefore: {
+                  scheduling: createInitialSchedulingState(1),
+                  buriedSiblingIds: [],
+                  addedLeechTag: false,
+                },
+                nextScheduling: {
+                  ...createInitialSchedulingState(1),
+                  state: "review",
+                  dueDay: "2026-07-15",
+                  reps: 1,
+                  scheduledDays: 5,
+                  lastReviewAt: now,
+                  lastReviewStudyDay: "2026-07-10",
+                  stability: 5,
+                  difficulty: 5,
+                },
+              },
+            },
+          },
+          { now },
+        ).ok,
+      ).toBe(true);
+
+      // 2. Apply card.set_due_date today (creates manual review row with rating: null)
+      expect(
+        executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: "op-set-due-1",
+            collectionId: alice.collectionId,
+            command: {
+              type: "card.set_due_date",
+              payload: {
+                cardIds: ["card-manual"],
+                minOffsetDays: 5,
+                maxOffsetDays: 5,
+                updateInterval: true,
+              },
+            },
+          },
+          { now },
+        ).ok,
+      ).toBe(true);
+
+      // 3. Apply card.reset today (creates manual review row with rating: null)
+      expect(
+        executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: "op-reset-1",
+            collectionId: alice.collectionId,
+            command: {
+              type: "card.reset",
+              payload: {
+                cardIds: ["card-reset"],
+                restoreNewPosition: false,
+                resetCounts: true,
+              },
+            },
+          },
+          { now },
+        ).ok,
+      ).toBe(true);
+
+      // 4. Bulk reschedule today (creates rescheduled review row with rating: null for card-rescheduled)
+      expect(
+        executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: "op-reschedule-1",
+            collectionId: alice.collectionId,
+            command: {
+              type: "deck_preset.reschedule_cards",
+              payload: {
+                presetId: alice.defaultPresetId,
+                mode: "memory_state",
+              },
+            },
+          },
+          { now },
+        ).ok,
+      ).toBe(true);
+
+      // Only card-rated should match rated:1 and rated:1:3
+      expect(
+        evaluateCollectionSearchCardIds(conn, alice.collectionId, "rated:1", now).cardIds,
+      ).toEqual(["card-rated"]);
+      expect(
+        evaluateCollectionSearchCardIds(conn, alice.collectionId, "rated:1:3", now).cardIds,
+      ).toEqual(["card-rated"]);
+    } finally {
+      conn.close();
+    }
+  });
 });
