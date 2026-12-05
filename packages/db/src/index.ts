@@ -173,6 +173,7 @@ export {
   type SeedUserCollectionResult,
 } from "./seeding";
 export { eligibleReviewsWhere, scheduledReviewKind } from "./stats/eligible-reviews";
+export { type FutureDue, type FutureDueBucket, queryFutureDue } from "./stats/future-due";
 export {
   type ResolvedStatsScope,
   resolveStatsScope,
