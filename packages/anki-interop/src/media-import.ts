@@ -1,9 +1,16 @@
+import { createHash } from "node:crypto";
 import {
+  decodeHtmlEntities,
   formatMediaAssetUri,
+  parseHtmlTagAttributes,
+  parseMediaAssetUri,
   rewriteMediaReferencesInCss,
   rewriteMediaReferencesInHtml,
 } from "@openstudy/card-runtime";
 import { normalizeMediaFilename, normalizeMediaMimeType } from "@openstudy/domain";
+import { imageSize } from "image-size";
+import { canRasterizeIoEnhancedMask, rasterizeIoEnhancedMask } from "./io-enhanced-masks";
+import type { AnkiOcclusionImage } from "./native-image-occlusion";
 import type { AnkiMediaPayloadMetadata, AnkiNotetype, StagedAnkiArchive } from "./types";
 
 // Recognize common media access patterns, not JavaScript expressions or guessed filenames.
@@ -12,6 +19,34 @@ const SCRIPT_MEDIA_HINT =
 const NETWORK_URL = /^(?:[a-z][a-z\d+.-]*:)?[/\\]{2}/i;
 const URL_SCHEME = /^[a-z][a-z\d+.-]*:/i;
 const NO_MEDIA = "about:blank";
+const MAX_IMAGE_PIXELS = 32 * 1024 * 1024;
+const MAX_ARCHIVE_MASK_PIXELS = 64 * 1024 * 1024;
+const MISSING_IO_MASK = { ok: false, reason: "Missing IO Enhanced mask Media Asset" } as const;
+const UNSUPPORTED_IO_MASK = {
+  ok: false,
+  reason: "Unsafe, unsupported, or oversized IO Enhanced mask",
+} as const;
+type IoEnhancedMaskResolution =
+  | { readonly ok: true; readonly uri: string; readonly hasPaint: boolean }
+  | { readonly ok: false; readonly reason: string };
+const RASTER_IMAGE_TYPES: Readonly<Record<string, string>> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+};
+
+function singleImageSource(html: string): string | undefined {
+  const match = /^\s*<img\s+([^<>]+?)\s*\/?>\s*$/i.exec(html);
+  if (!match?.[1]) return undefined;
+  const attributes = parseHtmlTagAttributes(match[1]);
+  if (attributes.some(({ name, hasValue }) => !hasValue || !["src", "alt", "title"].includes(name)))
+    return undefined;
+  const sources = attributes.filter(({ name }) => name === "src");
+  return sources.length === 1 ? decodeHtmlEntities(sources[0]?.value ?? "") : undefined;
+}
+
 const MIME_ALIASES: Readonly<Record<string, string>> = {
   "audio/x-aac": "audio/aac",
   "audio/x-flac": "audio/flac",
@@ -27,7 +62,7 @@ export interface AnkiImportMediaCandidate extends AnkiMediaPayloadMetadata {
 
 export function createAnkiMediaMapper(
   archive: StagedAnkiArchive,
-  assetId: (candidate: AnkiImportMediaCandidate) => string,
+  assetId: (candidate: AnkiImportMediaCandidate, derivedBytes?: Uint8Array) => string,
   report: (reason: string, label: string) => void,
 ) {
   const byFilename = new Map<string, string>();
@@ -38,6 +73,9 @@ export function createAnkiMediaMapper(
   }
   const resolutions = new Map<string, string>();
   const referencedFilenames = new Set<string>();
+  const imageInfo = new Map<string, AnkiOcclusionImage | null>();
+  const masks = new Map<string, IoEnhancedMaskResolution>();
+  let rasterizedPixels = 0;
 
   function resolve(raw: string): string | undefined {
     if (!raw || raw.startsWith("#") || /^data:/i.test(raw)) return undefined;
@@ -79,7 +117,91 @@ export function createAnkiMediaMapper(
     return NO_MEDIA;
   }
 
+  function inspectImage(html: string): AnkiOcclusionImage | null {
+    const filename = singleImageSource(html)?.normalize("NFC");
+    if (!filename) return null;
+    const cached = imageInfo.get(filename);
+    if (cached !== undefined) return cached;
+    let image: AnkiOcclusionImage | null = null;
+    const uri = resolve(filename);
+    const id = uri && parseMediaAssetUri(uri);
+    const zipName = byFilename.get(filename);
+    if (id && zipName) {
+      try {
+        const { width, height, type, orientation } = imageSize(archive.readMediaPayload(zipName));
+        if (
+          type &&
+          RASTER_IMAGE_TYPES[type] === Bun.file(filename).type &&
+          (orientation === undefined || orientation === 1) &&
+          width > 0 &&
+          height > 0 &&
+          width * height <= MAX_IMAGE_PIXELS
+        ) {
+          image = { assetId: id, width, height };
+        }
+      } catch {
+        // An unreadable image cannot substantiate an Image Occlusion conversion.
+      }
+    }
+    imageInfo.set(filename, image);
+    return image;
+  }
+
+  function resolveIoEnhancedMask(
+    filename: string,
+    width: number,
+    height: number,
+  ): IoEnhancedMaskResolution {
+    referencedFilenames.add(filename);
+    const key = `${filename}:${width}:${height}`;
+    const cached = masks.get(key);
+    if (cached) return cached;
+    const zipEntryName = byFilename.get(filename);
+    const metadata = zipEntryName && archive.mediaPayloads.get(zipEntryName);
+    if (!zipEntryName || !metadata) {
+      masks.set(key, MISSING_IO_MASK);
+      return MISSING_IO_MASK;
+    }
+    masks.set(key, UNSUPPORTED_IO_MASK);
+    const originalFilename = normalizeMediaFilename(filename.replace(/\.svg$/, ".png"));
+    const pixels = width * height;
+    if (
+      !originalFilename ||
+      !canRasterizeIoEnhancedMask(metadata.byteSize, width, height) ||
+      rasterizedPixels + pixels > MAX_ARCHIVE_MASK_PIXELS
+    )
+      return UNSUPPORTED_IO_MASK;
+    rasterizedPixels += pixels;
+    const rendered = rasterizeIoEnhancedMask(archive.readMediaPayload(zipEntryName), width, height);
+    if (!rendered) return UNSUPPORTED_IO_MASK;
+    const { bytes, hasPaint } = rendered;
+    const id = assetId(
+      {
+        zipEntryName,
+        originalFilename,
+        mimeType: "image/png",
+        byteSize: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      },
+      bytes,
+    );
+    const verified = { ok: true, uri: formatMediaAssetUri(id), hasPaint } as const;
+    masks.set(key, verified);
+    return verified;
+  }
+
   return {
+    inspectImage,
+    rewriteIoEnhancedMask(html: string, filename: string, image: AnkiOcclusionImage) {
+      if (singleImageSource(html)?.normalize("NFC") !== filename)
+        return {
+          ok: false,
+          reason: "IO Enhanced mask field does not reference its expected packaged Media Asset",
+        } as const;
+      const mask = resolveIoEnhancedMask(filename, image.width, image.height);
+      if (!mask.ok) return mask;
+      return { ...mask, html: rewriteMediaReferencesInHtml(html, () => mask.uri) };
+    },
     rewriteNoteField(html: string): string {
       return rewriteMediaReferencesInHtml(html, resolve);
     },

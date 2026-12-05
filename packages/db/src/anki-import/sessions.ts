@@ -79,7 +79,8 @@ export function stageAnkiImport(
       .transaction((): ImportResult<AnkiImportPreflight> => {
         const context = collectionImportContext(connection, collectionId, now);
         if (!context) return COLLECTION_NOT_FOUND;
-        const plan = planAnkiImport(connection, collectionId, archive, mode, now);
+        const derivedPayloads = new Map<string, Uint8Array>();
+        const plan = planAnkiImport(connection, collectionId, archive, mode, now, derivedPayloads);
         const planJson = JSON.stringify(plan);
         if (Buffer.byteLength(planJson) > MAX_STAGED_PLAN_BYTES) {
           return {
@@ -88,7 +89,7 @@ export function stageAnkiImport(
             error: "The preflight is too large to stage. Split the archive and try again.",
           };
         }
-        stageAnkiMedia(mediaDir, sessionId, archive, plan.media?.newAssets ?? []);
+        stageAnkiMedia(mediaDir, sessionId, archive, plan.media?.newAssets ?? [], derivedPayloads);
         const expiresAt = now + IMPORT_TTL_MS;
         // Keep only the latest preflight per Collection, even across browser tabs.
         const previous = connection.db

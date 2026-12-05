@@ -20,10 +20,12 @@ export {
   decodeHtmlEntities,
   escapeHtmlAttribute,
   escapeHtmlText,
+  parseHtmlTagAttributes,
   stripHtmlToPlainText,
 } from "./html-utils";
 export {
   listImageOcclusionCards,
+  quantizeImageOcclusionSvgCoord,
   renderImageOcclusionFieldHtml,
 } from "./image-occlusion";
 export { containsMathJax } from "./mathjax";
