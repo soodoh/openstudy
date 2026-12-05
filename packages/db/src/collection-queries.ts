@@ -16,7 +16,7 @@ import {
   type ReviewStateBeforeSnapshot,
   type StudyDay,
 } from "@openstudy/domain";
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, ne } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import {
   computeDeckTreeCounts,
@@ -305,6 +305,7 @@ export function findDuplicateNotesBySortField(
   collectionId: string,
   noteTypeId: string,
   rawSortFieldValue: string,
+  excludeNoteId?: string,
 ): DuplicateSortFieldCheck {
   const normalizedSortField = normalizeSortField(rawSortFieldValue);
   if (normalizedSortField.length === 0) {
@@ -316,17 +317,20 @@ export function findDuplicateNotesBySortField(
     };
   }
 
+  const conditions = [
+    eq(notes.collectionId, collectionId),
+    eq(notes.noteTypeId, noteTypeId),
+    eq(notes.sortFieldNormalized, normalizedSortField),
+    isNull(notes.trashedAt),
+  ];
+  if (excludeNoteId) {
+    conditions.push(ne(notes.id, excludeNoteId));
+  }
+
   const matching = connection.db
     .select({ id: notes.id })
     .from(notes)
-    .where(
-      and(
-        eq(notes.collectionId, collectionId),
-        eq(notes.noteTypeId, noteTypeId),
-        eq(notes.sortFieldNormalized, normalizedSortField),
-        isNull(notes.trashedAt),
-      ),
-    )
+    .where(and(...conditions))
     .all();
 
   const matchingNoteIds = matching.map((row) => row.id);

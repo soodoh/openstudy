@@ -13,6 +13,7 @@ export const Route = createFileRoute("/api/collection/notes/duplicate-check")({
         const url = new URL(request.url);
         const noteTypeId = url.searchParams.get("noteTypeId") ?? "";
         const value = url.searchParams.get("value") ?? "";
+        const excludeNoteId = url.searchParams.get("excludeNoteId")?.trim() || undefined;
 
         if (!noteTypeId) {
           return jsonNoStore({ error: "noteTypeId query parameter is required." }, 400);
@@ -21,6 +22,7 @@ export const Route = createFileRoute("/api/collection/notes/duplicate-check")({
         const result = gate.runtime.checkNoteDuplicate(gate.session.user.id, {
           noteTypeId,
           sortFieldValue: value,
+          excludeNoteId,
         });
         if (!result.ok) {
           return jsonNoStore({ error: result.error }, result.status);

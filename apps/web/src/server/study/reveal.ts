@@ -133,36 +133,41 @@ export async function revealStudyCard(
   if (prepared.typeIn) {
     const submittedAnswer = input.submittedAnswer ?? "";
     const graded = await cardRuntime.grade(prepared, { submittedAnswer });
-    const attemptId = randomUUID();
-    const operationId = input.operationId?.trim() || randomUUID();
+    let resolvedAttemptId: string | null = input.existingAttemptId ?? null;
 
-    const attemptCmd = executeCollectionCommand(
-      database,
-      {
-        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-        operationId,
-        collectionId: resolved.collectionId,
-        command: {
-          type: "attempt.create",
-          payload: {
-            id: attemptId,
-            cardId: detail.card.id,
-            seed: graded.seed,
-            submittedAnswer: graded.submittedAnswer,
-            gradingResult: graded.gradingResult,
-            createdAt: now,
+    if (!input.refreshOnly) {
+      const attemptId = randomUUID();
+      const operationId = input.operationId?.trim() || randomUUID();
+
+      const attemptCmd = executeCollectionCommand(
+        database,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId,
+          collectionId: resolved.collectionId,
+          command: {
+            type: "attempt.create",
+            payload: {
+              id: attemptId,
+              cardId: detail.card.id,
+              seed: graded.seed,
+              submittedAnswer: graded.submittedAnswer,
+              gradingResult: graded.gradingResult,
+              createdAt: now,
+            },
           },
         },
-      },
-      { actorUserId: userId, now },
-    );
+        { actorUserId: userId, now },
+      );
 
-    if (!attemptCmd.ok) {
-      return {
-        ok: false,
-        status: mapCommandErrorToHttpStatus(attemptCmd.code),
-        error: attemptCmd.message,
-      };
+      if (!attemptCmd.ok) {
+        return {
+          ok: false,
+          status: mapCommandErrorToHttpStatus(attemptCmd.code),
+          error: attemptCmd.message,
+        };
+      }
+      resolvedAttemptId = attemptCmd.receipt.entityIds[0] ?? attemptId;
     }
 
     const backMedia = signAndRewriteCardFaceMedia({
@@ -187,7 +192,7 @@ export async function revealStudyCard(
         mediaAssetIds: prepared.back.mediaAssetIds,
         mediaUrls: backMedia.mediaUrls,
         mediaUrlsExpiresAt: backMedia.mediaUrlsExpiresAt,
-        attemptId: attemptCmd.receipt.entityIds[0] ?? attemptId,
+        attemptId: resolvedAttemptId,
         gradingResult: graded.gradingResult,
         ratingPreviews,
       },

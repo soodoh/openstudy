@@ -11,7 +11,8 @@ test.describe("StandardNoteComposer live preview, sanitization, sticky fields & 
     await expect(component.getByTestId("zero-card-notice")).toBeVisible();
     await expect(component.getByRole("button", { name: "Add Note" })).toBeDisabled();
 
-    // 1. Fill Basic Front & Back (including disallowed <script>) -> live preview updates in opaque iframe
+    // 1. Toggle Raw HTML on Front, fill HTML including disallowed <script> -> live preview updates & strips <script>
+    await component.getByRole("button", { name: "Raw HTML (Front)" }).click();
     await component
       .getByLabel("Front", { exact: true })
       .fill('<b>Capital of Japan</b><script>alert("xss")</script>');
@@ -102,8 +103,8 @@ test.describe("StandardNoteComposer live preview, sanitization, sticky fields & 
     await expect(component.getByTestId("last-submitted-tags")).toHaveText(
       "languages::japanese::n5",
     );
-    await expect(component.getByLabel("Front", { exact: true })).toHaveValue("");
-    await expect(component.getByLabel("Back", { exact: true })).toHaveValue("Shared Context");
+    await expect(component.getByLabel("Front", { exact: true })).toHaveText("");
+    await expect(component.getByLabel("Back", { exact: true })).toContainText("Shared Context");
   });
 
   test("authors a nested/multi-ordinal Cloze Note, blocks zero-cloze saves, and previews each generated Cloze Card Front/Back", async ({

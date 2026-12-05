@@ -133,19 +133,25 @@ export function signOwnedMediaAssets(
   collectionId: string,
   mediaAssetIds: readonly string[],
   now?: number,
-): { readonly urls: Readonly<Record<string, string>>; readonly expiresAt: number | null } {
+): {
+  readonly urls: Readonly<Record<string, string>>;
+  readonly mimeTypes: Readonly<Record<string, string>>;
+  readonly expiresAt: number | null;
+} {
   const uniqueIds = [...new Set(mediaAssetIds.map((id) => id.trim()).filter(Boolean))];
   if (uniqueIds.length === 0) {
-    return { urls: {}, expiresAt: null };
+    return { urls: {}, mimeTypes: {}, expiresAt: null };
   }
 
   const owned = getMediaAssetsByIds(database, collectionId, uniqueIds);
   const nowMs = now ?? Date.now();
   const urls: Record<string, string> = {};
+  const mimeTypes: Record<string, string> = {};
   let expiresAt: number | null = null;
 
   for (const id of uniqueIds) {
-    if (!owned.has(id)) {
+    const asset = owned.get(id);
+    if (!asset) {
       continue;
     }
     const signed = signMediaCapabilityUrl({
@@ -157,10 +163,11 @@ export function signOwnedMediaAssets(
       ttlSeconds: MEDIA_CAPABILITY_TTL_SECONDS,
     });
     urls[id] = signed.url;
+    mimeTypes[id] = asset.mimeType;
     expiresAt = signed.expiresAt;
   }
 
-  return { urls, expiresAt };
+  return { urls, mimeTypes, expiresAt };
 }
 
 export function signCollectionMediaAssets(
@@ -200,6 +207,7 @@ export function signCollectionMediaAssets(
     ok: true,
     data: {
       urls: signed.urls,
+      mimeTypes: signed.mimeTypes,
       expiresAt: signed.expiresAt,
       allowedMediaOrigin: config.origin,
     },

@@ -18,6 +18,7 @@ import {
   ArrowLeftIcon,
   CheckCircleIcon,
   ClockIcon,
+  EditIcon,
   MoreHorizontalIcon,
   PlusIcon,
   TrashIcon,
@@ -109,6 +110,7 @@ export interface ActiveReviewProps {
   readonly cardInfo?: CardInfoDetails | null;
   readonly cardInfoLoading?: boolean;
   readonly cardInfoError?: string | null;
+  readonly editNoteOpen?: boolean;
   readonly allowedMediaOrigin?: string | null;
   readonly mediaUrls?: Readonly<Record<string, string>>;
   readonly bluetoothKeepAwake?: boolean;
@@ -130,6 +132,7 @@ export interface ActiveReviewProps {
   readonly onWaitingDueReached?: () => Promise<void> | void;
   readonly onOpenCardInfo: () => void;
   readonly onCloseCardInfo: () => void;
+  readonly onEditNote?: () => void;
   readonly onDismissToast?: () => void;
   readonly onAddNote?: () => void;
 }
@@ -233,6 +236,7 @@ export function ActiveReview({
   cardInfo = null,
   cardInfoLoading = false,
   cardInfoError = null,
+  editNoteOpen = false,
   allowedMediaOrigin = null,
   mediaUrls,
   bluetoothKeepAwake,
@@ -246,6 +250,7 @@ export function ActiveReview({
   onWaitingDueReached,
   onOpenCardInfo,
   onCloseCardInfo,
+  onEditNote,
   onDismissToast,
   onAddNote,
 }: ActiveReviewProps) {
@@ -345,7 +350,13 @@ export function ActiveReview({
   }, []);
 
   // Reset per-card elapsed timer, typed input, and focus whenever a new Card mounts
+  const activeCardIdentity = card ? `${card.cardId}:${card.seed}` : null;
+  const prevCardIdentityRef = useRef<string | null>(activeCardIdentity);
   useEffect(() => {
+    if (prevCardIdentityRef.current === activeCardIdentity) {
+      return;
+    }
+    prevCardIdentityRef.current = activeCardIdentity;
     cardStartedAtRef.current = Date.now();
     setElapsedSeconds(0);
     setTypedAnswer("");
@@ -355,7 +366,7 @@ export function ActiveReview({
     if (card && !card.hasTypeIn) {
       stageLandmarkRef.current?.focus();
     }
-  }, [card]);
+  }, [activeCardIdentity, card]);
 
   // Move focus onto host stage landmark on Reveal so Space always maps to Good
   useEffect(() => {
@@ -465,6 +476,10 @@ export function ActiveReview({
       const key = event.key;
       const lower = key.toLowerCase();
 
+      if (editNoteOpen) {
+        return;
+      }
+
       // Card Info toggle / close
       if (cardInfoOpen) {
         if (lower === "i" && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -499,6 +514,14 @@ export function ActiveReview({
       }
 
       if (status !== "active" || !card) {
+        return;
+      }
+
+      if (lower === "e") {
+        if (!busy && onEditNote) {
+          setMenuOpen(false);
+          onEditNote();
+        }
         return;
       }
 
@@ -555,6 +578,7 @@ export function ActiveReview({
       }
     },
     [
+      editNoteOpen,
       cardInfoOpen,
       onCloseCardInfo,
       busy,
@@ -562,6 +586,7 @@ export function ActiveReview({
       onUndo,
       status,
       card,
+      onEditNote,
       onOpenCardInfo,
       onCardAction,
       isRevealed,
@@ -593,9 +618,11 @@ export function ActiveReview({
         return;
       }
 
-      // If another modal dialog (e.g. Add Note) is open, do not intercept single-key shortcuts
-      const anyDialogOpen = Boolean(document.querySelector('[role="dialog"]'));
-      if (anyDialogOpen && !cardInfoOpen) {
+      // If another modal dialog (e.g. Add Note or Edit Note drawer) is open, do not intercept single-key shortcuts
+      const anyDialogOpen = Boolean(
+        document.querySelector('[role="dialog"], [role="alertdialog"]'),
+      );
+      if (editNoteOpen || (anyDialogOpen && !cardInfoOpen)) {
         return;
       }
 
@@ -643,6 +670,8 @@ export function ActiveReview({
         "P",
         "r",
         "R",
+        "e",
+        "E",
         "i",
         "I",
         "-",
@@ -666,6 +695,7 @@ export function ActiveReview({
     window.addEventListener("keydown", onWindowKeyDown);
     return () => window.removeEventListener("keydown", onWindowKeyDown);
   }, [
+    editNoteOpen,
     cardInfoOpen,
     onCloseCardInfo,
     busy,
@@ -880,6 +910,24 @@ export function ActiveReview({
               </span>
             ) : null}
 
+            {status === "active" && card && onEditNote ? (
+              <button
+                type="button"
+                disabled={busy}
+                title="Edit Note (E)"
+                aria-label="Edit Note"
+                data-testid="study-edit-note-button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onEditNote();
+                }}
+                className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40"
+              >
+                <EditIcon className="h-4 w-4" />
+                <span className="hidden sm:inline">Edit</span>
+              </button>
+            ) : null}
+
             <button
               type="button"
               disabled={busy || !topUndo}
@@ -912,6 +960,26 @@ export function ActiveReview({
                     aria-label="Card study actions"
                     className="absolute right-0 top-12 z-40 w-52 rounded-xl border border-border bg-card p-1 text-card-foreground shadow-lg"
                   >
+                    {onEditNote ? (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            onEditNote();
+                          }}
+                          className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <EditIcon className="h-3.5 w-3.5" />
+                            <span>Edit Note</span>
+                          </span>
+                          <kbd className="font-mono text-xs text-muted-foreground">E</kbd>
+                        </button>
+                        <div className="my-1 border-t border-border" />
+                      </>
+                    ) : null}
                     <button
                       type="button"
                       role="menuitem"

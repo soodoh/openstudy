@@ -458,6 +458,7 @@ export type UpdateCollectionPreferencesRequest = Partial<
 export interface CheckNoteDuplicateRequest {
   readonly noteTypeId: string;
   readonly sortFieldValue: string;
+  readonly excludeNoteId?: string;
 }
 
 export interface NoteDuplicateCheckResult {
@@ -551,6 +552,7 @@ export interface SignMediaAssetsRequest {
 
 export interface SignedMediaUrlsData {
   readonly urls: Readonly<Record<string, string>>;
+  readonly mimeTypes: Readonly<Record<string, string>>;
   readonly expiresAt: number | null;
   readonly allowedMediaOrigin: string;
 }
@@ -619,6 +621,8 @@ export interface RevealStudyCardRequest {
   readonly cardId: string;
   readonly seed?: string;
   readonly submittedAnswer?: string;
+  readonly refreshOnly?: boolean;
+  readonly existingAttemptId?: string | null;
   readonly operationId?: string;
   readonly now?: number;
 }

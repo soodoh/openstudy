@@ -1,15 +1,22 @@
-import type { OrphanConfirmationImpact } from "@openstudy/domain";
 import {
-  Button,
+  NoteEditor,
+  type NoteEditorSubmitPayload,
+  type NoteEditorSubmitResult,
   TrashManager,
   type TrashManagerOrphanedCardItem,
   type TrashPurgePayload,
   type TrashRestorePayload,
 } from "@openstudy/ui";
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useCollection } from "../../components/collection-context";
 import { getHttpErrorStatus } from "../../lib/http-error";
+import {
+  checkCollectionNoteDuplicateApi,
+  patchCollectionNoteApi,
+  resolveCollectionMediaUrls,
+  uploadCollectionMediaFile,
+} from "../../lib/note-editor-client";
 import { createOperationId } from "../../lib/operation-id";
 import { getCollectionTrashFn } from "../../server/collection-fns";
 import type {
@@ -39,16 +46,11 @@ export const Route = createFileRoute("/app/trash")({
 interface EditOrphanNoteModalState {
   readonly noteDetail: NoteDetailData;
   readonly targetOrphan: TrashManagerOrphanedCardItem;
-  readonly fields: Record<string, string>;
-  readonly tagsInput: string;
-  readonly saving: boolean;
-  readonly error: string | null;
-  readonly pendingOrphanImpact: OrphanConfirmationImpact | null;
 }
 
 function TrashPage() {
   const loaderData = Route.useLoaderData();
-  const { setOverview } = useCollection();
+  const { overview, setOverview } = useCollection();
 
   const [trash, setTrash] = useState<TrashOverviewData>(loaderData.trash);
   const [busy, setBusy] = useState(false);
@@ -59,6 +61,23 @@ function TrashPage() {
   useEffect(() => {
     setTrash(loaderData.trash);
   }, [loaderData.trash]);
+
+  // Escape closes Edit Note dialog unless an Orphaned Card confirmation alertdialog is open
+  useEffect(() => {
+    if (!editModal) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (document.querySelector('[role="alertdialog"]')) {
+          return;
+        }
+        setEditModal(null);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [editModal]);
 
   const handleRestoreItems = useCallback(
     async (payload: TrashRestorePayload) => {
@@ -165,19 +184,9 @@ function TrashPage() {
         throw new Error(body?.error ?? "Could not load Note for editing.");
       }
 
-      const initialFields: Record<string, string> = {};
-      for (const fieldDef of body.noteDetail.noteType.fields) {
-        initialFields[fieldDef.name] = body.noteDetail.note.fields[fieldDef.name] ?? "";
-      }
-
       setEditModal({
         noteDetail: body.noteDetail,
         targetOrphan: item,
-        fields: initialFields,
-        tagsInput: body.noteDetail.note.tags.join(" "),
-        saving: false,
-        error: null,
-        pendingOrphanImpact: null,
       });
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "Could not load Note for editing.");
@@ -186,91 +195,49 @@ function TrashPage() {
     }
   }, []);
 
-  const submitEditNote = useCallback(
-    async (confirmOrphanCards: boolean) => {
-      if (!editModal) return;
-      setEditModal((prev) =>
-        prev ? { ...prev, saving: true, error: null, pendingOrphanImpact: null } : null,
-      );
-      try {
-        const tags = editModal.tagsInput
-          .split(/\s+/)
-          .map((t) => t.trim())
-          .filter(Boolean);
-
-        const response = await fetch(
-          `/api/collection/notes/${encodeURIComponent(editModal.noteDetail.note.id)}`,
-          {
-            method: "PATCH",
-            headers: { "content-type": "application/json" },
-            credentials: "same-origin",
-            body: JSON.stringify({
-              fields: editModal.fields,
-              tags,
-              confirmOrphanCards,
-              operationId: createOperationId(),
-            }),
-          },
-        );
-
-        const body = (await response.json().catch(() => null)) as {
-          code?: string;
-          error?: string;
-          impact?: OrphanConfirmationImpact;
-          trash?: TrashOverviewData;
-          overview?: CollectionOverviewData;
-        } | null;
-
-        if (
-          response.status === 409 &&
-          body?.code === "ORPHAN_CONFIRMATION_REQUIRED" &&
-          body.impact
-        ) {
-          setEditModal((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  saving: false,
-                  pendingOrphanImpact: body.impact ?? null,
-                }
-              : null,
-          );
-          return;
-        }
-
-        if (!response.ok) {
-          throw new Error(body?.error ?? "Could not save Note changes.");
-        }
-
-        if (body?.trash) {
-          setTrash(body.trash);
-        }
-        if (body?.overview) {
-          setOverview(body.overview);
-        }
-        setEditModal(null);
-        setStatusMessage(
-          "Updated Note. Any matching Orphaned Cards were reactivated with Scheduling State intact.",
-        );
-      } catch (error) {
-        setEditModal((prev) =>
-          prev
-            ? {
-                ...prev,
-                saving: false,
-                error: error instanceof Error ? error.message : "Could not save Note changes.",
-              }
-            : null,
-        );
+  const handleEditOrphanSubmit = useCallback(
+    async (payload: NoteEditorSubmitPayload): Promise<NoteEditorSubmitResult> => {
+      if (!editModal) {
+        throw new Error("No Note is currently open for editing.");
       }
+
+      const result = await patchCollectionNoteApi({
+        noteId: editModal.noteDetail.note.id,
+        fields: payload.fields,
+        tags: payload.tags,
+        defaultDeckId: payload.deckId,
+        confirmOrphanCards: payload.confirmOrphanCards,
+      });
+
+      if (result.status === "orphan_confirmation_required") {
+        return result;
+      }
+
+      if (result.trash) {
+        setTrash(result.trash);
+      }
+      if (result.overview) {
+        setOverview(result.overview);
+      }
+      setEditModal(null);
+      setStatusMessage(
+        "Updated Note. Any matching Orphaned Cards were reactivated with Scheduling State intact.",
+      );
+      return {
+        status: "saved",
+        noteId: result.noteId,
+        cardCount: result.noteDetail?.cards.filter((c) => c.trashedAt === null).length ?? 0,
+      };
     },
     [editModal, setOverview],
   );
 
-  const handleEditFormSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    void submitEditNote(false);
-  };
+  const deckOptions = useMemo(() => {
+    if (overview?.decks && overview.decks.length > 0) {
+      return overview.decks.map((d) => ({ id: d.id, name: d.name, path: d.path }));
+    }
+    return trash.activeDecks.map((d) => ({ id: d.id, name: d.path, path: d.path }));
+  }, [overview?.decks, trash.activeDecks]);
 
   return (
     <>
@@ -288,159 +255,45 @@ function TrashPage() {
       />
 
       {editModal ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-3 sm:p-6">
           <button
             type="button"
             tabIndex={-1}
             aria-label="Close Edit Note backdrop"
-            onClick={() => {
-              if (!editModal.saving) setEditModal(null);
-            }}
+            onClick={() => setEditModal(null)}
             className="fixed inset-0 bg-black/50"
           />
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="edit-orphan-note-title"
-            className="relative z-10 max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl"
+            aria-label="Edit Note to Restore Orphaned Card"
+            className="relative z-10 my-4 w-full max-w-5xl rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-2xl sm:p-6"
           >
-            <div className="space-y-1">
-              <h2 id="edit-orphan-note-title" className="text-lg font-semibold">
-                Edit Note to Restore Orphaned Card
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                Note Type:{" "}
-                <span className="font-medium text-foreground">
-                  {editModal.noteDetail.noteType.name}
-                </span>{" "}
-                &middot; Orphaned Card:{" "}
-                <span className="font-medium text-foreground">
-                  {editModal.targetOrphan.templateName}
-                </span>
-                . Restore the missing template trigger or cloze ordinal to reactivate this Card with
-                its FSRS Scheduling State intact.
-              </p>
-            </div>
-
-            <form onSubmit={handleEditFormSubmit} className="mt-4 space-y-4">
-              {editModal.noteDetail.noteType.fields.map((fieldDef) => (
-                <div key={fieldDef.id} className="space-y-1.5">
-                  <label
-                    htmlFor={`edit-note-field-${fieldDef.id}`}
-                    className="block text-sm font-medium text-foreground"
-                  >
-                    {fieldDef.name}
-                  </label>
-                  <textarea
-                    id={`edit-note-field-${fieldDef.id}`}
-                    rows={fieldDef.kind === "plain_text" ? 2 : 3}
-                    disabled={editModal.saving}
-                    value={editModal.fields[fieldDef.name] ?? ""}
-                    onChange={(event) =>
-                      setEditModal((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              fields: {
-                                ...prev.fields,
-                                [fieldDef.name]: event.target.value,
-                              },
-                            }
-                          : null,
-                      )
-                    }
-                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  />
-                </div>
-              ))}
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="edit-note-tags"
-                  className="block text-sm font-medium text-foreground"
-                >
-                  Tags (space-separated)
-                </label>
-                <input
-                  id="edit-note-tags"
-                  type="text"
-                  disabled={editModal.saving}
-                  value={editModal.tagsInput}
-                  onChange={(event) =>
-                    setEditModal((prev) =>
-                      prev ? { ...prev, tagsInput: event.target.value } : null,
-                    )
-                  }
-                  className="w-full min-h-11 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                />
-              </div>
-
-              {editModal.pendingOrphanImpact ? (
-                <div
-                  role="alert"
-                  className="space-y-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-sm text-amber-950 dark:text-amber-200"
-                >
-                  <p className="font-medium">
-                    Saving will move {editModal.pendingOrphanImpact.affectedCount} active{" "}
-                    {editModal.pendingOrphanImpact.affectedCount === 1 ? "Card" : "Cards"} to Trash
-                    as Orphaned{" "}
-                    {editModal.pendingOrphanImpact.affectedCount === 1 ? "Card" : "Cards"}:
-                  </p>
-                  <ul className="list-disc pl-5 text-xs">
-                    {editModal.pendingOrphanImpact.affectedCards.map((c) => (
-                      <li key={c.cardId}>{c.templateName}</li>
-                    ))}
-                  </ul>
-                  <div className="flex justify-end gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={editModal.saving}
-                      onClick={() =>
-                        setEditModal((prev) =>
-                          prev ? { ...prev, pendingOrphanImpact: null } : null,
-                        )
-                      }
-                    >
-                      Keep editing
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="destructive"
-                      disabled={editModal.saving}
-                      onClick={() => void submitEditNote(true)}
-                    >
-                      Confirm &amp; move to Trash
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
-
-              {editModal.error ? (
-                <div
-                  role="alert"
-                  className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-                >
-                  {editModal.error}
-                </div>
-              ) : null}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={editModal.saving}
-                  onClick={() => setEditModal(null)}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={editModal.saving}>
-                  Save Note
-                </Button>
-              </div>
-            </form>
+            <NoteEditor
+              mode="edit"
+              heading="Edit Note to Restore Orphaned Card"
+              subtitle={`Orphaned Card: ${editModal.targetOrphan.templateName}. Restore the missing template trigger or cloze ordinal to reactivate this Card with its FSRS Scheduling State intact.`}
+              submitLabel="Save Note"
+              closeLabel="Cancel"
+              noteTypes={[editModal.noteDetail.noteType]}
+              decks={deckOptions}
+              existingTags={overview?.tags ?? []}
+              initialNote={{
+                id: editModal.noteDetail.note.id,
+                noteTypeId: editModal.noteDetail.note.noteTypeId,
+                deckId:
+                  editModal.noteDetail.cards[0]?.deckId ??
+                  overview?.defaultDeckId ??
+                  deckOptions[0]?.id,
+                fields: editModal.noteDetail.note.fields,
+                tags: editModal.noteDetail.note.tags,
+              }}
+              onCheckDuplicate={checkCollectionNoteDuplicateApi}
+              onUploadMedia={uploadCollectionMediaFile}
+              onResolveMediaUrls={resolveCollectionMediaUrls}
+              onSubmit={handleEditOrphanSubmit}
+              onClose={() => setEditModal(null)}
+            />
           </div>
         </div>
       ) : null}

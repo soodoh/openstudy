@@ -265,11 +265,19 @@ describe("media-service upload, capability delivery, Range support, revocation &
     );
     expect(crossRes.status).toBe(403);
 
-    // 6. Batch signing for User B never mints a URL for User A's asset
+    // 6. Batch signing for User A includes signed URLs + authoritative mimeTypes; User B gets empty maps
+    const signForA = signCollectionMediaAssets(database, config, "user-a", [assetId], baseNow);
+    expect(signForA.ok).toBe(true);
+    if (signForA.ok) {
+      expect(signForA.data.urls[assetId]).toContain(`/api/media/${assetId}?`);
+      expect(signForA.data.mimeTypes[assetId]).toBe("image/png");
+    }
+
     const signForB = signCollectionMediaAssets(database, config, "user-b", [assetId], baseNow);
     expect(signForB.ok).toBe(true);
     if (signForB.ok) {
       expect(signForB.data.urls).toEqual({});
+      expect(signForB.data.mimeTypes).toEqual({});
     }
 
     // 7. Live active-User revocation: disabling User A immediately rejects the STILL-UNEXPIRED URL!
