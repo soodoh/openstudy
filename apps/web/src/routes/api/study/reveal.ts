@@ -15,6 +15,8 @@ export const Route = createFileRoute("/api/study/reveal")({
           cardId?: unknown;
           seed?: unknown;
           submittedAnswer?: unknown;
+          refreshOnly?: unknown;
+          existingAttemptId?: unknown;
           operationId?: unknown;
         };
         try {
@@ -39,6 +41,9 @@ export const Route = createFileRoute("/api/study/reveal")({
           seed: typeof body.seed === "string" ? body.seed : undefined,
           submittedAnswer:
             typeof body.submittedAnswer === "string" ? body.submittedAnswer : undefined,
+          refreshOnly: body.refreshOnly === true,
+          existingAttemptId:
+            typeof body.existingAttemptId === "string" ? body.existingAttemptId : null,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
         });
 

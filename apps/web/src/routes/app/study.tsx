@@ -4,15 +4,26 @@ import {
   type ActiveReviewCardAction,
   type ActiveReviewToast,
   type CardInfoDetails,
+  EditNoteDrawer,
+  NoteEditor,
+  type NoteEditorSubmitPayload,
+  type NoteEditorSubmitResult,
 } from "@openstudy/ui";
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCollection } from "../../components/collection-context";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import { useSignedMediaUrlRefresh } from "../../lib/media-capability-refresh";
+import {
+  checkCollectionNoteDuplicateApi,
+  patchCollectionNoteApi,
+  resolveCollectionMediaUrls,
+  uploadCollectionMediaFile,
+} from "../../lib/note-editor-client";
 import { createOperationId } from "../../lib/operation-id";
 import { getStudySessionFn } from "../../server/collection-fns";
 import type {
+  NoteDetailData,
   RateStudyCardData,
   RevealStudyCardData,
   StudyCardActionData,
@@ -82,7 +93,8 @@ export const Route = createFileRoute("/app/study")({
 function ActiveStudyPage() {
   const { initialSession, notFoundError } = Route.useLoaderData();
   const navigate = useNavigate();
-  const { refreshOverview, openAddNote, setDistractionFree } = useCollection();
+  const { overview, setOverview, refreshOverview, openAddNote, setDistractionFree } =
+    useCollection();
 
   const [session, setSession] = useState<StudySessionData | null>(initialSession);
   const [reveal, setReveal] = useState<RevealStudyCardData | null>(null);
@@ -95,7 +107,14 @@ function ActiveStudyPage() {
   const [cardInfoLoading, setCardInfoLoading] = useState(false);
   const [cardInfoError, setCardInfoError] = useState<string | null>(null);
 
+  // Edit-in-Review drawer/sheet state (never resets study session or undoStack)
+  const [editNoteOpen, setEditNoteOpen] = useState(false);
+  const [editNoteDetail, setEditNoteDetail] = useState<NoteDetailData | null>(null);
+  const [editNoteLoading, setEditNoteLoading] = useState(false);
+  const [editNoteError, setEditNoteError] = useState<string | null>(null);
+
   const sessionDeckIdRef = useRef<string | null>(initialSession?.deckId ?? null);
+  const lastSubmittedAnswerRef = useRef<string | undefined>(undefined);
 
   // Sync loader data when route search/deckId changes
   useEffect(() => {
@@ -104,6 +123,10 @@ function ActiveStudyPage() {
     setToast(null);
     setCardInfoOpen(false);
     setCardInfo(null);
+    setEditNoteOpen(false);
+    setEditNoteDetail(null);
+    setEditNoteError(null);
+    lastSubmittedAnswerRef.current = undefined;
     if (sessionDeckIdRef.current !== (initialSession?.deckId ?? null)) {
       sessionDeckIdRef.current = initialSession?.deckId ?? null;
       setUndoStack([]);
@@ -136,6 +159,7 @@ function ActiveStudyPage() {
       if (!session) {
         return;
       }
+      lastSubmittedAnswerRef.current = input.submittedAnswer;
       setBusy(true);
       try {
         const response = await fetch("/api/study/reveal", {
@@ -221,6 +245,7 @@ function ActiveStudyPage() {
         pushUndoEntry(rateData.undoEntry);
         setSession(rateData.nextSession);
         setReveal(null);
+        lastSubmittedAnswerRef.current = undefined;
         setLiveAnnouncement(`Rated ${RATING_LABELS[input.rating]}.`);
 
         if (rateData.leechTriggered) {
@@ -288,6 +313,7 @@ function ActiveStudyPage() {
         pushUndoEntry(body.result.undoEntry);
         setSession(body.result.nextSession);
         setReveal(null);
+        lastSubmittedAnswerRef.current = undefined;
         const msg = ACTION_TOAST_MESSAGES[action];
         setLiveAnnouncement(msg);
         setToast({
@@ -343,6 +369,7 @@ function ActiveStudyPage() {
       setUndoStack((prev) => prev.slice(0, -1));
       setSession(body.undo.nextSession);
       setReveal(null);
+      lastSubmittedAnswerRef.current = undefined;
       setLiveAnnouncement(`Undone: ${topEntry.label}.`);
       setToast({
         id: `undo-${Date.now()}`,
@@ -384,6 +411,7 @@ function ActiveStudyPage() {
         }
         setSession(body.session);
         setReveal(null);
+        lastSubmittedAnswerRef.current = undefined;
       } catch (error) {
         setToast({
           id: `err-${Date.now()}`,
@@ -426,6 +454,145 @@ function ActiveStudyPage() {
       });
   }, [session]);
 
+  const handleOpenEditNote = useCallback(() => {
+    const activeNoteId = session?.card?.noteId;
+    if (!activeNoteId) {
+      return;
+    }
+    setEditNoteOpen(true);
+    setEditNoteLoading(true);
+    setEditNoteError(null);
+    setEditNoteDetail(null);
+    void fetch(`/api/collection/notes/${encodeURIComponent(activeNoteId)}`, {
+      credentials: "same-origin",
+    })
+      .then(async (response) => {
+        const body = (await response.json().catch(() => null)) as {
+          noteDetail?: NoteDetailData;
+          error?: string;
+        } | null;
+        if (!response.ok || !body?.noteDetail) {
+          throw new Error(body?.error ?? "Could not load Note for editing.");
+        }
+        setEditNoteDetail(body.noteDetail);
+      })
+      .catch((error: unknown) => {
+        setEditNoteError(
+          error instanceof Error ? error.message : "Could not load Note for editing.",
+        );
+      })
+      .finally(() => {
+        setEditNoteLoading(false);
+      });
+  }, [session]);
+
+  const handleSaveEditInReview = useCallback(
+    async (payload: NoteEditorSubmitPayload): Promise<NoteEditorSubmitResult> => {
+      if (!session?.card || !editNoteDetail) {
+        throw new Error("No active Note to save.");
+      }
+
+      const activeCardId = session.card.cardId;
+      const wasRevealed = Boolean(reveal && reveal.cardId === activeCardId);
+      const existingAttemptId = wasRevealed ? (reveal?.attemptId ?? null) : null;
+
+      const patchResult = await patchCollectionNoteApi({
+        noteId: editNoteDetail.note.id,
+        fields: payload.fields,
+        tags: payload.tags,
+        defaultDeckId: session.card.homeDeckId,
+        confirmOrphanCards: payload.confirmOrphanCards,
+      });
+
+      if (patchResult.status === "orphan_confirmation_required") {
+        return patchResult;
+      }
+
+      if (patchResult.overview) {
+        setOverview(patchResult.overview);
+      } else {
+        void refreshOverview();
+      }
+
+      // Refresh the study session preferring the active Card if it still exists & is active,
+      // or cleanly advancing to the next due Card if the active Card was orphaned!
+      const params = new URLSearchParams({
+        deckId: session.deckId,
+        cardId: activeCardId,
+      });
+      if (session.studyEarly) {
+        params.set("studyEarly", "1");
+      }
+
+      const sessionResponse = await fetch(`/api/study/session?${params.toString()}`, {
+        credentials: "same-origin",
+      });
+      const sessionBody = (await sessionResponse.json().catch(() => null)) as {
+        session?: StudySessionData;
+        error?: string;
+      } | null;
+
+      if (!sessionResponse.ok || !sessionBody?.session) {
+        throw new Error(sessionBody?.error ?? "Saved Note, but could not refresh study session.");
+      }
+
+      const nextSession = sessionBody.session;
+      const stayedOnSameCard =
+        nextSession.status === "active" && nextSession.card?.cardId === activeCardId;
+
+      setSession(nextSession);
+
+      if (stayedOnSameCard && wasRevealed && nextSession.card) {
+        // Refresh the revealed Back face in place without recording a duplicate Attempt
+        const revealResponse = await fetch("/api/study/reveal", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            deckId: nextSession.deckId,
+            cardId: nextSession.card.cardId,
+            seed: nextSession.card.seed,
+            submittedAnswer: lastSubmittedAnswerRef.current,
+            refreshOnly: true,
+            existingAttemptId,
+          }),
+        });
+        const revealBody = (await revealResponse.json().catch(() => null)) as {
+          reveal?: RevealStudyCardData;
+        } | null;
+        if (revealResponse.ok && revealBody?.reveal) {
+          setReveal(revealBody.reveal);
+        }
+      } else if (!stayedOnSameCard) {
+        setReveal(null);
+        lastSubmittedAnswerRef.current = undefined;
+      }
+
+      setEditNoteOpen(false);
+      setEditNoteDetail(null);
+
+      const message = stayedOnSameCard
+        ? "Saved Note changes."
+        : nextSession.status === "active"
+          ? "Saved Note. Orphaned Card moved to Trash; advanced to next due Card."
+          : "Saved Note. Orphaned Card moved to Trash.";
+      setLiveAnnouncement(message);
+      setToast({
+        id: `edit-${Date.now()}`,
+        message,
+        tone: "info",
+        canUndo: false,
+      });
+
+      return {
+        status: "saved",
+        noteId: editNoteDetail.note.id,
+        cardCount: patchResult.noteDetail?.cards.filter((c) => c.trashedAt === null).length ?? 0,
+      };
+    },
+    [session, editNoteDetail, reveal, setOverview, refreshOverview],
+  );
+
   const activeCardKey = session?.card ? `${session.card.cardId}:${session.card.seed}` : null;
   const activeMediaAssetIds = useMemo(() => {
     const ids = new Set<string>();
@@ -467,6 +634,22 @@ function ActiveStudyPage() {
   const allowedMediaOrigin =
     session?.allowedMediaOrigin ?? (typeof window !== "undefined" ? window.location.origin : null);
 
+  const editDeckOptions = useMemo(() => {
+    if (overview?.decks && overview.decks.length > 0) {
+      return overview.decks.map((d) => ({ id: d.id, name: d.name, path: d.path }));
+    }
+    if (session?.card) {
+      return [
+        {
+          id: session.card.homeDeckId,
+          name: session.card.homeDeckName,
+          path: session.card.homeDeckPath,
+        },
+      ];
+    }
+    return [];
+  }, [overview?.decks, session?.card]);
+
   if (!session) {
     return (
       <section aria-labelledby="study-not-found-heading" className="mx-auto max-w-xl space-y-4">
@@ -487,38 +670,87 @@ function ActiveStudyPage() {
   }
 
   return (
-    <ActiveReview
-      deckName={session.deckName}
-      deckPath={session.deckPath}
-      status={session.status}
-      counts={session.counts}
-      totalCardsInDeck={session.totalCardsInDeck}
-      card={session.card}
-      reveal={reveal}
-      nextWaitingLearningDueAt={session.nextWaitingLearningDueAt}
-      waitingLearningCount={session.waitingLearningCount}
-      studyEarly={session.studyEarly}
-      busy={busy}
-      undoStack={undoStack}
-      toast={toast}
-      liveAnnouncement={liveAnnouncement}
-      cardInfoOpen={cardInfoOpen}
-      cardInfo={cardInfo}
-      cardInfoLoading={cardInfoLoading}
-      cardInfoError={cardInfoError}
-      allowedMediaOrigin={allowedMediaOrigin}
-      mediaUrls={activeMediaUrls}
-      onExit={handleExit}
-      onReveal={handleReveal}
-      onRate={handleRate}
-      onCardAction={handleCardAction}
-      onUndo={handleUndo}
-      onStudyEarly={() => fetchStudySession(true)}
-      onWaitingDueReached={() => fetchStudySession(false)}
-      onOpenCardInfo={handleOpenCardInfo}
-      onCloseCardInfo={() => setCardInfoOpen(false)}
-      onDismissToast={() => setToast(null)}
-      onAddNote={() => openAddNote({ deckId: session.deckId })}
-    />
+    <>
+      <ActiveReview
+        deckName={session.deckName}
+        deckPath={session.deckPath}
+        status={session.status}
+        counts={session.counts}
+        totalCardsInDeck={session.totalCardsInDeck}
+        card={session.card}
+        reveal={reveal}
+        nextWaitingLearningDueAt={session.nextWaitingLearningDueAt}
+        waitingLearningCount={session.waitingLearningCount}
+        studyEarly={session.studyEarly}
+        busy={busy}
+        undoStack={undoStack}
+        toast={toast}
+        liveAnnouncement={liveAnnouncement}
+        cardInfoOpen={cardInfoOpen}
+        cardInfo={cardInfo}
+        cardInfoLoading={cardInfoLoading}
+        cardInfoError={cardInfoError}
+        editNoteOpen={editNoteOpen}
+        allowedMediaOrigin={allowedMediaOrigin}
+        mediaUrls={activeMediaUrls}
+        onExit={handleExit}
+        onReveal={handleReveal}
+        onRate={handleRate}
+        onCardAction={handleCardAction}
+        onUndo={handleUndo}
+        onStudyEarly={() => fetchStudySession(true)}
+        onWaitingDueReached={() => fetchStudySession(false)}
+        onOpenCardInfo={handleOpenCardInfo}
+        onCloseCardInfo={() => setCardInfoOpen(false)}
+        onEditNote={handleOpenEditNote}
+        onDismissToast={() => setToast(null)}
+        onAddNote={() => openAddNote({ deckId: session.deckId })}
+      />
+
+      <EditNoteDrawer open={editNoteOpen} onClose={() => setEditNoteOpen(false)}>
+        {editNoteLoading ? (
+          <div className="flex flex-1 items-center justify-center py-12 text-sm text-muted-foreground">
+            Loading Note...
+          </div>
+        ) : editNoteError ? (
+          <div role="alert" className="space-y-3 py-4 text-sm text-destructive">
+            <p>{editNoteError}</p>
+            <button
+              type="button"
+              onClick={() => setEditNoteOpen(false)}
+              className="rounded-md border border-input bg-background px-3 py-1.5 text-foreground"
+            >
+              Close
+            </button>
+          </div>
+        ) : editNoteDetail ? (
+          <NoteEditor
+            mode="edit"
+            layout="stacked"
+            heading="Edit Note"
+            subtitle="Changes save immediately and refresh your active Card without resetting this study session."
+            submitLabel="Save Note"
+            closeLabel="Cancel"
+            noteTypes={[editNoteDetail.noteType]}
+            decks={editDeckOptions}
+            existingTags={overview?.tags ?? []}
+            allowedMediaOrigin={allowedMediaOrigin}
+            initialMediaUrls={activeMediaUrls}
+            initialNote={{
+              id: editNoteDetail.note.id,
+              noteTypeId: editNoteDetail.note.noteTypeId,
+              deckId: session.card?.homeDeckId ?? editNoteDetail.cards[0]?.deckId,
+              fields: editNoteDetail.note.fields,
+              tags: editNoteDetail.note.tags,
+            }}
+            onCheckDuplicate={checkCollectionNoteDuplicateApi}
+            onUploadMedia={uploadCollectionMediaFile}
+            onResolveMediaUrls={resolveCollectionMediaUrls}
+            onSubmit={handleSaveEditInReview}
+            onClose={() => setEditNoteOpen(false)}
+          />
+        ) : null}
+      </EditNoteDrawer>
+    </>
   );
 }

@@ -159,8 +159,9 @@ test.describe("Hierarchical Deck tree & Standard Note authoring E2E (#39)", () =
       .getByLabel("Home Deck")
       .selectOption({ label: "Languages::Japanese::Core Vocab" });
 
-    // 5a. Basic Note with disallowed HTML + hierarchical :: tag + sticky Back field
+    // 5a. Basic Note with Raw HTML disallowed <script> + hierarchical :: tag + sticky Back field
     await noteDialog.getByRole("button", { name: "Sticky Back" }).click();
+    await noteDialog.getByRole("button", { name: "Raw HTML (Front)" }).click();
     await noteDialog
       .getByLabel("Front", { exact: true })
       .fill("<b>Capital of Japan</b><script>window.__xss=1</script>");
@@ -184,7 +185,10 @@ test.describe("Hierarchical Deck tree & Standard Note authoring E2E (#39)", () =
     await submitNoteBtn.click();
     await expect(noteDialog.getByTestId("note-added-status")).toContainText("1 Card");
     await expect(noteDialog.getByLabel("Front", { exact: true })).toHaveValue("");
-    await expect(noteDialog.getByLabel("Back", { exact: true })).toHaveValue("Tokyo");
+    await expect(noteDialog.getByLabel("Back", { exact: true })).toContainText("Tokyo");
+
+    // Toggle Front back to WYSIWYG mode for remaining notes
+    await noteDialog.getByRole("button", { name: "Raw HTML (Front)" }).click();
 
     // 5b. Advisory duplicate warning on sort field MUST NOT block save (adds 1 more Basic card -> total 2)
     await noteDialog.getByLabel("Front", { exact: true }).fill("capital of japan");

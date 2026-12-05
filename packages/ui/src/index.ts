@@ -55,6 +55,24 @@ export {
   type DeckTreeProps,
 } from "./components/deck-tree";
 export { DecksEmptyState, type DecksEmptyStateProps } from "./components/decks-empty-state";
+export { EditNoteDrawer, type EditNoteDrawerProps } from "./components/edit-note-drawer";
+export {
+  NoteEditor,
+  type NoteEditorCustomFieldRegistry,
+  type NoteEditorDeckOption,
+  type NoteEditorDuplicateResult,
+  type NoteEditorFieldProps,
+  type NoteEditorInitialNote,
+  type NoteEditorProps,
+  type NoteEditorResolvedMedia,
+  type NoteEditorSubmitPayload,
+  type NoteEditorSubmitResult,
+} from "./components/note-editor";
+export {
+  type NoteEditorUploadedMedia,
+  RichTextFieldEditor,
+  type RichTextFieldEditorProps,
+} from "./components/rich-text-field-editor";
 export {
   type NoteComposerDeckOption,
   type NoteComposerDuplicateResult,
@@ -114,6 +132,21 @@ export {
   loadMathJaxBundleBlob,
   OPENSTUDY_MATHJAX_ASSET_PATH,
 } from "./lib/mathjax";
+export {
+  type ClassifyMediaFileResult,
+  type ClozeTextRange,
+  classifyUploadableMediaFile,
+  findClozeRangesInText,
+  findCurrentClozeOrdinal,
+  findNextClozeOrdinal,
+  findSoundCueRangesInText,
+  formatUploadedMediaSnippet,
+  insertMathJaxDelimiters,
+  normalizeEditorHtml,
+  type SoundCueTextRange,
+  type UploadableMediaCategory,
+  wrapTextInCloze,
+} from "./lib/note-editor-helpers";
 export {
   cancelSpeechSynthesis,
   createSpeechUtterance,

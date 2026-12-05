@@ -1068,4 +1068,65 @@ describe("study-service", () => {
     expect(revealRes.data.backHtml).toContain("<video ");
     expect(revealRes.data.backHtml).toContain(revealRes.data.mediaUrls["vid-back-1"] ?? "");
   });
+
+  it("refreshes an already-revealed Type-in Card face without recording a duplicate Attempt", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+
+    const created = await createCollectionStandardNote(db, "u1", {
+      noteTypeId: seed.standardNoteTypeIds.basic_type_in,
+      deckId: seed.defaultDeckId,
+      fields: { Front: "Capital of France", Back: "Paris" },
+      tags: [],
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) throw new Error(created.error);
+    const cardId = created.data.generatedCards[0]?.id ?? "";
+
+    const firstReveal = await revealStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      submittedAnswer: "Paris",
+      now: BASE_NOW,
+    });
+    expect(firstReveal.ok).toBe(true);
+    if (!firstReveal.ok) throw new Error(firstReveal.error);
+    expect(firstReveal.data.attemptId).not.toBeNull();
+    expect(firstReveal.data.gradingResult?.passed).toBe(true);
+
+    // Edit Note while revealed, then refresh the revealed Back face with refreshOnly: true
+    const editRes = executeCollectionCommand(db, {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: "op-edit-type-in-back",
+      collectionId: seed.collectionId,
+      command: {
+        type: "note.update",
+        payload: {
+          id: created.data.noteId,
+          fields: { Front: "Capital of France (updated)", Back: "Paris!" },
+        },
+      },
+    });
+    expect(editRes.ok).toBe(true);
+
+    const refreshed = await revealStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId,
+      submittedAnswer: "Paris",
+      refreshOnly: true,
+      existingAttemptId: firstReveal.data.attemptId,
+      now: BASE_NOW + 2_000,
+    });
+    expect(refreshed.ok).toBe(true);
+    if (!refreshed.ok) throw new Error(refreshed.error);
+    expect(refreshed.data.attemptId).toBe(firstReveal.data.attemptId);
+    expect(refreshed.data.backHtml).toContain("Capital of France (updated)");
+    expect(refreshed.data.backHtml).toContain('<span class="typeMissed">!</span>');
+    expect(refreshed.data.gradingResult?.passed).toBe(false);
+
+    const attemptCount = db.sqlite
+      .query<{ count: number }, []>("SELECT COUNT(*) as count FROM attempts")
+      .get();
+    expect(attemptCount?.count).toBe(1);
+  });
 });

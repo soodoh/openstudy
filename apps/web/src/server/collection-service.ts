@@ -194,6 +194,7 @@ export function checkCollectionNoteDuplicate(
     resolved.collectionId,
     noteType.id,
     input.sortFieldValue,
+    input.excludeNoteId,
   );
   return { ok: true, data: check };
 }

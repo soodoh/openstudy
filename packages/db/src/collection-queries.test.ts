@@ -267,6 +267,18 @@ describe("collection-queries", () => {
     expect(match.matchingCount).toBe(1);
     expect(match.matchingNoteIds).toEqual(["note-a"]);
 
+    // Excluding the Note itself returns non-duplicate (used while editing an existing Note)
+    const excludedSelf = findDuplicateNotesBySortField(
+      db,
+      seed1.collectionId,
+      seed1.standardNoteTypeIds.basic,
+      "Capital of Japan",
+      "note-a",
+    );
+    expect(excludedSelf.isDuplicate).toBe(false);
+    expect(excludedSelf.matchingCount).toBe(0);
+    expect(excludedSelf.matchingNoteIds).toEqual([]);
+
     // Different Note Type does NOT match
     const otherType = findDuplicateNotesBySortField(
       db,
