@@ -48,13 +48,4 @@ export function* listAnkiImportArchiveFindings(
       id: String(review.id),
     };
   }
-  for (const media of archive.mediaManifest) {
-    yield {
-      category: "omission",
-      entity: "Media Asset",
-      reason: "Source Media Assets are not imported",
-      id: media.zipEntryName,
-      label: media.filename,
-    };
-  }
 }

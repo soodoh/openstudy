@@ -1,4 +1,11 @@
+import type { AnkiImportPreflight } from "@openstudy/anki-interop/import-report";
 import { buildAnkiArchiveFixture } from "@openstudy/anki-interop/test-fixtures";
+import {
+  createTestPngBytes,
+  createTestTrueTypeFontBytes,
+  createTestWavBytes,
+  createTestWebmVideoBytes,
+} from "@openstudy/config/test-media-fixtures";
 import { expect, test } from "@playwright/test";
 import {
   type ManagedHttpsOpenStudyServer,
@@ -6,7 +13,7 @@ import {
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
 
-test.describe("Anki Import (#61)", () => {
+test.describe("Anki Import (#61, #63)", () => {
   let server: ManagedHttpsOpenStudyServer;
 
   test.beforeAll(async () => {
@@ -17,7 +24,7 @@ test.describe("Anki Import (#61)", () => {
     await server?.stop();
   });
 
-  test("previews and confirms an archive, reuses the existing Note on repeat, and can cancel", async ({
+  test("confirms an archive with private media, plays it in study, and can cancel a repeated import", async ({
     browser,
   }) => {
     const password = "e2e-anki-import-password-001";
@@ -47,6 +54,10 @@ test.describe("Anki Import (#61)", () => {
     try {
       const page = await context.newPage();
       const errors = attachPageErrorGuard(page);
+      const externalRequests: string[] = [];
+      page.on("request", (request) => {
+        if (request.url().includes("outside.invalid")) externalRequests.push(request.url());
+      });
       await page.goto(`${server.origin}/sign-in`);
       await page.getByLabel("Email").fill("import@openstudy.test");
       await page.getByLabel("Password").fill(password);
@@ -59,10 +70,21 @@ test.describe("Anki Import (#61)", () => {
         buffer: Buffer.from(
           buildAnkiArchiveFixture({
             version: 3,
+            front:
+              '<b>Front</b><img alt="Package diagram" src="café.png"><video controls preload="auto" src="clip.webm"></video>[sound:clip.wav]<script>window.importPreviewExecuted=true</script>',
+            frontTemplate:
+              '{{Front}}<span id="package-font-probe">A</span><img src="https://outside.invalid/blocked.png">',
+            css: '@font-face { font-family: PackageFont; src: url("_package.ttf") format("truetype"); } #package-font-probe { font-family: PackageFont; background-image: url("_background.png"); }',
+            media: [
+              { filename: "cafe\u0301.png", bytes: createTestPngBytes(4, 4) },
+              { filename: "clip.webm", bytes: createTestWebmVideoBytes() },
+              { filename: "clip.wav", bytes: createTestWavBytes(1500) },
+              { filename: "_package.ttf", bytes: createTestTrueTypeFontBytes("PackageFont") },
+              { filename: "_background.png", bytes: createTestPngBytes(2, 2) },
+            ],
             configureDatabase(db) {
-              db.run("UPDATE notes SET guid = ?, flds = ?", [
+              db.run("UPDATE notes SET guid = ?", [
                 "<script>window.importPreviewExecuted=true</script>",
-                "<b>Front</b><script>window.importPreviewExecuted=true</script>\x1fBack",
               ]);
             },
           }),
@@ -72,8 +94,29 @@ test.describe("Anki Import (#61)", () => {
         await context.request.get(`${server.origin}/api/collection/overview`)
       ).json();
       await page.getByLabel("Anki archive").setInputFiles(file);
+      const preflightResponse = page.waitForResponse(
+        (response) =>
+          response.url().includes("/api/collection/anki-import?") &&
+          response.request().method() === "POST",
+      );
       await page.getByRole("button", { name: "Review archive" }).click();
       await expect(page.getByRole("heading", { name: "Preflight report" })).toBeVisible();
+      await expect(page.getByText("1 Media Asset: External media URL blocked")).toBeVisible();
+      const preflight = (await (await preflightResponse).json()) as AnkiImportPreflight;
+      const mediaItems =
+        preflight.report.entries.find(
+          (entry) => entry.entity === "Media Asset" && entry.category === "create",
+        )?.items ?? [];
+      expect(mediaItems).toHaveLength(5);
+      const signMedia = async () => {
+        const response = await context.request.post(`${server.origin}/api/media/sign`, {
+          headers: { origin: server.origin },
+          data: { mediaAssetIds: mediaItems.map(({ id }) => id) },
+        });
+        expect(response.status()).toBe(200);
+        return ((await response.json()) as { urls: Record<string, string> }).urls;
+      };
+      expect(await signMedia()).toEqual({});
       await expect(page.getByText("1 Note: New Note GUID")).toBeVisible();
       await expect(
         page
@@ -91,10 +134,48 @@ test.describe("Anki Import (#61)", () => {
       const committed = await (
         await context.request.get(`${server.origin}/api/collection/overview`)
       ).json();
+      const importedDeck = committed.overview.decks.find(
+        (deck: { path: string }) => deck.path === "Default::Child",
+      );
+      expect(importedDeck?.counts.totalCards).toBe(1);
+      expect(Object.keys(await signMedia())).toHaveLength(5);
+      const mediaId = (filename: string) => mediaItems.find(({ label }) => label === filename)?.id;
+      await page.goto(`${server.origin}/app/study?deckId=${importedDeck.id}`);
+      await expect(page.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
+      const frame = page.frameLocator("iframe");
+      const image = frame.getByAltText("Package diagram");
+      await expect
+        .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
+        .toBe(4);
+      expect(await image.getAttribute("src")).toContain(`/api/media/${mediaId("café.png")}?`);
+      const video = frame.locator("video");
+      await expect
+        .poll(() => video.evaluate((element: HTMLVideoElement) => element.videoWidth))
+        .toBe(16);
+      expect(await video.getAttribute("src")).toContain(`/api/media/${mediaId("clip.webm")}?`);
+      const probe = frame.locator("#package-font-probe");
+      await expect
+        .poll(() =>
+          probe.evaluate(async () => {
+            await document.fonts.ready;
+            return [...document.fonts].some(
+              (font) => font.family === "PackageFont" && font.status === "loaded",
+            );
+          }),
+        )
+        .toBe(true);
       expect(
-        committed.overview.decks.find((deck: { path: string }) => deck.path === "Default::Child")
-          ?.counts.totalCards,
-      ).toBe(1);
+        await probe.evaluate((element) => getComputedStyle(element).backgroundImage),
+      ).toContain(`/api/media/${mediaId("_background.png")}?`);
+      const dock = page.getByTestId("audio-player-dock");
+      await dock.getByRole("button", { name: "Replay audio" }).click();
+      const audio = page.getByTestId("host-audio-element");
+      await expect
+        .poll(() => audio.evaluate((element: HTMLAudioElement) => element.currentTime))
+        .toBeGreaterThan(0);
+      expect(await audio.getAttribute("src")).toContain(`/api/media/${mediaId("clip.wav")}?`);
+      expect(externalRequests).toEqual([]);
+      await page.goto(`${server.origin}/app/import-export`);
       await page.getByLabel("Anki archive").setInputFiles(file);
       await page.getByRole("button", { name: "Review archive" }).click();
       await expect(page.getByText("1 Note: No incoming changes to apply")).toBeVisible();

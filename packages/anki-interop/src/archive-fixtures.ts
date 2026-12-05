@@ -17,6 +17,9 @@ export interface AnkiArchiveFixtureOptions {
   readonly legacyStub?: boolean;
   readonly sourceSchedulerVersion?: 1 | 2;
   readonly collectionPayload?: Uint8Array | null;
+  readonly front?: string;
+  readonly css?: string;
+  readonly frontTemplate?: string;
   readonly configureDatabase?: (db: Database) => void;
   readonly media?: readonly AnkiArchiveFixtureMedia[];
   readonly extraEntries?: readonly ZipWriteEntry[];
@@ -40,8 +43,10 @@ function collectionDatabase(
   modern: boolean,
   schedulerVersion: 1 | 2,
   front: string,
-  configure?: (db: Database) => void,
+  options?: Pick<AnkiArchiveFixtureOptions, "css" | "frontTemplate" | "configureDatabase">,
 ): Uint8Array {
+  const css = options?.css ?? "";
+  const frontTemplate = options?.frontTemplate ?? "{{Front}}";
   using db = new Database(":memory:");
   db.exec(`
     PRAGMA page_size=512;
@@ -84,10 +89,15 @@ function collectionDatabase(
         Buffer.from(JSON.stringify(value)),
       ]);
     }
-    db.run("INSERT INTO notetypes VALUES (100, 'Basic', 1700000000, 0, ?)", [Uint8Array.of(72, 1)]);
+    db.run("INSERT INTO notetypes VALUES (100, 'Basic', 1700000000, 0, ?)", [
+      blob((w) => {
+        w.writeString(3, css);
+        w.writeUint32(9, 1);
+      }),
+    ]);
     db.run("INSERT INTO templates VALUES (100, 0, 'Card 1', 1700000000, 0, ?)", [
       blob((w) => {
-        w.writeString(1, "{{Front}}");
+        w.writeString(1, frontTemplate);
         w.writeString(2, "{{Back}}");
       }),
     ]);
@@ -108,7 +118,7 @@ function collectionDatabase(
       type: 0,
       mod: 1700000000,
       sortf: 0,
-      css: "",
+      css,
       did: null,
       flds: ["Front", "Back"].map((name, ord) => ({
         name,
@@ -118,7 +128,7 @@ function collectionDatabase(
         font: "Arial",
         size: 20,
       })),
-      tmpls: [{ name: "Card 1", ord: 0, qfmt: "{{Front}}", afmt: "{{Back}}" }],
+      tmpls: [{ name: "Card 1", ord: 0, qfmt: frontTemplate, afmt: "{{Back}}" }],
     };
     const deck = { id: 1, name: "Default::Child", mod: 1700000000, dyn: 0, conf: 1 };
     const deckConfig = {
@@ -141,7 +151,7 @@ function collectionDatabase(
       ],
     );
   }
-  configure?.(db);
+  options?.configureDatabase?.(db);
   const database = db.serialize();
   if (modern) {
     // Bun cannot register Anki's collation; substitute it only in the known fixture DDL.
@@ -179,8 +189,8 @@ export function buildAnkiArchiveFixture(options: AnkiArchiveFixtureOptions): Uin
       collectionDatabase(
         modern,
         options.sourceSchedulerVersion ?? 2,
-        `Front V${version}`,
-        options.configureDatabase,
+        options.front ?? `Front V${version}`,
+        options,
       );
     entries.push({
       name: ENTRY_NAMES[version],

@@ -11,6 +11,7 @@ import {
   type AnkiDatabaseEntryName,
   type AnkiDatabaseSchemaVersion,
   type AnkiMediaManifestEntry,
+  type AnkiMediaPayloadMetadata,
   type AnkiPackageVersion,
   type AnkiReadDiagnostic,
   DEFAULT_ANKI_READER_LIMITS,
@@ -119,11 +120,10 @@ function readMediaManifest(
       diagnostics.push({
         code: "UNNORMALIZED_MEDIA_FILENAME",
         entityKind: "media",
-        severity: modern ? "error" : "warning",
+        severity: "warning",
         entityId: zipEntryName,
-        message: "Media filename is not NFC",
+        message: "Media filename was normalized to NFC",
       });
-      if (modern) return [];
     }
     return [{ ...entry, filename: nfc }];
   });
@@ -184,6 +184,8 @@ export function readAnkiArchive(
     const { diagnostics } = records;
     let mediaManifest: AnkiMediaManifestEntry[] = [];
     const mediaPaths = new Map<string, string>();
+    const mediaPayloads = new Map<string, AnkiMediaPayloadMetadata>();
+    const digestByFilename = new Map<string, string>();
     if (zip.entries.has("media")) {
       const manifest = payload(
         "media",
@@ -231,9 +233,20 @@ export function readAnkiArchive(
             `Invalid size or digest for Anki media ${zipEntryName}`,
           );
         }
+        const sha256 = createHash("sha256").update(content).digest("hex");
+        const previousDigest = digestByFilename.get(entry.filename);
+        if (previousDigest !== undefined && previousDigest !== sha256) {
+          throw new AnkiArchiveError(
+            "MEDIA_FILENAME_COLLISION",
+            `Different payloads share the Anki media filename ${entry.filename}`,
+            { filename: entry.filename },
+          );
+        }
+        digestByFilename.set(entry.filename, sha256);
         const path = join(stagingDir, `media-${mediaPaths.size}`);
         writeFileSync(path, content, { mode: 0o600 });
         mediaPaths.set(zipEntryName, path);
+        mediaPayloads.set(zipEntryName, { byteSize: content.length, sha256 });
       }
     }
     return {
@@ -245,6 +258,7 @@ export function readAnkiArchive(
         mediaManifest,
       },
       stagingDir,
+      mediaPayloads,
       cleanup,
       [Symbol.dispose]: cleanup,
       readMediaPayload(name) {

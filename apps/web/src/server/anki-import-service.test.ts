@@ -1,13 +1,22 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { readdirSync } from "node:fs";
 import { buildAnkiArchiveFixture } from "@openstudy/anki-interop/test-fixtures";
+import {
+  createTestPngBytes,
+  createTestTrueTypeFontBytes,
+  createTestWavBytes,
+  createTestWebmVideoBytes,
+} from "@openstudy/config/test-media-fixtures";
 import {
   cleanupExpiredAnkiImports,
   ensureUserCollectionSeeded,
   getNoteDetailById,
+  listMediaAssets,
   loadCardReviewHistory,
   migrateDatabase,
   type OpenStudyDatabase,
   openDatabase,
+  storeMediaAsset,
   user,
 } from "@openstudy/db";
 import {
@@ -321,4 +330,208 @@ test("does not recreate a locally purged Card when imported Note fields are unch
   const repeat = await stage();
   success(confirmCollectionAnkiImport(database, "alice", repeat.sessionId, NOW));
   expect(getNoteDetailById(database, collectionId, noteId)?.cards).toEqual([]);
+});
+
+function mediaArchiveInput(version: 1 | 2 | 3) {
+  const image = createTestPngBytes();
+  const bytes = buildAnkiArchiveFixture({
+    version,
+    front: `<img src="caf&#233;.png"><video controls poster="café.png" src="movie.webm"></video>[sound:audio.wav]<p style="background-image: url('café.png')">Front</p>`,
+    css: '@font-face { font-family: PackageFont; src: url("_font.ttf") } .card { background-image: url(_back.png) }',
+    frontTemplate: '{{Front}}<object data="_back.png"></object>',
+    media: [
+      { filename: "cafe\u0301.png", bytes: image },
+      { filename: "_back.png", bytes: image },
+      { filename: "audio.wav", bytes: createTestWavBytes() },
+      { filename: "movie.webm", bytes: createTestWebmVideoBytes() },
+      { filename: "_font.ttf", bytes: createTestTrueTypeFontBytes() },
+    ],
+  });
+  return {
+    filename: "notes.apkg",
+    mode: "additive" as const,
+    body: new Blob([new Uint8Array(bytes)]).stream(),
+  };
+}
+
+test.each([1, 2, 3] as const)(
+  "imports V%i media using canonical references and reuses identical Collection bytes",
+  async (version) => {
+    const database = setup();
+    const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+    const prior = await storeMediaAsset(database, {
+      collectionId,
+      originalFilename: "already-uploaded.png",
+      mimeType: "image/png",
+      bytes: createTestPngBytes(),
+      maxBytes: 1024 * 1024,
+    });
+    if (!prior.ok) throw new Error(prior.message);
+    const imageId = prior.mediaAsset.id;
+    const staged = success(
+      await stageCollectionAnkiImport(database, "alice", mediaArchiveInput(version), NOW),
+    );
+    expect(listMediaAssets(database, collectionId).map(({ id }) => id)).toEqual([imageId]);
+    success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+    const note = getNoteDetailById(database, collectionId, createdNoteId(staged.report));
+    const assets = listMediaAssets(database, collectionId);
+    expect(assets).toHaveLength(4);
+    const image = assets.find(({ mimeType }) => mimeType === "image/png");
+    const audio = assets.find(({ mimeType }) => mimeType === "audio/wav");
+    const video = assets.find(({ mimeType }) => mimeType === "video/webm");
+    const font = assets.find(({ mimeType }) => mimeType === "font/ttf");
+    expect(image).toMatchObject({ id: imageId, isStaticTemplateAsset: true });
+    expect(audio).toMatchObject({ originalFilename: "audio.wav", isStaticTemplateAsset: false });
+    expect(video).toMatchObject({ originalFilename: "movie.webm", isStaticTemplateAsset: false });
+    expect(font).toMatchObject({ originalFilename: "_font.ttf", isStaticTemplateAsset: true });
+    expect(note?.note.fields.Front).toBe(
+      `<img src="openstudy-media://${imageId}"><video controls poster="openstudy-media://${imageId}" src="openstudy-media://${video?.id}"></video>[sound:openstudy-media://${audio?.id}]<p style="background-image: url(&quot;openstudy-media://${imageId}&quot;)">Front</p>`,
+    );
+    expect(note?.noteType.css).toContain(`url("openstudy-media://${font?.id}")`);
+    expect(note?.noteType.css).toContain(`url("openstudy-media://${imageId}")`);
+    expect(note?.noteType.cardTemplates[0]?.frontTemplate).toContain(
+      `<object data="openstudy-media://${imageId}">`,
+    );
+    const repeat = success(
+      await stageCollectionAnkiImport(database, "alice", mediaArchiveInput(version), NOW),
+    );
+    expect(repeat.report.entries).toEqual(
+      expect.arrayContaining([expect.objectContaining({ reason: "No incoming changes to apply" })]),
+    );
+    success(confirmCollectionAnkiImport(database, "alice", repeat.sessionId, NOW));
+    expect(listMediaAssets(database, collectionId)).toEqual(assets);
+  },
+);
+
+test("reports blocked external, missing, and dynamic references without fetching or rewriting script text", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  const script = '<script>const image = new Image(); image.src = prefix + ".png";</script>';
+  const bytes = buildAnkiArchiveFixture({
+    version: 3,
+    media: [],
+    front: '<img src="https://external.invalid/image.png"><img src="missing.png">Front',
+    css: ".card { background-image: url(//external.invalid/card.png) }",
+    frontTemplate: `{{Front}}<img src="{{Back}}">${script}`,
+  });
+  const fetch = spyOn(globalThis, "fetch").mockRejectedValue(
+    new Error("Unexpected network access"),
+  );
+  try {
+    const staged = success(
+      await stageCollectionAnkiImport(
+        database,
+        "alice",
+        {
+          filename: "notes.colpkg",
+          mode: "additive",
+          body: new Blob([new Uint8Array(bytes)]).stream(),
+        },
+        NOW,
+      ),
+    );
+    expect(staged.report.entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          entity: "Media Asset",
+          reason: "External media URL blocked",
+          count: 2,
+        }),
+        expect.objectContaining({
+          entity: "Media Asset",
+          reason: "Media filename or payload missing from archive",
+          count: 1,
+        }),
+        expect.objectContaining({
+          entity: "Media Asset",
+          reason: "Unresolved dynamic media reference",
+          count: 1,
+        }),
+        expect.objectContaining({
+          entity: "Media Asset",
+          reason: "Unresolved script media dependency",
+          count: 1,
+        }),
+      ]),
+    );
+    expect(fetch).not.toHaveBeenCalled();
+    success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+    const note = getNoteDetailById(database, collectionId, createdNoteId(staged.report));
+    expect(note?.note.fields.Front).not.toContain("external.invalid");
+    expect(note?.noteType.css).not.toContain("external.invalid");
+    expect(note?.noteType.cardTemplates[0]?.frontTemplate).toContain(script);
+    expect(listMediaAssets(database, collectionId)).toEqual([]);
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+function mediaFiles(mediaDir: string): string[] {
+  return readdirSync(mediaDir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name)
+    .sort();
+}
+
+test("rolls back all promoted Media Assets and discards the preflight when a later DB write fails", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  const { mediaDir } = database.paths;
+  const before = success(getUserCollectionOverview(database, "alice", NOW));
+  const staged = success(
+    await stageCollectionAnkiImport(database, "alice", mediaArchiveInput(3), NOW),
+  );
+  expect(mediaFiles(mediaDir)).toHaveLength(4);
+  expect(listMediaAssets(database, collectionId)).toEqual([]);
+  database.sqlite.exec(
+    "CREATE TRIGGER reject_import_binding BEFORE INSERT ON anki_card_provenance BEGIN SELECT RAISE(ABORT, 'test storage failure'); END",
+  );
+  expect(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW)).toMatchObject({
+    ok: false,
+    status: 500,
+  });
+  expect(listMediaAssets(database, collectionId)).toEqual([]);
+  expect(mediaFiles(mediaDir)).toEqual([]);
+  expect(success(getUserCollectionOverview(database, "alice", NOW))).toEqual(before);
+  expect(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW)).toMatchObject({
+    ok: false,
+    status: 404,
+  });
+});
+
+test("clears private staged bytes on supersession, cancellation, expiry, and stale confirmation", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  const { mediaDir } = database.paths;
+  const stage = async () =>
+    success(await stageCollectionAnkiImport(database, "alice", mediaArchiveInput(1), NOW));
+  const initial = await stage();
+  const initialFiles = mediaFiles(mediaDir);
+  expect(initialFiles).toHaveLength(4);
+  success(cancelCollectionAnkiImport(database, "bob", initial.sessionId));
+  expect(mediaFiles(mediaDir)).toEqual(initialFiles);
+  const replacement = await stage();
+  const activeFiles = mediaFiles(mediaDir);
+  expect(activeFiles).toHaveLength(4);
+  expect(activeFiles.some((name) => initialFiles.includes(name))).toBe(false);
+  success(cancelCollectionAnkiImport(database, "alice", replacement.sessionId));
+  expect(mediaFiles(mediaDir)).toEqual([]);
+
+  const expiring = await stage();
+  cleanupExpiredAnkiImports(database, expiring.expiresAt);
+  expect(mediaFiles(mediaDir)).toEqual([]);
+  const expired = await stage();
+  expect(
+    confirmCollectionAnkiImport(database, "alice", expired.sessionId, expired.expiresAt),
+  ).toMatchObject({ ok: false, status: 404 });
+  expect(mediaFiles(mediaDir)).toEqual([]);
+
+  const stale = await stage();
+  success(createCollectionDeck(database, "alice", { name: "Other changes" }));
+  expect(confirmCollectionAnkiImport(database, "alice", stale.sessionId, NOW)).toMatchObject({
+    ok: false,
+    status: 409,
+  });
+  expect(mediaFiles(mediaDir)).toEqual([]);
+  expect(listMediaAssets(database, collectionId)).toEqual([]);
 });

@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   type AnkiCard,
-  type AnkiDecodedArchive,
   type AnkiImportMode,
   type AnkiImportReport,
   type AnkiNoteTypeBinding,
@@ -11,6 +10,7 @@ import {
   mapAnkiNoteType,
   matchAnkiCardGenerations,
   matchAnkiNoteTypeSchema,
+  type StagedAnkiArchive,
 } from "@openstudy/anki-interop";
 import { listCardsSync } from "@openstudy/card-runtime";
 import {
@@ -24,11 +24,13 @@ import type { OpenStudyDatabase } from "../client";
 import { getNoteDetailById, getNoteTypeById } from "../collection-queries";
 import { ankiCardProvenance, ankiNoteProvenance, ankiNoteTypeProvenance } from "../schema";
 import { planImportDecks } from "./decks";
+import { type AnkiImportMediaPlan, planAnkiImportMedia } from "./media";
 import { createImportReport } from "./report";
 
 export interface AnkiImportPlan {
   readonly commands: readonly DomainCommand[];
   readonly report: AnkiImportReport;
+  readonly media?: AnkiImportMediaPlan;
   readonly deckBindings: ReturnType<typeof planImportDecks>["bindings"];
   readonly typeBindings: readonly {
     noteTypeId: string;
@@ -104,11 +106,13 @@ function mergeFields(
 export function planAnkiImport(
   connection: OpenStudyDatabase,
   collectionId: string,
-  archive: AnkiDecodedArchive,
+  stagedArchive: StagedAnkiArchive,
   mode: AnkiImportMode,
   now: number,
 ): AnkiImportPlan {
+  const archive = stagedArchive.decoded;
   const report = createImportReport();
+  const media = planAnkiImportMedia(connection, collectionId, stagedArchive, report);
   for (const finding of listAnkiImportArchiveFindings(archive)) {
     report.add(finding.category, finding.entity, finding.reason, finding.id, finding.label);
   }
@@ -188,7 +192,7 @@ export function planAnkiImport(
 
     let projection = sourceProjections.get(source.id);
     if (!projection) {
-      const mapped = mapAnkiNoteType(source, {
+      const mapped = mapAnkiNoteType(media.rewriteNoteType(source), {
         collectionId,
         now,
         newId: randomUUID,
@@ -223,7 +227,13 @@ export function planAnkiImport(
     const mapping = existing
       ? savedSchema && matchAnkiNoteTypeSchema(source, JSON.parse(savedSchema.schemaJson), noteType)
       : matchAnkiNoteTypeSchema(source, candidate.schema, noteType);
-    const content = mapping && mapAnkiNoteFields(sourceNote, noteType, mapping);
+    const content =
+      mapping &&
+      mapAnkiNoteFields(
+        { ...sourceNote, fields: sourceNote.fields.map(media.rewriteNoteField) },
+        noteType,
+        mapping,
+      );
     if (!mapping || !content) {
       omitNote("Note Type schema conflicts with the matched Note");
       continue;
@@ -409,8 +419,10 @@ export function planAnkiImport(
         });
     }
   }
+  const plannedMedia = media.finish(commands);
   return {
     commands,
+    media: plannedMedia,
     report: { packageVersion: archive.packageVersion, mode, entries: report.entries() },
     deckBindings: plannedDecks.bindings,
     typeBindings,

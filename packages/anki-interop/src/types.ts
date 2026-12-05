@@ -23,6 +23,7 @@ export type AnkiArchiveErrorCode =
   | "CORRUPT_COLLECTION_DATABASE"
   | "UNSUPPORTED_DATABASE_SCHEMA"
   | "CORRUPT_MEDIA_MANIFEST"
+  | "MEDIA_FILENAME_COLLISION"
   | "MISSING_MEDIA_ENTRY"
   | "MEDIA_INTEGRITY_MISMATCH";
 
@@ -367,9 +368,15 @@ export interface AnkiDecodedArchive {
   readonly diagnostics: readonly AnkiReadDiagnostic[];
 }
 
+export interface AnkiMediaPayloadMetadata {
+  readonly byteSize: number;
+  readonly sha256: string;
+}
+
 export interface StagedAnkiArchive {
   readonly decoded: AnkiDecodedArchive;
   readonly stagingDir: string;
+  readonly mediaPayloads: ReadonlyMap<string, AnkiMediaPayloadMetadata>;
   readMediaPayload(zipEntryName: string): Uint8Array;
   cleanup(): void;
   [Symbol.dispose](): void;
