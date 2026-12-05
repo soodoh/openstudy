@@ -9,17 +9,23 @@ import {
 } from "@openstudy/domain";
 import type { AnkiCard, AnkiDeck, AnkiFilteredDeck } from "./types";
 
-const FILTER_ORDER: Readonly<Partial<Record<number, FilteredDeckSortOrder>>> = {
-  0: "oldest_seen_first",
-  1: "random",
-  2: "increasing_intervals",
-  3: "decreasing_intervals",
-  4: "most_lapses",
-  5: "order_added",
-  6: "order_due",
-  7: "latest_added_first",
-  10: "relative_overdueness",
+export const ANKI_FILTERED_DECK_ORDER: Readonly<Record<FilteredDeckSortOrder, number>> = {
+  oldest_seen_first: 0,
+  random: 1,
+  increasing_intervals: 2,
+  decreasing_intervals: 3,
+  most_lapses: 4,
+  order_added: 5,
+  order_due: 6,
+  latest_added_first: 7,
+  relative_overdueness: 10,
 };
+const FILTER_ORDER_BY_ANKI_VALUE = new Map(
+  (Object.keys(ANKI_FILTERED_DECK_ORDER) as FilteredDeckSortOrder[]).map((order) => [
+    ANKI_FILTERED_DECK_ORDER[order],
+    order,
+  ]),
+);
 
 function supportsAnkiSearch(expr: SearchExpr): boolean {
   switch (expr.kind) {
@@ -81,7 +87,7 @@ export function mapAnkiFilteredDeck(source: AnkiFilteredDeck): FilteredDeckMappi
       (parsed.ast && !supportsAnkiSearch(parsed.ast))
     )
       return { ok: false, reason: "Unsupported Anki search syntax; definition skipped" };
-    const mappedOrder = FILTER_ORDER[order];
+    const mappedOrder = FILTER_ORDER_BY_ANKI_VALUE.get(order);
     if (!mappedOrder)
       return { ok: false, reason: "Unsupported Filtered Deck sort order; definition skipped" };
     filters.push({ search, limit, order: mappedOrder });

@@ -251,6 +251,66 @@ test("uses GUID and generation identity across changed source Card IDs; keeps Sc
   ).toEqual([rated.reviewId]);
 });
 
+test.each(["{malformed", '{"fields":{},"templates":[]}'])(
+  "treats unreadable Note Type provenance as unmatched: %s",
+  async (schemaJson) => {
+    const database = setup();
+    const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+    const stage = async (guid: string, front: string) =>
+      success(
+        await stageCollectionAnkiImport(
+          database,
+          "alice",
+          {
+            filename: "binding.apkg",
+            mode: "additive",
+            body: new Blob([
+              new Uint8Array(
+                buildAnkiArchiveFixture({
+                  version: 3,
+                  front,
+                  media: [],
+                  configureDatabase(db) {
+                    db.run("UPDATE notes SET guid = ?", [guid]);
+                  },
+                }),
+              ),
+            ]).stream(),
+          },
+          NOW,
+        ),
+      );
+    const first = await stage("matched", "Original fields");
+    success(confirmCollectionAnkiImport(database, "alice", first.sessionId, NOW));
+    const noteId = createdNoteId(first.report);
+    const noteTypeId = getNoteDetailById(database, collectionId, noteId)?.noteType.id;
+    if (!noteTypeId) throw new Error("Expected imported Note Type");
+    database.sqlite.run(
+      "UPDATE anki_note_type_provenance SET schema_json = ? WHERE note_type_id = ?",
+      [schemaJson, noteTypeId],
+    );
+
+    const repeat = await stage("matched", "Changed fields");
+    expect(repeat.report.entries).toContainEqual(
+      expect.objectContaining({
+        entity: "Note",
+        category: "skip",
+        reason: "Note Type schema conflicts with the matched Note",
+      }),
+    );
+    success(confirmCollectionAnkiImport(database, "alice", repeat.sessionId, NOW));
+    expect(getNoteDetailById(database, collectionId, noteId)?.note.fields.Front).toBe(
+      "Original fields",
+    );
+
+    const newGuid = await stage("new-guid", "New Note fields");
+    success(confirmCollectionAnkiImport(database, "alice", newGuid.sessionId, NOW));
+    const detail = getNoteDetailById(database, collectionId, createdNoteId(newGuid.report));
+    expect(detail?.noteType.id).not.toBe(noteTypeId);
+    expect(detail?.note.fields.Front).toBe("New Note fields");
+  },
+);
+
 test("Skip existing does not modify its Note and copies do not repoint GUID provenance", async () => {
   const database = setup();
   const { collectionId } = ensureUserCollectionSeeded(database, "alice");
@@ -1104,19 +1164,22 @@ test("round-trips the selected Sibling Card and its Schedule from a split-Home-D
   const detail = getNoteDetailById(database, alice.collectionId, createdNoteId(initial.report));
   expect(detail?.cards).toHaveLength(2);
   const selected = detail?.cards.find(({ scheduling }) => scheduling.dueAt === dueAt);
-  if (!selected) throw new Error("Expected a scheduled Sibling Card in the selected Deck");
-  const transfer = success(
-    prepareCollectionAnkiExport(
-      database,
-      "alice",
-      {
-        scope: { format: "apkg", deckIds: [selected.deckId] },
-        includeMedia: false,
-        includeScheduling: true,
-      },
-      NOW,
-    ),
-  );
+  if (!detail || !selected)
+    throw new Error("Expected a scheduled Sibling Card in the selected Deck");
+  const exportSelected = () =>
+    success(
+      prepareCollectionAnkiExport(
+        database,
+        "alice",
+        {
+          scope: { format: "apkg", deckIds: [selected.deckId] },
+          includeMedia: false,
+          includeScheduling: true,
+        },
+        NOW,
+      ),
+    );
+  const transfer = exportSelected();
   using wire = readAnkiArchive(transfer.bytes);
   expect(wire.decoded.cards).toEqual([expect.objectContaining({ ordinal: 1 })]);
   expect(wire.decoded.notetypes[0]?.templates).toHaveLength(2);
@@ -1129,7 +1192,8 @@ test("round-trips the selected Sibling Card and its Schedule from a split-Home-D
     }),
   );
   success(confirmCollectionAnkiImport(database, "bob", incoming.sessionId, NOW));
-  const restored = getNoteDetailById(database, bob.collectionId, createdNoteId(incoming.report));
+  const restoredId = createdNoteId(incoming.report);
+  const restored = getNoteDetailById(database, bob.collectionId, restoredId);
   expect(restored?.note.fields).toEqual(detail?.note.fields);
   expect(restored?.noteType.cardTemplates).toHaveLength(2);
   expect(restored?.cards).toEqual([
@@ -1143,6 +1207,26 @@ test("round-trips the selected Sibling Card and its Schedule from a split-Home-D
       ({ id }) => id === restored?.cards[0]?.deckId,
     )?.path,
   ).toBe("Selected");
+
+  const updated = executeCollectionCommand(
+    database,
+    {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: crypto.randomUUID(),
+      collectionId: alice.collectionId,
+      command: {
+        type: "note.update",
+        payload: { id: detail.note.id, fields: { ...detail.note.fields, Back: "Updated Back" } },
+      },
+    },
+    { now: NOW },
+  );
+  expect(updated.ok).toBe(true);
+  const incomingUpdate = await stage("bob", exportSelected().bytes);
+  success(confirmCollectionAnkiImport(database, "bob", incomingUpdate.sessionId, NOW));
+  const restoredUpdate = getNoteDetailById(database, bob.collectionId, restoredId);
+  expect(restoredUpdate?.note.fields.Back).toBe("Updated Back");
+  expect(restoredUpdate?.cards).toEqual(restored?.cards);
 });
 
 test("exports fresh native rated and cram Reviews and distinguishes Set Due Date from Reset", async () => {

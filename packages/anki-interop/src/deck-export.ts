@@ -2,14 +2,13 @@ import {
   DEFAULT_DECK_PRESET_CONFIG,
   type DeckPresetConfig,
   type FilteredDeck,
-  type FilteredDeckSortOrder,
   type NewCardMix,
   parseSearchQuery,
   type ReviewSortOrder,
   type SearchExpr,
 } from "@openstudy/domain";
 import { ankiNameKey } from "./export-names";
-import { mapAnkiFilteredDeck } from "./filtered-deck-import";
+import { ANKI_FILTERED_DECK_ORDER, mapAnkiFilteredDeck } from "./filtered-deck-import";
 import type { DecodedDeckConfigBlob } from "./protobuf";
 import type { AnkiDeckCommon, AnkiFilteredDeck } from "./types";
 
@@ -31,17 +30,6 @@ const REVIEW_ORDER: Record<ReviewSortOrder, number | null> = {
   random: 8,
   due_then_descending_retrievability: null,
   due_then_ascending_retrievability: null,
-};
-const FILTER_ORDER: Record<FilteredDeckSortOrder, number> = {
-  oldest_seen_first: 0,
-  random: 1,
-  increasing_intervals: 2,
-  decreasing_intervals: 3,
-  most_lapses: 4,
-  order_added: 5,
-  order_due: 6,
-  latest_added_first: 7,
-  relative_overdueness: 10,
 };
 
 export function encodeAnkiDeckPreset(config: DeckPresetConfig) {
@@ -116,17 +104,32 @@ function searchUsesRenamedTarget(expr: SearchExpr, renamed: RenamedSearchTargets
       return searchUsesRenamedTarget(expr.child, renamed);
     case "predicate": {
       const predicate = expr.predicate;
-      if (predicate.type === "note_type")
-        return renamed.renamedNoteTypes.has(ankiNameKey(predicate.name));
-      if (predicate.type === "card_template")
-        return renamed.renamedTemplates.has(ankiNameKey(predicate.name));
-      if (predicate.type === "deck") {
-        const path = ankiNameKey(predicate.path);
-        return [...renamed.renamedDeckPaths].some(
-          (renamedPath) => renamedPath === path || renamedPath.startsWith(`${path}::`),
-        );
+      switch (predicate.type) {
+        case "note_type":
+          return renamed.renamedNoteTypes.has(ankiNameKey(predicate.name));
+        case "card_template":
+          return renamed.renamedTemplates.has(ankiNameKey(predicate.name));
+        case "deck": {
+          const path = ankiNameKey(predicate.path);
+          return [...renamed.renamedDeckPaths].some(
+            (renamedPath) => renamedPath === path || renamedPath.startsWith(`${path}::`),
+          );
+        }
+        case "text":
+        case "tag":
+        case "tag_none":
+        case "field":
+        case "is":
+        case "has":
+        case "prop":
+        case "added":
+        case "rated":
+          return false;
+        default: {
+          const exhaustive: never = predicate;
+          throw new Error(`Unhandled search predicate: ${String(exhaustive)}`);
+        }
       }
-      return false;
     }
   }
 }
@@ -146,7 +149,7 @@ export function encodeAnkiFilteredDeck(
     searchTerms: deck.filters.map(({ search, limit, order }) => ({
       search,
       limit,
-      order: FILTER_ORDER[order],
+      order: ANKI_FILTERED_DECK_ORDER[order],
     })),
     legacyDelays: [],
     previewDelay: 0,

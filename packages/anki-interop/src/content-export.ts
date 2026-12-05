@@ -485,6 +485,39 @@ function normalizeField(value: string, finding: ExportFinding): string {
   return value.replaceAll("\x00", "").replaceAll("\x1f", "");
 }
 
+function exportCardOrdinals(
+  type: NoteType,
+  specs: ReturnType<typeof listCardsSync>,
+  occlusionOrdinals: ReadonlyMap<string, number> | undefined,
+): ReadonlyMap<string, number> | null {
+  const kind = type.kind;
+  switch (kind) {
+    case "standard":
+      return new Map(
+        type.cardTemplates
+          .toSorted((a, b) => a.ordinal - b.ordinal)
+          .map(({ id }, index) => [id, index]),
+      );
+    case "cloze":
+      return new Map(
+        specs.flatMap(({ generationKey }) => {
+          const ordinal = parseClozeGenerationKey(generationKey);
+          return ordinal && ordinal <= MAX_CLOZE_NUMBER
+            ? [[generationKey, ordinal - 1] as const]
+            : [];
+        }),
+      );
+    case "image_occlusion":
+      return occlusionOrdinals ?? null;
+    case "programmable":
+      return null;
+    default: {
+      const exhaustive: never = kind;
+      throw new Error(`Unhandled Note Type kind: ${String(exhaustive)}`);
+    }
+  }
+}
+
 export function createAnkiExport(
   collection: AnkiExportCollection,
   options: AnkiExportOptions,
@@ -648,23 +681,8 @@ export function createAnkiExport(
       );
     });
     const specs = listCardsSync(type, note);
-    const templateOrdinals = new Map(
-      type.cardTemplates
-        .toSorted((a, b) => a.ordinal - b.ordinal)
-        .map(({ id }, index) => [id, index]),
-    );
-    const ordinals =
-      io?.encoding.ordinals ??
-      (type.kind === "cloze"
-        ? new Map(
-            specs.flatMap(({ generationKey }) => {
-              const ordinal = parseClozeGenerationKey(generationKey);
-              return ordinal && ordinal <= MAX_CLOZE_NUMBER
-                ? [[generationKey, ordinal - 1] as const]
-                : [];
-            }),
-          )
-        : templateOrdinals);
+    const ordinals = exportCardOrdinals(type, specs, io?.encoding.ordinals);
+    if (!ordinals) continue; // Unsupported Notes were reported when selecting export content.
     if (type.kind === "cloze" && specs.some(({ generationKey }) => !ordinals.has(generationKey))) {
       finding(
         "omission",

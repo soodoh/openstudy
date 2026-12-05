@@ -427,6 +427,10 @@ function ankiGenerationKey(kind: NoteType["kind"], ordinal: number, schema: Anki
       return nativeAnkiOcclusionGenerationKey(ordinal);
     case "programmable":
       return undefined;
+    default: {
+      const exhaustive: never = kind;
+      throw new Error(`Unhandled Note Type kind: ${String(exhaustive)}`);
+    }
   }
 }
 

@@ -94,6 +94,7 @@ import type {
   UndoStudyActionRequest,
 } from "./runtime-types/study";
 
+export type * from "./runtime-types/anki-export";
 export type * from "./runtime-types/anki-import";
 export type * from "./runtime-types/auth-admin";
 export type * from "./runtime-types/browser";

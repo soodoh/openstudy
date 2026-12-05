@@ -110,17 +110,28 @@ function nativeFields(review: AnkiExportReview): ReviewWireFields | null {
     return factor ? { interval, lastInterval, reviewKind: 4, factor } : null;
   if (action === "reschedule") return { interval, lastInterval, reviewKind: 5, factor };
   // The filtered wire category has no explicit Learn/Relearn subtype; retain those categories.
-  const reviewKind =
-    review.kind === "learn"
-      ? 0
-      : review.kind === "relearn"
-        ? 2
-        : review.kind === "review"
-          ? filtered && factor && lastInterval >= 0
-            ? 3
-            : 1
-          : null;
-  return reviewKind === null ? null : { interval, lastInterval, reviewKind, factor };
+  const kind = review.kind;
+  switch (kind) {
+    case "learn":
+      return { interval, lastInterval, reviewKind: 0, factor };
+    case "relearn":
+      return { interval, lastInterval, reviewKind: 2, factor };
+    case "review":
+      return {
+        interval,
+        lastInterval,
+        reviewKind: filtered && factor && lastInterval >= 0 ? 3 : 1,
+        factor,
+      };
+    case "cram": // Handled above only for rating transitions.
+    case "manual":
+    case "rescheduled":
+      return null;
+    default: {
+      const exhaustive: never = kind;
+      throw new Error(`Unhandled Review kind: ${String(exhaustive)}`);
+    }
+  }
 }
 
 export function encodeAnkiReviews(
