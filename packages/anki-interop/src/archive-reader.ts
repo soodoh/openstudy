@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { readCollectionDatabase, validateCollectionHeader } from "./collection-reader";
 import { decodePackageMetadata, ProtobufDecodeError, readProtoMediaEntries } from "./protobuf";
 import { MalformedRecord, object, parseRecord, text } from "./read-records";
+import { normalizeStagedWalHeader } from "./staged-sqlite";
 import {
   AnkiArchiveError,
   type AnkiArchiveErrorCode,
@@ -184,7 +185,7 @@ export function readAnkiArchive(
     );
     validateCollectionHeader(database);
     const databasePath = join(stagingDir, "collection.sqlite");
-    writeFileSync(databasePath, database, { mode: 0o600 });
+    writeFileSync(databasePath, normalizeStagedWalHeader(database), { mode: 0o600 });
     const records = readCollectionDatabase(databasePath, databaseSchemaVersion);
     const { diagnostics } = records;
     let mediaManifest: AnkiMediaManifestEntry[] = [];

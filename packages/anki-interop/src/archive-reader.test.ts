@@ -6,6 +6,8 @@ import { constants, zstdCompressSync } from "node:zlib";
 
 import { buildAnkiArchiveFixture } from "./archive-fixtures";
 import { AnkiArchiveError, type AnkiReaderLimits, readAnkiArchive } from "./index";
+import { DEFAULT_ANKI_READER_LIMITS } from "./types";
+import { extractZipEntry, parseZipArchive } from "./zip";
 
 test.each([1, 2, 3] as const)("decodes Anki package V%i and numbered media", (version) => {
   using staged = readAnkiArchive(buildAnkiArchiveFixture({ version }));
@@ -64,6 +66,20 @@ test("reads a standalone WAL-mode V3 database exported by Anki Desktop", () => {
     }
     expect(readdirSync(stagingRootDir)).toEqual([]);
   }, "Anki # acceptance % ? ");
+});
+
+test("normalizing a stored WAL image does not mutate the input archive Buffer", () => {
+  const original = buildAnkiArchiveFixture({ version: 1 });
+  const zip = parseZipArchive(original, DEFAULT_ANKI_READER_LIMITS);
+  const payload = extractZipEntry(zip, "collection.anki2", {
+    maxOutputLength: DEFAULT_ANKI_READER_LIMITS.maxDatabaseExpandedBytes,
+  });
+  payload.set([2, 2], 18);
+  const bytes = Buffer.from(buildAnkiArchiveFixture({ version: 1, collectionPayload: payload }));
+  const before = Buffer.from(bytes);
+  using staged = readAnkiArchive(bytes);
+  expect(staged.decoded.notes[0]?.fields).toEqual(["Front V1", "Back"]);
+  expect(bytes.equals(before)).toBe(true);
 });
 
 test("prefers an explicit V1 metadata version over a present V2 database", () => {
