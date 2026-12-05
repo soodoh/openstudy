@@ -1,4 +1,6 @@
-export type AnkiPackageVersion = 1 | 2 | 3;
+import type { AnkiPackageVersion } from "./import-report";
+
+export type { AnkiPackageVersion } from "./import-report";
 
 export type AnkiDatabaseSchemaVersion = 11 | 18;
 

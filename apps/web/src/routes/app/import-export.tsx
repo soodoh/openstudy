@@ -1,11 +1,46 @@
+import type {
+  AnkiImportMode,
+  AnkiImportPreflight,
+  AnkiImportReport,
+} from "@openstudy/anki-interop/import-report";
+import { AnkiImport, type AnkiImportActionResult } from "@openstudy/ui/components/anki-import";
 import { createFileRoute } from "@tanstack/react-router";
-import { ShellSectionPage } from "../../components/shell-section-page";
+import { useCollection } from "../../components/collection-context";
 
-export const Route = createFileRoute("/app/import-export")({
-  component: () => (
-    <ShellSectionPage
-      title="Import / Export"
-      description="Import Anki .apkg decks or export your Collection archives."
+async function requestImport<T>(
+  method: "POST" | "PUT" | "DELETE",
+  params: Record<string, string>,
+  body?: File,
+): Promise<AnkiImportActionResult<T>> {
+  const response = await fetch(`/api/collection/anki-import?${new URLSearchParams(params)}`, {
+    method,
+    body,
+    credentials: "same-origin",
+  });
+  if (response.ok) return { ok: true, data: (await response.json()) as T };
+  const failure = (await response.json().catch(() => null)) as { error?: string } | null;
+  return {
+    ok: false,
+    status: response.status,
+    error: failure?.error ?? "The Import request failed.",
+  };
+}
+
+function ImportExportPage() {
+  const { refreshOverview } = useCollection();
+  return (
+    <AnkiImport
+      onStage={(file: File, mode: AnkiImportMode) =>
+        requestImport<AnkiImportPreflight>("POST", { filename: file.name, mode }, file)
+      }
+      onConfirm={async (sessionId) => {
+        const result = await requestImport<AnkiImportReport>("PUT", { sessionId });
+        if (result.ok) void refreshOverview().catch(() => undefined);
+        return result;
+      }}
+      onCancel={(sessionId) => requestImport<null>("DELETE", { sessionId })}
     />
-  ),
-});
+  );
+}
+
+export const Route = createFileRoute("/app/import-export")({ component: ImportExportPage });

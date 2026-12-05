@@ -57,6 +57,13 @@
       "when": 1796451605139,
       "tag": "0007_filtered_decks",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796501566986,
+      "tag": "0008_anki_import",
+      "breakpoints": true
     }
   ]
 }

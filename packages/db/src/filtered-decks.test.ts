@@ -20,7 +20,6 @@ import {
   openDatabase,
   previewFilteredDeckMatch,
   queryCollectionBrowser,
-  SUPPORTED_SCHEMA_VERSION,
   user,
 } from "./index";
 
@@ -158,10 +157,9 @@ function createNoteWithCard(
 }
 
 describe("@openstudy/db Filtered Decks — migration, lifecycle & Browser search parity", () => {
-  test("schema version is 8 and filtered_decks table exists", () => {
+  test("migrations install an empty filtered_decks table", () => {
     const { conn } = createTestDb();
     try {
-      expect(SUPPORTED_SCHEMA_VERSION).toBe(8);
       const rows = conn.db.select().from(filteredDecks).all();
       expect(rows).toEqual([]);
     } finally {

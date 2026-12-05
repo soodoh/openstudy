@@ -2,10 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import {
   account,
   checkDatabaseReadiness,
   DEFAULT_MIGRATIONS_FOLDER,
+  ensureUserCollectionSeeded,
+  getCollectionByUserId,
   instanceMetadata,
   invitation,
   loadMigrationManifest,
@@ -113,6 +116,57 @@ describe("@openstudy/db migrations & schema compatibility", () => {
 
       const createdAtAfter = conn.db.select().from(instanceMetadata).all()[0]?.createdAt;
       expect(createdAtAfter?.getTime()).toBe(createdAtBefore?.getTime());
+    } finally {
+      conn.close();
+    }
+  });
+
+  test("upgrades a populated v8 Collection with isolated Anki provenance and expiring Import sessions", () => {
+    const legacyFolder = join(createTempDir(), "drizzle");
+    cpSync(DEFAULT_MIGRATIONS_FOLDER, legacyFolder, { recursive: true });
+    const journalPath = join(legacyFolder, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries: unknown[] };
+    journal.entries = journal.entries.slice(0, 8);
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const conn = openDatabase({ dataDir: createTempDir() });
+    try {
+      migrate(conn.db, { migrationsFolder: legacyFolder });
+      conn.sqlite.run(
+        "INSERT INTO instance_metadata(id, schema_version, created_at, updated_at) VALUES (1, 8, 1000, 1000)",
+      );
+      conn.sqlite.exec("PRAGMA user_version = 8");
+      conn.db
+        .insert(user)
+        .values({
+          id: "legacy-user",
+          name: "Legacy User",
+          email: "legacy@example.test",
+          createdAt: new Date(1000),
+          updatedAt: new Date(1000),
+        })
+        .run();
+      ensureUserCollectionSeeded(conn, "legacy-user", { now: 1000 });
+      const prior = getCollectionByUserId(conn, "legacy-user");
+      expect(prior).not.toBeNull();
+
+      expect(migrateDatabase(conn).appliedCount).toBe(1);
+      expect(getCollectionByUserId(conn, "legacy-user")).toEqual(prior);
+      const tables = conn.sqlite
+        .query<{ name: string }, []>(
+          "SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'anki_%' ORDER BY name",
+        )
+        .all();
+      expect(tables.map(({ name }) => name)).toEqual([
+        "anki_card_provenance",
+        "anki_deck_provenance",
+        "anki_import_baselines",
+        "anki_import_sessions",
+        "anki_note_provenance",
+        "anki_note_type_provenance",
+        "anki_preset_provenance",
+        "anki_review_provenance",
+      ]);
+      expect(conn.sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       conn.close();
     }

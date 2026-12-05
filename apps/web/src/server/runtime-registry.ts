@@ -1,5 +1,10 @@
 import type { Collection, DomainCommandEnvelope, DomainCommandResult } from "@openstudy/domain";
 import type {
+  AnkiImportInput,
+  AnkiImportPreflightResult,
+  AnkiImportReportResult,
+} from "./runtime-types/anki-import";
+import type {
   ActiveSessionInfo,
   AdminListInvitationsResult,
   AdminListUsersResult,
@@ -87,6 +92,7 @@ import type {
   UndoStudyActionRequest,
 } from "./runtime-types/study";
 
+export type * from "./runtime-types/anki-import";
 export type * from "./runtime-types/auth-admin";
 export type * from "./runtime-types/browser";
 export type * from "./runtime-types/collection";
@@ -116,6 +122,9 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     targetUserId: string,
     disabled: boolean,
   ): Promise<AdminMutateUserResult>;
+  stageAnkiImport(userId: string, input: AnkiImportInput): Promise<AnkiImportPreflightResult>;
+  confirmAnkiImport(userId: string, sessionId: string): AnkiImportReportResult;
+  cancelAnkiImport(userId: string, sessionId: string): CollectionQueryResult<null>;
   getUserCollection(userId: string): Collection | null;
   getCollectionOverview(
     userId: string,
@@ -371,6 +380,9 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   listUsers: async () => NOT_READY_QUERY,
   setUserRole: async () => NOT_READY_QUERY,
   setUserDisabled: async () => NOT_READY_QUERY,
+  stageAnkiImport: async () => NOT_READY_QUERY,
+  confirmAnkiImport: () => NOT_READY_QUERY,
+  cancelAnkiImport: () => NOT_READY_QUERY,
   getUserCollection: () => null,
   getCollectionOverview: () => NOT_READY_QUERY,
   createDeck: () => NOT_READY_MUTATION,
