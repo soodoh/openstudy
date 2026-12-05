@@ -10,18 +10,23 @@ type CollectionStatsPageData =
   | { readonly status: "unauthenticated" }
   | { readonly status: "ok"; readonly stats: CollectionStatsData };
 
+type CollectionStatsRequest = StatsScope & { readonly includeSuspended?: boolean };
+
 export const getCollectionStatsFn = createServerFn({ method: "GET" })
-  .validator((input: StatsScope): StatsScope => {
+  .validator((input: CollectionStatsRequest): CollectionStatsRequest => {
+    const includeSuspended = input?.includeSuspended === true;
     switch (input?.kind) {
       case "collection":
-        return { kind: "collection" };
+        return { kind: "collection", includeSuspended };
       case "deck":
         if (typeof input.deckId === "string" && input.deckId.length > 0) {
-          return { kind: "deck", deckId: input.deckId };
+          return { kind: "deck", deckId: input.deckId, includeSuspended };
         }
         break;
       case "search":
-        if (typeof input.query === "string") return { kind: "search", query: input.query };
+        if (typeof input.query === "string") {
+          return { kind: "search", query: input.query, includeSuspended };
+        }
         break;
     }
     throw new Error("Invalid Stats scope.");
@@ -31,7 +36,8 @@ export const getCollectionStatsFn = createServerFn({ method: "GET" })
     const session = await runtime.getActiveSession(getRequestHeaders());
     if (!session) return { status: "unauthenticated" };
 
-    const result = runtime.getCollectionStats(session.user.id, data);
+    const { includeSuspended, ...scope } = data;
+    const result = runtime.getCollectionStats(session.user.id, scope, includeSuspended);
     if (!result.ok) {
       if (result.status === 403) {
         setResponseStatus(403);

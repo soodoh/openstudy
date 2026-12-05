@@ -1,4 +1,9 @@
-import { type OpenStudyDatabase, queryTodaySummary, resolveStatsScope } from "@openstudy/db";
+import {
+  type OpenStudyDatabase,
+  queryFsrsDistributions,
+  queryTodaySummary,
+  resolveStatsScope,
+} from "@openstudy/db";
 import { resolveUserCollectionId } from "./collection-access";
 import type { CollectionQueryResult, CollectionStatsData, StatsScope } from "./runtime-registry";
 
@@ -7,6 +12,7 @@ export function getUserCollectionStats(
   userId: string,
   scope: StatsScope,
   now?: number,
+  includeSuspended = false,
 ): CollectionQueryResult<CollectionStatsData> {
   const collection = resolveUserCollectionId(database, userId);
   if (!collection.ok) return collection;
@@ -25,6 +31,7 @@ export function getUserCollectionStats(
           status: "ready",
           currentStudyDay: resolved.currentStudyDay,
           today: queryTodaySummary(database, resolved),
+          fsrsDistributions: queryFsrsDistributions(database, resolved, includeSuspended),
         },
       };
   }

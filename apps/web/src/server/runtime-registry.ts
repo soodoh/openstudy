@@ -140,7 +140,11 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     userId: string,
     now?: number,
   ): CollectionQueryResult<CollectionOverviewData>;
-  getCollectionStats(userId: string, scope: StatsScope): CollectionQueryResult<CollectionStatsData>;
+  getCollectionStats(
+    userId: string,
+    scope: StatsScope,
+    includeSuspended?: boolean,
+  ): CollectionQueryResult<CollectionStatsData>;
   createDeck(
     userId: string,
     input: CreateDeckRequest,

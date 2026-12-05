@@ -174,6 +174,11 @@ export {
 } from "./seeding";
 export { eligibleReviewsWhere, scheduledReviewKind } from "./stats/eligible-reviews";
 export {
+  type FsrsDistributions,
+  type FsrsHistogramBin,
+  queryFsrsDistributions,
+} from "./stats/fsrs-distributions";
+export {
   type ResolvedStatsScope,
   resolveStatsScope,
   type StatsScope,
