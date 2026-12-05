@@ -31,12 +31,4 @@ export function* listAnkiImportArchiveFindings(
       id: diagnostic.entityId ?? "Archive",
     };
   }
-  for (const review of archive.revlogs) {
-    yield {
-      category: "omission",
-      entity: "Review",
-      reason: "Source Review history is not imported",
-      id: String(review.id),
-    };
-  }
 }

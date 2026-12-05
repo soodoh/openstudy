@@ -14,6 +14,7 @@ import {
 } from "@openstudy/domain";
 import { and, eq, isNull } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
+import { mapDeckRow } from "../row-mappers";
 import { decks } from "../schema";
 import type { planImportPresets } from "./presets";
 import type { ImportReportBuilder } from "./report";
@@ -38,10 +39,11 @@ export function planImportDecks(
   report: ImportReportBuilder,
 ) {
   const activeDecks = connection.db
-    .select({ id: decks.id, parentDeckId: decks.parentDeckId, name: decks.name })
+    .select()
     .from(decks)
     .where(and(eq(decks.collectionId, collectionId), isNull(decks.trashedAt)))
-    .all();
+    .all()
+    .map(mapDeckRow);
   const activeIds = new Set(activeDecks.map((deck) => deck.id));
   const children = new Map<string, string | null>();
   const childKey = (parent: string | null, name: string) =>
@@ -153,5 +155,15 @@ export function planImportDecks(
         source.name,
       );
   }
-  return { commands, ids, bindings, carriesTransientLimits };
+  const targetSettings = new Map(activeDecks.map((deck) => [deck.id, deck]));
+  const plannedSettings = new Map(commands.map(({ payload }) => [payload.id, payload]));
+  function targetPreset(deckId: string) {
+    const target = targetSettings.get(deckId) ?? plannedSettings.get(deckId);
+    if (!target) return undefined;
+    const preset = presets.configsById.get(target.presetId);
+    if (!preset) return undefined;
+    const desiredRetention = target.overrides?.desiredRetention;
+    return desiredRetention == null ? preset : { ...preset, desiredRetention };
+  }
+  return { commands, ids, bindings, carriesTransientLimits, targetPreset };
 }

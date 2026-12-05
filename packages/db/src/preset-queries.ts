@@ -138,10 +138,11 @@ export function computeBulkReschedulePlanForCollection(
           continue;
         }
         const list = reviewsByCardId.get(mapped.cardId);
+        const entry = { ...mapped, imported: row.stateBeforeJson === null };
         if (list) {
-          list.push(mapped);
+          list.push(entry);
         } else {
-          reviewsByCardId.set(mapped.cardId, [mapped]);
+          reviewsByCardId.set(mapped.cardId, [entry]);
         }
       }
     }

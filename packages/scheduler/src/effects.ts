@@ -221,6 +221,9 @@ export function planReviewUndo(input: PlanReviewUndoInput): ReviewUndoPlan {
   if (review.undoneAt !== null) {
     throw new Error(`Review "${review.id}" has already been undone.`);
   }
+  if (!review.stateBefore) {
+    throw new Error(`Review "${review.id}" cannot be undone because it has no undo snapshot.`);
+  }
   if (!Number.isFinite(undoneAt)) {
     throw new RangeError(`Invalid undoneAt timestamp "${undoneAt}".`);
   }

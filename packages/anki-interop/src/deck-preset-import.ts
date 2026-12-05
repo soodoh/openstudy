@@ -5,6 +5,7 @@ import {
   type ReviewSortOrder,
   validateDeckPresetConfig,
 } from "@openstudy/domain";
+import { normalizeFsrsWeights } from "@openstudy/scheduler";
 import type { AnkiCollectionInfo, AnkiDeckConfig } from "./types";
 
 const DEFAULT = DEFAULT_DECK_PRESET_CONFIG;
@@ -116,6 +117,23 @@ export function mapAnkiDeckPreset(source: AnkiDeckConfig, collection: AnkiCollec
       }
       issues.push(`Invalid Deck Preset option (${path}); using OpenStudy defaults`);
     }
+  }
+  const normalized = normalizeFsrsWeights(config);
+  if (config.fsrsWeights.length < 21) {
+    if (config.fsrsWeights.slice(0, 4).every((weight) => weight > 0)) {
+      config.fsrsWeights = normalized;
+      issues.push("Legacy FSRS weights normalized for FSRS-6");
+    } else {
+      config.fsrsWeights = DEFAULT.fsrsWeights;
+      issues.push("Invalid FSRS weights; using OpenStudy defaults");
+    }
+  } else if (
+    selected &&
+    !liveSm2 &&
+    normalized.some((weight, index) => weight !== config.fsrsWeights[index])
+  ) {
+    config.fsrsWeights = DEFAULT.fsrsWeights;
+    issues.push("Invalid FSRS weights; using OpenStudy defaults");
   }
   return { config, issues };
 }

@@ -494,6 +494,7 @@ function loadCollectionBrowserDataset(
         eq(reviews.collectionId, collectionId),
         isNull(reviews.undoneAt),
         isNotNull(reviews.rating),
+        isNotNull(reviews.cardId),
       ),
     )
     .all();

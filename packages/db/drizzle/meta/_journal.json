@@ -64,6 +64,13 @@
       "when": 1796501566986,
       "tag": "0008_anki_import",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796502579246,
+      "tag": "0009_anki_scheduling_history",
+      "breakpoints": true
     }
   ]
 }
