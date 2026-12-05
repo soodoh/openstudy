@@ -1,5 +1,6 @@
 import type {
   CardCounts,
+  FsrsDistributions,
   ReviewHistoryBucket,
   StatsScope,
   StatsScopeResolution,
@@ -10,6 +11,8 @@ import type { HistoricalStatsWindow, StudyDay } from "@openstudy/domain";
 
 export type {
   CardCounts,
+  FsrsDistributions,
+  FsrsHistogramBin,
   ReviewHistoryBucket,
   ReviewHistorySeries,
   StatsScope,
@@ -20,6 +23,7 @@ export type {
 export interface CollectionStatsRequest {
   readonly scope: StatsScope;
   readonly historicalWindow: HistoricalStatsWindow;
+  readonly includeSuspended?: boolean;
 }
 
 export type CollectionStatsData =
@@ -30,5 +34,6 @@ export type CollectionStatsData =
       readonly reviewHistory: readonly ReviewHistoryBucket[];
       readonly cardCounts: CardCounts;
       readonly trueRetention: TrueRetention;
+      readonly fsrsDistributions: FsrsDistributions;
     }
   | Extract<StatsScopeResolution, { status: "invalid_search" | "deck_not_found" }>;

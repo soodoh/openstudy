@@ -2,6 +2,7 @@ import { type HistoricalStatsWindow, isHistoricalStatsWindow } from "@openstudy/
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useCollection } from "../../components/collection-context";
 import { CardCountsPanel } from "../../components/stats/card-counts-panel";
+import { FsrsDistributionsPanel } from "../../components/stats/fsrs-distributions-panel";
 import { HistoricalStatsWindowControl } from "../../components/stats/historical-stats-window-control";
 import { ReviewHistoryPanel } from "../../components/stats/review-history-panel";
 import { StatsScopeControls } from "../../components/stats/stats-scope-controls";
@@ -15,6 +16,7 @@ interface StatsSearchParams {
   readonly deckId?: string;
   readonly q?: string;
   readonly window?: HistoricalStatsWindow;
+  readonly includeSuspended?: true;
 }
 
 const defaultHistoricalWindow: HistoricalStatsWindow = "1m";
@@ -44,10 +46,12 @@ export const Route = createFileRoute("/app/stats")({
         ? search.deckId
         : undefined,
     window: isHistoricalStatsWindow(search.window) ? search.window : undefined,
+    includeSuspended: search.includeSuspended === true ? true : undefined,
   }),
   loaderDeps: ({ search }) => ({
     scope: scopeFromSearch(search),
     historicalWindow: search.window ?? defaultHistoricalWindow,
+    includeSuspended: search.includeSuspended,
   }),
   loader: async ({ deps }) => {
     try {
@@ -110,6 +114,18 @@ function StatsPage() {
           </div>
           <CardCountsPanel counts={stats.cardCounts} />
           <TrueRetentionPanel retention={stats.trueRetention} />
+          <FsrsDistributionsPanel
+            distributions={stats.fsrsDistributions}
+            includeSuspended={search.includeSuspended === true}
+            onIncludeSuspendedChange={(includeSuspended) =>
+              navigate({
+                search: (previous) => ({
+                  ...previous,
+                  includeSuspended: includeSuspended ? true : undefined,
+                }),
+              })
+            }
+          />
         </>
       ) : (
         <div

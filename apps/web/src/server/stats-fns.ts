@@ -33,7 +33,11 @@ export const getCollectionStatsFn = createServerFn({ method: "GET" })
     if (!isHistoricalStatsWindow(input?.historicalWindow)) {
       throw new Error("Invalid historical Stats window.");
     }
-    return { scope: validateScope(input.scope), historicalWindow: input.historicalWindow };
+    return {
+      scope: validateScope(input.scope),
+      historicalWindow: input.historicalWindow,
+      includeSuspended: input.includeSuspended === true,
+    };
   })
   .handler(async ({ data }): Promise<CollectionStatsPageData> => {
     const runtime = getGlobalInstanceRuntime();
