@@ -1,4 +1,4 @@
-import { Database, SQLiteError } from "bun:sqlite";
+import { type Database, SQLiteError } from "bun:sqlite";
 import {
   finite,
   integer,
@@ -15,6 +15,7 @@ import { upgradeSchedulerV1 } from "./scheduler-v1";
 import { readSchema11 } from "./schema11";
 import { readSchema18 } from "./schema18";
 import { normalizeSchema18Collation } from "./schema18-collation";
+import { openStagedSqlite } from "./staged-sqlite";
 import {
   AnkiArchiveError,
   type AnkiCard,
@@ -104,8 +105,7 @@ export function readCollectionDatabase(path: string, expectedSchema: AnkiDatabas
   try {
     if (expectedSchema === 18) normalizeSchema18Collation(path);
     // A fresh private, read-only connection has SQL load_extension disabled by default.
-    using db = new Database(path, { readonly: true, create: false, safeIntegers: true });
-    db.exec("PRAGMA trusted_schema=OFF; PRAGMA cell_size_check=ON");
+    using db = openStagedSqlite(path);
     requireTables(db, CORE_TABLES);
     const header = db
       .query<Record<string, unknown>, []>(

@@ -16,7 +16,8 @@ export function readSchema18(db: Database, diagnostics: AnkiReadDiagnostic[]) {
   const config = Object.fromEntries(
     readRows(
       db,
-      "SELECT key, val FROM main.config",
+      // SQLite otherwise returns the declared spelling (KEY in some Anki archives).
+      "SELECT key AS key, val AS val FROM main.config",
       diagnostics,
       { entityKind: "collection", code: "MALFORMED_CONFIG" },
       (row) => {

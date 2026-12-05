@@ -1,5 +1,6 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { readFileSync, writeFileSync } from "node:fs";
+import { openStagedSqlite } from "./staged-sqlite";
 import { AnkiArchiveError } from "./types";
 
 const SQL_TEXT = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -183,8 +184,7 @@ function requireNumericPrimaryKey(db: Database, table: "fields" | "templates"): 
 /** Work around Bun SQLite's lack of custom collations on WITHOUT ROWID tables. */
 export function normalizeSchema18Collation(path: string): void {
   const { patches, rootPages } = (() => {
-    using db = new Database(path, { readonly: true, create: false, safeIntegers: true });
-    db.exec("PRAGMA trusted_schema=OFF; PRAGMA cell_size_check=ON");
+    using db = openStagedSqlite(path);
     const patches = new Map<bigint, SchemaPatch>();
     const rootPages = new Set<number>();
     for (const row of db

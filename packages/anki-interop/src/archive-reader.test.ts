@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { constants, zstdCompressSync } from "node:zlib";
@@ -46,6 +46,27 @@ test.each([1, 2, 3] as const)("decodes Anki package V%i and numbered media", (ve
   });
   expect(staged.readMediaPayload("0")).toEqual(Uint8Array.of(1, 3, 5, 7));
   expect(decoded.diagnostics).toEqual([]);
+});
+
+test("reads a standalone WAL-mode V3 database exported by Anki Desktop", () => {
+  const bytes = readFileSync(new URL("../fixtures/desktop-26.09.5.apkg", import.meta.url));
+  const root = mkdtempSync(join(tmpdir(), "Anki # acceptance % ? "));
+  try {
+    {
+      using staged = readAnkiArchive(bytes, { stagingRootDir: root });
+      expect(staged.decoded.packageVersion).toBe(3);
+      expect(staged.decoded.collection.sourceSchedulerVersion).toBe(2);
+      expect(staged.decoded.notes.map(({ fields }) => fields)).toEqual([
+        ["Anki Desktop WAL fixture", "Created in a disposable collection"],
+      ]);
+      expect(staged.decoded.cards).toHaveLength(1);
+      expect(staged.decoded.diagnostics).toEqual([]);
+      expect(readdirSync(staged.stagingDir)).toEqual(["collection.sqlite"]);
+    }
+    expect(readdirSync(root)).toEqual([]);
+  } finally {
+    rmSync(root, { recursive: true });
+  }
 });
 
 test("prefers an explicit V1 metadata version over a present V2 database", () => {
