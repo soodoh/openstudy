@@ -15,6 +15,7 @@ export type AnkiImportEntity =
   | "Card"
   | "Deck"
   | "Deck Preset"
+  | "Filtered Deck"
   | "Review"
   | "Media Asset";
 

@@ -31,15 +31,6 @@ export function* listAnkiImportArchiveFindings(
       id: diagnostic.entityId ?? "Archive",
     };
   }
-  for (const preset of archive.deckConfigs) {
-    yield {
-      category: "omission",
-      entity: "Deck Preset",
-      reason: "Source Deck Preset settings are not imported",
-      id: String(preset.id),
-      label: preset.name,
-    };
-  }
   for (const review of archive.revlogs) {
     yield {
       category: "omission",

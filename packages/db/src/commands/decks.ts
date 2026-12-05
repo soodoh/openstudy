@@ -6,8 +6,20 @@ import { cards, collections, deckPresets, decks, notes } from "../schema";
 import { CommandExecutionError, type CommandHandlerMap, collectDeckSubtreeIds } from "./shared";
 
 function mergeDeckOverrides(existing: DeckOverrides, patch: DeckOverrides): DeckOverrides {
+  const legacyDated = patch.dailyLimits;
+  if (
+    legacyDated?.studyDay != null &&
+    patch.todayDailyLimits === undefined &&
+    (existing.todayDailyLimits != null ||
+      (existing.dailyLimits != null && existing.dailyLimits.studyDay == null))
+  ) {
+    // Legacy date-bearing writes must not replace permanent limits or lose to an existing dated layer.
+    const { dailyLimits: _dailyLimits, ...other } = patch;
+    patch = { ...other, todayDailyLimits: { ...legacyDated, studyDay: legacyDated.studyDay } };
+  }
   const merged: {
     dailyLimits?: DeckOverrides["dailyLimits"];
+    todayDailyLimits?: DeckOverrides["todayDailyLimits"];
     desiredRetention?: DeckOverrides["desiredRetention"];
     examDeadline?: DeckOverrides["examDeadline"];
   } = {};
@@ -23,6 +35,10 @@ function mergeDeckOverrides(existing: DeckOverrides, patch: DeckOverrides): Deck
   };
 
   applyField("dailyLimits");
+  applyField("todayDailyLimits");
+  // A dated-layer edit supersedes a legacy dated override, not permanent limits.
+  if (patch.todayDailyLimits !== undefined && merged.dailyLimits?.studyDay != null)
+    delete merged.dailyLimits;
   applyField("desiredRetention");
   applyField("examDeadline");
 

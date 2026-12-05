@@ -721,7 +721,7 @@ function ActiveStudyPage() {
             credentials: "same-origin",
             body: JSON.stringify({
               overrides: {
-                dailyLimits: {
+                todayDailyLimits: {
                   ...(newPerDay !== null ? { newPerDay } : {}),
                   ...(reviewsPerDay !== null ? { reviewsPerDay } : {}),
                   studyDay,
@@ -765,7 +765,7 @@ function ActiveStudyPage() {
         headers: { "content-type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({
-          overrides: { dailyLimits: null },
+          overrides: { todayDailyLimits: null },
           baseRevision: observedRevision,
           operationId: createOperationId(),
         }),

@@ -109,6 +109,25 @@ describe("Effective presets, queue priority, display sort orders & Limits Start 
     expect(grandConfig.dailyLimits).toEqual({ newPerDay: 20, reviewsPerDay: 80 });
   });
 
+  test("layers verified today-only limits over permanent limits per field until receiving rollover", () => {
+    const preset = makePreset("preset", { newPerDay: 20, reviewsPerDay: 200 });
+    const deck = makeDeck("deck", null, preset.id, {
+      overrides: {
+        dailyLimits: { newPerDay: 12, reviewsPerDay: 80 },
+        todayDailyLimits: { newPerDay: 0, studyDay: "2026-01-08" },
+      },
+    });
+    const resolve = (day: string) =>
+      resolveEffectiveDeckConfig(
+        deck.id,
+        new Map([[deck.id, deck]]),
+        new Map([[preset.id, preset]]),
+        day,
+      ).dailyLimits;
+    expect(resolve("2026-01-08")).toEqual({ newPerDay: 0, reviewsPerDay: 80 });
+    expect(resolve("2026-01-09")).toEqual({ newPerDay: 12, reviewsPerDay: 80 });
+  });
+
   test("excludes suspended, buried (until rollover), filteredDeckId, and trashed Cards from Home Deck queues", () => {
     const now = Date.UTC(2026, 5, 15, 10, 0, 0);
     const presets = [makePreset("p1")];

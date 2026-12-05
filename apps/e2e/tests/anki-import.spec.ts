@@ -13,7 +13,7 @@ import {
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
 
-test.describe("Anki Import (#61, #63)", () => {
+test.describe("Anki Import (#61, #62, #63)", () => {
   let server: ManagedHttpsOpenStudyServer;
 
   test.beforeAll(async () => {
@@ -24,7 +24,7 @@ test.describe("Anki Import (#61, #63)", () => {
     await server?.stop();
   });
 
-  test("confirms an archive with private media, plays it in study, and can cancel a repeated import", async ({
+  test("plays imported private media, cancels a repeat, and reports Deck settings findings", async ({
     browser,
   }) => {
     const password = "e2e-anki-import-password-001";
@@ -181,6 +181,55 @@ test.describe("Anki Import (#61, #63)", () => {
       await expect(page.getByText("1 Note: No incoming changes to apply")).toBeVisible();
       await page.getByRole("button", { name: "Cancel import" }).click();
       await expect(page.getByRole("heading", { name: "Preflight report" })).toHaveCount(0);
+      await page.getByLabel("Anki archive").setInputFiles({
+        ...file,
+        name: "deck-settings.apkg",
+        buffer: Buffer.from(
+          buildAnkiArchiveFixture({
+            version: 2,
+            configureDatabase(db) {
+              db.run(
+                `UPDATE col SET conf = json_set(conf, '$.fsrs', json('false'), '$.cardStateCustomizer', ?),
+            decks = json_set(decks, '$."1".name', 'Imported Deck',
+              '$."1".newLimitToday', json('{"limit":7,"today":1}'),
+              '$."2"', json('{"id":2,"name":"Focus","dyn":1,"resched":true,"terms":[["tag:one",10,6]]}'),
+              '$."3"', json('{"id":3,"name":"Unsupported","dyn":1,"resched":true,"terms":[["tag:one*",10,6]]}'))`,
+                ["window.importPreviewExecuted=true"],
+              );
+              db.run("UPDATE cards SET did = 2, odid = 0");
+            },
+          }),
+        ),
+      });
+      await page.getByRole("button", { name: "Review archive" }).click();
+      await expect(
+        page.getByText("1 Deck Preset: Live SM-2 scheduling is unsupported; using FSRS defaults"),
+      ).toBeVisible();
+      await expect(
+        page.getByText(
+          "1 Deck Preset: Custom Scheduling JavaScript is unsupported and was not imported",
+        ),
+      ).toBeVisible();
+      await expect(
+        page.getByText("1 Deck: Unverifiable today-only daily limit was not imported"),
+      ).toBeVisible();
+      await expect(
+        page.getByText("1 Filtered Deck: New definition without an active session"),
+      ).toBeVisible();
+      await expect(
+        page.getByText("1 Filtered Deck: Unsupported Anki search syntax; definition skipped"),
+      ).toBeVisible();
+      await expect(
+        page.getByText("1 Card: Source Card Home Deck could not be recovered unambiguously"),
+      ).toBeVisible();
+      await expect(
+        page.getByText("window.importPreviewExecuted=true", { exact: true }),
+      ).toHaveCount(0);
+      await page.getByRole("button", { name: "Confirm import" }).click();
+      await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
+      await expect(
+        page.getByText("1 Filtered Deck: Unsupported Anki search syntax; definition skipped"),
+      ).toBeVisible();
       errors.assertClean();
     } finally {
       await context.close();

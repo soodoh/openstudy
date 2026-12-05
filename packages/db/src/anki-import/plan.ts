@@ -10,28 +10,37 @@ import {
   mapAnkiNoteType,
   matchAnkiCardGenerations,
   matchAnkiNoteTypeSchema,
+  resolveAnkiCardHomeDeck,
   type StagedAnkiArchive,
+  verifyAnkiSourceStudyDay,
 } from "@openstudy/anki-interop";
 import { listCardsSync } from "@openstudy/card-runtime";
 import {
   type CreateCardInput,
+  createInitialSchedulingState,
   type DomainCommand,
   type NoteType,
   normalizeTagList,
+  type StudyDay,
 } from "@openstudy/domain";
 import { and, eq, or } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
 import { getNoteDetailById, getNoteTypeById } from "../collection-queries";
+import { nextNewCardPosition } from "../commands/shared";
 import { ankiCardProvenance, ankiNoteProvenance, ankiNoteTypeProvenance } from "../schema";
 import { planImportDecks } from "./decks";
+import { planImportFilteredDecks } from "./filtered-decks";
 import { type AnkiImportMediaPlan, planAnkiImportMedia } from "./media";
+import { planImportPresets } from "./presets";
 import { createImportReport } from "./report";
 
 export interface AnkiImportPlan {
   readonly commands: readonly DomainCommand[];
   readonly report: AnkiImportReport;
   readonly media?: AnkiImportMediaPlan;
+  readonly sourceTransientEndsAt?: number;
   readonly deckBindings: ReturnType<typeof planImportDecks>["bindings"];
+  readonly presetBindings: ReturnType<typeof planImportPresets>["bindings"];
   readonly typeBindings: readonly {
     noteTypeId: string;
     sourceKey: string;
@@ -109,6 +118,7 @@ export function planAnkiImport(
   stagedArchive: StagedAnkiArchive,
   mode: AnkiImportMode,
   now: number,
+  receivingDay: StudyDay,
 ): AnkiImportPlan {
   const archive = stagedArchive.decoded;
   const report = createImportReport();
@@ -117,17 +127,67 @@ export function planAnkiImport(
     report.add(finding.category, finding.entity, finding.reason, finding.id, finding.label);
   }
 
-  const plannedDecks = planImportDecks(connection, collectionId, archive.decks, report);
-  const commands: DomainCommand[] = [...plannedDecks.commands];
+  const presets = planImportPresets(
+    connection,
+    collectionId,
+    archive.deckConfigs,
+    archive.collection,
+    report,
+  );
+  const sourceDay = verifyAnkiSourceStudyDay(archive.collection, now);
+  const canCarryBurial =
+    sourceDay !== null && archive.collection.rawConfig.lastUnburied === sourceDay.index;
+  const plannedDecks = planImportDecks(
+    connection,
+    collectionId,
+    archive.decks,
+    archive.collection,
+    sourceDay,
+    receivingDay,
+    presets,
+    report,
+  );
+  let carriesTransientState = plannedDecks.carriesTransientLimits;
+  let nextPosition = canCarryBurial ? nextNewCardPosition({ connection, collectionId }) : 0;
+  const filteredDeckCommands = planImportFilteredDecks(
+    connection,
+    collectionId,
+    archive.decks,
+    report,
+  );
+  const commands: DomainCommand[] = [
+    ...presets.commands,
+    ...plannedDecks.commands,
+    ...filteredDeckCommands,
+  ];
   const typeBindings: AnkiImportPlan["typeBindings"][number][] = [];
   const noteBindings: AnkiImportPlan["noteBindings"][number][] = [];
   const cardBindings: AnkiImportPlan["cardBindings"][number][] = [];
   const sourceTypes = new Map(archive.notetypes.map((source) => [source.id, source]));
   const sourceCards = new Map<number, AnkiCard[]>();
+  const sourceDecks = new Map(archive.decks.map((deck) => [deck.id, deck]));
+  const homeDeckIds = new Map<number, string>();
   const guidCounts = new Map<string, number>();
   for (const sourceNote of archive.notes)
     guidCounts.set(sourceNote.guid, (guidCounts.get(sourceNote.guid) ?? 0) + 1);
   for (const card of archive.cards) {
+    const home = resolveAnkiCardHomeDeck(card, sourceDecks);
+    const target = home === null ? undefined : plannedDecks.ids.get(home);
+    if (target) homeDeckIds.set(card.id, target);
+    else
+      report.add(
+        "omission",
+        "Card",
+        "Source Card Home Deck could not be recovered unambiguously",
+        String(card.id),
+      );
+    if (sourceDecks.get(card.deckId)?.kind === "filtered")
+      report.add(
+        "omission",
+        "Card",
+        "Active source Filtered Deck membership was not imported",
+        String(card.id),
+      );
     const siblings = sourceCards.get(card.noteId) ?? [];
     siblings.push(card);
     sourceCards.set(card.noteId, siblings);
@@ -282,8 +342,7 @@ export function planAnkiImport(
       : [];
     for (const spec of newSpecs) {
       const sourceCard = incomingByKey.get(spec.generationKey);
-      const deckId =
-        sourceCard && plannedDecks.ids.get(sourceCard.originalDeckId || sourceCard.deckId);
+      const deckId = sourceCard && homeDeckIds.get(sourceCard.id);
       if (sourceCard && deckId)
         creations.push({ id: randomUUID(), generationKey: spec.generationKey, deckId });
     }
@@ -292,6 +351,31 @@ export function planAnkiImport(
       continue;
     }
 
+    const positions = nextPosition;
+    nextPosition += creations.length;
+    const sourceBurials = creations.map(
+      ({ generationKey }) => incomingByKey.get(generationKey)?.queue,
+    );
+    const carriesBurial =
+      canCarryBurial && sourceBurials.some((queue) => queue === -2 || queue === -3);
+    if (carriesBurial) {
+      carriesTransientState = true;
+      for (const [index, card] of creations.entries()) {
+        const queue = sourceBurials[index];
+        creations[index] = {
+          ...card,
+          scheduling: {
+            ...createInitialSchedulingState(positions + index),
+            ...(queue === -2 || queue === -3
+              ? {
+                  buriedUntilDay: receivingDay,
+                  buryKind: queue === -2 ? "sibling" : "manual",
+                }
+              : {}),
+          },
+        };
+      }
+    }
     if (noteType.id === projection.noteType.id && !registeredTypes.has(noteType.id)) {
       registeredTypes.add(noteType.id);
       commands.push({
@@ -353,13 +437,27 @@ export function planAnkiImport(
       }
     }
     for (const card of creations) {
-      report.add("create", "Card", "New Card with fresh Scheduling State", card.id);
+      report.add(
+        "create",
+        "Card",
+        card.scheduling?.buryKind
+          ? "New Card with verified burial mapped to the receiving Study Day"
+          : "New Card with fresh Scheduling State",
+        card.id,
+      );
       const sourceCard = incomingByKey.get(card.generationKey);
+      if (!canCarryBurial && (sourceCard?.queue === -2 || sourceCard?.queue === -3))
+        report.add(
+          "omission",
+          "Card",
+          "Expired or unverifiable source burial was not imported",
+          String(sourceCard.id),
+        );
       if (sourceCard)
         report.add(
           "omission",
           "Card",
-          "Source Scheduling State is not imported",
+          "Other source Scheduling State is not imported",
           String(sourceCard.id),
         );
     }
@@ -423,8 +521,10 @@ export function planAnkiImport(
   return {
     commands,
     media: plannedMedia,
+    sourceTransientEndsAt: carriesTransientState ? sourceDay?.endsAt : undefined,
     report: { packageVersion: archive.packageVersion, mode, entries: report.entries() },
     deckBindings: plannedDecks.bindings,
+    presetBindings: presets.bindings,
     typeBindings,
     noteBindings,
     cardBindings,

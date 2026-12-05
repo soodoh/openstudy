@@ -1,4 +1,11 @@
-import type { Deck, DeckPreset, DeckPresetConfig, ExamDeadline, StudyDay } from "@openstudy/domain";
+import {
+  type Deck,
+  type DeckPreset,
+  type DeckPresetConfig,
+  type ExamDeadline,
+  resolveEffectiveDailyLimits,
+  type StudyDay,
+} from "@openstudy/domain";
 
 export type SchedulerDeckInput = Pick<
   Deck,
@@ -50,23 +57,11 @@ export function resolveEffectiveDeckConfig(
       ? overrides.desiredRetention
       : baseConfig.desiredRetention;
 
-  let newPerDay = baseConfig.newPerDay;
-  let reviewsPerDay = baseConfig.reviewsPerDay;
-  const limitOverride = overrides.dailyLimits;
-  if (limitOverride) {
-    const appliesToday =
-      limitOverride.studyDay === undefined ||
-      limitOverride.studyDay === null ||
-      limitOverride.studyDay === currentStudyDay;
-    if (appliesToday) {
-      if (limitOverride.newPerDay !== undefined && limitOverride.newPerDay !== null) {
-        newPerDay = limitOverride.newPerDay;
-      }
-      if (limitOverride.reviewsPerDay !== undefined && limitOverride.reviewsPerDay !== null) {
-        reviewsPerDay = limitOverride.reviewsPerDay;
-      }
-    }
-  }
+  const { newPerDay, reviewsPerDay } = resolveEffectiveDailyLimits(
+    baseConfig,
+    overrides,
+    currentStudyDay,
+  );
 
   // Cascade Exam Deadline from nearest ancestor unless overridden on a child Deck.
   let examDeadline: ExamDeadline | null = null;

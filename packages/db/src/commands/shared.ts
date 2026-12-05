@@ -147,7 +147,9 @@ export function resolveSortFieldNormalized(
   return normalizeSortField(rawValue);
 }
 
-export function nextNewCardPosition(ctx: CommandExecutionContext): number {
+export function nextNewCardPosition(
+  ctx: Pick<CommandExecutionContext, "connection" | "collectionId">,
+): number {
   const { connection, collectionId } = ctx;
   const row = connection.db
     .select({ maxPos: sql<number | null>`max(${cards.newPosition})` })
