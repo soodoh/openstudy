@@ -174,6 +174,11 @@ export {
 } from "./seeding";
 export { type CardCounts, queryCardCounts } from "./stats/card-counts";
 export { eligibleReviewsWhere, scheduledReviewKind } from "./stats/eligible-reviews";
+export {
+  type FsrsDistributions,
+  type FsrsHistogramBin,
+  queryFsrsDistributions,
+} from "./stats/fsrs-distributions";
 export { type FutureDue, type FutureDueBucket, queryFutureDue } from "./stats/future-due";
 export {
   type ResolvedStatsScope,

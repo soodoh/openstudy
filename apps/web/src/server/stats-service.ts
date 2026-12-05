@@ -1,6 +1,7 @@
 import {
   type OpenStudyDatabase,
   queryCardCounts,
+  queryFsrsDistributions,
   queryFutureDue,
   queryTodaySummary,
   queryTrueRetention,
@@ -14,6 +15,7 @@ export function getUserCollectionStats(
   userId: string,
   scope: StatsScope,
   now?: number,
+  includeSuspended = false,
 ): CollectionQueryResult<CollectionStatsData> {
   const collection = resolveUserCollectionId(database, userId);
   if (!collection.ok) return collection;
@@ -35,6 +37,7 @@ export function getUserCollectionStats(
           cardCounts: queryCardCounts(database, resolved),
           futureDue: queryFutureDue(database, resolved),
           trueRetention: queryTrueRetention(database, resolved),
+          fsrsDistributions: queryFsrsDistributions(database, resolved, includeSuspended),
         },
       };
   }

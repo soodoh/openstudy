@@ -1,6 +1,7 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useCollection } from "../../components/collection-context";
 import { CardCountsPanel } from "../../components/stats/card-counts-panel";
+import { FsrsDistributionsPanel } from "../../components/stats/fsrs-distributions-panel";
 import { FutureDuePanel } from "../../components/stats/future-due-panel";
 import { StatsScopeControls } from "../../components/stats/stats-scope-controls";
 import { TodaySummaryPanel } from "../../components/stats/today-summary-panel";
@@ -12,6 +13,7 @@ import { getCollectionStatsFn } from "../../server/stats-fns";
 interface StatsSearchParams {
   readonly deckId?: string;
   readonly q?: string;
+  readonly includeSuspended?: true;
 }
 
 function scopeFromSearch(search: StatsSearchParams): StatsScope {
@@ -32,13 +34,18 @@ function searchFromScope(scope: StatsScope): StatsSearchParams {
 }
 
 export const Route = createFileRoute("/app/stats")({
-  validateSearch: (search: Record<string, unknown>): StatsSearchParams =>
-    typeof search.q === "string"
-      ? { q: search.q }
-      : typeof search.deckId === "string" && search.deckId.length > 0
-        ? { deckId: search.deckId }
-        : {},
-  loaderDeps: ({ search }) => scopeFromSearch(search),
+  validateSearch: (search: Record<string, unknown>): StatsSearchParams => ({
+    q: typeof search.q === "string" ? search.q : undefined,
+    deckId:
+      typeof search.q !== "string" && typeof search.deckId === "string" && search.deckId.length > 0
+        ? search.deckId
+        : undefined,
+    includeSuspended: search.includeSuspended === true ? true : undefined,
+  }),
+  loaderDeps: ({ search }) => ({
+    ...scopeFromSearch(search),
+    includeSuspended: search.includeSuspended,
+  }),
   loader: async ({ deps }) => {
     try {
       const result = await getCollectionStatsFn({ data: deps });
@@ -54,7 +61,8 @@ export const Route = createFileRoute("/app/stats")({
 
 function StatsPage() {
   const stats = Route.useLoaderData();
-  const scope = scopeFromSearch(Route.useSearch());
+  const search = Route.useSearch();
+  const scope = scopeFromSearch(search);
   const navigate = Route.useNavigate();
   const { overview } = useCollection();
 
@@ -70,7 +78,14 @@ function StatsPage() {
         scope={scope}
         decks={overview?.decks ?? []}
         onScopeChange={(nextScope) =>
-          void navigate({ to: "/app/stats", search: searchFromScope(nextScope) })
+          void navigate({
+            search: (previous) => ({
+              ...previous,
+              q: undefined,
+              deckId: undefined,
+              ...searchFromScope(nextScope),
+            }),
+          })
         }
       />
       {stats.status === "ready" ? (
@@ -79,6 +94,18 @@ function StatsPage() {
           <CardCountsPanel counts={stats.cardCounts} />
           <FutureDuePanel currentStudyDay={stats.currentStudyDay} futureDue={stats.futureDue} />
           <TrueRetentionPanel retention={stats.trueRetention} />
+          <FsrsDistributionsPanel
+            distributions={stats.fsrsDistributions}
+            includeSuspended={search.includeSuspended === true}
+            onIncludeSuspendedChange={(includeSuspended) =>
+              navigate({
+                search: (previous) => ({
+                  ...previous,
+                  includeSuspended: includeSuspended ? true : undefined,
+                }),
+              })
+            }
+          />
         </>
       ) : (
         <div

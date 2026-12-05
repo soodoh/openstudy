@@ -331,7 +331,7 @@ function buildStepSchedule(
  * the Card has no initialized memory state (e.g. `new`).
  */
 export function computeRetrievability(
-  scheduling: SchedulingState,
+  scheduling: Pick<SchedulingState, "state" | "stability" | "lastReviewStudyDay">,
   preset: Pick<DeckPresetConfig, "fsrsWeights">,
   currentStudyDay: StudyDay,
 ): number | null {
