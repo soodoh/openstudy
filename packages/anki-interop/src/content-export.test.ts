@@ -7,7 +7,10 @@ import {
   IMAGE_OCCLUSION_BUILTIN_NOTE_TYPE,
   serializeImageOcclusionPayload,
 } from "@openstudy/domain";
-import { buildImageOcclusionEnhancedFixture } from "./image-occlusion-fixtures";
+import {
+  buildImageOcclusionEnhancedFixture,
+  buildNativeImageOcclusionFixture,
+} from "./image-occlusion-fixtures";
 import {
   type AnkiExportCollection,
   createAnkiExport,
@@ -422,4 +425,61 @@ test("createAnkiExport keeps colliding Deck paths distinct without pretending am
       count: 1,
     }),
   );
+});
+
+test("createAnkiExport keeps a retained GUID assignable to verified Anki field and Card Template identities", () => {
+  using input = readAnkiArchive(buildNativeImageOcclusionFixture());
+  const original = input.decoded.notetypes[0];
+  const originalNote = input.decoded.notes[0];
+  if (!original || !originalNote) throw new Error("Incomplete fixture");
+  const localized = {
+    ...original,
+    fields: original.fields.map((field) => ({
+      ...field,
+      id: field.ordinal < 2 ? BigInt(field.ordinal + 50) : null,
+    })),
+    templates: original.templates.map((face) => ({ ...face, id: 211n })),
+  };
+  const mapped = mapAnkiNoteType(localized, {
+    collectionId: "collection",
+    now: timestampMs,
+    newId: () => crypto.randomUUID(),
+    deckIds: new Map(),
+  });
+  if (!mapped.ok) throw new Error(mapped.reason);
+  const schema = matchAnkiNoteTypeSchema(localized, mapped.schema, mapped.noteType);
+  if (!schema) throw new Error("Missing source schema");
+  const prepared = prepareAnkiImportNote(
+    originalNote,
+    localized,
+    createAnkiMediaMapper(
+      input,
+      () => "diagram",
+      () => {},
+    ),
+  );
+  if (!prepared.ok) throw new Error(prepared.reason);
+  const content = mapAnkiNoteFields(prepared.note, mapped.noteType, schema);
+  const note = source.notes[0];
+  const card = source.cards[0];
+  if (!content || !note || !card) throw new Error("Incomplete native Note");
+  const result = createAnkiExport(
+    {
+      ...source,
+      noteTypes: [mapped.noteType],
+      noteTypeBindings: new Map([[mapped.noteType.id, mapped.schema]]),
+      notes: [{ ...note, noteTypeId: mapped.noteType.id, fields: content.fields }],
+      cards: [{ ...card, generationKey: "c1" }],
+    },
+    { scope: { format: "apkg", deckIds: ["child"] }, includeMedia: true },
+    readMedia,
+  );
+  using output = readAnkiArchive(result.bytes);
+  const exported = output.decoded.notetypes[0];
+  expect(output.decoded.notes[0]?.guid).toBe("AnkiGuid");
+  expect(exported?.fields[0]?.id).toBe(50n);
+  expect(exported?.fields[2]?.name).toBe("Title");
+  expect(exported?.templates[0]?.id).toBe(211n);
+  if (!exported) throw new Error("Missing exported Note Type");
+  expect(matchAnkiNoteTypeSchema(exported, mapped.schema, mapped.noteType)).not.toBeNull();
 });

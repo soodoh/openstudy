@@ -61,6 +61,8 @@ test.describe("Anki Export (#67)", () => {
             media: [{ filename: "study.png", bytes: createTestPngBytes(5, 5) }],
             configureDatabase(db) {
               db.run("UPDATE decks SET name = 'Biology'");
+              db.run("UPDATE fields SET config = x'487b' WHERE ord = 0");
+              db.run("UPDATE templates SET config = CAST(config || x'407c' AS BLOB)");
             },
           }),
         ),
@@ -85,6 +87,8 @@ test.describe("Anki Export (#67)", () => {
         using archive = readAnkiArchive(deckBytes);
         expect(archive.decoded.diagnostics).toEqual([]);
         expect(archive.decoded.decks.map(({ name }) => name)).toEqual(["Biology"]);
+        expect(archive.decoded.notetypes[0]?.fields[0]?.id).toBe(123n);
+        expect(archive.decoded.notetypes[0]?.templates[0]?.id).toBe(124n);
         expect(archive.decoded.cards).toEqual([expect.objectContaining({ queue: 0, cardType: 0 })]);
         expect(archive.decoded.mediaManifest.map(({ filename }) => filename)).toEqual([
           "study.png",

@@ -1,4 +1,4 @@
-import type { AnkiExportCollection } from "@openstudy/anki-interop";
+import type { AnkiExportCollection, AnkiNoteTypeBinding } from "@openstudy/anki-interop";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { hydrateNoteTypesForCollection } from "./collection-queries";
@@ -12,6 +12,7 @@ import {
 } from "./row-mappers";
 import {
   ankiNoteProvenance,
+  ankiNoteTypeProvenance,
   cards,
   collections,
   deckPresets,
@@ -85,6 +86,20 @@ export function getAnkiExportCollection(
         .where(and(eq(cards.collectionId, collectionId), isNull(cards.trashedAt)))
         .all()
         .map(mapCardRow),
+      noteTypeBindings: new Map(
+        db
+          .select({
+            noteTypeId: ankiNoteTypeProvenance.noteTypeId,
+            schemaJson: ankiNoteTypeProvenance.schemaJson,
+          })
+          .from(ankiNoteTypeProvenance)
+          .where(eq(ankiNoteTypeProvenance.collectionId, collectionId))
+          .all()
+          .map(({ noteTypeId, schemaJson }) => [
+            noteTypeId,
+            parseJsonSafe<AnkiNoteTypeBinding>(schemaJson, { fields: [], templates: [] }),
+          ]),
+      ),
       originalNoteGuids: new Map(
         db
           .select({ noteId: ankiNoteProvenance.noteId, guid: ankiNoteProvenance.guid })

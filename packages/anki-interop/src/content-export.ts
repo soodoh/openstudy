@@ -21,6 +21,7 @@ import {
   resolveDeckPath,
 } from "@openstudy/domain";
 import { type AnkiArchiveContent, ankiFieldChecksum, writeAnkiArchive } from "./archive-writer";
+import type { AnkiNoteTypeBinding } from "./content-import";
 import {
   ANKI_EMPTY_DECK_COMMON,
   encodeAnkiDeckPreset,
@@ -48,6 +49,7 @@ export interface AnkiExportCollection {
   readonly noteTypes: readonly NoteType[];
   readonly notes: readonly Note[];
   readonly cards: readonly Card[];
+  readonly noteTypeBindings?: ReadonlyMap<string, AnkiNoteTypeBinding>;
   readonly originalNoteGuids: ReadonlyMap<string, string>;
   readonly mediaAssets: readonly MediaAsset[];
 }
@@ -142,11 +144,58 @@ function collectScope(decks: ReadonlyMap<string, Deck>, options: AnkiExportOptio
   );
 }
 
+type MemberBindings = AnkiNoteTypeBinding["fields"];
+
+function exportMemberId(nativeId: string, source: MemberBindings, kind: string): bigint | null {
+  const bound = source.find((member) => member.nativeId === nativeId);
+  return bound?.sourceId
+    ? BigInt(bound.sourceId)
+    : bound
+      ? null
+      : BigInt(ankiIds([nativeId], kind)(nativeId));
+}
+
+function nativeOcclusionFields(type: NoteType, binding: MemberBindings) {
+  const canonicalFields = ANKI_IO_FIELDS.flatMap((name, tag) => {
+    const field = type.fields.find((field) => field.name === name);
+    if (!field && tag === 4) return [];
+    return [{ name, tag, id: field?.id ?? name }];
+  });
+  // Verified incoming roles can be localized or reordered; only the image role has no
+  // native Note field. Fill that role at the gap rather than reassigning bound ordinals.
+  const ordinals = new Set(binding.map(({ ordinal }) => ordinal));
+  const imageOrdinal = canonicalFields.findIndex((_, index) => !ordinals.has(index));
+  const canPreserve =
+    binding.length === canonicalFields.length - 1 &&
+    imageOrdinal >= 0 &&
+    ordinals.size === binding.length &&
+    binding.every(({ ordinal }) => ordinal >= 0 && ordinal < canonicalFields.length) &&
+    canonicalFields.every(
+      ({ id, tag }) => tag === 1 || binding.some(({ nativeId }) => nativeId === id),
+    );
+  if (!canPreserve) return canonicalFields;
+  const usedNames = new Set(binding.map(({ name }) => ankiNameKey(name)));
+  let imageName = "Image";
+  for (let suffix = 2; usedNames.has(ankiNameKey(imageName)); suffix++)
+    imageName = `Image (${suffix})`;
+  return canonicalFields
+    .map((field) => {
+      const bound = binding.find(({ nativeId }) => nativeId === field.id);
+      return {
+        ...field,
+        name: field.tag === 1 ? imageName : (bound?.name ?? field.name),
+        order: field.tag === 1 ? imageOrdinal : (bound?.ordinal ?? field.tag),
+      };
+    })
+    .sort((a, b) => a.order - b.order);
+}
+
 function projectNoteType(
   type: NoteType,
   id: number,
   name: string,
   renamedTemplates: Set<string>,
+  binding: AnkiNoteTypeBinding | undefined,
   targetDeck: (id: string | null) => number | null,
   media: ReturnType<typeof planAnkiExportMedia>,
   finding: ExportFinding,
@@ -155,21 +204,25 @@ function projectNoteType(
   if (!kind) throw new Error("Unsupported Anki Note Type kind");
   const isIo = type.kind === "image_occlusion";
   const modifiedSecs = Math.floor(type.updatedAt / 1000);
-  const fields: AnkiNotetypeField[] = (
-    isIo
-      ? ANKI_IO_FIELDS.map((name) => ({
-          name,
-          id: name,
-          sticky: false,
-          rtl: false,
-          kind: "rich_text",
-          isSortField: name === "Header",
-        }))
-      : type.fields.toSorted((a, b) => a.ordinal - b.ordinal)
-  ).map((field, ordinal) => ({
+  const wireFields = isIo
+    ? nativeOcclusionFields(type, binding?.fields ?? []).map((field) => ({
+        ...field,
+        sticky: false,
+        rtl: false,
+        kind: "rich_text",
+        isSortField: field.tag === 2,
+      }))
+    : type.fields
+        .toSorted((a, b) => a.ordinal - b.ordinal)
+        .map((field) => ({ ...field, tag: null }));
+  const fields: AnkiNotetypeField[] = wireFields.map((field, ordinal) => ({
     ordinal,
     name: field.name,
-    id: BigInt(ankiIds([field.id], `field:${type.id}`)(field.id)),
+    id: exportMemberId(
+      field.id,
+      field.tag === 1 ? [] : (binding?.fields ?? []),
+      `field:${type.id}`,
+    ),
     sticky: field.sticky,
     rtl: field.rtl,
     fontName: "Arial",
@@ -177,10 +230,17 @@ function projectNoteType(
     description: "",
     plainText: field.kind === "plain_text",
     collapsed: false,
-    excludeFromSearch: isIo && ordinal < 2,
-    tag: isIo ? ordinal : null,
-    preventDeletion: isIo && ordinal < 4,
+    excludeFromSearch: field.tag === 0 || field.tag === 1,
+    tag: field.tag,
+    preventDeletion: field.tag !== null && field.tag < 4,
   }));
+  const nameByTag = new Map(fields.map(({ name, tag }) => [tag, name]));
+  const occlusionFace = (face: string) =>
+    face.replace(
+      /\{\{([#/]?)(cloze:)?(Occlusion|Image|Header|Back Extra)\}\}/g,
+      (_match, section: string, filter: string | undefined, key: (typeof ANKI_IO_FIELDS)[number]) =>
+        `{{${section}${filter ?? ""}${nameByTag.get(ANKI_IO_FIELDS.indexOf(key)) ?? key}}}`,
+    );
   const sortedTemplates = type.cardTemplates.toSorted((a, b) => a.ordinal - b.ordinal);
   const templateNames = allocateAnkiNames(sortedTemplates);
   const templates = sortedTemplates.map((template, ordinal) => {
@@ -193,14 +253,16 @@ function projectNoteType(
       ordinal,
       name,
       modifiedSecs,
-      questionFormat: isIo ? ANKI_IO_FRONT : media.rewriteHtml(template.frontTemplate),
-      answerFormat: isIo ? ANKI_IO_BACK : media.rewriteHtml(template.backTemplate),
+      questionFormat: isIo
+        ? occlusionFace(ANKI_IO_FRONT)
+        : media.rewriteHtml(template.frontTemplate),
+      answerFormat: isIo ? occlusionFace(ANKI_IO_BACK) : media.rewriteHtml(template.backTemplate),
       browserQuestionFormat: "",
       browserAnswerFormat: "",
       targetDeckId: targetDeck(template.deckOverrideId),
       browserFontName: "",
       browserFontSize: 0,
-      id: BigInt(ankiIds([template.id], `template:${type.id}`)(template.id)),
+      id: exportMemberId(template.id, binding?.templates ?? [], `template:${type.id}`),
     };
   });
   if (isIo) {
@@ -223,14 +285,10 @@ function projectNoteType(
     name,
     modifiedSecs,
     kind,
-    sortFieldIndex: isIo
-      ? 2
-      : Math.max(
-          0,
-          type.fields
-            .toSorted((a, b) => a.ordinal - b.ordinal)
-            .findIndex((field) => field.isSortField),
-        ),
+    sortFieldIndex: Math.max(
+      0,
+      wireFields.findIndex((field) => field.isSortField),
+    ),
     css: isIo ? ANKI_IO_CSS : media.rewriteCss(type.css),
     latexPre: "",
     latexPost: "",
@@ -519,6 +577,7 @@ export function createAnkiExport(
       typeId(type.id),
       name,
       renamedTemplates,
+      collection.noteTypeBindings?.get(type.id),
       deckData.targetDeck,
       media,
       finding,
@@ -545,10 +604,15 @@ export function createAnkiExport(
       finding("omission", "Image Occlusion Notes without a base image Media Asset were omitted.");
       continue;
     }
-    const fields = target.fields.map(({ name }, ordinal) => {
-      if (io && ordinal === 0) return io.encoding.field;
-      if (io && ordinal === 1) return `<img src="${escapeHtmlAttribute(image ?? "")}">`;
-      return media.rewriteHtml(normalizeField(note.fields[name] ?? "", finding));
+    const fields = target.fields.map(({ name, tag }) => {
+      if (io && tag === 0) return io.encoding.field;
+      if (io && tag === 1) return `<img src="${escapeHtmlAttribute(image ?? "")}">`;
+      return media.rewriteHtml(
+        normalizeField(
+          note.fields[io && tag !== null ? (ANKI_IO_FIELDS[tag] ?? name) : name] ?? "",
+          finding,
+        ),
+      );
     });
     const specs = listCardsSync(type, note);
     const templateOrdinals = new Map(
