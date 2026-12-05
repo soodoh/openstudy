@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { NativeReviewTransition } from "@openstudy/anki-interop";
 import {
   type DomainCommand,
   type DomainCommandErrorCode,
@@ -36,6 +37,18 @@ export class CommandExecutionError extends Error {
     this.code = code;
     this.impact = impact;
   }
+}
+
+export function captureReviewTransition(
+  action: "rate" | "set_due" | "reschedule",
+  { state, dueAt, scheduledDays, difficulty, filteredCramDueAt }: SchedulingState,
+  filtered = false,
+): NativeReviewTransition {
+  return {
+    action,
+    after: { state, dueAt, scheduledDays, difficulty, filteredCramDueAt },
+    filtered,
+  };
 }
 
 export function collectDeckSubtreeIds(

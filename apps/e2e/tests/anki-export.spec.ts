@@ -9,7 +9,7 @@ import {
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
 
-test.describe("Anki Export (#67)", () => {
+test.describe("Anki Export (#67, #68)", () => {
   let server: ManagedHttpsOpenStudyServer;
   test.beforeAll(async () => {
     server = await startHttpsOpenStudyServer({ mode: "local" });
@@ -61,6 +61,7 @@ test.describe("Anki Export (#67)", () => {
             media: [{ filename: "study.png", bytes: createTestPngBytes(5, 5) }],
             configureDatabase(db) {
               db.run("UPDATE decks SET name = 'Biology'");
+              db.run("UPDATE cards SET type = 3 WHERE id = 20");
               db.run("UPDATE fields SET config = x'487b' WHERE ord = 0");
               db.run("UPDATE templates SET config = CAST(config || x'407c' AS BLOB)");
             },
@@ -75,6 +76,8 @@ test.describe("Anki Export (#67)", () => {
       await page.getByRole("button", { name: "Actions for Biology" }).click();
       await page.getByRole("menuitem", { name: "Export Deck" }).click();
       await expect(page.getByLabel("Biology", { exact: true })).toBeChecked();
+      const scheduling = page.getByLabel("Include Scheduling State and Reviews");
+      await expect(scheduling).not.toBeChecked();
       await page.getByRole("button", { name: "Review export" }).click();
       await expect(page.getByRole("heading", { name: "Export report" })).toBeVisible();
       await expect(page.getByText(/no longer subject to OpenStudy's iframe sandbox/)).toBeVisible();
@@ -90,11 +93,25 @@ test.describe("Anki Export (#67)", () => {
         expect(archive.decoded.notetypes[0]?.fields[0]?.id).toBe(123n);
         expect(archive.decoded.notetypes[0]?.templates[0]?.id).toBe(124n);
         expect(archive.decoded.cards).toEqual([expect.objectContaining({ queue: 0, cardType: 0 })]);
+        expect(archive.decoded.revlogs).toEqual([]);
         expect(archive.decoded.mediaManifest.map(({ filename }) => filename)).toEqual([
           "study.png",
         ]);
       }
+      await scheduling.check();
+      await expect(page.getByRole("heading", { name: "Export report" })).toHaveCount(0);
+      await page.getByRole("button", { name: "Review export" }).click();
+      const scheduledDownload = page.waitForEvent("download");
+      await page.getByRole("button", { name: "Download .apkg" }).click();
+      {
+        using archive = readAnkiArchive(await readFile(await (await scheduledDownload).path()));
+        expect(archive.decoded.cards).toEqual([
+          expect.objectContaining({ queue: 1, cardType: 3, due: 1_700_000_600 }),
+        ]);
+        expect(archive.decoded.revlogs).toHaveLength(1);
+      }
       await page.getByLabel("Archive format").selectOption("colpkg");
+      await expect(scheduling).toBeChecked();
       await page.getByLabel("Include Media Assets").uncheck();
       await page.getByRole("button", { name: "Review export" }).click();
       await expect(page.getByText(/Media Assets intentionally omitted/)).toBeVisible();
@@ -108,6 +125,24 @@ test.describe("Anki Export (#67)", () => {
         expect(archive.decoded.decks.map(({ name }) => name)).toEqual(["Default", "Biology"]);
         expect(archive.decoded.notes[0]?.fields[0]).toContain('src="study.png"');
         expect(archive.decoded.mediaManifest).toEqual([]);
+        expect(archive.decoded.cards[0]).toMatchObject({
+          queue: 1,
+          cardType: 3,
+          due: 1_700_000_600,
+        });
+        expect(archive.decoded.revlogs).toHaveLength(1);
+      }
+      await scheduling.uncheck();
+      await page.getByRole("button", { name: "Review export" }).click();
+      await expect(
+        page.getByText("Cards are exported as New; Scheduling State and Reviews are not included."),
+      ).toBeVisible();
+      const contentDownload = page.waitForEvent("download");
+      await page.getByRole("button", { name: "Download .colpkg" }).click();
+      {
+        using archive = readAnkiArchive(await readFile(await (await contentDownload).path()));
+        expect(archive.decoded.cards[0]).toMatchObject({ queue: 0, cardType: 0 });
+        expect(archive.decoded.revlogs).toEqual([]);
       }
       await page.getByRole("link", { name: "Import", exact: true }).click();
       await page.getByLabel("Anki archive").setInputFiles({

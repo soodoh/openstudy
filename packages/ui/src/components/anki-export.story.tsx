@@ -9,12 +9,13 @@ export function InteractiveExport() {
   return (
     <AnkiExport
       decks={decks}
-      onPrepare={async ({ includeMedia }) => ({
+      onPrepare={async ({ includeMedia, includeScheduling }) => ({
         archive: new Blob(["example archive"]),
         report: {
           decks: 2,
           notes: 1,
           cards: 1,
+          reviews: includeScheduling ? 2 : 0,
           mediaAssets: includeMedia ? 1 : 0,
           findings: [
             { kind: "notice", count: 1, reason: "Anki may regenerate missing Sibling Cards." },

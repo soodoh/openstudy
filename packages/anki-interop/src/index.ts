@@ -19,6 +19,12 @@ export { createAnkiMediaMapper } from "./media-import";
 export { type AnkiMemoryOutcome, migrateAnkiMemory } from "./memory-import";
 export { decodeNativeAnkiImageOcclusion } from "./native-image-occlusion";
 export {
+  type AnkiExportReview,
+  type AnkiSourceReviewEvidence,
+  captureAnkiSourceReviewEvidence,
+  type NativeReviewTransition,
+} from "./review-export";
+export {
   type AnkiImportedReview,
   groupAnkiSourceReviews,
   mapAnkiReviewHistory,

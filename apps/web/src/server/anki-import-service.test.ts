@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { readdirSync } from "node:fs";
+import { readAnkiArchive } from "@openstudy/anki-interop";
 import {
   buildImageOcclusionEnhancedFixture,
   buildNativeImageOcclusionFixture,
@@ -27,7 +28,8 @@ import {
   storeMediaAsset,
   user,
 } from "@openstudy/db";
-import { DOMAIN_COMMAND_SCHEMA_VERSION } from "@openstudy/domain";
+import { DOMAIN_COMMAND_SCHEMA_VERSION, type DomainCommand } from "@openstudy/domain";
+import { prepareCollectionAnkiExport } from "./anki-export-service";
 import {
   cancelCollectionAnkiImport,
   confirmCollectionAnkiImport,
@@ -39,6 +41,7 @@ import {
   updateCollectionNote,
 } from "./collection-service";
 import { updateCollectionDeckSettings } from "./deck-preset-service";
+import { createCollectionFilteredDeck } from "./filtered-deck-service";
 import { getStudySession, rateStudyCard } from "./study-service";
 import { createTempDirTracker } from "./test-helpers";
 import { purgeCollectionTrashItems, trashCollectionCard } from "./trash-service";
@@ -911,6 +914,293 @@ test("retains attached and detached historical Reviews once, without Attempts or
   ).toMatchObject({ ok: false, message: expect.stringContaining("cannot be undone") });
   expect(evaluateCollectionSearchCardIds(database, collectionId, "rated:1:3", NOW).cardIds).toEqual(
     [card.id],
+  );
+});
+
+test("re-exports attached signed Anki Reviews in target FSRS encoding without detached history", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  const bytes = buildAnkiArchiveFixture({
+    version: 2,
+    configureDatabase(db) {
+      db.run("UPDATE col SET conf = json_set(conf, '$.fsrs', 1)");
+      db.run("UPDATE cards SET type = 2, queue = 2, due = 1, ivl = 2, left = 0");
+      db.run("DELETE FROM revlog");
+      for (const [at, cid, rating, interval, previous, factor, duration, kind] of [
+        [NOW - 5_000, 20, 2, -90, 3, 600, 412, 3],
+        [NOW - 4_000, 20, 1, -30, -90, 0, 456, 3],
+        [NOW - 3_000, 20, 0, 0, -90, 0, 0, 4],
+        [NOW - 2_000, 20, 3, 2, 0, 2500, 101, 0],
+        [NOW - 1_000, 999, 3, 1, 1, 600, 100, 1],
+      ] as const)
+        db.run("INSERT INTO revlog VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)", [
+          at,
+          cid,
+          rating,
+          interval,
+          previous,
+          factor,
+          duration,
+          kind,
+        ]);
+    },
+  });
+  const staged = success(
+    await stageCollectionAnkiImport(
+      database,
+      "alice",
+      {
+        filename: "history.colpkg",
+        mode: "additive",
+        body: new Blob([new Uint8Array(bytes)]).stream(),
+      },
+      NOW,
+    ),
+  );
+  success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+  const card = getNoteDetailById(database, collectionId, createdNoteId(staged.report))?.cards[0];
+  if (!card) throw new Error("Expected imported Card");
+  const exportFor = (format: "apkg" | "colpkg", includeScheduling?: boolean) =>
+    success(
+      prepareCollectionAnkiExport(
+        database,
+        "alice",
+        {
+          scope: format === "apkg" ? { format, deckIds: [card.deckId] } : { format },
+          includeMedia: false,
+          ...(includeScheduling === undefined ? {} : { includeScheduling }),
+        },
+        NOW,
+      ),
+    );
+  using content = readAnkiArchive(exportFor("apkg").bytes);
+  expect(content.decoded.revlogs).toEqual([]);
+  for (const transfer of [exportFor("colpkg"), exportFor("apkg", true)]) {
+    using archive = readAnkiArchive(transfer.bytes);
+    expect(archive.decoded.revlogs).toEqual([
+      expect.objectContaining({
+        id: NOW - 5_000,
+        ease: 2,
+        interval: -90,
+        lastInterval: 3,
+        factor: 600,
+        durationMs: 412,
+        reviewKind: 3,
+      }),
+      expect.objectContaining({
+        id: NOW - 4_000,
+        ease: 1,
+        interval: -30,
+        lastInterval: -90,
+        factor: 0,
+        durationMs: 456,
+        reviewKind: 3,
+      }),
+      expect.objectContaining({
+        id: NOW - 3_000,
+        ease: 0,
+        interval: 0,
+        lastInterval: -90,
+        factor: 0,
+        reviewKind: 4,
+      }),
+      expect.objectContaining({
+        id: NOW - 2_000,
+        ease: 3,
+        interval: 2,
+        lastInterval: 0,
+        factor: 0,
+        reviewKind: 0,
+      }),
+    ]);
+    const [wireCard] = archive.decoded.cards;
+    if (!wireCard) throw new Error("Expected exported Card");
+    expect(new Set(archive.decoded.revlogs.map(({ cardId }) => cardId))).toEqual(
+      new Set([wireCard.id]),
+    );
+  }
+  const bob = ensureUserCollectionSeeded(database, "bob");
+  const transfer = exportFor("colpkg");
+  const roundTrip = success(
+    await stageCollectionAnkiImport(
+      database,
+      "bob",
+      {
+        filename: "round-trip.colpkg",
+        mode: "additive",
+        body: new Blob([new Uint8Array(transfer.bytes)]).stream(),
+      },
+      NOW,
+    ),
+  );
+  success(confirmCollectionAnkiImport(database, "bob", roundTrip.sessionId, NOW));
+  const restored = getNoteDetailById(database, bob.collectionId, createdNoteId(roundTrip.report))
+    ?.cards[0];
+  if (!restored) throw new Error("Expected round-tripped Card");
+  expect(restored.scheduling).toMatchObject({ state: "review", dueDay: card.scheduling.dueDay });
+  expect(loadCardReviewHistory(database, bob.collectionId, restored.id)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ kind: "review", rating: 2, reviewedAt: NOW - 5_000 }),
+      expect.objectContaining({ kind: "cram", rating: 1, reviewedAt: NOW - 4_000 }),
+      expect.objectContaining({
+        kind: "manual",
+        rating: null,
+        cardStateBefore: "new",
+        reviewedAt: NOW - 3_000,
+      }),
+    ]),
+  );
+});
+
+test("exports fresh native rated and cram Reviews and distinguishes Set Due Date from Reset", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  const staged = success(
+    await stageCollectionAnkiImport(database, "alice", scheduledArchive(), NOW),
+  );
+  success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+  const card = getNoteDetailById(database, collectionId, createdNoteId(staged.report))?.cards[0];
+  if (!card) throw new Error("Expected imported Card");
+  function command(now: number, value: DomainCommand) {
+    expect(
+      executeCollectionCommand(
+        database,
+        {
+          collectionId,
+          operationId: `command-${now}`,
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          command: value,
+        },
+        { actorUserId: "alice", now },
+      ),
+    ).toMatchObject({ ok: true });
+  }
+  const input = {
+    cardId: card.id,
+    deckId: card.deckId,
+    studyEarly: true,
+    durationMs: 775,
+    attemptId: null,
+  } as const;
+  const undone = success(
+    await rateStudyCard(database, "alice", { ...input, rating: 3, now: NOW + 10 }),
+  );
+  command(NOW + 20, { type: "review.undo", payload: { reviewId: undone.reviewId } });
+  success(await rateStudyCard(database, "alice", { ...input, rating: 1, now: NOW + 30 }));
+
+  command(NOW + 40, {
+    type: "card.set_due_date",
+    payload: {
+      cardIds: [card.id],
+      minOffsetDays: 2,
+      maxOffsetDays: 2,
+      updateInterval: true,
+    },
+  });
+  const { filteredDeckId } = success(
+    createCollectionFilteredDeck(database, "alice", {
+      name: "Preview",
+      filters: [{ search: "is:review", limit: 5, order: "random" }],
+      reschedule: false,
+      cramDelays: { againMinutes: 2, hardMinutes: 3, goodMinutes: 4 },
+      now: NOW + 50,
+    }),
+  );
+  success(
+    await rateStudyCard(database, "alice", { ...input, filteredDeckId, rating: 1, now: NOW + 60 }),
+  );
+  command(NOW + 70, {
+    type: "card.reset",
+    payload: {
+      cardIds: [card.id],
+      restoreNewPosition: true,
+      resetCounts: true,
+    },
+  });
+  // A generic/manual legacy-shaped Review has no evidence that the action was a Reset.
+  const afterReset = getNoteDetailById(database, collectionId, createdNoteId(staged.report))
+    ?.cards[0];
+  if (!afterReset) throw new Error("Expected reset Card");
+  // End the temporary session before recording an unrelated manual event.
+  command(NOW + 80, { type: "filtered_deck.empty", payload: { id: filteredDeckId } });
+  const scheduling = {
+    ...afterReset.scheduling,
+    filteredDeckId: null,
+    filteredCramDueAt: null,
+    filteredOrder: null,
+  };
+  command(NOW + 90, {
+    type: "review.record",
+    payload: {
+      id: "ambiguous-manual",
+      cardId: card.id,
+      attemptId: null,
+      reviewedAt: NOW + 90,
+      studyDay: "2026-01-08",
+      kind: "manual",
+      rating: null,
+      durationMs: 0,
+      cardStateBefore: "new",
+      scheduledDaysBefore: null,
+      elapsedDays: null,
+      stateBefore: { scheduling, buriedSiblingIds: [], addedLeechTag: false },
+      nextScheduling: scheduling,
+    },
+  });
+  const transfer = success(
+    prepareCollectionAnkiExport(
+      database,
+      "alice",
+      {
+        scope: { format: "colpkg" },
+        includeMedia: false,
+      },
+      NOW + 100,
+    ),
+  );
+  using archive = readAnkiArchive(transfer.bytes);
+  const rows = archive.decoded.revlogs.filter(({ id }) => id >= NOW);
+  expect(rows).toEqual([
+    expect.objectContaining({
+      id: NOW + 30,
+      ease: 1,
+      interval: -600,
+      lastInterval: 10,
+      durationMs: 775,
+      reviewKind: 1,
+    }),
+    expect.objectContaining({
+      id: NOW + 40,
+      ease: 0,
+      interval: 2,
+      lastInterval: -600,
+      reviewKind: 4,
+    }),
+    expect.objectContaining({
+      id: NOW + 60,
+      ease: 1,
+      interval: -120,
+      lastInterval: 2,
+      factor: 0,
+      reviewKind: 3,
+    }),
+    expect.objectContaining({
+      id: NOW + 70,
+      ease: 0,
+      interval: 0,
+      lastInterval: 2,
+      factor: 0,
+      reviewKind: 4,
+    }),
+  ]);
+  expect(rows[0]?.factor).toBeGreaterThanOrEqual(100);
+  expect(rows[1]?.factor).toBeGreaterThanOrEqual(100);
+  expect(transfer.report.findings).toContainEqual(
+    expect.objectContaining({
+      count: 1,
+      kind: "omission",
+      reason: expect.stringMatching(/without enough evidence/),
+    }),
   );
 });
 

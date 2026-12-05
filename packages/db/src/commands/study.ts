@@ -24,6 +24,7 @@ import {
 import {
   CommandExecutionError,
   type CommandHandlerMap,
+  captureReviewTransition,
   nextNewCardPosition,
   schedulingColumns,
   upsertCollectionTag,
@@ -202,6 +203,7 @@ export const studyCommandHandlers: CommandHandlerMap<
           elapsedDays: null,
           undoneAt: null,
           stateBeforeJson: JSON.stringify(stateBefore),
+          nativeTransition: captureReviewTransition("set_due", planned.nextScheduling),
         })
         .run();
 
@@ -304,6 +306,7 @@ export const studyCommandHandlers: CommandHandlerMap<
           elapsedDays: null,
           undoneAt: null,
           stateBeforeJson: JSON.stringify(stateBefore),
+          nativeTransition: { action: "reset" },
         })
         .run();
 
@@ -590,6 +593,10 @@ export const studyCommandHandlers: CommandHandlerMap<
         elapsedDays,
         undoneAt: null,
         stateBeforeJson: JSON.stringify(stateBefore),
+        nativeTransition:
+          rating === null
+            ? null
+            : captureReviewTransition("rate", nextScheduling, card.filteredDeckId !== null),
       })
       .run();
 

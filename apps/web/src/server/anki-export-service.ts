@@ -4,7 +4,10 @@ import {
   createAnkiExport,
   InvalidAnkiExportScope,
 } from "@openstudy/anki-interop";
-import type { AnkiExportOptions } from "@openstudy/anki-interop/export-report";
+import {
+  type AnkiExportOptions,
+  includesAnkiExportScheduling,
+} from "@openstudy/anki-interop/export-report";
 import {
   getAnkiExportCollection,
   type OpenStudyDatabase,
@@ -24,7 +27,12 @@ export function prepareCollectionAnkiExport(
 ): AnkiExportResult {
   const access = resolveUserCollectionId(database, userId);
   if (!access.ok) return access;
-  const snapshot = getAnkiExportCollection(database, access.collectionId, now);
+  const snapshot = getAnkiExportCollection(
+    database,
+    access.collectionId,
+    now,
+    includesAnkiExportScheduling(options),
+  );
   if (!snapshot) return { ok: false, status: 404, error: "Collection not found." };
   let mediaBytes = 0;
   try {

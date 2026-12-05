@@ -11,6 +11,7 @@ import {
   encodePackageMetadata,
   encodeTemplateConfig,
 } from "./protobuf";
+import type { AnkiExportCardSchedule } from "./scheduling-export";
 import {
   AnkiArchiveError,
   type AnkiCard,
@@ -18,21 +19,24 @@ import {
   type AnkiDeckConfig,
   type AnkiNote,
   type AnkiNotetype,
+  type AnkiRevlogEntry,
   DEFAULT_ANKI_READER_LIMITS,
 } from "./types";
 import { createZipArchive, type ZipWriteEntry } from "./zip";
 
 export interface AnkiArchiveContent {
   readonly timestampMs: number;
+  readonly creationTimestampSecs?: number;
   readonly config: Readonly<Record<string, unknown>>;
   readonly decks: readonly AnkiDeck[];
   readonly deckConfigs: readonly AnkiDeckConfig[];
   readonly notetypes: readonly AnkiNotetype[];
   readonly notes: readonly Omit<AnkiNote, "flags">[];
-  readonly cards: readonly Pick<
+  readonly cards: readonly (Pick<
     AnkiCard,
     "id" | "noteId" | "deckId" | "ordinal" | "modifiedSecs" | "due"
-  >[];
+  > & { readonly schedule?: AnkiExportCardSchedule })[];
+  readonly revlogs?: readonly AnkiRevlogEntry[];
   readonly media: readonly { readonly filename: string; readonly bytes: Uint8Array }[];
 }
 
@@ -106,13 +110,31 @@ function insertNote(db: Database, note: AnkiArchiveContent["notes"][number]): vo
 }
 
 function insertCard(db: Database, card: AnkiArchiveContent["cards"][number]): void {
-  db.run("INSERT INTO cards VALUES (?, ?, ?, ?, ?, -1, 0, 0, ?, 0, 0, 0, 0, 0, 0, 0, 0, '')", [
+  const { schedule } = card;
+  const data = schedule?.data;
+  const wireData = data && {
+    pos: data.originalPosition ?? undefined,
+    s: data.fsrsStability ?? undefined,
+    d: data.fsrsDifficulty ?? undefined,
+    dr: data.fsrsDesiredRetention ?? undefined,
+    decay: data.decay ?? undefined,
+    lrt: data.lastReviewTimeSecs ?? undefined,
+  };
+  db.run("INSERT INTO cards VALUES (?, ?, ?, ?, ?, -1, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?)", [
     card.id,
     card.noteId,
     card.deckId,
     card.ordinal,
     card.modifiedSecs,
+    schedule?.cardType ?? 0,
+    schedule?.queue ?? 0,
     card.due,
+    schedule?.interval ?? 0,
+    schedule?.factor ?? 0,
+    schedule?.reps ?? 0,
+    schedule?.lapses ?? 0,
+    schedule?.left ?? 0,
+    wireData ? JSON.stringify(wireData) : "",
   ]);
 }
 
@@ -122,7 +144,7 @@ function schema18Database(content: AnkiArchiveContent): Uint8Array {
   const secs = Math.floor(content.timestampMs / 1000);
   db.transaction(() => {
     db.run("INSERT INTO col VALUES (1, ?, ?, ?, 18, 0, 0, 0, '', '', '', '', '')", [
-      secs,
+      content.creationTimestampSecs ?? secs,
       content.timestampMs,
       content.timestampMs,
     ]);
@@ -181,6 +203,18 @@ function schema18Database(content: AnkiArchiveContent): Uint8Array {
         db.run("INSERT OR IGNORE INTO tags VALUES (?, -1, 0, NULL)", [tag]);
     }
     for (const card of content.cards) insertCard(db, card);
+    for (const review of content.revlogs ?? []) {
+      db.run("INSERT INTO revlog VALUES (?, ?, -1, ?, ?, ?, ?, ?, ?)", [
+        review.id,
+        review.cardId,
+        review.ease,
+        review.interval,
+        review.lastInterval,
+        review.factor,
+        review.durationMs,
+        review.reviewKind,
+      ]);
+    }
   })();
   return db.serialize();
 }

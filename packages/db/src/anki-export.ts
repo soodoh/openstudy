@@ -1,5 +1,5 @@
 import type { AnkiExportCollection, AnkiNoteTypeBinding } from "@openstudy/anki-interop";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { hydrateNoteTypesForCollection } from "./collection-queries";
 import { listMediaAssets } from "./media-queries";
@@ -8,11 +8,13 @@ import {
   mapDeckPresetRow,
   mapDeckRow,
   mapFilteredDeckRow,
+  mapReviewRow,
   parseJsonSafe,
 } from "./row-mappers";
 import {
   ankiNoteProvenance,
   ankiNoteTypeProvenance,
+  ankiReviewProvenance,
   cards,
   collections,
   deckPresets,
@@ -20,6 +22,7 @@ import {
   filteredDecks,
   notes,
   noteTags,
+  reviews,
   tags,
 } from "./schema";
 
@@ -27,11 +30,12 @@ export function getAnkiExportCollection(
   connection: OpenStudyDatabase,
   collectionId: string,
   timestampMs: number,
+  includeScheduling: boolean,
 ): AnkiExportCollection | null {
   const { db } = connection;
   return connection.sqlite.transaction(() => {
     const collection = db
-      .select({ rolloverHour: collections.dayRolloverHour })
+      .select({ rolloverHour: collections.dayRolloverHour, timezone: collections.timezone })
       .from(collections)
       .where(eq(collections.id, collectionId))
       .get();
@@ -50,7 +54,35 @@ export function getAnkiExportCollection(
     }
     return {
       timestampMs,
-      rolloverHour: collection.rolloverHour,
+      ...collection,
+      reviews: includeScheduling
+        ? db
+            .select({ row: reviews, ankiSource: ankiReviewProvenance.eventEvidence })
+            .from(reviews)
+            .innerJoin(
+              cards,
+              and(
+                eq(cards.collectionId, reviews.collectionId),
+                eq(cards.id, reviews.cardId),
+                isNull(cards.trashedAt),
+              ),
+            )
+            .leftJoin(
+              ankiReviewProvenance,
+              and(
+                eq(ankiReviewProvenance.collectionId, reviews.collectionId),
+                eq(ankiReviewProvenance.reviewId, reviews.id),
+                isNotNull(ankiReviewProvenance.eventEvidence),
+              ),
+            )
+            .where(and(eq(reviews.collectionId, collectionId), isNull(reviews.undoneAt)))
+            .all()
+            .map(({ row, ankiSource }) => ({
+              ...mapReviewRow(row),
+              nativeTransition: row.nativeTransition,
+              ankiSource,
+            }))
+        : [],
       decks: db
         .select()
         .from(decks)

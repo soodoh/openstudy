@@ -15,13 +15,17 @@ import {
   type AnkiExportCollection,
   createAnkiExport,
   createAnkiMediaMapper,
+  mapAnkiCardSchedule,
+  mapAnkiDeckOverrides,
   mapAnkiDeckPreset,
   mapAnkiFilteredDeck,
   mapAnkiNoteFields,
   mapAnkiNoteType,
   matchAnkiNoteTypeSchema,
+  migrateAnkiMemory,
   prepareAnkiImportNote,
   readAnkiArchive,
+  verifyAnkiSourceStudyDay,
 } from "./index";
 
 const timestampMs = 1_700_000_000_000;
@@ -215,6 +219,212 @@ test("createAnkiExport scopes Cards to Home Deck subtrees and keeps contributing
       filters: [{ search: "tag:keep", limit: 12, order: "random" }],
     },
   });
+});
+
+test("createAnkiExport round-trips Home Deck schedules, FSRS memory and same-day flags across DST", () => {
+  const now = Date.parse("2025-03-09T08:30:00Z"); // 04:30 EDT, before a 5 AM rollover
+  const dueAt = Date.parse("2025-03-09T08:31:00Z");
+  const lastReviewAt = Date.parse("2025-03-07T12:00:00Z");
+  const receiving = { timezone: "America/New_York", dayRolloverHour: 5 };
+  const initial = createInitialSchedulingState(90);
+  const [overdueCard, learningCard] = source.cards;
+  const [note] = source.notes;
+  if (!overdueCard || !learningCard || !note) throw new Error("Incomplete scheduling fixture");
+  const scheduledSource: AnkiExportCollection = {
+    ...source,
+    timestampMs: now,
+    timezone: receiving.timezone,
+    rolloverHour: receiving.dayRolloverHour,
+    decks: source.decks.map((deck) => ({
+      ...deck,
+      overrides: {
+        ...deck.overrides,
+        todayDailyLimits: {
+          newPerDay: 0,
+          studyDay: deck.id === "child" ? "2025-03-08" : "2025-03-07",
+        },
+      },
+    })),
+    cards: [
+      {
+        ...overdueCard,
+        scheduling: {
+          ...initial,
+          state: "review",
+          dueDay: "2025-03-06",
+          scheduledDays: 10,
+          reps: 13,
+          lapses: 2,
+          stability: 3.125,
+          difficulty: 4.5,
+          lastReviewAt,
+          lastReviewStudyDay: "2025-03-07",
+          filteredDeckId: "filter",
+          filteredOrder: 1,
+          filteredCramDueAt: now + 300_000,
+          buriedUntilDay: "2025-03-08",
+          buryKind: "manual",
+        },
+      },
+      {
+        ...learningCard,
+        scheduling: {
+          ...initial,
+          state: "learning",
+          dueAt,
+          stepIndex: 1,
+          scheduledDays: 0,
+          suspended: true,
+          reps: 2,
+        },
+      },
+      {
+        ...overdueCard,
+        id: "day-learn",
+        noteId: "day-note",
+        scheduling: {
+          ...initial,
+          state: "relearning",
+          dueDay: "2025-03-10",
+          scheduledDays: 3,
+          stepIndex: 0,
+          buriedUntilDay: "2025-03-07",
+          buryKind: "sibling",
+        },
+      },
+      {
+        ...overdueCard,
+        id: "new",
+        noteId: "new-note",
+        scheduling: {
+          ...initial,
+          newPosition: 125,
+          buriedUntilDay: "2025-03-08",
+          buryKind: "sibling",
+        },
+      },
+    ],
+    notes: [
+      ...source.notes,
+      ...["day-note", "new-note"].map((id) => ({ ...note, id, tags: [id] })),
+    ],
+  };
+  using archive = readAnkiArchive(
+    createAnkiExport(
+      scheduledSource,
+      { scope: { format: "colpkg" }, includeMedia: false },
+      readMedia,
+    ).bytes,
+  );
+  const { collection, cards, decks, deckConfigs, notes } = archive.decoded;
+  const context = { collection, now, receiving };
+  const [preset] = deckConfigs;
+  if (!preset) throw new Error("Expected exported Deck Preset");
+  expect(collection.rawConfig).toMatchObject({
+    fsrs: true,
+    rollover: 5,
+    localOffset: 240,
+    nextPos: 126,
+  });
+  const studyDay = verifyAnkiSourceStudyDay(collection, now);
+  expect(studyDay).not.toBeNull();
+  const findCard = (tag: string, ordinal = 0) => {
+    const result = cards.find(
+      (card) =>
+        card.ordinal === ordinal &&
+        notes.some((note) => note.id === card.noteId && note.tags.includes(tag)),
+    );
+    if (!result) throw new Error(`Expected exported Card ${tag}/${ordinal}`);
+    return result;
+  };
+  const review = findCard("keep");
+  const home = decks.find((deck) => deck.id === review.deckId);
+  expect(home?.name).toBe("Parent::Child");
+  expect(review).toMatchObject({ queue: -3, cardType: 2, originalDeckId: 0, originalDue: 0 });
+  expect(mapAnkiCardSchedule(review, context, preset)).toMatchObject({
+    issues: [],
+    scheduling: {
+      state: "review",
+      dueDay: "2025-03-06",
+      buriedUntilDay: "2025-03-08",
+      buryKind: "manual",
+      reps: 13,
+      lapses: 2,
+      scheduledDays: 10,
+      newPosition: 90,
+      filteredDeckId: null,
+    },
+  });
+  expect(review.data).toMatchObject({ fsrsDesiredRetention: 0.92 });
+  const presetConfig = mapAnkiDeckPreset(preset, collection).config;
+  expect(
+    migrateAnkiMemory({
+      card: review,
+      history: [],
+      context,
+      sourcePreset: preset,
+      targetPreset: { ...presetConfig, desiredRetention: 0.92 },
+    }),
+  ).toMatchObject({
+    outcome: "snapshot",
+    stability: 3.125,
+    difficulty: 4.5,
+    lastReviewAt,
+  });
+  const suspended = findCard("keep", 1);
+  expect(suspended).toMatchObject({ queue: -1, cardType: 1, due: 1_741_509_060 });
+  expect(mapAnkiCardSchedule(suspended, context, preset).scheduling).toMatchObject({
+    state: "learning",
+    dueAt,
+    suspended: true,
+    stepIndex: 1,
+  });
+  const dayLearn = findCard("day-note");
+  expect(dayLearn).toMatchObject({ queue: 3, cardType: 3 });
+  expect(mapAnkiCardSchedule(dayLearn, context, preset).scheduling).toMatchObject({
+    state: "relearning",
+    dueDay: "2025-03-10",
+    buriedUntilDay: null,
+    stepIndex: 0,
+  });
+  expect(findCard("new-note")).toMatchObject({ queue: -2, cardType: 0, due: 125 });
+  expect(
+    home?.kind === "normal" &&
+      mapAnkiDeckOverrides(home, collection, studyDay, "2025-03-08").overrides,
+  ).toMatchObject({
+    dailyLimits: { newPerDay: 3 },
+    todayDailyLimits: { newPerDay: 0, studyDay: "2025-03-08" },
+  });
+  expect(decks.find(({ name }) => name === "Other")).toMatchObject({ newLimitToday: null });
+
+  using contentOnly = readAnkiArchive(
+    createAnkiExport(
+      scheduledSource,
+      {
+        scope: { format: "colpkg" },
+        includeMedia: false,
+        includeScheduling: false,
+      },
+      readMedia,
+    ).bytes,
+  );
+  for (const card of contentOnly.decoded.cards)
+    expect(card).toMatchObject({
+      cardType: 0,
+      queue: 0,
+      reps: 0,
+      lapses: 0,
+      interval: 0,
+      left: 0,
+      factor: 0,
+      data: {
+        fsrsStability: null,
+        fsrsDifficulty: null,
+        lastReviewTimeSecs: null,
+        originalPosition: null,
+      },
+    });
+  expect(contentOnly.decoded.revlogs).toEqual([]);
 });
 
 test("createAnkiExport assigns flat NFC media names and rewrites references independently of the media switch", () => {

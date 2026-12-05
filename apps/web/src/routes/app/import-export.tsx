@@ -31,12 +31,13 @@ async function requestImport<T>(
 async function prepareAnkiExport({
   scope,
   includeMedia,
+  includeScheduling,
 }: AnkiExportOptions): Promise<PreparedAnkiExport> {
   const response = await fetch("/api/collection/anki-export", {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "same-origin",
-    body: JSON.stringify({ ...scope, includeMedia }),
+    body: JSON.stringify({ ...scope, includeMedia, includeScheduling }),
   });
   if (!response.ok) {
     const failure = (await response.json().catch(() => null)) as { error?: string } | null;

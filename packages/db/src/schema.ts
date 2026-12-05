@@ -1,3 +1,4 @@
+import type { AnkiSourceReviewEvidence, NativeReviewTransition } from "@openstudy/anki-interop";
 import { relations, sql } from "drizzle-orm";
 import {
   check,
@@ -12,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 10;
+export const SUPPORTED_SCHEMA_VERSION = 11;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -501,6 +502,9 @@ export const reviews = sqliteTable(
     elapsedDays: real("elapsed_days"),
     undoneAt: integer("undone_at"),
     stateBeforeJson: text("state_before_json"),
+    nativeTransition: text("native_transition_json", {
+      mode: "json",
+    }).$type<NativeReviewTransition>(),
   },
   (table) => [
     unique("reviews_collection_id_id_uniq").on(table.collectionId, table.id),
@@ -733,6 +737,7 @@ export const ankiReviewProvenance = sqliteTable(
     sourceKey: text("source_key").notNull(),
     reviewId: text("review_id").notNull(),
     eventHash: text("event_hash"),
+    eventEvidence: text("event_evidence_json", { mode: "json" }).$type<AnkiSourceReviewEvidence>(),
   },
   (table) => [
     primaryKey({ columns: [table.collectionId, table.sourceKey] }),

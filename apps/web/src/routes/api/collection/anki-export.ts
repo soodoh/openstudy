@@ -16,9 +16,15 @@ export const Route = createFileRoute("/api/collection/anki-export")({
           format?: unknown;
           deckIds?: unknown;
           includeMedia?: unknown;
+          includeScheduling?: unknown;
         } | null;
         if (!body || typeof body.includeMedia !== "boolean")
           return jsonNoStore({ error: "Choose whether to include Media Assets." }, 400);
+        if (body.includeScheduling !== undefined && typeof body.includeScheduling !== "boolean")
+          return jsonNoStore(
+            { error: "Choose whether to include Scheduling State and Reviews." },
+            400,
+          );
         let scope: AnkiExportScope;
         if (body.format === "colpkg") scope = { format: "colpkg" };
         else if (body.format === "apkg") {
@@ -31,6 +37,9 @@ export const Route = createFileRoute("/api/collection/anki-export")({
         const result = gate.runtime.prepareAnkiExport(gate.session.user.id, {
           scope,
           includeMedia: body.includeMedia,
+          ...(body.includeScheduling !== undefined && {
+            includeScheduling: body.includeScheduling,
+          }),
         });
         if (!result.ok) return jsonNoStore({ error: result.error }, result.status);
         // The report and download describe the same snapshot, even if the Collection changes afterwards.
