@@ -1,0 +1,1 @@
+ALTER TABLE `collections` ADD `deleted_builtin_kinds_json` text DEFAULT '[]' NOT NULL;

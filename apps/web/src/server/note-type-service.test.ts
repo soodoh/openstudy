@@ -1,0 +1,288 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  createTestPngBytes,
+  createTestTrueTypeFontBytes,
+} from "@openstudy/config/test-media-fixtures";
+import {
+  ensureUserCollectionSeeded,
+  migrateDatabase,
+  type OpenStudyDatabase,
+  openDatabase,
+  user,
+} from "@openstudy/db";
+import {
+  createCollectionDeck,
+  createCollectionStandardNote,
+  getUserCollectionOverview,
+} from "./collection-service";
+import { loadInstanceConfig } from "./config";
+import { uploadCollectionMediaAsset } from "./media-service";
+import {
+  createCollectionNoteType,
+  getUserNoteTypesWorkspace,
+  updateCollectionNoteType,
+} from "./note-type-service";
+import { getStudySession } from "./study-service";
+import { createTempDirTracker, createValidLocalEnv } from "./test-helpers";
+import { deleteCollectionNoteType, trashCollectionNote } from "./trash-service";
+
+const tempTracker = createTempDirTracker("openstudy-web-note-types-");
+const openDbs: OpenStudyDatabase[] = [];
+
+afterEach(() => {
+  while (openDbs.length > 0) {
+    openDbs.pop()?.close();
+  }
+  tempTracker.cleanup();
+});
+
+function setupDb() {
+  const baseDir = tempTracker.create();
+  const env = createValidLocalEnv(baseDir);
+  const config = loadInstanceConfig(env);
+  const database = openDatabase({ dataDir: config.dataDir });
+  openDbs.push(database);
+  migrateDatabase(database);
+  const now = new Date();
+  database.db
+    .insert(user)
+    .values({
+      id: "user-1",
+      name: "Alice",
+      email: "alice@example.com",
+      emailVerified: true,
+      role: "user",
+      disabledAt: null,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+  const seed = ensureUserCollectionSeeded(database, "user-1");
+  return { config, database, seed };
+}
+
+describe("apps/web note-type-service", () => {
+  test("creates, updates with orphan confirmation & deck override, deletes unreferenced built-ins without re-seeding, and blocks deleting referenced Note Types", async () => {
+    const { config, database, seed } = setupDb();
+
+    // 1. Delete an unreferenced built-in Note Type -> must stay deleted on subsequent overview/workspace loads!
+    const delBuiltIn = deleteCollectionNoteType(database, "user-1", {
+      noteTypeId: seed.standardNoteTypeIds.basic_type_in,
+    });
+    expect(delBuiltIn.ok).toBe(true);
+
+    const overviewAfterDel = getUserCollectionOverview(database, "user-1");
+    expect(overviewAfterDel.ok).toBe(true);
+    if (!overviewAfterDel.ok) return;
+    expect(
+      overviewAfterDel.data.noteTypes.some(
+        (nt) =>
+          nt.id === seed.standardNoteTypeIds.basic_type_in || nt.builtInKind === "basic_type_in",
+      ),
+    ).toBe(false);
+
+    // 2. Create a custom Note Type
+    const createdNt = createCollectionNoteType(database, "user-1", {
+      name: "Vocabulary",
+      kind: "standard",
+      css: ".card { font-size: 22px; }",
+      fields: [
+        {
+          id: "f-term",
+          name: "Term",
+          kind: "rich_text",
+          ordinal: 0,
+          sticky: false,
+          rtl: false,
+          isSortField: true,
+        },
+        {
+          id: "f-def",
+          name: "Definition",
+          kind: "rich_text",
+          ordinal: 1,
+          sticky: false,
+          rtl: false,
+        },
+      ],
+      cardTemplates: [
+        {
+          id: "tpl-recog",
+          name: "Recognition",
+          ordinal: 0,
+          frontTemplate: "{{Term}}",
+          backTemplate: "{{FrontSide}}<hr id=answer>{{Definition}}",
+          deckOverrideId: null,
+        },
+      ],
+    });
+    expect(createdNt.ok).toBe(true);
+    if (!createdNt.ok) return;
+    const vocabNtId = createdNt.data.noteTypeId;
+
+    // 3. Create a Note of this custom Note Type
+    const createdNote = await createCollectionStandardNote(database, "user-1", {
+      noteTypeId: vocabNtId,
+      deckId: seed.defaultDeckId,
+      fields: { Term: "ubiquitous", Definition: "present everywhere" },
+      tags: ["gre"],
+    });
+    expect(createdNote.ok).toBe(true);
+    if (!createdNote.ok) return;
+
+    // 4. Attempting to delete while referenced by an active Note -> blocked (422)
+    const delActive = deleteCollectionNoteType(database, "user-1", { noteTypeId: vocabNtId });
+    expect(delActive.ok).toBe(false);
+    if (!delActive.ok) {
+      expect(delActive.status).toBe(422);
+    }
+
+    // 5. Add a 2nd template with a Home Deck override
+    const deckRes = createCollectionDeck(database, "user-1", { name: "Production" });
+    expect(deckRes.ok).toBe(true);
+    if (!deckRes.ok) return;
+
+    const addTplRes = updateCollectionNoteType(database, "user-1", {
+      noteTypeId: vocabNtId,
+      cardTemplates: [
+        {
+          id: "tpl-recog",
+          name: "Recognition",
+          ordinal: 0,
+          frontTemplate: "{{Term}}",
+          backTemplate: "{{FrontSide}}<hr id=answer>{{Definition}}",
+          deckOverrideId: null,
+        },
+        {
+          id: "tpl-prod",
+          name: "Production",
+          ordinal: 1,
+          frontTemplate: "{{Definition}}",
+          backTemplate: "{{FrontSide}}<hr id=answer>{{Term}}",
+          deckOverrideId: deckRes.data.deckId,
+        },
+      ],
+    });
+    expect(addTplRes.ok).toBe(true);
+
+    // 6. Workspace reflects activeNoteCount=1, activeCardCount=2, and sampleNotes
+    const wsRes = getUserNoteTypesWorkspace(database, config, "user-1");
+    expect(wsRes.ok).toBe(true);
+    if (!wsRes.ok) return;
+    expect(wsRes.data.usageByNoteTypeId[vocabNtId]?.activeNoteCount).toBe(1);
+    expect(wsRes.data.usageByNoteTypeId[vocabNtId]?.activeCardCount).toBe(2);
+    expect(wsRes.data.usageByNoteTypeId[vocabNtId]?.sampleNotes).toHaveLength(1);
+
+    // 7. Unconfirmed removal of 2nd template returns 409 ORPHAN_CONFIRMATION_REQUIRED
+    const unconfirmed = updateCollectionNoteType(database, "user-1", {
+      noteTypeId: vocabNtId,
+      cardTemplates: [
+        {
+          id: "tpl-recog",
+          name: "Recognition",
+          ordinal: 0,
+          frontTemplate: "{{Term}}",
+          backTemplate: "{{FrontSide}}<hr id=answer>{{Definition}}",
+          deckOverrideId: null,
+        },
+      ],
+    });
+    expect(unconfirmed.ok).toBe(false);
+    if (!unconfirmed.ok) {
+      expect(unconfirmed.status).toBe(409);
+      expect(unconfirmed.code).toBe("ORPHAN_CONFIRMATION_REQUIRED");
+      expect(unconfirmed.impact?.affectedCount).toBe(1);
+    }
+
+    // Confirm removal succeeds
+    const confirmed = updateCollectionNoteType(database, "user-1", {
+      noteTypeId: vocabNtId,
+      cardTemplates: [
+        {
+          id: "tpl-recog",
+          name: "Recognition",
+          ordinal: 0,
+          frontTemplate: "{{Term}}",
+          backTemplate: "{{FrontSide}}<hr id=answer>{{Definition}}",
+          deckOverrideId: null,
+        },
+      ],
+      confirmOrphanCards: true,
+    });
+    expect(confirmed.ok).toBe(true);
+
+    // 8. Even after trashing the Note, deleting the Note Type is STILL blocked (422)
+    expect(trashCollectionNote(database, "user-1", { noteId: createdNote.data.noteId }).ok).toBe(
+      true,
+    );
+    const delTrashed = deleteCollectionNoteType(database, "user-1", { noteTypeId: vocabNtId });
+    expect(delTrashed.ok).toBe(false);
+    if (!delTrashed.ok) {
+      expect(delTrashed.status).toBe(422);
+    }
+  });
+
+  test("signs static template Media Assets in both Note Types workspace and Active Review", async () => {
+    const { config, database, seed } = setupDb();
+
+    const pngUpload = await uploadCollectionMediaAsset(database, config, "user-1", {
+      originalFilename: "crest.png",
+      mimeType: "image/png",
+      bytes: createTestPngBytes(8, 8),
+      isStaticTemplateAsset: true,
+    });
+    expect(pngUpload.ok).toBe(true);
+    if (!pngUpload.ok) return;
+
+    const fontUpload = await uploadCollectionMediaAsset(database, config, "user-1", {
+      originalFilename: "custom-card-font.ttf",
+      mimeType: "font/ttf",
+      bytes: createTestTrueTypeFontBytes("OpenStudyCustom"),
+      isStaticTemplateAsset: true,
+    });
+    expect(fontUpload.ok).toBe(true);
+    if (!fontUpload.ok) return;
+
+    const basicId = seed.standardNoteTypeIds.basic;
+    const updateRes = updateCollectionNoteType(database, "user-1", {
+      noteTypeId: basicId,
+      css: [
+        `@font-face { font-family: "OpenStudyCustom"; src: url("${fontUpload.data.uri}"); }`,
+        `.card { font-family: "OpenStudyCustom", sans-serif; background-image: url("${pngUpload.data.uri}"); }`,
+      ].join("\n"),
+    });
+    expect(updateRes.ok).toBe(true);
+
+    // Workspace lists static template assets with signed capability URLs
+    const wsRes = getUserNoteTypesWorkspace(database, config, "user-1");
+    expect(wsRes.ok).toBe(true);
+    if (!wsRes.ok) return;
+    expect(wsRes.data.staticMediaAssets.map((a) => a.id)).toContain(pngUpload.data.mediaAsset.id);
+    expect(wsRes.data.staticMediaAssets.map((a) => a.id)).toContain(fontUpload.data.mediaAsset.id);
+    expect(wsRes.data.mediaUrls[pngUpload.data.mediaAsset.id]).toContain("/api/media/");
+    expect(wsRes.data.mediaUrls[fontUpload.data.mediaAsset.id]).toContain("/api/media/");
+
+    // Active Review ALSO signs static template Media Assets referenced in Note Type CSS!
+    const noteRes = await createCollectionStandardNote(database, "user-1", {
+      noteTypeId: basicId,
+      deckId: seed.defaultDeckId,
+      fields: { Front: "Styled Question", Back: "Styled Answer" },
+      tags: [],
+    });
+    expect(noteRes.ok).toBe(true);
+
+    const studyRes = await getStudySession(
+      database,
+      "user-1",
+      { deckId: seed.defaultDeckId },
+      {
+        origin: config.origin,
+        signingKey: config.secrets.getAppSigningKey(),
+      },
+    );
+    expect(studyRes.ok).toBe(true);
+    if (!studyRes.ok) return;
+    expect(studyRes.data.card?.mediaUrls[pngUpload.data.mediaAsset.id]).toContain("/api/media/");
+    expect(studyRes.data.card?.mediaUrls[fontUpload.data.mediaAsset.id]).toContain("/api/media/");
+  });
+});

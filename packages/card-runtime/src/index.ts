@@ -8,6 +8,13 @@ export {
   listClozeCards,
   parseClozeGenerationKey,
 } from "./cloze";
+export {
+  type DiagnoseCardTemplateInput,
+  diagnoseCardTemplate,
+  type TemplateDiagnostic,
+  type TemplateDiagnosticCode,
+  type TemplateDiagnosticSeverity,
+} from "./diagnostics";
 export { gradeTypeInAnswer, normalizeTypeInText } from "./grade";
 export {
   decodeHtmlEntities,

@@ -8,6 +8,7 @@ import {
   DEFAULT_DECK_PRESET_CONFIG,
   DEFAULT_DECK_PRESET_NAME,
   DEFAULT_TIMEZONE,
+  DOMAIN_COMMAND_SCHEMA_VERSION,
 } from "@openstudy/domain";
 import { eq } from "drizzle-orm";
 import {
@@ -16,6 +17,8 @@ import {
   deckPresets,
   decks,
   ensureUserCollectionSeeded,
+  executeCollectionCommand,
+  hasMissingBuiltInNoteTypes,
   migrateDatabase,
   noteTypes,
   openDatabase,
@@ -249,6 +252,62 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
       const repeated = ensureUserCollectionSeeded(conn, "usr-m2");
       expect(repeated.seeded).toBe(false);
       expect(repeated.clozeNoteTypeId).toBe(backfilled.clozeNoteTypeId);
+    } finally {
+      conn.close();
+    }
+  });
+
+  test("does NOT re-seed a built-in Note Type that the User intentionally deleted via note_type.delete", () => {
+    const conn = openDatabase({ dataDir: createTempDir() });
+    try {
+      migrateDatabase(conn);
+      insertUser(conn, "usr-del", "del@example.com");
+
+      const initial = ensureUserCollectionSeeded(conn, "usr-del");
+      expect(hasMissingBuiltInNoteTypes(conn, initial.collectionId)).toBe(false);
+
+      // Delete the built-in Cloze Note Type and Basic (type in the answer) Note Type
+      const del1 = executeCollectionCommand(
+        conn,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "op-del-cloze",
+          collectionId: initial.collectionId,
+          command: { type: "note_type.delete", payload: { id: initial.clozeNoteTypeId } },
+        },
+        { actorUserId: "usr-del" },
+      );
+      expect(del1.ok).toBe(true);
+
+      const del2 = executeCollectionCommand(
+        conn,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "op-del-typein",
+          collectionId: initial.collectionId,
+          command: {
+            type: "note_type.delete",
+            payload: { id: initial.standardNoteTypeIds.basic_type_in },
+          },
+        },
+        { actorUserId: "usr-del" },
+      );
+      expect(del2.ok).toBe(true);
+
+      // Must NOT report missing built-ins or resurrect deleted built-ins on re-seed / sign-in
+      expect(hasMissingBuiltInNoteTypes(conn, initial.collectionId)).toBe(false);
+
+      const reseeded = ensureUserCollectionSeeded(conn, "usr-del");
+      expect(reseeded.seeded).toBe(false);
+
+      const remaining = conn.db
+        .select()
+        .from(noteTypes)
+        .where(eq(noteTypes.collectionId, initial.collectionId))
+        .all();
+      expect(remaining).toHaveLength(3);
+      expect(remaining.some((nt) => nt.builtInKind === "cloze")).toBe(false);
+      expect(remaining.some((nt) => nt.builtInKind === "basic_type_in")).toBe(false);
     } finally {
       conn.close();
     }

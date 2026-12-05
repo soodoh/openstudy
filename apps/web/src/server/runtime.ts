@@ -35,6 +35,11 @@ import {
   uploadCollectionMediaAsset,
 } from "./media-service";
 import {
+  createCollectionNoteType,
+  getUserNoteTypesWorkspace,
+  updateCollectionNoteType,
+} from "./note-type-service";
+import {
   type ActiveSessionInfo,
   type AdminListInvitationsResult,
   type AdminListUsersResult,
@@ -48,6 +53,7 @@ import {
   type CreateDeckRequest,
   type CreateInvitationInput,
   type CreateInvitationResult,
+  type CreateNoteTypeRequest,
   type CreateStandardNoteData,
   type CreateStandardNoteRequest,
   type DeleteMediaAssetRequest,
@@ -59,6 +65,7 @@ import {
   type MoveDeckRequest,
   type NoteDetailData,
   type NoteDuplicateCheckResult,
+  type NoteTypesWorkspaceData,
   type PurgeTrashItemsRequest,
   type RateStudyCardData,
   type RateStudyCardRequest,
@@ -87,6 +94,7 @@ import {
   type UndoStudyActionRequest,
   type UpdateCollectionPreferencesRequest,
   type UpdateNoteRequest,
+  type UpdateNoteTypeRequest,
   type UploadMediaAssetData,
   type UploadMediaAssetRequest,
 } from "./runtime-registry";
@@ -516,6 +524,46 @@ export function createInstanceRuntime(
         };
       }
       return restoreCollectionCard(state.database, userId, input);
+    },
+
+    getNoteTypesWorkspace(
+      userId: string,
+      now?: number,
+    ): CollectionQueryResult<NoteTypesWorkspaceData> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return getUserNoteTypesWorkspace(state.database, state.config, userId, now);
+    },
+
+    createNoteType(
+      userId: string,
+      input: CreateNoteTypeRequest,
+    ): CollectionMutationResult<{ readonly noteTypeId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return createCollectionNoteType(state.database, userId, input);
+    },
+
+    updateNoteType(
+      userId: string,
+      input: UpdateNoteTypeRequest,
+    ): CollectionMutationResult<{ readonly noteTypeId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return updateCollectionNoteType(state.database, userId, input);
     },
 
     deleteNoteType(

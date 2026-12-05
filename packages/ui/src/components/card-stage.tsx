@@ -11,6 +11,8 @@ import {
   type CardSandboxFrameMessage,
   type CardSandboxHostMessage,
   type CardSandboxThemeTokens,
+  DEFAULT_DARK_CARD_THEME_TOKENS,
+  DEFAULT_LIGHT_CARD_THEME_TOKENS,
   OPENSTUDY_CARD_THEME_TOKENS,
   validateExternalHref,
 } from "../lib/card-sandbox";
@@ -128,16 +130,29 @@ function readHostTheme(explicitTheme?: ResolvedTheme): {
   themeTokens: CardSandboxThemeTokens;
 } {
   if (typeof document === "undefined" || typeof window === "undefined") {
+    const resolved = explicitTheme ?? "light";
     return {
-      resolvedTheme: explicitTheme ?? "light",
-      themeTokens: {},
+      resolvedTheme: resolved,
+      themeTokens:
+        resolved === "dark" ? DEFAULT_DARK_CARD_THEME_TOKENS : DEFAULT_LIGHT_CARD_THEME_TOKENS,
     };
   }
 
   const root = document.documentElement;
-  const resolvedTheme: ResolvedTheme =
-    explicitTheme ??
-    (root.dataset.resolvedTheme === "dark" || root.classList.contains("dark") ? "dark" : "light");
+  const hostTheme: ResolvedTheme =
+    root.dataset.resolvedTheme === "dark" || root.classList.contains("dark") ? "dark" : "light";
+  const resolvedTheme: ResolvedTheme = explicitTheme ?? hostTheme;
+
+  // If the caller explicitly overrides Light/Dark opposite to the host document theme
+  // (e.g. Note Type Editor live preview toggle), apply the canonical palette for that theme
+  // instead of leaking the host document's opposite-mode CSS custom properties.
+  if (explicitTheme && explicitTheme !== hostTheme) {
+    return {
+      resolvedTheme,
+      themeTokens:
+        resolvedTheme === "dark" ? DEFAULT_DARK_CARD_THEME_TOKENS : DEFAULT_LIGHT_CARD_THEME_TOKENS,
+    };
+  }
 
   const computed = window.getComputedStyle(root);
   const tokens: Record<string, string> = {};

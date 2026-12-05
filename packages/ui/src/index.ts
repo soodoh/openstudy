@@ -56,6 +56,17 @@ export {
 } from "./components/deck-tree";
 export { DecksEmptyState, type DecksEmptyStateProps } from "./components/decks-empty-state";
 export {
+  type NoteTypeCreatePayload,
+  NoteTypeEditor,
+  type NoteTypeEditorDeckOption,
+  type NoteTypeEditorProps,
+  type NoteTypeEditorSampleNote,
+  type NoteTypeEditorUsageSummary,
+  type NoteTypeSaveResult,
+  type NoteTypeUpdatePayload,
+  type NoteTypeUploadMediaResult,
+} from "./components/note-type-editor";
+export {
   type NoteComposerDeckOption,
   type NoteComposerDuplicateResult,
   type NoteComposerSubmitPayload,
