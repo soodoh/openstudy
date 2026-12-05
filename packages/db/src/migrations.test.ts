@@ -16,7 +16,6 @@ import {
   MigrationError,
   migrateDatabase,
   openDatabase,
-  reviews,
   runOfflineMigration,
   SchemaCompatibilityError,
   SUPPORTED_SCHEMA_VERSION,
@@ -150,20 +149,12 @@ describe("@openstudy/db migrations & schema compatibility", () => {
       ensureUserCollectionSeeded(conn, "legacy-user", { now: 1000 });
       const prior = getCollectionByUserId(conn, "legacy-user");
       if (!prior) throw new Error("Expected legacy Collection");
-      conn.db
-        .insert(reviews)
-        .values({
-          id: "native-detached-review",
-          collectionId: prior.id,
-          reviewedAt: 1000,
-          studyDay: "1970-01-01",
-          kind: "review",
-          rating: 3,
-          durationMs: 200,
-          cardStateBefore: "review",
-          stateBeforeJson: JSON.stringify({ buriedSiblingIds: ["peer"], addedLeechTag: true }),
-        })
-        .run();
+      conn.sqlite.run(
+        `INSERT INTO reviews (id, collection_id, reviewed_at, study_day, kind, rating, duration_ms,
+           card_state_before, state_before_json) VALUES ('native-detached-review', ?, 1000,
+           '1970-01-01', 'review', 3, 200, 'review', ?)`,
+        [prior.id, JSON.stringify({ buriedSiblingIds: ["peer"], addedLeechTag: true })],
+      );
 
       expect(migrateDatabase(conn).appliedCount).toBe(SUPPORTED_SCHEMA_VERSION - 8);
       expect(getCollectionByUserId(conn, "legacy-user")).toEqual(prior);

@@ -7,7 +7,12 @@ import { and, eq } from "drizzle-orm";
 import { computeBulkReschedulePlanForCollection } from "../preset-queries";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, collections, deckPresets, decks, reviews } from "../schema";
-import { CommandExecutionError, type CommandHandlerMap, schedulingColumns } from "./shared";
+import {
+  CommandExecutionError,
+  type CommandHandlerMap,
+  captureReviewTransition,
+  schedulingColumns,
+} from "./shared";
 
 export const collectionPresetCommandHandlers: CommandHandlerMap<
   | "collection.update_preferences"
@@ -217,6 +222,7 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
           elapsedDays: change.elapsedDays,
           undoneAt: null,
           stateBeforeJson: JSON.stringify(stateBefore),
+          nativeTransition: captureReviewTransition("reschedule", change.nextScheduling),
         })
         .run();
 

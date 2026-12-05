@@ -20,6 +20,7 @@ import {
   parseImageOcclusionPayload,
   resolveDeckPath,
 } from "@openstudy/domain";
+import { normalizeFsrsWeights } from "@openstudy/scheduler";
 import { type AnkiArchiveContent, ankiFieldChecksum, writeAnkiArchive } from "./archive-writer";
 import type { AnkiNoteTypeBinding } from "./content-import";
 import {
@@ -28,7 +29,11 @@ import {
   encodeAnkiFilteredDeck,
 } from "./deck-export";
 import { allocateAnkiNames, ankiNameKey } from "./export-names";
-import type { AnkiExportOptions, AnkiExportReport } from "./export-report";
+import {
+  type AnkiExportOptions,
+  type AnkiExportReport,
+  includesAnkiExportScheduling,
+} from "./export-report";
 import { type ExportFinding, planAnkiExportMedia, type ReadExportMedia } from "./media-export";
 import { MAX_CLOZE_NUMBER } from "./native-image-occlusion";
 import {
@@ -38,17 +43,25 @@ import {
   ANKI_IO_FRONT,
   encodeNativeAnkiImageOcclusion,
 } from "./native-image-occlusion-export";
+import { type AnkiExportReview, encodeAnkiReviews } from "./review-export";
+import {
+  type AnkiExportClock,
+  createAnkiExportClock,
+  encodeAnkiCardSchedule,
+} from "./scheduling-export";
 import type { AnkiDeck, AnkiNotetype, AnkiNotetypeField, AnkiNotetypeKind } from "./types";
 
 export interface AnkiExportCollection {
   readonly timestampMs: number;
   readonly rolloverHour?: number;
+  readonly timezone?: string;
   readonly decks: readonly Deck[];
   readonly presets: readonly DeckPreset[];
   readonly filteredDecks: readonly FilteredDeck[];
   readonly noteTypes: readonly NoteType[];
   readonly notes: readonly Note[];
   readonly cards: readonly Card[];
+  readonly reviews?: readonly AnkiExportReview[];
   readonly noteTypeBindings?: ReadonlyMap<string, AnkiNoteTypeBinding>;
   readonly originalNoteGuids: ReadonlyMap<string, string>;
   readonly mediaAssets: readonly MediaAsset[];
@@ -311,6 +324,7 @@ function projectDecks(
   active: ReadonlyMap<string, Deck>,
   scope: ReadonlySet<string>,
   format: "apkg" | "colpkg",
+  clock: AnkiExportClock | null,
   finding: ExportFinding,
 ) {
   const ids = new Set(scope);
@@ -356,8 +370,13 @@ function projectDecks(
     if (!deck) continue;
     exportedPresets.add(deck.presetId);
     const { dailyLimits, todayDailyLimits, desiredRetention, examDeadline } = deck.overrides;
-    if (todayDailyLimits || dailyLimits?.studyDay)
-      finding("omission", "Today-only Deck limits were omitted from this content export.");
+    const datedLimits = todayDailyLimits ?? (dailyLimits?.studyDay ? dailyLimits : undefined);
+    const activeLimits =
+      clock && datedLimits?.studyDay === clock.studyDay ? datedLimits : undefined;
+    if (datedLimits && !activeLimits)
+      finding("omission", "Expired or excluded today-only Deck limits were omitted.");
+    const todayLimit = (limit: number | null | undefined) =>
+      clock && limit != null ? { limit, today: clock.studyDayIndex } : null;
     if (examDeadline) finding("omission", "Exam Deadlines were omitted.");
     const name = resolveDeckPath(id, mappedDecks);
     const originalPath = resolveDeckPath(id, active);
@@ -378,8 +397,8 @@ function projectDecks(
       markdownDescription: false,
       reviewLimit: dailyLimits?.studyDay ? null : (dailyLimits?.reviewsPerDay ?? null),
       newLimit: dailyLimits?.studyDay ? null : (dailyLimits?.newPerDay ?? null),
-      reviewLimitToday: null,
-      newLimitToday: null,
+      reviewLimitToday: todayLimit(activeLimits?.reviewsPerDay),
+      newLimitToday: todayLimit(activeLimits?.newPerDay),
       desiredRetention: desiredRetention ?? null,
     });
   }
@@ -388,7 +407,11 @@ function projectDecks(
   const deckConfigs = collection.presets
     .filter(({ id }) => format === "colpkg" || exportedPresets.has(id))
     .map((preset) => {
-      const { blob, issues } = encodeAnkiDeckPreset(preset.config);
+      const { blob, issues } = encodeAnkiDeckPreset(
+        clock
+          ? { ...preset.config, fsrsWeights: normalizeFsrsWeights(preset.config) }
+          : preset.config,
+      );
       for (const issue of issues) finding("degradation", issue);
       if (
         preset.config.newCardsIgnoreReviewLimit !== global.newCardsIgnoreReviewLimit ||
@@ -476,6 +499,14 @@ export function createAnkiExport(
   const scope = collectScope(activeDecks, options);
   if (!scope) throw new InvalidAnkiExportScope("Select at least one active Deck to export.");
   const full = options.scope.format === "colpkg";
+  const clock = includesAnkiExportScheduling(options)
+    ? createAnkiExportClock(
+        collection.timestampMs,
+        collection.timezone ?? "UTC",
+        collection.rolloverHour ?? 4,
+      )
+    : null;
+  const presetsById = byId(collection.presets);
   const activeNotes = byId(collection.notes.filter(({ trashedAt }) => trashedAt === null));
   const typesById = byId(collection.noteTypes);
   const scopedCards = new Map<string, Card[]>();
@@ -545,6 +576,7 @@ export function createAnkiExport(
     activeDecks,
     scope,
     options.scope.format,
+    clock,
     finding,
   );
   const noteId = ankiIds(activeNotes.keys(), "Note");
@@ -594,6 +626,7 @@ export function createAnkiExport(
   const ankiTypes = new Map(notetypes.map((type) => [type.id, type]));
   const notes: AnkiArchiveContent["notes"][number][] = [];
   const cards: AnkiArchiveContent["cards"][number][] = [];
+  const exportedCardIds = new Map<string, number>();
   for (const note of selectedNotes.toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
     const type = types.get(note.noteTypeId);
     const target = ankiTypes.get(typeId(note.noteTypeId));
@@ -652,13 +685,31 @@ export function createAnkiExport(
         continue;
       }
       emitted.add(card.generationKey);
+      const home = activeDecks.get(card.deckId);
+      const preset = (home && presetsById.get(home.presetId)?.config) ?? deckData.global;
+      const encoded =
+        clock &&
+        encodeAnkiCardSchedule(
+          card.scheduling,
+          clock,
+          preset,
+          home?.overrides.desiredRetention ?? preset.desiredRetention,
+          finding,
+        );
+      if (clock && !encoded)
+        finding(
+          "degradation",
+          "Cards with Scheduling State Anki cannot represent were exported as New.",
+        );
+      const wireCardId = cardId(card.id);
+      if (clock) exportedCardIds.set(card.id, wireCardId);
       cards.push({
-        id: cardId(card.id),
+        id: wireCardId,
         noteId: noteId(note.id),
         deckId: deckData.deckId(card.deckId),
         ordinal,
         modifiedSecs: Math.floor(card.updatedAt / 1000),
-        due: 0,
+        ...(encoded || { due: 0 }),
       });
       if (card.scheduling.filteredDeckId !== null)
         finding(
@@ -686,15 +737,28 @@ export function createAnkiExport(
       checksum: ankiFieldChecksum(stripHtmlToPlainText(fields[0] ?? "")),
     });
   }
-  // New positions are scoped, so they are allocated in a stable order independent of DB iteration.
+  // Preserve source positions; allocate any content-only positions in a stable order.
   cards.sort((a, b) => a.id - b.id);
+  let nextPos = 1;
+  for (const card of cards) {
+    if (!card.schedule) continue;
+    const position = card.schedule.cardType === 0 ? card.due : card.schedule.data?.originalPosition;
+    if (position !== null && position !== undefined) nextPos = Math.max(nextPos, position + 1);
+  }
+  const positionedCards = cards.map((card) => (card.schedule ? card : { ...card, due: nextPos++ }));
+  const revlogs = clock
+    ? encodeAnkiReviews(collection.reviews ?? [], exportedCardIds, clock.now, finding)
+    : [];
   const content: AnkiArchiveContent = {
+    revlogs,
     timestampMs: collection.timestampMs,
+    ...(clock && { creationTimestampSecs: clock.creationTimestampSecs }),
     config: {
       schedVer: 2,
       fsrs: true,
       rollover: collection.rolloverHour ?? 4,
-      nextPos: cards.length + 1,
+      ...clock?.config,
+      nextPos,
       curDeck: deckData.decks.find(({ kind }) => kind === "normal")?.id ?? 1,
       curModel: notetypes[0]?.id ?? 0,
       newCardsIgnoreReviewLimit: deckData.global.newCardsIgnoreReviewLimit,
@@ -704,7 +768,7 @@ export function createAnkiExport(
     deckConfigs: deckData.deckConfigs,
     notetypes,
     notes,
-    cards: cards.map((card, index) => ({ ...card, due: index + 1 })),
+    cards: positionedCards,
     media: media.entries,
   };
   return {
@@ -713,6 +777,7 @@ export function createAnkiExport(
       decks: deckData.decks.length,
       notes: notes.length,
       cards: cards.length,
+      reviews: revlogs.length,
       mediaAssets: media.entries.length,
       findings: [...findings.values()],
     } satisfies AnkiExportReport,

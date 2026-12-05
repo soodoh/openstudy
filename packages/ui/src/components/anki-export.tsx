@@ -1,7 +1,8 @@
-import type {
-  AnkiExportOptions,
-  AnkiExportReport,
-  AnkiExportScope,
+import {
+  type AnkiExportOptions,
+  type AnkiExportReport,
+  type AnkiExportScope,
+  defaultAnkiExportScheduling,
 } from "@openstudy/anki-interop/export-report";
 import { type FormEvent, useId, useState } from "react";
 import { Button } from "./button";
@@ -24,6 +25,8 @@ export function AnkiExport({ decks, initialDeckId, onPrepare }: AnkiExportProps)
   const [format, setFormat] = useState<AnkiExportScope["format"]>("apkg");
   const [deckIds, setDeckIds] = useState<readonly string[]>(initialDeckId ? [initialDeckId] : []);
   const [includeMedia, setIncludeMedia] = useState(true);
+  const [schedulingOverride, setSchedulingOverride] = useState<boolean>();
+  const includeScheduling = schedulingOverride ?? defaultAnkiExportScheduling(format);
   const [result, setResult] = useState<PreparedAnkiExport | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +46,7 @@ export function AnkiExport({ decks, initialDeckId, onPrepare }: AnkiExportProps)
     try {
       const scope: AnkiExportScope =
         format === "colpkg" ? { format } : { format, deckIds: selected.map(({ id }) => id) };
-      setResult(await onPrepare({ scope, includeMedia }));
+      setResult(await onPrepare({ scope, includeMedia, includeScheduling }));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not prepare the Anki export.");
     } finally {
@@ -68,7 +71,7 @@ export function AnkiExport({ decks, initialDeckId, onPrepare }: AnkiExportProps)
       <div>
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Export</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Create an Anki V3 archive of Deck content. This is not a full OpenStudy backup.
+          Create an Anki V3 archive. This is not a full OpenStudy backup.
         </p>
       </div>
       <form
@@ -84,6 +87,7 @@ export function AnkiExport({ decks, initialDeckId, onPrepare }: AnkiExportProps)
               value={format}
               onChange={(event) => {
                 setFormat(event.target.value === "colpkg" ? "colpkg" : "apkg");
+                setSchedulingOverride(undefined);
                 clearReport();
               }}
             >
@@ -118,6 +122,17 @@ export function AnkiExport({ decks, initialDeckId, onPrepare }: AnkiExportProps)
           <label className="flex min-h-11 items-center gap-2">
             <input
               type="checkbox"
+              checked={includeScheduling}
+              onChange={(event) => {
+                setSchedulingOverride(event.target.checked);
+                clearReport();
+              }}
+            />
+            Include Scheduling State and Reviews
+          </label>
+          <label className="flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
               checked={includeMedia}
               onChange={(event) => {
                 setIncludeMedia(event.target.checked);
@@ -144,11 +159,17 @@ export function AnkiExport({ decks, initialDeckId, onPrepare }: AnkiExportProps)
           <h2 className="text-lg font-semibold">Export report</h2>
           <p className="text-sm">
             Decks: {result.report.decks} · Notes: {result.report.notes} · Cards:{" "}
-            {result.report.cards} · Media Assets: {result.report.mediaAssets}
+            {result.report.cards} · Reviews: {result.report.reviews} · Media Assets:{" "}
+            {result.report.mediaAssets}
           </p>
           <p className="text-sm">
-            Cards are exported as New. Scheduling State, Reviews, Exam Deadlines, Attempts, Trash,
-            Orphaned Cards, and Anki flags and marked tags are not included.
+            {includeScheduling
+              ? "Only supported Scheduling State and Reviews attached to exported Cards are included. Undone Reviews are not included."
+              : "Cards are exported as New; Scheduling State and Reviews are not included."}
+          </p>
+          <p className="text-sm">
+            Exam Deadlines, Attempts, Trash, Orphaned Cards, and Anki flags and marked tags are not
+            included.
           </p>
           <p className="text-sm font-medium">
             Retained Card Template code is no longer subject to OpenStudy&apos;s iframe sandbox when

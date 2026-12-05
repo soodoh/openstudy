@@ -5,6 +5,8 @@ import {
   type AnkiImportedReview,
   type AnkiScheduleContext,
   type AnkiSourceReview,
+  type AnkiSourceReviewEvidence,
+  captureAnkiSourceReviewEvidence,
   groupAnkiSourceReviews,
   mapAnkiReviewHistory,
   type resolveAnkiScheduleClock,
@@ -29,6 +31,7 @@ export interface PlannedAnkiReview {
   readonly identityKey: string | null;
   readonly eventKey: string;
   readonly eventHash: string;
+  readonly eventEvidence: AnkiSourceReviewEvidence;
 }
 
 type SavedSourceEvent = Pick<typeof ankiReviewProvenance.$inferSelect, "reviewId" | "eventHash"> & {
@@ -74,6 +77,7 @@ export function createAnkiReviewPlanner(
         return {
           review,
           eventHash,
+          eventEvidence: captureAnkiSourceReviewEvidence(row),
           identityKey:
             source.cardKey === null ? null : JSON.stringify(["card", source.cardKey, row.id]),
           eventKey: JSON.stringify(["event", row.cardId, row.id, eventHash]),
@@ -235,7 +239,7 @@ export function persistAnkiReviews(
   collectionId: string,
   planned: readonly PlannedAnkiReview[],
 ) {
-  for (const { id, cardId, review, identityKey, eventKey, eventHash } of planned) {
+  for (const { id, cardId, review, identityKey, eventKey, eventHash, eventEvidence } of planned) {
     connection.db
       .insert(reviews)
       .values({ ...review, id, collectionId, cardId })
@@ -244,7 +248,7 @@ export function persistAnkiReviews(
     if (identityKey !== null)
       connection.db
         .insert(ankiReviewProvenance)
-        .values({ ...source, sourceKey: identityKey })
+        .values({ ...source, sourceKey: identityKey, eventEvidence })
         .run();
     connection.db
       .insert(ankiReviewProvenance)

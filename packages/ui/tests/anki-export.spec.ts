@@ -6,6 +6,8 @@ test("reviews export omissions and the template sandbox disclaimer before enabli
 }) => {
   const component = await mount("components/anki-export/InteractiveExport");
   await expect(component.getByLabel("Include Media Assets")).toBeChecked();
+  const scheduling = component.getByLabel("Include Scheduling State and Reviews");
+  await expect(scheduling).not.toBeChecked();
   await expect(component.getByRole("button", { name: "Review export" })).toBeDisabled();
   await component.getByLabel("Parent::Child").check();
   await component.getByLabel("Include Media Assets").uncheck();
@@ -22,4 +24,9 @@ test("reviews export omissions and the template sandbox disclaimer before enabli
   await component.getByLabel("Archive format").selectOption("colpkg");
   await expect(component.getByRole("heading", { name: "Export report" })).toHaveCount(0);
   await expect(component.getByLabel("Parent::Child")).toHaveCount(0);
+  await expect(scheduling).toBeChecked();
+  await component.getByRole("button", { name: "Review export" }).click();
+  await expect(component.getByText(/Reviews: 2/)).toBeVisible();
+  await scheduling.uncheck();
+  await expect(component.getByRole("heading", { name: "Export report" })).toHaveCount(0);
 });
