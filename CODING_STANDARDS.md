@@ -1,6 +1,6 @@
 # Coding Standards
 
-Judgement-call review rules for OpenStudy. Read during `/code-review`; mechanical checks (imports, licenses, Nitro bundle isolation, scheduler determinism, `setResponseStatus` loader narrowing, unambiguous `GLOSSARY.md` _Avoid_ compounds, formatting) live in `biome.json` and `tooling/config/src/workspace-boundaries.ts`.
+Judgement-call review rules for OpenStudy. Read during `/code-review`; mechanical checks (imports, licenses, Nitro bundle isolation, scheduler determinism, `setResponseStatus` loader narrowing, unambiguous `GLOSSARY.md` _Avoid_ compounds, `<= 1,000`-line UI component ceiling, formatting) live in `biome.json` and `tooling/config/src/workspace-boundaries.ts`.
 
 ## Command-seam invariant ownership
 
@@ -9,6 +9,7 @@ Every **Collection** write invariant belongs inside `@openstudy/db` (`executeCol
 - Sanitize Rich Text **Note** fields (`sanitizeNoteFields`), validate **Card** generation against `@openstudy/card-runtime`, and recompute normalized sort fields inside command execution so direct callers, offline sync (M7), and public REST (M8) cannot bypass invariants.
 - Pass `baseRevision` on stateful mutations (study ratings, bury/suspend, undo, edits) and verify cross-entity ownership (e.g. `attempts.cardId === cardId` alongside `collectionId`).
 - Guard eligibility before mutating (reject rating trashed, suspended, currently buried, or mismatched **Filtered Deck** **Cards**).
+- Whenever adding a new `ReviewKind` or logging `rating: null` **Reviews** (`manual`, `rescheduled`), audit every `reviews`-reading query (`rated:<N>`, bulk `replay_history`, analytics/True Retention) so null-rating rows and `Reset / Forget` (`cardStateBefore === "new"`) boundaries are handled explicitly.
 - When adding M3+ write invariants (**Media Asset** write-before-publish, **Orphaned Card** moves to **Trash**, **Trash** media pinning), enforce them inside the command transaction rather than relying on caller pre-checks alone.
 
 ## Glossary vocabulary
@@ -27,15 +28,16 @@ Before adding a helper in a route, service, or DB query module, check and reuse 
 - Command-error HTTP status, mutation failures, JSON payloads & request parsing: `apps/web/src/server/route-helpers.ts` (`mapCommandErrorToHttpStatus`, `mapCommandFailure`, `commandErrorResponse`, `parseOptionalBaseRevision`, `parseStringArray`)
 - Loader HTTP `>= 400` status narrowing: `apps/web/src/lib/http-error.ts` (`getHttpErrorStatus`)
 - Client operation IDs & Note Editor API helpers: `apps/web/src/lib/operation-id.ts` (`createOperationId`), `apps/web/src/lib/note-editor-client.ts`
-- DB row hydration, JSON parsing & command helpers: `packages/db/src/row-mappers.ts`, `packages/db/src/commands/shared.ts` (`resolveSortFieldNormalized`, `nextNewCardPosition`, `loadActiveDeckSet`, `resolveFallbackActiveDeckId`)
+- DB row hydration, JSON parsing & command helpers: `packages/db/src/row-mappers.ts`, `packages/db/src/commands/shared.ts` (`resolveSortFieldNormalized`, `nextNewCardPosition`, `loadActiveDeckSet`, `resolveFallbackActiveDeckId`, `collectDeckSubtreeIds`)
+- Shared structured search engine & Collection search query: `@openstudy/domain` (`parseSearchQuery`, `evaluateSearchQuery`, `serializeFilterChips`) and `packages/db/src/browser-queries.ts` (`evaluateCollectionSearchCardIds`)
 - Domain labels, constants & Media Asset / IO validators: `@openstudy/domain` (`RATING_LABELS`, `normalizeMediaFilename`, `normalizeMediaMimeType`, `isValidMediaAssetIdentifier`, `parseImageOcclusionPayload`)
 - Canonical `openstudy-media://` extraction/rewriting, HTML/Mustache parsing & synchronous card generation: `@openstudy/card-runtime` (`extractMediaAssetIds*`, `rewriteMediaAssetUris`, `rewriteAudioCues`, `findHtmlTagEnd`, `parseHtmlTagAttributes`, `parseTagExpression`, `listCardsSync`, `resolveCardTemplateName`, `containsMathJax`)
 - Collection-owned Media Asset capability signing (returns `{ urls, mimeTypes, expiresAt }` — reuse `mimeTypes` instead of re-querying DB): `apps/web/src/server/media-service.ts` (`signOwnedMediaAssets`)
-- Unified Note Editor field-editor plug-in seam: `@openstudy/ui` (`NoteEditor` `customFieldEditors`)
+- Shared UI chrome, shortcuts, focus trapping, Card scheduling info & Note Editor plug-ins: `@openstudy/ui` (`ShortcutProvider`, `useShortcutScope`, `useFocusTrap`, `CardSchedulingInfoPanel`, `NoteEditor` `customFieldEditors`)
 - Binary PNG/TTF/WAV/WebM browser test fixtures: `@openstudy/config/test-media-fixtures` (`createTestPngBytes`, `createTestTrueTypeFontBytes`, `createTestWavBytes`, `createTestWebmVideoBytes`)
 
 ## Module cohesion
 
-- Keep `apps/web/src/server/*-fns.ts` and `apps/web/src/server/*-service.ts` split by domain concern (`auth-fns.ts` vs `collection-fns.ts`; `collection-service.ts`, `note-type-service.ts`, `trash-service.ts`, `media-service.ts`, `study-service.ts`) rather than piling unrelated handlers into one service or bridge file.
+- Keep `apps/web/src/server/*-fns.ts` and `apps/web/src/server/*-service.ts` split by domain concern (`auth-fns.ts` vs `collection-fns.ts`; `collection-service.ts`, `deck-preset-service.ts`, `browser-service.ts`, `browser-bulk-service.ts`, `filtered-deck-service.ts`, `note-type-service.ts`, `trash-service.ts`, `media-service.ts`, `study-service.ts`) rather than piling unrelated handlers into one service or bridge file. Keep `apps/web/src/server/runtime-types/*.ts` split by domain and re-exported through `apps/web/src/server/runtime-registry.ts`.
 - Keep Collection commands (`packages/db/src/commands/*.ts` via `CommandHandlerMap`), domain validation (`packages/domain/src/validation/*.ts` via `CommandValidatorMap`), and the web study service (`apps/web/src/server/study/*.ts` behind `study-service.ts`) split by aggregate/concern. Add new commands to their aggregate handler/validator map rather than introducing central `switch` cascades or growing thin facade files.
-- Keep complex multi-panel UI views and editors in `packages/ui/src/components/` split into focused subcomponents and pure state helpers (`packages/ui/src/lib/*.ts`) rather than growing 1,000+ line single-file components.
+- Keep complex multi-panel UI views and editors in `packages/ui/src/components/` split into focused subcomponents and pure state helpers (`packages/ui/src/lib/*.ts`) rather than growing 1,000+ line single-file components (enforced via `workspace-boundaries.ts`).

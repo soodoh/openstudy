@@ -431,6 +431,34 @@ describe("checkWorkspaceBoundaries", () => {
     expect(violations.some((v) => v.file.includes("anki-interop"))).toBe(false);
   });
 
+  test("enforces the 1,000-line cohesion ceiling on production UI components while exempting stories and tests", async () => {
+    const oversized = Array.from({ length: 1_005 }, (_, i) => `export const line${i} = ${i};`).join(
+      "\n",
+    );
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["packages/*"],
+      }),
+      "packages/ui/package.json": JSON.stringify({
+        name: "@openstudy/ui",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "packages/ui/src/components/giant-panel.tsx": oversized,
+      "packages/ui/src/components/giant-panel.story.tsx": oversized,
+      "packages/ui/src/components/small-panel.tsx":
+        "export function SmallPanel() { return null; }\n",
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]?.file).toBe("packages/ui/src/components/giant-panel.tsx");
+    expect(violations[0]?.reason).toContain("1000-line cohesion ceiling");
+  });
+
   test("enforces all workspace dependency-direction and license invariants on the OpenStudy repo", async () => {
     const repoRoot = resolve(import.meta.dir, "../../..");
     const violations = await checkWorkspaceBoundaries(repoRoot);

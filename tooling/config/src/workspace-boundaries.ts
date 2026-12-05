@@ -63,6 +63,18 @@ const FORBIDDEN_GLOSSARY_PATTERNS: ReadonlyArray<{ pattern: RegExp; preferred: s
   { pattern: /\b\w*(?:problem|stuck)_?card\w*\b/i, preferred: "Leech" },
 ];
 
+const UI_COMPONENT_MAX_LINES = 1_000;
+/**
+ * Ratcheted ceilings for pre-existing M3/M4 UI components already over 1,000 lines.
+ * Lower or remove entries as each file is split into focused subcomponents.
+ */
+const LEGACY_UI_COMPONENT_LINE_CEILINGS: Readonly<Record<string, number>> = {
+  "src/components/note-type-editor.tsx": 1_860,
+  "src/components/image-occlusion-field-editor.tsx": 1_760,
+  "src/components/note-editor.tsx": 1_290,
+  "src/components/deck-tree.tsx": 1_170,
+};
+
 const FORBIDDEN_PURE_ALL_DEPS = new Set([
   "@openstudy/db",
   "@openstudy/ui",
@@ -504,6 +516,38 @@ async function checkGlossaryAvoidTerms(
   }
 }
 
+async function checkUiComponentLineLimits(
+  repoRoot: string,
+  pkgDir: string,
+  pkg: PackageJson,
+  violations: BoundaryViolation[],
+): Promise<void> {
+  const packageName = pkg.name ?? relative(repoRoot, pkgDir);
+  const componentGlob = new Bun.Glob("src/components/**/*.tsx");
+
+  for await (const match of componentGlob.scan({ cwd: pkgDir })) {
+    if (
+      match.endsWith(".story.tsx") ||
+      match.endsWith(".test.tsx") ||
+      match.endsWith(".spec.tsx")
+    ) {
+      continue;
+    }
+    const normalizedRel = match.replaceAll("\\", "/");
+    const fullPath = join(pkgDir, match);
+    const source = await Bun.file(fullPath).text();
+    const lineCount = source === "" ? 0 : source.split(/\r?\n/).length;
+    const ceiling = LEGACY_UI_COMPONENT_LINE_CEILINGS[normalizedRel] ?? UI_COMPONENT_MAX_LINES;
+    if (lineCount > ceiling) {
+      violations.push({
+        packageName,
+        file: relative(repoRoot, fullPath),
+        reason: `UI component has ${lineCount} lines, exceeding the ${ceiling}-line cohesion ceiling (CODING_STANDARDS.md — extract focused subcomponents or pure helpers under src/lib/)`,
+      });
+    }
+  }
+}
+
 async function checkLandingApp(
   repoRoot: string,
   pkgDir: string,
@@ -770,6 +814,10 @@ export async function checkWorkspaceBoundaries(repoRoot: string): Promise<Bounda
 
       if (pkg.name && GLOSSARY_CHECKED_PACKAGES.has(pkg.name)) {
         await checkGlossaryAvoidTerms(repoRoot, pkgDir, pkg, violations);
+      }
+
+      if (pkg.name === "@openstudy/ui") {
+        await checkUiComponentLineLimits(repoRoot, pkgDir, pkg, violations);
       }
 
       if (pkg.name === "@openstudy/landing") {

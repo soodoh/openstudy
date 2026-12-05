@@ -141,6 +141,9 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await frame.locator("#card-answer").press("g");
     await frame.locator("#card-answer").press("d");
     await expect(component.getByTestId("story-active-path")).toHaveText("/app");
+    // Wait for DeckTree to mount and host document focus to settle after iframe unmount
+    await expect(component.getByTestId("deck-row-deck-bio")).toBeVisible();
+    await component.locator("#decks-heading").click();
 
     // On Decks screen: J/K/↑/↓ navigate rows, X selects, / focuses filter, single keys suppressed in input, Enter opens
     await page.keyboard.press("j");
