@@ -1,4 +1,8 @@
-import { OPENSTUDY_MEDIA_SCHEME, rewriteMediaAssetUris } from "@openstudy/card-runtime";
+import {
+  containsMathJax,
+  OPENSTUDY_MEDIA_SCHEME,
+  rewriteMediaAssetUris,
+} from "@openstudy/card-runtime";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   buildCardSandboxCsp,
@@ -10,6 +14,7 @@ import {
   OPENSTUDY_CARD_THEME_TOKENS,
   validateExternalHref,
 } from "../lib/card-sandbox";
+import { loadMathJaxBundleBlob } from "../lib/mathjax";
 import type { ResolvedTheme } from "../lib/theme";
 import { cn } from "../lib/utils";
 
@@ -79,6 +84,10 @@ export interface CardStageProps {
    * in-place over `MessageChannel` without remounting the iframe.
    */
   readonly mediaUrls?: Readonly<Record<string, string>>;
+  /**
+   * Optional override URL for the self-hosted MathJax static bundle (defaults to `/mathjax/tex-svg-full.js`).
+   */
+  readonly mathJaxAssetUrl?: string;
   /**
    * Automatically focus `[data-openstudy-type-input]` when Front mounts.
    */
@@ -186,6 +195,7 @@ function CardStageFrame({
   resolvedTheme: explicitTheme,
   allowedMediaOrigin,
   mediaUrls,
+  mathJaxAssetUrl,
   autoFocusTypeInput = false,
   minHeight = 140,
   maxHeight,
@@ -271,10 +281,11 @@ function CardStageFrame({
     onPlayAudio,
   };
 
-  // Track last sent front/back payloads and active media URLs to avoid duplicate posts.
+  // Track last sent front/back payloads, active media URLs, and whether MathJax Blob was sent to this iframe.
   const lastSentFrontRef = useRef<{ html: string; css: string } | null>(null);
   const lastSentBackRef = useRef<{ html: string; css: string } | null>(null);
   const lastSentMediaUrlsRef = useRef<Record<string, string>>({});
+  const mathJaxSentRef = useRef(false);
 
   // Establish nonce-checked MessageChannel handshake once per Card mount.
   useEffect(() => {
@@ -354,13 +365,15 @@ function CardStageFrame({
 
       const props = latestPropsRef.current;
       const hostTheme = readHostTheme(props.explicitTheme);
+      const rewrittenFrontHtml = rewriteWithMediaUrls(props.frontHtml, props.mediaUrls);
       const initialMessage: CardSandboxHostMessage = {
         type: "renderFront",
-        html: rewriteWithMediaUrls(props.frontHtml, props.mediaUrls),
+        html: rewrittenFrontHtml,
         css: rewriteWithMediaUrls(props.css, props.mediaUrls),
         resolvedTheme: hostTheme.resolvedTheme,
         themeTokens: hostTheme.themeTokens,
         autoFocusTypeInput: props.autoFocusTypeInput,
+        hasMath: containsMathJax(rewrittenFrontHtml),
       };
       lastSentFrontRef.current = { html: props.frontHtml, css: props.css };
       lastSentMediaUrlsRef.current = { ...(props.mediaUrls ?? {}) };
@@ -379,6 +392,12 @@ function CardStageFrame({
       closed = true;
       window.removeEventListener("message", handleWindowMessage);
       if (portRef.current) {
+        try {
+          const cleanupMsg: CardSandboxHostMessage = { type: "cleanup" };
+          portRef.current.postMessage(cleanupMsg);
+        } catch {
+          // Ignore if port is already closed
+        }
         portRef.current.onmessage = null;
         portRef.current.close();
         portRef.current = null;
@@ -403,10 +422,12 @@ function CardStageFrame({
         ) {
           lastSentBackRef.current = { html: backHtml, css: effectiveCss };
           const latestMediaUrls = latestPropsRef.current.mediaUrls;
+          const rewrittenBackHtml = rewriteWithMediaUrls(backHtml, latestMediaUrls);
           const msg: CardSandboxHostMessage = {
             type: "revealBack",
-            html: rewriteWithMediaUrls(backHtml, latestMediaUrls),
+            html: rewrittenBackHtml,
             css: rewriteWithMediaUrls(effectiveCss, latestMediaUrls),
+            hasMath: containsMathJax(rewrittenBackHtml),
           };
           if (latestMediaUrls) {
             lastSentMediaUrlsRef.current = {
@@ -432,13 +453,15 @@ function CardStageFrame({
       lastSentFrontRef.current = { html: frontHtml, css };
       const latestMediaUrls = latestPropsRef.current.mediaUrls;
       const hostTheme = readHostTheme(explicitTheme);
+      const rewrittenFrontHtml = rewriteWithMediaUrls(frontHtml, latestMediaUrls);
       const msg: CardSandboxHostMessage = {
         type: "renderFront",
-        html: rewriteWithMediaUrls(frontHtml, latestMediaUrls),
+        html: rewrittenFrontHtml,
         css: rewriteWithMediaUrls(css, latestMediaUrls),
         resolvedTheme: hostTheme.resolvedTheme,
         themeTokens: hostTheme.themeTokens,
         autoFocusTypeInput,
+        hasMath: containsMathJax(rewrittenFrontHtml),
       };
       if (latestMediaUrls) {
         lastSentMediaUrlsRef.current = {
@@ -449,6 +472,43 @@ function CardStageFrame({
       port.postMessage(msg);
     }
   }, [portReady, side, frontHtml, backHtml, css, backCss, explicitTheme, autoFocusTypeInput]);
+
+  // Lazily fetch & transfer bundled MathJax as a Blob over MessageChannel ONLY when the active
+  // card face contains MathJax delimiters/environments (ADR-0010).
+  const activeFaceHasMath = useMemo(() => {
+    if (side === "back") {
+      return typeof backHtml === "string" && containsMathJax(backHtml);
+    }
+    return containsMathJax(frontHtml);
+  }, [side, frontHtml, backHtml]);
+
+  useEffect(() => {
+    const port = portRef.current;
+    if (!portReady || !port || !activeFaceHasMath || mathJaxSentRef.current) {
+      return;
+    }
+
+    let cancelled = false;
+    void loadMathJaxBundleBlob({ assetUrl: mathJaxAssetUrl })
+      .then((bundle) => {
+        if (cancelled || mathJaxSentRef.current || !portRef.current) {
+          return;
+        }
+        mathJaxSentRef.current = true;
+        const msg: CardSandboxHostMessage = {
+          type: "loadMathJax",
+          bundle,
+        };
+        portRef.current.postMessage(msg);
+      })
+      .catch(() => {
+        // Leave mathJaxSentRef false so a later retry or card update can recover.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [portReady, activeFaceHasMath, mathJaxAssetUrl]);
 
   // Refresh expiring signed capability URLs in-place inside the iframe without remounting or losing JS state.
   useEffect(() => {

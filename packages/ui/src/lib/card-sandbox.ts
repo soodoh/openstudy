@@ -112,11 +112,13 @@ export type CardSandboxHostMessage =
       readonly resolvedTheme: ResolvedTheme;
       readonly themeTokens: CardSandboxThemeTokens;
       readonly autoFocusTypeInput: boolean;
+      readonly hasMath?: boolean;
     }
   | {
       readonly type: "revealBack";
       readonly html: string;
       readonly css?: string;
+      readonly hasMath?: boolean;
     }
   | {
       readonly type: "updateTheme";
@@ -129,6 +131,13 @@ export type CardSandboxHostMessage =
     }
   | {
       readonly type: "focusTypeInput";
+    }
+  | {
+      readonly type: "loadMathJax";
+      readonly bundle: Blob;
+    }
+  | {
+      readonly type: "cleanup";
     };
 
 export type CardSandboxFrameMessage =
@@ -343,6 +352,56 @@ button.hint:focus-visible {
   outline: 2px solid var(--ring, #3b82f6);
   outline-offset: 2px;
 }
+mjx-container {
+  color: inherit;
+}
+mjx-container[jax="SVG"][display="true"] {
+  display: block;
+  overflow-x: auto;
+  overflow-y: hidden;
+  margin: 0.75em 0;
+}
+mjx-container[jax="SVG"] > svg {
+  color: inherit;
+}
+button.openstudy-audio-replay {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  min-height: 36px;
+  margin: 4px 3px;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--border, #d1d5db);
+  background-color: var(--secondary, #f3f4f6);
+  color: var(--secondary-foreground, inherit);
+  font: inherit;
+  font-size: 0.85em;
+  font-weight: 500;
+  line-height: 1.2;
+  vertical-align: middle;
+}
+button.openstudy-audio-replay:hover {
+  background-color: var(--accent, #e5e7eb);
+  color: var(--accent-foreground, inherit);
+}
+button.openstudy-audio-replay:focus-visible {
+  outline: 2px solid var(--ring, #3b82f6);
+  outline-offset: 2px;
+}
+.openstudy-audio-replay-icon {
+  font-size: 0.8em;
+  line-height: 1;
+}
+video.openstudy-inline-video {
+  display: block;
+  margin: 12px auto;
+  max-width: 100%;
+  max-height: 420px;
+  border-radius: var(--radius, 8px);
+  background-color: #000000;
+}
 `;
 
 /**
@@ -404,6 +463,159 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   var lastReportedHeight = -1;
   var qaEl = document.getElementById("qa");
   var templateStyleEl = document.getElementById("openstudy-template-css");
+  var activeSide = "front";
+  var renderGeneration = 0;
+  var mintedBlobUrls = [];
+  var mathJaxState = "idle";
+  var pendingMathTypeset = false;
+  var mathTypesetQueue = Promise.resolve();
+
+  function revokeAllBlobUrls() {
+    while (mintedBlobUrls.length > 0) {
+      var url = mintedBlobUrls.pop();
+      if (url && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+        try {
+          URL.revokeObjectURL(url);
+        } catch (_) {
+          // Ignore revocation errors during teardown
+        }
+      }
+    }
+  }
+
+  window.addEventListener("pagehide", revokeAllBlobUrls);
+  window.addEventListener("unload", revokeAllBlobUrls);
+
+  function scheduleMathTypeset() {
+    if (!qaEl || mathJaxState !== "ready") {
+      return;
+    }
+    var targetGeneration = renderGeneration;
+    pendingMathTypeset = false;
+    mathTypesetQueue = mathTypesetQueue
+      .then(function () {
+        if (targetGeneration !== renderGeneration) {
+          return;
+        }
+        var mjx = window.MathJax;
+        if (!mjx || typeof mjx.typesetPromise !== "function") {
+          return;
+        }
+        return mjx.typesetPromise([qaEl]);
+      })
+      .then(function () {
+        if (targetGeneration !== renderGeneration) {
+          return;
+        }
+        document.documentElement.dataset.openstudyMathjax = "ready";
+        reportHeight(false);
+        requestAnimationFrame(function () {
+          if (targetGeneration !== renderGeneration) {
+            return;
+          }
+          if (activeSide === "back") {
+            scrollToAnswerAnchor();
+          }
+          reportHeight(false);
+        });
+      })
+      .catch(function () {
+        if (targetGeneration === renderGeneration) {
+          document.documentElement.dataset.openstudyMathjax = "error";
+        }
+      });
+  }
+
+  function loadMathJaxBundle(bundle) {
+    if (mathJaxState === "loading" || mathJaxState === "ready") {
+      if (mathJaxState === "ready" && pendingMathTypeset) {
+        scheduleMathTypeset();
+      }
+      return;
+    }
+    if (!bundle || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+      mathJaxState = "error";
+      document.documentElement.dataset.openstudyMathjax = "error";
+      return;
+    }
+
+    mathJaxState = "loading";
+    document.documentElement.dataset.openstudyMathjax = "loading";
+
+    // Strictly enable only Anki-standard \\(...\\) and \\[...\\] delimiters (disable $ and $$),
+    // disable menu/a11y dynamic CDN fetches, and render self-contained SVGs inheriting currentColor.
+    window.MathJax = {
+      loader: {
+        load: []
+      },
+      tex: {
+        inlineMath: [["\\\\(", "\\\\)"]],
+        displayMath: [["\\\\[", "\\\\]"]],
+        processEscapes: false,
+        processEnvironments: true
+      },
+      svg: {
+        fontCache: "local"
+      },
+      options: {
+        enableMenu: false,
+        renderActions: {
+          addMenu: []
+        },
+        menuOptions: {
+          settings: {
+            assistiveMml: false,
+            explorer: false
+          }
+        },
+        skipHtmlTags: [
+          "script",
+          "noscript",
+          "style",
+          "textarea",
+          "pre",
+          "code",
+          "annotation",
+          "annotation-xml"
+        ]
+      },
+      startup: {
+        typeset: false
+      }
+    };
+
+    var blobUrl = URL.createObjectURL(bundle);
+    mintedBlobUrls.push(blobUrl);
+
+    var script = document.createElement("script");
+    script.src = blobUrl;
+    script.async = false;
+    script.setAttribute("data-openstudy-mathjax", "true");
+    script.onload = function () {
+      var startupPromise =
+        window.MathJax && window.MathJax.startup && window.MathJax.startup.promise
+          ? window.MathJax.startup.promise
+          : Promise.resolve();
+      Promise.resolve(startupPromise)
+        .then(function () {
+          mathJaxState = "ready";
+          if (pendingMathTypeset) {
+            scheduleMathTypeset();
+          } else {
+            document.documentElement.dataset.openstudyMathjax = "ready";
+          }
+        })
+        .catch(function () {
+          mathJaxState = "error";
+          document.documentElement.dataset.openstudyMathjax = "error";
+        });
+    };
+    script.onerror = function () {
+      mathJaxState = "error";
+      document.documentElement.dataset.openstudyMathjax = "error";
+    };
+    (document.head || document.documentElement).appendChild(script);
+  }
 
   function measureHeight() {
     var bodyRect = document.body ? document.body.getBoundingClientRect().height : 0;
@@ -460,13 +672,34 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
   }
 
-  function renderHtml(html, css) {
+  function renderHtml(html, css, hasMath) {
+    renderGeneration += 1;
+    if (
+      mathJaxState === "ready" &&
+      qaEl &&
+      window.MathJax &&
+      typeof window.MathJax.typesetClear === "function"
+    ) {
+      try {
+        window.MathJax.typesetClear([qaEl]);
+      } catch (_) {
+        // Ignore clear errors before DOM replacement
+      }
+    }
     if (typeof css === "string" && templateStyleEl) {
       templateStyleEl.textContent = css;
     }
     if (!qaEl) return;
     qaEl.innerHTML = typeof html === "string" ? html : "";
     executeInlineScripts(qaEl);
+    if (hasMath) {
+      pendingMathTypeset = true;
+      if (mathJaxState === "ready") {
+        scheduleMathTypeset();
+      }
+    } else {
+      pendingMathTypeset = false;
+    }
   }
 
   function applyMediaUrlReplacements(replacements) {
@@ -551,7 +784,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   }
 
   var SINGLE_KEY_SHORTCUTS = new Set([
-    " ", "Enter", "1", "2", "3", "4", "r", "R", "e", "E", "i", "I", "-", "=", "@", "!"
+    " ", "Enter", "1", "2", "3", "4", "p", "P", "r", "R", "e", "E", "i", "I", "-", "=", "@", "!"
   ]);
 
   document.addEventListener("click", function (event) {
@@ -654,8 +887,9 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     if (!msg || typeof msg !== "object") return;
 
     if (msg.type === "renderFront") {
+      activeSide = "front";
       applyTheme(msg.resolvedTheme, msg.themeTokens);
-      renderHtml(msg.html, msg.css);
+      renderHtml(msg.html, msg.css, Boolean(msg.hasMath));
       if (msg.autoFocusTypeInput) {
         focusTypeInput();
       }
@@ -664,7 +898,8 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       port.postMessage({ type: "mounted", side: "front", height: frontHeight });
       requestAnimationFrame(function () { reportHeight(false); });
     } else if (msg.type === "revealBack") {
-      renderHtml(msg.html, msg.css);
+      activeSide = "back";
+      renderHtml(msg.html, msg.css, Boolean(msg.hasMath));
       var backHeight = measureHeight();
       lastReportedHeight = backHeight;
       var anchorInfo = scrollToAnswerAnchor();
@@ -678,6 +913,10 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
         scrollToAnswerAnchor();
         reportHeight(false);
       });
+    } else if (msg.type === "loadMathJax") {
+      loadMathJaxBundle(msg.bundle);
+    } else if (msg.type === "cleanup") {
+      revokeAllBlobUrls();
     } else if (msg.type === "updateTheme") {
       applyTheme(msg.resolvedTheme, msg.themeTokens);
       reportHeight(false);

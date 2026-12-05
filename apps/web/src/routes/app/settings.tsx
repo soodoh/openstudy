@@ -1,5 +1,10 @@
 import { type CleanupPreferences, DEFAULT_CLEANUP_PREFERENCES } from "@openstudy/domain";
-import { CleanupSettingsCard, ThemeSwitcher, useTheme } from "@openstudy/ui";
+import {
+  BluetoothKeepAwakeSwitch,
+  CleanupSettingsCard,
+  ThemeSwitcher,
+  useTheme,
+} from "@openstudy/ui";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import { useCollection } from "../../components/collection-context";
@@ -71,8 +76,8 @@ function SettingsPage() {
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Settings</h1>
         <p className="text-sm text-muted-foreground">
-          Manage your appearance, scheduled Trash and Media Asset cleanup preferences, and OpenStudy
-          User identity.
+          Manage your appearance, study audio, scheduled Trash and Media Asset cleanup preferences,
+          and OpenStudy User identity.
         </p>
       </header>
 
@@ -103,6 +108,18 @@ function SettingsPage() {
         errorMessage={cleanupError}
         onSave={handleSaveCleanup}
       />
+
+      <section
+        aria-labelledby="audio-heading"
+        className="space-y-4 rounded-xl border border-border bg-card p-6"
+      >
+        <div className="space-y-1">
+          <h2 id="audio-heading" className="text-base font-semibold text-card-foreground">
+            Study audio
+          </h2>
+        </div>
+        <BluetoothKeepAwakeSwitch />
+      </section>
 
       <section
         aria-labelledby="identity-heading"

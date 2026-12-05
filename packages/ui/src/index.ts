@@ -17,6 +17,16 @@ export {
   type AppShellProps,
   type AppShellUser,
 } from "./components/app-shell";
+export {
+  type AudioPlaybackStatus,
+  AudioPlayerDock,
+  type AudioPlayerDockHandle,
+  type AudioPlayerDockProps,
+} from "./components/audio-player-dock";
+export {
+  BluetoothKeepAwakeSwitch,
+  type BluetoothKeepAwakeSwitchProps,
+} from "./components/bluetooth-keep-awake-switch";
 export { Button, type ButtonProps, buttonVariants } from "./components/button";
 export {
   type CardInfoDetails,
@@ -74,6 +84,19 @@ export {
   type TrashRestorePayload,
 } from "./components/trash-manager";
 export {
+  BLUETOOTH_KEEP_AWAKE_EVENT,
+  BLUETOOTH_KEEP_AWAKE_STORAGE_KEY,
+  type BluetoothKeepAwakeController,
+  type BluetoothKeepAwakeControllerOptions,
+  type BluetoothKeepAwakeState,
+  createBluetoothKeepAwakeController,
+  type KeepAwakeAudioContextConstructor,
+  type KeepAwakeAudioContextLike,
+  parseBluetoothKeepAwakePreference,
+  readStoredBluetoothKeepAwake,
+  writeStoredBluetoothKeepAwake,
+} from "./lib/bluetooth-keep-awake";
+export {
   type BuildCardSandboxCspOptions,
   type BuildCardSandboxSrcdocOptions,
   buildCardSandboxCsp,
@@ -86,6 +109,19 @@ export {
   OPENSTUDY_CARD_THEME_TOKENS,
   validateExternalHref,
 } from "./lib/card-sandbox";
+export {
+  type LoadMathJaxBundleOptions,
+  loadMathJaxBundleBlob,
+  OPENSTUDY_MATHJAX_ASSET_PATH,
+} from "./lib/mathjax";
+export {
+  cancelSpeechSynthesis,
+  createSpeechUtterance,
+  resolvePreferredSpeechVoice,
+  type SpeechUtteranceConstructor,
+  type SpeechUtteranceLike,
+  type SpeechVoiceLike,
+} from "./lib/speech-synthesis";
 export {
   applyThemeToDocument,
   getSystemPrefersDark,

@@ -356,6 +356,17 @@ export function sanitizeNoteFieldHtml(html: string): string {
       continue;
     }
 
+    // Per HTML5 tokenization, `<` only starts a tag when immediately followed by an ASCII letter
+    // or `/` + ASCII letter. Otherwise (e.g. `a < b`, `x <= y`, `\ce{A <=> B}`) emit literal `&lt;`.
+    const afterLt = html[lt + 1] ?? "";
+    const startsTag =
+      /^[a-zA-Z]$/.test(afterLt) || (afterLt === "/" && /^[a-zA-Z]$/.test(html[lt + 2] ?? ""));
+    if (!startsTag) {
+      out.push("&lt;");
+      i = lt + 1;
+      continue;
+    }
+
     const gt = findHtmlTagEnd(html, lt + 1);
     if (gt === -1) {
       // Unterminated '<' -> treat as literal text

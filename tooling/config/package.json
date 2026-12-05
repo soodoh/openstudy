@@ -10,6 +10,7 @@
     "./tsconfig/bun.json": "./tsconfig/bun.json",
     "./playwright": "./src/playwright.ts",
     "./test-media-fixtures": "./src/test-media-fixtures.ts",
+    "./vite-mathjax": "./src/vite-mathjax.ts",
     "./workspace-boundaries": "./src/workspace-boundaries.ts"
   },
   "scripts": {

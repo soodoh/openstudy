@@ -316,3 +316,56 @@ export function createTestTrueTypeFontBytes(family = "OpenStudyTestFont"): Buffe
 
   return Buffer.from(font);
 }
+
+/**
+ * Generates a valid 16-bit PCM mono WAV (`audio/wav`) buffer with a sine wave tone
+ * so real Chromium decodes duration, plays audio, fires `ended`, and supports seeking.
+ */
+export function createTestWavBytes(durationMs = 300, frequencyHz = 440): Buffer {
+  const sampleRate = 8000;
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const numSamples = Math.max(1, Math.round((sampleRate * durationMs) / 1000));
+  const dataSize = numSamples * numChannels * (bitsPerSample / 8);
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeAscii = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i += 1) {
+      view.setUint8(offset + i, value.charCodeAt(i));
+    }
+  };
+
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true); // PCM fmt chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * numChannels * (bitsPerSample / 8), true);
+  view.setUint16(32, numChannels * (bitsPerSample / 8), true);
+  view.setUint16(34, bitsPerSample, true);
+  writeAscii(36, "data");
+  view.setUint32(40, dataSize, true);
+
+  const amplitude = 0.25 * 32767;
+  for (let i = 0; i < numSamples; i += 1) {
+    const sample = Math.round(amplitude * Math.sin((2 * Math.PI * frequencyHz * i) / sampleRate));
+    view.setInt16(44 + i * 2, sample, true);
+  }
+
+  return Buffer.from(buffer);
+}
+
+const TEST_WEBM_VP8_16X16_BASE64 =
+  "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAFbEU2bdLlNu4tTq4QVSalmU6yBbk27i1OrhBZUrmtTrIGTTbuLU6uEH0O2dVOsgdRNu4xTq4QcU7trU6yCAUnsrgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBEiYQ/gAAATYCGQ2hyb21lV0GGQ2hyb21lFlSua7yuuteBAXPFh9bM3fnSEzaDgQFV7oEBhoVWX1ZQOOCdsIEQuoEQU8CBAVWwkFWxgQFVuYECVbqBDVW7gQEfQ7Z1AQAAAAAAAGnngQCg5KG5gQAAAHACAJ0BKhAAEAAABwiFhYiZhIgBJBATrVAQZe5w/vFyD/gN18W0y//wnX/+E6//wnX/8IwAdaGmpqTugQGlnxACAJ0BKhAAEAAABwiFhYiZhIgBJBAAYGsA/v+6gwAcU7trjbuLs4EAt4b3gQHxgdQ=";
+
+/**
+ * Generates a minimal valid 16×16 VP8 WebM (`video/webm`) video buffer that decodes
+ * cleanly in Chromium `<video>` elements with `videoWidth === 16` and `videoHeight === 16`.
+ */
+export function createTestWebmVideoBytes(): Buffer {
+  return Buffer.from(TEST_WEBM_VP8_16X16_BASE64, "base64");
+}

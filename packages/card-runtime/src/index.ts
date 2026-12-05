@@ -15,6 +15,7 @@ export {
   escapeHtmlText,
   stripHtmlToPlainText,
 } from "./html-utils";
+export { containsMathJax } from "./mathjax";
 export {
   type ExtractMediaAssetIdsInput,
   extractMediaAssetIds,
@@ -60,6 +61,8 @@ export type {
   GradeCardResult,
   PrepareCardInput,
   PreparedCard,
+  SoundAudioCue,
+  TtsAudioCue,
   TypeInControlMetadata,
   TypeInGradingSpec,
 } from "./types";

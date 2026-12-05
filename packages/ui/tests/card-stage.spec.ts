@@ -359,4 +359,231 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
     await expect(frame.locator("code#typeans .typeBad").first()).toHaveText("x");
     await expect(frame.locator("code#typeans .typeMissed").last()).toHaveText("o");
   });
+
+  test("renders inline, display, AMS, and mhchem MathJax SVGs via lazy MessageChannel Blob transfer with Light/Dark currentColor, ResizeObserver height updates, currency immunity, and zero external requests", async ({
+    mount,
+    page,
+  }) => {
+    const externalRequests: string[] = [];
+    const mathjaxRequests: string[] = [];
+    page.on("request", (req) => {
+      const url = req.url();
+      if (url.includes("/mathjax/")) {
+        mathjaxRequests.push(url);
+      }
+      if (
+        !url.startsWith("http://127.0.0.1:4173") &&
+        !url.startsWith("about:") &&
+        !url.startsWith("blob:") &&
+        !url.startsWith("data:")
+      ) {
+        externalRequests.push(url);
+      }
+    });
+
+    await page.emulateMedia({ colorScheme: "light" });
+    const component = await mount("components/card-stage/MathJaxRenderingAndTheme");
+    const iframe = component.locator("iframe");
+    const frame = component.frameLocator("iframe");
+
+    // Wait for MathJax SVG typesetting to complete inside the opaque srcdoc iframe
+    await expect(frame.locator("html")).toHaveAttribute("data-openstudy-mathjax", "ready", {
+      timeout: 15_000,
+    });
+
+    // Self-hosted MathJax script was minted as an opaque-origin blob:null/... URL
+    const blobScriptSrc = await frame.locator("script[data-openstudy-mathjax]").getAttribute("src");
+    expect(blobScriptSrc).toBeTruthy();
+    expect(blobScriptSrc?.startsWith("blob:null/")).toBe(true);
+
+    // Inline \(E=mc^2\), 2 mhchem expressions, display integral, and AMS align = 5 SVGs
+    const svgs = frame.locator('#qa mjx-container[jax="SVG"] > svg');
+    await expect(svgs).toHaveCount(5);
+
+    // Verify rendered SVGs have real geometry (non-zero bounding box) and inherit currentColor
+    const lightMetrics = await svgs.first().evaluate((svg) => {
+      const rect = svg.getBoundingClientRect();
+      const g = svg.querySelector("g[fill='currentColor'], g[stroke='currentColor']");
+      return {
+        width: rect.width,
+        height: rect.height,
+        color: window.getComputedStyle(svg).color,
+        usesCurrentColor: g !== null,
+      };
+    });
+    expect(lightMetrics.width).toBeGreaterThan(10);
+    expect(lightMetrics.height).toBeGreaterThan(8);
+    expect(lightMetrics.usesCurrentColor).toBe(true);
+
+    // Currency strings ($5 and $10 or $$100) must remain plain text and NEVER become math
+    await expect(frame.locator("#qa")).toContainText("currency $5 and $10 or $$100.");
+    const rawMathCount = await frame
+      .locator("#qa")
+      .evaluate(
+        (el) => el.textContent?.includes("\\ce{") || el.textContent?.includes("\\begin{align}"),
+      );
+    expect(rawMathCount).toBe(false);
+
+    // ResizeObserver / post-typeset height updated upward to fit multi-line AMS align + 5-row vector
+    await expect
+      .poll(async () => {
+        const initial = Number(await component.getByTestId("math-initial-height").textContent());
+        const latest = Number(await component.getByTestId("math-latest-height").textContent());
+        return { initial, latest, grew: latest > initial + 40 };
+      })
+      .toMatchObject({ grew: true });
+    expect(Number(await iframe.getAttribute("data-content-height"))).toBeGreaterThan(220);
+
+    // Toggle Light -> Dark live without remounting; SVG currentColor updates automatically
+    await component.getByRole("radio", { name: "Dark" }).click();
+    await expect(frame.locator("body.card")).toHaveClass(/\bnightMode\b/);
+    const darkColor = await svgs.first().evaluate((svg) => window.getComputedStyle(svg).color);
+    expect(darkColor).not.toBe(lightMetrics.color);
+
+    // Reveal Back inside the same iframe: new mhchem equation typesets WITHOUT re-injecting MathJax
+    await component.getByRole("button", { name: "Show Answer" }).click();
+    await expect(frame.locator("script[data-openstudy-mathjax]")).toHaveCount(1);
+    await expect(svgs).toHaveCount(6);
+
+    // Zero external third-party CDN requests
+    expect(externalRequests).toEqual([]);
+    // Host cached the self-hosted bundle so at most 1 fetch occurred in this gallery page
+    expect(mathjaxRequests.length).toBeLessThanOrEqual(1);
+
+    // Unmount triggers clean teardown
+    await component.getByRole("button", { name: "Toggle Mount" }).click();
+    await expect(component.getByTestId("math-unmounted")).toHaveText("unmounted");
+  });
+
+  test("skips MathJax injection completely on non-math cards and lazy-loads only when a math-bearing Back is revealed", async ({
+    mount,
+    page,
+  }) => {
+    const externalRequests: string[] = [];
+    page.on("request", (req) => {
+      const url = req.url();
+      if (
+        !url.startsWith("http://127.0.0.1:4173") &&
+        !url.startsWith("about:") &&
+        !url.startsWith("blob:") &&
+        !url.startsWith("data:")
+      ) {
+        externalRequests.push(url);
+      }
+    });
+
+    const component = await mount("components/card-stage/MathJaxLazyNonMathVsBackOnly");
+    const frame = component.frameLocator("iframe");
+
+    // 1. Plain non-math card (even with currency $5, $10, $$100) must NOT inject or execute MathJax
+    await expect(frame.locator("#qa")).toContainText("Plain text card: costs $5 and $10 or $$100.");
+    await expect(frame.locator("script[data-openstudy-mathjax]")).toHaveCount(0);
+    const plainHasMathJax = await frame
+      .locator("body")
+      .evaluate(() => typeof (window as unknown as { MathJax?: unknown }).MathJax);
+    expect(plainHasMathJax).toBe("undefined");
+
+    await component.getByRole("button", { name: "Show Answer" }).click();
+    await expect(frame.locator("#qa")).toContainText("Still plain text: $15 total.");
+    await expect(frame.locator("script[data-openstudy-mathjax]")).toHaveCount(0);
+    expect(
+      await frame
+        .locator("body")
+        .evaluate(() => typeof (window as unknown as { MathJax?: unknown }).MathJax),
+    ).toBe("undefined");
+
+    // 2. Math-on-back-only card: Front skips MathJax, Back lazily transfers Blob and typesets SVG
+    await component.getByRole("button", { name: "Math On Back Only" }).click();
+    await expect(frame.locator("#qa")).toContainText("Question without math");
+    await expect(frame.locator("script[data-openstudy-mathjax]")).toHaveCount(0);
+    expect(
+      await frame
+        .locator("body")
+        .evaluate(() => typeof (window as unknown as { MathJax?: unknown }).MathJax),
+    ).toBe("undefined");
+
+    await component.getByRole("button", { name: "Show Answer" }).click();
+    await expect(frame.locator("html")).toHaveAttribute("data-openstudy-mathjax", "ready", {
+      timeout: 15_000,
+    });
+    await expect(frame.locator("script[data-openstudy-mathjax]")).toHaveCount(1);
+    await expect(frame.locator('#qa mjx-container[jax="SVG"] > svg')).toHaveCount(1);
+
+    expect(externalRequests).toEqual([]);
+  });
+
+  test("renders Cloze deletions nested inside inline, mhchem, AMS, and wrapped MathJax expressions accurately on Front and Back", async ({
+    mount,
+    page,
+  }) => {
+    const externalRequests: string[] = [];
+    page.on("request", (req) => {
+      const url = req.url();
+      if (
+        !url.startsWith("http://127.0.0.1:4173") &&
+        !url.startsWith("about:") &&
+        !url.startsWith("blob:") &&
+        !url.startsWith("data:")
+      ) {
+        externalRequests.push(url);
+      }
+    });
+
+    const component = await mount("components/card-stage/ClozeInsideMathJax");
+    const frame = component.frameLocator("iframe");
+
+    await expect(component.getByTestId("cloze-math-card-count")).toHaveText("4 cards");
+    await expect(component.getByTestId("cloze-math-active-key")).toHaveText("c1");
+
+    // Card c1 Front: inline \frac{1}{[denom]} plus 3 other active expressions -> 4 SVGs, zero \sqrt{2} leak
+    await expect(frame.locator("html")).toHaveAttribute("data-openstudy-mathjax", "ready", {
+      timeout: 15_000,
+    });
+    await expect(frame.locator('#qa mjx-container[jax="SVG"] > svg')).toHaveCount(4);
+    const c1FrontHtml = await frame.locator("#qa").innerHTML();
+    expect(c1FrontHtml).not.toContain("sqrt");
+
+    // Card c1 Back: reveals \frac{1}{\sqrt{2}} as SVG
+    await component.getByRole("button", { name: "Show Answer" }).click();
+    await expect(frame.locator('#qa mjx-container[jax="SVG"] > svg')).toHaveCount(4);
+    await expect(frame.locator("#qa")).toContainText("Cloze + MathJax verification");
+
+    // Card c2 Front/Back: Cloze inside display mhchem \[ \ce{2H_{2} + O_{2} -> [product]} \]
+    await component.getByRole("button", { name: "Next Cloze Card" }).click();
+    await expect(component.getByTestId("cloze-math-active-key")).toHaveText("c2");
+    await expect(frame.locator("html")).toHaveAttribute("data-openstudy-mathjax", "ready", {
+      timeout: 15_000,
+    });
+    await expect(frame.locator('#qa mjx-container[jax="SVG"] > svg')).toHaveCount(4);
+    const c2FrontText = await frame.locator("#qa").innerHTML();
+    expect(c2FrontText).not.toContain("2H_{2}O");
+    await component.getByRole("button", { name: "Show Answer" }).click();
+    await expect(frame.locator('#qa mjx-container[jax="SVG"] > svg')).toHaveCount(4);
+
+    // Card c3 Front/Back: Cloze inside standalone AMS \begin{align}
+    await component.getByRole("button", { name: "Next Cloze Card" }).click();
+    await expect(component.getByTestId("cloze-math-active-key")).toHaveText("c3");
+    await expect(frame.locator("html")).toHaveAttribute("data-openstudy-mathjax", "ready", {
+      timeout: 15_000,
+    });
+    await expect(frame.locator('#qa mjx-container[jax="SVG"] > svg')).toHaveCount(4);
+    const c3FrontText = await frame.locator("#qa").innerHTML();
+    expect(c3FrontText).not.toContain("2a");
+    await component.getByRole("button", { name: "Show Answer" }).click();
+    await expect(frame.locator('#qa mjx-container[jax="SVG"] > svg')).toHaveCount(4);
+
+    // Card c4 Front/Back: Cloze wrapping MathJax ({{c4::\(\ce{H_{2}O}\)::formula}})
+    await component.getByRole("button", { name: "Next Cloze Card" }).click();
+    await expect(component.getByTestId("cloze-math-active-key")).toHaveText("c4");
+    await expect(frame.locator("html")).toHaveAttribute("data-openstudy-mathjax", "ready", {
+      timeout: 15_000,
+    });
+    await expect(frame.locator("#qa .cloze")).toHaveText("[formula]");
+    await expect(frame.locator('#qa mjx-container[jax="SVG"] > svg')).toHaveCount(3);
+    await component.getByRole("button", { name: "Show Answer" }).click();
+    await expect(frame.locator('#qa .cloze mjx-container[jax="SVG"] > svg')).toHaveCount(1);
+    await expect(frame.locator('#qa mjx-container[jax="SVG"] > svg')).toHaveCount(4);
+
+    expect(externalRequests).toEqual([]);
+  });
 });

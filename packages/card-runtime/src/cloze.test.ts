@@ -475,7 +475,92 @@ describe("@openstudy/card-runtime Cloze prepare & grade", () => {
     expect(mediaCloze.front.audio).toEqual([]);
     expect(mediaCloze.back.mediaAssetIds).toEqual(["ans-img", "ans-aud"]);
     expect(mediaCloze.back.audio).toHaveLength(1);
-    expect(mediaCloze.back.audio[0]?.mediaAssetId).toBe("ans-aud");
+    expect(mediaCloze.back.audio[0]?.kind).toBe("sound");
+    if (mediaCloze.back.audio[0]?.kind === "sound") {
+      expect(mediaCloze.back.audio[0].mediaAssetId).toBe("ans-aud");
+    }
+  });
+
+  test("integrates Cloze prepare() with mediaMimeTypes video/audio cues, tts:cloze filters, and FrontSide control stripping", async () => {
+    const noteType = makeClozeNoteType({
+      cardTemplates: [
+        {
+          id: "tpl-cloze-av",
+          noteTypeId: "nt_cloze",
+          name: "Cloze AV",
+          ordinal: 0,
+          frontTemplate: "{{cloze:Text}}\n{{tts en_US:cloze:Text}}\n{{type:cloze:Text}}",
+          backTemplate:
+            "{{FrontSide}}<hr id=answer>{{cloze:Text}}\n{{tts en_US speed=0.9:cloze-only:Text}}\n{{type:cloze:Text}}\n{{Back Extra}}",
+          deckOverrideId: null,
+        },
+      ],
+    });
+
+    const prepared = await prepare({
+      noteType,
+      note: {
+        fields: {
+          Text: "Watch [sound:openstudy-media://vid-front] Listen [sound:openstudy-media://aud-front] Capital is {{c1::Paris::city}}",
+          "Back Extra": "Answer audio [sound:openstudy-media://aud-back]",
+        },
+        tags: [],
+      },
+      generationKey: "c1",
+      deckContext: { deckPath: "Media" },
+      mediaMimeTypes: {
+        "vid-front": "video/webm",
+        "aud-front": "audio/wav",
+        "aud-back": "audio/mpeg",
+      },
+    });
+
+    // Front: video rendered inline, audio + TTS extracted without leaking active cloze answer
+    expect(prepared.front.html).toContain("<video ");
+    expect(prepared.front.html).toContain('data-openstudy-media-id="vid-front"');
+    expect(prepared.front.html).toContain("data-openstudy-type-input");
+    expect(JSON.stringify(prepared.front)).not.toContain("Paris");
+    expect(prepared.front.audio).toEqual([
+      {
+        kind: "sound",
+        index: 0,
+        src: "openstudy-media://aud-front",
+        mediaAssetId: "aud-front",
+      },
+      {
+        kind: "tts",
+        index: 1,
+        text: "Watch Listen Capital is [city]",
+        lang: "en-US",
+        voices: [],
+        speed: 1,
+      },
+    ]);
+
+    // Back: FrontSide strips front type input & front replay buttons; Back extracts its own cues including tts:cloze-only
+    expect(prepared.back.html).not.toContain("data-openstudy-type-input");
+    expect(prepared.back.audio).toEqual([
+      {
+        kind: "sound",
+        index: 0,
+        src: "openstudy-media://aud-front",
+        mediaAssetId: "aud-front",
+      },
+      {
+        kind: "tts",
+        index: 1,
+        text: "Paris",
+        lang: "en-US",
+        voices: [],
+        speed: 0.9,
+      },
+      {
+        kind: "sound",
+        index: 2,
+        src: "openstudy-media://aud-back",
+        mediaAssetId: "aud-back",
+      },
+    ]);
   });
 
   test("resolves Cloze card display names and rejects invalid Cloze generation keys", async () => {
