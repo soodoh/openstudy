@@ -40,9 +40,9 @@ import { createImportReport } from "./report";
 import { createAnkiReviewPlanner, type PlannedAnkiReview } from "./reviews";
 import { projectAnkiScheduling, reportAnkiScheduling } from "./scheduling";
 
-export interface AnkiImportSchedulingOptions {
+export interface AnkiImportOptions {
   readonly overwriteScheduling?: boolean;
-  readonly retainDetachedReviews?: boolean;
+  readonly archiveKind?: "apkg" | "colpkg";
 }
 
 export interface AnkiImportPlan {
@@ -128,10 +128,11 @@ export function planAnkiImport(
   now: number,
   receivingDay: StudyDay,
   receiving: StudyDayContext,
-  options: AnkiImportSchedulingOptions,
+  options: AnkiImportOptions,
   derivedPayloads: Map<string, Uint8Array>,
 ): AnkiImportPlan {
   const archive = stagedArchive.decoded;
+  const replacing = mode === "replace";
   const report = createImportReport();
   const media = planAnkiImportMedia(
     connection,
@@ -150,6 +151,7 @@ export function planAnkiImport(
     archive.deckConfigs,
     archive.collection,
     report,
+    replacing,
   );
   const context = { collection: archive.collection, now, receiving };
   const sourceDay = verifyAnkiSourceStudyDay(archive.collection, now);
@@ -160,8 +162,9 @@ export function planAnkiImport(
     archive,
     context,
     scheduleClock,
-    options.retainDetachedReviews === true,
+    options.archiveKind === "colpkg",
     report,
+    replacing,
   );
   const overwriteScheduling = mode === "additive" && options.overwriteScheduling === true;
   const plannedDecks = planImportDecks(
@@ -173,15 +176,17 @@ export function planAnkiImport(
     receivingDay,
     presets,
     report,
+    replacing,
   );
   let usesSourceStudyDay = plannedDecks.carriesTransientLimits;
-  let nextPosition = nextNewCardPosition({ connection, collectionId });
+  let nextPosition = replacing ? 0 : nextNewCardPosition({ connection, collectionId });
   const scheduleBaselineCardIds: string[] = [];
   const filteredDeckCommands = planImportFilteredDecks(
     connection,
     collectionId,
     archive.decks,
     report,
+    replacing,
   );
   const commands: DomainCommand[] = [
     ...presets.commands,
@@ -251,11 +256,13 @@ export function planAnkiImport(
     { ok: false; reason: string } | (ProjectedType & { sourceKey: string })
   >();
   const reusableTypes = new Map<string, { target: NoteType; schema: AnkiNoteTypeBinding }>();
-  const localTypeBindings = connection.db
-    .select()
-    .from(ankiNoteTypeProvenance)
-    .where(eq(ankiNoteTypeProvenance.collectionId, collectionId))
-    .all();
+  const localTypeBindings = replacing
+    ? []
+    : connection.db
+        .select()
+        .from(ankiNoteTypeProvenance)
+        .where(eq(ankiNoteTypeProvenance.collectionId, collectionId))
+        .all();
   const bindingsByTypeId = new Map(
     localTypeBindings.map((binding) => [binding.noteTypeId, binding]),
   );
@@ -279,7 +286,7 @@ export function planAnkiImport(
       continue;
     }
     const provenance =
-      mode === "copies"
+      mode === "copies" || replacing
         ? undefined
         : connection.db
             .select()
@@ -497,22 +504,24 @@ export function planAnkiImport(
       const created = createdByKey.get(generationKey);
       const cardId = current?.id ?? created?.id;
       if (!cardId || !generatedKeys.has(generationKey)) continue;
-      const bindings = connection.db
-        .select()
-        .from(ankiCardProvenance)
-        .where(
-          and(
-            eq(ankiCardProvenance.collectionId, collectionId),
-            or(
-              eq(ankiCardProvenance.cardId, cardId),
+      const bindings = replacing
+        ? []
+        : connection.db
+            .select()
+            .from(ankiCardProvenance)
+            .where(
               and(
-                eq(ankiCardProvenance.guid, guid),
-                eq(ankiCardProvenance.generationKey, generationKey),
+                eq(ankiCardProvenance.collectionId, collectionId),
+                or(
+                  eq(ankiCardProvenance.cardId, cardId),
+                  and(
+                    eq(ankiCardProvenance.guid, guid),
+                    eq(ankiCardProvenance.generationKey, generationKey),
+                  ),
+                ),
               ),
-            ),
-          ),
-        )
-        .all();
+            )
+            .all();
       if (
         bindings.some(
           (binding) =>

@@ -27,13 +27,17 @@ export function planImportFilteredDecks(
   collectionId: string,
   sourceDecks: readonly AnkiDeck[],
   report: ImportReportBuilder,
+  replacing: boolean,
 ): Extract<DomainCommand, { type: "filtered_deck.create" }>[] {
   const definitions = new Map<string, Set<string>>();
-  for (const row of connection.db
-    .select()
-    .from(filteredDecks)
-    .where(eq(filteredDecks.collectionId, collectionId))
-    .all()) {
+  const local = replacing
+    ? []
+    : connection.db
+        .select()
+        .from(filteredDecks)
+        .where(eq(filteredDecks.collectionId, collectionId))
+        .all();
+  for (const row of local) {
     const deck = mapFilteredDeckRow(row);
     const key = nameKey(deck.name);
     const values = definitions.get(key) ?? new Set<string>();

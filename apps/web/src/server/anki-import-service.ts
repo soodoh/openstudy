@@ -27,6 +27,9 @@ export async function stageCollectionAnkiImport(
 ): Promise<AnkiImportPreflightResult> {
   if (!isAnkiArchiveFilename(input.filename))
     return { ok: false, status: 400, error: "Choose an Anki .apkg or .colpkg archive." };
+  const archiveKind = input.filename.toLowerCase().endsWith(".colpkg") ? "colpkg" : "apkg";
+  if (input.mode === "replace" && archiveKind !== "colpkg")
+    return { ok: false, status: 400, error: "Collection replacement requires a .colpkg archive." };
   const access = resolveUserCollectionId(database, userId);
   if (!access.ok) return access;
   const reader = input.body.getReader();
@@ -60,7 +63,7 @@ export async function stageCollectionAnkiImport(
     if (!current.ok) return current;
     return stageAnkiImport(database, current.collectionId, archive, input.mode, now ?? Date.now(), {
       overwriteScheduling: input.overwriteScheduling,
-      retainDetachedReviews: input.filename.toLowerCase().endsWith(".colpkg"),
+      archiveKind,
     });
   } catch (error) {
     if (error instanceof AnkiArchiveError && error.code === "MEDIA_FILENAME_COLLISION") {
@@ -81,11 +84,19 @@ export function confirmCollectionAnkiImport(
   userId: string,
   sessionId: string,
   now = Date.now(),
+  confirmReplacement = false,
 ): AnkiImportReportResult {
   const access = resolveUserCollectionId(database, userId);
   if (!access.ok) return access;
   try {
-    return confirmAnkiImport(database, access.collectionId, sessionId, userId, now);
+    return confirmAnkiImport(
+      database,
+      access.collectionId,
+      sessionId,
+      userId,
+      now,
+      confirmReplacement,
+    );
   } catch (error) {
     console.error("Anki import commit rolled back", error);
     return {

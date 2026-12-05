@@ -6,11 +6,16 @@ const SESSION_ID = /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/;
 async function updateSession(request: Request, confirm: boolean): Promise<Response> {
   const gate = await requireAuthenticatedApiRequest(request, { verifyOrigin: true });
   if (!gate.ok) return gate.response;
-  const sessionId = new URL(request.url).searchParams.get("sessionId");
+  const params = new URL(request.url).searchParams;
+  const sessionId = params.get("sessionId");
   if (!sessionId || !SESSION_ID.test(sessionId))
     return jsonNoStore({ error: "An Import session ID is required." }, 400);
   const result = confirm
-    ? gate.runtime.confirmAnkiImport(gate.session.user.id, sessionId)
+    ? gate.runtime.confirmAnkiImport(
+        gate.session.user.id,
+        sessionId,
+        params.get("confirmReplacement") === "true",
+      )
     : gate.runtime.cancelAnkiImport(gate.session.user.id, sessionId);
   return result.ok
     ? jsonNoStore(result.data, 200)
@@ -26,7 +31,12 @@ export const Route = createFileRoute("/api/collection/anki-import")({
         const params = new URL(request.url).searchParams;
         const filename = params.get("filename");
         const mode = params.get("mode") ?? "additive";
-        if (mode !== "additive" && mode !== "skip_existing" && mode !== "copies") {
+        if (
+          mode !== "additive" &&
+          mode !== "skip_existing" &&
+          mode !== "copies" &&
+          mode !== "replace"
+        ) {
           return jsonNoStore({ error: "Choose a supported Import mode." }, 400);
         }
         const overwriteScheduling = params.get("overwriteScheduling");

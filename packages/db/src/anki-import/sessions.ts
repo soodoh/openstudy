@@ -22,7 +22,8 @@ import {
 } from "../schema";
 import { markImportedStaticMediaAssets } from "./media";
 import { promoteAnkiMediaAsset, removeStagedAnkiMedia, stageAnkiMedia } from "./media-storage";
-import { type AnkiImportPlan, type AnkiImportSchedulingOptions, planAnkiImport } from "./plan";
+import { type AnkiImportOptions, type AnkiImportPlan, planAnkiImport } from "./plan";
+import { clearReplacedStudyData, restoreReplacementDefaults } from "./replacement";
 import { persistAnkiReviews, persistAnkiScheduleBaseline } from "./reviews";
 
 const IMPORT_TTL_MS = 30 * 60 * 1000;
@@ -71,8 +72,10 @@ export function stageAnkiImport(
   archive: StagedAnkiArchive,
   mode: AnkiImportMode,
   now: number,
-  options: AnkiImportSchedulingOptions = {},
+  options: AnkiImportOptions = {},
 ): ImportResult<AnkiImportPreflight> {
+  if (mode === "replace" && options.archiveKind !== "colpkg")
+    return { ok: false, status: 400, error: "Collection replacement requires a .colpkg archive." };
   const sessionId = randomUUID();
   const { mediaDir } = connection.paths;
   try {
@@ -222,6 +225,7 @@ export function confirmAnkiImport(
   sessionId: string,
   actorUserId: string,
   now: number,
+  confirmReplacement = false,
 ): ImportResult<AnkiImportReport> {
   const { mediaDir } = connection.paths;
   const promotedPaths: string[] = [];
@@ -250,8 +254,14 @@ export function confirmAnkiImport(
             error: "The Collection or Study Day changed. Refresh preflight before confirming.",
           };
         }
+        const replacing = plan.report.mode === "replace";
+        if (replacing && confirmReplacement !== true) {
+          discardOnFailure = false;
+          return { ok: false, status: 400, error: "Confirm Collection replacement separately." };
+        }
         const newAssets = plan.media?.newAssets ?? [];
-        discardOnFailure = newAssets.length > 0;
+        discardOnFailure = replacing || newAssets.length > 0;
+        if (replacing) clearReplacedStudyData(connection, collectionId);
         const commands = [
           ...newAssets.map(({ payload }) => ({ type: "media_asset.create" as const, payload })),
           ...plan.commands,
@@ -286,7 +296,8 @@ export function confirmAnkiImport(
         persistAnkiReviews(connection, collectionId, plan.reviews);
         for (const cardId of plan.scheduleBaselineCardIds)
           persistAnkiScheduleBaseline(connection, collectionId, cardId);
-        if (commands.length === 0 && plan.reviews.length > 0) {
+        if (replacing) restoreReplacementDefaults(connection, collectionId, actorUserId, now);
+        if (commands.length === 0 && (replacing || plan.reviews.length > 0)) {
           connection.db
             .update(collections)
             .set({ revision: revision + 1, updatedAt: now })

@@ -404,9 +404,15 @@ export function createInstanceRuntime(
       return stageCollectionAnkiImport(state.database, userId, input);
     },
 
-    confirmAnkiImport(userId, sessionId) {
+    confirmAnkiImport(userId, sessionId, confirmReplacement) {
       if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
-      return confirmCollectionAnkiImport(state.database, userId, sessionId);
+      return confirmCollectionAnkiImport(
+        state.database,
+        userId,
+        sessionId,
+        Date.now(),
+        confirmReplacement,
+      );
     },
 
     cancelAnkiImport(userId, sessionId) {
