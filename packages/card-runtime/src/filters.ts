@@ -5,7 +5,7 @@ import {
   escapeHtmlText,
   stripHtmlToPlainText,
 } from "./html-utils";
-import { OPENSTUDY_MEDIA_SCHEME, parseMediaAssetUri } from "./media-references";
+import { parseMediaAssetUri } from "./media-references";
 import type { AudioCue, SoundAudioCue, TtsAudioCue } from "./types";
 
 const SOUND_TAG_PATTERN = /\[sound:([^\]]+)\]/gi;
@@ -419,11 +419,9 @@ export function extractAudioCues(
         if (!src) {
           return "";
         }
-        const mediaAssetId =
-          parseMediaAssetUri(src) ??
-          (src.startsWith(OPENSTUDY_MEDIA_SCHEME)
-            ? src.slice(OPENSTUDY_MEDIA_SCHEME.length)
-            : null);
+        // Playback happens in the host; never turn untrusted raw filenames or URLs into requests.
+        const mediaAssetId = parseMediaAssetUri(src);
+        if (!mediaAssetId) return "";
 
         if (isVideoSoundTarget(src, mediaAssetId, mediaMimeTypes)) {
           return renderInlineVideoHtml(src, mediaAssetId);

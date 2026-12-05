@@ -18,6 +18,7 @@
     "test:browser": "bunx --bun playwright test"
   },
   "dependencies": {
+    "@openstudy/anki-interop": "workspace:*",
     "@openstudy/card-runtime": "workspace:*",
     "@openstudy/domain": "workspace:*",
     "@tiptap/core": "3.35.1",

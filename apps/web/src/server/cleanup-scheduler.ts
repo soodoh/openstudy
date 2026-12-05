@@ -1,4 +1,5 @@
 import {
+  cleanupExpiredAnkiImports,
   type OpenStudyDatabase,
   runScheduledTrashAutoPurge,
   runScheduledUnusedMediaCleanup,
@@ -28,7 +29,7 @@ export interface StartCleanupSchedulerOptions {
 
 /**
  * Starts the Instance-scoped background cleanup scheduler (Trash auto-purge, daily unused
- * Media Asset GC, and abandoned unpublished temp upload sweep).
+ * Media Asset GC, and abandoned staged Import sessions and temp uploads).
  * Always calls `.unref()` on the interval timer so process shutdown (`beforeExit`) and tests
  * are never held open, and guarantees zero DB access after `stop()` is invoked.
  */
@@ -47,6 +48,7 @@ export function startInstanceCleanupScheduler(
     }
     running = true;
     try {
+      cleanupExpiredAnkiImports(database, now);
       const trash = runScheduledTrashAutoPurge(database, { now });
       const media = runScheduledUnusedMediaCleanup(database, {
         now,

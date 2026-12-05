@@ -230,6 +230,24 @@ describe("prepare — Mustache, special fields, chained filters & strict Front/B
     expect(prepared.back.html).toContain("<hr id=answer>");
   });
 
+  test("does not turn untrusted Anki sound references into host audio requests", async () => {
+    const prepared = await prepare({
+      noteType: buildStandardNoteType("basic"),
+      note: {
+        fields: {
+          Front:
+            "Listen [sound:clip.wav] [sound:https://example.invalid/clip.wav] [sound:/private/clip]",
+          Back: "Answer",
+        },
+        tags: [],
+      },
+      generationKey: "nt_basic_tpl_0",
+      deckContext: { deckPath: "Default" },
+    });
+    expect(prepared.front.html).toContain("Listen");
+    expect(prepared.front.audio).toEqual([]);
+  });
+
   test("extracts frontAudio and backAudio separately (no FrontSide audio replay) and collects mediaAssetIds", async () => {
     const basic = buildStandardNoteType("basic", {
       css: ".card { background-image: url('openstudy-media://bg-1'); }",
