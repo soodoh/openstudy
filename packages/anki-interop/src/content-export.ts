@@ -71,11 +71,18 @@ function byId<T extends { id: string }>(records: readonly T[]): Map<string, T> {
   return new Map(records.map((record) => [record.id, record]));
 }
 
+// Anki Check Database treats Note and Card IDs as creation timestamps. Use a fixed
+// historical range so the mapping stays the same across exports, replacements and clock
+// changes. These synthetic dates intentionally do not stand in for actual creation time.
+const ANKI_ID_START_MS = Date.UTC(2006, 0, 1);
+const ANKI_ID_RANGE_MS = Date.UTC(2020, 0, 1) - ANKI_ID_START_MS;
+
 function ankiIdCandidate(kind: string, id: string, salt: number) {
-  return createHash("sha256")
+  const hash = createHash("sha256")
     .update(JSON.stringify([kind, id, salt]))
     .digest()
     .readUIntBE(0, 6);
+  return kind === "Card" || kind === "Note" ? ANKI_ID_START_MS + (hash % ANKI_ID_RANGE_MS) : hash;
 }
 
 export function primaryAnkiId(kind: "Card" | "Note", id: string): number {
@@ -589,6 +596,11 @@ export function createAnkiExport(
     selectedNotes.push(note);
     types.set(type.id, type);
   }
+  finding(
+    "degradation",
+    "Anki uses synthetic creation dates for exported Notes and Cards. Creation dates and order added are not preserved.",
+    selectedNotes.length,
+  );
   if (full)
     finding(
       "omission",
@@ -613,7 +625,9 @@ export function createAnkiExport(
     finding,
   );
   const noteId = allocateAnkiNoteIds(activeNotes.keys());
-  const cardId = allocateAnkiCardIds(collection.cards.map(({ id }) => id));
+  const cardId = allocateAnkiCardIds(
+    collection.cards.filter(({ trashedAt }) => trashedAt === null).map(({ id }) => id),
+  );
   const typeId = ankiIds(typesById.keys(), "Note Type");
   const guid = noteGuids(collection, finding);
   const names = allocateAnkiNames(

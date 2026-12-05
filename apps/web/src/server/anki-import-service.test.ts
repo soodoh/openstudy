@@ -2666,7 +2666,7 @@ async function collisionSaltedReviewExport() {
   const noteTypeId = builtInNoteTypeIds.basic_reversed;
   const type = getNoteTypeById(database, collectionId, noteTypeId);
   if (type?.cardTemplates.length !== 2) throw new Error("Expected a two-Sibling Note Type");
-  // These two native IDs collide under OpenStudy's primary 48-bit Anki Card-ID derivation.
+  // These native IDs share a primary Anki Card timestamp ID and need collision resolution.
   const [primaryId, saltedId] = [
     "00000000-0000-4000-8000-0000001742ea",
     "00000000-0000-4000-8000-0000001a007c",
@@ -2722,11 +2722,11 @@ test.each(["active", "purged", "changed roster"] as const)(
     const { database, collectionId, primaryId, saltedId, bytes } =
       await collisionSaltedReviewExport();
     using archive = readAnkiArchive(bytes);
-    expect(archive.decoded.cards.find(({ ordinal }) => ordinal === 0)?.id).toBe(44_026_340_691_427);
+    expect(archive.decoded.cards.find(({ ordinal }) => ordinal === 0)?.id).toBe(1_427_857_491_427);
     expect(archive.decoded.revlogs[0]?.cardId).toBe(
       archive.decoded.cards.find(({ ordinal }) => ordinal === 1)?.id,
     );
-    expect(archive.decoded.revlogs[0]?.cardId).not.toBe(44_026_340_691_427);
+    expect(archive.decoded.revlogs[0]?.cardId).not.toBe(1_427_857_491_427);
     const replace = (bytes: Uint8Array) => stageReviewReplacement(database, bytes);
     if (origin !== "active") {
       const cardId = origin === "purged" ? saltedId : primaryId;

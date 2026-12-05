@@ -167,6 +167,33 @@ const source: AnkiExportCollection = {
 
 const readMedia = () => png;
 
+test("Anki timestamp IDs are not future-dated and stay stable across scopes and export times", () => {
+  using full = readAnkiArchive(
+    createAnkiExport(source, { scope: { format: "colpkg" }, includeMedia: false }, readMedia).bytes,
+  );
+  using subtree = readAnkiArchive(
+    createAnkiExport(
+      { ...source, timestampMs: timestampMs + 86_400_000 },
+      { scope: { format: "apkg", deckIds: ["child"] }, includeMedia: false },
+      readMedia,
+    ).bytes,
+  );
+  const { notes, cards } = full.decoded;
+  expect(notes).toHaveLength(1);
+  expect(cards).toHaveLength(2);
+  for (const rows of [notes, cards]) {
+    expect(new Set(rows.map(({ id }) => id)).size).toBe(rows.length);
+    for (const { id } of rows) {
+      expect(id).toBeGreaterThan(0);
+      expect(id).toBeLessThanOrEqual(timestampMs);
+    }
+  }
+  expect(subtree.decoded.notes.map(({ id }) => id)).toEqual(notes.map(({ id }) => id));
+  expect(subtree.decoded.cards.map(({ id }) => id)).toEqual(
+    cards.filter(({ ordinal }) => ordinal === 0).map(({ id }) => id),
+  );
+});
+
 test("createAnkiExport scopes Cards to Home Deck subtrees and keeps contributing content and dependencies", () => {
   const deck = createAnkiExport(
     source,
