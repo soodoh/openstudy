@@ -17,6 +17,12 @@ OpenStudy-specific implementation, verification, and review rules that complemen
 - **CI workflow changes**: when pushing changes that add or modify `.github/workflows/`, watch the `ci.yml` run finish green (`bun run ci:watch`) before closing the issue.
 - **Wrap-up**: when closing out an implemented ticket, push the branch, watch `ci.yml` finish green (`bun run ci:watch`, which targets `ci.yml` with `--compact --exit-status` instead of the multi-arch `release.yml` build), post a summary comment citing commit SHAs and verification results (`gh issue comment <n> --body-file -`), and close the issue (`gh issue close <n>`).
 
+## Independent fixtures and platform checks
+
+- **Third-party formats**: In the first end-to-end slice, read a fixture produced by the actual third party and have that third party open one file the app emits. Record its version and use disposable data. Keep the full acceptance matrix as a release gate; an app-only round trip is regression coverage, not compatibility evidence. For Anki packages, run `bun run verify:anki-desktop` ([setup and coverage](../../packages/anki-interop/fixtures/README.md)).
+- **Platform-sensitive interop**: Before review, run `bun run verify:linux-interop` for changes to SQLite opening, native interop dependencies, or package encoding/decoding. It tests `HEAD` (or a supplied commit) with that commit’s pinned Bun in a disposable Linux container. Use the existing Linux CI job as the merge gate.
+- **Analytics**: Use a hand-calculated fixture at the first end-to-end slice. For Review totals, include attached, detached, undone, and cram rows; assert the expected attribution and exclusions per metric instead of deriving expectations from another implementation query.
+
 ## Code review diff preparation
 
 Materialize committed diffs for `/code-review` with:
