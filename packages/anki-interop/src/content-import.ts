@@ -15,8 +15,10 @@ import {
 } from "@openstudy/domain";
 import {
   hasStockIoEnhancedPresentation,
+  IO_ENHANCED_MASK_CSS,
   isIoEnhanced,
   labelLegacyIoEnhanced,
+  nativeEnhancedFieldName,
   prepareIoEnhancedNote,
 } from "./io-enhanced-import";
 import type { createAnkiMediaMapper } from "./media-import";
@@ -27,7 +29,16 @@ import {
   nativeAnkiOcclusionGenerationKey,
   nativeImageOcclusionSchema,
 } from "./native-image-occlusion";
-import type { AnkiCard, AnkiNote, AnkiNotetype } from "./types";
+import type { AnkiCard, AnkiNote, AnkiNotetype, AnkiNotetypeKind } from "./types";
+
+const NOTE_TYPE_KINDS = { normal: "standard", cloze: "cloze" } as const satisfies Record<
+  AnkiNotetypeKind,
+  NoteType["kind"]
+>;
+const UNVERIFIED_ENHANCED = {
+  ok: false,
+  reason: "IO Enhanced templates or styles are not verified playable in the sandbox",
+} as const;
 
 interface SourceMember {
   readonly id: bigint | null;
@@ -144,6 +155,7 @@ export function mapAnkiNoteType(
     newId: () => string;
     deckIds: ReadonlyMap<number, string>;
   },
+  nativeEnhanced = false,
 ):
   | { ok: false; reason: string }
   | { ok: true; noteType: NoteType; schema: AnkiNoteTypeBinding; issues: readonly string[] } {
@@ -157,12 +169,10 @@ export function mapAnkiNoteType(
       reason: "Unsupported native Anki Image Occlusion fields, templates, or mask styles",
     };
   const enhanced = isIoEnhanced(source);
-  if (enhanced && !hasStockIoEnhancedPresentation(source))
-    return {
-      ok: false,
-      reason: "IO Enhanced templates or styles are not verified playable in the sandbox",
-    };
-  const kind = native ? "image_occlusion" : source.kind === "cloze" ? "cloze" : "standard";
+  if ((enhanced || nativeEnhanced) && !hasStockIoEnhancedPresentation(source))
+    return UNVERIFIED_ENHANCED;
+  const isImageOcclusion = native !== null || nativeEnhanced;
+  const kind = isImageOcclusion ? "image_occlusion" : NOTE_TYPE_KINDS[source.kind];
   const fields = orderedMembers(source.fields);
   const templates = orderedMembers(source.templates);
   if (
@@ -184,36 +194,46 @@ export function mapAnkiNoteType(
   const id = context.newId();
   const issues = new Set<string>();
   const clozeFieldNames = new Set<string>();
-  if (!native)
+  if (!isImageOcclusion)
     for (const template of templates) {
       inspectTemplate(template.questionFormat, kind, issues, clozeFieldNames);
       inspectTemplate(template.answerFormat, kind, issues, clozeFieldNames);
     }
-  const importedFields = fields.filter(({ ordinal }) => ordinal !== native?.image.ordinal);
+  const importedFields = fields.filter(({ ordinal }) =>
+    nativeEnhanced
+      ? nativeEnhancedFieldName(ordinal) !== undefined
+      : ordinal !== native?.image.ordinal,
+  );
   const nativeBlueprint = IMAGE_OCCLUSION_BUILTIN_NOTE_TYPE;
   const nativeTemplate = nativeBlueprint.cardTemplates[0];
   const noteType: NoteType = {
     id,
     collectionId: context.collectionId,
-    name: enhanced ? labelLegacyIoEnhanced(source.name.trim()) : source.name.trim(),
+    name:
+      enhanced && !nativeEnhanced ? labelLegacyIoEnhanced(source.name.trim()) : source.name.trim(),
     kind,
     builtInKind: null,
-    css: native ? `${nativeBlueprint.css}\n${NATIVE_ANKI_MASK_CSS}` : source.css,
+    css: isImageOcclusion
+      ? `${nativeBlueprint.css}\n${nativeEnhanced ? IO_ENHANCED_MASK_CSS : NATIVE_ANKI_MASK_CSS}`
+      : source.css,
     createdAt: context.now,
     updatedAt: context.now,
     fields: importedFields.map((field, index) => ({
       id: context.newId(),
-      name: native?.fieldName(field.tag) ?? field.name,
+      name:
+        (nativeEnhanced ? nativeEnhancedFieldName(field.ordinal) : native?.fieldName(field.tag)) ??
+        field.name,
       ordinal: index,
       kind:
-        field.ordinal === native?.occlusion.ordinal
+        field.ordinal === (nativeEnhanced ? 3 : native?.occlusion.ordinal)
           ? "image_occlusion"
           : clozeFieldNames.has(field.name.toLowerCase())
             ? "cloze_text"
             : "rich_text",
       sticky: field.sticky,
       rtl: field.rtl,
-      isSortField: (native?.header.ordinal ?? source.sortFieldIndex) === field.ordinal,
+      isSortField:
+        (nativeEnhanced ? 1 : (native?.header.ordinal ?? source.sortFieldIndex)) === field.ordinal,
     })),
     cardTemplates: templates.map((template) => {
       const deckOverrideId =
@@ -228,9 +248,11 @@ export function mapAnkiNoteType(
         name: template.name,
         ordinal: template.ordinal,
         frontTemplate:
-          nativeTemplate && native ? nativeTemplate.frontTemplate : template.questionFormat,
+          nativeTemplate && isImageOcclusion
+            ? nativeTemplate.frontTemplate
+            : template.questionFormat,
         backTemplate:
-          nativeTemplate && native ? nativeTemplate.backTemplate : template.answerFormat,
+          nativeTemplate && isImageOcclusion ? nativeTemplate.backTemplate : template.answerFormat,
         deckOverrideId,
       };
     }),
@@ -294,23 +316,29 @@ export function matchAnkiNoteTypeSchema(
   source: AnkiNotetype,
   schema: AnkiNoteTypeBinding,
   target: NoteType,
+  nativeEnhanced = false,
 ): AnkiNoteTypeMapping | null {
   const native = nativeImageOcclusionSchema(source);
-  const kind = native ? "image_occlusion" : source.kind === "cloze" ? "cloze" : "standard";
+  const kind = native || nativeEnhanced ? "image_occlusion" : NOTE_TYPE_KINDS[source.kind];
   if (target.kind !== kind) return null;
   const sourceFields = orderedMembers(source.fields);
   const sourceTemplates = orderedMembers(source.templates);
   if (!sourceFields || !sourceTemplates) return null;
   const fields = matchMembers(
-    sourceFields.filter(({ ordinal }) => ordinal !== native?.image.ordinal),
+    sourceFields.filter(({ ordinal }) =>
+      nativeEnhanced
+        ? nativeEnhancedFieldName(ordinal) !== undefined
+        : ordinal !== native?.image.ordinal,
+    ),
     schema.fields,
     target.fields,
   );
   const templates = matchMembers(sourceTemplates, schema.templates, target.cardTemplates);
+  const occlusionOrdinal = nativeEnhanced ? 3 : native?.occlusion.ordinal;
   if (
     !fields ||
     !templates ||
-    (native && fields.get(native.occlusion.ordinal)?.kind !== "image_occlusion")
+    (occlusionOrdinal !== undefined && fields.get(occlusionOrdinal)?.kind !== "image_occlusion")
   )
     return null;
   return {
@@ -346,10 +374,16 @@ export function prepareAnkiImportNote(
   source: AnkiNotetype,
   media: Pick<
     ReturnType<typeof createAnkiMediaMapper>,
-    "inspectImage" | "rewriteIoEnhancedMask" | "rewriteNoteField"
+    "inspectImage" | "inspectIoEnhancedMask" | "rewriteIoEnhancedMask" | "rewriteNoteField"
   >,
-): { ok: true; note: AnkiNote; issues: string[] } | { ok: false; reason: string } {
-  if (isIoEnhanced(source)) return prepareIoEnhancedNote(note, media);
+  allowNativeEnhanced = true,
+):
+  | { ok: true; note: AnkiNote; nativeEnhanced?: true; issues: string[] }
+  | { ok: false; reason: string } {
+  if (isIoEnhanced(source)) {
+    if (!hasStockIoEnhancedPresentation(source)) return UNVERIFIED_ENHANCED;
+    return prepareIoEnhancedNote(note, media, allowNativeEnhanced);
+  }
   const native = nativeImageOcclusionSchema(source);
   if (!native)
     return {
@@ -383,6 +417,19 @@ export function prepareAnkiImportNote(
   };
 }
 
+function ankiGenerationKey(kind: NoteType["kind"], ordinal: number, schema: AnkiNoteTypeMapping) {
+  switch (kind) {
+    case "standard":
+      return schema.templateKeysByOrdinal.get(ordinal);
+    case "cloze":
+      return formatClozeGenerationKey(ordinal + 1);
+    case "image_occlusion":
+      return nativeAnkiOcclusionGenerationKey(ordinal);
+    case "programmable":
+      return undefined;
+  }
+}
+
 /** Ordinals are read only inside the validated source Note Type and matched Note. */
 export function matchAnkiCardGenerations(
   noteType: NoteType,
@@ -396,12 +443,7 @@ export function matchAnkiCardGenerations(
   const pairs = new Map<string, AnkiCard>();
   const ambiguous = new Set<string>();
   for (const card of sourceCards) {
-    const key =
-      noteType.kind === "cloze"
-        ? formatClozeGenerationKey(card.ordinal + 1)
-        : noteType.kind === "image_occlusion"
-          ? nativeAnkiOcclusionGenerationKey(card.ordinal)
-          : schema.templateKeysByOrdinal.get(card.ordinal);
+    const key = ankiGenerationKey(noteType.kind, card.ordinal, schema);
     if (!key || !expectedKeys.has(key) || ambiguous.has(key)) continue;
     if (pairs.has(key)) {
       pairs.delete(key);

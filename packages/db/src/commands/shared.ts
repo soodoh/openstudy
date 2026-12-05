@@ -16,6 +16,7 @@ export interface CommandExecutionContext {
   readonly connection: OpenStudyDatabase;
   readonly collectionId: string;
   readonly now: number;
+  readonly importNoteCardsOnly?: boolean;
 }
 
 export type CommandPayloadHandler<K extends DomainCommand["type"]> = (

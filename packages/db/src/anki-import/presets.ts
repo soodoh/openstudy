@@ -86,9 +86,11 @@ export function planImportPresets(
     if (staged) return staged;
     const previous = prior.get(sourceKey);
     const reused =
-      previous && semanticsById.get(previous) === semantics
-        ? previous
-        : equivalentIds.get(semantics);
+      replacing && projection
+        ? undefined
+        : previous && semanticsById.get(previous) === semantics
+          ? previous
+          : equivalentIds.get(semantics);
     const presetId = reused ?? randomUUID();
     if (reused) {
       report.add(
@@ -126,5 +128,6 @@ export function planImportPresets(
     if (projection && previous !== presetId) bindings.push({ sourceKey, presetId });
     return presetId;
   }
+  if (replacing) for (const id of projections.keys()) bind(id);
   return { commands, bindings, bind, hasSource: (id: number) => projections.has(id), configsById };
 }

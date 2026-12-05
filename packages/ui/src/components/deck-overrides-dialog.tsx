@@ -192,18 +192,11 @@ export function DeckOverridesDialog({
       desiredRetention = parsedRetention;
     }
 
-    const legacyDated = deck.overrides?.dailyLimits;
     const nextOverrides: DeckOverrides = {
       ...(limitScope === "today" && dailyLimits
         ? { todayDailyLimits: { ...dailyLimits, studyDay: currentStudyDay } }
         : limitScope === "permanent"
-          ? {
-              dailyLimits,
-              ...(!deck.overrides?.todayDailyLimits &&
-                legacyDated?.studyDay != null && {
-                  todayDailyLimits: { ...legacyDated, studyDay: legacyDated.studyDay },
-                }),
-            }
+          ? { dailyLimits }
           : { dailyLimits: null, todayDailyLimits: null }),
       desiredRetention,
     };

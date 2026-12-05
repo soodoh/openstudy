@@ -141,7 +141,7 @@ export const noteCommandHandlers: CommandHandlerMap<
         providedKeys.add(cardInput.generationKey);
       }
 
-      if (providedKeys.size !== expectedKeys.size) {
+      if (!ctx.importNoteCardsOnly && providedKeys.size !== expectedKeys.size) {
         throw new CommandExecutionError(
           "INVARIANT_VIOLATION",
           `Supplied Cards (${providedKeys.size}) do not match the ${expectedKeys.size} active Card(s) generated for Note Type "${noteType.name}".`,
@@ -368,7 +368,9 @@ export const noteCommandHandlers: CommandHandlerMap<
           }
 
           const toCreateSpecs = expectedSpecs.filter(
-            (spec) => !existingByKey.has(spec.generationKey),
+            (spec) =>
+              !existingByKey.has(spec.generationKey) &&
+              (!ctx.importNoteCardsOnly || callerCreateByKey.has(spec.generationKey)),
           );
 
           if (toCreateSpecs.length > 0) {

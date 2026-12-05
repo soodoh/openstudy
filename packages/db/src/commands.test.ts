@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   createInitialSchedulingState,
   DEFAULT_DECK_PRESET_CONFIG,
+  type DeckOverrides,
   DOMAIN_COMMAND_SCHEMA_VERSION,
   type DomainCommandEnvelope,
 } from "@openstudy/domain";
@@ -1329,4 +1330,39 @@ describe("@openstudy/db idempotent domain command seam", () => {
       conn.close();
     }
   });
+});
+
+test("deck.update keeps legacy dated limits when setting permanent limits unless explicitly cleared", () => {
+  const conn = openDatabase({ dataDir: createTempDir() });
+  try {
+    migrateDatabase(conn);
+    const { collectionId, defaultDeckId } = setupSeededUser(conn, "alice", "alice@example.com");
+    const legacy = { newPerDay: 5, studyDay: "2026-06-01" } as const;
+    const permanent = { newPerDay: 10 };
+    function update(overrides: DeckOverrides) {
+      expect(
+        executeCollectionCommand(conn, {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: crypto.randomUUID(),
+          collectionId,
+          command: { type: "deck.update", payload: { id: defaultDeckId, overrides } },
+        }).ok,
+      ).toBe(true);
+      const deck = conn.db.select().from(decks).where(eq(decks.id, defaultDeckId)).get();
+      return JSON.parse(deck?.overridesJson ?? "{}");
+    }
+    expect(update({ dailyLimits: legacy })).toEqual({ dailyLimits: legacy });
+    expect(update({ dailyLimits: permanent })).toEqual({
+      dailyLimits: permanent,
+      todayDailyLimits: legacy,
+    });
+    expect(update({ dailyLimits: null })).toEqual({ todayDailyLimits: legacy });
+    expect(update({ todayDailyLimits: null })).toEqual({});
+    expect(update({ dailyLimits: legacy })).toEqual({ dailyLimits: legacy });
+    expect(update({ dailyLimits: permanent, todayDailyLimits: null })).toEqual({
+      dailyLimits: permanent,
+    });
+  } finally {
+    conn.close();
+  }
 });

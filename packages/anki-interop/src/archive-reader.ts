@@ -32,7 +32,12 @@ const PACKAGE_DATABASES = {
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 function packageVersion(zip: ReturnType<typeof parseZipArchive>): AnkiPackageVersion {
-  if (!zip.entries.has("meta")) return zip.entries.has(PACKAGE_DATABASES[2].name) ? 2 : 1;
+  if (!zip.entries.has("meta")) {
+    if (zip.entries.has(PACKAGE_DATABASES[3].name)) {
+      throw new AnkiArchiveError("CORRUPT_METADATA", "Anki package V3 requires metadata");
+    }
+    return zip.entries.has(PACKAGE_DATABASES[2].name) ? 2 : 1;
+  }
   let version: number;
   try {
     version = decodePackageMetadata(

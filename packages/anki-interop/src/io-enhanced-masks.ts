@@ -57,11 +57,50 @@ function validateTransform(value: string): void {
   throw new Error("Unsupported mask transform");
 }
 
-function verifyPassiveSvg(svg: string, width: number, height: number): void {
+interface FlatMaskRect {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly role: "question" | "original";
+}
+
+type FlatMask = { readonly rect: FlatMaskRect | null };
+
+function flatMaskRect(attributes: Record<string, { readonly value: string }>): FlatMaskRect | null {
+  if (
+    Object.keys(attributes).some(
+      (name) => !["x", "y", "width", "height", "fill", "id", "class"].includes(name),
+    )
+  )
+    return null;
+  const id = attributes.id?.value;
+  const fill = attributes.fill?.value.toLowerCase();
+  const role =
+    attributes.class?.value === "qshape" && fill === "#ff7e7e"
+      ? "question"
+      : !attributes.class && fill === "#ffeba2"
+        ? "original"
+        : null;
+  if (!id || !role) return null;
+  return {
+    id,
+    role,
+    x: Number(attributes.x?.value ?? 0),
+    y: Number(attributes.y?.value ?? 0),
+    width: Number(attributes.width?.value ?? 0),
+    height: Number(attributes.height?.value ?? 0),
+  };
+}
+
+function verifyPassiveSvg(svg: string, width: number, height: number): FlatMask | null {
   const parser = new SaxesParser({ xmlns: true });
   const stack: string[] = [];
   let elements = 0;
   let vertices = 0;
+  let flat = true;
+  let rect: FlatMaskRect | null = null;
   parser.on("doctype", () => {
     throw new Error("Mask document types are unsupported");
   });
@@ -139,6 +178,17 @@ function verifyPassiveSvg(svg: string, width: number, height: number): void {
         boundedNumber(attributes.height?.value ?? "", 1, MAX_AXIS) !== height)
     )
       throw new Error("Mask dimensions do not match the base image");
+    if (flat) {
+      if (local === "rect" && rect === null) {
+        rect = flatMaskRect(attributes);
+        flat = rect !== null;
+      } else if (local === "g") {
+        // Native conversion excludes inherited paint and transforms; fallback still supports them.
+        flat = Object.keys(attributes).every((name) => name === "id" || name === "class");
+      } else if (!["svg", "title", "desc", "defs"].includes(local)) {
+        flat = false;
+      }
+    }
     stack.push(local);
   });
   const checkText = (text: string) => {
@@ -151,6 +201,7 @@ function verifyPassiveSvg(svg: string, width: number, height: number): void {
     stack.pop();
   });
   parser.write(svg).close();
+  return flat ? { rect } : null;
 }
 
 export function canRasterizeIoEnhancedMask(
@@ -167,6 +218,15 @@ export function canRasterizeIoEnhancedMask(
     height <= MAX_AXIS &&
     width * height <= MAX_MASK_PIXELS
   );
+}
+
+export function inspectFlatIoEnhancedMask(bytes: Uint8Array, width: number, height: number) {
+  if (!canRasterizeIoEnhancedMask(bytes.length, width, height)) return null;
+  try {
+    return verifyPassiveSvg(new TextDecoder("utf-8", { fatal: true }).decode(bytes), width, height);
+  } catch {
+    return null;
+  }
 }
 
 export function rasterizeIoEnhancedMask(bytes: Uint8Array, width: number, height: number) {

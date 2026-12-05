@@ -89,8 +89,10 @@ export function buildImageOcclusionEnhancedFixture(options?: {
   readonly unsafeMask?: boolean;
   readonly missingMask?: boolean;
   readonly customTemplate?: boolean;
+  readonly singleTarget?: "ao" | "oa";
+  readonly shiftedQuestion?: boolean;
 }) {
-  const group = "12345678123412341234123456789012-ao";
+  const group = `12345678123412341234123456789012-${options?.singleTarget ?? "ao"}`;
   const xml = (masks: string) =>
     new TextEncoder().encode(
       `<svg xmlns="http://www.w3.org/2000/svg" xmlns:se="http://svg-edit.googlecode.com" width="100" height="50"><g><title>Layer 1</title>${masks}</g></svg>`,
@@ -103,21 +105,31 @@ export function buildImageOcclusionEnhancedFixture(options?: {
     version: 1,
     media: [
       { filename: "diagram.png", bytes: createTestPngBytes(100, 50) },
-      { filename: `${group}-O.svg`, bytes: xml(`${left}${right}`) },
+      { filename: `${group}-O.svg`, bytes: xml(options?.singleTarget ? left : `${left}${right}`) },
       {
         filename: `${group}-1-Q.svg`,
         bytes: xml(
           options?.unsafeMask
             ? '<image href="https://outside.invalid/mask.png"/>'
-            : `${target(left)}${right}`,
+            : options?.singleTarget
+              ? target(options.shiftedQuestion ? left.replace('x="10"', 'x="11"') : left)
+              : `${target(left)}${right}`,
         ),
       },
-      ...(options?.missingMask ? [] : [{ filename: `${group}-1-A.svg`, bytes: xml(right) }]),
-      { filename: `${group}-2-Q.svg`, bytes: xml(`${left}${target(right)}`) },
-      { filename: `${group}-2-A.svg`, bytes: xml(left) },
+      ...(options?.missingMask
+        ? []
+        : [{ filename: `${group}-1-A.svg`, bytes: xml(options?.singleTarget ? "" : right) }]),
+      ...(options?.singleTarget
+        ? []
+        : [
+            { filename: `${group}-2-Q.svg`, bytes: xml(`${left}${target(right)}`) },
+            { filename: `${group}-2-A.svg`, bytes: xml(left) },
+          ]),
     ],
     configureDatabase(db) {
-      db.run(`UPDATE col SET decks = json_set(decks, '$."1".name', 'Enhanced IO')`);
+      db.run(`UPDATE col SET decks = json_set(decks, '$."1".name', ?)`, [
+        options?.singleTarget ? "Enhanced Native IO" : "Enhanced IO",
+      ]);
       const fields = [
         "ID (hidden)",
         "Header",
@@ -168,7 +180,7 @@ export function buildImageOcclusionEnhancedFixture(options?: {
           `Enhanced ${n}`,
           img("diagram.png"),
           img(`${group}-${n}-Q.svg`),
-          "Footer",
+          options?.singleTarget ? "" : "Footer",
           "Remarks",
           "",
           "",
@@ -176,7 +188,14 @@ export function buildImageOcclusionEnhancedFixture(options?: {
           img(`${group}-${n}-A.svg`),
           img(`${group}-O.svg`),
         ].join("\x1f");
-      db.run("UPDATE notes SET flds = ?, guid = 'ioe-1'", [noteData(1)]);
+      db.run("UPDATE notes SET flds = ?, guid = ?", [
+        noteData(1),
+        options?.singleTarget ? "ioe-native" : "ioe-1",
+      ]);
+      if (options?.singleTarget) {
+        db.run("UPDATE cards SET type = 1");
+        return;
+      }
       db.run(
         "INSERT INTO notes SELECT 11,'ioe-2',mid,mod,usn,tags,?,sfld,csum,flags,data FROM notes WHERE id=10",
         [noteData(2)],

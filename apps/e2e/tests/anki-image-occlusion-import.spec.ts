@@ -6,7 +6,14 @@ import { expect, type Page, test } from "@playwright/test";
 import { startHttpsOpenStudyServer } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
 
-async function importAndStudy(page: Page, origin: string, bytes: Uint8Array, deckName: string) {
+async function importAndStudy(
+  page: Page,
+  origin: string,
+  bytes: Uint8Array,
+  deckName: string,
+  preflightReason: RegExp,
+  count = 2,
+) {
   await page.goto(`${origin}/app/import-export`);
   await page.getByLabel("Anki archive").setInputFiles({
     name: "occlusion.apkg",
@@ -15,20 +22,13 @@ async function importAndStudy(page: Page, origin: string, bytes: Uint8Array, dec
   });
   await page.getByRole("button", { name: "Review archive" }).click();
   await expect(page.getByRole("heading", { name: "Preflight report" })).toBeVisible();
-  await expect(page.getByText("2 Cards: New Card with fresh Scheduling State")).toBeVisible();
-  if (deckName === "Enhanced IO") {
-    await expect(page.getByText(/SVG masks rasterized to PNG/)).toBeVisible();
-  } else {
-    await expect(
-      page.getByText(/mask appearance can differ after rendering and quantization/),
-    ).toBeVisible();
-  }
+  await expect(page.getByText(preflightReason)).toBeVisible();
   await page.getByRole("button", { name: "Confirm import" }).click();
   await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
   const response = await page.request.get(`${origin}/api/collection/overview`);
   const { overview } = await response.json();
   const deck = overview.decks.find(({ path }: { path: string }) => path === deckName);
-  expect(deck?.counts.totalCards).toBe(2);
+  expect(deck?.counts.totalCards).toBe(count);
   await page.goto(`${origin}/app/study?deckId=${deck.id}`);
   await expect(page.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
   return page.frameLocator("iframe");
@@ -77,6 +77,7 @@ test("studies imported native Anki IO and stock IO Enhanced in the opaque iframe
       server.origin,
       buildNativeImageOcclusionFixture(),
       "Native IO",
+      /mask appearance can differ after rendering and quantization/,
     );
     const nativeStage = native.locator("[data-openstudy-io-stage]");
     await expect(nativeStage).toHaveAttribute("data-openstudy-io-active-group", "c1");
@@ -110,6 +111,7 @@ test("studies imported native Anki IO and stock IO Enhanced in the opaque iframe
       server.origin,
       buildImageOcclusionEnhancedFixture(),
       "Enhanced IO",
+      /SVG masks rasterized to PNG/,
     );
     const base = enhanced.locator("#io-original > img");
     const overlay = enhanced.locator("#io-overlay > img");
@@ -142,6 +144,26 @@ test("studies imported native Anki IO and stock IO Enhanced in the opaque iframe
     await page.keyboard.press("e");
     await expect(page.getByRole("dialog", { name: "Edit Note" })).toBeVisible();
     await expect(page.getByTestId("image-occlusion-editor")).toHaveCount(0);
+    const converted = await importAndStudy(
+      page,
+      server.origin,
+      buildImageOcclusionEnhancedFixture({ singleTarget: "oa" }),
+      "Enhanced Native IO",
+      /converted to editable Image Occlusion/,
+      1,
+    );
+    const convertedTarget = converted.locator('rect[data-io-role="target"]');
+    await expect(convertedTarget).toHaveAttribute("x", "10");
+    await expect(convertedTarget).toHaveAttribute("width", "20");
+    await expect(convertedTarget).toHaveAttribute("data-io-visible", "true");
+    await expect(convertedTarget).toHaveCSS("fill", "rgb(255, 126, 126)");
+    await expect(convertedTarget).toHaveCSS("opacity", "1");
+    await page.getByRole("button", { name: "Show Answer" }).click();
+    await expect(convertedTarget).toHaveAttribute("data-io-visible", "false");
+    await expect(convertedTarget).toHaveCSS("fill", "rgba(0, 0, 0, 0)");
+    await expect(converted.getByText("Remarks")).toBeVisible();
+    await page.keyboard.press("e");
+    await expect(page.getByTestId("image-occlusion-editor")).toBeVisible();
     errors.assertClean();
   } finally {
     await context.close();

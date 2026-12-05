@@ -27,6 +27,8 @@ export interface ExecuteCommandOptions {
   /** When set, verifies that envelope.collectionId is owned by this authenticated User. */
   readonly actorUserId?: string;
   readonly now?: number;
+  /** Staged Anki imports only: do not synthesize Sibling Cards absent from the archive. */
+  readonly importNoteCardsOnly?: boolean;
 }
 
 const COMMAND_HANDLERS: CommandHandlerMap = {
@@ -169,7 +171,10 @@ export function executeCollectionCommand(
     }
 
     // 3. Apply mutation atomically
-    const entityIds = applyCommand({ connection, collectionId: col.id, now }, envelope.command);
+    const entityIds = applyCommand(
+      { connection, collectionId: col.id, now, importNoteCardsOnly: options?.importNoteCardsOnly },
+      envelope.command,
+    );
 
     // 4. Advance monotonic Collection revision & record receipt
     const resultingRevision = col.revision + 1;

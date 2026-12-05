@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
+import { quantizeImageOcclusionSvgCoord } from "@openstudy/card-runtime";
+import { serializeImageOcclusionPayload, validateImageOcclusionPayload } from "@openstudy/domain";
 import type { createAnkiMediaMapper } from "./media-import";
+import type { AnkiOcclusionImage } from "./native-image-occlusion";
 import type { AnkiNote, AnkiNotetype } from "./types";
 
 export const LEGACY_IO_SUFFIX = " (Legacy IO)";
@@ -32,6 +35,7 @@ function hasStockFieldRoles(source: AnkiNotetype): boolean {
 
 export function isIoEnhanced(source: AnkiNotetype): boolean {
   return (
+    source.originalStockKind !== "image_occlusion" &&
     !source.name.endsWith(LEGACY_IO_SUFFIX) &&
     (/^Image Occlusion Enhanced(?:\s*[-–]\s*\d+)?$/i.test(source.name.trim()) ||
       hasStockFieldRoles(source))
@@ -58,19 +62,111 @@ export function labelLegacyIoEnhanced(name: string): string {
   return `${name}${LEGACY_IO_SUFFIX}`;
 }
 
+const NATIVE_FIELD_NAMES: Readonly<Partial<Record<number, string>>> = {
+  1: "Header",
+  3: "Occlusion",
+  5: "Back Extra",
+};
+
+export function nativeEnhancedFieldName(ordinal: number): string | undefined {
+  return NATIVE_FIELD_NAMES[ordinal];
+}
+
+export const IO_ENHANCED_MASK_CSS = `
+body.card .openstudy-io-stage .openstudy-io-mask-target[data-io-visible="true"] {
+  opacity: 1;
+  fill: #ff7e7e;
+  stroke: none;
+}
+body.card .openstudy-io-stage .openstudy-io-mask-target[data-io-visible="false"] {
+  fill: transparent;
+  stroke: none;
+}`;
+
+type IoEnhancedMedia = Pick<
+  ReturnType<typeof createAnkiMediaMapper>,
+  "inspectImage" | "inspectIoEnhancedMask" | "rewriteIoEnhancedMask" | "rewriteNoteField"
+>;
+
+function nativeSingleTarget(
+  note: AnkiNote,
+  id: string,
+  group: string,
+  image: AnkiOcclusionImage,
+  media: IoEnhancedMedia,
+) {
+  const [, , , question = "", footer, , sources, extra1, extra2, answer = "", original = ""] =
+    note.fields;
+  // The stock native template carries Header and Remarks, but not a separate Footer or extra sections.
+  if ([footer, sources, extra1, extra2].some((value) => value?.trim())) return null;
+  const q = media.inspectIoEnhancedMask(question, `${id}-Q.svg`, image)?.rect;
+  const a = media.inspectIoEnhancedMask(answer, `${id}-A.svg`, image);
+  const o = media.inspectIoEnhancedMask(original, `${group}-O.svg`, image)?.rect;
+  if (
+    !q ||
+    !a ||
+    a.rect ||
+    !o ||
+    q.id !== id ||
+    o.id !== id ||
+    q.role !== "question" ||
+    o.role !== "original"
+  )
+    return null;
+  const axes = ["x", "y", "width", "height"] as const;
+  if (axes.some((key) => q[key] !== o[key] || q[key] !== quantizeImageOcclusionSvgCoord(q[key])))
+    return null;
+  const parsed = validateImageOcclusionPayload({
+    imageAssetId: image.assetId,
+    naturalWidth: image.width,
+    naturalHeight: image.height,
+    revealMode: group.endsWith("-ao") ? "hide-all-guess-one" : "hide-one-guess-one",
+    shapes: [
+      {
+        id: "c1-rect",
+        groupId: "c1",
+        kind: "rect",
+        x: q.x / image.width,
+        y: q.y / image.height,
+        width: q.width / image.width,
+        height: q.height / image.height,
+      },
+    ],
+  });
+  if (!parsed.ok) return null;
+  return {
+    ...note,
+    fields: note.fields.map((field, ordinal) =>
+      ordinal === 3
+        ? serializeImageOcclusionPayload(parsed.value)
+        : nativeEnhancedFieldName(ordinal)
+          ? media.rewriteNoteField(field)
+          : "",
+    ),
+  };
+}
+
 export function prepareIoEnhancedNote(
   note: AnkiNote,
-  media: Pick<
-    ReturnType<typeof createAnkiMediaMapper>,
-    "inspectImage" | "rewriteIoEnhancedMask" | "rewriteNoteField"
-  >,
-): { ok: true; note: AnkiNote; issues: string[] } | { ok: false; reason: string } {
+  media: IoEnhancedMedia,
+  allowNative: boolean,
+):
+  | { ok: true; note: AnkiNote; nativeEnhanced?: true; issues: string[] }
+  | { ok: false; reason: string } {
   const [id = "", , base = "", question = "", , , , , , answer = "", original = ""] = note.fields;
   const identity = /^([a-f\d]{32}-(?:ao|oa))-[1-9]\d{0,8}$/.exec(id);
   if (!identity?.[1] || note.fields.length !== FIELD_NAMES.length)
     return { ok: false, reason: "Unrecognized IO Enhanced Note identity or field layout" };
   const image = media.inspectImage(base);
   if (!image) return { ok: false, reason: "Missing or unsupported IO Enhanced base image" };
+  const native = allowNative && nativeSingleTarget(note, id, identity[1], image, media);
+  if (native)
+    return {
+      ok: true,
+      note: native,
+      nativeEnhanced: true,
+      issues: ["IO Enhanced converted to editable Image Occlusion; Card presentation can differ"],
+    };
   const q = media.rewriteIoEnhancedMask(question, `${id}-Q.svg`, image);
   if (!q.ok) return q;
   const a = media.rewriteIoEnhancedMask(answer, `${id}-A.svg`, image);

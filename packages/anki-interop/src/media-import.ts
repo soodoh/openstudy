@@ -9,7 +9,11 @@ import {
 } from "@openstudy/card-runtime";
 import { normalizeMediaFilename, normalizeMediaMimeType } from "@openstudy/domain";
 import { imageSize } from "image-size";
-import { canRasterizeIoEnhancedMask, rasterizeIoEnhancedMask } from "./io-enhanced-masks";
+import {
+  canRasterizeIoEnhancedMask,
+  inspectFlatIoEnhancedMask,
+  rasterizeIoEnhancedMask,
+} from "./io-enhanced-masks";
 import type { AnkiOcclusionImage } from "./native-image-occlusion";
 import type { AnkiMediaPayloadMetadata, AnkiNotetype, StagedAnkiArchive } from "./types";
 
@@ -75,6 +79,7 @@ export function createAnkiMediaMapper(
   const referencedFilenames = new Set<string>();
   const imageInfo = new Map<string, AnkiOcclusionImage | null>();
   const masks = new Map<string, IoEnhancedMaskResolution>();
+  const flatMasks = new Map<string, ReturnType<typeof inspectFlatIoEnhancedMask>>();
   let rasterizedPixels = 0;
 
   function resolve(raw: string): string | undefined {
@@ -192,6 +197,20 @@ export function createAnkiMediaMapper(
 
   return {
     inspectImage,
+    inspectIoEnhancedMask(html: string, filename: string, { width, height }: AnkiOcclusionImage) {
+      if (singleImageSource(html)?.normalize("NFC") !== filename) return null;
+      const key = `${filename}:${width}:${height}`;
+      const cached = flatMasks.get(key);
+      if (cached !== undefined) return cached;
+      const zipEntryName = byFilename.get(filename);
+      const metadata = zipEntryName && archive.mediaPayloads.get(zipEntryName);
+      const mask =
+        zipEntryName && metadata && canRasterizeIoEnhancedMask(metadata.byteSize, width, height)
+          ? inspectFlatIoEnhancedMask(archive.readMediaPayload(zipEntryName), width, height)
+          : null;
+      flatMasks.set(key, mask);
+      return mask;
+    },
     rewriteIoEnhancedMask(html: string, filename: string, image: AnkiOcclusionImage) {
       if (singleImageSource(html)?.normalize("NFC") !== filename)
         return {

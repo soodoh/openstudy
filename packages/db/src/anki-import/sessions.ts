@@ -282,7 +282,7 @@ export function confirmAnkiImport(
               baseRevision: revision,
               command,
             },
-            { actorUserId, now },
+            { actorUserId, now, importNoteCardsOnly: true },
           );
           if (!result.ok) throw new Error(`Could not apply import command: ${result.code}`);
           revision = result.receipt.resultingRevision;

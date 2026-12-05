@@ -21,7 +21,7 @@ export interface AnkiArchiveFixtureOptions {
   readonly css?: string;
   readonly frontTemplate?: string;
   readonly configureDatabase?: (db: Database) => void;
-  readonly media?: readonly AnkiArchiveFixtureMedia[];
+  readonly media?: readonly AnkiArchiveFixtureMedia[] | null;
   readonly extraEntries?: readonly ZipWriteEntry[];
 }
 
@@ -212,6 +212,8 @@ export function buildAnkiArchiveFixture(options: AnkiArchiveFixtureOptions): Uin
       ),
     });
   }
+  if (options.media === null)
+    return createZipArchive([...entries, ...(options.extraEntries ?? [])]);
   const media = options.media ?? [{ filename: FILENAME, bytes: MEDIA }];
   const manifest = modern
     ? zstdCompressSync(

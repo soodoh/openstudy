@@ -56,6 +56,7 @@ test("prefers an explicit V1 metadata version over a present V2 database", () =>
 
 test.each([
   { metadataVersion: 9, code: "UNSUPPORTED_PACKAGE_VERSION" },
+  { metadataVersion: null, media: null, code: "CORRUPT_METADATA" },
   { collectionPayload: null, code: "MISSING_COLLECTION_DATABASE" },
   { collectionPayload: Uint8Array.of(1, 2, 3), code: "CORRUPT_COLLECTION_DATABASE" },
 ] as const)(

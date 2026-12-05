@@ -36,6 +36,16 @@ function mergeDeckOverrides(existing: DeckOverrides, patch: DeckOverrides): Deck
 
   applyField("dailyLimits");
   applyField("todayDailyLimits");
+  const dated = existing.dailyLimits;
+  if (
+    patch.dailyLimits != null &&
+    patch.dailyLimits.studyDay == null &&
+    patch.todayDailyLimits === undefined &&
+    merged.todayDailyLimits == null &&
+    dated?.studyDay != null
+  ) {
+    merged.todayDailyLimits = { ...dated, studyDay: dated.studyDay };
+  }
   // A dated-layer edit supersedes a legacy dated override, not permanent limits.
   if (patch.todayDailyLimits !== undefined && merged.dailyLimits?.studyDay != null)
     delete merged.dailyLimits;
