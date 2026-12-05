@@ -1,4 +1,4 @@
-import { type NoteType, normalizeSortField, STANDARD_BUILTIN_NOTE_TYPES } from "@openstudy/domain";
+import { BUILTIN_NOTE_TYPES, type NoteType, normalizeSortField } from "@openstudy/domain";
 import { useState } from "react";
 import {
   type NoteComposerDeckOption,
@@ -6,7 +6,7 @@ import {
   StandardNoteComposer,
 } from "./standard-note-composer";
 
-const STORY_NOTE_TYPES: NoteType[] = STANDARD_BUILTIN_NOTE_TYPES.map((spec, typeIdx) => ({
+const STORY_NOTE_TYPES: NoteType[] = BUILTIN_NOTE_TYPES.map((spec, typeIdx) => ({
   id: `nt-${spec.builtInKind}`,
   collectionId: "col-story",
   name: spec.name,

@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+  BUILTIN_NOTE_TYPES,
+  CLOZE_BUILTIN_NOTE_TYPE,
   createInitialSchedulingState,
+  DEFAULT_CLOZE_CARD_CSS,
   DEFAULT_DAY_ROLLOVER_HOUR,
   DEFAULT_DECK_NAME,
   DEFAULT_DECK_PRESET_CONFIG,
@@ -92,6 +95,49 @@ describe("@openstudy/domain defaults & built-in Standard Note Types", () => {
     const typeIn = STANDARD_BUILTIN_NOTE_TYPES.find((nt) => nt.builtInKind === "basic_type_in");
     expect(typeIn?.cardTemplates[0]?.frontTemplate).toContain("{{type:Back}}");
     expect(typeIn?.cardTemplates[0]?.backTemplate).toContain("{{type:Back}}");
+  });
+
+  test("defines the canonical Cloze built-in Note Type and includes it in BUILTIN_NOTE_TYPES", () => {
+    expect(CLOZE_BUILTIN_NOTE_TYPE.name).toBe("Cloze");
+    expect(CLOZE_BUILTIN_NOTE_TYPE.kind).toBe("cloze");
+    expect(CLOZE_BUILTIN_NOTE_TYPE.builtInKind).toBe("cloze");
+    expect(CLOZE_BUILTIN_NOTE_TYPE.css).toBe(DEFAULT_CLOZE_CARD_CSS);
+    expect(CLOZE_BUILTIN_NOTE_TYPE.css).toContain(".cloze");
+    expect(CLOZE_BUILTIN_NOTE_TYPE.fields).toEqual([
+      { name: "Text", kind: "cloze_text", sticky: false, rtl: false, isSortField: true },
+      { name: "Back Extra", kind: "rich_text", sticky: false, rtl: false },
+    ]);
+    expect(CLOZE_BUILTIN_NOTE_TYPE.cardTemplates).toHaveLength(1);
+    expect(CLOZE_BUILTIN_NOTE_TYPE.cardTemplates[0]?.frontTemplate).toContain("{{cloze:Text}}");
+    expect(CLOZE_BUILTIN_NOTE_TYPE.cardTemplates[0]?.backTemplate).toContain("{{cloze:Text}}");
+    expect(CLOZE_BUILTIN_NOTE_TYPE.cardTemplates[0]?.backTemplate).toContain("{{Back Extra}}");
+
+    const validated = validateNoteTypeInput({
+      name: CLOZE_BUILTIN_NOTE_TYPE.name,
+      kind: CLOZE_BUILTIN_NOTE_TYPE.kind,
+      builtInKind: CLOZE_BUILTIN_NOTE_TYPE.builtInKind,
+      css: CLOZE_BUILTIN_NOTE_TYPE.css,
+      fields: CLOZE_BUILTIN_NOTE_TYPE.fields.map((field, index) => ({
+        id: `fld-${index}`,
+        ordinal: index,
+        ...field,
+      })),
+      cardTemplates: CLOZE_BUILTIN_NOTE_TYPE.cardTemplates.map((tpl, index) => ({
+        id: `tpl-${index}`,
+        ordinal: index,
+        deckOverrideId: null,
+        ...tpl,
+      })),
+    });
+    expect(validated.ok).toBe(true);
+
+    expect(BUILTIN_NOTE_TYPES.map((nt) => nt.builtInKind)).toEqual([
+      "basic",
+      "basic_reversed",
+      "basic_optional_reversed",
+      "basic_type_in",
+      "cloze",
+    ]);
   });
 });
 

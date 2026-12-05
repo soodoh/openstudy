@@ -3,6 +3,11 @@
  */
 export const CARD_SANDBOX_POLICY = "allow-scripts";
 
+export {
+  formatClozeGenerationKey,
+  listClozeCards,
+  parseClozeGenerationKey,
+} from "./cloze";
 export { gradeTypeInAnswer, normalizeTypeInText } from "./grade";
 export {
   decodeHtmlEntities,
@@ -33,8 +38,10 @@ export {
   createCardRuntime,
   grade,
   listCards,
+  listCardsSync,
   listStandardCards,
   prepare,
+  resolveCardTemplateName,
 } from "./runtime";
 export {
   sanitizeNoteFieldHtml,

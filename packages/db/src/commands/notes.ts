@@ -1,4 +1,4 @@
-import { listStandardCards, sanitizeNoteFields } from "@openstudy/card-runtime";
+import { listCardsSync, sanitizeNoteFields } from "@openstudy/card-runtime";
 import {
   createInitialSchedulingState,
   type NoteFieldDefinition,
@@ -86,8 +86,8 @@ export const noteCommandHandlers: CommandHandlerMap<
 
     const sanitizedFields = sanitizeNoteFields(noteType, fields);
 
-    if (noteType.kind === "standard") {
-      const expectedSpecs = listStandardCards(noteType, { fields: sanitizedFields });
+    if (noteType.kind === "standard" || noteType.kind === "cloze") {
+      const expectedSpecs = listCardsSync(noteType, { fields: sanitizedFields });
       if (expectedSpecs.length === 0) {
         throw new CommandExecutionError(
           "INVARIANT_VIOLATION",

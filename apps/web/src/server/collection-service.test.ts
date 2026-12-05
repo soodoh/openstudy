@@ -274,4 +274,52 @@ describe("collection-service", () => {
     if (crossUserNote.ok) throw new Error("expected not found");
     expect(crossUserNote.status).toBe(404);
   });
+
+  it("backfills Cloze on existing M2 Collections on access and enforces Cloze Note creation invariants", async () => {
+    const db = setupDb();
+    const seeded = insertUser(db, "u-m2", "m2@example.com");
+
+    // Simulate an existing M2 Collection lacking the Cloze built-in Note Type
+    db.sqlite.query("DELETE FROM note_types WHERE id = ?").run(seeded.clozeNoteTypeId);
+
+    const overviewBefore = getUserCollectionOverview(db, "u-m2");
+    expect(overviewBefore.ok).toBe(true);
+    if (!overviewBefore.ok) throw new Error(overviewBefore.error);
+    expect(overviewBefore.data.noteTypes).toHaveLength(5);
+    const clozeNt = overviewBefore.data.noteTypes.find((nt) => nt.builtInKind === "cloze");
+    expect(clozeNt).toBeDefined();
+    if (!clozeNt) throw new Error("Expected backfilled Cloze Note Type");
+
+    // Zero-cloze Note creation is rejected (422)
+    const zeroCloze = await createCollectionStandardNote(db, "u-m2", {
+      noteTypeId: clozeNt.id,
+      deckId: seeded.defaultDeckId,
+      fields: { Text: "No clozes here", "Back Extra": "" },
+      tags: [],
+    });
+    expect(zeroCloze.ok).toBe(false);
+    if (zeroCloze.ok) throw new Error("Expected zero-cloze rejection");
+    expect(zeroCloze.status).toBe(422);
+    expect(zeroCloze.code).toBe("INVARIANT_VIOLATION");
+
+    // Multi-ordinal nested Cloze Note creates one Card per active ordinal with stable generation keys
+    const clozeRes = await createCollectionStandardNote(db, "u-m2", {
+      noteTypeId: clozeNt.id,
+      deckId: seeded.defaultDeckId,
+      fields: {
+        Text: "{{c1::The {{c2::mitochondria::organelle}} produces {{c1,3::ATP}}::cell energy}}<script>xss()</script>",
+        "Back Extra": "<b>Biology</b>",
+      },
+      tags: ["science::bio"],
+    });
+    expect(clozeRes.ok).toBe(true);
+    if (!clozeRes.ok) throw new Error(clozeRes.error);
+    expect(clozeRes.data.sanitizedFields.Text).not.toContain("<script");
+    expect(clozeRes.data.generatedCards.map((c) => c.generationKey)).toEqual(["c1", "c2", "c3"]);
+    expect(clozeRes.data.generatedCards.map((c) => c.templateName)).toEqual([
+      "Cloze 1",
+      "Cloze 2",
+      "Cloze 3",
+    ]);
+  });
 });

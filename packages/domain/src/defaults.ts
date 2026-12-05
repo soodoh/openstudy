@@ -60,6 +60,17 @@ export const DEFAULT_STANDARD_CARD_CSS = [
   "}",
 ].join("\n");
 
+export const DEFAULT_CLOZE_CARD_CSS = [
+  DEFAULT_STANDARD_CARD_CSS,
+  ".cloze {",
+  "  font-weight: 700;",
+  "  color: #2563eb;",
+  "}",
+  ".nightMode .cloze {",
+  "  color: #60a5fa;",
+  "}",
+].join("\n");
+
 export interface BuiltInNoteFieldSpec {
   readonly name: string;
   readonly kind: NoteFieldKind;
@@ -83,9 +94,20 @@ export interface StandardBuiltInNoteTypeSpec {
   readonly cardTemplates: readonly BuiltInCardTemplateSpec[];
 }
 
+export interface ClozeBuiltInNoteTypeSpec {
+  readonly builtInKind: "cloze";
+  readonly name: string;
+  readonly kind: "cloze";
+  readonly css: string;
+  readonly fields: readonly BuiltInNoteFieldSpec[];
+  readonly cardTemplates: readonly BuiltInCardTemplateSpec[];
+}
+
+export type SeededBuiltInNoteTypeSpec = StandardBuiltInNoteTypeSpec | ClozeBuiltInNoteTypeSpec;
+export type SeededBuiltInNoteTypeKind = StandardBuiltInNoteTypeKind | "cloze";
+
 /**
- * Per-User Standard built-in Note Type blueprints seeded in M2.
- * Cloze and Image Occlusion seed in M3 when their runtime and editors ship.
+ * Per-User Standard built-in Note Type blueprints.
  */
 export const STANDARD_BUILTIN_NOTE_TYPES: readonly StandardBuiltInNoteTypeSpec[] = Object.freeze([
   {
@@ -167,4 +189,34 @@ export const STANDARD_BUILTIN_NOTE_TYPES: readonly StandardBuiltInNoteTypeSpec[]
       },
     ],
   },
+]);
+
+/**
+ * Canonical per-User Cloze built-in Note Type blueprint.
+ */
+export const CLOZE_BUILTIN_NOTE_TYPE: ClozeBuiltInNoteTypeSpec =
+  Object.freeze<ClozeBuiltInNoteTypeSpec>({
+    builtInKind: "cloze",
+    name: "Cloze",
+    kind: "cloze",
+    css: DEFAULT_CLOZE_CARD_CSS,
+    fields: [
+      { name: "Text", kind: "cloze_text", sticky: false, rtl: false, isSortField: true },
+      { name: "Back Extra", kind: "rich_text", sticky: false, rtl: false },
+    ],
+    cardTemplates: [
+      {
+        name: "Cloze",
+        frontTemplate: "{{cloze:Text}}",
+        backTemplate: "{{cloze:Text}}<br>\n{{Back Extra}}",
+      },
+    ],
+  });
+
+/**
+ * All per-User built-in Note Types seeded for new and existing Collections.
+ */
+export const BUILTIN_NOTE_TYPES: readonly SeededBuiltInNoteTypeSpec[] = Object.freeze([
+  ...STANDARD_BUILTIN_NOTE_TYPES,
+  CLOZE_BUILTIN_NOTE_TYPE,
 ]);

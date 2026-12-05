@@ -9,8 +9,12 @@ export {
   type DomainCommandResult,
 } from "./commands";
 export {
+  BUILTIN_NOTE_TYPES,
   type BuiltInCardTemplateSpec,
   type BuiltInNoteFieldSpec,
+  CLOZE_BUILTIN_NOTE_TYPE,
+  type ClozeBuiltInNoteTypeSpec,
+  DEFAULT_CLOZE_CARD_CSS,
   DEFAULT_DAY_ROLLOVER_HOUR,
   DEFAULT_DECK_NAME,
   DEFAULT_DECK_PRESET_CONFIG,
@@ -19,6 +23,8 @@ export {
   DEFAULT_STANDARD_CARD_CSS,
   DEFAULT_TIMEZONE,
   FSRS_6_DEFAULT_WEIGHTS,
+  type SeededBuiltInNoteTypeKind,
+  type SeededBuiltInNoteTypeSpec,
   STANDARD_BUILTIN_NOTE_TYPES,
   type StandardBuiltInNoteTypeSpec,
 } from "./defaults";

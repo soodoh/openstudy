@@ -321,6 +321,13 @@ code#typeans {
 .openstudy-hint {
   display: inline-block;
 }
+:where(.cloze) {
+  font-weight: 700;
+  color: #2563eb;
+}
+:where(.nightMode .cloze) {
+  color: #60a5fa;
+}
 button.hint {
   cursor: pointer;
   min-height: 36px;

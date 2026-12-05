@@ -324,4 +324,39 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
     await expect(frame.locator("#media-state-marker")).toHaveText("mount-count=1");
     expect(requestedMediaUrls.some((u) => u.includes("sig=gen-2"))).toBe(true);
   });
+
+  test("renders type:cloze: with strict front answer separation and ci:/nc: character-level grading", async ({
+    mount,
+  }) => {
+    const component = await mount("components/card-stage/ClozeAndTypedCloze");
+    const iframe = component.locator("iframe");
+    const frame = component.frameLocator("iframe");
+
+    await expect(component.getByTestId("cloze-card-count")).toHaveText("2 cards");
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expect(frame.locator("#qa .cloze")).toHaveText("[coffee]");
+    await expect(frame.locator("input#typeans")).toBeVisible();
+
+    // Expected cloze answer strictly absent from front iframe HTML
+    const frontHtml = await frame.locator("body").innerHTML();
+    expect(frontHtml).not.toContain("Café");
+
+    // Submit accent/case-folded answer -> passes with .typeGood
+    await frame.locator("input#typeans").fill("cafe");
+    await frame.locator("input#typeans").press("Enter");
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect(component.getByTestId("cloze-grade-outcome")).toHaveText("passed");
+    await expect(frame.locator("#qa .cloze")).toHaveText("Café");
+    await expect(frame.locator("code#typeans .typeGood").first()).toContainText("cafe");
+
+    // Next Cloze Card (c2) -> submit misspelled answer -> character-level diff
+    await component.getByRole("button", { name: "Next Cloze Card" }).click();
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expect(frame.locator("#qa .cloze")).toHaveText("[...]");
+    await frame.locator("input#typeans").fill("Sao Paulx");
+    await frame.locator("input#typeans").press("Enter");
+    await expect(component.getByTestId("cloze-grade-outcome")).toHaveText("mismatch");
+    await expect(frame.locator("code#typeans .typeBad").first()).toHaveText("x");
+    await expect(frame.locator("code#typeans .typeMissed").last()).toHaveText("o");
+  });
 });

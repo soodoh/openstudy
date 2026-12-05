@@ -828,4 +828,137 @@ describe("study-service", () => {
     expect(revealRes.data.backAudio[0]?.src).toBe(revealRes.data.mediaUrls["aud-back-1"]);
     expect(revealRes.data.backCss).toContain(revealRes.data.mediaUrls["font-tpl-1"] ?? "");
   });
+
+  it("studies Cloze Cards (including type:cloze: Attempt grading and Card Info template display names)", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+
+    // 1. Standard built-in Cloze Note with 2 ordinals
+    const clozeNoteRes = await createCollectionStandardNote(db, "u1", {
+      noteTypeId: seed.clozeNoteTypeId,
+      deckId: seed.defaultDeckId,
+      fields: {
+        Text: "{{c1::Tokyo::capital}} is in {{c2::Japan}}",
+        "Back Extra": "East Asia",
+      },
+      tags: ["geo::asia"],
+    });
+    expect(clozeNoteRes.ok).toBe(true);
+    if (!clozeNoteRes.ok) return;
+
+    const session1 = await getStudySession(db, "u1", {
+      deckId: seed.defaultDeckId,
+      now: BASE_NOW,
+    });
+    expect(session1.ok).toBe(true);
+    if (!session1.ok || !session1.data.card) return;
+
+    expect(session1.data.card.noteTypeName).toBe("Cloze");
+    expect(session1.data.card.templateName).toBe("Cloze 1");
+    expect(session1.data.card.frontHtml).toContain("[capital]");
+    expect(session1.data.card.frontHtml).not.toContain("Tokyo");
+    expect(session1.data.card.frontHtml).toContain("Japan");
+
+    const info1 = getStudyCardInfo(db, "u1", session1.data.card.cardId, BASE_NOW);
+    expect(info1.ok).toBe(true);
+    if (!info1.ok) return;
+    expect(info1.data.noteTypeName).toBe("Cloze");
+    expect(info1.data.templateName).toBe("Cloze 1");
+
+    const reveal1 = await revealStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId: session1.data.card.cardId,
+      seed: session1.data.card.seed,
+      now: BASE_NOW + 3_000,
+    });
+    expect(reveal1.ok).toBe(true);
+    if (!reveal1.ok) return;
+    expect(reveal1.data.backHtml).toContain("Tokyo");
+    expect(reveal1.data.backHtml).toContain("East Asia");
+
+    const rate1 = await rateStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId: session1.data.card.cardId,
+      rating: 4,
+      durationMs: 3_000,
+      now: BASE_NOW + 4_000,
+    });
+    expect(rate1.ok).toBe(true);
+
+    // 2. Custom type:cloze: Note Type with ci:/nc: modifiers
+    const typedClozeNtId = "nt-typed-cloze";
+    const createTypedNt = executeCollectionCommand(
+      db,
+      {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-create-typed-cloze-nt",
+        collectionId: seed.collectionId,
+        command: {
+          type: "note_type.create",
+          payload: {
+            id: typedClozeNtId,
+            name: "Cloze (type in)",
+            kind: "cloze",
+            builtInKind: null,
+            css: ".card { font-size: 18px; }",
+            fields: [
+              {
+                id: "f-tc-1",
+                name: "Text",
+                kind: "cloze_text",
+                ordinal: 0,
+                sticky: false,
+                rtl: false,
+                isSortField: true,
+              },
+            ],
+            cardTemplates: [
+              {
+                id: "tpl-tc-1",
+                name: "Typed Cloze",
+                ordinal: 0,
+                frontTemplate: "{{cloze:Text}}\n{{type:ci:nc:cloze:Text}}",
+                backTemplate: "{{cloze:Text}}<br>\n{{type:ci:nc:cloze:Text}}",
+                deckOverrideId: null,
+              },
+            ],
+          },
+        },
+      },
+      { actorUserId: "u1" },
+    );
+    expect(createTypedNt.ok).toBe(true);
+
+    const typedNote = await createCollectionStandardNote(db, "u1", {
+      noteTypeId: typedClozeNtId,
+      deckId: seed.defaultDeckId,
+      fields: { Text: "Drink {{c1::Café::beverage}}" },
+      tags: [],
+    });
+    expect(typedNote.ok).toBe(true);
+    if (!typedNote.ok) return;
+
+    const session2 = await getStudySession(db, "u1", {
+      deckId: seed.defaultDeckId,
+      now: BASE_NOW + 10_000,
+    });
+    expect(session2.ok).toBe(true);
+    if (!session2.ok || !session2.data.card) return;
+    expect(session2.data.card.hasTypeIn).toBe(true);
+    expect(session2.data.card.frontHtml).toContain("data-openstudy-type-input");
+    expect(session2.data.card.frontHtml).not.toContain("Café");
+
+    const revealTyped = await revealStudyCard(db, "u1", {
+      deckId: seed.defaultDeckId,
+      cardId: session2.data.card.cardId,
+      seed: session2.data.card.seed,
+      submittedAnswer: "cafe",
+      now: BASE_NOW + 12_000,
+    });
+    expect(revealTyped.ok).toBe(true);
+    if (!revealTyped.ok) return;
+    expect(revealTyped.data.attemptId).not.toBeNull();
+    expect(revealTyped.data.gradingResult?.passed).toBe(true);
+    expect(revealTyped.data.backHtml).toContain("typeGood");
+  });
 });

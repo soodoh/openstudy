@@ -93,6 +93,7 @@ export {
 export {
   ensureUserCollectionSeeded,
   getCollectionByUserId,
+  hasMissingBuiltInNoteTypes,
   type SeedUserCollectionOptions,
   type SeedUserCollectionResult,
 } from "./seeding";

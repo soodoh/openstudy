@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  BUILTIN_NOTE_TYPES,
   type Collection,
   DEFAULT_DAY_ROLLOVER_HOUR,
   DEFAULT_DECK_NAME,
@@ -8,10 +9,10 @@ import {
   DEFAULT_TIMEZONE,
   isValidIanaTimezone,
   type NoteFieldDefinition,
-  STANDARD_BUILTIN_NOTE_TYPES,
+  type SeededBuiltInNoteTypeKind,
   type StandardBuiltInNoteTypeKind,
 } from "@openstudy/domain";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { mapCollectionRow } from "./row-mappers";
 import { cardTemplates, collections, deckPresets, decks, noteTypes } from "./schema";
@@ -28,6 +29,8 @@ export interface SeedUserCollectionResult {
   readonly defaultPresetId: string;
   readonly defaultDeckId: string;
   readonly standardNoteTypeIds: Readonly<Record<StandardBuiltInNoteTypeKind, string>>;
+  readonly clozeNoteTypeId: string;
+  readonly builtInNoteTypeIds: Readonly<Record<SeededBuiltInNoteTypeKind, string>>;
 }
 
 function resolveTimezone(raw?: string): string {
@@ -44,6 +47,10 @@ function resolveRolloverHour(raw?: number): number {
   return DEFAULT_DAY_ROLLOVER_HOUR;
 }
 
+const SEEDED_BUILTIN_KINDS: readonly SeededBuiltInNoteTypeKind[] = BUILTIN_NOTE_TYPES.map(
+  (spec) => spec.builtInKind,
+);
+
 export function getCollectionByUserId(
   connection: OpenStudyDatabase,
   userId: string,
@@ -53,9 +60,30 @@ export function getCollectionByUserId(
 }
 
 /**
+ * Fast read-only check for whether an existing Collection is missing any seeded built-in
+ * Note Types (e.g. an M2 Collection created before the Cloze built-in shipped).
+ */
+export function hasMissingBuiltInNoteTypes(
+  connection: OpenStudyDatabase,
+  collectionId: string,
+): boolean {
+  const row = connection.db
+    .select({ count: sql<number>`count(*)` })
+    .from(noteTypes)
+    .where(
+      and(
+        eq(noteTypes.collectionId, collectionId),
+        inArray(noteTypes.builtInKind, [...SEEDED_BUILTIN_KINDS]),
+      ),
+    )
+    .get();
+  return (row?.count ?? 0) < BUILTIN_NOTE_TYPES.length;
+}
+
+/**
  * Idempotently seeds a User's isolated Collection with a Default Deck Preset,
- * Default Deck, and per-User copies of the 4 Standard built-in Note Types.
- * Safe to invoke standalone or nested inside an existing SQLite transaction.
+ * Default Deck, and per-User copies of all built-in Note Types (Standard + Cloze).
+ * Safe to invoke standalone, on existing M2 Collections, or nested inside an existing SQLite transaction.
  */
 export function ensureUserCollectionSeeded(
   connection: OpenStudyDatabase,
@@ -153,7 +181,7 @@ export function ensureUserCollectionSeeded(
       seeded = true;
     }
 
-    // 3. Per-User copies of the 4 Standard built-in Note Types
+    // 3. Per-User copies of all seeded built-in Note Types (4 Standard + Cloze)
     const existingBuiltIns = connection.db
       .select({ id: noteTypes.id, builtInKind: noteTypes.builtInKind })
       .from(noteTypes)
@@ -167,12 +195,12 @@ export function ensureUserCollectionSeeded(
       }
     }
 
-    const standardNoteTypeIds = {} as Record<StandardBuiltInNoteTypeKind, string>;
+    const builtInNoteTypeIds = {} as Record<SeededBuiltInNoteTypeKind, string>;
 
-    for (const spec of STANDARD_BUILTIN_NOTE_TYPES) {
+    for (const spec of BUILTIN_NOTE_TYPES) {
       const existingId = byKind.get(spec.builtInKind);
       if (existingId) {
-        standardNoteTypeIds[spec.builtInKind] = existingId;
+        builtInNoteTypeIds[spec.builtInKind] = existingId;
         continue;
       }
 
@@ -222,9 +250,16 @@ export function ensureUserCollectionSeeded(
           .run();
       }
 
-      standardNoteTypeIds[spec.builtInKind] = noteTypeId;
+      builtInNoteTypeIds[spec.builtInKind] = noteTypeId;
       seeded = true;
     }
+
+    const standardNoteTypeIds: Record<StandardBuiltInNoteTypeKind, string> = {
+      basic: builtInNoteTypeIds.basic,
+      basic_reversed: builtInNoteTypeIds.basic_reversed,
+      basic_optional_reversed: builtInNoteTypeIds.basic_optional_reversed,
+      basic_type_in: builtInNoteTypeIds.basic_type_in,
+    };
 
     return {
       seeded,
@@ -232,6 +267,8 @@ export function ensureUserCollectionSeeded(
       defaultPresetId: defaultPreset.id,
       defaultDeckId: defaultDeck.id,
       standardNoteTypeIds,
+      clozeNoteTypeId: builtInNoteTypeIds.cloze,
+      builtInNoteTypeIds,
     };
   });
 

@@ -106,18 +106,19 @@ function assertSeededCollection(
         "SELECT id, name FROM note_types WHERE collection_id = ?",
       )
       .all(col.id);
-    expect(ntRows).toHaveLength(4);
+    expect(ntRows).toHaveLength(5);
     expect(ntRows.map((nt) => nt.name).sort()).toEqual([
       "Basic",
       "Basic (and reversed card)",
       "Basic (optional reversed card)",
       "Basic (type in the answer)",
+      "Cloze",
     ]);
 
     const tplRows = conn.sqlite
       .query<{ id: string }, [string]>("SELECT id FROM card_templates WHERE collection_id = ?")
       .all(col.id);
-    expect(tplRows).toHaveLength(6);
+    expect(tplRows).toHaveLength(7);
 
     const defaultPreset = presets[0];
     const defaultDeck = deckRows[0];

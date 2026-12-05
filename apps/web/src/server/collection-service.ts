@@ -218,12 +218,12 @@ export async function createCollectionStandardNote(
     };
   }
 
-  if (noteType.kind !== "standard") {
+  if (noteType.kind !== "standard" && noteType.kind !== "cloze") {
     return {
       ok: false,
       status: 422,
       code: "INVARIANT_VIOLATION",
-      error: `Note Type "${noteType.name}" is not a Standard Note Type.`,
+      error: `Note Type "${noteType.name}" (${noteType.kind}) is not yet supported for Note creation.`,
     };
   }
 
@@ -237,7 +237,7 @@ export async function createCollectionStandardNote(
     };
   }
 
-  // 1. Sanitize all Note fields according to NoteType field kinds (Rich Text allowlist, Plain Text preserved)
+  // 1. Sanitize all Note fields according to NoteType field kinds (Rich Text / Cloze Text allowlist, Plain Text preserved)
   const sanitizedFields = sanitizeNoteFields(noteType, input.fields);
 
   // 2. Deterministically compute generated Cards via @openstudy/card-runtime
@@ -247,7 +247,10 @@ export async function createCollectionStandardNote(
       ok: false,
       status: 422,
       code: "INVARIANT_VIOLATION",
-      error: "Cannot create a Note that generates zero Cards. Fill in the required fields first.",
+      error:
+        noteType.kind === "cloze"
+          ? "Cannot create a Cloze Note with zero cloze deletions. Wrap at least one answer with {{c1::...}}."
+          : "Cannot create a Note that generates zero Cards. Fill in the required fields first.",
     };
   }
 

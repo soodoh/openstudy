@@ -90,12 +90,12 @@ export function StandardNoteComposer({
   onClose,
 }: StandardNoteComposerProps) {
   const idPrefix = useId();
-  const standardTypes = useMemo(
-    () => noteTypes.filter((item) => item.kind === "standard"),
+  const supportedNoteTypes = useMemo(
+    () => noteTypes.filter((item) => item.kind === "standard" || item.kind === "cloze"),
     [noteTypes],
   );
 
-  const initialType = resolveDefaultNoteType(standardTypes, initialNoteTypeId);
+  const initialType = resolveDefaultNoteType(supportedNoteTypes, initialNoteTypeId);
   const [selectedNoteTypeId, setSelectedNoteTypeId] = useState<string>(initialType?.id ?? "");
   const [selectedDeckId, setSelectedDeckId] = useState<string>(
     (initialDeckId && decks.some((d) => d.id === initialDeckId) ? initialDeckId : decks[0]?.id) ??
@@ -139,8 +139,9 @@ export function StandardNoteComposer({
   }, [initialDeckId, decks, selectedDeckId]);
 
   const selectedNoteType = useMemo(
-    () => standardTypes.find((item) => item.id === selectedNoteTypeId) ?? standardTypes[0],
-    [standardTypes, selectedNoteTypeId],
+    () =>
+      supportedNoteTypes.find((item) => item.id === selectedNoteTypeId) ?? supportedNoteTypes[0],
+    [supportedNoteTypes, selectedNoteTypeId],
   );
 
   const selectedDeck = useMemo(
@@ -394,7 +395,7 @@ export function StandardNoteComposer({
             Add Note
           </h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            Create a Standard Note and inspect its live sandboxed Card preview before saving.
+            Create a Note and inspect its live sandboxed Card preview before saving.
           </p>
         </div>
         {onClose ? (
@@ -445,7 +446,7 @@ export function StandardNoteComposer({
                 onChange={(event) => setSelectedNoteTypeId(event.target.value)}
                 className="w-full min-h-11 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                {standardTypes.map((noteType) => (
+                {supportedNoteTypes.map((noteType) => (
                   <option key={noteType.id} value={noteType.id}>
                     {noteType.name}
                   </option>
@@ -489,7 +490,11 @@ export function StandardNoteComposer({
                         {field.name}
                       </label>
                       <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                        {field.kind === "plain_text" ? "Plain text" : "Rich HTML"}
+                        {field.kind === "plain_text"
+                          ? "Plain text"
+                          : field.kind === "cloze_text"
+                            ? "Cloze HTML"
+                            : "Rich HTML"}
                       </span>
                     </div>
 
@@ -523,7 +528,9 @@ export function StandardNoteComposer({
                     placeholder={
                       field.kind === "plain_text"
                         ? `Enter ${field.name}...`
-                        : `Enter ${field.name} (basic HTML allowed; scripts stripped on save)...`
+                        : field.kind === "cloze_text"
+                          ? `Enter ${field.name} (wrap deletions like {{c1::answer}} or {{c1::answer::hint}})...`
+                          : `Enter ${field.name} (basic HTML allowed; scripts stripped on save)...`
                     }
                     className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
@@ -717,7 +724,9 @@ export function StandardNoteComposer({
               data-testid="zero-card-notice"
               className="flex min-h-[180px] items-center justify-center rounded-lg border border-dashed border-border bg-card p-6 text-center text-sm text-muted-foreground"
             >
-              No Cards generated yet. Fill in the required fields to preview and save this Note.
+              {selectedNoteType?.kind === "cloze"
+                ? "No Cards generated yet. Add at least one cloze deletion such as {{c1::answer}} to preview and save this Note."
+                : "No Cards generated yet. Fill in the required fields to preview and save this Note."}
             </div>
           )}
         </section>

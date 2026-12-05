@@ -1,5 +1,6 @@
 import { grade, listCards, type PreparedCard, prepare } from "@openstudy/card-runtime";
 import {
+  CLOZE_BUILTIN_NOTE_TYPE,
   type NoteType,
   STANDARD_BUILTIN_NOTE_TYPES,
   type StandardBuiltInNoteTypeKind,
@@ -397,6 +398,107 @@ export function MediaAndCsp() {
         mediaUrls={mediaUrls}
         side="front"
       />
+    </div>
+  );
+}
+
+const TYPED_CLOZE_NOTE_TYPE: NoteType = {
+  id: "nt_typed_cloze_story",
+  collectionId: "col_story",
+  name: "Cloze (type in)",
+  kind: "cloze",
+  builtInKind: null,
+  css: CLOZE_BUILTIN_NOTE_TYPE.css,
+  fields: CLOZE_BUILTIN_NOTE_TYPE.fields.map((field, ordinal) => ({
+    id: `nt_tc_f_${ordinal}`,
+    name: field.name,
+    kind: field.kind,
+    ordinal,
+    sticky: field.sticky,
+    rtl: field.rtl,
+    ...(field.isSortField !== undefined ? { isSortField: field.isSortField } : {}),
+  })),
+  cardTemplates: [
+    {
+      id: "nt_tc_tpl_0",
+      noteTypeId: "nt_typed_cloze_story",
+      name: "Cloze",
+      ordinal: 0,
+      frontTemplate: "{{cloze:Text}}\n{{type:ci:nc:cloze:Text}}",
+      backTemplate: "{{cloze:Text}}<br>\n{{type:ci:nc:cloze:Text}}<br>\n{{Back Extra}}",
+      deckOverrideId: null,
+    },
+  ],
+  createdAt: 0,
+  updatedAt: 0,
+};
+
+export function ClozeAndTypedCloze() {
+  const [cardIndex, setCardIndex] = useState(0);
+  const [side, setSide] = useState<CardStageSide>("front");
+  const [prepared, setPrepared] = useState<PreparedCard | null>(null);
+  const [gradedBackHtml, setGradedBackHtml] = useState<string | null>(null);
+  const [gradeOutcome, setGradeOutcome] = useState("");
+  const [cardCount, setCardCount] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fields = {
+      Text: "Order a {{c1::Café::coffee}} in {{c2::São Paulo}}",
+      "Back Extra": "Typed Cloze with ci: and nc:",
+    };
+    void (async () => {
+      const specs = await listCards(TYPED_CLOZE_NOTE_TYPE, { fields });
+      if (cancelled) return;
+      setCardCount(specs.length);
+      const spec = specs[cardIndex % Math.max(1, specs.length)];
+      if (!spec) return;
+      const next = await prepare({
+        noteType: TYPED_CLOZE_NOTE_TYPE,
+        note: { fields, tags: ["cloze"] },
+        generationKey: spec.generationKey,
+        deckContext: { deckPath: "Languages" },
+        seed: `typed-cloze:${spec.generationKey}`,
+      });
+      if (cancelled) return;
+      setPrepared(next);
+      setSide("front");
+      setGradedBackHtml(null);
+      setGradeOutcome("");
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [cardIndex]);
+
+  const handleTypeSubmit = async (value: string) => {
+    if (!prepared) return;
+    const result = await grade(prepared, { submittedAnswer: value });
+    setGradedBackHtml(result.backHtml);
+    setGradeOutcome(result.gradingResult.passed ? "passed" : "mismatch");
+    setSide("back");
+  };
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4 p-6">
+      <div className="flex items-center gap-4 text-sm">
+        <span data-testid="cloze-card-count">{cardCount} cards</span>
+        <span data-testid="cloze-grade-outcome">{gradeOutcome}</span>
+        <Button onClick={() => setCardIndex((idx) => idx + 1)} size="sm" variant="secondary">
+          Next Cloze Card
+        </Button>
+      </div>
+      {prepared ? (
+        <CardStage
+          autoFocusTypeInput={prepared.front.hasTypeIn}
+          backHtml={side === "back" ? (gradedBackHtml ?? prepared.back.html) : null}
+          cardKey={`typed-cloze:${prepared.generationKey}`}
+          css={prepared.css}
+          frontHtml={prepared.front.html}
+          onTypeSubmit={handleTypeSubmit}
+          side={side}
+        />
+      ) : null}
     </div>
   );
 }

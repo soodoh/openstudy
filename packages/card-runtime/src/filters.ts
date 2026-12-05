@@ -1,3 +1,4 @@
+import { renderClozeField, renderClozeOnlyField } from "./cloze";
 import { escapeHtmlText, stripHtmlToPlainText } from "./html-utils";
 import { OPENSTUDY_MEDIA_SCHEME } from "./sanitize";
 import type { AudioCue } from "./types";
@@ -119,6 +120,11 @@ export function analyzeTypeFilters(filters: readonly string[]): TypeFilterAnalys
   };
 }
 
+export interface ClozeFilterContext {
+  readonly activeOrdinal: number;
+  readonly side: "front" | "back";
+}
+
 /**
  * Applies non-type filters right-to-left (`{{f2:f1:Field}}` applies `f1`, then `f2`).
  */
@@ -126,6 +132,7 @@ export function applyFilterChain(
   initial: FilterValue,
   filters: readonly string[],
   fieldName: string,
+  clozeContext?: ClozeFilterContext,
 ): FilterValue {
   let current = initial;
 
@@ -141,6 +148,26 @@ export function applyFilterChain(
       current = applyFuriganaMode(current, "kana");
     } else if (filter === "hint") {
       current = applyHintFilter(current, fieldName);
+    } else if (filter === "cloze" && clozeContext) {
+      current = {
+        value: renderClozeField(
+          current.value,
+          current.isHtml,
+          clozeContext.activeOrdinal,
+          clozeContext.side,
+        ),
+        isHtml: true,
+      };
+    } else if (filter === "cloze-only" && clozeContext) {
+      current = {
+        value: renderClozeOnlyField(
+          current.value,
+          current.isHtml,
+          clozeContext.activeOrdinal,
+          clozeContext.side,
+        ),
+        isHtml: true,
+      };
     }
     // Unknown filters are safely ignored (pass-through) for forward compatibility
   }

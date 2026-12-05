@@ -844,4 +844,100 @@ describe("@openstudy/db idempotent domain command seam", () => {
       conn.close();
     }
   });
+
+  test("enforces CardRuntime Cloze listCards invariants and HTML sanitization inside note.create", () => {
+    const conn = openDatabase({ dataDir: createTempDir() });
+    try {
+      migrateDatabase(conn);
+      const seed = setupSeededUser(conn, "usr-cloze", "cloze@example.com");
+
+      // 1. Rejects zero-cloze Note creation
+      const zeroCloze = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-cloze-zero",
+        collectionId: seed.collectionId,
+        command: {
+          type: "note.create",
+          payload: {
+            id: "note-cloze-zero",
+            noteTypeId: seed.clozeNoteTypeId,
+            fields: {
+              Text: "No cloze deletions here {{c0::invalid}}",
+              "Back Extra": "",
+            },
+            tags: [],
+            cards: [{ id: "card-cz-1", generationKey: "c1", deckId: seed.defaultDeckId }],
+          },
+        },
+      });
+      expect(zeroCloze.ok).toBe(false);
+      if (!zeroCloze.ok) {
+        expect(zeroCloze.code).toBe("INVARIANT_VIOLATION");
+      }
+
+      // 2. Rejects missing active ordinal when multi-ordinal Cloze Note supplies incomplete cards
+      const missingOrdinal = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-cloze-missing",
+        collectionId: seed.collectionId,
+        command: {
+          type: "note.create",
+          payload: {
+            id: "note-cloze-missing",
+            noteTypeId: seed.clozeNoteTypeId,
+            fields: {
+              Text: "{{c1::Tokyo}} is in {{c3::Japan}}",
+              "Back Extra": "",
+            },
+            tags: [],
+            cards: [{ id: "card-cm-1", generationKey: "c1", deckId: seed.defaultDeckId }],
+          },
+        },
+      });
+      expect(missingOrdinal.ok).toBe(false);
+      if (!missingOrdinal.ok) {
+        expect(missingOrdinal.code).toBe("INVARIANT_VIOLATION");
+      }
+
+      // 3. Succeeds for multi-ordinal nested Cloze Note with stable generation keys and sanitized HTML
+      const validCloze = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-cloze-valid",
+        collectionId: seed.collectionId,
+        command: {
+          type: "note.create",
+          payload: {
+            id: "note-cloze-valid",
+            noteTypeId: seed.clozeNoteTypeId,
+            fields: {
+              Text: "{{c1::The {{c2::<b>mitochondria</b><script>evil()</script>::organelle}} produces {{c1,3::ATP}}}}",
+              "Back Extra": '<p onclick="bad()">Cell biology</p>',
+            },
+            tags: ["science::biology"],
+            cards: [
+              { id: "card-cl-1", generationKey: "c1", deckId: seed.defaultDeckId },
+              { id: "card-cl-2", generationKey: "c2", deckId: seed.defaultDeckId },
+              { id: "card-cl-3", generationKey: "c3", deckId: seed.defaultDeckId },
+            ],
+          },
+        },
+      });
+      expect(validCloze.ok).toBe(true);
+
+      const storedNote = conn.db.select().from(notes).where(eq(notes.id, "note-cloze-valid")).get();
+      const storedFields = JSON.parse(storedNote?.fieldsJson ?? "{}") as Record<string, string>;
+      expect(storedFields.Text).not.toContain("<script");
+      expect(storedFields.Text).toContain("<b>mitochondria</b>");
+      expect(storedFields["Back Extra"]).toBe("<p>Cell biology</p>");
+
+      const storedCards = conn.db
+        .select()
+        .from(cards)
+        .where(eq(cards.noteId, "note-cloze-valid"))
+        .all();
+      expect(storedCards.map((c) => c.generationKey).sort()).toEqual(["c1", "c2", "c3"]);
+    } finally {
+      conn.close();
+    }
+  });
 });

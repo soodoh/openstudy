@@ -104,21 +104,27 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
         .from(noteTypes)
         .where(eq(noteTypes.collectionId, first.collectionId))
         .all();
-      expect(ntRows).toHaveLength(4);
+      expect(ntRows).toHaveLength(5);
       expect(ntRows.map((nt) => nt.name).sort()).toEqual([
         "Basic",
         "Basic (and reversed card)",
         "Basic (optional reversed card)",
         "Basic (type in the answer)",
+        "Cloze",
       ]);
+
+      const clozeRow = ntRows.find((nt) => nt.builtInKind === "cloze");
+      expect(clozeRow?.id).toBe(first.clozeNoteTypeId);
+      expect(clozeRow?.kind).toBe("cloze");
+      expect(first.builtInNoteTypeIds.cloze).toBe(first.clozeNoteTypeId);
 
       const tplRows = conn.db
         .select()
         .from(cardTemplates)
         .where(eq(cardTemplates.collectionId, first.collectionId))
         .all();
-      // Basic (1) + Reversed (2) + Optional Reversed (2) + Type-in (1) = 6 templates
-      expect(tplRows).toHaveLength(6);
+      // Basic (1) + Reversed (2) + Optional Reversed (2) + Type-in (1) + Cloze (1) = 7 templates
+      expect(tplRows).toHaveLength(7);
 
       // Second call is strictly idempotent: returns exact same IDs, no duplicate rows
       const second = ensureUserCollectionSeeded(conn, "usr-1", { timezone: "Asia/Tokyo" });
@@ -127,6 +133,8 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
       expect(second.defaultPresetId).toBe(first.defaultPresetId);
       expect(second.defaultDeckId).toBe(first.defaultDeckId);
       expect(second.standardNoteTypeIds).toEqual(first.standardNoteTypeIds);
+      expect(second.clozeNoteTypeId).toBe(first.clozeNoteTypeId);
+      expect(second.builtInNoteTypeIds).toEqual(first.builtInNoteTypeIds);
 
       // Preferences preserved on idempotent re-run
       const colAfter = conn.db
@@ -137,8 +145,8 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
       expect(colAfter?.timezone).toBe("America/New_York");
       expect(conn.db.select().from(deckPresets).all()).toHaveLength(1);
       expect(conn.db.select().from(decks).all()).toHaveLength(1);
-      expect(conn.db.select().from(noteTypes).all()).toHaveLength(4);
-      expect(conn.db.select().from(cardTemplates).all()).toHaveLength(6);
+      expect(conn.db.select().from(noteTypes).all()).toHaveLength(5);
+      expect(conn.db.select().from(cardTemplates).all()).toHaveLength(7);
     } finally {
       conn.close();
     }
@@ -175,12 +183,18 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
       expect(seedA.standardNoteTypeIds.basic_type_in).not.toBe(
         seedB.standardNoteTypeIds.basic_type_in,
       );
+      expect(seedA.clozeNoteTypeId).not.toBe(seedB.clozeNoteTypeId);
 
-      // Mutating User A's Basic Note Type does NOT affect User B's Basic Note Type
+      // Mutating User A's Basic and Cloze Note Types does NOT affect User B's copies
       conn.db
         .update(noteTypes)
         .set({ name: "My Custom Basic" })
         .where(eq(noteTypes.id, seedA.standardNoteTypeIds.basic))
+        .run();
+      conn.db
+        .update(noteTypes)
+        .set({ name: "My Custom Cloze" })
+        .where(eq(noteTypes.id, seedA.clozeNoteTypeId))
         .run();
 
       const userBBasic = conn.db
@@ -189,6 +203,52 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
         .where(eq(noteTypes.id, seedB.standardNoteTypeIds.basic))
         .get();
       expect(userBBasic?.name).toBe("Basic");
+      const userBCloze = conn.db
+        .select()
+        .from(noteTypes)
+        .where(eq(noteTypes.id, seedB.clozeNoteTypeId))
+        .get();
+      expect(userBCloze?.name).toBe("Cloze");
+    } finally {
+      conn.close();
+    }
+  });
+
+  test("backfills Cloze built-in Note Type onto existing M2 Collections without duplicating Standard Note Types", () => {
+    const conn = openDatabase({ dataDir: createTempDir() });
+    try {
+      migrateDatabase(conn);
+      insertUser(conn, "usr-m2", "m2@example.com");
+
+      // Simulate an existing M2 Collection by seeding and then removing its Cloze Note Type
+      const initial = ensureUserCollectionSeeded(conn, "usr-m2");
+      conn.db.delete(noteTypes).where(eq(noteTypes.id, initial.clozeNoteTypeId)).run();
+
+      const beforeBackfill = conn.db
+        .select()
+        .from(noteTypes)
+        .where(eq(noteTypes.collectionId, initial.collectionId))
+        .all();
+      expect(beforeBackfill).toHaveLength(4);
+
+      // Re-seeding backfills only the missing Cloze Note Type without altering existing IDs
+      const backfilled = ensureUserCollectionSeeded(conn, "usr-m2");
+      expect(backfilled.seeded).toBe(true);
+      expect(backfilled.collectionId).toBe(initial.collectionId);
+      expect(backfilled.standardNoteTypeIds).toEqual(initial.standardNoteTypeIds);
+      expect(backfilled.clozeNoteTypeId).not.toBe(initial.clozeNoteTypeId);
+
+      const afterBackfill = conn.db
+        .select()
+        .from(noteTypes)
+        .where(eq(noteTypes.collectionId, initial.collectionId))
+        .all();
+      expect(afterBackfill).toHaveLength(5);
+
+      // Repeated call after backfill is a no-op
+      const repeated = ensureUserCollectionSeeded(conn, "usr-m2");
+      expect(repeated.seeded).toBe(false);
+      expect(repeated.clozeNoteTypeId).toBe(backfilled.clozeNoteTypeId);
     } finally {
       conn.close();
     }
