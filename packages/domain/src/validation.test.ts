@@ -817,6 +817,68 @@ describe("@openstudy/domain validators", () => {
     ).toBe(false);
   });
 
+  test("validates uiPreferences browser column visibility and sort order in collection.update_preferences", () => {
+    const valid = validateDomainCommandEnvelope({
+      schemaVersion: 1,
+      operationId: "op-ui-prefs-ok",
+      collectionId: "col-1",
+      command: {
+        type: "collection.update_preferences",
+        payload: {
+          uiPreferences: {
+            browser: {
+              cardsVisibleColumns: ["sortField", "homeDeck", "difficulty", "retrievability"],
+              cardsSortBy: "difficulty",
+              cardsSortDirection: "desc",
+              notesVisibleColumns: ["sortField", "noteType", "homeDecks"],
+              notesSortBy: "createdAt",
+              notesSortDirection: "asc",
+              inspectorPosition: "bottom",
+            },
+          },
+        },
+      },
+    });
+    expect(valid.ok).toBe(true);
+
+    // Rejects empty column list, unknown column key, or duplicate column key
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-ui-prefs-empty-cols",
+        collectionId: "col-1",
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            uiPreferences: {
+              browser: {
+                cardsVisibleColumns: [],
+              },
+            },
+          },
+        },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-ui-prefs-bad-col",
+        collectionId: "col-1",
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            uiPreferences: {
+              browser: {
+                cardsSortBy: "unknownCol" as unknown as "due",
+              },
+            },
+          },
+        },
+      }).ok,
+    ).toBe(false);
+  });
+
   test("accepts ascending_intervals and descending_intervals reviewSortOrder values", () => {
     expect(
       validateDeckPresetConfig({

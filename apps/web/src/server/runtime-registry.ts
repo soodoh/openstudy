@@ -1,6 +1,11 @@
 import type { AudioCue } from "@openstudy/card-runtime";
 import type {
   AttemptGradingResult,
+  BrowserCardColumnKey,
+  BrowserMode,
+  BrowserNoteColumnKey,
+  BrowserPreferences,
+  BrowserSortDirection,
   Card,
   CardQueueState,
   CardTemplateInput,
@@ -8,6 +13,7 @@ import type {
   CleanupPreferences,
   Collection,
   CollectionPreferences,
+  CollectionUiPreferencesPatch,
   Deck,
   DeckOverrides,
   DeckPreset,
@@ -28,6 +34,9 @@ import type {
   ReviewKind,
   ReviewRating,
   SchedulingState,
+  SearchDiagnostic,
+  SearchFilterChip,
+  SearchIsState,
   StudyDay,
 } from "@openstudy/domain";
 
@@ -590,9 +599,116 @@ export interface EmptyTrashRequest {
 export type UpdateCollectionPreferencesRequest = Partial<
   CollectionPreferences & CleanupPreferences
 > & {
+  readonly uiPreferences?: CollectionUiPreferencesPatch;
   readonly operationId?: string;
   readonly baseRevision?: number | null;
 };
+
+export interface BrowserDeckFacetData {
+  readonly id: string;
+  readonly name: string;
+  readonly path: string;
+  readonly depth: number;
+  readonly hasChildren: boolean;
+  readonly cardCount: number;
+  readonly noteCount: number;
+}
+
+export interface BrowserTagFacetNodeData {
+  readonly name: string;
+  readonly fullTag: string;
+  readonly depth: number;
+  readonly cardCount: number;
+  readonly noteCount: number;
+  readonly children: readonly BrowserTagFacetNodeData[];
+}
+
+export interface BrowserNoteTypeFacetData {
+  readonly id: string;
+  readonly name: string;
+  readonly cardCount: number;
+  readonly noteCount: number;
+}
+
+export interface BrowserSidebarFacetsData {
+  readonly decks: readonly BrowserDeckFacetData[];
+  readonly tags: readonly BrowserTagFacetNodeData[];
+  readonly untaggedCardCount: number;
+  readonly untaggedNoteCount: number;
+  readonly noteTypes: readonly BrowserNoteTypeFacetData[];
+  readonly states: Readonly<Record<SearchIsState, number>>;
+}
+
+export interface BrowserCardRowData {
+  readonly cardId: string;
+  readonly noteId: string;
+  readonly sortField: string;
+  readonly templateName: string;
+  readonly noteTypeId: string;
+  readonly noteTypeName: string;
+  readonly homeDeckId: string;
+  readonly homeDeckPath: string;
+  readonly state: CardQueueState;
+  readonly dueAt: number | null;
+  readonly dueDay: StudyDay | null;
+  readonly newPosition: number;
+  readonly scheduledDays: number | null;
+  readonly stability: number | null;
+  readonly difficulty: number | null;
+  readonly retrievability: number | null;
+  readonly reps: number;
+  readonly lapses: number;
+  readonly suspended: boolean;
+  readonly buriedUntilDay: StudyDay | null;
+  readonly buryKind: "manual" | "sibling" | null;
+  readonly isCurrentlyBuried: boolean;
+  readonly isDue: boolean;
+  readonly isFiltered: boolean;
+  readonly tags: readonly string[];
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface BrowserNoteRowData {
+  readonly noteId: string;
+  readonly primaryCardId: string | null;
+  readonly sortField: string;
+  readonly noteTypeId: string;
+  readonly noteTypeName: string;
+  readonly cardCount: number;
+  readonly homeDecks: readonly string[];
+  readonly tags: readonly string[];
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface QueryCollectionBrowserRequest {
+  readonly mode?: BrowserMode;
+  readonly query?: string;
+  readonly sortBy?: BrowserCardColumnKey | BrowserNoteColumnKey;
+  readonly sortDirection?: BrowserSortDirection;
+  readonly now?: number;
+}
+
+export interface CollectionBrowserData {
+  readonly collectionId: string;
+  readonly revision: number;
+  readonly studyDay: StudyDay;
+  readonly mode: BrowserMode;
+  readonly query: string;
+  readonly valid: boolean;
+  readonly diagnostics: readonly SearchDiagnostic[];
+  readonly chips: readonly SearchFilterChip[];
+  readonly sortBy: BrowserCardColumnKey | BrowserNoteColumnKey;
+  readonly sortDirection: BrowserSortDirection;
+  readonly preferences: BrowserPreferences;
+  readonly totalActiveCards: number;
+  readonly totalActiveNotes: number;
+  readonly totalMatched: number;
+  readonly cards: readonly BrowserCardRowData[];
+  readonly notes: readonly BrowserNoteRowData[];
+  readonly facets: BrowserSidebarFacetsData;
+}
 
 export interface CheckNoteDuplicateRequest {
   readonly noteTypeId: string;
@@ -1025,6 +1141,10 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     input: DeleteNoteTypeRequest,
   ): CollectionMutationResult<{ readonly noteTypeId: string }>;
   getCollectionTrash(userId: string, now?: number): CollectionQueryResult<TrashOverviewData>;
+  queryCollectionBrowser(
+    userId: string,
+    input?: QueryCollectionBrowserRequest,
+  ): CollectionQueryResult<CollectionBrowserData>;
   restoreTrashItems(
     userId: string,
     input: RestoreTrashItemsRequest,
@@ -1254,6 +1374,7 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
     error: "Instance not ready",
   }),
   getCollectionTrash: () => ({ ok: false, status: 503, error: "Instance not ready" }),
+  queryCollectionBrowser: () => ({ ok: false, status: 503, error: "Instance not ready" }),
   restoreTrashItems: () => ({
     ok: false,
     status: 503,

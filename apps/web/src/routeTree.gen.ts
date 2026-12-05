@@ -36,6 +36,7 @@ import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as ApiAdminInvitationsRouteImport } from './routes/api/admin/invitations'
 import { Route as ApiAdminUsersRouteImport } from './routes/api/admin/users'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiCollectionBrowserRouteImport } from './routes/api/collection/browser'
 import { Route as ApiCollectionCommandsRouteImport } from './routes/api/collection/commands'
 import { Route as ApiCollectionDeckPresetsRouteImport } from './routes/api/collection/deck-presets'
 import { Route as ApiCollectionDecksRouteImport } from './routes/api/collection/decks'
@@ -202,6 +203,11 @@ const ApiAdminUsersRoute = ApiAdminUsersRouteImport.update({
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCollectionBrowserRoute = ApiCollectionBrowserRouteImport.update({
+  id: '/api/collection/browser',
+  path: '/api/collection/browser',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiCollectionCommandsRoute = ApiCollectionCommandsRouteImport.update({
@@ -407,6 +413,7 @@ export interface FileRoutesByFullPath {
   '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/collection/browser': typeof ApiCollectionBrowserRoute
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
   '/api/collection/deck-presets': typeof ApiCollectionDeckPresetsRouteWithChildren
   '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
@@ -467,6 +474,7 @@ export interface FileRoutesByTo {
   '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/collection/browser': typeof ApiCollectionBrowserRoute
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
   '/api/collection/deck-presets': typeof ApiCollectionDeckPresetsRouteWithChildren
   '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
@@ -529,6 +537,7 @@ export interface FileRoutesById {
   '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/collection/browser': typeof ApiCollectionBrowserRoute
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
   '/api/collection/deck-presets': typeof ApiCollectionDeckPresetsRouteWithChildren
   '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
@@ -592,6 +601,7 @@ export interface FileRouteTypes {
     | '/api/admin/invitations'
     | '/api/admin/users'
     | '/api/auth/$'
+    | '/api/collection/browser'
     | '/api/collection/commands'
     | '/api/collection/deck-presets'
     | '/api/collection/decks'
@@ -652,6 +662,7 @@ export interface FileRouteTypes {
     | '/api/admin/invitations'
     | '/api/admin/users'
     | '/api/auth/$'
+    | '/api/collection/browser'
     | '/api/collection/commands'
     | '/api/collection/deck-presets'
     | '/api/collection/decks'
@@ -713,6 +724,7 @@ export interface FileRouteTypes {
     | '/api/admin/invitations'
     | '/api/admin/users'
     | '/api/auth/$'
+    | '/api/collection/browser'
     | '/api/collection/commands'
     | '/api/collection/deck-presets'
     | '/api/collection/decks'
@@ -762,6 +774,7 @@ export interface RootRouteChildren {
   ApiAdminInvitationsRoute: typeof ApiAdminInvitationsRouteWithChildren
   ApiAdminUsersRoute: typeof ApiAdminUsersRouteWithChildren
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiCollectionBrowserRoute: typeof ApiCollectionBrowserRoute
   ApiCollectionCommandsRoute: typeof ApiCollectionCommandsRoute
   ApiCollectionDeckPresetsRoute: typeof ApiCollectionDeckPresetsRouteWithChildren
   ApiCollectionDecksRoute: typeof ApiCollectionDecksRouteWithChildren
@@ -967,6 +980,13 @@ declare module '@tanstack/react-router' {
       path: '/api/auth/$'
       fullPath: '/api/auth/$'
       preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/collection/browser': {
+      id: '/api/collection/browser'
+      path: '/api/collection/browser'
+      fullPath: '/api/collection/browser'
+      preLoaderRoute: typeof ApiCollectionBrowserRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/collection/commands': {
@@ -1401,6 +1421,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAdminInvitationsRoute: ApiAdminInvitationsRouteWithChildren,
   ApiAdminUsersRoute: ApiAdminUsersRouteWithChildren,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiCollectionBrowserRoute: ApiCollectionBrowserRoute,
   ApiCollectionCommandsRoute: ApiCollectionCommandsRoute,
   ApiCollectionDeckPresetsRoute: ApiCollectionDeckPresetsRouteWithChildren,
   ApiCollectionDecksRoute: ApiCollectionDecksRouteWithChildren,

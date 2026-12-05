@@ -1,6 +1,8 @@
+import { BROWSER_CARD_COLUMN_KEYS, BROWSER_NOTE_COLUMN_KEYS } from "../defaults";
 import type {
   CleanupPreferences,
   CollectionPreferences,
+  CollectionUiPreferencesPatch,
   DeckPresetConfig,
   EasyDaysWeights,
   LeechAction,
@@ -33,6 +35,10 @@ const VALID_REVIEW_SORT_ORDERS = new Set<ReviewSortOrder>([
 ]);
 const VALID_RESCHEDULE_MODES = new Set<RescheduleMode>(["memory_state", "replay_history"]);
 const VALID_LEECH_ACTIONS = new Set<LeechAction>(["suspend", "tag_only"]);
+const VALID_BROWSER_CARD_COLUMNS = new Set<string>(BROWSER_CARD_COLUMN_KEYS);
+const VALID_BROWSER_NOTE_COLUMNS = new Set<string>(BROWSER_NOTE_COLUMN_KEYS);
+const VALID_BROWSER_SORT_DIRECTIONS = new Set<string>(["asc", "desc"]);
+const VALID_BROWSER_INSPECTOR_POSITIONS = new Set<string>(["right", "bottom"]);
 const EASY_DAY_KEYS: readonly (keyof EasyDaysWeights)[] = [
   "sun",
   "mon",
@@ -240,6 +246,127 @@ export function validateDeckPresetConfig(
   return issues.length === 0 ? { ok: true, value: input } : { ok: false, issues };
 }
 
+function validateColumnKeyList(
+  raw: unknown,
+  allowed: ReadonlySet<string>,
+  path: string,
+  issues: ValidationIssue[],
+): void {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    issues.push({ path, message: "Must be a non-empty array of valid column keys." });
+    return;
+  }
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length; i += 1) {
+    const key = raw[i];
+    if (typeof key !== "string" || !allowed.has(key)) {
+      issues.push({ path: `${path}[${i}]`, message: `Unknown column key "${String(key)}".` });
+    } else if (seen.has(key)) {
+      issues.push({ path: `${path}[${i}]`, message: `Duplicate column key "${key}".` });
+    } else {
+      seen.add(key);
+    }
+  }
+}
+
+export function validateCollectionUiPreferencesPatch(
+  input: CollectionUiPreferencesPatch,
+): ValidationResult<CollectionUiPreferencesPatch> {
+  const issues: ValidationIssue[] = [];
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    issues.push({ path: "", message: "Must be a UI preferences patch object." });
+    return { ok: false, issues };
+  }
+
+  let hasAnyField = false;
+
+  if (input.browser !== undefined) {
+    if (!input.browser || typeof input.browser !== "object" || Array.isArray(input.browser)) {
+      issues.push({ path: "browser", message: "Must be a Browser preferences object." });
+    } else {
+      const browser = input.browser;
+      if (browser.cardsVisibleColumns !== undefined) {
+        hasAnyField = true;
+        validateColumnKeyList(
+          browser.cardsVisibleColumns,
+          VALID_BROWSER_CARD_COLUMNS,
+          "browser.cardsVisibleColumns",
+          issues,
+        );
+      }
+      if (browser.notesVisibleColumns !== undefined) {
+        hasAnyField = true;
+        validateColumnKeyList(
+          browser.notesVisibleColumns,
+          VALID_BROWSER_NOTE_COLUMNS,
+          "browser.notesVisibleColumns",
+          issues,
+        );
+      }
+      if (browser.cardsSortBy !== undefined) {
+        hasAnyField = true;
+        if (
+          typeof browser.cardsSortBy !== "string" ||
+          !VALID_BROWSER_CARD_COLUMNS.has(browser.cardsSortBy)
+        ) {
+          issues.push({ path: "browser.cardsSortBy", message: "Invalid Cards sort column." });
+        }
+      }
+      if (browser.cardsSortDirection !== undefined) {
+        hasAnyField = true;
+        if (
+          typeof browser.cardsSortDirection !== "string" ||
+          !VALID_BROWSER_SORT_DIRECTIONS.has(browser.cardsSortDirection)
+        ) {
+          issues.push({
+            path: "browser.cardsSortDirection",
+            message: 'Must be "asc" or "desc".',
+          });
+        }
+      }
+      if (browser.notesSortBy !== undefined) {
+        hasAnyField = true;
+        if (
+          typeof browser.notesSortBy !== "string" ||
+          !VALID_BROWSER_NOTE_COLUMNS.has(browser.notesSortBy)
+        ) {
+          issues.push({ path: "browser.notesSortBy", message: "Invalid Notes sort column." });
+        }
+      }
+      if (browser.notesSortDirection !== undefined) {
+        hasAnyField = true;
+        if (
+          typeof browser.notesSortDirection !== "string" ||
+          !VALID_BROWSER_SORT_DIRECTIONS.has(browser.notesSortDirection)
+        ) {
+          issues.push({
+            path: "browser.notesSortDirection",
+            message: 'Must be "asc" or "desc".',
+          });
+        }
+      }
+      if (browser.inspectorPosition !== undefined) {
+        hasAnyField = true;
+        if (
+          typeof browser.inspectorPosition !== "string" ||
+          !VALID_BROWSER_INSPECTOR_POSITIONS.has(browser.inspectorPosition)
+        ) {
+          issues.push({
+            path: "browser.inspectorPosition",
+            message: 'Must be "right" or "bottom".',
+          });
+        }
+      }
+    }
+  }
+
+  if (!hasAnyField && issues.length === 0) {
+    issues.push({ path: "", message: "At least one UI preference field must be provided." });
+  }
+
+  return issues.length === 0 ? { ok: true, value: input } : { ok: false, issues };
+}
+
 export const collectionPresetCommandValidators: CommandValidatorMap<
   | "collection.update_preferences"
   | "deck_preset.create"
@@ -311,13 +438,20 @@ export const collectionPresetCommandValidators: CommandValidatorMap<
         message: "Must be an integer between 1 and 720 hours.",
       });
     }
+    if (payload.uiPreferences !== undefined) {
+      const uiCheck = validateCollectionUiPreferencesPatch(payload.uiPreferences);
+      if (!uiCheck.ok) {
+        pushPrefixedIssues(issues, "command.payload.uiPreferences", uiCheck.issues);
+      }
+    }
     if (
       payload.timezone === undefined &&
       payload.dayRolloverHour === undefined &&
       payload.trashRetentionDays === undefined &&
       payload.unusedMediaCleanupEnabled === undefined &&
       payload.unusedMediaCleanupHour === undefined &&
-      payload.unusedMediaGraceHours === undefined
+      payload.unusedMediaGraceHours === undefined &&
+      payload.uiPreferences === undefined
     ) {
       issues.push({
         path: "command.payload",

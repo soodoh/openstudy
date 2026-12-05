@@ -22,6 +22,7 @@ export const Route = createFileRoute("/api/collection/preferences")({
           unusedMediaCleanupEnabled?: unknown;
           unusedMediaCleanupHour?: unknown;
           unusedMediaGraceHours?: unknown;
+          uiPreferences?: unknown;
           operationId?: unknown;
           baseRevision?: unknown;
         };
@@ -30,6 +31,16 @@ export const Route = createFileRoute("/api/collection/preferences")({
         } catch {
           return jsonNoStore({ error: "Invalid JSON payload." }, 400);
         }
+
+        const uiPreferences =
+          body.uiPreferences !== undefined &&
+          body.uiPreferences !== null &&
+          typeof body.uiPreferences === "object" &&
+          !Array.isArray(body.uiPreferences)
+            ? (body.uiPreferences as {
+                readonly browser?: Record<string, unknown>;
+              })
+            : undefined;
 
         const result = gate.runtime.updateCollectionPreferences(gate.session.user.id, {
           ...(typeof body.timezone === "string" ? { timezone: body.timezone } : {}),
@@ -48,6 +59,7 @@ export const Route = createFileRoute("/api/collection/preferences")({
           ...(typeof body.unusedMediaGraceHours === "number"
             ? { unusedMediaGraceHours: body.unusedMediaGraceHours }
             : {}),
+          ...(uiPreferences !== undefined ? { uiPreferences } : {}),
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
           baseRevision: parseOptionalBaseRevision(body.baseRevision),
         });

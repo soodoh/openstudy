@@ -12,7 +12,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 6;
+export const SUPPORTED_SCHEMA_VERSION = 7;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -144,6 +144,7 @@ export const collections = sqliteTable(
     unusedMediaCleanupHour: integer("unused_media_cleanup_hour").notNull().default(0),
     unusedMediaGraceHours: integer("unused_media_grace_hours").notNull().default(24),
     deletedBuiltinKindsJson: text("deleted_builtin_kinds_json").notNull().default("[]"),
+    uiPreferencesJson: text("ui_preferences_json").notNull().default("{}"),
     revision: integer("revision").notNull().default(0),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),

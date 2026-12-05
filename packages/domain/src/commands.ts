@@ -4,6 +4,7 @@ import type {
   CardQueueState,
   CleanupPreferences,
   CollectionPreferences,
+  CollectionUiPreferencesPatch,
   DeckOverrides,
   DeckPresetConfig,
   NoteFieldDefinition,
@@ -51,7 +52,9 @@ export interface OrphanConfirmationImpact {
 export type DomainCommand =
   | {
       readonly type: "collection.update_preferences";
-      readonly payload: Partial<CollectionPreferences & CleanupPreferences>;
+      readonly payload: Partial<CollectionPreferences & CleanupPreferences> & {
+        readonly uiPreferences?: CollectionUiPreferencesPatch;
+      };
     }
   | {
       readonly type: "deck_preset.create";
