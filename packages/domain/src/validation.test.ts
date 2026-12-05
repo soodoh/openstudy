@@ -896,4 +896,30 @@ describe("@openstudy/domain validators", () => {
       }).ok,
     ).toBe(false);
   });
+
+  test("validates deck.unbury command envelopes", () => {
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-unbury-ok",
+        collectionId: "col-1",
+        command: {
+          type: "deck.unbury",
+          payload: { id: "deck-root" },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-unbury-bad",
+        collectionId: "col-1",
+        command: {
+          type: "deck.unbury",
+          payload: { id: "  " },
+        },
+      }).ok,
+    ).toBe(false);
+  });
 });

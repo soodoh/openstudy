@@ -122,6 +122,12 @@ export type DomainCommand =
       };
     }
   | {
+      readonly type: "deck.unbury";
+      readonly payload: {
+        readonly id: string;
+      };
+    }
+  | {
       readonly type: "deck.trash";
       readonly payload: {
         readonly id: string;

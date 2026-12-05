@@ -27,6 +27,7 @@ import {
   getUserNoteDetail,
   moveCollectionDeck,
   renameCollectionDeck,
+  unburyCollectionDeck,
   updateCollectionNote,
   updateCollectionPreferences,
 } from "./collection-service";
@@ -109,6 +110,7 @@ import {
   type TrashDeckRequest,
   type TrashNoteRequest,
   type TrashOverviewData,
+  type UnburyDeckRequest,
   type UndoStudyActionData,
   type UndoStudyActionRequest,
   type UpdateCollectionPreferencesRequest,
@@ -459,6 +461,21 @@ export function createInstanceRuntime(
         };
       }
       return applyPresetToCollectionSubdecks(state.database, userId, input);
+    },
+
+    unburyDeck(
+      userId: string,
+      input: UnburyDeckRequest,
+    ): CollectionMutationResult<{ readonly unburiedCardIds: readonly string[] }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return unburyCollectionDeck(state.database, userId, input);
     },
 
     createDeckPreset(

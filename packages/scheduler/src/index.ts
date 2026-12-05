@@ -18,6 +18,14 @@ export {
   unsuspendCard,
 } from "./effects";
 export {
+  type ComputeDeckExamDeadlineMetricsInput,
+  computeDeckExamDeadlineMetrics,
+  type ExamDeadlineDeckMetrics,
+  type ResolvedExamDeadline,
+  resolveEffectiveExamDeadline,
+  resolveInheritedExamDeadline,
+} from "./exam-deadline";
+export {
   capReviewDurationMs,
   computeRetrievability,
   previewRatings,

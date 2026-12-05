@@ -17,7 +17,9 @@ import type {
   CollectionQueryResult,
   GetStudySessionOptions,
   StudyActiveCardFront,
+  StudyLastActiveTarget,
   StudySessionData,
+  StudySessionScope,
 } from "../runtime-registry";
 import {
   loadMediaMimeTypesForNote,
@@ -72,14 +74,16 @@ function flattenTreeDecks(decks: readonly Deck[]): Deck[] {
 function resolveTargetDeck(
   snapshot: CollectionStudySnapshot,
   requestedDeckId: string | undefined,
+  lastActiveTarget: StudyLastActiveTarget | null | undefined,
   now: number,
   dailyUsageByDeckId: ReadonlyMap<
     string,
     { readonly newCount: number; readonly reviewCount: number }
   >,
-): Deck | null {
+): { readonly deck: Deck; readonly scope: StudySessionScope } | null {
   if (requestedDeckId) {
-    return snapshot.decks.find((d) => d.id === requestedDeckId) ?? null;
+    const found = snapshot.decks.find((d) => d.id === requestedDeckId) ?? null;
+    return found ? { deck: found, scope: "deck" } : null;
   }
 
   const orderedDecks = flattenTreeDecks(snapshot.decks);
@@ -99,12 +103,23 @@ function resolveTargetDeck(
     dailyUsageByDeckId,
   });
 
-  const firstDueDeck = orderedDecks.find((deck) => (counts.get(deck.id)?.totalDue ?? 0) > 0);
-  if (firstDueDeck) {
-    return firstDueDeck;
+  // 1. Resume last active Deck if it exists and has cards due
+  if (lastActiveTarget?.kind === "deck") {
+    const lastDeck = orderedDecks.find((deck) => deck.id === lastActiveTarget.deckId);
+    if (lastDeck && (counts.get(lastDeck.id)?.totalDue ?? 0) > 0) {
+      return { deck: lastDeck, scope: "deck" };
+    }
   }
 
-  return orderedDecks.find((deck) => deck.isDefault) ?? orderedDecks[0] ?? null;
+  // 2. Fall back to first due Deck in tree order
+  const firstDueDeck = orderedDecks.find((deck) => (counts.get(deck.id)?.totalDue ?? 0) > 0);
+  if (firstDueDeck) {
+    return { deck: firstDueDeck, scope: "deck" };
+  }
+
+  // 3. No Deck has cards due anywhere in the Collection -> Collection-wide "All caught up"
+  const fallbackDeck = orderedDecks.find((deck) => deck.isDefault) ?? orderedDecks[0] ?? null;
+  return fallbackDeck ? { deck: fallbackDeck, scope: "collection" } : null;
 }
 
 export async function getStudySession(
@@ -131,12 +146,42 @@ export async function getStudySession(
     snapshot.studyDay,
   );
 
-  const targetDeck = resolveTargetDeck(snapshot, options?.deckId, now, dailyUsageByDeckId);
-  if (!targetDeck) {
+  const resolvedTarget = resolveTargetDeck(
+    snapshot,
+    options?.deckId,
+    options?.lastActiveTarget,
+    now,
+    dailyUsageByDeckId,
+  );
+  if (!resolvedTarget) {
     return {
       ok: false,
       status: 404,
       error: options?.deckId ? `Deck "${options.deckId}" not found.` : "No active Decks found.",
+    };
+  }
+  const { deck: targetDeck, scope } = resolvedTarget;
+
+  // Smart mobile Study entry when zero Decks have cards due across the entire Collection
+  if (scope === "collection") {
+    const totalCardsInCollection = snapshot.cards.filter((c) => c.trashedAt === null).length;
+    return {
+      ok: true,
+      data: {
+        scope: "collection",
+        deckId: targetDeck.id,
+        deckName: targetDeck.name,
+        deckPath: targetDeck.name,
+        studyDay: snapshot.studyDay,
+        status: "caught_up",
+        studyEarly: false,
+        counts: { newCount: 0, learnCount: 0, dueCount: 0, totalDue: 0 },
+        totalCardsInDeck: totalCardsInCollection,
+        card: null,
+        nextWaitingLearningDueAt: null,
+        waitingLearningCount: 0,
+        allowedMediaOrigin: mediaSigning?.origin ?? null,
+      },
     };
   }
 
@@ -193,6 +238,7 @@ export async function getStudySession(
     return {
       ok: true,
       data: {
+        scope: "deck",
         deckId: targetDeck.id,
         deckName: targetDeck.name,
         deckPath,
@@ -278,6 +324,7 @@ export async function getStudySession(
   return {
     ok: true,
     data: {
+      scope: "deck",
       deckId: targetDeck.id,
       deckName: targetDeck.name,
       deckPath,

@@ -17,6 +17,7 @@ export {
 } from "./client";
 export {
   type CollectionOverview,
+  type DeckExamDeadlineStatus,
   type DeckSummaryWithCounts,
   type DuplicateSortFieldCheck,
   findDuplicateNotesBySortField,
@@ -25,18 +26,21 @@ export {
   getNoteDetailById,
   getNoteTypeById,
   getNoteTypesOverview,
+  type InheritedExamDeadlineInfo,
   listActiveDeckIds,
   type NoteDetail,
   type NoteTypeActiveDeckOption,
   type NoteTypePreviewSampleNote,
   type NoteTypesOverview,
   type NoteTypeUsageSummary,
+  type UpcomingExamDeadlineSummary,
 } from "./collection-queries";
 export { type ExecuteCommandOptions, executeCollectionCommand } from "./commands";
 export {
   type ComputeDeckTreeCountsInput,
   computeDeckTreeCounts,
   computeStudyDay,
+  computeSubtreeBuriedCounts,
   type DeckCountCardInput,
   type DeckCountReviewInput,
   type DeckRollupCounts,
