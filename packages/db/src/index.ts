@@ -172,6 +172,7 @@ export {
   type SeedUserCollectionOptions,
   type SeedUserCollectionResult,
 } from "./seeding";
+export { type CardCounts, queryCardCounts } from "./stats/card-counts";
 export { eligibleReviewsWhere, scheduledReviewKind } from "./stats/eligible-reviews";
 export {
   type ResolvedStatsScope,

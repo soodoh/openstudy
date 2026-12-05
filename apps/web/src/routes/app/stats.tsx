@@ -1,5 +1,6 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useCollection } from "../../components/collection-context";
+import { CardCountsPanel } from "../../components/stats/card-counts-panel";
 import { StatsScopeControls } from "../../components/stats/stats-scope-controls";
 import { TodaySummaryPanel } from "../../components/stats/today-summary-panel";
 import { getHttpErrorStatus } from "../../lib/http-error";
@@ -71,7 +72,10 @@ function StatsPage() {
         }
       />
       {stats.status === "ready" ? (
-        <TodaySummaryPanel currentStudyDay={stats.currentStudyDay} today={stats.today} />
+        <>
+          <TodaySummaryPanel currentStudyDay={stats.currentStudyDay} today={stats.today} />
+          <CardCountsPanel counts={stats.cardCounts} />
+        </>
       ) : (
         <div
           role="alert"
