@@ -50,10 +50,9 @@ test.each([1, 2, 3] as const)("decodes Anki package V%i and numbered media", (ve
 
 test("reads a standalone WAL-mode V3 database exported by Anki Desktop", () => {
   const bytes = readFileSync(new URL("../fixtures/desktop-26.09.5.apkg", import.meta.url));
-  const root = mkdtempSync(join(tmpdir(), "Anki # acceptance % ? "));
-  try {
+  withStagingRoot((stagingRootDir) => {
     {
-      using staged = readAnkiArchive(bytes, { stagingRootDir: root });
+      using staged = readAnkiArchive(bytes, { stagingRootDir });
       expect(staged.decoded.packageVersion).toBe(3);
       expect(staged.decoded.collection.sourceSchedulerVersion).toBe(2);
       expect(staged.decoded.notes.map(({ fields }) => fields)).toEqual([
@@ -63,10 +62,8 @@ test("reads a standalone WAL-mode V3 database exported by Anki Desktop", () => {
       expect(staged.decoded.diagnostics).toEqual([]);
       expect(readdirSync(staged.stagingDir)).toEqual(["collection.sqlite"]);
     }
-    expect(readdirSync(root)).toEqual([]);
-  } finally {
-    rmSync(root, { recursive: true });
-  }
+    expect(readdirSync(stagingRootDir)).toEqual([]);
+  }, "Anki # acceptance % ? ");
 });
 
 test("prefers an explicit V1 metadata version over a present V2 database", () => {
@@ -168,8 +165,8 @@ test("disposes a populated stage and does not permit further reads", () => {
   });
 });
 
-function withStagingRoot(run: (root: string) => void): void {
-  const root = mkdtempSync(join(tmpdir(), "openstudy-anki-test-"));
+function withStagingRoot(run: (root: string) => void, prefix = "openstudy-anki-test-"): void {
+  const root = mkdtempSync(join(tmpdir(), prefix));
   try {
     run(root);
   } finally {

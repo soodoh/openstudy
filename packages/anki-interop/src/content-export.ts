@@ -71,9 +71,9 @@ function byId<T extends { id: string }>(records: readonly T[]): Map<string, T> {
   return new Map(records.map((record) => [record.id, record]));
 }
 
-// Anki Check Database treats Note and Card IDs as creation timestamps. Use a fixed
-// historical range so the mapping stays the same across exports, replacements and clock
-// changes. These synthetic dates intentionally do not stand in for actual creation time.
+// Anki Check Database treats Note and Card IDs as creation timestamps. A fixed
+// historical range makes allocation stable for the same active roster across export
+// times. The synthetic dates do not preserve the original creation times.
 const ANKI_ID_START_MS = Date.UTC(2006, 0, 1);
 const ANKI_ID_RANGE_MS = Date.UTC(2020, 0, 1) - ANKI_ID_START_MS;
 
@@ -596,11 +596,6 @@ export function createAnkiExport(
     selectedNotes.push(note);
     types.set(type.id, type);
   }
-  finding(
-    "degradation",
-    "Anki uses synthetic creation dates for exported Notes and Cards. Creation dates and order added are not preserved.",
-    selectedNotes.length,
-  );
   if (full)
     finding(
       "omission",
@@ -766,6 +761,11 @@ export function createAnkiExport(
       checksum: ankiFieldChecksum(stripHtmlToPlainText(fields[0] ?? "")),
     });
   }
+  finding(
+    "degradation",
+    "Exported Notes and their Cards use synthetic creation dates; original dates and order added are not preserved.",
+    notes.length,
+  );
   // Preserve source positions; allocate any content-only positions in a stable order.
   cards.sort((a, b) => a.id - b.id);
   let nextPos = 1;
