@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./export-report": "./src/export-report.ts",
     "./import-report": "./src/import-report.ts",
     "./test-fixtures": "./src/archive-fixtures.ts",
     "./image-occlusion-fixtures": "./src/image-occlusion-fixtures.ts"

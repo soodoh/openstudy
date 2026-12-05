@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { createAnkiMediaMapper } from "./media-import";
 import type { AnkiNote, AnkiNotetype } from "./types";
 
-const LEGACY_IO_SUFFIX = " (Legacy IO)";
+export const LEGACY_IO_SUFFIX = " (Legacy IO)";
 const FIELD_NAMES = [
   "ID (hidden)",
   "Header",

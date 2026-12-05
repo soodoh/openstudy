@@ -11,6 +11,7 @@ import {
 } from "@openstudy/db";
 import type { Collection, DomainCommandEnvelope, DomainCommandResult } from "@openstudy/domain";
 import { listInstanceUsers, setInstanceUserDisabled, setInstanceUserRole } from "./admin-users";
+import { prepareCollectionAnkiExport } from "./anki-export-service";
 import {
   cancelCollectionAnkiImport,
   confirmCollectionAnkiImport,
@@ -397,6 +398,11 @@ export function createInstanceRuntime(
         disabled,
         state.config.auth.mode,
       );
+    },
+
+    prepareAnkiExport(userId, options) {
+      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      return prepareCollectionAnkiExport(state.database, userId, options);
     },
 
     async stageAnkiImport(userId, input) {

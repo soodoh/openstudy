@@ -121,7 +121,7 @@ export interface GetCollectionOverviewOptions {
   readonly now?: number;
 }
 
-function hydrateNoteTypesForCollection(
+export function hydrateNoteTypesForCollection(
   connection: OpenStudyDatabase,
   collectionId: string,
 ): NoteType[] {
