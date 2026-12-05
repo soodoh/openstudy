@@ -4,6 +4,7 @@ export { type AnkiArchiveContent, writeAnkiArchive } from "./archive-writer";
 export {
   type AnkiExportCollection,
   allocateAnkiCardIds,
+  allocateAnkiNoteIds,
   createAnkiExport,
   InvalidAnkiExportScope,
   primaryAnkiId,

@@ -22,7 +22,11 @@ import {
   type PlannedAnkiNoteBinding,
 } from "./reconcile-notes";
 import { createImportReport } from "./report";
-import { createAnkiReviewPlanner, type PlannedAnkiReview } from "./reviews";
+import {
+  createAnkiReviewPlanner,
+  type PlannedAnkiReview,
+  type PlannedAnkiReviewAlias,
+} from "./reviews";
 import { projectAnkiScheduling } from "./scheduling";
 
 export interface AnkiImportOptions {
@@ -36,6 +40,7 @@ export interface AnkiImportPlan {
   readonly media?: AnkiImportMediaPlan;
   readonly sourceStudyDayEndsAt?: number;
   readonly reviews: readonly PlannedAnkiReview[];
+  readonly reviewAliases: readonly PlannedAnkiReviewAlias[];
   readonly scheduleBaselineCardIds: readonly string[];
   readonly deckBindings: ReturnType<typeof planImportDecks>["bindings"];
   readonly presetBindings: ReturnType<typeof planImportPresets>["bindings"];

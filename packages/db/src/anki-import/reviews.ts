@@ -6,6 +6,8 @@ import {
   type AnkiScheduleContext,
   type AnkiSourceReview,
   type AnkiSourceReviewEvidence,
+  allocateAnkiCardIds,
+  allocateAnkiNoteIds,
   captureAnkiSourceReviewEvidence,
   encodeAnkiReview,
   groupAnkiSourceReviews,
@@ -14,11 +16,11 @@ import {
   type resolveAnkiScheduleClock,
 } from "@openstudy/anki-interop";
 import type { Card, SchedulingState } from "@openstudy/domain";
-import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { loadAnkiReviewOrigins } from "../anki-export";
 import type { OpenStudyDatabase } from "../client";
 import { mapCardSchedulingRow } from "../row-mappers";
-import { ankiImportBaselines, ankiReviewProvenance, cards, reviews } from "../schema";
+import { ankiImportBaselines, ankiReviewProvenance, cards, notes, reviews } from "../schema";
 import { importHash } from "./hash";
 import type { ImportReportBuilder } from "./report";
 
@@ -37,6 +39,11 @@ export interface PlannedAnkiReview {
   readonly eventEvidence: AnkiSourceReviewEvidence;
 }
 
+export interface PlannedAnkiReviewAlias {
+  readonly sourceKey: string;
+  readonly reviewId: string;
+}
+
 interface SavedSourceEvent {
   readonly reviewId: string;
   readonly eventHash: string | null;
@@ -52,8 +59,8 @@ function wireNoteEventKey(noteId: number, row: AnkiSourceReview): string {
   return JSON.stringify([noteId, row.id, row.ease, ...reviewEventFields(row)]);
 }
 
-function wireEventKey(noteId: number, row: AnkiSourceReview): string {
-  return `${row.cardId}:${wireNoteEventKey(noteId, row)}`;
+function wireEventKey(cardId: number, noteEventKey: string): string {
+  return `export:${cardId}:${noteEventKey}`;
 }
 
 function matchExportedReviews(
@@ -64,12 +71,14 @@ function matchExportedReviews(
   now: number,
   report: ImportReportBuilder,
 ) {
-  const matched = new Set<string>();
+  // A null value is exact overlap that does not need a new alias.
+  const matched = new Map<string, PlannedAnkiReviewAlias | null>();
   if (byCard.size === 0) return matched;
   const incomingCards = new Map(archive.cards.map(({ id, noteId }) => [id, noteId]));
   const incomingNotes = new Set(archive.notes.map(({ id }) => id));
   const incomingCardIdsByEvent = new Map<string, number[]>();
   const incomingReviewTimes = new Set<number>();
+  const incomingKeys: string[] = [];
   for (const [cardId, rows] of byCard) {
     const noteId = incomingCards.get(cardId);
     if (noteId === undefined || !incomingNotes.has(noteId)) continue;
@@ -79,53 +88,118 @@ function matchExportedReviews(
       ids.push(cardId);
       incomingCardIdsByEvent.set(key, ids);
       incomingReviewTimes.add(row.id);
+      incomingKeys.push(wireEventKey(cardId, key));
     }
   }
-  if (incomingCardIdsByEvent.size === 0) return matched;
+  if (incomingKeys.length === 0) return matched;
+
+  const { db } = connection;
+  for (let start = 0; start < incomingKeys.length; start += 500) {
+    const aliases = db
+      .select({ key: ankiReviewProvenance.sourceKey })
+      .from(ankiReviewProvenance)
+      .where(
+        and(
+          eq(ankiReviewProvenance.collectionId, collectionId),
+          inArray(ankiReviewProvenance.sourceKey, incomingKeys.slice(start, start + 500)),
+        ),
+      )
+      .all();
+    for (const { key } of aliases) matched.set(key, null);
+  }
+  if (matched.size === incomingKeys.length) return matched;
 
   const origins = loadAnkiReviewOrigins(connection, collectionId, false);
-  const knownCardIds = new Set(
-    connection.db
-      .select({ id: cards.id })
-      .from(cards)
-      .where(eq(cards.collectionId, collectionId))
+  if (origins.length === 0) return matched;
+
+  // Allocate from the full active export roster, including rows omitted by projection.
+  const collectionCards = db
+    .select({ id: cards.id, trashedAt: cards.trashedAt })
+    .from(cards)
+    .where(eq(cards.collectionId, collectionId))
+    .all();
+  const activeCardIds = new Set(
+    collectionCards.filter(({ trashedAt }) => trashedAt === null).map(({ id }) => id),
+  );
+  const activeNoteIds = new Set(
+    db
+      .select({ id: notes.id })
+      .from(notes)
+      .where(and(eq(notes.collectionId, collectionId), isNull(notes.trashedAt)))
       .all()
       .map(({ id }) => id),
   );
+  const activeCardId = allocateAnkiCardIds(activeCardIds);
+  const activeNoteId = allocateAnkiNoteIds(activeNoteIds);
+  const knownCardIds = new Set(collectionCards.map(({ id }) => id));
   for (const { cardId } of origins) if (cardId !== null) knownCardIds.add(cardId);
-  const wireIds = new Map<string, number>();
+  const primaryCardIds = new Map<string, number>();
   const used = new Set<number>();
   const collided = new Set<number>([0, 1]);
   for (const id of knownCardIds) {
     const wireId = primaryAnkiId("Card", id);
     if (used.has(wireId)) collided.add(wireId);
     used.add(wireId);
-    wireIds.set(id, wireId);
+    primaryCardIds.set(id, wireId);
   }
   const ambiguous = new Map<string, number>();
+  const unreproducedActiveSalts = new Map<string, number>();
+  const exact = new Map<
+    string,
+    { cardId: string; noteId: string; reviewId: string; active: boolean }
+  >();
   for (const { review, cardId, noteId } of origins) {
     if (cardId === null || noteId === null || !incomingReviewTimes.has(review.reviewedAt)) continue;
-    const wireId = wireIds.get(cardId);
-    if (wireId === undefined) continue;
+    const primaryCardId = primaryCardIds.get(cardId);
+    if (primaryCardId === undefined) continue;
+    const active = review.cardId !== null && activeCardIds.has(cardId) && activeNoteIds.has(noteId);
+    const wireId = active ? activeCardId(cardId) : primaryCardId;
     const wire = encodeAnkiReview({ ...review, cardId }, wireId, now, () => {});
     if (!wire) continue;
-    const wireNoteId = primaryAnkiId("Note", noteId);
+    const wireNoteId = active ? activeNoteId(noteId) : primaryAnkiId("Note", noteId);
     const noteEventKey = wireNoteEventKey(wireNoteId, wire);
-    const sourceIds = incomingCardIdsByEvent.get(noteEventKey);
-    if (!sourceIds) continue;
-    if (collided.has(wireId)) {
-      for (const sourceId of sourceIds) ambiguous.set(`${sourceId}:${noteEventKey}`, wire.id);
-    } else if (sourceIds.includes(wireId)) {
-      const key = wireEventKey(wireNoteId, wire);
-      if (matched.has(key)) ambiguous.set(key, wire.id);
-      matched.add(key);
+    const exactOrigin = incomingCardIdsByEvent.get(noteEventKey)?.includes(wireId);
+    if ((!active || !exactOrigin) && collided.has(primaryCardId)) {
+      // A historical salt cannot safely be inferred from the current roster.
+      const primaryNoteEvent = active
+        ? wireNoteEventKey(primaryAnkiId("Note", noteId), wire)
+        : noteEventKey;
+      const findings = active ? unreproducedActiveSalts : ambiguous;
+      for (const sourceId of incomingCardIdsByEvent.get(primaryNoteEvent) ?? [])
+        findings.set(wireEventKey(sourceId, primaryNoteEvent), wire.id);
+      continue;
+    }
+    if (!exactOrigin) continue;
+    const key = wireEventKey(wireId, noteEventKey);
+    const previous = exact.get(key);
+    if (previous && (previous.cardId !== cardId || previous.noteId !== noteId)) {
+      ambiguous.set(key, wire.id);
+      continue;
+    }
+    // Same-origin rows cover one wire event; use the exporter's Review ID tie-break.
+    if (
+      !previous ||
+      (active && (!previous.active || review.id.localeCompare(previous.reviewId) < 0))
+    ) {
+      exact.set(key, { cardId, noteId, reviewId: review.id, active });
     }
   }
-  // A salted Card ID or an identical competing Review cannot be reconstructed from
-  // the retained evidence alone. Do not claim that the incoming event was retained.
+  // An exact allocation can resolve a hint from another Card in the active roster.
+  for (const [key, reviewId] of unreproducedActiveSalts) {
+    if (!exact.get(key)?.active) ambiguous.set(key, reviewId);
+  }
   for (const [key, reviewId] of ambiguous) {
-    matched.delete(key);
-    report.add("degradation", "Review", "Exported Review identity is ambiguous", String(reviewId));
+    if (!matched.has(key))
+      report.add(
+        "degradation",
+        "Review",
+        "Exported Review identity is ambiguous",
+        String(reviewId),
+      );
+  }
+  for (const [key, { active, reviewId }] of exact) {
+    if (!matched.has(key) && !ambiguous.has(key))
+      matched.set(key, active ? { sourceKey: key, reviewId } : null);
   }
   return matched;
 }
@@ -154,6 +228,7 @@ export function createAnkiReviewPlanner(
     report.add("omission", "Review", "Invalid source Review fields", String(id));
   const handled = new Set<number>();
   const planned: PlannedAnkiReview[] = [];
+  const reviewAliases: PlannedAnkiReviewAlias[] = [];
   const exportedEvents =
     replacing && archive.packageVersion === 3 && archive.collection.sourceSchedulerVersion === 2
       ? matchExportedReviews(connection, collectionId, archive, byCard, context.now, report)
@@ -166,7 +241,10 @@ export function createAnkiReviewPlanner(
         return {
           review,
           eventHash,
-          exported: noteId !== undefined && exportedEvents?.has(wireEventKey(noteId, row)),
+          exported:
+            noteId === undefined
+              ? undefined
+              : exportedEvents?.get(wireEventKey(row.cardId, wireNoteEventKey(noteId, row))),
           eventEvidence: captureAnkiSourceReviewEvidence(row),
           identityKey:
             source.cardKey === null ? null : JSON.stringify(["card", source.cardKey, row.id]),
@@ -230,7 +308,8 @@ export function createAnkiReviewPlanner(
       const id = String(candidate.review.reviewedAt);
       if (conflict)
         report.add("degradation", "Review", "Source Review conflicts with retained history", id);
-      else if (duplicate || exported) {
+      else if (duplicate || exported !== undefined) {
+        if (exported) reviewAliases.push(exported);
         report.add("preserve", "Review", "Source Review already retained", id);
       } else {
         planned.push({ ...candidate, id: randomUUID(), cardId });
@@ -325,7 +404,7 @@ export function createAnkiReviewPlanner(
           : "Detached Review requires a .colpkg archive";
         for (const row of history) report.add("omission", "Review", reason, String(row.id));
       }
-      return { reviews: planned };
+      return { reviews: planned, reviewAliases };
     },
   };
 }
@@ -334,7 +413,16 @@ export function persistAnkiReviews(
   connection: OpenStudyDatabase,
   collectionId: string,
   planned: readonly PlannedAnkiReview[],
+  reviewAliases: readonly PlannedAnkiReviewAlias[] = [],
 ) {
+  // Save the verified wire identity in the same transaction that detaches the origin.
+  for (const alias of reviewAliases) {
+    connection.db
+      .insert(ankiReviewProvenance)
+      .values({ collectionId, ...alias })
+      .onConflictDoNothing()
+      .run();
+  }
   for (const { id, cardId, review, identityKey, eventKey, eventHash, eventEvidence } of planned) {
     connection.db
       .insert(reviews)

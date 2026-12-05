@@ -266,10 +266,12 @@ export function confirmAnkiImport(
         discardOnFailure = true;
         if (session.expiresAt <= now) return SESSION_NOT_FOUND;
         const plan = JSON.parse(session.planJson) as AnkiImportPlan;
+        const replacing = plan.report.mode === "replace";
         if (
           context.revision !== session.revision ||
           context.studyDay !== session.studyDay ||
           !Array.isArray(plan.reviews) ||
+          (replacing && !Array.isArray(plan.reviewAliases)) ||
           (plan.sourceStudyDayEndsAt !== undefined && now >= plan.sourceStudyDayEndsAt)
         ) {
           return {
@@ -278,7 +280,6 @@ export function confirmAnkiImport(
             error: "The Collection or Study Day changed. Refresh preflight before confirming.",
           };
         }
-        const replacing = plan.report.mode === "replace";
         if (replacing && confirmReplacement !== true) {
           discardOnFailure = false;
           return { ok: false, status: 400, error: "Confirm Collection replacement separately." };
@@ -317,7 +318,7 @@ export function confirmAnkiImport(
           plan.media?.markStaticAssetIds ?? [],
         );
         persistImportProvenance(connection, collectionId, plan);
-        persistAnkiReviews(connection, collectionId, plan.reviews);
+        persistAnkiReviews(connection, collectionId, plan.reviews, plan.reviewAliases);
         for (const cardId of plan.scheduleBaselineCardIds)
           persistAnkiScheduleBaseline(connection, collectionId, cardId);
         if (replacing) restoreReplacementDefaults(connection, collectionId, actorUserId, now);

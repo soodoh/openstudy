@@ -109,6 +109,10 @@ export function allocateAnkiCardIds(activeCardIds: Iterable<string>) {
   return ankiIds(activeCardIds, "Card");
 }
 
+export function allocateAnkiNoteIds(activeNoteIds: Iterable<string>) {
+  return ankiIds(activeNoteIds, "Note");
+}
+
 function noteGuids(collection: AnkiExportCollection, finding: ExportFinding) {
   const reserved = new Set(collection.originalNoteGuids.values());
   const generated = new Set<string>();
@@ -608,7 +612,7 @@ export function createAnkiExport(
     clock,
     finding,
   );
-  const noteId = ankiIds(activeNotes.keys(), "Note");
+  const noteId = allocateAnkiNoteIds(activeNotes.keys());
   const cardId = allocateAnkiCardIds(collection.cards.map(({ id }) => id));
   const typeId = ankiIds(typesById.keys(), "Note Type");
   const guid = noteGuids(collection, finding);
