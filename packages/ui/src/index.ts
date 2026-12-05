@@ -50,6 +50,26 @@ export {
   type CleanupSettingsCardProps,
 } from "./components/cleanup-settings-card";
 export {
+  DeckOverridesDialog,
+  type DeckOverridesDialogProps,
+  type DeckOverridesTarget,
+} from "./components/deck-overrides-dialog";
+export {
+  DeckPresetEasyDaysEditor,
+  type DeckPresetEasyDaysEditorProps,
+} from "./components/deck-preset-easy-days-editor";
+export {
+  type DeckPresetAssignedDeck,
+  DeckPresetManager,
+  type DeckPresetManagerProps,
+} from "./components/deck-preset-manager";
+export {
+  DeckPresetRescheduleDialog,
+  type DeckPresetRescheduleDialogProps,
+  type DeckPresetReschedulePreviewSummary,
+  type DeckPresetRescheduleSampleRow,
+} from "./components/deck-preset-reschedule-dialog";
+export {
   DeckTree,
   type DeckTreeItem,
   type DeckTreeItemCounts,
@@ -96,6 +116,10 @@ export {
   type StandardNoteComposerProps,
 } from "./components/standard-note-composer";
 export {
+  StudyDaySettingsCard,
+  type StudyDaySettingsCardProps,
+} from "./components/study-day-settings-card";
+export {
   type ThemeContextValue,
   ThemeProvider,
   type ThemeProviderProps,
@@ -141,6 +165,21 @@ export {
   OPENSTUDY_CARD_THEME_TOKENS,
   validateExternalHref,
 } from "./lib/card-sandbox";
+export {
+  classifyEasyDayWeight,
+  didEasyDaysChange,
+  didFsrsWeightsChange,
+  didSchedulingParametersChange,
+  type EasyDayMode,
+  formatFsrsWeightsInput,
+  formatStepsMinutesInput,
+  getRecommendedRescheduleMode,
+  getSupportedTimezoneOptions,
+  parseFsrsWeightsInput,
+  parseStepsMinutesInput,
+  WEEKDAY_ORDER,
+  weightFromEasyDayMode,
+} from "./lib/deck-preset-helpers";
 export {
   createEllipseFromDrag,
   createHistory,
