@@ -60,6 +60,21 @@ test.describe("Distraction-free Active Review, Type-in Attempt grading & 30-step
     await expect(page).toHaveURL(`${server.origin}/app`);
     await expect(page.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
 
+    // Keep the UTC Study Day rollover ~12 hours away so intraday learning steps and
+    // learn-ahead waiting checks never cross the default 04:00 UTC rollover boundary.
+    const safeRolloverHour = (new Date().getUTCHours() + 12) % 24;
+    const rolloverPrefsRes = await context.request.patch(
+      `${server.origin}/api/collection/preferences`,
+      {
+        headers: { origin: server.origin },
+        data: {
+          dayRolloverHour: safeRolloverHour,
+          operationId: "e2e-active-review-safe-rollover",
+        },
+      },
+    );
+    expect(rolloverPrefsRes.status()).toBe(200);
+
     // 2. Clicking a 0-due Deck shows clean "All caught up" state and preserves navigation back
     await page.getByRole("button", { name: /Study Default/i }).click();
     await expect(page.getByText("All caught up")).toBeVisible();

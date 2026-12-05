@@ -29,6 +29,6 @@ DIFF_FILE=$(bun run --silent review:diff <fixed-point>)
 
 ## Worktree & PR notes
 
-- **Fresh git worktrees**: run `bun install --frozen-lockfile` immediately after `git worktree add` so workspace dependencies and lefthook hooks are present before running tests.
-- **`worker` subagents**: `worker` runs with `Inherit skills: false`, so pass `.agents/skills/tdd/SKILL.md` as an explicit file-path context pointer rather than asking it to call a Skill tool.
+- **Fresh git worktrees & lockfile merges**: run `bun install --frozen-lockfile` immediately after `git worktree add`, and again after merging any branch that updates `bun.lock`, so workspace dependencies and lefthook hooks stay in sync.
+- **`worker` subagents & slice sizing**: `worker` runs with `Inherit skills: false`, so pass `.agents/skills/tdd/SKILL.md` as an explicit file-path context pointer rather than asking it to call a Skill tool. Keep `/to-tickets` vertical slices scoped to ~15–20 minute single-session chunks (splitting heavy schema migrations/schedulers from large multi-screen UIs when combined), and pass `timeoutMs: 2700000` for full-stack E2E `worker` runs.
 - **PR creation**: use `gh pr create --body-file - <<'EOF'` (not `--body "$(cat <<'EOF'...)"`) so backticks in Markdown PR bodies never trigger shell command substitution.

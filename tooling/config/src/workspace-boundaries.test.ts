@@ -392,6 +392,45 @@ describe("checkWorkspaceBoundaries", () => {
     expect(violations[0]?.reason).toContain("getHttpErrorStatus");
   });
 
+  test("rejects banned GLOSSARY.md Avoid compound identifiers in domain/app packages but ignores anki-interop", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["packages/*"],
+      }),
+      "packages/domain/package.json": JSON.stringify({
+        name: "@openstudy/domain",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "packages/domain/tsconfig.json": JSON.stringify({
+        extends: "@openstudy/config/tsconfig/base.json",
+      }),
+      "packages/domain/src/bad.ts": [
+        "// Comment mentioning Workspace is ignored",
+        "export interface NoteTypesWorkspace { cramDeckId: string; emptyCardCount: number; }",
+      ].join("\n"),
+      "packages/anki-interop/package.json": JSON.stringify({
+        name: "@openstudy/anki-interop",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "packages/anki-interop/src/schema.ts": `export const ANKI_REVLOG_TABLE = "revlog";\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map((v) => v.reason)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("NoteTypesWorkspace"),
+        expect.stringContaining("cramDeckId"),
+        expect.stringContaining("emptyCardCount"),
+      ]),
+    );
+    expect(violations.some((v) => v.file.includes("anki-interop"))).toBe(false);
+  });
+
   test("enforces all workspace dependency-direction and license invariants on the OpenStudy repo", async () => {
     const repoRoot = resolve(import.meta.dir, "../../..");
     const violations = await checkWorkspaceBoundaries(repoRoot);

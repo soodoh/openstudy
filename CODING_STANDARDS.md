@@ -1,6 +1,6 @@
 # Coding Standards
 
-Judgement-call review rules for OpenStudy. Read during `/code-review`; mechanical checks (imports, licenses, Nitro bundle isolation, scheduler determinism, `setResponseStatus` loader narrowing, formatting) live in `biome.json` and `tooling/config/src/workspace-boundaries.ts`.
+Judgement-call review rules for OpenStudy. Read during `/code-review`; mechanical checks (imports, licenses, Nitro bundle isolation, scheduler determinism, `setResponseStatus` loader narrowing, unambiguous `GLOSSARY.md` _Avoid_ compounds, formatting) live in `biome.json` and `tooling/config/src/workspace-boundaries.ts`.
 
 ## Command-seam invariant ownership
 
@@ -13,23 +13,29 @@ Every **Collection** write invariant belongs inside `@openstudy/db` (`executeCol
 
 ## Glossary vocabulary
 
-Use the canonical terms in `GLOSSARY.md` across types, function/component names, API payloads, error messages, and UI copy. Reject terms on the glossary's _Avoid_ list (e.g. `Account` -> **User**, `Workspace` -> **Collection**, `Model`/`Card Type` -> **Note Type**, `Empty Card` -> **Orphaned Card**, `Recycle Bin`/`Archive` -> **Trash**).
+Use the canonical terms in `GLOSSARY.md` across types, function/component names, API payloads, error messages, and UI copy. Unambiguous banned compounds (`Workspace`, `EmptyCard`, `RecycleBin`, `CramDeck`, `VirtualDeck`, `SmartDeck`, `OptionsGroup`, `Revlog`, `CardType`, `MaskSet`, `ShapeGroup`, `BaseDeck`, `ProblemCard`, `StuckCard`) are rejected automatically by `workspace-boundaries.ts`; reviewers still catch contextual single-word drift (e.g. `Account` -> **User**, `Model` -> **Note Type**, `Folder` -> **Deck**, `Archive` -> **Trash**, `Draft` -> **Pending Change**).
+
+## Exhaustive domain-union dispatch
+
+When dispatching on a closed domain union (`NoteTypeKind`, `NoteFieldKind`, `CardState`, search filter predicates, bulk-action kinds), use an exhaustive `Record<Union, ...>` map or `switch` with a `never` guard instead of partial `if (kind === "a" || kind === "b")` checks so `turbo run typecheck` catches cross-ticket gaps when a new variant is added.
 
 ## Shared-seam reuse
 
 Before adding a helper in a route, service, or DB query module, check and reuse existing seams:
 
 - Active-**User** & **Collection** resolution: `apps/web/src/server/collection-access.ts` (`resolveUserCollectionId`, `resolveMutationCollectionId`)
-- Command-error HTTP status, mutation failures & JSON payloads: `apps/web/src/server/route-helpers.ts` (`mapCommandErrorToHttpStatus`, `mapCommandFailure`, `commandErrorResponse`)
+- Command-error HTTP status, mutation failures, JSON payloads & request parsing: `apps/web/src/server/route-helpers.ts` (`mapCommandErrorToHttpStatus`, `mapCommandFailure`, `commandErrorResponse`, `parseOptionalBaseRevision`, `parseStringArray`)
 - Loader HTTP `>= 400` status narrowing: `apps/web/src/lib/http-error.ts` (`getHttpErrorStatus`)
-- Client operation IDs: `apps/web/src/lib/operation-id.ts` (`createOperationId`)
-- DB row hydration & JSON parsing: `packages/db/src/row-mappers.ts`
-- Domain labels, constants & Media Asset validators: `@openstudy/domain` (`RATING_LABELS`, `normalizeMediaFilename`, `normalizeMediaMimeType`, `isValidMediaAssetIdentifier`)
-- Canonical `openstudy-media://` extraction/rewriting & HTML tag/attribute scanning: `@openstudy/card-runtime` (`extractMediaAssetIds*`, `rewriteMediaAssetUris`, `rewriteAudioCues`, `findHtmlTagEnd`, `parseHtmlTagAttributes`)
-- Collection-owned Media Asset capability signing: `apps/web/src/server/media-service.ts` (`signOwnedMediaAssets`)
-- Binary PNG/TTF browser test fixtures: `@openstudy/config/test-media-fixtures` (`createTestPngBytes`, `createTestTrueTypeFontBytes`)
+- Client operation IDs & Note Editor API helpers: `apps/web/src/lib/operation-id.ts` (`createOperationId`), `apps/web/src/lib/note-editor-client.ts`
+- DB row hydration, JSON parsing & command helpers: `packages/db/src/row-mappers.ts`, `packages/db/src/commands/shared.ts` (`resolveSortFieldNormalized`, `nextNewCardPosition`, `loadActiveDeckSet`, `resolveFallbackActiveDeckId`)
+- Domain labels, constants & Media Asset / IO validators: `@openstudy/domain` (`RATING_LABELS`, `normalizeMediaFilename`, `normalizeMediaMimeType`, `isValidMediaAssetIdentifier`, `parseImageOcclusionPayload`)
+- Canonical `openstudy-media://` extraction/rewriting, HTML/Mustache parsing & synchronous card generation: `@openstudy/card-runtime` (`extractMediaAssetIds*`, `rewriteMediaAssetUris`, `rewriteAudioCues`, `findHtmlTagEnd`, `parseHtmlTagAttributes`, `parseTagExpression`, `listCardsSync`, `resolveCardTemplateName`, `containsMathJax`)
+- Collection-owned Media Asset capability signing (returns `{ urls, mimeTypes, expiresAt }` — reuse `mimeTypes` instead of re-querying DB): `apps/web/src/server/media-service.ts` (`signOwnedMediaAssets`)
+- Unified Note Editor field-editor plug-in seam: `@openstudy/ui` (`NoteEditor` `customFieldEditors`)
+- Binary PNG/TTF/WAV/WebM browser test fixtures: `@openstudy/config/test-media-fixtures` (`createTestPngBytes`, `createTestTrueTypeFontBytes`, `createTestWavBytes`, `createTestWebmVideoBytes`)
 
 ## Module cohesion
 
-- Keep `apps/web/src/server/*-fns.ts` split by domain concern (`auth-fns.ts` vs `collection-fns.ts`) rather than piling unrelated server functions into one bridge file.
-- Keep Collection commands (`packages/db/src/commands/*.ts` via `CommandHandlerMap`), domain validation (`packages/domain/src/validation/*.ts` via `CommandValidatorMap`), and the web study service (`apps/web/src/server/study/*.ts` behind `study-service.ts`) split by aggregate/concern. Add new commands to their aggregate handler/validator map rather than introducing central `switch` cascades or growing the thin facade/dispatcher files.
+- Keep `apps/web/src/server/*-fns.ts` and `apps/web/src/server/*-service.ts` split by domain concern (`auth-fns.ts` vs `collection-fns.ts`; `collection-service.ts`, `note-type-service.ts`, `trash-service.ts`, `media-service.ts`, `study-service.ts`) rather than piling unrelated handlers into one service or bridge file.
+- Keep Collection commands (`packages/db/src/commands/*.ts` via `CommandHandlerMap`), domain validation (`packages/domain/src/validation/*.ts` via `CommandValidatorMap`), and the web study service (`apps/web/src/server/study/*.ts` behind `study-service.ts`) split by aggregate/concern. Add new commands to their aggregate handler/validator map rather than introducing central `switch` cascades or growing thin facade files.
+- Keep complex multi-panel UI views and editors in `packages/ui/src/components/` split into focused subcomponents and pure state helpers (`packages/ui/src/lib/*.ts`) rather than growing 1,000+ line single-file components.

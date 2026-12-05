@@ -41,6 +41,28 @@ const PURE_ISOMORPHIC_PACKAGES = new Set([
   "@openstudy/card-runtime",
 ]);
 
+const GLOSSARY_CHECKED_PACKAGES = new Set([
+  "@openstudy/domain",
+  "@openstudy/db",
+  "@openstudy/card-runtime",
+  "@openstudy/scheduler",
+  "@openstudy/ui",
+  "openstudy",
+]);
+
+const FORBIDDEN_GLOSSARY_PATTERNS: ReadonlyArray<{ pattern: RegExp; preferred: string }> = [
+  { pattern: /\b\w*workspace\w*\b/i, preferred: "Collection (or Overview for page data)" },
+  { pattern: /\b\w*empty_?card\w*\b/i, preferred: "Orphaned Card" },
+  { pattern: /\b\w*recycle_?bin\w*\b/i, preferred: "Trash" },
+  { pattern: /\b\w*(?:cram|virtual|smart)_?deck\w*\b/i, preferred: "Filtered Deck" },
+  { pattern: /\b\w*options_?group\w*\b/i, preferred: "Deck Preset" },
+  { pattern: /\b\w*revlog\w*\b/i, preferred: "Review" },
+  { pattern: /\b\w*card_?type\w*\b/i, preferred: "Note Type or Card Template" },
+  { pattern: /\b\w*(?:mask_?set|shape_?group)\w*\b/i, preferred: "Occlusion Group" },
+  { pattern: /\b\w*base_?deck\w*\b/i, preferred: "Home Deck" },
+  { pattern: /\b\w*(?:problem|stuck)_?card\w*\b/i, preferred: "Leech" },
+];
+
 const FORBIDDEN_PURE_ALL_DEPS = new Set([
   "@openstudy/db",
   "@openstudy/ui",
@@ -447,6 +469,41 @@ async function checkPurePackage(
   }
 }
 
+async function checkGlossaryAvoidTerms(
+  repoRoot: string,
+  pkgDir: string,
+  pkg: PackageJson,
+  violations: BoundaryViolation[],
+): Promise<void> {
+  const packageName = pkg.name ?? relative(repoRoot, pkgDir);
+  const sourceGlob = new Bun.Glob("src/**/*.{ts,tsx}");
+
+  for await (const match of sourceGlob.scan({ cwd: pkgDir })) {
+    if (
+      match.endsWith(".test.ts") ||
+      match.endsWith(".test.tsx") ||
+      match.endsWith(".spec.ts") ||
+      match.endsWith(".spec.tsx") ||
+      match.endsWith(".story.tsx") ||
+      match.endsWith("routeTree.gen.ts")
+    ) {
+      continue;
+    }
+    const fullPath = join(pkgDir, match);
+    const codeOnly = stripComments(await Bun.file(fullPath).text());
+    for (const rule of FORBIDDEN_GLOSSARY_PATTERNS) {
+      const hit = codeOnly.match(rule.pattern);
+      if (hit) {
+        violations.push({
+          packageName,
+          file: relative(repoRoot, fullPath),
+          reason: `Uses banned GLOSSARY.md Avoid term "${hit[0]}" (use ${rule.preferred} instead)`,
+        });
+      }
+    }
+  }
+}
+
 async function checkLandingApp(
   repoRoot: string,
   pkgDir: string,
@@ -709,6 +766,10 @@ export async function checkWorkspaceBoundaries(repoRoot: string): Promise<Bounda
 
       if (pkg.name && PURE_ISOMORPHIC_PACKAGES.has(pkg.name)) {
         await checkPurePackage(repoRoot, pkgDir, pkg, match, violations);
+      }
+
+      if (pkg.name && GLOSSARY_CHECKED_PACKAGES.has(pkg.name)) {
+        await checkGlossaryAvoidTerms(repoRoot, pkgDir, pkg, violations);
       }
 
       if (pkg.name === "@openstudy/landing") {
