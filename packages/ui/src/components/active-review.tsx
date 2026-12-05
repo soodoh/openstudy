@@ -24,6 +24,8 @@ import {
   TrashIcon,
   UndoIcon,
 } from "./icons";
+import { ResetCardsDialog, type ResetCardsDialogSubmitPayload } from "./reset-cards-dialog";
+import { SetDueDateDialog, type SetDueDateDialogSubmitPayload } from "./set-due-date-dialog";
 
 export type ActiveReviewStatus = "active" | "waiting_learning" | "caught_up";
 
@@ -92,6 +94,7 @@ export interface ActiveReviewToast {
 export interface ActiveReviewProps {
   readonly deckName: string;
   readonly deckPath: string;
+  readonly studyDay?: StudyDay;
   readonly status: ActiveReviewStatus;
   readonly counts: ActiveReviewCounts;
   readonly totalCardsInDeck: number;
@@ -127,6 +130,8 @@ export interface ActiveReviewProps {
     readonly attemptId: string | null;
   }) => Promise<void> | void;
   readonly onCardAction: (action: ActiveReviewCardAction) => Promise<void> | void;
+  readonly onSetDueDate?: (payload: SetDueDateDialogSubmitPayload) => Promise<void> | void;
+  readonly onResetCard?: (payload: ResetCardsDialogSubmitPayload) => Promise<void> | void;
   readonly onUndo: () => Promise<void> | void;
   readonly onStudyEarly: () => Promise<void> | void;
   readonly onWaitingDueReached?: () => Promise<void> | void;
@@ -218,6 +223,7 @@ function isInteractiveControl(target: EventTarget | null): boolean {
 export function ActiveReview({
   deckName,
   deckPath,
+  studyDay,
   status,
   counts,
   totalCardsInDeck,
@@ -245,6 +251,8 @@ export function ActiveReview({
   onReveal,
   onRate,
   onCardAction,
+  onSetDueDate,
+  onResetCard,
   onUndo,
   onStudyEarly,
   onWaitingDueReached,
@@ -255,6 +263,8 @@ export function ActiveReview({
   onAddNote,
 }: ActiveReviewProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [setDueDateOpen, setSetDueDateOpen] = useState(false);
+  const [resetCardOpen, setResetCardOpen] = useState(false);
   const [showReviewTimer, setShowReviewTimer] = useState(defaultShowReviewTimer);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [typedAnswer, setTypedAnswer] = useState("");
@@ -1038,6 +1048,39 @@ export function ActiveReview({
                       <span>Suspend Note</span>
                       <kbd className="font-mono text-xs text-muted-foreground">!</kbd>
                     </button>
+                    {onSetDueDate || onResetCard ? (
+                      <>
+                        <div className="my-1 border-t border-border" />
+                        {onSetDueDate ? (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            data-testid="study-menu-set-due-date"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              setSetDueDateOpen(true);
+                            }}
+                            className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <span>Set Due Date…</span>
+                          </button>
+                        ) : null}
+                        {onResetCard ? (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            data-testid="study-menu-reset-card"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              setResetCardOpen(true);
+                            }}
+                            className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <span>Reset Card…</span>
+                          </button>
+                        ) : null}
+                      </>
+                    ) : null}
                     <div className="my-1 border-t border-border" />
                     <button
                       type="button"
@@ -1248,6 +1291,33 @@ export function ActiveReview({
         info={cardInfo}
         onClose={onCloseCardInfo}
       />
+
+      {onSetDueDate ? (
+        <SetDueDateDialog
+          open={setDueDateOpen}
+          cardCount={1}
+          currentStudyDay={studyDay}
+          busy={busy}
+          onClose={() => setSetDueDateOpen(false)}
+          onConfirm={async (payload) => {
+            await onSetDueDate(payload);
+            setSetDueDateOpen(false);
+          }}
+        />
+      ) : null}
+
+      {onResetCard ? (
+        <ResetCardsDialog
+          open={resetCardOpen}
+          cardCount={1}
+          busy={busy}
+          onClose={() => setResetCardOpen(false)}
+          onConfirm={async (payload) => {
+            await onResetCard(payload);
+            setResetCardOpen(false);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

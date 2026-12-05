@@ -138,6 +138,7 @@ const INITIAL_ENTRIES: readonly StoryCardEntry[] = [
     row: {
       cardId: "card-mito-1",
       noteId: "note-mito",
+      noteCardCount: 1,
       sortField: "Mitochondria",
       templateName: "Card 1",
       noteTypeId: "nt-basic",
@@ -182,6 +183,7 @@ const INITIAL_ENTRIES: readonly StoryCardEntry[] = [
     row: {
       cardId: "card-chloro-1",
       noteId: "note-chloro",
+      noteCardCount: 2,
       sortField: "Chloroplast",
       templateName: "Card 1",
       noteTypeId: "nt-rev",
@@ -231,6 +233,7 @@ const INITIAL_ENTRIES: readonly StoryCardEntry[] = [
     row: {
       cardId: "card-chloro-2",
       noteId: "note-chloro",
+      noteCardCount: 2,
       sortField: "Chloroplast",
       templateName: "Card 2",
       noteTypeId: "nt-rev",
@@ -333,6 +336,7 @@ export function InteractiveBrowser() {
   const [preferences, setPreferences] = useState<BrowserPreferences>(DEFAULT_BROWSER_PREFERENCES);
   const [sortBy, setSortBy] = useState<BrowserCardColumnKey | BrowserNoteColumnKey>("sortField");
   const [sortDirection, setSortDirection] = useState<BrowserSortDirection>("asc");
+  const [entries, setEntries] = useState<readonly StoryCardEntry[]>(INITIAL_ENTRIES);
   const [noteFieldsById, setNoteFieldsById] = useState<Record<string, Record<string, string>>>({
     "note-mito": { Front: "<p>Mitochondria</p>", Back: "<p>Powerhouse of the cell</p>" },
     "note-chloro": { Front: "<p>Chloroplast</p>", Back: "<p>Photosynthesis</p>" },
@@ -345,15 +349,18 @@ export function InteractiveBrowser() {
 
   const matchedCards = useMemo(() => {
     if (!valid) return [];
-    const list = INITIAL_ENTRIES.filter((entry) =>
-      evaluateSearchExpr(parsed.ast, entry.doc, EVAL_CTX),
-    ).map((entry) => {
-      const updatedFront = noteFieldsById[entry.row.noteId]?.Front?.replace(/<[^>]+>/g, "").trim();
-      return updatedFront ? { ...entry.row, sortField: updatedFront } : entry.row;
-    });
+    const list = entries
+      .filter((entry) => evaluateSearchExpr(parsed.ast, entry.doc, EVAL_CTX))
+      .map((entry) => {
+        const updatedFront = noteFieldsById[entry.row.noteId]?.Front?.replace(
+          /<[^>]+>/g,
+          "",
+        ).trim();
+        return updatedFront ? { ...entry.row, sortField: updatedFront } : entry.row;
+      });
     const mult = sortDirection === "desc" ? -1 : 1;
     return [...list].sort((a, b) => a.sortField.localeCompare(b.sortField) * mult);
-  }, [parsed, valid, noteFieldsById, sortDirection]);
+  }, [entries, parsed, valid, noteFieldsById, sortDirection]);
 
   const matchedNotes = useMemo<BrowserNoteRowItem[]>(() => {
     if (!valid) return [];
@@ -487,14 +494,15 @@ export function InteractiveBrowser() {
       <CollectionBrowser
         mode={mode}
         query={query}
+        studyDay="2026-07-10"
         valid={valid}
         diagnostics={parsed.diagnostics}
         chips={chips}
         sortBy={sortBy}
         sortDirection={sortDirection}
         preferences={preferences}
-        totalActiveCards={INITIAL_ENTRIES.length}
-        totalActiveNotes={2}
+        totalActiveCards={entries.length}
+        totalActiveNotes={new Set(entries.map((e) => e.row.noteId)).size}
         totalMatched={mode === "cards" ? matchedCards.length : matchedNotes.length}
         cards={matchedCards}
         notes={matchedNotes}
@@ -520,6 +528,331 @@ export function InteractiveBrowser() {
         onPreferencesChange={(patch) => {
           setPreferences((prev) => ({ ...prev, ...patch }));
           setLastPrefPatch(JSON.stringify(patch));
+        }}
+        bulkActions={{
+          noteTypes: [
+            {
+              id: BASIC_NOTE_TYPE.id,
+              name: BASIC_NOTE_TYPE.name,
+              kind: BASIC_NOTE_TYPE.kind,
+              fields: BASIC_NOTE_TYPE.fields,
+              cardTemplates: BASIC_NOTE_TYPE.cardTemplates.map((t) => ({
+                id: t.id,
+                name: t.name,
+                ordinal: t.ordinal,
+              })),
+            },
+            {
+              id: REVERSED_NOTE_TYPE.id,
+              name: REVERSED_NOTE_TYPE.name,
+              kind: REVERSED_NOTE_TYPE.kind,
+              fields: REVERSED_NOTE_TYPE.fields,
+              cardTemplates: REVERSED_NOTE_TYPE.cardTemplates.map((t) => ({
+                id: t.id,
+                name: t.name,
+                ordinal: t.ordinal,
+              })),
+            },
+          ],
+          onChangeHomeDeck: async ({ mode: m, ids, targetDeckId }) => {
+            const targetPath = targetDeckId === "deck-bio" ? "Science::Biology" : "Science";
+            const idSet = new Set(ids);
+            setEntries((prev) =>
+              prev.map((entry) => {
+                const match =
+                  m === "cards" ? idSet.has(entry.row.cardId) : idSet.has(entry.row.noteId);
+                if (!match) return entry;
+                return {
+                  doc: { ...entry.doc, deckPath: targetPath },
+                  row: { ...entry.row, homeDeckId: targetDeckId, homeDeckPath: targetPath },
+                };
+              }),
+            );
+            return { summary: `Moved selection to ${targetPath}.` };
+          },
+          onSetCardState: async ({ cardIds, stateAction }) => {
+            const idSet = new Set(cardIds);
+            setEntries((prev) =>
+              prev.map((entry) => {
+                if (!idSet.has(entry.row.cardId)) return entry;
+                if (stateAction === "suspend") {
+                  return {
+                    ...entry,
+                    row: {
+                      ...entry.row,
+                      suspended: true,
+                      isCurrentlyBuried: false,
+                      buriedUntilDay: null,
+                    },
+                  };
+                }
+                if (stateAction === "unsuspend") {
+                  return { ...entry, row: { ...entry.row, suspended: false } };
+                }
+                if (stateAction === "bury") {
+                  return {
+                    ...entry,
+                    row: {
+                      ...entry.row,
+                      isCurrentlyBuried: !entry.row.suspended,
+                      buriedUntilDay: entry.row.suspended ? null : "2026-07-10",
+                    },
+                  };
+                }
+                return {
+                  ...entry,
+                  row: { ...entry.row, isCurrentlyBuried: false, buriedUntilDay: null },
+                };
+              }),
+            );
+            return { summary: `Applied ${stateAction} to ${cardIds.length} Card(s).` };
+          },
+          onSetDueDate: async ({ cardIds, minOffsetDays, updateInterval }) => {
+            const idSet = new Set(cardIds);
+            const nextDay = `2026-07-${String(10 + minOffsetDays).padStart(2, "0")}`;
+            setEntries((prev) =>
+              prev.map((entry) =>
+                idSet.has(entry.row.cardId)
+                  ? {
+                      ...entry,
+                      row: {
+                        ...entry.row,
+                        state: "review",
+                        dueDay: nextDay,
+                        ...(updateInterval
+                          ? {
+                              scheduledDays: Math.max(1, minOffsetDays),
+                              stability: Math.max(1, minOffsetDays),
+                            }
+                          : {}),
+                      },
+                    }
+                  : entry,
+              ),
+            );
+            return { summary: `Updated due dates for ${cardIds.length} Card(s).` };
+          },
+          onResetCards: async ({ cardIds, resetCounts }) => {
+            const idSet = new Set(cardIds);
+            setEntries((prev) =>
+              prev.map((entry) =>
+                idSet.has(entry.row.cardId)
+                  ? {
+                      ...entry,
+                      row: {
+                        ...entry.row,
+                        state: "new",
+                        dueDay: null,
+                        stability: null,
+                        scheduledDays: null,
+                        reps: resetCounts ? 0 : entry.row.reps,
+                        lapses: resetCounts ? 0 : entry.row.lapses,
+                      },
+                    }
+                  : entry,
+              ),
+            );
+            return { summary: `Reset ${cardIds.length} Card(s) to New.` };
+          },
+          onUpdateTags: async ({ mode: m, ids, addTags, removeTags }) => {
+            const idSet = new Set(ids);
+            const affectedNoteIds = new Set(
+              entries
+                .filter((e) => (m === "cards" ? idSet.has(e.row.cardId) : idSet.has(e.row.noteId)))
+                .map((e) => e.row.noteId),
+            );
+            const removeLower = new Set(removeTags.map((t) => t.toLowerCase()));
+            setEntries((prev) =>
+              prev.map((entry) => {
+                if (!affectedNoteIds.has(entry.row.noteId)) return entry;
+                const filtered = entry.row.tags.filter((t) => !removeLower.has(t.toLowerCase()));
+                const merged = [...new Set([...filtered, ...addTags])];
+                return {
+                  doc: { ...entry.doc, tags: merged },
+                  row: { ...entry.row, tags: merged },
+                };
+              }),
+            );
+            return { summary: `Updated Tags on ${affectedNoteIds.size} Note(s).` };
+          },
+          onTrashNotes: async ({ mode: m, ids }) => {
+            const idSet = new Set(ids);
+            const trashedNoteIds = new Set(
+              entries
+                .filter((e) => (m === "cards" ? idSet.has(e.row.cardId) : idSet.has(e.row.noteId)))
+                .map((e) => e.row.noteId),
+            );
+            setEntries((prev) => prev.filter((e) => !trashedNoteIds.has(e.row.noteId)));
+            return { summary: `Moved ${trashedNoteIds.size} Note(s) to Trash.` };
+          },
+          onPreviewChangeNoteType: async ({ noteIds, targetNoteTypeId, templateMapping }) => {
+            const sourceNt =
+              entries.find((e) => noteIds.includes(e.row.noteId))?.row.noteTypeId === "nt-rev"
+                ? REVERSED_NOTE_TYPE
+                : BASIC_NOTE_TYPE;
+            const targetNt = targetNoteTypeId === "nt-rev" ? REVERSED_NOTE_TYPE : BASIC_NOTE_TYPE;
+            const matchingEntries = entries.filter((e) => noteIds.includes(e.row.noteId));
+            const orphanedCards = matchingEntries
+              .filter((e) => {
+                const firstTplId = sourceNt.cardTemplates[0]?.id ?? "";
+                const tplId = e.row.templateName === "Card 2" ? "tpl-rev-2" : firstTplId;
+                return !templateMapping[tplId];
+              })
+              .map((e) => ({
+                cardId: e.row.cardId,
+                noteId: e.row.noteId,
+                generationKey: e.row.templateName,
+                templateName: e.row.templateName,
+                deckId: e.row.homeDeckId,
+              }));
+            return {
+              compatible: true,
+              sourceNoteType: {
+                id: sourceNt.id,
+                name: sourceNt.name,
+                kind: sourceNt.kind,
+                fields: sourceNt.fields,
+                cardTemplates: sourceNt.cardTemplates.map((t) => ({
+                  id: t.id,
+                  name: t.name,
+                  ordinal: t.ordinal,
+                })),
+              },
+              targetNoteType: {
+                id: targetNt.id,
+                name: targetNt.name,
+                kind: targetNt.kind,
+                fields: targetNt.fields,
+                cardTemplates: targetNt.cardTemplates.map((t) => ({
+                  id: t.id,
+                  name: t.name,
+                  ordinal: t.ordinal,
+                })),
+              },
+              totalSelectedNotes: noteIds.length,
+              preservedCardCount: Math.max(0, matchingEntries.length - orphanedCards.length),
+              newCardCount: 0,
+              orphanedCardCount: orphanedCards.length,
+              orphanedCards,
+            };
+          },
+          onChangeNoteType: async ({ noteIds, targetNoteTypeId }) => {
+            const targetNt = targetNoteTypeId === "nt-rev" ? REVERSED_NOTE_TYPE : BASIC_NOTE_TYPE;
+            const noteSet = new Set(noteIds);
+            setEntries((prev) =>
+              prev
+                .filter(
+                  (e) =>
+                    !(
+                      noteSet.has(e.row.noteId) &&
+                      targetNt.id === "nt-basic" &&
+                      e.row.templateName === "Card 2"
+                    ),
+                )
+                .map((e) =>
+                  noteSet.has(e.row.noteId)
+                    ? {
+                        ...e,
+                        row: {
+                          ...e.row,
+                          noteTypeId: targetNt.id,
+                          noteTypeName: targetNt.name,
+                          noteCardCount: targetNt.cardTemplates.length,
+                        },
+                      }
+                    : e,
+                ),
+            );
+            return { summary: `Changed Note Type for ${noteIds.length} Note(s).` };
+          },
+          onPreviewFindReplace: async ({
+            noteIds,
+            find,
+            replace,
+            fieldName,
+            useRegex,
+            caseSensitive,
+          }) => {
+            if (find.length === 0) {
+              return {
+                ok: true,
+                totalSelectedNotes: noteIds.length,
+                affectedNoteCount: 0,
+                totalMatchCount: 0,
+                orphanedCardCount: 0,
+                orphanedCards: [],
+                availableFields: ["Front", "Back"],
+                samples: [],
+              };
+            }
+            let regex: RegExp;
+            try {
+              const escaped = useRegex ? find : find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              regex = new RegExp(escaped, caseSensitive ? "g" : "gi");
+            } catch (err) {
+              return {
+                ok: false,
+                error: err instanceof Error ? err.message : "Invalid regex",
+                availableFields: ["Front", "Back"],
+              };
+            }
+            const samples = [];
+            let totalMatchCount = 0;
+            let affectedNoteCount = 0;
+            for (const nid of noteIds) {
+              const fields = noteFieldsById[nid] ?? {};
+              let noteMatched = false;
+              for (const fn of fieldName ? [fieldName] : ["Front", "Back"]) {
+                const before = fields[fn] ?? "";
+                const matches = before.match(regex);
+                if (matches && matches.length > 0) {
+                  noteMatched = true;
+                  totalMatchCount += matches.length;
+                  const after = useRegex
+                    ? before.replace(regex, replace)
+                    : before.replace(regex, () => replace);
+                  samples.push({
+                    noteId: nid,
+                    sortField: fields.Front?.replace(/<[^>]+>/g, "") ?? nid,
+                    fieldName: fn,
+                    before,
+                    after,
+                    matchCount: matches.length,
+                  });
+                }
+              }
+              if (noteMatched) affectedNoteCount += 1;
+            }
+            return {
+              ok: true,
+              totalSelectedNotes: noteIds.length,
+              affectedNoteCount,
+              totalMatchCount,
+              orphanedCardCount: 0,
+              orphanedCards: [],
+              availableFields: ["Front", "Back"],
+              samples,
+            };
+          },
+          onFindReplace: async ({ noteIds, find, replace, fieldName, useRegex, caseSensitive }) => {
+            const escaped = useRegex ? find : find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const regex = new RegExp(escaped, caseSensitive ? "g" : "gi");
+            setNoteFieldsById((prev) => {
+              const next = { ...prev };
+              for (const nid of noteIds) {
+                const current = { ...(next[nid] ?? {}) };
+                for (const fn of fieldName ? [fieldName] : ["Front", "Back"]) {
+                  const val = current[fn] ?? "";
+                  current[fn] = useRegex
+                    ? val.replace(regex, replace)
+                    : val.replace(regex, () => replace);
+                }
+                next[nid] = current;
+              }
+              return next;
+            });
+            return { summary: `Applied Find & Replace across ${noteIds.length} Note(s).` };
+          },
         }}
         inspector={{
           decks: [
@@ -552,6 +885,7 @@ export function InteractiveBrowser() {
 const LARGE_CARDS: readonly BrowserCardRowItem[] = Array.from({ length: 400 }, (_, idx) => ({
   cardId: `vcard-${idx + 1}`,
   noteId: `vnote-${idx + 1}`,
+  noteCardCount: 1,
   sortField: `Virtualized Term #${String(idx + 1).padStart(3, "0")}`,
   templateName: "Card 1",
   noteTypeId: "nt-basic",

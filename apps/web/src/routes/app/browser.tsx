@@ -9,7 +9,12 @@ import {
   parseSearchQuery,
 } from "@openstudy/domain";
 import {
+  type BrowserBulkActionCallbacks,
+  type BrowserBulkActionExecutionResult,
+  type BrowserChangeNoteTypePreviewResult,
+  type BrowserFindReplacePreviewResult,
   type BrowserNoteDetailSnapshot,
+  type BrowserNoteTypeOption,
   type CardInfoDetails,
   CollectionBrowser,
   type NoteEditorSubmitPayload,
@@ -29,6 +34,7 @@ import {
 import { createOperationId } from "../../lib/operation-id";
 import { getCollectionBrowserFn } from "../../server/collection-fns";
 import type {
+  BrowserBulkActionData,
   CollectionBrowserData,
   CollectionOverviewData,
   NoteDetailData,
@@ -331,6 +337,169 @@ function BrowserPage() {
     return collected;
   }, [overview?.tags, browserData.facets.tags]);
 
+  const noteTypeOptions = useMemo<readonly BrowserNoteTypeOption[]>(() => {
+    if (!overview?.noteTypes) {
+      return [];
+    }
+    return overview.noteTypes.map((nt) => ({
+      id: nt.id,
+      name: nt.name,
+      kind: nt.kind,
+      fields: nt.fields,
+      cardTemplates: nt.cardTemplates.map((tpl) => ({
+        id: tpl.id,
+        name: tpl.name,
+        ordinal: tpl.ordinal,
+      })),
+    }));
+  }, [overview?.noteTypes]);
+
+  const executeBulkRequest = useCallback(
+    async (payload: Record<string, unknown>): Promise<BrowserBulkActionExecutionResult> => {
+      const response = await fetch("/api/collection/browser/bulk", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          ...payload,
+          operationId: createOperationId(),
+          baseRevision: overview?.collection.revision ?? browserData.revision,
+        }),
+      });
+      const body = (await response.json().catch(() => null)) as {
+        result?: BrowserBulkActionData;
+        overview?: CollectionOverviewData;
+        error?: string;
+      } | null;
+
+      if (!response.ok || !body?.result) {
+        throw new Error(body?.error ?? "Bulk action failed.");
+      }
+
+      if (body.overview) {
+        setOverview(body.overview);
+      }
+
+      if (liveValid) {
+        await fetchBrowser({ mode, query, sortBy, sortDirection });
+      }
+
+      return { summary: body.result.summary };
+    },
+    [
+      overview?.collection.revision,
+      browserData.revision,
+      setOverview,
+      liveValid,
+      fetchBrowser,
+      mode,
+      query,
+      sortBy,
+      sortDirection,
+    ],
+  );
+
+  const bulkActionsCallbacks = useMemo<BrowserBulkActionCallbacks>(
+    () => ({
+      noteTypes: noteTypeOptions,
+      onChangeHomeDeck: (input) =>
+        executeBulkRequest({
+          action: "change_home_deck",
+          mode: input.mode,
+          ids: input.ids,
+          targetDeckId: input.targetDeckId,
+        }),
+      onSetCardState: (input) =>
+        executeBulkRequest({
+          action: "set_card_state",
+          cardIds: input.cardIds,
+          stateAction: input.stateAction,
+        }),
+      onSetDueDate: (input) =>
+        executeBulkRequest({
+          action: "set_due_date",
+          cardIds: input.cardIds,
+          minOffsetDays: input.minOffsetDays,
+          maxOffsetDays: input.maxOffsetDays,
+          updateInterval: input.updateInterval,
+        }),
+      onResetCards: (input) =>
+        executeBulkRequest({
+          action: "reset_cards",
+          cardIds: input.cardIds,
+          restoreNewPosition: input.restoreNewPosition,
+          resetCounts: input.resetCounts,
+        }),
+      onUpdateTags: (input) =>
+        executeBulkRequest({
+          action: "update_tags",
+          mode: input.mode,
+          ids: input.ids,
+          addTags: input.addTags,
+          removeTags: input.removeTags,
+        }),
+      onTrashNotes: (input) =>
+        executeBulkRequest({
+          action: "trash_notes",
+          mode: input.mode,
+          ids: input.ids,
+        }),
+      onPreviewChangeNoteType: async (input): Promise<BrowserChangeNoteTypePreviewResult> => {
+        const response = await fetch("/api/collection/browser/change-note-type-preview", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify(input),
+        });
+        const body = (await response.json().catch(() => null)) as {
+          preview?: BrowserChangeNoteTypePreviewResult;
+          error?: string;
+        } | null;
+        if (!response.ok || !body?.preview) {
+          throw new Error(body?.error ?? "Could not preview Note Type change.");
+        }
+        return body.preview;
+      },
+      onChangeNoteType: (input) =>
+        executeBulkRequest({
+          action: "change_note_type",
+          noteIds: input.noteIds,
+          targetNoteTypeId: input.targetNoteTypeId,
+          fieldMapping: input.fieldMapping,
+          templateMapping: input.templateMapping,
+          confirmOrphanCards: input.confirmOrphanCards,
+        }),
+      onPreviewFindReplace: async (input): Promise<BrowserFindReplacePreviewResult> => {
+        const response = await fetch("/api/collection/browser/find-replace-preview", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify(input),
+        });
+        const body = (await response.json().catch(() => null)) as {
+          preview?: BrowserFindReplacePreviewResult;
+          error?: string;
+        } | null;
+        if (!response.ok || !body?.preview) {
+          throw new Error(body?.error ?? "Could not preview Find & Replace.");
+        }
+        return body.preview;
+      },
+      onFindReplace: (input) =>
+        executeBulkRequest({
+          action: "find_replace",
+          noteIds: input.noteIds,
+          find: input.find,
+          replace: input.replace,
+          fieldName: input.fieldName,
+          useRegex: input.useRegex,
+          caseSensitive: input.caseSensitive,
+          confirmOrphanCards: input.confirmOrphanCards,
+        }),
+    }),
+    [noteTypeOptions, executeBulkRequest],
+  );
+
   const inspectorCallbacks = useMemo(
     () => ({
       decks: deckOptions,
@@ -360,6 +529,7 @@ function BrowserPage() {
       <CollectionBrowser
         mode={mode}
         query={query}
+        studyDay={browserData.studyDay}
         valid={liveValid}
         diagnostics={liveParsed.diagnostics}
         chips={liveChips}
@@ -381,6 +551,7 @@ function BrowserPage() {
         onSortChange={handleSortChange}
         onPreferencesChange={persistBrowserPreferences}
         inspector={inspectorCallbacks}
+        bulkActions={bulkActionsCallbacks}
       />
     </section>
   );

@@ -8,6 +8,8 @@ import {
   NoteEditor,
   type NoteEditorSubmitPayload,
   type NoteEditorSubmitResult,
+  type ResetCardsDialogSubmitPayload,
+  type SetDueDateDialogSubmitPayload,
 } from "@openstudy/ui";
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -328,6 +330,114 @@ function ActiveStudyPage() {
         setToast({
           id: `err-${Date.now()}`,
           message: error instanceof Error ? error.message : "Could not apply Card action.",
+          tone: "error",
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [session, pushUndoEntry],
+  );
+
+  const handleSetDueDate = useCallback(
+    async (payload: SetDueDateDialogSubmitPayload) => {
+      if (!session?.card) {
+        return;
+      }
+      setBusy(true);
+      try {
+        const response = await fetch("/api/study/action", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            deckId: session.deckId,
+            cardId: session.card.cardId,
+            action: "set_due_date",
+            setDueDate: payload,
+            studyEarly: session.studyEarly,
+            operationId: createOperationId(),
+          }),
+        });
+        const body = (await response.json().catch(() => null)) as {
+          result?: StudyCardActionData;
+          error?: string;
+        } | null;
+
+        if (!response.ok || !body?.result) {
+          throw new Error(body?.error ?? "Could not set Card due date.");
+        }
+
+        pushUndoEntry(body.result.undoEntry);
+        setSession(body.result.nextSession);
+        setReveal(null);
+        lastSubmittedAnswerRef.current = undefined;
+        const msg = "Updated Card due date.";
+        setLiveAnnouncement(msg);
+        setToast({
+          id: `due-${Date.now()}`,
+          message: msg,
+          tone: "info",
+          canUndo: true,
+        });
+      } catch (error) {
+        setToast({
+          id: `err-${Date.now()}`,
+          message: error instanceof Error ? error.message : "Could not set Card due date.",
+          tone: "error",
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [session, pushUndoEntry],
+  );
+
+  const handleResetCard = useCallback(
+    async (payload: ResetCardsDialogSubmitPayload) => {
+      if (!session?.card) {
+        return;
+      }
+      setBusy(true);
+      try {
+        const response = await fetch("/api/study/action", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            deckId: session.deckId,
+            cardId: session.card.cardId,
+            action: "reset_card",
+            resetCard: payload,
+            studyEarly: session.studyEarly,
+            operationId: createOperationId(),
+          }),
+        });
+        const body = (await response.json().catch(() => null)) as {
+          result?: StudyCardActionData;
+          error?: string;
+        } | null;
+
+        if (!response.ok || !body?.result) {
+          throw new Error(body?.error ?? "Could not reset Card.");
+        }
+
+        pushUndoEntry(body.result.undoEntry);
+        setSession(body.result.nextSession);
+        setReveal(null);
+        lastSubmittedAnswerRef.current = undefined;
+        const msg = "Reset Card to New.";
+        setLiveAnnouncement(msg);
+        setToast({
+          id: `reset-${Date.now()}`,
+          message: msg,
+          tone: "info",
+          canUndo: true,
+        });
+      } catch (error) {
+        setToast({
+          id: `err-${Date.now()}`,
+          message: error instanceof Error ? error.message : "Could not reset Card.",
           tone: "error",
         });
       } finally {
@@ -692,6 +802,7 @@ function ActiveStudyPage() {
       <ActiveReview
         deckName={session.deckName}
         deckPath={session.deckPath}
+        studyDay={session.studyDay}
         status={session.status}
         counts={session.counts}
         totalCardsInDeck={session.totalCardsInDeck}
@@ -715,6 +826,8 @@ function ActiveStudyPage() {
         onReveal={handleReveal}
         onRate={handleRate}
         onCardAction={handleCardAction}
+        onSetDueDate={handleSetDueDate}
+        onResetCard={handleResetCard}
         onUndo={handleUndo}
         onStudyEarly={() => fetchStudySession(true)}
         onWaitingDueReached={() => fetchStudySession(false)}

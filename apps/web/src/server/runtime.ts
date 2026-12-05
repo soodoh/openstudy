@@ -13,6 +13,11 @@ import type { Collection, DomainCommandEnvelope, DomainCommandResult } from "@op
 import { listInstanceUsers, setInstanceUserDisabled, setInstanceUserRole } from "./admin-users";
 import { type AuthService, createAuthService } from "./auth";
 import { enforceAndRecordInstanceAuthLock } from "./auth-lock";
+import {
+  executeUserBrowserBulkAction,
+  previewUserBrowserChangeNoteType,
+  previewUserBrowserFindReplace,
+} from "./browser-bulk-service";
 import { queryUserCollectionBrowser } from "./browser-service";
 import {
   type CleanupTickSummary,
@@ -716,6 +721,41 @@ export function createInstanceRuntime(
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return queryUserCollectionBrowser(state.database, userId, input);
+    },
+
+    executeBrowserBulkAction(
+      userId: string,
+      input: Parameters<typeof executeUserBrowserBulkAction>[2],
+    ) {
+      if (state.status !== "ready") {
+        return {
+          ok: false as const,
+          status: 503,
+          code: "INVARIANT_VIOLATION" as const,
+          error: "Instance not ready",
+        };
+      }
+      return executeUserBrowserBulkAction(state.database, userId, input);
+    },
+
+    previewBrowserChangeNoteType(
+      userId: string,
+      input: Parameters<typeof previewUserBrowserChangeNoteType>[2],
+    ) {
+      if (state.status !== "ready") {
+        return { ok: false as const, status: 503, error: "Instance not ready" };
+      }
+      return previewUserBrowserChangeNoteType(state.database, userId, input);
+    },
+
+    previewBrowserFindReplace(
+      userId: string,
+      input: Parameters<typeof previewUserBrowserFindReplace>[2],
+    ) {
+      if (state.status !== "ready") {
+        return { ok: false as const, status: 503, error: "Instance not ready" };
+      }
+      return previewUserBrowserFindReplace(state.database, userId, input);
     },
 
     restoreTrashItems(

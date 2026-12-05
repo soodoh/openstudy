@@ -35,6 +35,8 @@ export interface BrowserResultsTableProps {
   readonly sortDirection: BrowserSortDirection;
   readonly selectedRowIds: ReadonlySet<string>;
   readonly activeItemId: string | null;
+  readonly mobileSelectMode?: boolean;
+  readonly onToggleMobileSelectMode?: () => void;
   readonly sidebarCollapsed: boolean;
   readonly inspectorVisible: boolean;
   readonly inspectorPosition: BrowserInspectorPosition;
@@ -290,6 +292,8 @@ export function BrowserResultsTable({
   sortDirection,
   selectedRowIds,
   activeItemId,
+  mobileSelectMode = false,
+  onToggleMobileSelectMode,
   sidebarCollapsed,
   inspectorVisible,
   inspectorPosition,
@@ -409,6 +413,24 @@ export function BrowserResultsTable({
           >
             Filters
           </button>
+
+          {/* Mobile explicit multi-select mode toggle */}
+          {onToggleMobileSelectMode ? (
+            <button
+              type="button"
+              data-testid="browser-mobile-multiselect-toggle"
+              aria-pressed={mobileSelectMode}
+              onClick={onToggleMobileSelectMode}
+              className={cn(
+                "inline-flex min-h-10 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors lg:hidden",
+                mobileSelectMode
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground",
+              )}
+            >
+              {mobileSelectMode ? "Done" : "Select"}
+            </button>
+          ) : null}
 
           {/* Cards | Notes segmented toggle */}
           <fieldset
@@ -645,7 +667,12 @@ export function BrowserResultsTable({
           <table className="w-full min-w-max border-collapse text-left text-sm">
             <thead className="sticky top-0 z-10 border-b border-border bg-muted/95 text-xs text-muted-foreground backdrop-blur">
               <tr>
-                <th className="w-11 px-3 py-2.5">
+                <th
+                  className={cn(
+                    "w-11 px-3 py-2.5",
+                    mobileSelectMode ? "table-cell" : "hidden lg:table-cell",
+                  )}
+                >
                   <input
                     type="checkbox"
                     aria-label={`Select all ${mode === "cards" ? "Cards" : "Notes"}`}
@@ -716,7 +743,13 @@ export function BrowserResultsTable({
                         key={card.cardId}
                         data-testid={`browser-card-row-${card.cardId}`}
                         data-active={isActive ? "true" : "false"}
-                        onClick={() => onActivateCard(card)}
+                        onClick={() => {
+                          if (mobileSelectMode) {
+                            onToggleRowSelection(card.cardId);
+                          } else {
+                            onActivateCard(card);
+                          }
+                        }}
                         style={{ height: `${ROW_HEIGHT_PX}px` }}
                         className={cn(
                           "cursor-pointer transition-colors hover:bg-accent/50",
@@ -724,7 +757,12 @@ export function BrowserResultsTable({
                           isChecked && !isActive && "bg-muted/40",
                         )}
                       >
-                        <td className="w-11 px-3 py-2">
+                        <td
+                          className={cn(
+                            "w-11 px-3 py-2",
+                            mobileSelectMode ? "table-cell" : "hidden lg:table-cell",
+                          )}
+                        >
                           <input
                             type="checkbox"
                             aria-label={`Select Card ${card.sortField}`}
@@ -757,7 +795,13 @@ export function BrowserResultsTable({
                         key={note.noteId}
                         data-testid={`browser-note-row-${note.noteId}`}
                         data-active={isActive ? "true" : "false"}
-                        onClick={() => onActivateNote(note)}
+                        onClick={() => {
+                          if (mobileSelectMode) {
+                            onToggleRowSelection(note.noteId);
+                          } else {
+                            onActivateNote(note);
+                          }
+                        }}
                         style={{ height: `${ROW_HEIGHT_PX}px` }}
                         className={cn(
                           "cursor-pointer transition-colors hover:bg-accent/50",
@@ -765,7 +809,12 @@ export function BrowserResultsTable({
                           isChecked && !isActive && "bg-muted/40",
                         )}
                       >
-                        <td className="w-11 px-3 py-2">
+                        <td
+                          className={cn(
+                            "w-11 px-3 py-2",
+                            mobileSelectMode ? "table-cell" : "hidden lg:table-cell",
+                          )}
+                        >
                           <input
                             type="checkbox"
                             aria-label={`Select Note ${note.sortField}`}

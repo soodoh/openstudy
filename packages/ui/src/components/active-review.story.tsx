@@ -253,6 +253,7 @@ export function InteractiveStudyFlow() {
         <ActiveReview
           deckName="French"
           deckPath="Languages::French"
+          studyDay="2026-06-15"
           status={status}
           counts={{
             newCount: Math.max(0, cards.length - queueIndex),
@@ -273,6 +274,40 @@ export function InteractiveStudyFlow() {
           onReveal={handleReveal}
           onRate={handleRate}
           onCardAction={handleAction}
+          onSetDueDate={(payload) => {
+            const prevIndex = queueIndex;
+            setUndoStack((prev) => [
+              ...prev,
+              { id: `u-${prev.length + 1}`, label: "Undo Set Due Date", prevIndex },
+            ]);
+            setReveal(null);
+            setQueueIndex((idx) => idx + 1);
+            setLastActionLog(
+              `set_due_date:${payload.minOffsetDays}-${payload.maxOffsetDays}:${payload.updateInterval}`,
+            );
+            setToast({
+              id: `due-${Date.now()}`,
+              message: "Updated Card due date.",
+              tone: "info",
+              canUndo: true,
+            });
+          }}
+          onResetCard={(payload) => {
+            const prevIndex = queueIndex;
+            setUndoStack((prev) => [
+              ...prev,
+              { id: `u-${prev.length + 1}`, label: "Undo Reset Card", prevIndex },
+            ]);
+            setReveal(null);
+            setQueueIndex((idx) => idx + 1);
+            setLastActionLog(`reset_card:${payload.restoreNewPosition}:${payload.resetCounts}`);
+            setToast({
+              id: `reset-${Date.now()}`,
+              message: "Reset Card to New.",
+              tone: "info",
+              canUndo: true,
+            });
+          }}
           onUndo={handleUndo}
           onStudyEarly={() => {}}
           onOpenCardInfo={() => setCardInfoOpen(true)}

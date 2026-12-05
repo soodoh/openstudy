@@ -90,6 +90,27 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
     // Undo from caught-up screen via Cmd/Ctrl+Z brings Card 2 back
     await page.keyboard.press("Control+z");
     await expect(component.getByRole("button", { name: "Show Answer" })).toBeVisible();
+
+    // Active Review overflow menu: Set Due Date (confirmation dialog) & Undo
+    await component.getByRole("button", { name: "Card actions" }).click();
+    await component.getByTestId("study-menu-set-due-date").click();
+    const dueDialog = page.getByTestId("set-due-date-dialog");
+    await expect(dueDialog).toBeVisible();
+    await dueDialog.getByTestId("set-due-date-input").fill("5!");
+    await dueDialog.getByTestId("set-due-date-confirm").click();
+    await expect(dueDialog).toHaveCount(0);
+    await expect(component.getByTestId("story-action-log")).toHaveText("set_due_date:5-5:true");
+    await component.getByRole("button", { name: "Undo Set Due Date" }).click();
+
+    // Active Review overflow menu: Reset Card (confirmation dialog) & Undo
+    await component.getByRole("button", { name: "Card actions" }).click();
+    await component.getByTestId("study-menu-reset-card").click();
+    const resetDialog = page.getByTestId("reset-cards-dialog");
+    await expect(resetDialog).toBeVisible();
+    await resetDialog.getByTestId("reset-cards-zero-counts").check();
+    await resetDialog.getByTestId("reset-cards-confirm").click();
+    await expect(resetDialog).toHaveCount(0);
+    await expect(component.getByTestId("story-action-log")).toHaveText("reset_card:true:true");
   });
 
   test("renders live learn-ahead waiting screen and transitions to early study on button click", async ({
