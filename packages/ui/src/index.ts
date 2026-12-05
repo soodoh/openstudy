@@ -71,6 +71,17 @@ export {
   type NoteEditorSubmitResult,
 } from "./components/note-editor";
 export {
+  type NoteTypeCreatePayload,
+  NoteTypeEditor,
+  type NoteTypeEditorDeckOption,
+  type NoteTypeEditorProps,
+  type NoteTypeEditorSampleNote,
+  type NoteTypeEditorUsageSummary,
+  type NoteTypeSaveResult,
+  type NoteTypeUpdatePayload,
+  type NoteTypeUploadMediaResult,
+} from "./components/note-type-editor";
+export {
   type NoteEditorUploadedMedia,
   RichTextFieldEditor,
   type RichTextFieldEditorProps,

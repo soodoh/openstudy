@@ -3,6 +3,7 @@ import { getRequestHeaders, setResponseStatus } from "@tanstack/react-start/serv
 import {
   type CollectionOverviewData,
   getGlobalInstanceRuntime,
+  type NoteTypesWorkspaceData,
   type StudySessionData,
   type TrashOverviewData,
 } from "./runtime-registry";
@@ -87,5 +88,29 @@ export const getCollectionTrashFn = createServerFn({ method: "GET" }).handler(
       throw new Error(result.error);
     }
     return { status: "ok", trash: result.data };
+  },
+);
+
+export type NoteTypesWorkspacePageData =
+  | { readonly status: "unauthenticated" }
+  | { readonly status: "ok"; readonly workspace: NoteTypesWorkspaceData };
+
+export const getNoteTypesWorkspaceFn = createServerFn({ method: "GET" }).handler(
+  async (): Promise<NoteTypesWorkspacePageData> => {
+    const runtime = getGlobalInstanceRuntime();
+    const headers = getRequestHeaders();
+    const session = await runtime.getActiveSession(headers);
+    if (!session) {
+      return { status: "unauthenticated" };
+    }
+    const result = runtime.getNoteTypesWorkspace(session.user.id);
+    if (!result.ok) {
+      if (result.status === 403) {
+        setResponseStatus(403);
+        return { status: "unauthenticated" };
+      }
+      throw new Error(result.error);
+    }
+    return { status: "ok", workspace: result.data };
   },
 );

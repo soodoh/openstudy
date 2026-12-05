@@ -38,6 +38,7 @@ import { Route as ApiAdminUsersRouteImport } from './routes/api/admin/users'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiCollectionCommandsRouteImport } from './routes/api/collection/commands'
 import { Route as ApiCollectionDecksRouteImport } from './routes/api/collection/decks'
+import { Route as ApiCollectionNoteTypesRouteImport } from './routes/api/collection/note-types'
 import { Route as ApiCollectionNotesRouteImport } from './routes/api/collection/notes'
 import { Route as ApiCollectionOverviewRouteImport } from './routes/api/collection/overview'
 import { Route as ApiCollectionPreferencesRouteImport } from './routes/api/collection/preferences'
@@ -206,6 +207,11 @@ const ApiCollectionDecksRoute = ApiCollectionDecksRouteImport.update({
   path: '/api/collection/decks',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCollectionNoteTypesRoute = ApiCollectionNoteTypesRouteImport.update({
+  id: '/api/collection/note-types',
+  path: '/api/collection/note-types',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiCollectionNotesRoute = ApiCollectionNotesRouteImport.update({
   id: '/api/collection/notes',
   path: '/api/collection/notes',
@@ -275,9 +281,9 @@ const ApiCollectionDecksDeckIdRoute =
   } as any)
 const ApiCollectionNoteTypesNoteTypeIdRoute =
   ApiCollectionNoteTypesNoteTypeIdRouteImport.update({
-    id: '/api/collection/note-types/$noteTypeId',
-    path: '/api/collection/note-types/$noteTypeId',
-    getParentRoute: () => rootRouteImport,
+    id: '/$noteTypeId',
+    path: '/$noteTypeId',
+    getParentRoute: () => ApiCollectionNoteTypesRoute,
   } as any)
 const ApiCollectionNotesNoteIdRoute =
   ApiCollectionNotesNoteIdRouteImport.update({
@@ -355,6 +361,7 @@ export interface FileRoutesByFullPath {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
   '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
+  '/api/collection/note-types': typeof ApiCollectionNoteTypesRouteWithChildren
   '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/collection/preferences': typeof ApiCollectionPreferencesRoute
@@ -407,6 +414,7 @@ export interface FileRoutesByTo {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
   '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
+  '/api/collection/note-types': typeof ApiCollectionNoteTypesRouteWithChildren
   '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/collection/preferences': typeof ApiCollectionPreferencesRoute
@@ -461,6 +469,7 @@ export interface FileRoutesById {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
   '/api/collection/decks': typeof ApiCollectionDecksRouteWithChildren
+  '/api/collection/note-types': typeof ApiCollectionNoteTypesRouteWithChildren
   '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/collection/preferences': typeof ApiCollectionPreferencesRoute
@@ -516,6 +525,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/collection/commands'
     | '/api/collection/decks'
+    | '/api/collection/note-types'
     | '/api/collection/notes'
     | '/api/collection/overview'
     | '/api/collection/preferences'
@@ -568,6 +578,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/collection/commands'
     | '/api/collection/decks'
+    | '/api/collection/note-types'
     | '/api/collection/notes'
     | '/api/collection/overview'
     | '/api/collection/preferences'
@@ -621,6 +632,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/collection/commands'
     | '/api/collection/decks'
+    | '/api/collection/note-types'
     | '/api/collection/notes'
     | '/api/collection/overview'
     | '/api/collection/preferences'
@@ -662,6 +674,7 @@ export interface RootRouteChildren {
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiCollectionCommandsRoute: typeof ApiCollectionCommandsRoute
   ApiCollectionDecksRoute: typeof ApiCollectionDecksRouteWithChildren
+  ApiCollectionNoteTypesRoute: typeof ApiCollectionNoteTypesRouteWithChildren
   ApiCollectionNotesRoute: typeof ApiCollectionNotesRouteWithChildren
   ApiCollectionOverviewRoute: typeof ApiCollectionOverviewRoute
   ApiCollectionPreferencesRoute: typeof ApiCollectionPreferencesRoute
@@ -671,7 +684,6 @@ export interface RootRouteChildren {
   ApiStudyRevealRoute: typeof ApiStudyRevealRoute
   ApiStudySessionRoute: typeof ApiStudySessionRoute
   ApiStudyUndoRoute: typeof ApiStudyUndoRoute
-  ApiCollectionNoteTypesNoteTypeIdRoute: typeof ApiCollectionNoteTypesNoteTypeIdRoute
   ApiStudyCardsCardIdInfoRoute: typeof ApiStudyCardsCardIdInfoRoute
 }
 
@@ -880,6 +892,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCollectionDecksRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/collection/note-types': {
+      id: '/api/collection/note-types'
+      path: '/api/collection/note-types'
+      fullPath: '/api/collection/note-types'
+      preLoaderRoute: typeof ApiCollectionNoteTypesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/collection/notes': {
       id: '/api/collection/notes'
       path: '/api/collection/notes'
@@ -973,10 +992,10 @@ declare module '@tanstack/react-router' {
     }
     '/api/collection/note-types/$noteTypeId': {
       id: '/api/collection/note-types/$noteTypeId'
-      path: '/api/collection/note-types/$noteTypeId'
+      path: '/$noteTypeId'
       fullPath: '/api/collection/note-types/$noteTypeId'
       preLoaderRoute: typeof ApiCollectionNoteTypesNoteTypeIdRouteImport
-      parentRoute: typeof rootRouteImport
+      parentRoute: typeof ApiCollectionNoteTypesRoute
     }
     '/api/collection/notes/$noteId': {
       id: '/api/collection/notes/$noteId'
@@ -1134,6 +1153,21 @@ const ApiCollectionDecksRouteChildren: ApiCollectionDecksRouteChildren = {
 const ApiCollectionDecksRouteWithChildren =
   ApiCollectionDecksRoute._addFileChildren(ApiCollectionDecksRouteChildren)
 
+interface ApiCollectionNoteTypesRouteChildren {
+  ApiCollectionNoteTypesNoteTypeIdRoute: typeof ApiCollectionNoteTypesNoteTypeIdRoute
+}
+
+const ApiCollectionNoteTypesRouteChildren: ApiCollectionNoteTypesRouteChildren =
+  {
+    ApiCollectionNoteTypesNoteTypeIdRoute:
+      ApiCollectionNoteTypesNoteTypeIdRoute,
+  }
+
+const ApiCollectionNoteTypesRouteWithChildren =
+  ApiCollectionNoteTypesRoute._addFileChildren(
+    ApiCollectionNoteTypesRouteChildren,
+  )
+
 interface ApiCollectionNotesRouteChildren {
   ApiCollectionNotesNoteIdRoute: typeof ApiCollectionNotesNoteIdRoute
   ApiCollectionNotesDuplicateCheckRoute: typeof ApiCollectionNotesDuplicateCheckRoute
@@ -1177,6 +1211,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiCollectionCommandsRoute: ApiCollectionCommandsRoute,
   ApiCollectionDecksRoute: ApiCollectionDecksRouteWithChildren,
+  ApiCollectionNoteTypesRoute: ApiCollectionNoteTypesRouteWithChildren,
   ApiCollectionNotesRoute: ApiCollectionNotesRouteWithChildren,
   ApiCollectionOverviewRoute: ApiCollectionOverviewRoute,
   ApiCollectionPreferencesRoute: ApiCollectionPreferencesRoute,
@@ -1186,7 +1221,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiStudyRevealRoute: ApiStudyRevealRoute,
   ApiStudySessionRoute: ApiStudySessionRoute,
   ApiStudyUndoRoute: ApiStudyUndoRoute,
-  ApiCollectionNoteTypesNoteTypeIdRoute: ApiCollectionNoteTypesNoteTypeIdRoute,
   ApiStudyCardsCardIdInfoRoute: ApiStudyCardsCardIdInfoRoute,
 }
 export const routeTree = rootRouteImport

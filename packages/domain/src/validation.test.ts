@@ -700,4 +700,120 @@ describe("@openstudy/domain validators", () => {
       }).ok,
     ).toBe(true);
   });
+
+  test("validates note_type.update fields, cardTemplates, css, and confirmOrphanCards", () => {
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-nt-update-valid",
+        collectionId: "col-1",
+        command: {
+          type: "note_type.update",
+          payload: {
+            id: "nt-1",
+            name: "Updated Basic",
+            css: ".card { color: red; }",
+            fields: [
+              {
+                id: "f-1",
+                name: "Front",
+                kind: "rich_text",
+                ordinal: 0,
+                sticky: false,
+                rtl: false,
+                isSortField: true,
+              },
+              { id: "f-2", name: "Back", kind: "rich_text", ordinal: 1, sticky: false, rtl: false },
+            ],
+            cardTemplates: [
+              {
+                id: "tpl-1",
+                name: "Card 1",
+                ordinal: 0,
+                frontTemplate: "{{Front}}",
+                backTemplate: "{{FrontSide}}<hr id=answer>{{Back}}",
+                deckOverrideId: null,
+              },
+            ],
+            confirmOrphanCards: true,
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    // Rejects empty fields array
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-nt-update-empty-fields",
+        collectionId: "col-1",
+        command: {
+          type: "note_type.update",
+          payload: { id: "nt-1", fields: [] },
+        },
+      }).ok,
+    ).toBe(false);
+
+    // Rejects duplicate field names (case-insensitive)
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-nt-update-dup-fields",
+        collectionId: "col-1",
+        command: {
+          type: "note_type.update",
+          payload: {
+            id: "nt-1",
+            fields: [
+              {
+                id: "f-1",
+                name: "Front",
+                kind: "rich_text",
+                ordinal: 0,
+                sticky: false,
+                rtl: false,
+              },
+              {
+                id: "f-2",
+                name: "front",
+                kind: "plain_text",
+                ordinal: 1,
+                sticky: false,
+                rtl: false,
+              },
+            ],
+          },
+        },
+      }).ok,
+    ).toBe(false);
+
+    // Rejects empty cardTemplates array
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-nt-update-empty-tpls",
+        collectionId: "col-1",
+        command: {
+          type: "note_type.update",
+          payload: { id: "nt-1", cardTemplates: [] },
+        },
+      }).ok,
+    ).toBe(false);
+
+    // Rejects non-boolean confirmOrphanCards
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-nt-update-bad-confirm",
+        collectionId: "col-1",
+        command: {
+          type: "note_type.update",
+          payload: {
+            id: "nt-1",
+            confirmOrphanCards: "yes" as unknown as boolean,
+          },
+        },
+      }).ok,
+    ).toBe(false);
+  });
 });

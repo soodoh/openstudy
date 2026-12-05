@@ -16,9 +16,9 @@ import {
   type SeededBuiltInNoteTypeKind,
   type StandardBuiltInNoteTypeKind,
 } from "@openstudy/domain";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
-import { mapCollectionRow } from "./row-mappers";
+import { mapCollectionRow, parseJsonSafe } from "./row-mappers";
 import { cardTemplates, collections, deckPresets, decks, noteTypes } from "./schema";
 
 export interface SeedUserCollectionOptions {
@@ -64,25 +64,45 @@ export function getCollectionByUserId(
   return row ? mapCollectionRow(row) : null;
 }
 
+function parseDeletedBuiltinKinds(rawJson: string | null | undefined): Set<string> {
+  const parsed = parseJsonSafe<unknown>(rawJson ?? "[]", []);
+  if (!Array.isArray(parsed)) {
+    return new Set();
+  }
+  return new Set(parsed.filter((item): item is string => typeof item === "string"));
+}
+
 /**
  * Fast read-only check for whether an existing Collection is missing any seeded built-in
- * Note Types (e.g. an M2 Collection created before the Cloze built-in shipped).
+ * Note Types (e.g. an M2 Collection created before the Cloze built-in shipped),
+ * excluding built-in Note Types the User intentionally deleted via `note_type.delete`.
  */
 export function hasMissingBuiltInNoteTypes(
   connection: OpenStudyDatabase,
   collectionId: string,
 ): boolean {
-  const row = connection.db
-    .select({ count: sql<number>`count(*)` })
-    .from(noteTypes)
-    .where(
-      and(
-        eq(noteTypes.collectionId, collectionId),
-        inArray(noteTypes.builtInKind, [...SEEDED_BUILTIN_KINDS]),
-      ),
-    )
+  const colRow = connection.db
+    .select({ deletedBuiltinKindsJson: collections.deletedBuiltinKindsJson })
+    .from(collections)
+    .where(eq(collections.id, collectionId))
     .get();
-  return (row?.count ?? 0) < BUILTIN_NOTE_TYPES.length;
+  if (!colRow) {
+    return false;
+  }
+  const deletedKinds = parseDeletedBuiltinKinds(colRow.deletedBuiltinKindsJson);
+
+  const existingRows = connection.db
+    .select({ builtInKind: noteTypes.builtInKind })
+    .from(noteTypes)
+    .where(eq(noteTypes.collectionId, collectionId))
+    .all();
+  const existingKinds = new Set(
+    existingRows
+      .map((row) => row.builtInKind)
+      .filter((kind): kind is NonNullable<typeof kind> => kind !== null),
+  );
+
+  return SEEDED_BUILTIN_KINDS.some((kind) => !existingKinds.has(kind) && !deletedKinds.has(kind));
 }
 
 /**
@@ -117,6 +137,7 @@ export function ensureUserCollectionSeeded(
           unusedMediaCleanupEnabled: DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED,
           unusedMediaCleanupHour: DEFAULT_UNUSED_MEDIA_CLEANUP_HOUR,
           unusedMediaGraceHours: DEFAULT_UNUSED_MEDIA_GRACE_HOURS,
+          deletedBuiltinKindsJson: "[]",
           revision: 0,
           createdAt: now,
           updatedAt: now,
@@ -132,6 +153,7 @@ export function ensureUserCollectionSeeded(
         unusedMediaCleanupEnabled: DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED,
         unusedMediaCleanupHour: DEFAULT_UNUSED_MEDIA_CLEANUP_HOUR,
         unusedMediaGraceHours: DEFAULT_UNUSED_MEDIA_GRACE_HOURS,
+        deletedBuiltinKindsJson: "[]",
         revision: 0,
         createdAt: now,
         updatedAt: now,
@@ -208,12 +230,17 @@ export function ensureUserCollectionSeeded(
       }
     }
 
+    const deletedKinds = parseDeletedBuiltinKinds(col.deletedBuiltinKindsJson);
     const builtInNoteTypeIds = {} as Record<SeededBuiltInNoteTypeKind, string>;
 
     for (const spec of BUILTIN_NOTE_TYPES) {
       const existingId = byKind.get(spec.builtInKind);
       if (existingId) {
         builtInNoteTypeIds[spec.builtInKind] = existingId;
+        continue;
+      }
+      if (deletedKinds.has(spec.builtInKind)) {
+        builtInNoteTypeIds[spec.builtInKind] = "";
         continue;
       }
 

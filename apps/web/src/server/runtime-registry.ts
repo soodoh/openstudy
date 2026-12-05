@@ -3,6 +3,7 @@ import type {
   AttemptGradingResult,
   Card,
   CardQueueState,
+  CardTemplateInput,
   CardTrashReason,
   CleanupPreferences,
   Collection,
@@ -16,7 +17,9 @@ import type {
   LeechAction,
   MediaAsset,
   Note,
+  NoteFieldDefinition,
   NoteType,
+  NoteTypeKind,
   OrphanConfirmationImpact,
   ReviewKind,
   ReviewRating,
@@ -278,6 +281,63 @@ export interface DeleteNoteTypeRequest {
   readonly noteTypeId: string;
   readonly operationId?: string;
   readonly baseRevision?: number | null;
+}
+
+export interface CreateNoteTypeRequest {
+  readonly id?: string;
+  readonly name: string;
+  readonly kind: NoteTypeKind;
+  readonly css: string;
+  readonly fields: readonly NoteFieldDefinition[];
+  readonly cardTemplates: readonly CardTemplateInput[];
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface UpdateNoteTypeRequest {
+  readonly noteTypeId: string;
+  readonly name?: string;
+  readonly css?: string;
+  readonly fields?: readonly NoteFieldDefinition[];
+  readonly cardTemplates?: readonly CardTemplateInput[];
+  readonly confirmOrphanCards?: boolean;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface NoteTypePreviewSampleNoteData {
+  readonly id: string;
+  readonly fields: Readonly<Record<string, string>>;
+  readonly tags: readonly string[];
+  readonly deckPath: string;
+}
+
+export interface NoteTypeUsageSummaryData {
+  readonly noteTypeId: string;
+  readonly activeNoteCount: number;
+  readonly trashedNoteCount: number;
+  readonly activeCardCount: number;
+  readonly sampleNotes: readonly NoteTypePreviewSampleNoteData[];
+}
+
+export interface NoteTypeActiveDeckOptionData {
+  readonly id: string;
+  readonly name: string;
+  readonly path: string;
+  readonly isDefault: boolean;
+}
+
+export interface NoteTypesWorkspaceData {
+  readonly collectionId: string;
+  readonly revision: number;
+  readonly noteTypes: readonly NoteType[];
+  readonly usageByNoteTypeId: Readonly<Record<string, NoteTypeUsageSummaryData>>;
+  readonly activeDecks: readonly NoteTypeActiveDeckOptionData[];
+  readonly staticMediaAssets: readonly MediaAsset[];
+  readonly mediaUrls: Readonly<Record<string, string>>;
+  readonly mediaUrlsExpiresAt: number | null;
+  readonly mediaMimeTypes: Readonly<Record<string, string>>;
+  readonly allowedMediaOrigin: string;
 }
 
 export interface TrashActiveDeckChoice {
@@ -770,6 +830,18 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     userId: string,
     input: RestoreCardRequest,
   ): CollectionMutationResult<{ readonly cardId: string }>;
+  getNoteTypesWorkspace(
+    userId: string,
+    now?: number,
+  ): CollectionQueryResult<NoteTypesWorkspaceData>;
+  createNoteType(
+    userId: string,
+    input: CreateNoteTypeRequest,
+  ): CollectionMutationResult<{ readonly noteTypeId: string }>;
+  updateNoteType(
+    userId: string,
+    input: UpdateNoteTypeRequest,
+  ): CollectionMutationResult<{ readonly noteTypeId: string }>;
   deleteNoteType(
     userId: string,
     input: DeleteNoteTypeRequest,
@@ -932,6 +1004,19 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
     error: "Instance not ready",
   }),
   restoreCard: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  getNoteTypesWorkspace: () => ({ ok: false, status: 503, error: "Instance not ready" }),
+  createNoteType: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  updateNoteType: () => ({
     ok: false,
     status: 503,
     code: "INVARIANT_VIOLATION",

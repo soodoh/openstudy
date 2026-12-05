@@ -24,8 +24,13 @@ export {
   getCollectionOverview,
   getNoteDetailById,
   getNoteTypeById,
+  getNoteTypesWorkspace,
   listActiveDeckIds,
   type NoteDetail,
+  type NoteTypeActiveDeckOption,
+  type NoteTypePreviewSampleNote,
+  type NoteTypesWorkspace,
+  type NoteTypeUsageSummary,
 } from "./collection-queries";
 export { type ExecuteCommandOptions, executeCollectionCommand } from "./commands";
 export {

@@ -27,6 +27,50 @@ export const OPENSTUDY_CARD_THEME_TOKENS = [
 
 export type CardSandboxThemeTokens = Readonly<Record<string, string>>;
 
+export const DEFAULT_LIGHT_CARD_THEME_TOKENS: CardSandboxThemeTokens = Object.freeze({
+  "--background": "oklch(0.995 0 0)",
+  "--foreground": "oklch(0.16 0 0)",
+  "--card": "oklch(1 0 0)",
+  "--card-foreground": "oklch(0.16 0 0)",
+  "--primary": "oklch(0.24 0.02 255)",
+  "--primary-foreground": "oklch(0.99 0 0)",
+  "--secondary": "oklch(0.945 0.005 255)",
+  "--secondary-foreground": "oklch(0.2 0.015 255)",
+  "--muted": "oklch(0.955 0.003 255)",
+  "--muted-foreground": "oklch(0.46 0.01 255)",
+  "--accent": "oklch(0.935 0.012 255)",
+  "--accent-foreground": "oklch(0.19 0.02 255)",
+  "--destructive": "oklch(0.5 0.21 25)",
+  "--destructive-foreground": "oklch(0.99 0 0)",
+  "--destructive-text": "oklch(0.48 0.21 25)",
+  "--border": "oklch(0.88 0.006 255)",
+  "--input": "oklch(0.84 0.008 255)",
+  "--ring": "oklch(0.48 0.14 255)",
+  "--radius": "0.375rem",
+});
+
+export const DEFAULT_DARK_CARD_THEME_TOKENS: CardSandboxThemeTokens = Object.freeze({
+  "--background": "oklch(0.155 0.008 255)",
+  "--foreground": "oklch(0.96 0.005 255)",
+  "--card": "oklch(0.2 0.01 255)",
+  "--card-foreground": "oklch(0.96 0.005 255)",
+  "--primary": "oklch(0.93 0.01 255)",
+  "--primary-foreground": "oklch(0.18 0.015 255)",
+  "--secondary": "oklch(0.265 0.012 255)",
+  "--secondary-foreground": "oklch(0.95 0.005 255)",
+  "--muted": "oklch(0.245 0.01 255)",
+  "--muted-foreground": "oklch(0.75 0.01 255)",
+  "--accent": "oklch(0.29 0.018 255)",
+  "--accent-foreground": "oklch(0.96 0.005 255)",
+  "--destructive": "oklch(0.54 0.21 25)",
+  "--destructive-foreground": "oklch(0.99 0 0)",
+  "--destructive-text": "oklch(0.76 0.17 25)",
+  "--border": "oklch(0.31 0.012 255)",
+  "--input": "oklch(0.36 0.014 255)",
+  "--ring": "oklch(0.74 0.14 255)",
+  "--radius": "0.375rem",
+});
+
 export interface BuildCardSandboxCspOptions {
   /**
    * Optional same-instance origin (e.g. `https://study.example.org`) permitted

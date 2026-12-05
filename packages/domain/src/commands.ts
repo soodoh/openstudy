@@ -138,6 +138,7 @@ export type DomainCommand =
         readonly css?: string;
         readonly fields?: readonly NoteFieldDefinition[];
         readonly cardTemplates?: readonly CardTemplateInput[];
+        readonly confirmOrphanCards?: boolean;
       };
     }
   | {
