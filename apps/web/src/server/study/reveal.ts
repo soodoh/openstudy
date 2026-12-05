@@ -21,7 +21,11 @@ import type {
   StudyRatingPreviewOption,
   StudyRatingPreviews,
 } from "../runtime-registry";
-import { buildScheduleContextForCard } from "./shared";
+import {
+  buildScheduleContextForCard,
+  type StudyMediaSigningContext,
+  signAndRewriteCardFaceMedia,
+} from "./shared";
 
 export function formatRatingIntervalLabel(preview: RatingPreview): string {
   if (preview.intervalKind === "intraday" && preview.delayMs !== null) {
@@ -74,6 +78,7 @@ export async function revealStudyCard(
   database: OpenStudyDatabase,
   userId: string,
   input: RevealStudyCardRequest,
+  mediaSigning?: StudyMediaSigningContext,
 ): Promise<CollectionQueryResult<RevealStudyCardData>> {
   const resolved = resolveUserCollectionId(database, userId);
   if (!resolved.ok) {
@@ -152,12 +157,28 @@ export async function revealStudyCard(
       };
     }
 
+    const backMedia = signAndRewriteCardFaceMedia({
+      database,
+      collectionId: resolved.collectionId,
+      userId,
+      html: graded.backHtml,
+      css: prepared.back.css,
+      audio: prepared.back.audio,
+      mediaAssetIds: prepared.back.mediaAssetIds,
+      mediaSigning,
+      now,
+    });
+
     return {
       ok: true,
       data: {
         cardId: detail.card.id,
-        backHtml: graded.backHtml,
-        backCss: prepared.back.css,
+        backHtml: backMedia.html,
+        backCss: backMedia.css,
+        backAudio: backMedia.audio,
+        mediaAssetIds: prepared.back.mediaAssetIds,
+        mediaUrls: backMedia.mediaUrls,
+        mediaUrlsExpiresAt: backMedia.mediaUrlsExpiresAt,
         attemptId: attemptCmd.receipt.entityIds[0] ?? attemptId,
         gradingResult: graded.gradingResult,
         ratingPreviews,
@@ -165,12 +186,28 @@ export async function revealStudyCard(
     };
   }
 
+  const backMedia = signAndRewriteCardFaceMedia({
+    database,
+    collectionId: resolved.collectionId,
+    userId,
+    html: prepared.back.html,
+    css: prepared.back.css,
+    audio: prepared.back.audio,
+    mediaAssetIds: prepared.back.mediaAssetIds,
+    mediaSigning,
+    now,
+  });
+
   return {
     ok: true,
     data: {
       cardId: detail.card.id,
-      backHtml: prepared.back.html,
-      backCss: prepared.back.css,
+      backHtml: backMedia.html,
+      backCss: backMedia.css,
+      backAudio: backMedia.audio,
+      mediaAssetIds: prepared.back.mediaAssetIds,
+      mediaUrls: backMedia.mediaUrls,
+      mediaUrlsExpiresAt: backMedia.mediaUrlsExpiresAt,
       attemptId: null,
       gradingResult: null,
       ratingPreviews,

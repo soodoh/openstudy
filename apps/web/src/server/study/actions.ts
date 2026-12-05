@@ -28,7 +28,7 @@ import type {
   UndoStudyActionRequest,
 } from "../runtime-registry";
 import { getStudySession } from "./session";
-import { buildScheduleContextForCard } from "./shared";
+import { buildScheduleContextForCard, type StudyMediaSigningContext } from "./shared";
 
 const ACTION_UNDO_LABELS: Readonly<Record<StudyCardActionKind, string>> = {
   bury_card: "Undo Bury Card",
@@ -41,6 +41,7 @@ export async function rateStudyCard(
   database: OpenStudyDatabase,
   userId: string,
   input: RateStudyCardRequest,
+  mediaSigning?: StudyMediaSigningContext,
 ): Promise<CollectionMutationResult<RateStudyCardData>> {
   const resolved = resolveMutationCollectionId(database, userId);
   if (!resolved.ok) {
@@ -179,11 +180,16 @@ export async function rateStudyCard(
     },
   };
 
-  const nextSessionRes = await getStudySession(database, userId, {
-    deckId: input.deckId,
-    studyEarly: input.studyEarly,
-    now,
-  });
+  const nextSessionRes = await getStudySession(
+    database,
+    userId,
+    {
+      deckId: input.deckId,
+      studyEarly: input.studyEarly,
+      now,
+    },
+    mediaSigning,
+  );
 
   if (!nextSessionRes.ok) {
     return {
@@ -219,6 +225,7 @@ export async function applyStudyCardAction(
   database: OpenStudyDatabase,
   userId: string,
   input: StudyCardActionRequest,
+  mediaSigning?: StudyMediaSigningContext,
 ): Promise<CollectionMutationResult<StudyCardActionData>> {
   const resolved = resolveMutationCollectionId(database, userId);
   if (!resolved.ok) {
@@ -308,11 +315,16 @@ export async function applyStudyCardAction(
     },
   };
 
-  const nextSessionRes = await getStudySession(database, userId, {
-    deckId: input.deckId,
-    studyEarly: input.studyEarly,
-    now,
-  });
+  const nextSessionRes = await getStudySession(
+    database,
+    userId,
+    {
+      deckId: input.deckId,
+      studyEarly: input.studyEarly,
+      now,
+    },
+    mediaSigning,
+  );
 
   if (!nextSessionRes.ok) {
     return {
@@ -340,6 +352,7 @@ export async function undoStudyAction(
   database: OpenStudyDatabase,
   userId: string,
   input: UndoStudyActionRequest,
+  mediaSigning?: StudyMediaSigningContext,
 ): Promise<CollectionMutationResult<UndoStudyActionData>> {
   const resolved = resolveMutationCollectionId(database, userId);
   if (!resolved.ok) {
@@ -424,12 +437,17 @@ export async function undoStudyAction(
     return mapCommandFailure(cmdRes);
   }
 
-  const nextSessionRes = await getStudySession(database, userId, {
-    deckId: input.deckId,
-    studyEarly: input.studyEarly,
-    preferredCardId: restoredCardId ?? undefined,
-    now,
-  });
+  const nextSessionRes = await getStudySession(
+    database,
+    userId,
+    {
+      deckId: input.deckId,
+      studyEarly: input.studyEarly,
+      preferredCardId: restoredCardId ?? undefined,
+      now,
+    },
+    mediaSigning,
+  );
 
   if (!nextSessionRes.ok) {
     return {

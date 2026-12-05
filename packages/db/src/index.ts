@@ -22,6 +22,29 @@ export {
   type DeckCountReviewInput,
   type DeckRollupCounts,
 } from "./deck-counts";
+export {
+  getMediaAssetById,
+  getMediaAssetsByIds,
+  isMediaAssetReferencedInCollection,
+  listMediaAssets,
+  MEDIA_TEMP_DIRNAME,
+  resolveMediaAssetFilePath,
+  resolveMediaTempDir,
+} from "./media-queries";
+export {
+  type DeleteMediaAssetInput,
+  type DeleteMediaAssetResult,
+  deleteMediaAsset,
+  type MediaByteSource,
+  MediaStorageError,
+  type MediaStorageErrorCode,
+  type StoreMediaAssetInput,
+  type StoreMediaAssetResult,
+  storeMediaAsset,
+  type WriteMediaAssetToDiskInput,
+  type WrittenMediaFile,
+  writeMediaAssetToDisk,
+} from "./media-storage";
 export { runOfflineMigration, runOfflineMigrationCli } from "./migrate-cli";
 export {
   checkDatabaseReadiness,
@@ -51,6 +74,7 @@ export {
   type InstanceAuthMode,
   instanceMetadata,
   invitation,
+  mediaAssets,
   notes,
   noteTags,
   noteTypes,

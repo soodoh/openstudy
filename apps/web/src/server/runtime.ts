@@ -24,6 +24,12 @@ import {
 } from "./collection-service";
 import { type InstanceConfig, loadInstanceConfig } from "./config";
 import {
+  deleteCollectionMediaAsset,
+  serveSignedMediaAsset,
+  signCollectionMediaAssets,
+  uploadCollectionMediaAsset,
+} from "./media-service";
+import {
   type ActiveSessionInfo,
   type AdminListInvitationsResult,
   type AdminListUsersResult,
@@ -39,6 +45,7 @@ import {
   type CreateInvitationResult,
   type CreateStandardNoteData,
   type CreateStandardNoteRequest,
+  type DeleteMediaAssetRequest,
   type GetStudySessionOptions,
   type InstanceRuntimeHandle,
   type InvitationPreview,
@@ -53,12 +60,16 @@ import {
   type RevealStudyCardRequest,
   type RuntimeUserRole,
   registerGlobalInstanceRuntime,
+  type SignedMediaUrlsData,
+  type SignMediaAssetsRequest,
   type StudyCardActionData,
   type StudyCardActionRequest,
   type StudyCardInfoData,
   type StudySessionData,
   type UndoStudyActionData,
   type UndoStudyActionRequest,
+  type UploadMediaAssetData,
+  type UploadMediaAssetRequest,
 } from "./runtime-registry";
 import type { MailSender } from "./smtp";
 import {
@@ -164,6 +175,13 @@ export function createInstanceRuntime(
         manifest: state.manifest,
       });
       return { ready: dbHealth.ok };
+    },
+
+    getInstanceOrigin(): string {
+      if (state.status !== "ready") {
+        return "";
+      }
+      return state.config.origin;
     },
 
     getAuthMetadata(): AuthPublicMetadata {
@@ -396,7 +414,10 @@ export function createInstanceRuntime(
       if (state.status !== "ready") {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
-      return getStudySession(state.database, userId, options);
+      return getStudySession(state.database, userId, options, {
+        origin: state.config.origin,
+        signingKey: state.config.secrets.getAppSigningKey(),
+      });
     },
 
     async revealStudyCard(
@@ -406,7 +427,10 @@ export function createInstanceRuntime(
       if (state.status !== "ready") {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
-      return revealStudyCard(state.database, userId, input);
+      return revealStudyCard(state.database, userId, input, {
+        origin: state.config.origin,
+        signingKey: state.config.secrets.getAppSigningKey(),
+      });
     },
 
     async rateStudyCard(
@@ -421,7 +445,10 @@ export function createInstanceRuntime(
           error: "Instance not ready",
         };
       }
-      return rateStudyCard(state.database, userId, input);
+      return rateStudyCard(state.database, userId, input, {
+        origin: state.config.origin,
+        signingKey: state.config.secrets.getAppSigningKey(),
+      });
     },
 
     async applyStudyCardAction(
@@ -436,7 +463,10 @@ export function createInstanceRuntime(
           error: "Instance not ready",
         };
       }
-      return applyStudyCardAction(state.database, userId, input);
+      return applyStudyCardAction(state.database, userId, input, {
+        origin: state.config.origin,
+        signingKey: state.config.secrets.getAppSigningKey(),
+      });
     },
 
     async undoStudyAction(
@@ -451,7 +481,10 @@ export function createInstanceRuntime(
           error: "Instance not ready",
         };
       }
-      return undoStudyAction(state.database, userId, input);
+      return undoStudyAction(state.database, userId, input, {
+        origin: state.config.origin,
+        signingKey: state.config.secrets.getAppSigningKey(),
+      });
     },
 
     getStudyCardInfo(
@@ -463,6 +496,62 @@ export function createInstanceRuntime(
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return getStudyCardInfo(state.database, userId, cardId, now);
+    },
+
+    async uploadMediaAsset(
+      userId: string,
+      input: UploadMediaAssetRequest,
+    ): Promise<CollectionMutationResult<UploadMediaAssetData>> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return uploadCollectionMediaAsset(state.database, state.config, userId, input);
+    },
+
+    signMediaAssets(
+      userId: string,
+      input: SignMediaAssetsRequest,
+    ): CollectionQueryResult<SignedMediaUrlsData> {
+      if (state.status !== "ready") {
+        return { ok: false, status: 503, error: "Instance not ready" };
+      }
+      return signCollectionMediaAssets(
+        state.database,
+        state.config,
+        userId,
+        input.mediaAssetIds,
+        input.now,
+      );
+    },
+
+    deleteMediaAsset(
+      userId: string,
+      input: DeleteMediaAssetRequest,
+    ): CollectionMutationResult<{ readonly mediaAssetId: string }> {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return deleteCollectionMediaAsset(state.database, userId, input);
+    },
+
+    async serveSignedMediaRequest(mediaAssetId: string, request: Request): Promise<Response> {
+      if (state.status !== "ready") {
+        return new Response(JSON.stringify({ error: "Instance not ready" }), {
+          status: 503,
+          headers: NOT_READY_HEADERS,
+        });
+      }
+      return serveSignedMediaAsset(state.database, state.config, mediaAssetId, request);
     },
 
     close(): void {

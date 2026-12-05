@@ -124,6 +124,10 @@ export type CardSandboxHostMessage =
       readonly themeTokens: CardSandboxThemeTokens;
     }
   | {
+      readonly type: "refreshMediaUrls";
+      readonly replacements: readonly (readonly [string, string])[];
+    }
+  | {
       readonly type: "focusTypeInput";
     };
 
@@ -201,7 +205,7 @@ html {
   height: auto;
   background: transparent;
 }
-body.card {
+:where(body.card) {
   margin: 0;
   padding: 24px 20px;
   height: auto;
@@ -216,7 +220,7 @@ body.card {
   word-wrap: break-word;
   overflow-wrap: anywhere;
 }
-body.card.nightMode {
+:where(body.card.nightMode) {
   background-color: var(--card, #181a20);
   color: var(--card-foreground, #f3f4f6);
 }
@@ -458,6 +462,58 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     executeInlineScripts(qaEl);
   }
 
+  function applyMediaUrlReplacements(replacements) {
+    if (!Array.isArray(replacements) || replacements.length === 0) return;
+
+    function replaceAllPairs(value) {
+      var next = value;
+      for (var i = 0; i < replacements.length; i += 1) {
+        var pair = replacements[i];
+        if (!Array.isArray(pair) || pair.length < 2) continue;
+        var from = pair[0];
+        var to = pair[1];
+        if (typeof from === "string" && typeof to === "string" && from && from !== to && next.indexOf(from) !== -1) {
+          next = next.split(from).join(to);
+        }
+      }
+      return next;
+    }
+
+    if (templateStyleEl && typeof templateStyleEl.textContent === "string") {
+      var nextCss = replaceAllPairs(templateStyleEl.textContent);
+      if (nextCss !== templateStyleEl.textContent) {
+        templateStyleEl.textContent = nextCss;
+      }
+    }
+
+    if (!qaEl) return;
+    var attrNames = ["src", "poster", "data", "style"];
+    var elements = qaEl.querySelectorAll("[src],[poster],[data],[style]");
+    for (var e = 0; e < elements.length; e += 1) {
+      var el = elements[e];
+      for (var a = 0; a < attrNames.length; a += 1) {
+        var attr = attrNames[a];
+        if (!el.hasAttribute(attr)) continue;
+        var current = el.getAttribute(attr);
+        if (typeof current !== "string" || !current) continue;
+        var updated = replaceAllPairs(current);
+        if (updated !== current) {
+          el.setAttribute(attr, updated);
+        }
+      }
+    }
+    var inlineStyles = qaEl.querySelectorAll("style");
+    for (var s = 0; s < inlineStyles.length; s += 1) {
+      var styleNode = inlineStyles[s];
+      if (typeof styleNode.textContent === "string") {
+        var updatedInlineCss = replaceAllPairs(styleNode.textContent);
+        if (updatedInlineCss !== styleNode.textContent) {
+          styleNode.textContent = updatedInlineCss;
+        }
+      }
+    }
+  }
+
   function focusTypeInput() {
     var input = document.querySelector("[data-openstudy-type-input]");
     if (input && typeof input.focus === "function") {
@@ -617,6 +673,9 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     } else if (msg.type === "updateTheme") {
       applyTheme(msg.resolvedTheme, msg.themeTokens);
       reportHeight(false);
+    } else if (msg.type === "refreshMediaUrls") {
+      applyMediaUrlReplacements(msg.replacements);
+      reportHeight(false);
     } else if (msg.type === "focusTypeInput") {
       focusTypeInput();
     }
@@ -624,7 +683,14 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
 
   function onWindowMessage(event) {
     var data = event.data;
-    if (!data || data.type !== "openstudy:init" || data.nonce !== NONCE) {
+    if (!data || data.nonce !== NONCE) {
+      return;
+    }
+    if (data.type === "openstudy:ping") {
+      notifyReady();
+      return;
+    }
+    if (data.type !== "openstudy:init") {
       return;
     }
     if (!event.ports || event.ports.length < 1 || port) {

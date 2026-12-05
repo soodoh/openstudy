@@ -167,6 +167,17 @@ export interface Tag {
   readonly updatedAt: number;
 }
 
+export interface MediaAsset {
+  readonly id: string;
+  readonly collectionId: string;
+  readonly originalFilename: string;
+  readonly mimeType: string;
+  readonly byteSize: number;
+  readonly sha256: string;
+  readonly isStaticTemplateAsset: boolean;
+  readonly createdAt: number;
+}
+
 export type CardQueueState = "new" | "learning" | "review" | "relearning";
 export type BuryKind = "manual" | "sibling";
 

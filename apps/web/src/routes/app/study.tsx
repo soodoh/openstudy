@@ -6,9 +6,10 @@ import {
   type CardInfoDetails,
 } from "@openstudy/ui";
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCollection } from "../../components/collection-context";
 import { getHttpErrorStatus } from "../../lib/http-error";
+import { useSignedMediaUrlRefresh } from "../../lib/media-capability-refresh";
 import { createOperationId } from "../../lib/operation-id";
 import { getStudySessionFn } from "../../server/collection-fns";
 import type {
@@ -424,6 +425,44 @@ function ActiveStudyPage() {
       });
   }, [session]);
 
+  const activeCardKey = session?.card ? `${session.card.cardId}:${session.card.seed}` : null;
+  const activeMediaAssetIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const id of session?.card?.mediaAssetIds ?? []) {
+      ids.add(id);
+    }
+    for (const id of reveal?.mediaAssetIds ?? []) {
+      ids.add(id);
+    }
+    return [...ids];
+  }, [session?.card?.mediaAssetIds, reveal?.mediaAssetIds]);
+
+  const initialCardMediaUrls = useMemo(
+    () => ({
+      ...(session?.card?.mediaUrls ?? {}),
+      ...(reveal?.mediaUrls ?? {}),
+    }),
+    [session?.card?.mediaUrls, reveal?.mediaUrls],
+  );
+
+  const earliestMediaExpiry = useMemo(() => {
+    const candidates = [
+      session?.card?.mediaUrlsExpiresAt ?? null,
+      reveal?.mediaUrlsExpiresAt ?? null,
+    ].filter((val): val is number => typeof val === "number");
+    return candidates.length > 0 ? Math.min(...candidates) : null;
+  }, [session?.card?.mediaUrlsExpiresAt, reveal?.mediaUrlsExpiresAt]);
+
+  const activeMediaUrls = useSignedMediaUrlRefresh({
+    cardKey: activeCardKey,
+    mediaAssetIds: activeMediaAssetIds,
+    initialMediaUrls: initialCardMediaUrls,
+    initialExpiresAt: earliestMediaExpiry,
+  });
+
+  const allowedMediaOrigin =
+    session?.allowedMediaOrigin ?? (typeof window !== "undefined" ? window.location.origin : null);
+
   if (!session) {
     return (
       <section aria-labelledby="study-not-found-heading" className="mx-auto max-w-xl space-y-4">
@@ -463,6 +502,8 @@ function ActiveStudyPage() {
       cardInfo={cardInfo}
       cardInfoLoading={cardInfoLoading}
       cardInfoError={cardInfoError}
+      allowedMediaOrigin={allowedMediaOrigin}
+      mediaUrls={activeMediaUrls}
       onExit={handleExit}
       onReveal={handleReveal}
       onRate={handleRate}

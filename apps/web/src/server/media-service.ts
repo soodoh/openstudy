@@ -1,0 +1,331 @@
+import { formatMediaAssetUri } from "@openstudy/card-runtime";
+import {
+  deleteMediaAsset,
+  getCollectionByUserId,
+  getMediaAssetById,
+  getMediaAssetsByIds,
+  MediaStorageError,
+  type OpenStudyDatabase,
+  resolveMediaAssetFilePath,
+  storeMediaAsset,
+} from "@openstudy/db";
+import {
+  isUserActive,
+  resolveMutationCollectionId,
+  resolveUserCollectionId,
+} from "./collection-access";
+import type { InstanceConfig } from "./config";
+import {
+  MEDIA_CAPABILITY_TTL_SECONDS,
+  parseByteRangeHeader,
+  signMediaCapabilityUrl,
+  verifyMediaCapabilityRequest,
+} from "./media-capability";
+import { jsonNoStore, mapCommandFailure } from "./route-helpers";
+import type {
+  CollectionMutationResult,
+  CollectionQueryResult,
+  DeleteMediaAssetRequest,
+  SignedMediaUrlsData,
+  UploadMediaAssetData,
+  UploadMediaAssetRequest,
+} from "./runtime-registry";
+
+const MAX_BATCH_SIGN_IDS = 200;
+
+export type UploadMediaAssetInput = UploadMediaAssetRequest;
+
+function mapMediaStorageErrorStatus(error: MediaStorageError): {
+  readonly status: number;
+  readonly code: "INVALID_COMMAND" | "ENTITY_ALREADY_EXISTS" | "INVARIANT_VIOLATION";
+} {
+  switch (error.code) {
+    case "FILE_TOO_LARGE":
+      return { status: 413, code: "INVARIANT_VIOLATION" };
+    case "UNSUPPORTED_MIME_TYPE":
+      return { status: 415, code: "INVARIANT_VIOLATION" };
+    case "ASSET_ALREADY_EXISTS":
+      return { status: 409, code: "ENTITY_ALREADY_EXISTS" };
+    case "EMPTY_FILE":
+    case "INVALID_FILENAME":
+    case "INVALID_ASSET_ID":
+      return { status: 400, code: "INVALID_COMMAND" };
+  }
+}
+
+export async function uploadCollectionMediaAsset(
+  database: OpenStudyDatabase,
+  config: InstanceConfig,
+  userId: string,
+  input: UploadMediaAssetInput,
+): Promise<CollectionMutationResult<UploadMediaAssetData>> {
+  const resolved = resolveMutationCollectionId(database, userId);
+  if (!resolved.ok) {
+    return resolved;
+  }
+
+  let stored: Awaited<ReturnType<typeof storeMediaAsset>>;
+  try {
+    stored = await storeMediaAsset(database, {
+      id: input.id,
+      collectionId: resolved.collectionId,
+      actorUserId: userId,
+      originalFilename: input.originalFilename,
+      mimeType: input.mimeType,
+      bytes: input.bytes,
+      maxBytes: config.limits.maxUploadBytes,
+      isStaticTemplateAsset: input.isStaticTemplateAsset,
+      operationId: input.operationId,
+      baseRevision: input.baseRevision,
+      now: input.now,
+    });
+  } catch (error) {
+    if (error instanceof MediaStorageError) {
+      const mapped = mapMediaStorageErrorStatus(error);
+      return {
+        ok: false,
+        status: mapped.status,
+        code: mapped.code,
+        error: error.message,
+      };
+    }
+    throw error;
+  }
+
+  if (!stored.ok) {
+    return mapCommandFailure(stored);
+  }
+
+  const signed = signMediaCapabilityUrl({
+    origin: config.origin,
+    signingKey: config.secrets.getAppSigningKey(),
+    userId,
+    mediaAssetId: stored.mediaAsset.id,
+    now: input.now,
+  });
+
+  return {
+    ok: true,
+    status: stored.receipt.replayed ? 200 : 201,
+    data: {
+      mediaAsset: stored.mediaAsset,
+      uri: formatMediaAssetUri(stored.mediaAsset.id),
+      url: signed.url,
+      expiresAt: signed.expiresAt,
+    },
+    receipt: stored.receipt,
+  };
+}
+
+export function signCollectionMediaAssets(
+  database: OpenStudyDatabase,
+  config: InstanceConfig,
+  userId: string,
+  mediaAssetIds: readonly string[],
+  now?: number,
+): CollectionQueryResult<SignedMediaUrlsData> {
+  const resolved = resolveUserCollectionId(database, userId);
+  if (!resolved.ok) {
+    return resolved;
+  }
+
+  const uniqueIds = [...new Set(mediaAssetIds.map((id) => id.trim()).filter(Boolean))];
+  if (uniqueIds.length > MAX_BATCH_SIGN_IDS) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Cannot sign more than ${MAX_BATCH_SIGN_IDS} Media Assets per request.`,
+    };
+  }
+
+  if (uniqueIds.length === 0) {
+    return {
+      ok: true,
+      data: {
+        urls: {},
+        expiresAt: null,
+        allowedMediaOrigin: config.origin,
+      },
+    };
+  }
+
+  const owned = getMediaAssetsByIds(database, resolved.collectionId, uniqueIds);
+  const signingKey = config.secrets.getAppSigningKey();
+  const nowMs = now ?? Date.now();
+  const urls: Record<string, string> = {};
+  let expiresAt: number | null = null;
+
+  for (const id of uniqueIds) {
+    if (!owned.has(id)) {
+      continue;
+    }
+    const signed = signMediaCapabilityUrl({
+      origin: config.origin,
+      signingKey,
+      userId,
+      mediaAssetId: id,
+      now: nowMs,
+      ttlSeconds: MEDIA_CAPABILITY_TTL_SECONDS,
+    });
+    urls[id] = signed.url;
+    expiresAt = signed.expiresAt;
+  }
+
+  return {
+    ok: true,
+    data: {
+      urls,
+      expiresAt,
+      allowedMediaOrigin: config.origin,
+    },
+  };
+}
+
+export function deleteCollectionMediaAsset(
+  database: OpenStudyDatabase,
+  userId: string,
+  input: DeleteMediaAssetRequest,
+): CollectionMutationResult<{ readonly mediaAssetId: string }> {
+  const resolved = resolveMutationCollectionId(database, userId);
+  if (!resolved.ok) {
+    return resolved;
+  }
+
+  const deleted = deleteMediaAsset(database, {
+    collectionId: resolved.collectionId,
+    mediaAssetId: input.mediaAssetId,
+    actorUserId: userId,
+    operationId: input.operationId,
+    baseRevision: input.baseRevision,
+  });
+
+  if (!deleted.ok) {
+    return mapCommandFailure(deleted);
+  }
+
+  return {
+    ok: true,
+    status: 200,
+    data: { mediaAssetId: input.mediaAssetId },
+    receipt: deleted.receipt,
+  };
+}
+
+/**
+ * Streams a Media Asset via a verified 15-minute HMAC-SHA256 capability URL scoped to
+ * `(userId, mediaAssetId, exp)`, checking live active-User status in SQLite on every fetch
+ * and supporting HTTP Range requests (ADR-0010).
+ */
+export async function serveSignedMediaAsset(
+  database: OpenStudyDatabase,
+  config: InstanceConfig,
+  mediaAssetId: string,
+  request: Request,
+  now?: number,
+): Promise<Response> {
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "GET, HEAD, OPTIONS",
+        "access-control-allow-headers": "Range",
+        "cross-origin-resource-policy": "cross-origin",
+        "cache-control": "no-store",
+      },
+    });
+  }
+
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return jsonNoStore({ error: "Method not allowed." }, 405);
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(request.url);
+  } catch {
+    return jsonNoStore({ error: "Invalid request URL." }, 400);
+  }
+
+  const verified = verifyMediaCapabilityRequest({
+    signingKey: config.secrets.getAppSigningKey(),
+    mediaAssetId,
+    url: parsedUrl,
+    now,
+  });
+
+  if (!verified.ok) {
+    return jsonNoStore({ error: "Invalid or expired Media Asset capability URL." }, 403);
+  }
+
+  // Live active-User check in SQLite on EVERY fetch (immediate revocation on disable).
+  if (!isUserActive(database, verified.userId)) {
+    return jsonNoStore({ error: "Active User required." }, 403);
+  }
+
+  const collection = getCollectionByUserId(database, verified.userId);
+  if (!collection) {
+    return jsonNoStore({ error: "Media Asset access denied." }, 403);
+  }
+
+  const asset = getMediaAssetById(database, collection.id, mediaAssetId);
+  if (!asset) {
+    return jsonNoStore({ error: "Media Asset access denied." }, 403);
+  }
+
+  let filePath: string;
+  try {
+    filePath = resolveMediaAssetFilePath(database.paths.mediaDir, collection.id, asset.id);
+  } catch {
+    return jsonNoStore({ error: "Invalid Media Asset identifier." }, 400);
+  }
+
+  const file = Bun.file(filePath);
+  if (!(await file.exists())) {
+    return jsonNoStore({ error: "Media Asset bytes not found." }, 404);
+  }
+
+  const totalSize = file.size;
+  const baseHeaders = new Headers({
+    "content-type": asset.mimeType,
+    "cache-control": "private, max-age=300",
+    "cross-origin-resource-policy": "cross-origin",
+    "access-control-allow-origin": "*",
+    "accept-ranges": "bytes",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox",
+    etag: `"${asset.sha256}"`,
+  });
+
+  const rangeHeader = request.headers.get("range");
+  if (rangeHeader) {
+    const parsedRange = parseByteRangeHeader(rangeHeader, totalSize);
+    if (!parsedRange.ok) {
+      return new Response(null, {
+        status: 416,
+        headers: {
+          "content-range": `bytes */${totalSize}`,
+          "cache-control": "no-store",
+          "cross-origin-resource-policy": "cross-origin",
+          "access-control-allow-origin": "*",
+        },
+      });
+    }
+
+    const { start, end } = parsedRange;
+    const chunkSize = end - start + 1;
+    baseHeaders.set("content-range", `bytes ${start}-${end}/${totalSize}`);
+    baseHeaders.set("content-length", String(chunkSize));
+
+    return new Response(request.method === "HEAD" ? null : file.slice(start, end + 1), {
+      status: 206,
+      headers: baseHeaders,
+    });
+  }
+
+  baseHeaders.set("content-length", String(totalSize));
+  return new Response(request.method === "HEAD" ? null : file, {
+    status: 200,
+    headers: baseHeaders,
+  });
+}

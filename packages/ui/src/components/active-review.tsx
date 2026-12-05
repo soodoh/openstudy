@@ -92,6 +92,8 @@ export interface ActiveReviewProps {
   readonly cardInfo?: CardInfoDetails | null;
   readonly cardInfoLoading?: boolean;
   readonly cardInfoError?: string | null;
+  readonly allowedMediaOrigin?: string | null;
+  readonly mediaUrls?: Readonly<Record<string, string>>;
   readonly onExit: () => void;
   readonly onReveal: (input: {
     readonly cardId: string;
@@ -195,6 +197,8 @@ export function ActiveReview({
   cardInfo = null,
   cardInfoLoading = false,
   cardInfoError = null,
+  allowedMediaOrigin = null,
+  mediaUrls,
   onExit,
   onReveal,
   onRate,
@@ -862,6 +866,8 @@ export function ActiveReview({
               backHtml={isRevealed && reveal ? reveal.backHtml : null}
               css={card.css}
               backCss={isRevealed && reveal ? reveal.backCss : undefined}
+              allowedMediaOrigin={allowedMediaOrigin}
+              mediaUrls={mediaUrls}
               autoFocusTypeInput={card.hasTypeIn && !isRevealed}
               minHeight={220}
               onTypeInputChange={(value) => {

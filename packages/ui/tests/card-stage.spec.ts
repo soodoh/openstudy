@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { createTestPngBytes, createTestTrueTypeFontBytes } from "./media-fixtures";
 
 test.describe("CardStage universal opaque-iframe sandbox", () => {
   test("renders all 4 Standard built-in Note Types with strict Front/Back separation and Type-in diff grading", async ({
@@ -214,5 +215,110 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
 
     // Host secret DOM remains intact and unmutated
     await expect(component.getByTestId("host-secret")).toHaveText("HOST_ONLY_SECRET");
+  });
+
+  test("renders openstudy-media:// image and custom template font via allowedMediaOrigin, blocks external third-party URLs via CSP, and refreshes signed URLs in-place without remounting", async ({
+    mount,
+    page,
+  }) => {
+    const pngBytes = createTestPngBytes(4, 4);
+    const fontBytes = createTestTrueTypeFontBytes("OpenStudyCardFont");
+    const requestedMediaUrls: string[] = [];
+    const externalRequests: string[] = [];
+
+    await page.route("**/api/media/*", async (route) => {
+      const url = route.request().url();
+      requestedMediaUrls.push(url);
+      if (url.includes("/api/media/img-1")) {
+        await route.fulfill({
+          status: 200,
+          contentType: "image/png",
+          headers: {
+            "cache-control": "private, max-age=300",
+            "cross-origin-resource-policy": "cross-origin",
+            "access-control-allow-origin": "*",
+          },
+          body: pngBytes,
+        });
+        return;
+      }
+      if (url.includes("/api/media/font-1")) {
+        await route.fulfill({
+          status: 200,
+          contentType: "font/ttf",
+          headers: {
+            "cache-control": "private, max-age=300",
+            "cross-origin-resource-policy": "cross-origin",
+            "access-control-allow-origin": "*",
+          },
+          body: fontBytes,
+        });
+        return;
+      }
+      await route.fulfill({ status: 404, body: "Not found" });
+    });
+
+    await page.route("https://external-blocked.example/**", async (route) => {
+      externalRequests.push(route.request().url());
+      await route.abort();
+    });
+
+    const component = await mount("components/card-stage/MediaAndCsp");
+    const iframe = component.locator("iframe");
+    await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
+
+    const frame = component.frameLocator("iframe");
+    await expect(frame.locator("#media-state-marker")).toHaveText("mount-count=1");
+
+    // Local Media Asset image loads cleanly inside the opaque-origin iframe
+    await expect
+      .poll(async () =>
+        frame.locator("#local-media-img").evaluate((el) => {
+          const img = el as HTMLImageElement;
+          return {
+            complete: img.complete,
+            naturalWidth: img.naturalWidth,
+            naturalHeight: img.naturalHeight,
+          };
+        }),
+      )
+      .toEqual({ complete: true, naturalWidth: 4, naturalHeight: 4 });
+
+    // Custom template font loads cleanly inside the opaque-origin iframe via @font-face
+    await expect
+      .poll(async () =>
+        frame.locator("#media-font-sample").evaluate(async () => {
+          await document.fonts.ready;
+          const matches = Array.from(document.fonts).filter(
+            (f) => f.family.replace(/['"]/g, "") === "OpenStudyCardFont",
+          );
+          return matches.some((f) => f.status === "loaded");
+        }),
+      )
+      .toBe(true);
+
+    // External third-party image is blocked by CSP and never reaches the external host
+    await expect(frame.locator("#csp-violation-log")).toContainText("img-src");
+    const externalImgSize = await frame.locator("#external-blocked-img").evaluate((el) => {
+      const img = el as HTMLImageElement;
+      return { naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight };
+    });
+    expect(externalImgSize).toEqual({ naturalWidth: 0, naturalHeight: 0 });
+    expect(externalRequests).toEqual([]);
+
+    // Refreshing signed capability URLs updates DOM/CSS in-place WITHOUT remounting or re-running scripts!
+    await component.getByRole("button", { name: "Refresh Signed URLs" }).click();
+    await expect(component.getByTestId("media-url-gen")).toHaveText("2");
+
+    await expect
+      .poll(async () => frame.locator("#local-media-img").getAttribute("src"))
+      .toContain("sig=gen-2");
+    await expect
+      .poll(async () => frame.locator("#openstudy-template-css").textContent())
+      .toContain("sig=gen-2");
+
+    // Mount count stayed at 1 -> iframe was NOT remounted and scripts were NOT re-run
+    await expect(frame.locator("#media-state-marker")).toHaveText("mount-count=1");
+    expect(requestedMediaUrls.some((u) => u.includes("sig=gen-2"))).toBe(true);
   });
 });

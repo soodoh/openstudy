@@ -11,6 +11,7 @@ import {
   type DeckOverrides,
   type DeckPreset,
   type DeckPresetConfig,
+  type MediaAsset,
   type NoteFieldDefinition,
   type NoteType,
   type NoteTypeKind,
@@ -26,6 +27,7 @@ import type {
   collections,
   deckPresets,
   decks,
+  mediaAssets,
   noteTypes,
   reviews,
 } from "./schema";
@@ -168,5 +170,18 @@ export function mapReviewRow(row: typeof reviews.$inferSelect): Review {
     elapsedDays: row.elapsedDays,
     undoneAt: row.undoneAt,
     stateBefore: parseJsonSafe<ReviewStateBeforeSnapshot>(row.stateBeforeJson, fallbackSnapshot),
+  };
+}
+
+export function mapMediaAssetRow(row: typeof mediaAssets.$inferSelect): MediaAsset {
+  return {
+    id: row.id,
+    collectionId: row.collectionId,
+    originalFilename: row.originalFilename,
+    mimeType: row.mimeType,
+    byteSize: row.byteSize,
+    sha256: row.sha256,
+    isStaticTemplateAsset: row.isStaticTemplateAsset,
+    createdAt: row.createdAt,
   };
 }

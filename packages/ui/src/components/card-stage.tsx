@@ -1,3 +1,4 @@
+import { OPENSTUDY_MEDIA_SCHEME, rewriteMediaAssetUris } from "@openstudy/card-runtime";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   buildCardSandboxCsp,
@@ -73,6 +74,12 @@ export interface CardStageProps {
    */
   readonly allowedMediaOrigin?: string | null;
   /**
+   * Optional map of `mediaAssetId -> signed capability URL` used to rewrite
+   * `openstudy-media://<id>` references on the host and refresh expiring URLs
+   * in-place over `MessageChannel` without remounting the iframe.
+   */
+  readonly mediaUrls?: Readonly<Record<string, string>>;
+  /**
    * Automatically focus `[data-openstudy-type-input]` when Front mounts.
    */
   readonly autoFocusTypeInput?: boolean;
@@ -140,6 +147,36 @@ function clampHeight(height: number, minHeight: number, maxHeight?: number): num
   return maxHeight !== undefined ? Math.min(maxHeight, withMin) : withMin;
 }
 
+function rewriteWithMediaUrls(
+  content: string,
+  mediaUrls: Readonly<Record<string, string>> | undefined,
+): string {
+  if (!mediaUrls || !content.includes(OPENSTUDY_MEDIA_SCHEME)) {
+    return content;
+  }
+  return rewriteMediaAssetUris(content, (id) => mediaUrls[id] ?? null);
+}
+
+function buildMediaUrlReplacements(
+  previous: Readonly<Record<string, string>>,
+  next: Readonly<Record<string, string>> | undefined,
+): Array<readonly [string, string]> {
+  if (!next) {
+    return [];
+  }
+  const replacements: Array<readonly [string, string]> = [];
+  for (const [assetId, nextUrl] of Object.entries(next)) {
+    if (!nextUrl) {
+      continue;
+    }
+    const prevUrl = previous[assetId] ?? `${OPENSTUDY_MEDIA_SCHEME}${assetId}`;
+    if (prevUrl !== nextUrl) {
+      replacements.push([prevUrl, nextUrl]);
+    }
+  }
+  return replacements;
+}
+
 function CardStageFrame({
   side,
   frontHtml,
@@ -148,6 +185,7 @@ function CardStageFrame({
   backCss,
   resolvedTheme: explicitTheme,
   allowedMediaOrigin,
+  mediaUrls,
   autoFocusTypeInput = false,
   minHeight = 140,
   maxHeight,
@@ -166,25 +204,32 @@ function CardStageFrame({
   const [portReady, setPortReady] = useState(false);
   const [contentHeight, setContentHeight] = useState<number>(minHeight);
 
-  // Fresh per-mount nonce & static srcdoc so Front -> Back and theme updates NEVER reload the iframe.
-  const [nonce] = useState<string>(() => generateSandboxNonce());
+  // Generate a fresh per-mount cryptographic nonce client-side so SSR hydration never mismatches
+  // and Front -> Back / theme updates NEVER reload the iframe.
+  const [nonce, setNonce] = useState<string | null>(null);
+  useEffect(() => {
+    setNonce(generateSandboxNonce());
+  }, []);
+
   const csp = useMemo(() => buildCardSandboxCsp({ allowedMediaOrigin }), [allowedMediaOrigin]);
   const initialThemeSnapshotRef = useRef<{
     resolvedTheme: ResolvedTheme;
     themeTokens: CardSandboxThemeTokens;
   } | null>(null);
-  if (initialThemeSnapshotRef.current === null) {
+  if (nonce !== null && initialThemeSnapshotRef.current === null) {
     initialThemeSnapshotRef.current = readHostTheme(explicitTheme);
   }
 
   const srcdoc = useMemo(
     () =>
-      buildCardSandboxSrcdoc({
-        nonce,
-        csp,
-        resolvedTheme: initialThemeSnapshotRef.current?.resolvedTheme ?? "light",
-        themeTokens: initialThemeSnapshotRef.current?.themeTokens,
-      }),
+      nonce
+        ? buildCardSandboxSrcdoc({
+            nonce,
+            csp,
+            resolvedTheme: initialThemeSnapshotRef.current?.resolvedTheme ?? "light",
+            themeTokens: initialThemeSnapshotRef.current?.themeTokens,
+          })
+        : undefined,
     [nonce, csp],
   );
 
@@ -195,6 +240,7 @@ function CardStageFrame({
     backHtml,
     css,
     backCss,
+    mediaUrls,
     explicitTheme,
     autoFocusTypeInput,
     onHeightChange,
@@ -212,6 +258,7 @@ function CardStageFrame({
     backHtml,
     css,
     backCss,
+    mediaUrls,
     explicitTheme,
     autoFocusTypeInput,
     onHeightChange,
@@ -224,12 +271,16 @@ function CardStageFrame({
     onPlayAudio,
   };
 
-  // Track last sent front/back payloads to avoid duplicate posts.
+  // Track last sent front/back payloads and active media URLs to avoid duplicate posts.
   const lastSentFrontRef = useRef<{ html: string; css: string } | null>(null);
   const lastSentBackRef = useRef<{ html: string; css: string } | null>(null);
+  const lastSentMediaUrlsRef = useRef<Record<string, string>>({});
 
   // Establish nonce-checked MessageChannel handshake once per Card mount.
   useEffect(() => {
+    if (!nonce) {
+      return;
+    }
     let closed = false;
 
     const handleFrameMessage = (event: MessageEvent<CardSandboxFrameMessage>) => {
@@ -305,13 +356,14 @@ function CardStageFrame({
       const hostTheme = readHostTheme(props.explicitTheme);
       const initialMessage: CardSandboxHostMessage = {
         type: "renderFront",
-        html: props.frontHtml,
-        css: props.css,
+        html: rewriteWithMediaUrls(props.frontHtml, props.mediaUrls),
+        css: rewriteWithMediaUrls(props.css, props.mediaUrls),
         resolvedTheme: hostTheme.resolvedTheme,
         themeTokens: hostTheme.themeTokens,
         autoFocusTypeInput: props.autoFocusTypeInput,
       };
       lastSentFrontRef.current = { html: props.frontHtml, css: props.css };
+      lastSentMediaUrlsRef.current = { ...(props.mediaUrls ?? {}) };
 
       iframe.contentWindow?.postMessage({ type: "openstudy:init", nonce, initialMessage }, "*", [
         channel.port2,
@@ -320,6 +372,8 @@ function CardStageFrame({
     };
 
     window.addEventListener("message", handleWindowMessage);
+    // Ping the iframe in case its inline script fired openstudy:ready before this effect attached.
+    iframeRef.current?.contentWindow?.postMessage({ type: "openstudy:ping", nonce }, "*");
 
     return () => {
       closed = true;
@@ -348,11 +402,18 @@ function CardStageFrame({
           lastSentBackRef.current.css !== effectiveCss
         ) {
           lastSentBackRef.current = { html: backHtml, css: effectiveCss };
+          const latestMediaUrls = latestPropsRef.current.mediaUrls;
           const msg: CardSandboxHostMessage = {
             type: "revealBack",
-            html: backHtml,
-            css: effectiveCss,
+            html: rewriteWithMediaUrls(backHtml, latestMediaUrls),
+            css: rewriteWithMediaUrls(effectiveCss, latestMediaUrls),
           };
+          if (latestMediaUrls) {
+            lastSentMediaUrlsRef.current = {
+              ...lastSentMediaUrlsRef.current,
+              ...latestMediaUrls,
+            };
+          }
           port.postMessage(msg);
         }
       }
@@ -369,18 +430,46 @@ function CardStageFrame({
       lastSentFrontRef.current.css !== css
     ) {
       lastSentFrontRef.current = { html: frontHtml, css };
+      const latestMediaUrls = latestPropsRef.current.mediaUrls;
       const hostTheme = readHostTheme(explicitTheme);
       const msg: CardSandboxHostMessage = {
         type: "renderFront",
-        html: frontHtml,
-        css,
+        html: rewriteWithMediaUrls(frontHtml, latestMediaUrls),
+        css: rewriteWithMediaUrls(css, latestMediaUrls),
         resolvedTheme: hostTheme.resolvedTheme,
         themeTokens: hostTheme.themeTokens,
         autoFocusTypeInput,
       };
+      if (latestMediaUrls) {
+        lastSentMediaUrlsRef.current = {
+          ...lastSentMediaUrlsRef.current,
+          ...latestMediaUrls,
+        };
+      }
       port.postMessage(msg);
     }
   }, [portReady, side, frontHtml, backHtml, css, backCss, explicitTheme, autoFocusTypeInput]);
+
+  // Refresh expiring signed capability URLs in-place inside the iframe without remounting or losing JS state.
+  useEffect(() => {
+    const port = portRef.current;
+    if (!portReady || !port || !mediaUrls) {
+      return;
+    }
+    const replacements = buildMediaUrlReplacements(lastSentMediaUrlsRef.current, mediaUrls);
+    if (replacements.length === 0) {
+      return;
+    }
+    lastSentMediaUrlsRef.current = {
+      ...lastSentMediaUrlsRef.current,
+      ...mediaUrls,
+    };
+    const msg: CardSandboxHostMessage = {
+      type: "refreshMediaUrls",
+      replacements,
+    };
+    port.postMessage(msg);
+  }, [portReady, mediaUrls]);
 
   // Live theme sync (.nightMode + OpenStudy tokens) without remounting the iframe.
   useEffect(() => {
@@ -433,6 +522,11 @@ function CardStageFrame({
         className="block w-full border-0 bg-transparent"
         data-content-height={contentHeight}
         data-side={side}
+        onLoad={() => {
+          if (nonce && !portRef.current) {
+            iframeRef.current?.contentWindow?.postMessage({ type: "openstudy:ping", nonce }, "*");
+          }
+        }}
         ref={iframeRef}
         sandbox={CARD_SANDBOX_POLICY}
         srcDoc={srcdoc}

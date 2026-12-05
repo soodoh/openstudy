@@ -10,6 +10,23 @@ export {
   escapeHtmlText,
   stripHtmlToPlainText,
 } from "./html-utils";
+export {
+  type ExtractMediaAssetIdsInput,
+  extractMediaAssetIds,
+  extractMediaAssetIdsFromCss,
+  extractMediaAssetIdsFromHtml,
+  extractMediaAssetIdsFromImageOcclusion,
+  extractMediaAssetIdsFromNote,
+  extractMediaAssetIdsFromNoteType,
+  extractMediaAssetIdsFromText,
+  formatMediaAssetUri,
+  type ImageOcclusionMediaPayload,
+  isValidMediaAssetId,
+  OPENSTUDY_MEDIA_SCHEME,
+  parseMediaAssetUri,
+  rewriteAudioCues,
+  rewriteMediaAssetUris,
+} from "./media-references";
 export { doesStandardFrontGenerateCard, isFieldNonEmpty, parseTemplate } from "./mustache";
 export {
   cardRuntime,
@@ -20,10 +37,6 @@ export {
   prepare,
 } from "./runtime";
 export {
-  type ExtractMediaAssetIdsInput,
-  extractMediaAssetIds,
-  extractMediaAssetIdsFromText,
-  OPENSTUDY_MEDIA_SCHEME,
   sanitizeNoteFieldHtml,
   sanitizeNoteFields,
 } from "./sanitize";

@@ -12,7 +12,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 3;
+export const SUPPORTED_SCHEMA_VERSION = 4;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -514,6 +514,30 @@ export const commandReceipts = sqliteTable(
   ],
 );
 
+export const mediaAssets = sqliteTable(
+  "media_assets",
+  {
+    id: text("id").primaryKey(),
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    originalFilename: text("original_filename").notNull(),
+    mimeType: text("mime_type").notNull(),
+    byteSize: integer("byte_size").notNull(),
+    sha256: text("sha256").notNull(),
+    isStaticTemplateAsset: integer("is_static_template_asset", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    unique("media_assets_collection_id_id_uniq").on(table.collectionId, table.id),
+    check("media_assets_byte_size_positive", sql`${table.byteSize} > 0`),
+    index("media_assets_collection_created_idx").on(table.collectionId, table.createdAt),
+    index("media_assets_collection_sha256_idx").on(table.collectionId, table.sha256),
+  ],
+);
+
 export const userRelations = relations(user, ({ many, one }) => ({
   sessions: many(session),
   accounts: many(account),
@@ -556,6 +580,7 @@ export const schema = {
   attempts,
   reviews,
   commandReceipts,
+  mediaAssets,
   userRelations,
   sessionRelations,
   accountRelations,

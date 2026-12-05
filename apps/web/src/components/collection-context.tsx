@@ -13,6 +13,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { fetchSignedMediaUrls } from "../lib/media-capability-refresh";
 import { createOperationId } from "../lib/operation-id";
 import type {
   CollectionOverviewData,
@@ -249,6 +250,8 @@ export function CollectionProvider({
                 existingTags={overview.tags}
                 initialDeckId={composerDeckId ?? overview.defaultDeckId}
                 initialNoteTypeId={composerNoteTypeId}
+                allowedMediaOrigin={typeof window !== "undefined" ? window.location.origin : null}
+                resolveMediaUrls={fetchSignedMediaUrls}
                 onCheckDuplicate={handleCheckDuplicate}
                 onSubmit={handleCreateNote}
                 onClose={() => setComposerOpen(false)}

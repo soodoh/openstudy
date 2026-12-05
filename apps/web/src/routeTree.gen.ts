@@ -15,6 +15,7 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignOutRouteImport } from './routes/sign-out'
 import { Route as ApiInvitationsRouteImport } from './routes/api/invitations'
+import { Route as ApiMediaRouteImport } from './routes/api/media'
 import { Route as ApiSessionRouteImport } from './routes/api/session'
 import { Route as AppIndexRouteImport } from './routes/app/index'
 import { Route as AppAdminRouteImport } from './routes/app/admin'
@@ -40,6 +41,8 @@ import { Route as ApiCollectionDecksRouteImport } from './routes/api/collection/
 import { Route as ApiCollectionNotesRouteImport } from './routes/api/collection/notes'
 import { Route as ApiCollectionOverviewRouteImport } from './routes/api/collection/overview'
 import { Route as ApiInvitationsTokenRouteImport } from './routes/api/invitations.$token'
+import { Route as ApiMediaMediaAssetIdRouteImport } from './routes/api/media.$mediaAssetId'
+import { Route as ApiMediaSignRouteImport } from './routes/api/media.sign'
 import { Route as ApiStudyActionRouteImport } from './routes/api/study/action'
 import { Route as ApiStudyRateRouteImport } from './routes/api/study/rate'
 import { Route as ApiStudyRevealRouteImport } from './routes/api/study/reveal'
@@ -80,6 +83,11 @@ const SignOutRoute = SignOutRouteImport.update({
 const ApiInvitationsRoute = ApiInvitationsRouteImport.update({
   id: '/api/invitations',
   path: '/api/invitations',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMediaRoute = ApiMediaRouteImport.update({
+  id: '/api/media',
+  path: '/api/media',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSessionRoute = ApiSessionRouteImport.update({
@@ -207,6 +215,16 @@ const ApiInvitationsTokenRoute = ApiInvitationsTokenRouteImport.update({
   path: '/$token',
   getParentRoute: () => ApiInvitationsRoute,
 } as any)
+const ApiMediaMediaAssetIdRoute = ApiMediaMediaAssetIdRouteImport.update({
+  id: '/$mediaAssetId',
+  path: '/$mediaAssetId',
+  getParentRoute: () => ApiMediaRoute,
+} as any)
+const ApiMediaSignRoute = ApiMediaSignRouteImport.update({
+  id: '/sign',
+  path: '/sign',
+  getParentRoute: () => ApiMediaRoute,
+} as any)
 const ApiStudyActionRoute = ApiStudyActionRouteImport.update({
   id: '/api/study/action',
   path: '/api/study/action',
@@ -274,6 +292,7 @@ export interface FileRoutesByFullPath {
   '/sign-in': typeof SignInRoute
   '/sign-out': typeof SignOutRoute
   '/api/invitations': typeof ApiInvitationsRouteWithChildren
+  '/api/media': typeof ApiMediaRouteWithChildren
   '/api/session': typeof ApiSessionRoute
   '/app/admin': typeof AppAdminRoute
   '/app/browser': typeof AppBrowserRoute
@@ -299,6 +318,8 @@ export interface FileRoutesByFullPath {
   '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
+  '/api/media/$mediaAssetId': typeof ApiMediaMediaAssetIdRoute
+  '/api/media/sign': typeof ApiMediaSignRoute
   '/api/study/action': typeof ApiStudyActionRoute
   '/api/study/rate': typeof ApiStudyRateRoute
   '/api/study/reveal': typeof ApiStudyRevealRoute
@@ -317,6 +338,7 @@ export interface FileRoutesByTo {
   '/sign-in': typeof SignInRoute
   '/sign-out': typeof SignOutRoute
   '/api/invitations': typeof ApiInvitationsRouteWithChildren
+  '/api/media': typeof ApiMediaRouteWithChildren
   '/api/session': typeof ApiSessionRoute
   '/app/admin': typeof AppAdminRoute
   '/app/browser': typeof AppBrowserRoute
@@ -342,6 +364,8 @@ export interface FileRoutesByTo {
   '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
+  '/api/media/$mediaAssetId': typeof ApiMediaMediaAssetIdRoute
+  '/api/media/sign': typeof ApiMediaSignRoute
   '/api/study/action': typeof ApiStudyActionRoute
   '/api/study/rate': typeof ApiStudyRateRoute
   '/api/study/reveal': typeof ApiStudyRevealRoute
@@ -362,6 +386,7 @@ export interface FileRoutesById {
   '/sign-in': typeof SignInRoute
   '/sign-out': typeof SignOutRoute
   '/api/invitations': typeof ApiInvitationsRouteWithChildren
+  '/api/media': typeof ApiMediaRouteWithChildren
   '/api/session': typeof ApiSessionRoute
   '/app/admin': typeof AppAdminRoute
   '/app/browser': typeof AppBrowserRoute
@@ -387,6 +412,8 @@ export interface FileRoutesById {
   '/api/collection/notes': typeof ApiCollectionNotesRouteWithChildren
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
+  '/api/media/$mediaAssetId': typeof ApiMediaMediaAssetIdRoute
+  '/api/media/sign': typeof ApiMediaSignRoute
   '/api/study/action': typeof ApiStudyActionRoute
   '/api/study/rate': typeof ApiStudyRateRoute
   '/api/study/reveal': typeof ApiStudyRevealRoute
@@ -408,6 +435,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-out'
     | '/api/invitations'
+    | '/api/media'
     | '/api/session'
     | '/app/admin'
     | '/app/browser'
@@ -433,6 +461,8 @@ export interface FileRouteTypes {
     | '/api/collection/notes'
     | '/api/collection/overview'
     | '/api/invitations/$token'
+    | '/api/media/$mediaAssetId'
+    | '/api/media/sign'
     | '/api/study/action'
     | '/api/study/rate'
     | '/api/study/reveal'
@@ -451,6 +481,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-out'
     | '/api/invitations'
+    | '/api/media'
     | '/api/session'
     | '/app/admin'
     | '/app/browser'
@@ -476,6 +507,8 @@ export interface FileRouteTypes {
     | '/api/collection/notes'
     | '/api/collection/overview'
     | '/api/invitations/$token'
+    | '/api/media/$mediaAssetId'
+    | '/api/media/sign'
     | '/api/study/action'
     | '/api/study/rate'
     | '/api/study/reveal'
@@ -495,6 +528,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-out'
     | '/api/invitations'
+    | '/api/media'
     | '/api/session'
     | '/app/admin'
     | '/app/browser'
@@ -520,6 +554,8 @@ export interface FileRouteTypes {
     | '/api/collection/notes'
     | '/api/collection/overview'
     | '/api/invitations/$token'
+    | '/api/media/$mediaAssetId'
+    | '/api/media/sign'
     | '/api/study/action'
     | '/api/study/rate'
     | '/api/study/reveal'
@@ -540,6 +576,7 @@ export interface RootRouteChildren {
   SignInRoute: typeof SignInRoute
   SignOutRoute: typeof SignOutRoute
   ApiInvitationsRoute: typeof ApiInvitationsRouteWithChildren
+  ApiMediaRoute: typeof ApiMediaRouteWithChildren
   ApiSessionRoute: typeof ApiSessionRoute
   HealthLiveRoute: typeof HealthLiveRoute
   HealthReadyRoute: typeof HealthReadyRoute
@@ -601,6 +638,13 @@ declare module '@tanstack/react-router' {
       path: '/api/invitations'
       fullPath: '/api/invitations'
       preLoaderRoute: typeof ApiInvitationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/media': {
+      id: '/api/media'
+      path: '/api/media'
+      fullPath: '/api/media'
+      preLoaderRoute: typeof ApiMediaRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/session': {
@@ -778,6 +822,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiInvitationsTokenRouteImport
       parentRoute: typeof ApiInvitationsRoute
     }
+    '/api/media/$mediaAssetId': {
+      id: '/api/media/$mediaAssetId'
+      path: '/$mediaAssetId'
+      fullPath: '/api/media/$mediaAssetId'
+      preLoaderRoute: typeof ApiMediaMediaAssetIdRouteImport
+      parentRoute: typeof ApiMediaRoute
+    }
+    '/api/media/sign': {
+      id: '/api/media/sign'
+      path: '/sign'
+      fullPath: '/api/media/sign'
+      preLoaderRoute: typeof ApiMediaSignRouteImport
+      parentRoute: typeof ApiMediaRoute
+    }
     '/api/study/action': {
       id: '/api/study/action'
       path: '/api/study/action'
@@ -904,6 +962,20 @@ const ApiInvitationsRouteWithChildren = ApiInvitationsRoute._addFileChildren(
   ApiInvitationsRouteChildren,
 )
 
+interface ApiMediaRouteChildren {
+  ApiMediaMediaAssetIdRoute: typeof ApiMediaMediaAssetIdRoute
+  ApiMediaSignRoute: typeof ApiMediaSignRoute
+}
+
+const ApiMediaRouteChildren: ApiMediaRouteChildren = {
+  ApiMediaMediaAssetIdRoute: ApiMediaMediaAssetIdRoute,
+  ApiMediaSignRoute: ApiMediaSignRoute,
+}
+
+const ApiMediaRouteWithChildren = ApiMediaRoute._addFileChildren(
+  ApiMediaRouteChildren,
+)
+
 interface ApiAdminInvitationsRouteChildren {
   ApiAdminInvitationsInvitationIdRevokeRoute: typeof ApiAdminInvitationsInvitationIdRevokeRoute
 }
@@ -959,6 +1031,7 @@ const rootRouteChildren: RootRouteChildren = {
   SignInRoute: SignInRoute,
   SignOutRoute: SignOutRoute,
   ApiInvitationsRoute: ApiInvitationsRouteWithChildren,
+  ApiMediaRoute: ApiMediaRouteWithChildren,
   ApiSessionRoute: ApiSessionRoute,
   HealthLiveRoute: HealthLiveRoute,
   HealthReadyRoute: HealthReadyRoute,

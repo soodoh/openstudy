@@ -49,6 +49,11 @@ export interface StandardNoteComposerProps {
   readonly existingTags?: readonly string[];
   readonly initialNoteTypeId?: string;
   readonly initialDeckId?: string;
+  readonly allowedMediaOrigin?: string | null;
+  readonly resolveMediaUrls?: (mediaAssetIds: readonly string[]) => Promise<{
+    readonly urls: Readonly<Record<string, string>>;
+    readonly allowedMediaOrigin?: string | null;
+  }>;
   readonly onCheckDuplicate?: (
     noteTypeId: string,
     sortFieldValue: string,
@@ -85,6 +90,8 @@ export function StandardNoteComposer({
   existingTags = [],
   initialNoteTypeId,
   initialDeckId,
+  allowedMediaOrigin = null,
+  resolveMediaUrls,
   onCheckDuplicate,
   onSubmit,
   onClose,
@@ -113,6 +120,8 @@ export function StandardNoteComposer({
   const [activeCardIndex, setActiveCardIndex] = useState(0);
   const [generatedSpecs, setGeneratedSpecs] = useState<readonly CardSpec[]>([]);
   const [preparedCard, setPreparedCard] = useState<PreparedCard | null>(null);
+  const [previewMediaUrls, setPreviewMediaUrls] = useState<Readonly<Record<string, string>>>({});
+  const [resolvedMediaOrigin, setResolvedMediaOrigin] = useState<string | null>(allowedMediaOrigin);
 
   const [duplicateInfo, setDuplicateInfo] = useState<NoteComposerDuplicateResult>({
     isDuplicate: false,
@@ -248,6 +257,34 @@ export function StandardNoteComposer({
       cancelled = true;
     };
   }, [selectedNoteType, selectedDeck, sanitizedDraftFields, tags, activeCardIndex]);
+
+  const previewMediaKey = preparedCard ? preparedCard.mediaAssetIds.join(",") : "";
+  useEffect(() => {
+    if (!resolveMediaUrls || !previewMediaKey) {
+      return;
+    }
+    const ids = previewMediaKey.split(",").filter(Boolean);
+    if (ids.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    void resolveMediaUrls(ids)
+      .then((res) => {
+        if (cancelled) {
+          return;
+        }
+        setPreviewMediaUrls(res.urls);
+        if (res.allowedMediaOrigin) {
+          setResolvedMediaOrigin(res.allowedMediaOrigin);
+        }
+      })
+      .catch(() => {
+        // Keep previous preview URLs if signing transiently fails.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [resolveMediaUrls, previewMediaKey]);
 
   // Advisory duplicate check on the sort field (non-blocking)
   useEffect(() => {
@@ -709,6 +746,8 @@ export function StandardNoteComposer({
               frontHtml={preparedCard.front.html}
               backHtml={preparedCard.back.html}
               css={preparedCard.css}
+              allowedMediaOrigin={resolvedMediaOrigin ?? allowedMediaOrigin}
+              mediaUrls={previewMediaUrls}
               minHeight={180}
               maxHeight={340}
             />

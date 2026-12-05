@@ -1,3 +1,4 @@
+import type { AudioCue } from "@openstudy/card-runtime";
 import type {
   AttemptGradingResult,
   CardQueueState,
@@ -9,6 +10,7 @@ import type {
   DomainCommandReceipt,
   DomainCommandResult,
   LeechAction,
+  MediaAsset,
   NoteType,
   ReviewKind,
   ReviewRating,
@@ -277,6 +279,46 @@ export interface StudyQueueCounts {
   readonly totalDue: number;
 }
 
+export type MediaUploadByteSource =
+  | Uint8Array
+  | ReadableStream<Uint8Array>
+  | AsyncIterable<Uint8Array>;
+
+export interface UploadMediaAssetRequest {
+  readonly id?: string;
+  readonly originalFilename: string;
+  readonly mimeType: string;
+  readonly bytes: MediaUploadByteSource;
+  readonly isStaticTemplateAsset?: boolean;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+  readonly now?: number;
+}
+
+export interface UploadMediaAssetData {
+  readonly mediaAsset: MediaAsset;
+  readonly uri: string;
+  readonly url: string;
+  readonly expiresAt: number;
+}
+
+export interface SignMediaAssetsRequest {
+  readonly mediaAssetIds: readonly string[];
+  readonly now?: number;
+}
+
+export interface SignedMediaUrlsData {
+  readonly urls: Readonly<Record<string, string>>;
+  readonly expiresAt: number | null;
+  readonly allowedMediaOrigin: string;
+}
+
+export interface DeleteMediaAssetRequest {
+  readonly mediaAssetId: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
 export interface StudyActiveCardFront {
   readonly cardId: string;
   readonly noteId: string;
@@ -288,6 +330,10 @@ export interface StudyActiveCardFront {
   readonly seed: string;
   readonly frontHtml: string;
   readonly css: string;
+  readonly frontAudio: readonly AudioCue[];
+  readonly mediaAssetIds: readonly string[];
+  readonly mediaUrls: Readonly<Record<string, string>>;
+  readonly mediaUrlsExpiresAt: number | null;
   readonly hasTypeIn: boolean;
   readonly maxAnswerSeconds: number;
 }
@@ -304,6 +350,7 @@ export interface StudySessionData {
   readonly card: StudyActiveCardFront | null;
   readonly nextWaitingLearningDueAt: number | null;
   readonly waitingLearningCount: number;
+  readonly allowedMediaOrigin: string | null;
 }
 
 export interface GetStudySessionOptions {
@@ -338,6 +385,10 @@ export interface RevealStudyCardData {
   readonly cardId: string;
   readonly backHtml: string;
   readonly backCss: string;
+  readonly backAudio: readonly AudioCue[];
+  readonly mediaAssetIds: readonly string[];
+  readonly mediaUrls: Readonly<Record<string, string>>;
+  readonly mediaUrlsExpiresAt: number | null;
   readonly attemptId: string | null;
   readonly gradingResult: AttemptGradingResult | null;
   readonly ratingPreviews: StudyRatingPreviews;
@@ -455,6 +506,7 @@ export interface StudyCardInfoData {
 }
 
 export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
+  getInstanceOrigin(): string;
   getAuthMetadata(): AuthPublicMetadata;
   isTrustedRequestOrigin(headers: Headers): boolean;
   handleAuthRequest(request: Request): Promise<Response>;
@@ -529,6 +581,19 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     cardId: string,
     now?: number,
   ): CollectionQueryResult<StudyCardInfoData>;
+  uploadMediaAsset(
+    userId: string,
+    input: UploadMediaAssetRequest,
+  ): Promise<CollectionMutationResult<UploadMediaAssetData>>;
+  signMediaAssets(
+    userId: string,
+    input: SignMediaAssetsRequest,
+  ): CollectionQueryResult<SignedMediaUrlsData>;
+  deleteMediaAsset(
+    userId: string,
+    input: DeleteMediaAssetRequest,
+  ): CollectionMutationResult<{ readonly mediaAssetId: string }>;
+  serveSignedMediaRequest(mediaAssetId: string, request: Request): Promise<Response>;
 }
 
 const GLOBAL_RUNTIME_KEY = Symbol.for("openstudy.instanceRuntime");
@@ -539,6 +604,7 @@ type GlobalWithRuntime = typeof globalThis & {
 
 const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   checkReadiness: () => ({ ready: false }),
+  getInstanceOrigin: () => "",
   getAuthMetadata: () => ({ mode: "local", passwordResetEnabled: false }),
   isTrustedRequestOrigin: () => false,
   handleAuthRequest: async () =>
@@ -618,6 +684,27 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
     error: "Instance not ready",
   }),
   getStudyCardInfo: () => ({ ok: false, status: 503, error: "Instance not ready" }),
+  uploadMediaAsset: async () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  signMediaAssets: () => ({ ok: false, status: 503, error: "Instance not ready" }),
+  deleteMediaAsset: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  serveSignedMediaRequest: async () =>
+    new Response(JSON.stringify({ error: "Instance not ready" }), {
+      status: 503,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+      },
+    }),
 };
 
 export function getGlobalInstanceRuntime(): InstanceRuntimeHandle {

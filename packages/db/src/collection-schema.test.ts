@@ -37,12 +37,12 @@ afterEach(() => {
 });
 
 describe("@openstudy/db core Collection schema, ADR-0014 partial indexes & isolation", () => {
-  test("creates all core Collection tables and ADR-0014 partial indexes at schema version 3", () => {
+  test("creates all core Collection tables and ADR-0014 partial indexes at schema version 4", () => {
     const conn = openDatabase({ dataDir: createTempDir() });
     try {
       const result = migrateDatabase(conn);
-      expect(SUPPORTED_SCHEMA_VERSION).toBe(3);
-      expect(result.schemaVersion).toBe(3);
+      expect(SUPPORTED_SCHEMA_VERSION).toBe(4);
+      expect(result.schemaVersion).toBe(4);
 
       const tables = new Set(
         conn.sqlite
@@ -64,6 +64,7 @@ describe("@openstudy/db core Collection schema, ADR-0014 partial indexes & isola
         "attempts",
         "reviews",
         "command_receipts",
+        "media_assets",
       ]) {
         expect(tables.has(expectedTable)).toBe(true);
       }

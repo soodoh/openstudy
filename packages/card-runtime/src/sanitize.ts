@@ -1,7 +1,13 @@
 import type { NoteType } from "@openstudy/domain";
 import { decodeHtmlEntities, escapeHtmlAttribute, escapeHtmlText } from "./html-utils";
+import { OPENSTUDY_MEDIA_SCHEME, parseMediaAssetUri } from "./media-references";
 
-export const OPENSTUDY_MEDIA_SCHEME = "openstudy-media://";
+export {
+  type ExtractMediaAssetIdsInput,
+  extractMediaAssetIds,
+  extractMediaAssetIdsFromText,
+  OPENSTUDY_MEDIA_SCHEME,
+} from "./media-references";
 
 const ALLOWED_TAGS = new Set([
   // Formatting & text
@@ -154,7 +160,6 @@ const ALLOWED_STYLE_PROPERTIES = new Set([
 ]);
 
 const SAFE_LINK_SCHEME_PATTERN = /^(https?:|mailto:)/i;
-const MEDIA_URI_PATTERN = /^openstudy-media:\/\/([A-Za-z0-9._-]+)$/;
 const DATA_ATTR_NAME_PATTERN = /^data-[a-z0-9][a-z0-9._-]*$/;
 const SAFE_DIR_VALUES = new Set(["ltr", "rtl", "auto"]);
 const SAFE_CSS_FORBIDDEN_PATTERN =
@@ -194,11 +199,11 @@ function sanitizeHref(raw: string): string | null {
 
 function sanitizeMediaUri(raw: string): string | null {
   const decoded = decodeHtmlEntities(raw).trim();
-  const match = MEDIA_URI_PATTERN.exec(decoded);
-  if (!match) {
+  const id = parseMediaAssetUri(decoded);
+  if (!id) {
     return null;
   }
-  return `${OPENSTUDY_MEDIA_SCHEME}${match[1]}`;
+  return `${OPENSTUDY_MEDIA_SCHEME}${id}`;
 }
 
 function sanitizeInlineStyle(raw: string): string | null {
@@ -530,61 +535,4 @@ export function sanitizeNoteFields(
   }
 
   return result;
-}
-
-const MEDIA_REF_GLOBAL_PATTERN = /openstudy-media:\/\/([A-Za-z0-9._-]+)/g;
-
-export function extractMediaAssetIdsFromText(text: string): string[] {
-  if (!text?.includes(OPENSTUDY_MEDIA_SCHEME)) {
-    return [];
-  }
-  const seen = new Set<string>();
-  const ids: string[] = [];
-  const regex = new RegExp(MEDIA_REF_GLOBAL_PATTERN.source, "g");
-  for (let match = regex.exec(text); match !== null; match = regex.exec(text)) {
-    const id = match[1];
-    if (id && !seen.has(id)) {
-      seen.add(id);
-      ids.push(id);
-    }
-  }
-  return ids;
-}
-
-export interface ExtractMediaAssetIdsInput {
-  readonly htmlSnippets?: readonly string[];
-  readonly cssSnippets?: readonly string[];
-  readonly extraAssetIds?: readonly string[];
-}
-
-/**
- * Canonical deduplicated extractor for `openstudy-media://<mediaAssetId>` references
- * across Note HTML, `[sound:openstudy-media://...]`, CSS `url(...)`, and structured asset IDs (ADR-0011).
- */
-export function extractMediaAssetIds(input: ExtractMediaAssetIdsInput): string[] {
-  const seen = new Set<string>();
-  const ids: string[] = [];
-
-  const add = (id: string) => {
-    if (id && !seen.has(id)) {
-      seen.add(id);
-      ids.push(id);
-    }
-  };
-
-  for (const snippet of input.htmlSnippets ?? []) {
-    for (const id of extractMediaAssetIdsFromText(snippet)) {
-      add(id);
-    }
-  }
-  for (const snippet of input.cssSnippets ?? []) {
-    for (const id of extractMediaAssetIdsFromText(snippet)) {
-      add(id);
-    }
-  }
-  for (const id of input.extraAssetIds ?? []) {
-    add(id);
-  }
-
-  return ids;
 }

@@ -19,6 +19,7 @@ import type {
   StudyActiveCardFront,
   StudySessionData,
 } from "../runtime-registry";
+import { type StudyMediaSigningContext, signAndRewriteCardFaceMedia } from "./shared";
 
 function collectSubtreeDeckIds(rootDeckId: string, decks: readonly Deck[]): Set<string> {
   const childrenByParent = new Map<string | null, string[]>();
@@ -106,6 +107,7 @@ export async function getStudySession(
   database: OpenStudyDatabase,
   userId: string,
   options?: GetStudySessionOptions,
+  mediaSigning?: StudyMediaSigningContext,
 ): Promise<CollectionQueryResult<StudySessionData>> {
   const resolved = resolveUserCollectionId(database, userId);
   if (!resolved.ok) {
@@ -198,6 +200,7 @@ export async function getStudySession(
         card: null,
         nextWaitingLearningDueAt: queue.nextWaitingLearningDueAt,
         waitingLearningCount: queue.waitingLearningCardIds.length,
+        allowedMediaOrigin: mediaSigning?.origin ?? null,
       },
     };
   }
@@ -228,6 +231,18 @@ export async function getStudySession(
     seed,
   });
 
+  const frontMedia = signAndRewriteCardFaceMedia({
+    database,
+    collectionId: resolved.collectionId,
+    userId,
+    html: prepared.front.html,
+    css: prepared.front.css,
+    audio: prepared.front.audio,
+    mediaAssetIds: prepared.front.mediaAssetIds,
+    mediaSigning,
+    now,
+  });
+
   // Front payload strictly excludes back HTML and Type-in expected answers (ADR-0010/0011)
   const frontCard: StudyActiveCardFront = {
     cardId: detail.card.id,
@@ -238,8 +253,12 @@ export async function getStudySession(
     noteTypeName: detail.noteType.name,
     templateName: prepared.templateName,
     seed: prepared.seed,
-    frontHtml: prepared.front.html,
-    css: prepared.front.css,
+    frontHtml: frontMedia.html,
+    css: frontMedia.css,
+    frontAudio: frontMedia.audio,
+    mediaAssetIds: prepared.front.mediaAssetIds,
+    mediaUrls: frontMedia.mediaUrls,
+    mediaUrlsExpiresAt: frontMedia.mediaUrlsExpiresAt,
     hasTypeIn: prepared.front.hasTypeIn,
     maxAnswerSeconds: effectiveCardConfig.preset.maxAnswerSeconds,
   };
@@ -258,6 +277,7 @@ export async function getStudySession(
       card: frontCard,
       nextWaitingLearningDueAt: queue.nextWaitingLearningDueAt,
       waitingLearningCount: queue.waitingLearningCardIds.length,
+      allowedMediaOrigin: mediaSigning?.origin ?? null,
     },
   };
 }

@@ -344,3 +344,59 @@ export function SecurityIsolation() {
     </div>
   );
 }
+
+export function MediaAndCsp() {
+  const origin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:4173";
+  const [generation, setGeneration] = useState(1);
+
+  const mediaUrls = {
+    "img-1": `${origin}/api/media/img-1?u=demo&exp=9999999999&sig=gen-${generation}`,
+    "font-1": `${origin}/api/media/font-1?u=demo&exp=9999999999&sig=gen-${generation}`,
+  };
+
+  const frontHtml = [
+    '<div id="media-font-sample" class="custom-font-sample">A</div>',
+    '<img id="local-media-img" src="openstudy-media://img-1" alt="Local Media Asset" />',
+    '<img id="external-blocked-img" src="https://external-blocked.example/tracker.png" alt="Blocked External" />',
+    '<div id="media-state-marker">pending</div>',
+    '<div id="csp-violation-log"></div>',
+    "<script>",
+    "window.__mediaFrontMarker = (window.__mediaFrontMarker || 0) + 1;",
+    "document.getElementById('media-state-marker').textContent = 'mount-count=' + window.__mediaFrontMarker;",
+    "document.addEventListener('securitypolicyviolation', function (e) {",
+    "  var el = document.getElementById('csp-violation-log');",
+    "  if (el) el.textContent = (el.textContent ? el.textContent + ',' : '') + e.effectiveDirective;",
+    "});",
+    "</script>",
+  ].join("\n");
+
+  const css = [
+    "@font-face {",
+    '  font-family: "OpenStudyCardFont";',
+    '  src: url("openstudy-media://font-1") format("truetype");',
+    "}",
+    ".custom-font-sample {",
+    '  font-family: "OpenStudyCardFont", monospace;',
+    "  font-size: 28px;",
+    "}",
+  ].join("\n");
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4 p-6">
+      <div className="flex items-center gap-3">
+        <Button onClick={() => setGeneration((g) => g + 1)} variant="outline">
+          Refresh Signed URLs
+        </Button>
+        <span data-testid="media-url-gen">{generation}</span>
+      </div>
+      <CardStage
+        allowedMediaOrigin={origin}
+        cardKey="media-csp-card"
+        css={css}
+        frontHtml={frontHtml}
+        mediaUrls={mediaUrls}
+        side="front"
+      />
+    </div>
+  );
+}

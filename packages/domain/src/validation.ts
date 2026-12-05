@@ -5,6 +5,7 @@ import {
 } from "./commands";
 import { collectionPresetCommandValidators } from "./validation/collection-presets";
 import { deckCommandValidators } from "./validation/decks";
+import { mediaCommandValidators } from "./validation/media";
 import { noteTypeCommandValidators } from "./validation/note-types";
 import { noteCommandValidators } from "./validation/notes";
 import {
@@ -41,6 +42,7 @@ export {
 const COMMAND_VALIDATORS: CommandValidatorMap = {
   ...collectionPresetCommandValidators,
   ...deckCommandValidators,
+  ...mediaCommandValidators,
   ...noteTypeCommandValidators,
   ...noteCommandValidators,
   ...studyCommandValidators,

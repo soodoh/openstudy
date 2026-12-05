@@ -76,5 +76,7 @@ describe("card-sandbox protocol & security helpers", () => {
     expect(srcdoc).not.toContain('Object.defineProperty(window, "localStorage"');
     expect(srcdoc).toContain('id="openstudy-template-css"');
     expect(srcdoc).toContain('id="qa"');
+    expect(srcdoc).toContain("refreshMediaUrls");
+    expect(srcdoc).toContain("applyMediaUrlReplacements");
   });
 });

@@ -22,6 +22,13 @@
       "when": 1796369642164,
       "tag": "0002_collection_core",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796428387875,
+      "tag": "0003_media_assets",
+      "breakpoints": true
     }
   ]
 }

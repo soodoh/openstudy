@@ -41,6 +41,14 @@ export {
   wouldCreateDeckCycle,
 } from "./hierarchy";
 export {
+  ALLOWED_MEDIA_MIME_TYPES,
+  isAllowedMediaMimeType,
+  isValidMediaAssetIdentifier,
+  isValidSha256Hex,
+  normalizeMediaFilename,
+  normalizeMediaMimeType,
+} from "./media";
+export {
   type Attempt,
   type AttemptDiffSegment,
   type AttemptGradingResult,
@@ -60,6 +68,7 @@ export {
   type EasyDaysWeights,
   type ExamDeadline,
   type LeechAction,
+  type MediaAsset,
   type NewCardMix,
   type NewSortOrder,
   type Note,

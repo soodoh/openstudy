@@ -215,6 +215,23 @@ export type DomainCommand =
         readonly reviewId: string;
         readonly undoneAt?: number;
       };
+    }
+  | {
+      readonly type: "media_asset.create";
+      readonly payload: {
+        readonly id: string;
+        readonly originalFilename: string;
+        readonly mimeType: string;
+        readonly byteSize: number;
+        readonly sha256: string;
+        readonly isStaticTemplateAsset?: boolean;
+      };
+    }
+  | {
+      readonly type: "media_asset.delete";
+      readonly payload: {
+        readonly id: string;
+      };
     };
 
 export interface DomainCommandEnvelope {

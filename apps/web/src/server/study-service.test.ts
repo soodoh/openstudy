@@ -10,6 +10,7 @@ import {
   migrateDatabase,
   type OpenStudyDatabase,
   openDatabase,
+  storeMediaAsset,
 } from "@openstudy/db";
 import {
   createInitialSchedulingState,
@@ -699,5 +700,132 @@ describe("study-service", () => {
     if (rateTrashed.ok) throw new Error("Expected trashed Card rating rejection");
     expect(rateTrashed.status).toBe(409);
     expect(rateTrashed.error.toLowerCase()).toContain("trashed");
+  });
+
+  it("rewrites openstudy-media:// references in front/back HTML, CSS, and audio cues into signed capability URLs and excludes unowned assets", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+    const otherSeed = insertUser(db, "u2", "u2@example.com");
+
+    const imgUpload = await storeMediaAsset(db, {
+      id: "img-front-1",
+      collectionId: seed.collectionId,
+      actorUserId: "u1",
+      originalFilename: "cell.png",
+      mimeType: "image/png",
+      bytes: new Uint8Array([1, 2, 3, 4]),
+      maxBytes: 1024,
+    });
+    const fontUpload = await storeMediaAsset(db, {
+      id: "font-tpl-1",
+      collectionId: seed.collectionId,
+      actorUserId: "u1",
+      originalFilename: "custom.woff2",
+      mimeType: "font/woff2",
+      bytes: new Uint8Array([5, 6, 7, 8]),
+      maxBytes: 1024,
+      isStaticTemplateAsset: true,
+    });
+    const audioUpload = await storeMediaAsset(db, {
+      id: "aud-back-1",
+      collectionId: seed.collectionId,
+      actorUserId: "u1",
+      originalFilename: "pronounce.mp3",
+      mimeType: "audio/mpeg",
+      bytes: new Uint8Array([9, 10, 11, 12]),
+      maxBytes: 1024,
+    });
+    const foreignUpload = await storeMediaAsset(db, {
+      id: "foreign-img-1",
+      collectionId: otherSeed.collectionId,
+      actorUserId: "u2",
+      originalFilename: "secret.png",
+      mimeType: "image/png",
+      bytes: new Uint8Array([13, 14]),
+      maxBytes: 1024,
+    });
+    expect(imgUpload.ok && fontUpload.ok && audioUpload.ok && foreignUpload.ok).toBe(true);
+
+    // Attach template font in Basic Note Type CSS
+    const updateNt = executeCollectionCommand(
+      db,
+      {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-nt-font-css",
+        collectionId: seed.collectionId,
+        command: {
+          type: "note_type.update",
+          payload: {
+            id: seed.standardNoteTypeIds.basic,
+            css: `@font-face { font-family: StudyFont; src: url("openstudy-media://font-tpl-1") format("woff2"); } .card { font-family: StudyFont, sans-serif; }`,
+          },
+        },
+      },
+      { actorUserId: "u1" },
+    );
+    expect(updateNt.ok).toBe(true);
+
+    const noteRes = await createCollectionStandardNote(db, "u1", {
+      noteTypeId: seed.standardNoteTypeIds.basic,
+      deckId: seed.defaultDeckId,
+      fields: {
+        Front: `<img src="openstudy-media://img-front-1"><img src="openstudy-media://foreign-img-1">`,
+        Back: `Answer [sound:openstudy-media://aud-back-1]`,
+      },
+      tags: [],
+    });
+    expect(noteRes.ok).toBe(true);
+    if (!noteRes.ok) return;
+
+    const mediaSigning = {
+      origin: "https://study.example.com",
+      signingKey: "study-test-signing-key-at-least-32-chars-0001",
+    };
+
+    const sessionRes = await getStudySession(
+      db,
+      "u1",
+      { deckId: seed.defaultDeckId, now: BASE_NOW },
+      mediaSigning,
+    );
+    expect(sessionRes.ok).toBe(true);
+    if (!sessionRes.ok || !sessionRes.data.card) return;
+
+    expect(sessionRes.data.allowedMediaOrigin).toBe("https://study.example.com");
+    expect(sessionRes.data.card.mediaUrls["img-front-1"]).toContain(
+      "https://study.example.com/api/media/img-front-1?",
+    );
+    expect(sessionRes.data.card.mediaUrls["font-tpl-1"]).toContain(
+      "https://study.example.com/api/media/font-tpl-1?",
+    );
+    // Foreign asset from u2 MUST NOT be signed
+    expect(sessionRes.data.card.mediaUrls["foreign-img-1"]).toBeUndefined();
+    expect(sessionRes.data.card.frontHtml).toContain(
+      sessionRes.data.card.mediaUrls["img-front-1"] ?? "",
+    );
+    expect(sessionRes.data.card.frontHtml).not.toContain("openstudy-media://img-front-1");
+    expect(sessionRes.data.card.css).toContain(sessionRes.data.card.mediaUrls["font-tpl-1"] ?? "");
+    expect(sessionRes.data.card.mediaUrlsExpiresAt).toBe(BASE_NOW + 15 * 60 * 1_000);
+
+    const revealRes = await revealStudyCard(
+      db,
+      "u1",
+      {
+        deckId: seed.defaultDeckId,
+        cardId: sessionRes.data.card.cardId,
+        seed: sessionRes.data.card.seed,
+        now: BASE_NOW + 5_000,
+      },
+      mediaSigning,
+    );
+    expect(revealRes.ok).toBe(true);
+    if (!revealRes.ok) return;
+
+    expect(revealRes.data.mediaUrls["aud-back-1"]).toContain(
+      "https://study.example.com/api/media/aud-back-1?",
+    );
+    expect(revealRes.data.backAudio).toHaveLength(1);
+    expect(revealRes.data.backAudio[0]?.src).toBe(revealRes.data.mediaUrls["aud-back-1"]);
+    expect(revealRes.data.backCss).toContain(revealRes.data.mediaUrls["font-tpl-1"] ?? "");
   });
 });
