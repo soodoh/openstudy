@@ -108,6 +108,7 @@ function collectionDatabase(
       blob((w) => {
         w.writePackedFloats(1, [1, 10]);
         w.writePackedFloats(2, [10]);
+        w.writeUint32(9, 20);
         w.writeUint32(10, 200);
       }),
     ]);

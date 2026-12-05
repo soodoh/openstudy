@@ -113,7 +113,7 @@ function DeckOverviewPage() {
           credentials: "same-origin",
           body: JSON.stringify({
             overrides: {
-              dailyLimits: {
+              todayDailyLimits: {
                 ...(newPerDay !== null ? { newPerDay } : {}),
                 ...(reviewsPerDay !== null ? { reviewsPerDay } : {}),
                 studyDay: activeOverview.studyDay,
@@ -152,7 +152,7 @@ function DeckOverviewPage() {
         credentials: "same-origin",
         body: JSON.stringify({
           overrides: {
-            dailyLimits: null,
+            todayDailyLimits: null,
           },
           baseRevision: activeOverview.collection.revision,
           operationId: createOperationId(),

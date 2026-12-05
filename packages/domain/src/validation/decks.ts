@@ -27,32 +27,21 @@ export function validateDeckOverrides(input: DeckOverrides): ValidationResult<De
     }
   }
 
-  if (input.dailyLimits !== undefined && input.dailyLimits !== null) {
-    if (input.dailyLimits.newPerDay !== undefined && input.dailyLimits.newPerDay !== null) {
-      if (!isNonNegativeInt(input.dailyLimits.newPerDay)) {
-        issues.push({
-          path: "dailyLimits.newPerDay",
-          message: "Must be a non-negative integer.",
-        });
-      }
+  function validateLimits(key: "dailyLimits" | "todayDailyLimits") {
+    const limits = input[key];
+    if (limits == null) return;
+    for (const field of ["newPerDay", "reviewsPerDay"] as const) {
+      if (limits[field] != null && !isNonNegativeInt(limits[field]))
+        issues.push({ path: `${key}.${field}`, message: "Must be a non-negative integer." });
     }
-    if (input.dailyLimits.reviewsPerDay !== undefined && input.dailyLimits.reviewsPerDay !== null) {
-      if (!isNonNegativeInt(input.dailyLimits.reviewsPerDay)) {
-        issues.push({
-          path: "dailyLimits.reviewsPerDay",
-          message: "Must be a non-negative integer.",
-        });
-      }
-    }
-    if (input.dailyLimits.studyDay !== undefined && input.dailyLimits.studyDay !== null) {
-      if (!isValidStudyDay(input.dailyLimits.studyDay)) {
-        issues.push({
-          path: "dailyLimits.studyDay",
-          message: "Must be a valid YYYY-MM-DD StudyDay.",
-        });
-      }
-    }
+    if (
+      (key === "todayDailyLimits" || limits.studyDay != null) &&
+      !isValidStudyDay(limits.studyDay)
+    )
+      issues.push({ path: `${key}.studyDay`, message: "Must be a valid YYYY-MM-DD StudyDay." });
   }
+  validateLimits("dailyLimits");
+  validateLimits("todayDailyLimits");
 
   if (input.examDeadline !== undefined && input.examDeadline !== null) {
     if (!isValidStudyDay(input.examDeadline.targetDate)) {

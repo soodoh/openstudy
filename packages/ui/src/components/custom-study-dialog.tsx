@@ -2,11 +2,13 @@ import {
   buildCustomStudyFilteredDeckSpec,
   type CustomStudyCardStateFilter,
   type CustomStudyPresetKind,
+  DEFAULT_DECK_PRESET_CONFIG,
   type DeckOverrides,
   type DeckPreset,
   type FilteredDeck,
   type FilteredDeckCramDelays,
   type FilteredDeckFilter,
+  resolveEffectiveDailyLimits,
   type StudyDay,
 } from "@openstudy/domain";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -96,24 +98,11 @@ function computeCurrentEffectiveLimits(
   currentStudyDay: StudyDay,
 ): { readonly newPerDay: number; readonly reviewsPerDay: number } {
   const preset = presets.find((p) => p.id === deck?.presetId) ?? presets[0];
-  let newPerDay = preset?.config.newPerDay ?? 20;
-  let reviewsPerDay = preset?.config.reviewsPerDay ?? 200;
-
-  const limits = deck?.overrides.dailyLimits;
-  if (
-    limits &&
-    (limits.studyDay === null ||
-      limits.studyDay === undefined ||
-      limits.studyDay === currentStudyDay)
-  ) {
-    if (limits.newPerDay !== undefined && limits.newPerDay !== null) {
-      newPerDay = limits.newPerDay;
-    }
-    if (limits.reviewsPerDay !== undefined && limits.reviewsPerDay !== null) {
-      reviewsPerDay = limits.reviewsPerDay;
-    }
-  }
-  return { newPerDay, reviewsPerDay };
+  return resolveEffectiveDailyLimits(
+    preset?.config ?? DEFAULT_DECK_PRESET_CONFIG,
+    deck?.overrides ?? {},
+    currentStudyDay,
+  );
 }
 
 export function CustomStudyDialog({
