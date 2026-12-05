@@ -1,4 +1,12 @@
 export { readAnkiArchive } from "./archive-reader";
+export { type AnkiArchiveContent, writeAnkiArchive } from "./archive-writer";
+
+export {
+  type AnkiExportCollection,
+  createAnkiExport,
+  InvalidAnkiExportScope,
+} from "./content-export";
+
 export * from "./content-import";
 export { mapAnkiDeckOverrides } from "./deck-overrides-import";
 

@@ -556,6 +556,9 @@ function DecksIndexPage() {
         onDismissStatus={() => setStatusMessage(null)}
         onSelectDeck={handleSelectDeck}
         onOpenDeckOverview={handleOpenDeckOverview}
+        onExportDeck={(deckId) =>
+          void navigate({ to: "/app/import-export", search: { panel: "export", deckId } })
+        }
         onOpenCustomStudy={(deckId) => {
           setCustomStudyDeckId(deckId);
           setCustomStudyOpen(true);

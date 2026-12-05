@@ -64,6 +64,7 @@ export interface DeckTreeProps {
   readonly statusMessage?: string | null;
   readonly onDismissStatus?: () => void;
   readonly onSelectDeck?: (deckId: string) => void;
+  readonly onExportDeck?: (deckId: string) => void;
   readonly onOpenDeckOverview?: (deckId: string) => void;
   readonly onOpenCustomStudy?: (deckId: string) => void;
   readonly onAddNote?: (deckId?: string) => void;
@@ -117,6 +118,7 @@ export function DeckTree({
   onDismissStatus,
   onSelectDeck,
   onOpenDeckOverview,
+  onExportDeck,
   onOpenCustomStudy,
   onAddNote,
   onCreateDeck,
@@ -785,46 +787,33 @@ export function DeckTree({
                       aria-label={`${deck.name} actions`}
                       className="absolute right-0 top-12 z-30 w-48 rounded-lg border border-border bg-card p-1 text-card-foreground shadow-lg"
                     >
-                      {onOpenDeckOverview ? (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setOpenMenuDeckId(null);
-                            onOpenDeckOverview(deck.id);
-                          }}
-                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          Deck Overview
-                        </button>
-                      ) : null}
-                      {onOpenCustomStudy ? (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          data-testid={`deck-menu-custom-study-${deck.id}`}
-                          onClick={() => {
-                            setOpenMenuDeckId(null);
-                            onOpenCustomStudy(deck.id);
-                          }}
-                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          Custom Study
-                        </button>
-                      ) : null}
-                      {onAddNote ? (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setOpenMenuDeckId(null);
-                            onAddNote(deck.id);
-                          }}
-                          className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          Add Note
-                        </button>
-                      ) : null}
+                      {[
+                        { label: "Deck Overview", action: onOpenDeckOverview },
+                        { label: "Export Deck", action: onExportDeck },
+                        {
+                          label: "Custom Study",
+                          action: onOpenCustomStudy,
+                          testId: `deck-menu-custom-study-${deck.id}`,
+                        },
+                        { label: "Add Note", action: onAddNote },
+                      ].map(
+                        ({ label, action, testId }) =>
+                          action && (
+                            <button
+                              key={label}
+                              type="button"
+                              role="menuitem"
+                              data-testid={testId}
+                              onClick={() => {
+                                setOpenMenuDeckId(null);
+                                action(deck.id);
+                              }}
+                              className="flex min-h-11 w-full items-center rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              {label}
+                            </button>
+                          ),
+                      )}
                       {onCreateDeck ? (
                         <button
                           type="button"

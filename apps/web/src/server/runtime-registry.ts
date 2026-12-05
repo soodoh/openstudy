@@ -1,4 +1,6 @@
+import type { AnkiExportOptions } from "@openstudy/anki-interop/export-report";
 import type { Collection, DomainCommandEnvelope, DomainCommandResult } from "@openstudy/domain";
+import type { AnkiExportResult } from "./runtime-types/anki-export";
 import type {
   AnkiImportInput,
   AnkiImportPreflightResult,
@@ -122,6 +124,7 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     targetUserId: string,
     disabled: boolean,
   ): Promise<AdminMutateUserResult>;
+  prepareAnkiExport(userId: string, options: AnkiExportOptions): AnkiExportResult;
   stageAnkiImport(userId: string, input: AnkiImportInput): Promise<AnkiImportPreflightResult>;
   confirmAnkiImport(userId: string, sessionId: string): AnkiImportReportResult;
   cancelAnkiImport(userId: string, sessionId: string): CollectionQueryResult<null>;
@@ -380,6 +383,7 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   listUsers: async () => NOT_READY_QUERY,
   setUserRole: async () => NOT_READY_QUERY,
   setUserDisabled: async () => NOT_READY_QUERY,
+  prepareAnkiExport: () => NOT_READY_QUERY,
   stageAnkiImport: async () => NOT_READY_QUERY,
   confirmAnkiImport: () => NOT_READY_QUERY,
   cancelAnkiImport: () => NOT_READY_QUERY,

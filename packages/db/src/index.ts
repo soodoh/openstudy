@@ -1,3 +1,5 @@
+export { getAnkiExportCollection } from "./anki-export";
+
 export {
   cancelAnkiImport,
   cleanupExpiredAnkiImports,
