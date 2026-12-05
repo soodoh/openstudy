@@ -1,6 +1,8 @@
 import type {
+  CalendarHeatmap,
   CardCounts,
   FsrsDistributions,
+  StatsScope,
   StatsScopeResolution,
   TodaySummary,
   TrueRetention,
@@ -8,6 +10,7 @@ import type {
 import type { StudyDay } from "@openstudy/domain";
 
 export type {
+  CalendarHeatmap,
   CardCounts,
   FsrsDistributions,
   FsrsHistogramBin,
@@ -16,11 +19,17 @@ export type {
   TrueRetention,
 } from "@openstudy/db";
 
+export type CollectionStatsRequest = StatsScope & {
+  readonly heatmapYear?: number;
+  readonly includeSuspended?: boolean;
+};
+
 export type CollectionStatsData =
   | {
       readonly status: "ready";
       readonly currentStudyDay: StudyDay;
       readonly today: TodaySummary;
+      readonly heatmap: CalendarHeatmap;
       readonly cardCounts: CardCounts;
       readonly trueRetention: TrueRetention;
       readonly fsrsDistributions: FsrsDistributions;

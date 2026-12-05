@@ -172,6 +172,7 @@ export {
   type SeedUserCollectionOptions,
   type SeedUserCollectionResult,
 } from "./seeding";
+export { type CalendarHeatmap, queryCalendarHeatmap } from "./stats/calendar-heatmap";
 export { type CardCounts, queryCardCounts } from "./stats/card-counts";
 export { eligibleReviewsWhere, scheduledReviewKind } from "./stats/eligible-reviews";
 export {
@@ -185,6 +186,7 @@ export {
   type StatsScope,
   type StatsScopeResolution,
 } from "./stats/scope";
+export { computeStudyDayStreaks } from "./stats/study-day-streaks";
 export { queryTodaySummary, type TodaySummary } from "./stats/today-summary";
 export { queryTrueRetention, type TrueRetention } from "./stats/true-retention";
 export {

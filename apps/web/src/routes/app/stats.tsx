@@ -1,5 +1,6 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useCollection } from "../../components/collection-context";
+import { CalendarHeatmapPanel } from "../../components/stats/calendar-heatmap-panel";
 import { CardCountsPanel } from "../../components/stats/card-counts-panel";
 import { FsrsDistributionsPanel } from "../../components/stats/fsrs-distributions-panel";
 import { StatsScopeControls } from "../../components/stats/stats-scope-controls";
@@ -12,6 +13,7 @@ import { getCollectionStatsFn } from "../../server/stats-fns";
 interface StatsSearchParams {
   readonly deckId?: string;
   readonly q?: string;
+  readonly heatmapYear?: number;
   readonly includeSuspended?: true;
 }
 
@@ -39,10 +41,15 @@ export const Route = createFileRoute("/app/stats")({
       typeof search.q !== "string" && typeof search.deckId === "string" && search.deckId.length > 0
         ? search.deckId
         : undefined,
+    heatmapYear:
+      typeof search.heatmapYear === "number" && Number.isInteger(search.heatmapYear)
+        ? search.heatmapYear
+        : undefined,
     includeSuspended: search.includeSuspended === true ? true : undefined,
   }),
   loaderDeps: ({ search }) => ({
     ...scopeFromSearch(search),
+    heatmapYear: search.heatmapYear,
     includeSuspended: search.includeSuspended,
   }),
   loader: async ({ deps }) => {
@@ -70,7 +77,7 @@ function StatsPage() {
       <header>
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Stats</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          See what you studied on the current Study Day.
+          See what you studied today and explore your study history.
         </p>
       </header>
       <StatsScopeControls
@@ -78,6 +85,7 @@ function StatsPage() {
         decks={overview?.decks ?? []}
         onScopeChange={(nextScope) =>
           void navigate({
+            to: "/app/stats",
             search: (previous) => ({
               ...previous,
               q: undefined,
@@ -90,6 +98,16 @@ function StatsPage() {
       {stats.status === "ready" ? (
         <>
           <TodaySummaryPanel currentStudyDay={stats.currentStudyDay} today={stats.today} />
+          <CalendarHeatmapPanel
+            heatmap={stats.heatmap}
+            currentStudyDay={stats.currentStudyDay}
+            onYearChange={(heatmapYear) =>
+              void navigate({
+                to: "/app/stats",
+                search: (previous) => ({ ...previous, heatmapYear }),
+              })
+            }
+          />
           <CardCountsPanel counts={stats.cardCounts} />
           <TrueRetentionPanel retention={stats.trueRetention} />
           <FsrsDistributionsPanel

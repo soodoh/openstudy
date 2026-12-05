@@ -1,5 +1,6 @@
 import {
   type OpenStudyDatabase,
+  queryCalendarHeatmap,
   queryCardCounts,
   queryFsrsDistributions,
   queryTodaySummary,
@@ -7,14 +8,17 @@ import {
   resolveStatsScope,
 } from "@openstudy/db";
 import { resolveUserCollectionId } from "./collection-access";
-import type { CollectionQueryResult, CollectionStatsData, StatsScope } from "./runtime-registry";
+import type {
+  CollectionQueryResult,
+  CollectionStatsData,
+  CollectionStatsRequest,
+} from "./runtime-registry";
 
 export function getUserCollectionStats(
   database: OpenStudyDatabase,
   userId: string,
-  scope: StatsScope,
+  { heatmapYear, includeSuspended = false, ...scope }: CollectionStatsRequest,
   now?: number,
-  includeSuspended = false,
 ): CollectionQueryResult<CollectionStatsData> {
   const collection = resolveUserCollectionId(database, userId);
   if (!collection.ok) return collection;
@@ -33,6 +37,7 @@ export function getUserCollectionStats(
           status: "ready",
           currentStudyDay: resolved.currentStudyDay,
           today: queryTodaySummary(database, resolved),
+          heatmap: queryCalendarHeatmap(database, resolved, heatmapYear),
           cardCounts: queryCardCounts(database, resolved),
           trueRetention: queryTrueRetention(database, resolved),
           fsrsDistributions: queryFsrsDistributions(database, resolved, includeSuspended),
