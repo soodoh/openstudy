@@ -8,11 +8,18 @@ import {
   createBluetoothKeepAwakeController,
   readStoredBluetoothKeepAwake,
 } from "../lib/bluetooth-keep-awake";
+import type { CommandPaletteItem } from "../lib/command-palette";
+import { formatPrimaryShortcutLabel } from "../lib/shortcuts";
 import { cn } from "../lib/utils";
 import { AudioPlayerDock, type AudioPlayerDockHandle } from "./audio-player-dock";
 import { Button } from "./button";
 import { type CardInfoDetails, CardInfoDialog } from "./card-info-dialog";
-import { CardStage, type CardStageHandle, type CardStageShortcutEvent } from "./card-stage";
+import {
+  CardStage,
+  type CardStageHandle,
+  type CardStageHintRevealedEvent,
+  type CardStageMediaErrorEvent,
+} from "./card-stage";
 import {
   AlertTriangleIcon,
   ArrowLeftIcon,
@@ -26,6 +33,7 @@ import {
 } from "./icons";
 import { ResetCardsDialog, type ResetCardsDialogSubmitPayload } from "./reset-cards-dialog";
 import { SetDueDateDialog, type SetDueDateDialogSubmitPayload } from "./set-due-date-dialog";
+import { type ShortcutBindingSpec, useMacPlatform, useShortcutBindings } from "./shortcut-provider";
 
 export type ActiveReviewStatus = "active" | "waiting_learning" | "caught_up";
 
@@ -140,6 +148,8 @@ export interface ActiveReviewProps {
   readonly onEditNote?: () => void;
   readonly onDismissToast?: () => void;
   readonly onAddNote?: () => void;
+  readonly onMediaError?: (event: CardStageMediaErrorEvent) => void;
+  readonly onRegisterContextualActions?: (actions: readonly CommandPaletteItem[]) => void;
   /** Optional custom view rendered in place of the default caught-up card (e.g. Deck Overview / All caught up). */
   readonly caughtUpContent?: ReactNode;
 }
@@ -187,41 +197,6 @@ function formatTimerClock(totalSeconds: number): string {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-const NON_TEXT_INPUT_TYPES = new Set([
-  "button",
-  "checkbox",
-  "color",
-  "file",
-  "hidden",
-  "image",
-  "radio",
-  "range",
-  "reset",
-  "submit",
-]);
-
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!target || !(target instanceof HTMLElement)) {
-    return false;
-  }
-  const tag = target.tagName;
-  if (tag === "INPUT") {
-    const inputType = (target as HTMLInputElement).type?.toLowerCase() ?? "text";
-    return !NON_TEXT_INPUT_TYPES.has(inputType);
-  }
-  if (tag === "TEXTAREA" || tag === "SELECT") {
-    return true;
-  }
-  return target.isContentEditable;
-}
-
-function isInteractiveControl(target: EventTarget | null): boolean {
-  if (!target || !(target instanceof HTMLElement)) {
-    return false;
-  }
-  return Boolean(target.closest("button, a, [role='menuitem'], [role='dialog']"));
-}
-
 export function ActiveReview({
   deckName,
   deckPath,
@@ -263,14 +238,19 @@ export function ActiveReview({
   onEditNote,
   onDismissToast,
   onAddNote,
+  onMediaError,
+  onRegisterContextualActions,
   caughtUpContent,
 }: ActiveReviewProps) {
+  const isMac = useMacPlatform();
   const [menuOpen, setMenuOpen] = useState(false);
   const [setDueDateOpen, setSetDueDateOpen] = useState(false);
   const [resetCardOpen, setResetCardOpen] = useState(false);
   const [showReviewTimer, setShowReviewTimer] = useState(defaultShowReviewTimer);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [typedAnswer, setTypedAnswer] = useState("");
+  const [internalLiveStatus, setInternalLiveStatus] = useState<string | null>(null);
+  const [internalMediaAlert, setInternalMediaAlert] = useState<string | null>(null);
   const [waitingRemainingSeconds, setWaitingRemainingSeconds] = useState<number>(() =>
     nextWaitingLearningDueAt !== null
       ? Math.max(0, Math.ceil((nextWaitingLearningDueAt - Date.now()) / 1_000))
@@ -282,6 +262,7 @@ export function ActiveReview({
 
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const stageLandmarkRef = useRef<HTMLDivElement | null>(null);
+  const revealedFocusRef = useRef<HTMLDivElement | null>(null);
   const cardStageRef = useRef<CardStageHandle | null>(null);
   const audioDockRef = useRef<AudioPlayerDockHandle | null>(null);
   const keepAwakeControllerRef = useRef<BluetoothKeepAwakeController | null>(null);
@@ -293,6 +274,13 @@ export function ActiveReview({
   const topUndo = undoStack.length > 0 ? undoStack[undoStack.length - 1] : null;
   const effectiveBluetoothKeepAwake =
     bluetoothKeepAwake !== undefined ? bluetoothKeepAwake : storedKeepAwake;
+  const hasIoStageOnBack = Boolean(
+    isRevealed && reveal?.backHtml.includes("data-openstudy-io-stage"),
+  );
+  const hasHintOnActiveFace = Boolean(
+    card &&
+      (isRevealed && reveal ? reveal.backHtml : card.frontHtml).includes("data-openstudy-hint"),
+  );
 
   const activeAudioCues = useMemo<readonly AudioCue[]>(() => {
     if (status !== "active" || !card) {
@@ -363,9 +351,9 @@ export function ActiveReview({
     };
   }, []);
 
-  // Reset per-card elapsed timer, typed input, and focus whenever a new Card mounts
+  // Reset per-card elapsed timer, typed input, and deterministic focus whenever a Card loads
   const activeCardIdentity = card ? `${card.cardId}:${card.seed}` : null;
-  const prevCardIdentityRef = useRef<string | null>(activeCardIdentity);
+  const prevCardIdentityRef = useRef<string | null>(null);
   useEffect(() => {
     if (prevCardIdentityRef.current === activeCardIdentity) {
       return;
@@ -376,18 +364,29 @@ export function ActiveReview({
     setTypedAnswer("");
     typedAnswerRef.current = "";
     setMenuOpen(false);
+    setInternalMediaAlert(null);
 
-    if (card && !card.hasTypeIn) {
+    if (
+      status === "active" &&
+      card &&
+      !card.hasTypeIn &&
+      !cardInfoOpen &&
+      !editNoteOpen &&
+      !setDueDateOpen &&
+      !resetCardOpen
+    ) {
       stageLandmarkRef.current?.focus();
     }
-  }, [activeCardIdentity, card]);
+  }, [activeCardIdentity, status, card, cardInfoOpen, editNoteOpen, setDueDateOpen, resetCardOpen]);
 
-  // Move focus onto host stage landmark on Reveal so Space always maps to Good
+  // On Reveal, place focus on the non-interactive anchor right before the rating dock
+  // so focus stays OFF individual rating buttons (Space -> Good) and Tab immediately traverses
+  // Again -> Hard -> Good -> Easy.
   useEffect(() => {
-    if (isRevealed) {
-      stageLandmarkRef.current?.focus();
+    if (isRevealed && !cardInfoOpen && !editNoteOpen && !setDueDateOpen && !resetCardOpen) {
+      (revealedFocusRef.current ?? stageLandmarkRef.current)?.focus();
     }
-  }, [isRevealed]);
+  }, [isRevealed, cardInfoOpen, editNoteOpen, setDueDateOpen, resetCardOpen]);
 
   // Tick opt-in elapsed timer every second while a card is active
   useEffect(() => {
@@ -422,7 +421,7 @@ export function ActiveReview({
     return () => window.clearInterval(timer);
   }, [status, nextWaitingLearningDueAt, onWaitingDueReached]);
 
-  // Close overflow menu on outside click or Escape
+  // Close overflow menu on outside click (Escape is handled via central shortcut registry)
   useEffect(() => {
     if (!menuOpen) {
       return;
@@ -432,16 +431,9 @@ export function ActiveReview({
         setMenuOpen(false);
       }
     };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMenuOpen(false);
-      }
-    };
     document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [menuOpen]);
 
@@ -485,250 +477,438 @@ export function ActiveReview({
     [card, isRevealed, reveal, busy, onRate],
   );
 
-  const handleStudyShortcut = useCallback(
-    (event: CardStageShortcutEvent) => {
-      const key = event.key;
-      const lower = key.toLowerCase();
+  const handleHintRevealed = useCallback((event: CardStageHintRevealedEvent) => {
+    setInternalLiveStatus(
+      event.remainingHidden > 0
+        ? `Revealed ${event.label}. ${event.remainingHidden} ${event.remainingHidden === 1 ? "hint" : "hints"} remaining.`
+        : `Revealed ${event.label}.`,
+    );
+  }, []);
 
-      if (editNoteOpen) {
-        return;
-      }
+  const handleCardMediaError = useCallback(
+    (event: CardStageMediaErrorEvent) => {
+      setInternalMediaAlert(
+        `Missing or unreadable Card ${event.tagName.toLowerCase()} media asset.`,
+      );
+      onMediaError?.(event);
+    },
+    [onMediaError],
+  );
 
-      // Card Info toggle / close
-      if (cardInfoOpen) {
-        if (lower === "i" && !event.ctrlKey && !event.metaKey && !event.altKey) {
-          onCloseCardInfo();
-        }
-        return;
-      }
+  const isActiveCardAvailable = status === "active" && Boolean(card) && !editNoteOpen;
 
-      // Cmd/Ctrl+Z -> Undo (works across active, waiting, and caught_up screens)
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && lower === "z") {
-        if (!busy && undoStack.length > 0) {
+  const studyShortcutBindings = useMemo<readonly ShortcutBindingSpec[]>(
+    () => [
+      {
+        id: "global.escape",
+        handler: () => {
+          if (menuOpen) {
+            setMenuOpen(false);
+            return true;
+          }
+          return false;
+        },
+        options: { priority: 60, enabled: menuOpen },
+      },
+      {
+        id: "review.card_info",
+        handler: () => {
+          if (cardInfoOpen) {
+            onCloseCardInfo();
+            return true;
+          }
+          if (!isActiveCardAvailable) {
+            return false;
+          }
+          onOpenCardInfo();
+          return true;
+        },
+        options: { allowInDialog: cardInfoOpen, enabled: cardInfoOpen || isActiveCardAvailable },
+      },
+      {
+        id: "review.undo",
+        handler: () => {
+          if (busy || undoStack.length === 0 || editNoteOpen) {
+            return false;
+          }
           void onUndo();
-        }
-        return;
-      }
-
-      // Cmd/Ctrl+Backspace -> Delete Note to Trash
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        key === "Backspace"
-      ) {
-        if (!busy && status === "active" && card) {
+          return true;
+        },
+      },
+      {
+        id: "review.trash_note",
+        handler: () => {
+          if (!isActiveCardAvailable || busy) {
+            return false;
+          }
           void onCardAction("trash_note");
-        }
-        return;
-      }
-
-      if (event.metaKey || event.ctrlKey || event.altKey) {
-        return;
-      }
-
-      if (status !== "active" || !card) {
-        return;
-      }
-
-      if (lower === "e") {
-        if (!busy && onEditNote) {
+          return true;
+        },
+      },
+      {
+        id: "review.set_due_date",
+        handler: () => {
+          if (!isActiveCardAvailable || busy || !onSetDueDate) {
+            return false;
+          }
+          setMenuOpen(false);
+          setSetDueDateOpen(true);
+          return true;
+        },
+      },
+      {
+        id: "review.reset_card",
+        handler: () => {
+          if (!isActiveCardAvailable || busy || !onResetCard) {
+            return false;
+          }
+          setMenuOpen(false);
+          setResetCardOpen(true);
+          return true;
+        },
+      },
+      {
+        id: "review.edit_note",
+        handler: () => {
+          if (!isActiveCardAvailable || busy || !onEditNote) {
+            return false;
+          }
           setMenuOpen(false);
           onEditNote();
-        }
-        return;
-      }
-
-      if (lower === "i") {
-        onOpenCardInfo();
-        return;
-      }
-
-      if (lower === "g") {
-        if (isRevealed) {
+          return true;
+        },
+      },
+      {
+        id: "review.reveal_hint",
+        handler: () => {
+          if (!isActiveCardAvailable) {
+            return false;
+          }
+          cardStageRef.current?.revealNextHint();
+          return true;
+        },
+      },
+      {
+        id: "review.toggle_io_masks",
+        handler: () => {
+          // Only consume `G` when an Image Occlusion back face is active;
+          // otherwise decline so Global `g d` / `g b` / `g s` / `g y` / `g t` chords work cleanly.
+          if (!isActiveCardAvailable || !hasIoStageOnBack) {
+            return false;
+          }
           cardStageRef.current?.toggleIoMasks();
-        }
-        return;
-      }
-
-      if (lower === "p") {
-        audioDockRef.current?.togglePlayPause();
-        return;
-      }
-
-      if (lower === "r") {
-        audioDockRef.current?.replay();
-        return;
-      }
-
-      if (busy) {
-        return;
-      }
-
-      if (key === "-") {
-        void onCardAction("bury_card");
-        return;
-      }
-      if (key === "=") {
-        void onCardAction("bury_note");
-        return;
-      }
-      if (key === "@") {
-        void onCardAction("suspend_card");
-        return;
-      }
-      if (key === "!") {
-        void onCardAction("suspend_note");
-        return;
-      }
-
-      if (key === " " || key === "Enter") {
-        if (!isRevealed) {
-          triggerReveal();
-        } else {
+          return true;
+        },
+      },
+      {
+        id: "review.play_pause_audio",
+        handler: () => {
+          if (!isActiveCardAvailable) {
+            return false;
+          }
+          audioDockRef.current?.togglePlayPause();
+          return true;
+        },
+      },
+      {
+        id: "review.replay_audio",
+        handler: () => {
+          if (!isActiveCardAvailable) {
+            return false;
+          }
+          audioDockRef.current?.replay();
+          return true;
+        },
+      },
+      {
+        id: "review.bury_card",
+        handler: () => {
+          if (!isActiveCardAvailable || busy) {
+            return false;
+          }
+          void onCardAction("bury_card");
+          return true;
+        },
+      },
+      {
+        id: "review.bury_note",
+        handler: () => {
+          if (!isActiveCardAvailable || busy) {
+            return false;
+          }
+          void onCardAction("bury_note");
+          return true;
+        },
+      },
+      {
+        id: "review.suspend_card",
+        handler: () => {
+          if (!isActiveCardAvailable || busy) {
+            return false;
+          }
+          void onCardAction("suspend_card");
+          return true;
+        },
+      },
+      {
+        id: "review.suspend_note",
+        handler: () => {
+          if (!isActiveCardAvailable || busy) {
+            return false;
+          }
+          void onCardAction("suspend_note");
+          return true;
+        },
+      },
+      {
+        id: "review.show_or_good",
+        handler: () => {
+          if (!isActiveCardAvailable || busy) {
+            return false;
+          }
+          if (!isRevealed) {
+            triggerReveal();
+          } else {
+            triggerRate(3);
+          }
+          return true;
+        },
+      },
+      {
+        id: "review.rate_again",
+        handler: () => {
+          if (!isActiveCardAvailable || !isRevealed || busy) {
+            return false;
+          }
+          triggerRate(1);
+          return true;
+        },
+      },
+      {
+        id: "review.rate_hard",
+        handler: () => {
+          if (!isActiveCardAvailable || !isRevealed || busy) {
+            return false;
+          }
+          triggerRate(2);
+          return true;
+        },
+      },
+      {
+        id: "review.rate_good",
+        handler: () => {
+          if (!isActiveCardAvailable || !isRevealed || busy) {
+            return false;
+          }
           triggerRate(3);
-        }
-        return;
-      }
-
-      if (isRevealed) {
-        if (key === "1") triggerRate(1);
-        else if (key === "2") triggerRate(2);
-        else if (key === "3") triggerRate(3);
-        else if (key === "4") triggerRate(4);
-      }
-    },
+          return true;
+        },
+      },
+      {
+        id: "review.rate_easy",
+        handler: () => {
+          if (!isActiveCardAvailable || !isRevealed || busy) {
+            return false;
+          }
+          triggerRate(4);
+          return true;
+        },
+      },
+    ],
     [
-      editNoteOpen,
+      menuOpen,
       cardInfoOpen,
       onCloseCardInfo,
+      isActiveCardAvailable,
+      onOpenCardInfo,
       busy,
       undoStack.length,
+      editNoteOpen,
       onUndo,
-      status,
-      card,
-      onEditNote,
-      onOpenCardInfo,
       onCardAction,
+      onSetDueDate,
+      onResetCard,
+      onEditNote,
+      hasIoStageOnBack,
       isRevealed,
       triggerReveal,
       triggerRate,
     ],
   );
 
-  // Host window keyboard listener mirroring iframe shortcut forwarding
+  const { dispatchExternalShortcut } = useShortcutBindings(studyShortcutBindings, true);
+
+  // Keep latest callbacks in refs so publishing contextual Command Palette actions never triggers render loops
+  const contextualCallbacksRef = useRef({
+    onRegisterContextualActions,
+    triggerReveal,
+    triggerRate,
+    onEditNote,
+    onOpenCardInfo,
+    onCardAction,
+    onUndo,
+  });
+  contextualCallbacksRef.current = {
+    onRegisterContextualActions,
+    triggerReveal,
+    triggerRate,
+    onEditNote,
+    onOpenCardInfo,
+    onCardAction,
+    onUndo,
+  };
+
+  const hasContextualRegistry = Boolean(onRegisterContextualActions);
+  const hasEditNoteHandler = Boolean(onEditNote);
+  const hasSetDueDateHandler = Boolean(onSetDueDate);
+  const hasResetCardHandler = Boolean(onResetCard);
+  const topUndoId = topUndo?.id ?? null;
+  const topUndoLabel = topUndo?.label ?? null;
+  const activeCardId = card?.cardId ?? null;
+
+  // Publish live contextual study actions to the Command Palette while Active Review is mounted
   useEffect(() => {
-    const onWindowKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) {
-        return;
-      }
-
-      const isUndoCombo =
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === "z";
-
-      const isTrashNoteCombo =
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key === "Backspace";
-
-      if (isEditableElement(event.target) || isEditableElement(document.activeElement)) {
-        return;
-      }
-
-      // If another modal dialog (e.g. Add Note or Edit Note drawer) is open, do not intercept single-key shortcuts
-      const anyDialogOpen = Boolean(
-        document.querySelector('[role="dialog"], [role="alertdialog"]'),
-      );
-      if (editNoteOpen || (anyDialogOpen && !cardInfoOpen)) {
-        return;
-      }
-
-      if (cardInfoOpen) {
-        if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === "i") {
-          event.preventDefault();
-          onCloseCardInfo();
-        }
-        return;
-      }
-
-      if (isUndoCombo) {
-        if (!busy && undoStack.length > 0) {
-          event.preventDefault();
-          void onUndo();
-        }
-        return;
-      }
-
-      if (isTrashNoteCombo) {
-        if (!busy && status === "active" && card) {
-          event.preventDefault();
-          void onCardAction("trash_note");
-        }
-        return;
-      }
-
-      if (event.metaKey || event.ctrlKey || event.altKey) {
-        return;
-      }
-
-      // Let focused buttons/links handle their own Space/Enter activation naturally
-      if ((event.key === " " || event.key === "Enter") && isInteractiveControl(event.target)) {
-        return;
-      }
-
-      const handledKeys = new Set([
-        " ",
-        "Enter",
-        "1",
-        "2",
-        "3",
-        "4",
-        "g",
-        "G",
-        "p",
-        "P",
-        "r",
-        "R",
-        "e",
-        "E",
-        "i",
-        "I",
-        "-",
-        "=",
-        "@",
-        "!",
-      ]);
-      if (handledKeys.has(event.key)) {
-        event.preventDefault();
-        handleStudyShortcut({
-          key: event.key,
-          code: event.code,
-          ctrlKey: event.ctrlKey,
-          metaKey: event.metaKey,
-          shiftKey: event.shiftKey,
-          altKey: event.altKey,
+    const register = contextualCallbacksRef.current.onRegisterContextualActions;
+    if (!hasContextualRegistry || !register) {
+      return;
+    }
+    const actions: CommandPaletteItem[] = [];
+    if (status === "active" && activeCardId) {
+      actions.push({
+        id: "study.show-or-good",
+        group: "study",
+        label: isRevealed ? "Rate Good" : "Show Answer",
+        subtitle: deckPath,
+        shortcutId: "review.show_or_good",
+        disabled: busy,
+        onSelect: () => {
+          if (!isRevealed) {
+            contextualCallbacksRef.current.triggerReveal();
+          } else {
+            contextualCallbacksRef.current.triggerRate(3);
+          }
+        },
+      });
+      if (hasHintOnActiveFace) {
+        actions.push({
+          id: "study.reveal-hint",
+          group: "study",
+          label: "Reveal next hint",
+          subtitle: "Show next hidden hint on Card",
+          shortcutId: "review.reveal_hint",
+          onSelect: () => cardStageRef.current?.revealNextHint(),
         });
       }
-    };
-
-    window.addEventListener("keydown", onWindowKeyDown);
-    return () => window.removeEventListener("keydown", onWindowKeyDown);
+      if (hasIoStageOnBack) {
+        actions.push({
+          id: "study.toggle-io-masks",
+          group: "study",
+          label: "Toggle Image Occlusion masks",
+          subtitle: "Peek behind masks on this Card",
+          shortcutId: "review.toggle_io_masks",
+          onSelect: () => cardStageRef.current?.toggleIoMasks(),
+        });
+      }
+      if (hasEditNoteHandler) {
+        actions.push({
+          id: "study.edit-note",
+          group: "study",
+          label: "Edit Note",
+          subtitle: "Edit active Note without leaving review",
+          shortcutId: "review.edit_note",
+          disabled: busy,
+          onSelect: () => contextualCallbacksRef.current.onEditNote?.(),
+        });
+      }
+      actions.push({
+        id: "study.card-info",
+        group: "study",
+        label: "Card Info",
+        subtitle: "Inspect FSRS Scheduling State & Review history",
+        shortcutId: "review.card_info",
+        onSelect: () => contextualCallbacksRef.current.onOpenCardInfo(),
+      });
+      if (hasSetDueDateHandler) {
+        actions.push({
+          id: "study.set-due-date",
+          group: "study",
+          label: "Set Due Date…",
+          subtitle: "Manually schedule this Card",
+          shortcutId: "review.set_due_date",
+          disabled: busy,
+          onSelect: () => setSetDueDateOpen(true),
+        });
+      }
+      if (hasResetCardHandler) {
+        actions.push({
+          id: "study.reset-card",
+          group: "study",
+          label: "Reset / Forget Card…",
+          subtitle: "Reset Card to New while preserving Reviews",
+          shortcutId: "review.reset_card",
+          disabled: busy,
+          onSelect: () => setResetCardOpen(true),
+        });
+      }
+      actions.push(
+        {
+          id: "study.bury-card",
+          group: "study",
+          label: "Bury Card",
+          subtitle: "Hide Card until next Study Day",
+          shortcutId: "review.bury_card",
+          disabled: busy,
+          onSelect: () => void contextualCallbacksRef.current.onCardAction("bury_card"),
+        },
+        {
+          id: "study.suspend-card",
+          group: "study",
+          label: "Suspend Card",
+          subtitle: "Remove Card from study queue until unsuspended",
+          shortcutId: "review.suspend_card",
+          disabled: busy,
+          onSelect: () => void contextualCallbacksRef.current.onCardAction("suspend_card"),
+        },
+      );
+    }
+    if (topUndoId && topUndoLabel) {
+      actions.push({
+        id: "study.undo",
+        group: "study",
+        label: topUndoLabel,
+        subtitle: "Undo last study action",
+        shortcutId: "review.undo",
+        disabled: busy,
+        onSelect: () => void contextualCallbacksRef.current.onUndo(),
+      });
+    }
+    register(actions);
   }, [
-    editNoteOpen,
-    cardInfoOpen,
-    onCloseCardInfo,
-    busy,
-    undoStack.length,
-    onUndo,
+    hasContextualRegistry,
     status,
-    card,
-    onCardAction,
-    handleStudyShortcut,
+    activeCardId,
+    isRevealed,
+    deckPath,
+    busy,
+    hasHintOnActiveFace,
+    hasIoStageOnBack,
+    hasEditNoteHandler,
+    hasSetDueDateHandler,
+    hasResetCardHandler,
+    topUndoId,
+    topUndoLabel,
   ]);
+
+  useEffect(() => {
+    return () => {
+      contextualCallbacksRef.current.onRegisterContextualActions?.([]);
+    };
+  }, []);
+
+  const effectiveLiveAnnouncement = liveAnnouncement || internalLiveStatus || "";
+  const setDueDateHint = formatPrimaryShortcutLabel("review.set_due_date", isMac);
+  const resetCardHint = formatPrimaryShortcutLabel("review.reset_card", isMac);
+  const trashNoteHint = formatPrimaryShortcutLabel("review.trash_note", isMac);
 
   const toastBanner = toast ? (
     <div
@@ -858,10 +1038,15 @@ export function ActiveReview({
       data-bluetooth-keep-awake={effectiveBluetoothKeepAwake ? "on" : "off"}
       className="flex min-h-screen flex-col bg-background text-foreground"
     >
-      {/* Polite live region for reveal, Type-in diff, rating, and undo announcements */}
+      {/* Polite live region for reveal, Type-in diff, rating, hint, and undo announcements */}
       <div className="sr-only" role="status" aria-live="polite" data-testid="study-live-status">
-        {liveAnnouncement ?? ""}
+        {effectiveLiveAnnouncement}
       </div>
+      {internalMediaAlert ? (
+        <div role="alert" aria-live="assertive" data-testid="study-media-alert" className="sr-only">
+          {internalMediaAlert}
+        </div>
+      ) : null}
 
       {/* Distraction-free top bar */}
       <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-xs">
@@ -1078,6 +1263,9 @@ export function ActiveReview({
                             className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <span>Set Due Date…</span>
+                            <kbd className="font-mono text-xs text-muted-foreground">
+                              {setDueDateHint}
+                            </kbd>
                           </button>
                         ) : null}
                         {onResetCard ? (
@@ -1092,6 +1280,9 @@ export function ActiveReview({
                             className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <span>Reset Card…</span>
+                            <kbd className="font-mono text-xs text-muted-foreground">
+                              {resetCardHint}
+                            </kbd>
                           </button>
                         ) : null}
                       </>
@@ -1134,7 +1325,7 @@ export function ActiveReview({
                         <TrashIcon className="h-3.5 w-3.5" />
                         <span>Delete to Trash</span>
                       </span>
-                      <kbd className="font-mono text-xs opacity-75">⌘⌫</kbd>
+                      <kbd className="font-mono text-xs opacity-75">{trashNoteHint}</kbd>
                     </button>
                   </div>
                 ) : null}
@@ -1226,10 +1417,14 @@ export function ActiveReview({
                 setTypedAnswer(value);
                 triggerReveal(value);
               }}
-              onShortcut={handleStudyShortcut}
+              onShortcut={(event) => {
+                dispatchExternalShortcut(event);
+              }}
               onPlayAudio={({ index }) => {
                 audioDockRef.current?.playIndex(index);
               }}
+              onHintRevealed={handleHintRevealed}
+              onMediaError={handleCardMediaError}
             />
           </div>
         ) : null}
@@ -1262,38 +1457,46 @@ export function ActiveReview({
                 </Button>
               </div>
             ) : reveal ? (
-              <fieldset className="grid grid-cols-2 gap-2 border-0 p-0 sm:grid-cols-4 sm:gap-3">
-                <legend className="sr-only">Rate your recall</legend>
-                {RATING_BUTTONS.map((btn) => {
-                  const preview = reveal.ratingPreviews[btn.rating];
-                  return (
-                    <button
-                      key={btn.rating}
-                      type="button"
-                      disabled={busy}
-                      data-testid={`rate-button-${btn.rating}`}
-                      onClick={() => triggerRate(btn.rating)}
-                      className={cn(
-                        "flex min-h-12 flex-col items-center justify-center rounded-xl border px-3 py-2 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
-                        btn.toneClass,
-                      )}
-                    >
-                      <span className="flex items-center gap-1.5 text-sm font-semibold">
-                        <span>{btn.label}</span>
-                        <kbd className="hidden rounded border border-current/25 px-1 font-mono text-[10px] opacity-75 sm:inline">
-                          {btn.keyHint}
-                        </kbd>
-                      </span>
-                      <span
-                        data-testid={`rate-interval-${btn.rating}`}
-                        className="mt-0.5 font-mono text-xs opacity-85"
+              <div>
+                <div
+                  ref={revealedFocusRef}
+                  tabIndex={-1}
+                  data-testid="study-revealed-focus-anchor"
+                  className="sr-only outline-none"
+                />
+                <fieldset className="grid grid-cols-2 gap-2 border-0 p-0 sm:grid-cols-4 sm:gap-3">
+                  <legend className="sr-only">Rate your recall</legend>
+                  {RATING_BUTTONS.map((btn) => {
+                    const preview = reveal.ratingPreviews[btn.rating];
+                    return (
+                      <button
+                        key={btn.rating}
+                        type="button"
+                        disabled={busy}
+                        data-testid={`rate-button-${btn.rating}`}
+                        onClick={() => triggerRate(btn.rating)}
+                        className={cn(
+                          "flex min-h-12 flex-col items-center justify-center rounded-xl border px-3 py-2 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+                          btn.toneClass,
+                        )}
                       >
-                        {preview.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </fieldset>
+                        <span className="flex items-center gap-1.5 text-sm font-semibold">
+                          <span>{btn.label}</span>
+                          <kbd className="hidden rounded border border-current/25 px-1 font-mono text-[10px] opacity-75 sm:inline">
+                            {btn.keyHint}
+                          </kbd>
+                        </span>
+                        <span
+                          data-testid={`rate-interval-${btn.rating}`}
+                          className="mt-0.5 font-mono text-xs opacity-85"
+                        >
+                          {preview.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </fieldset>
+              </div>
             ) : null}
           </div>
         </footer>

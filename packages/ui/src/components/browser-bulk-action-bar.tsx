@@ -1,8 +1,9 @@
 import type { BrowserMode, BulkCardStateAction } from "@openstudy/domain";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 import type { NoteEditorDeckOption } from "./note-editor";
+import { useShortcutBindings } from "./shortcut-provider";
 
 export interface BrowserBulkActionBarProps {
   readonly mode: BrowserMode;
@@ -83,18 +84,23 @@ export function BrowserBulkActionBar({
     }
   }, [selectedCount]);
 
-  useEffect(() => {
-    if (!activePopover) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setActivePopover(null);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activePopover]);
+  useShortcutBindings(
+    useMemo(
+      () => [
+        {
+          id: "global.escape" as const,
+          handler: () => {
+            if (!activePopover) return false;
+            setActivePopover(null);
+            return true;
+          },
+          options: { priority: 60, enabled: Boolean(activePopover) },
+        },
+      ],
+      [activePopover],
+    ),
+    Boolean(activePopover),
+  );
 
   const handleApplyDeck = async () => {
     if (!selectedDeckId || busy) return;

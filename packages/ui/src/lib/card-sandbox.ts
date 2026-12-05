@@ -180,6 +180,9 @@ export type CardSandboxHostMessage =
       readonly type: "toggleIoMasks";
     }
   | {
+      readonly type: "revealNextHint";
+    }
+  | {
       readonly type: "loadMathJax";
       readonly bundle: Blob;
     }
@@ -218,6 +221,16 @@ export type CardSandboxFrameMessage =
   | {
       readonly type: "playAudio";
       readonly index: number;
+    }
+  | {
+      readonly type: "hintRevealed";
+      readonly label: string;
+      readonly remainingHidden: number;
+    }
+  | {
+      readonly type: "mediaError";
+      readonly tagName: string;
+      readonly src: string;
     }
   | CardSandboxShortcutMessage;
 
@@ -605,6 +618,45 @@ button.openstudy-io-btn kbd {
 .nightMode .openstudy-io-mask-sibling[data-io-visible="true"] {
   fill: #d97706;
   stroke: #fef3c7;
+}
+@media (prefers-contrast: more) {
+  :root {
+    --foreground: oklch(0.1 0 0);
+    --card-foreground: oklch(0.1 0 0);
+    --muted-foreground: oklch(0.35 0 0);
+    --border: oklch(0.55 0 0);
+    --input: oklch(0.45 0 0);
+  }
+  :root.dark,
+  body.nightMode {
+    --foreground: oklch(0.99 0 0);
+    --card-foreground: oklch(0.99 0 0);
+    --muted-foreground: oklch(0.84 0 0);
+    --border: oklch(0.62 0 0);
+    --input: oklch(0.68 0 0);
+  }
+  input#typeans,
+  button.hint,
+  button.openstudy-audio-replay,
+  button.openstudy-io-btn,
+  .openstudy-io-stage,
+  code#typeans {
+    border-width: 2px;
+  }
+  a {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 `;
 
@@ -1200,13 +1252,57 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     if (!anchor) {
       return { hasAnswerAnchor: false, answerOffsetTop: null };
     }
+    var reducedMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (typeof anchor.scrollIntoView === "function") {
-      anchor.scrollIntoView({ block: "start", behavior: "auto" });
+      anchor.scrollIntoView({ block: "start", behavior: reducedMotion ? "auto" : "smooth" });
     }
     var scrollingEl = document.scrollingElement || document.documentElement;
     var scrollTop = scrollingEl ? scrollingEl.scrollTop : 0;
     var offsetTop = Math.round(anchor.getBoundingClientRect().top + scrollTop);
     return { hasAnswerAnchor: true, answerOffsetTop: offsetTop };
+  }
+
+  function revealHintWrapper(wrapper) {
+    if (!wrapper) return null;
+    var content = wrapper.querySelector("[data-openstudy-hint-content]");
+    var hintBtn = wrapper.querySelector("[data-openstudy-hint-toggle]");
+    if (!content || !content.hidden) {
+      return null;
+    }
+    content.hidden = false;
+    var label = "";
+    if (hintBtn) {
+      label = (hintBtn.textContent || "").trim();
+      hintBtn.setAttribute("aria-expanded", "true");
+      hintBtn.hidden = true;
+    }
+    reportHeight(true);
+    var remaining = qaEl
+      ? qaEl.querySelectorAll("[data-openstudy-hint] [data-openstudy-hint-content][hidden]").length
+      : 0;
+    if (port) {
+      port.postMessage({
+        type: "hintRevealed",
+        label: label || "Hint",
+        remainingHidden: remaining
+      });
+    }
+    return { label: label || "Hint", remainingHidden: remaining };
+  }
+
+  function revealNextHint() {
+    if (!qaEl) return false;
+    var wrappers = qaEl.querySelectorAll("[data-openstudy-hint]");
+    for (var i = 0; i < wrappers.length; i += 1) {
+      var content = wrappers[i].querySelector("[data-openstudy-hint-content]");
+      if (content && content.hidden) {
+        revealHintWrapper(wrappers[i]);
+        return true;
+      }
+    }
+    return false;
   }
 
   function isEditableTarget(el) {
@@ -1218,8 +1314,24 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   }
 
   var SINGLE_KEY_SHORTCUTS = new Set([
-    " ", "Enter", "1", "2", "3", "4", "p", "P", "r", "R", "e", "E", "i", "I", "-", "=", "@", "!"
+    " ", "Enter", "1", "2", "3", "4", "p", "P", "r", "R", "e", "E", "i", "I", "h", "H", "-", "=", "@", "!", "?", "Escape"
   ]);
+  var G_CHORD_SECOND_KEYS = new Set(["d", "D", "b", "B", "s", "S", "y", "Y", "t", "T"]);
+  var gChordExpiresAt = 0;
+
+  document.addEventListener("error", function (event) {
+    if (!port) return;
+    var target = event.target;
+    if (!target || target.nodeType !== 1 || !qaEl || !qaEl.contains(target)) return;
+    var tag = target.tagName;
+    if (tag === "IMG" || tag === "VIDEO" || tag === "AUDIO") {
+      port.postMessage({
+        type: "mediaError",
+        tagName: tag,
+        src: target.getAttribute("src") || ""
+      });
+    }
+  }, true);
 
   document.addEventListener("click", function (event) {
     var target = event.target;
@@ -1254,13 +1366,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     var hintBtn = target.closest("[data-openstudy-hint-toggle]");
     if (hintBtn) {
       var wrapper = hintBtn.closest("[data-openstudy-hint]");
-      var content = wrapper ? wrapper.querySelector("[data-openstudy-hint-content]") : null;
-      if (content) {
-        content.hidden = false;
-        hintBtn.setAttribute("aria-expanded", "true");
-        hintBtn.hidden = true;
-        reportHeight(true);
-      }
+      revealHintWrapper(wrapper);
       return;
     }
 
@@ -1398,19 +1504,50 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
   });
 
+  function forwardShortcut(event) {
+    port.postMessage({
+      type: "shortcut",
+      key: event.key,
+      code: event.code,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      shiftKey: event.shiftKey,
+      altKey: event.altKey
+    });
+  }
+
   document.addEventListener("keydown", function (event) {
     if (!port || event.defaultPrevented) return;
     var target = event.target;
+    var mod = Boolean(event.metaKey || event.ctrlKey);
+    var lower = (event.key || "").toLowerCase();
+
+    // Global Command Palette (Cmd/Ctrl+K) works even when focused inside card inputs
+    var isCommandPalette = mod && !event.altKey && !event.shiftKey && (lower === "k" || event.code === "KeyK");
+    if (isCommandPalette) {
+      event.preventDefault();
+      forwardShortcut(event);
+      return;
+    }
 
     if (target && typeof target.matches === "function" && target.matches("[data-openstudy-type-input]")) {
-      if (event.key === "Enter") {
+      if (event.key === "Enter" && !mod && !event.altKey) {
         event.preventDefault();
         port.postMessage({ type: "typeSubmit", value: target.value || "" });
+      } else if (event.key === "Escape") {
+        target.blur();
+        forwardShortcut(event);
       }
       return;
     }
 
     if (isEditableTarget(target) || isEditableTarget(document.activeElement)) {
+      if (event.key === "Escape") {
+        if (document.activeElement && typeof document.activeElement.blur === "function") {
+          document.activeElement.blur();
+        }
+        forwardShortcut(event);
+      }
       return;
     }
 
@@ -1420,34 +1557,44 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       }
     }
 
-    if (
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      (event.key === "g" || event.key === "G") &&
-      activeSide === "back" &&
-      getActiveIoStage()
-    ) {
+    // In-card H reveals the next hidden hint directly (and reports hintRevealed to host)
+    if (!mod && !event.altKey && (event.key === "h" || event.key === "H")) {
       event.preventDefault();
-      toggleIoMasks();
+      revealNextHint();
       return;
     }
 
-    var isUndo = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "z";
-    var isTrashNote = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === "Backspace";
-    var isSingleStudyKey = !event.metaKey && !event.ctrlKey && !event.altKey && SINGLE_KEY_SHORTCUTS.has(event.key);
-
-    if (isUndo || isTrashNote || isSingleStudyKey) {
+    // In-card G toggles Image Occlusion masks on Back when an IO stage is active;
+    // otherwise starts Global g-chord and forwards to host
+    if (!mod && !event.altKey && (event.key === "g" || event.key === "G")) {
+      if (activeSide === "back" && getActiveIoStage()) {
+        event.preventDefault();
+        toggleIoMasks();
+        return;
+      }
+      gChordExpiresAt = Date.now() + 1000;
       event.preventDefault();
-      port.postMessage({
-        type: "shortcut",
-        key: event.key,
-        code: event.code,
-        ctrlKey: event.ctrlKey,
-        metaKey: event.metaKey,
-        shiftKey: event.shiftKey,
-        altKey: event.altKey
-      });
+      forwardShortcut(event);
+      return;
+    }
+
+    // Second key of a Global g-chord (g d, g b, g s, g y, g t)
+    if (!mod && !event.altKey && Date.now() <= gChordExpiresAt && G_CHORD_SECOND_KEYS.has(event.key)) {
+      gChordExpiresAt = 0;
+      event.preventDefault();
+      forwardShortcut(event);
+      return;
+    }
+
+    var isUndo = mod && !event.altKey && !event.shiftKey && (lower === "z" || event.code === "KeyZ");
+    var isTrashNote = mod && !event.altKey && !event.shiftKey && event.key === "Backspace";
+    var isSetDueDate = mod && !event.altKey && event.shiftKey && (lower === "d" || event.code === "KeyD");
+    var isResetCard = mod && event.altKey && !event.shiftKey && (lower === "n" || event.code === "KeyN");
+    var isSingleStudyOrGlobalKey = !mod && !event.altKey && SINGLE_KEY_SHORTCUTS.has(event.key);
+
+    if (isUndo || isTrashNote || isSetDueDate || isResetCard || isSingleStudyOrGlobalKey) {
+      event.preventDefault();
+      forwardShortcut(event);
     }
   });
 
@@ -1492,6 +1639,8 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       });
     } else if (msg.type === "toggleIoMasks") {
       toggleIoMasks();
+    } else if (msg.type === "revealNextHint") {
+      revealNextHint();
     } else if (msg.type === "loadMathJax") {
       loadMathJaxBundle(msg.bundle);
     } else if (msg.type === "cleanup") {

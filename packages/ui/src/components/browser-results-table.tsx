@@ -19,6 +19,7 @@ import {
   type BrowserNoteRowItem,
 } from "./browser-types";
 import { ChevronDownIcon, ChevronUpDownIcon, SidebarToggleIcon, TrashIcon } from "./icons";
+import { useShortcutBindings } from "./shortcut-provider";
 
 export interface BrowserResultsTableProps {
   readonly mode: BrowserMode;
@@ -35,6 +36,7 @@ export interface BrowserResultsTableProps {
   readonly sortDirection: BrowserSortDirection;
   readonly selectedRowIds: ReadonlySet<string>;
   readonly activeItemId: string | null;
+  readonly focusedRowId?: string | null;
   readonly mobileSelectMode?: boolean;
   readonly onToggleMobileSelectMode?: () => void;
   readonly sidebarCollapsed: boolean;
@@ -292,6 +294,7 @@ export function BrowserResultsTable({
   sortDirection,
   selectedRowIds,
   activeItemId,
+  focusedRowId = null,
   mobileSelectMode = false,
   onToggleMobileSelectMode,
   sidebarCollapsed,
@@ -324,18 +327,29 @@ export function BrowserResultsTable({
         setColumnsMenuOpen(false);
       }
     };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setColumnsMenuOpen(false);
-      }
-    };
     document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [columnsMenuOpen]);
+
+  useShortcutBindings(
+    useMemo(
+      () => [
+        {
+          id: "global.escape" as const,
+          handler: () => {
+            if (!columnsMenuOpen) return false;
+            setColumnsMenuOpen(false);
+            return true;
+          },
+          options: { priority: 60, enabled: columnsMenuOpen },
+        },
+      ],
+      [columnsMenuOpen],
+    ),
+    columnsMenuOpen,
+  );
 
   const activeColumns = useMemo<
     readonly BrowserColumnMetadata<BrowserCardColumnKey | BrowserNoteColumnKey>[]
@@ -362,6 +376,28 @@ export function BrowserResultsTable({
     overscan: 8,
     defaultViewportHeight: 480,
   });
+
+  // Scroll the virtualized container when keyboard navigation moves `focusedRowId` outside viewport
+  useEffect(() => {
+    if (!focusedRowId || !containerRef.current) {
+      return;
+    }
+    const idx =
+      mode === "cards"
+        ? cards.findIndex((c) => c.cardId === focusedRowId)
+        : notes.findIndex((n) => n.noteId === focusedRowId);
+    if (idx === -1) {
+      return;
+    }
+    const el = containerRef.current;
+    const rowTop = idx * ROW_HEIGHT_PX;
+    const rowBottom = rowTop + ROW_HEIGHT_PX;
+    if (rowTop < el.scrollTop) {
+      el.scrollTop = rowTop;
+    } else if (rowBottom > el.scrollTop + el.clientHeight) {
+      el.scrollTop = Math.max(0, rowBottom - el.clientHeight);
+    }
+  }, [focusedRowId, mode, cards, notes, containerRef]);
 
   const allSelected = rowCount > 0 && selectedRowIds.size === rowCount;
   const colSpan = activeColumns.length + 1;
@@ -738,11 +774,13 @@ export function BrowserResultsTable({
                 ? cards.slice(virtualWindow.startIndex, virtualWindow.endIndex).map((card) => {
                     const isChecked = selectedRowIds.has(card.cardId);
                     const isActive = activeItemId === card.cardId;
+                    const isFocused = focusedRowId === card.cardId;
                     return (
                       <tr
                         key={card.cardId}
                         data-testid={`browser-card-row-${card.cardId}`}
                         data-active={isActive ? "true" : "false"}
+                        data-focused={isFocused ? "true" : "false"}
                         onClick={() => {
                           if (mobileSelectMode) {
                             onToggleRowSelection(card.cardId);
@@ -755,6 +793,7 @@ export function BrowserResultsTable({
                           "cursor-pointer transition-colors hover:bg-accent/50",
                           isActive && "bg-primary/10 hover:bg-primary/15",
                           isChecked && !isActive && "bg-muted/40",
+                          isFocused && "outline-2 -outline-offset-2 outline-ring",
                         )}
                       >
                         <td
@@ -790,11 +829,13 @@ export function BrowserResultsTable({
                 : notes.slice(virtualWindow.startIndex, virtualWindow.endIndex).map((note) => {
                     const isChecked = selectedRowIds.has(note.noteId);
                     const isActive = activeItemId === note.noteId;
+                    const isFocused = focusedRowId === note.noteId;
                     return (
                       <tr
                         key={note.noteId}
                         data-testid={`browser-note-row-${note.noteId}`}
                         data-active={isActive ? "true" : "false"}
+                        data-focused={isFocused ? "true" : "false"}
                         onClick={() => {
                           if (mobileSelectMode) {
                             onToggleRowSelection(note.noteId);
@@ -807,6 +848,7 @@ export function BrowserResultsTable({
                           "cursor-pointer transition-colors hover:bg-accent/50",
                           isActive && "bg-primary/10 hover:bg-primary/15",
                           isChecked && !isActive && "bg-muted/40",
+                          isFocused && "outline-2 -outline-offset-2 outline-ring",
                         )}
                       >
                         <td

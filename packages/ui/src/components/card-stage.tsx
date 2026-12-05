@@ -43,8 +43,19 @@ export interface CardStageAudioEvent {
   readonly index: number;
 }
 
+export interface CardStageHintRevealedEvent {
+  readonly label: string;
+  readonly remainingHidden: number;
+}
+
+export interface CardStageMediaErrorEvent {
+  readonly tagName: string;
+  readonly src: string;
+}
+
 export interface CardStageHandle {
   toggleIoMasks(): void;
+  revealNextHint(): void;
 }
 
 export interface CardStageBackRenderedEvent {
@@ -115,6 +126,8 @@ export interface CardStageProps {
   readonly onBlockedLink?: (event: CardStageBlockedLinkEvent) => void;
   readonly onShortcut?: (event: CardStageShortcutEvent) => void;
   readonly onPlayAudio?: (event: CardStageAudioEvent) => void;
+  readonly onHintRevealed?: (event: CardStageHintRevealedEvent) => void;
+  readonly onMediaError?: (event: CardStageMediaErrorEvent) => void;
 }
 
 function generateSandboxNonce(): string {
@@ -229,6 +242,8 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       onBlockedLink,
       onShortcut,
       onPlayAudio,
+      onHintRevealed,
+      onMediaError,
     },
     ref,
   ) {
@@ -246,6 +261,14 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
             return;
           }
           const msg: CardSandboxHostMessage = { type: "toggleIoMasks" };
+          port.postMessage(msg);
+        },
+        revealNextHint() {
+          const port = portRef.current;
+          if (!port) {
+            return;
+          }
+          const msg: CardSandboxHostMessage = { type: "revealNextHint" };
           port.postMessage(msg);
         },
       }),
@@ -299,6 +322,8 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       onBlockedLink,
       onShortcut,
       onPlayAudio,
+      onHintRevealed,
+      onMediaError,
     });
     latestPropsRef.current = {
       side,
@@ -317,6 +342,8 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       onBlockedLink,
       onShortcut,
       onPlayAudio,
+      onHintRevealed,
+      onMediaError,
     };
 
     // Track last sent front/back payloads, active media URLs, and whether MathJax Blob was sent to this iframe.
@@ -380,6 +407,16 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           });
         } else if (msg.type === "playAudio") {
           callbacks.onPlayAudio?.({ index: msg.index });
+        } else if (msg.type === "hintRevealed") {
+          callbacks.onHintRevealed?.({
+            label: msg.label,
+            remainingHidden: msg.remainingHidden,
+          });
+        } else if (msg.type === "mediaError") {
+          callbacks.onMediaError?.({
+            tagName: msg.tagName,
+            src: msg.src,
+          });
         }
       };
 

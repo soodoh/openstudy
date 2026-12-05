@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { Button } from "./button";
 
 export interface ResetCardsDialogSubmitPayload {
@@ -25,6 +26,7 @@ export function ResetCardsDialog({
 }: ResetCardsDialogProps) {
   const [restoreNewPosition, setRestoreNewPosition] = useState(true);
   const [resetCounts, setResetCounts] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -33,19 +35,15 @@ export function ResetCardsDialog({
     }
   }, [open]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) {
-        event.preventDefault();
+  useModalFocusTrap({
+    open,
+    containerRef: dialogRef,
+    onClose: () => {
+      if (!busy) {
         onClose();
       }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, busy, onClose]);
+    },
+  });
 
   if (!open) {
     return null;
@@ -61,6 +59,7 @@ export function ResetCardsDialog({
         className="fixed inset-0 bg-black/50 backdrop-blur-xs"
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="reset-cards-dialog-title"

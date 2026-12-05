@@ -1,5 +1,6 @@
 import type { DeckOverrides, DeckPreset, StudyDay } from "@openstudy/domain";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { Button } from "./button";
 import { XIcon } from "./icons";
 
@@ -139,18 +140,16 @@ export function DeckOverridesDialog({
     setErrorMessage(null);
   }, [open, deckId, currentStudyDay]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !submitting && !applyingSubdecks) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalFocusTrap({
+    open: open && Boolean(deck),
+    containerRef: dialogRef,
+    onClose: () => {
+      if (!submitting && !applyingSubdecks) {
         onClose();
       }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [open, submitting, applyingSubdecks, onClose]);
+    },
+  });
 
   const selectedPreset = useMemo(
     () => presets.find((p) => p.id === presetId) ?? presets[0] ?? null,
@@ -272,6 +271,7 @@ export function DeckOverridesDialog({
         className="fixed inset-0 bg-black/50"
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="deck-overrides-title"

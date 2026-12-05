@@ -1,5 +1,6 @@
 import type { NoteFieldDefinition, NoteTypeKind, OrphanedCardImpactEntry } from "@openstudy/domain";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { Button } from "./button";
 import { AlertTriangleIcon } from "./icons";
 
@@ -212,19 +213,16 @@ export function BrowserChangeNoteTypeDialog({
     onPreview,
   ]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) {
-        event.preventDefault();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalFocusTrap({
+    open,
+    containerRef: dialogRef,
+    onClose: () => {
+      if (!busy) {
         onClose();
       }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, busy, onClose]);
+    },
+  });
 
   if (!open) {
     return null;
@@ -274,6 +272,7 @@ export function BrowserChangeNoteTypeDialog({
         className="fixed inset-0 bg-black/50 backdrop-blur-xs"
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="change-note-type-dialog-title"

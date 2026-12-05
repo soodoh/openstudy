@@ -7,6 +7,7 @@ import {
   wouldCreateDeckCycle,
 } from "@openstudy/domain";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { cn } from "../lib/utils";
 import { type AppShellLinkProps, defaultAppShellRenderLink } from "./app-shell";
 import { Button } from "./button";
@@ -14,6 +15,7 @@ import { DeckOverridesDialog } from "./deck-overrides-dialog";
 import type { DeckOverviewExamDeadlineStatus } from "./deck-overview-screen";
 import { ExamDeadlineDialog, type ExamDeadlineInheritedInfo } from "./exam-deadline-dialog";
 import {
+  BrowserIcon,
   CalendarIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -22,6 +24,7 @@ import {
   TrashIcon,
   XIcon,
 } from "./icons";
+import { type ShortcutBindingSpec, useShortcutBindings } from "./shortcut-provider";
 import {
   formatCountdownLabel,
   type UpcomingExamDeadlineItem,
@@ -125,6 +128,9 @@ export function DeckTree({
   renderLink = defaultAppShellRenderLink,
 }: DeckTreeProps) {
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [searchQuery, setSearchQuery] = useState("");
+  const [focusedDeckId, setFocusedDeckId] = useState<string | null>(null);
+  const [selectedDeckIds, setSelectedDeckIds] = useState<ReadonlySet<string>>(() => new Set());
   const [openMenuDeckId, setOpenMenuDeckId] = useState<string | null>(null);
   const [overridesDeckId, setOverridesDeckId] = useState<string | null>(null);
   const [examDeadlineDeckId, setExamDeadlineDeckId] = useState<string | null>(null);
@@ -135,10 +141,12 @@ export function DeckTree({
   const [submittingModal, setSubmittingModal] = useState(false);
 
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const modalDialogRef = useRef<HTMLDivElement | null>(null);
 
   const decksById = useMemo(() => new Map(decks.map((deck) => [deck.id, deck])), [decks]);
 
-  // Close open row actions menu on outside click or Escape
+  // Close open row actions menu on outside click (Escape is handled via central shortcut registry)
   useEffect(() => {
     if (!openMenuDeckId) {
       return;
@@ -148,37 +156,36 @@ export function DeckTree({
         setOpenMenuDeckId(null);
       }
     };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpenMenuDeckId(null);
-      }
-    };
     document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [openMenuDeckId]);
 
-  // Close modal on Escape
-  useEffect(() => {
-    if (modal.kind === "closed") {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !submittingModal) {
+  useModalFocusTrap({
+    open: modal.kind !== "closed",
+    containerRef: modalDialogRef,
+    onClose: () => {
+      if (!submittingModal) {
         setModal({ kind: "closed" });
         setModalError(null);
       }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [modal.kind, submittingModal]);
+    },
+  });
 
   const visibleDecks = useMemo(() => {
+    const trimmedFilter = searchQuery.trim().toLowerCase();
     const result: DeckTreeItem[] = [];
     for (const deck of decks) {
+      if (trimmedFilter.length > 0) {
+        if (
+          deck.name.toLowerCase().includes(trimmedFilter) ||
+          deck.path.toLowerCase().includes(trimmedFilter)
+        ) {
+          result.push(deck);
+        }
+        continue;
+      }
       let ancestorId = deck.parentDeckId;
       let hidden = false;
       const visited = new Set<string>([deck.id]);
@@ -198,7 +205,122 @@ export function DeckTree({
       }
     }
     return result;
-  }, [decks, collapsedIds, decksById]);
+  }, [decks, collapsedIds, decksById, searchQuery]);
+
+  // Keep focusedDeckId valid when visibleDecks change
+  useEffect(() => {
+    if (focusedDeckId && !visibleDecks.some((d) => d.id === focusedDeckId)) {
+      setFocusedDeckId(visibleDecks[0]?.id ?? null);
+    }
+  }, [focusedDeckId, visibleDecks]);
+
+  // Central Decks & Browser shortcuts: A, /, J/K/↑/↓, X, Enter, Escape
+  const deckShortcutBindings = useMemo<readonly ShortcutBindingSpec[]>(
+    () => [
+      {
+        id: "list.add_note",
+        handler: () => {
+          if (!onAddNote || busy) return false;
+          onAddNote(focusedDeckId ?? undefined);
+          return true;
+        },
+      },
+      {
+        id: "list.focus_search",
+        handler: () => {
+          if (!searchInputRef.current) return false;
+          searchInputRef.current.focus();
+          searchInputRef.current.select();
+          return true;
+        },
+      },
+      {
+        id: "list.move_down",
+        handler: () => {
+          if (visibleDecks.length === 0) return false;
+          setFocusedDeckId((curr) => {
+            if (!curr) return visibleDecks[0]?.id ?? null;
+            const idx = visibleDecks.findIndex((d) => d.id === curr);
+            return visibleDecks[Math.min(visibleDecks.length - 1, idx + 1)]?.id ?? null;
+          });
+          return true;
+        },
+      },
+      {
+        id: "list.move_up",
+        handler: () => {
+          if (visibleDecks.length === 0) return false;
+          setFocusedDeckId((curr) => {
+            if (!curr) return visibleDecks[visibleDecks.length - 1]?.id ?? null;
+            const idx = visibleDecks.findIndex((d) => d.id === curr);
+            return visibleDecks[Math.max(0, idx - 1)]?.id ?? null;
+          });
+          return true;
+        },
+      },
+      {
+        id: "list.toggle_select",
+        handler: () => {
+          const targetId = focusedDeckId ?? visibleDecks[0]?.id ?? null;
+          if (!targetId) return false;
+          setFocusedDeckId(targetId);
+          setSelectedDeckIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(targetId)) {
+              next.delete(targetId);
+            } else {
+              next.add(targetId);
+            }
+            return next;
+          });
+          return true;
+        },
+      },
+      {
+        id: "list.open",
+        handler: () => {
+          if (!focusedDeckId || !onSelectDeck) return false;
+          onSelectDeck(focusedDeckId);
+          return true;
+        },
+      },
+      {
+        id: "global.escape",
+        handler: () => {
+          if (openMenuDeckId) {
+            setOpenMenuDeckId(null);
+            return true;
+          }
+          if (document.activeElement === searchInputRef.current) {
+            searchInputRef.current?.blur();
+            return true;
+          }
+          if (selectedDeckIds.size > 0) {
+            setSelectedDeckIds(new Set());
+            return true;
+          }
+          if (searchQuery.length > 0) {
+            setSearchQuery("");
+            return true;
+          }
+          return false;
+        },
+        options: { priority: 40 },
+      },
+    ],
+    [
+      onAddNote,
+      busy,
+      focusedDeckId,
+      visibleDecks,
+      onSelectDeck,
+      openMenuDeckId,
+      selectedDeckIds.size,
+      searchQuery.length,
+    ],
+  );
+
+  useShortcutBindings(deckShortcutBindings, true);
 
   function toggleCollapsed(deckId: string) {
     setCollapsedIds((prev) => {
@@ -465,6 +587,47 @@ export function DeckTree({
         />
       ) : null}
 
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="relative flex min-w-0 flex-1 items-center sm:max-w-sm">
+          <BrowserIcon className="pointer-events-none absolute left-3 h-4 w-4 text-muted-foreground" />
+          <input
+            ref={searchInputRef}
+            type="search"
+            aria-label="Filter Decks"
+            data-testid="deck-search-input"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Filter Decks… (/)"
+            className="min-h-10 w-full rounded-lg border border-input bg-background py-1.5 pl-9 pr-9 text-sm text-foreground shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+          {searchQuery.length > 0 ? (
+            <button
+              type="button"
+              aria-label="Clear Deck filter"
+              onClick={() => setSearchQuery("")}
+              className="absolute right-1.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+            >
+              <XIcon className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+        </div>
+        {selectedDeckIds.size > 0 ? (
+          <div
+            data-testid="deck-selected-count"
+            className="flex items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-medium text-primary"
+          >
+            <span>{selectedDeckIds.size} selected</span>
+            <button
+              type="button"
+              onClick={() => setSelectedDeckIds(new Set())}
+              className="rounded px-1 underline hover:opacity-80"
+            >
+              Clear
+            </button>
+          </div>
+        ) : null}
+      </div>
+
       <div className="rounded-xl border border-border bg-card text-card-foreground shadow-xs">
         <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-border px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           <span>Deck</span>
@@ -482,7 +645,9 @@ export function DeckTree({
           {visibleDecks.map((deck) => {
             const isCollapsed = collapsedIds.has(deck.id);
             const isMenuOpen = openMenuDeckId === deck.id;
-            const indentPx = Math.min(deck.depth, 6) * 20;
+            const isFocused = focusedDeckId === deck.id;
+            const isSelected = selectedDeckIds.has(deck.id);
+            const indentPx = searchQuery.trim().length > 0 ? 0 : Math.min(deck.depth, 6) * 20;
 
             return (
               <li
@@ -490,7 +655,13 @@ export function DeckTree({
                 data-testid={`deck-row-${deck.id}`}
                 data-deck-path={deck.path}
                 data-deck-depth={deck.depth}
-                className="relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-4 py-1.5 transition-colors hover:bg-accent/40"
+                data-focused={isFocused ? "true" : "false"}
+                data-selected={isSelected ? "true" : "false"}
+                className={cn(
+                  "relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-4 py-1.5 transition-colors hover:bg-accent/40",
+                  isSelected && "bg-primary/10",
+                  isFocused && "ring-2 ring-inset ring-ring/70",
+                )}
               >
                 <div
                   className="flex min-w-0 items-center gap-1.5"
@@ -762,6 +933,7 @@ export function DeckTree({
             className="fixed inset-0 bg-black/50"
           />
           <div
+            ref={modalDialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="deck-modal-title"

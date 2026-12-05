@@ -1,5 +1,6 @@
 import type { ExamDeadline, StudyDay } from "@openstudy/domain";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { Button } from "./button";
 import { CalendarIcon, XIcon } from "./icons";
 
@@ -75,18 +76,16 @@ export function ExamDeadlineDialog({
     setErrorMessage(null);
   }, [open, deckId]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !submitting) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalFocusTrap({
+    open: open && Boolean(deck),
+    containerRef: dialogRef,
+    onClose: () => {
+      if (!submitting) {
         onClose();
       }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [open, submitting, onClose]);
+    },
+  });
 
   if (!open || !deck) {
     return null;
@@ -172,6 +171,7 @@ export function ExamDeadlineDialog({
         className="fixed inset-0 bg-black/50"
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="exam-deadline-dialog-title"

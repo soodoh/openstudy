@@ -280,6 +280,7 @@ export interface CollectionBrowserProps {
   readonly error?: string | null;
   readonly trashHref?: string;
   readonly onNavigateTrash?: () => void;
+  readonly onAddNote?: () => void;
   readonly onModeChange: (mode: BrowserMode) => void;
   readonly onQueryChange: (query: string) => void;
   readonly onSortChange: (

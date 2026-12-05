@@ -24,6 +24,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { matchShortcutById } from "../lib/shortcuts";
 import { cn } from "../lib/utils";
 import { AudioPlayerDock, type AudioPlayerDockHandle } from "./audio-player-dock";
 import { Button } from "./button";
@@ -581,7 +582,7 @@ export function NoteEditor({
   }
 
   function handleTagKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    if (matchShortcutById(event, "editor.save")) {
       event.preventDefault();
       event.stopPropagation();
       void executeSubmit(false);
@@ -730,12 +731,7 @@ export function NoteEditor({
     if (event.defaultPrevented) {
       return;
     }
-    if (
-      (event.metaKey || event.ctrlKey) &&
-      !event.shiftKey &&
-      !event.altKey &&
-      event.key === "Enter"
-    ) {
+    if (matchShortcutById(event, "editor.save")) {
       event.preventDefault();
       void executeSubmit(false);
     }

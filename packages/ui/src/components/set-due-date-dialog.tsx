@@ -1,5 +1,6 @@
 import { parseSetDueDateSpec, type StudyDay } from "@openstudy/domain";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { Button } from "./button";
 
 export interface SetDueDateDialogSubmitPayload {
@@ -41,6 +42,7 @@ export function SetDueDateDialog({
 }: SetDueDateDialogProps) {
   const [specInput, setSpecInput] = useState("0");
   const [alignIntervalCheckbox, setAlignIntervalCheckbox] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -49,19 +51,15 @@ export function SetDueDateDialog({
     }
   }, [open]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) {
-        event.preventDefault();
+  useModalFocusTrap({
+    open,
+    containerRef: dialogRef,
+    onClose: () => {
+      if (!busy) {
         onClose();
       }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, busy, onClose]);
+    },
+  });
 
   const parsed = useMemo(() => parseSetDueDateSpec(specInput), [specInput]);
   const effectiveUpdateInterval = parsed.ok
@@ -94,6 +92,7 @@ export function SetDueDateDialog({
         className="fixed inset-0 bg-black/50 backdrop-blur-xs"
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="set-due-date-dialog-title"

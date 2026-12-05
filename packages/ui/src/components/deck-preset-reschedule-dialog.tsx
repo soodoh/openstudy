@@ -1,5 +1,6 @@
 import type { RescheduleMode, StudyDay } from "@openstudy/domain";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { Button } from "./button";
 import { XIcon } from "./icons";
 
@@ -106,18 +107,16 @@ export function DeckPresetRescheduleDialog({
     };
   }, [open, presetId, mode, onPreview]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !applying) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalFocusTrap({
+    open,
+    containerRef: dialogRef,
+    onClose: () => {
+      if (!applying) {
         onClose();
       }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [open, applying, onClose]);
+    },
+  });
 
   if (!open) {
     return null;
@@ -148,6 +147,7 @@ export function DeckPresetRescheduleDialog({
         className="fixed inset-0 bg-black/50"
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="reschedule-dialog-title"

@@ -1,5 +1,6 @@
 import type { CardTrashReason } from "@openstudy/domain";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 import { AlertTriangleIcon, TrashIcon, UndoIcon, XIcon } from "./icons";
@@ -248,18 +249,17 @@ export function TrashManager({
     });
   }, [items]);
 
-  // Close dialogs on Escape
-  useEffect(() => {
-    if (dialog.kind === "closed") return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !submittingDialog) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalFocusTrap({
+    open: dialog.kind !== "closed",
+    containerRef: dialogRef,
+    onClose: () => {
+      if (!submittingDialog) {
         setDialog({ kind: "closed" });
         setDialogError(null);
       }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [dialog.kind, submittingDialog]);
+    },
+  });
 
   const tabCounts = useMemo(() => {
     let notesCount = 0;
@@ -726,6 +726,7 @@ export function TrashManager({
             className="fixed inset-0 bg-black/50"
           />
           <div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="trash-dialog-title"

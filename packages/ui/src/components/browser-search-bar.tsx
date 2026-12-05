@@ -3,7 +3,7 @@ import {
   type SearchDiagnostic,
   type SearchFilterChip,
 } from "@openstudy/domain";
-import { useMemo } from "react";
+import { type RefObject, useMemo } from "react";
 import { cn } from "../lib/utils";
 import { AlertTriangleIcon, BrowserIcon, XIcon } from "./icons";
 
@@ -11,6 +11,7 @@ export interface BrowserSearchBarProps {
   readonly query: string;
   readonly chips: readonly SearchFilterChip[];
   readonly diagnostics: readonly SearchDiagnostic[];
+  readonly inputRef?: RefObject<HTMLInputElement | null>;
   readonly onQueryChange: (nextQuery: string) => void;
 }
 
@@ -68,6 +69,7 @@ export function BrowserSearchBar({
   query,
   chips,
   diagnostics,
+  inputRef,
   onQueryChange,
 }: BrowserSearchBarProps) {
   const hasErrors = diagnostics.length > 0;
@@ -82,6 +84,7 @@ export function BrowserSearchBar({
       <div className="relative flex items-center">
         <BrowserIcon className="pointer-events-none absolute left-3 h-4 w-4 text-muted-foreground" />
         <input
+          ref={inputRef}
           type="search"
           aria-label="Search Collection"
           aria-invalid={hasErrors ? "true" : "false"}

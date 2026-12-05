@@ -106,6 +106,8 @@ export {
   type CardStageBlockedLinkEvent,
   type CardStageExternalLinkEvent,
   type CardStageHandle,
+  type CardStageHintRevealedEvent,
+  type CardStageMediaErrorEvent,
   type CardStageProps,
   type CardStageShortcutEvent,
   type CardStageSide,
@@ -115,6 +117,12 @@ export {
   type CleanupSettingsCardProps,
 } from "./components/cleanup-settings-card";
 export { CollectionBrowser } from "./components/collection-browser";
+export {
+  CommandPalette,
+  type CommandPaletteDeckTarget,
+  type CommandPaletteFilteredDeckTarget,
+  type CommandPaletteProps,
+} from "./components/command-palette";
 export {
   DeckOverridesDialog,
   type DeckOverridesDialogProps,
@@ -196,6 +204,20 @@ export {
   type SetDueDateDialogSubmitPayload,
 } from "./components/set-due-date-dialog";
 export {
+  ShortcutCheatSheetDialog,
+  type ShortcutCheatSheetDialogProps,
+  ShortcutKeycaps,
+} from "./components/shortcut-cheat-sheet-dialog";
+export {
+  type ShortcutBindingSpec,
+  type ShortcutRegistryContextValue,
+  ShortcutRegistryProvider,
+  type ShortcutRegistryProviderProps,
+  useMacPlatform,
+  useOptionalShortcutRegistry,
+  useShortcutBindings,
+} from "./components/shortcut-provider";
+export {
   type NoteComposerDeckOption,
   type NoteComposerDuplicateResult,
   type NoteComposerSubmitPayload,
@@ -260,6 +282,14 @@ export {
   validateExternalHref,
 } from "./lib/card-sandbox";
 export {
+  COMMAND_PALETTE_GROUPS,
+  type CommandPaletteGroup,
+  type CommandPaletteGroupMeta,
+  type CommandPaletteItem,
+  filterCommandPaletteItems,
+  scoreFuzzyMatch,
+} from "./lib/command-palette";
+export {
   classifyEasyDayWeight,
   didEasyDaysChange,
   didFsrsWeightsChange,
@@ -274,6 +304,11 @@ export {
   WEEKDAY_ORDER,
   weightFromEasyDayMode,
 } from "./lib/deck-preset-helpers";
+export {
+  getFocusableElements,
+  type UseModalFocusTrapOptions,
+  useModalFocusTrap,
+} from "./lib/focus-trap";
 export {
   createEllipseFromDrag,
   createHistory,
@@ -317,6 +352,36 @@ export {
   type UploadableMediaCategory,
   wrapTextInCloze,
 } from "./lib/note-editor-helpers";
+export {
+  type CreateShortcutManagerOptions,
+  createShortcutManager,
+  detectMacPlatform,
+  formatPrimaryShortcutLabel,
+  formatShortcutBinding,
+  formatShortcutComboTokens,
+  formatShortcutLabel,
+  getShortcutDefinition,
+  getShortcutDefinitionsByScope,
+  isEditableTarget,
+  isInteractiveControlTarget,
+  matchShortcutById,
+  matchShortcutCombo,
+  type NavigatorPlatformLike,
+  SHORTCUT_DEFINITIONS,
+  SHORTCUT_SCOPES,
+  type ShortcutBinding,
+  type ShortcutDefinition,
+  type ShortcutDispatchContext,
+  type ShortcutDispatchResult,
+  type ShortcutHandler,
+  type ShortcutId,
+  type ShortcutKeyCombo,
+  type ShortcutKeyEventLike,
+  type ShortcutManager,
+  type ShortcutRegistrationOptions,
+  type ShortcutScope,
+  type ShortcutScopeMeta,
+} from "./lib/shortcuts";
 export {
   cancelSpeechSynthesis,
   createSpeechUtterance,

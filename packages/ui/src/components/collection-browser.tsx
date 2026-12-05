@@ -7,7 +7,7 @@ import {
   DEFAULT_BROWSER_CARD_VISIBLE_COLUMNS,
   DEFAULT_BROWSER_NOTE_VISIBLE_COLUMNS,
 } from "@openstudy/domain";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/utils";
 import { BrowserBulkActionBar } from "./browser-bulk-action-bar";
 import { BrowserChangeNoteTypeDialog } from "./browser-change-note-type-dialog";
@@ -24,6 +24,7 @@ import type {
 } from "./browser-types";
 import { ResetCardsDialog } from "./reset-cards-dialog";
 import { SetDueDateDialog } from "./set-due-date-dialog";
+import { type ShortcutBindingSpec, useShortcutBindings } from "./shortcut-provider";
 
 type ActiveBulkDialog =
   | null
@@ -59,6 +60,7 @@ export function CollectionBrowser({
   error = null,
   trashHref = "/app/trash",
   onNavigateTrash,
+  onAddNote,
   onModeChange,
   onQueryChange,
   onSortChange,
@@ -79,6 +81,8 @@ export function CollectionBrowser({
   const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(() => new Set());
   const [activeSelection, setActiveSelection] = useState<BrowserInspectorSelection | null>(null);
   const [activeItemId, setActiveItemId] = useState<string | null>(null);
+  const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkDialog, setBulkDialog] = useState<ActiveBulkDialog>(null);
@@ -119,6 +123,7 @@ export function CollectionBrowser({
       }
       setSelectedRowIds(new Set());
       setActiveItemId(null);
+      setFocusedRowId(null);
       setBulkDialog(null);
       onModeChange(nextMode);
     },
@@ -149,6 +154,7 @@ export function CollectionBrowser({
 
   const handleActivateCard = useCallback((card: BrowserCardRowItem) => {
     setActiveItemId(card.cardId);
+    setFocusedRowId(card.cardId);
     setActiveSelection({ noteId: card.noteId, cardId: card.cardId });
     setInspectorVisible(true);
     setMobileInspectorOpen(true);
@@ -156,10 +162,136 @@ export function CollectionBrowser({
 
   const handleActivateNote = useCallback((note: BrowserNoteRowItem) => {
     setActiveItemId(note.noteId);
+    setFocusedRowId(note.noteId);
     setActiveSelection({ noteId: note.noteId, cardId: note.primaryCardId });
     setInspectorVisible(true);
     setMobileInspectorOpen(true);
   }, []);
+
+  const orderedRowIds = useMemo(
+    () => (mode === "cards" ? cards.map((c) => c.cardId) : notes.map((n) => n.noteId)),
+    [mode, cards, notes],
+  );
+
+  // Keep focusedRowId valid when rows change
+  useEffect(() => {
+    if (focusedRowId && !orderedRowIds.includes(focusedRowId)) {
+      setFocusedRowId(orderedRowIds[0] ?? null);
+    }
+  }, [focusedRowId, orderedRowIds]);
+
+  // Central Decks & Browser shortcuts: A, /, J/K/↑/↓, X, Enter, Escape
+  const browserShortcutBindings = useMemo<readonly ShortcutBindingSpec[]>(
+    () => [
+      {
+        id: "list.add_note",
+        handler: () => {
+          if (!onAddNote) return false;
+          onAddNote();
+          return true;
+        },
+      },
+      {
+        id: "list.focus_search",
+        handler: () => {
+          if (!searchInputRef.current) return false;
+          searchInputRef.current.focus();
+          searchInputRef.current.select();
+          return true;
+        },
+      },
+      {
+        id: "list.move_down",
+        handler: () => {
+          if (orderedRowIds.length === 0) return false;
+          setFocusedRowId((curr) => {
+            if (!curr) return orderedRowIds[0] ?? null;
+            const idx = orderedRowIds.indexOf(curr);
+            return orderedRowIds[Math.min(orderedRowIds.length - 1, idx + 1)] ?? null;
+          });
+          return true;
+        },
+      },
+      {
+        id: "list.move_up",
+        handler: () => {
+          if (orderedRowIds.length === 0) return false;
+          setFocusedRowId((curr) => {
+            if (!curr) return orderedRowIds[orderedRowIds.length - 1] ?? null;
+            const idx = orderedRowIds.indexOf(curr);
+            return orderedRowIds[Math.max(0, idx - 1)] ?? null;
+          });
+          return true;
+        },
+      },
+      {
+        id: "list.toggle_select",
+        handler: () => {
+          const targetId = focusedRowId ?? orderedRowIds[0] ?? null;
+          if (!targetId) return false;
+          setFocusedRowId(targetId);
+          handleToggleRowSelection(targetId);
+          return true;
+        },
+      },
+      {
+        id: "list.open",
+        handler: () => {
+          if (!focusedRowId) return false;
+          if (mode === "cards") {
+            const targetCard = cards.find((c) => c.cardId === focusedRowId);
+            if (!targetCard) return false;
+            handleActivateCard(targetCard);
+            return true;
+          }
+          const targetNote = notes.find((n) => n.noteId === focusedRowId);
+          if (!targetNote) return false;
+          handleActivateNote(targetNote);
+          return true;
+        },
+      },
+      {
+        id: "global.escape",
+        handler: () => {
+          if (document.activeElement === searchInputRef.current) {
+            searchInputRef.current?.blur();
+            return true;
+          }
+          const isMobileViewport = typeof window !== "undefined" && window.innerWidth < 1024;
+          if (isMobileViewport && mobileSidebarOpen) {
+            setMobileSidebarOpen(false);
+            return true;
+          }
+          if (isMobileViewport && mobileInspectorOpen) {
+            setMobileInspectorOpen(false);
+            return true;
+          }
+          if (selectedRowIds.size > 0) {
+            setSelectedRowIds(new Set());
+            return true;
+          }
+          return false;
+        },
+        options: { priority: 40 },
+      },
+    ],
+    [
+      onAddNote,
+      orderedRowIds,
+      focusedRowId,
+      handleToggleRowSelection,
+      mode,
+      cards,
+      notes,
+      handleActivateCard,
+      handleActivateNote,
+      mobileSidebarOpen,
+      mobileInspectorOpen,
+      selectedRowIds.size,
+    ],
+  );
+
+  useShortcutBindings(browserShortcutBindings, true);
 
   const handleToggleCardColumn = useCallback(
     (column: BrowserCardColumnKey) => {
@@ -347,6 +479,7 @@ export function CollectionBrowser({
       sortDirection={sortDirection}
       selectedRowIds={selectedRowIds}
       activeItemId={activeItemId}
+      focusedRowId={focusedRowId}
       mobileSelectMode={mobileSelectMode}
       onToggleMobileSelectMode={
         bulkActions
@@ -448,6 +581,7 @@ export function CollectionBrowser({
               query={query}
               chips={chips}
               diagnostics={diagnostics}
+              inputRef={searchInputRef}
               onQueryChange={onQueryChange}
             />
 

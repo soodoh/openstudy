@@ -377,3 +377,20 @@ export function ListOrderedIcon(props: IconProps) {
     </BaseIcon>
   );
 }
+
+export function KeyboardIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="M6 8h.01" />
+      <path d="M10 8h.01" />
+      <path d="M14 8h.01" />
+      <path d="M18 8h.01" />
+      <path d="M6 12h.01" />
+      <path d="M10 12h.01" />
+      <path d="M14 12h.01" />
+      <path d="M18 12h.01" />
+      <path d="M7 16h10" />
+    </BaseIcon>
+  );
+}
