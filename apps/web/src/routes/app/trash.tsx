@@ -6,9 +6,10 @@ import {
   type TrashManagerOrphanedCardItem,
   type TrashPurgePayload,
   type TrashRestorePayload,
+  useModalFocusTrap,
 } from "@openstudy/ui";
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCollection } from "../../components/collection-context";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import {
@@ -67,21 +68,14 @@ function TrashPage() {
   const currentTrashRevision = Math.max(trash.revision, overview?.collection.revision ?? 0);
 
   // Escape closes Edit Note dialog unless an Orphaned Card confirmation alertdialog is open
-  useEffect(() => {
-    if (!editModal) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        if (document.querySelector('[role="alertdialog"]')) {
-          return;
-        }
-        setEditModal(null);
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [editModal]);
+  const editModalRef = useRef<HTMLDivElement | null>(null);
+
+  useModalFocusTrap({
+    open: Boolean(editModal),
+    containerRef: editModalRef,
+    onClose: () => setEditModal(null),
+    yieldToAlertDialog: true,
+  });
 
   const handleRestoreItems = useCallback(
     async (payload: TrashRestorePayload) => {
@@ -282,6 +276,7 @@ function TrashPage() {
             className="fixed inset-0 bg-black/50"
           />
           <div
+            ref={editModalRef}
             role="dialog"
             aria-modal="true"
             aria-label="Edit Note to Restore Orphaned Card"

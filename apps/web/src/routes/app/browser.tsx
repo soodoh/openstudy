@@ -62,7 +62,7 @@ export const Route = createFileRoute("/app/browser")({
 function BrowserPage() {
   const loaderData = Route.useLoaderData();
   const navigate = useNavigate();
-  const { overview, setOverview } = useCollection();
+  const { overview, setOverview, openAddNote } = useCollection();
 
   const [browserData, setBrowserData] = useState<CollectionBrowserData>(loaderData.browser);
   const [mode, setMode] = useState<BrowserMode>(loaderData.browser.mode);
@@ -546,6 +546,7 @@ function BrowserPage() {
         error={error}
         trashHref="/app/trash"
         onNavigateTrash={() => void navigate({ to: "/app/trash" })}
+        onAddNote={() => openAddNote()}
         onModeChange={handleModeChange}
         onQueryChange={setQuery}
         onSortChange={handleSortChange}

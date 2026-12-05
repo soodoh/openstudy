@@ -114,8 +114,14 @@ export const Route = createFileRoute("/app/study")({
 function ActiveStudyPage() {
   const { userId, initialSession, notFoundError } = Route.useLoaderData();
   const navigate = useNavigate();
-  const { overview, setOverview, refreshOverview, openAddNote, setDistractionFree } =
-    useCollection();
+  const {
+    overview,
+    setOverview,
+    refreshOverview,
+    openAddNote,
+    setDistractionFree,
+    setContextualPaletteActions,
+  } = useCollection();
 
   const [session, setSession] = useState<StudySessionData | null>(initialSession);
   const [reveal, setReveal] = useState<RevealStudyCardData | null>(null);
@@ -224,11 +230,16 @@ function ActiveStudyPage() {
 
         setReveal(body.reveal);
         if (body.reveal.gradingResult) {
-          setLiveAnnouncement(
-            body.reveal.gradingResult.passed
-              ? "Answer submitted: exact match."
-              : "Answer submitted: differences highlighted.",
-          );
+          const grading = body.reveal.gradingResult;
+          if (grading.passed) {
+            setLiveAnnouncement("Answer revealed. Type-in exact match.");
+          } else {
+            const submitted = grading.submitted.trim() || "(empty)";
+            const expected = grading.expected.trim();
+            setLiveAnnouncement(
+              `Answer revealed. Type-in mismatch: typed "${submitted}", expected "${expected}".`,
+            );
+          }
         } else {
           setLiveAnnouncement("Answer revealed.");
         }
@@ -281,11 +292,16 @@ function ActiveStudyPage() {
         }
 
         const rateData = body.rate;
+        const intervalLabel = reveal?.ratingPreviews[input.rating]?.label;
         pushUndoEntry(rateData.undoEntry);
         setSession(rateData.nextSession);
         setReveal(null);
         lastSubmittedAnswerRef.current = undefined;
-        setLiveAnnouncement(`Rated ${RATING_LABELS[input.rating]}.`);
+        setLiveAnnouncement(
+          intervalLabel
+            ? `Rated ${RATING_LABELS[input.rating]}. Next interval: ${intervalLabel}.`
+            : `Rated ${RATING_LABELS[input.rating]}.`,
+        );
 
         if (rateData.leechTriggered) {
           setToast({
@@ -318,7 +334,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, pushUndoEntry],
+    [session, pushUndoEntry, reveal],
   );
 
   const handleCardAction = useCallback(
@@ -1101,6 +1117,14 @@ function ActiveStudyPage() {
         onEditNote={handleOpenEditNote}
         onDismissToast={() => setToast(null)}
         onAddNote={() => openAddNote({ deckId: session.deckId })}
+        onMediaError={() => {
+          setToast({
+            id: `media-err-${Date.now()}`,
+            message: "A media asset on this Card failed to load.",
+            tone: "error",
+          });
+        }}
+        onRegisterContextualActions={setContextualPaletteActions}
       />
 
       <EditNoteDrawer open={editNoteOpen} onClose={() => setEditNoteOpen(false)}>
