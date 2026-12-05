@@ -1,4 +1,6 @@
+import { normalizeCollectionUiPreferences } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
+import { parseJsonSafe } from "../row-mappers";
 import { collections, deckPresets, decks } from "../schema";
 import { CommandExecutionError, type CommandHandlerMap } from "./shared";
 
@@ -16,6 +18,7 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
       unusedMediaCleanupEnabled?: boolean;
       unusedMediaCleanupHour?: number;
       unusedMediaGraceHours?: number;
+      uiPreferencesJson?: string;
       updatedAt: number;
     } = {
       updatedAt: now,
@@ -37,6 +40,26 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
     }
     if (payload.unusedMediaGraceHours !== undefined) {
       updates.unusedMediaGraceHours = payload.unusedMediaGraceHours;
+    }
+    if (payload.uiPreferences !== undefined) {
+      const currentRow = connection.db
+        .select({ uiPreferencesJson: collections.uiPreferencesJson })
+        .from(collections)
+        .where(eq(collections.id, collectionId))
+        .get();
+      const rawCurrent = parseJsonSafe<Record<string, unknown>>(
+        currentRow?.uiPreferencesJson ?? "{}",
+        {},
+      );
+      const currentNormalized = normalizeCollectionUiPreferences(rawCurrent);
+      const merged = {
+        ...rawCurrent,
+        browser: {
+          ...currentNormalized.browser,
+          ...(payload.uiPreferences.browser ?? {}),
+        },
+      };
+      updates.uiPreferencesJson = JSON.stringify(merged);
     }
     connection.db.update(collections).set(updates).where(eq(collections.id, collectionId)).run();
     return [collectionId];

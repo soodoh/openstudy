@@ -940,4 +940,81 @@ describe("@openstudy/db idempotent domain command seam", () => {
       conn.close();
     }
   });
+
+  test("persists and merges Collection uiPreferences (Browser column visibility & sort order) across updates", () => {
+    const conn = openDatabase({ dataDir: createTempDir() });
+    try {
+      migrateDatabase(conn);
+      const seed = setupSeededUser(conn, "usr-ui-prefs", "ui@example.com");
+
+      const firstUpdate = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-ui-1",
+        collectionId: seed.collectionId,
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            uiPreferences: {
+              browser: {
+                cardsVisibleColumns: ["sortField", "homeDeck", "difficulty", "reps"],
+                cardsSortBy: "difficulty",
+                cardsSortDirection: "desc",
+              },
+            },
+          },
+        },
+      });
+      expect(firstUpdate.ok).toBe(true);
+
+      // Partial second update preserves first update's fields while updating notes sort
+      const secondUpdate = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-ui-2",
+        collectionId: seed.collectionId,
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            uiPreferences: {
+              browser: {
+                notesSortBy: "createdAt",
+                notesSortDirection: "asc",
+                inspectorPosition: "bottom",
+              },
+            },
+          },
+        },
+      });
+      expect(secondUpdate.ok).toBe(true);
+
+      const colRow = conn.db
+        .select()
+        .from(collections)
+        .where(eq(collections.id, seed.collectionId))
+        .get();
+      expect(colRow).toBeDefined();
+      const parsed = JSON.parse(colRow?.uiPreferencesJson ?? "{}") as {
+        browser: {
+          cardsVisibleColumns: string[];
+          cardsSortBy: string;
+          cardsSortDirection: string;
+          notesSortBy: string;
+          notesSortDirection: string;
+          inspectorPosition: string;
+        };
+      };
+      expect(parsed.browser.cardsVisibleColumns).toEqual([
+        "sortField",
+        "homeDeck",
+        "difficulty",
+        "reps",
+      ]);
+      expect(parsed.browser.cardsSortBy).toBe("difficulty");
+      expect(parsed.browser.cardsSortDirection).toBe("desc");
+      expect(parsed.browser.notesSortBy).toBe("createdAt");
+      expect(parsed.browser.notesSortDirection).toBe("asc");
+      expect(parsed.browser.inspectorPosition).toBe("bottom");
+    } finally {
+      conn.close();
+    }
+  });
 });

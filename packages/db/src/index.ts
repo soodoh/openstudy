@@ -1,4 +1,17 @@
 export {
+  type BrowserCardRow,
+  type BrowserDeckFacet,
+  type BrowserNoteRow,
+  type BrowserNoteTypeFacet,
+  type BrowserSidebarFacets,
+  type BrowserTagFacetNode,
+  type CollectionBrowserQueryResult,
+  evaluateCollectionSearchCardIds,
+  type QueryCollectionBrowserOptions,
+  queryCollectionBrowser,
+  type SearchCardIdsEvaluationResult,
+} from "./browser-queries";
+export {
   DEFAULT_ABANDONED_TEMP_MAX_AGE_MS,
   runScheduledTrashAutoPurge,
   runScheduledUnusedMediaCleanup,

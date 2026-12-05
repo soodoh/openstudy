@@ -16,6 +16,7 @@ import {
   type NoteFieldDefinition,
   type NoteType,
   type NoteTypeKind,
+  normalizeCollectionUiPreferences,
   type Review,
   type ReviewKind,
   type ReviewRating,
@@ -51,6 +52,9 @@ export function mapCollectionRow(row: typeof collections.$inferSelect): Collecti
     unusedMediaCleanupEnabled: row.unusedMediaCleanupEnabled,
     unusedMediaCleanupHour: row.unusedMediaCleanupHour,
     unusedMediaGraceHours: row.unusedMediaGraceHours,
+    uiPreferences: normalizeCollectionUiPreferences(
+      parseJsonSafe<unknown>(row.uiPreferencesJson, {}),
+    ),
     revision: row.revision,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
