@@ -1,3 +1,4 @@
+import type { AnkiSourceReviewEvidence, NativeReviewTransition } from "@openstudy/anki-interop";
 import { relations, sql } from "drizzle-orm";
 import {
   check,
@@ -12,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 8;
+export const SUPPORTED_SCHEMA_VERSION = 13;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -487,6 +488,8 @@ export const reviews = sqliteTable(
       .references(() => collections.id, { onDelete: "cascade" }),
     cardId: text("card_id"),
     attemptId: text("attempt_id"),
+    detachedCardId: text("detached_card_id"),
+    detachedNoteId: text("detached_note_id"),
     reviewedAt: integer("reviewed_at").notNull(),
     studyDay: text("study_day").notNull(),
     kind: text("kind", {
@@ -500,9 +503,13 @@ export const reviews = sqliteTable(
     scheduledDaysBefore: real("scheduled_days_before"),
     elapsedDays: real("elapsed_days"),
     undoneAt: integer("undone_at"),
-    stateBeforeJson: text("state_before_json").notNull(),
+    stateBeforeJson: text("state_before_json"),
+    nativeTransition: text("native_transition_json", {
+      mode: "json",
+    }).$type<NativeReviewTransition>(),
   },
   (table) => [
+    unique("reviews_collection_id_id_uniq").on(table.collectionId, table.id),
     foreignKey({
       name: "reviews_same_collection_card_fk",
       columns: [table.collectionId, table.cardId],
@@ -597,6 +604,161 @@ export const accountRelations = relations(account, ({ one }) => ({
   }),
 }));
 
+export const ankiImportSessions = sqliteTable(
+  "anki_import_sessions",
+  {
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    id: text("id").notNull(),
+    revision: integer("revision").notNull(),
+    studyDay: text("study_day").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+    planJson: text("plan_json").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.collectionId, table.id] }),
+    index("anki_import_sessions_expiry_idx").on(table.expiresAt),
+  ],
+);
+
+export const ankiNoteProvenance = sqliteTable(
+  "anki_note_provenance",
+  {
+    collectionId: text("collection_id").notNull(),
+    guid: text("guid").notNull(),
+    noteId: text("note_id").notNull(),
+    fieldHashesJson: text("field_hashes_json").notNull(),
+    observedCardGenerationKeysJson: text("observed_card_generation_keys_json")
+      .notNull()
+      .default("[]"),
+    cardGenerationObservationsComplete: integer("card_generation_observations_complete", {
+      mode: "boolean",
+    })
+      .notNull()
+      .default(false),
+  },
+  (table) => [
+    primaryKey({ columns: [table.collectionId, table.guid] }),
+    unique("anki_note_provenance_target_uniq").on(table.collectionId, table.noteId),
+    foreignKey({
+      columns: [table.collectionId, table.noteId],
+      foreignColumns: [notes.collectionId, notes.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const ankiCardProvenance = sqliteTable(
+  "anki_card_provenance",
+  {
+    collectionId: text("collection_id").notNull(),
+    guid: text("guid").notNull(),
+    generationKey: text("generation_key").notNull(),
+    cardId: text("card_id").notNull(),
+    sourceCardId: text("source_card_id").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.collectionId, table.guid, table.generationKey] }),
+    unique("anki_card_provenance_target_uniq").on(table.collectionId, table.cardId),
+    foreignKey({
+      columns: [table.collectionId, table.guid],
+      foreignColumns: [ankiNoteProvenance.collectionId, ankiNoteProvenance.guid],
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.collectionId, table.cardId],
+      foreignColumns: [cards.collectionId, cards.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const ankiImportBaselines = sqliteTable(
+  "anki_import_baselines",
+  {
+    collectionId: text("collection_id").notNull(),
+    cardId: text("card_id").notNull(),
+    schedulingHash: text("scheduling_hash").notNull(),
+    reviewHistoryHash: text("review_history_hash").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.collectionId, table.cardId] }),
+    foreignKey({
+      columns: [table.collectionId, table.cardId],
+      foreignColumns: [ankiCardProvenance.collectionId, ankiCardProvenance.cardId],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const ankiNoteTypeProvenance = sqliteTable(
+  "anki_note_type_provenance",
+  {
+    collectionId: text("collection_id").notNull(),
+    noteTypeId: text("note_type_id").notNull(),
+    sourceKey: text("source_key").notNull(),
+    schemaJson: text("schema_json").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.collectionId, table.noteTypeId] }),
+    index("anki_note_type_provenance_source_idx").on(table.collectionId, table.sourceKey),
+    foreignKey({
+      columns: [table.collectionId, table.noteTypeId],
+      foreignColumns: [noteTypes.collectionId, noteTypes.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const ankiDeckProvenance = sqliteTable(
+  "anki_deck_provenance",
+  {
+    collectionId: text("collection_id").notNull(),
+    sourceKey: text("source_key").notNull(),
+    deckId: text("deck_id").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.collectionId, table.sourceKey] }),
+    index("anki_deck_provenance_target_idx").on(table.collectionId, table.deckId),
+    foreignKey({
+      columns: [table.collectionId, table.deckId],
+      foreignColumns: [decks.collectionId, decks.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const ankiPresetProvenance = sqliteTable(
+  "anki_preset_provenance",
+  {
+    collectionId: text("collection_id").notNull(),
+    sourceKey: text("source_key").notNull(),
+    presetId: text("preset_id").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.collectionId, table.sourceKey] }),
+    index("anki_preset_provenance_target_idx").on(table.collectionId, table.presetId),
+    foreignKey({
+      columns: [table.collectionId, table.presetId],
+      foreignColumns: [deckPresets.collectionId, deckPresets.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const ankiReviewProvenance = sqliteTable(
+  "anki_review_provenance",
+  {
+    collectionId: text("collection_id").notNull(),
+    sourceKey: text("source_key").notNull(),
+    reviewId: text("review_id").notNull(),
+    eventHash: text("event_hash"),
+    eventEvidence: text("event_evidence_json", { mode: "json" }).$type<AnkiSourceReviewEvidence>(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.collectionId, table.sourceKey] }),
+    index("anki_review_provenance_target_idx").on(table.collectionId, table.reviewId),
+    foreignKey({
+      columns: [table.collectionId, table.reviewId],
+      foreignColumns: [reviews.collectionId, reviews.id],
+    }).onDelete("cascade"),
+  ],
+);
+
 export const schema = {
   instanceMetadata,
   user,
@@ -618,6 +780,14 @@ export const schema = {
   reviews,
   commandReceipts,
   mediaAssets,
+  ankiImportSessions,
+  ankiNoteProvenance,
+  ankiCardProvenance,
+  ankiImportBaselines,
+  ankiNoteTypeProvenance,
+  ankiDeckProvenance,
+  ankiPresetProvenance,
+  ankiReviewProvenance,
   userRelations,
   sessionRelations,
   accountRelations,

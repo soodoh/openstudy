@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { NativeReviewTransition } from "@openstudy/anki-interop";
 import {
   type DomainCommand,
   type DomainCommandErrorCode,
@@ -15,6 +16,7 @@ export interface CommandExecutionContext {
   readonly connection: OpenStudyDatabase;
   readonly collectionId: string;
   readonly now: number;
+  readonly importNoteCardsOnly?: boolean;
 }
 
 export type CommandPayloadHandler<K extends DomainCommand["type"]> = (
@@ -36,6 +38,18 @@ export class CommandExecutionError extends Error {
     this.code = code;
     this.impact = impact;
   }
+}
+
+export function captureReviewTransition(
+  action: "rate" | "set_due" | "reschedule",
+  { state, dueAt, scheduledDays, difficulty, filteredCramDueAt }: SchedulingState,
+  filtered = false,
+): NativeReviewTransition {
+  return {
+    action,
+    after: { state, dueAt, scheduledDays, difficulty, filteredCramDueAt },
+    filtered,
+  };
 }
 
 export function collectDeckSubtreeIds(
@@ -147,7 +161,9 @@ export function resolveSortFieldNormalized(
   return normalizeSortField(rawValue);
 }
 
-export function nextNewCardPosition(ctx: CommandExecutionContext): number {
+export function nextNewCardPosition(
+  ctx: Pick<CommandExecutionContext, "connection" | "collectionId">,
+): number {
   const { connection, collectionId } = ctx;
   const row = connection.db
     .select({ maxPos: sql<number | null>`max(${cards.newPosition})` })

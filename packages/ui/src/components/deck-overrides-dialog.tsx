@@ -1,4 +1,9 @@
-import type { DeckOverrides, DeckPreset, StudyDay } from "@openstudy/domain";
+import {
+  activeDeckTodayLimits,
+  type DeckOverrides,
+  type DeckPreset,
+  type StudyDay,
+} from "@openstudy/domain";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useModalFocusTrap } from "../lib/focus-trap";
 import { Button } from "./button";
@@ -53,38 +58,18 @@ function deriveInitialOverridesState(
     };
   }
   const overrides = deck.overrides ?? {};
-  const limits = overrides.dailyLimits;
-  let limitScope: DailyLimitScope = "none";
-  let newPerDayInput = "";
-  let reviewsPerDayInput = "";
-
-  if (
-    limits &&
-    ((limits.newPerDay !== undefined && limits.newPerDay !== null) ||
-      (limits.reviewsPerDay !== undefined && limits.reviewsPerDay !== null))
-  ) {
-    if (limits.studyDay) {
-      if (limits.studyDay === currentStudyDay) {
-        limitScope = "today";
-        newPerDayInput =
-          limits.newPerDay !== undefined && limits.newPerDay !== null
-            ? String(limits.newPerDay)
-            : "";
-        reviewsPerDayInput =
-          limits.reviewsPerDay !== undefined && limits.reviewsPerDay !== null
-            ? String(limits.reviewsPerDay)
-            : "";
-      }
-    } else {
-      limitScope = "permanent";
-      newPerDayInput =
-        limits.newPerDay !== undefined && limits.newPerDay !== null ? String(limits.newPerDay) : "";
-      reviewsPerDayInput =
-        limits.reviewsPerDay !== undefined && limits.reviewsPerDay !== null
-          ? String(limits.reviewsPerDay)
-          : "";
-    }
-  }
+  const permanent = overrides.dailyLimits?.studyDay == null ? overrides.dailyLimits : null;
+  const activeToday = activeDeckTodayLimits(overrides, currentStudyDay);
+  const hasValue = (limits: DeckOverrides["dailyLimits"]) =>
+    limits?.newPerDay != null || limits?.reviewsPerDay != null;
+  const limitScope: DailyLimitScope = hasValue(permanent)
+    ? "permanent"
+    : hasValue(activeToday)
+      ? "today"
+      : "none";
+  const limits = limitScope === "permanent" ? permanent : activeToday;
+  const newPerDayInput = limits?.newPerDay == null ? "" : String(limits.newPerDay);
+  const reviewsPerDayInput = limits?.reviewsPerDay == null ? "" : String(limits.reviewsPerDay);
 
   return {
     presetId: deck.presetId,
@@ -193,7 +178,7 @@ export function DeckOverridesDialog({
       dailyLimits = {
         ...(parsedNew !== null ? { newPerDay: parsedNew } : {}),
         ...(parsedReviews !== null ? { reviewsPerDay: parsedReviews } : {}),
-        studyDay: limitScope === "today" ? currentStudyDay : null,
+        studyDay: null,
       };
     }
 
@@ -207,10 +192,12 @@ export function DeckOverridesDialog({
       desiredRetention = parsedRetention;
     }
 
-    // Pass explicit null when clearing dailyLimits / desiredRetention, and omit examDeadline
-    // so the @openstudy/db deck.update command handler preserves Exam Deadline atomically.
     const nextOverrides: DeckOverrides = {
-      dailyLimits,
+      ...(limitScope === "today" && dailyLimits
+        ? { todayDailyLimits: { ...dailyLimits, studyDay: currentStudyDay } }
+        : limitScope === "permanent"
+          ? { dailyLimits }
+          : { dailyLimits: null, todayDailyLimits: null }),
       desiredRetention,
     };
 

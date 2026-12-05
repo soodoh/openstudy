@@ -1,4 +1,10 @@
-import type { DeckOverrides, DeckPreset, ExamDeadline, StudyDay } from "@openstudy/domain";
+import {
+  activeDeckTodayLimits,
+  type DeckOverrides,
+  type DeckPreset,
+  type ExamDeadline,
+  type StudyDay,
+} from "@openstudy/domain";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
@@ -83,8 +89,8 @@ function deriveTodayLimitsInputs(
   readonly newPerDay: string;
   readonly reviewsPerDay: string;
 } {
-  const limits = overrides.dailyLimits;
-  if (limits && limits.studyDay === currentStudyDay) {
+  const limits = activeDeckTodayLimits(overrides, currentStudyDay);
+  if (limits) {
     return {
       hasTodayOverride: true,
       newPerDay:
@@ -512,7 +518,7 @@ export function DeckOverviewScreen({
                   ? ` Preset "${preset.name}" defaults: ${preset.config.newPerDay} new/day · ${preset.config.reviewsPerDay} reviews/day.`
                   : ""}
                 {permanentLimitActive
-                  ? " Saving today-only limits temporarily replaces your permanent Deck limit override for today."
+                  ? " Today-only values take precedence for the limits you set. Permanent limits are kept."
                   : ""}
               </p>
             </div>

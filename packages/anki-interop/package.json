@@ -5,14 +5,23 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./export-report": "./src/export-report.ts",
+    "./import-report": "./src/import-report.ts",
+    "./test-fixtures": "./src/archive-fixtures.ts",
+    "./image-occlusion-fixtures": "./src/image-occlusion-fixtures.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "bun test src"
   },
   "dependencies": {
-    "@openstudy/domain": "workspace:*"
+    "@openstudy/card-runtime": "workspace:*",
+    "@openstudy/domain": "workspace:*",
+    "@openstudy/scheduler": "workspace:*",
+    "@resvg/resvg-wasm": "2.6.2",
+    "image-size": "2.3.0",
+    "saxes": "6.0.0"
   },
   "devDependencies": {
     "@openstudy/config": "workspace:*",

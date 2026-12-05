@@ -20,10 +20,12 @@ export {
   decodeHtmlEntities,
   escapeHtmlAttribute,
   escapeHtmlText,
+  parseHtmlTagAttributes,
   stripHtmlToPlainText,
 } from "./html-utils";
 export {
   listImageOcclusionCards,
+  quantizeImageOcclusionSvgCoord,
   renderImageOcclusionFieldHtml,
 } from "./image-occlusion";
 export { containsMathJax } from "./mathjax";
@@ -43,6 +45,8 @@ export {
   parseMediaAssetUri,
   rewriteAudioCues,
   rewriteMediaAssetUris,
+  rewriteMediaReferencesInCss,
+  rewriteMediaReferencesInHtml,
 } from "./media-references";
 export { doesStandardFrontGenerateCard, isFieldNonEmpty, parseTemplate } from "./mustache";
 export {

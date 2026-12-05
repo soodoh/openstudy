@@ -36,6 +36,8 @@ import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as ApiAdminInvitationsRouteImport } from './routes/api/admin/invitations'
 import { Route as ApiAdminUsersRouteImport } from './routes/api/admin/users'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiCollectionAnkiExportRouteImport } from './routes/api/collection/anki-export'
+import { Route as ApiCollectionAnkiImportRouteImport } from './routes/api/collection/anki-import'
 import { Route as ApiCollectionBrowserRouteImport } from './routes/api/collection/browser'
 import { Route as ApiCollectionCommandsRouteImport } from './routes/api/collection/commands'
 import { Route as ApiCollectionDeckPresetsRouteImport } from './routes/api/collection/deck-presets'
@@ -211,6 +213,16 @@ const ApiAdminUsersRoute = ApiAdminUsersRouteImport.update({
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCollectionAnkiExportRoute = ApiCollectionAnkiExportRouteImport.update({
+  id: '/api/collection/anki-export',
+  path: '/api/collection/anki-export',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCollectionAnkiImportRoute = ApiCollectionAnkiImportRouteImport.update({
+  id: '/api/collection/anki-import',
+  path: '/api/collection/anki-import',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiCollectionBrowserRoute = ApiCollectionBrowserRouteImport.update({
@@ -469,6 +481,8 @@ export interface FileRoutesByFullPath {
   '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/collection/anki-export': typeof ApiCollectionAnkiExportRoute
+  '/api/collection/anki-import': typeof ApiCollectionAnkiImportRoute
   '/api/collection/browser': typeof ApiCollectionBrowserRouteWithChildren
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
   '/api/collection/deck-presets': typeof ApiCollectionDeckPresetsRouteWithChildren
@@ -538,6 +552,8 @@ export interface FileRoutesByTo {
   '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/collection/anki-export': typeof ApiCollectionAnkiExportRoute
+  '/api/collection/anki-import': typeof ApiCollectionAnkiImportRoute
   '/api/collection/browser': typeof ApiCollectionBrowserRouteWithChildren
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
   '/api/collection/deck-presets': typeof ApiCollectionDeckPresetsRouteWithChildren
@@ -609,6 +625,8 @@ export interface FileRoutesById {
   '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/collection/anki-export': typeof ApiCollectionAnkiExportRoute
+  '/api/collection/anki-import': typeof ApiCollectionAnkiImportRoute
   '/api/collection/browser': typeof ApiCollectionBrowserRouteWithChildren
   '/api/collection/commands': typeof ApiCollectionCommandsRoute
   '/api/collection/deck-presets': typeof ApiCollectionDeckPresetsRouteWithChildren
@@ -681,6 +699,8 @@ export interface FileRouteTypes {
     | '/api/admin/invitations'
     | '/api/admin/users'
     | '/api/auth/$'
+    | '/api/collection/anki-export'
+    | '/api/collection/anki-import'
     | '/api/collection/browser'
     | '/api/collection/commands'
     | '/api/collection/deck-presets'
@@ -750,6 +770,8 @@ export interface FileRouteTypes {
     | '/api/admin/invitations'
     | '/api/admin/users'
     | '/api/auth/$'
+    | '/api/collection/anki-export'
+    | '/api/collection/anki-import'
     | '/api/collection/browser'
     | '/api/collection/commands'
     | '/api/collection/deck-presets'
@@ -820,6 +842,8 @@ export interface FileRouteTypes {
     | '/api/admin/invitations'
     | '/api/admin/users'
     | '/api/auth/$'
+    | '/api/collection/anki-export'
+    | '/api/collection/anki-import'
     | '/api/collection/browser'
     | '/api/collection/commands'
     | '/api/collection/deck-presets'
@@ -878,6 +902,8 @@ export interface RootRouteChildren {
   ApiAdminInvitationsRoute: typeof ApiAdminInvitationsRouteWithChildren
   ApiAdminUsersRoute: typeof ApiAdminUsersRouteWithChildren
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiCollectionAnkiExportRoute: typeof ApiCollectionAnkiExportRoute
+  ApiCollectionAnkiImportRoute: typeof ApiCollectionAnkiImportRoute
   ApiCollectionBrowserRoute: typeof ApiCollectionBrowserRouteWithChildren
   ApiCollectionCommandsRoute: typeof ApiCollectionCommandsRoute
   ApiCollectionDeckPresetsRoute: typeof ApiCollectionDeckPresetsRouteWithChildren
@@ -1085,6 +1111,20 @@ declare module '@tanstack/react-router' {
       path: '/api/auth/$'
       fullPath: '/api/auth/$'
       preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/collection/anki-export': {
+      id: '/api/collection/anki-export'
+      path: '/api/collection/anki-export'
+      fullPath: '/api/collection/anki-export'
+      preLoaderRoute: typeof ApiCollectionAnkiExportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/collection/anki-import': {
+      id: '/api/collection/anki-import'
+      path: '/api/collection/anki-import'
+      fullPath: '/api/collection/anki-import'
+      preLoaderRoute: typeof ApiCollectionAnkiImportRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/collection/browser': {
@@ -1635,6 +1675,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAdminInvitationsRoute: ApiAdminInvitationsRouteWithChildren,
   ApiAdminUsersRoute: ApiAdminUsersRouteWithChildren,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiCollectionAnkiExportRoute: ApiCollectionAnkiExportRoute,
+  ApiCollectionAnkiImportRoute: ApiCollectionAnkiImportRoute,
   ApiCollectionBrowserRoute: ApiCollectionBrowserRouteWithChildren,
   ApiCollectionCommandsRoute: ApiCollectionCommandsRoute,
   ApiCollectionDeckPresetsRoute: ApiCollectionDeckPresetsRouteWithChildren,

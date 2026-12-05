@@ -11,6 +11,12 @@ import {
 } from "@openstudy/db";
 import type { Collection, DomainCommandEnvelope, DomainCommandResult } from "@openstudy/domain";
 import { listInstanceUsers, setInstanceUserDisabled, setInstanceUserRole } from "./admin-users";
+import { prepareCollectionAnkiExport } from "./anki-export-service";
+import {
+  cancelCollectionAnkiImport,
+  confirmCollectionAnkiImport,
+  stageCollectionAnkiImport,
+} from "./anki-import-service";
 import { type AuthService, createAuthService } from "./auth";
 import { enforceAndRecordInstanceAuthLock } from "./auth-lock";
 import {
@@ -392,6 +398,32 @@ export function createInstanceRuntime(
         disabled,
         state.config.auth.mode,
       );
+    },
+
+    prepareAnkiExport(userId, options) {
+      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      return prepareCollectionAnkiExport(state.database, userId, options);
+    },
+
+    async stageAnkiImport(userId, input) {
+      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      return stageCollectionAnkiImport(state.database, userId, input);
+    },
+
+    confirmAnkiImport(userId, sessionId, confirmReplacement) {
+      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      return confirmCollectionAnkiImport(
+        state.database,
+        userId,
+        sessionId,
+        Date.now(),
+        confirmReplacement,
+      );
+    },
+
+    cancelAnkiImport(userId, sessionId) {
+      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      return cancelCollectionAnkiImport(state.database, userId, sessionId);
     },
 
     getUserCollection(userId: string): Collection | null {

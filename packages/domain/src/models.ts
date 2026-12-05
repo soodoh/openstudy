@@ -95,6 +95,7 @@ export interface DeckDailyLimitOverride {
 
 export interface DeckOverrides {
   readonly dailyLimits?: DeckDailyLimitOverride | null;
+  readonly todayDailyLimits?: (DeckDailyLimitOverride & { readonly studyDay: StudyDay }) | null;
   readonly desiredRetention?: number | null;
   readonly examDeadline?: ExamDeadline | null;
 }
@@ -377,7 +378,7 @@ export interface Review {
   readonly scheduledDaysBefore: number | null;
   readonly elapsedDays: number | null;
   readonly undoneAt: number | null;
-  readonly stateBefore: ReviewStateBeforeSnapshot;
+  readonly stateBefore: ReviewStateBeforeSnapshot | null;
 }
 
 export function createInitialSchedulingState(newPosition = 0): SchedulingState {

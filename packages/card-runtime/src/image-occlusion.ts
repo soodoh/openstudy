@@ -70,9 +70,13 @@ export function listImageOcclusionCards(
   }));
 }
 
-function roundCoord(value: number): string {
+export function quantizeImageOcclusionSvgCoord(value: number): number {
   const rounded = Math.round(value * 100) / 100;
-  return Number.isFinite(rounded) ? String(rounded) : "0";
+  return Number.isFinite(rounded) ? rounded : 0;
+}
+
+function roundCoord(value: number): string {
+  return String(quantizeImageOcclusionSvgCoord(value));
 }
 
 function getShapeCenterInNaturalCoords(

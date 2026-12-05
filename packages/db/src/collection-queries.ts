@@ -20,6 +20,7 @@ import {
 import {
   computeDeckExamDeadlineMetrics,
   type ExamDeadlineDeckMetrics,
+  isImportedInterdayLearningReview,
   resolveInheritedExamDeadline,
 } from "@openstudy/scheduler";
 import { and, asc, desc, eq, isNull, ne } from "drizzle-orm";
@@ -120,7 +121,7 @@ export interface GetCollectionOverviewOptions {
   readonly now?: number;
 }
 
-function hydrateNoteTypesForCollection(
+export function hydrateNoteTypesForCollection(
   connection: OpenStudyDatabase,
   collectionId: string,
 ): NoteType[] {
@@ -310,6 +311,7 @@ export function getCollectionOverview(
       cardStateBefore: reviews.cardStateBefore,
       undoneAt: reviews.undoneAt,
       stateBeforeJson: reviews.stateBeforeJson,
+      scheduledDaysBefore: reviews.scheduledDaysBefore,
     })
     .from(reviews)
     .where(
@@ -329,6 +331,7 @@ export function getCollectionOverview(
       cardStateBefore: (row.cardStateBefore as CardQueueState | null) ?? null,
       undoneAt: row.undoneAt,
       stateBeforeScheduling: snapshot?.scheduling ?? null,
+      isInterdayLearn: row.stateBeforeJson === null && isImportedInterdayLearningReview(row),
     };
   });
 
