@@ -1,5 +1,6 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useCollection } from "../../components/collection-context";
+import { CardCountsPanel } from "../../components/stats/card-counts-panel";
 import { FsrsDistributionsPanel } from "../../components/stats/fsrs-distributions-panel";
 import { StatsScopeControls } from "../../components/stats/stats-scope-controls";
 import { TodaySummaryPanel } from "../../components/stats/today-summary-panel";
@@ -88,6 +89,7 @@ function StatsPage() {
       {stats.status === "ready" ? (
         <>
           <TodaySummaryPanel currentStudyDay={stats.currentStudyDay} today={stats.today} />
+          <CardCountsPanel counts={stats.cardCounts} />
           <FsrsDistributionsPanel
             distributions={stats.fsrsDistributions}
             includeSuspended={search.includeSuspended === true}
