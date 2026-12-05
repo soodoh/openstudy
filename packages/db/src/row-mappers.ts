@@ -8,10 +8,14 @@ import {
   type Collection,
   createInitialSchedulingState,
   DEFAULT_DECK_PRESET_CONFIG,
+  DEFAULT_FILTERED_DECK_CRAM_DELAYS,
   type Deck,
   type DeckOverrides,
   type DeckPreset,
   type DeckPresetConfig,
+  type FilteredDeck,
+  type FilteredDeckCramDelays,
+  type FilteredDeckFilter,
   type MediaAsset,
   type NoteFieldDefinition,
   type NoteType,
@@ -29,6 +33,7 @@ import type {
   collections,
   deckPresets,
   decks,
+  filteredDecks,
   mediaAssets,
   noteTypes,
   reviews,
@@ -83,6 +88,23 @@ export function mapDeckRow(row: typeof decks.$inferSelect): Deck {
     isDefault: row.isDefault,
     overrides: parseJsonSafe<DeckOverrides>(row.overridesJson, {}),
     trashedAt: row.trashedAt,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export function mapFilteredDeckRow(row: typeof filteredDecks.$inferSelect): FilteredDeck {
+  return {
+    id: row.id,
+    collectionId: row.collectionId,
+    name: row.name,
+    filters: parseJsonSafe<FilteredDeckFilter[]>(row.filtersJson, []),
+    reschedule: row.reschedule,
+    cramDelays: parseJsonSafe<FilteredDeckCramDelays>(
+      row.cramDelaysJson,
+      DEFAULT_FILTERED_DECK_CRAM_DELAYS,
+    ),
+    lastBuiltAt: row.lastBuiltAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };

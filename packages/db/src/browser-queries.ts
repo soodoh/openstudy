@@ -21,10 +21,12 @@ import {
   type NoteType,
   normalizeSearchText,
   parseSearchQuery,
+  type ReviewRating,
   resolveDeckPath,
   SEARCH_IS_STATES,
   type SearchableCardDocument,
   type SearchableMediaFlags,
+  type SearchableRatedEvent,
   type SearchDiagnostic,
   type SearchEvaluationContext,
   type SearchFilterChip,
@@ -483,11 +485,12 @@ function loadCollectionBrowserDataset(
   }
 
   const reviewDayRows = connection.db
-    .select({ cardId: reviews.cardId, studyDay: reviews.studyDay })
+    .select({ cardId: reviews.cardId, studyDay: reviews.studyDay, rating: reviews.rating })
     .from(reviews)
     .where(and(eq(reviews.collectionId, collectionId), isNull(reviews.undoneAt)))
     .all();
   const ratedDaysByCardId = new Map<string, Set<StudyDay>>();
+  const ratedEventsByCardId = new Map<string, SearchableRatedEvent[]>();
   for (const rev of reviewDayRows) {
     if (!rev.cardId) {
       continue;
@@ -498,6 +501,18 @@ function loadCollectionBrowserDataset(
       ratedDaysByCardId.set(rev.cardId, set);
     }
     set.add(rev.studyDay);
+
+    const rating =
+      rev.rating === 1 || rev.rating === 2 || rev.rating === 3 || rev.rating === 4
+        ? (rev.rating as ReviewRating)
+        : null;
+    const evList = ratedEventsByCardId.get(rev.cardId);
+    const ev: SearchableRatedEvent = { studyDay: rev.studyDay, rating };
+    if (evList) {
+      evList.push(ev);
+    } else {
+      ratedEventsByCardId.set(rev.cardId, [ev]);
+    }
   }
 
   const cardRows = connection.db
@@ -560,6 +575,7 @@ function loadCollectionBrowserDataset(
       media: noteInfo.media,
       createdStudyDay,
       ratedStudyDays,
+      ratedEvents: ratedEventsByCardId.get(mapped.id) ?? [],
     };
 
     const row: BrowserCardRow = {

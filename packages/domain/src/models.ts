@@ -100,6 +100,41 @@ export interface Deck {
   readonly updatedAt: number;
 }
 
+export type FilteredDeckSortOrder =
+  | "order_due"
+  | "oldest_seen_first"
+  | "random"
+  | "increasing_intervals"
+  | "decreasing_intervals"
+  | "most_lapses"
+  | "order_added"
+  | "latest_added_first"
+  | "relative_overdueness";
+
+export interface FilteredDeckFilter {
+  readonly search: string;
+  readonly limit: number;
+  readonly order: FilteredDeckSortOrder;
+}
+
+export interface FilteredDeckCramDelays {
+  readonly againMinutes: number;
+  readonly hardMinutes: number;
+  readonly goodMinutes: number;
+}
+
+export interface FilteredDeck {
+  readonly id: string;
+  readonly collectionId: string;
+  readonly name: string;
+  readonly filters: readonly FilteredDeckFilter[];
+  readonly reschedule: boolean;
+  readonly cramDelays: FilteredDeckCramDelays;
+  readonly lastBuiltAt: number | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
 export type NewCardMix = "after_reviews" | "before_reviews" | "mix";
 export type NewSortOrder = "sequential" | "random";
 export type ReviewSortOrder =

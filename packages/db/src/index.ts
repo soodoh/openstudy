@@ -59,6 +59,16 @@ export {
   type DeckRollupCounts,
 } from "./deck-counts";
 export {
+  type FilteredDeckFilterMatchPreview,
+  type FilteredDeckMatchPreview,
+  type FilteredDeckSummary,
+  listFilteredDeckSummaries,
+  previewFilteredDeckMatch,
+  type SelectedFilteredDeckCardsResult,
+  type SelectFilteredDeckCardsOptions,
+  selectFilteredDeckCardsForBuild,
+} from "./filtered-deck-queries";
+export {
   getMediaAssetById,
   getMediaAssetsByIds,
   isMediaAssetReferencedInCollection,
@@ -113,6 +123,7 @@ export {
   commandReceipts,
   deckPresets,
   decks,
+  filteredDecks,
   type InstanceAuthMode,
   instanceMetadata,
   invitation,

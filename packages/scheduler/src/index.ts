@@ -26,6 +26,21 @@ export {
   resolveInheritedExamDeadline,
 } from "./exam-deadline";
 export {
+  type BuildFilteredDeckQueueInput,
+  buildFilteredDeckQueue,
+  type FilteredDeckCandidateCard,
+  type FilteredDeckQueueResult,
+  type FilteredDeckRatingPreview,
+  type FilteredDeckRatingPreviewMap,
+  type PreviewFilteredDeckRatingsInput,
+  previewFilteredDeckRatings,
+  type ScheduleFilteredDeckReviewInput,
+  type ScheduleFilteredDeckReviewResult,
+  type SortFilteredDeckCandidatesOptions,
+  scheduleFilteredDeckReview,
+  sortFilteredDeckCandidates,
+} from "./filtered-deck";
+export {
   capReviewDurationMs,
   computeRetrievability,
   previewRatings,

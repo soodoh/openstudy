@@ -106,7 +106,11 @@ function evaluateHasMedia(kind: SearchHasMediaKind, doc: SearchableCardDocument)
   }
 }
 
-function getPropValue(property: SearchPropName, doc: SearchableCardDocument): number | null {
+function getPropValue(
+  property: SearchPropName,
+  doc: SearchableCardDocument,
+  ctx: SearchEvaluationContext,
+): number | null {
   switch (property) {
     case "lapses":
       return doc.scheduling.lapses;
@@ -118,6 +122,18 @@ function getPropValue(property: SearchPropName, doc: SearchableCardDocument): nu
       return doc.scheduling.difficulty;
     case "s":
       return doc.scheduling.stability;
+    case "due": {
+      if (doc.scheduling.state === "new") {
+        return null;
+      }
+      if (doc.scheduling.dueDay !== null) {
+        return diffStudyDayCalendar(ctx.currentStudyDay, doc.scheduling.dueDay);
+      }
+      if (doc.scheduling.dueAt !== null) {
+        return 0;
+      }
+      return null;
+    }
     default: {
       const exhaustive: never = property;
       return exhaustive;
@@ -204,7 +220,7 @@ function evaluatePredicate(
       return evaluateHasMedia(predicate.mediaKind, doc);
 
     case "prop": {
-      const actual = getPropValue(predicate.property, doc);
+      const actual = getPropValue(predicate.property, doc, ctx);
       if (actual === null || !Number.isFinite(actual)) {
         return false;
       }
@@ -216,11 +232,24 @@ function evaluatePredicate(
       return diff !== null && diff >= 0 && diff < predicate.days;
     }
 
-    case "rated":
+    case "rated": {
+      if (predicate.rating !== undefined) {
+        if (!doc.ratedEvents) {
+          return false;
+        }
+        return doc.ratedEvents.some((ev) => {
+          if (ev.rating !== predicate.rating) {
+            return false;
+          }
+          const diff = diffStudyDayCalendar(ev.studyDay, ctx.currentStudyDay);
+          return diff !== null && diff >= 0 && diff < predicate.days;
+        });
+      }
       return doc.ratedStudyDays.some((day) => {
         const diff = diffStudyDayCalendar(day, ctx.currentStudyDay);
         return diff !== null && diff >= 0 && diff < predicate.days;
       });
+    }
 
     default: {
       const exhaustive: never = predicate;

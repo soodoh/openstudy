@@ -1,6 +1,6 @@
 import type { ReviewStateBeforeSnapshot } from "@openstudy/domain";
 import { and, eq, inArray } from "drizzle-orm";
-import { attempts, cards, decks, noteTags, reviews, tags } from "../schema";
+import { attempts, cards, decks, filteredDecks, noteTags, reviews, tags } from "../schema";
 import {
   CommandExecutionError,
   type CommandHandlerMap,
@@ -280,10 +280,32 @@ export const studyCommandHandlers: CommandHandlerMap<
         .get();
 
       if (cardRow) {
+        let restoredScheduling = snapshot.scheduling;
+        if (restoredScheduling.filteredDeckId !== null) {
+          const fdExists = connection.db
+            .select({ id: filteredDecks.id })
+            .from(filteredDecks)
+            .where(
+              and(
+                eq(filteredDecks.collectionId, collectionId),
+                eq(filteredDecks.id, restoredScheduling.filteredDeckId),
+              ),
+            )
+            .get();
+          if (!fdExists) {
+            restoredScheduling = {
+              ...restoredScheduling,
+              filteredDeckId: null,
+              filteredOrder: null,
+              filteredCramDueAt: null,
+            };
+          }
+        }
+
         connection.db
           .update(cards)
           .set({
-            ...schedulingColumns(snapshot.scheduling),
+            ...schedulingColumns(restoredScheduling),
             updatedAt: now,
           })
           .where(and(eq(cards.collectionId, collectionId), eq(cards.id, cardRow.id)))
