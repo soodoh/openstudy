@@ -249,13 +249,170 @@ describe("prepare — Mustache, special fields, chained filters & strict Front/B
     });
 
     expect(prepared.front.audio).toEqual([
-      { index: 0, src: "openstudy-media://aud-front", mediaAssetId: "aud-front" },
+      {
+        kind: "sound",
+        index: 0,
+        src: "openstudy-media://aud-front",
+        mediaAssetId: "aud-front",
+      },
     ]);
     expect(prepared.back.audio).toEqual([
-      { index: 0, src: "openstudy-media://aud-back", mediaAssetId: "aud-back" },
+      {
+        kind: "sound",
+        index: 0,
+        src: "openstudy-media://aud-back",
+        mediaAssetId: "aud-back",
+      },
     ]);
     expect(prepared.front.html).not.toContain("[sound:");
     expect(prepared.back.html).not.toContain("[sound:");
+    expect(prepared.front.html).toContain('data-openstudy-audio-index="0"');
+    expect(prepared.back.html).toContain('data-openstudy-audio-index="0"');
     expect(prepared.mediaAssetIds).toEqual(["aud-front", "img-1", "aud-back", "bg-1"]);
+  });
+
+  test("parses {{tts ...}} filters and [anki:tts] tags into ordered cues alongside [sound:] with FrontSide non-replay isolation", async () => {
+    const ttsType = buildStandardNoteType("basic", {
+      cardTemplates: [
+        {
+          id: "tpl_tts",
+          noteTypeId: "nt_basic",
+          name: "Card 1",
+          ordinal: 0,
+          frontTemplate:
+            "{{Front}} {{tts ja_JP voices=Apple_Kyoko,Google_Japanese speed=0.85:kana:Front}} {{tts en_US:Empty}}",
+          backTemplate:
+            '{{FrontSide}}<hr id=answer>{{Back}} {{tts en-US speed=1.2 voices="Google US English,Samantha":Back}}',
+          deckOverrideId: null,
+        },
+      ],
+    });
+
+    const prepared = await prepare({
+      noteType: ttsType,
+      note: {
+        fields: {
+          Front:
+            "[sound:openstudy-media://aud-1] 食[た]べる [anki:tts lang=fr_FR voices=Thomas speed=0.9]<b>Bonjour</b> &amp; salut[/anki:tts]",
+          Back: "[anki:tts lang=es_ES]Hola mundo[/anki:tts] [sound:openstudy-media://aud-2] Good morning",
+          Empty: "   ",
+        },
+        tags: [],
+      },
+      generationKey: "tpl_tts",
+      deckContext: { deckPath: "Default" },
+    });
+
+    // Front has 3 ordered cues: sound -> inline [anki:tts] -> template {{tts ...:kana:Front}}
+    // Empty {{tts en_US:Empty}} emits no cue.
+    expect(prepared.front.audio).toEqual([
+      {
+        kind: "sound",
+        index: 0,
+        src: "openstudy-media://aud-1",
+        mediaAssetId: "aud-1",
+      },
+      {
+        kind: "tts",
+        index: 1,
+        text: "Bonjour & salut",
+        lang: "fr-FR",
+        voices: ["Thomas"],
+        speed: 0.9,
+      },
+      {
+        kind: "tts",
+        index: 2,
+        text: "たべる",
+        lang: "ja-JP",
+        voices: ["Apple_Kyoko", "Google_Japanese"],
+        speed: 0.85,
+      },
+    ]);
+
+    // Front renders accessible in-frame replay trigger buttons for all 3 cues, with raw tags removed
+    expect(prepared.front.html).not.toContain("[sound:");
+    expect(prepared.front.html).not.toContain("[anki:tts");
+    expect(prepared.front.html).toContain('data-openstudy-audio-index="0"');
+    expect(prepared.front.html).toContain('data-openstudy-audio-index="1"');
+    expect(prepared.front.html).toContain('data-openstudy-audio-index="2"');
+
+    // Back has ONLY its own 3 cues (no Front audio or Front TTS replayed via {{FrontSide}})
+    expect(prepared.back.audio).toEqual([
+      {
+        kind: "tts",
+        index: 0,
+        text: "Hola mundo",
+        lang: "es-ES",
+        voices: [],
+        speed: 1,
+      },
+      {
+        kind: "sound",
+        index: 1,
+        src: "openstudy-media://aud-2",
+        mediaAssetId: "aud-2",
+      },
+      {
+        kind: "tts",
+        index: 2,
+        text: "Good morning",
+        lang: "en-US",
+        voices: ["Google US English", "Samantha"],
+        speed: 1.2,
+      },
+    ]);
+
+    // FrontSide replay buttons are stripped from Back so Back's in-frame buttons match Back indices 1:1
+    const backReplayIndices = Array.from(
+      prepared.back.html.matchAll(/data-openstudy-audio-index="(\d+)"/g),
+      (m) => Number(m[1]),
+    );
+    expect(backReplayIndices).toEqual([0, 1, 2]);
+    expect(prepared.back.html).not.toContain("[anki:tts");
+  });
+
+  test("renders video/* [sound:openstudy-media://<id>] assets as inline <video controls> while keeping audio/* host-owned", async () => {
+    const basic = buildStandardNoteType("basic");
+
+    const prepared = await prepare({
+      noteType: basic,
+      note: {
+        fields: {
+          Front:
+            "Watch [sound:openstudy-media://vid-front-1] and listen [sound:openstudy-media://aud-front-1]",
+          Back: "Clip [sound:openstudy-media://vid-back-1]",
+        },
+        tags: [],
+      },
+      generationKey: "nt_basic_tpl_0",
+      deckContext: { deckPath: "Default" },
+      mediaMimeTypes: {
+        "vid-front-1": "video/webm",
+        "aud-front-1": "audio/wav",
+        "vid-back-1": "video/mp4",
+      },
+    });
+
+    // Video assets render inline <video controls> inside card HTML and are NOT host audio cues
+    expect(prepared.front.html).toContain("<video ");
+    expect(prepared.front.html).toContain("controls");
+    expect(prepared.front.html).toContain('src="openstudy-media://vid-front-1"');
+    expect(prepared.front.audio).toEqual([
+      {
+        kind: "sound",
+        index: 0,
+        src: "openstudy-media://aud-front-1",
+        mediaAssetId: "aud-front-1",
+      },
+    ]);
+    expect(prepared.front.mediaAssetIds).toEqual(["vid-front-1", "aud-front-1"]);
+
+    // Back has inline <video> for vid-back-1 and 0 host audio cues (front audio never replays)
+    expect(prepared.back.html).toContain('src="openstudy-media://vid-back-1"');
+    expect(prepared.back.audio).toEqual([]);
+    expect(prepared.back.mediaAssetIds).toContain("vid-front-1");
+    expect(prepared.back.mediaAssetIds).toContain("vid-back-1");
+    expect(prepared.mediaAssetIds).toEqual(["vid-front-1", "aud-front-1", "vid-back-1"]);
   });
 });
