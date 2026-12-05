@@ -15,6 +15,7 @@ interface AnkiImportProps {
   readonly onStage: (
     file: File,
     mode: AnkiImportMode,
+    overwriteScheduling: boolean,
   ) => Promise<AnkiImportActionResult<AnkiImportPreflight>>;
   readonly onConfirm: (sessionId: string) => Promise<AnkiImportActionResult<AnkiImportReport>>;
   readonly onCancel: (sessionId: string) => Promise<AnkiImportActionResult<null>>;
@@ -50,6 +51,7 @@ function ImportReport({ report }: { report: AnkiImportReport }) {
     <div className="space-y-3 break-words">
       <p className="text-sm text-muted-foreground">
         Anki package V{report.packageVersion} · {MODES[report.mode]}
+        {report.overwriteScheduling && " · Scheduling overwrite requested"}
       </p>
       {report.entries.length === 0 && <p>No importable items found.</p>}
       {categories.map(([key, title]) => {
@@ -93,6 +95,7 @@ export function AnkiImport({ onStage, onConfirm, onCancel }: AnkiImportProps) {
   );
   const [file, setFile] = useState<File | null>(null);
   const [mode, setMode] = useState<AnkiImportMode>("additive");
+  const [overwriteScheduling, setOverwriteScheduling] = useState(false);
   const [preflight, setPreflight] = useState<AnkiImportPreflight | null>(null);
   const [completed, setCompleted] = useState<AnkiImportReport | null>(null);
   const [busy, setBusy] = useState(false);
@@ -116,7 +119,7 @@ export function AnkiImport({ onStage, onConfirm, onCancel }: AnkiImportProps) {
   function stage() {
     if (!file) return;
     void run(async () => {
-      const result = await onStage(file, mode);
+      const result = await onStage(file, mode, mode === "additive" && overwriteScheduling);
       if (!result.ok) {
         setError(result.error);
         return;
@@ -144,6 +147,7 @@ export function AnkiImport({ onStage, onConfirm, onCancel }: AnkiImportProps) {
       setPreflight(null);
       setCompleted(result.data);
       setFile(null);
+      setOverwriteScheduling(false);
     });
   }
 
@@ -223,7 +227,10 @@ export function AnkiImport({ onStage, onConfirm, onCancel }: AnkiImportProps) {
               className="rounded-md border border-input bg-background p-2 text-sm"
               value={mode}
               disabled={disabled}
-              onChange={(event) => setMode(event.currentTarget.value as AnkiImportMode)}
+              onChange={(event) => {
+                setMode(event.currentTarget.value as AnkiImportMode);
+                setOverwriteScheduling(false);
+              }}
             >
               {Object.entries(MODES).map(([value, label]) => (
                 <option key={value} value={value}>
@@ -232,9 +239,27 @@ export function AnkiImport({ onStage, onConfirm, onCancel }: AnkiImportProps) {
               ))}
             </select>
             <p className="text-sm text-muted-foreground">
-              Additive merge keeps local Card Scheduling State, Home Decks, and Reviews.
+              Additive merge keeps local Scheduling State and Reviews by default. Existing Cards
+              always keep their Home Decks.
             </p>
           </div>
+          {mode === "additive" && (
+            <div className="space-y-1">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={overwriteScheduling}
+                  disabled={disabled}
+                  onChange={(event) => setOverwriteScheduling(event.currentTarget.checked)}
+                />
+                Overwrite Scheduling State when safe
+              </label>
+              <p className="text-sm text-muted-foreground">
+                Update matched Cards only when the source history does not conflict with local
+                scheduling.
+              </p>
+            </div>
+          )}
           <Button type="submit" disabled={disabled || !file}>
             Review archive
           </Button>

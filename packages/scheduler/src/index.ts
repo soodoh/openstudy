@@ -43,6 +43,8 @@ export {
 export {
   capReviewDurationMs,
   computeRetrievability,
+  createFsrsModel,
+  normalizeFsrsWeights,
   previewRatings,
   type RatingPreview,
   type RatingPreviewMap,
@@ -86,6 +88,7 @@ export {
   type DailyUsageReviewInput,
   type DeckDailyUsage,
   type DeckStudyCounts,
+  isImportedInterdayLearningReview,
   type SchedulerCardInput,
   type StudyQueueBucket,
   type StudyQueueItem,

@@ -13,7 +13,7 @@ import {
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
 
-test.describe("Anki Import (#61, #62, #63)", () => {
+test.describe("Anki Import (#61, #62, #63, #64)", () => {
   let server: ManagedHttpsOpenStudyServer;
 
   test.beforeAll(async () => {
@@ -230,6 +230,86 @@ test.describe("Anki Import (#61, #62, #63)", () => {
       await expect(
         page.getByText("1 Filtered Deck: Unsupported Anki search syntax; definition skipped"),
       ).toBeVisible();
+      errors.assertClean();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("reviews migrated scheduling and explicitly accepts a safe continuation", async ({
+    browser,
+  }) => {
+    const password = "e2e-anki-scheduling-password-001";
+    const account = Bun.spawnSync(
+      [
+        "bun",
+        server.adminScriptPath,
+        "create-local-admin",
+        "--email",
+        "schedule@openstudy.test",
+        "--name",
+        "Schedule Learner",
+        "--password-stdin",
+      ],
+      {
+        env: { PATH: process.env.PATH ?? "", OPENSTUDY_DATA_DIR: server.dataDir },
+        stdin: Buffer.from(`${password}\n`),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(account.exitCode, account.stderr.toString()).toBe(0);
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+      const page = await context.newPage();
+      const errors = attachPageErrorGuard(page);
+      await page.goto(`${server.origin}/sign-in`);
+      await page.getByLabel("Email").fill("schedule@openstudy.test");
+      await page.getByLabel("Password").fill(password);
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await expect(page).toHaveURL(`${server.origin}/app`);
+      await page.goto(`${server.origin}/app/import-export`);
+      const input = (later: boolean) => ({
+        name: "schedule.colpkg",
+        mimeType: "application/octet-stream",
+        buffer: Buffer.from(
+          buildAnkiArchiveFixture({
+            version: 2,
+            media: [],
+            configureDatabase(db) {
+              db.run("UPDATE col SET conf = json_set(conf, '$.localOffset', 300)");
+              db.run("UPDATE cards SET type = 2, queue = 2, due = ?, reps = ?", [
+                later ? 10 : 8,
+                later ? 2 : 1,
+              ]);
+              db.run("UPDATE revlog SET type = 0, lastIvl = 0, ivl = 3, ease = 3");
+              if (later)
+                db.run("INSERT INTO revlog VALUES (1700003600123, 20, 0, 3, 10, 3, 2500, 1200, 1)");
+            },
+          }),
+        ),
+      });
+      const option = page.getByRole("checkbox", { name: "Overwrite Scheduling State when safe" });
+      await expect(option).not.toBeChecked();
+      await page.getByLabel("Anki archive").setInputFiles(input(false));
+      await page.getByRole("button", { name: "Review archive" }).click();
+      await expect(
+        page.getByText("1 Card: FSRS-6 memory replayed from complete history"),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Confirm import" }).click();
+      await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
+      await page.getByLabel("Anki archive").setInputFiles(input(true));
+      await option.check();
+      await page.getByRole("button", { name: "Review archive" }).click();
+      await expect(
+        page.getByText("1 Card: Imported Scheduling State updated; Home Deck kept"),
+      ).toBeVisible();
+      await expect(page.getByText("1 Review: Source Review already retained")).toBeVisible();
+      await expect(
+        page.getByText("1 Review: Historical Review without an undo snapshot"),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Confirm import" }).click();
+      await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
       errors.assertClean();
     } finally {
       await context.close();

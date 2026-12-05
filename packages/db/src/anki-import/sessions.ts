@@ -11,21 +11,19 @@ import { and, eq, lte } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
 import { executeCollectionCommand } from "../commands";
 import { computeStudyDay } from "../deck-counts";
-import { mapCardSchedulingRow } from "../row-mappers";
 import {
   ankiCardProvenance,
   ankiDeckProvenance,
-  ankiImportBaselines,
   ankiImportSessions,
   ankiNoteProvenance,
   ankiNoteTypeProvenance,
   ankiPresetProvenance,
-  cards,
   collections,
 } from "../schema";
 import { markImportedStaticMediaAssets } from "./media";
 import { promoteAnkiMediaAsset, removeStagedAnkiMedia, stageAnkiMedia } from "./media-storage";
-import { type AnkiImportPlan, importHash, planAnkiImport } from "./plan";
+import { type AnkiImportPlan, type AnkiImportSchedulingOptions, planAnkiImport } from "./plan";
+import { persistAnkiReviews, persistAnkiScheduleBaseline } from "./reviews";
 
 const IMPORT_TTL_MS = 30 * 60 * 1000;
 const MAX_STAGED_PLAN_BYTES = 32 * 1024 * 1024;
@@ -62,6 +60,7 @@ function collectionImportContext(
     collection && {
       revision: collection.revision,
       studyDay: computeStudyDay(now, collection.timezone, collection.dayRolloverHour),
+      preferences: { timezone: collection.timezone, dayRolloverHour: collection.dayRolloverHour },
     }
   );
 }
@@ -72,6 +71,7 @@ export function stageAnkiImport(
   archive: StagedAnkiArchive,
   mode: AnkiImportMode,
   now: number,
+  options: AnkiImportSchedulingOptions = {},
 ): ImportResult<AnkiImportPreflight> {
   const sessionId = randomUUID();
   const { mediaDir } = connection.paths;
@@ -80,7 +80,16 @@ export function stageAnkiImport(
       .transaction((): ImportResult<AnkiImportPreflight> => {
         const context = collectionImportContext(connection, collectionId, now);
         if (!context) return COLLECTION_NOT_FOUND;
-        const plan = planAnkiImport(connection, collectionId, archive, mode, now, context.studyDay);
+        const plan = planAnkiImport(
+          connection,
+          collectionId,
+          archive,
+          mode,
+          now,
+          context.studyDay,
+          context.preferences,
+          options,
+        );
         const planJson = JSON.stringify(plan);
         if (Buffer.byteLength(planJson) > MAX_STAGED_PLAN_BYTES) {
           return {
@@ -99,7 +108,14 @@ export function stageAnkiImport(
           .all();
         connection.db
           .insert(ankiImportSessions)
-          .values({ collectionId, id: sessionId, ...context, expiresAt, planJson })
+          .values({
+            collectionId,
+            id: sessionId,
+            revision: context.revision,
+            studyDay: context.studyDay,
+            expiresAt,
+            planJson,
+          })
           .run();
         for (const { id } of previous) removeStagedAnkiMedia(mediaDir, id);
         return { ok: true, data: { sessionId, expiresAt, report: plan.report } };
@@ -190,26 +206,10 @@ function persistImportProvenance(
       })
       .run();
   }
-  for (const { isNew, ...binding } of plan.cardBindings) {
+  for (const binding of plan.cardBindings) {
     connection.db
       .insert(ankiCardProvenance)
       .values({ collectionId, ...binding })
-      .run();
-    if (!isNew) continue;
-    const card = connection.db
-      .select()
-      .from(cards)
-      .where(and(eq(cards.collectionId, collectionId), eq(cards.id, binding.cardId)))
-      .get();
-    if (!card) throw new Error("Committed Card is missing");
-    connection.db
-      .insert(ankiImportBaselines)
-      .values({
-        collectionId,
-        cardId: card.id,
-        schedulingHash: importHash(mapCardSchedulingRow(card)),
-        reviewHistoryHash: importHash([]),
-      })
       .run();
   }
 }
@@ -239,7 +239,8 @@ export function confirmAnkiImport(
         if (
           context.revision !== session.revision ||
           context.studyDay !== session.studyDay ||
-          (plan.sourceTransientEndsAt !== undefined && now >= plan.sourceTransientEndsAt)
+          !Array.isArray(plan.reviews) ||
+          (plan.sourceStudyDayEndsAt !== undefined && now >= plan.sourceStudyDayEndsAt)
         ) {
           return {
             ok: false,
@@ -280,6 +281,16 @@ export function confirmAnkiImport(
           plan.media?.markStaticAssetIds ?? [],
         );
         persistImportProvenance(connection, collectionId, plan);
+        persistAnkiReviews(connection, collectionId, plan.reviews);
+        for (const cardId of plan.scheduleBaselineCardIds)
+          persistAnkiScheduleBaseline(connection, collectionId, cardId);
+        if (commands.length === 0 && plan.reviews.length > 0) {
+          connection.db
+            .update(collections)
+            .set({ revision: revision + 1, updatedAt: now })
+            .where(eq(collections.id, collectionId))
+            .run();
+        }
         removeStagedAnkiMedia(mediaDir, session.id);
         connection.db.delete(ankiImportSessions).where(scope).run();
         return { ok: true, data: plan.report };

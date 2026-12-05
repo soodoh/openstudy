@@ -43,7 +43,14 @@ export interface CollectionStudySnapshot {
   readonly cards: readonly Card[];
   readonly todayReviews: readonly Pick<
     Review,
-    "id" | "cardId" | "studyDay" | "kind" | "cardStateBefore" | "undoneAt" | "stateBefore"
+    | "id"
+    | "cardId"
+    | "studyDay"
+    | "kind"
+    | "cardStateBefore"
+    | "scheduledDaysBefore"
+    | "undoneAt"
+    | "stateBefore"
   >[];
 }
 

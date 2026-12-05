@@ -12,7 +12,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 9;
+export const SUPPORTED_SCHEMA_VERSION = 10;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -500,7 +500,7 @@ export const reviews = sqliteTable(
     scheduledDaysBefore: real("scheduled_days_before"),
     elapsedDays: real("elapsed_days"),
     undoneAt: integer("undone_at"),
-    stateBeforeJson: text("state_before_json").notNull(),
+    stateBeforeJson: text("state_before_json"),
   },
   (table) => [
     unique("reviews_collection_id_id_uniq").on(table.collectionId, table.id),
@@ -732,6 +732,7 @@ export const ankiReviewProvenance = sqliteTable(
     collectionId: text("collection_id").notNull(),
     sourceKey: text("source_key").notNull(),
     reviewId: text("review_id").notNull(),
+    eventHash: text("event_hash"),
   },
   (table) => [
     primaryKey({ columns: [table.collectionId, table.sourceKey] }),

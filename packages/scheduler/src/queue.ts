@@ -77,7 +77,17 @@ export interface BuildStudyQueueInput extends ComputeDeckSubtreeCountsInput {
 export type DailyUsageReviewInput = Pick<
   Review,
   "cardId" | "studyDay" | "kind" | "cardStateBefore" | "undoneAt" | "stateBefore"
->;
+> &
+  Partial<Pick<Review, "scheduledDaysBefore">>;
+
+export function isImportedInterdayLearningReview(
+  review: Pick<Review, "cardStateBefore"> & Partial<Pick<Review, "scheduledDaysBefore">>,
+): boolean {
+  return (
+    (review.cardStateBefore === "learning" || review.cardStateBefore === "relearning") &&
+    (review.scheduledDaysBefore ?? 0) >= 1
+  );
+}
 
 /**
  * Aggregates per-Home-Deck daily usage (`newCount` & `reviewCount`) from today's non-undone
@@ -113,7 +123,9 @@ export function summarizeDailyUsageFromReviews(
       entry.newCount += 1;
     } else if (
       rev.cardStateBefore === "review" ||
-      isInterdayLearningCard(rev.stateBefore.scheduling)
+      (rev.stateBefore
+        ? isInterdayLearningCard(rev.stateBefore.scheduling)
+        : isImportedInterdayLearningReview(rev))
     ) {
       entry.reviewCount += 1;
     }

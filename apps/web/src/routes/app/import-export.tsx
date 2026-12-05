@@ -30,8 +30,16 @@ function ImportExportPage() {
   const { refreshOverview } = useCollection();
   return (
     <AnkiImport
-      onStage={(file: File, mode: AnkiImportMode) =>
-        requestImport<AnkiImportPreflight>("POST", { filename: file.name, mode }, file)
+      onStage={(file: File, mode: AnkiImportMode, overwriteScheduling) =>
+        requestImport<AnkiImportPreflight>(
+          "POST",
+          {
+            filename: file.name,
+            mode,
+            ...(overwriteScheduling ? { overwriteScheduling: "true" } : {}),
+          },
+          file,
+        )
       }
       onConfirm={async (sessionId) => {
         const result = await requestImport<AnkiImportReport>("PUT", { sessionId });

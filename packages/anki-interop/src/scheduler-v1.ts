@@ -28,7 +28,7 @@ export function upgradeSchedulerV1(
           if (config) {
             // Anki chooses the original step list before converting review to relearn.
             left = Math.min(
-              left,
+              left % 1000,
               (card.cardType === 2 ? config.relearnSteps : config.learnSteps).length,
             );
           } else {

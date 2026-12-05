@@ -79,16 +79,18 @@ export interface ScheduleReviewResult {
   readonly addedLeechTag: boolean;
 }
 
-export function createFsrsModel(preset: DeckPresetConfig) {
-  const migrated = migrateFSRS6Parameters(preset.fsrsWeights);
-  const clipped = clipFSRS6Parameters(
-    migrated,
+export function normalizeFsrsWeights(preset: DeckPresetConfig): number[] {
+  return clipFSRS6Parameters(
+    migrateFSRS6Parameters(preset.fsrsWeights),
     preset.relearningStepsMinutes.length,
     preset.enableShortTerm,
   );
+}
+
+export function createFsrsModel(preset: DeckPresetConfig) {
   return FSRS6Model.create({
     config: {
-      weights: clipped,
+      weights: normalizeFsrsWeights(preset),
       enableShortTerm: preset.enableShortTerm,
       numRelearningSteps: preset.relearningStepsMinutes.length,
     },

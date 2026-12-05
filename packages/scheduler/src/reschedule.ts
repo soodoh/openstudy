@@ -28,7 +28,7 @@ const MEMORY_EPSILON = 1e-6;
 export type RescheduleReviewHistoryEntry = Pick<
   Review,
   "id" | "cardId" | "reviewedAt" | "studyDay" | "kind" | "rating" | "cardStateBefore" | "undoneAt"
->;
+> & { readonly imported?: boolean };
 
 export interface PlanBulkRescheduleInput {
   readonly presetId: string;
@@ -93,7 +93,7 @@ function replayCardMemoryState(
   readonly lastReviewAt: number;
 } | null {
   const ordered = history
-    .filter((entry) => entry.undoneAt === null)
+    .filter((entry) => entry.undoneAt === null && entry.cardId !== null)
     .sort((a, b) => {
       if (a.reviewedAt !== b.reviewedAt) {
         return a.reviewedAt - b.reviewedAt;
@@ -109,12 +109,17 @@ function replayCardMemoryState(
   let memoryState: { stability: number; difficulty: number } | null = null;
   let prevStudyDay: StudyDay | null = null;
   let lastReviewAt = 0;
+  let knownBeginning = false;
+  let truncated = false;
 
   for (const rev of ordered) {
     // Any non-undone Review starting from "new" marks a fresh learning lifecycle (e.g. after Reset / Forget).
     if (rev.cardStateBefore === "new") {
       memoryState = null;
       prevStudyDay = null;
+      // An imported reset marks a boundary, but does not prove the first grade after it was retained.
+      knownBeginning = !rev.imported || rev.rating !== null;
+      truncated = false;
     }
     if (!isReplayableRatingReview(rev)) {
       continue;
@@ -123,6 +128,11 @@ function replayCardMemoryState(
     if (rating === null) {
       continue;
     }
+    // Imported partial history was already seeded at import; bulk replay must not
+    // replace that memory with an unseeded replay of the same truncated timeline.
+    if (!knownBeginning && rev.imported) truncated = true;
+    knownBeginning = true;
+    if (truncated) continue;
     const elapsedDays =
       prevStudyDay !== null ? Math.max(0, diffStudyDays(prevStudyDay, rev.studyDay)) : 0;
     const retrievability =

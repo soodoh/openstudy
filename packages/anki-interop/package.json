@@ -15,7 +15,8 @@
   },
   "dependencies": {
     "@openstudy/card-runtime": "workspace:*",
-    "@openstudy/domain": "workspace:*"
+    "@openstudy/domain": "workspace:*",
+    "@openstudy/scheduler": "workspace:*"
   },
   "devDependencies": {
     "@openstudy/config": "workspace:*",
