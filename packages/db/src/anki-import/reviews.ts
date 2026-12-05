@@ -52,6 +52,7 @@ export function createAnkiReviewPlanner(
   clock: ReturnType<typeof resolveAnkiScheduleClock>,
   retainDetached: boolean,
   report: ImportReportBuilder,
+  replacing: boolean,
 ) {
   const { byCard, invalidReviewIds } = groupAnkiSourceReviews(archive, context.now);
   for (const id of invalidReviewIds)
@@ -112,9 +113,11 @@ export function createAnkiReviewPlanner(
       const identity =
         candidate.identityKey === null ? undefined : known.get(candidate.identityKey);
       const raw = known.get(candidate.eventKey);
-      // The raw Anki Card ID is only secondary evidence when looking up a detached event.
+      // Replacement allocates fresh generation keys and detaches every prior Review. The
+      // exact source event key can recognize retained history even before that detachment.
       const duplicate =
-        identity ?? (candidate.identityKey === null || raw?.cardId === null ? raw : undefined);
+        identity ??
+        (replacing || candidate.identityKey === null || raw?.cardId === null ? raw : undefined);
       return {
         candidate,
         duplicate,

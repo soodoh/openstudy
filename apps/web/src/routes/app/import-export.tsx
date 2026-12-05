@@ -97,8 +97,11 @@ function ImportExportPage() {
               file,
             )
           }
-          onConfirm={async (sessionId) => {
-            const result = await requestImport<AnkiImportReport>("PUT", { sessionId });
+          onConfirm={async (sessionId, confirmReplacement) => {
+            const result = await requestImport<AnkiImportReport>("PUT", {
+              sessionId,
+              ...(confirmReplacement ? { confirmReplacement: "true" } : {}),
+            });
             if (result.ok) void refreshOverview().catch(() => undefined);
             return result;
           }}

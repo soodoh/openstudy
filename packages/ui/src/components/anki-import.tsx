@@ -17,7 +17,10 @@ interface AnkiImportProps {
     mode: AnkiImportMode,
     overwriteScheduling: boolean,
   ) => Promise<AnkiImportActionResult<AnkiImportPreflight>>;
-  readonly onConfirm: (sessionId: string) => Promise<AnkiImportActionResult<AnkiImportReport>>;
+  readonly onConfirm: (
+    sessionId: string,
+    confirmReplacement: boolean,
+  ) => Promise<AnkiImportActionResult<AnkiImportReport>>;
   readonly onCancel: (sessionId: string) => Promise<AnkiImportActionResult<null>>;
 }
 
@@ -25,6 +28,7 @@ const MODES: Record<AnkiImportMode, string> = {
   additive: "Additive merge",
   skip_existing: "Skip existing",
   copies: "Import as copies",
+  replace: "Replace my entire Collection",
 };
 
 const CATEGORIES: Record<AnkiImportCategory, string> = {
@@ -100,8 +104,11 @@ export function AnkiImport({ onStage, onConfirm, onCancel }: AnkiImportProps) {
   const [completed, setCompleted] = useState<AnkiImportReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [stale, setStale] = useState(false);
+  const [replacementAcknowledged, setReplacementAcknowledged] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const disabled = !online || busy;
+  const replacing = preflight?.report.mode === "replace";
+  const canReplace = file?.name.toLowerCase().endsWith(".colpkg") === true;
 
   async function run(action: () => Promise<void>) {
     if (disabled) return;
@@ -125,6 +132,7 @@ export function AnkiImport({ onStage, onConfirm, onCancel }: AnkiImportProps) {
         return;
       }
       setPreflight(result.data);
+      setReplacementAcknowledged(false);
       setStale(false);
       setCompleted(null);
     });
@@ -136,9 +144,9 @@ export function AnkiImport({ onStage, onConfirm, onCancel }: AnkiImportProps) {
   }
 
   function confirm() {
-    if (!preflight || stale) return;
+    if (!preflight || stale || (replacing && !replacementAcknowledged)) return;
     void run(async () => {
-      const result = await onConfirm(preflight.sessionId);
+      const result = await onConfirm(preflight.sessionId, replacing && replacementAcknowledged);
       if (!result.ok) {
         setError(result.error);
         setStale(result.status === 409 || result.status === 404);
@@ -147,6 +155,7 @@ export function AnkiImport({ onStage, onConfirm, onCancel }: AnkiImportProps) {
       setPreflight(null);
       setCompleted(result.data);
       setFile(null);
+      if (replacing) setMode("additive");
       setOverwriteScheduling(false);
     });
   }
@@ -183,9 +192,32 @@ export function AnkiImport({ onStage, onConfirm, onCancel }: AnkiImportProps) {
         <div className="space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6">
           <h2 className="text-lg font-semibold">Preflight report</h2>
           <ImportReport report={preflight.report} />
+          {replacing && (
+            <div className="space-y-2 rounded-md border border-destructive p-3 text-sm">
+              <h3 className="font-semibold">Confirm destructive Collection replacement</h3>
+              <p>
+                This replaces all active study data for your User only and permanently removes Exam
+                Deadlines, Trash, and Orphaned Cards. This is not an Instance restore or a
+                full-fidelity OpenStudy backup.
+              </p>
+              <label className="flex items-center gap-2 font-medium">
+                <input
+                  type="checkbox"
+                  checked={replacementAcknowledged}
+                  disabled={disabled || stale}
+                  onChange={(event) => setReplacementAcknowledged(event.currentTarget.checked)}
+                />
+                I understand that my current study data will be permanently replaced.
+              </label>
+            </div>
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button onClick={confirm} disabled={disabled || stale}>
-              Confirm import
+            <Button
+              variant={replacing ? "destructive" : "default"}
+              onClick={confirm}
+              disabled={disabled || stale || (replacing && !replacementAcknowledged)}
+            >
+              {replacing ? "Confirm Collection replacement" : "Confirm import"}
             </Button>
             {stale && (
               <Button variant="secondary" onClick={stage} disabled={disabled}>
@@ -211,7 +243,10 @@ export function AnkiImport({ onStage, onConfirm, onCancel }: AnkiImportProps) {
               type="file"
               accept=".apkg,.colpkg"
               disabled={disabled}
-              onChange={(event) => setFile(event.currentTarget.files?.[0] ?? null)}
+              onChange={(event) => {
+                setFile(event.currentTarget.files?.[0] ?? null);
+                if (mode === "replace") setMode("additive");
+              }}
               className="block max-w-full text-sm"
             />
             {file && (
@@ -232,11 +267,13 @@ export function AnkiImport({ onStage, onConfirm, onCancel }: AnkiImportProps) {
                 setOverwriteScheduling(false);
               }}
             >
-              {Object.entries(MODES).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
+              {Object.entries(MODES)
+                .filter(([value]) => value !== "replace" || canReplace)
+                .map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
             </select>
             <p className="text-sm text-muted-foreground">
               Additive merge keeps local Scheduling State and Reviews by default. Existing Cards
