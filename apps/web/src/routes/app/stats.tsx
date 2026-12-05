@@ -4,6 +4,7 @@ import { CardCountsPanel } from "../../components/stats/card-counts-panel";
 import { FsrsDistributionsPanel } from "../../components/stats/fsrs-distributions-panel";
 import { StatsScopeControls } from "../../components/stats/stats-scope-controls";
 import { TodaySummaryPanel } from "../../components/stats/today-summary-panel";
+import { TrueRetentionPanel } from "../../components/stats/true-retention-panel";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import type { StatsScope } from "../../server/runtime-registry";
 import { getCollectionStatsFn } from "../../server/stats-fns";
@@ -90,6 +91,7 @@ function StatsPage() {
         <>
           <TodaySummaryPanel currentStudyDay={stats.currentStudyDay} today={stats.today} />
           <CardCountsPanel counts={stats.cardCounts} />
+          <TrueRetentionPanel retention={stats.trueRetention} />
           <FsrsDistributionsPanel
             distributions={stats.fsrsDistributions}
             includeSuspended={search.includeSuspended === true}

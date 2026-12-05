@@ -3,6 +3,7 @@ import {
   queryCardCounts,
   queryFsrsDistributions,
   queryTodaySummary,
+  queryTrueRetention,
   resolveStatsScope,
 } from "@openstudy/db";
 import { resolveUserCollectionId } from "./collection-access";
@@ -33,6 +34,7 @@ export function getUserCollectionStats(
           currentStudyDay: resolved.currentStudyDay,
           today: queryTodaySummary(database, resolved),
           cardCounts: queryCardCounts(database, resolved),
+          trueRetention: queryTrueRetention(database, resolved),
           fsrsDistributions: queryFsrsDistributions(database, resolved, includeSuspended),
         },
       };

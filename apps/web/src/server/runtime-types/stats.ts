@@ -3,6 +3,7 @@ import type {
   FsrsDistributions,
   StatsScopeResolution,
   TodaySummary,
+  TrueRetention,
 } from "@openstudy/db";
 import type { StudyDay } from "@openstudy/domain";
 
@@ -12,6 +13,7 @@ export type {
   FsrsHistogramBin,
   StatsScope,
   TodaySummary,
+  TrueRetention,
 } from "@openstudy/db";
 
 export type CollectionStatsData =
@@ -20,6 +22,7 @@ export type CollectionStatsData =
       readonly currentStudyDay: StudyDay;
       readonly today: TodaySummary;
       readonly cardCounts: CardCounts;
+      readonly trueRetention: TrueRetention;
       readonly fsrsDistributions: FsrsDistributions;
     }
   | Extract<StatsScopeResolution, { status: "invalid_search" | "deck_not_found" }>;

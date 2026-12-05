@@ -186,6 +186,7 @@ export {
   type StatsScopeResolution,
 } from "./stats/scope";
 export { queryTodaySummary, type TodaySummary } from "./stats/today-summary";
+export { queryTrueRetention, type TrueRetention } from "./stats/true-retention";
 export {
   DEFAULT_DATA_DIR,
   DEFAULT_DATABASE_FILENAME,
