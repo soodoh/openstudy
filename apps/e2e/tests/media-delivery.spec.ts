@@ -1,9 +1,12 @@
+import {
+  createTestPngBytes,
+  createTestTrueTypeFontBytes,
+} from "@openstudy/config/test-media-fixtures";
 import { expect, test } from "@playwright/test";
 import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
-import { createTestPngBytes, createTestTrueTypeFontBytes } from "./media-fixtures";
 
 test.describe("Private Media Asset storage, signed capability delivery & opaque iframe rendering E2E (#43)", () => {
   let server: ManagedHttpsOpenStudyServer;

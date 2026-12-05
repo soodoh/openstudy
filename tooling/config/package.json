@@ -9,6 +9,7 @@
     "./tsconfig/react.json": "./tsconfig/react.json",
     "./tsconfig/bun.json": "./tsconfig/bun.json",
     "./playwright": "./src/playwright.ts",
+    "./test-media-fixtures": "./src/test-media-fixtures.ts",
     "./workspace-boundaries": "./src/workspace-boundaries.ts"
   },
   "scripts": {

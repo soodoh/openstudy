@@ -3,6 +3,7 @@ import {
   computeMediaRefreshDelayMs,
   createMediaUrlRefreshController,
   DEFAULT_MEDIA_REFRESH_LEAD_MS,
+  mergeSignedMediaSources,
 } from "./media-capability-refresh";
 
 describe("media-capability-refresh", () => {
@@ -16,6 +17,76 @@ describe("media-capability-refresh", () => {
     expect(computeMediaRefreshDelayMs(now + 30_000, now)).toBe(0);
     expect(computeMediaRefreshDelayMs(now - 5_000, now)).toBe(0);
     expect(computeMediaRefreshDelayMs(null, now)).toBeNull();
+  });
+
+  test("prefers newer reveal URLs over older Front refresh URLs and advances effectiveExpiresAt", () => {
+    const t0 = 1_000_000;
+    const tFrontExp = t0 + 15 * 60 * 1_000;
+    const tFrontRefreshExp = t0 + 28 * 60 * 1_000;
+    const tRevealExp = t0 + 29 * 60 * 1_000;
+    const tNextRefreshExp = t0 + 42 * 60 * 1_000;
+
+    const frontSource = {
+      urls: {
+        "img-1": "https://study.example.com/api/media/img-1?exp=front",
+        "font-1": "https://study.example.com/api/media/font-1?exp=front",
+      },
+      expiresAt: tFrontExp,
+    };
+
+    const frontRefreshSource = {
+      urls: {
+        "img-1": "https://study.example.com/api/media/img-1?exp=refresh1",
+        "font-1": "https://study.example.com/api/media/font-1?exp=refresh1",
+      },
+      expiresAt: tFrontRefreshExp,
+    };
+
+    const revealSource = {
+      urls: {
+        "img-1": "https://study.example.com/api/media/img-1?exp=reveal",
+        "font-1": "https://study.example.com/api/media/font-1?exp=reveal",
+        "aud-2": "https://study.example.com/api/media/aud-2?exp=reveal",
+      },
+      expiresAt: tRevealExp,
+    };
+
+    // After Front refresh (before Reveal): refreshed URLs beat original Front and advance effectiveExpiresAt
+    const afterFrontRefresh = mergeSignedMediaSources(
+      [frontSource, frontRefreshSource],
+      ["img-1", "font-1"],
+    );
+    expect(afterFrontRefresh.urls["img-1"]).toContain("exp=refresh1");
+    expect(afterFrontRefresh.urls["font-1"]).toContain("exp=refresh1");
+    expect(afterFrontRefresh.effectiveExpiresAt).toBe(tFrontRefreshExp);
+
+    // After Reveal following a Front refresh: newer Reveal URLs beat older Front refresh URLs!
+    const afterReveal = mergeSignedMediaSources(
+      [frontSource, revealSource, frontRefreshSource],
+      ["img-1", "font-1", "aud-2"],
+    );
+    expect(afterReveal.urls["img-1"]).toContain("exp=reveal");
+    expect(afterReveal.urls["font-1"]).toContain("exp=reveal");
+    expect(afterReveal.urls["aud-2"]).toContain("exp=reveal");
+    expect(afterReveal.effectiveExpiresAt).toBe(tRevealExp);
+
+    // After subsequent refresh on Back: newest refresh URLs beat Reveal URLs
+    const nextRefreshSource = {
+      urls: {
+        "img-1": "https://study.example.com/api/media/img-1?exp=refresh2",
+        "font-1": "https://study.example.com/api/media/font-1?exp=refresh2",
+        "aud-2": "https://study.example.com/api/media/aud-2?exp=refresh2",
+      },
+      expiresAt: tNextRefreshExp,
+    };
+    const afterBackRefresh = mergeSignedMediaSources(
+      [frontSource, revealSource, nextRefreshSource],
+      ["img-1", "font-1", "aud-2"],
+    );
+    expect(afterBackRefresh.urls["img-1"]).toContain("exp=refresh2");
+    expect(afterBackRefresh.urls["font-1"]).toContain("exp=refresh2");
+    expect(afterBackRefresh.urls["aud-2"]).toContain("exp=refresh2");
+    expect(afterBackRefresh.effectiveExpiresAt).toBe(tNextRefreshExp);
   });
 
   test("refreshes expiring signed capability URLs automatically and schedules subsequent refreshes", async () => {

@@ -1,10 +1,9 @@
-import type { NoteType } from "@openstudy/domain";
-import { decodeHtmlEntities } from "./html-utils";
+import { isValidMediaAssetIdentifier, type NoteType } from "@openstudy/domain";
+import { decodeHtmlEntities, findHtmlTagEnd, parseHtmlTagAttributes } from "./html-utils";
 import type { AudioCue } from "./types";
 
 export const OPENSTUDY_MEDIA_SCHEME = "openstudy-media://";
 
-const MEDIA_ASSET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const MEDIA_URI_EXACT_PATTERN = /^openstudy-media:\/\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/;
 const MEDIA_URI_GLOBAL_PATTERN = /openstudy-media:\/\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/g;
 const SOUND_TAG_PATTERN = /\[sound:([^\]]+)\]/gi;
@@ -13,7 +12,7 @@ const CSS_URL_PATTERN = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]+))\s*\)/gi;
 const HTML_MEDIA_ATTR_NAMES = new Set(["src", "data", "poster"]);
 
 export function isValidMediaAssetId(id: string): boolean {
-  return MEDIA_ASSET_ID_PATTERN.test(id) && id !== "." && id !== ".." && !id.includes("..");
+  return isValidMediaAssetIdentifier(id);
 }
 
 export function formatMediaAssetUri(mediaAssetId: string): string {
@@ -102,88 +101,19 @@ export function extractMediaAssetIdsFromCss(css: string): string[] {
   return collector.values();
 }
 
-function findTagEnd(html: string, startIndex: number): number {
-  let quote: string | null = null;
-  for (let i = startIndex; i < html.length; i += 1) {
-    const ch = html[i];
-    if (quote) {
-      if (ch === quote) {
-        quote = null;
-      }
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === ">") {
-      return i;
-    }
-  }
-  return -1;
-}
-
 function parseAttributesForMedia(
   rawAttrs: string,
   collector: ReturnType<typeof createIdCollector>,
 ): void {
-  let i = 0;
-  const len = rawAttrs.length;
-
-  while (i < len) {
-    while (i < len && /\s/.test(rawAttrs[i] ?? "")) {
-      i += 1;
-    }
-    if (i >= len || rawAttrs[i] === "/") {
-      break;
-    }
-
-    const nameStart = i;
-    while (i < len && !/[\s=/>]/.test(rawAttrs[i] ?? "")) {
-      i += 1;
-    }
-    const name = rawAttrs.slice(nameStart, i).toLowerCase();
-    if (!name) {
-      i += 1;
+  for (const attr of parseHtmlTagAttributes(rawAttrs)) {
+    if (!attr.hasValue || !attr.value) {
       continue;
     }
 
-    while (i < len && /\s/.test(rawAttrs[i] ?? "")) {
-      i += 1;
-    }
-
-    let value = "";
-    let hasValue = false;
-    if (i < len && rawAttrs[i] === "=") {
-      hasValue = true;
-      i += 1;
-      while (i < len && /\s/.test(rawAttrs[i] ?? "")) {
-        i += 1;
-      }
-      if (i < len && (rawAttrs[i] === '"' || rawAttrs[i] === "'")) {
-        const quote = rawAttrs[i];
-        i += 1;
-        const valStart = i;
-        while (i < len && rawAttrs[i] !== quote) {
-          i += 1;
-        }
-        value = rawAttrs.slice(valStart, i);
-        if (i < len && rawAttrs[i] === quote) {
-          i += 1;
-        }
-      } else {
-        const valStart = i;
-        while (i < len && !/[\s>]/.test(rawAttrs[i] ?? "")) {
-          i += 1;
-        }
-        value = rawAttrs.slice(valStart, i);
-      }
-    }
-
-    if (!hasValue || !value) {
-      continue;
-    }
-
-    const decoded = decodeHtmlEntities(value).trim();
-    if (HTML_MEDIA_ATTR_NAMES.has(name)) {
+    const decoded = decodeHtmlEntities(attr.value).trim();
+    if (HTML_MEDIA_ATTR_NAMES.has(attr.name)) {
       collector.addFromUri(decoded);
-    } else if (name === "style") {
+    } else if (attr.name === "style") {
       collectCssUrlMediaIds(decoded, collector);
     }
   }
@@ -228,7 +158,7 @@ export function extractMediaAssetIdsFromHtml(html: string): string[] {
       continue;
     }
 
-    const gt = findTagEnd(html, lt + 1);
+    const gt = findHtmlTagEnd(html, lt + 1);
     if (gt === -1) {
       collectSoundTagMediaIds(html.slice(lt), collector);
       break;

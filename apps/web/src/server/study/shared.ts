@@ -1,17 +1,10 @@
 import { type AudioCue, rewriteAudioCues, rewriteMediaAssetUris } from "@openstudy/card-runtime";
-import {
-  type CollectionStudySnapshot,
-  getMediaAssetsByIds,
-  type OpenStudyDatabase,
-} from "@openstudy/db";
+import type { CollectionStudySnapshot, OpenStudyDatabase } from "@openstudy/db";
 import type { Card, StudyDay } from "@openstudy/domain";
 import { resolveEffectiveDeckConfig, type ScheduleContext } from "@openstudy/scheduler";
-import { signMediaCapabilityUrl } from "../media-capability";
+import { type MediaSigningCredentials, signOwnedMediaAssets } from "../media-service";
 
-export interface StudyMediaSigningContext {
-  readonly origin: string;
-  readonly signingKey: string;
-}
+export type StudyMediaSigningContext = MediaSigningCredentials;
 
 export interface RewrittenFaceMedia {
   readonly html: string;
@@ -48,33 +41,22 @@ export function signAndRewriteCardFaceMedia(input: {
     };
   }
 
-  const owned = getMediaAssetsByIds(database, collectionId, mediaAssetIds);
-  const mediaUrls: Record<string, string> = {};
-  let expiresAt: number | null = null;
-
-  for (const id of mediaAssetIds) {
-    if (!owned.has(id)) {
-      continue;
-    }
-    const signed = signMediaCapabilityUrl({
-      origin: mediaSigning.origin,
-      signingKey: mediaSigning.signingKey,
-      userId,
-      mediaAssetId: id,
-      now,
-    });
-    mediaUrls[id] = signed.url;
-    expiresAt = signed.expiresAt;
-  }
-
-  const resolver = (id: string) => mediaUrls[id] ?? null;
+  const signed = signOwnedMediaAssets(
+    database,
+    mediaSigning,
+    userId,
+    collectionId,
+    mediaAssetIds,
+    now,
+  );
+  const resolver = (id: string) => signed.urls[id] ?? null;
 
   return {
     html: rewriteMediaAssetUris(html, resolver),
     css: rewriteMediaAssetUris(css, resolver),
     audio: rewriteAudioCues(audio, resolver),
-    mediaUrls,
-    mediaUrlsExpiresAt: expiresAt,
+    mediaUrls: signed.urls,
+    mediaUrlsExpiresAt: signed.expiresAt,
   };
 }
 

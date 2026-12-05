@@ -1,5 +1,11 @@
 import type { NoteType } from "@openstudy/domain";
-import { decodeHtmlEntities, escapeHtmlAttribute, escapeHtmlText } from "./html-utils";
+import {
+  decodeHtmlEntities,
+  escapeHtmlAttribute,
+  escapeHtmlText,
+  findHtmlTagEnd,
+  parseHtmlTagAttributes,
+} from "./html-utils";
 import { OPENSTUDY_MEDIA_SCHEME, parseMediaAssetUri } from "./media-references";
 
 export {
@@ -165,12 +171,6 @@ const SAFE_DIR_VALUES = new Set(["ltr", "rtl", "auto"]);
 const SAFE_CSS_FORBIDDEN_PATTERN =
   /url\s*\(|expression\s*\(|javascript:|vbscript:|data:|@import|behavior\s*:|-moz-binding|[\\{}<>]/i;
 
-interface ParsedAttr {
-  name: string;
-  value: string;
-  hasValue: boolean;
-}
-
 function stripControlAndWhitespace(value: string): string {
   let out = "";
   for (let i = 0; i < value.length; i += 1) {
@@ -233,68 +233,8 @@ function sanitizeInlineStyle(raw: string): string | null {
   return safeParts.length > 0 ? safeParts.join("; ") : null;
 }
 
-function parseTagAttributes(rawAttrs: string): ParsedAttr[] {
-  const attrs: ParsedAttr[] = [];
-  let i = 0;
-  const len = rawAttrs.length;
-
-  while (i < len) {
-    while (i < len && /\s/.test(rawAttrs[i] ?? "")) {
-      i += 1;
-    }
-    if (i >= len || rawAttrs[i] === "/") {
-      break;
-    }
-
-    const nameStart = i;
-    while (i < len && !/[\s=/>]/.test(rawAttrs[i] ?? "")) {
-      i += 1;
-    }
-    const name = rawAttrs.slice(nameStart, i).toLowerCase();
-    if (!name) {
-      i += 1;
-      continue;
-    }
-
-    while (i < len && /\s/.test(rawAttrs[i] ?? "")) {
-      i += 1;
-    }
-
-    if (i < len && rawAttrs[i] === "=") {
-      i += 1;
-      while (i < len && /\s/.test(rawAttrs[i] ?? "")) {
-        i += 1;
-      }
-      let value = "";
-      if (i < len && (rawAttrs[i] === '"' || rawAttrs[i] === "'")) {
-        const quote = rawAttrs[i];
-        i += 1;
-        const valStart = i;
-        while (i < len && rawAttrs[i] !== quote) {
-          i += 1;
-        }
-        value = rawAttrs.slice(valStart, i);
-        if (i < len && rawAttrs[i] === quote) {
-          i += 1;
-        }
-      } else {
-        const valStart = i;
-        while (i < len && !/[\s>]/.test(rawAttrs[i] ?? "")) {
-          i += 1;
-        }
-        value = rawAttrs.slice(valStart, i);
-      }
-      attrs.push({ name, value, hasValue: true });
-    } else {
-      attrs.push({ name, value: "", hasValue: false });
-    }
-  }
-
-  return attrs;
-}
-
 function sanitizeAttributes(tagName: string, rawAttrs: string): string {
-  const parsed = parseTagAttributes(rawAttrs);
+  const parsed = parseHtmlTagAttributes(rawAttrs);
   const tagSpecific = TAG_ALLOWED_ATTRS[tagName];
   const seen = new Set<string>();
   const output: string[] = [];
@@ -375,23 +315,6 @@ function sanitizeAttributes(tagName: string, rawAttrs: string): string {
   return output.length > 0 ? ` ${output.join(" ")}` : "";
 }
 
-function findTagEnd(html: string, startIndex: number): number {
-  let quote: string | null = null;
-  for (let i = startIndex; i < html.length; i += 1) {
-    const ch = html[i];
-    if (quote) {
-      if (ch === quote) {
-        quote = null;
-      }
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === ">") {
-      return i;
-    }
-  }
-  return -1;
-}
-
 /**
  * Pure-isomorphic HTML sanitizer for Rich Text / Cloze Text Note fields (ADR-0011).
  * Preserves allowlisted formatting, lists, tables, ruby, sup/sub, safe inline styles,
@@ -433,7 +356,7 @@ export function sanitizeNoteFieldHtml(html: string): string {
       continue;
     }
 
-    const gt = findTagEnd(html, lt + 1);
+    const gt = findHtmlTagEnd(html, lt + 1);
     if (gt === -1) {
       // Unterminated '<' -> treat as literal text
       out.push(escapeHtmlText(decodeHtmlEntities(html.slice(lt))));

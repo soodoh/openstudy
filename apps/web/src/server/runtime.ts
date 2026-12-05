@@ -177,13 +177,6 @@ export function createInstanceRuntime(
       return { ready: dbHealth.ok };
     },
 
-    getInstanceOrigin(): string {
-      if (state.status !== "ready") {
-        return "";
-      }
-      return state.config.origin;
-    },
-
     getAuthMetadata(): AuthPublicMetadata {
       if (state.status !== "ready") {
         return { mode: "local", passwordResetEnabled: false };

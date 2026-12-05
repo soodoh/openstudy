@@ -437,27 +437,30 @@ function ActiveStudyPage() {
     return [...ids];
   }, [session?.card?.mediaAssetIds, reveal?.mediaAssetIds]);
 
-  const initialCardMediaUrls = useMemo(
-    () => ({
-      ...(session?.card?.mediaUrls ?? {}),
-      ...(reveal?.mediaUrls ?? {}),
-    }),
-    [session?.card?.mediaUrls, reveal?.mediaUrls],
-  );
-
-  const earliestMediaExpiry = useMemo(() => {
-    const candidates = [
-      session?.card?.mediaUrlsExpiresAt ?? null,
-      reveal?.mediaUrlsExpiresAt ?? null,
-    ].filter((val): val is number => typeof val === "number");
-    return candidates.length > 0 ? Math.min(...candidates) : null;
-  }, [session?.card?.mediaUrlsExpiresAt, reveal?.mediaUrlsExpiresAt]);
+  const mediaSources = useMemo(() => {
+    const list: Array<{
+      readonly urls: Readonly<Record<string, string>>;
+      readonly expiresAt: number | null;
+    }> = [];
+    if (session?.card) {
+      list.push({
+        urls: session.card.mediaUrls,
+        expiresAt: session.card.mediaUrlsExpiresAt,
+      });
+    }
+    if (reveal) {
+      list.push({
+        urls: reveal.mediaUrls,
+        expiresAt: reveal.mediaUrlsExpiresAt,
+      });
+    }
+    return list;
+  }, [session?.card, reveal]);
 
   const activeMediaUrls = useSignedMediaUrlRefresh({
     cardKey: activeCardKey,
     mediaAssetIds: activeMediaAssetIds,
-    initialMediaUrls: initialCardMediaUrls,
-    initialExpiresAt: earliestMediaExpiry,
+    sources: mediaSources,
   });
 
   const allowedMediaOrigin =

@@ -9,6 +9,72 @@ export interface SignedMediaBatchResponse {
   readonly allowedMediaOrigin?: string | null;
 }
 
+export interface SignedMediaSource {
+  readonly urls: Readonly<Record<string, string>>;
+  readonly expiresAt: number | null;
+}
+
+export interface MergedSignedMediaState {
+  readonly urls: Readonly<Record<string, string>>;
+  readonly effectiveExpiresAt: number | null;
+}
+
+/**
+ * Merges signed Media Asset URL maps across sources (e.g. Front session, Back reveal, and
+ * background refreshes) by preferring the newest `expiresAt` per asset ID, and computes the
+ * earliest active expiry across the winning URLs so refreshed assets never trigger stale
+ * immediate refreshes or overwrite newer reveal URLs.
+ */
+export function mergeSignedMediaSources(
+  sources: readonly SignedMediaSource[],
+  activeAssetIds?: readonly string[],
+): MergedSignedMediaState {
+  const bestById = new Map<string, { readonly url: string; readonly expiresAt: number | null }>();
+
+  for (const source of sources) {
+    for (const [assetId, url] of Object.entries(source.urls)) {
+      if (!assetId || !url) {
+        continue;
+      }
+      const existing = bestById.get(assetId);
+      if (!existing) {
+        bestById.set(assetId, { url, expiresAt: source.expiresAt });
+        continue;
+      }
+
+      const nextExp = source.expiresAt ?? -Infinity;
+      const curExp = existing.expiresAt ?? -Infinity;
+      if (nextExp >= curExp) {
+        bestById.set(assetId, { url, expiresAt: source.expiresAt });
+      }
+    }
+  }
+
+  const urls: Record<string, string> = {};
+  for (const [assetId, entry] of bestById.entries()) {
+    urls[assetId] = entry.url;
+  }
+
+  const activeSet =
+    activeAssetIds && activeAssetIds.length > 0 ? new Set(activeAssetIds.filter(Boolean)) : null;
+
+  let earliestExpiry: number | null = null;
+  for (const [assetId, entry] of bestById.entries()) {
+    if (activeSet && !activeSet.has(assetId)) {
+      continue;
+    }
+    if (entry.expiresAt !== null && Number.isFinite(entry.expiresAt)) {
+      earliestExpiry =
+        earliestExpiry === null ? entry.expiresAt : Math.min(earliestExpiry, entry.expiresAt);
+    }
+  }
+
+  return {
+    urls,
+    effectiveExpiresAt: earliestExpiry,
+  };
+}
+
 export function computeMediaRefreshDelayMs(
   expiresAt: number | null,
   now: number,
@@ -148,27 +214,25 @@ export function createMediaUrlRefreshController(
 export interface UseSignedMediaUrlRefreshInput {
   readonly cardKey: string | null;
   readonly mediaAssetIds: readonly string[];
-  readonly initialMediaUrls: Readonly<Record<string, string>>;
-  readonly initialExpiresAt: number | null;
+  readonly sources: readonly SignedMediaSource[];
 }
 
 /**
- * Host React hook that merges initial signed capability URLs for the active Card
- * and automatically refreshes them before the 15-minute HMAC window expires
- * (including immediately on tab wake from sleep).
+ * Host React hook that merges signed capability URLs across Front/Back sources by newest expiry
+ * and automatically refreshes them before the 15-minute HMAC window expires (including on tab wake).
  */
 export function useSignedMediaUrlRefresh(
   input: UseSignedMediaUrlRefreshInput,
 ): Readonly<Record<string, string>> {
-  const { cardKey, mediaAssetIds, initialMediaUrls, initialExpiresAt } = input;
-  const [refreshedUrls, setRefreshedUrls] = useState<Readonly<Record<string, string>>>({});
+  const { cardKey, mediaAssetIds, sources } = input;
+  const [refreshedSource, setRefreshedSource] = useState<SignedMediaSource | null>(null);
   const lastCardKeyRef = useRef<string | null>(cardKey);
 
   // Clear refreshed overrides when switching to a different Card
   useEffect(() => {
     if (lastCardKeyRef.current !== cardKey) {
       lastCardKeyRef.current = cardKey;
-      setRefreshedUrls({});
+      setRefreshedSource(null);
     }
   }, [cardKey]);
 
@@ -177,17 +241,33 @@ export function useSignedMediaUrlRefresh(
     [mediaAssetIds],
   );
 
+  const merged = useMemo(() => {
+    const allSources = refreshedSource ? [...sources, refreshedSource] : sources;
+    const ids = idsKey ? idsKey.split(",").filter(Boolean) : [];
+    return mergeSignedMediaSources(allSources, ids);
+  }, [sources, refreshedSource, idsKey]);
+
+  const effectiveExpiresAt = merged.effectiveExpiresAt;
+
   useEffect(() => {
-    if (!cardKey || !idsKey || initialExpiresAt === null) {
+    if (!cardKey || !idsKey || effectiveExpiresAt === null) {
       return;
     }
     const ids = idsKey.split(",").filter(Boolean);
     const controller = createMediaUrlRefreshController({
       mediaAssetIds: ids,
-      initialExpiresAt,
+      initialExpiresAt: effectiveExpiresAt,
       signMediaAssets: fetchSignedMediaUrls,
       onRefreshed: (result) => {
-        setRefreshedUrls((prev) => ({ ...prev, ...result.urls }));
+        setRefreshedSource((prev) => {
+          const combined = prev
+            ? mergeSignedMediaSources([prev, { urls: result.urls, expiresAt: result.expiresAt }])
+            : { urls: result.urls, effectiveExpiresAt: result.expiresAt };
+          return {
+            urls: combined.urls,
+            expiresAt: combined.effectiveExpiresAt,
+          };
+        });
       },
     });
 
@@ -207,13 +287,7 @@ export function useSignedMediaUrlRefresh(
         document.removeEventListener("visibilitychange", handleVisibilityChange);
       }
     };
-  }, [cardKey, idsKey, initialExpiresAt]);
+  }, [cardKey, idsKey, effectiveExpiresAt]);
 
-  return useMemo(
-    () => ({
-      ...initialMediaUrls,
-      ...refreshedUrls,
-    }),
-    [initialMediaUrls, refreshedUrls],
-  );
+  return merged.urls;
 }

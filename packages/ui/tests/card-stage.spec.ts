@@ -1,5 +1,8 @@
+import {
+  createTestPngBytes,
+  createTestTrueTypeFontBytes,
+} from "@openstudy/config/test-media-fixtures";
 import { expect, test } from "@playwright/test";
-import { createTestPngBytes, createTestTrueTypeFontBytes } from "./media-fixtures";
 
 test.describe("CardStage universal opaque-iframe sandbox", () => {
   test("renders all 4 Standard built-in Note Types with strict Front/Back separation and Type-in diff grading", async ({

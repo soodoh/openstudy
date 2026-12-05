@@ -50,7 +50,7 @@ export interface WriteMediaAssetToDiskInput {
   readonly maxBytes: number;
 }
 
-export interface WrittenMediaFile {
+export interface StoredMediaAssetBytes {
   readonly filePath: string;
   readonly byteSize: number;
   readonly sha256: string;
@@ -123,7 +123,7 @@ function safeUnlink(filePath: string): void {
 export async function writeMediaAssetToDisk(
   mediaDir: string,
   input: WriteMediaAssetToDiskInput,
-): Promise<WrittenMediaFile> {
+): Promise<StoredMediaAssetBytes> {
   if (!Number.isInteger(input.maxBytes) || input.maxBytes <= 0) {
     throw new Error("maxBytes must be a positive integer.");
   }

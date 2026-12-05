@@ -117,6 +117,52 @@ export async function uploadCollectionMediaAsset(
   };
 }
 
+export interface MediaSigningCredentials {
+  readonly origin: string;
+  readonly signingKey: string;
+}
+
+/**
+ * Signs 15-minute HMAC-SHA256 capability URLs for the subset of `mediaAssetIds`
+ * owned by `collectionId` (never signing assets belonging to other Collections).
+ */
+export function signOwnedMediaAssets(
+  database: OpenStudyDatabase,
+  credentials: MediaSigningCredentials,
+  userId: string,
+  collectionId: string,
+  mediaAssetIds: readonly string[],
+  now?: number,
+): { readonly urls: Readonly<Record<string, string>>; readonly expiresAt: number | null } {
+  const uniqueIds = [...new Set(mediaAssetIds.map((id) => id.trim()).filter(Boolean))];
+  if (uniqueIds.length === 0) {
+    return { urls: {}, expiresAt: null };
+  }
+
+  const owned = getMediaAssetsByIds(database, collectionId, uniqueIds);
+  const nowMs = now ?? Date.now();
+  const urls: Record<string, string> = {};
+  let expiresAt: number | null = null;
+
+  for (const id of uniqueIds) {
+    if (!owned.has(id)) {
+      continue;
+    }
+    const signed = signMediaCapabilityUrl({
+      origin: credentials.origin,
+      signingKey: credentials.signingKey,
+      userId,
+      mediaAssetId: id,
+      now: nowMs,
+      ttlSeconds: MEDIA_CAPABILITY_TTL_SECONDS,
+    });
+    urls[id] = signed.url;
+    expiresAt = signed.expiresAt;
+  }
+
+  return { urls, expiresAt };
+}
+
 export function signCollectionMediaAssets(
   database: OpenStudyDatabase,
   config: InstanceConfig,
@@ -138,44 +184,23 @@ export function signCollectionMediaAssets(
     };
   }
 
-  if (uniqueIds.length === 0) {
-    return {
-      ok: true,
-      data: {
-        urls: {},
-        expiresAt: null,
-        allowedMediaOrigin: config.origin,
-      },
-    };
-  }
-
-  const owned = getMediaAssetsByIds(database, resolved.collectionId, uniqueIds);
-  const signingKey = config.secrets.getAppSigningKey();
-  const nowMs = now ?? Date.now();
-  const urls: Record<string, string> = {};
-  let expiresAt: number | null = null;
-
-  for (const id of uniqueIds) {
-    if (!owned.has(id)) {
-      continue;
-    }
-    const signed = signMediaCapabilityUrl({
+  const signed = signOwnedMediaAssets(
+    database,
+    {
       origin: config.origin,
-      signingKey,
-      userId,
-      mediaAssetId: id,
-      now: nowMs,
-      ttlSeconds: MEDIA_CAPABILITY_TTL_SECONDS,
-    });
-    urls[id] = signed.url;
-    expiresAt = signed.expiresAt;
-  }
+      signingKey: config.secrets.getAppSigningKey(),
+    },
+    userId,
+    resolved.collectionId,
+    uniqueIds,
+    now,
+  );
 
   return {
     ok: true,
     data: {
-      urls,
-      expiresAt,
+      urls: signed.urls,
+      expiresAt: signed.expiresAt,
       allowedMediaOrigin: config.origin,
     },
   };

@@ -38,11 +38,11 @@ export {
   type MediaByteSource,
   MediaStorageError,
   type MediaStorageErrorCode,
+  type StoredMediaAssetBytes,
   type StoreMediaAssetInput,
   type StoreMediaAssetResult,
   storeMediaAsset,
   type WriteMediaAssetToDiskInput,
-  type WrittenMediaFile,
   writeMediaAssetToDisk,
 } from "./media-storage";
 export { runOfflineMigration, runOfflineMigrationCli } from "./migrate-cli";

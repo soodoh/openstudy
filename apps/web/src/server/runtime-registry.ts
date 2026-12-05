@@ -506,7 +506,6 @@ export interface StudyCardInfoData {
 }
 
 export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
-  getInstanceOrigin(): string;
   getAuthMetadata(): AuthPublicMetadata;
   isTrustedRequestOrigin(headers: Headers): boolean;
   handleAuthRequest(request: Request): Promise<Response>;
@@ -604,7 +603,6 @@ type GlobalWithRuntime = typeof globalThis & {
 
 const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   checkReadiness: () => ({ ready: false }),
-  getInstanceOrigin: () => "",
   getAuthMetadata: () => ({ mode: "local", passwordResetEnabled: false }),
   isTrustedRequestOrigin: () => false,
   handleAuthRequest: async () =>

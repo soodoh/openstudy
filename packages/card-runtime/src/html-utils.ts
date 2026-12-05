@@ -59,3 +59,86 @@ export function stripHtmlToPlainText(html: string): string {
   const withoutTags = withLineBreaks.replace(/<[^>]+>/g, "");
   return decodeHtmlEntities(withoutTags).replace(/\u00a0/g, " ");
 }
+
+export interface ParsedHtmlAttribute {
+  readonly name: string;
+  readonly value: string;
+  readonly hasValue: boolean;
+}
+
+export function findHtmlTagEnd(html: string, startIndex: number): number {
+  let quote: string | null = null;
+  for (let i = startIndex; i < html.length; i += 1) {
+    const ch = html[i];
+    if (quote) {
+      if (ch === quote) {
+        quote = null;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return i;
+    }
+  }
+  return -1;
+}
+
+export function parseHtmlTagAttributes(rawAttrs: string): ParsedHtmlAttribute[] {
+  const attrs: ParsedHtmlAttribute[] = [];
+  let i = 0;
+  const len = rawAttrs.length;
+
+  while (i < len) {
+    while (i < len && /\s/.test(rawAttrs[i] ?? "")) {
+      i += 1;
+    }
+    if (i >= len || rawAttrs[i] === "/") {
+      break;
+    }
+
+    const nameStart = i;
+    while (i < len && !/[\s=/>]/.test(rawAttrs[i] ?? "")) {
+      i += 1;
+    }
+    const name = rawAttrs.slice(nameStart, i).toLowerCase();
+    if (!name) {
+      i += 1;
+      continue;
+    }
+
+    while (i < len && /\s/.test(rawAttrs[i] ?? "")) {
+      i += 1;
+    }
+
+    if (i < len && rawAttrs[i] === "=") {
+      i += 1;
+      while (i < len && /\s/.test(rawAttrs[i] ?? "")) {
+        i += 1;
+      }
+      let value = "";
+      if (i < len && (rawAttrs[i] === '"' || rawAttrs[i] === "'")) {
+        const quote = rawAttrs[i];
+        i += 1;
+        const valStart = i;
+        while (i < len && rawAttrs[i] !== quote) {
+          i += 1;
+        }
+        value = rawAttrs.slice(valStart, i);
+        if (i < len && rawAttrs[i] === quote) {
+          i += 1;
+        }
+      } else {
+        const valStart = i;
+        while (i < len && !/[\s>]/.test(rawAttrs[i] ?? "")) {
+          i += 1;
+        }
+        value = rawAttrs.slice(valStart, i);
+      }
+      attrs.push({ name, value, hasValue: true });
+    } else {
+      attrs.push({ name, value: "", hasValue: false });
+    }
+  }
+
+  return attrs;
+}
