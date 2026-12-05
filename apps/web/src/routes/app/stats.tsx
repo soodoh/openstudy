@@ -1,10 +1,12 @@
 import { type HistoricalStatsWindow, isHistoricalStatsWindow } from "@openstudy/domain";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useCollection } from "../../components/collection-context";
+import { CardCountsPanel } from "../../components/stats/card-counts-panel";
 import { HistoricalStatsWindowControl } from "../../components/stats/historical-stats-window-control";
 import { ReviewHistoryPanel } from "../../components/stats/review-history-panel";
 import { StatsScopeControls } from "../../components/stats/stats-scope-controls";
 import { TodaySummaryPanel } from "../../components/stats/today-summary-panel";
+import { TrueRetentionPanel } from "../../components/stats/true-retention-panel";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import type { StatsScope } from "../../server/runtime-registry";
 import { getCollectionStatsFn } from "../../server/stats-fns";
@@ -106,6 +108,8 @@ function StatsPage() {
             />
             <ReviewHistoryPanel buckets={stats.reviewHistory} />
           </div>
+          <CardCountsPanel counts={stats.cardCounts} />
+          <TrueRetentionPanel retention={stats.trueRetention} />
         </>
       ) : (
         <div

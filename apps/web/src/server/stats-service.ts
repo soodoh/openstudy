@@ -1,7 +1,9 @@
 import {
   type OpenStudyDatabase,
+  queryCardCounts,
   queryReviewHistory,
   queryTodaySummary,
+  queryTrueRetention,
   resolveHistoricalStatsWindow,
   resolveStatsScope,
 } from "@openstudy/db";
@@ -37,6 +39,8 @@ export function getUserCollectionStats(
           currentStudyDay: resolved.currentStudyDay,
           today: queryTodaySummary(database, resolved),
           reviewHistory: queryReviewHistory(database, resolved, window),
+          cardCounts: queryCardCounts(database, resolved),
+          trueRetention: queryTrueRetention(database, resolved),
         },
       };
     }

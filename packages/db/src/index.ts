@@ -172,6 +172,7 @@ export {
   type SeedUserCollectionOptions,
   type SeedUserCollectionResult,
 } from "./seeding";
+export { type CardCounts, queryCardCounts } from "./stats/card-counts";
 export { eligibleReviewsWhere, scheduledReviewKind } from "./stats/eligible-reviews";
 export {
   historicalReviewDayBounds,
@@ -191,6 +192,7 @@ export {
   type StatsScopeResolution,
 } from "./stats/scope";
 export { queryTodaySummary, type TodaySummary } from "./stats/today-summary";
+export { queryTrueRetention, type TrueRetention } from "./stats/true-retention";
 export {
   DEFAULT_DATA_DIR,
   DEFAULT_DATABASE_FILENAME,
