@@ -41,6 +41,7 @@ export function CollectionBrowser({
   onQueryChange,
   onSortChange,
   onPreferencesChange,
+  onSaveAsFilteredDeck,
   inspector,
   initialInspectorPosition,
 }: CollectionBrowserProps) {
@@ -208,6 +209,7 @@ export function CollectionBrowser({
               chips={chips}
               diagnostics={diagnostics}
               onQueryChange={onQueryChange}
+              onSaveAsFilteredDeck={onSaveAsFilteredDeck}
             />
             <BrowserResultsTable
               mode={mode}

@@ -5,8 +5,15 @@ import {
   loadCollectionStudySnapshot,
   type OpenStudyDatabase,
 } from "@openstudy/db";
-import { buildDeckTree, type Deck, resolveDeckPath } from "@openstudy/domain";
 import {
+  buildDeckTree,
+  DEFAULT_DECK_PRESET_CONFIG,
+  type Deck,
+  type FilteredDeck,
+  resolveDeckPath,
+} from "@openstudy/domain";
+import {
+  buildFilteredDeckQueue,
   buildStudyQueue,
   computeDeckSubtreeCounts,
   resolveEffectiveDeckConfig,
@@ -71,22 +78,62 @@ function flattenTreeDecks(decks: readonly Deck[]): Deck[] {
   return result;
 }
 
-function resolveTargetDeck(
+type ResolvedStudyTarget =
+  | { readonly scope: "deck"; readonly deck: Deck }
+  | { readonly scope: "filtered_deck"; readonly filteredDeck: FilteredDeck }
+  | { readonly scope: "collection"; readonly fallbackDeck: Deck };
+
+function resolveStudyTarget(
   snapshot: CollectionStudySnapshot,
   requestedDeckId: string | undefined,
+  requestedFilteredDeckId: string | undefined,
   lastActiveTarget: StudyLastActiveTarget | null | undefined,
   now: number,
   dailyUsageByDeckId: ReadonlyMap<
     string,
     { readonly newCount: number; readonly reviewCount: number }
   >,
-): { readonly deck: Deck; readonly scope: StudySessionScope } | null {
+): ResolvedStudyTarget | null {
+  if (requestedFilteredDeckId) {
+    const foundFd = snapshot.filteredDecks.find((fd) => fd.id === requestedFilteredDeckId) ?? null;
+    return foundFd ? { scope: "filtered_deck", filteredDeck: foundFd } : null;
+  }
+
   if (requestedDeckId) {
     const found = snapshot.decks.find((d) => d.id === requestedDeckId) ?? null;
-    return found ? { deck: found, scope: "deck" } : null;
+    return found ? { scope: "deck", deck: found } : null;
   }
 
   const orderedDecks = flattenTreeDecks(snapshot.decks);
+  const activeDeckIds = new Set(snapshot.decks.map((d) => d.id));
+  const studyDayContext = {
+    timezone: snapshot.collection.timezone,
+    dayRolloverHour: snapshot.collection.dayRolloverHour,
+  };
+  const defaultLearnAhead =
+    snapshot.presets.find((p) => p.isDefault)?.config.learnAheadMinutes ??
+    DEFAULT_DECK_PRESET_CONFIG.learnAheadMinutes;
+
+  const hasFilteredDeckReady = (fd: FilteredDeck): boolean => {
+    const q = buildFilteredDeckQueue({
+      filteredDeck: fd,
+      cards: snapshot.cards,
+      activeDeckIds,
+      now,
+      studyDayContext,
+      learnAheadMinutes: defaultLearnAhead,
+    });
+    return q.counts.totalDue > 0 || q.waitingLearningCardIds.length > 0;
+  };
+
+  // 1a. Resume last active Filtered Deck if it still exists and has cards ready/waiting
+  if (lastActiveTarget?.kind === "filtered_deck") {
+    const lastFd = snapshot.filteredDecks.find((fd) => fd.id === lastActiveTarget.filteredDeckId);
+    if (lastFd && hasFilteredDeckReady(lastFd)) {
+      return { scope: "filtered_deck", filteredDeck: lastFd };
+    }
+  }
+
   if (orderedDecks.length === 0) {
     return null;
   }
@@ -96,30 +143,33 @@ function resolveTargetDeck(
     presets: snapshot.presets,
     cards: snapshot.cards,
     now,
-    studyDayContext: {
-      timezone: snapshot.collection.timezone,
-      dayRolloverHour: snapshot.collection.dayRolloverHour,
-    },
+    studyDayContext,
     dailyUsageByDeckId,
   });
 
-  // 1. Resume last active Deck if it exists and has cards due
+  // 1b. Resume last active Deck if it exists and has cards due
   if (lastActiveTarget?.kind === "deck") {
     const lastDeck = orderedDecks.find((deck) => deck.id === lastActiveTarget.deckId);
     if (lastDeck && (counts.get(lastDeck.id)?.totalDue ?? 0) > 0) {
-      return { deck: lastDeck, scope: "deck" };
+      return { scope: "deck", deck: lastDeck };
     }
   }
 
-  // 2. Fall back to first due Deck in tree order
+  // 2. Fall back to first due regular Deck in tree order
   const firstDueDeck = orderedDecks.find((deck) => (counts.get(deck.id)?.totalDue ?? 0) > 0);
   if (firstDueDeck) {
-    return { deck: firstDueDeck, scope: "deck" };
+    return { scope: "deck", deck: firstDueDeck };
   }
 
-  // 3. No Deck has cards due anywhere in the Collection -> Collection-wide "All caught up"
+  // 3. Fall back to first due Filtered Deck if any has cards ready
+  const firstDueFd = snapshot.filteredDecks.find(hasFilteredDeckReady);
+  if (firstDueFd) {
+    return { scope: "filtered_deck", filteredDeck: firstDueFd };
+  }
+
+  // 4. No Deck or Filtered Deck has cards due anywhere -> Collection-wide "All caught up"
   const fallbackDeck = orderedDecks.find((deck) => deck.isDefault) ?? orderedDecks[0] ?? null;
-  return fallbackDeck ? { deck: fallbackDeck, scope: "collection" } : null;
+  return fallbackDeck ? { scope: "collection", fallbackDeck } : null;
 }
 
 export async function getStudySession(
@@ -146,9 +196,10 @@ export async function getStudySession(
     snapshot.studyDay,
   );
 
-  const resolvedTarget = resolveTargetDeck(
+  const resolvedTarget = resolveStudyTarget(
     snapshot,
     options?.deckId,
+    options?.filteredDeckId,
     options?.lastActiveTarget,
     now,
     dailyUsageByDeckId,
@@ -157,21 +208,30 @@ export async function getStudySession(
     return {
       ok: false,
       status: 404,
-      error: options?.deckId ? `Deck "${options.deckId}" not found.` : "No active Decks found.",
+      error: options?.filteredDeckId
+        ? `Filtered Deck "${options.filteredDeckId}" not found.`
+        : options?.deckId
+          ? `Deck "${options.deckId}" not found.`
+          : "No active Decks found.",
     };
   }
-  const { deck: targetDeck, scope } = resolvedTarget;
 
-  // Smart mobile Study entry when zero Decks have cards due across the entire Collection
-  if (scope === "collection") {
+  const decksById = new Map(snapshot.decks.map((d) => [d.id, d]));
+  const presetsById = new Map(snapshot.presets.map((p) => [p.id, p]));
+  const studyEarly = Boolean(options?.studyEarly);
+
+  // Smart mobile Study entry when zero Decks or Filtered Decks have cards due across the Collection
+  if (resolvedTarget.scope === "collection") {
     const totalCardsInCollection = snapshot.cards.filter((c) => c.trashedAt === null).length;
     return {
       ok: true,
       data: {
         scope: "collection",
-        deckId: targetDeck.id,
-        deckName: targetDeck.name,
-        deckPath: targetDeck.name,
+        deckId: resolvedTarget.fallbackDeck.id,
+        filteredDeckId: null,
+        filteredDeckMode: null,
+        deckName: resolvedTarget.fallbackDeck.name,
+        deckPath: resolvedTarget.fallbackDeck.name,
         studyDay: snapshot.studyDay,
         status: "caught_up",
         studyEarly: false,
@@ -185,71 +245,139 @@ export async function getStudySession(
     };
   }
 
-  const decksById = new Map(snapshot.decks.map((d) => [d.id, d]));
-  const presetsById = new Map(snapshot.presets.map((p) => [p.id, p]));
-  const studyEarly = Boolean(options?.studyEarly);
+  let scope: StudySessionScope;
+  let sessionDeckId: string;
+  let sessionFilteredDeckId: string | null = null;
+  let sessionFilteredDeckMode: "reschedule" | "cram" | null = null;
+  let deckName: string;
+  let deckPath: string;
+  let counts: StudySessionData["counts"];
+  let totalCardsInDeck: number;
+  let nextWaitingLearningDueAt: number | null;
+  let waitingLearningCount: number;
+  let chosenCardId: string | null;
 
-  const queue = buildStudyQueue({
-    targetDeckId: targetDeck.id,
-    decks: snapshot.decks,
-    presets: snapshot.presets,
-    cards: snapshot.cards,
-    now,
-    studyDayContext: {
-      timezone: snapshot.collection.timezone,
-      dayRolloverHour: snapshot.collection.dayRolloverHour,
-    },
-    dailyUsageByDeckId,
-    includeWaitingLearning: studyEarly,
-  });
+  if (resolvedTarget.scope === "filtered_deck") {
+    const fd = resolvedTarget.filteredDeck;
+    const defaultLearnAhead =
+      snapshot.presets.find((p) => p.isDefault)?.config.learnAheadMinutes ??
+      DEFAULT_DECK_PRESET_CONFIG.learnAheadMinutes;
+    const activeDeckIds = new Set(snapshot.decks.map((d) => d.id));
+    const fdQueue = buildFilteredDeckQueue({
+      filteredDeck: fd,
+      cards: snapshot.cards,
+      activeDeckIds,
+      now,
+      studyDayContext: {
+        timezone: snapshot.collection.timezone,
+        dayRolloverHour: snapshot.collection.dayRolloverHour,
+      },
+      learnAheadMinutes: defaultLearnAhead,
+      includeWaitingLearning: studyEarly,
+    });
 
-  const subtreeDeckIds = collectSubtreeDeckIds(targetDeck.id, snapshot.decks);
-  const totalCardsInDeck = snapshot.cards.filter(
-    (c) => c.trashedAt === null && subtreeDeckIds.has(c.deckId),
-  ).length;
+    scope = "filtered_deck";
+    sessionDeckId = fd.id;
+    sessionFilteredDeckId = fd.id;
+    sessionFilteredDeckMode = fd.reschedule ? "reschedule" : "cram";
+    deckName = fd.name;
+    deckPath = fd.name;
+    counts = fdQueue.counts;
+    totalCardsInDeck = fdQueue.totalCardsInFilteredDeck;
+    nextWaitingLearningDueAt = fdQueue.nextWaitingLearningDueAt;
+    waitingLearningCount = fdQueue.waitingLearningCardIds.length;
+    chosenCardId = fdQueue.nextCardId;
 
-  // Choose active Card: honor preferredCardId (e.g. post-Undo) when eligible in the Deck subtree
-  let chosenCardId: string | null = queue.nextCardId;
-  if (options?.preferredCardId) {
-    const preferredInQueue = queue.items.some((item) => item.cardId === options.preferredCardId);
-    if (preferredInQueue) {
-      chosenCardId = options.preferredCardId;
-    } else {
-      const preferredCard = cardsById.get(options.preferredCardId);
-      if (
-        preferredCard &&
-        preferredCard.trashedAt === null &&
-        subtreeDeckIds.has(preferredCard.deckId) &&
-        !preferredCard.scheduling.suspended &&
-        preferredCard.scheduling.filteredDeckId === null &&
-        (preferredCard.scheduling.buriedUntilDay === null ||
-          preferredCard.scheduling.buriedUntilDay < snapshot.studyDay)
-      ) {
-        chosenCardId = preferredCard.id;
+    if (options?.preferredCardId) {
+      const preferredInQueue = fdQueue.items.some(
+        (item) => item.cardId === options.preferredCardId,
+      );
+      if (preferredInQueue) {
+        chosenCardId = options.preferredCardId;
+      } else {
+        const preferredCard = cardsById.get(options.preferredCardId);
+        if (
+          preferredCard &&
+          preferredCard.trashedAt === null &&
+          activeDeckIds.has(preferredCard.deckId) &&
+          preferredCard.scheduling.filteredDeckId === fd.id &&
+          !preferredCard.scheduling.suspended &&
+          (preferredCard.scheduling.buriedUntilDay === null ||
+            preferredCard.scheduling.buriedUntilDay < snapshot.studyDay)
+        ) {
+          chosenCardId = preferredCard.id;
+        }
+      }
+    }
+  } else {
+    const targetDeck = resolvedTarget.deck;
+    const queue = buildStudyQueue({
+      targetDeckId: targetDeck.id,
+      decks: snapshot.decks,
+      presets: snapshot.presets,
+      cards: snapshot.cards,
+      now,
+      studyDayContext: {
+        timezone: snapshot.collection.timezone,
+        dayRolloverHour: snapshot.collection.dayRolloverHour,
+      },
+      dailyUsageByDeckId,
+      includeWaitingLearning: studyEarly,
+    });
+
+    const subtreeDeckIds = collectSubtreeDeckIds(targetDeck.id, snapshot.decks);
+    scope = "deck";
+    sessionDeckId = targetDeck.id;
+    deckName = targetDeck.name;
+    deckPath = resolveDeckPath(targetDeck.id, decksById) ?? targetDeck.name;
+    counts = queue.counts;
+    totalCardsInDeck = snapshot.cards.filter(
+      (c) => c.trashedAt === null && subtreeDeckIds.has(c.deckId),
+    ).length;
+    nextWaitingLearningDueAt = queue.nextWaitingLearningDueAt;
+    waitingLearningCount = queue.waitingLearningCardIds.length;
+    chosenCardId = queue.nextCardId;
+
+    if (options?.preferredCardId) {
+      const preferredInQueue = queue.items.some((item) => item.cardId === options.preferredCardId);
+      if (preferredInQueue) {
+        chosenCardId = options.preferredCardId;
+      } else {
+        const preferredCard = cardsById.get(options.preferredCardId);
+        if (
+          preferredCard &&
+          preferredCard.trashedAt === null &&
+          subtreeDeckIds.has(preferredCard.deckId) &&
+          !preferredCard.scheduling.suspended &&
+          preferredCard.scheduling.filteredDeckId === null &&
+          (preferredCard.scheduling.buriedUntilDay === null ||
+            preferredCard.scheduling.buriedUntilDay < snapshot.studyDay)
+        ) {
+          chosenCardId = preferredCard.id;
+        }
       }
     }
   }
 
-  const deckPath = resolveDeckPath(targetDeck.id, decksById) ?? targetDeck.name;
-
   if (!chosenCardId) {
-    const isWaiting =
-      queue.nextWaitingLearningDueAt !== null && queue.waitingLearningCardIds.length > 0;
+    const isWaiting = nextWaitingLearningDueAt !== null && waitingLearningCount > 0;
     return {
       ok: true,
       data: {
-        scope: "deck",
-        deckId: targetDeck.id,
-        deckName: targetDeck.name,
+        scope,
+        deckId: sessionDeckId,
+        filteredDeckId: sessionFilteredDeckId,
+        filteredDeckMode: sessionFilteredDeckMode,
+        deckName,
         deckPath,
         studyDay: snapshot.studyDay,
         status: isWaiting ? "waiting_learning" : "caught_up",
         studyEarly,
-        counts: queue.counts,
+        counts,
         totalCardsInDeck,
         card: null,
-        nextWaitingLearningDueAt: queue.nextWaitingLearningDueAt,
-        waitingLearningCount: queue.waitingLearningCardIds.length,
+        nextWaitingLearningDueAt,
+        waitingLearningCount,
         allowedMediaOrigin: mediaSigning?.origin ?? null,
       },
     };
@@ -260,7 +388,10 @@ export async function getStudySession(
     return { ok: false, status: 404, error: `Card "${chosenCardId}" could not be loaded.` };
   }
 
-  const homeDeck = decksById.get(detail.card.deckId) ?? targetDeck;
+  const homeDeck = decksById.get(detail.card.deckId) ?? snapshot.decks[0];
+  if (!homeDeck) {
+    return { ok: false, status: 404, error: "Home Deck for active Card not found." };
+  }
   const homeDeckPath = resolveDeckPath(homeDeck.id, decksById) ?? homeDeck.name;
   const effectiveCardConfig = resolveEffectiveDeckConfig(
     homeDeck.id,
@@ -324,18 +455,20 @@ export async function getStudySession(
   return {
     ok: true,
     data: {
-      scope: "deck",
-      deckId: targetDeck.id,
-      deckName: targetDeck.name,
+      scope,
+      deckId: sessionDeckId,
+      filteredDeckId: sessionFilteredDeckId,
+      filteredDeckMode: sessionFilteredDeckMode,
+      deckName,
       deckPath,
       studyDay: snapshot.studyDay,
       status: "active",
       studyEarly,
-      counts: queue.counts,
+      counts,
       totalCardsInDeck,
       card: frontCard,
-      nextWaitingLearningDueAt: queue.nextWaitingLearningDueAt,
-      waitingLearningCount: queue.waitingLearningCardIds.length,
+      nextWaitingLearningDueAt,
+      waitingLearningCount,
       allowedMediaOrigin: mediaSigning?.origin ?? null,
     },
   };

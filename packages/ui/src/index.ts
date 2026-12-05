@@ -92,6 +92,13 @@ export {
 } from "./components/cleanup-settings-card";
 export { CollectionBrowser } from "./components/collection-browser";
 export {
+  type CustomStudyCreateOrRebuildFilteredDeckPayload,
+  type CustomStudyDeckOption,
+  CustomStudyDialog,
+  type CustomStudyDialogProps,
+  type CustomStudyIncreaseLimitsPayload,
+} from "./components/custom-study-dialog";
+export {
   DeckOverridesDialog,
   type DeckOverridesDialogProps,
   type DeckOverridesTarget,
@@ -131,6 +138,18 @@ export {
   type ExamDeadlineDialogTarget,
   type ExamDeadlineInheritedInfo,
 } from "./components/exam-deadline-dialog";
+export {
+  FilteredDeckBuilderDialog,
+  type FilteredDeckBuilderDialogProps,
+  type FilteredDeckBuilderPreview,
+  type FilteredDeckBuilderPreviewFilter,
+  type FilteredDeckBuilderSubmitPayload,
+} from "./components/filtered-deck-builder-dialog";
+export {
+  type FilteredDeckSectionItem,
+  FilteredDecksSection,
+  type FilteredDecksSectionProps,
+} from "./components/filtered-decks-section";
 export { ImageOcclusionFieldEditor } from "./components/image-occlusion-field-editor";
 export {
   NoteEditor,

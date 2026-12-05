@@ -45,14 +45,24 @@ export const getStudySessionFn = createServerFn({ method: "GET" })
   .validator(
     (input: {
       readonly deckId?: string;
+      readonly filteredDeckId?: string;
       readonly lastDeckId?: string;
+      readonly lastFilteredDeckId?: string;
       readonly studyEarly?: boolean;
     }) => ({
       deckId:
         typeof input?.deckId === "string" && input.deckId.length > 0 ? input.deckId : undefined,
+      filteredDeckId:
+        typeof input?.filteredDeckId === "string" && input.filteredDeckId.length > 0
+          ? input.filteredDeckId
+          : undefined,
       lastDeckId:
         typeof input?.lastDeckId === "string" && input.lastDeckId.length > 0
           ? input.lastDeckId
+          : undefined,
+      lastFilteredDeckId:
+        typeof input?.lastFilteredDeckId === "string" && input.lastFilteredDeckId.length > 0
+          ? input.lastFilteredDeckId
           : undefined,
       studyEarly: input?.studyEarly === true,
     }),
@@ -64,12 +74,15 @@ export const getStudySessionFn = createServerFn({ method: "GET" })
     if (!session) {
       return { status: "unauthenticated" };
     }
-    const lastActiveTarget: StudyLastActiveTarget | null = data.lastDeckId
-      ? { kind: "deck", deckId: data.lastDeckId }
-      : readLastActiveStudyTargetFromCookieHeader(headers.get("cookie"), session.user.id);
+    const lastActiveTarget: StudyLastActiveTarget | null = data.lastFilteredDeckId
+      ? { kind: "filtered_deck", filteredDeckId: data.lastFilteredDeckId }
+      : data.lastDeckId
+        ? { kind: "deck", deckId: data.lastDeckId }
+        : readLastActiveStudyTargetFromCookieHeader(headers.get("cookie"), session.user.id);
 
     const result = await runtime.getStudySession(session.user.id, {
       deckId: data.deckId,
+      filteredDeckId: data.filteredDeckId,
       lastActiveTarget,
       studyEarly: data.studyEarly,
     });

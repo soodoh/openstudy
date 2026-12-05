@@ -4,6 +4,7 @@ import {
   type ActiveReviewCardAction,
   type ActiveReviewToast,
   AllCaughtUpScreen,
+  Button,
   type CardInfoDetails,
   DeckOverviewScreen,
   EditNoteDrawer,
@@ -14,6 +15,8 @@ import {
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCollection } from "../../components/collection-context";
+import { CustomStudyLauncher } from "../../components/custom-study-launcher";
+import { emptyFilteredDeckApi, rebuildFilteredDeckApi } from "../../lib/filtered-deck-client";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import {
   readLastActiveStudyTargetFromStorage,
@@ -53,25 +56,35 @@ const ACTION_TOAST_MESSAGES: Readonly<Record<ActiveReviewCardAction, string>> = 
 };
 
 export const Route = createFileRoute("/app/study")({
-  validateSearch: (search: Record<string, unknown>): { readonly deckId?: string } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { readonly deckId?: string; readonly filteredDeckId?: string } => ({
     deckId:
       typeof search.deckId === "string" && search.deckId.length > 0 ? search.deckId : undefined,
+    filteredDeckId:
+      typeof search.filteredDeckId === "string" && search.filteredDeckId.length > 0
+        ? search.filteredDeckId
+        : undefined,
   }),
   loaderDeps: ({ search }) => ({
     deckId: search.deckId,
+    filteredDeckId: search.filteredDeckId,
   }),
   loader: async ({ deps, context }) => {
     try {
       const userId = context.session.user.id;
       const storedTarget =
-        !deps.deckId && typeof window !== "undefined"
+        !deps.deckId && !deps.filteredDeckId && typeof window !== "undefined"
           ? readLastActiveStudyTargetFromStorage(userId)
           : null;
 
       const result = await getStudySessionFn({
         data: {
           deckId: deps.deckId,
+          filteredDeckId: deps.filteredDeckId,
           lastDeckId: storedTarget?.kind === "deck" ? storedTarget.deckId : undefined,
+          lastFilteredDeckId:
+            storedTarget?.kind === "filtered_deck" ? storedTarget.filteredDeckId : undefined,
         },
       });
       if (result.status === "unauthenticated") {
@@ -98,9 +111,11 @@ export const Route = createFileRoute("/app/study")({
         return {
           userId: context.session.user.id,
           initialSession: null as StudySessionData | null,
-          notFoundError: deps.deckId
-            ? `Deck "${deps.deckId}" not found.`
-            : "No active Decks found.",
+          notFoundError: deps.filteredDeckId
+            ? `Filtered Deck "${deps.filteredDeckId}" not found.`
+            : deps.deckId
+              ? `Deck "${deps.deckId}" not found.`
+              : "No active Decks found.",
         };
       }
       throw error;
@@ -131,11 +146,16 @@ function ActiveStudyPage() {
   const [editNoteDetail, setEditNoteDetail] = useState<NoteDetailData | null>(null);
   const [editNoteLoading, setEditNoteLoading] = useState(false);
   const [editNoteError, setEditNoteError] = useState<string | null>(null);
+  const [customStudyOpen, setCustomStudyOpen] = useState(false);
 
-  const sessionDeckIdRef = useRef<string | null>(initialSession?.deckId ?? null);
+  const sessionKeyRef = useRef<string | null>(
+    initialSession
+      ? `${initialSession.scope}:${initialSession.filteredDeckId ?? initialSession.deckId}`
+      : null,
+  );
   const lastSubmittedAnswerRef = useRef<string | undefined>(undefined);
 
-  // Sync loader data when route search/deckId changes
+  // Sync loader data when route search/deckId/filteredDeckId changes
   useEffect(() => {
     setSession(initialSession);
     setReveal(null);
@@ -146,19 +166,26 @@ function ActiveStudyPage() {
     setEditNoteDetail(null);
     setEditNoteError(null);
     lastSubmittedAnswerRef.current = undefined;
-    if (sessionDeckIdRef.current !== (initialSession?.deckId ?? null)) {
-      sessionDeckIdRef.current = initialSession?.deckId ?? null;
+    const nextKey = initialSession
+      ? `${initialSession.scope}:${initialSession.filteredDeckId ?? initialSession.deckId}`
+      : null;
+    if (sessionKeyRef.current !== nextKey) {
+      sessionKeyRef.current = nextKey;
       setUndoStack([]);
     }
   }, [initialSession]);
 
-  // Remember the last active studied Deck for smart mobile Study tab resume
+  // Remember the last active studied Deck or Filtered Deck for smart mobile Study tab resume
   useEffect(() => {
-    if (
-      session &&
-      session.scope === "deck" &&
-      (session.status === "active" || session.status === "waiting_learning")
-    ) {
+    if (!session || (session.status !== "active" && session.status !== "waiting_learning")) {
+      return;
+    }
+    if (session.scope === "filtered_deck" && session.filteredDeckId) {
+      writeLastActiveStudyTarget(userId, {
+        kind: "filtered_deck",
+        filteredDeckId: session.filteredDeckId,
+      });
+    } else if (session.scope === "deck") {
       writeLastActiveStudyTarget(userId, { kind: "deck", deckId: session.deckId });
     }
   }, [session, userId]);
@@ -191,6 +218,13 @@ function ActiveStudyPage() {
     void navigate({ to: "/app" });
   }, [navigate, refreshOverview, setDistractionFree]);
 
+  const getSessionTargetBody = useCallback((current: StudySessionData) => {
+    if (current.scope === "filtered_deck" && current.filteredDeckId) {
+      return { filteredDeckId: current.filteredDeckId };
+    }
+    return { deckId: current.deckId };
+  }, []);
+
   const handleReveal = useCallback(
     async (input: { readonly cardId: string; readonly submittedAnswer?: string }) => {
       if (!session) {
@@ -204,7 +238,7 @@ function ActiveStudyPage() {
           headers: { "content-type": "application/json" },
           credentials: "same-origin",
           body: JSON.stringify({
-            deckId: session.deckId,
+            ...getSessionTargetBody(session),
             cardId: input.cardId,
             seed: session.card?.seed,
             submittedAnswer: input.submittedAnswer,
@@ -240,7 +274,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session],
+    [session, getSessionTargetBody],
   );
 
   const handleRate = useCallback(
@@ -260,7 +294,7 @@ function ActiveStudyPage() {
           headers: { "content-type": "application/json" },
           credentials: "same-origin",
           body: JSON.stringify({
-            deckId: session.deckId,
+            ...getSessionTargetBody(session),
             cardId: input.cardId,
             rating: input.rating,
             durationMs: input.durationMs,
@@ -316,7 +350,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, pushUndoEntry],
+    [session, getSessionTargetBody, pushUndoEntry],
   );
 
   const handleCardAction = useCallback(
@@ -331,7 +365,7 @@ function ActiveStudyPage() {
           headers: { "content-type": "application/json" },
           credentials: "same-origin",
           body: JSON.stringify({
-            deckId: session.deckId,
+            ...getSessionTargetBody(session),
             cardId: session.card.cardId,
             action,
             studyEarly: session.studyEarly,
@@ -369,7 +403,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, pushUndoEntry],
+    [session, getSessionTargetBody, pushUndoEntry],
   );
 
   const handleUndo = useCallback(async () => {
@@ -388,7 +422,7 @@ function ActiveStudyPage() {
         headers: { "content-type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({
-          deckId: session.deckId,
+          ...getSessionTargetBody(session),
           entry: topEntry,
           studyEarly: session.studyEarly,
           operationId: createOperationId(),
@@ -423,16 +457,23 @@ function ActiveStudyPage() {
     } finally {
       setBusy(false);
     }
-  }, [session, undoStack]);
+  }, [session, getSessionTargetBody, undoStack]);
 
   const fetchStudySession = useCallback(
-    async (studyEarly: boolean) => {
+    async (studyEarly: boolean, overrideDeckId?: string) => {
       if (!session) {
         return;
       }
       setBusy(true);
       try {
-        const params = new URLSearchParams({ deckId: session.deckId });
+        const params = new URLSearchParams();
+        if (overrideDeckId) {
+          params.set("deckId", overrideDeckId);
+        } else if (session.scope === "filtered_deck" && session.filteredDeckId) {
+          params.set("filteredDeckId", session.filteredDeckId);
+        } else {
+          params.set("deckId", session.deckId);
+        }
         if (studyEarly) {
           params.set("studyEarly", "1");
         }
@@ -747,9 +788,13 @@ function ActiveStudyPage() {
       }
 
       const params = new URLSearchParams({
-        deckId: session.deckId,
         cardId: activeCardId,
       });
+      if (session.scope === "filtered_deck" && session.filteredDeckId) {
+        params.set("filteredDeckId", session.filteredDeckId);
+      } else {
+        params.set("deckId", session.deckId);
+      }
       if (session.studyEarly) {
         params.set("studyEarly", "1");
       }
@@ -778,7 +823,7 @@ function ActiveStudyPage() {
           headers: { "content-type": "application/json" },
           credentials: "same-origin",
           body: JSON.stringify({
-            deckId: nextSession.deckId,
+            ...getSessionTargetBody(nextSession),
             cardId: nextSession.card.cardId,
             seed: nextSession.card.seed,
             submittedAnswer: lastSubmittedAnswerRef.current,
@@ -819,8 +864,63 @@ function ActiveStudyPage() {
         cardCount: patchResult.noteDetail?.cards.filter((c) => c.trashedAt === null).length ?? 0,
       };
     },
-    [session, editNoteDetail, reveal, setOverview, refreshOverview],
+    [session, editNoteDetail, reveal, setOverview, refreshOverview, getSessionTargetBody],
   );
+
+  const handleRebuildActiveFilteredDeck = useCallback(async () => {
+    if (!session?.filteredDeckId) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await rebuildFilteredDeckApi(
+        session.filteredDeckId,
+        overview?.collection.revision ?? null,
+      );
+      if (res.overview) {
+        setOverview(res.overview);
+      }
+      await fetchStudySession(false);
+    } catch (error) {
+      setToast({
+        id: `err-${Date.now()}`,
+        message: error instanceof Error ? error.message : "Could not rebuild Filtered Deck.",
+        tone: "error",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }, [session?.filteredDeckId, overview?.collection.revision, setOverview, fetchStudySession]);
+
+  const handleEmptyActiveFilteredDeck = useCallback(async () => {
+    if (!session?.filteredDeckId) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await emptyFilteredDeckApi(
+        session.filteredDeckId,
+        overview?.collection.revision ?? null,
+      );
+      if (res.overview) {
+        setOverview(res.overview);
+      }
+      setToast({
+        id: `empty-${Date.now()}`,
+        message: `Returned ${res.returnedCount} ${res.returnedCount === 1 ? "Card" : "Cards"} to Home Decks.`,
+        tone: "info",
+      });
+      await fetchStudySession(false);
+    } catch (error) {
+      setToast({
+        id: `err-${Date.now()}`,
+        message: error instanceof Error ? error.message : "Could not empty Filtered Deck.",
+        tone: "error",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }, [session?.filteredDeckId, overview?.collection.revision, setOverview, fetchStudySession]);
 
   const activeCardKey = session?.card ? `${session.card.cardId}:${session.card.seed}` : null;
   const activeMediaAssetIds = useMemo(() => {
@@ -912,18 +1012,41 @@ function ActiveStudyPage() {
       .reduce((sum, d) => sum + d.buriedCount, 0);
 
     return (
-      <AllCaughtUpScreen
-        totalCardsInCollection={session.totalCardsInDeck}
-        totalBuriedCount={collectionTotalBuried}
-        studyDay={session.studyDay}
-        onBackToDecks={handleExit}
-        onAddNote={() => openAddNote()}
-      />
+      <>
+        <AllCaughtUpScreen
+          totalCardsInCollection={session.totalCardsInDeck}
+          totalBuriedCount={collectionTotalBuried}
+          studyDay={session.studyDay}
+          customStudySlot={
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy || !overview}
+              data-testid="open-custom-study-button"
+              onClick={() => setCustomStudyOpen(true)}
+              className="min-h-11"
+            >
+              Custom Study
+            </Button>
+          }
+          onBackToDecks={handleExit}
+          onAddNote={() => openAddNote()}
+        />
+        <CustomStudyLauncher
+          open={customStudyOpen}
+          overview={overview}
+          initialDeckId={null}
+          onClose={() => setCustomStudyOpen(false)}
+          onLimitsUpdated={async (updatedDeckId) => {
+            await fetchStudySession(false, updatedDeckId);
+          }}
+        />
+      </>
     );
   }
 
   const caughtUpDeckSummary =
-    session.status === "caught_up"
+    session.status === "caught_up" && session.scope === "deck"
       ? (overview?.decks.find((d) => d.id === session.deckId) ?? null)
       : null;
   const caughtUpPreset =
@@ -932,14 +1055,85 @@ function ActiveStudyPage() {
       : null;
   const topUndo = undoStack.length > 0 ? undoStack[undoStack.length - 1] : null;
 
+  const caughtUpFilteredDeckContent =
+    session.status === "caught_up" && session.scope === "filtered_deck" ? (
+      <section
+        aria-labelledby="filtered-deck-done-heading"
+        data-testid="filtered-deck-caught-up"
+        className="rounded-2xl border border-border bg-card p-6 text-card-foreground shadow-xs sm:p-8"
+      >
+        <div className="space-y-1.5">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            {session.filteredDeckMode === "cram" ? "Filtered · Cram" : "Filtered · Reschedule"}
+          </p>
+          <h1 id="filtered-deck-done-heading" className="text-2xl font-semibold tracking-tight">
+            {session.deckName}
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            All Cards in this Filtered Deck have been studied or returned to their Home Decks.
+          </p>
+        </div>
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            disabled={busy}
+            data-testid="filtered-deck-caught-up-rebuild"
+            onClick={() => void handleRebuildActiveFilteredDeck()}
+            className="min-h-11"
+          >
+            Rebuild Filtered Deck
+          </Button>
+          {session.totalCardsInDeck > 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void handleEmptyActiveFilteredDeck()}
+              className="min-h-11"
+            >
+              Empty to Home Decks
+            </Button>
+          ) : null}
+          {topUndo ? (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              data-testid="filtered-deck-caught-up-undo"
+              onClick={() => void handleUndo()}
+              className="min-h-11"
+            >
+              Undo
+            </Button>
+          ) : null}
+          <Button type="button" variant="outline" onClick={handleExit} className="min-h-11">
+            Back to Decks
+          </Button>
+        </div>
+      </section>
+    ) : undefined;
+
   const caughtUpDeckOverviewContent =
-    session.status === "caught_up" && caughtUpDeckSummary ? (
+    caughtUpFilteredDeckContent ??
+    (session.status === "caught_up" && caughtUpDeckSummary ? (
       <DeckOverviewScreen
         deck={caughtUpDeckSummary}
         preset={caughtUpPreset}
         currentStudyDay={overview?.studyDay ?? session.studyDay}
         busy={busy}
         topUndoLabel={topUndo?.label ?? null}
+        customStudySlot={
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy || !overview}
+            data-testid="open-custom-study-button"
+            onClick={() => setCustomStudyOpen(true)}
+            className="min-h-11"
+          >
+            Custom Study
+          </Button>
+        }
         onStudyNow={() => void fetchStudySession(false)}
         onBackToDecks={handleExit}
         onAddNote={() => openAddNote({ deckId: session.deckId })}
@@ -949,13 +1143,14 @@ function ActiveStudyPage() {
         onClearTodayLimits={handleClearTodayLimitsFromCaughtUp}
         onSaveExamDeadline={handleSaveExamDeadlineFromCaughtUp}
       />
-    ) : undefined;
+    ) : undefined);
 
   return (
     <>
       <ActiveReview
         deckName={session.deckName}
         deckPath={session.deckPath}
+        filteredDeckMode={session.filteredDeckMode ?? null}
         status={session.status}
         counts={session.counts}
         totalCardsInDeck={session.totalCardsInDeck}
@@ -1037,6 +1232,15 @@ function ActiveStudyPage() {
           />
         ) : null}
       </EditNoteDrawer>
+      <CustomStudyLauncher
+        open={customStudyOpen}
+        overview={overview}
+        initialDeckId={session.scope === "deck" ? session.deckId : null}
+        onClose={() => setCustomStudyOpen(false)}
+        onLimitsUpdated={async (updatedDeckId) => {
+          await fetchStudySession(false, updatedDeckId);
+        }}
+      />
     </>
   );
 }

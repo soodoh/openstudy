@@ -13,20 +13,26 @@ export const Route = createFileRoute("/api/study/session")({
 
         const url = new URL(request.url);
         const deckIdParam = url.searchParams.get("deckId")?.trim();
+        const filteredDeckIdParam = url.searchParams.get("filteredDeckId")?.trim();
         const lastDeckIdParam = url.searchParams.get("lastDeckId")?.trim();
+        const lastFilteredDeckIdParam = url.searchParams.get("lastFilteredDeckId")?.trim();
         const studyEarlyParam = url.searchParams.get("studyEarly");
         const cardIdParam = url.searchParams.get("cardId")?.trim();
 
         const lastActiveTarget =
-          lastDeckIdParam && lastDeckIdParam.length > 0
-            ? ({ kind: "deck", deckId: lastDeckIdParam } as const)
-            : readLastActiveStudyTargetFromCookieHeader(
-                request.headers.get("cookie"),
-                gate.session.user.id,
-              );
+          lastFilteredDeckIdParam && lastFilteredDeckIdParam.length > 0
+            ? ({ kind: "filtered_deck", filteredDeckId: lastFilteredDeckIdParam } as const)
+            : lastDeckIdParam && lastDeckIdParam.length > 0
+              ? ({ kind: "deck", deckId: lastDeckIdParam } as const)
+              : readLastActiveStudyTargetFromCookieHeader(
+                  request.headers.get("cookie"),
+                  gate.session.user.id,
+                );
 
         const result = await gate.runtime.getStudySession(gate.session.user.id, {
           deckId: deckIdParam && deckIdParam.length > 0 ? deckIdParam : undefined,
+          filteredDeckId:
+            filteredDeckIdParam && filteredDeckIdParam.length > 0 ? filteredDeckIdParam : undefined,
           lastActiveTarget,
           studyEarly: studyEarlyParam === "1" || studyEarlyParam === "true",
           preferredCardId: cardIdParam && cardIdParam.length > 0 ? cardIdParam : undefined,
