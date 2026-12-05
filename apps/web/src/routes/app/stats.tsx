@@ -1,8 +1,11 @@
+import { type HistoricalStatsWindow, isHistoricalStatsWindow } from "@openstudy/domain";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useCollection } from "../../components/collection-context";
 import { CalendarHeatmapPanel } from "../../components/stats/calendar-heatmap-panel";
 import { CardCountsPanel } from "../../components/stats/card-counts-panel";
 import { FsrsDistributionsPanel } from "../../components/stats/fsrs-distributions-panel";
+import { HistoricalStatsWindowControl } from "../../components/stats/historical-stats-window-control";
+import { ReviewHistoryPanel } from "../../components/stats/review-history-panel";
 import { StatsScopeControls } from "../../components/stats/stats-scope-controls";
 import { TodaySummaryPanel } from "../../components/stats/today-summary-panel";
 import { TrueRetentionPanel } from "../../components/stats/true-retention-panel";
@@ -14,8 +17,11 @@ interface StatsSearchParams {
   readonly deckId?: string;
   readonly q?: string;
   readonly heatmapYear?: number;
+  readonly window?: HistoricalStatsWindow;
   readonly includeSuspended?: true;
 }
+
+const defaultHistoricalWindow: HistoricalStatsWindow = "1m";
 
 function scopeFromSearch(search: StatsSearchParams): StatsScope {
   if (search.q !== undefined) return { kind: "search", query: search.q };
@@ -45,11 +51,13 @@ export const Route = createFileRoute("/app/stats")({
       typeof search.heatmapYear === "number" && Number.isInteger(search.heatmapYear)
         ? search.heatmapYear
         : undefined,
+    window: isHistoricalStatsWindow(search.window) ? search.window : undefined,
     includeSuspended: search.includeSuspended === true ? true : undefined,
   }),
   loaderDeps: ({ search }) => ({
-    ...scopeFromSearch(search),
+    scope: scopeFromSearch(search),
     heatmapYear: search.heatmapYear,
+    historicalWindow: search.window ?? defaultHistoricalWindow,
     includeSuspended: search.includeSuspended,
   }),
   loader: async ({ deps }) => {
@@ -108,6 +116,19 @@ function StatsPage() {
               })
             }
           />
+          <div className="space-y-3">
+            <HistoricalStatsWindowControl
+              window={search.window ?? defaultHistoricalWindow}
+              onChange={(window) =>
+                void navigate({
+                  to: "/app/stats",
+                  search: (previous) => ({ ...previous, window }),
+                  resetScroll: false,
+                })
+              }
+            />
+            <ReviewHistoryPanel buckets={stats.reviewHistory} />
+          </div>
           <CardCountsPanel counts={stats.cardCounts} />
           <TrueRetentionPanel retention={stats.trueRetention} />
           <FsrsDistributionsPanel

@@ -444,9 +444,9 @@ export function createInstanceRuntime(
       return getUserCollectionOverview(state.database, userId, now);
     },
 
-    getCollectionStats(userId, input) {
+    getCollectionStats(userId, request) {
       if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
-      return getUserCollectionStats(state.database, userId, input);
+      return getUserCollectionStats(state.database, userId, request);
     },
 
     createDeck(

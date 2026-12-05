@@ -181,6 +181,17 @@ export {
   queryFsrsDistributions,
 } from "./stats/fsrs-distributions";
 export {
+  historicalReviewDayBounds,
+  type ResolvedHistoricalStatsWindow,
+  resolveHistoricalStatsWindow,
+} from "./stats/historical-window";
+export {
+  queryReviewHistory,
+  type ReviewHistoryBucket,
+  type ReviewHistorySeries,
+} from "./stats/review-history";
+export { historicalReviewMaturity } from "./stats/review-maturity";
+export {
   type ResolvedStatsScope,
   resolveStatsScope,
   type StatsScope,

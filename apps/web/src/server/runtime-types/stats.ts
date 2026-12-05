@@ -2,27 +2,32 @@ import type {
   CalendarHeatmap,
   CardCounts,
   FsrsDistributions,
+  ReviewHistoryBucket,
   StatsScope,
   StatsScopeResolution,
   TodaySummary,
   TrueRetention,
 } from "@openstudy/db";
-import type { StudyDay } from "@openstudy/domain";
+import type { HistoricalStatsWindow, StudyDay } from "@openstudy/domain";
 
 export type {
   CalendarHeatmap,
   CardCounts,
   FsrsDistributions,
   FsrsHistogramBin,
+  ReviewHistoryBucket,
+  ReviewHistorySeries,
   StatsScope,
   TodaySummary,
   TrueRetention,
 } from "@openstudy/db";
 
-export type CollectionStatsRequest = StatsScope & {
+export interface CollectionStatsRequest {
+  readonly scope: StatsScope;
   readonly heatmapYear?: number;
+  readonly historicalWindow: HistoricalStatsWindow;
   readonly includeSuspended?: boolean;
-};
+}
 
 export type CollectionStatsData =
   | {
@@ -30,6 +35,7 @@ export type CollectionStatsData =
       readonly currentStudyDay: StudyDay;
       readonly today: TodaySummary;
       readonly heatmap: CalendarHeatmap;
+      readonly reviewHistory: readonly ReviewHistoryBucket[];
       readonly cardCounts: CardCounts;
       readonly trueRetention: TrueRetention;
       readonly fsrsDistributions: FsrsDistributions;
