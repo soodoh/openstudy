@@ -88,6 +88,11 @@ export {
   wouldCreateDeckCycle,
 } from "./hierarchy";
 export {
+  HISTORICAL_STATS_WINDOW_DAYS,
+  type HistoricalStatsWindow,
+  isHistoricalStatsWindow,
+} from "./historical-stats-window";
+export {
   DEFAULT_IMAGE_OCCLUSION_REVEAL_MODE,
   getImageOcclusionGroups,
   type ImageOcclusionEllipseShape,

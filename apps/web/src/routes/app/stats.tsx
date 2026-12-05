@@ -1,5 +1,8 @@
+import { type HistoricalStatsWindow, isHistoricalStatsWindow } from "@openstudy/domain";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useCollection } from "../../components/collection-context";
+import { HistoricalStatsWindowControl } from "../../components/stats/historical-stats-window-control";
+import { ReviewHistoryPanel } from "../../components/stats/review-history-panel";
 import { StatsScopeControls } from "../../components/stats/stats-scope-controls";
 import { TodaySummaryPanel } from "../../components/stats/today-summary-panel";
 import { getHttpErrorStatus } from "../../lib/http-error";
@@ -9,7 +12,10 @@ import { getCollectionStatsFn } from "../../server/stats-fns";
 interface StatsSearchParams {
   readonly deckId?: string;
   readonly q?: string;
+  readonly window?: HistoricalStatsWindow;
 }
+
+const defaultHistoricalWindow: HistoricalStatsWindow = "1m";
 
 function scopeFromSearch(search: StatsSearchParams): StatsScope {
   if (search.q !== undefined) return { kind: "search", query: search.q };
@@ -29,13 +35,18 @@ function searchFromScope(scope: StatsScope): StatsSearchParams {
 }
 
 export const Route = createFileRoute("/app/stats")({
-  validateSearch: (search: Record<string, unknown>): StatsSearchParams =>
-    typeof search.q === "string"
-      ? { q: search.q }
-      : typeof search.deckId === "string" && search.deckId.length > 0
-        ? { deckId: search.deckId }
-        : {},
-  loaderDeps: ({ search }) => scopeFromSearch(search),
+  validateSearch: (search: Record<string, unknown>): StatsSearchParams => ({
+    q: typeof search.q === "string" ? search.q : undefined,
+    deckId:
+      typeof search.q !== "string" && typeof search.deckId === "string" && search.deckId.length > 0
+        ? search.deckId
+        : undefined,
+    window: isHistoricalStatsWindow(search.window) ? search.window : undefined,
+  }),
+  loaderDeps: ({ search }) => ({
+    scope: scopeFromSearch(search),
+    historicalWindow: search.window ?? defaultHistoricalWindow,
+  }),
   loader: async ({ deps }) => {
     try {
       const result = await getCollectionStatsFn({ data: deps });
@@ -51,7 +62,8 @@ export const Route = createFileRoute("/app/stats")({
 
 function StatsPage() {
   const stats = Route.useLoaderData();
-  const scope = scopeFromSearch(Route.useSearch());
+  const search = Route.useSearch();
+  const scope = scopeFromSearch(search);
   const navigate = Route.useNavigate();
   const { overview } = useCollection();
 
@@ -60,18 +72,41 @@ function StatsPage() {
       <header>
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Stats</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          See what you studied on the current Study Day.
+          See what you studied today and over time.
         </p>
       </header>
       <StatsScopeControls
         scope={scope}
         decks={overview?.decks ?? []}
         onScopeChange={(nextScope) =>
-          void navigate({ to: "/app/stats", search: searchFromScope(nextScope) })
+          void navigate({
+            to: "/app/stats",
+            search: (previous) => ({
+              ...previous,
+              q: undefined,
+              deckId: undefined,
+              ...searchFromScope(nextScope),
+            }),
+          })
         }
       />
       {stats.status === "ready" ? (
-        <TodaySummaryPanel currentStudyDay={stats.currentStudyDay} today={stats.today} />
+        <>
+          <TodaySummaryPanel currentStudyDay={stats.currentStudyDay} today={stats.today} />
+          <div className="space-y-3">
+            <HistoricalStatsWindowControl
+              window={search.window ?? defaultHistoricalWindow}
+              onChange={(window) =>
+                void navigate({
+                  to: "/app/stats",
+                  search: (previous) => ({ ...previous, window }),
+                  resetScroll: false,
+                })
+              }
+            />
+            <ReviewHistoryPanel buckets={stats.reviewHistory} />
+          </div>
+        </>
       ) : (
         <div
           role="alert"

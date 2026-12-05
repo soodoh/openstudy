@@ -44,16 +44,26 @@ test("Stats resolve the active User's Collection and cannot scope to another Use
       })
       .run();
 
+    const request = { scope: { kind: "collection" }, historicalWindow: "all" } as const;
+    expect(getUserCollectionStats(connection, "alice", request, now.getTime())).toMatchObject({
+      ok: true,
+      data: { status: "ready", today: { totalCount: 0 }, reviewHistory: [] },
+    });
+    expect(getUserCollectionStats(connection, "bob", request, now.getTime())).toMatchObject({
+      ok: true,
+      data: {
+        status: "ready",
+        today: { totalCount: 1 },
+        reviewHistory: [{ counts: { young: 1 } }],
+      },
+    });
     expect(
-      getUserCollectionStats(connection, "alice", { kind: "collection" }, now.getTime()),
-    ).toMatchObject({ ok: true, data: { status: "ready", today: { totalCount: 0 } } });
-    expect(
-      getUserCollectionStats(connection, "bob", { kind: "collection" }, now.getTime()),
-    ).toMatchObject({ ok: true, data: { status: "ready", today: { totalCount: 1 } } });
-    expect(
-      getUserCollectionStats(connection, "alice", { kind: "deck", deckId: bob.defaultDeckId }),
+      getUserCollectionStats(connection, "alice", {
+        scope: { kind: "deck", deckId: bob.defaultDeckId },
+        historicalWindow: "1m",
+      }),
     ).toEqual({ ok: true, data: { status: "deck_not_found" } });
-    expect(getUserCollectionStats(connection, "disabled", { kind: "collection" })).toMatchObject({
+    expect(getUserCollectionStats(connection, "disabled", request)).toMatchObject({
       ok: false,
       status: 403,
     });

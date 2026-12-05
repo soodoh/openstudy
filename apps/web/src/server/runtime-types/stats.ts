@@ -1,12 +1,28 @@
-import type { StatsScopeResolution, TodaySummary } from "@openstudy/db";
-import type { StudyDay } from "@openstudy/domain";
+import type {
+  ReviewHistoryBucket,
+  StatsScope,
+  StatsScopeResolution,
+  TodaySummary,
+} from "@openstudy/db";
+import type { HistoricalStatsWindow, StudyDay } from "@openstudy/domain";
 
-export type { StatsScope, TodaySummary } from "@openstudy/db";
+export type {
+  ReviewHistoryBucket,
+  ReviewHistorySeries,
+  StatsScope,
+  TodaySummary,
+} from "@openstudy/db";
+
+export interface CollectionStatsRequest {
+  readonly scope: StatsScope;
+  readonly historicalWindow: HistoricalStatsWindow;
+}
 
 export type CollectionStatsData =
   | {
       readonly status: "ready";
       readonly currentStudyDay: StudyDay;
       readonly today: TodaySummary;
+      readonly reviewHistory: readonly ReviewHistoryBucket[];
     }
   | Extract<StatsScopeResolution, { status: "invalid_search" | "deck_not_found" }>;

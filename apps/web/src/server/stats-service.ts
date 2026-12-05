@@ -1,11 +1,21 @@
-import { type OpenStudyDatabase, queryTodaySummary, resolveStatsScope } from "@openstudy/db";
+import {
+  type OpenStudyDatabase,
+  queryReviewHistory,
+  queryTodaySummary,
+  resolveHistoricalStatsWindow,
+  resolveStatsScope,
+} from "@openstudy/db";
 import { resolveUserCollectionId } from "./collection-access";
-import type { CollectionQueryResult, CollectionStatsData, StatsScope } from "./runtime-registry";
+import type {
+  CollectionQueryResult,
+  CollectionStatsData,
+  CollectionStatsRequest,
+} from "./runtime-registry";
 
 export function getUserCollectionStats(
   database: OpenStudyDatabase,
   userId: string,
-  scope: StatsScope,
+  { scope, historicalWindow }: CollectionStatsRequest,
   now?: number,
 ): CollectionQueryResult<CollectionStatsData> {
   const collection = resolveUserCollectionId(database, userId);
@@ -18,14 +28,17 @@ export function getUserCollectionStats(
     case "deck_not_found":
     case "invalid_search":
       return { ok: true, data: resolved };
-    case "ready":
+    case "ready": {
+      const window = resolveHistoricalStatsWindow(database, resolved, historicalWindow);
       return {
         ok: true,
         data: {
           status: "ready",
           currentStudyDay: resolved.currentStudyDay,
           today: queryTodaySummary(database, resolved),
+          reviewHistory: queryReviewHistory(database, resolved, window),
         },
       };
+    }
   }
 }

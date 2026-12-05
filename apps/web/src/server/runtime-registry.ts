@@ -80,7 +80,7 @@ import type {
   UploadMediaAssetData,
   UploadMediaAssetRequest,
 } from "./runtime-types/collection";
-import type { CollectionStatsData, StatsScope } from "./runtime-types/stats";
+import type { CollectionStatsData, CollectionStatsRequest } from "./runtime-types/stats";
 import type {
   GetStudySessionOptions,
   RateStudyCardData,
@@ -140,7 +140,10 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     userId: string,
     now?: number,
   ): CollectionQueryResult<CollectionOverviewData>;
-  getCollectionStats(userId: string, scope: StatsScope): CollectionQueryResult<CollectionStatsData>;
+  getCollectionStats(
+    userId: string,
+    request: CollectionStatsRequest,
+  ): CollectionQueryResult<CollectionStatsData>;
   createDeck(
     userId: string,
     input: CreateDeckRequest,
