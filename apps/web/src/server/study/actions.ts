@@ -35,6 +35,7 @@ const ACTION_UNDO_LABELS: Readonly<Record<StudyCardActionKind, string>> = {
   bury_note: "Undo Bury Note",
   suspend_card: "Undo Suspend Card",
   suspend_note: "Undo Suspend Note",
+  trash_note: "Undo Delete to Trash",
 };
 
 export async function rateStudyCard(
@@ -253,6 +254,75 @@ export async function applyStudyCardAction(
     };
   }
 
+  const operationId = input.operationId?.trim() || randomUUID();
+  const baseRevision =
+    input.baseRevision !== undefined ? input.baseRevision : snapshot.collection.revision;
+
+  if (input.action === "trash_note") {
+    const activeNoteCardIds = detail.siblings.filter((c) => c.trashedAt === null).map((c) => c.id);
+
+    const cmdRes = executeCollectionCommand(
+      database,
+      {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId,
+        collectionId: resolved.collectionId,
+        baseRevision,
+        command: {
+          type: "note.trash",
+          payload: { id: detail.note.id },
+        },
+      },
+      { actorUserId: userId, now },
+    );
+
+    if (!cmdRes.ok) {
+      return mapCommandFailure(cmdRes);
+    }
+
+    const undoEntry: StudyUndoEntry = {
+      id: randomUUID(),
+      label: ACTION_UNDO_LABELS.trash_note,
+      cardId: detail.card.id,
+      action: {
+        kind: "note_restore",
+        noteId: detail.note.id,
+      },
+    };
+
+    const nextSessionRes = await getStudySession(
+      database,
+      userId,
+      {
+        deckId: input.deckId,
+        studyEarly: input.studyEarly,
+        now,
+      },
+      mediaSigning,
+    );
+
+    if (!nextSessionRes.ok) {
+      return {
+        ok: false,
+        status: nextSessionRes.status,
+        code: "ENTITY_NOT_FOUND",
+        error: nextSessionRes.error,
+      };
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        action: input.action,
+        affectedCardIds: activeNoteCardIds,
+        undoEntry,
+        nextSession: nextSessionRes.data,
+      },
+      receipt: cmdRes.receipt,
+    };
+  }
+
   let targets: readonly Card[];
   if (input.action === "bury_card" || input.action === "suspend_card") {
     targets = [detail.card];
@@ -282,9 +352,6 @@ export async function applyStudyCardAction(
     });
   }
 
-  const operationId = input.operationId?.trim() || randomUUID();
-  const baseRevision =
-    input.baseRevision !== undefined ? input.baseRevision : snapshot.collection.revision;
   const cmdRes = executeCollectionCommand(
     database,
     {
@@ -399,6 +466,21 @@ export async function undoStudyAction(
             reviewId: input.entry.action.reviewId,
             undoneAt: now,
           },
+        },
+      },
+      { actorUserId: userId, now },
+    );
+  } else if (input.entry.action.kind === "note_restore") {
+    cmdRes = executeCollectionCommand(
+      database,
+      {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId,
+        collectionId: resolved.collectionId,
+        baseRevision,
+        command: {
+          type: "note.restore",
+          payload: { id: input.entry.action.noteId },
         },
       },
       { actorUserId: userId, now },

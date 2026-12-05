@@ -29,6 +29,7 @@ const ACTION_TOAST_MESSAGES: Readonly<Record<ActiveReviewCardAction, string>> = 
   bury_note: "Buried Note's Cards until tomorrow.",
   suspend_card: "Suspended Card.",
   suspend_note: "Suspended all Cards for this Note.",
+  trash_note: "Moved Note to Trash.",
 };
 
 export const Route = createFileRoute("/app/study")({

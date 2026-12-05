@@ -1,8 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type { DomainCommand, DomainCommandErrorCode, SchedulingState } from "@openstudy/domain";
+import type {
+  DomainCommand,
+  DomainCommandErrorCode,
+  OrphanConfirmationImpact,
+  SchedulingState,
+} from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
-import { tags } from "../schema";
+import { decks, tags } from "../schema";
 
 export interface CommandExecutionContext {
   readonly connection: OpenStudyDatabase;
@@ -21,12 +26,49 @@ export type CommandHandlerMap<K extends DomainCommand["type"] = DomainCommand["t
 
 export class CommandExecutionError extends Error {
   readonly code: DomainCommandErrorCode;
+  readonly impact?: OrphanConfirmationImpact;
 
-  constructor(code: DomainCommandErrorCode, message: string) {
+  constructor(code: DomainCommandErrorCode, message: string, impact?: OrphanConfirmationImpact) {
     super(message);
     this.name = "CommandExecutionError";
     this.code = code;
+    this.impact = impact;
   }
+}
+
+export function collectDeckSubtreeIds(ctx: CommandExecutionContext, rootDeckId: string): string[] {
+  const { connection, collectionId } = ctx;
+  const allDecks = connection.db
+    .select({ id: decks.id, parentDeckId: decks.parentDeckId })
+    .from(decks)
+    .where(eq(decks.collectionId, collectionId))
+    .all();
+
+  const childrenByParent = new Map<string, string[]>();
+  for (const deck of allDecks) {
+    if (deck.parentDeckId) {
+      const list = childrenByParent.get(deck.parentDeckId);
+      if (list) {
+        list.push(deck.id);
+      } else {
+        childrenByParent.set(deck.parentDeckId, [deck.id]);
+      }
+    }
+  }
+
+  const visited = new Set<string>([rootDeckId]);
+  const queue = [rootDeckId];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current) continue;
+    for (const childId of childrenByParent.get(current) ?? []) {
+      if (!visited.has(childId)) {
+        visited.add(childId);
+        queue.push(childId);
+      }
+    }
+  }
+  return [...visited];
 }
 
 export function schedulingColumns(scheduling: SchedulingState) {

@@ -3,18 +3,24 @@ import {
   BUILTIN_NOTE_TYPES,
   CLOZE_BUILTIN_NOTE_TYPE,
   createInitialSchedulingState,
+  DEFAULT_CLEANUP_PREFERENCES,
   DEFAULT_CLOZE_CARD_CSS,
   DEFAULT_DAY_ROLLOVER_HOUR,
   DEFAULT_DECK_NAME,
   DEFAULT_DECK_PRESET_CONFIG,
   DEFAULT_DECK_PRESET_NAME,
   DEFAULT_TIMEZONE,
+  DEFAULT_TRASH_RETENTION_DAYS,
+  DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED,
+  DEFAULT_UNUSED_MEDIA_CLEANUP_HOUR,
+  DEFAULT_UNUSED_MEDIA_GRACE_HOURS,
   DOMAIN_COMMAND_SCHEMA_VERSION,
   FSRS_6_DEFAULT_WEIGHTS,
   isValidIanaTimezone,
   isValidStudyDay,
   STANDARD_BUILTIN_NOTE_TYPES,
   validateAttemptInput,
+  validateCleanupPreferences,
   validateCollectionPreferences,
   validateDeckOverrides,
   validateDeckPresetConfig,
@@ -550,5 +556,147 @@ describe("@openstudy/domain validators", () => {
         { path: "command.type", message: "Unknown domain command type." },
       ]);
     }
+  });
+
+  test("validates cleanup preferences defaults and Trash/Orphan/NoteTypeDelete commands", () => {
+    expect(DEFAULT_TRASH_RETENTION_DAYS).toBe(30);
+    expect(DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED).toBe(true);
+    expect(DEFAULT_UNUSED_MEDIA_CLEANUP_HOUR).toBe(0);
+    expect(DEFAULT_UNUSED_MEDIA_GRACE_HOURS).toBe(24);
+    expect(DEFAULT_CLEANUP_PREFERENCES).toEqual({
+      trashRetentionDays: 30,
+      unusedMediaCleanupEnabled: true,
+      unusedMediaCleanupHour: 0,
+      unusedMediaGraceHours: 24,
+    });
+
+    expect(validateCleanupPreferences(DEFAULT_CLEANUP_PREFERENCES).ok).toBe(true);
+    expect(
+      validateCleanupPreferences({
+        ...DEFAULT_CLEANUP_PREFERENCES,
+        trashRetentionDays: 0,
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateCleanupPreferences({
+        ...DEFAULT_CLEANUP_PREFERENCES,
+        unusedMediaCleanupHour: 24,
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateCleanupPreferences({
+        ...DEFAULT_CLEANUP_PREFERENCES,
+        unusedMediaGraceHours: 0,
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-clean-prefs",
+        collectionId: "col-1",
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            trashRetentionDays: 14,
+            unusedMediaCleanupEnabled: false,
+            unusedMediaCleanupHour: 3,
+            unusedMediaGraceHours: 48,
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-note-update-confirm",
+        collectionId: "col-1",
+        command: {
+          type: "note.update",
+          payload: {
+            id: "note-1",
+            fields: { Front: "Q" },
+            confirmOrphanCards: true,
+            defaultDeckId: "deck-1",
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-card-trash",
+        collectionId: "col-1",
+        command: { type: "card.trash", payload: { id: "card-1" } },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-card-restore",
+        collectionId: "col-1",
+        command: {
+          type: "card.restore",
+          payload: { id: "card-1", targetDeckId: "deck-2" },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-note-restore-target",
+        collectionId: "col-1",
+        command: {
+          type: "note.restore",
+          payload: { id: "note-1", targetDeckId: "deck-2" },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-nt-delete",
+        collectionId: "col-1",
+        command: { type: "note_type.delete", payload: { id: "nt-1" } },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-purge-empty",
+        collectionId: "col-1",
+        command: { type: "trash.purge_items", payload: {} },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-purge-valid",
+        collectionId: "col-1",
+        command: {
+          type: "trash.purge_items",
+          payload: { noteIds: ["note-1"], cardIds: ["card-1"], deckIds: ["deck-1"] },
+        },
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-empty-trash",
+        collectionId: "col-1",
+        command: {
+          type: "trash.empty",
+          payload: { olderThanOrEqualTo: 1_750_000_000_000 },
+        },
+      }).ok,
+    ).toBe(true);
   });
 });

@@ -1,4 +1,5 @@
 import type {
+  CleanupPreferences,
   CollectionPreferences,
   DeckPresetConfig,
   EasyDaysWeights,
@@ -54,6 +55,52 @@ export function validateCollectionPreferences(
     issues.push({
       path: "dayRolloverHour",
       message: "Must be an integer between 0 and 23.",
+    });
+  }
+  return issues.length === 0 ? { ok: true, value: input } : { ok: false, issues };
+}
+
+export function validateCleanupPreferences(
+  input: CleanupPreferences,
+): ValidationResult<CleanupPreferences> {
+  const issues: ValidationIssue[] = [];
+  if (
+    typeof input.trashRetentionDays !== "number" ||
+    !Number.isInteger(input.trashRetentionDays) ||
+    input.trashRetentionDays < 1 ||
+    input.trashRetentionDays > 3650
+  ) {
+    issues.push({
+      path: "trashRetentionDays",
+      message: "Must be an integer between 1 and 3650 days.",
+    });
+  }
+  if (typeof input.unusedMediaCleanupEnabled !== "boolean") {
+    issues.push({
+      path: "unusedMediaCleanupEnabled",
+      message: "Must be a boolean.",
+    });
+  }
+  if (
+    typeof input.unusedMediaCleanupHour !== "number" ||
+    !Number.isInteger(input.unusedMediaCleanupHour) ||
+    input.unusedMediaCleanupHour < 0 ||
+    input.unusedMediaCleanupHour > 23
+  ) {
+    issues.push({
+      path: "unusedMediaCleanupHour",
+      message: "Must be an integer between 0 and 23.",
+    });
+  }
+  if (
+    typeof input.unusedMediaGraceHours !== "number" ||
+    !Number.isInteger(input.unusedMediaGraceHours) ||
+    input.unusedMediaGraceHours < 1 ||
+    input.unusedMediaGraceHours > 720
+  ) {
+    issues.push({
+      path: "unusedMediaGraceHours",
+      message: "Must be an integer between 1 and 720 hours.",
     });
   }
   return issues.length === 0 ? { ok: true, value: input } : { ok: false, issues };
@@ -214,7 +261,59 @@ export const collectionPresetCommandValidators: CommandValidatorMap<
         message: "Must be an integer between 0 and 23.",
       });
     }
-    if (payload.timezone === undefined && payload.dayRolloverHour === undefined) {
+    if (
+      payload.trashRetentionDays !== undefined &&
+      (typeof payload.trashRetentionDays !== "number" ||
+        !Number.isInteger(payload.trashRetentionDays) ||
+        payload.trashRetentionDays < 1 ||
+        payload.trashRetentionDays > 3650)
+    ) {
+      issues.push({
+        path: "command.payload.trashRetentionDays",
+        message: "Must be an integer between 1 and 3650 days.",
+      });
+    }
+    if (
+      payload.unusedMediaCleanupEnabled !== undefined &&
+      typeof payload.unusedMediaCleanupEnabled !== "boolean"
+    ) {
+      issues.push({
+        path: "command.payload.unusedMediaCleanupEnabled",
+        message: "Must be a boolean.",
+      });
+    }
+    if (
+      payload.unusedMediaCleanupHour !== undefined &&
+      (typeof payload.unusedMediaCleanupHour !== "number" ||
+        !Number.isInteger(payload.unusedMediaCleanupHour) ||
+        payload.unusedMediaCleanupHour < 0 ||
+        payload.unusedMediaCleanupHour > 23)
+    ) {
+      issues.push({
+        path: "command.payload.unusedMediaCleanupHour",
+        message: "Must be an integer between 0 and 23.",
+      });
+    }
+    if (
+      payload.unusedMediaGraceHours !== undefined &&
+      (typeof payload.unusedMediaGraceHours !== "number" ||
+        !Number.isInteger(payload.unusedMediaGraceHours) ||
+        payload.unusedMediaGraceHours < 1 ||
+        payload.unusedMediaGraceHours > 720)
+    ) {
+      issues.push({
+        path: "command.payload.unusedMediaGraceHours",
+        message: "Must be an integer between 1 and 720 hours.",
+      });
+    }
+    if (
+      payload.timezone === undefined &&
+      payload.dayRolloverHour === undefined &&
+      payload.trashRetentionDays === undefined &&
+      payload.unusedMediaCleanupEnabled === undefined &&
+      payload.unusedMediaCleanupHour === undefined &&
+      payload.unusedMediaGraceHours === undefined
+    ) {
       issues.push({
         path: "command.payload",
         message: "At least one preference field must be provided.",

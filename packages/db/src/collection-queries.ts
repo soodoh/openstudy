@@ -1,11 +1,13 @@
 import {
   buildDeckTree,
+  type Card,
   type CardQueueState,
   type CardTemplate,
   type Collection,
   type Deck,
   type DeckPreset,
   type DeckTreeNode,
+  type Note,
   type NoteType,
   normalizeSortField,
   type ReviewKind,
@@ -22,6 +24,7 @@ import {
   type DeckRollupCounts,
 } from "./deck-counts";
 import {
+  mapCardRow,
   mapCardSchedulingRow,
   mapCardTemplateRow,
   mapCollectionRow,
@@ -37,6 +40,7 @@ import {
   deckPresets,
   decks,
   notes,
+  noteTags,
   noteTypes,
   reviews,
   tags,
@@ -327,5 +331,62 @@ export function findDuplicateNotesBySortField(
     normalizedSortField,
     matchingCount: matchingNoteIds.length,
     matchingNoteIds,
+  };
+}
+
+export interface NoteDetail {
+  readonly note: Note;
+  readonly noteType: NoteType;
+  readonly cards: readonly Card[];
+}
+
+export function getNoteDetailById(
+  connection: OpenStudyDatabase,
+  collectionId: string,
+  noteId: string,
+): NoteDetail | null {
+  const noteRow = connection.db
+    .select()
+    .from(notes)
+    .where(and(eq(notes.collectionId, collectionId), eq(notes.id, noteId)))
+    .get();
+  if (!noteRow) {
+    return null;
+  }
+
+  const noteType = getNoteTypeById(connection, collectionId, noteRow.noteTypeId);
+  if (!noteType) {
+    return null;
+  }
+
+  const tagRows = connection.db
+    .select({ name: tags.name })
+    .from(noteTags)
+    .innerJoin(tags, eq(noteTags.tagId, tags.id))
+    .where(and(eq(noteTags.collectionId, collectionId), eq(noteTags.noteId, noteId)))
+    .orderBy(asc(tags.nameNormalized))
+    .all();
+
+  const cardRows = connection.db
+    .select()
+    .from(cards)
+    .where(and(eq(cards.collectionId, collectionId), eq(cards.noteId, noteId)))
+    .orderBy(asc(cards.createdAt), asc(cards.id))
+    .all();
+
+  return {
+    note: {
+      id: noteRow.id,
+      collectionId: noteRow.collectionId,
+      noteTypeId: noteRow.noteTypeId,
+      fields: parseJsonSafe<Record<string, string>>(noteRow.fieldsJson, {}),
+      sortFieldNormalized: noteRow.sortFieldNormalized,
+      tags: tagRows.map((row) => row.name),
+      trashedAt: noteRow.trashedAt,
+      createdAt: noteRow.createdAt,
+      updatedAt: noteRow.updatedAt,
+    },
+    noteType,
+    cards: cardRows.map(mapCardRow),
   };
 }

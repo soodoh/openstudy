@@ -2,6 +2,7 @@ import type {
   AttemptGradingResult,
   BuiltInNoteTypeKind,
   CardQueueState,
+  CleanupPreferences,
   CollectionPreferences,
   DeckOverrides,
   DeckPresetConfig,
@@ -32,10 +33,24 @@ export interface CreateCardInput {
   readonly scheduling?: SchedulingState;
 }
 
+export interface OrphanedCardImpactEntry {
+  readonly cardId: string;
+  readonly noteId: string;
+  readonly generationKey: string;
+  readonly templateName: string;
+  readonly deckId: string;
+}
+
+export interface OrphanConfirmationImpact {
+  readonly kind: "orphan_cards_confirmation_required";
+  readonly affectedCards: readonly OrphanedCardImpactEntry[];
+  readonly affectedCount: number;
+}
+
 export type DomainCommand =
   | {
       readonly type: "collection.update_preferences";
-      readonly payload: Partial<CollectionPreferences>;
+      readonly payload: Partial<CollectionPreferences & CleanupPreferences>;
     }
   | {
       readonly type: "deck_preset.create";
@@ -126,6 +141,12 @@ export type DomainCommand =
       };
     }
   | {
+      readonly type: "note_type.delete";
+      readonly payload: {
+        readonly id: string;
+      };
+    }
+  | {
       readonly type: "note.create";
       readonly payload: {
         readonly id: string;
@@ -141,9 +162,9 @@ export type DomainCommand =
         readonly id: string;
         readonly fields?: Readonly<Record<string, string>>;
         readonly tags?: readonly string[];
+        readonly defaultDeckId?: string;
         readonly createCards?: readonly CreateCardInput[];
-        readonly orphanCardIds?: readonly string[];
-        readonly restoreCardIds?: readonly string[];
+        readonly confirmOrphanCards?: boolean;
       };
     }
   | {
@@ -156,6 +177,34 @@ export type DomainCommand =
       readonly type: "note.restore";
       readonly payload: {
         readonly id: string;
+        readonly targetDeckId?: string;
+      };
+    }
+  | {
+      readonly type: "card.trash";
+      readonly payload: {
+        readonly id: string;
+      };
+    }
+  | {
+      readonly type: "card.restore";
+      readonly payload: {
+        readonly id: string;
+        readonly targetDeckId?: string;
+      };
+    }
+  | {
+      readonly type: "trash.purge_items";
+      readonly payload: {
+        readonly noteIds?: readonly string[];
+        readonly cardIds?: readonly string[];
+        readonly deckIds?: readonly string[];
+      };
+    }
+  | {
+      readonly type: "trash.empty";
+      readonly payload: {
+        readonly olderThanOrEqualTo?: number;
       };
     }
   | {
@@ -262,7 +311,8 @@ export type DomainCommandErrorCode =
   | "IDEMPOTENCY_CONFLICT"
   | "ENTITY_NOT_FOUND"
   | "ENTITY_ALREADY_EXISTS"
-  | "INVARIANT_VIOLATION";
+  | "INVARIANT_VIOLATION"
+  | "ORPHAN_CONFIRMATION_REQUIRED";
 
 export type DomainCommandResult =
   | {
@@ -274,4 +324,5 @@ export type DomainCommandResult =
       readonly code: DomainCommandErrorCode;
       readonly message: string;
       readonly currentRevision?: number;
+      readonly impact?: OrphanConfirmationImpact;
     };

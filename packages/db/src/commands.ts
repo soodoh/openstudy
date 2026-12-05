@@ -19,6 +19,7 @@ import {
   type CommandHandlerMap,
 } from "./commands/shared";
 import { studyCommandHandlers } from "./commands/study";
+import { trashCommandHandlers } from "./commands/trash";
 import { collections, commandReceipts } from "./schema";
 
 export interface ExecuteCommandOptions {
@@ -34,6 +35,7 @@ const COMMAND_HANDLERS: CommandHandlerMap = {
   ...noteTypeCommandHandlers,
   ...noteCommandHandlers,
   ...studyCommandHandlers,
+  ...trashCommandHandlers,
 };
 
 function canonicalStringify(value: unknown): string {
@@ -218,6 +220,7 @@ export function executeCollectionCommand(
         code: error.code,
         message: error.message,
         ...(current ? { currentRevision: current.revision } : {}),
+        ...(error.impact ? { impact: error.impact } : {}),
       };
     }
     throw error;

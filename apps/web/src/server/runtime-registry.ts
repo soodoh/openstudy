@@ -1,8 +1,12 @@
 import type { AudioCue } from "@openstudy/card-runtime";
 import type {
   AttemptGradingResult,
+  Card,
   CardQueueState,
+  CardTrashReason,
+  CleanupPreferences,
   Collection,
+  CollectionPreferences,
   Deck,
   DeckPreset,
   DomainCommandEnvelope,
@@ -11,7 +15,9 @@ import type {
   DomainCommandResult,
   LeechAction,
   MediaAsset,
+  Note,
   NoteType,
+  OrphanConfirmationImpact,
   ReviewKind,
   ReviewRating,
   SchedulingState,
@@ -214,6 +220,181 @@ export interface MoveDeckRequest {
   readonly baseRevision?: number | null;
 }
 
+export interface TrashDeckRequest {
+  readonly deckId: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface RestoreDeckRequest {
+  readonly deckId: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface NoteDetailData {
+  readonly note: Note;
+  readonly noteType: NoteType;
+  readonly cards: readonly Card[];
+}
+
+export interface UpdateNoteRequest {
+  readonly noteId: string;
+  readonly fields?: Readonly<Record<string, string>>;
+  readonly tags?: readonly string[];
+  readonly defaultDeckId?: string;
+  readonly confirmOrphanCards?: boolean;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface TrashNoteRequest {
+  readonly noteId: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface RestoreNoteRequest {
+  readonly noteId: string;
+  readonly targetDeckId?: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface TrashCardRequest {
+  readonly cardId: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface RestoreCardRequest {
+  readonly cardId: string;
+  readonly targetDeckId?: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface DeleteNoteTypeRequest {
+  readonly noteTypeId: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface TrashActiveDeckChoice {
+  readonly id: string;
+  readonly name: string;
+  readonly path: string;
+  readonly isDefault: boolean;
+}
+
+export interface TrashDeckItemData {
+  readonly kind: "deck";
+  readonly id: string;
+  readonly name: string;
+  readonly path: string;
+  readonly parentDeckId: string | null;
+  readonly parentIsTrashed: boolean;
+  readonly containedCardCount: number;
+  readonly trashedAt: number;
+  readonly purgeAt: number;
+  readonly daysUntilPurge: number;
+}
+
+export interface TrashNoteItemData {
+  readonly kind: "note";
+  readonly id: string;
+  readonly noteTypeId: string;
+  readonly noteTypeName: string;
+  readonly previewText: string;
+  readonly cardCount: number;
+  readonly tags: readonly string[];
+  readonly originalDeckIds: readonly string[];
+  readonly needsTargetDeck: boolean;
+  readonly trashedAt: number;
+  readonly purgeAt: number;
+  readonly daysUntilPurge: number;
+}
+
+export interface TrashCardItemData {
+  readonly kind: "card";
+  readonly id: string;
+  readonly noteId: string;
+  readonly noteTypeId: string;
+  readonly noteTypeName: string;
+  readonly templateName: string;
+  readonly generationKey: string;
+  readonly notePreviewText: string;
+  readonly deckId: string;
+  readonly deckPath: string;
+  readonly trashReason: Exclude<CardTrashReason, "orphan"> | null;
+  readonly needsTargetDeck: boolean;
+  readonly trashedAt: number;
+  readonly purgeAt: number;
+  readonly daysUntilPurge: number;
+}
+
+export interface TrashOrphanedCardItemData {
+  readonly kind: "orphaned_card";
+  readonly id: string;
+  readonly noteId: string;
+  readonly noteTypeId: string;
+  readonly noteTypeName: string;
+  readonly templateName: string;
+  readonly generationKey: string;
+  readonly notePreviewText: string;
+  readonly deckId: string;
+  readonly deckPath: string;
+  readonly noteIsTrashed: boolean;
+  readonly reps: number;
+  readonly lapses: number;
+  readonly trashedAt: number;
+  readonly purgeAt: number;
+  readonly daysUntilPurge: number;
+}
+
+export type TrashItemData =
+  | TrashDeckItemData
+  | TrashNoteItemData
+  | TrashCardItemData
+  | TrashOrphanedCardItemData;
+
+export interface TrashOverviewData {
+  readonly collectionId: string;
+  readonly retentionDays: number;
+  readonly now: number;
+  readonly activeDecks: readonly TrashActiveDeckChoice[];
+  readonly items: readonly TrashItemData[];
+}
+
+export interface RestoreTrashItemsRequest {
+  readonly deckIds?: readonly string[];
+  readonly noteIds?: readonly string[];
+  readonly cardIds?: readonly string[];
+  readonly targetDeckId?: string;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface PurgeTrashItemsRequest {
+  readonly deckIds?: readonly string[];
+  readonly noteIds?: readonly string[];
+  readonly cardIds?: readonly string[];
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export interface EmptyTrashRequest {
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
+export type UpdateCollectionPreferencesRequest = Partial<
+  CollectionPreferences & CleanupPreferences
+> & {
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+};
+
 export interface CheckNoteDuplicateRequest {
   readonly noteTypeId: string;
   readonly sortFieldValue: string;
@@ -268,6 +449,7 @@ export type CollectionMutationResult<TData> =
       readonly code: DomainCommandErrorCode;
       readonly error: string;
       readonly currentRevision?: number;
+      readonly impact?: OrphanConfirmationImpact;
     };
 
 export type StudySessionStatus = "active" | "waiting_learning" | "caught_up";
@@ -394,7 +576,12 @@ export interface RevealStudyCardData {
   readonly ratingPreviews: StudyRatingPreviews;
 }
 
-export type StudyCardActionKind = "bury_card" | "bury_note" | "suspend_card" | "suspend_note";
+export type StudyCardActionKind =
+  | "bury_card"
+  | "bury_note"
+  | "suspend_card"
+  | "suspend_note"
+  | "trash_note";
 
 export type StudyUndoActionPayload =
   | {
@@ -408,6 +595,10 @@ export type StudyUndoActionPayload =
         readonly cardId: string;
         readonly previousScheduling: SchedulingState;
       }[];
+    }
+  | {
+      readonly kind: "note_restore";
+      readonly noteId: string;
     };
 
 export interface StudyUndoEntry {
@@ -546,6 +737,56 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     userId: string,
     input: MoveDeckRequest,
   ): CollectionMutationResult<{ readonly deckId: string }>;
+  trashDeck(
+    userId: string,
+    input: TrashDeckRequest,
+  ): CollectionMutationResult<{ readonly deckId: string }>;
+  restoreDeck(
+    userId: string,
+    input: RestoreDeckRequest,
+  ): CollectionMutationResult<{ readonly deckId: string }>;
+  getNoteDetail(userId: string, noteId: string): CollectionQueryResult<NoteDetailData>;
+  updateNote(
+    userId: string,
+    input: UpdateNoteRequest,
+  ): CollectionMutationResult<{ readonly noteId: string }>;
+  trashNote(
+    userId: string,
+    input: TrashNoteRequest,
+  ): CollectionMutationResult<{ readonly noteId: string }>;
+  restoreNote(
+    userId: string,
+    input: RestoreNoteRequest,
+  ): CollectionMutationResult<{ readonly noteId: string }>;
+  trashCard(
+    userId: string,
+    input: TrashCardRequest,
+  ): CollectionMutationResult<{ readonly cardId: string }>;
+  restoreCard(
+    userId: string,
+    input: RestoreCardRequest,
+  ): CollectionMutationResult<{ readonly cardId: string }>;
+  deleteNoteType(
+    userId: string,
+    input: DeleteNoteTypeRequest,
+  ): CollectionMutationResult<{ readonly noteTypeId: string }>;
+  getCollectionTrash(userId: string, now?: number): CollectionQueryResult<TrashOverviewData>;
+  restoreTrashItems(
+    userId: string,
+    input: RestoreTrashItemsRequest,
+  ): CollectionMutationResult<{ readonly restoredIds: readonly string[] }>;
+  purgeTrashItems(
+    userId: string,
+    input: PurgeTrashItemsRequest,
+  ): CollectionMutationResult<{ readonly purgedIds: readonly string[] }>;
+  emptyTrash(
+    userId: string,
+    input?: EmptyTrashRequest,
+  ): CollectionMutationResult<{ readonly purgedIds: readonly string[] }>;
+  updateCollectionPreferences(
+    userId: string,
+    input: UpdateCollectionPreferencesRequest,
+  ): CollectionMutationResult<{ readonly collection: Collection }>;
   checkNoteDuplicate(
     userId: string,
     input: CheckNoteDuplicateRequest,
@@ -644,6 +885,80 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
     error: "Instance not ready",
   }),
   moveDeck: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  trashDeck: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  restoreDeck: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  getNoteDetail: () => ({ ok: false, status: 503, error: "Instance not ready" }),
+  updateNote: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  trashNote: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  restoreNote: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  trashCard: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  restoreCard: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  deleteNoteType: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  getCollectionTrash: () => ({ ok: false, status: 503, error: "Instance not ready" }),
+  restoreTrashItems: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  purgeTrashItems: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  emptyTrash: () => ({
+    ok: false,
+    status: 503,
+    code: "INVARIANT_VIOLATION",
+    error: "Instance not ready",
+  }),
+  updateCollectionPreferences: () => ({
     ok: false,
     status: 503,
     code: "INVARIANT_VIOLATION",

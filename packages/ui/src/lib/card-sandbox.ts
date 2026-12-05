@@ -624,9 +624,10 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
 
     var isUndo = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "z";
+    var isTrashNote = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === "Backspace";
     var isSingleStudyKey = !event.metaKey && !event.ctrlKey && !event.altKey && SINGLE_KEY_SHORTCUTS.has(event.key);
 
-    if (isUndo || isSingleStudyKey) {
+    if (isUndo || isTrashNote || isSingleStudyKey) {
       event.preventDefault();
       port.postMessage({
         type: "shortcut",

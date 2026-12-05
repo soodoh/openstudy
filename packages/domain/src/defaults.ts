@@ -1,4 +1,5 @@
 import type {
+  CleanupPreferences,
   DeckPresetConfig,
   EasyDaysWeights,
   NoteFieldKind,
@@ -7,6 +8,16 @@ import type {
 
 export const DEFAULT_TIMEZONE = "UTC";
 export const DEFAULT_DAY_ROLLOVER_HOUR = 4;
+export const DEFAULT_TRASH_RETENTION_DAYS = 30;
+export const DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED = true;
+export const DEFAULT_UNUSED_MEDIA_CLEANUP_HOUR = 0;
+export const DEFAULT_UNUSED_MEDIA_GRACE_HOURS = 24;
+export const DEFAULT_CLEANUP_PREFERENCES: CleanupPreferences = Object.freeze({
+  trashRetentionDays: DEFAULT_TRASH_RETENTION_DAYS,
+  unusedMediaCleanupEnabled: DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED,
+  unusedMediaCleanupHour: DEFAULT_UNUSED_MEDIA_CLEANUP_HOUR,
+  unusedMediaGraceHours: DEFAULT_UNUSED_MEDIA_GRACE_HOURS,
+});
 export const DEFAULT_DECK_NAME = "Default";
 export const DEFAULT_DECK_PRESET_NAME = "Default";
 

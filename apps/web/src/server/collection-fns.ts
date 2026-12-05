@@ -4,6 +4,7 @@ import {
   type CollectionOverviewData,
   getGlobalInstanceRuntime,
   type StudySessionData,
+  type TrashOverviewData,
 } from "./runtime-registry";
 
 export type CollectionOverviewPageData =
@@ -64,3 +65,27 @@ export const getStudySessionFn = createServerFn({ method: "GET" })
     }
     return { status: "ok", session: result.data };
   });
+
+export type CollectionTrashPageData =
+  | { readonly status: "unauthenticated" }
+  | { readonly status: "ok"; readonly trash: TrashOverviewData };
+
+export const getCollectionTrashFn = createServerFn({ method: "GET" }).handler(
+  async (): Promise<CollectionTrashPageData> => {
+    const runtime = getGlobalInstanceRuntime();
+    const headers = getRequestHeaders();
+    const session = await runtime.getActiveSession(headers);
+    if (!session) {
+      return { status: "unauthenticated" };
+    }
+    const result = runtime.getCollectionTrash(session.user.id);
+    if (!result.ok) {
+      if (result.status === 403) {
+        setResponseStatus(403);
+        return { status: "unauthenticated" };
+      }
+      throw new Error(result.error);
+    }
+    return { status: "ok", trash: result.data };
+  },
+);

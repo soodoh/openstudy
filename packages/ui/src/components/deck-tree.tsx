@@ -3,7 +3,14 @@ import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } 
 import { cn } from "../lib/utils";
 import { type AppShellLinkProps, defaultAppShellRenderLink } from "./app-shell";
 import { Button } from "./button";
-import { ChevronDownIcon, ChevronRightIcon, MoreHorizontalIcon, PlusIcon, XIcon } from "./icons";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  MoreHorizontalIcon,
+  PlusIcon,
+  TrashIcon,
+  XIcon,
+} from "./icons";
 
 export interface DeckTreeItemCounts {
   readonly newCount: number;
@@ -43,6 +50,7 @@ export interface DeckTreeProps {
     readonly deckId: string;
     readonly parentDeckId: string | null;
   }) => Promise<void> | void;
+  readonly onTrashDeck?: (input: { readonly deckId: string }) => Promise<void> | void;
   readonly renderLink?: (props: AppShellLinkProps) => ReactNode;
 }
 
@@ -50,7 +58,8 @@ type DeckModalState =
   | { readonly kind: "closed" }
   | { readonly kind: "create"; readonly parentDeckId: string | null; readonly parentPath?: string }
   | { readonly kind: "rename"; readonly deck: DeckTreeItem }
-  | { readonly kind: "move"; readonly deck: DeckTreeItem };
+  | { readonly kind: "move"; readonly deck: DeckTreeItem }
+  | { readonly kind: "trash"; readonly deck: DeckTreeItem };
 
 const TOP_LEVEL_VALUE = "__top_level__";
 
@@ -65,6 +74,7 @@ export function DeckTree({
   onCreateDeck,
   onRenameDeck,
   onMoveDeck,
+  onTrashDeck,
   renderLink = defaultAppShellRenderLink,
 }: DeckTreeProps) {
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -179,6 +189,12 @@ export function DeckTree({
     setModal({ kind: "move", deck });
   }
 
+  function openTrashDialog(deck: DeckTreeItem) {
+    setOpenMenuDeckId(null);
+    setModalError(null);
+    setModal({ kind: "trash", deck });
+  }
+
   function closeModal() {
     if (submittingModal) {
       return;
@@ -266,6 +282,23 @@ export function DeckTree({
         setModal({ kind: "closed" });
       } catch (error) {
         setModalError(error instanceof Error ? error.message : "Could not move Deck.");
+      } finally {
+        setSubmittingModal(false);
+      }
+      return;
+    }
+
+    if (modal.kind === "trash") {
+      if (!onTrashDeck) {
+        closeModal();
+        return;
+      }
+      setSubmittingModal(true);
+      try {
+        await onTrashDeck({ deckId: modal.deck.id });
+        setModal({ kind: "closed" });
+      } catch (error) {
+        setModalError(error instanceof Error ? error.message : "Could not move Deck to Trash.");
       } finally {
         setSubmittingModal(false);
       }
@@ -511,6 +544,20 @@ export function DeckTree({
                           Move deck
                         </button>
                       ) : null}
+                      {onTrashDeck && !deck.isDefault ? (
+                        <>
+                          <div className="my-1 border-t border-border" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => openTrashDialog(deck)}
+                            className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <TrashIcon className="h-3.5 w-3.5" />
+                            <span>Delete to Trash</span>
+                          </button>
+                        </>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
@@ -562,7 +609,9 @@ export function DeckTree({
                     : "Create Deck"
                   : modal.kind === "rename"
                     ? "Rename Deck"
-                    : "Move Deck"}
+                    : modal.kind === "move"
+                      ? "Move Deck"
+                      : "Delete Deck to Trash"}
               </h2>
               <button
                 type="button"
@@ -669,6 +718,19 @@ export function DeckTree({
                 </div>
               ) : null}
 
+              {modal.kind === "trash" ? (
+                <div className="space-y-2 text-sm text-muted-foreground">
+                  <p>
+                    Move <span className="font-semibold text-foreground">{modal.deck.path}</span>
+                    {modal.deck.hasChildren ? " and all of its subdecks" : ""} to Trash?
+                  </p>
+                  <p>
+                    Contained Cards will move to Trash and can be restored before permanent purge.
+                    Notes with surviving sibling Cards in other Decks remain active.
+                  </p>
+                </div>
+              ) : null}
+
               {modalError ? (
                 <div
                   role="alert"
@@ -687,12 +749,18 @@ export function DeckTree({
                 >
                   Cancel
                 </Button>
-                <Button type="submit" disabled={submittingModal}>
+                <Button
+                  type="submit"
+                  variant={modal.kind === "trash" ? "destructive" : "default"}
+                  disabled={submittingModal}
+                >
                   {modal.kind === "create"
                     ? "Create Deck"
                     : modal.kind === "rename"
                       ? "Save name"
-                      : "Move Deck"}
+                      : modal.kind === "move"
+                        ? "Move Deck"
+                        : "Delete to Trash"}
                 </Button>
               </div>
             </form>

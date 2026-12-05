@@ -35,6 +35,10 @@ export {
   type CardStageSide,
 } from "./components/card-stage";
 export {
+  CleanupSettingsCard,
+  type CleanupSettingsCardProps,
+} from "./components/cleanup-settings-card";
+export {
   DeckTree,
   type DeckTreeItem,
   type DeckTreeItemCounts,
@@ -56,6 +60,19 @@ export {
   useTheme,
 } from "./components/theme-provider";
 export { ThemeSwitcher, type ThemeSwitcherProps } from "./components/theme-switcher";
+export {
+  type TrashFilterTab,
+  TrashManager,
+  type TrashManagerActiveDeckOption,
+  type TrashManagerCardItem,
+  type TrashManagerDeckItem,
+  type TrashManagerItem,
+  type TrashManagerNoteItem,
+  type TrashManagerOrphanedCardItem,
+  type TrashManagerProps,
+  type TrashPurgePayload,
+  type TrashRestorePayload,
+} from "./components/trash-manager";
 export {
   type BuildCardSandboxCspOptions,
   type BuildCardSandboxSrcdocOptions,

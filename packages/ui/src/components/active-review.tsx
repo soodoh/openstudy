@@ -11,12 +11,18 @@ import {
   ClockIcon,
   MoreHorizontalIcon,
   PlusIcon,
+  TrashIcon,
   UndoIcon,
 } from "./icons";
 
 export type ActiveReviewStatus = "active" | "waiting_learning" | "caught_up";
 
-export type ActiveReviewCardAction = "bury_card" | "bury_note" | "suspend_card" | "suspend_note";
+export type ActiveReviewCardAction =
+  | "bury_card"
+  | "bury_note"
+  | "suspend_card"
+  | "suspend_note"
+  | "trash_note";
 
 export interface ActiveReviewCounts {
   readonly newCount: number;
@@ -359,6 +365,19 @@ export function ActiveReview({
         return;
       }
 
+      // Cmd/Ctrl+Backspace -> Delete Note to Trash
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        key === "Backspace"
+      ) {
+        if (!busy && status === "active" && card) {
+          void onCardAction("trash_note");
+        }
+        return;
+      }
+
       if (event.metaKey || event.ctrlKey || event.altKey) {
         return;
       }
@@ -438,6 +457,12 @@ export function ActiveReview({
         !event.shiftKey &&
         event.key.toLowerCase() === "z";
 
+      const isTrashNoteCombo =
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key === "Backspace";
+
       if (isEditableElement(event.target) || isEditableElement(document.activeElement)) {
         return;
       }
@@ -460,6 +485,14 @@ export function ActiveReview({
         if (!busy && undoStack.length > 0) {
           event.preventDefault();
           void onUndo();
+        }
+        return;
+      }
+
+      if (isTrashNoteCombo) {
+        if (!busy && status === "active" && card) {
+          event.preventDefault();
+          void onCardAction("trash_note");
         }
         return;
       }
@@ -489,7 +522,17 @@ export function ActiveReview({
 
     window.addEventListener("keydown", onWindowKeyDown);
     return () => window.removeEventListener("keydown", onWindowKeyDown);
-  }, [cardInfoOpen, onCloseCardInfo, busy, undoStack.length, onUndo, handleStudyShortcut]);
+  }, [
+    cardInfoOpen,
+    onCloseCardInfo,
+    busy,
+    undoStack.length,
+    onUndo,
+    status,
+    card,
+    onCardAction,
+    handleStudyShortcut,
+  ]);
 
   const toastBanner = toast ? (
     <div
@@ -794,6 +837,22 @@ export function ActiveReview({
                       className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <span>{showReviewTimer ? "Hide timer" : "Show timer"}</span>
+                    </button>
+                    <div className="my-1 border-t border-border" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        void onCardAction("trash_note");
+                      }}
+                      className="flex min-h-10 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <TrashIcon className="h-3.5 w-3.5" />
+                        <span>Delete to Trash</span>
+                      </span>
+                      <kbd className="font-mono text-xs opacity-75">⌘⌫</kbd>
                     </button>
                   </div>
                 ) : null}

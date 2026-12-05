@@ -11,6 +11,7 @@ const VALID_ACTIONS = new Set<StudyCardActionKind>([
   "bury_note",
   "suspend_card",
   "suspend_note",
+  "trash_note",
 ]);
 
 function isValidAction(value: unknown): value is StudyCardActionKind {
@@ -48,7 +49,10 @@ export const Route = createFileRoute("/api/study/action")({
         }
         if (!isValidAction(body.action)) {
           return jsonNoStore(
-            { error: "action must be bury_card, bury_note, suspend_card, or suspend_note." },
+            {
+              error:
+                "action must be bury_card, bury_note, suspend_card, suspend_note, or trash_note.",
+            },
             400,
           );
         }

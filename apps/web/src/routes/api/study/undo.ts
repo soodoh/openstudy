@@ -27,6 +27,9 @@ function isStudyUndoEntry(value: unknown): value is StudyUndoEntry {
   if (action.kind === "scheduling_restore") {
     return Array.isArray(action.snapshots) && action.snapshots.length > 0;
   }
+  if (action.kind === "note_restore") {
+    return typeof action.noteId === "string" && action.noteId.length > 0;
+  }
   return false;
 }
 

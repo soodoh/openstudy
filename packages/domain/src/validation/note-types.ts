@@ -168,7 +168,7 @@ export function validateNoteTypeInput(
 }
 
 export const noteTypeCommandValidators: CommandValidatorMap<
-  "note_type.create" | "note_type.update"
+  "note_type.create" | "note_type.update" | "note_type.delete"
 > = {
   "note_type.create"(payload, issues) {
     if (!isValidEntityId(payload.id)) {
@@ -189,6 +189,12 @@ export const noteTypeCommandValidators: CommandValidatorMap<
       (typeof payload.name !== "string" || payload.name.trim().length === 0)
     ) {
       issues.push({ path: "command.payload.name", message: "Invalid Note Type name." });
+    }
+  },
+
+  "note_type.delete"(payload, issues) {
+    if (!isValidEntityId(payload.id)) {
+      issues.push({ path: "command.payload.id", message: "Invalid Note Type ID." });
     }
   },
 };
