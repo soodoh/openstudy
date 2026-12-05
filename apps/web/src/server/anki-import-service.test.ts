@@ -18,6 +18,7 @@ import {
   evaluateCollectionSearchCardIds,
   executeCollectionCommand,
   getNoteDetailById,
+  isMediaAssetReferencedInCollection,
   listMediaAssets,
   loadCardReviewHistory,
   loadCollectionStudySnapshot,
@@ -28,7 +29,11 @@ import {
   storeMediaAsset,
   user,
 } from "@openstudy/db";
-import { DOMAIN_COMMAND_SCHEMA_VERSION, type DomainCommand } from "@openstudy/domain";
+import {
+  DOMAIN_COMMAND_SCHEMA_VERSION,
+  type DomainCommand,
+  type DomainCommandEnvelope,
+} from "@openstudy/domain";
 import { prepareCollectionAnkiExport } from "./anki-export-service";
 import {
   cancelCollectionAnkiImport,
@@ -44,7 +49,11 @@ import { updateCollectionDeckSettings } from "./deck-preset-service";
 import { createCollectionFilteredDeck } from "./filtered-deck-service";
 import { getStudySession, rateStudyCard } from "./study-service";
 import { createTempDirTracker } from "./test-helpers";
-import { purgeCollectionTrashItems, trashCollectionCard } from "./trash-service";
+import {
+  getUserCollectionTrash,
+  purgeCollectionTrashItems,
+  trashCollectionCard,
+} from "./trash-service";
 
 const dirs = createTempDirTracker("openstudy-anki-import-");
 const connections: OpenStudyDatabase[] = [];
@@ -818,6 +827,7 @@ function scheduledArchive({
   overwrite = false,
   rewriteFirstGrade = false,
   filename = "schedule.colpkg",
+  guid = "fixture-guid",
 } = {}) {
   const bytes = buildAnkiArchiveFixture({
     version: 2,
@@ -827,6 +837,7 @@ function scheduledArchive({
         "UPDATE col SET crt = ?, conf = json_set(conf, '$.localOffset', 0, '$.creationOffset', 0)",
         [Date.UTC(2026, 0, 1) / 1000],
       );
+      db.run("UPDATE notes SET guid = ?", [guid]);
       db.run("UPDATE cards SET type = 2, queue = 2, due = ?, ivl = 10, reps = ?", [
         later ? 10 : 6,
         later ? 2 : 1,
@@ -1538,3 +1549,278 @@ test.each([
     expect(listMediaAssets(database, collectionId)).toHaveLength(skipCount === 1 ? 4 : 0);
   },
 );
+
+test("replaces only the confirmed User's study data and rejects stale offline targets", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  async function stage(userId: string, mode: "additive" | "replace", front: string) {
+    return success(
+      await stageCollectionAnkiImport(
+        database,
+        userId,
+        { ...archiveInput("additive", front), filename: "notes.colpkg", mode },
+        NOW,
+      ),
+    );
+  }
+  const original = await stage("alice", "additive", "Old content");
+  success(confirmCollectionAnkiImport(database, "alice", original.sessionId, NOW));
+  const oldNoteId = createdNoteId(original.report);
+  const old = getNoteDetailById(database, collectionId, oldNoteId);
+  if (!old?.cards[0]) throw new Error("Expected original Card");
+  success(updateCollectionNote(database, "alice", { noteId: oldNoteId, tags: ["local"] }));
+  success(trashCollectionCard(database, "alice", { cardId: old.cards[0].id }));
+  expect(success(getUserCollectionTrash(database, "alice", NOW)).items).not.toHaveLength(0);
+  function applyLocal(command: DomainCommand) {
+    expect(
+      executeCollectionCommand(
+        database,
+        {
+          collectionId,
+          operationId: command.type,
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          command,
+        },
+        { actorUserId: "alice", now: NOW },
+      ).ok,
+    ).toBe(true);
+  }
+  applyLocal({
+    type: "collection.update_preferences",
+    payload: {
+      timezone: "America/Denver",
+      dayRolloverHour: 2,
+      trashRetentionDays: 21,
+      uiPreferences: { study: { wakeLockEnabled: true } },
+    },
+  });
+  applyLocal({
+    type: "deck.update",
+    payload: {
+      id: old.cards[0].deckId,
+      overrides: { examDeadline: { targetDate: "2026-06-20", leadTimeDays: 2 } },
+    },
+  });
+  applyLocal({
+    type: "filtered_deck.create",
+    payload: {
+      id: "local-focus",
+      name: "Local Focus",
+      filters: [{ search: "is:new", limit: 10, order: "order_due" }],
+      reschedule: false,
+    },
+  });
+  const bobsImport = await stage("bob", "additive", "Bob's content");
+  success(confirmCollectionAnkiImport(database, "bob", bobsImport.sessionId, NOW));
+  const bobBefore = success(getUserCollectionOverview(database, "bob", NOW));
+  const before = success(getUserCollectionOverview(database, "alice", NOW));
+  expect(before.upcomingExamDeadlines).toHaveLength(1);
+  expect(before.filteredDecks).toHaveLength(1);
+  expect(before.tags).toContain("local");
+  const replacement = await stage("alice", "replace", "Replacement content");
+  expect(success(getUserCollectionOverview(database, "alice", NOW))).toEqual(before);
+  expect(confirmCollectionAnkiImport(database, "alice", replacement.sessionId, NOW)).toMatchObject({
+    ok: false,
+    status: 400,
+  });
+  expect(
+    confirmCollectionAnkiImport(database, "bob", replacement.sessionId, NOW, true),
+  ).toMatchObject({
+    ok: false,
+    status: 404,
+  });
+  expect(success(getUserCollectionOverview(database, "alice", NOW))).toEqual(before);
+  success(confirmCollectionAnkiImport(database, "alice", replacement.sessionId, NOW, true));
+
+  const after = success(getUserCollectionOverview(database, "alice", NOW));
+  expect(after.collection).toEqual({
+    ...before.collection,
+    revision: expect.any(Number),
+    updatedAt: NOW,
+  });
+  expect(after.collection.revision).toBeGreaterThan(before.collection.revision);
+  expect(success(getUserCollectionOverview(database, "bob", NOW))).toEqual(bobBefore);
+  expect(success(getUserCollectionTrash(database, "alice", NOW)).items).toEqual([]);
+  expect(after.upcomingExamDeadlines).toEqual([]);
+  expect(after.filteredDecks).toEqual([]);
+  expect(after.tags).toEqual(["existing"]);
+  expect(getNoteDetailById(database, collectionId, oldNoteId)).toBeNull();
+  expect(after.decks.every(({ id }) => !before.decks.some((deck) => deck.id === id))).toBe(true);
+  expect(after.presets.every(({ id }) => !before.presets.some((preset) => preset.id === id))).toBe(
+    true,
+  );
+  expect(after.noteTypes.every(({ id }) => !before.noteTypes.some((type) => type.id === id))).toBe(
+    true,
+  );
+  const incoming = getNoteDetailById(database, collectionId, createdNoteId(replacement.report));
+  expect(incoming?.note.fields.Front).toBe("Replacement content");
+  expect(incoming?.cards[0]?.id).not.toBe(old.cards[0].id);
+  const offlineEdit: DomainCommandEnvelope = {
+    collectionId,
+    operationId: "pending-offline-edit",
+    schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+    baseRevision: before.collection.revision,
+    command: { type: "note.update", payload: { id: oldNoteId, tags: ["offline"] } },
+  };
+  const actor = { actorUserId: "alice", now: NOW };
+  expect(executeCollectionCommand(database, offlineEdit, actor)).toMatchObject({
+    ok: false,
+    code: "STALE_BASE_REVISION",
+  });
+  expect(
+    executeCollectionCommand(
+      database,
+      { ...offlineEdit, baseRevision: after.collection.revision },
+      actor,
+    ),
+  ).toMatchObject({ ok: false, code: "ENTITY_NOT_FOUND" });
+  const merge = await stage("alice", "additive", "Replacement content");
+  expect(merge.report.entries).toContainEqual(
+    expect.objectContaining({
+      category: "preserve",
+      entity: "Note",
+      reason: "No incoming changes to apply",
+    }),
+  );
+});
+
+test("retains detached lifetime Reviews without duplicating overlapping replacement history", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  const original = success(
+    await stageCollectionAnkiImport(database, "alice", scheduledArchive({ detached: true }), NOW),
+  );
+  success(confirmCollectionAnkiImport(database, "alice", original.sessionId, NOW));
+  const originalCard = getNoteDetailById(database, collectionId, createdNoteId(original.report))
+    ?.cards[0];
+  if (!originalCard) throw new Error("Expected original Card");
+  success(
+    await rateStudyCard(database, "alice", {
+      cardId: originalCard.id,
+      deckId: originalCard.deckId,
+      rating: 4,
+      durationMs: 1_000,
+      attemptId: null,
+      now: NOW,
+    }),
+  );
+  const originalReviews = loadCollectionStudySnapshot(database, collectionId, NOW)?.todayReviews;
+  if (!originalReviews) throw new Error("Expected original Reviews");
+  expect(originalReviews).toHaveLength(3);
+  const stageReplacement = async (guid?: string) =>
+    success(
+      await stageCollectionAnkiImport(
+        database,
+        "alice",
+        {
+          ...scheduledArchive({ detached: true, later: true, guid }),
+          mode: "replace",
+        },
+        NOW,
+      ),
+    );
+  const replacement = await stageReplacement();
+  expect(replacement.report.entries).toContainEqual(
+    expect.objectContaining({
+      entity: "Review",
+      reason: "Source Review already retained",
+      count: 2,
+    }),
+  );
+  success(confirmCollectionAnkiImport(database, "alice", replacement.sessionId, NOW, true));
+  const after = loadCollectionStudySnapshot(database, collectionId, NOW)?.todayReviews ?? [];
+  expect(after).toHaveLength(4);
+  expect(after).toEqual(
+    expect.arrayContaining(originalReviews.map((review) => ({ ...review, cardId: null }))),
+  );
+  const card = getNoteDetailById(database, collectionId, createdNoteId(replacement.report))
+    ?.cards[0];
+  if (!card) throw new Error("Expected replacement Card");
+  expect(loadCardReviewHistory(database, collectionId, card.id)).toEqual([
+    expect.objectContaining({ reviewedAt: NOW - 1_000, rating: 3 }),
+  ]);
+
+  const repeat = await stageReplacement("unrelated-note-guid");
+  success(confirmCollectionAnkiImport(database, "alice", repeat.sessionId, NOW, true));
+  const repeated = loadCollectionStudySnapshot(database, collectionId, NOW)?.todayReviews ?? [];
+  expect(repeated).toHaveLength(4);
+  expect(repeated).toEqual(
+    expect.arrayContaining(after.map((review) => ({ ...review, cardId: null }))),
+  );
+});
+
+test("a failed or stale replacement preserves all live study data and Media Assets", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  const { mediaDir } = database.paths;
+  const original = success(
+    await stageCollectionAnkiImport(database, "alice", scheduledArchive(), NOW),
+  );
+  success(confirmCollectionAnkiImport(database, "alice", original.sessionId, NOW));
+  const originalNoteId = createdNoteId(original.report);
+  const image = await storeMediaAsset(database, {
+    collectionId,
+    originalFilename: "local.png",
+    mimeType: "image/png",
+    bytes: createTestPngBytes(5, 5),
+    maxBytes: 1024 * 1024,
+  });
+  if (!image.ok) throw new Error(image.message);
+  const localAsset = image.mediaAsset;
+  success(
+    updateCollectionNote(database, "alice", {
+      noteId: originalNoteId,
+      fields: { Front: `<img src="openstudy-media://${localAsset.id}">`, Back: "Back" },
+    }),
+  );
+  const stageReplacement = async () =>
+    success(
+      await stageCollectionAnkiImport(
+        database,
+        "alice",
+        {
+          ...mediaArchiveInput(3),
+          filename: "media.colpkg",
+          mode: "replace",
+        },
+        NOW,
+      ),
+    );
+  const stale = await stageReplacement();
+  success(createCollectionDeck(database, "alice", { name: "Updated after staging" }));
+  const before = success(getUserCollectionOverview(database, "alice", NOW));
+  const snapshot = loadCollectionStudySnapshot(database, collectionId, NOW);
+  const note = getNoteDetailById(database, collectionId, originalNoteId);
+  const liveFiles = [localAsset.id];
+  const confirm = (sessionId: string) =>
+    confirmCollectionAnkiImport(database, "alice", sessionId, NOW, true);
+  function expectNoMutation() {
+    expect(success(getUserCollectionOverview(database, "alice", NOW))).toEqual(before);
+    expect(loadCollectionStudySnapshot(database, collectionId, NOW)).toEqual(snapshot);
+    expect(getNoteDetailById(database, collectionId, originalNoteId)).toEqual(note);
+    expect(listMediaAssets(database, collectionId)).toEqual([localAsset]);
+    expect(mediaFiles(mediaDir)).toEqual(liveFiles);
+  }
+  expect(confirm(stale.sessionId)).toMatchObject({ ok: false, status: 409 });
+  expectNoMutation();
+
+  const failed = await stageReplacement();
+  expect(mediaFiles(mediaDir)).toHaveLength(5);
+  expect(listMediaAssets(database, collectionId)).toEqual([localAsset]);
+  database.sqlite.exec(
+    "CREATE TRIGGER reject_import_binding BEFORE INSERT ON anki_card_provenance BEGIN SELECT RAISE(ABORT, 'test storage failure'); END",
+  );
+  expect(confirm(failed.sessionId)).toMatchObject({ ok: false, status: 500 });
+  expectNoMutation();
+  database.sqlite.exec("DROP TRIGGER reject_import_binding");
+
+  const retry = await stageReplacement();
+  success(confirm(retry.sessionId));
+  expect(getNoteDetailById(database, collectionId, originalNoteId)).toBeNull();
+  expect(listMediaAssets(database, collectionId)).toHaveLength(5);
+  expect(mediaFiles(mediaDir)).toHaveLength(5);
+  expect(mediaFiles(mediaDir)).toContain(localAsset.id);
+  expect(isMediaAssetReferencedInCollection(database, collectionId, localAsset.id)).toBe(false);
+  const incoming = getNoteDetailById(database, collectionId, createdNoteId(retry.report));
+  expect(incoming?.note.fields.Front).toContain("openstudy-media://");
+});

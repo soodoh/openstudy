@@ -1,6 +1,6 @@
 export type AnkiPackageVersion = 1 | 2 | 3;
 
-export type AnkiImportMode = "additive" | "skip_existing" | "copies";
+export type AnkiImportMode = "additive" | "skip_existing" | "copies" | "replace";
 export type AnkiImportCategory =
   | "create"
   | "update"

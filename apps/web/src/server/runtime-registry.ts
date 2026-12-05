@@ -126,7 +126,11 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
   ): Promise<AdminMutateUserResult>;
   prepareAnkiExport(userId: string, options: AnkiExportOptions): AnkiExportResult;
   stageAnkiImport(userId: string, input: AnkiImportInput): Promise<AnkiImportPreflightResult>;
-  confirmAnkiImport(userId: string, sessionId: string): AnkiImportReportResult;
+  confirmAnkiImport(
+    userId: string,
+    sessionId: string,
+    confirmReplacement: boolean,
+  ): AnkiImportReportResult;
   cancelAnkiImport(userId: string, sessionId: string): CollectionQueryResult<null>;
   getUserCollection(userId: string): Collection | null;
   getCollectionOverview(

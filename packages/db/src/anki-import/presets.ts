@@ -32,6 +32,7 @@ export function planImportPresets(
   sourcePresets: readonly AnkiDeckConfig[],
   collection: AnkiCollectionInfo,
   report: ImportReportBuilder,
+  replacing: boolean,
 ) {
   const projections = new Map(
     sourcePresets.map((source) => {
@@ -41,20 +42,24 @@ export function planImportPresets(
       return [source.id, { name: source.name.trim().normalize("NFC"), config }];
     }),
   );
-  const local = connection.db
-    .select()
-    .from(deckPresets)
-    .where(eq(deckPresets.collectionId, collectionId))
-    .orderBy(asc(deckPresets.createdAt), asc(deckPresets.id))
-    .all()
-    .map(mapDeckPresetRow);
+  const local = replacing
+    ? []
+    : connection.db
+        .select()
+        .from(deckPresets)
+        .where(eq(deckPresets.collectionId, collectionId))
+        .orderBy(asc(deckPresets.createdAt), asc(deckPresets.id))
+        .all()
+        .map(mapDeckPresetRow);
   const prior = new Map(
-    connection.db
-      .select()
-      .from(ankiPresetProvenance)
-      .where(eq(ankiPresetProvenance.collectionId, collectionId))
-      .all()
-      .map(({ sourceKey, presetId }) => [sourceKey, presetId]),
+    replacing
+      ? []
+      : connection.db
+          .select()
+          .from(ankiPresetProvenance)
+          .where(eq(ankiPresetProvenance.collectionId, collectionId))
+          .all()
+          .map(({ sourceKey, presetId }) => [sourceKey, presetId]),
   );
   const configsById = new Map(local.map(({ id, config }) => [id, config]));
   const semanticsById = new Map<string, string>();

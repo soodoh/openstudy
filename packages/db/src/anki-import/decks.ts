@@ -37,13 +37,16 @@ export function planImportDecks(
   receivingDay: StudyDay,
   presets: ReturnType<typeof planImportPresets>,
   report: ImportReportBuilder,
+  replacing: boolean,
 ) {
-  const activeDecks = connection.db
-    .select()
-    .from(decks)
-    .where(and(eq(decks.collectionId, collectionId), isNull(decks.trashedAt)))
-    .all()
-    .map(mapDeckRow);
+  const activeDecks = replacing
+    ? []
+    : connection.db
+        .select()
+        .from(decks)
+        .where(and(eq(decks.collectionId, collectionId), isNull(decks.trashedAt)))
+        .all()
+        .map(mapDeckRow);
   const activeIds = new Set(activeDecks.map((deck) => deck.id));
   const children = new Map<string, string | null>();
   const childKey = (parent: string | null, name: string) =>

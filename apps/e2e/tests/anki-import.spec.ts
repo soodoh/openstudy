@@ -13,7 +13,7 @@ import {
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
 
-test.describe("Anki Import (#61, #62, #63, #64)", () => {
+test.describe("Anki Import (#61, #62, #63, #64, #66)", () => {
   let server: ManagedHttpsOpenStudyServer;
 
   test.beforeAll(async () => {
@@ -310,6 +310,110 @@ test.describe("Anki Import (#61, #62, #63, #64)", () => {
       ).toBeVisible();
       await page.getByRole("button", { name: "Confirm import" }).click();
       await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
+      errors.assertClean();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("requires separate confirmation to replace a Collection from a .colpkg", async ({
+    browser,
+  }) => {
+    const password = "e2e-anki-replace-password-001";
+    const email = "replace@openstudy.test";
+    const account = Bun.spawnSync(
+      [
+        "bun",
+        server.adminScriptPath,
+        "create-local-admin",
+        "--email",
+        email,
+        "--name",
+        "Replacement Learner",
+        "--password-stdin",
+      ],
+      {
+        env: { PATH: process.env.PATH ?? "", OPENSTUDY_DATA_DIR: server.dataDir },
+        stdin: Buffer.from(`${password}\n`),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(account.exitCode, account.stderr.toString()).toBe(0);
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+      const page = await context.newPage();
+      const errors = attachPageErrorGuard(page);
+      await page.goto(`${server.origin}/sign-in`);
+      await page.getByLabel("Email").fill(email);
+      await page.getByLabel("Password").fill(password);
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await expect(page).toHaveURL(`${server.origin}/app`);
+      await page.goto(`${server.origin}/app/import-export`);
+      const input = page.getByLabel("Anki archive");
+      const mode = page.getByLabel("Import mode");
+      const file = {
+        name: "replacement.apkg",
+        mimeType: "application/octet-stream",
+        buffer: Buffer.from(buildAnkiArchiveFixture({ version: 2, media: [] })),
+      };
+      const replacementName = "Replace my entire Collection";
+      await input.setInputFiles(file);
+      await expect(mode.getByRole("option", { name: replacementName })).toHaveCount(0);
+      const url = `${server.origin}/api/collection/anki-import`;
+      const rejected = await context.request.post(`${url}?filename=replacement.apkg&mode=replace`, {
+        headers: { origin: server.origin },
+        data: file.buffer,
+      });
+      expect(rejected.status()).toBe(400);
+      expect(await rejected.json()).toMatchObject({
+        error: "Collection replacement requires a .colpkg archive.",
+      });
+
+      await input.setInputFiles({ ...file, name: "replacement.colpkg" });
+      await expect(mode).toHaveValue("additive");
+      await mode.selectOption({ label: replacementName });
+      const overview = async () => {
+        const response = await context.request.get(`${server.origin}/api/collection/overview`);
+        expect(response.ok()).toBe(true);
+        return (await response.json()).overview;
+      };
+      const before = await overview();
+      const post = page.waitForResponse(
+        (response) =>
+          response.url().startsWith(`${url}?`) && response.request().method() === "POST",
+      );
+      await page.getByRole("button", { name: "Review archive" }).click();
+      const staged = (await (await post).json()) as AnkiImportPreflight;
+      await expect(page.getByRole("heading", { name: "Preflight report" })).toBeVisible();
+      await expect(
+        page.getByText(/not an Instance restore or a full-fidelity OpenStudy backup/),
+      ).toBeVisible();
+      await expect(page.getByText(/Exam Deadlines, Trash, and Orphaned Cards/)).toBeVisible();
+      const confirm = page.getByRole("button", { name: "Confirm Collection replacement" });
+      await expect(confirm).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Confirm import", exact: true })).toHaveCount(
+        0,
+      );
+      const notAcknowledged = await context.request.put(`${url}?sessionId=${staged.sessionId}`, {
+        headers: { origin: server.origin },
+      });
+      expect(notAcknowledged.status()).toBe(400);
+      expect(await overview()).toEqual(before);
+
+      await page.getByRole("checkbox", { name: /I understand/ }).check();
+      await confirm.click();
+      await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
+      await expect(mode).toHaveValue("additive");
+      const after = await overview();
+      expect(after.collection.id).toBe(before.collection.id);
+      expect(after.defaultDeckId).not.toBe(before.defaultDeckId);
+      expect(after.decks).toContainEqual(
+        expect.objectContaining({
+          path: "Default::Child",
+          counts: expect.objectContaining({ totalCards: 1 }),
+        }),
+      );
       errors.assertClean();
     } finally {
       await context.close();
