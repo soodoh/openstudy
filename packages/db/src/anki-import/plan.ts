@@ -10,6 +10,7 @@ import {
   mapAnkiNoteType,
   matchAnkiCardGenerations,
   matchAnkiNoteTypeSchema,
+  prepareAnkiImportNote,
   resolveAnkiCardHomeDeck,
   resolveAnkiScheduleClock,
   type StagedAnkiArchive,
@@ -128,10 +129,17 @@ export function planAnkiImport(
   receivingDay: StudyDay,
   receiving: StudyDayContext,
   options: AnkiImportSchedulingOptions,
+  derivedPayloads: Map<string, Uint8Array>,
 ): AnkiImportPlan {
   const archive = stagedArchive.decoded;
   const report = createImportReport();
-  const media = planAnkiImportMedia(connection, collectionId, stagedArchive, report);
+  const media = planAnkiImportMedia(
+    connection,
+    collectionId,
+    stagedArchive,
+    report,
+    derivedPayloads,
+  );
   for (const finding of listAnkiImportArchiveFindings(archive)) {
     report.add(finding.category, finding.entity, finding.reason, finding.id, finding.label);
   }
@@ -255,6 +263,7 @@ export function planAnkiImport(
     localTypeBindings.map((binding) => [binding.sourceKey, binding]),
   );
   const registeredTypes = new Set<string>();
+  const updatedNoteTypes = new Map<string, NoteType>();
 
   for (const sourceNote of archive.notes) {
     const { guid } = sourceNote;
@@ -333,18 +342,17 @@ export function planAnkiImport(
     const mapping = existing
       ? savedSchema && matchAnkiNoteTypeSchema(source, JSON.parse(savedSchema.schemaJson), noteType)
       : matchAnkiNoteTypeSchema(source, candidate.schema, noteType);
-    const content =
-      mapping &&
-      mapAnkiNoteFields(
-        { ...sourceNote, fields: sourceNote.fields.map(media.rewriteNoteField) },
-        noteType,
-        mapping,
-      );
+    const prepared = prepareAnkiImportNote(sourceNote, source, media);
+    if (!prepared.ok) {
+      omitNote(prepared.reason);
+      continue;
+    }
+    const content = mapping && mapAnkiNoteFields(prepared.note, noteType, mapping);
     if (!mapping || !content) {
       omitNote("Note Type schema conflicts with the matched Note");
       continue;
     }
-    for (const issue of content.issues)
+    for (const issue of [...prepared.issues, ...content.issues])
       report.add("degradation", "Note", issue, String(sourceNote.id), guid);
     if (existing && savedSchema?.sourceKey !== sourceKey)
       report.add(
@@ -436,6 +444,7 @@ export function planAnkiImport(
       typeBindings.push({ noteTypeId: noteType.id, sourceKey, schema: projection.schema });
       report.add("create", "Note Type", "New imported Note Type", noteType.id, noteType.name);
     }
+    if (!existing || merged.changed) updatedNoteTypes.set(noteId, noteType);
     if (!existing) {
       commands.push({
         type: "note.create",
@@ -573,7 +582,7 @@ export function planAnkiImport(
       }
     }
   }
-  const plannedMedia = media.finish(commands);
+  const plannedMedia = media.finish(commands, updatedNoteTypes);
   const plannedReviews = history.finish();
   return {
     commands,

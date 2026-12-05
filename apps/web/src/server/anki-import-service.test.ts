@@ -1,5 +1,9 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { readdirSync } from "node:fs";
+import {
+  buildImageOcclusionEnhancedFixture,
+  buildNativeImageOcclusionFixture,
+} from "@openstudy/anki-interop/image-occlusion-fixtures";
 import { buildAnkiArchiveFixture } from "@openstudy/anki-interop/test-fixtures";
 import {
   createTestPngBytes,
@@ -977,3 +981,197 @@ test("merges unseen source history only with opt-in and protects divergent Revie
   expect(load()).toEqual(local);
   expect(loadCardReviewHistory(database, collectionId, before.id)).toHaveLength(3);
 });
+
+test("imports tagged native Anki IO with exact source ordinals, grouped masks and top-left rotations", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  const before = listMediaAssets(database, collectionId);
+  const stage = async (bytes: Uint8Array) =>
+    success(
+      await stageCollectionAnkiImport(
+        database,
+        "alice",
+        {
+          filename: "native.apkg",
+          mode: "additive",
+          body: new Blob([new Uint8Array(bytes)]).stream(),
+        },
+        NOW,
+      ),
+    );
+  const bytes = buildNativeImageOcclusionFixture();
+  const first = await stage(bytes);
+  const id = createdNoteId(first.report);
+  expect(listMediaAssets(database, collectionId)).toEqual(before);
+  expect(first.report.entries.map(({ reason }) => reason)).toContain(
+    "Native Anki Image Occlusion mask appearance can differ after rendering and quantization",
+  );
+  success(confirmCollectionAnkiImport(database, "alice", first.sessionId, NOW));
+  const imported = getNoteDetailById(database, collectionId, id);
+  expect(imported?.noteType.kind).toBe("image_occlusion");
+  expect(imported?.note.fields).toMatchObject({
+    Header: "<b>Title</b>",
+    "Back Extra": "Back information",
+    Comments: "Comments",
+  });
+  const io = JSON.parse(imported?.note.fields.Occlusion ?? "null");
+  expect(io).toMatchObject({
+    naturalWidth: 100,
+    naturalHeight: 50,
+    revealMode: "hide-all-guess-one",
+  });
+  expect(io.shapes.map((shape: { groupId: string }) => shape.groupId)).toEqual(["c1", "c3", "c1"]);
+  expect(io.shapes[0].points[2].x).toBeCloseTo(0.2);
+  expect(io.shapes[0].points[2].y).toBeCloseTo(0.5);
+  expect(io.shapes[1].cx).toBeCloseTo(0.5);
+  expect(io.shapes[1].cy).toBeCloseTo(0.3);
+  expect(io.shapes[1].rotation).toBe(90);
+  expect(io.shapes[2].points[2].x).toBeCloseTo(0.25);
+  expect(io.shapes[2].points[2].y).toBeCloseTo(0.7);
+  expect(imported?.cards.map(({ generationKey }) => generationKey).sort()).toEqual(["c1", "c3"]);
+  expect(listMediaAssets(database, collectionId).some(({ id }) => id === io.imageAssetId)).toBe(
+    true,
+  );
+  const again = await stage(bytes);
+  expect(again.report.entries).toContainEqual(
+    expect.objectContaining({ entity: "Note", category: "preserve" }),
+  );
+  success(confirmCollectionAnkiImport(database, "alice", again.sessionId, NOW));
+  expect(getNoteDetailById(database, collectionId, id)?.cards.map(({ id }) => id)).toEqual(
+    imported?.cards.map(({ id }) => id),
+  );
+});
+
+test("retains stock IO Enhanced as one Standard Note per source Note with private PNG masks", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  const stage = async () =>
+    success(
+      await stageCollectionAnkiImport(
+        database,
+        "alice",
+        {
+          filename: "enhanced.apkg",
+          mode: "additive",
+          body: new Blob([new Uint8Array(buildImageOcclusionEnhancedFixture())]).stream(),
+        },
+        NOW,
+      ),
+    );
+  const staged = await stage();
+  const created =
+    staged.report.entries.find(({ category, entity }) => category === "create" && entity === "Note")
+      ?.items ?? [];
+  expect(created.map(({ label }) => label)).toEqual(["ioe-1", "ioe-2"]);
+  expect(staged.report.entries).toContainEqual(
+    expect.objectContaining({
+      entity: "Note",
+      category: "degradation",
+      count: 2,
+      reason: "IO Enhanced retained as Standard; SVG masks rasterized to PNG",
+    }),
+  );
+  expect(listMediaAssets(database, collectionId)).toEqual([]);
+  success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+  const notes = created.map(({ id }) => getNoteDetailById(database, collectionId, id));
+  expect(notes.map((entry) => entry?.note.fields.Header)).toEqual(["Enhanced 1", "Enhanced 2"]);
+  for (const entry of notes) {
+    expect(entry?.noteType).toMatchObject({
+      kind: "standard",
+      builtInKind: null,
+      name: "Image Occlusion Enhanced (Legacy IO)",
+    });
+    expect(entry?.cards).toHaveLength(1);
+    expect(entry?.note.fields["Question Mask"]).toMatch(/^<img src="openstudy-media:\/\/[^"]+">$/);
+  }
+  expect(notes[0]?.note.fields.Image).toBe(notes[1]?.note.fields.Image);
+  expect(notes[0]?.note.fields["Question Mask"]).not.toBe(notes[1]?.note.fields["Question Mask"]);
+  expect(listMediaAssets(database, collectionId)).toHaveLength(6);
+  expect(
+    listMediaAssets(database, collectionId).every(
+      (asset) => asset.mimeType === "image/png" && asset.originalFilename.endsWith(".png"),
+    ),
+  ).toBe(true);
+  expect((await stage()).report.entries).toContainEqual(
+    expect.objectContaining({ entity: "Note", category: "preserve", count: 2 }),
+  );
+});
+
+test("imports hide-one native Anki IO and skips a whole Note with an unsupported mask", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  const mask = "{{c3::image-occlusion:rect:left=.1:top=.2:width=.2:height=.2}}";
+  const stage = async (masks: string) =>
+    success(
+      await stageCollectionAnkiImport(
+        database,
+        "alice",
+        {
+          filename: "native.apkg",
+          mode: "additive",
+          body: new Blob([new Uint8Array(buildNativeImageOcclusionFixture(masks, [2]))]).stream(),
+        },
+        NOW,
+      ),
+    );
+  const invalid = await stage(`${mask}<br>${mask.replace("c3", "c0")}`);
+  expect(invalid.report.entries).toContainEqual(
+    expect.objectContaining({
+      category: "skip",
+      entity: "Note",
+      reason: expect.stringMatching(/non-generating c0/),
+    }),
+  );
+  expect(invalid.report.entries).not.toContainEqual(
+    expect.objectContaining({ category: "create", entity: "Note" }),
+  );
+  success(confirmCollectionAnkiImport(database, "alice", invalid.sessionId, NOW));
+  expect(listMediaAssets(database, collectionId)).toEqual([]);
+
+  const valid = await stage(mask);
+  const id = createdNoteId(valid.report);
+  success(confirmCollectionAnkiImport(database, "alice", valid.sessionId, NOW));
+  const detail = getNoteDetailById(database, collectionId, id);
+  expect(JSON.parse(detail?.note.fields.Occlusion ?? "null")).toMatchObject({
+    revealMode: "hide-one-guess-one",
+  });
+  expect(detail?.cards.map(({ generationKey }) => generationKey)).toEqual(["c3"]);
+});
+
+test.each([
+  [{ missingMask: true }, 1, "Missing IO Enhanced mask Media Asset"],
+  [{ unsafeMask: true }, 1, "Unsafe, unsupported, or oversized IO Enhanced mask"],
+  [
+    { customTemplate: true },
+    2,
+    "IO Enhanced templates or styles are not verified playable in the sandbox",
+  ],
+] as const)(
+  "skips and diagnoses non-playable IO Enhanced Notes (%j)",
+  async (options, skipCount, reason) => {
+    const database = setup();
+    const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+    const staged = success(
+      await stageCollectionAnkiImport(
+        database,
+        "alice",
+        {
+          filename: "enhanced.apkg",
+          mode: "additive",
+          body: new Blob([new Uint8Array(buildImageOcclusionEnhancedFixture(options))]).stream(),
+        },
+        NOW,
+      ),
+    );
+    expect(staged.report.entries).toContainEqual(
+      expect.objectContaining({ category: "skip", entity: "Note", count: skipCount, reason }),
+    );
+    const created =
+      staged.report.entries.find(
+        ({ category, entity }) => category === "create" && entity === "Note",
+      )?.items ?? [];
+    expect(created.map(({ label }) => label)).toEqual(skipCount === 1 ? ["ioe-2"] : []);
+    success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+    expect(listMediaAssets(database, collectionId)).toHaveLength(skipCount === 1 ? 4 : 0);
+  },
+);

@@ -9,6 +9,7 @@ export { listAnkiImportArchiveFindings } from "./import-diagnostics";
 export type * from "./import-report";
 export { createAnkiMediaMapper } from "./media-import";
 export { type AnkiMemoryOutcome, migrateAnkiMemory } from "./memory-import";
+export { decodeNativeAnkiImageOcclusion } from "./native-image-occlusion";
 export {
   type AnkiImportedReview,
   groupAnkiSourceReviews,

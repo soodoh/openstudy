@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { createAnkiMediaMapper, type StagedAnkiArchive } from "@openstudy/anki-interop";
 import {
-  extractMediaAssetIdsFromHtml,
+  extractMediaAssetIdsFromNote,
   extractMediaAssetIdsFromNoteType,
 } from "@openstudy/card-runtime";
-import type { DomainCommand } from "@openstudy/domain";
+import type { DomainCommand, NoteType } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
 import { mediaAssets } from "../schema";
@@ -22,6 +22,7 @@ export function planAnkiImportMedia(
   collectionId: string,
   archive: StagedAnkiArchive,
   report: ImportReportBuilder,
+  derivedPayloads: Map<string, Uint8Array>,
 ) {
   const candidates = new Map<string, AnkiImportMediaPlan["newAssets"][number]>();
   const idByDigest = new Map<string, string>();
@@ -29,7 +30,7 @@ export function planAnkiImportMedia(
   const reported = new Map<string, Set<string>>();
   const mapper = createAnkiMediaMapper(
     archive,
-    ({ zipEntryName, ...payload }) => {
+    ({ zipEntryName, ...payload }, derivedBytes) => {
       const cached = idByDigest.get(payload.sha256);
       if (cached) return cached;
       const match = connection.db
@@ -43,7 +44,10 @@ export function planAnkiImportMedia(
       const id = match?.id ?? randomUUID();
       idByDigest.set(payload.sha256, id);
       if (match) existing.set(id, match);
-      else candidates.set(id, { zipEntryName, payload: { id, ...payload } });
+      else {
+        candidates.set(id, { zipEntryName, payload: { id, ...payload } });
+        if (derivedBytes) derivedPayloads.set(id, derivedBytes);
+      }
       return id;
     },
     (reason, label) => {
@@ -56,9 +60,11 @@ export function planAnkiImportMedia(
   );
 
   return {
-    rewriteNoteField: mapper.rewriteNoteField,
-    rewriteNoteType: mapper.rewriteNoteType,
-    finish(commands: readonly DomainCommand[]): AnkiImportMediaPlan {
+    ...mapper,
+    finish(
+      commands: readonly DomainCommand[],
+      noteTypes: ReadonlyMap<string, NoteType>,
+    ): AnkiImportMediaPlan {
       mapper.reportUnused();
       const staticIds = new Set<string>();
       const referenced = new Set<string>();
@@ -69,8 +75,10 @@ export function planAnkiImportMedia(
             staticIds.add(id);
           }
         } else if (command.type === "note.create" || command.type === "note.update") {
-          for (const field of Object.values(command.payload.fields ?? {})) {
-            for (const id of extractMediaAssetIdsFromHtml(field)) referenced.add(id);
+          const noteType = noteTypes.get(command.payload.id);
+          if (noteType && command.payload.fields) {
+            for (const id of extractMediaAssetIdsFromNote(noteType, command.payload.fields))
+              referenced.add(id);
           }
         }
       }

@@ -15,16 +15,21 @@ export function stageAnkiMedia(
   sessionId: string,
   archive: StagedAnkiArchive,
   assets: AnkiImportMediaPlan["newAssets"],
+  derivedPayloads: ReadonlyMap<string, Uint8Array>,
 ): void {
   if (assets.length === 0) return;
   const dir = sessionMediaDir(mediaDir, sessionId);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   for (const { zipEntryName, payload } of assets) {
-    writeFileSync(join(dir, payload.id), archive.readMediaPayload(zipEntryName), {
-      flag: "wx",
-      flush: true,
-      mode: 0o600,
-    });
+    writeFileSync(
+      join(dir, payload.id),
+      derivedPayloads.get(payload.id) ?? archive.readMediaPayload(zipEntryName),
+      {
+        flag: "wx",
+        flush: true,
+        mode: 0o600,
+      },
+    );
   }
 }
 
