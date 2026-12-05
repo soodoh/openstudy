@@ -18,6 +18,7 @@ import {
   ankiImportSessions,
   ankiNoteProvenance,
   ankiNoteTypeProvenance,
+  ankiPresetProvenance,
   cards,
   collections,
 } from "../schema";
@@ -73,7 +74,7 @@ export function stageAnkiImport(
     .transaction((): ImportResult<AnkiImportPreflight> => {
       const context = collectionImportContext(connection, collectionId, now);
       if (!context) return COLLECTION_NOT_FOUND;
-      const plan = planAnkiImport(connection, collectionId, archive, mode, now);
+      const plan = planAnkiImport(connection, collectionId, archive, mode, now, context.studyDay);
       const planJson = JSON.stringify(plan);
       if (Buffer.byteLength(planJson) > MAX_STAGED_PLAN_BYTES) {
         return {
@@ -132,6 +133,16 @@ function persistImportProvenance(
       })
       .run();
   }
+  for (const binding of plan.presetBindings ?? []) {
+    connection.db
+      .insert(ankiPresetProvenance)
+      .values({ collectionId, ...binding })
+      .onConflictDoUpdate({
+        target: [ankiPresetProvenance.collectionId, ankiPresetProvenance.sourceKey],
+        set: { presetId: binding.presetId },
+      })
+      .run();
+  }
   for (const { schema, ...binding } of plan.typeBindings) {
     connection.db
       .insert(ankiNoteTypeProvenance)
@@ -187,14 +198,18 @@ export function confirmAnkiImport(
       if (!session || session.expiresAt <= now) return SESSION_NOT_FOUND;
       const context = collectionImportContext(connection, collectionId, now, actorUserId);
       if (!context) return COLLECTION_NOT_FOUND;
-      if (context.revision !== session.revision || context.studyDay !== session.studyDay) {
+      const plan = JSON.parse(session.planJson) as AnkiImportPlan;
+      if (
+        context.revision !== session.revision ||
+        context.studyDay !== session.studyDay ||
+        (plan.sourceTransientEndsAt !== undefined && now >= plan.sourceTransientEndsAt)
+      ) {
         return {
           ok: false,
           status: 409,
           error: "The Collection or Study Day changed. Refresh preflight before confirming.",
         };
       }
-      const plan = JSON.parse(session.planJson) as AnkiImportPlan;
       let revision = context.revision;
       for (const [index, command] of plan.commands.entries()) {
         const result = executeCollectionCommand(

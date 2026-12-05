@@ -226,7 +226,7 @@ export async function increaseDeckTodayLimitsApi(input: {
     credentials: "same-origin",
     body: JSON.stringify({
       overrides: {
-        dailyLimits: {
+        todayDailyLimits: {
           newPerDay: input.newPerDay,
           reviewsPerDay: input.reviewsPerDay,
           studyDay: input.studyDay,

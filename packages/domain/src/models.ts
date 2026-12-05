@@ -95,6 +95,7 @@ export interface DeckDailyLimitOverride {
 
 export interface DeckOverrides {
   readonly dailyLimits?: DeckDailyLimitOverride | null;
+  readonly todayDailyLimits?: (DeckDailyLimitOverride & { readonly studyDay: StudyDay }) | null;
   readonly desiredRetention?: number | null;
   readonly examDeadline?: ExamDeadline | null;
 }

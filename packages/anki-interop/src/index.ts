@@ -1,7 +1,13 @@
 export { readAnkiArchive } from "./archive-reader";
 export * from "./content-import";
+export { mapAnkiDeckOverrides } from "./deck-overrides-import";
+
+export { mapAnkiDeckPreset } from "./deck-preset-import";
+export { mapAnkiFilteredDeck, resolveAnkiCardHomeDeck } from "./filtered-deck-import";
+
 export { listAnkiImportArchiveFindings } from "./import-diagnostics";
 export type * from "./import-report";
+export { type AnkiSourceStudyDay, verifyAnkiSourceStudyDay } from "./source-study-day";
 export * from "./types";
 
 export const ANKI_ARCHIVE_EXTENSIONS = [".apkg", ".colpkg"] as const;

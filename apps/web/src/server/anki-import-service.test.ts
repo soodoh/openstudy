@@ -20,6 +20,7 @@ import {
   getUserCollectionOverview,
   updateCollectionNote,
 } from "./collection-service";
+import { updateCollectionDeckSettings } from "./deck-preset-service";
 import { rateStudyCard } from "./study-service";
 import { createTempDirTracker } from "./test-helpers";
 import { purgeCollectionTrashItems, trashCollectionCard } from "./trash-service";
@@ -321,4 +322,242 @@ test("does not recreate a locally purged Card when imported Note fields are unch
   const repeat = await stage();
   success(confirmCollectionAnkiImport(database, "alice", repeat.sessionId, NOW));
   expect(getNoteDetailById(database, collectionId, noteId)?.cards).toEqual([]);
+});
+
+test("commits explicit Deck Presets without editing same-name local presets and reuses the compatible binding", async () => {
+  const database = setup();
+  const preview = async (deckPath: string, sourceName: string) =>
+    success(
+      await stageCollectionAnkiImport(
+        database,
+        "alice",
+        {
+          filename: "presets.colpkg",
+          mode: "additive",
+          body: new Blob([
+            new Uint8Array(
+              buildAnkiArchiveFixture({
+                version: 1,
+                configureDatabase(db) {
+                  db.run(
+                    `UPDATE col SET decks = json_set(decks, '$."1".name', ?),
+          dconf = json_set(dconf, '$."1".name', ?, '$."1".new.perDay', 31)`,
+                    [deckPath, sourceName],
+                  );
+                },
+              }),
+            ),
+          ]).stream(),
+        },
+        NOW,
+      ),
+    );
+  const commit = async (deckPath: string, sourceName = "Default") => {
+    const staged = await preview(deckPath, sourceName);
+    success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+    return success(getUserCollectionOverview(database, "alice", NOW));
+  };
+  const first = await commit("Default::Imported");
+  const original = first.presets.find(({ isDefault }) => isDefault);
+  const imported = first.presets.find(({ id }) => id !== original?.id);
+  expect(original?.config.newPerDay).toBe(20);
+  expect(imported?.name).toMatch(/^Default \(Anki import/);
+  expect(imported?.config.newPerDay).toBe(31);
+  expect(first.decks.find(({ path }) => path === "Default")?.presetId).toBe(original?.id);
+  expect(first.decks.find(({ path }) => path === "Default::Imported")?.presetId).toBe(imported?.id);
+  const second = await commit("Another Imported Deck");
+  expect(second.presets).toHaveLength(2);
+  expect(second.decks.find(({ path }) => path === "Another Imported Deck")?.presetId).toBe(
+    imported?.id,
+  );
+  const third = await commit("Equivalent", "Different name");
+  expect(third.presets).toHaveLength(2);
+  expect(third.decks.find(({ path }) => path === "Equivalent")?.presetId).toBe(imported?.id);
+});
+
+test("preserves permanent daily limits and carries verified transient limits and burial only across the same source Study Day", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  const transfer = Date.UTC(2026, 0, 8, 8, 50);
+  const sourceCutoff = Date.UTC(2026, 0, 8, 9);
+  const input = (suffix: string, withClock = true) => ({
+    filename: "limits.colpkg",
+    mode: "additive" as const,
+    body: new Blob([
+      new Uint8Array(
+        buildAnkiArchiveFixture({
+          version: 2,
+          configureDatabase(db) {
+            db.run(
+              `UPDATE col SET crt = ?, conf = json_set(conf, '$.lastUnburied', 6),
+        decks = json_set(decks, '$."1".name', ?, '$."1".newLimit', 12, '$."1".reviewLimit', 80,
+          '$."1".desiredRetention', 95, '$."1".newLimitToday', json('{"limit":5,"today":6}'),
+          '$."1".reviewLimitToday', json('{"limit":40,"today":5}'),
+          '$."2"', json('{"id":2,"name":"Other ${suffix}","dyn":0,"conf":1}'))`,
+              [Date.UTC(2026, 0, 1, 5) / 1000, `Limits ${suffix}`],
+            );
+            if (withClock) db.run("UPDATE col SET conf = json_set(conf, '$.localOffset', 300)");
+            db.run("UPDATE cards SET queue = -3");
+            db.run("UPDATE notes SET guid = ?", [suffix]);
+          },
+        }),
+      ),
+    ]).stream(),
+  });
+  const stage = async (suffix: string, clock = true) =>
+    success(await stageCollectionAnkiImport(database, "alice", input(suffix, clock), transfer));
+  const stale = await stage("stale");
+  expect(
+    confirmCollectionAnkiImport(database, "alice", stale.sessionId, sourceCutoff),
+  ).toMatchObject({ ok: false, status: 409 });
+  const active = await stage("active");
+  expect(active.report.entries).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        entity: "Deck",
+        reason: "Expired today-only daily limit was not imported",
+      }),
+    ]),
+  );
+  success(confirmCollectionAnkiImport(database, "alice", active.sessionId, transfer));
+  const overview = (now: number) => success(getUserCollectionOverview(database, "alice", now));
+  const getDeck = (now: number, path: string) =>
+    overview(now).decks.find((deck) => deck.path === path);
+  const deck = getDeck(transfer, "Limits active");
+  const sibling = getDeck(transfer, "Other active");
+  expect(deck?.presetId).toBe(sibling?.presetId);
+  expect(sibling?.overrides).toEqual({});
+  expect(deck?.overrides).toEqual({
+    dailyLimits: { newPerDay: 12, reviewsPerDay: 80 },
+    todayDailyLimits: { newPerDay: 5, studyDay: "2026-01-08" },
+    desiredRetention: 0.95,
+  });
+  expect(
+    getNoteDetailById(database, collectionId, createdNoteId(active.report))?.cards[0]?.scheduling,
+  ).toMatchObject({ state: "new", buriedUntilDay: "2026-01-08", buryKind: "manual" });
+  if (!deck) throw new Error("Expected imported Deck");
+  success(
+    updateCollectionDeckSettings(database, "alice", {
+      deckId: deck.id,
+      overrides: { dailyLimits: { reviewsPerDay: 10, studyDay: "2026-01-08" } },
+    }),
+  );
+  expect(getDeck(transfer, "Limits active")?.overrides).toEqual({
+    dailyLimits: { newPerDay: 12, reviewsPerDay: 80 },
+    todayDailyLimits: { reviewsPerDay: 10, studyDay: "2026-01-08" },
+    desiredRetention: 0.95,
+  });
+  success(
+    updateCollectionDeckSettings(database, "alice", {
+      deckId: deck.id,
+      overrides: { todayDailyLimits: null },
+    }),
+  );
+  expect(getDeck(transfer, "Limits active")?.overrides).toEqual({
+    dailyLimits: { newPerDay: 12, reviewsPerDay: 80 },
+    desiredRetention: 0.95,
+  });
+  const unverified = await stage("unverified", false);
+  expect(unverified.report.entries).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        entity: "Deck",
+        reason: "Unverifiable today-only daily limit was not imported",
+      }),
+      expect.objectContaining({
+        entity: "Card",
+        reason: "Expired or unverifiable source burial was not imported",
+      }),
+    ]),
+  );
+  success(confirmCollectionAnkiImport(database, "alice", unverified.sessionId, transfer));
+  expect(getDeck(transfer, "Limits unverified")?.overrides.todayDailyLimits).toBeUndefined();
+  expect(
+    getNoteDetailById(database, collectionId, createdNoteId(unverified.report))?.cards[0]
+      ?.scheduling.buriedUntilDay,
+  ).toBeNull();
+});
+
+test("imports supported Filtered Deck definitions without a session and never guesses a Card's Home Deck", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  const stage = async () =>
+    success(
+      await stageCollectionAnkiImport(
+        database,
+        "alice",
+        {
+          filename: "filtered.apkg",
+          mode: "additive",
+          body: new Blob([
+            new Uint8Array(
+              buildAnkiArchiveFixture({
+                version: 2,
+                configureDatabase(db) {
+                  db.run(`UPDATE col SET decks = json_set(decks, '$."1".name', 'Original',
+        '$."2"', json('{"id":2,"name":"Focus","dyn":1,"resched":false,"terms":[["deck:Original tag:one",8,6],["is:new",4,1]]}'),
+        '$."3"', json('{"id":3,"name":"Wildcard","dyn":1,"resched":true,"terms":[["tag:science*",6,6]]}'),
+        '$."4"', json('{"id":4,"name":"Focus Scheduled","dyn":1,"resched":true,"terms":[["tag:one",2,0]]}'))`);
+                  db.run("UPDATE cards SET did = 2, odid = 1");
+                  db.run(
+                    "INSERT INTO notes SELECT 11,'missing-home',mid,mod,usn,tags,flds,sfld,csum,flags,data FROM notes WHERE id=10",
+                  );
+                  db.run(
+                    'INSERT INTO cards SELECT 21,11,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,"left",odue,0,flags,data FROM cards WHERE id=20',
+                  );
+                },
+              }),
+            ),
+          ]).stream(),
+        },
+        NOW,
+      ),
+    );
+  const staged = await stage();
+  expect(staged.report.entries).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        entity: "Filtered Deck",
+        reason: "Unsupported Anki search syntax; definition skipped",
+        items: [{ id: "3", label: "Wildcard" }],
+      }),
+      expect.objectContaining({
+        entity: "Card",
+        reason: "Source Card Home Deck could not be recovered unambiguously",
+        items: [{ id: "21", label: "21" }],
+      }),
+    ]),
+  );
+  success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+  const overview = success(getUserCollectionOverview(database, "alice", NOW));
+  expect(overview.filteredDecks).toMatchObject([
+    {
+      name: "Focus",
+      filters: [
+        { search: "deck:Original tag:one", limit: 8, order: "order_due" },
+        { search: "is:new", limit: 4, order: "random" },
+      ],
+      reschedule: false,
+      lastBuiltAt: null,
+      totalCards: 0,
+    },
+    {
+      name: "Focus Scheduled",
+      filters: [{ search: "tag:one", limit: 2, order: "oldest_seen_first" }],
+      reschedule: true,
+      lastBuiltAt: null,
+      totalCards: 0,
+    },
+  ]);
+  expect(
+    getNoteDetailById(database, collectionId, createdNoteId(staged.report))?.cards[0],
+  ).toMatchObject({
+    deckId: overview.decks.find(({ path }) => path === "Original")?.id,
+    scheduling: { filteredDeckId: null },
+  });
+  const repeated = await stage();
+  success(confirmCollectionAnkiImport(database, "alice", repeated.sessionId, NOW));
+  expect(
+    success(getUserCollectionOverview(database, "alice", NOW)).filteredDecks.map(({ id }) => id),
+  ).toEqual(overview.filteredDecks.map(({ id }) => id));
 });
