@@ -336,6 +336,44 @@ button.hint:focus-visible {
   outline: 2px solid var(--ring, #3b82f6);
   outline-offset: 2px;
 }
+button.openstudy-audio-replay {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  min-height: 36px;
+  margin: 4px 3px;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--border, #d1d5db);
+  background-color: var(--secondary, #f3f4f6);
+  color: var(--secondary-foreground, inherit);
+  font: inherit;
+  font-size: 0.85em;
+  font-weight: 500;
+  line-height: 1.2;
+  vertical-align: middle;
+}
+button.openstudy-audio-replay:hover {
+  background-color: var(--accent, #e5e7eb);
+  color: var(--accent-foreground, inherit);
+}
+button.openstudy-audio-replay:focus-visible {
+  outline: 2px solid var(--ring, #3b82f6);
+  outline-offset: 2px;
+}
+.openstudy-audio-replay-icon {
+  font-size: 0.8em;
+  line-height: 1;
+}
+video.openstudy-inline-video {
+  display: block;
+  margin: 12px auto;
+  max-width: 100%;
+  max-height: 420px;
+  border-radius: var(--radius, 8px);
+  background-color: #000000;
+}
 `;
 
 /**
@@ -544,7 +582,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   }
 
   var SINGLE_KEY_SHORTCUTS = new Set([
-    " ", "Enter", "1", "2", "3", "4", "r", "R", "e", "E", "i", "I", "-", "=", "@", "!"
+    " ", "Enter", "1", "2", "3", "4", "p", "P", "r", "R", "e", "E", "i", "I", "-", "=", "@", "!"
   ]);
 
   document.addEventListener("click", function (event) {

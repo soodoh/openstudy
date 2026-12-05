@@ -55,8 +55,39 @@ export function lookupNoteField(
   return { found: false, canonicalName: fieldName, value: "" };
 }
 
+function splitTagExpressionOutsideQuotes(rawInner: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let quote: string | null = null;
+
+  for (let i = 0; i < rawInner.length; i += 1) {
+    const ch = rawInner[i] ?? "";
+    if (quote) {
+      current += ch;
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === ":") {
+      parts.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+
+  parts.push(current.trim());
+  return parts;
+}
+
 function parseTagExpression(rawInner: string): { filters: string[]; fieldName: string } {
-  const parts = rawInner.split(":").map((part) => part.trim());
+  const parts = splitTagExpressionOutsideQuotes(rawInner);
   const fieldName = parts.pop() ?? "";
   const filters = parts.filter((part) => part.length > 0);
   return { filters, fieldName };

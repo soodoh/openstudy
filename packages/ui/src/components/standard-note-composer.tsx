@@ -15,6 +15,7 @@ import {
   useState,
 } from "react";
 import { cn } from "../lib/utils";
+import { AudioPlayerDock, type AudioPlayerDockHandle } from "./audio-player-dock";
 import { Button } from "./button";
 import { CardStage, type CardStageSide } from "./card-stage";
 import { AlertTriangleIcon, PinIcon, XIcon } from "./icons";
@@ -122,6 +123,7 @@ export function StandardNoteComposer({
   const [submitting, setSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const previewAudioRef = useRef<AudioPlayerDockHandle | null>(null);
 
   // Sync selectedDeckId only when initialDeckId changes or the current deck disappears
   const prevInitialDeckIdRef = useRef<string | undefined>(initialDeckId);
@@ -385,6 +387,11 @@ export function StandardNoteComposer({
   const activeSpec =
     generatedSpecs[Math.min(activeCardIndex, Math.max(0, generatedSpecs.length - 1))];
   const cardCountText = generatedSpecs.length === 1 ? "1 card" : `${generatedSpecs.length} cards`;
+  const previewAudioCues = preparedCard
+    ? previewSide === "back"
+      ? preparedCard.back.audio
+      : preparedCard.front.audio
+    : [];
 
   return (
     <div className="flex flex-col gap-5">
@@ -703,15 +710,29 @@ export function StandardNoteComposer({
           ) : null}
 
           {preparedCard && activeSpec && selectedNoteType ? (
-            <CardStage
-              cardKey={`${selectedNoteType.id}:${activeSpec.generationKey}`}
-              side={previewSide}
-              frontHtml={preparedCard.front.html}
-              backHtml={preparedCard.back.html}
-              css={preparedCard.css}
-              minHeight={180}
-              maxHeight={340}
-            />
+            <div className="space-y-2.5">
+              <CardStage
+                cardKey={`${selectedNoteType.id}:${activeSpec.generationKey}`}
+                side={previewSide}
+                frontHtml={preparedCard.front.html}
+                backHtml={preparedCard.back.html}
+                css={preparedCard.css}
+                minHeight={180}
+                maxHeight={340}
+                onPlayAudio={({ index }) => {
+                  previewAudioRef.current?.playIndex(index);
+                }}
+              />
+              {previewAudioCues.length > 0 ? (
+                <AudioPlayerDock
+                  ref={previewAudioRef}
+                  cues={previewAudioCues}
+                  faceKey={`preview:${selectedNoteType.id}:${activeSpec.generationKey}:${previewSide}`}
+                  autoplay={false}
+                  compact
+                />
+              ) : null}
+            </div>
           ) : (
             <div
               data-testid="zero-card-notice"

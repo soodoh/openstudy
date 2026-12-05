@@ -23,6 +23,7 @@ import type {
 } from "../runtime-registry";
 import {
   buildScheduleContextForCard,
+  loadMediaMimeTypesForNote,
   type StudyMediaSigningContext,
   signAndRewriteCardFaceMedia,
 } from "./shared";
@@ -107,6 +108,12 @@ export async function revealStudyCard(
     : "Default";
   const seed = input.seed?.trim() || `${detail.card.id}:${detail.card.scheduling.reps}`;
 
+  const mediaMimeTypes = loadMediaMimeTypesForNote(
+    database,
+    resolved.collectionId,
+    detail.noteType,
+    detail.note,
+  );
   const prepared = await cardRuntime.prepare({
     noteType: detail.noteType,
     note: detail.note,
@@ -116,6 +123,7 @@ export async function revealStudyCard(
       subdeckName: homeDeck?.name ?? homeDeckPath,
     },
     seed,
+    mediaMimeTypes,
   });
 
   const scheduleCtx = buildScheduleContextForCard(snapshot, detail.card, now);

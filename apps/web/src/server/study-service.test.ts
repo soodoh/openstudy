@@ -825,7 +825,114 @@ describe("study-service", () => {
       "https://study.example.com/api/media/aud-back-1?",
     );
     expect(revealRes.data.backAudio).toHaveLength(1);
-    expect(revealRes.data.backAudio[0]?.src).toBe(revealRes.data.mediaUrls["aud-back-1"]);
+    expect(revealRes.data.backAudio[0]?.kind).toBe("sound");
+    if (revealRes.data.backAudio[0]?.kind === "sound") {
+      expect(revealRes.data.backAudio[0].src).toBe(revealRes.data.mediaUrls["aud-back-1"] ?? "");
+    }
     expect(revealRes.data.backCss).toContain(revealRes.data.mediaUrls["font-tpl-1"] ?? "");
+  });
+
+  it("resolves video/* [sound:] Media Assets as inline signed <video> while keeping audio/* and TTS cues host-owned", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+
+    const vidFront = await storeMediaAsset(db, {
+      id: "vid-front-1",
+      collectionId: seed.collectionId,
+      actorUserId: "u1",
+      originalFilename: "intro.webm",
+      mimeType: "video/webm",
+      bytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]),
+      maxBytes: 1024,
+    });
+    const audFront = await storeMediaAsset(db, {
+      id: "aud-front-1",
+      collectionId: seed.collectionId,
+      actorUserId: "u1",
+      originalFilename: "hello.wav",
+      mimeType: "audio/wav",
+      bytes: new Uint8Array([0x52, 0x49, 0x46, 0x46]),
+      maxBytes: 1024,
+    });
+    const vidBack = await storeMediaAsset(db, {
+      id: "vid-back-1",
+      collectionId: seed.collectionId,
+      actorUserId: "u1",
+      originalFilename: "answer.mp4",
+      mimeType: "video/mp4",
+      bytes: new Uint8Array([0x00, 0x00, 0x00, 0x18]),
+      maxBytes: 1024,
+    });
+    expect(vidFront.ok && audFront.ok && vidBack.ok).toBe(true);
+
+    const noteRes = await createCollectionStandardNote(db, "u1", {
+      noteTypeId: seed.standardNoteTypeIds.basic,
+      deckId: seed.defaultDeckId,
+      fields: {
+        Front:
+          "Watch [sound:openstudy-media://vid-front-1] Listen [sound:openstudy-media://aud-front-1] [anki:tts lang=ja_JP speed=0.9]こんにちは[/anki:tts]",
+        Back: "Answer video [sound:openstudy-media://vid-back-1]",
+      },
+      tags: [],
+    });
+    expect(noteRes.ok).toBe(true);
+
+    const mediaSigning = {
+      origin: "https://study.example.com",
+      signingKey: "study-test-signing-key-at-least-32-chars-0001",
+    };
+
+    const sessionRes = await getStudySession(
+      db,
+      "u1",
+      { deckId: seed.defaultDeckId, now: BASE_NOW },
+      mediaSigning,
+    );
+    expect(sessionRes.ok).toBe(true);
+    if (!sessionRes.ok || !sessionRes.data.card) return;
+
+    const frontCard = sessionRes.data.card;
+    expect(frontCard.mediaUrls["vid-front-1"]).toContain(
+      "https://study.example.com/api/media/vid-front-1?",
+    );
+    expect(frontCard.frontHtml).toContain("<video ");
+    expect(frontCard.frontHtml).toContain(frontCard.mediaUrls["vid-front-1"] ?? "");
+    expect(frontCard.frontAudio).toEqual([
+      {
+        kind: "sound",
+        index: 0,
+        src: frontCard.mediaUrls["aud-front-1"] ?? "",
+        mediaAssetId: "aud-front-1",
+      },
+      {
+        kind: "tts",
+        index: 1,
+        text: "こんにちは",
+        lang: "ja-JP",
+        voices: [],
+        speed: 0.9,
+      },
+    ]);
+
+    const revealRes = await revealStudyCard(
+      db,
+      "u1",
+      {
+        deckId: seed.defaultDeckId,
+        cardId: frontCard.cardId,
+        seed: frontCard.seed,
+        now: BASE_NOW + 1_000,
+      },
+      mediaSigning,
+    );
+    expect(revealRes.ok).toBe(true);
+    if (!revealRes.ok) return;
+
+    expect(revealRes.data.backAudio).toEqual([]);
+    expect(revealRes.data.mediaUrls["vid-back-1"]).toContain(
+      "https://study.example.com/api/media/vid-back-1?",
+    );
+    expect(revealRes.data.backHtml).toContain("<video ");
+    expect(revealRes.data.backHtml).toContain(revealRes.data.mediaUrls["vid-back-1"] ?? "");
   });
 });

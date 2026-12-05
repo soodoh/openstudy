@@ -53,6 +53,8 @@ export type {
   GradeCardResult,
   PrepareCardInput,
   PreparedCard,
+  SoundAudioCue,
+  TtsAudioCue,
   TypeInControlMetadata,
   TypeInGradingSpec,
 } from "./types";

@@ -1,6 +1,15 @@
+import type { AudioCue } from "@openstudy/card-runtime";
 import type { AttemptGradingResult, ReviewRating, StudyDay } from "@openstudy/domain";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  BLUETOOTH_KEEP_AWAKE_EVENT,
+  BLUETOOTH_KEEP_AWAKE_STORAGE_KEY,
+  type BluetoothKeepAwakeController,
+  createBluetoothKeepAwakeController,
+  readStoredBluetoothKeepAwake,
+} from "../lib/bluetooth-keep-awake";
 import { cn } from "../lib/utils";
+import { AudioPlayerDock, type AudioPlayerDockHandle } from "./audio-player-dock";
 import { Button } from "./button";
 import { type CardInfoDetails, CardInfoDialog } from "./card-info-dialog";
 import { CardStage, type CardStageShortcutEvent } from "./card-stage";
@@ -34,6 +43,7 @@ export interface ActiveReviewCardFront {
   readonly seed: string;
   readonly frontHtml: string;
   readonly css: string;
+  readonly frontAudio?: readonly AudioCue[];
   readonly hasTypeIn: boolean;
   readonly maxAnswerSeconds: number;
 }
@@ -54,6 +64,7 @@ export interface ActiveReviewRevealState {
   readonly cardId: string;
   readonly backHtml: string;
   readonly backCss: string;
+  readonly backAudio?: readonly AudioCue[];
   readonly attemptId: string | null;
   readonly gradingResult: AttemptGradingResult | null;
   readonly ratingPreviews: ActiveReviewRatingPreviews;
@@ -94,6 +105,8 @@ export interface ActiveReviewProps {
   readonly cardInfoError?: string | null;
   readonly allowedMediaOrigin?: string | null;
   readonly mediaUrls?: Readonly<Record<string, string>>;
+  readonly bluetoothKeepAwake?: boolean;
+  readonly defaultAutoplayAudio?: boolean;
   readonly onExit: () => void;
   readonly onReveal: (input: {
     readonly cardId: string;
@@ -158,12 +171,29 @@ function formatTimerClock(totalSeconds: number): string {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "hidden",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
 function isEditableElement(target: EventTarget | null): boolean {
   if (!target || !(target instanceof HTMLElement)) {
     return false;
   }
   const tag = target.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+  if (tag === "INPUT") {
+    const inputType = (target as HTMLInputElement).type?.toLowerCase() ?? "text";
+    return !NON_TEXT_INPUT_TYPES.has(inputType);
+  }
+  if (tag === "TEXTAREA" || tag === "SELECT") {
     return true;
   }
   return target.isContentEditable;
@@ -199,6 +229,8 @@ export function ActiveReview({
   cardInfoError = null,
   allowedMediaOrigin = null,
   mediaUrls,
+  bluetoothKeepAwake,
+  defaultAutoplayAudio = true,
   onExit,
   onReveal,
   onRate,
@@ -221,14 +253,90 @@ export function ActiveReview({
       : 0,
   );
 
+  const [autoplayMuted, setAutoplayMuted] = useState(!defaultAutoplayAudio);
+  const [storedKeepAwake, setStoredKeepAwake] = useState(false);
+
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const stageLandmarkRef = useRef<HTMLDivElement | null>(null);
+  const audioDockRef = useRef<AudioPlayerDockHandle | null>(null);
+  const keepAwakeControllerRef = useRef<BluetoothKeepAwakeController | null>(null);
   const cardStartedAtRef = useRef<number>(Date.now());
   const typedAnswerRef = useRef<string>("");
   const waitingTriggeredForDueAtRef = useRef<number | null>(null);
 
   const isRevealed = Boolean(card && reveal && reveal.cardId === card.cardId);
   const topUndo = undoStack.length > 0 ? undoStack[undoStack.length - 1] : null;
+  const effectiveBluetoothKeepAwake =
+    bluetoothKeepAwake !== undefined ? bluetoothKeepAwake : storedKeepAwake;
+
+  const activeAudioCues = useMemo<readonly AudioCue[]>(() => {
+    if (status !== "active" || !card) {
+      return [];
+    }
+    if (isRevealed && reveal) {
+      return reveal.backAudio ?? [];
+    }
+    return card.frontAudio ?? [];
+  }, [status, card, isRevealed, reveal]);
+
+  const activeAudioFaceKey = card
+    ? `${card.cardId}:${card.seed}:${isRevealed ? "back" : "front"}`
+    : "";
+
+  // Hydrate persisted Bluetooth keep-awake preference client-side when uncontrolled
+  useEffect(() => {
+    if (bluetoothKeepAwake !== undefined) {
+      return;
+    }
+    setStoredKeepAwake(readStoredBluetoothKeepAwake());
+
+    const handleCustom = (event: Event) => {
+      const detail = (event as CustomEvent<boolean>).detail;
+      if (typeof detail === "boolean") {
+        setStoredKeepAwake(detail);
+      }
+    };
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === BLUETOOTH_KEEP_AWAKE_STORAGE_KEY) {
+        setStoredKeepAwake(readStoredBluetoothKeepAwake());
+      }
+    };
+    window.addEventListener(BLUETOOTH_KEEP_AWAKE_EVENT, handleCustom);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener(BLUETOOTH_KEEP_AWAKE_EVENT, handleCustom);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, [bluetoothKeepAwake]);
+
+  // Initialize and tear down Web Audio API Bluetooth headphone keep-awake cleanly around study
+  useEffect(() => {
+    const shouldKeepAwake =
+      effectiveBluetoothKeepAwake && (status === "active" || status === "waiting_learning");
+
+    if (!shouldKeepAwake) {
+      void keepAwakeControllerRef.current?.stop();
+      return;
+    }
+
+    if (!keepAwakeControllerRef.current) {
+      keepAwakeControllerRef.current = createBluetoothKeepAwakeController();
+    }
+    const controller = keepAwakeControllerRef.current;
+    void controller.start();
+
+    return () => {
+      void controller.stop();
+    };
+  }, [effectiveBluetoothKeepAwake, status]);
+
+  // Defensive teardown on unmount so no AudioContext ever leaks outside study
+  useEffect(() => {
+    return () => {
+      void keepAwakeControllerRef.current?.stop();
+      keepAwakeControllerRef.current = null;
+    };
+  }, []);
 
   // Reset per-card elapsed timer, typed input, and focus whenever a new Card mounts
   useEffect(() => {
@@ -306,11 +414,18 @@ export function ActiveReview({
     };
   }, [menuOpen]);
 
+  const handleExitStudy = useCallback(() => {
+    audioDockRef.current?.stop();
+    void keepAwakeControllerRef.current?.stop();
+    onExit();
+  }, [onExit]);
+
   const triggerReveal = useCallback(
     (explicitSubmission?: string) => {
       if (!card || isRevealed || busy) {
         return;
       }
+      audioDockRef.current?.stop();
       if (card.hasTypeIn) {
         const value =
           explicitSubmission !== undefined ? explicitSubmission : typedAnswerRef.current;
@@ -327,6 +442,7 @@ export function ActiveReview({
       if (!card || !isRevealed || !reveal || busy) {
         return;
       }
+      audioDockRef.current?.stop();
       const rawDurationMs = Math.max(0, Date.now() - cardStartedAtRef.current);
       void onRate({
         cardId: card.cardId,
@@ -369,6 +485,16 @@ export function ActiveReview({
 
       if (lower === "i") {
         onOpenCardInfo();
+        return;
+      }
+
+      if (lower === "p") {
+        audioDockRef.current?.togglePlayPause();
+        return;
+      }
+
+      if (lower === "r") {
+        audioDockRef.current?.replay();
         return;
       }
 
@@ -473,7 +599,24 @@ export function ActiveReview({
         return;
       }
 
-      const handledKeys = new Set([" ", "Enter", "1", "2", "3", "4", "i", "I", "-", "=", "@", "!"]);
+      const handledKeys = new Set([
+        " ",
+        "Enter",
+        "1",
+        "2",
+        "3",
+        "4",
+        "p",
+        "P",
+        "r",
+        "R",
+        "i",
+        "I",
+        "-",
+        "=",
+        "@",
+        "!",
+      ]);
       if (handledKeys.has(event.key)) {
         event.preventDefault();
         handleStudyShortcut({
@@ -569,7 +712,7 @@ export function ActiveReview({
           </div>
 
           <div className="mt-6 flex flex-wrap items-center gap-3">
-            <Button type="button" variant="outline" className="min-h-11" onClick={onExit}>
+            <Button type="button" variant="outline" className="min-h-11" onClick={handleExitStudy}>
               <ArrowLeftIcon className="h-4 w-4" />
               <span>Back to Decks</span>
             </Button>
@@ -603,7 +746,10 @@ export function ActiveReview({
 
   // Distraction-free Active Review & Learn-Ahead Waiting layout
   return (
-    <div className="flex min-h-screen flex-col bg-background text-foreground">
+    <div
+      data-bluetooth-keep-awake={effectiveBluetoothKeepAwake ? "on" : "off"}
+      className="flex min-h-screen flex-col bg-background text-foreground"
+    >
       {/* Polite live region for reveal, Type-in diff, rating, and undo announcements */}
       <div className="sr-only" role="status" aria-live="polite" data-testid="study-live-status">
         {liveAnnouncement ?? ""}
@@ -617,7 +763,7 @@ export function ActiveReview({
             <button
               type="button"
               aria-label="Exit study"
-              onClick={onExit}
+              onClick={handleExitStudy}
               className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ArrowLeftIcon className="h-4 w-4" />
@@ -841,7 +987,12 @@ export function ActiveReview({
               >
                 Study learning cards early
               </Button>
-              <Button type="button" variant="outline" onClick={onExit} className="min-h-12">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleExitStudy}
+                className="min-h-12"
+              >
                 Back to Decks
               </Button>
             </div>
@@ -880,15 +1031,29 @@ export function ActiveReview({
                 triggerReveal(value);
               }}
               onShortcut={handleStudyShortcut}
+              onPlayAudio={({ index }) => {
+                audioDockRef.current?.playIndex(index);
+              }}
             />
           </div>
         ) : null}
       </div>
 
-      {/* Sticky bottom action dock */}
+      {/* Sticky bottom action dock (with docked Audio/TTS bar directly above when active face has cues) */}
       {status === "active" && card ? (
         <footer className="sticky bottom-0 z-20 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xs">
-          <div className="mx-auto max-w-[720px] px-4 py-3 sm:px-6 sm:py-4">
+          <div className="mx-auto max-w-[720px] space-y-2.5 px-4 py-3 sm:px-6 sm:py-4">
+            {activeAudioCues.length > 0 ? (
+              <AudioPlayerDock
+                ref={audioDockRef}
+                cues={activeAudioCues}
+                faceKey={activeAudioFaceKey}
+                mediaUrls={mediaUrls}
+                autoplay
+                autoplayMuted={autoplayMuted}
+                onAutoplayMutedChange={setAutoplayMuted}
+              />
+            ) : null}
             {!isRevealed ? (
               <div className="flex justify-center">
                 <Button

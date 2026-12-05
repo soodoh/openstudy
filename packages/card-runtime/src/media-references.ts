@@ -399,7 +399,7 @@ export function rewriteAudioCues(
   resolveUrl: (mediaAssetId: string) => string | null | undefined,
 ): AudioCue[] {
   return audio.map((cue) => {
-    if (!cue.mediaAssetId) {
+    if (cue.kind !== "sound" || !cue.mediaAssetId) {
       return cue;
     }
     const resolved = resolveUrl(cue.mediaAssetId);
