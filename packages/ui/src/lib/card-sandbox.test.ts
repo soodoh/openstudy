@@ -129,4 +129,20 @@ describe("card-sandbox protocol & security helpers", () => {
     expect(srcdoc).toContain('"KeyD"');
     expect(srcdoc).toContain('"KeyN"');
   });
+
+  test("buildCardSandboxSrcdoc bridges post-reveal swipe gestures, IO pan/zoom suppression, Type-in scroll-into-view, and 44px touch targets", () => {
+    const srcdoc = buildCardSandboxSrcdoc({
+      nonce: "nonce-mobile-58",
+      resolvedTheme: "light",
+    });
+
+    // IO pan/zoom state reporting & post-reveal swipe bridge
+    expect(srcdoc).toContain("ioInteractionState");
+    expect(srcdoc).toContain("setSwipeEnabled");
+    expect(srcdoc).toContain("swipeGesture");
+    expect(srcdoc).toContain("scrollTypeInputIntoView");
+
+    // 44px minimum touch hit targets on interactive card controls
+    expect(srcdoc).toContain("min-height: 44px");
+  });
 });

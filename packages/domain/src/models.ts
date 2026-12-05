@@ -53,12 +53,24 @@ export interface BrowserPreferences {
 
 export type BrowserPreferencesPatch = Partial<BrowserPreferences>;
 
+export interface StudyPreferences {
+  readonly showRemainingCounts: boolean;
+  readonly showNextIntervals: boolean;
+  readonly showReviewTimer: boolean;
+  readonly swipeGesturesEnabled: boolean;
+  readonly wakeLockEnabled: boolean;
+}
+
+export type StudyPreferencesPatch = Partial<StudyPreferences>;
+
 export interface CollectionUiPreferences {
   readonly browser: BrowserPreferences;
+  readonly study: StudyPreferences;
 }
 
 export interface CollectionUiPreferencesPatch {
   readonly browser?: BrowserPreferencesPatch;
+  readonly study?: StudyPreferencesPatch;
 }
 
 export interface Collection extends CollectionPreferences, CleanupPreferences {

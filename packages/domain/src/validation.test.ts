@@ -9,6 +9,7 @@ import {
   DEFAULT_DECK_NAME,
   DEFAULT_DECK_PRESET_CONFIG,
   DEFAULT_DECK_PRESET_NAME,
+  DEFAULT_STUDY_PREFERENCES,
   DEFAULT_TIMEZONE,
   DEFAULT_TRASH_RETENTION_DAYS,
   DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED,
@@ -18,6 +19,7 @@ import {
   FSRS_6_DEFAULT_WEIGHTS,
   isValidIanaTimezone,
   isValidStudyDay,
+  normalizeCollectionUiPreferences,
   STANDARD_BUILTIN_NOTE_TYPES,
   validateAttemptInput,
   validateCleanupPreferences,
@@ -872,6 +874,99 @@ describe("@openstudy/domain validators", () => {
               browser: {
                 cardsSortBy: "unknownCol" as unknown as "due",
               },
+            },
+          },
+        },
+      }).ok,
+    ).toBe(false);
+  });
+
+  test("hydrates and validates uiPreferences.study defaults and patches safely", () => {
+    expect(DEFAULT_STUDY_PREFERENCES).toEqual({
+      showRemainingCounts: true,
+      showNextIntervals: true,
+      showReviewTimer: false,
+      swipeGesturesEnabled: false,
+      wakeLockEnabled: true,
+    });
+
+    // Legacy persisted rows lacking `study` hydrate cleanly with defaults
+    const hydratedLegacy = normalizeCollectionUiPreferences({
+      browser: { cardsSortBy: "lapses" },
+    });
+    expect(hydratedLegacy.study).toEqual(DEFAULT_STUDY_PREFERENCES);
+    expect(hydratedLegacy.browser.cardsSortBy).toBe("lapses");
+
+    // Partial/malformed values fall back cleanly per field
+    const hydratedPartial = normalizeCollectionUiPreferences({
+      study: {
+        showRemainingCounts: false,
+        showNextIntervals: "yes",
+        showReviewTimer: true,
+        swipeGesturesEnabled: true,
+        wakeLockEnabled: false,
+      },
+    });
+    expect(hydratedPartial.study).toEqual({
+      showRemainingCounts: false,
+      showNextIntervals: true,
+      showReviewTimer: true,
+      swipeGesturesEnabled: true,
+      wakeLockEnabled: false,
+    });
+
+    // Valid study-only patch
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-study-prefs-ok",
+        collectionId: "col-1",
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            uiPreferences: {
+              study: {
+                showRemainingCounts: false,
+                showNextIntervals: false,
+                showReviewTimer: true,
+                swipeGesturesEnabled: true,
+                wakeLockEnabled: false,
+              },
+            },
+          },
+        },
+      }).ok,
+    ).toBe(true);
+
+    // Rejects non-boolean study preference values and empty study patches
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-study-prefs-bad-type",
+        collectionId: "col-1",
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            uiPreferences: {
+              study: {
+                swipeGesturesEnabled: "true" as unknown as boolean,
+              },
+            },
+          },
+        },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-study-prefs-empty",
+        collectionId: "col-1",
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            uiPreferences: {
+              study: {},
             },
           },
         },

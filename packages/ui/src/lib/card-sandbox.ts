@@ -156,6 +156,7 @@ export type CardSandboxHostMessage =
       readonly resolvedTheme: ResolvedTheme;
       readonly themeTokens: CardSandboxThemeTokens;
       readonly autoFocusTypeInput: boolean;
+      readonly swipeEnabled?: boolean;
       readonly hasMath?: boolean;
     }
   | {
@@ -175,6 +176,13 @@ export type CardSandboxHostMessage =
     }
   | {
       readonly type: "focusTypeInput";
+    }
+  | {
+      readonly type: "scrollTypeInputIntoView";
+    }
+  | {
+      readonly type: "setSwipeEnabled";
+      readonly enabled: boolean;
     }
   | {
       readonly type: "toggleIoMasks";
@@ -231,6 +239,18 @@ export type CardSandboxFrameMessage =
       readonly type: "mediaError";
       readonly tagName: string;
       readonly src: string;
+    }
+  | {
+      readonly type: "ioInteractionState";
+      readonly zoomed: boolean;
+      readonly panning: boolean;
+    }
+  | {
+      readonly type: "swipeGesture";
+      readonly phase: "start" | "move" | "end" | "cancel";
+      readonly pointerId: number;
+      readonly clientX: number;
+      readonly clientY: number;
     }
   | CardSandboxShortcutMessage;
 
@@ -398,9 +418,13 @@ code#typeans {
   color: #60a5fa;
 }
 button.hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  min-height: 36px;
-  padding: 6px 12px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 14px;
   border-radius: var(--radius, 6px);
   border: 1px solid var(--border, #d1d5db);
   background-color: var(--secondary, #f3f4f6);
@@ -427,11 +451,13 @@ mjx-container[jax="SVG"] > svg {
 button.openstudy-audio-replay {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   cursor: pointer;
-  min-height: 36px;
+  min-height: 44px;
+  min-width: 44px;
   margin: 4px 3px;
-  padding: 5px 12px;
+  padding: 6px 14px;
   border-radius: 9999px;
   border: 1px solid var(--border, #d1d5db);
   background-color: var(--secondary, #f3f4f6);
@@ -506,10 +532,12 @@ button.openstudy-io-btn[hidden] {
 button.openstudy-io-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   cursor: pointer;
-  min-height: 32px;
-  padding: 4px 10px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
   border-radius: var(--radius, 6px);
   border: 1px solid var(--border, #d1d5db);
   background-color: var(--secondary, #f3f4f6);
@@ -518,6 +546,9 @@ button.openstudy-io-btn {
   font-size: 12px;
   font-weight: 500;
   line-height: 1.2;
+}
+body.openstudy-swipe-ready {
+  touch-action: pan-y;
 }
 button.openstudy-io-btn:hover {
   background-color: var(--accent, #e5e7eb);
@@ -720,6 +751,13 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   var qaEl = document.getElementById("qa");
   var templateStyleEl = document.getElementById("openstudy-template-css");
   var activeSide = "front";
+  var swipeEnabled = false;
+  var lastReportedIoZoomed = false;
+  var lastReportedIoPanning = false;
+  var iframeSwipe = {
+    activePointerId: null,
+    pointers: new Set()
+  };
   var renderGeneration = 0;
   var mintedBlobUrls = [];
   var mathJaxState = "idle";
@@ -774,6 +812,72 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     if (zoomLabel) {
       zoomLabel.textContent = Math.round(ioPanZoom.scale * 100) + "%";
     }
+    reportIoInteractionState();
+  }
+
+  function reportIoInteractionState() {
+    if (!port) return;
+    var zoomed = ioPanZoom.scale > 1.005;
+    var panning = ioPanZoom.dragPointerId !== null || ioPanZoom.pointers.size >= 2;
+    if (zoomed !== lastReportedIoZoomed || panning !== lastReportedIoPanning) {
+      lastReportedIoZoomed = zoomed;
+      lastReportedIoPanning = panning;
+      port.postMessage({
+        type: "ioInteractionState",
+        zoomed: zoomed,
+        panning: panning
+      });
+    }
+  }
+
+  function syncBodySwipeClass() {
+    if (!document.body) return;
+    var ready = swipeEnabled && activeSide === "back" && !getActiveIoStage();
+    document.body.classList.toggle("openstudy-swipe-ready", ready);
+  }
+
+  function isSwipeSuppressedTarget(el) {
+    var curr = el && el.nodeType === 1 ? el : el && el.parentElement ? el.parentElement : null;
+    while (curr && curr !== document.body) {
+      var tag = curr.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        tag === "OPTION" ||
+        tag === "BUTTON" ||
+        tag === "A" ||
+        tag === "AUDIO" ||
+        tag === "VIDEO" ||
+        curr.isContentEditable
+      ) {
+        return true;
+      }
+      var role = curr.getAttribute ? curr.getAttribute("role") : null;
+      if (role && (role === "button" || role === "link" || role === "slider" || role === "textbox")) {
+        return true;
+      }
+      if (
+        curr.hasAttribute &&
+        (curr.hasAttribute("data-openstudy-io-stage") ||
+          curr.hasAttribute("data-openstudy-io-viewport") ||
+          curr.hasAttribute("data-openstudy-no-swipe"))
+      ) {
+        return true;
+      }
+      if (curr.scrollWidth > curr.clientWidth + 2) {
+        try {
+          var ox = window.getComputedStyle(curr).overflowX;
+          if (ox === "auto" || ox === "scroll") {
+            return true;
+          }
+        } catch (_) {
+          // Ignore computed style errors
+        }
+      }
+      curr = curr.parentElement;
+    }
+    return false;
   }
 
   function resetIoPanZoom(stage) {
@@ -1247,6 +1351,13 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
   }
 
+  function scrollTypeInputIntoView() {
+    var input = document.querySelector("[data-openstudy-type-input]");
+    if (input && typeof input.scrollIntoView === "function") {
+      input.scrollIntoView({ block: "center", behavior: "auto" });
+    }
+  }
+
   function scrollToAnswerAnchor() {
     var anchor = document.getElementById("answer");
     if (!anchor) {
@@ -1426,7 +1537,49 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     var target = event.target;
     if (!target || typeof target.closest !== "function") return;
     var viewport = target.closest("[data-openstudy-io-viewport]");
-    if (!viewport) return;
+    if (!viewport) {
+      if (
+        port &&
+        swipeEnabled &&
+        activeSide === "back" &&
+        event.isPrimary !== false &&
+        (event.pointerType !== "mouse" || event.button === 0) &&
+        ioPanZoom.scale <= 1.005 &&
+        ioPanZoom.pointers.size === 0 &&
+        !isSwipeSuppressedTarget(target)
+      ) {
+        iframeSwipe.pointers.add(event.pointerId);
+        if (iframeSwipe.pointers.size > 1) {
+          if (iframeSwipe.activePointerId !== null) {
+            port.postMessage({
+              type: "swipeGesture",
+              phase: "cancel",
+              pointerId: iframeSwipe.activePointerId,
+              clientX: event.clientX,
+              clientY: event.clientY
+            });
+            iframeSwipe.activePointerId = null;
+          }
+          return;
+        }
+        iframeSwipe.activePointerId = event.pointerId;
+        if (document.documentElement && typeof document.documentElement.setPointerCapture === "function") {
+          try {
+            document.documentElement.setPointerCapture(event.pointerId);
+          } catch (_) {
+            // Ignore pointer capture errors on synthetic events
+          }
+        }
+        port.postMessage({
+          type: "swipeGesture",
+          phase: "start",
+          pointerId: event.pointerId,
+          clientX: event.clientX,
+          clientY: event.clientY
+        });
+      }
+      return;
+    }
     var stage = viewport.closest("[data-openstudy-io-stage]");
     if (!stage) return;
 
@@ -1439,6 +1592,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       ioPanZoom.pinchStartDist = Math.hypot(dx, dy) || 1;
       ioPanZoom.pinchStartScale = ioPanZoom.scale;
       ioPanZoom.dragPointerId = null;
+      reportIoInteractionState();
       return;
     }
 
@@ -1449,6 +1603,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       ioPanZoom.dragOrigTx = ioPanZoom.tx;
       ioPanZoom.dragOrigTy = ioPanZoom.ty;
       stage.setAttribute("data-openstudy-io-panning", "true");
+      reportIoInteractionState();
       if (typeof viewport.setPointerCapture === "function") {
         try {
           viewport.setPointerCapture(event.pointerId);
@@ -1460,6 +1615,26 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   });
 
   document.addEventListener("pointermove", function (event) {
+    if (iframeSwipe.activePointerId === event.pointerId && port) {
+      if (!swipeEnabled || activeSide !== "back" || ioPanZoom.scale > 1.005 || ioPanZoom.pointers.size > 0) {
+        port.postMessage({
+          type: "swipeGesture",
+          phase: "cancel",
+          pointerId: event.pointerId,
+          clientX: event.clientX,
+          clientY: event.clientY
+        });
+        iframeSwipe.activePointerId = null;
+      } else {
+        port.postMessage({
+          type: "swipeGesture",
+          phase: "move",
+          pointerId: event.pointerId,
+          clientX: event.clientX,
+          clientY: event.clientY
+        });
+      }
+    }
     if (!ioPanZoom.pointers.has(event.pointerId)) return;
     ioPanZoom.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     var stage = getActiveIoStage();
@@ -1483,6 +1658,18 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   });
 
   function endIoPointer(event) {
+    iframeSwipe.pointers.delete(event.pointerId);
+    if (iframeSwipe.activePointerId === event.pointerId && port) {
+      var phase = event.type === "pointercancel" ? "cancel" : "end";
+      port.postMessage({
+        type: "swipeGesture",
+        phase: phase,
+        pointerId: event.pointerId,
+        clientX: event.clientX,
+        clientY: event.clientY
+      });
+      iframeSwipe.activePointerId = null;
+    }
     ioPanZoom.pointers.delete(event.pointerId);
     if (ioPanZoom.dragPointerId === event.pointerId) {
       ioPanZoom.dragPointerId = null;
@@ -1491,10 +1678,24 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
         stage.removeAttribute("data-openstudy-io-panning");
       }
     }
+    reportIoInteractionState();
   }
 
   document.addEventListener("pointerup", endIoPointer);
   document.addEventListener("pointercancel", endIoPointer);
+  window.addEventListener("blur", function () {
+    if (iframeSwipe.activePointerId !== null && port) {
+      port.postMessage({
+        type: "swipeGesture",
+        phase: "cancel",
+        pointerId: iframeSwipe.activePointerId,
+        clientX: 0,
+        clientY: 0
+      });
+    }
+    iframeSwipe.activePointerId = null;
+    iframeSwipe.pointers.clear();
+  });
 
   document.addEventListener("input", function (event) {
     var target = event.target;
@@ -1612,8 +1813,15 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
 
     if (msg.type === "renderFront") {
       activeSide = "front";
+      iframeSwipe.activePointerId = null;
+      iframeSwipe.pointers.clear();
+      if (typeof msg.swipeEnabled === "boolean") {
+        swipeEnabled = msg.swipeEnabled;
+      }
       applyTheme(msg.resolvedTheme, msg.themeTokens);
       renderHtml(msg.html, msg.css, Boolean(msg.hasMath), true);
+      syncBodySwipeClass();
+      reportIoInteractionState();
       if (msg.autoFocusTypeInput) {
         focusTypeInput();
       }
@@ -1623,7 +1831,11 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       requestAnimationFrame(function () { reportHeight(false); });
     } else if (msg.type === "revealBack") {
       activeSide = "back";
+      iframeSwipe.activePointerId = null;
+      iframeSwipe.pointers.clear();
       renderHtml(msg.html, msg.css, Boolean(msg.hasMath), true);
+      syncBodySwipeClass();
+      reportIoInteractionState();
       var backHeight = measureHeight();
       lastReportedHeight = backHeight;
       var anchorInfo = scrollToAnswerAnchor();
@@ -1637,6 +1849,11 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
         scrollToAnswerAnchor();
         reportHeight(false);
       });
+    } else if (msg.type === "setSwipeEnabled") {
+      swipeEnabled = Boolean(msg.enabled);
+      syncBodySwipeClass();
+    } else if (msg.type === "scrollTypeInputIntoView") {
+      scrollTypeInputIntoView();
     } else if (msg.type === "toggleIoMasks") {
       toggleIoMasks();
     } else if (msg.type === "revealNextHint") {

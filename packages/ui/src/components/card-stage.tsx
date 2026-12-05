@@ -53,9 +53,22 @@ export interface CardStageMediaErrorEvent {
   readonly src: string;
 }
 
+export interface CardStageIoInteractionEvent {
+  readonly zoomed: boolean;
+  readonly panning: boolean;
+}
+
+export interface CardStageSwipeGestureEvent {
+  readonly phase: "start" | "move" | "end" | "cancel";
+  readonly pointerId: number;
+  readonly clientX: number;
+  readonly clientY: number;
+}
+
 export interface CardStageHandle {
   toggleIoMasks(): void;
   revealNextHint(): void;
+  scrollTypeInputIntoView(): void;
 }
 
 export interface CardStageBackRenderedEvent {
@@ -110,6 +123,10 @@ export interface CardStageProps {
    */
   readonly autoFocusTypeInput?: boolean;
   /**
+   * Enable opt-in post-reveal horizontal swipe forwarding from inside the iframe.
+   */
+  readonly swipeGesturesEnabled?: boolean;
+  /**
    * Minimum iframe height in pixels.
    */
   readonly minHeight?: number;
@@ -128,6 +145,8 @@ export interface CardStageProps {
   readonly onPlayAudio?: (event: CardStageAudioEvent) => void;
   readonly onHintRevealed?: (event: CardStageHintRevealedEvent) => void;
   readonly onMediaError?: (event: CardStageMediaErrorEvent) => void;
+  readonly onIoInteractionChange?: (event: CardStageIoInteractionEvent) => void;
+  readonly onSwipeGesture?: (event: CardStageSwipeGestureEvent) => void;
 }
 
 function generateSandboxNonce(): string {
@@ -231,6 +250,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       mediaUrls,
       mathJaxAssetUrl,
       autoFocusTypeInput = false,
+      swipeGesturesEnabled = false,
       minHeight = 140,
       maxHeight,
       className,
@@ -244,6 +264,8 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       onPlayAudio,
       onHintRevealed,
       onMediaError,
+      onIoInteractionChange,
+      onSwipeGesture,
     },
     ref,
   ) {
@@ -269,6 +291,14 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
             return;
           }
           const msg: CardSandboxHostMessage = { type: "revealNextHint" };
+          port.postMessage(msg);
+        },
+        scrollTypeInputIntoView() {
+          const port = portRef.current;
+          if (!port) {
+            return;
+          }
+          const msg: CardSandboxHostMessage = { type: "scrollTypeInputIntoView" };
           port.postMessage(msg);
         },
       }),
@@ -314,6 +344,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       mediaUrls,
       explicitTheme,
       autoFocusTypeInput,
+      swipeGesturesEnabled,
       onHeightChange,
       onBackRendered,
       onTypeInputChange,
@@ -324,6 +355,8 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       onPlayAudio,
       onHintRevealed,
       onMediaError,
+      onIoInteractionChange,
+      onSwipeGesture,
     });
     latestPropsRef.current = {
       side,
@@ -334,6 +367,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       mediaUrls,
       explicitTheme,
       autoFocusTypeInput,
+      swipeGesturesEnabled,
       onHeightChange,
       onBackRendered,
       onTypeInputChange,
@@ -344,6 +378,8 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       onPlayAudio,
       onHintRevealed,
       onMediaError,
+      onIoInteractionChange,
+      onSwipeGesture,
     };
 
     // Track last sent front/back payloads, active media URLs, and whether MathJax Blob was sent to this iframe.
@@ -417,6 +453,18 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
             tagName: msg.tagName,
             src: msg.src,
           });
+        } else if (msg.type === "ioInteractionState") {
+          callbacks.onIoInteractionChange?.({
+            zoomed: Boolean(msg.zoomed),
+            panning: Boolean(msg.panning),
+          });
+        } else if (msg.type === "swipeGesture") {
+          callbacks.onSwipeGesture?.({
+            phase: msg.phase,
+            pointerId: msg.pointerId,
+            clientX: msg.clientX,
+            clientY: msg.clientY,
+          });
         }
       };
 
@@ -448,6 +496,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           resolvedTheme: hostTheme.resolvedTheme,
           themeTokens: hostTheme.themeTokens,
           autoFocusTypeInput: props.autoFocusTypeInput,
+          swipeEnabled: props.swipeGesturesEnabled,
           hasMath: containsMathJax(rewrittenFrontHtml),
         };
         lastSentFrontRef.current = { html: props.frontHtml, css: props.css };
@@ -536,6 +585,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           resolvedTheme: hostTheme.resolvedTheme,
           themeTokens: hostTheme.themeTokens,
           autoFocusTypeInput,
+          swipeEnabled: latestPropsRef.current.swipeGesturesEnabled,
           hasMath: containsMathJax(rewrittenFrontHtml),
         };
         if (latestMediaUrls) {
@@ -605,6 +655,19 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       };
       port.postMessage(msg);
     }, [portReady, mediaUrls]);
+
+    // Live swipe-gestures toggle sync over MessageChannel without remounting the iframe.
+    useEffect(() => {
+      const port = portRef.current;
+      if (!portReady || !port) {
+        return;
+      }
+      const msg: CardSandboxHostMessage = {
+        type: "setSwipeEnabled",
+        enabled: swipeGesturesEnabled,
+      };
+      port.postMessage(msg);
+    }, [portReady, swipeGesturesEnabled]);
 
     // Live theme sync (.nightMode + OpenStudy tokens) without remounting the iframe.
     useEffect(() => {

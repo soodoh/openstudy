@@ -35,6 +35,7 @@ export {
   DEFAULT_FILTERED_DECK_ORDER,
   DEFAULT_IMAGE_OCCLUSION_CARD_CSS,
   DEFAULT_STANDARD_CARD_CSS,
+  DEFAULT_STUDY_PREFERENCES,
   DEFAULT_TIMEZONE,
   DEFAULT_TRASH_RETENTION_DAYS,
   DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED,
@@ -169,6 +170,8 @@ export {
   type SchedulingState,
   type StandardBuiltInNoteTypeKind,
   type StudyDay,
+  type StudyPreferences,
+  type StudyPreferencesPatch,
   type Tag,
 } from "./models";
 export {

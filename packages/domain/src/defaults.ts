@@ -12,6 +12,7 @@ import type {
   FilteredDeckSortOrder,
   NoteFieldKind,
   StandardBuiltInNoteTypeKind,
+  StudyPreferences,
 } from "./models";
 
 export const DEFAULT_TIMEZONE = "UTC";
@@ -83,8 +84,17 @@ export const DEFAULT_BROWSER_PREFERENCES: BrowserPreferences = Object.freeze({
   inspectorPosition: "right",
 });
 
+export const DEFAULT_STUDY_PREFERENCES: StudyPreferences = Object.freeze({
+  showRemainingCounts: true,
+  showNextIntervals: true,
+  showReviewTimer: false,
+  swipeGesturesEnabled: false,
+  wakeLockEnabled: true,
+});
+
 export const DEFAULT_COLLECTION_UI_PREFERENCES: CollectionUiPreferences = Object.freeze({
   browser: DEFAULT_BROWSER_PREFERENCES,
+  study: DEFAULT_STUDY_PREFERENCES,
 });
 
 export const FILTERED_DECK_SORT_ORDERS: readonly FilteredDeckSortOrder[] = Object.freeze([
@@ -140,6 +150,10 @@ function sanitizeInspectorPosition(
   return raw === "right" || raw === "bottom" ? raw : fallback;
 }
 
+function sanitizeBoolean(raw: unknown, fallback: boolean): boolean {
+  return typeof raw === "boolean" ? raw : fallback;
+}
+
 /**
  * Hydrates persisted `ui_preferences_json` safely into canonical `CollectionUiPreferences`
  * with defaults for any missing or unrecognized fields.
@@ -148,6 +162,8 @@ export function normalizeCollectionUiPreferences(raw: unknown): CollectionUiPref
   const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const rawBrowser =
     obj.browser && typeof obj.browser === "object" ? (obj.browser as Record<string, unknown>) : {};
+  const rawStudy =
+    obj.study && typeof obj.study === "object" ? (obj.study as Record<string, unknown>) : {};
 
   const cardsSortBy =
     typeof rawBrowser.cardsSortBy === "string" && CARD_COL_SET.has(rawBrowser.cardsSortBy)
@@ -183,6 +199,28 @@ export function normalizeCollectionUiPreferences(raw: unknown): CollectionUiPref
       inspectorPosition: sanitizeInspectorPosition(
         rawBrowser.inspectorPosition,
         DEFAULT_BROWSER_PREFERENCES.inspectorPosition,
+      ),
+    },
+    study: {
+      showRemainingCounts: sanitizeBoolean(
+        rawStudy.showRemainingCounts,
+        DEFAULT_STUDY_PREFERENCES.showRemainingCounts,
+      ),
+      showNextIntervals: sanitizeBoolean(
+        rawStudy.showNextIntervals,
+        DEFAULT_STUDY_PREFERENCES.showNextIntervals,
+      ),
+      showReviewTimer: sanitizeBoolean(
+        rawStudy.showReviewTimer,
+        DEFAULT_STUDY_PREFERENCES.showReviewTimer,
+      ),
+      swipeGesturesEnabled: sanitizeBoolean(
+        rawStudy.swipeGesturesEnabled,
+        DEFAULT_STUDY_PREFERENCES.swipeGesturesEnabled,
+      ),
+      wakeLockEnabled: sanitizeBoolean(
+        rawStudy.wakeLockEnabled,
+        DEFAULT_STUDY_PREFERENCES.wakeLockEnabled,
       ),
     },
   };

@@ -1017,4 +1017,96 @@ describe("@openstudy/db idempotent domain command seam", () => {
       conn.close();
     }
   });
+
+  test("persists and merges Collection uiPreferences.study alongside browser preferences", () => {
+    const conn = openDatabase({ dataDir: createTempDir() });
+    try {
+      migrateDatabase(conn);
+      const seed = setupSeededUser(conn, "usr-study-prefs", "study-prefs@example.com");
+
+      // First persist browser preference
+      const browserUpdate = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-study-ui-browser",
+        collectionId: seed.collectionId,
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            uiPreferences: {
+              browser: {
+                cardsSortBy: "lapses",
+              },
+            },
+          },
+        },
+      });
+      expect(browserUpdate.ok).toBe(true);
+
+      // Update a subset of study preferences
+      const studyUpdate1 = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-study-ui-1",
+        collectionId: seed.collectionId,
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            uiPreferences: {
+              study: {
+                showRemainingCounts: false,
+                showReviewTimer: true,
+                swipeGesturesEnabled: true,
+              },
+            },
+          },
+        },
+      });
+      expect(studyUpdate1.ok).toBe(true);
+
+      // Partial update preserves previous study & browser settings
+      const studyUpdate2 = executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-study-ui-2",
+        collectionId: seed.collectionId,
+        command: {
+          type: "collection.update_preferences",
+          payload: {
+            uiPreferences: {
+              study: {
+                showNextIntervals: false,
+                wakeLockEnabled: false,
+              },
+            },
+          },
+        },
+      });
+      expect(studyUpdate2.ok).toBe(true);
+
+      const colRow = conn.db
+        .select()
+        .from(collections)
+        .where(eq(collections.id, seed.collectionId))
+        .get();
+      expect(colRow).toBeDefined();
+      const parsed = JSON.parse(colRow?.uiPreferencesJson ?? "{}") as {
+        browser: { cardsSortBy: string };
+        study: {
+          showRemainingCounts: boolean;
+          showNextIntervals: boolean;
+          showReviewTimer: boolean;
+          swipeGesturesEnabled: boolean;
+          wakeLockEnabled: boolean;
+        };
+      };
+      expect(parsed.browser.cardsSortBy).toBe("lapses");
+      expect(parsed.study).toEqual({
+        showRemainingCounts: false,
+        showNextIntervals: false,
+        showReviewTimer: true,
+        swipeGesturesEnabled: true,
+        wakeLockEnabled: false,
+      });
+    } finally {
+      conn.close();
+    }
+  });
 });

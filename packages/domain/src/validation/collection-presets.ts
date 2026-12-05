@@ -360,6 +360,29 @@ export function validateCollectionUiPreferencesPatch(
     }
   }
 
+  if (input.study !== undefined) {
+    if (!input.study || typeof input.study !== "object" || Array.isArray(input.study)) {
+      issues.push({ path: "study", message: "Must be a Study preferences object." });
+    } else {
+      const study = input.study;
+      const studyBooleanKeys = [
+        "showRemainingCounts",
+        "showNextIntervals",
+        "showReviewTimer",
+        "swipeGesturesEnabled",
+        "wakeLockEnabled",
+      ] as const;
+      for (const key of studyBooleanKeys) {
+        if (study[key] !== undefined) {
+          hasAnyField = true;
+          if (typeof study[key] !== "boolean") {
+            issues.push({ path: `study.${key}`, message: "Must be a boolean." });
+          }
+        }
+      }
+    }
+  }
+
   if (!hasAnyField && issues.length === 0) {
     issues.push({ path: "", message: "At least one UI preference field must be provided." });
   }

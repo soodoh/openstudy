@@ -64,6 +64,10 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
           ...currentNormalized.browser,
           ...(payload.uiPreferences.browser ?? {}),
         },
+        study: {
+          ...currentNormalized.study,
+          ...(payload.uiPreferences.study ?? {}),
+        },
       };
       updates.uiPreferencesJson = JSON.stringify(merged);
     }
