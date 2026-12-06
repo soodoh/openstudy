@@ -13,11 +13,16 @@ import type {
 
 export const COLLECTION_SNAPSHOT_VERSION = 1;
 
+type UsageCounts = Readonly<
+  Record<string, { readonly newCount: number; readonly reviewCount: number }>
+>;
+
 export interface StudyUsageBaseline {
   readonly studyDay: StudyDay;
-  readonly byCardId: Readonly<
-    Record<string, { readonly newCount: number; readonly reviewCount: number }>
-  >;
+  /** Older downloads may contain only per-Deck totals; refresh before rating. */
+  readonly byCardId?: UsageCounts;
+  /** Kept for readers using the previous per-Deck snapshot projection. */
+  readonly byDeckId?: UsageCounts;
 }
 
 /** A checkpoint and its structured Collection, with no Review history or media payloads. */

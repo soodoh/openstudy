@@ -206,7 +206,7 @@ export function OfflineStudy({
     return () => window.clearTimeout(timer);
   }, [collection, studyDay, waitingAt]);
 
-  if (!replica.snapshot.studyUsage || !replica.writesAllowed) {
+  if (!replica.snapshot.studyUsage?.byCardId || !replica.writesAllowed) {
     return (
       <p>Reconnect and refresh your offline Collection in Sync Hub to study on this device.</p>
     );

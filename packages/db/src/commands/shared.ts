@@ -23,7 +23,7 @@ export interface CommandExecutionContext {
   readonly currentRevision: number;
   readonly importNoteCardsOnly?: boolean;
   readonly recordReviewOutcome: (
-    outcome: Pick<DomainCommandReceipt, "reviewDue" | "reviewAdjustment">,
+    outcome: Pick<DomainCommandReceipt, "reviewDue" | "reviewAdjustment" | "reviewBurial">,
   ) => void;
   /** Omit for commands without exact replica deltas. */
   readonly recordReplicaChanges: (changes: ReplicaChangeIds) => void;

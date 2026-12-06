@@ -371,7 +371,7 @@ export async function saveOfflineRating(
     const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
     if (
       !writesAllowed ||
-      !snapshot.studyUsage ||
+      !snapshot.studyUsage?.byCardId ||
       !syncEpoch ||
       sync.needsReseed ||
       sync.pending.length >= MAX_PENDING_CHANGES
@@ -397,7 +397,7 @@ export async function saveOfflineRating(
       sync,
       study.studyCard,
       siblings,
-      snapshot.cards,
+      snapshot,
       localRating,
       context,
     );
@@ -583,7 +583,10 @@ export async function commitOfflinePull(
     )
       return "ignored";
     const advanced = cursor.revision > snapshot.cursor.revision;
-    const usageChanged = studyUsage && studyUsage.studyDay !== snapshot.studyUsage?.studyDay;
+    const usageChanged =
+      studyUsage &&
+      (studyUsage.studyDay !== snapshot.studyUsage?.studyDay ||
+        (studyUsage.byCardId && !snapshot.studyUsage?.byCardId));
     if (advanced || usageChanged) {
       store.put(
         {

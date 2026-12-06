@@ -56,7 +56,7 @@ export function readOfflineStudy(
     dailyUsageByDeckId: summarizeDailyUsageByHomeDeck(
       new Map(
         Object.entries(
-          snapshot.studyUsage?.studyDay === studyDay ? snapshot.studyUsage.byCardId : {},
+          snapshot.studyUsage?.studyDay === studyDay ? (snapshot.studyUsage.byCardId ?? {}) : {},
         ),
       ),
       new Map(cards.filter(({ trashedAt }) => trashedAt === null).map((card) => [card.id, card])),

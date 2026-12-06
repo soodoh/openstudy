@@ -344,11 +344,9 @@ export function projectPendingReplica(
     (next, card) => Math.max(next, card.scheduling.newPosition + 1),
     0,
   );
-  const adjustments = new Map(
+  const predecessors = new Map(
     ledger.verified.flatMap(({ id, receipt, releasesDependents }) =>
-      releasesDependents && receipt.reviewAdjustment
-        ? [[id, receipt.reviewAdjustment] as const]
-        : [],
+      releasesDependents ? [[id, receipt] as const] : [],
     ),
   );
   const localReviews: Parameters<typeof summarizeDailyUsageByCard>[0][number][] = [];
@@ -359,7 +357,7 @@ export function projectPendingReplica(
     }
     const { edit, localRating } = entry;
     if (edit.version === 4) {
-      const { cardId, before } = edit.command.payload;
+      const { cardId, before, dayLoad } = edit.command.payload;
       const card = cards.get(cardId);
       const note = card && notes.get(card.noteId);
       // A canonical pull may arrive before a receipt. Never overlay stale state or count twice.
@@ -372,7 +370,8 @@ export function projectPendingReplica(
         !matchOfflineCardState(
           card,
           before,
-          entry.requires.flatMap((id) => adjustments.get(id) ?? []),
+          entry.requires.flatMap((id) => predecessors.get(id) ?? []),
+          dayLoad === undefined,
         )
       ) {
         skipped.add(entry.id);
@@ -485,7 +484,9 @@ export function projectPendingReplica(
   const baseline = snapshot.studyUsage;
   let studyUsage = baseline;
   if (studyDay) {
-    const usage = new Map(Object.entries(baseline?.studyDay === studyDay ? baseline.byCardId : {}));
+    const usage = new Map(
+      Object.entries(baseline?.studyDay === studyDay ? (baseline.byCardId ?? {}) : {}),
+    );
     for (const [id, counts] of summarizeDailyUsageByCard(localReviews, studyDay)) {
       const current = usage.get(id);
       usage.set(id, {

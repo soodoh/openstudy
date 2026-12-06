@@ -1,4 +1,4 @@
-import { type Card, canonicalizeTagKey } from "@openstudy/domain";
+import { type Card, type CollectionSnapshot, canonicalizeTagKey } from "@openstudy/domain";
 import {
   LEECH_TAG,
   type ScheduleContext,
@@ -13,15 +13,43 @@ export function ratingDependencies(
   ledger: OfflineSyncLedger,
   studyCard: OfflineStudyCard,
   siblings: readonly Card[],
-  canonicalCards: readonly Card[],
+  canonical: Pick<CollectionSnapshot, "cards" | "notes">,
   scheduled: ScheduleReviewResult,
   context: ScheduleContext,
 ) {
   const { card } = studyCard;
-  const visible = new Set(projectableChanges(ledger).map(({ id }) => id));
+  const projected = projectableChanges(ledger);
+  const visible = new Set(projected.map(({ id }) => id));
+  const changesLeech = new Set<string>();
+  if (scheduled.leechTriggered) {
+    const includesLeech = (tags: readonly string[]) =>
+      tags.some((tag) => canonicalizeTagKey(tag) === LEECH_TAG);
+    let hasLeech = includesLeech(canonical.notes.find(({ id }) => id === card.noteId)?.tags ?? []);
+    for (const entry of projected) {
+      const edit = entry.original ?? entry.edit;
+      let next = hasLeech;
+      if (edit.version === 2 && edit.command.payload.id === card.noteId) {
+        const { change } = edit.command.payload;
+        if (change.kind === "tags") {
+          if (includesLeech(change.remove)) next = false;
+          if (includesLeech(change.add)) next = true;
+        }
+      } else if (
+        edit.version === 3 &&
+        edit.command.payload.id === card.noteId &&
+        edit.command.payload.intent.kind !== "convert"
+      ) {
+        next = includesLeech(edit.command.payload.tags);
+      } else if (entry.localRating?.noteId === card.noteId && entry.localRating.addedLeechTag) {
+        next = true;
+      }
+      if (hasLeech !== next) changesLeech.add(entry.id);
+      hasLeech = next;
+    }
+  }
   const buried = new Set(scheduled.buriedSiblingIds);
   const siblingsById = new Map(siblings.map((sibling) => [sibling.id, sibling]));
-  const canonicalById = new Map(canonicalCards.map((sibling) => [sibling.id, sibling]));
+  const canonicalById = new Map(canonical.cards.map((sibling) => [sibling.id, sibling]));
   function eligible(sibling: Card): boolean {
     return (
       selectEligibleSiblingsToBury({
@@ -35,19 +63,11 @@ export function ratingDependencies(
   }
   return ledger.pending
     .filter(({ id, edit, localRating }) => {
+      if (changesLeech.has(id)) return true;
       switch (edit.version) {
         case 1:
+        case 2:
           return false;
-        case 2: {
-          const { id: noteId, change } = edit.command.payload;
-          return (
-            visible.has(id) &&
-            noteId === card.noteId &&
-            scheduled.leechTriggered &&
-            change.kind === "tags" &&
-            [...change.add, ...change.remove].some((tag) => canonicalizeTagKey(tag) === LEECH_TAG)
-          );
-        }
         case 3:
           return (
             visible.has(id) &&
@@ -62,8 +82,12 @@ export function ratingDependencies(
         case 4: {
           if (edit.command.payload.cardId === card.id) return true;
           if (!localRating || localRating.noteId !== card.noteId || !visible.has(id)) return false;
-          if (scheduled.leechTriggered && localRating.addedLeechTag) return true;
-          if (localRating.buriedSiblingIds.includes(card.id)) return true;
+          if (
+            localRating.buriedSiblingIds.includes(card.id) &&
+            card.scheduling.buryKind === "sibling" &&
+            card.scheduling.buriedUntilDay === localRating.buriedUntilDay
+          )
+            return true;
           const ratedSibling = siblingsById.get(edit.command.payload.cardId);
           if (
             ratedSibling &&

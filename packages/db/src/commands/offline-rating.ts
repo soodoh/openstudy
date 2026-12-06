@@ -90,7 +90,8 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
     const deviceCard = matchOfflineCardState(
       card,
       payload.before,
-      confirmed.flatMap((receipt) => receipt?.reviewAdjustment ?? []),
+      confirmed.flatMap((receipt) => receipt ?? []),
+      payload.dayLoad === undefined,
     );
     if (!deviceCard) {
       conflict("The Card's Scheduling State changed on the Instance.");
@@ -120,12 +121,13 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
       conflict("The effective Deck study rules changed on the Instance.");
     }
     // Validate timing, eligibility and Deck membership without charging other devices'
-    // daily usage to a queue which already admitted this Card offline.
+    // daily usage to a queue which already admitted this Card offline. If a
+    // verified predecessor adjusted the due date, admission uses the device's due day.
     const eligible = buildStudyQueue({
       targetDeckId,
       decks: snapshot.decks,
       presets: snapshot.presets,
-      cards: [card],
+      cards: [deviceCard],
       now: reviewedAt,
       studyDayContext: context.studyDayContext,
       includeWaitingLearning: studyEarly,
@@ -164,7 +166,7 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
     );
     const { dueAt, dueDay } = scheduled.nextScheduling;
     const deviceSchedule =
-      scheduled.nextScheduling.state === "review"
+      payload.dayLoad && scheduled.nextScheduling.state === "review"
         ? scheduleReview({
             card: deviceCard,
             rating,
@@ -182,6 +184,9 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
     ctx.recordReviewOutcome({
       reviewDue: { dueAt, dueDay },
       ...(adjustment ? { reviewAdjustment: adjustment } : {}),
+      ...(scheduled.buriedUntilDay && buried.length
+        ? { reviewBurial: { cardIds: buried, untilDay: scheduled.buriedUntilDay } }
+        : {}),
     });
     return ids;
   },

@@ -433,7 +433,7 @@ export type DomainCommand =
         readonly before: string;
         readonly rules: string;
         readonly buriedSiblingIds: readonly string[];
-        readonly dayLoad: Readonly<Record<StudyDay, number>>;
+        readonly dayLoad?: Readonly<Record<StudyDay, number>>;
         readonly dependsOn: readonly string[];
       };
     }
@@ -490,6 +490,7 @@ export interface DomainCommandReceipt {
   readonly replayed: boolean;
   readonly reviewDue?: Pick<SchedulingState, "dueAt" | "dueDay">;
   readonly reviewAdjustment?: OfflineSchedulingAdjustment;
+  readonly reviewBurial?: { readonly cardIds: readonly string[]; readonly untilDay: StudyDay };
 }
 
 export type DomainCommandErrorCode =

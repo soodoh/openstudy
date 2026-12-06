@@ -1,5 +1,6 @@
 import type {
   Card,
+  DomainCommandReceipt,
   OfflineSchedulingAdjustment,
   SchedulingState,
   StudyDay,
@@ -16,14 +17,15 @@ function stableJson(value: unknown): string {
   );
 }
 
-export function offlineCardPrecondition({
-  id,
-  deckId,
-  generationKey,
-  noteId,
-  scheduling,
-}: Card): string {
-  return stableJson({ id, deckId, generationKey, noteId, scheduling });
+export function offlineCardPrecondition(card: Card): string {
+  return cardPrecondition(card, true);
+}
+
+function cardPrecondition(
+  { id, deckId, generationKey, noteId, scheduling }: Card,
+  includeId: boolean,
+): string {
+  return stableJson({ ...(includeId ? { id } : {}), deckId, generationKey, noteId, scheduling });
 }
 
 /** Effective rules, excluding the changing aggregate load used by Easy Days. */
@@ -89,24 +91,51 @@ export function planOfflineRating(
   return { scheduled, dayLoad: Object.fromEntries(loadByDay.used) };
 }
 
-/** Accept only the exact saved device state of a verified, still-current predecessor. */
+/** Accept only the exact saved device state of a verified predecessor, with any verified sibling burial. */
 export function matchOfflineCardState(
   card: Card,
   deviceState: string,
-  adjustments: readonly OfflineSchedulingAdjustment[],
+  predecessors: readonly DomainCommandReceipt[],
+  legacy = false,
 ): Card | null {
   const current = offlineCardPrecondition(card);
-  if (current === deviceState) return card;
-  for (const adjustment of adjustments) {
+  if (current === deviceState || (legacy && cardPrecondition(card, false) === deviceState))
+    return card;
+  const { buriedUntilDay, buryKind } = card.scheduling;
+  for (const receipt of predecessors) {
+    const adjustment = receipt.reviewAdjustment;
+    if (!adjustment) continue;
+    const scheduleOnDevice = (source: Card): Card => ({
+      ...source,
+      scheduling: {
+        ...source.scheduling,
+        dueDay: adjustment.deviceDueDay,
+        scheduledDays: adjustment.deviceScheduledDays,
+      },
+    });
     if (adjustment.instanceState === current && adjustment.deviceState === deviceState) {
-      return {
-        ...card,
-        scheduling: {
-          ...card.scheduling,
-          dueDay: adjustment.deviceDueDay,
-          scheduledDays: adjustment.deviceScheduledDays,
-        },
-      };
+      return scheduleOnDevice(card);
+    }
+    // A later verified rating can have buried this Card with no other Scheduling State changes.
+    const verifiedBurial =
+      buryKind === "sibling" &&
+      predecessors.some(
+        (later) =>
+          later.resultingRevision > receipt.resultingRevision &&
+          later.reviewBurial?.untilDay === buriedUntilDay &&
+          later.reviewBurial?.cardIds.includes(card.id),
+      );
+    if (!verifiedBurial) continue;
+    const beforeBurial = {
+      ...card,
+      scheduling: { ...card.scheduling, buriedUntilDay: null, buryKind: null },
+    };
+    if (
+      adjustment.instanceState === offlineCardPrecondition(beforeBurial) &&
+      adjustment.deviceState === offlineCardPrecondition(scheduleOnDevice(beforeBurial))
+    ) {
+      const buriedOnDevice = scheduleOnDevice(card);
+      if (deviceState === offlineCardPrecondition(buriedOnDevice)) return buriedOnDevice;
     }
   }
   return null;

@@ -18,9 +18,12 @@ import {
   type PendingRating,
 } from "@openstudy/domain";
 import {
+  addStudyDays,
   buildScheduleContextForCard,
+  buryCard,
   diffStudyDays,
   getStudyDay,
+  getStudyDayStartAt,
   offlineCardPrecondition,
   offlineStudyRules,
   planOfflineRating,
@@ -179,110 +182,171 @@ test("replays a pre-rollover answer exactly once on its original Study Day", asy
   });
 });
 
-test("accepted offline queues can together exceed a daily cap and use the Instance's Easy Days load", async () => {
-  const { db, noteId, defaultDeckId, defaultPresetId, cursor } = await setup();
+test("replays and recovers an older rating without a load witness", async () => {
+  const { db, noteId } = await setup();
+  const before = data(getUserCollectionSnapshot(db, "learner", origin));
+  const card = before.cards.find((row) => row.noteId === noteId);
+  if (!card) throw new Error("Missing Card");
+  const current = offlineRating(before, card.id);
+  const { dayLoad: _absent, ...payload } = current.command.payload;
+  const { id: _oldKey, ...legacyState } = JSON.parse(payload.before);
+  const legacy = {
+    ...current,
+    command: { ...current.command, payload: { ...payload, before: JSON.stringify(legacyState) } },
+  };
+  const first = applyUserOfflineChange(db, "learner", legacy, afterRollover);
+  if (!first.ok) throw new Error(first.error);
+  expect(applyUserOfflineChange(db, "learner", legacy, afterRollover + 86_400_000)).toMatchObject({
+    ok: true,
+    receipt: { ...first.receipt, replayed: true },
+  });
+  expect(
+    data(reseedUserCollection(db, "learner", origin, { ...before.cursor, pending: [legacy] }))
+      .verified,
+  ).toEqual([{ ...first.receipt, replayed: true }]);
+});
+
+test("replays a dependent Review at its earlier device due date even after a verified Sibling burial", async () => {
+  const { db, defaultDeckId, defaultPresetId, cursor } = await setup();
   const snapshot = () => data(getUserCollectionSnapshot(db, "learner", origin));
-  const preset = snapshot().deckPresets.find(({ id }) => id === defaultPresetId);
-  const card = snapshot().cards.find((card) => card.noteId === noteId);
-  if (!preset || !card) throw new Error("Missing study fixture");
+  const seed = snapshot();
+  const preset = seed.deckPresets.find(({ id }) => id === defaultPresetId);
+  const reversed = seed.noteTypes.find(({ builtInKind }) => builtInKind === "basic_reversed");
+  const basic = seed.noteTypes.find(({ builtInKind }) => builtInKind === "basic");
+  if (!preset || !reversed || !basic) throw new Error("Missing study fixture");
   writeCommand(db, cursor.collectionId, {
     type: "deck_preset.update",
     payload: { id: preset.id, config: { ...preset.config, newPerDay: 1 } },
   });
-  const add = async (Front: string) =>
+  const add = async (Front: string, noteTypeId: string) =>
     data(
       await createCollectionNote(db, "learner", {
         deckId: defaultDeckId,
-        noteTypeId: snapshot().notes[0]?.noteTypeId ?? "",
+        noteTypeId,
         fields: { Front, Back: "Answer" },
         tags: [],
       }),
-    ).generatedCards[0]?.id;
-  const independent = await add("Introduced on another device");
-  const load = await add("Moves into the same due day");
-  if (!independent || !load) throw new Error("Missing competing Cards");
+    ).generatedCards;
+  const [a, b] = await add("Sibling sequence", reversed.id);
+  const [independent] = await add("Introduced on another device", basic.id);
+  const [load] = await add("Moves into the same due day", basic.id);
+  if (!a || !b || !independent || !load) throw new Error("Missing Cards");
   const downloaded = snapshot();
-  const edit = offlineRating(downloaded, card.id, 4);
-  const simulated = scheduleReview({
+  const card = downloaded.cards.find(({ id }) => id === a.id);
+  if (!card) throw new Error("Missing rated Card");
+  const rawA = offlineRating(downloaded, a.id, 4);
+  // The saved device load makes the earliest day in the fuzz window cheapest.
+  const dayLoad = Object.fromEntries(
+    Array.from({ length: 40 }, (_, index) => [addStudyDays(answerDay, index + 1), index + 1]),
+  );
+  const localA = scheduleReview({
     card,
     rating: 4,
     durationMs: 900,
-    context: buildScheduleContextForCard(
-      { ...downloaded, presets: downloaded.deckPresets, studyDay: answerDay },
-      card,
-      answerTime,
-    ),
+    siblings: downloaded.cards,
+    context: {
+      ...buildScheduleContextForCard(
+        { ...downloaded, presets: downloaded.deckPresets, studyDay: answerDay },
+        card,
+        answerTime,
+      ),
+      loadByDay: dayLoad,
+    },
   });
-  const nextTime = Date.UTC(2050, 1, 1, 9);
-  const later = offlineRating(
+  const deviceDue = localA.nextScheduling.dueDay;
+  if (!deviceDue) throw new Error("Easy should graduate to an interday Review");
+  const first = {
+    ...rawA,
+    command: {
+      ...rawA.command,
+      payload: { ...rawA.command.payload, dayLoad, buriedSiblingIds: [b.id] },
+    },
+  };
+  const afterA = {
+    ...downloaded,
+    cards: downloaded.cards.map((row) => {
+      if (row.id === a.id) return { ...row, scheduling: localA.nextScheduling };
+      return row.id === b.id
+        ? { ...row, scheduling: buryCard(row.scheduling, answerDay, "sibling") }
+        : row;
+    }),
+  };
+  const siblingTime = Date.UTC(2050, 0, 2, 9);
+  const siblingDay = "2050-01-02";
+  const rawB = offlineRating(afterA, b.id, 1, siblingTime);
+  const bury = {
+    ...rawB,
+    command: {
+      ...rawB.command,
+      payload: {
+        ...rawB.command.payload,
+        buriedSiblingIds: [a.id],
+        dependsOn: [first.operationId],
+      },
+    },
+  };
+  const nextTime = getStudyDayStartAt(deviceDue, downloaded.collection) + 3_600_000;
+  const rawNext = offlineRating(
     {
-      ...downloaded,
-      cards: downloaded.cards.map((row) =>
-        row.id === card.id ? { ...row, scheduling: simulated.nextScheduling } : row,
+      ...afterA,
+      cards: afterA.cards.map((row) =>
+        row.id === a.id
+          ? { ...row, scheduling: buryCard(row.scheduling, siblingDay, "sibling") }
+          : row,
       ),
     },
-    card.id,
+    a.id,
     4,
     nextTime,
   );
-  const preview = async () =>
-    data(
-      await revealStudyCard(db, "learner", {
-        cardId: card.id,
-        deckId: defaultDeckId,
-        now: answerTime,
-      }),
-    ).ratingPreviews[4].dueDay;
-  const deviceDue = await preview();
-  if (!deviceDue) throw new Error("Easy should graduate to an interday Review");
+
   const offset = diffStudyDays(answerDay, deviceDue);
   writeCommand(db, cursor.collectionId, {
     type: "card.set_due_date",
     payload: {
-      cardIds: [load],
+      cardIds: [load.id],
       minOffsetDays: offset,
       maxOffsetDays: offset,
       updateInterval: false,
     },
   });
-  const remote = await rateStudyCard(db, "learner", {
-    deckId: defaultDeckId,
-    cardId: independent,
-    now: answerTime,
-    durationMs: 90,
-    rating: 1,
-  });
-  expect(remote.ok).toBe(true);
-  const instanceDue = await preview();
-  expect(instanceDue).not.toBe(deviceDue);
-  expect(applyUserOfflineChange(db, "learner", edit, afterRollover)).toMatchObject({
+  expect(
+    (
+      await rateStudyCard(db, "learner", {
+        deckId: defaultDeckId,
+        cardId: independent.id,
+        now: answerTime,
+        durationMs: 90,
+        rating: 1,
+      })
+    ).ok,
+  ).toBe(true);
+  const instanceDue = data(
+    await revealStudyCard(db, "learner", { cardId: a.id, deckId: defaultDeckId, now: answerTime }),
+  ).ratingPreviews[4].dueDay;
+  if (!instanceDue) throw new Error("Missing Instance due day");
+  expect(instanceDue > deviceDue).toBe(true);
+  // Both devices independently introduced one Card against the same limit of one.
+  expect(applyUserOfflineChange(db, "learner", first, afterRollover)).toMatchObject({
     ok: true,
     receipt: { reviewDue: { dueAt: null, dueDay: instanceDue } },
   });
-  expect(snapshot().cards).toContainEqual(
-    expect.objectContaining({
-      id: card.id,
-      scheduling: expect.objectContaining({ reps: 1, dueDay: instanceDue }),
-    }),
-  );
-  expect(applyUserOfflineChange(db, "learner", later, nextTime + 1)).toMatchObject({
-    ok: false,
-    code: "OFFLINE_REVIEW_CONFLICT",
-  });
-  const following = {
-    ...later,
-    command: {
-      ...later.command,
-      payload: { ...later.command.payload, dependsOn: [edit.operationId] },
-    },
-  };
-  expect(applyUserOfflineChange(db, "learner", following, nextTime + 1)).toMatchObject({
-    ok: true,
-  });
-  if (!instanceDue) throw new Error("No authoritative due day");
-  expect(loadCardReviewHistory(db, cursor.collectionId, card.id)[0]).toMatchObject({
+  expect(applyUserOfflineChange(db, "learner", bury, siblingTime + 1)).toMatchObject({ ok: true });
+  const follow = (dependsOn: string[]) =>
+    applyUserOfflineChange(
+      db,
+      "learner",
+      {
+        ...rawNext,
+        command: { ...rawNext.command, payload: { ...rawNext.command.payload, dependsOn } },
+      },
+      nextTime + 1,
+    );
+  expect(follow([first.operationId])).toMatchObject({ ok: false, code: "OFFLINE_REVIEW_CONFLICT" });
+  expect(follow([first.operationId, bury.operationId])).toMatchObject({ ok: true });
+  expect(loadCardReviewHistory(db, cursor.collectionId, a.id)[0]).toMatchObject({
     reviewedAt: nextTime,
-    studyDay: "2050-02-01",
+    studyDay: deviceDue,
     kind: "review",
     scheduledDaysBefore: diffStudyDays(answerDay, instanceDue),
   });

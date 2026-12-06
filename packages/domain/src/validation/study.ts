@@ -69,7 +69,7 @@ export function isOfflineRatingPayload(value: unknown): value is OfflineRatingPa
     Array.isArray(p.buriedSiblingIds) &&
     p.buriedSiblingIds.length <= 1000 &&
     p.buriedSiblingIds.every(isValidEntityId) &&
-    isRatingDayLoad(p.dayLoad) &&
+    (p.dayLoad === undefined || isRatingDayLoad(p.dayLoad)) &&
     Array.isArray(p.dependsOn) &&
     p.dependsOn.length <= 50 &&
     p.dependsOn.every(isValidEntityId)
