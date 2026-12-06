@@ -3,6 +3,11 @@ import { MATURE_INTERVAL_DAYS } from "@openstudy/scheduler";
 import { and, eq, ne, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
 import { cards } from "../schema";
+import {
+  type FutureDueExamDeadline,
+  queryFutureDueExamDeadlines,
+} from "./future-due-exam-deadlines";
+import { getFutureDueTiming } from "./future-due-timing";
 import type { ResolvedStatsScope } from "./scope";
 
 export interface FutureDueBucket {
@@ -16,27 +21,20 @@ export interface FutureDueBucket {
 export interface FutureDue {
   readonly buckets: readonly FutureDueBucket[];
   readonly averageDailyReviewLoad: number;
+  readonly examDeadlines: readonly FutureDueExamDeadline[];
 }
 
 export function queryFutureDue(
   connection: OpenStudyDatabase,
   scope: ResolvedStatsScope,
 ): FutureDue {
-  const today = scope.currentStudyDay;
-  const scheduledDay = sql<StudyDay | null>`case
-    when ${cards.state} in ('learning', 'relearning') and ${cards.dueAt} is not null then ${today}
-    else ${cards.dueDay}
-  end`;
-  const availableDay = sql`case
-    when ${cards.buriedUntilDay} >= ${today} then date(${cards.buriedUntilDay}, '+1 day')
-    else ${today}
-  end`;
+  const timing = getFutureDueTiming(scope.currentStudyDay);
   const projected = connection.db.$with("future_due_projection").as(
     connection.db
       .select({
-        studyDay: sql<StudyDay | null>`max(${availableDay}, ${scheduledDay})`.as("study_day"),
+        studyDay: timing.studyDay.as("study_day"),
         bucket: sql`case
-          when ${scheduledDay} < ${today} and ${availableDay} = ${today} then 'overdue'
+          when ${timing.overdue} then 'overdue'
           when ${cards.state} in ('learning', 'relearning') then 'learning'
           when ${cards.scheduledDays} >= ${MATURE_INTERVAL_DAYS} then 'mature'
           else 'young'
@@ -69,5 +67,9 @@ export function queryFutureDue(
     averageDailyReviewLoad += reviewLoad;
     if (studyDay !== null) buckets.push({ studyDay, ...counts });
   }
-  return { buckets, averageDailyReviewLoad };
+  return {
+    buckets,
+    averageDailyReviewLoad,
+    examDeadlines: queryFutureDueExamDeadlines(connection, scope),
+  };
 }

@@ -1,7 +1,12 @@
 import type { StudyDay } from "@openstudy/domain";
+import { compareStudyDays } from "@openstudy/scheduler";
 import { useState } from "react";
 import type { FutureDue } from "../../server/runtime-registry";
 import { FutureDueChart } from "./future-due-chart";
+import {
+  FutureDueExamDeadlineMarkers,
+  FutureDueExamDeadlineSummary,
+} from "./future-due-exam-deadlines";
 import { FUTURE_DUE_HORIZONS, getFutureDueRange } from "./future-due-range";
 
 const number = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
@@ -15,10 +20,15 @@ export function FutureDuePanel({ currentStudyDay, futureDue }: FutureDuePanelPro
   const [horizon, setHorizon] = useState<(typeof FUTURE_DUE_HORIZONS)[number]>(
     FUTURE_DUE_HORIZONS[0],
   );
+  const lastDueDay = futureDue.buckets.at(-1)?.studyDay ?? currentStudyDay;
+  const lastDeadlineDay = futureDue.examDeadlines.at(-1)?.targetDate ?? currentStudyDay;
   const range = getFutureDueRange(
     currentStudyDay,
     horizon,
-    futureDue.buckets.at(-1)?.studyDay ?? currentStudyDay,
+    compareStudyDays(lastDueDay, lastDeadlineDay) > 0 ? lastDueDay : lastDeadlineDay,
+  );
+  const visibleDeadlines = futureDue.examDeadlines.filter(
+    ({ daysUntilTarget }) => daysUntilTarget <= range.lastOffset,
   );
 
   return (
@@ -55,7 +65,14 @@ export function FutureDuePanel({ currentStudyDay, futureDue }: FutureDuePanelPro
           </select>
         </div>
       </div>
-      <FutureDueChart buckets={futureDue.buckets} range={range} />
+      <FutureDueChart
+        buckets={futureDue.buckets}
+        range={range}
+        renderOverlay={(plot) => (
+          <FutureDueExamDeadlineMarkers deadlines={visibleDeadlines} {...plot} />
+        )}
+      />
+      <FutureDueExamDeadlineSummary deadlines={visibleDeadlines} />
       <dl className="border-t border-border pt-3">
         <dt className="text-sm text-muted-foreground">Average daily review load</dt>
         <dd className="font-semibold tabular-nums">

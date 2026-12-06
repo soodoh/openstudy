@@ -121,11 +121,13 @@ test("Future Due delays actively buried Cards and sums only positive Review-stat
       { studyDay: "2026-07-15", overdue: 0, learning: 0, young: 1, mature: 0 },
     ],
     averageDailyReviewLoad: 1.125, // 1/4 + 1/8 + 1/2 + 1/4
+    examDeadlines: [],
   });
   expect(
     forecast(connection, alice.collectionId, { kind: "search", query: "tag:no-match" }),
   ).toEqual({
     buckets: [],
     averageDailyReviewLoad: 0,
+    examDeadlines: [],
   });
 });
