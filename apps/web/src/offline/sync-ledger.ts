@@ -137,7 +137,17 @@ function editedField(edit: SupportedPendingNoteChange): string | undefined {
       return edit.command.payload.fieldName;
     case 2: {
       const { change } = edit.command.payload;
-      return change.kind === "field" ? change.fieldName : undefined;
+      switch (change.kind) {
+        case "field":
+          return change.fieldName;
+        case "tags":
+        case "trash":
+          return undefined;
+        default: {
+          const exhaustive: never = change;
+          return exhaustive;
+        }
+      }
     }
     default: {
       const exhaustive: never = edit;

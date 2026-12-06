@@ -14,12 +14,9 @@ import { deckCommandHandlers } from "./commands/decks";
 import { filteredDeckCommandHandlers } from "./commands/filtered-decks";
 import { mediaCommandHandlers } from "./commands/media";
 import { noteTypeCommandHandlers } from "./commands/note-types";
-import { noteCommandHandlers } from "./commands/notes";
-import {
-  type CommandExecutionContext,
-  CommandExecutionError,
-  type CommandHandlerMap,
-} from "./commands/shared";
+import { noteCommands } from "./commands/notes";
+import { type CommandRegistry, registerCommandHandlers } from "./commands/registry";
+import { type CommandExecutionContext, CommandExecutionError } from "./commands/shared";
 import { studyCommandHandlers } from "./commands/study";
 import { trashCommandHandlers } from "./commands/trash";
 import { readSyncEpoch } from "./replica-epoch";
@@ -35,15 +32,15 @@ export interface ExecuteCommandOptions {
   readonly importNoteCardsOnly?: boolean;
 }
 
-const COMMAND_HANDLERS: CommandHandlerMap = {
-  ...collectionPresetCommandHandlers,
-  ...deckCommandHandlers,
-  ...filteredDeckCommandHandlers,
-  ...mediaCommandHandlers,
-  ...noteTypeCommandHandlers,
-  ...noteCommandHandlers,
-  ...studyCommandHandlers,
-  ...trashCommandHandlers,
+const COMMANDS: CommandRegistry = {
+  ...registerCommandHandlers(collectionPresetCommandHandlers, "online"),
+  ...registerCommandHandlers(deckCommandHandlers, "online"),
+  ...registerCommandHandlers(filteredDeckCommandHandlers, "online"),
+  ...registerCommandHandlers(mediaCommandHandlers, "online"),
+  ...registerCommandHandlers(noteTypeCommandHandlers, "online"),
+  ...noteCommands,
+  ...registerCommandHandlers(studyCommandHandlers, "online"),
+  ...registerCommandHandlers(trashCommandHandlers, "online"),
 };
 
 function canonicalStringify(value: unknown): string {
@@ -61,16 +58,13 @@ function canonicalStringify(value: unknown): string {
     .join(",")}}`;
 }
 
-function isOfflineNoteCommand(type: DomainCommand["type"]): boolean {
-  return type === "note.edit_field" || type === "note.offline_change";
-}
-
 function hashCommandPayload(envelope: DomainCommandEnvelope): string {
+  const { checkpoint } = COMMANDS[envelope.command.type];
   const canonical = canonicalStringify({
     schemaVersion: envelope.schemaVersion,
     command: envelope.command,
     // A saved offline operation is immutable, including its original checkpoint.
-    ...(isOfflineNoteCommand(envelope.command.type) ? { baseRevision: envelope.baseRevision } : {}),
+    ...(checkpoint !== "online" ? { baseRevision: envelope.baseRevision } : {}),
   });
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
@@ -105,7 +99,7 @@ export function lookupCollectionCommandReceipt(
 }
 
 function applyCommand(ctx: CommandExecutionContext, command: DomainCommand): string[] {
-  const handler = COMMAND_HANDLERS[command.type] as (
+  const handler = COMMANDS[command.type].handle as (
     context: CommandExecutionContext,
     payload: DomainCommand["payload"],
   ) => string[];
@@ -138,6 +132,7 @@ export function executeCollectionCommand(
 
   const now = options?.now ?? Date.now();
   const baseRevision = envelope.baseRevision ?? null;
+  const { checkpoint } = COMMANDS[envelope.command.type];
 
   const runTx = connection.sqlite.transaction((): DomainCommandResult => {
     const col = connection.db
@@ -167,7 +162,7 @@ export function executeCollectionCommand(
     }
 
     if (
-      isOfflineNoteCommand(envelope.command.type) &&
+      checkpoint !== "online" &&
       options?.offlineSyncEpoch !== readSyncEpoch(connection, col.id)
     ) {
       return {
@@ -183,11 +178,7 @@ export function executeCollectionCommand(
 
     // 2. Check optional optimistic baseRevision
     // Offline changes check field/Tag/Note preconditions in their handler instead.
-    if (
-      baseRevision !== null &&
-      baseRevision !== col.revision &&
-      envelope.command.type !== "note.offline_change"
-    ) {
+    if (baseRevision !== null && baseRevision !== col.revision && checkpoint !== "offline-merge") {
       return {
         ok: false,
         code: "STALE_BASE_REVISION",

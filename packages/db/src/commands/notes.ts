@@ -25,6 +25,7 @@ import { readReplicaHistory } from "../collection-sync";
 import { loadCollectionTagNamesByNoteId } from "../note-tag-queries";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, commandReceipts, decks, notes, noteTags, tags } from "../schema";
+import { registerCommandHandlers } from "./registry";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
@@ -179,7 +180,7 @@ function editOfflineField(
   return [id];
 }
 
-export const noteCommandHandlers: CommandHandlerMap<
+const noteCommandHandlers: CommandHandlerMap<
   | "note.create"
   | "note.update"
   | "note.edit_field"
@@ -1346,3 +1347,16 @@ export const noteCommandHandlers: CommandHandlerMap<
     return touchedIds;
   },
 };
+
+export const noteCommands = registerCommandHandlers(noteCommandHandlers, {
+  "note.create": "online",
+  "note.update": "online",
+  "note.edit_field": "offline-exact",
+  "note.offline_change": "offline-merge",
+  "note.trash": "online",
+  "note.restore": "online",
+  "note.bulk_update_tags": "online",
+  "note.bulk_trash": "online",
+  "note.bulk_change_note_type": "online",
+  "note.bulk_find_replace": "online",
+});
