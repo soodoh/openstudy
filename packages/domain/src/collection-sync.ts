@@ -13,6 +13,7 @@ export interface PendingNoteEdit {
   readonly operationId: string;
   readonly collectionId: string;
   readonly baseRevision: number;
+  readonly syncEpoch: string;
   readonly dependsOn: readonly string[];
   readonly command: NoteFieldEdit;
 }
@@ -60,6 +61,7 @@ export function isSupportedPendingNoteEdit(value: unknown): value is PendingNote
       "operationId",
       "collectionId",
       "baseRevision",
+      "syncEpoch",
       "dependsOn",
       "command",
     ])
@@ -70,6 +72,7 @@ export function isSupportedPendingNoteEdit(value: unknown): value is PendingNote
     value.version !== OFFLINE_NOTE_EDIT_VERSION ||
     !isValidEntityId(value.operationId) ||
     !isValidEntityId(value.collectionId) ||
+    !isValidEntityId(value.syncEpoch) ||
     typeof baseRevision !== "number" ||
     !Number.isSafeInteger(baseRevision) ||
     baseRevision < 0 ||

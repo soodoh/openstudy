@@ -22,8 +22,8 @@ async function pull(replica: OfflineReplicaView, receipt?: DomainCommandReceipt)
   if (syncEpoch) query.set("syncEpoch", syncEpoch);
   const response = await fetch(`${syncPath}?${query}`, requestOptions());
   if (!response.ok) return false;
-  const changes = (await response.json()) as CollectionPull;
-  if (changes.kind !== "changes" && changes.kind !== "reseed-required") return false;
+  const changes = (await response.json()) as CollectionPull | null;
+  if (!changes || typeof changes !== "object") return false;
   return commitOfflinePull(replica, changes, receipt);
 }
 
@@ -39,7 +39,8 @@ async function sync(userId?: string): Promise<void> {
   const { edit } = pending;
   if (
     !isSupportedPendingNoteEdit(edit) ||
-    edit.collectionId !== current.snapshot.cursor.collectionId
+    edit.collectionId !== current.snapshot.cursor.collectionId ||
+    edit.syncEpoch !== current.snapshot.cursor.syncEpoch
   ) {
     await holdOfflineEdit(
       current,

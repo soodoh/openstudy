@@ -77,6 +77,7 @@ test("a cold offline reload preserves the edit, and a lost committed response re
       version: 1,
       operationId: expect.any(String),
       baseRevision: initial.cursor.revision,
+      syncEpoch: initial.cursor.syncEpoch,
       dependsOn: [],
       command: {
         type: "note.edit_field",
@@ -215,47 +216,58 @@ test("a canonical pull keeps a stale edit recoverable instead of retrying it aga
   }
 });
 
-test("an edit keeps its original checkpoint when the replica advances with the editor open", async ({
-  browser,
-  httpsServer: { origin },
-  offlineAdmin,
-}) => {
-  const context = await browser.newContext({ ignoreHTTPSErrors: true });
-  try {
-    const api = context.request;
-    await signInOfflineUser(api, origin, offlineAdmin);
-    const { deckId, noteId } = await addOfflineNote(api, origin, "Open Offline Editor Deck");
-    const page = await context.newPage();
-    await page.goto(`${origin}/app/sync`);
-    await downloadOfflineCollection(page);
-    await context.setOffline(true);
-    await page.goto(`${origin}/app/decks/${deckId}`);
-    await openNote(page);
-    await page.getByRole("button", { name: "Edit Back offline" }).click();
-    const editor = page.getByRole("textbox", { name: "Back", exact: true });
-    await editor.fill("Do not silently overwrite");
-    expect(
-      (
-        await api.patch(`${origin}/api/collection/notes/${noteId}`, {
-          headers: { origin },
-          data: {
-            fields: { Front: "<b>Cold-open Note</b>", Back: "Newer canonical answer" },
-          },
-        })
-      ).status(),
-    ).toBe(200);
-    await context.setOffline(false);
-    await expect(page.getByText("Newer canonical answer", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Save on device" }).click();
-    await expect(page.getByRole("alert")).toContainText(
-      "The offline Collection changed while you were editing",
-    );
-    await expect(editor).toHaveValue("Do not silently overwrite");
-    await expect(page.getByText("Saved on device")).toHaveCount(0);
-  } finally {
-    await context.close();
-  }
-});
+for (const action of ["edited", "trashed"] as const) {
+  test(`an open edit keeps its original checkpoint when its Note is ${action} online`, async ({
+    browser,
+    httpsServer: { origin },
+    offlineAdmin,
+  }) => {
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+      const api = context.request;
+      await signInOfflineUser(api, origin, offlineAdmin);
+      const { deckId, noteId } = await addOfflineNote(
+        api,
+        origin,
+        `Open Offline Editor Deck (${action})`,
+      );
+      const page = await context.newPage();
+      await page.goto(`${origin}/app/sync`);
+      await downloadOfflineCollection(page);
+      await context.setOffline(true);
+      await page.goto(`${origin}/app/decks/${deckId}`);
+      await openNote(page);
+      await page.getByRole("button", { name: "Edit Back offline" }).click();
+      const editor = page.getByRole("textbox", { name: "Back", exact: true });
+      await editor.fill("Do not silently overwrite");
+      const noteUrl = `${origin}/api/collection/notes/${noteId}`;
+      const response =
+        action === "trashed"
+          ? await api.delete(noteUrl, { headers: { origin } })
+          : await api.patch(noteUrl, {
+              headers: { origin },
+              data: {
+                fields: { Front: "<b>Cold-open Note</b>", Back: "Newer canonical answer" },
+              },
+            });
+      expect(response.status()).toBe(200);
+      await context.setOffline(false);
+      await expect(
+        page.getByText(action === "trashed" ? "0 Notes" : "Newer canonical answer", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Save on device" }).click({ timeout: 5000 });
+      await expect(page.getByRole("alert")).toContainText(
+        "The offline Collection changed while you were editing",
+      );
+      await expect(editor).toHaveValue("Do not silently overwrite");
+      await expect(page.getByText("Saved on device")).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
+}
 
 test("sync rejects another User, unsupported commands, and an operation ID reused with different content", async ({
   browser,
@@ -279,6 +291,7 @@ test("sync rejects another User, unsupported commands, and an operation ID reuse
       operationId: "private-sync-edit",
       collectionId: cursor.collectionId,
       baseRevision: cursor.revision,
+      syncEpoch: cursor.syncEpoch,
       dependsOn: [],
       command: {
         type: "note.edit_field",
@@ -323,6 +336,8 @@ test("sync rejects another User, unsupported commands, and an operation ID reuse
     ).toBe(404);
 
     expect((await send({ ...upload, version: 2 })).status()).toBe(400);
+    expect((await send({ ...upload, syncEpoch: undefined })).status()).toBe(400);
+    expect((await send({ ...upload, syncEpoch: "previous-instance-boot" })).status()).toBe(409);
     expect((await send({ ...upload, dependsOn: ["other-operation"] })).status()).toBe(400);
     expect(
       (

@@ -1,42 +1,47 @@
 import { MAX_OFFLINE_NOTE_FIELD_LENGTH } from "@openstudy/domain";
-import { useId, useState } from "react";
-import {
-  type OfflineReplicaCheckpoint,
-  type OfflineReplicaView,
-  saveOfflineNoteField,
-} from "./replica";
+import { useEffect, useId, useRef, useState } from "react";
+import { type OfflineReplicaCheckpoint, saveOfflineNoteField } from "./replica";
 
-export function OfflineNoteFieldEditor({
-  replica,
-  noteId,
-  fieldName,
-  initialValue,
-  disabled,
-}: {
-  readonly replica: OfflineReplicaView;
+export interface OfflineNoteFieldSelection {
+  readonly openedAt: OfflineReplicaCheckpoint;
   readonly noteId: string;
+  readonly noteTitle: string;
   readonly fieldName: string;
   readonly initialValue: string;
+}
+
+export function OfflineNoteFieldEditor({
+  selection,
+  disabled,
+  onClose,
+}: {
+  readonly selection: OfflineNoteFieldSelection;
   readonly disabled: boolean;
+  readonly onClose: () => void;
 }) {
+  const { fieldName, noteId, noteTitle, openedAt } = selection;
   const inputId = useId();
-  const [openedAt, setOpenedAt] = useState<OfflineReplicaCheckpoint | null>(null);
-  const [value, setValue] = useState(initialValue);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [value, setValue] = useState(selection.initialValue);
   const [saving, setSaving] = useState(false);
   const [unsaved, setUnsaved] = useState<string | null>(null);
 
+  useEffect(() => {
+    input.current?.focus();
+  }, []);
+
   async function save() {
-    if (!openedAt || saving || disabled) return;
+    if (saving || disabled) return;
     setSaving(true);
     setUnsaved(null);
     try {
       const result = await saveOfflineNoteField(openedAt, { id: noteId, fieldName, value });
       if (result === "stale") {
         setUnsaved(
-          "The offline Collection changed while you were editing. Copy your edit before reopening the field.",
+          "The offline Collection changed while you were editing. Copy your edit before closing this editor.",
         );
       } else {
-        setOpenedAt(null);
+        onClose();
       }
     } catch {
       setUnsaved("The Note and Pending Change were not saved. Try again.");
@@ -45,34 +50,20 @@ export function OfflineNoteFieldEditor({
     }
   }
 
-  if (!openedAt)
-    return (
-      <button
-        className="text-sm underline"
-        type="button"
-        disabled={disabled}
-        onClick={() => {
-          setValue(initialValue);
-          setUnsaved(null);
-          setOpenedAt({ generation: replica.generation, cursor: replica.snapshot.cursor });
-        }}
-      >
-        Edit {fieldName} offline
-      </button>
-    );
-
   return (
     <form
-      className="space-y-2"
+      className="space-y-2 rounded-md border border-border bg-card p-3"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
       }}
     >
+      <p className="font-medium">Editing Note: {noteTitle}</p>
       <label className="block" htmlFor={inputId}>
         {fieldName}
       </label>
       <textarea
+        ref={input}
         id={inputId}
         maxLength={MAX_OFFLINE_NOTE_FIELD_LENGTH}
         value={value}
@@ -86,12 +77,7 @@ export function OfflineNoteFieldEditor({
         <button className="underline" type="submit" disabled={saving || disabled}>
           Save on device
         </button>
-        <button
-          className="underline"
-          type="button"
-          disabled={saving}
-          onClick={() => setOpenedAt(null)}
-        >
+        <button className="underline" type="button" disabled={saving} onClick={onClose}>
           Cancel
         </button>
       </div>

@@ -45,6 +45,7 @@ export function applyUserOfflineNoteEdit(
   database: OpenStudyDatabase,
   userId: string,
   input: unknown,
+  syncEpoch: string,
 ): CollectionMutationResult<null> {
   if (!isSupportedPendingNoteEdit(input)) {
     return {
@@ -57,6 +58,14 @@ export function applyUserOfflineNoteEdit(
   const access = resolveMutationCollectionId(database, userId);
   if (!access.ok) return access;
   if (input.collectionId !== access.collectionId) return { ...forbidden, code: "FORBIDDEN" };
+  if (input.syncEpoch !== syncEpoch) {
+    return {
+      ok: false,
+      status: 409,
+      code: "STALE_BASE_REVISION",
+      error: "The offline Collection checkpoint is no longer valid.",
+    };
+  }
   const result = executeCollectionCommand(
     database,
     {

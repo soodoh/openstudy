@@ -2,7 +2,7 @@ import type { Deck, DeckTreeNode } from "@openstudy/domain";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createOfflineBrowser } from "./browse";
-import { OfflineNoteFieldEditor } from "./note-field-editor";
+import { OfflineNoteFieldEditor, type OfflineNoteFieldSelection } from "./note-field-editor";
 import {
   displayOfflineSnapshot,
   type OfflineReplicaView,
@@ -44,6 +44,9 @@ function Notes({
 }) {
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(pageSize);
+  // Keep unsaved input mounted even if a pull or Search removes the underlying Note from view.
+  const [selection, setSelection] = useState<OfflineNoteFieldSelection | null>(null);
+  const editingUnavailable = Boolean(replica.sync.pending || replica.sync.needsReseed);
   const deferredQuery = useDeferredValue(query);
   const result = useMemo(
     () => browser.search(deferredQuery, deckId),
@@ -51,6 +54,13 @@ function Notes({
   );
   return (
     <section className="space-y-3">
+      {selection ? (
+        <OfflineNoteFieldEditor
+          selection={selection}
+          disabled={editingUnavailable}
+          onClose={() => setSelection(null)}
+        />
+      ) : null}
       <label className="block" htmlFor="offline-query">
         Search Notes
       </label>
@@ -81,13 +91,25 @@ function Notes({
                         <dd className="whitespace-pre-wrap">{value}</dd>
                         {replica.writesAllowed && Object.hasOwn(note.editableFields, name) ? (
                           <dd>
-                            <OfflineNoteFieldEditor
-                              replica={replica}
-                              noteId={note.id}
-                              fieldName={name}
-                              initialValue={note.editableFields[name] ?? ""}
-                              disabled={Boolean(replica.sync.pending || replica.sync.needsReseed)}
-                            />
+                            <button
+                              className="text-sm underline"
+                              type="button"
+                              disabled={editingUnavailable || selection !== null}
+                              onClick={() =>
+                                setSelection({
+                                  noteId: note.id,
+                                  noteTitle: note.title,
+                                  fieldName: name,
+                                  initialValue: note.editableFields[name] ?? "",
+                                  openedAt: {
+                                    generation: replica.generation,
+                                    cursor: replica.snapshot.cursor,
+                                  },
+                                })
+                              }
+                            >
+                              Edit {name} offline
+                            </button>
                           </dd>
                         ) : null}
                       </div>

@@ -219,6 +219,8 @@ export async function saveOfflineNoteField(
     )
       return false;
     const { snapshot } = replica;
+    const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
+    if (!syncEpoch) return false;
     const note = snapshot.notes.find(({ id, trashedAt }) => id === field.id && trashedAt === null);
     const definition = snapshot.noteTypes
       .find(({ id }) => id === note?.noteTypeId)
@@ -235,8 +237,9 @@ export async function saveOfflineNoteField(
     const edit: PendingNoteEdit = {
       version: OFFLINE_NOTE_EDIT_VERSION,
       operationId,
-      collectionId: snapshot.cursor.collectionId,
-      baseRevision: snapshot.cursor.revision,
+      collectionId,
+      baseRevision,
+      syncEpoch,
       dependsOn: [],
       command: { type: "note.edit_field", payload: field },
     };

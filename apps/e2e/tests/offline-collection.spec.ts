@@ -105,6 +105,7 @@ test("normal startup keeps offline Note editing disabled, including direct uploa
       operationId: "disabled-offline-edit",
       collectionId: cursor.collectionId,
       baseRevision: cursor.revision,
+      syncEpoch: cursor.syncEpoch,
       dependsOn: [],
       command: {
         type: "note.edit_field",

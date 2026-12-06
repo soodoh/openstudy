@@ -479,7 +479,7 @@ export function createInstanceRuntime(
           error: "Offline Note editing is not enabled.",
         };
       }
-      return applyUserOfflineNoteEdit(state.database, userId, input);
+      return applyUserOfflineNoteEdit(state.database, userId, input, state.syncEpoch);
     },
 
     getCollectionOverview(
