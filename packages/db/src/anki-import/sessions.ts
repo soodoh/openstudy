@@ -7,8 +7,9 @@ import type {
   StagedAnkiArchive,
 } from "@openstudy/anki-interop";
 import { DOMAIN_COMMAND_SCHEMA_VERSION } from "@openstudy/domain";
-import { and, eq, lte, sql } from "drizzle-orm";
+import { and, eq, lte } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
+import { advanceCollectionWithoutReplicaDelta } from "../collection-sync";
 import { executeCollectionCommand } from "../commands";
 import { computeStudyDay } from "../deck-counts";
 import {
@@ -335,11 +336,7 @@ export function confirmAnkiImport(
             plan.reviews.length > 0 ||
             plan.detachedImportCardIdentities?.length)
         ) {
-          connection.db
-            .update(collections)
-            .set({ revision: sql`${collections.revision} + 1`, updatedAt: now })
-            .where(eq(collections.id, collectionId))
-            .run();
+          advanceCollectionWithoutReplicaDelta(connection, collectionId, now);
         }
         removeStagedAnkiMedia(mediaDir, session.id);
         connection.db.delete(ankiImportSessions).where(scope).run();

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import {
   listCardsSync,
   resolveCardTemplateName,
-  sanitizeNoteFieldHtml,
   sanitizeNoteFields,
 } from "@openstudy/card-runtime";
 import {
@@ -70,15 +69,17 @@ function syncNoteTags(
     .where(and(eq(noteTags.collectionId, collectionId), eq(noteTags.noteId, noteId)))
     .run();
 
-  return normalized.map((tagName) => {
-    const tagId = upsertCollectionTag(ctx, tagName);
+  const createdTagIds: string[] = [];
+  for (const tagName of normalized) {
+    const { id: tagId, created } = upsertCollectionTag(ctx, tagName);
     connection.db
       .insert(noteTags)
       .values({ collectionId, noteId, tagId })
       .onConflictDoNothing()
       .run();
-    return tagId;
-  });
+    if (created) createdTagIds.push(tagId);
+  }
+  return createdTagIds;
 }
 
 export const noteCommandHandlers: CommandHandlerMap<
@@ -236,7 +237,7 @@ export const noteCommandHandlers: CommandHandlerMap<
       throw new CommandExecutionError("ENTITY_NOT_FOUND", `Note "${id}" not found.`);
     }
 
-    const touchedIds = [id];
+    const touchedCardIds: string[] = [];
     const updates: {
       fieldsJson?: string;
       sortFieldNormalized?: string;
@@ -340,7 +341,7 @@ export const noteCommandHandlers: CommandHandlerMap<
             .set({ trashedAt: now, trashReason: "orphan", updatedAt: now })
             .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, orphanIds)))
             .run();
-          touchedIds.push(...orphanIds);
+          touchedCardIds.push(...orphanIds);
         }
 
         // 3. Seamlessly reactivate previously Orphaned Cards whose generationKey has returned
@@ -374,7 +375,7 @@ export const noteCommandHandlers: CommandHandlerMap<
               })
               .where(and(eq(cards.collectionId, collectionId), eq(cards.id, card.id)))
               .run();
-            touchedIds.push(card.id);
+            touchedCardIds.push(card.id);
           }
 
           // 4. Create newly generated Cards for generationKeys that have never existed on this Note
@@ -435,7 +436,7 @@ export const noteCommandHandlers: CommandHandlerMap<
                   updatedAt: now,
                 })
                 .run();
-              touchedIds.push(newCardId);
+              touchedCardIds.push(newCardId);
             }
           }
         }
@@ -455,8 +456,8 @@ export const noteCommandHandlers: CommandHandlerMap<
     }
 
     const tagIds = rawTags === undefined ? [] : syncNoteTags(ctx, id, rawTags);
-    ctx.recordReplicaChanges({ noteIds: [id], cardIds: touchedIds.slice(1), tagIds });
-    return touchedIds;
+    ctx.recordReplicaChanges({ noteIds: [id], cardIds: touchedCardIds, tagIds });
+    return [id, ...touchedCardIds];
   },
 
   "note.edit_field"(
@@ -483,10 +484,8 @@ export const noteCommandHandlers: CommandHandlerMap<
         "This Note field cannot be edited offline.",
       );
     }
-    const nextFields = {
-      ...fields,
-      [fieldName]: field.kind === "rich_text" ? sanitizeNoteFieldHtml(value) : value,
-    };
+    const editedField = sanitizeNoteFields(noteType, { [fieldName]: value });
+    const nextFields = { ...fields, ...editedField };
     const before = new Set(
       listCardsSync(noteType, { fields }).map(({ generationKey }) => generationKey),
     );
@@ -639,7 +638,7 @@ export const noteCommandHandlers: CommandHandlerMap<
     const removeKeys = normalizeTagList(removeTags).map((tag) => canonicalizeTagKey(tag));
 
     // Resolve Tag IDs to add
-    const addTagIds = normalizedToAdd.map((tagName) => upsertCollectionTag(ctx, tagName));
+    const addTagIds = normalizedToAdd.map((tagName) => upsertCollectionTag(ctx, tagName).id);
 
     // Resolve Tag IDs to remove (case-insensitive via nameNormalized)
     const removeTagIds =

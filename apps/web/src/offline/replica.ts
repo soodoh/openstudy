@@ -5,6 +5,7 @@ import {
   type CollectionSnapshot,
   type DomainCommandReceipt,
   isOfflineEditableField,
+  isValidNoteFieldEditPayload,
   OFFLINE_NOTE_EDIT_HEADER,
   OFFLINE_NOTE_EDIT_VERSION,
   type PendingNoteEdit,
@@ -210,7 +211,13 @@ export async function saveOfflineNoteField(
 ): Promise<"saved" | "stale"> {
   const saved = await accessReadyReplica("readwrite", (store, replica) => {
     if (!matchesCheckpoint(replica, expected)) return "stale";
-    if (!replica.writesAllowed || replica.sync.pending || replica.sync.needsReseed) return false;
+    if (
+      !replica.writesAllowed ||
+      replica.sync.pending ||
+      replica.sync.needsReseed ||
+      !isValidNoteFieldEditPayload(field)
+    )
+      return false;
     const { snapshot } = replica;
     const note = snapshot.notes.find(({ id, trashedAt }) => id === field.id && trashedAt === null);
     const definition = snapshot.noteTypes
@@ -268,9 +275,16 @@ export async function commitOfflinePull(
       replica.sync.needsReseed
     )
       return "ignored";
-    if (pull.kind === "reseed-required") {
-      store.put({ ...replica.sync, needsReseed: true } satisfies OfflineSyncLedger, syncKey);
-      return "reseed-required";
+    switch (pull.kind) {
+      case "reseed-required":
+        store.put({ ...replica.sync, needsReseed: true } satisfies OfflineSyncLedger, syncKey);
+        return "reseed-required";
+      case "changes":
+        break;
+      default: {
+        const exhaustive: never = pull;
+        return exhaustive;
+      }
     }
     const { cursor, notes, cards, tags, updatedAt } = pull;
     const { snapshot } = replica;

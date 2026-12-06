@@ -124,7 +124,7 @@ export function schedulingColumns(scheduling: SchedulingState) {
 export function upsertCollectionTag(
   ctx: CommandExecutionContext,
   normalizedTagName: string,
-): string {
+): { readonly id: string; readonly created: boolean } {
   const { connection, collectionId, now } = ctx;
   const nameNormalized = normalizedTagName.toLowerCase();
   const existing = connection.db
@@ -133,7 +133,7 @@ export function upsertCollectionTag(
     .where(and(eq(tags.collectionId, collectionId), eq(tags.nameNormalized, nameNormalized)))
     .get();
   if (existing) {
-    return existing.id;
+    return { id: existing.id, created: false };
   }
   const tagId = randomUUID();
   connection.db
@@ -147,7 +147,7 @@ export function upsertCollectionTag(
       updatedAt: now,
     })
     .run();
-  return tagId;
+  return { id: tagId, created: true };
 }
 
 export function resolveSortFieldNormalized(

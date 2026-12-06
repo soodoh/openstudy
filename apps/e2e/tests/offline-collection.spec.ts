@@ -147,7 +147,7 @@ test("pulls canonical online Note updates and permanent deletions from a snapsho
       headers,
       data: {
         fields: { Front: "<b>Cold-open Note</b>", Back: "Edited on the Instance" },
-        tags: ["offline::edited"],
+        tags: ["offline::edited", "offline::example"],
       },
     });
     expect(edit.status()).toBe(200);
@@ -172,7 +172,11 @@ test("pulls canonical online Note updates and permanent deletions from a snapsho
       cursor: { ...cursor, revision: cursor.revision + 1 },
       notes: {
         upserts: [
-          { id: noteId, fields: { Back: "Edited on the Instance" }, tags: ["offline::edited"] },
+          {
+            id: noteId,
+            fields: { Back: "Edited on the Instance" },
+            tags: ["offline::edited", "offline::example"],
+          },
         ],
         deletedIds: [],
       },

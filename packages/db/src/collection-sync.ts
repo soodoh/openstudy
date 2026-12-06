@@ -1,8 +1,8 @@
 import type { CollectionCursor, CollectionPull, ReplicaRows } from "@openstudy/domain";
-import { and, asc, eq, gt, inArray } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { loadCollectionTagNamesByNoteId } from "./note-tag-queries";
-import { mapCardRow, mapNoteRow } from "./row-mappers";
+import { mapCardRow, mapNoteRow, parseJsonSafe } from "./row-mappers";
 import { cards, collections, commandReceipts, notes, tags } from "./schema";
 
 export interface ReplicaChangeIds {
@@ -14,6 +14,23 @@ export interface ReplicaChangeIds {
 const maxRevisions = 500;
 const maxChangedRows = 2000;
 const reseed = { kind: "reseed-required" } as const;
+
+/** Record a gap in the receipt stream inside the transaction performing the untracked write. */
+export function advanceCollectionWithoutReplicaDelta(
+  connection: OpenStudyDatabase,
+  collectionId: string,
+  now: number,
+): void {
+  connection.db
+    .update(collections)
+    .set({ revision: sql`${collections.revision} + 1`, updatedAt: now })
+    .where(eq(collections.id, collectionId))
+    .run();
+}
+
+function isIdList(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((id) => typeof id === "string");
+}
 
 function replicaRows<T extends { readonly id: string }>(
   changedIds: readonly string[],
@@ -60,8 +77,10 @@ export function pullCollectionChanges(
     const cardIds = new Set<string>();
     const tagIds = new Set<string>();
     for (const [index, change] of changes.entries()) {
-      if (change.revision !== revision + index + 1 || change.json === null) return reseed;
-      const ids = JSON.parse(change.json) as ReplicaChangeIds;
+      if (change.revision !== revision + index + 1) return reseed;
+      const ids = parseJsonSafe<Partial<ReplicaChangeIds> | null>(change.json, null);
+      if (!ids || !isIdList(ids.noteIds) || !isIdList(ids.cardIds) || !isIdList(ids.tagIds))
+        return reseed;
       for (const id of ids.noteIds) noteIds.add(id);
       for (const id of ids.cardIds) cardIds.add(id);
       for (const id of ids.tagIds) tagIds.add(id);

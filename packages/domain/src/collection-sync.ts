@@ -3,6 +3,7 @@ import type { DomainCommand } from "./commands";
 import type { Card, Note, NoteFieldKind, Tag } from "./models";
 import { isValidEntityId } from "./validation/primitives";
 
+export const MAX_OFFLINE_NOTE_FIELD_LENGTH = 65_536;
 export const OFFLINE_NOTE_EDIT_VERSION = 1;
 export const OFFLINE_NOTE_EDIT_HEADER = "x-openstudy-offline-note-edits";
 export type NoteFieldEdit = Extract<DomainCommand, { type: "note.edit_field" }>;
@@ -16,8 +17,15 @@ export interface PendingNoteEdit {
   readonly command: NoteFieldEdit;
 }
 
+const offlineEditableFields = {
+  rich_text: true,
+  plain_text: true,
+  cloze_text: false,
+  image_occlusion: false,
+} satisfies Record<NoteFieldKind, boolean>;
+
 export function isOfflineEditableField(kind: NoteFieldKind): boolean {
-  return kind === "rich_text" || kind === "plain_text";
+  return offlineEditableFields[kind];
 }
 
 function hasKeys<K extends string>(
@@ -30,6 +38,17 @@ function hasKeys<K extends string>(
     !Array.isArray(value) &&
     Object.keys(value).length === keys.length &&
     keys.every((key) => Object.hasOwn(value, key))
+  );
+}
+
+export function isValidNoteFieldEditPayload(value: unknown): value is NoteFieldEdit["payload"] {
+  return (
+    hasKeys(value, ["id", "fieldName", "value"]) &&
+    isValidEntityId(value.id) &&
+    typeof value.fieldName === "string" &&
+    value.fieldName.length > 0 &&
+    typeof value.value === "string" &&
+    value.value.length <= MAX_OFFLINE_NOTE_FIELD_LENGTH
   );
 }
 
@@ -60,14 +79,7 @@ export function isSupportedPendingNoteEdit(value: unknown): value is PendingNote
     command.type !== "note.edit_field"
   )
     return false;
-  const { payload } = command;
-  return (
-    hasKeys(payload, ["id", "fieldName", "value"]) &&
-    isValidEntityId(payload.id) &&
-    typeof payload.fieldName === "string" &&
-    payload.fieldName.length > 0 &&
-    typeof payload.value === "string"
-  );
+  return isValidNoteFieldEditPayload(command.payload);
 }
 
 export type CollectionCursor = CollectionSnapshot["cursor"];

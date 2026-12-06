@@ -4,6 +4,8 @@ export {
   type CollectionPull,
   isOfflineEditableField,
   isSupportedPendingNoteEdit,
+  isValidNoteFieldEditPayload,
+  MAX_OFFLINE_NOTE_FIELD_LENGTH,
   OFFLINE_NOTE_EDIT_HEADER,
   OFFLINE_NOTE_EDIT_VERSION,
   type PendingNoteEdit,

@@ -1,3 +1,4 @@
+import { MAX_OFFLINE_NOTE_FIELD_LENGTH } from "@openstudy/domain";
 import { useId, useState } from "react";
 import {
   type OfflineReplicaCheckpoint,
@@ -73,7 +74,7 @@ export function OfflineNoteFieldEditor({
       </label>
       <textarea
         id={inputId}
-        maxLength={65_536}
+        maxLength={MAX_OFFLINE_NOTE_FIELD_LENGTH}
         value={value}
         onChange={(event) => setValue(event.currentTarget.value)}
         className="block w-full rounded-md border border-border px-3 py-2"

@@ -1,3 +1,4 @@
+import { isValidNoteFieldEditPayload, MAX_OFFLINE_NOTE_FIELD_LENGTH } from "../collection-sync";
 import { compileFindReplacePattern } from "../find-replace";
 import { normalizeTag } from "../hierarchy";
 import {
@@ -171,17 +172,10 @@ export const noteCommandValidators: CommandValidatorMap<
   },
 
   "note.edit_field"(payload, issues) {
-    if (
-      !isValidEntityId(payload?.id) ||
-      typeof payload?.fieldName !== "string" ||
-      !payload.fieldName ||
-      typeof payload.value !== "string" ||
-      payload.value.length > 65_536
-    ) {
+    if (!isValidNoteFieldEditPayload(payload)) {
       issues.push({
         path: "command.payload",
-        message:
-          "A Note ID, field name, and field value are required (value up to 65,536 characters).",
+        message: `A Note ID, field name, and field value are required (value up to ${MAX_OFFLINE_NOTE_FIELD_LENGTH} characters).`,
       });
     }
   },

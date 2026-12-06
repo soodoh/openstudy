@@ -631,7 +631,7 @@ export const studyCommandHandlers: CommandHandlerMap<
 
     // 4. Optionally attach idempotent `leech` Tag to the Card's Note
     if (addLeechTagToNote) {
-      const leechTagId = upsertCollectionTag(ctx, "leech");
+      const { id: leechTagId } = upsertCollectionTag(ctx, "leech");
       connection.db
         .insert(noteTags)
         .values({

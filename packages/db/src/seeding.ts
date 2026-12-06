@@ -16,8 +16,9 @@ import {
   type SeededBuiltInNoteTypeKind,
   type StandardBuiltInNoteTypeKind,
 } from "@openstudy/domain";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
+import { advanceCollectionWithoutReplicaDelta } from "./collection-sync";
 import { mapCollectionRow, parseJsonSafe } from "./row-mappers";
 import { cardTemplates, collections, deckPresets, decks, noteTypes } from "./schema";
 
@@ -299,11 +300,7 @@ export function ensureUserCollectionSeeded(
 
     if (seeded && !isNewCollection) {
       // Repairing seed data has no exact command delta. Make existing checkpoints require reseed.
-      connection.db
-        .update(collections)
-        .set({ revision: sql`${collections.revision} + 1`, updatedAt: now })
-        .where(eq(collections.id, collectionId))
-        .run();
+      advanceCollectionWithoutReplicaDelta(connection, collectionId, now);
     }
 
     const standardNoteTypeIds: Record<StandardBuiltInNoteTypeKind, string> = {
