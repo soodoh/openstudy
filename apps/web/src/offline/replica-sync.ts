@@ -47,12 +47,19 @@ function uploadPayload(
   const requires = dependencyReceipts(ledger, pending);
   if (!requires) return null;
   // Verified dependency receipts determine the same immutable payload for upload and recovery.
-  return edit.version === 2
-    ? {
+  switch (edit.version) {
+    case 1:
+      return edit;
+    case 2:
+      return {
         ...edit,
         command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
-      }
-    : edit;
+      };
+    default: {
+      const exhaustive: never = edit;
+      return exhaustive;
+    }
+  }
 }
 
 function post(path: string, body: object): Promise<Response> {

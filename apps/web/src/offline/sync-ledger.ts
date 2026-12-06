@@ -131,6 +131,21 @@ export function recordVerified(
   return { ...ledger, pending, verified };
 }
 
+function editedField(edit: SupportedPendingNoteChange): string | undefined {
+  switch (edit.version) {
+    case 1:
+      return edit.command.payload.fieldName;
+    case 2: {
+      const { change } = edit.command.payload;
+      return change.kind === "field" ? change.fieldName : undefined;
+    }
+    default: {
+      const exhaustive: never = edit;
+      return exhaustive;
+    }
+  }
+}
+
 /** Preserve the ledger; only matching receipts and provable replay survive the new checkpoint. */
 export function revalidateReseed(
   ledger: OfflineSyncLedger,
@@ -157,12 +172,12 @@ export function revalidateReseed(
       message = "This Pending Change cannot be replayed by this version of OpenStudy.";
     } else {
       const note = notes.get(edit.command.payload.id);
-      const change = edit.version === 1 ? edit.command.payload : edit.command.payload.change;
+      const fieldName = editedField(edit);
       if (!note || note.trashedAt !== null) {
         message = "This Note is no longer available. Your Pending Change remains on this device.";
       } else if (
-        "fieldName" in change &&
-        editableNoteField(snapshot, note, change.fieldName) === undefined
+        fieldName !== undefined &&
+        editableNoteField(snapshot, note, fieldName) === undefined
       ) {
         message = "This Note field is no longer compatible with your Pending Change.";
       } else if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {

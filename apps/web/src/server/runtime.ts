@@ -264,7 +264,6 @@ export function createInstanceRuntime(
           authService,
           cleanupScheduler,
           offlineNoteEdits: options?.offlineNoteEdits === true,
-          // Until #86 supplies durable history identity, reject checkpoints from an earlier boot.
         };
 
         return { config, migrationsApplied };

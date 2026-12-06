@@ -9,6 +9,25 @@ import { readReplicaHistory } from "./collection-sync";
 import { lookupCollectionCommandReceipt } from "./commands";
 import { sharesInstanceHistory } from "./replica-epoch";
 
+function canReplay(
+  edit: SupportedPendingNoteChange,
+  revision: number,
+  hasCompleteHistory: (baseRevision: number) => boolean,
+): boolean {
+  switch (edit.version) {
+    case 1:
+      return edit.baseRevision === revision;
+    case 2:
+      return edit.command.payload.resolution
+        ? edit.baseRevision === revision
+        : hasCompleteHistory(edit.baseRevision);
+    default: {
+      const exhaustive: never = edit;
+      return exhaustive;
+    }
+  }
+}
+
 /** Read-only: assess immutable uploads against the same checkpoint as the fresh snapshot. */
 export function readCollectionReseed(
   connection: OpenStudyDatabase,
@@ -24,6 +43,15 @@ export function readCollectionReseed(
     const verified = [];
     const replayable: string[] = [];
     const continuous = new Map<number, boolean>();
+    function hasCompleteHistory(baseRevision: number): boolean {
+      // A missing receipt proves nothing when part of the operation's history is missing.
+      let complete = continuous.get(baseRevision);
+      if (complete === undefined) {
+        complete = readReplicaHistory(connection, collectionId, baseRevision, revision) !== null;
+        continuous.set(baseRevision, complete);
+      }
+      return complete;
+    }
     for (const edit of pending) {
       if (edit.collectionId !== collectionId || !sharesInstanceHistory(edit.syncEpoch, epoch))
         continue;
@@ -36,19 +64,8 @@ export function readCollectionReseed(
         if (existing.ok) verified.push(existing.receipt);
         continue;
       }
-      if (edit.syncEpoch !== epoch) continue;
-      const { baseRevision } = edit;
-      if (edit.version === 1 || edit.command.payload.resolution) {
-        if (baseRevision === revision) replayable.push(edit.operationId);
-        continue;
-      }
-      // A missing receipt proves nothing when part of the operation's history is missing.
-      let complete = continuous.get(baseRevision);
-      if (complete === undefined) {
-        complete = readReplicaHistory(connection, collectionId, baseRevision, revision) !== null;
-        continuous.set(baseRevision, complete);
-      }
-      if (complete) replayable.push(edit.operationId);
+      if (edit.syncEpoch === epoch && canReplay(edit, revision, hasCompleteHistory))
+        replayable.push(edit.operationId);
     }
     return {
       snapshot,

@@ -76,10 +76,30 @@ function AttemptedChange({ edit }: { readonly edit: SupportedPendingNoteChange }
 }
 
 function hasProposedMerge({ edit, original }: OfflinePendingChange): boolean {
-  if (!isSupportedPendingNoteChange(edit) || edit.version !== 2 || !original) return false;
+  if (
+    !isSupportedPendingNoteChange(edit) ||
+    edit.version !== 2 ||
+    !isSupportedPendingNoteChange(original) ||
+    original.version !== 2
+  )
+    return false;
   const before = original.command.payload.change;
   const after = edit.command.payload.change;
   return before.kind === "field" && after.kind === "field" && before.value !== after.value;
+}
+
+function PendingChangeAttempt({ entry }: { readonly entry: OfflinePendingChange }) {
+  return (
+    <>
+      <AttemptedChange edit={entry.original ?? entry.edit} />
+      {hasProposedMerge(entry) ? (
+        <>
+          <h5 className="font-medium">Proposed merged edit</h5>
+          <AttemptedChange edit={entry.edit} />
+        </>
+      ) : null}
+    </>
+  );
 }
 
 function InstanceValue({
@@ -270,13 +290,7 @@ export function OfflineSyncLedger({
                     {entry.problem?.message}
                   </p>
                   <h5 className="font-medium">Your change</h5>
-                  <AttemptedChange edit={entry.original ?? entry.edit} />
-                  {hasProposedMerge(entry) ? (
-                    <>
-                      <h5 className="font-medium">Proposed merged edit</h5>
-                      <AttemptedChange edit={entry.edit} />
-                    </>
-                  ) : null}
+                  <PendingChangeAttempt entry={entry} />
                   <h5 className="font-medium">On the Instance</h5>
                   {current ? (
                     <InstanceValue entry={entry} note={note} />
@@ -327,13 +341,7 @@ export function OfflineSyncLedger({
                           ? "Waiting for a required Pending Change to be verified."
                           : "Queued on device.")}
                   </p>
-                  <AttemptedChange edit={entry.original ?? entry.edit} />
-                  {hasProposedMerge(entry) ? (
-                    <>
-                      <h5 className="font-medium">Proposed merged edit</h5>
-                      <AttemptedChange edit={entry.edit} />
-                    </>
-                  ) : null}
+                  <PendingChangeAttempt entry={entry} />
                   {entry.problem || blocked ? (
                     <ChangeActions
                       replica={replica}
