@@ -397,7 +397,10 @@ test("revocation seals each User's queue across tabs, reloads and late grant res
     await setDisabled(firstId, false);
     await signInOfflineUser(context.request, origin, first);
     await page.goto(`${origin}/app/sync`);
-    await expect(page.getByText("Verified on Instance", { exact: true })).toBeVisible();
+    const verifiedEdit = page
+      .getByRole("region", { name: "Verified on Instance" })
+      .getByText("Edit Back", { exact: true });
+    await expect(verifiedEdit).toBeVisible();
     let snapshot = await (await context.request.get(`${origin}${snapshotPath}`)).json();
     expect(snapshot.notes).toEqual([
       expect.objectContaining({
@@ -408,7 +411,7 @@ test("revocation seals each User's queue across tabs, reloads and late grant res
     await setDisabled(secondId, false);
     await signInOfflineUser(context.request, origin, second);
     await page.reload();
-    await expect(page.getByText("Verified on Instance", { exact: true })).toBeVisible();
+    await expect(verifiedEdit).toBeVisible();
     snapshot = await (await context.request.get(`${origin}${snapshotPath}`)).json();
     expect(snapshot.notes).toEqual([
       expect.objectContaining({

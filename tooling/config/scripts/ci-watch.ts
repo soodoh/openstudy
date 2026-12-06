@@ -128,7 +128,7 @@ async function printFlakyTests(annRepo: string, jobs: readonly JobStatus[]) {
         .flat()
         .filter(
           (annotation) =>
-            annotation.annotation_level === "notice" && /^\s*\d+ flaky\b/.test(annotation.message),
+            annotation.annotation_level === "notice" && /^\s*\d+ flaky\b/m.test(annotation.message),
         )
         .map((annotation) => annotation.message.trim());
     }),
