@@ -663,7 +663,8 @@ const noteCommandHandlers: CommandHandlerMap<
           noteIds: [id],
           cardIds: [],
           tagIds,
-          noteEdits: tagKeys.length ? [{ id, fields: [], tagKeys }] : [],
+          // Record intent even for a convergent no-op; only real membership transitions are writers.
+          noteEdits: [{ id, fields: [], tagKeys, tagsOnly: true }],
         });
         return [id];
       }

@@ -11,6 +11,7 @@ interface NoteReplicaEdit {
   readonly fields: readonly string[];
   readonly tagKeys: readonly string[];
   readonly noteTypeChanged?: boolean;
+  readonly tagsOnly?: boolean;
 }
 
 export interface ReplicaChangeIds {
@@ -49,7 +50,8 @@ function isNoteReplicaEdit(edit: unknown): edit is NoteReplicaEdit {
     typeof value.id === "string" &&
     isIdList(value.fields) &&
     isIdList(value.tagKeys) &&
-    (value.noteTypeChanged === undefined || typeof value.noteTypeChanged === "boolean")
+    (value.noteTypeChanged === undefined || typeof value.noteTypeChanged === "boolean") &&
+    (value.tagsOnly === undefined || typeof value.tagsOnly === "boolean")
   );
 }
 

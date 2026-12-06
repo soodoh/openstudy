@@ -142,7 +142,9 @@ function isIndependentTagChange(change: ReplicaHistoryChange, noteId: string): b
   if (change.commandType === "note.bulk_update_tags") return true;
   if (change.cardIds.length) return false;
   const edit = change.noteEdits?.find(({ id }) => id === noteId);
-  return Boolean(edit && !edit.noteTypeChanged && !edit.fields.length && edit.tagKeys.length);
+  return Boolean(
+    edit && !edit.noteTypeChanged && !edit.fields.length && (edit.tagsOnly || edit.tagKeys.length),
+  );
 }
 
 /** Apply the existing online commands, rejecting the whole transaction if their impact differs. */
