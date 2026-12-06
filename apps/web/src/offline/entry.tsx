@@ -42,6 +42,7 @@ import {
   SessionExpiryNotice,
 } from "./sync-status";
 import { type DeckMediaView, useDeckMedia } from "./use-deck-media";
+import { type DeckMediaActions, useDeckMediaActions } from "./use-deck-media-actions";
 import { useOfflineReplica } from "./use-offline-replica";
 import { useOfflineIdentity, useOfflineSession } from "./use-offline-session";
 import "../styles/app.css";
@@ -345,9 +346,11 @@ function OfflineHeading({ title }: { readonly title: string }) {
 function OfflineRoutes({
   replica,
   session,
+  mediaActions,
 }: {
   readonly replica: OfflineReplicaView;
   readonly session?: OfflineSessionStatus;
+  readonly mediaActions: DeckMediaActions;
 }) {
   const snapshot = useMemo(() => displayOfflineSnapshot(replica), [replica]);
   const browser = useMemo(() => createOfflineBrowser(snapshot), [snapshot]);
@@ -535,6 +538,7 @@ function OfflineRoutes({
               replica={replica}
               media={media}
               online={permitsOfflineSync(connected, session)}
+              actions={mediaActions}
             />
           ) : null}
           <OfflineSyncLedger replica={replica} online={permitsOfflineSync(connected, session)} />
@@ -604,11 +608,15 @@ function OfflineApp() {
   const identity = useOfflineIdentity();
   const currentIdentity = owner && identity?.userId === owner ? identity : undefined;
   const session = useOfflineSession(currentIdentity);
-  if (currentIdentity?.locked) return <OfflineAccessLocked grant={currentIdentity.grant} />;
   const visibleReplica =
-    replica && replica.grant === currentIdentity?.grant && !currentIdentity.signedOut
+    replica &&
+    replica.grant === currentIdentity?.grant &&
+    !currentIdentity.signedOut &&
+    !currentIdentity.locked
       ? replica
       : null;
+  const mediaActions = useDeckMediaActions(visibleReplica);
+  if (currentIdentity?.locked) return <OfflineAccessLocked grant={currentIdentity.grant} />;
 
   return (
     <main className="mx-auto max-w-3xl space-y-4 px-4 py-8">
@@ -616,7 +624,12 @@ function OfflineApp() {
       {replica === undefined ? (
         <p role="status">Opening offline Collection…</p>
       ) : visibleReplica ? (
-        <OfflineRoutes key={visibleReplica.generation} replica={visibleReplica} session={session} />
+        <OfflineRoutes
+          key={visibleReplica.generation}
+          replica={visibleReplica}
+          session={session}
+          mediaActions={mediaActions}
+        />
       ) : (
         <>
           <h1 className="text-2xl font-semibold">Collection unavailable offline</h1>

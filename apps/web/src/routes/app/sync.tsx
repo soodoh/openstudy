@@ -10,6 +10,7 @@ import { OfflineSetupError } from "../../offline/setup-error";
 import { isOfflineShellReady } from "../../offline/shell-client";
 import { OfflineSyncLedger, SessionExpiryNotice } from "../../offline/sync-status";
 import { useDeckMedia } from "../../offline/use-deck-media";
+import { useDeckMediaActions } from "../../offline/use-deck-media-actions";
 import { OfflineReplicaContext } from "../../offline/use-offline-replica";
 import { OfflineSessionContext, useConnection } from "../../offline/use-offline-session";
 
@@ -20,6 +21,7 @@ function SyncHub() {
   const userId = session.user.id;
   const replica = useContext(OfflineReplicaContext);
   const media = useDeckMedia(replica);
+  const mediaActions = useDeckMediaActions(replica);
   const sessionStatus = useContext(OfflineSessionContext);
   const canSync = permitsOfflineSync(useConnection(), sessionStatus);
   const [shell, setShell] = useState(false);
@@ -147,7 +149,13 @@ function SyncHub() {
         )}
       </section>
       {replica && media ? (
-        <DeckMediaPanel key={replica.grant} replica={replica} media={media} online={canSync} />
+        <DeckMediaPanel
+          key={replica.replicaId}
+          replica={replica}
+          media={media}
+          online={canSync}
+          actions={mediaActions}
+        />
       ) : null}
       {replica ? <OfflineSyncLedger replica={replica} online={canSync} /> : null}
     </section>

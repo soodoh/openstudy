@@ -171,55 +171,65 @@ test("resumes interrupted and budget-paused preparation without redownloading sh
   await expect(page.getByText("Saved after quota reclaim").first()).toBeVisible();
 });
 
-test("preparation refreshes a replica and replaces stale bytes when the Instance reuses an asset ID", async ({
-  context,
-  httpsServer: { origin },
-  offlineAdmin,
-}) => {
-  const api = context.request;
-  await signInOfflineUser(api, origin, offlineAdmin);
-  const { noteId } = await addOfflineNote(api, origin, "Updated audio");
-  const original = await uploadAudio(api, origin, 700);
-  const editFront = (front: string) =>
-    api.patch(`${origin}/api/collection/notes/${noteId}`, {
-      headers: { origin },
-      data: { fields: { Front: front, Back: "Media" } },
+for (const offlineShell of [false, true]) {
+  test(`preparation keeps running through media refresh in the ${offlineShell ? "offline shell" : "online route"}`, async ({
+    context,
+    httpsServer: { origin },
+    offlineAdmin,
+  }) => {
+    const api = context.request;
+    await signInOfflineUser(api, origin, offlineAdmin);
+    const deckName = offlineShell ? "Updated shell audio" : "Updated audio";
+    const { noteId } = await addOfflineNote(api, origin, deckName);
+    const original = await uploadAudio(api, origin, 700);
+    const editFront = (front: string) =>
+      api.patch(`${origin}/api/collection/notes/${noteId}`, {
+        headers: { origin },
+        data: { fields: { Front: front, Back: "Media" } },
+      });
+    const front = `Tone [sound:${original.uri}]`;
+    expect((await editFront(front)).ok()).toBe(true);
+    const page = await context.newPage();
+    await page.goto(`${origin}/app/sync`);
+    await downloadOfflineCollection(page);
+    if (offlineShell) await page.goto(`${origin}/app/sync?offline=1`);
+    const deck = page.getByRole("region", { name: deckName, exact: true });
+    const gauge = page.getByRole("meter", { name: "Downloaded Media Budget" });
+    await deck.getByRole("button", { name: "Prepare Deck" }).click();
+    await expect(gauge).toHaveAttribute("value", String(original.mediaAsset.byteSize));
+    await expect(deck.getByRole("button", { name: "Refresh preparation" })).toBeEnabled();
+
+    expect((await editFront("No current media")).ok()).toBe(true);
+    const path = `/api/media/${original.mediaAsset.id}`;
+    expect((await api.delete(`${origin}${path}`, { headers: { origin } })).ok()).toBe(true);
+    const replacement = await uploadAudio(api, origin, 800, {
+      id: original.mediaAsset.id,
+      durationMs: 500,
     });
-  const front = `Tone [sound:${original.uri}]`;
-  expect((await editFront(front)).ok()).toBe(true);
-  const page = await context.newPage();
-  await page.goto(`${origin}/app/sync`);
-  await downloadOfflineCollection(page);
-  const deck = page.getByRole("region", { name: "Updated audio", exact: true });
-  const gauge = page.getByRole("meter", { name: "Downloaded Media Budget" });
-  await deck.getByRole("button", { name: "Prepare Deck" }).click();
-  await expect(gauge).toHaveAttribute("value", String(original.mediaAsset.byteSize));
-  await expect(deck.getByRole("button", { name: "Refresh preparation" })).toBeEnabled();
+    expect(replacement.uri).toBe(original.uri);
+    expect((await editFront(front)).ok()).toBe(true);
 
-  expect((await editFront("No current media")).ok()).toBe(true);
-  const path = `/api/media/${original.mediaAsset.id}`;
-  expect((await api.delete(`${origin}${path}`, { headers: { origin } })).ok()).toBe(true);
-  const replacement = await uploadAudio(api, origin, 800, {
-    id: original.mediaAsset.id,
-    durationMs: 500,
+    await using transfer = await holdNextOfflineRequest(
+      page,
+      path,
+      (request) => request.method() === "GET",
+      "replacement download",
+    );
+    await deck.getByRole("button", { name: "Refresh preparation" }).click();
+    await expect(gauge).toHaveAttribute("value", "0");
+    await expect(deck.getByText("0/1 Media Assets available")).toBeVisible();
+    await transfer.waitForRequest();
+    try {
+      await expect(deck.getByText("Preparing Deck…")).toBeVisible();
+      await expect(deck.getByRole("button", { name: "Resume preparation" })).toBeDisabled();
+    } finally {
+      transfer.release();
+    }
+    await expect(gauge).toHaveAttribute("value", String(replacement.mediaAsset.byteSize));
+    await expect(deck.getByText("1/1 Media Assets available")).toBeVisible();
+    await expect(deck.getByRole("button", { name: "Refresh preparation" })).toBeEnabled();
   });
-  expect(replacement.uri).toBe(original.uri);
-  expect((await editFront(front)).ok()).toBe(true);
-
-  await using transfer = await holdNextOfflineRequest(
-    page,
-    path,
-    (request) => request.method() === "GET",
-    "replacement download",
-  );
-  await deck.getByRole("button", { name: "Refresh preparation" }).click();
-  await expect(gauge).toHaveAttribute("value", "0");
-  await expect(deck.getByText("0/1 Media Assets available")).toBeVisible();
-  await transfer.waitForRequest();
-  transfer.release();
-  await expect(gauge).toHaveAttribute("value", String(replacement.mediaAsset.byteSize));
-  await expect(deck.getByText("1/1 Media Assets available")).toBeVisible();
-});
+}
 
 test("readiness updates at Study Day rollover without reconnecting", async ({
   context,

@@ -3,7 +3,6 @@ import { Button } from "@openstudy/ui";
 import { type FormEvent, useEffect, useId, useState } from "react";
 import {
   browserMediaCeiling,
-  deckMediaErrorMessage,
   prepareDeckMedia,
   reclaimDownloadedMedia,
   setDownloadedMediaBudget,
@@ -12,6 +11,7 @@ import { deckMediaCount, deckMediaSectionId, deckMediaSectionPrefix } from "./de
 import { downloadedMediaBytes, MIB } from "./downloaded-media-store";
 import type { OfflineReplicaView } from "./replica";
 import type { DeckMediaView } from "./use-deck-media";
+import type { DeckMediaActions } from "./use-deck-media-actions";
 
 function mib(bytes: number) {
   return `${(bytes / MIB).toLocaleString(undefined, { maximumFractionDigits: 2 })} MiB`;
@@ -21,18 +21,18 @@ export function DeckMediaPanel({
   replica,
   media,
   online,
+  actions: { run, busy, error },
 }: {
   readonly replica: OfflineReplicaView;
   readonly media: DeckMediaView;
   readonly online: boolean;
+  readonly actions: DeckMediaActions;
 }) {
   const prefix = useId();
   const { state, readiness } = media;
   const used = downloadedMediaBytes(state);
   const [ceiling, setCeiling] = useState(Infinity);
   const [budgetInput, setBudgetInput] = useState<string>();
-  const [busy, setBusy] = useState<string>();
-  const [error, setError] = useState<string>();
   const limit = Math.min(state.budgetBytes, ceiling);
   const decks = new Map(replica.snapshot.decks.map((deck) => [deck.id, deck]));
 
@@ -50,19 +50,6 @@ export function DeckMediaPanel({
       active = false;
     };
   }, [used]);
-
-  async function run(action: string, execute: () => Promise<void>) {
-    if (busy) return;
-    setBusy(action);
-    setError(undefined);
-    try {
-      await execute();
-    } catch (failure) {
-      setError(deckMediaErrorMessage(failure));
-    } finally {
-      setBusy(undefined);
-    }
-  }
 
   function saveBudget(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
