@@ -34,6 +34,7 @@ import {
   type DeckRollupCounts,
 } from "./deck-counts";
 import { type FilteredDeckSummary, listFilteredDeckSummaries } from "./filtered-deck-queries";
+import { loadCollectionTagNamesByNoteId } from "./note-tag-queries";
 import {
   mapCardRow,
   mapCardSchedulingRow,
@@ -664,22 +665,7 @@ export function getNoteTypesOverview(
     }
   }
 
-  const tagRows = connection.db
-    .select({ noteId: noteTags.noteId, name: tags.name })
-    .from(noteTags)
-    .innerJoin(tags, eq(noteTags.tagId, tags.id))
-    .where(eq(noteTags.collectionId, collectionId))
-    .orderBy(asc(tags.nameNormalized))
-    .all();
-  const tagsByNoteId = new Map<string, string[]>();
-  for (const row of tagRows) {
-    const list = tagsByNoteId.get(row.noteId);
-    if (list) {
-      list.push(row.name);
-    } else {
-      tagsByNoteId.set(row.noteId, [row.name]);
-    }
-  }
+  const tagsByNoteId = loadCollectionTagNamesByNoteId(connection, collectionId);
 
   const usageByNoteTypeId: Record<
     string,

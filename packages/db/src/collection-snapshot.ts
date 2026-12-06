@@ -1,7 +1,8 @@
 import { COLLECTION_SNAPSHOT_VERSION, type CollectionSnapshot } from "@openstudy/domain";
-import { and, asc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { hydrateNoteTypesForCollection } from "./collection-queries";
+import { loadCollectionTagNamesByNoteId } from "./note-tag-queries";
 import {
   mapCardRow,
   mapCollectionRow,
@@ -19,7 +20,6 @@ import {
   filteredDecks,
   mediaAssets,
   notes,
-  noteTags,
   tags,
 } from "./schema";
 
@@ -42,19 +42,7 @@ export function readCollectionSnapshot(
       .get();
     if (!row) return null;
 
-    const tagsByNote = new Map<string, string[]>();
-    const links = db
-      .select({ noteId: noteTags.noteId, name: tags.name })
-      .from(noteTags)
-      .innerJoin(tags, eq(noteTags.tagId, tags.id))
-      .where(eq(noteTags.collectionId, collectionId))
-      .orderBy(asc(tags.nameNormalized))
-      .all();
-    for (const { noteId, name } of links) {
-      const names = tagsByNote.get(noteId);
-      if (names) names.push(name);
-      else tagsByNote.set(noteId, [name]);
-    }
+    const tagsByNoteId = loadCollectionTagNamesByNoteId(connection, collectionId);
 
     return {
       version: COLLECTION_SNAPSHOT_VERSION,
@@ -85,7 +73,7 @@ export function readCollectionSnapshot(
         .from(notes)
         .where(eq(notes.collectionId, collectionId))
         .all()
-        .map((note) => mapNoteRow(note, tagsByNote.get(note.id) ?? [])),
+        .map((note) => mapNoteRow(note, tagsByNoteId.get(note.id) ?? [])),
       cards: db
         .select()
         .from(cards)

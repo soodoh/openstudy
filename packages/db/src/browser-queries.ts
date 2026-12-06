@@ -36,6 +36,7 @@ import { computeRetrievability, resolveEffectiveDeckConfig } from "@openstudy/sc
 import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { computeStudyDay } from "./deck-counts";
+import { loadCollectionTagNamesByNoteId } from "./note-tag-queries";
 import {
   mapCardRow,
   mapCardTemplateRow,
@@ -53,10 +54,8 @@ import {
   decks,
   mediaAssets,
   notes,
-  noteTags,
   noteTypes,
   reviews,
-  tags,
 } from "./schema";
 
 export interface BrowserDeckFacet {
@@ -290,22 +289,7 @@ function loadCollectionBrowserDataset(
     .where(and(eq(notes.collectionId, collectionId), isNull(notes.trashedAt)))
     .all();
 
-  const noteTagRows = connection.db
-    .select({ noteId: noteTags.noteId, name: tags.name })
-    .from(noteTags)
-    .innerJoin(tags, eq(noteTags.tagId, tags.id))
-    .where(eq(noteTags.collectionId, collectionId))
-    .orderBy(asc(tags.nameNormalized))
-    .all();
-  const tagsByNoteId = new Map<string, string[]>();
-  for (const row of noteTagRows) {
-    const list = tagsByNoteId.get(row.noteId);
-    if (list) {
-      list.push(row.name);
-    } else {
-      tagsByNoteId.set(row.noteId, [row.name]);
-    }
-  }
+  const tagsByNoteId = loadCollectionTagNamesByNoteId(connection, collectionId);
 
   const noteCacheById = new Map<
     string,
