@@ -16,6 +16,7 @@ export const Route = createFileRoute("/api/collection/sync")({
         const result = gate.runtime.getCollectionChanges(gate.session.user.id, {
           collectionId: params.get("collectionId") ?? "",
           revision: revision && /^\d+$/.test(revision) ? Number(revision) : Number.NaN,
+          syncEpoch: params.get("syncEpoch") ?? undefined,
         });
         return result.ok
           ? jsonNoStore(result.data, 200)

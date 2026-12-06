@@ -84,6 +84,7 @@ test("snapshot carries the active User's Collection and revision, not Review his
   expect(snapshot.cursor).toEqual({
     collectionId: snapshot.collection.id,
     revision: snapshot.collection.revision,
+    syncEpoch: expect.any(String),
   });
   expect(snapshot.cursor.revision).toBeGreaterThan(0);
   expect(snapshot).not.toHaveProperty("reviews");
@@ -99,7 +100,7 @@ test("normal startup keeps offline Note editing disabled, including direct uploa
     const snapshot = await context.request.get(`${server.origin}${snapshotPath}`);
     expect(snapshot.headers()["x-openstudy-offline-note-edits"]).toBeUndefined();
     const { cursor } = await snapshot.json();
-    const response = await post(context.request, "/api/collection/sync", {
+    const upload = {
       version: 1,
       operationId: "disabled-offline-edit",
       collectionId: cursor.collectionId,
@@ -109,9 +110,22 @@ test("normal startup keeps offline Note editing disabled, including direct uploa
         type: "note.edit_field",
         payload: { id: noteId, fieldName: "Back", value: "Blocked" },
       },
-    });
+    };
+    const response = await post(context.request, "/api/collection/sync", upload);
     expect(response.status()).toBe(403);
     expect(await response.json()).toMatchObject({ error: "Offline Note editing is not enabled." });
+    const { collectionId, baseRevision, operationId, command } = upload;
+    expect(
+      (
+        await post(context.request, "/api/collection/commands", {
+          schemaVersion: 1,
+          collectionId,
+          baseRevision,
+          operationId,
+          command,
+        })
+      ).status(),
+    ).toBe(403);
   } finally {
     await context.close();
   }
@@ -124,6 +138,9 @@ test("pulls canonical online Note updates and permanent deletions from a snapsho
     await signIn(api);
     const { noteId, cardId } = await addNote(api, "Incremental Changes Deck");
     const { cursor } = await (await api.get(`${server.origin}${snapshotPath}`)).json();
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/app/sync`);
+    await downloadCollection(page);
     const noteUrl = `${server.origin}/api/collection/notes/${noteId}`;
     const headers = { origin: server.origin };
     const edit = await api.patch(noteUrl, {
@@ -134,10 +151,17 @@ test("pulls canonical online Note updates and permanent deletions from a snapsho
       },
     });
     expect(edit.status()).toBe(200);
-    const pull = (revision: number) =>
+    const pull = (revision: number, syncEpoch = cursor.syncEpoch) =>
       api.get(
-        `${server.origin}/api/collection/sync?collectionId=${cursor.collectionId}&revision=${revision}`,
+        `${server.origin}/api/collection/sync?${new URLSearchParams({
+          collectionId: cursor.collectionId,
+          revision: String(revision),
+          syncEpoch,
+        })}`,
       );
+    expect(await (await pull(cursor.revision + 1, "different-instance-epoch")).json()).toEqual({
+      kind: "reseed-required",
+    });
     const response = await pull(cursor.revision);
     expect(response.status()).toBe(200);
     expect(response.headers()["cache-control"]).toBe("no-store");
@@ -154,6 +178,15 @@ test("pulls canonical online Note updates and permanent deletions from a snapsho
       },
       tags: { upserts: [{ name: "offline::edited" }] },
     });
+
+    await page.getByRole("button", { name: "Sync now" }).click({ timeout: 5000 });
+    await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
+    await context.setOffline(true);
+    await page.goto(`${server.origin}/app/browser`);
+    await page.locator("summary").filter({ hasText: "Cold-open Note" }).click();
+    await expect(page.getByText("Edited on the Instance", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Edit Back offline" })).toHaveCount(0);
+    await context.setOffline(false);
 
     expect((await api.delete(noteUrl, { headers })).status()).toBe(200);
     const trashed = await (await pull(batch.cursor.revision)).json();

@@ -30,6 +30,11 @@ interface OfflineSyncLedger {
   readonly needsReseed?: boolean;
 }
 
+export interface OfflineReplicaCheckpoint {
+  readonly generation: string;
+  readonly cursor: CollectionCursor;
+}
+
 export interface OfflineReplicaView {
   readonly generation: string;
   readonly writesAllowed: boolean;
@@ -187,28 +192,25 @@ export function displayOfflineSnapshot({
 }
 
 function sameCursor(a: CollectionCursor, b: CollectionCursor) {
-  return a.collectionId === b.collectionId && a.revision === b.revision;
+  return (
+    a.collectionId === b.collectionId && a.revision === b.revision && a.syncEpoch === b.syncEpoch
+  );
 }
 
-function matchesCheckpoint(current: OfflineReplicaView, expected: OfflineReplicaView) {
+function matchesCheckpoint(current: OfflineReplicaView, expected: OfflineReplicaCheckpoint) {
   return (
     current.generation === expected.generation &&
-    sameCursor(current.snapshot.cursor, expected.snapshot.cursor)
+    sameCursor(current.snapshot.cursor, expected.cursor)
   );
 }
 
 export async function saveOfflineNoteField(
-  expected: OfflineReplicaView,
+  expected: OfflineReplicaCheckpoint,
   field: LocalNoteField,
-): Promise<void> {
+): Promise<"saved" | "stale"> {
   const saved = await accessReadyReplica("readwrite", (store, replica) => {
-    if (
-      !matchesCheckpoint(replica, expected) ||
-      !replica.writesAllowed ||
-      replica.sync.pending ||
-      replica.sync.needsReseed
-    )
-      return false;
+    if (!matchesCheckpoint(replica, expected)) return "stale";
+    if (!replica.writesAllowed || replica.sync.pending || replica.sync.needsReseed) return false;
     const { snapshot } = replica;
     const note = snapshot.notes.find(({ id, trashedAt }) => id === field.id && trashedAt === null);
     const definition = snapshot.noteTypes
@@ -235,8 +237,10 @@ export async function saveOfflineNoteField(
     store.put({ ...replica.sync, pending: { edit } } satisfies OfflineSyncLedger, syncKey);
     return true;
   });
+  if (saved === "stale") return saved;
   if (!saved) throw new Error("Offline Note edit was not saved.");
   notifyReplicaChanged();
+  return "saved";
 }
 
 function applyRows<T extends { readonly id: string }>(
@@ -256,7 +260,14 @@ export async function commitOfflinePull(
   receipt?: DomainCommandReceipt,
 ): Promise<boolean> {
   const committed = await accessReadyReplica("readwrite", (store, replica) => {
-    if (!matchesCheckpoint(replica, expected) || replica.sync.needsReseed) return "ignored";
+    if (
+      !matchesCheckpoint(replica, {
+        generation: expected.generation,
+        cursor: expected.snapshot.cursor,
+      }) ||
+      replica.sync.needsReseed
+    )
+      return "ignored";
     if (pull.kind === "reseed-required") {
       store.put({ ...replica.sync, needsReseed: true } satisfies OfflineSyncLedger, syncKey);
       return "reseed-required";
@@ -266,6 +277,7 @@ export async function commitOfflinePull(
     if (
       !sameCursor(pull.from, snapshot.cursor) ||
       cursor.collectionId !== snapshot.collection.id ||
+      cursor.syncEpoch !== snapshot.cursor.syncEpoch ||
       !Number.isSafeInteger(cursor.revision) ||
       cursor.revision < snapshot.cursor.revision ||
       (receipt && cursor.revision < receipt.resultingRevision)

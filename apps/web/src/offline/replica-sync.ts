@@ -17,8 +17,9 @@ function requestOptions(): RequestInit {
 }
 
 async function pull(replica: OfflineReplicaView, receipt?: DomainCommandReceipt): Promise<boolean> {
-  const { collectionId, revision } = replica.snapshot.cursor;
+  const { collectionId, revision, syncEpoch } = replica.snapshot.cursor;
   const query = new URLSearchParams({ collectionId, revision: String(revision) });
+  if (syncEpoch) query.set("syncEpoch", syncEpoch);
   const response = await fetch(`${syncPath}?${query}`, requestOptions());
   if (!response.ok) return false;
   const changes = (await response.json()) as CollectionPull;
@@ -28,9 +29,9 @@ async function pull(replica: OfflineReplicaView, receipt?: DomainCommandReceipt)
 
 async function sync(userId?: string): Promise<void> {
   const initial = await readOfflineReplica(userId);
-  if (!initial?.writesAllowed || initial.sync.needsReseed || !navigator.onLine) return;
-  // Never upload through a known gap. Pulling does not rebase or replace the saved command.
-  if (!(await pull(initial))) return;
+  if (!initial || initial.sync.needsReseed || !navigator.onLine) return;
+  // Read-only replicas also pull. Never upload through a known gap or rebase a saved command.
+  if (!(await pull(initial)) || !initial.writesAllowed) return;
   const current = await readOfflineReplica(userId);
   if (!current || current.generation !== initial.generation || current.sync.needsReseed) return;
   const pending = current.sync.pending;

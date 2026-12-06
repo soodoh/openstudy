@@ -186,6 +186,7 @@ type RuntimeState =
       readonly authService: AuthService;
       readonly cleanupScheduler: InstanceCleanupScheduler;
       readonly offlineNoteEdits: boolean;
+      readonly syncEpoch: string;
     };
 
 export interface CreateInstanceRuntimeOptions {
@@ -263,6 +264,8 @@ export function createInstanceRuntime(
           authService,
           cleanupScheduler,
           offlineNoteEdits: options?.offlineNoteEdits === true,
+          // Until #86 supplies durable history identity, reject checkpoints from an earlier boot.
+          syncEpoch: crypto.randomUUID(),
         };
 
         return { config, migrationsApplied };
@@ -453,11 +456,16 @@ export function createInstanceRuntime(
 
     getCollectionSnapshot(userId) {
       if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
-      return getUserCollectionSnapshot(state.database, userId, state.config.origin);
+      return getUserCollectionSnapshot(
+        state.database,
+        userId,
+        state.config.origin,
+        state.syncEpoch,
+      );
     },
     getCollectionChanges(userId, cursor) {
       if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
-      return getUserCollectionChanges(state.database, userId, cursor);
+      return getUserCollectionChanges(state.database, userId, cursor, state.syncEpoch);
     },
     allowsOfflineNoteEdits() {
       return state.status === "ready" && state.offlineNoteEdits;
@@ -1066,6 +1074,13 @@ export function createInstanceRuntime(
           ok: false,
           code: "FORBIDDEN",
           message: "Active User required.",
+        };
+      }
+      if (envelope?.command?.type === "note.edit_field") {
+        return {
+          ok: false,
+          code: "FORBIDDEN",
+          message: "Offline Note edits must use the private sync endpoint.",
         };
       }
       return executeDbCollectionCommand(state.database, envelope, {

@@ -99,7 +99,7 @@ export function pullCollectionChanges(
     return {
       kind: "changes",
       from,
-      cursor: { collectionId, revision: collection.revision },
+      cursor: { ...from, revision: collection.revision },
       updatedAt: collection.updatedAt,
       notes: replicaRows(
         noteKeys,

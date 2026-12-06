@@ -24,6 +24,7 @@ export function getUserCollectionChanges(
   database: OpenStudyDatabase,
   userId: string,
   cursor: CollectionCursor,
+  syncEpoch: string,
 ): CollectionQueryResult<CollectionPull> {
   if (
     !isValidEntityId(cursor.collectionId) ||
@@ -35,6 +36,7 @@ export function getUserCollectionChanges(
   const access = resolveUserCollectionId(database, userId);
   if (!access.ok) return access;
   if (cursor.collectionId !== access.collectionId) return forbidden;
+  if (cursor.syncEpoch !== syncEpoch) return { ok: true, data: { kind: "reseed-required" } };
   const data = pullCollectionChanges(database, userId, cursor);
   return data ? { ok: true, data } : forbidden;
 }

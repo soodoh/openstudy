@@ -7,6 +7,7 @@ export function getUserCollectionSnapshot(
   database: OpenStudyDatabase,
   userId: string,
   instanceOrigin: string,
+  syncEpoch: string,
 ): CollectionQueryResult<CollectionSnapshot> {
   const access = resolveUserCollectionId(database, userId);
   if (!access.ok) return access;
@@ -16,6 +17,6 @@ export function getUserCollectionSnapshot(
     instanceOrigin,
   });
   return snapshot
-    ? { ok: true, data: snapshot }
+    ? { ok: true, data: { ...snapshot, cursor: { ...snapshot.cursor, syncEpoch } } }
     : { ok: false, status: 404, error: "Collection not found." };
 }

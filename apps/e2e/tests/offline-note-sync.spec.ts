@@ -215,6 +215,48 @@ test("a canonical pull keeps a stale edit recoverable instead of retrying it aga
   }
 });
 
+test("an edit keeps its original checkpoint when the replica advances with the editor open", async ({
+  browser,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    const api = context.request;
+    await signInOfflineUser(api, origin, offlineAdmin);
+    const { deckId, noteId } = await addOfflineNote(api, origin, "Open Offline Editor Deck");
+    const page = await context.newPage();
+    await page.goto(`${origin}/app/sync`);
+    await downloadOfflineCollection(page);
+    await context.setOffline(true);
+    await page.goto(`${origin}/app/decks/${deckId}`);
+    await openNote(page);
+    await page.getByRole("button", { name: "Edit Back offline" }).click();
+    const editor = page.getByRole("textbox", { name: "Back", exact: true });
+    await editor.fill("Do not silently overwrite");
+    expect(
+      (
+        await api.patch(`${origin}/api/collection/notes/${noteId}`, {
+          headers: { origin },
+          data: {
+            fields: { Front: "<b>Cold-open Note</b>", Back: "Newer canonical answer" },
+          },
+        })
+      ).status(),
+    ).toBe(200);
+    await context.setOffline(false);
+    await expect(page.getByText("Newer canonical answer", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Save on device" }).click();
+    await expect(page.getByRole("alert")).toContainText(
+      "The offline Collection changed while you were editing",
+    );
+    await expect(editor).toHaveValue("Do not silently overwrite");
+    await expect(page.getByText("Saved on device")).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 test("sync rejects another User, unsupported commands, and an operation ID reused with different content", async ({
   browser,
   httpsServer: { origin },
@@ -227,7 +269,11 @@ test("sync rejects another User, unsupported commands, and an operation ID reuse
     await signInOfflineUser(api, origin, offlineAdmin);
     const { noteId } = await addOfflineNote(api, origin, "Private Sync Deck");
     const { cursor } = await (await api.get(`${origin}${snapshotPath}`)).json();
-    const pullUrl = `${origin}${syncPath}?collectionId=${cursor.collectionId}&revision=${cursor.revision}`;
+    const pullUrl = `${origin}${syncPath}?${new URLSearchParams({
+      collectionId: cursor.collectionId,
+      revision: String(cursor.revision),
+      syncEpoch: cursor.syncEpoch,
+    })}`;
     const upload = {
       version: 1,
       operationId: "private-sync-edit",

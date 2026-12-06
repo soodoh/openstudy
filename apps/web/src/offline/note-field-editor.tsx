@@ -1,5 +1,9 @@
 import { useId, useState } from "react";
-import { type OfflineReplicaView, saveOfflineNoteField } from "./replica";
+import {
+  type OfflineReplicaCheckpoint,
+  type OfflineReplicaView,
+  saveOfflineNoteField,
+} from "./replica";
 
 export function OfflineNoteFieldEditor({
   replica,
@@ -15,25 +19,32 @@ export function OfflineNoteFieldEditor({
   readonly disabled: boolean;
 }) {
   const inputId = useId();
-  const [editing, setEditing] = useState(false);
+  const [openedAt, setOpenedAt] = useState<OfflineReplicaCheckpoint | null>(null);
   const [value, setValue] = useState(initialValue);
   const [saving, setSaving] = useState(false);
-  const [unsaved, setUnsaved] = useState(false);
+  const [unsaved, setUnsaved] = useState<string | null>(null);
 
   async function save() {
+    if (!openedAt || saving || disabled) return;
     setSaving(true);
-    setUnsaved(false);
+    setUnsaved(null);
     try {
-      await saveOfflineNoteField(replica, { id: noteId, fieldName, value });
-      setEditing(false);
+      const result = await saveOfflineNoteField(openedAt, { id: noteId, fieldName, value });
+      if (result === "stale") {
+        setUnsaved(
+          "The offline Collection changed while you were editing. Copy your edit before reopening the field.",
+        );
+      } else {
+        setOpenedAt(null);
+      }
     } catch {
-      setUnsaved(true);
+      setUnsaved("The Note and Pending Change were not saved. Try again.");
     } finally {
       setSaving(false);
     }
   }
 
-  if (!editing)
+  if (!openedAt)
     return (
       <button
         className="text-sm underline"
@@ -41,8 +52,8 @@ export function OfflineNoteFieldEditor({
         disabled={disabled}
         onClick={() => {
           setValue(initialValue);
-          setUnsaved(false);
-          setEditing(true);
+          setUnsaved(null);
+          setOpenedAt({ generation: replica.generation, cursor: replica.snapshot.cursor });
         }}
       >
         Edit {fieldName} offline
@@ -78,14 +89,12 @@ export function OfflineNoteFieldEditor({
           className="underline"
           type="button"
           disabled={saving}
-          onClick={() => setEditing(false)}
+          onClick={() => setOpenedAt(null)}
         >
           Cancel
         </button>
       </div>
-      {unsaved ? (
-        <p role="alert">Unsaved edit. The Note and Pending Change were not saved. Try again.</p>
-      ) : null}
+      {unsaved ? <p role="alert">Unsaved edit. {unsaved}</p> : null}
     </form>
   );
 }

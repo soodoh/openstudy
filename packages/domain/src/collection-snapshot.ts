@@ -16,7 +16,12 @@ export const COLLECTION_SNAPSHOT_VERSION = 1;
 export interface CollectionSnapshot {
   readonly version: typeof COLLECTION_SNAPSHOT_VERSION;
   readonly instanceOrigin: string;
-  readonly cursor: { readonly collectionId: string; readonly revision: number };
+  readonly cursor: {
+    readonly collectionId: string;
+    readonly revision: number;
+    /** Absent on replicas downloaded before incremental pulls shipped. */
+    readonly syncEpoch?: string;
+  };
   readonly collection: Collection;
   readonly decks: readonly Deck[];
   readonly deckPresets: readonly DeckPreset[];

@@ -118,7 +118,7 @@ function SyncHub() {
         ) : null}
         {import.meta.env.PROD ? (
           <div className="flex flex-wrap gap-2">
-            {replica?.writesAllowed ? (
+            {replica ? (
               <Button
                 type="button"
                 disabled={syncing || Boolean(replica.sync.needsReseed)}

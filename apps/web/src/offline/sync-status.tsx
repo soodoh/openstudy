@@ -9,7 +9,10 @@ export function OfflineSyncStatus({ replica }: { readonly replica: OfflineReplic
       {pending?.held ? <p role="alert">Needs resolution. {pending.held}</p> : null}
       {needsReseed ? (
         <p role="alert">
-          The offline Collection needs a new snapshot. Pending Changes remain on this device.
+          The offline Collection needs a new snapshot.{" "}
+          {pending
+            ? "Your Pending Change remains on this device."
+            : "Remove the offline Collection and download it again."}
         </p>
       ) : null}
       {pending && (pending.held || needsReseed) && replica.localField ? (
