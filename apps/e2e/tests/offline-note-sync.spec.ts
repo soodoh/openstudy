@@ -366,6 +366,7 @@ test("a rejected merged edit keeps the original conflict, and Apply mine release
   offlineAdmin,
 }) => {
   const device = await browser.newContext({ ignoreHTTPSErrors: true });
+  const releasePull = Promise.withResolvers<void>();
   try {
     const api = device.request;
     await signInOfflineUser(api, origin, offlineAdmin);
@@ -407,10 +408,26 @@ test("a rejected merged edit keeps the original conflict, and Apply mine release
     await expect(
       page.getByRole("link", { name: "Sync Hub, 2 Pending Changes, needs resolution" }),
     ).toBeVisible();
+    // A new resolution must start its own sync pass if the current pass cannot send it.
+    const pullStarted = Promise.withResolvers<void>();
+    let blockedPull = false;
+    await page.route(`**${syncPath}?**`, async (route) => {
+      if (blockedPull || route.request().frame().url() !== `${origin}/app/sync`) {
+        await route.continue();
+        return;
+      }
+      blockedPull = true;
+      pullStarted.resolve();
+      await releasePull.promise;
+      await route.fulfill({ status: 503 });
+    });
     await device.setOffline(false);
     await page.goto(`${origin}/app/sync`);
+    await pullStarted.promise;
     await expect(held).toContainText("Waiting for a required Pending Change");
     await conflicts.getByRole("button", { name: "Apply mine" }).press("Enter");
+    await expect(held).toContainText("Queued on device.");
+    releasePull.resolve();
     await expect(
       page.getByRole("region", { name: "Verified on Instance" }).getByRole("listitem"),
     ).toHaveCount(2);
@@ -418,6 +435,7 @@ test("a rejected merged edit keeps the original conflict, and Apply mine release
     const { noteDetail } = await (await api.get(noteUrl)).json();
     expect(noteDetail.note.fields.Front).toBe("My dependent edit");
   } finally {
+    releasePull.resolve();
     await device.close();
   }
 });
@@ -952,13 +970,14 @@ test("sync rejects another User, unsupported commands, and an operation ID reuse
           ...upload,
           collectionId: foreignScope.cursor.collectionId,
           baseRevision: foreignScope.cursor.revision,
+          syncEpoch: foreignScope.cursor.syncEpoch,
         })
       ).status(),
     ).toBe(404);
 
     expect((await send({ ...upload, version: 2 })).status()).toBe(400);
     expect((await send({ ...upload, syncEpoch: undefined })).status()).toBe(400);
-    expect((await send({ ...upload, syncEpoch: "previous-instance-boot" })).status()).toBe(409);
+    expect((await send({ ...upload, syncEpoch: "previous-instance-history" })).status()).toBe(409);
     expect((await send({ ...upload, dependsOn: ["other-operation"] })).status()).toBe(400);
     expect(
       (

@@ -72,7 +72,7 @@ function SyncHub() {
   async function syncNow() {
     setSyncing(true);
     try {
-      await syncOfflineCollection(userId);
+      await syncOfflineCollection(userId, { afterCurrent: true });
     } finally {
       setSyncing(false);
     }

@@ -106,7 +106,7 @@ export function OfflineNoteChangeEditor({
         );
       } else {
         onClose();
-        if (navigator.onLine) void syncOfflineCollection();
+        if (navigator.onLine) void syncOfflineCollection(undefined, { afterCurrent: true });
       }
     } catch {
       onUnsaved("The Note and Pending Change were not saved. Try again.");

@@ -203,7 +203,12 @@ async function sync(userId?: string): Promise<void> {
 // Serialize writes across tabs: a rejected upload must not become eligible for
 // resolution while another tab is still uploading that same operation.
 let activeSync: Promise<void> | undefined;
-export function syncOfflineCollection(userId?: string): Promise<void> {
+export async function syncOfflineCollection(
+  userId?: string,
+  options?: { readonly afterCurrent?: boolean },
+): Promise<void> {
+  // A save or explicit retry may come after the active pass has read the queue.
+  if (options?.afterCurrent && activeSync) await activeSync;
   activeSync ??= (
     navigator.locks
       ? navigator.locks.request("openstudy-collection-sync", () => sync(userId))
