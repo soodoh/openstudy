@@ -16,7 +16,7 @@ OpenStudy-specific implementation, verification, and review rules that complemen
 - **Focused E2E**: use `bun run e2e:spec offline-note-sync.spec.ts` from the repo root. It rebuilds the web `.output` bundle before starting Playwright. Append Playwright options such as `-g "failed local transaction"` to narrow the run.
 - **Post-review follow-ups**: after `/code-review`, commit fixes on top. When a post-review fix pass combines behavioral P1 fixes with multi-file structural refactors, split them into two sequential commits/subagents (behavioral fixes first, structural extractions second) so neither hits the `worker` timeout. If a review returns `BLOCK`, or follow-up fixes add or change config or non-trivial code, re-run the affected review axis on the follow-up diff so no unreviewed changes or open `BLOCK` verdicts remain.
 - **CI workflow changes**: when pushing changes that add or modify `.github/workflows/`, watch the `ci.yml` run finish green (`bun run ci:watch`) before closing the issue.
-- **Wrap-up**: when closing out an implemented ticket, push the branch, watch `ci.yml` finish green (`bun run ci:watch`, which targets `ci.yml` with `--compact --exit-status` instead of the multi-arch `release.yml` build), post a summary comment citing commit SHAs and verification results (`gh issue comment <n> --body-file -`), and close the issue (`gh issue close <n>`).
+- **Wrap-up**: when closing out an implemented ticket, push the branch, watch `ci.yml` finish green (`bun run ci:watch`), post a summary comment citing commit SHAs and verification results (`gh issue comment <n> --body-file -`), and close the issue (`gh issue close <n>`). The watcher reports job state changes and retry notices; use the run link for full logs.
 
 ## Independent fixtures and platform checks
 
@@ -25,6 +25,8 @@ OpenStudy-specific implementation, verification, and review rules that complemen
 - **Analytics**: Use a hand-calculated fixture at the first end-to-end slice. For Review totals, include attached, detached, undone, and cram rows; assert the expected attribution and exclusions per metric instead of deriving expectations from another implementation query.
 
 ## Code review diff preparation
+
+- **Shared-code extractions**: commit a behavior-preserving move separately from protocol or behavior changes so reviewers can isolate the behavior diff. Use the existing targeted tests to check the extraction.
 
 Materialize committed diffs for `/code-review` with:
 
@@ -36,6 +38,7 @@ DIFF_FILE=$(bun run --silent review:diff <fixed-point>)
 
 ## Worktree & PR notes
 
+- **Playwright retries**: for a test that passed on retry, download `playwright-failure-diagnostics-*` from the CI run to inspect the failing attempt's trace or error context.
 - **Parallel Playwright**: assign each worktree distinct free ports, e.g. `PLAYWRIGHT_E2E_PORT=14100 PLAYWRIGHT_GALLERY_PORT=14173 bun run verify` in one lane and `24100` / `24173` in another. An occupied port fails instead of attaching to another worktree. `PLAYWRIGHT_REUSE_SERVER=1` is a local debugging opt-in, ignored in CI; leave it off for verification. To verify server startup even with a warm Turbo cache, run `bun run e2e --force` or `bun run test:browser --force` with the corresponding port override.
 - **Fresh git worktrees & lockfile merges**: run `bun install --frozen-lockfile` immediately after `git worktree add`, and again after merging any branch that updates `bun.lock`, so workspace dependencies and lefthook hooks stay in sync.
 - **`worker` subagents & slice sizing**: `worker` runs with `Inherit skills: false`, so pass `.agents/skills/tdd/SKILL.md` as an explicit file-path context pointer rather than asking it to call a Skill tool. Keep `/to-tickets` vertical slices scoped to ~15–20 minute single-session chunks (splitting heavy schema migrations/schedulers from large multi-screen UIs when combined), and pass `timeoutMs: 2700000` for full-stack E2E `worker` runs.
