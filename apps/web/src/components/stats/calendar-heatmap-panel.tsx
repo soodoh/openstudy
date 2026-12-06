@@ -1,6 +1,6 @@
 import type { StudyDay } from "@openstudy/domain";
 import { addStudyDays, diffStudyDays, getStudyDayWeekday } from "@openstudy/scheduler";
-import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CalendarHeatmap } from "../../server/runtime-registry";
 
 const weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
@@ -30,6 +30,11 @@ function formatDayActivity({
   return `${number.format(reviewCount)} ${reviewCount === 1 ? "Review" : "Reviews"} · ${number.format(durationMs / 1_000)} s`;
 }
 
+interface DayAnchor {
+  readonly button: HTMLButtonElement;
+  readonly index: number;
+}
+
 function HeatmapDays({ heatmap }: { readonly heatmap: CalendarHeatmap }) {
   const days = useMemo(() => {
     const activeDays = new Map(heatmap.activeDays.map((day) => [day.studyDay, day]));
@@ -47,23 +52,40 @@ function HeatmapDays({ heatmap }: { readonly heatmap: CalendarHeatmap }) {
   const selected = days[selectedIndex] ?? days[0];
   const rowOffset = weekdays.indexOf(getStudyDayWeekday(heatmap.firstDay));
   const frameRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
   const tooltipId = useId();
-  const [tooltip, setTooltip] = useState<{ index: number; x: number; y: number }>();
-  const tooltipDay = tooltip && days[tooltip.index];
+  const [focusedDay, setFocusedDay] = useState<DayAnchor>();
+  const [hoveredDay, setHoveredDay] = useState<DayAnchor>();
+  const anchor = hoveredDay ?? focusedDay;
+  const [position, setPosition] = useState<{ x: number; y: number }>();
+  const tooltipDay = anchor && position && days[anchor.index];
 
-  function showTooltip(button: HTMLButtonElement, index: number) {
+  useEffect(() => {
+    if (!anchor) return;
+    const dismiss = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setHoveredDay(undefined);
+      setFocusedDay(undefined);
+    };
+    document.addEventListener("keydown", dismiss, true);
+    return () => document.removeEventListener("keydown", dismiss, true);
+  }, [anchor]);
+
+  function positionTooltip(button: HTMLButtonElement) {
     const frame = frameRef.current?.getBoundingClientRect();
-    if (!frame) return;
+    const scroll = scrollRef.current?.getBoundingClientRect();
+    if (!frame || !scroll) return;
     const cell = button.getBoundingClientRect();
-    setTooltip({ index, x: cell.left + cell.width / 2 - frame.left, y: cell.bottom - frame.top });
-  }
-
-  function hideTooltip(index: number) {
-    setTooltip((current) => (current?.index === index ? undefined : current));
+    const center = cell.left + cell.width / 2;
+    setPosition(
+      center >= scroll.left && center <= scroll.right
+        ? { x: center - frame.left, y: cell.bottom - frame.top }
+        : undefined,
+    );
   }
 
   function moveFocus(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    if (event.key === "Escape") hideTooltip(index);
     const offset = arrowOffsets[event.key];
     if (offset === undefined) return;
     event.preventDefault();
@@ -74,7 +96,13 @@ function HeatmapDays({ heatmap }: { readonly heatmap: CalendarHeatmap }) {
   return (
     <>
       <div ref={frameRef} className="relative">
-        <div className="max-w-full overflow-x-auto pb-2" onScroll={() => setTooltip(undefined)}>
+        <div
+          ref={scrollRef}
+          className="max-w-full overflow-x-auto pb-2"
+          onScroll={() => {
+            if (anchor) positionTooltip(anchor.button);
+          }}
+        >
           <div className="grid w-max grid-cols-[auto_auto] gap-2 text-xs text-muted-foreground">
             <div
               aria-hidden="true"
@@ -109,7 +137,7 @@ function HeatmapDays({ heatmap }: { readonly heatmap: CalendarHeatmap }) {
                   type="button"
                   aria-label={studyDay}
                   aria-pressed={index === selectedIndex}
-                  aria-describedby={tooltip?.index === index ? tooltipId : undefined}
+                  aria-describedby={tooltipDay && anchor?.index === index ? tooltipId : undefined}
                   tabIndex={index === selectedIndex ? 0 : -1}
                   className={`size-4 rounded-sm outline-offset-1 aria-pressed:outline aria-pressed:outline-foreground focus-visible:outline-2 ${activityColors[level]}`}
                   style={{
@@ -119,18 +147,27 @@ function HeatmapDays({ heatmap }: { readonly heatmap: CalendarHeatmap }) {
                   onClick={() => setSelectedIndex(index)}
                   onFocus={(event) => {
                     setSelectedIndex(index);
-                    if (event.currentTarget.matches(":focus-visible")) {
-                      showTooltip(event.currentTarget, index);
+                    const button = event.currentTarget;
+                    if (button.matches(":focus-visible")) {
+                      setFocusedDay({ button, index });
+                      if (!hoveredDay) positionTooltip(button);
                     }
                   }}
-                  onBlur={() => hideTooltip(index)}
+                  onBlur={() => setFocusedDay(undefined)}
                   onPointerEnter={(event) => {
                     if (event.pointerType === "touch") return;
                     setSelectedIndex(index);
-                    showTooltip(event.currentTarget, index);
+                    setHoveredDay({ button: event.currentTarget, index });
+                    positionTooltip(event.currentTarget);
                   }}
                   onPointerLeave={(event) => {
-                    if (!event.currentTarget.matches(":focus-visible")) hideTooltip(index);
+                    if (
+                      event.relatedTarget instanceof Node &&
+                      tooltipRef.current?.contains(event.relatedTarget)
+                    )
+                      return;
+                    setHoveredDay(undefined);
+                    if (focusedDay) positionTooltip(focusedDay.button);
                   }}
                   onKeyDown={(event) => moveFocus(event, index)}
                 />
@@ -138,12 +175,20 @@ function HeatmapDays({ heatmap }: { readonly heatmap: CalendarHeatmap }) {
             </fieldset>
           </div>
         </div>
-        {tooltip && tooltipDay ? (
+        {position && tooltipDay ? (
           <div
+            ref={tooltipRef}
             id={tooltipId}
             role="tooltip"
-            className="pointer-events-none absolute z-10 mt-1 w-48 max-w-full rounded-md border border-border bg-popover px-2 py-1 text-center text-xs text-popover-foreground shadow-sm"
-            style={{ left: `clamp(0px, ${tooltip.x}px - 6rem, 100% - 12rem)`, top: tooltip.y }}
+            className="absolute z-10 w-48 max-w-full rounded-md border border-border bg-popover px-2 py-1 text-center text-xs text-popover-foreground shadow-sm"
+            style={{ left: `clamp(0px, ${position.x}px - 6rem, 100% - 12rem)`, top: position.y }}
+            onPointerEnter={(event) => {
+              if (event.pointerType !== "touch") setHoveredDay(anchor);
+            }}
+            onPointerLeave={() => {
+              setHoveredDay(undefined);
+              if (focusedDay) positionTooltip(focusedDay.button);
+            }}
           >
             {formatDayActivity(tooltipDay)}
           </div>

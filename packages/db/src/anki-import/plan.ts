@@ -26,6 +26,7 @@ import {
   createAnkiReviewPlanner,
   type PlannedAnkiReview,
   type PlannedAnkiReviewAlias,
+  type PlannedDetachedImportCardIdentity,
 } from "./reviews";
 import { projectAnkiScheduling } from "./scheduling";
 
@@ -41,6 +42,7 @@ export interface AnkiImportPlan {
   readonly sourceStudyDayEndsAt?: number;
   readonly reviews: readonly PlannedAnkiReview[];
   readonly reviewAliases: readonly PlannedAnkiReviewAlias[];
+  readonly detachedImportCardIdentities?: readonly PlannedDetachedImportCardIdentity[];
   readonly scheduleBaselineCardIds: readonly string[];
   readonly deckBindings: ReturnType<typeof planImportDecks>["bindings"];
   readonly presetBindings: ReturnType<typeof planImportPresets>["bindings"];

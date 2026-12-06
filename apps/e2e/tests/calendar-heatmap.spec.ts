@@ -71,13 +71,26 @@ test("Calendar Heatmap follows the current Study Day and shows past years and da
     const dayDetails = heatmap.locator("[aria-live=polite]");
     await expect(dayDetails).toContainText("1 Review · 3 s");
 
-    await today.hover();
+    const previousYear = heatmap.getByRole("button", { name: "Previous year" });
     const tooltip = heatmap.getByRole("tooltip");
+    await expect(tooltip).toBeHidden();
+    await previousYear.focus();
+    await today.hover();
+    await expect(tooltip).toHaveText("1 Review · 3 s");
+    const dayBox = await today.boundingBox();
+    const tooltipBox = await tooltip.boundingBox();
+    if (!dayBox || !tooltipBox) throw new Error("Expected a visible day and its tooltip");
+    await page.mouse.move(dayBox.x + dayBox.width / 2, tooltipBox.y + tooltipBox.height / 2, {
+      steps: 8,
+    });
+    await expect(tooltip).toHaveText("1 Review · 3 s");
+    await expect(previousYear).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toBeHidden();
+    await today.hover();
     await expect(tooltip).toHaveText("1 Review · 3 s");
     await yearLabel.hover();
     await expect(tooltip).toBeHidden();
-    const previousYear = heatmap.getByRole("button", { name: "Previous year" });
-    await previousYear.focus();
     await page.keyboard.press("Tab");
     await expect(today).toBeFocused();
     await expect(tooltip).toHaveText("1 Review · 3 s");
@@ -98,6 +111,35 @@ test("Calendar Heatmap follows the current Study Day and shows past years and da
     ).toBeFocused();
     await expect(dayDetails).toContainText("0 Reviews · 0 s");
     await expect(tooltip).toHaveText("0 Reviews · 0 s");
+
+    await january.tap();
+    await nextYear.focus();
+    await page.keyboard.press("Tab");
+    await expect(january).toBeFocused();
+    const januaryX = await january.evaluate((day) => day.getBoundingClientRect().x);
+    let dayAcrossEdge: string | undefined;
+    for (let week = 1; week <= 20; week++) {
+      await page.keyboard.press("ArrowRight");
+      if ((await january.evaluate((day) => day.getBoundingClientRect().x)) !== januaryX) {
+        dayAcrossEdge = new Date(Date.UTC(year - 1, 0, 1 + week * 7)).toISOString().slice(0, 10);
+        break;
+      }
+    }
+    if (!dayAcrossEdge) throw new Error("Expected arrow navigation to scroll the mobile heatmap");
+    const focusedDay = heatmap.getByRole("button", { name: dayAcrossEdge, exact: true });
+    await expect(focusedDay).toBeFocused();
+    // Wait for the browser's scroll event, not just the synchronous focus event.
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await expect(focusedDay).toHaveAccessibleDescription("0 Reviews · 0 s");
+    await expect(tooltip).toHaveText("0 Reviews · 0 s");
+    const focusedBox = await focusedDay.boundingBox();
+    const scrolledTooltipBox = await tooltip.boundingBox();
+    if (!focusedBox || !scrolledTooltipBox)
+      throw new Error("Expected a focused day and its tooltip");
+    const focusedCenter = focusedBox.x + focusedBox.width / 2;
+    expect(focusedCenter).toBeGreaterThanOrEqual(scrolledTooltipBox.x);
+    expect(focusedCenter).toBeLessThanOrEqual(scrolledTooltipBox.x + scrolledTooltipBox.width);
+
     await expect(page.getByTestId("stats-total-reviews")).toHaveText("1");
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 

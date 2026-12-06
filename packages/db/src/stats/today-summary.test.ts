@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { readAnkiArchive } from "@openstudy/anki-interop";
 import { buildAnkiArchiveFixture } from "@openstudy/anki-interop/test-fixtures";
-import { eq } from "drizzle-orm";
+import { asc, eq, isNotNull } from "drizzle-orm";
 import { confirmAnkiImport, stageAnkiImport } from "../anki-import/sessions";
-import { attempts, cards } from "../schema";
+import type { OpenStudyDatabase } from "../client";
+import { attempts, cards, reviews } from "../schema";
 import { resolveStatsScope, type StatsScope } from "./scope";
 import {
   openStatsTestDatabase,
@@ -69,6 +70,50 @@ function today(
   return queryTodaySummary(connection, resolved);
 }
 
+function archiveBytes(
+  rows: readonly (readonly [cardId: number, secondsAgo: number, durationMs?: number])[],
+) {
+  return buildAnkiArchiveFixture({
+    version: 2,
+    media: [],
+    configureDatabase(db) {
+      db.run("UPDATE col SET conf = '{\"schedVer\":2}'");
+      db.run("DELETE FROM revlog");
+      for (const [cardId, secondsAgo, durationMs = 1_000] of rows) {
+        db.run("INSERT INTO revlog VALUES (?, ?, 0, 3, -60, 0, 2500, ?, 0)", [
+          STATS_NOW - secondsAgo * 1000,
+          cardId,
+          durationMs,
+        ]);
+      }
+    },
+  });
+}
+
+function stageCollectionArchive(
+  connection: OpenStudyDatabase,
+  collectionId: string,
+  bytes: Uint8Array,
+) {
+  using archive = readAnkiArchive(bytes);
+  const staged = stageAnkiImport(connection, collectionId, archive, "additive", STATS_NOW, {
+    archiveKind: "colpkg",
+  });
+  if (!staged.ok) throw new Error(staged.error);
+  return staged.data.sessionId;
+}
+
+function confirmCollectionArchive(
+  connection: OpenStudyDatabase,
+  collectionId: string,
+  sessionId: string,
+  user = "alice",
+) {
+  const imported = confirmAnkiImport(connection, collectionId, sessionId, user, STATS_NOW);
+  if (!imported.ok) throw new Error(imported.error);
+  return imported.data;
+}
+
 test("Today Summary and its sync baseline count distinct detached New Cards without assigning a Home Deck", () => {
   using database = openStatsTestDatabase();
   const { connection } = database;
@@ -76,37 +121,9 @@ test("Today Summary and its sync baseline count distinct detached New Cards with
   const collection = { kind: "collection" } as const;
   const search = { kind: "search", query: "tag:one" } as const;
 
-  function archiveBytes(rows: readonly (readonly [cardId: number, secondsAgo: number])[]) {
-    return buildAnkiArchiveFixture({
-      version: 2,
-      media: [],
-      configureDatabase(db) {
-        db.run("UPDATE col SET conf = '{\"schedVer\":2}'");
-        db.run("DELETE FROM revlog");
-        for (const [cardId, secondsAgo] of rows) {
-          db.run("INSERT INTO revlog VALUES (?, ?, 0, 3, -60, 0, 2500, 1000, 0)", [
-            STATS_NOW - secondsAgo * 1000,
-            cardId,
-          ]);
-        }
-      },
-    });
-  }
-
   function importCollection(bytes: Uint8Array) {
-    using archive = readAnkiArchive(bytes);
-    const staged = stageAnkiImport(connection, alice.collectionId, archive, "additive", STATS_NOW, {
-      archiveKind: "colpkg",
-    });
-    if (!staged.ok) throw new Error(staged.error);
-    const imported = confirmAnkiImport(
-      connection,
-      alice.collectionId,
-      staged.data.sessionId,
-      "alice",
-      STATS_NOW,
-    );
-    if (!imported.ok) throw new Error(imported.error);
+    const session = stageCollectionArchive(connection, alice.collectionId, bytes);
+    confirmCollectionArchive(connection, alice.collectionId, session);
   }
 
   function expectTotals(totalCount: number, newCardsCount: number) {
@@ -160,6 +177,101 @@ test("Today Summary and its sync baseline count distinct detached New Cards with
   expectTotals(5, 4);
   importCollection(second);
   expectTotals(5, 4);
+});
+
+test("only an exact missing Card history reimport recovers legacy detached New Card identity", () => {
+  using database = openStatsTestDatabase();
+  const { connection } = database;
+  const alice = seedStatsTestCollection(connection);
+  const bob = seedStatsTestCollection(connection, "bob");
+  const stage = (bytes: Uint8Array) =>
+    stageCollectionArchive(connection, alice.collectionId, bytes);
+  const confirm = (session: string) =>
+    confirmCollectionArchive(connection, alice.collectionId, session);
+  const first = archiveBytes([
+    [20, 1],
+    [100, 2],
+    [100, 3],
+  ]);
+  confirm(stage(first));
+  confirmCollectionArchive(
+    connection,
+    bob.collectionId,
+    stageCollectionArchive(connection, bob.collectionId, first),
+    "bob",
+  );
+
+  const loadHistory = (collectionId: string) =>
+    connection.db
+      .select()
+      .from(reviews)
+      .where(eq(reviews.collectionId, collectionId))
+      .orderBy(asc(reviews.reviewedAt))
+      .all();
+  const aliceHistory = loadHistory(alice.collectionId);
+  const originalKey = aliceHistory[0]?.detachedImportCardKey;
+  expect(originalKey).toBeString();
+  // Simulate anonymous Reviews retained when the nullable key column was added.
+  connection.db
+    .update(reviews)
+    .set({ detachedImportCardKey: null })
+    .where(isNotNull(reviews.detachedImportCardKey))
+    .run();
+  const bobLegacy = loadHistory(bob.collectionId);
+  const expectCounters = (totalCount: number, newCardsCount: number) => {
+    expect(today(connection, alice.collectionId, { kind: "collection" })).toMatchObject({
+      totalCount,
+      newCardsCount,
+    });
+    expect(
+      queryTodayStatsBaseline(connection, alice.collectionId, STATS_NOW)?.collection,
+    ).toMatchObject({
+      countsByKind: { learn: totalCount },
+      newCardsCount,
+    });
+    expect(
+      today(connection, alice.collectionId, { kind: "search", query: "tag:one" }),
+    ).toMatchObject({
+      totalCount: 1,
+      newCardsCount: 1,
+    });
+  };
+  expectCounters(3, 1);
+
+  // Same Card ID and timestamps, but the second Review has different source evidence.
+  const near = archiveBytes([
+    [20, 1],
+    [100, 2],
+    [100, 3, 2_000],
+  ]);
+  confirm(stage(near));
+  const afterNear = loadHistory(alice.collectionId);
+  const nearReview = afterNear.find((row) => row.durationMs === 2_000);
+  expect(nearReview?.detachedImportCardKey).toBeString();
+  expect(nearReview?.detachedImportCardKey).not.toBe(originalKey);
+  expect(afterNear.filter((row) => row.id !== nearReview?.id)).toEqual(
+    aliceHistory.map((row) => ({ ...row, detachedImportCardKey: null })),
+  );
+  expectCounters(4, 2);
+  confirm(stage(near));
+  expect(loadHistory(alice.collectionId)).toEqual(afterNear);
+  expectCounters(4, 2);
+
+  const exact = stage(first);
+  expect(loadHistory(alice.collectionId)).toEqual(afterNear);
+  const report = confirm(exact);
+  expect(
+    report.entries.filter(({ entity, category }) => entity === "Review" && category === "create"),
+  ).toEqual([]);
+  const repaired = loadHistory(alice.collectionId);
+  expect(repaired.filter((row) => row.id !== nearReview?.id)).toEqual(aliceHistory);
+  expect(repaired.find((row) => row.id === nearReview?.id)).toEqual(nearReview);
+  expect(loadHistory(bob.collectionId)).toEqual(bobLegacy);
+  expectCounters(4, 3);
+
+  confirm(stage(first));
+  expect(loadHistory(alice.collectionId)).toEqual(repaired);
+  expectCounters(4, 3);
 });
 
 test("Deck and Search history follow the current active Home Deck through a move, Trash, and purge", () => {

@@ -94,10 +94,9 @@ function fixedDay(timestamp: number, minutesWest: number, rolloverHour = 0): Stu
 export function resolveAnkiReviewStudyDay({ collection, now, receiving }: AnkiScheduleContext) {
   const offset = validOffset(collection.rawConfig.localOffset);
   const hasCalendarEvidence = collection.rolloverHour !== null || offset !== null;
-  if (
-    collection.sourceSchedulerVersion === 2 ||
-    (!Object.hasOwn(collection.rawConfig, "schedVer") && hasCalendarEvidence)
-  ) {
+  const explicitV1 =
+    collection.sourceSchedulerVersion === 1 && Object.hasOwn(collection.rawConfig, "schedVer");
+  if (collection.sourceSchedulerVersion === 2 || (!explicitV1 && hasCalendarEvidence)) {
     const hour = collection.rolloverHour ?? receiving.dayRolloverHour;
     const context = { ...receiving, dayRolloverHour: hour };
     return (timestamp: number) =>

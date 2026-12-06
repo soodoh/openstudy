@@ -46,10 +46,18 @@ export interface PlannedAnkiReviewAlias {
   readonly reviewId: string;
 }
 
+export interface PlannedDetachedImportCardIdentity {
+  readonly reviewId: string;
+  readonly detachedImportCardKey: string;
+}
+
 interface SavedSourceEvent {
   readonly reviewId: string;
   readonly eventHash: string | null;
   readonly cardId: string | null;
+  readonly detachedCardId: string | null;
+  readonly detachedNoteId: string | null;
+  readonly detachedImportCardKey: string | null;
   readonly hasNativeTransition: boolean;
 }
 
@@ -231,6 +239,7 @@ export function createAnkiReviewPlanner(
   const handled = new Set<number>();
   const planned: PlannedAnkiReview[] = [];
   const reviewAliases: PlannedAnkiReviewAlias[] = [];
+  const detachedImportCardIdentities: PlannedDetachedImportCardIdentity[] = [];
   const exportedEvents =
     replacing && archive.packageVersion === 3 && archive.collection.sourceSchedulerVersion === 2
       ? matchExportedReviews(connection, collectionId, archive, byCard, context.now, report)
@@ -265,6 +274,9 @@ export function createAnkiReviewPlanner(
           reviewId: ankiReviewProvenance.reviewId,
           eventHash: ankiReviewProvenance.eventHash,
           cardId: reviews.cardId,
+          detachedCardId: reviews.detachedCardId,
+          detachedNoteId: reviews.detachedNoteId,
+          detachedImportCardKey: reviews.detachedImportCardKey,
           hasNativeTransition: isNotNull(reviews.nativeTransition).mapWith(Boolean),
         })
         .from(ankiReviewProvenance)
@@ -402,8 +414,24 @@ export function createAnkiReviewPlanner(
       for (const [cardId, history] of byCard) {
         if (handled.has(cardId)) continue;
         if (!sourceCardIds.has(cardId) && retainDetached) {
-          // A missing source Card has no verified identity beyond this database snapshot.
-          append(null, inspect({ cardKey: null, history }), `${databaseSha256}:${cardId}`);
+          const detachedImportCardKey = `${databaseSha256}:${cardId}`;
+          const entries = inspect({ cardKey: null, history });
+          const exact = entries.flatMap(({ candidate, duplicate }) =>
+            duplicate &&
+            duplicate.eventHash === candidate.eventHash &&
+            duplicate.cardId === null &&
+            duplicate.detachedCardId === null &&
+            duplicate.detachedNoteId === null &&
+            duplicate.detachedImportCardKey === null
+              ? [{ reviewId: duplicate.reviewId, detachedImportCardKey }]
+              : [],
+          );
+          // Legacy provenance proves matching events, not the original archive bytes.
+          // Do not group legacy events with new or already identified events.
+          if (exact.length === entries.length) {
+            for (const identity of exact) detachedImportCardIdentities.push(identity);
+          }
+          append(null, entries, detachedImportCardKey);
           continue;
         }
         const reason = sourceCardIds.has(cardId)
@@ -411,7 +439,7 @@ export function createAnkiReviewPlanner(
           : "Detached Review requires a .colpkg archive";
         for (const row of history) report.add("omission", "Review", reason, String(row.id));
       }
-      return { reviews: planned, reviewAliases };
+      return { reviews: planned, reviewAliases, detachedImportCardIdentities };
     },
   };
 }
@@ -421,7 +449,25 @@ export function persistAnkiReviews(
   collectionId: string,
   planned: readonly PlannedAnkiReview[],
   reviewAliases: readonly PlannedAnkiReviewAlias[] = [],
+  detachedImportCardIdentities: readonly PlannedDetachedImportCardIdentity[] = [],
 ) {
+  for (const { reviewId, detachedImportCardKey } of detachedImportCardIdentities) {
+    connection.db
+      .update(reviews)
+      .set({ detachedImportCardKey })
+      .where(
+        and(
+          eq(reviews.collectionId, collectionId),
+          eq(reviews.id, reviewId),
+          isNull(reviews.cardId),
+          isNull(reviews.detachedCardId),
+          isNull(reviews.detachedNoteId),
+          isNull(reviews.detachedImportCardKey),
+          isNull(reviews.nativeTransition),
+        ),
+      )
+      .run();
+  }
   // Save the verified wire identity in the same transaction that detaches the origin.
   for (const alias of reviewAliases) {
     connection.db

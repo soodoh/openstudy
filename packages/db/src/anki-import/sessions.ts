@@ -318,11 +318,20 @@ export function confirmAnkiImport(
           plan.media?.markStaticAssetIds ?? [],
         );
         persistImportProvenance(connection, collectionId, plan);
-        persistAnkiReviews(connection, collectionId, plan.reviews, plan.reviewAliases);
+        persistAnkiReviews(
+          connection,
+          collectionId,
+          plan.reviews,
+          plan.reviewAliases,
+          plan.detachedImportCardIdentities,
+        );
         for (const cardId of plan.scheduleBaselineCardIds)
           persistAnkiScheduleBaseline(connection, collectionId, cardId);
         if (replacing) restoreReplacementDefaults(connection, collectionId, actorUserId, now);
-        if (commands.length === 0 && (replacing || plan.reviews.length > 0)) {
+        if (
+          commands.length === 0 &&
+          (replacing || plan.reviews.length > 0 || plan.detachedImportCardIdentities?.length)
+        ) {
           connection.db
             .update(collections)
             .set({ revision: revision + 1, updatedAt: now })
