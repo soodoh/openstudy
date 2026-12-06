@@ -137,7 +137,7 @@ test("pulls canonical online Note updates and permanent deletions from a snapsho
   try {
     const api = context.request;
     await signIn(api);
-    const { noteId, cardId } = await addNote(api, "Incremental Changes Deck");
+    const { deckId, noteId, cardId } = await addNote(api, "Incremental Changes Deck");
     const { cursor } = await (await api.get(`${server.origin}${snapshotPath}`)).json();
     const page = await context.newPage();
     await page.goto(`${server.origin}/app/sync`);
@@ -187,7 +187,7 @@ test("pulls canonical online Note updates and permanent deletions from a snapsho
     await page.getByRole("button", { name: "Sync now" }).click({ timeout: 5000 });
     await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
     await context.setOffline(true);
-    await page.goto(`${server.origin}/app/browser`);
+    await page.goto(`${server.origin}/app/decks/${deckId}`);
     await page.locator("summary").filter({ hasText: "Cold-open Note" }).click();
     await expect(page.getByText("Edited on the Instance", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Edit Back offline" })).toHaveCount(0);
