@@ -269,6 +269,60 @@ for (const action of ["edited", "trashed"] as const) {
   });
 }
 
+test("generic Collection commands cannot execute a sync-only edit even with offline writes enabled", async ({
+  browser,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    const api = context.request;
+    await signInOfflineUser(api, origin, offlineAdmin);
+    const { deckId, noteId } = await addOfflineNote(api, origin, "Command Access Deck");
+    const { cursor } = await (await api.get(`${origin}${snapshotPath}`)).json();
+    const edit = {
+      operationId: "sync-only-note-edit",
+      collectionId: cursor.collectionId,
+      baseRevision: cursor.revision,
+      command: {
+        type: "note.edit_field",
+        payload: { id: noteId, fieldName: "Back", value: "Verified through sync" },
+      },
+    };
+    const generic = (envelope: object) =>
+      postOfflineRequest(api, origin, "/api/collection/commands", {
+        schemaVersion: 1,
+        ...envelope,
+      });
+    const denied = await generic(edit);
+    expect(denied.status()).toBe(403);
+    expect(await denied.json()).toMatchObject({ code: "FORBIDDEN" });
+
+    const synced = await postOfflineRequest(api, origin, syncPath, {
+      ...edit,
+      version: 1,
+      syncEpoch: cursor.syncEpoch,
+      dependsOn: [],
+    });
+    expect(synced.status()).toBe(200);
+    expect(await synced.json()).toMatchObject({ receipt: { replayed: false } });
+
+    const allowed = await generic({
+      ...edit,
+      operationId: "generic-deck-rename",
+      baseRevision: cursor.revision + 1,
+      command: {
+        type: "deck.rename",
+        payload: { id: deckId, name: "Renamed via generic command" },
+      },
+    });
+    expect(allowed.status()).toBe(200);
+    expect(await allowed.json()).toMatchObject({ receipt: { entityIds: [deckId] } });
+  } finally {
+    await context.close();
+  }
+});
+
 test("sync rejects another User, unsupported commands, and an operation ID reused with different content", async ({
   browser,
   httpsServer: { origin },

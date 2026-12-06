@@ -31,6 +31,7 @@ import {
   startInstanceCleanupScheduler,
 } from "./cleanup-scheduler";
 import { isUserActive } from "./collection-access";
+import { rejectGenericCollectionCommand } from "./collection-command-access";
 import {
   checkCollectionNoteDuplicate,
   createCollectionDeck,
@@ -1076,13 +1077,8 @@ export function createInstanceRuntime(
           message: "Active User required.",
         };
       }
-      if (envelope?.command?.type === "note.edit_field") {
-        return {
-          ok: false,
-          code: "FORBIDDEN",
-          message: "Offline Note edits must use the private sync endpoint.",
-        };
-      }
+      const rejection = rejectGenericCollectionCommand(envelope?.command?.type);
+      if (rejection) return rejection;
       return executeDbCollectionCommand(state.database, envelope, {
         actorUserId: userId,
       });
