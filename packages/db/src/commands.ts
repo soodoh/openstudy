@@ -64,7 +64,7 @@ function hashCommandPayload(envelope: DomainCommandEnvelope): string {
     schemaVersion: envelope.schemaVersion,
     command: envelope.command,
     // A saved offline operation is immutable, including its original checkpoint.
-    ...(checkpoint !== "online" ? { baseRevision: envelope.baseRevision } : {}),
+    ...(checkpoint.hashBaseRevision ? { baseRevision: envelope.baseRevision } : {}),
   });
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
@@ -162,7 +162,7 @@ export function executeCollectionCommand(
     }
 
     if (
-      checkpoint !== "online" &&
+      checkpoint.requireOfflineEpoch &&
       options?.offlineSyncEpoch !== readSyncEpoch(connection, col.id)
     ) {
       return {
@@ -178,7 +178,11 @@ export function executeCollectionCommand(
 
     // 2. Check optional optimistic baseRevision
     // Offline changes check field/Tag/Note preconditions in their handler instead.
-    if (baseRevision !== null && baseRevision !== col.revision && checkpoint !== "offline-merge") {
+    if (
+      checkpoint.rejectStaleBaseRevision &&
+      baseRevision !== null &&
+      baseRevision !== col.revision
+    ) {
       return {
         ok: false,
         code: "STALE_BASE_REVISION",
