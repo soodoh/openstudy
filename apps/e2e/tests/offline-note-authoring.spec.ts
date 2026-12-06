@@ -3,6 +3,7 @@ import {
   addOfflineNote,
   downloadOfflineCollection,
   holdNextOfflineRequest,
+  offlineNoteById,
   postOfflineRequest,
   signInOfflineUser,
   test,
@@ -313,8 +314,7 @@ test("a full Note edit cannot save against a conflicting quick field edit", asyn
   const deck = `${origin}/app/decks/${deckId}`;
   await context.setOffline(true);
   await page.goto(deck);
-  // The worker's Collection can contain other Notes with the same title.
-  const note = page.locator(`details[data-note-id="${noteId}"]`);
+  const note = offlineNoteById(page, noteId);
   await note.locator("summary").click();
   await note.getByRole("button", { name: "Edit Back offline" }).click();
   await page.getByRole("textbox", { name: "Back", exact: true }).fill("Conflicting quick edit");
@@ -352,10 +352,11 @@ test("a full Note edit cannot save against a conflicting quick field edit", asyn
     "/api/collection/sync",
     (request) =>
       request.method() === "POST" && request.postDataJSON()?.command?.payload?.resolution === true,
+    "POST of the merged field resolution",
   );
   await page.getByLabel("Merged edit").fill("A different merged resolution");
   await page.getByRole("button", { name: "Apply merged edit" }).click();
-  await merge.request;
+  await merge.waitForRequest();
   await page.getByRole("link", { name: "Browser", exact: true }).click();
   await note.locator("summary").click();
   await expect(note).toContainText("Conflicting quick edit");

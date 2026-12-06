@@ -135,6 +135,113 @@ test("a stale Card impact rolls back the entire offline Note edit", async () => 
   expect(data(getUserCollectionSnapshot(db, "learner", origin))).toEqual(before);
 });
 
+test.each([
+  { tagEdit: "queued", tags: ["study::math"] },
+  { tagEdit: "applied", tags: ["study::math"] },
+  { tagEdit: "converged", tags: ["study::math"] },
+  { tagEdit: "conflicted", tags: [] },
+] as const)(
+  "conversion preserves canonical Tags when the independent Tag edit is $tagEdit",
+  async ({ tagEdit, tags }) => {
+    const { db, noteId, cursor } = await setup();
+    const snapshot = () => data(getUserCollectionSnapshot(db, "learner", origin));
+    const before = snapshot();
+    const note = before.notes.find(({ id }) => id === noteId);
+    const card = before.cards.find((row) => row.noteId === noteId);
+    const target = before.noteTypes.find(({ builtInKind }) => builtInKind === "basic_type_in");
+    const targetKey = target?.cardTemplates[0]?.id;
+    if (!cursor.syncEpoch || !note || !card || !target || !targetKey)
+      throw new Error("Missing conversion inputs");
+
+    const offlineTag = pending(cursor, noteId, "tag-add");
+    const applyTag = () =>
+      applyUserOfflineNoteEdit(db, "learner", {
+        ...offlineTag,
+        command: {
+          ...offlineTag.command,
+          payload: {
+            ...offlineTag.command.payload,
+            change: { kind: "tags", add: ["study::math"], remove: [] },
+          },
+        },
+      });
+    const updateTags = (kind: "addTags" | "removeTags") =>
+      executeCollectionCommand(
+        db,
+        {
+          schemaVersion: 1,
+          operationId: `instance-${kind}`,
+          collectionId: cursor.collectionId,
+          baseRevision: snapshot().cursor.revision,
+          command: {
+            type: "note.bulk_update_tags",
+            payload: { noteIds: [noteId], [kind]: ["study::math"] },
+          },
+        },
+        { actorUserId: "learner" },
+      );
+
+    if (tagEdit === "converged" || tagEdit === "conflicted")
+      expect(updateTags("addTags").ok).toBe(true);
+    if (tagEdit === "conflicted") expect(updateTags("removeTags").ok).toBe(true);
+    if (tagEdit !== "queued") {
+      const result = applyTag();
+      if (tagEdit === "conflicted")
+        expect(result).toMatchObject({ ok: false, code: "OFFLINE_NOTE_CONFLICT" });
+      else expect(result.ok).toBe(true);
+    }
+
+    const convert: PendingNoteAuthoring = {
+      version: 3,
+      operationId: "convert-note",
+      collectionId: cursor.collectionId,
+      syncEpoch: cursor.syncEpoch,
+      baseRevision: cursor.revision,
+      command: {
+        type: "note.offline_author",
+        payload: {
+          id: noteId,
+          noteTypeId: target.id,
+          noteTypeName: target.name,
+          noteTypeUpdatedAt: target.updatedAt,
+          fields: { Front: "Question", Back: "Answer" },
+          tags: ["study::math"],
+          dependsOn: [],
+          cards: [],
+          intent: {
+            kind: "convert",
+            sourceNoteTypeId: note.noteTypeId,
+            fieldMapping: { Front: "Front", Back: "Back" },
+            templateMapping: { [card.generationKey]: targetKey },
+          },
+          transitions: [
+            {
+              id: card.id,
+              generationKey: targetKey,
+              deckId: card.deckId,
+              trashed: false,
+              trashReason: null,
+            },
+          ],
+        },
+      },
+    };
+    expect(applyUserOfflineNoteEdit(db, "learner", convert).ok).toBe(true);
+    if (tagEdit === "queued") expect(applyTag().ok).toBe(true);
+    const after = snapshot();
+    expect(after.notes).toMatchObject([{ id: noteId, noteTypeId: target.id, tags }]);
+    expect(after.cards).toMatchObject([
+      {
+        id: card.id,
+        noteId,
+        generationKey: targetKey,
+        trashedAt: null,
+        scheduling: card.scheduling,
+      },
+    ]);
+  },
+);
+
 test("offline commands require the history marker at the Collection command boundary", async () => {
   const { db, noteId, cursor } = await setup();
   const edit = pending(cursor, noteId, "Offline edit");

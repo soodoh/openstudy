@@ -67,9 +67,10 @@ test("recovers after Replace without losing queued work or replaying an accepted
       page,
       syncPath,
       (request) => request.method() === "POST",
+      "POST retry of the accepted Pending Change",
     );
     await page.goto(`${origin}/app/sync`);
-    const retriedUpload = await retry.request;
+    const retriedUpload = await retry.waitForRequest();
 
     const api = writer.request;
     const path = `${origin}/api/collection/anki-import`;
@@ -99,12 +100,13 @@ test("recovers after Replace without losing queued work or replaying an accepted
         page,
         snapshotPath,
         (request) => request.method() === "POST",
+        "POST to refresh the offline snapshot after Replace",
       );
       expect(acceptedUpload).not.toBeNull();
       expect(retriedUpload.postData()).toBe(acceptedUpload);
       retry.release();
       expect((await retriedUpload.response())?.status()).toBe(409);
-      await reseed.request;
+      await reseed.waitForRequest();
       // Disposing aborts the interrupted reseed and removes its handler so the retry can pass.
     }
     await interrupted;
@@ -426,10 +428,11 @@ test("a rejected merged edit keeps the original conflict, and Apply mine release
       page,
       syncPath,
       (request) => request.method() === "GET" && request.frame().url() === `${origin}/app/sync`,
+      "GET to pull Collection changes from Sync Hub",
     );
     await device.setOffline(false);
     await page.goto(`${origin}/app/sync`);
-    await pull.request;
+    await pull.waitForRequest();
     await expect(held).toContainText("Waiting for a required Pending Change");
     await conflicts.getByRole("button", { name: "Apply mine" }).press("Enter");
     await expect(held).toContainText("Queued on device.");

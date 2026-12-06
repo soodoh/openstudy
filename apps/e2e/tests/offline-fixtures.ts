@@ -69,7 +69,7 @@ export const test = base.extend<object, OfflineFixtures>({
 });
 
 interface HeldOfflineRequest extends AsyncDisposable {
-  readonly request: Promise<Request>;
+  waitForRequest(): Promise<Request>;
   release(): void;
   fail(status: number): void;
 }
@@ -79,6 +79,7 @@ export async function holdNextOfflineRequest(
   page: Page,
   path: string,
   matches: (request: Request) => boolean,
+  description: string,
 ): Promise<HeldOfflineRequest> {
   const matchUrl = (url: URL) => url.pathname === path;
   const started = Promise.withResolvers<Request>();
@@ -95,7 +96,24 @@ export async function holdNextOfflineRequest(
 
   await page.route(matchUrl, intercept);
   return {
-    request: started.promise,
+    async waitForRequest() {
+      const milliseconds = 10_000;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          started.promise,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              reject(
+                new Error(`Timed out waiting for ${description} at ${path} (${milliseconds}ms).`),
+              );
+            }, milliseconds);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
     release: () => finish.resolve((route) => route.fallback()),
     fail: (status) => finish.resolve((route) => route.fulfill({ status })),
     async [Symbol.asyncDispose]() {
@@ -157,6 +175,11 @@ export async function addOfflineNote(api: APIRequestContext, origin: string, tit
   const cardId = result.note.generatedCards[0]?.id;
   if (!cardId) throw new Error("Card not generated");
   return { deckId, cardId, noteId: result.note.noteId };
+}
+
+/** Worker-scoped Collections can contain multiple Notes with the fixture's title. */
+export function offlineNoteById(page: Page, noteId: string) {
+  return page.locator(`details[data-note-id="${noteId}"]`);
 }
 
 export async function downloadOfflineCollection(page: Page): Promise<void> {

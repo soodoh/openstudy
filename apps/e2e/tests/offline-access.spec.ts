@@ -175,9 +175,10 @@ test("reauthentication retries after an older upload finishes and recovers from 
     page,
     syncPath,
     (request) => request.method() === "POST",
+    "POST upload before session expiry",
   );
   await context.setOffline(false);
-  await oldUpload.request;
+  await oldUpload.waitForRequest();
 
   await context.clearCookies({ name: /better-auth.*session/ });
   const expired = page.getByRole("status").filter({ hasText: "Your session expired" });
@@ -225,9 +226,10 @@ test("sync-first sign-out stays in preflight after failure and exits only after 
     page,
     syncPath,
     (request) => request.method() === "POST",
+    "POST upload from sign-out preflight",
   );
   await sync.click();
-  await failed.request;
+  await failed.waitForRequest();
   failed.fail(503);
   await expect(page.getByRole("alert")).toContainText("Sync did not finish");
   await expect(page.getByText(/Verify before sign-out/)).toBeVisible();
