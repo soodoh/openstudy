@@ -332,71 +332,79 @@ function resolveTemplateForPrepare(
   activeClozeOrdinal: number | null;
   activeImageOcclusionGroupId: string | null;
 } {
-  if (noteType.kind === "standard") {
-    const template = noteType.cardTemplates.find((tpl) => tpl.id === generationKey);
-    if (!template) {
-      throw new Error(
-        `Card Template "${generationKey}" not found on Note Type "${noteType.name}" (${noteType.id}).`,
-      );
+  switch (noteType.kind) {
+    case "standard": {
+      const template = noteType.cardTemplates.find((tpl) => tpl.id === generationKey);
+      if (!template) {
+        throw new Error(
+          `Card Template "${generationKey}" not found on Note Type "${noteType.name}" (${noteType.id}).`,
+        );
+      }
+      return {
+        template,
+        templateName: template.name,
+        activeClozeOrdinal: null,
+        activeImageOcclusionGroupId: null,
+      };
     }
-    return {
-      template,
-      templateName: template.name,
-      activeClozeOrdinal: null,
-      activeImageOcclusionGroupId: null,
-    };
+    case "cloze": {
+      const activeClozeOrdinal = parseClozeGenerationKey(generationKey);
+      if (activeClozeOrdinal === null) {
+        throw new Error(
+          `Invalid Cloze generationKey "${generationKey}" for Note Type "${noteType.name}" (${noteType.id}). Expected "c1", "c2", etc.`,
+        );
+      }
+      const template = getPrimaryClozeTemplate(noteType);
+      if (!template) {
+        throw new Error(
+          `Cloze Note Type "${noteType.name}" (${noteType.id}) has no Card Template.`,
+        );
+      }
+      return {
+        template,
+        templateName: formatClozeCardDisplayName(template.name, activeClozeOrdinal),
+        activeClozeOrdinal,
+        activeImageOcclusionGroupId: null,
+      };
+    }
+    case "image_occlusion": {
+      if (!generationKey || generationKey.trim().length === 0) {
+        throw new Error(
+          `Invalid Image Occlusion generationKey "${generationKey}" for Note Type "${noteType.name}" (${noteType.id}).`,
+        );
+      }
+      const template = getPrimaryImageOcclusionTemplate(noteType);
+      if (!template) {
+        throw new Error(
+          `Image Occlusion Note Type "${noteType.name}" (${noteType.id}) has no Card Template.`,
+        );
+      }
+      const ioField = getPrimaryImageOcclusionField(noteType);
+      const matchingSpec = ioField
+        ? listImageOcclusionCards(noteType, note).find(
+            (spec) => spec.generationKey === generationKey,
+          )
+        : undefined;
+      return {
+        template,
+        templateName:
+          matchingSpec?.templateName ?? formatImageOcclusionCardDisplayName(template.name, 1, null),
+        activeClozeOrdinal: null,
+        activeImageOcclusionGroupId: generationKey,
+      };
+    }
+    case "programmable":
+      throw new Error(
+        'CardRuntime currently supports "standard", "cloze", and "image_occlusion" Note Types; "programmable" is not yet implemented.',
+      );
+    default: {
+      const exhaustive: never = noteType.kind;
+      throw new Error(`Unsupported Note Type kind: ${exhaustive}`);
+    }
   }
-
-  if (noteType.kind === "cloze") {
-    const activeClozeOrdinal = parseClozeGenerationKey(generationKey);
-    if (activeClozeOrdinal === null) {
-      throw new Error(
-        `Invalid Cloze generationKey "${generationKey}" for Note Type "${noteType.name}" (${noteType.id}). Expected "c1", "c2", etc.`,
-      );
-    }
-    const template = getPrimaryClozeTemplate(noteType);
-    if (!template) {
-      throw new Error(`Cloze Note Type "${noteType.name}" (${noteType.id}) has no Card Template.`);
-    }
-    return {
-      template,
-      templateName: formatClozeCardDisplayName(template.name, activeClozeOrdinal),
-      activeClozeOrdinal,
-      activeImageOcclusionGroupId: null,
-    };
-  }
-
-  if (noteType.kind === "image_occlusion") {
-    if (!generationKey || generationKey.trim().length === 0) {
-      throw new Error(
-        `Invalid Image Occlusion generationKey "${generationKey}" for Note Type "${noteType.name}" (${noteType.id}).`,
-      );
-    }
-    const template = getPrimaryImageOcclusionTemplate(noteType);
-    if (!template) {
-      throw new Error(
-        `Image Occlusion Note Type "${noteType.name}" (${noteType.id}) has no Card Template.`,
-      );
-    }
-    const ioField = getPrimaryImageOcclusionField(noteType);
-    const matchingSpec = ioField
-      ? listImageOcclusionCards(noteType, note).find((spec) => spec.generationKey === generationKey)
-      : undefined;
-    return {
-      template,
-      templateName:
-        matchingSpec?.templateName ?? formatImageOcclusionCardDisplayName(template.name, 1, null),
-      activeClozeOrdinal: null,
-      activeImageOcclusionGroupId: generationKey,
-    };
-  }
-
-  throw new Error(
-    `CardRuntime currently supports "standard", "cloze", and "image_occlusion" Note Types; "${noteType.kind}" is not yet implemented.`,
-  );
 }
 
-export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
+function renderCardFaces(input: PrepareCardInput) {
   const { noteType, note, generationKey, deckContext } = input;
   const { template, templateName, activeClozeOrdinal, activeImageOcclusionGroupId } =
     resolveTemplateForPrepare(noteType, note, generationKey);
@@ -437,13 +445,6 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
   const frontAudioExtracted = extractAudioCues(rawFrontHtml, {
     mediaMimeTypes: input.mediaMimeTypes,
   });
-  const frontMediaAssetIds = extractMediaAssetIds({
-    htmlSnippets: [frontAudioExtracted.html],
-    cssSnippets: [noteType.css],
-    extraAssetIds: frontAudioExtracted.audio
-      .map((cue) => (cue.kind === "sound" ? cue.mediaAssetId : null))
-      .filter((id): id is string => id !== null),
-  });
 
   // Prepare FrontSide for back: already has front [sound:] and [anki:tts] extracted so front audio
   // and TTS never replay on Back, and strips front type-in <input> + front replay buttons.
@@ -468,7 +469,43 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
   const backAudioExtracted = extractAudioCues(rawBackHtml, {
     mediaMimeTypes: input.mediaMimeTypes,
   });
-  const typeInSpec = backCtx.typeInSpec;
+  return {
+    templateName,
+    rawFrontHtml,
+    rawBackHtml,
+    frontAudioExtracted,
+    backAudioExtracted,
+    controls: frontCtx.controls,
+    typeInSpec: backCtx.typeInSpec,
+  };
+}
+
+function renderedCardMediaIds(faces: ReturnType<typeof renderCardFaces>, css: string) {
+  return extractMediaAssetIds({
+    htmlSnippets: [faces.rawFrontHtml, faces.rawBackHtml],
+    cssSnippets: [css],
+    extraAssetIds: [...faces.frontAudioExtracted.audio, ...faces.backAudioExtracted.audio]
+      .map((cue) => (cue.kind === "sound" ? cue.mediaAssetId : null))
+      .filter((id): id is string => id !== null),
+  });
+}
+
+/** Canonical media on the resolved faces, including Note Type CSS and host-owned audio. */
+export function resolveCardMediaAssetIds(input: PrepareCardInput): readonly string[] {
+  return renderedCardMediaIds(renderCardFaces(input), input.noteType.css);
+}
+
+export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
+  const { noteType, generationKey } = input;
+  const faces = renderCardFaces(input);
+  const { templateName, frontAudioExtracted, backAudioExtracted, controls, typeInSpec } = faces;
+  const frontMediaAssetIds = extractMediaAssetIds({
+    htmlSnippets: [frontAudioExtracted.html],
+    cssSnippets: [noteType.css],
+    extraAssetIds: frontAudioExtracted.audio
+      .map((cue) => (cue.kind === "sound" ? cue.mediaAssetId : null))
+      .filter((id): id is string => id !== null),
+  });
 
   const backHtml = typeInSpec
     ? backAudioExtracted.html.replace(
@@ -485,15 +522,6 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
       .filter((id): id is string => id !== null),
   });
 
-  const allMediaAssetIds = extractMediaAssetIds({
-    htmlSnippets: [rawFrontHtml, rawBackHtml],
-    cssSnippets: [noteType.css],
-    extraAssetIds: [
-      ...frontAudioExtracted.audio.map((c) => (c.kind === "sound" ? c.mediaAssetId : null)),
-      ...backAudioExtracted.audio.map((c) => (c.kind === "sound" ? c.mediaAssetId : null)),
-    ].filter((id): id is string => id !== null),
-  });
-
   return {
     generationKey,
     noteTypeKind: noteType.kind,
@@ -505,8 +533,8 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
       css: noteType.css,
       audio: frontAudioExtracted.audio,
       mediaAssetIds: frontMediaAssetIds,
-      controls: frontCtx.controls,
-      hasTypeIn: frontCtx.controls.some((c) => c.kind === "type_in"),
+      controls,
+      hasTypeIn: controls.some((c) => c.kind === "type_in"),
     },
     back: {
       html: backHtml,
@@ -514,7 +542,7 @@ export async function prepare(input: PrepareCardInput): Promise<PreparedCard> {
       audio: backAudioExtracted.audio,
       mediaAssetIds: backMediaAssetIds,
     },
-    mediaAssetIds: allMediaAssetIds,
+    mediaAssetIds: renderedCardMediaIds(faces, noteType.css),
     typeIn: typeInSpec,
   };
 }

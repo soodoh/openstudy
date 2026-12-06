@@ -68,6 +68,7 @@ export {
   listCardsSync,
   listStandardCards,
   prepare,
+  resolveCardMediaAssetIds,
   resolveCardTemplateName,
 } from "./runtime";
 export {
