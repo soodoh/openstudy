@@ -73,8 +73,8 @@ export function createOfflineBrowser(snapshot: CollectionSnapshot) {
   const entries = snapshot.notes
     .flatMap((note) => {
       const type = noteTypes.get(note.noteTypeId);
-      const cards = cardsByNoteId.get(note.id);
-      if (note.trashedAt !== null || !type || !cards?.length) return [];
+      const cards = cardsByNoteId.get(note.id) ?? [];
+      if (note.trashedAt !== null || !type) return [];
       const { plainFields, normalizedFields, sortFieldDisplay } = buildSearchableFieldMaps(
         type,
         note.fields,
@@ -84,6 +84,7 @@ export function createOfflineBrowser(snapshot: CollectionSnapshot) {
         {
           id: note.id,
           title: sortFieldDisplay,
+          typeKind: type.kind,
           fields: plainFields,
           editableFields: Object.fromEntries(
             type.fields.flatMap(({ name, kind }) =>
@@ -94,6 +95,7 @@ export function createOfflineBrowser(snapshot: CollectionSnapshot) {
           ),
           tags: note.tags,
           cards: cards.map((card) => ({
+            id: card.id,
             deckId: card.deckId,
             doc: {
               cardId: card.id,
@@ -128,12 +130,14 @@ export function createOfflineBrowser(snapshot: CollectionSnapshot) {
       const context = { now, currentStudyDay: getStudyDay(now, snapshot.collection) };
       return {
         ok: true,
-        notes: entries.filter((note) =>
-          note.cards.some(
-            (card) =>
-              (!deckId || deckScopes.get(card.deckId)?.has(deckId)) &&
-              evaluateSearchExpr(parsed.ast, card.doc, context),
-          ),
+        notes: entries.filter(
+          (note) =>
+            (!deckId && !parsed.ast) ||
+            note.cards.some(
+              (card) =>
+                (!deckId || deckScopes.get(card.deckId)?.has(deckId)) &&
+                evaluateSearchExpr(parsed.ast, card.doc, context),
+            ),
         ),
       } as const;
     },

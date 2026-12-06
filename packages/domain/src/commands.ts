@@ -1,4 +1,4 @@
-import type { OfflineNoteChange } from "./collection-sync";
+import type { OfflineNoteAuthoring, OfflineNoteChange } from "./collection-sync";
 import type {
   AttemptGradingResult,
   BuiltInNoteTypeKind,
@@ -244,6 +244,10 @@ export type DomainCommand =
         readonly fieldName: string;
         readonly value: string;
       };
+    }
+  | {
+      readonly type: "note.offline_author";
+      readonly payload: OfflineNoteAuthoring;
     }
   | {
       readonly type: "note.offline_change";

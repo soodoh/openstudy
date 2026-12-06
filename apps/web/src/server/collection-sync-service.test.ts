@@ -9,6 +9,7 @@ import {
 import {
   type CollectionCursor,
   offlineCommandEnvelope,
+  type PendingNoteAuthoring,
   type PendingNoteChange,
 } from "@openstudy/domain";
 import { createCollectionNote, updateCollectionNote } from "./collection-service";
@@ -89,6 +90,50 @@ function pending(cursor: CollectionCursor, id: string, operationId: string): Pen
     },
   };
 }
+
+test("a stale Card impact rolls back the entire offline Note edit", async () => {
+  const { db, noteId } = await setup();
+  const before = data(getUserCollectionSnapshot(db, "learner", origin));
+  const { cursor } = before;
+  const type = before.noteTypes.find(({ builtInKind }) => builtInKind === "basic");
+  const card = before.cards.find((row) => row.noteId === noteId);
+  if (!cursor.syncEpoch || !type || !card) throw new Error("Missing generation inputs");
+  const edit: PendingNoteAuthoring = {
+    version: 3,
+    operationId: "stale-card-impact",
+    collectionId: cursor.collectionId,
+    syncEpoch: cursor.syncEpoch,
+    baseRevision: cursor.revision,
+    command: {
+      type: "note.offline_author",
+      payload: {
+        id: noteId,
+        noteTypeId: type.id,
+        noteTypeName: type.name,
+        noteTypeUpdatedAt: type.updatedAt,
+        intent: { kind: "update", deckId: card.deckId },
+        fields: { Front: "", Back: "Uncommitted answer" },
+        tags: ["uncommitted::tag"],
+        dependsOn: [],
+        cards: [],
+        transitions: [
+          {
+            id: "a-stale-card-id",
+            generationKey: card.generationKey,
+            deckId: card.deckId,
+            trashed: true,
+            trashReason: "orphan",
+          },
+        ],
+      },
+    },
+  };
+  expect(applyUserOfflineNoteEdit(db, "learner", edit)).toMatchObject({
+    ok: false,
+    code: "OFFLINE_NOTE_CONFLICT",
+  });
+  expect(data(getUserCollectionSnapshot(db, "learner", origin))).toEqual(before);
+});
 
 test("offline commands require the history marker at the Collection command boundary", async () => {
   const { db, noteId, cursor } = await setup();

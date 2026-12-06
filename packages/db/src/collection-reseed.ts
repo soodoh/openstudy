@@ -17,6 +17,8 @@ function canReplay(
   switch (edit.version) {
     case 1:
       return edit.baseRevision === revision;
+    case 3:
+      return hasCompleteHistory(edit.baseRevision);
     case 2:
       return edit.command.payload.resolution
         ? edit.baseRevision === revision

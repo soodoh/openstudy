@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { NativeReviewTransition } from "@openstudy/anki-interop";
+import { findFallbackActiveDeckId } from "@openstudy/card-runtime";
 import {
   type DomainCommand,
   type DomainCommandErrorCode,
@@ -196,7 +197,7 @@ export function loadActiveDeckSet(ctx: CommandExecutionContext): {
     }
   }
   if (!defaultDeckId && rows[0]) {
-    defaultDeckId = rows[0].id;
+    defaultDeckId = [...activeIds].sort()[0] ?? null;
   }
   return { activeIds, defaultDeckId };
 }
@@ -207,17 +208,13 @@ export function resolveFallbackActiveDeckId(
   activeDeckIds: ReadonlySet<string>,
   defaultDeckId: string | null,
 ): string {
-  if (preferredDeckId && activeDeckIds.has(preferredDeckId)) {
-    return preferredDeckId;
-  }
-  for (const siblingDeckId of siblingDeckIds) {
-    if (activeDeckIds.has(siblingDeckId)) {
-      return siblingDeckId;
-    }
-  }
-  if (defaultDeckId && activeDeckIds.has(defaultDeckId)) {
-    return defaultDeckId;
-  }
+  const id = findFallbackActiveDeckId(
+    preferredDeckId,
+    siblingDeckIds,
+    activeDeckIds,
+    defaultDeckId,
+  );
+  if (id) return id;
   throw new CommandExecutionError(
     "INVARIANT_VIOLATION",
     "No active Home Deck is available in this Collection.",

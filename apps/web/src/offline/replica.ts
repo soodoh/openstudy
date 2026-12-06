@@ -7,11 +7,14 @@ import {
   canonicalizeTagKey,
   type DomainCommandReceipt,
   isValidEntityId,
+  isValidOfflineNoteAuthoring,
   isValidOfflineNoteChangePayload,
   MAX_PENDING_CHANGES,
+  OFFLINE_NOTE_AUTHOR_VERSION,
   OFFLINE_NOTE_CHANGE_VERSION,
   OFFLINE_NOTE_EDIT_HEADER,
   type OfflineNoteChange,
+  type PendingNoteAuthoring,
   type PendingNoteChange,
   type ReplicaRows,
 } from "@openstudy/domain";
@@ -23,6 +26,12 @@ import {
   readOfflineGrant,
   readOfflineIdentity,
 } from "./identity";
+import {
+  type OfflineAuthorInput,
+  type OfflineConversionInput,
+  prepareOfflineNoteAuthoring,
+  prepareOfflineNoteConversion,
+} from "./note-authoring";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
 import {
@@ -33,7 +42,7 @@ import {
   type OfflineSyncLedger,
   type PendingChangeProblem,
   projectableChanges,
-  projectPendingNote,
+  projectPendingSnapshot,
   readSyncLedger,
   recordVerified,
   revalidateReseed,
@@ -251,9 +260,7 @@ export function readOfflineReplica(userId?: string): Promise<OfflineReplicaView 
 }
 
 export function displayOfflineSnapshot({ snapshot, sync }: OfflineReplicaView): CollectionSnapshot {
-  const overlay = projectableChanges(sync);
-  if (!overlay.length) return snapshot;
-  return { ...snapshot, notes: snapshot.notes.map((note) => projectPendingNote(note, overlay)) };
+  return projectPendingSnapshot(snapshot, sync);
 }
 
 function sameCursor(a: CollectionCursor, b: CollectionCursor) {
@@ -298,11 +305,9 @@ export async function saveOfflineNoteChange(
     const { snapshot, sync, writesAllowed } = replica;
     if (!writesAllowed || sync.needsReseed || sync.pending.length >= MAX_PENDING_CHANGES)
       return false;
-    const canonical = snapshot.notes.find(({ id }) => id === noteId);
-    if (!canonical) return "stale";
+    const note = displayOfflineSnapshot(replica).notes.find(({ id }) => id === noteId);
+    if (!note || note.trashedAt !== null) return "stale";
     const overlay = projectableChanges(sync);
-    const note = projectPendingNote(canonical, overlay);
-    if (note.trashedAt !== null) return "stale";
     if (
       change.kind === "field" &&
       editableNoteField(snapshot, note, change.fieldName) !== change.before
@@ -335,6 +340,66 @@ export async function saveOfflineNoteChange(
   if (!saved) throw new Error("Offline Note change was not saved.");
   notifyReplicaChanged();
   return "saved";
+}
+
+/** Detect same-Note editor changes in another tab even when the canonical cursor hasn't moved. */
+export function noteEditorPendingKey(sync: OfflineSyncLedger, noteId: string): string {
+  return JSON.stringify(
+    sync.pending
+      .filter(({ edit }) => edit.command.payload.id === noteId)
+      .map(({ edit, problem }) => [edit.operationId, problem?.kind]),
+  );
+}
+
+export async function saveOfflineNoteAuthoring(
+  expected: OfflineReplicaCheckpoint & { readonly notePendingKey?: string },
+  input: OfflineAuthorInput | OfflineConversionInput,
+) {
+  const saved = await accessReadyReplica("readwrite", (store, replica) => {
+    const { snapshot, sync, writesAllowed } = replica;
+    if (
+      !matchesCheckpoint(replica, expected) ||
+      !writesAllowed ||
+      sync.needsReseed ||
+      sync.pending.length >= MAX_PENDING_CHANGES ||
+      (input.noteId && noteEditorPendingKey(sync, input.noteId) !== expected.notePendingKey)
+    )
+      return null;
+    const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
+    const local = displayOfflineSnapshot(replica);
+    const plan =
+      "targetNoteTypeId" in input
+        ? prepareOfflineNoteConversion(local, input)
+        : prepareOfflineNoteAuthoring(local, input);
+    if (plan?.status !== "planned") return plan;
+    const { payload, cardCount } = plan;
+    const operationId = createOperationId();
+    if (!syncEpoch || !operationId || !isValidOfflineNoteAuthoring(payload)) return null;
+    const edit: PendingNoteAuthoring = {
+      version: OFFLINE_NOTE_AUTHOR_VERSION,
+      operationId,
+      collectionId,
+      baseRevision,
+      syncEpoch,
+      command: { type: "note.offline_author", payload },
+    };
+    const requires = projectableChanges(sync)
+      .filter(({ edit }) => edit.command.payload.id === payload.id)
+      .map(({ id }) => id);
+    store.put(
+      {
+        ...sync,
+        pending: [
+          ...sync.pending,
+          { id: operationId, edit, requires, releasesDependents: true, authoredAt: Date.now() },
+        ],
+      } satisfies OfflineSyncLedger,
+      syncKey,
+    );
+    return { status: "saved", noteId: payload.id, cardCount } as const;
+  });
+  if (saved?.status === "saved") notifyReplicaChanged();
+  return saved;
 }
 
 function applyRows<T extends { readonly id: string }>(

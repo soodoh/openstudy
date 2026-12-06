@@ -1,5 +1,6 @@
 import {
   isValidNoteFieldEditPayload,
+  isValidOfflineNoteAuthoring,
   isValidOfflineNoteChangePayload,
   MAX_OFFLINE_NOTE_FIELD_LENGTH,
 } from "../collection-sync";
@@ -62,6 +63,7 @@ export const noteCommandValidators: CommandValidatorMap<
   | "note.update"
   | "note.edit_field"
   | "note.offline_change"
+  | "note.offline_author"
   | "note.trash"
   | "note.restore"
   | "note.bulk_update_tags"
@@ -173,6 +175,12 @@ export const noteCommandValidators: CommandValidatorMap<
           }
         }
       }
+    }
+  },
+
+  "note.offline_author"(payload, issues) {
+    if (!isValidOfflineNoteAuthoring(payload)) {
+      issues.push({ path: "command.payload", message: "Invalid offline Note authoring change." });
     }
   },
 

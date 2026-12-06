@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { cardRuntime, sanitizeNoteFields } from "@openstudy/card-runtime";
+import { activeCardDeckOverride, cardRuntime, sanitizeNoteFields } from "@openstudy/card-runtime";
 import {
   executeCollectionCommand,
   findDuplicateNotesBySortField,
@@ -350,10 +350,7 @@ export async function createCollectionNote(
 
   // 4. Resolve Home Deck per generated Card (respecting optional template deckOverrideId when active)
   const generatedCards: GeneratedCardSummary[] = cardSpecs.map((spec) => {
-    const effectiveDeckId =
-      spec.deckOverrideId && activeDeckIds.has(spec.deckOverrideId)
-        ? spec.deckOverrideId
-        : input.deckId;
+    const effectiveDeckId = activeCardDeckOverride(spec, activeDeckIds) ?? input.deckId;
     return {
       id: randomUUID(),
       generationKey: spec.generationKey,

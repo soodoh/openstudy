@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import {
+  activeCardDeckOverride,
+  describeOrphanedCards,
+  imageOcclusionNoteFieldError,
   listCardsSync,
+  reconcileNoteCards,
   resolveCardTemplateName,
   sanitizeNoteFields,
 } from "@openstudy/card-runtime";
@@ -16,7 +20,6 @@ import {
   type NoteTypeKind,
   normalizeTagList,
   type OrphanedCardImpactEntry,
-  parseImageOcclusionPayload,
 } from "@openstudy/domain";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
@@ -25,6 +28,8 @@ import { readReplicaHistory } from "../collection-sync";
 import { loadCollectionTagNamesByNoteId } from "../note-tag-queries";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, commandReceipts, decks, notes, noteTags, tags } from "../schema";
+import { applyOfflineNoteAuthoring } from "./note-authoring";
+import { applyPlannedNoteTypeConversion } from "./note-type-conversion";
 import { registerCommandHandlers } from "./registry";
 import {
   type CommandExecutionContext,
@@ -42,23 +47,8 @@ function validateImageOcclusionNoteFields(
   noteType: NoteType,
   fields: Readonly<Record<string, string>>,
 ): void {
-  for (const field of noteType.fields) {
-    if (field.kind !== "image_occlusion") {
-      continue;
-    }
-    const rawValue = fields[field.name] ?? "";
-    if (!rawValue.trim()) {
-      continue;
-    }
-    const check = parseImageOcclusionPayload(rawValue);
-    if (!check.ok) {
-      const firstIssue = check.issues[0];
-      throw new CommandExecutionError(
-        "INVARIANT_VIOLATION",
-        `Invalid Image Occlusion payload in field "${field.name}": ${firstIssue ? `${firstIssue.path ? `${firstIssue.path}: ` : ""}${firstIssue.message}` : "malformed payload."}`,
-      );
-    }
-  }
+  const error = imageOcclusionNoteFieldError(noteType, fields);
+  if (error) throw new CommandExecutionError("INVARIANT_VIOLATION", error);
 }
 
 function syncNoteTags(
@@ -185,6 +175,7 @@ const noteCommandHandlers: CommandHandlerMap<
   | "note.update"
   | "note.edit_field"
   | "note.offline_change"
+  | "note.offline_author"
   | "note.trash"
   | "note.restore"
   | "note.bulk_update_tags"
@@ -288,7 +279,7 @@ const noteCommandHandlers: CommandHandlerMap<
       })
       .run();
 
-    syncNoteTags(ctx, id, rawTags);
+    const tagIds = syncNoteTags(ctx, id, rawTags);
 
     let nextPosition = nextNewCardPosition(ctx);
     const createdCardIds: string[] = [];
@@ -315,6 +306,14 @@ const noteCommandHandlers: CommandHandlerMap<
       createdCardIds.push(cardInput.id);
     }
 
+    ctx.recordReplicaChanges({
+      noteIds: [id],
+      cardIds: createdCardIds,
+      tagIds,
+      noteEdits: [
+        { id, fields: Object.keys(sanitizedFields), tagKeys: changedTagKeys([], rawTags) },
+      ],
+    });
     return [id, ...createdCardIds];
   },
 
@@ -368,8 +367,6 @@ const noteCommandHandlers: CommandHandlerMap<
           noteType.kind === "image_occlusion")
       ) {
         const expectedSpecs = listCardsSync(noteType, { fields: sanitizedFields });
-        const expectedByKey = new Map(expectedSpecs.map((spec) => [spec.generationKey, spec]));
-
         const existingCards = connection.db
           .select({
             id: cards.id,
@@ -382,24 +379,11 @@ const noteCommandHandlers: CommandHandlerMap<
           .where(and(eq(cards.collectionId, collectionId), eq(cards.noteId, id)))
           .all();
 
-        const existingByKey = new Map(existingCards.map((card) => [card.generationKey, card]));
-
-        // 1. Identify active Cards that would become Orphaned Cards
-        const toOrphan =
-          fields === undefined
-            ? []
-            : existingCards.filter(
-                (card) => card.trashedAt === null && !expectedByKey.has(card.generationKey),
-              );
+        const plan = reconcileNoteCards(expectedSpecs, existingCards);
+        const toOrphan = fields === undefined ? [] : plan.orphan;
 
         if (toOrphan.length > 0 && confirmOrphanCards !== true) {
-          const affectedCards: OrphanedCardImpactEntry[] = toOrphan.map((card) => ({
-            cardId: card.id,
-            noteId: id,
-            generationKey: card.generationKey,
-            templateName: resolveCardTemplateName(noteType, card.generationKey),
-            deckId: card.deckId,
-          }));
+          const affectedCards = describeOrphanedCards(id, noteType, toOrphan);
           throw new CommandExecutionError(
             "ORPHAN_CONFIRMATION_REQUIRED",
             `Saving this Note will move ${toOrphan.length} Orphaned ${toOrphan.length === 1 ? "Card" : "Cards"} to Trash. Confirm to proceed.`,
@@ -446,15 +430,7 @@ const noteCommandHandlers: CommandHandlerMap<
         // 3. Seamlessly reactivate previously Orphaned Cards whose generationKey has returned
         //    (preserving FSRS Scheduling State completely intact; only when Note itself is active)
         if (existing.trashedAt === null) {
-          const toReactivate =
-            fields === undefined
-              ? []
-              : existingCards.filter(
-                  (card) =>
-                    card.trashedAt !== null &&
-                    card.trashReason === "orphan" &&
-                    expectedByKey.has(card.generationKey),
-                );
+          const toReactivate = fields === undefined ? [] : plan.restore;
           for (const card of toReactivate) {
             const nextDeckId = activeDeckIds.has(card.deckId)
               ? card.deckId
@@ -483,10 +459,8 @@ const noteCommandHandlers: CommandHandlerMap<
             callerCreateByKey.set(item.generationKey, item);
           }
 
-          const toCreateSpecs = expectedSpecs.filter(
-            (spec) =>
-              !existingByKey.has(spec.generationKey) &&
-              (!ctx.importNoteCardsOnly || callerCreateByKey.has(spec.generationKey)),
+          const toCreateSpecs = plan.create.filter(
+            (spec) => !ctx.importNoteCardsOnly || callerCreateByKey.has(spec.generationKey),
           );
 
           if (toCreateSpecs.length > 0) {
@@ -502,15 +476,15 @@ const noteCommandHandlers: CommandHandlerMap<
                   );
                 }
                 resolvedDeckId = callerSpec.deckId;
-              } else if (spec.deckOverrideId && activeDeckIds.has(spec.deckOverrideId)) {
-                resolvedDeckId = spec.deckOverrideId;
               } else {
-                resolvedDeckId = resolveFallbackActiveDeckId(
-                  defaultDeckId,
-                  siblingDeckIds,
-                  activeDeckIds,
-                  collectionDefaultDeckId,
-                );
+                resolvedDeckId =
+                  activeCardDeckOverride(spec, activeDeckIds) ??
+                  resolveFallbackActiveDeckId(
+                    defaultDeckId,
+                    siblingDeckIds,
+                    activeDeckIds,
+                    collectionDefaultDeckId,
+                  );
               }
 
               const newCardId = callerSpec?.id ?? randomUUID();
@@ -582,6 +556,10 @@ const noteCommandHandlers: CommandHandlerMap<
     return editOfflineField(ctx, target, payload);
   },
 
+  "note.offline_author"(ctx, payload) {
+    return applyOfflineNoteAuthoring(ctx, payload, noteCommandHandlers);
+  },
+
   "note.offline_change"(ctx, { id, change, dependsOn, resolution }) {
     const { connection, collectionId, now, baseRevision, currentRevision } = ctx;
     if (resolution && baseRevision !== currentRevision) {
@@ -631,21 +609,30 @@ const noteCommandHandlers: CommandHandlerMap<
     const fieldWriters = new Map<string, boolean>();
     const tagWriters = new Map<string, boolean>();
     let concurrentNoteChange = false;
+    let concurrentConversion = false;
     for (const { operationId, commandType, noteIds, noteEdits } of history.changes) {
       if (!noteIds.includes(id)) continue;
       const external = !(
         prerequisites.has(operationId) &&
-        (commandType === "note.offline_change" || commandType === "note.edit_field")
+        (commandType === "note.offline_change" ||
+          commandType === "note.edit_field" ||
+          commandType === "note.offline_author")
       );
       if (external) concurrentNoteChange = true;
       // A verified dependency accounts for a value only if it actually changed
       // that field/Tag (or the User explicitly confirmed the current value).
       const touch = noteEdits?.find((entry) => entry.id === id);
+      if (external && touch?.noteTypeChanged) concurrentConversion = true;
       for (const field of touch?.fields ?? []) fieldWriters.set(field, external);
       for (const key of touch?.tagKeys ?? []) tagWriters.set(key, external);
     }
     switch (change.kind) {
       case "field":
+        if (concurrentConversion)
+          throw new CommandExecutionError(
+            "OFFLINE_NOTE_CONFLICT",
+            "The Note Type changed on the Instance.",
+          );
         return editOfflineField(
           ctx,
           target,
@@ -925,7 +912,7 @@ const noteCommandHandlers: CommandHandlerMap<
   },
 
   "note.bulk_change_note_type"(ctx, payload) {
-    const { connection, collectionId, now } = ctx;
+    const { connection, collectionId } = ctx;
     const { noteIds, targetNoteTypeId, fieldMapping, templateMapping, confirmOrphanCards } =
       payload;
 
@@ -939,144 +926,7 @@ const noteCommandHandlers: CommandHandlerMap<
       throw new CommandExecutionError(computed.code, computed.message);
     }
 
-    const { plan } = computed;
-    if (plan.orphanedCards.length > 0 && confirmOrphanCards !== true) {
-      throw new CommandExecutionError(
-        "ORPHAN_CONFIRMATION_REQUIRED",
-        `Changing Note Type will move ${plan.orphanedCards.length} Orphaned ${plan.orphanedCards.length === 1 ? "Card" : "Cards"} to Trash. Confirm to proceed.`,
-        {
-          kind: "orphan_cards_confirmation_required",
-          affectedCards: plan.orphanedCards,
-          affectedCount: plan.orphanedCards.length,
-        },
-      );
-    }
-
-    const touchedIds: string[] = [...noteIds];
-
-    // 1. Update Note Type & remapped sanitized fields on all Notes
-    for (const update of plan.noteUpdates) {
-      connection.db
-        .update(notes)
-        .set({
-          noteTypeId: targetNoteTypeId,
-          fieldsJson: update.fieldsJson,
-          sortFieldNormalized: update.sortFieldNormalized,
-          updatedAt: now,
-        })
-        .where(and(eq(notes.collectionId, collectionId), eq(notes.id, update.noteId)))
-        .run();
-    }
-
-    // 2. Disambiguate any already-trashed Cards whose generationKey collides with target keys
-    for (const collision of plan.trashedCollisions) {
-      connection.db
-        .update(cards)
-        .set({
-          generationKey: `trashed:${collision.previousGenerationKey}:${collision.cardId}`,
-          updatedAt: now,
-        })
-        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, collision.cardId)))
-        .run();
-    }
-
-    // 3. Move confirmed Orphaned Cards to Trash (and disambiguate if their old key collides with a migrated/new key)
-    if (plan.orphanedCards.length > 0) {
-      const claimedKeysByNote = new Map<string, Set<string>>();
-      for (const m of plan.cardMigrations) {
-        const set = claimedKeysByNote.get(m.noteId) ?? new Set<string>();
-        set.add(m.nextGenerationKey);
-        claimedKeysByNote.set(m.noteId, set);
-      }
-      for (const c of plan.newCards) {
-        const set = claimedKeysByNote.get(c.noteId) ?? new Set<string>();
-        set.add(c.generationKey);
-        claimedKeysByNote.set(c.noteId, set);
-      }
-
-      for (const orphan of plan.orphanedCards) {
-        const collides = claimedKeysByNote.get(orphan.noteId)?.has(orphan.generationKey) ?? false;
-        connection.db
-          .update(cards)
-          .set({
-            ...(collides
-              ? { generationKey: `orphan:${orphan.generationKey}:${orphan.cardId}` }
-              : {}),
-            trashedAt: now,
-            trashReason: "orphan",
-            updatedAt: now,
-          })
-          .where(and(eq(cards.collectionId, collectionId), eq(cards.id, orphan.cardId)))
-          .run();
-        touchedIds.push(orphan.cardId);
-      }
-    }
-
-    // 4. Two-phase re-key for migrated active Cards so swaps never trip UNIQUE(noteId, generationKey)
-    const rekeyedMigrations = plan.cardMigrations.filter(
-      (m) => m.previousGenerationKey !== m.nextGenerationKey,
-    );
-    for (const migration of rekeyedMigrations) {
-      connection.db
-        .update(cards)
-        .set({
-          generationKey: `__migrate__:${migration.cardId}`,
-          updatedAt: now,
-        })
-        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, migration.cardId)))
-        .run();
-    }
-    for (const migration of rekeyedMigrations) {
-      connection.db
-        .update(cards)
-        .set({
-          generationKey: migration.nextGenerationKey,
-          updatedAt: now,
-        })
-        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, migration.cardId)))
-        .run();
-      touchedIds.push(migration.cardId);
-    }
-
-    // 5. Create newly generated Cards for unmapped target templates/ordinals
-    if (plan.newCards.length > 0) {
-      const { activeIds: activeDeckIds, defaultDeckId: collectionDefaultDeckId } =
-        loadActiveDeckSet(ctx);
-      let nextPosition = nextNewCardPosition(ctx);
-      for (const item of plan.newCards) {
-        const resolvedDeckId =
-          item.deckOverrideId && activeDeckIds.has(item.deckOverrideId)
-            ? item.deckOverrideId
-            : resolveFallbackActiveDeckId(
-                undefined,
-                item.siblingDeckIds,
-                activeDeckIds,
-                collectionDefaultDeckId,
-              );
-        const newCardId = randomUUID();
-        const scheduling = createInitialSchedulingState(nextPosition);
-        nextPosition += 1;
-
-        connection.db
-          .insert(cards)
-          .values({
-            id: newCardId,
-            collectionId,
-            noteId: item.noteId,
-            generationKey: item.generationKey,
-            deckId: resolvedDeckId,
-            ...schedulingColumns(scheduling),
-            trashedAt: null,
-            trashReason: null,
-            createdAt: now,
-            updatedAt: now,
-          })
-          .run();
-        touchedIds.push(newCardId);
-      }
-    }
-
-    return touchedIds;
+    return applyPlannedNoteTypeConversion(ctx, computed.plan, confirmOrphanCards);
   },
 
   "note.bulk_find_replace"(ctx, payload) {
@@ -1353,6 +1203,7 @@ export const noteCommands = registerCommandHandlers(noteCommandHandlers, {
   "note.update": "online",
   "note.edit_field": "offline-exact",
   "note.offline_change": "offline-merge",
+  "note.offline_author": "offline-merge",
   "note.trash": "online",
   "note.restore": "online",
   "note.bulk_update_tags": "online",

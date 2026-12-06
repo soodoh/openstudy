@@ -6,7 +6,7 @@ import {
   type DomainCommandReceipt,
 } from "./commands";
 import { canonicalizeTagKey, normalizeTag } from "./hierarchy";
-import type { Card, Note, NoteFieldKind, Tag } from "./models";
+import type { Card, CardTrashReason, Note, NoteFieldKind, Tag } from "./models";
 import { isValidEntityId } from "./validation/primitives";
 
 export const MAX_OFFLINE_NOTE_FIELD_LENGTH = 65_536;
@@ -17,6 +17,39 @@ export const OFFLINE_SYNC_USER_HEADER = "x-openstudy-offline-sync-user";
 export type NoteFieldEdit = Extract<DomainCommand, { type: "note.edit_field" }>;
 
 export const OFFLINE_NOTE_CHANGE_VERSION = 2;
+export const OFFLINE_NOTE_AUTHOR_VERSION = 3;
+
+export interface AuthoredCard {
+  readonly id: string;
+  readonly generationKey: string;
+  readonly deckId: string;
+}
+
+export interface AuthoredCardTransition extends AuthoredCard {
+  readonly trashed: boolean;
+  readonly trashReason: CardTrashReason | null;
+}
+
+export interface OfflineNoteAuthoring {
+  readonly id: string;
+  readonly noteTypeId: string;
+  readonly noteTypeUpdatedAt: number;
+  readonly noteTypeName: string;
+  readonly fields: Readonly<Record<string, string>>;
+  readonly tags: readonly string[];
+  readonly cards: readonly AuthoredCard[];
+  readonly transitions: readonly AuthoredCardTransition[];
+  readonly dependsOn: readonly string[];
+  readonly intent:
+    | { readonly kind: "create"; readonly deckId: string }
+    | { readonly kind: "update"; readonly deckId: string }
+    | {
+        readonly kind: "convert";
+        readonly sourceNoteTypeId: string;
+        readonly fieldMapping: Readonly<Record<string, string | null>>;
+        readonly templateMapping: Readonly<Record<string, string | null>>;
+      };
+}
 
 export type OfflineNoteChange =
   | {
@@ -48,7 +81,15 @@ export interface PendingNoteChange extends PendingChangeCheckpoint {
   readonly command: OfflineNoteCommand;
 }
 
-export type SupportedPendingNoteChange = LegacyPendingNoteEdit | PendingNoteChange;
+export interface PendingNoteAuthoring extends PendingChangeCheckpoint {
+  readonly version: typeof OFFLINE_NOTE_AUTHOR_VERSION;
+  readonly command: Extract<DomainCommand, { type: "note.offline_author" }>;
+}
+
+export type SupportedPendingNoteChange =
+  | LegacyPendingNoteEdit
+  | PendingNoteChange
+  | PendingNoteAuthoring;
 
 const offlineEditableFields = {
   rich_text: true,
@@ -147,6 +188,110 @@ export function isValidOfflineNoteChangePayload(
   return hasKeys(change, ["kind"]) && change.kind === "trash";
 }
 
+function isAuthoringFields(value: unknown): value is Readonly<Record<string, string>> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return (
+    entries.length <= 100 &&
+    entries.every(
+      ([name, field]) =>
+        name.length > 0 &&
+        name.length <= 256 &&
+        typeof field === "string" &&
+        field.length <= MAX_OFFLINE_NOTE_FIELD_LENGTH,
+    )
+  );
+}
+
+function isAuthoredCard(card: Record<keyof AuthoredCard, unknown>): boolean {
+  return (
+    isValidEntityId(card.id) &&
+    isValidEntityId(card.deckId) &&
+    typeof card.generationKey === "string" &&
+    card.generationKey.length > 0 &&
+    card.generationKey.length <= 1024
+  );
+}
+
+function isConversionMapping(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return (
+    entries.length <= 100 &&
+    entries.every(
+      ([key, mapped]) =>
+        key.length > 0 &&
+        key.length <= 256 &&
+        (mapped === null ||
+          (typeof mapped === "string" && mapped.length > 0 && mapped.length <= 256)),
+    )
+  );
+}
+
+export function isValidOfflineNoteAuthoring(value: unknown): value is OfflineNoteAuthoring {
+  if (
+    !hasKeys(value, [
+      "id",
+      "noteTypeId",
+      "noteTypeUpdatedAt",
+      "noteTypeName",
+      "fields",
+      "tags",
+      "cards",
+      "transitions",
+      "dependsOn",
+      "intent",
+    ])
+  )
+    return false;
+  const { cards, transitions, dependsOn, intent } = value;
+  return (
+    isValidEntityId(value.id) &&
+    isValidEntityId(value.noteTypeId) &&
+    Number.isSafeInteger(value.noteTypeUpdatedAt) &&
+    typeof value.noteTypeName === "string" &&
+    value.noteTypeName.length <= 256 &&
+    isAuthoringFields(value.fields) &&
+    isTagList(value.tags) &&
+    Array.isArray(cards) &&
+    cards.length <= 1000 &&
+    cards.every(
+      (card) => hasKeys(card, ["id", "generationKey", "deckId"]) && isAuthoredCard(card),
+    ) &&
+    Array.isArray(transitions) &&
+    transitions.length <= 1000 &&
+    transitions.every(
+      (card) =>
+        hasKeys(card, ["id", "generationKey", "deckId", "trashed", "trashReason"]) &&
+        isAuthoredCard(card) &&
+        typeof card.trashed === "boolean" &&
+        [null, "orphan", "deck", "manual", "note"].includes(
+          card.trashReason as CardTrashReason | null,
+        ),
+    ) &&
+    new Set([...cards, ...transitions].map(({ id }) => id)).size ===
+      cards.length + transitions.length &&
+    new Set(cards.map(({ generationKey }) => generationKey)).size === cards.length &&
+    Array.isArray(dependsOn) &&
+    dependsOn.length <= MAX_PENDING_CHANGES &&
+    dependsOn.every(isValidEntityId) &&
+    new Set(dependsOn).size === dependsOn.length &&
+    ((hasKeys(intent, ["kind", "deckId"]) &&
+      isValidEntityId(intent.deckId) &&
+      (intent.kind === "update" ||
+        (intent.kind === "create" &&
+          cards.length > 0 &&
+          !transitions.length &&
+          !dependsOn.length))) ||
+      (hasKeys(intent, ["kind", "sourceNoteTypeId", "fieldMapping", "templateMapping"]) &&
+        intent.kind === "convert" &&
+        isValidEntityId(intent.sourceNoteTypeId) &&
+        intent.sourceNoteTypeId !== value.noteTypeId &&
+        isConversionMapping(intent.fieldMapping) &&
+        isConversionMapping(intent.templateMapping)))
+  );
+}
+
 const checkpointKeys = ["operationId", "collectionId", "baseRevision", "syncEpoch"] as const;
 
 function isValidChangeCheckpoint({
@@ -168,6 +313,15 @@ function isValidChangeCheckpoint({
 /** Unknown versions and unsupported commands are never replayed. */
 export function isSupportedPendingNoteChange(value: unknown): value is SupportedPendingNoteChange {
   if (hasKeys(value, [...checkpointKeys, "version", "command"])) {
+    if (value.version === OFFLINE_NOTE_AUTHOR_VERSION) {
+      return (
+        isValidChangeCheckpoint(value) &&
+        hasKeys(value.command, ["type", "payload"]) &&
+        value.command.type === "note.offline_author" &&
+        isValidOfflineNoteAuthoring(value.command.payload) &&
+        !value.command.payload.dependsOn.some((id) => id === value.operationId)
+      );
+    }
     return (
       value.version === OFFLINE_NOTE_CHANGE_VERSION &&
       isValidChangeCheckpoint(value) &&

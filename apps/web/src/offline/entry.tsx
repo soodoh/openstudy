@@ -1,5 +1,5 @@
 import type { Deck, DeckTreeNode } from "@openstudy/domain";
-import { syncHubLabel } from "@openstudy/ui";
+import { type NoteEditorInitialNote, syncHubLabel } from "@openstudy/ui";
 import {
   type MouseEvent,
   useDeferredValue,
@@ -15,9 +15,12 @@ import { createOfflineBrowser } from "./browse";
 import { OfflineCollectionBusyError } from "./editor-lock";
 import { readOfflineIdentity } from "./identity";
 import { offlineShellPath, requestsOfflineShell, signOutPath } from "./navigation";
+import { OfflineNoteAuthorEditor } from "./note-author-editor";
 import { OfflineNoteChangeEditor, type OfflineNoteSelection } from "./note-change-editor";
 import {
   displayOfflineSnapshot,
+  noteEditorPendingKey,
+  type OfflineReplicaCheckpoint,
   type OfflineReplicaView,
   removeOfflineCollection,
 } from "./replica";
@@ -68,17 +71,27 @@ function Notes({
   browser,
   deckId,
   replica,
+  snapshot,
   onUnsaved,
 }: {
   readonly browser: OfflineBrowser;
   readonly deckId?: string;
   readonly replica: OfflineReplicaView;
+  readonly snapshot: OfflineReplicaView["snapshot"];
   readonly onUnsaved?: (message: string | null) => void;
 }) {
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(pageSize);
   // Keep unsaved input mounted even if a pull or Search removes the underlying Note from view.
-  const [selection, setSelection] = useState<OfflineNoteSelection | null>(null);
+  const [selection, setSelection] = useState<
+    | OfflineNoteSelection
+    | {
+        kind: "author";
+        openedAt: OfflineReplicaCheckpoint & { notePendingKey?: string };
+        note?: NoteEditorInitialNote;
+      }
+    | null
+  >(null);
   const searchId = useId();
   const writesAllowed = Boolean(onUnsaved && replica.writesAllowed);
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -105,11 +118,36 @@ function Notes({
   return (
     <section className="space-y-3">
       {selection && onUnsaved ? (
-        <OfflineNoteChangeEditor
-          selection={selection}
-          onClose={closeEditor}
-          onUnsaved={onUnsaved}
-        />
+        selection.kind === "author" ? (
+          <OfflineNoteAuthorEditor
+            snapshot={snapshot}
+            deckPaths={browser.deckPaths}
+            deckId={deckId}
+            openedAt={selection.openedAt}
+            initialNote={selection.note}
+            onClose={closeEditor}
+            onUnsaved={onUnsaved}
+          />
+        ) : (
+          <OfflineNoteChangeEditor
+            selection={selection}
+            onClose={closeEditor}
+            onUnsaved={onUnsaved}
+          />
+        )
+      ) : null}
+      {writesAllowed ? (
+        <button
+          type="button"
+          className="underline"
+          disabled={editingUnavailable}
+          onClick={(event) => {
+            trigger.current = event.currentTarget;
+            setSelection({ kind: "author", openedAt });
+          }}
+        >
+          Add Note offline
+        </button>
       ) : null}
       <label className="block" htmlFor={searchId}>
         Search Notes
@@ -133,8 +171,15 @@ function Notes({
           <ul className="space-y-2">
             {result.notes.slice(0, limit).map((note) => (
               <li className="rounded-md border border-border bg-card p-3" key={note.id}>
-                <details>
+                <details data-note-id={note.id}>
                   <summary className="cursor-pointer font-medium">{note.title}</summary>
+                  <ul aria-label="Cards" className="mt-2 text-sm text-muted-foreground">
+                    {note.cards.map(({ id, doc }) => (
+                      <li data-card-id={id} key={id}>
+                        {doc.templateName} · {doc.deckPath}
+                      </li>
+                    ))}
+                  </ul>
                   <dl className="mt-2 space-y-2 break-words">
                     {Object.entries(note.fields).map(([name, value]) => (
                       <div key={name}>
@@ -173,6 +218,28 @@ function Notes({
                   </dl>
                   {writesAllowed ? (
                     <div className="mt-2 flex flex-wrap gap-4 text-sm">
+                      {note.typeKind !== "programmable" ? (
+                        <button
+                          type="button"
+                          className="underline"
+                          disabled={editingUnavailable}
+                          onClick={(event) => {
+                            const row = snapshot.notes.find(({ id }) => id === note.id);
+                            if (!row) return;
+                            trigger.current = event.currentTarget;
+                            setSelection({
+                              kind: "author",
+                              openedAt: {
+                                ...openedAt,
+                                notePendingKey: noteEditorPendingKey(replica.sync, row.id),
+                              },
+                              note: { ...row, deckId: note.cards[0]?.deckId ?? deckId },
+                            });
+                          }}
+                        >
+                          Edit Note offline
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="underline"
@@ -255,7 +322,8 @@ function OfflineRoutes({
   readonly replica: OfflineReplicaView;
   readonly session?: OfflineSessionStatus;
 }) {
-  const browser = useMemo(() => createOfflineBrowser(displayOfflineSnapshot(replica)), [replica]);
+  const snapshot = useMemo(() => displayOfflineSnapshot(replica), [replica]);
+  const browser = useMemo(() => createOfflineBrowser(snapshot), [snapshot]);
   const [navigation, setNavigation] = useState(() => readOfflineLocation(false));
   const { path } = navigation;
   useLayoutEffect(() => {
@@ -418,7 +486,13 @@ function OfflineRoutes({
         editorPath !== path ? (
           <>
             <OfflineHeading title={(deckId && browser.deckPaths.get(deckId)) || "Browser"} />
-            <Notes key={path} browser={browser} deckId={deckId} replica={replica} />
+            <Notes
+              key={path}
+              browser={browser}
+              deckId={deckId}
+              replica={replica}
+              snapshot={snapshot}
+            />
           </>
         ) : null
       ) : (
@@ -438,6 +512,7 @@ function OfflineRoutes({
             browser={browser}
             deckId={editorDeck}
             replica={replica}
+            snapshot={snapshot}
             onUnsaved={(message) => {
               setUnsaved(message ? { path: editorPath, deckId: editorDeck, message } : null);
             }}

@@ -1,0 +1,165 @@
+import type { CollectionSnapshot } from "@openstudy/domain";
+import {
+  BrowserChangeNoteTypeDialog,
+  type BrowserChangeNoteTypeDialogProps,
+  NoteEditor,
+  type NoteEditorInitialNote,
+} from "@openstudy/ui";
+import { useCallback, useMemo, useState } from "react";
+import { NOTE_EDITOR_CUSTOM_FIELD_EDITORS } from "../lib/note-editor-client";
+import { previewOfflineNoteConversion } from "./note-authoring";
+import { type OfflineReplicaCheckpoint, saveOfflineNoteAuthoring } from "./replica";
+import { syncOfflineCollection } from "./replica-sync";
+import { useOfflineEditorLock } from "./use-offline-editor-lock";
+
+export function OfflineNoteAuthorEditor({
+  snapshot: currentSnapshot,
+  deckPaths,
+  deckId,
+  openedAt,
+  initialNote,
+  onClose,
+  onUnsaved,
+}: {
+  readonly snapshot: CollectionSnapshot;
+  readonly deckPaths: ReadonlyMap<string, string>;
+  readonly deckId?: string;
+  readonly openedAt: OfflineReplicaCheckpoint & { readonly notePendingKey?: string };
+  readonly initialNote?: NoteEditorInitialNote;
+  readonly onClose: () => void;
+  readonly onUnsaved: (message: string | null) => void;
+}) {
+  const lock = useOfflineEditorLock();
+  // Keep the Editor/preview on the checkpoint the User opened, not a later pull.
+  const [snapshot] = useState(currentSnapshot);
+  const [converting, setConverting] = useState(false);
+  const [conversionBusy, setConversionBusy] = useState(false);
+  const [conversionError, setConversionError] = useState<string | null>(null);
+  const supported = useMemo(
+    () => snapshot.noteTypes.filter(({ kind }) => kind !== "programmable"),
+    [snapshot],
+  );
+  const noteId = initialNote?.id;
+  const sourceId = initialNote?.noteTypeId;
+  const noteIds = useMemo(() => (noteId ? [noteId] : []), [noteId]);
+  const sourceIds = useMemo(() => (sourceId ? [sourceId] : []), [sourceId]);
+  const preview = useCallback<BrowserChangeNoteTypeDialogProps["onPreview"]>(
+    async (input) => {
+      const result = previewOfflineNoteConversion(snapshot, { ...input, noteId: noteId ?? "" });
+      if (!result.ok) return { compatible: false, reason: result.message, sourceNoteTypes: [] };
+      return {
+        compatible: true,
+        sourceNoteType: result.source,
+        targetNoteType: result.target,
+        totalSelectedNotes: 1,
+        preservedCardCount: result.plan.cardMigrations.length,
+        newCardCount: result.plan.newCards.length,
+        orphanedCardCount: result.plan.orphanedCards.length,
+        orphanedCards: result.plan.orphanedCards,
+      };
+    },
+    [snapshot, noteId],
+  );
+
+  function finish() {
+    onClose();
+    if (navigator.onLine) void syncOfflineCollection(undefined, { afterCurrent: true });
+  }
+
+  async function save(input: Parameters<typeof saveOfflineNoteAuthoring>[1]) {
+    const message =
+      "The Note, Cards, and Pending Change were not saved. Copy your work before closing the editor.";
+    const result = await saveOfflineNoteAuthoring(openedAt, input).catch(() => null);
+    if (!result) {
+      onUnsaved(message);
+      throw new Error(message);
+    }
+    if (result.status === "invalid") throw new Error(result.message);
+    if (result.status === "saved") finish();
+    return result;
+  }
+
+  return (
+    <section
+      id="unsaved-note-change"
+      tabIndex={-1}
+      className="space-y-2 rounded-md border border-border bg-card p-3"
+    >
+      {lock === "ready" ? (
+        <>
+          <div hidden={converting} className="space-y-2">
+            <NoteEditor
+              mode={initialNote ? "edit" : "create"}
+              initialNote={initialNote}
+              noteTypes={supported}
+              decks={snapshot.decks.flatMap(({ id, name, trashedAt }) => {
+                const path = deckPaths.get(id);
+                return path && trashedAt === null ? [{ id, name, path }] : [];
+              })}
+              existingTags={snapshot.tags.map(({ name }) => name)}
+              customFieldEditors={NOTE_EDITOR_CUSTOM_FIELD_EDITORS}
+              initialDeckId={deckId ?? snapshot.decks.find(({ isDefault }) => isDefault)?.id}
+              layout="stacked"
+              closeLabel="Cancel"
+              onClose={onClose}
+              onSubmit={save}
+            />
+            {noteId && supported.length > 1 ? (
+              <div>
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => {
+                    setConversionError(null);
+                    setConverting(true);
+                  }}
+                >
+                  Change Note Type
+                </button>
+                <p className="text-sm text-muted-foreground">
+                  Save any field edits first. Conversion maps the saved fields.
+                </p>
+              </div>
+            ) : null}
+          </div>
+          {converting && noteId ? (
+            <BrowserChangeNoteTypeDialog
+              open
+              noteIds={noteIds}
+              sourceNoteTypeIds={sourceIds}
+              noteTypes={supported}
+              onPreview={preview}
+              busy={conversionBusy}
+              error={conversionError}
+              onClose={() => setConverting(false)}
+              onConfirm={async (input) => {
+                setConversionBusy(true);
+                setConversionError(null);
+                try {
+                  const result = await save({ ...input, noteId });
+                  if (result.status === "orphan_confirmation_required")
+                    setConversionError("Confirm moving the Orphaned Cards to Trash.");
+                } catch (error) {
+                  setConversionError(
+                    error instanceof Error ? error.message : "Could not change Note Type.",
+                  );
+                } finally {
+                  setConversionBusy(false);
+                }
+              }}
+            />
+          ) : null}
+        </>
+      ) : (
+        <>
+          <p role={lock === "failed" ? "alert" : "status"}>
+            {lock === "failed" ? "Could not open the offline Note editor." : "Opening Note editor…"}
+          </p>
+          <button type="button" className="underline" onClick={onClose}>
+            Cancel
+          </button>
+        </>
+      )}
+    </section>
+  );
+}

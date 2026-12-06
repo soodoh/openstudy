@@ -10,6 +10,7 @@ interface NoteReplicaEdit {
   readonly id: string;
   readonly fields: readonly string[];
   readonly tagKeys: readonly string[];
+  readonly noteTypeChanged?: boolean;
 }
 
 export interface ReplicaChangeIds {
@@ -44,7 +45,12 @@ function isIdList(value: unknown): value is readonly string[] {
 function isNoteReplicaEdit(edit: unknown): edit is NoteReplicaEdit {
   if (typeof edit !== "object" || edit === null) return false;
   const value = edit as Partial<NoteReplicaEdit>;
-  return typeof value.id === "string" && isIdList(value.fields) && isIdList(value.tagKeys);
+  return (
+    typeof value.id === "string" &&
+    isIdList(value.fields) &&
+    isIdList(value.tagKeys) &&
+    (value.noteTypeChanged === undefined || typeof value.noteTypeChanged === "boolean")
+  );
 }
 
 interface ReplicaHistoryChange extends ReplicaChangeIds {

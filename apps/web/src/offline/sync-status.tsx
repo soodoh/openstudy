@@ -64,6 +64,33 @@ export function OfflineUrgentBanner({
   );
 }
 
+function NoteContent({
+  noteTypeName,
+  fields,
+  tags,
+}: Pick<Note, "fields" | "tags"> & { readonly noteTypeName?: string }) {
+  return (
+    <dl>
+      {noteTypeName ? (
+        <div>
+          <dt>Note Type</dt>
+          <dd>{noteTypeName}</dd>
+        </div>
+      ) : null}
+      {Object.entries(fields).map(([name, value]) => (
+        <div key={name}>
+          <dt>{name}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+      <div>
+        <dt>Tags</dt>
+        <dd>{tags.join(", ") || "No Tags"}</dd>
+      </div>
+    </dl>
+  );
+}
+
 function AttemptedChange({ edit }: { readonly edit: SupportedPendingNoteChange }) {
   if (!isSupportedPendingNoteChange(edit)) return null;
   if (edit.version === 1)
@@ -72,6 +99,20 @@ function AttemptedChange({ edit }: { readonly edit: SupportedPendingNoteChange }
         {edit.command.payload.fieldName}: {edit.command.payload.value}
       </p>
     );
+  if (edit.version === 3) {
+    const { fields, tags, noteTypeName, cards, transitions } = edit.command.payload;
+    const orphans = transitions.filter(
+      ({ trashed, trashReason }) => trashed && trashReason === "orphan",
+    ).length;
+    return (
+      <>
+        <NoteContent fields={fields} tags={tags} noteTypeName={noteTypeName} />
+        <p>
+          Planned Card changes: {cards.length} new, {orphans} Orphaned.
+        </p>
+      </>
+    );
+  }
   const { change } = edit.command.payload;
   switch (change.kind) {
     case "field":
@@ -121,12 +162,16 @@ export function PendingChangeAttempt({ entry }: { readonly entry: OfflinePending
 function InstanceValue({
   entry,
   note,
+  noteTypeName,
 }: {
   readonly entry: OfflinePendingChange;
   readonly note?: Note;
+  readonly noteTypeName?: string;
 }) {
   if (!note || note.trashedAt !== null)
     return <p>This Note was deleted or is no longer available.</p>;
+  if (entry.edit.version === 3)
+    return <NoteContent fields={note.fields} tags={note.tags} noteTypeName={noteTypeName} />;
   if (entry.edit.version !== 2) return null;
   const { change } = entry.edit.command.payload;
   switch (change.kind) {
@@ -135,18 +180,7 @@ function InstanceValue({
     case "tags":
       return <p>{note.tags.join(", ") || "No Tags"}</p>;
     case "trash":
-      return (
-        <dl>
-          {Object.entries(note.fields).map(([name, value]) => (
-            <div key={name}>
-              <dt className="font-medium">{name}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-          <dt className="font-medium">Tags</dt>
-          <dd>{note.tags.join(", ") || "No Tags"}</dd>
-        </dl>
-      );
+      return <NoteContent fields={note.fields} tags={note.tags} />;
   }
 }
 
@@ -310,10 +344,22 @@ export function OfflineSyncLedger({
                   <PendingChangeAttempt entry={entry} />
                   <h5 className="font-medium">On the Instance</h5>
                   {current ? (
-                    <InstanceValue entry={entry} note={note} />
+                    <InstanceValue
+                      entry={entry}
+                      note={note}
+                      noteTypeName={
+                        snapshot.noteTypes.find(({ id }) => id === note?.noteTypeId)?.name
+                      }
+                    />
                   ) : (
                     <p>Reconnect and sync to see the current Instance value.</p>
                   )}
+                  {entry.edit.version === 3 ? (
+                    <p>
+                      To try again, copy your attempted values and make a new edit using the current
+                      Note Type and Cards.
+                    </p>
+                  ) : null}
                   <ChangeActions
                     replica={replica}
                     entry={entry}

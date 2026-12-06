@@ -1,12 +1,15 @@
 import {
+  type Card,
   type CollectionReseed,
   type CollectionSnapshot,
   canonicalizeTagKey,
+  createInitialSchedulingState,
   type DomainCommandReceipt,
   isOfflineEditableField,
   isSupportedPendingNoteChange,
   mergeOfflineNoteTags,
   type Note,
+  normalizeSortField,
   type OfflineNoteChange,
   type PendingNoteChange,
   type PendingNoteEdit,
@@ -24,6 +27,7 @@ export interface OfflinePendingChange {
   /** Stable device-local dependency key, even if resolution issues a new operation ID. */
   readonly id: string;
   readonly edit: SupportedPendingNoteChange;
+  readonly authoredAt?: number;
   /** Retained while a new operation attempts to resolve the conflict. */
   readonly original?: PendingNoteChange;
   readonly requires: readonly string[];
@@ -87,6 +91,14 @@ export function readSyncLedger(
 export function noteChangeLabel(edit: SupportedPendingNoteChange): string {
   if (!isSupportedPendingNoteChange(edit)) return "Unsupported Pending Change";
   if (edit.version === 1) return `Edit ${edit.command.payload.fieldName}`;
+  if (edit.version === 3) {
+    const labels = {
+      create: "Create Note",
+      update: "Edit Note and Cards",
+      convert: "Change Note Type",
+    } satisfies Record<typeof edit.command.payload.intent.kind, string>;
+    return labels[edit.command.payload.intent.kind];
+  }
   const { change } = edit.command.payload;
   switch (change.kind) {
     case "field":
@@ -135,6 +147,8 @@ function editedField(edit: SupportedPendingNoteChange): string | undefined {
   switch (edit.version) {
     case 1:
       return edit.command.payload.fieldName;
+    case 3:
+      return undefined;
     case 2: {
       const { change } = edit.command.payload;
       switch (change.kind) {
@@ -183,9 +197,10 @@ export function revalidateReseed(
     } else {
       const note = notes.get(edit.command.payload.id);
       const fieldName = editedField(edit);
-      if (!note || note.trashedAt !== null) {
+      if (edit.version !== 3 && (!note || note.trashedAt !== null)) {
         message = "This Note is no longer available. Your Pending Change remains on this device.";
       } else if (
+        note &&
         fieldName !== undefined &&
         editableNoteField(snapshot, note, fieldName) === undefined
       ) {
@@ -225,7 +240,12 @@ export function projectableChanges(ledger: OfflineSyncLedger): OfflinePendingCha
     const { edit } = entry;
     if (!isSupportedPendingNoteChange(edit)) continue;
     const compatible = !entry.problem && entry.requires.every((id) => clean.has(id));
-    if (edit.version === 2 && edit.command.payload.change.kind === "trash" && !compatible) continue;
+    if (
+      (edit.version === 3 ||
+        (edit.version === 2 && edit.command.payload.change.kind === "trash")) &&
+      !compatible
+    )
+      continue;
     projected.push(entry);
     available.add(entry.id);
     if (compatible) clean.add(entry.id);
@@ -250,6 +270,7 @@ export function projectPendingNote(note: Note, pending: readonly OfflinePendingC
       local = { ...local, fields: { ...local.fields, [fieldName]: value } };
       continue;
     }
+    if (edit.version === 3) continue;
     const { change } = edit.command.payload;
     switch (change.kind) {
       case "field":
@@ -270,6 +291,107 @@ export function projectPendingNote(note: Note, pending: readonly OfflinePendingC
   return local;
 }
 
+export function projectPendingSnapshot(
+  snapshot: CollectionSnapshot,
+  ledger: OfflineSyncLedger,
+): CollectionSnapshot {
+  const pending = projectableChanges(ledger);
+  if (!pending.length) return snapshot;
+  const notes = new Map(snapshot.notes.map((note) => [note.id, note]));
+  const cards = new Map(snapshot.cards.map((card) => [card.id, card]));
+  const types = new Map(snapshot.noteTypes.map((type) => [type.id, type]));
+  let position = snapshot.cards.reduce(
+    (next, card) => Math.max(next, card.scheduling.newPosition + 1),
+    0,
+  );
+  const skipped = new Set<string>();
+  for (const entry of pending) {
+    if (entry.requires.some((id) => skipped.has(id))) {
+      skipped.add(entry.id);
+      continue;
+    }
+    const { edit } = entry;
+    const { id } = edit.command.payload;
+    const note = notes.get(id);
+    if (edit.version !== 3) {
+      if (note) notes.set(id, projectPendingNote(note, [entry]));
+      continue;
+    }
+    const {
+      fields,
+      tags,
+      noteTypeId,
+      noteTypeUpdatedAt,
+      cards: created,
+      transitions,
+      intent,
+    } = edit.command.payload;
+    const type = types.get(noteTypeId);
+    const sourceId = intent.kind === "convert" ? intent.sourceNoteTypeId : noteTypeId;
+    // The canonical delta can arrive before the receipt. Don't create another copy.
+    if (
+      note?.noteTypeId === noteTypeId &&
+      note.trashedAt === null &&
+      intent.kind !== "update" &&
+      (intent.kind === "create" || sourceId !== note.noteTypeId) &&
+      created.every((card) => cards.get(card.id)?.noteId === id)
+    )
+      continue;
+    if (
+      !type ||
+      type.updatedAt !== noteTypeUpdatedAt ||
+      (intent.kind === "create"
+        ? note
+        : !note || note.trashedAt !== null || note.noteTypeId !== sourceId) ||
+      transitions.some((card) => cards.get(card.id)?.noteId !== id) ||
+      created.some((card) => cards.has(card.id) && cards.get(card.id)?.noteId !== id)
+    ) {
+      skipped.add(entry.id);
+      continue;
+    }
+    const sortField = type.fields.find((field) => field.isSortField) ?? type.fields[0];
+    const now = entry.authoredAt ?? 0;
+    const collectionId = snapshot.collection.id;
+    notes.set(id, {
+      id,
+      collectionId,
+      fields,
+      tags,
+      noteTypeId,
+      sortFieldNormalized: normalizeSortField(sortField ? (fields[sortField.name] ?? "") : ""),
+      trashedAt: null,
+      createdAt: note?.createdAt ?? now,
+      updatedAt: now,
+    });
+    for (const transition of transitions) {
+      const card = cards.get(transition.id);
+      if (!card || card.noteId !== id) continue;
+      const { trashed, ...shape } = transition;
+      cards.set(card.id, {
+        ...card,
+        ...shape,
+        trashedAt: trashed ? (card.trashedAt ?? now) : null,
+        updatedAt: now,
+      });
+    }
+    for (const card of created) {
+      if (cards.has(card.id)) continue;
+      const row: Card = {
+        ...card,
+        collectionId,
+        noteId: id,
+        scheduling: createInitialSchedulingState(position++),
+        trashedAt: null,
+        trashReason: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      cards.set(card.id, row);
+    }
+  }
+  return { ...snapshot, notes: [...notes.values()], cards: [...cards.values()] };
+}
+
 function tagKeys(change: Extract<OfflineNoteChange, { kind: "tags" }>): string[] {
   return [...change.add, ...change.remove].map(canonicalizeTagKey);
 }
@@ -284,7 +406,7 @@ export function noteChangeDependencies(
   const dependencies = new Set<string>();
   for (const { id, edit } of pending) {
     if (!isSupportedPendingNoteChange(edit) || edit.command.payload.id !== noteId) continue;
-    if (change.kind === "trash") dependencies.add(id);
+    if (edit.version === 3 || change.kind === "trash") dependencies.add(id);
     else if (edit.version === 1) {
       if (change.kind === "field" && edit.command.payload.fieldName === change.fieldName)
         dependencies.add(id);

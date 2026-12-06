@@ -3,6 +3,7 @@
  */
 export const CARD_SANDBOX_POLICY = "allow-scripts";
 
+export { activeCardDeckOverride, findFallbackActiveDeckId } from "./card-home-deck";
 export {
   formatClozeGenerationKey,
   listClozeCards,
@@ -49,6 +50,17 @@ export {
   rewriteMediaReferencesInHtml,
 } from "./media-references";
 export { doesStandardFrontGenerateCard, isFieldNonEmpty, parseTemplate } from "./mustache";
+export { describeOrphanedCards, reconcileNoteCards } from "./note-card-reconciliation";
+export {
+  imageOcclusionNoteFieldError,
+  orphanedConversionKey,
+  type PlannedCardMigration,
+  type PlannedNewCardCreation,
+  type PlannedTrashedCardCollision,
+  planNoteTypeConversion,
+  trashedConversionKey,
+  validateNoteTypeConversionMapping,
+} from "./note-type-conversion";
 export {
   cardRuntime,
   createCardRuntime,

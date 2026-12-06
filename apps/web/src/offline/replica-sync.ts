@@ -54,6 +54,11 @@ function uploadPayload(
   switch (edit.version) {
     case 1:
       return edit;
+    case 3:
+      return {
+        ...edit,
+        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
+      };
     case 2:
       return {
         ...edit,
@@ -133,7 +138,9 @@ async function upload(
     };
     if (code === "OFFLINE_NOTE_CONFLICT" && currentRevision !== undefined) {
       await hold(
-        "The Note changed on the Instance. Compare the values before resolving.",
+        edit.version === 3
+          ? "The Note or its Card generation inputs changed on the Instance. The entire attempted change was kept."
+          : "The Note changed on the Instance. Compare the values before resolving.",
         currentRevision,
       );
       // Resolution must not offer a write against an older value than the one rejected.

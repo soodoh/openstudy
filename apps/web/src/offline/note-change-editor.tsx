@@ -5,9 +5,9 @@ import {
   type OfflineNoteChange,
 } from "@openstudy/domain";
 import { useEffect, useId, useRef, useState } from "react";
-import { protectOfflineEditor } from "./editor-lock";
 import { type OfflineReplicaCheckpoint, saveOfflineNoteChange } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
+import { useOfflineEditorLock } from "./use-offline-editor-lock";
 
 type Selection =
   | { readonly kind: "field"; readonly fieldName: string; readonly initialValue: string }
@@ -65,21 +65,7 @@ export function OfflineNoteChangeEditor({
         : "",
   );
   const [saving, setSaving] = useState(false);
-  const [lockState, setLockState] = useState<"opening" | "ready" | "failed">("opening");
-  useEffect(() => {
-    const controller = new AbortController();
-    const closed = Promise.withResolvers<void>();
-    void protectOfflineEditor(controller.signal, () => {
-      if (!controller.signal.aborted) setLockState("ready");
-      return closed.promise;
-    }).catch(() => {
-      if (!controller.signal.aborted) setLockState("failed");
-    });
-    return () => {
-      controller.abort();
-      closed.resolve();
-    };
-  }, []);
+  const lockState = useOfflineEditorLock();
   useEffect(() => {
     if (lockState === "ready") (input.current ?? cancel.current)?.focus();
   }, [lockState]);
@@ -148,7 +134,7 @@ export function OfflineNoteChangeEditor({
           <p className="text-sm text-muted-foreground">
             {selection.kind === "tags"
               ? "Separate Tags with spaces."
-              : "Edits that change which Cards are generated must be made online."}
+              : "Use Edit Note offline to change which Cards are generated."}
           </p>
         </>
       )}
