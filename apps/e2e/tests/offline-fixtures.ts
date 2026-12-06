@@ -1,4 +1,11 @@
-import { type APIRequestContext, test as base, expect, type Page } from "@playwright/test";
+import {
+  type APIRequestContext,
+  test as base,
+  expect,
+  type Page,
+  type Request,
+  type Route,
+} from "@playwright/test";
 import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
@@ -62,6 +69,45 @@ export const test = base.extend<object, OfflineFixtures>({
     });
   },
 });
+
+interface HeldOfflineRequest extends AsyncDisposable {
+  readonly request: Promise<Request>;
+  release(): void;
+  fail(status: number): void;
+}
+
+/** Use `await using` to abort an unfinished request and unregister the route on scope exit. */
+export async function holdNextOfflineRequest(
+  page: Page,
+  path: string,
+  matches: (request: Request) => boolean,
+): Promise<HeldOfflineRequest> {
+  const matchUrl = (url: URL) => url.pathname === path;
+  const started = Promise.withResolvers<Request>();
+  const finish = Promise.withResolvers<(route: Route) => Promise<void>>();
+  let handling: Promise<void> | undefined;
+  let disposed = false;
+
+  function intercept(route: Route, request: Request): Promise<void> {
+    if (disposed || handling || !matches(request)) return route.fallback();
+    handling = finish.promise.then((action) => action(route));
+    started.resolve(request);
+    return handling;
+  }
+
+  await page.route(matchUrl, intercept);
+  return {
+    request: started.promise,
+    release: () => finish.resolve((route) => route.fallback()),
+    fail: (status) => finish.resolve((route) => route.fulfill({ status })),
+    async [Symbol.asyncDispose]() {
+      disposed = true;
+      finish.resolve((route) => route.abort());
+      await page.unroute(matchUrl, intercept);
+      await handling;
+    },
+  };
+}
 
 export function postOfflineRequest(
   api: APIRequestContext,

@@ -3,6 +3,7 @@ import { expect, type Page } from "@playwright/test";
 import {
   addOfflineNote,
   downloadOfflineCollection,
+  holdNextOfflineRequest,
   postOfflineRequest,
   signInOfflineUser,
   test,
@@ -30,7 +31,6 @@ test("recovers after Replace without losing queued work or replaying an accepted
   offlineAdmin,
 }) => {
   const writer = await browser.newContext({ ignoreHTTPSErrors: true });
-  const releaseRetry = Promise.withResolvers<void>();
   try {
     await signInOfflineUser(device.request, origin, offlineAdmin);
     await signInOfflineUser(writer.request, origin, offlineAdmin);
@@ -63,22 +63,13 @@ test("recovers after Replace without losing queued work or replaying an accepted
     await committed.promise;
 
     // Let the retry pull the old history, then pause the write until Replace commits.
-    const retryStarted = Promise.withResolvers<void>();
-    await page.route(
-      `**${syncPath}`,
-      async (route) => {
-        retryStarted.resolve();
-        await releaseRetry.promise;
-        await route.fulfill({ response: await route.fetch() });
-      },
-      { times: 1 },
-    );
-    const retry = page.waitForResponse(
-      (response) =>
-        response.url() === `${origin}${syncPath}` && response.request().method() === "POST",
+    await using retry = await holdNextOfflineRequest(
+      page,
+      syncPath,
+      (request) => request.method() === "POST",
     );
     await page.goto(`${origin}/app/sync`);
-    await retryStarted.promise;
+    const retriedUpload = await retry.request;
 
     const api = writer.request;
     const path = `${origin}/api/collection/anki-import`;
@@ -103,16 +94,22 @@ test("recovers after Replace without losing queued work or replaying an accepted
       "requestfailed",
       (request) => request.url() === `${origin}${snapshotPath}` && request.method() === "POST",
     );
-    await page.route(`**${snapshotPath}`, (route) => route.abort());
-    releaseRetry.resolve();
-    const rejected = await retry;
-    expect(acceptedUpload).not.toBeNull();
-    expect(rejected.request().postData()).toBe(acceptedUpload);
-    expect(rejected.status()).toBe(409);
+    {
+      await using reseed = await holdNextOfflineRequest(
+        page,
+        snapshotPath,
+        (request) => request.method() === "POST",
+      );
+      expect(acceptedUpload).not.toBeNull();
+      expect(retriedUpload.postData()).toBe(acceptedUpload);
+      retry.release();
+      expect((await retriedUpload.response())?.status()).toBe(409);
+      await reseed.request;
+      // Disposing aborts the interrupted reseed and removes its handler so the retry can pass.
+    }
     await interrupted;
     await expect(page.getByText("3 not yet verified", { exact: false })).toBeVisible();
     await expect(page.getByText("No changes verified yet")).toBeVisible();
-    await page.unroute(`**${snapshotPath}`);
 
     await page.getByRole("button", { name: "Refresh offline Collection" }).click();
     const verified = page.getByRole("region", { name: "Verified on Instance" });
@@ -130,7 +127,6 @@ test("recovers after Replace without losing queued work or replaying an accepted
     await expect(page.getByText("Child", { exact: true })).toBeVisible();
     await expect(page.getByText("Before Replace", { exact: true })).toHaveCount(0);
   } finally {
-    releaseRetry.resolve();
     await writer.close();
   }
 });
@@ -366,7 +362,6 @@ test("a rejected merged edit keeps the original conflict, and Apply mine release
   offlineAdmin,
 }) => {
   const device = await browser.newContext({ ignoreHTTPSErrors: true });
-  const releasePull = Promise.withResolvers<void>();
   try {
     const api = device.request;
     await signInOfflineUser(api, origin, offlineAdmin);
@@ -409,25 +404,18 @@ test("a rejected merged edit keeps the original conflict, and Apply mine release
       page.getByRole("link", { name: "Sync Hub, 2 Pending Changes, needs resolution" }),
     ).toBeVisible();
     // A new resolution must start its own sync pass if the current pass cannot send it.
-    const pullStarted = Promise.withResolvers<void>();
-    let blockedPull = false;
-    await page.route(`**${syncPath}?**`, async (route) => {
-      if (blockedPull || route.request().frame().url() !== `${origin}/app/sync`) {
-        await route.continue();
-        return;
-      }
-      blockedPull = true;
-      pullStarted.resolve();
-      await releasePull.promise;
-      await route.fulfill({ status: 503 });
-    });
+    await using pull = await holdNextOfflineRequest(
+      page,
+      syncPath,
+      (request) => request.method() === "GET" && request.frame().url() === `${origin}/app/sync`,
+    );
     await device.setOffline(false);
     await page.goto(`${origin}/app/sync`);
-    await pullStarted.promise;
+    await pull.request;
     await expect(held).toContainText("Waiting for a required Pending Change");
     await conflicts.getByRole("button", { name: "Apply mine" }).press("Enter");
     await expect(held).toContainText("Queued on device.");
-    releasePull.resolve();
+    pull.fail(503);
     await expect(
       page.getByRole("region", { name: "Verified on Instance" }).getByRole("listitem"),
     ).toHaveCount(2);
@@ -435,7 +423,6 @@ test("a rejected merged edit keeps the original conflict, and Apply mine release
     const { noteDetail } = await (await api.get(noteUrl)).json();
     expect(noteDetail.note.fields.Front).toBe("My dependent edit");
   } finally {
-    releasePull.resolve();
     await device.close();
   }
 });
