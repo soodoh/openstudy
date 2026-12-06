@@ -35,6 +35,7 @@ DIFF_FILE=$(bun run --silent review:diff <fixed-point>)
 
 ## Worktree & PR notes
 
+- **Parallel Playwright**: assign each worktree distinct free ports, e.g. `PLAYWRIGHT_E2E_PORT=14100 PLAYWRIGHT_GALLERY_PORT=14173 bun run verify` in one lane and `24100` / `24173` in another. An occupied port fails instead of attaching to another worktree. `PLAYWRIGHT_REUSE_SERVER=1` is a local debugging opt-in, ignored in CI; leave it off for verification. To verify server startup even with a warm Turbo cache, run `bun run e2e --force` or `bun run test:browser --force` with the corresponding port override.
 - **Fresh git worktrees & lockfile merges**: run `bun install --frozen-lockfile` immediately after `git worktree add`, and again after merging any branch that updates `bun.lock`, so workspace dependencies and lefthook hooks stay in sync.
 - **`worker` subagents & slice sizing**: `worker` runs with `Inherit skills: false`, so pass `.agents/skills/tdd/SKILL.md` as an explicit file-path context pointer rather than asking it to call a Skill tool. Keep `/to-tickets` vertical slices scoped to ~15–20 minute single-session chunks (splitting heavy schema migrations/schedulers from large multi-screen UIs when combined), and pass `timeoutMs: 2700000` for full-stack E2E `worker` runs.
 - **PR creation**: use `gh pr create --body-file - <<'EOF'` (not `--body "$(cat <<'EOF'...)"`) so backticks in Markdown PR bodies never trigger shell command substitution.

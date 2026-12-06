@@ -4,6 +4,20 @@ import {
 } from "@openstudy/config/test-media-fixtures";
 import { expect, test } from "@playwright/test";
 
+function getGalleryOrigin(baseURL: string | undefined): string {
+  if (!baseURL) throw new Error("The story gallery requires a Playwright baseURL.");
+  return new URL(baseURL).origin;
+}
+
+function isExternalRequest(url: string, galleryOrigin: string): boolean {
+  return (
+    !url.startsWith(`${galleryOrigin}/`) &&
+    !url.startsWith("about:") &&
+    !url.startsWith("blob:") &&
+    !url.startsWith("data:")
+  );
+}
+
 test.describe("CardStage universal opaque-iframe sandbox", () => {
   test("renders all 4 Standard built-in Note Types with strict Front/Back separation and Type-in diff grading", async ({
     mount,
@@ -144,6 +158,7 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
   });
 
   test("isolates malicious template scripts from host DOM, cookies, localStorage, popups, and network exfiltration", async ({
+    baseURL,
     mount,
     page,
   }) => {
@@ -168,7 +183,7 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
       {
         name: "host_secret",
         value: "supersecret",
-        url: "http://127.0.0.1:4173",
+        url: getGalleryOrigin(baseURL),
       },
     ]);
     await page.addInitScript(() => {
@@ -361,9 +376,11 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
   });
 
   test("renders inline, display, AMS, and mhchem MathJax SVGs via lazy MessageChannel Blob transfer with Light/Dark currentColor, ResizeObserver height updates, currency immunity, and zero external requests", async ({
+    baseURL,
     mount,
     page,
   }) => {
+    const galleryOrigin = getGalleryOrigin(baseURL);
     const externalRequests: string[] = [];
     const mathjaxRequests: string[] = [];
     page.on("request", (req) => {
@@ -371,14 +388,7 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
       if (url.includes("/mathjax/")) {
         mathjaxRequests.push(url);
       }
-      if (
-        !url.startsWith("http://127.0.0.1:4173") &&
-        !url.startsWith("about:") &&
-        !url.startsWith("blob:") &&
-        !url.startsWith("data:")
-      ) {
-        externalRequests.push(url);
-      }
+      if (isExternalRequest(url, galleryOrigin)) externalRequests.push(url);
     });
 
     await page.emulateMedia({ colorScheme: "light" });
@@ -456,20 +466,15 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
   });
 
   test("skips MathJax injection completely on non-math cards and lazy-loads only when a math-bearing Back is revealed", async ({
+    baseURL,
     mount,
     page,
   }) => {
+    const galleryOrigin = getGalleryOrigin(baseURL);
     const externalRequests: string[] = [];
     page.on("request", (req) => {
       const url = req.url();
-      if (
-        !url.startsWith("http://127.0.0.1:4173") &&
-        !url.startsWith("about:") &&
-        !url.startsWith("blob:") &&
-        !url.startsWith("data:")
-      ) {
-        externalRequests.push(url);
-      }
+      if (isExternalRequest(url, galleryOrigin)) externalRequests.push(url);
     });
 
     const component = await mount("components/card-stage/MathJaxLazyNonMathVsBackOnly");
@@ -513,20 +518,15 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
   });
 
   test("renders Cloze deletions nested inside inline, mhchem, AMS, and wrapped MathJax expressions accurately on Front and Back", async ({
+    baseURL,
     mount,
     page,
   }) => {
+    const galleryOrigin = getGalleryOrigin(baseURL);
     const externalRequests: string[] = [];
     page.on("request", (req) => {
       const url = req.url();
-      if (
-        !url.startsWith("http://127.0.0.1:4173") &&
-        !url.startsWith("about:") &&
-        !url.startsWith("blob:") &&
-        !url.startsWith("data:")
-      ) {
-        externalRequests.push(url);
-      }
+      if (isExternalRequest(url, galleryOrigin)) externalRequests.push(url);
     });
 
     const component = await mount("components/card-stage/ClozeInsideMathJax");

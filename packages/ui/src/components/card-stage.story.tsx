@@ -301,6 +301,7 @@ export function LinksAndShortcuts() {
 }
 
 export function SecurityIsolation() {
+  const galleryOrigin = window.location.origin;
   const maliciousHtml = [
     '<div id="probe-done">running</div>',
     '<pre id="probe-results">{}</pre>',
@@ -314,11 +315,11 @@ export function SecurityIsolation() {
     "  try { var d = window.parent.document.body.textContent; out.parentDom = 'LEAKED:' + d; } catch (e) { out.parentDom = 'blocked'; }",
     "  try { var c = document.cookie; out.cookie = c ? 'LEAKED:' + c : 'blocked'; } catch (e) { out.cookie = 'blocked'; }",
     "  try { var ls = window.localStorage.getItem('host_token'); out.localStorage = ls ? 'LEAKED:' + ls : 'blocked'; } catch (e) { out.localStorage = 'blocked'; }",
-    "  try { await fetch('http://127.0.0.1:4173/exfil-fetch'); out.fetch = 'LEAKED'; } catch (e) { out.fetch = 'blocked'; }",
+    `  try { await fetch(${JSON.stringify(`${galleryOrigin}/exfil-fetch`)}); out.fetch = 'LEAKED'; } catch (e) { out.fetch = 'blocked'; }`,
     "  out.xhr = await new Promise(function (resolve) {",
     "    try {",
     "      var xhr = new XMLHttpRequest();",
-    "      xhr.open('GET', 'http://127.0.0.1:4173/exfil-xhr');",
+    `      xhr.open('GET', ${JSON.stringify(`${galleryOrigin}/exfil-xhr`)});`,
     "      xhr.onload = function () { resolve('LEAKED'); };",
     "      xhr.onerror = function () { resolve('blocked'); };",
     "      xhr.send();",
@@ -328,7 +329,7 @@ export function SecurityIsolation() {
     "    var img = new Image();",
     "    img.onload = function () { resolve('LEAKED'); };",
     "    img.onerror = function () { resolve('blocked'); };",
-    "    img.src = 'http://127.0.0.1:4173/exfil-img';",
+    `    img.src = ${JSON.stringify(`${galleryOrigin}/exfil-img`)};`,
     "  });",
     "  try { var pop = window.open('https://evil.example', '_blank'); out.popup = pop ? 'LEAKED' : 'blocked'; } catch (e) { out.popup = 'blocked'; }",
     "  out.cspViolations = cspViolations;",
@@ -347,7 +348,7 @@ export function SecurityIsolation() {
 }
 
 export function MediaAndCsp() {
-  const origin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:4173";
+  const origin = window.location.origin;
   const [generation, setGeneration] = useState(1);
 
   const mediaUrls = {

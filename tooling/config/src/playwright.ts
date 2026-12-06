@@ -1,31 +1,46 @@
 import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/test";
 
-export interface StoryGalleryPlaywrightOptions {
+interface PlaywrightServerOptions {
   port: number;
+  reuseExistingServer?: boolean;
   webServerCommand: string;
   testDir?: string;
-  galleryPath?: string;
   env?: Record<string, string>;
 }
 
-export interface E2EPlaywrightOptions {
-  port: number;
-  webServerCommand: string;
-  testDir?: string;
+export interface StoryGalleryPlaywrightOptions extends PlaywrightServerOptions {
+  galleryPath?: string;
+}
+
+export interface E2EPlaywrightOptions extends PlaywrightServerOptions {
   readyPath?: string;
   webServerCwd?: string;
-  env?: Record<string, string>;
+}
+
+export function resolvePlaywrightServerSettings(
+  portVariable: "PLAYWRIGHT_E2E_PORT" | "PLAYWRIGHT_GALLERY_PORT",
+  defaultPort: number,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+) {
+  const override = env[portVariable];
+  const port = override === undefined ? defaultPort : Number(override);
+  if (
+    (override !== undefined && !/^\d+$/.test(override)) ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535
+  ) {
+    throw new Error(`${portVariable} must be an integer from 1 to 65535`);
+  }
+  return { port, reuseExistingServer: !env.CI && env.PLAYWRIGHT_REUSE_SERVER === "1" };
 }
 
 const isCI = Boolean(process.env.CI);
 
 function createBasePlaywrightConfig(
-  options: {
-    testDir?: string;
-    webServerCommand: string;
+  options: Omit<PlaywrightServerOptions, "port"> & {
     webServerUrl: string;
     webServerCwd?: string;
-    env?: Record<string, string>;
   },
   overrides: Pick<PlaywrightTestConfig, "projects" | "use">,
 ): PlaywrightTestConfig {
@@ -44,7 +59,7 @@ function createBasePlaywrightConfig(
       command: options.webServerCommand,
       url: options.webServerUrl,
       cwd: options.webServerCwd,
-      reuseExistingServer: !isCI,
+      reuseExistingServer: options.reuseExistingServer ?? false,
       env: options.env,
     },
   });
@@ -61,6 +76,7 @@ export function createStoryGalleryPlaywrightConfig(
       testDir: options.testDir,
       webServerCommand: options.webServerCommand,
       webServerUrl: galleryUrl,
+      reuseExistingServer: options.reuseExistingServer,
       env: options.env,
     },
     {
@@ -89,7 +105,8 @@ export function createE2EPlaywrightConfig(options: E2EPlaywrightOptions): Playwr
       webServerCommand: options.webServerCommand,
       webServerUrl: `${baseURL}${readyPath}`,
       webServerCwd: options.webServerCwd,
-      env: options.env,
+      reuseExistingServer: options.reuseExistingServer,
+      env: { ...options.env, PORT: String(options.port) },
     },
     {
       use: {

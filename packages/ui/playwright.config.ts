@@ -1,6 +1,11 @@
-import { createStoryGalleryPlaywrightConfig } from "@openstudy/config/playwright";
+import {
+  createStoryGalleryPlaywrightConfig,
+  resolvePlaywrightServerSettings,
+} from "@openstudy/config/playwright";
+
+const server = resolvePlaywrightServerSettings("PLAYWRIGHT_GALLERY_PORT", 4173);
 
 export default createStoryGalleryPlaywrightConfig({
-  port: 4173,
-  webServerCommand: "bunx --bun vite --host 127.0.0.1 --port 4173 --strictPort",
+  ...server,
+  webServerCommand: `bunx --bun vite --host 127.0.0.1 --port ${server.port} --strictPort`,
 });

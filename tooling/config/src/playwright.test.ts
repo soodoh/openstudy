@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { createE2EPlaywrightConfig, createStoryGalleryPlaywrightConfig } from "./playwright";
+import {
+  createE2EPlaywrightConfig,
+  createStoryGalleryPlaywrightConfig,
+  resolvePlaywrightServerSettings,
+} from "./playwright";
 
 describe("shared Playwright config helpers", () => {
   test("creates a Chromium story gallery config pointing baseURL at the gallery page", () => {
@@ -18,23 +22,63 @@ describe("shared Playwright config helpers", () => {
     expect(config.webServer).toMatchObject({
       command: "bunx --bun vite --port 4173 --strictPort",
       url: "http://127.0.0.1:4173/playwright/gallery/index.html",
+      reuseExistingServer: false,
     });
   });
 
-  test("creates a Chromium E2E config targeting a built server", () => {
+  test("probes and boots the built E2E server on the same overridden port", () => {
     const config = createE2EPlaywrightConfig({
-      port: 4100,
+      ...resolvePlaywrightServerSettings("PLAYWRIGHT_E2E_PORT", 4100, {
+        PLAYWRIGHT_E2E_PORT: "14100",
+      }),
       webServerCommand: "bun ../web/.output/server/index.mjs",
-      readyPath: "/",
+      readyPath: "/health/ready",
+      env: { HOST: "127.0.0.1" },
     });
 
     expect(config.testDir).toBe("./tests");
     expect(config.projects).toHaveLength(1);
     expect(config.projects?.[0]?.name).toBe("chromium");
-    expect(config.use?.baseURL).toBe("http://127.0.0.1:4100");
+    expect(config.use?.baseURL).toBe("http://127.0.0.1:14100");
     expect(config.webServer).toMatchObject({
       command: "bun ../web/.output/server/index.mjs",
-      url: "http://127.0.0.1:4100/",
+      url: "http://127.0.0.1:14100/health/ready",
+      env: { HOST: "127.0.0.1", PORT: "14100" },
+      reuseExistingServer: false,
     });
   });
+
+  test("uses the gallery's own override and requires a local opt-in to reuse a server", () => {
+    const env = {
+      PLAYWRIGHT_E2E_PORT: "14100",
+      PLAYWRIGHT_GALLERY_PORT: "14173",
+      PLAYWRIGHT_REUSE_SERVER: "1",
+    };
+    expect(resolvePlaywrightServerSettings("PLAYWRIGHT_GALLERY_PORT", 4173, {})).toEqual({
+      port: 4173,
+      reuseExistingServer: false,
+    });
+    const config = createStoryGalleryPlaywrightConfig({
+      ...resolvePlaywrightServerSettings("PLAYWRIGHT_GALLERY_PORT", 4173, env),
+      webServerCommand: "bunx --bun vite --port 14173 --strictPort",
+    });
+    expect(config.webServer).toMatchObject({
+      url: "http://127.0.0.1:14173/playwright/gallery/index.html",
+      reuseExistingServer: true,
+    });
+    expect(
+      resolvePlaywrightServerSettings("PLAYWRIGHT_GALLERY_PORT", 4173, { ...env, CI: "true" }),
+    ).toEqual({ port: 14173, reuseExistingServer: false });
+  });
+
+  test.each(["", "0", "1.5", "4100oops", "65536"])(
+    "rejects an invalid port override %j",
+    (port) => {
+      expect(() =>
+        resolvePlaywrightServerSettings("PLAYWRIGHT_E2E_PORT", 4100, {
+          PLAYWRIGHT_E2E_PORT: port,
+        }),
+      ).toThrow("PLAYWRIGHT_E2E_PORT must be an integer from 1 to 65535");
+    },
+  );
 });
