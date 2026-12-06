@@ -1,8 +1,8 @@
 import type { StudyDay } from "@openstudy/domain";
-import { MATURE_INTERVAL_DAYS } from "@openstudy/scheduler";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
 import { cards } from "../schema";
+import { cardQueueBucket, isScheduledCardQueueState } from "./card-queue-bucket";
 import {
   type FutureDueExamDeadline,
   queryFutureDueExamDeadlines,
@@ -35,9 +35,7 @@ export function queryFutureDue(
         studyDay: timing.studyDay.as("study_day"),
         bucket: sql`case
           when ${timing.overdue} then 'overdue'
-          when ${cards.state} in ('learning', 'relearning') then 'learning'
-          when ${cards.scheduledDays} >= ${MATURE_INTERVAL_DAYS} then 'mature'
-          else 'young'
+          else ${cardQueueBucket}
         end`.as("bucket"),
         reviewLoad: sql<number>`case
           when ${cards.state} = 'review' and ${cards.scheduledDays} > 0 then 1.0 / ${cards.scheduledDays}
@@ -45,7 +43,7 @@ export function queryFutureDue(
         end`.as("review_load"),
       })
       .from(cards)
-      .where(and(scope.activeCardsWhere, eq(cards.suspended, false), ne(cards.state, "new"))),
+      .where(and(scope.activeCardsWhere, eq(cards.suspended, false), isScheduledCardQueueState)),
   );
   const rows = connection.db
     .with(projected)

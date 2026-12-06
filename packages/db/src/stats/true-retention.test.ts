@@ -130,7 +130,14 @@ test("True Retention shows a target only when active Cards share the same effect
       config: { ...DEFAULT_DECK_PRESET_CONFIG, desiredRetention: 0.94 },
     },
   });
-  alice.command({ type: "deck.update", payload: { id: "chemistry", presetId: "higher-target" } });
+  alice.command({
+    type: "deck.update",
+    payload: { id: "chemistry", presetId: "higher-target", overrides: { desiredRetention: null } },
+  });
+  alice.command({
+    type: "deck.update",
+    payload: { id: "science", overrides: { desiredRetention: 0.97 } },
+  });
   alice.command({
     type: "card.bulk_set_state",
     payload: { cardIds: ["unscoped"], action: "suspend" },

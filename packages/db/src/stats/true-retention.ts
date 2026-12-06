@@ -1,7 +1,8 @@
 import type { StudyDay } from "@openstudy/domain";
-import { addStudyDays } from "@openstudy/scheduler";
+import { addStudyDays, resolveDeckDesiredRetention } from "@openstudy/scheduler";
 import { and, eq, gte, inArray, isNotNull, isNull, lt, lte, or, type SQL, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
+import { mapDeckPresetRow, mapDeckRow } from "../row-mappers";
 import { cards, deckPresets, decks, reviews } from "../schema";
 import { eligibleReviewsWhere } from "./eligible-reviews";
 import type { ResolvedStatsScope } from "./scope";
@@ -59,22 +60,26 @@ function queryUniformDesiredRetention(connection: OpenStudyDatabase, scope: Reso
     .selectDistinct({ id: cards.deckId })
     .from(cards)
     .where(scope.activeCardsWhere);
-  const targets = connection.db
-    .selectDistinct({
-      target: sql<number>`coalesce(
-        json_extract(${decks.overridesJson}, '$.desiredRetention'),
-        json_extract(${deckPresets.configJson}, '$.desiredRetention')
-      )`,
-    })
+  const homeDecks = connection.db
+    .select({ deck: decks, preset: deckPresets })
     .from(decks)
     .innerJoin(
       deckPresets,
       and(eq(deckPresets.id, decks.presetId), eq(deckPresets.collectionId, decks.collectionId)),
     )
     .where(inArray(decks.id, activeHomeDeckIds))
-    .limit(2)
     .all();
-  return targets.length === 1 ? (targets[0]?.target ?? null) : null;
+
+  let uniformTarget: number | null = null;
+  for (const { deck, preset } of homeDecks) {
+    const target = resolveDeckDesiredRetention(
+      mapDeckPresetRow(preset).config,
+      mapDeckRow(deck).overrides,
+    );
+    if (uniformTarget !== null && target !== uniformTarget) return null;
+    uniformTarget = target;
+  }
+  return uniformTarget;
 }
 
 export function queryTrueRetention(

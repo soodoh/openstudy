@@ -81,7 +81,7 @@ test("Future Due delays actively buried Cards and sums only positive Review-stat
     "buried-today": {
       state: "relearning",
       dueAt: STATS_NOW,
-      scheduledDays: 1,
+      scheduledDays: 45, // A long previous interval does not move Relearning into Mature.
       buriedUntilDay: "2026-07-10",
       buryKind: "sibling",
     },

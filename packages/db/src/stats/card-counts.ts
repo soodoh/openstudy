@@ -1,10 +1,10 @@
-import { MATURE_INTERVAL_DAYS } from "@openstudy/scheduler";
 import { sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
 import { cards } from "../schema";
+import { type CardQueueBucket, cardQueueBucket } from "./card-queue-bucket";
 import type { ResolvedStatsScope } from "./scope";
 
-type CardCountBucket = "suspended" | "buried" | "new" | "learning" | "young" | "mature";
+type CardCountBucket = "suspended" | "buried" | CardQueueBucket;
 
 export interface CardCounts {
   readonly totalCards: number;
@@ -24,10 +24,7 @@ export function queryCardCounts(
       bucket: sql<CardCountBucket>`case
         when ${cards.suspended} then 'suspended'
         when ${cards.buriedUntilDay} >= ${scope.currentStudyDay} then 'buried'
-        when ${cards.state} = 'new' then 'new'
-        when ${cards.state} in ('learning', 'relearning') then 'learning'
-        when ${cards.scheduledDays} >= ${MATURE_INTERVAL_DAYS} then 'mature'
-        else 'young'
+        else ${cardQueueBucket}
       end`.as("bucket"),
     })
     .from(cards)
