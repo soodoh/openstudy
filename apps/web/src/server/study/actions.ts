@@ -14,7 +14,9 @@ import {
   type SchedulingState,
 } from "@openstudy/domain";
 import {
+  buildScheduleContextForCard,
   buryCard,
+  scheduledReviewRecord,
   scheduleFilteredDeckReview,
   scheduleReview,
   suspendCard,
@@ -34,7 +36,7 @@ import type {
   UndoStudyActionRequest,
 } from "../runtime-registry";
 import { getStudySession } from "./session";
-import { buildScheduleContextForCard, type StudyMediaSigningContext } from "./shared";
+import type { StudyMediaSigningContext } from "./shared";
 
 const ACTION_UNDO_LABELS: Readonly<Record<StudyCardActionKind, string>> = {
   bury_card: "Undo Bury Card",
@@ -221,31 +223,12 @@ export async function rateStudyCard(
       baseRevision,
       command: {
         type: "review.record",
-        payload: {
+        payload: scheduledReviewRecord(scheduled, {
           id: reviewId,
           cardId: detail.card.id,
           attemptId: input.attemptId ?? null,
-          reviewedAt: scheduled.reviewedAt,
-          studyDay: scheduled.studyDay,
-          kind: scheduled.kind,
-          rating: scheduled.rating,
-          durationMs: scheduled.durationMs,
-          cardStateBefore: scheduled.cardStateBefore,
-          scheduledDaysBefore: scheduled.scheduledDaysBefore,
-          elapsedDays: scheduled.elapsedDays,
-          stateBefore: scheduled.stateBefore,
-          nextScheduling: scheduled.nextScheduling,
           expectedFilteredDeckId: input.filteredDeckId ?? null,
-          ...(scheduled.buriedSiblingIds.length > 0 && scheduled.buriedUntilDay
-            ? {
-                burySiblings: {
-                  cardIds: scheduled.buriedSiblingIds,
-                  untilDay: scheduled.buriedUntilDay,
-                },
-              }
-            : {}),
-          addLeechTagToNote: scheduled.addedLeechTag,
-        },
+        }),
       },
     },
     { actorUserId: userId, now },

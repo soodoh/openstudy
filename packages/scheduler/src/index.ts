@@ -122,3 +122,5 @@ export const MATURE_INTERVAL_DAYS = 21;
 export function isMatureInterval(intervalDays: number): boolean {
   return intervalDays >= MATURE_INTERVAL_DAYS;
 }
+
+export { buildScheduleContextForCard, scheduledReviewRecord } from "./regular-study";
