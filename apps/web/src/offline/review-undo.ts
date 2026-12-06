@@ -4,6 +4,7 @@ import {
   canonicalizeTagKey,
   type Note,
   type OfflineReviewUndo,
+  type ReplicaRows,
   type ReviewUndoCardEffect,
 } from "@openstudy/domain";
 import { LEECH_TAG, offlineCardPrecondition } from "@openstudy/scheduler";
@@ -71,6 +72,35 @@ export function latestOfflineReview(
   )
     return undefined;
   return target;
+}
+
+/**
+ * If a pull changed a queued rating's Card but lacks its receipt, publishing
+ * the Card alone could hide an existing local Undo. Recover both together.
+ */
+export function pullNeedsReviewReceipt(
+  sync: OfflineSyncLedger,
+  changedCards: ReplicaRows<Card>,
+  verifiedOperationId: string | undefined,
+): boolean {
+  const targets = new Set(
+    sync.pending.flatMap(({ edit, problem }) =>
+      edit.version === 5 && !problem ? [edit.command.payload.ratingOperationId] : [],
+    ),
+  );
+  if (!targets.size) return false;
+  const changed = new Set([
+    ...changedCards.deletedIds,
+    ...changedCards.upserts.map(({ id }) => id),
+  ]);
+  return sync.pending.some(
+    ({ edit, problem }) =>
+      edit.version === 4 &&
+      !problem &&
+      edit.operationId !== verifiedOperationId &&
+      targets.has(edit.operationId) &&
+      changed.has(edit.command.payload.cardId),
+  );
 }
 
 export type ProjectedReviewEffect = Pick<OfflineReviewUndo, "cards" | "noteId" | "addedLeechTag">;

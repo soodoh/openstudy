@@ -42,7 +42,7 @@ import {
   prepareOfflineNoteConversion,
 } from "./note-authoring";
 import { ratingDependencies } from "./rating-dependencies";
-import { latestOfflineReview } from "./review-undo";
+import { latestOfflineReview, pullNeedsReviewReceipt } from "./review-undo";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
 import {
@@ -453,7 +453,7 @@ export async function saveOfflineReviewUndo(
   generation: string,
   deckId: string,
   reviewId: string,
-): Promise<boolean> {
+): Promise<"saved" | "conflict" | "unavailable"> {
   const saved = await accessReadyReplica("readwrite", (store, replica) => {
     const { snapshot, sync, writesAllowed } = replica;
     const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
@@ -481,30 +481,35 @@ export async function saveOfflineReviewUndo(
       },
     } as const;
     if (!isSupportedPendingChange(edit)) return false;
-    const next: OfflineSyncLedger = {
-      ...sync,
-      pending: [
-        ...sync.pending,
-        {
-          id: operationId,
-          edit,
-          requires: [target.id],
-          releasesDependents: true,
-          localUndo: target.impact,
-        },
-      ],
+    const entry: OfflinePendingChange = {
+      id: operationId,
+      edit,
+      requires: [target.id],
+      releasesDependents: true,
+      localUndo: target.impact,
     };
+    const next: OfflineSyncLedger = { ...sync, pending: [...sync.pending, entry] };
+    // With an unverified rating, the Instance may already have applied it. Keep
+    // Undo queued rather than mistaking a missing receipt for incompatible work.
     if (
-      !projectableChanges(next, true).some(({ id }) => id === operationId) ||
-      projectPendingReplica(snapshot, next).skipped.has(operationId)
-    )
-      return false;
+      dependencyReceipts(sync, entry) !== null &&
+      (!projectableChanges(next, true).some(({ id }) => id === operationId) ||
+        projectPendingReplica(snapshot, next).skipped.has(operationId))
+    ) {
+      const problem: PendingChangeProblem = {
+        kind: "conflict",
+        revision: baseRevision,
+        message: "This Review or its coupled effects no longer match the saved state for Undo.",
+      };
+      store.put({ ...sync, pending: [...sync.pending, { ...entry, problem }] }, syncKey);
+      return "conflict" as const;
+    }
     // The inverse and its upload are one durable overlay, including across a reload.
     store.put(next, syncKey);
-    return true;
+    return "saved" as const;
   });
   if (saved) notifyReplicaChanged();
-  return saved === true;
+  return saved || "unavailable";
 }
 
 function noteChangesRead(
@@ -646,6 +651,10 @@ export async function commitOfflinePull(
     )
       return "ignored";
     const advanced = cursor.revision > snapshot.cursor.revision;
+    if (advanced && pullNeedsReviewReceipt(replica.sync, cards, receipt?.operationId)) {
+      store.put({ ...replica.sync, needsReseed: true } satisfies OfflineSyncLedger, syncKey);
+      return "reseed-required";
+    }
     const usageChanged =
       studyUsage &&
       (studyUsage.studyDay !== snapshot.studyUsage?.studyDay ||

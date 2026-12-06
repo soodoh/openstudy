@@ -117,7 +117,21 @@ test("undoes a queued Review offline across reload and syncs after a lost rating
   await context.setOffline(false);
   await lost.promise;
   await page.unroute("**/api/collection/sync");
+  const interrupted = Promise.withResolvers<void>();
+  await page.route("**/api/collection/sync", async (route) => {
+    // Let the canonical pull through, but interrupt before any retry or Undo can write.
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.abort();
+    interrupted.resolve();
+  });
   await page.getByRole("button", { name: "Sync now" }).click();
+  await interrupted.promise;
+  await context.setOffline(true);
+  await page.goto(`${origin}/app/study?deckId=${deckId}&offline=1`);
+  await expect(study.getByText("2 New · 0 Learning · 0 Due")).toBeVisible();
+  await page.getByRole("link", { name: /Sync Hub/ }).click();
+  await page.unroute("**/api/collection/sync");
+  await context.setOffline(false);
   const verified = page.getByRole("region", { name: "Verified on Instance" });
   await expect(verified.getByText("Undo Review", { exact: true })).toBeVisible();
   const after = await snapshot();
@@ -130,88 +144,113 @@ test("undoes a queued Review offline across reload and syncs after a lost rating
   expect(siblingSchedules(after)).toEqual(siblingSchedules(before));
 });
 
-for (const newerReview of [false, true]) {
-  test(
-    newerReview
-      ? "keeps a verified Review's Undo visible when another device rates first"
-      : "undoes a verified Review offline and safely retries a lost Undo response",
-    async ({ context, browser, httpsServer: { origin }, offlineAdmin }) => {
-      const writer = await browser.newContext({ ignoreHTTPSErrors: true });
-      try {
-        await signInOfflineUser(context.request, origin, offlineAdmin);
-        await signInOfflineUser(writer.request, origin, offlineAdmin);
-        const { deckId, cardId } = await addOfflineNote(context.request, origin, "Verified Undo");
-        const page = await context.newPage();
-        const snapshot = async () =>
-          (await writer.request.get(`${origin}/api/collection/snapshot`)).json();
-        const scheduling = async () =>
-          (await snapshot()).cards.find(({ id }: { id: string }) => id === cardId).scheduling;
-        const before = await scheduling();
-        await page.goto(`${origin}/app/sync`);
-        await downloadOfflineCollection(page);
-        const studyUrl = `${origin}/app/study?deckId=${deckId}&offline=1`;
-        await context.setOffline(true);
-        await page.goto(studyUrl);
-        const study = page.getByRole("region", { name: "Offline Deck study" });
-        await page.getByRole("button", { name: "Show Answer" }).click();
-        await page.getByRole("button", { name: /^Again/ }).click();
-        await expect(study.getByText("0 New · 1 Learning · 0 Due")).toBeVisible();
-        await page.getByRole("link", { name: /Sync Hub/ }).click();
-        await context.setOffline(false);
-        const verified = page.getByRole("region", { name: "Verified on Instance" });
-        await expect(verified.getByText("Rate Card: Again")).toBeVisible();
-        expect(await scheduling()).toMatchObject({ reps: 1 });
-        await context.setOffline(true);
-        await page.goto(studyUrl);
-        await page.getByRole("button", { name: "Undo last Review" }).click();
-        await expect(study.getByText("1 New · 0 Learning · 0 Due")).toBeVisible();
-        await page.reload();
-        await expect(study.getByText("1 New · 0 Learning · 0 Due")).toBeVisible();
-        await page.getByRole("link", { name: /Sync Hub/ }).click();
-        if (newerReview) {
-          const competing = await postOfflineRequest(writer.request, origin, "/api/study/rate", {
-            deckId,
-            cardId,
-            rating: 4,
-            durationMs: 100,
-            studyEarly: true,
-          });
-          expect(competing.status()).toBe(201);
-          const newer = await scheduling();
-          expect(newer).toMatchObject({ reps: 2 });
-          await context.setOffline(false);
-          const conflicts = page.getByRole("region", { name: "Needs resolution" });
-          await expect(conflicts.getByText("Undo Review", { exact: true })).toBeVisible();
-          await expect(conflicts.getByText(/newer work/)).toBeVisible();
-          expect(await scheduling()).toEqual(newer);
-          await conflicts.getByRole("button", { name: "Dismiss Undo" }).click();
-          await expect(conflicts.getByText("Undo Review", { exact: true })).toHaveCount(0);
-        } else {
-          const lost = Promise.withResolvers<string | null>();
-          await page.route("**/api/collection/sync", async (route) => {
-            if (route.request().method() !== "POST") return route.fallback();
-            const result = await route.fetch();
-            expect(result.status()).toBe(200);
-            await route.abort();
-            lost.resolve(route.request().postData());
-          });
-          await context.setOffline(false);
-          const body = await lost.promise;
-          await page.unroute("**/api/collection/sync");
-          const retry = page.waitForResponse(
-            (response) =>
-              response.request().method() === "POST" && response.request().postData() === body,
-          );
-          await page.getByRole("button", { name: "Sync now" }).click();
-          expect(await (await retry).json()).toMatchObject({ receipt: { replayed: true } });
-          await expect(verified.getByText("Undo Review", { exact: true })).toBeVisible();
-          expect(await scheduling()).toEqual(before);
-        }
-      } finally {
-        await writer.close();
+const verifiedUndoScenarios = {
+  reconnect: "undoes a verified Review offline and safely retries a lost Undo response",
+  race: "keeps a verified Review's Undo visible when another device rates first",
+  pulled: "keeps an incompatible Undo visible when newer work was already pulled",
+};
+for (const [scenario, title] of Object.entries(verifiedUndoScenarios)) {
+  test(title, async ({ context, browser, httpsServer: { origin }, offlineAdmin }) => {
+    const writer = await browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+      await signInOfflineUser(context.request, origin, offlineAdmin);
+      await signInOfflineUser(writer.request, origin, offlineAdmin);
+      const { deckId, cardId } = await addOfflineNote(context.request, origin, "Verified Undo");
+      const page = await context.newPage();
+      const snapshot = async () =>
+        (await writer.request.get(`${origin}/api/collection/snapshot`)).json();
+      const scheduling = async () =>
+        (await snapshot()).cards.find(({ id }: { id: string }) => id === cardId).scheduling;
+      const before = await scheduling();
+      await page.goto(`${origin}/app/sync`);
+      await downloadOfflineCollection(page);
+      const studyUrl = `${origin}/app/study?deckId=${deckId}&offline=1`;
+      await context.setOffline(true);
+      await page.goto(studyUrl);
+      const study = page.getByRole("region", { name: "Offline Deck study" });
+      await page.getByRole("button", { name: "Show Answer" }).click();
+      await page.getByRole("button", { name: /^Again/ }).click();
+      await expect(study.getByText("0 New · 1 Learning · 0 Due")).toBeVisible();
+      await page.getByRole("link", { name: /Sync Hub/ }).click();
+      await context.setOffline(false);
+      const verified = page.getByRole("region", { name: "Verified on Instance" });
+      await expect(verified.getByText("Rate Card: Again")).toBeVisible();
+      expect(await scheduling()).toMatchObject({ reps: 1 });
+      async function rateOnOtherDevice() {
+        const competing = await postOfflineRequest(writer.request, origin, "/api/study/rate", {
+          deckId,
+          cardId,
+          rating: 4,
+          durationMs: 100,
+          studyEarly: true,
+        });
+        expect(competing.status()).toBe(201);
+        const newer = await scheduling();
+        expect(newer).toMatchObject({ reps: 2 });
+        return newer;
       }
-    },
-  );
+      if (scenario === "pulled") {
+        const newer = await rateOnOtherDevice();
+        const pulled = page.waitForResponse(
+          (response) =>
+            response.request().method() === "GET" &&
+            response.url().includes("/api/collection/sync?"),
+        );
+        await page.getByRole("button", { name: "Sync now" }).click();
+        expect((await pulled).ok()).toBe(true);
+        await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
+        await context.setOffline(true);
+        await page.goto(studyUrl);
+        await expect(study.getByText("All caught up")).toBeVisible();
+        await page.getByRole("button", { name: "Undo last Review" }).click();
+        await expect(study.getByText("All caught up")).toBeVisible();
+        await page.getByRole("link", { name: /Sync Hub/ }).click();
+        const conflicts = page.getByRole("region", { name: "Needs resolution" });
+        await expect(conflicts.getByText("Undo Review", { exact: true })).toBeVisible();
+        expect(await scheduling()).toEqual(newer);
+        return;
+      }
+      await context.setOffline(true);
+      await page.goto(studyUrl);
+      await page.getByRole("button", { name: "Undo last Review" }).click();
+      await expect(study.getByText("1 New · 0 Learning · 0 Due")).toBeVisible();
+      await page.reload();
+      await expect(study.getByText("1 New · 0 Learning · 0 Due")).toBeVisible();
+      await page.getByRole("link", { name: /Sync Hub/ }).click();
+      if (scenario === "race") {
+        const newer = await rateOnOtherDevice();
+        await context.setOffline(false);
+        const conflicts = page.getByRole("region", { name: "Needs resolution" });
+        await expect(conflicts.getByText("Undo Review", { exact: true })).toBeVisible();
+        await expect(conflicts.getByText(/newer work/)).toBeVisible();
+        expect(await scheduling()).toEqual(newer);
+        await conflicts.getByRole("button", { name: "Dismiss Undo" }).click();
+        await expect(conflicts.getByText("Undo Review", { exact: true })).toHaveCount(0);
+      } else {
+        const lost = Promise.withResolvers<string | null>();
+        await page.route("**/api/collection/sync", async (route) => {
+          if (route.request().method() !== "POST") return route.fallback();
+          const result = await route.fetch();
+          expect(result.status()).toBe(200);
+          await route.abort();
+          lost.resolve(route.request().postData());
+        });
+        await context.setOffline(false);
+        const body = await lost.promise;
+        await page.unroute("**/api/collection/sync");
+        const retry = page.waitForResponse(
+          (response) =>
+            response.request().method() === "POST" && response.request().postData() === body,
+        );
+        await page.getByRole("button", { name: "Sync now" }).click();
+        expect(await (await retry).json()).toMatchObject({ receipt: { replayed: true } });
+        await expect(verified.getByText("Undo Review", { exact: true })).toBeVisible();
+        expect(await scheduling()).toEqual(before);
+      }
+    } finally {
+      await writer.close();
+    }
+  });
 }
 
 test("uses downloaded daily usage and keeps learning steps available after the new limit is reached", async ({

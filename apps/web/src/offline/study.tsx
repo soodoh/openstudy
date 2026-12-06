@@ -193,20 +193,26 @@ export function OfflineStudy({
   const [studyEarly, setStudyEarly] = useState(false);
   const [now, setNow] = useState(Date.now);
   const [undoBusy, setUndoBusy] = useState(false);
-  const [undoError, setUndoError] = useState(false);
+  const [undoMessage, setUndoMessage] = useState<string>();
   const undo = latestOfflineReview(replica.snapshot, replica.sync, deckId);
 
   async function undoReview(reviewId: string) {
     setUndoBusy(true);
-    setUndoError(false);
+    setUndoMessage(undefined);
+    const notSaved = "Undo was not saved. Check Sync Hub and try again.";
     try {
-      if (!(await saveOfflineReviewUndo(replica.generation, deckId, reviewId))) {
-        setUndoError(true);
+      const result = await saveOfflineReviewUndo(replica.generation, deckId, reviewId);
+      if (result === "conflict") {
+        setUndoMessage(
+          "Undo needs resolution in Sync Hub. Your current Scheduling State was kept.",
+        );
+      } else if (result === "unavailable") {
+        setUndoMessage(notSaved);
       } else if (navigator.onLine) {
         void syncOfflineCollection(replica.snapshot.collection.userId, { afterCurrent: true });
       }
     } catch {
-      setUndoError(true);
+      setUndoMessage(notSaved);
     } finally {
       setUndoBusy(false);
     }
@@ -250,11 +256,7 @@ export function OfflineStudy({
           Undo last Review
         </Button>
       ) : null}
-      {undoError ? (
-        <p role="alert">
-          Undo was not saved. The Review may have changed; check Sync Hub before trying again.
-        </p>
-      ) : null}
+      {undoMessage ? <p role="alert">{undoMessage}</p> : null}
       {studyCard ? (
         <OfflineCard
           key={studyCardCheckpoint(studyCard)}
