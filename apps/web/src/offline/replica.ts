@@ -704,6 +704,7 @@ export async function commitOfflineReseed(
   expected: OfflineReplicaView,
   recovery: CollectionReseed,
   writesAllowed: boolean,
+  requestedOperations: ReadonlySet<string>,
 ): Promise<boolean> {
   const committed = await accessReadyReplica("readwrite", (store, replica, active) => {
     const { snapshot } = recovery;
@@ -720,7 +721,7 @@ export async function commitOfflineReseed(
       !Array.isArray(recovery.replayable)
     )
       return false;
-    const ledger = revalidateReseed(replica.sync, recovery);
+    const ledger = revalidateReseed(replica.sync, recovery, requestedOperations);
     store.put(snapshot, snapshotKey);
     store.put(ledger, syncKey);
     store.put(

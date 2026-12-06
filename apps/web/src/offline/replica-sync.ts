@@ -107,6 +107,7 @@ function reseed(replica: OfflineReplicaView): Promise<boolean> {
       replica,
       recovery,
       response.headers.get(OFFLINE_NOTE_EDIT_HEADER) === "1",
+      new Set(pending.map(({ operationId }) => operationId)),
     );
   });
 }

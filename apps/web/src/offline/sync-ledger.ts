@@ -213,6 +213,7 @@ function editedField(edit: SupportedPendingNoteChange): string | undefined {
 export function revalidateReseed(
   ledger: OfflineSyncLedger,
   { snapshot, sameInstanceHistory, verified, replayable }: CollectionReseed,
+  requestedOperations: ReadonlySet<string>,
 ): OfflineSyncLedger {
   let updated = ledger;
   if (!sameInstanceHistory) {
@@ -230,16 +231,19 @@ export function revalidateReseed(
   const notes = new Map(snapshot.notes.map((note) => [note.id, note]));
   const pending = updated.pending.map((entry): OfflinePendingChange => {
     const { edit } = entry;
-    // An exact upload wasn't possible until its prerequisites were confirmed.
-    // A same-epoch refresh must not strand it simply because it was omitted.
-    const canAttempt =
-      edit.syncEpoch === snapshot.cursor.syncEpoch &&
-      (safe.has(edit.operationId) || dependencyReceipts(ledger, entry) === null);
     let message: string | undefined;
     if (!isSupportedPendingChange(edit) || edit.collectionId !== snapshot.collection.id) {
       message = "This Pending Change cannot be replayed by this version of OpenStudy.";
+    } else if (
+      edit.syncEpoch === snapshot.cursor.syncEpoch &&
+      !requestedOperations.has(edit.operationId)
+    ) {
+      // A dependency-blocked edit may reference a Note or Card that isn't canonical yet.
+      // Undo may also have been saved while recovery was in flight. Leave both for normal
+      // upload validation: absence from the response is not a rejection of an unsent edit.
+      return entry;
     } else if (edit.version === 4 || edit.version === 5) {
-      if (!canAttempt) {
+      if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
         message =
           "The Instance cannot verify whether this Review change ran or can be safely replayed. It remains on this device.";
       }
@@ -254,7 +258,7 @@ export function revalidateReseed(
         editableNoteField(snapshot, note, fieldName) === undefined
       ) {
         message = "This Note field is no longer compatible with your Pending Change.";
-      } else if (!canAttempt) {
+      } else if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
         message =
           "The Instance cannot verify whether this change ran or can be safely replayed. It remains on this device.";
       }

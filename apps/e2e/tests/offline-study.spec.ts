@@ -3,6 +3,7 @@ import deckOnlyStudyUsage from "./fixtures/study-usage-deck-only.json";
 import {
   addOfflineNote,
   downloadOfflineCollection,
+  holdNextOfflineRequest,
   postOfflineRequest,
   signInOfflineUser,
   test,
@@ -17,9 +18,20 @@ test("can Undo after a lost rating response and a second interrupted reconnect",
 }) => {
   await signInOfflineUser(context.request, origin, offlineAdmin);
   const { deckId, cardId } = await addOfflineNote(context.request, origin, "Offline Study Deck");
+  const other = await addOfflineNote(context.request, origin, "Previously verified Deck");
   const page = await context.newPage();
   await page.goto(`${origin}/app/sync`);
   await downloadOfflineCollection(page);
+  await context.setOffline(true);
+  const otherStudyUrl = `${origin}/app/study?deckId=${other.deckId}&offline=1`;
+  await page.goto(otherStudyUrl);
+  await page.getByRole("button", { name: "Show Answer" }).click();
+  await page.getByRole("button", { name: /^Again/ }).click();
+  await expect(page.getByText("0 New · 1 Learning · 0 Due")).toBeVisible();
+  await page.getByRole("link", { name: /Sync Hub/ }).click();
+  await context.setOffline(false);
+  const verified = page.getByRole("region", { name: "Verified on Instance" });
+  await expect(verified.getByText("Rate Card: Again")).toBeVisible();
   await context.setOffline(true);
   await page.goto(`${origin}/app/decks/${deckId}`);
   await page.getByRole("link", { name: "Study Deck offline" }).click();
@@ -63,11 +75,22 @@ test("can Undo after a lost rating response and a second interrupted reconnect",
   await expect(study.getByText("1 New · 0 Learning · 0 Due")).toBeVisible();
   await page.getByRole("link", { name: /Sync Hub/ }).click();
   await page.unroute(/\/api\/collection\/(sync|snapshot)$/);
+  await using recovery = await holdNextOfflineRequest(
+    page,
+    "/api/collection/snapshot",
+    (request) => request.method() === "POST",
+    "rating receipt recovery",
+  );
   await context.setOffline(false);
-  const verified = page.getByRole("region", { name: "Verified on Instance" });
-  await expect(verified.getByText("Undo Review", { exact: true })).toBeVisible();
+  await recovery.waitForRequest();
+  const otherTab = await context.newPage();
+  await otherTab.goto(otherStudyUrl);
+  await otherTab.getByRole("button", { name: "Undo last Review" }).click();
+  await expect(otherTab.getByText("1 New · 0 Learning · 0 Due")).toBeVisible();
+  recovery.release();
+  await expect(verified.getByText("Undo Review", { exact: true })).toHaveCount(2);
   await expect(verified.getByText("Rate Card: Easy")).toBeVisible();
-  await expect(verified.getByText(/Instance due:/)).toBeVisible();
+  await expect(verified.getByText(/Instance due:/)).toHaveCount(2);
   const snapshot = await context.request.get(`${origin}/api/collection/snapshot`);
   expect((await snapshot.json()).cards).toContainEqual(
     expect.objectContaining({ id: cardId, scheduling: expect.objectContaining({ reps: 0 }) }),
@@ -116,11 +139,25 @@ test("undoes a queued Review offline across reload and syncs after a lost rating
   await expect(study.getByText("2 New · 0 Learning · 0 Due")).toBeVisible();
   await page.getByRole("link", { name: "Back to Deck" }).click();
   await page.locator("summary").filter({ hasText: "Cold-open Note" }).click();
-  for (const value of ["First edit", "Dependent edit"]) {
+  for (const [index, value] of ["First edit", "Dependent edit"].entries()) {
     await page.getByRole("button", { name: "Edit Back offline" }).click();
     await page.getByRole("textbox", { name: "Back", exact: true }).fill(value);
     await page.getByRole("button", { name: "Save on device" }).click();
+    await expect(
+      page.getByRole("link", { name: `Sync Hub, ${4 + index} Pending Changes` }),
+    ).toBeVisible();
   }
+  await page.getByRole("link", { name: "Browser" }).click();
+  await page.getByRole("button", { name: "Add Note offline" }).click();
+  await page.getByLabel("Note Type", { exact: true }).selectOption({ label: "Basic" });
+  await page.getByLabel("Front", { exact: true }).fill("Created before recovery");
+  await page.getByLabel("Back", { exact: true }).fill("Original answer");
+  await page.getByRole("button", { name: "Add Note", exact: true }).click();
+  await page.locator("summary").filter({ hasText: "Created before recovery" }).click();
+  await page.getByRole("button", { name: "Edit Back offline" }).click();
+  await page.getByRole("textbox", { name: "Back", exact: true }).fill("Edited after creation");
+  await page.getByRole("button", { name: "Save on device" }).click();
+  await expect(page.getByRole("link", { name: /Sync Hub, 7 Pending Changes/ })).toBeVisible();
   await page.getByRole("link", { name: /Sync Hub/ }).click();
   const lost = Promise.withResolvers<void>();
   await page.route("**/api/collection/sync", async (route) => {
@@ -144,7 +181,13 @@ test("undoes a queued Review offline across reload and syncs after a lost rating
     await route.abort();
     interrupted.resolve();
   });
+  const recovered = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url() === `${origin}/api/collection/snapshot`,
+  );
   await page.getByRole("button", { name: "Sync now" }).click();
+  expect((await recovered).ok()).toBe(true);
   await interrupted.promise;
   await context.setOffline(true);
   await page.goto(`${origin}/app/study?deckId=${deckId}&offline=1`);
@@ -154,8 +197,16 @@ test("undoes a queued Review offline across reload and syncs after a lost rating
   await context.setOffline(false);
   const verified = page.getByRole("region", { name: "Verified on Instance" });
   await expect(verified.getByText("Undo Review", { exact: true })).toBeVisible();
-  await expect(verified.getByText("Edit Back", { exact: true })).toHaveCount(2);
+  await expect(verified.getByText("Edit Back", { exact: true })).toHaveCount(3);
   const after = await snapshot();
+  expect(after.notes).toContainEqual(
+    expect.objectContaining({
+      fields: expect.objectContaining({
+        Front: expect.stringContaining("Created before recovery"),
+        Back: "Edited after creation",
+      }),
+    }),
+  );
   expect(after.notes).toContainEqual(
     expect.objectContaining({
       id: noteId,
