@@ -10,6 +10,7 @@ import {
 } from "@openstudy/domain";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
+import type { ReplicaChangeIds } from "../collection-sync";
 import { cards, decks, tags } from "../schema";
 
 export interface CommandExecutionContext {
@@ -17,6 +18,8 @@ export interface CommandExecutionContext {
   readonly collectionId: string;
   readonly now: number;
   readonly importNoteCardsOnly?: boolean;
+  /** Omit for commands without exact replica deltas. */
+  readonly recordReplicaChanges: (changes: ReplicaChangeIds) => void;
 }
 
 export type CommandPayloadHandler<K extends DomainCommand["type"]> = (
@@ -53,7 +56,7 @@ export function captureReviewTransition(
 }
 
 export function collectDeckSubtreeIds(
-  ctx: CommandExecutionContext,
+  ctx: Pick<CommandExecutionContext, "connection" | "collectionId">,
   rootDeckId: string,
   options?: { readonly activeOnly?: boolean },
 ): string[] {

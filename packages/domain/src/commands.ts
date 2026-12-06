@@ -237,6 +237,14 @@ export type DomainCommand =
       };
     }
   | {
+      readonly type: "note.edit_field";
+      readonly payload: {
+        readonly id: string;
+        readonly fieldName: string;
+        readonly value: string;
+      };
+    }
+  | {
       readonly type: "note.trash";
       readonly payload: {
         readonly id: string;

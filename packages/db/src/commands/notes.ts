@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   listCardsSync,
   resolveCardTemplateName,
+  sanitizeNoteFieldHtml,
   sanitizeNoteFields,
 } from "@openstudy/card-runtime";
 import {
@@ -10,6 +11,7 @@ import {
   canonicalizeTagKey,
   compileFindReplacePattern,
   createInitialSchedulingState,
+  isOfflineEditableField,
   type NoteType,
   type NoteTypeKind,
   normalizeTagList,
@@ -60,7 +62,7 @@ function syncNoteTags(
   ctx: CommandExecutionContext,
   noteId: string,
   rawTags: readonly string[],
-): void {
+): string[] {
   const { connection, collectionId } = ctx;
   const normalized = normalizeTagList(rawTags);
   connection.db
@@ -68,19 +70,21 @@ function syncNoteTags(
     .where(and(eq(noteTags.collectionId, collectionId), eq(noteTags.noteId, noteId)))
     .run();
 
-  for (const tagName of normalized) {
+  return normalized.map((tagName) => {
     const tagId = upsertCollectionTag(ctx, tagName);
     connection.db
       .insert(noteTags)
       .values({ collectionId, noteId, tagId })
       .onConflictDoNothing()
       .run();
-  }
+    return tagId;
+  });
 }
 
 export const noteCommandHandlers: CommandHandlerMap<
   | "note.create"
   | "note.update"
+  | "note.edit_field"
   | "note.trash"
   | "note.restore"
   | "note.bulk_update_tags"
@@ -450,14 +454,66 @@ export const noteCommandHandlers: CommandHandlerMap<
         .run();
     }
 
-    if (rawTags !== undefined) {
-      syncNoteTags(ctx, id, rawTags);
-    }
-
+    const tagIds = rawTags === undefined ? [] : syncNoteTags(ctx, id, rawTags);
+    ctx.recordReplicaChanges({ noteIds: [id], cardIds: touchedIds.slice(1), tagIds });
     return touchedIds;
   },
 
-  "note.trash"({ connection, collectionId, now }, payload) {
+  "note.edit_field"(
+    { connection, collectionId, now, recordReplicaChanges },
+    { id, fieldName, value },
+  ) {
+    const target = connection.db
+      .select()
+      .from(notes)
+      .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id), isNull(notes.trashedAt)))
+      .get();
+    if (!target) throw new CommandExecutionError("ENTITY_NOT_FOUND", "Active Note not found.");
+    const noteType = getNoteTypeById(connection, collectionId, target.noteTypeId);
+    const field = noteType?.fields.find(({ name }) => name === fieldName);
+    const fields = parseJsonSafe<Record<string, string>>(target.fieldsJson, {});
+    if (
+      !noteType ||
+      !field ||
+      !isOfflineEditableField(field.kind) ||
+      !Object.hasOwn(fields, fieldName)
+    ) {
+      throw new CommandExecutionError(
+        "INVARIANT_VIOLATION",
+        "This Note field cannot be edited offline.",
+      );
+    }
+    const nextFields = {
+      ...fields,
+      [fieldName]: field.kind === "rich_text" ? sanitizeNoteFieldHtml(value) : value,
+    };
+    const before = new Set(
+      listCardsSync(noteType, { fields }).map(({ generationKey }) => generationKey),
+    );
+    const after = listCardsSync(noteType, { fields: nextFields });
+    if (
+      after.length !== before.size ||
+      after.some(({ generationKey }) => !before.has(generationKey))
+    ) {
+      throw new CommandExecutionError(
+        "INVARIANT_VIOLATION",
+        "This edit changes Card generation and must be made online.",
+      );
+    }
+    connection.db
+      .update(notes)
+      .set({
+        fieldsJson: JSON.stringify(nextFields),
+        sortFieldNormalized: resolveSortFieldNormalized(noteType.fields, nextFields),
+        updatedAt: now,
+      })
+      .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
+      .run();
+    recordReplicaChanges({ noteIds: [id], cardIds: [], tagIds: [] });
+    return [id];
+  },
+
+  "note.trash"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { id } = payload;
     const target = connection.db
       .select({ id: notes.id })
@@ -474,13 +530,19 @@ export const noteCommandHandlers: CommandHandlerMap<
       .run();
 
     // Only stamp currently active Cards with trashReason = "note"; preserve already-orphaned Cards
-    connection.db
+    const trashedCards = connection.db
       .update(cards)
       .set({ trashedAt: now, trashReason: "note", updatedAt: now })
       .where(
         and(eq(cards.collectionId, collectionId), eq(cards.noteId, id), isNull(cards.trashedAt)),
       )
-      .run();
+      .returning({ id: cards.id })
+      .all();
+    recordReplicaChanges({
+      noteIds: [id],
+      cardIds: trashedCards.map((card) => card.id),
+      tagIds: [],
+    });
     return [id];
   },
 

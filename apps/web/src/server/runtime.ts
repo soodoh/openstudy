@@ -44,6 +44,7 @@ import {
   updateCollectionPreferences,
 } from "./collection-service";
 import { getUserCollectionSnapshot } from "./collection-snapshot-service";
+import { applyUserOfflineNoteEdit, getUserCollectionChanges } from "./collection-sync-service";
 import { type InstanceConfig, loadInstanceConfig } from "./config";
 import {
   applyPresetToCollectionSubdecks,
@@ -184,6 +185,7 @@ type RuntimeState =
       readonly manifest: MigrationManifest;
       readonly authService: AuthService;
       readonly cleanupScheduler: InstanceCleanupScheduler;
+      readonly offlineNoteEdits: boolean;
     };
 
 export interface CreateInstanceRuntimeOptions {
@@ -193,6 +195,8 @@ export interface CreateInstanceRuntimeOptions {
 
 export interface BootstrapOptions {
   readonly migrationsFolder?: string;
+  /** Test-only until invalidated-history recovery and session/sign-out protection ship. */
+  readonly offlineNoteEdits?: boolean;
 }
 
 export interface BootstrapResult {
@@ -258,6 +262,7 @@ export function createInstanceRuntime(
           manifest,
           authService,
           cleanupScheduler,
+          offlineNoteEdits: options?.offlineNoteEdits === true,
         };
 
         return { config, migrationsApplied };
@@ -449,6 +454,24 @@ export function createInstanceRuntime(
     getCollectionSnapshot(userId) {
       if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
       return getUserCollectionSnapshot(state.database, userId, state.config.origin);
+    },
+    getCollectionChanges(userId, cursor) {
+      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      return getUserCollectionChanges(state.database, userId, cursor);
+    },
+    allowsOfflineNoteEdits() {
+      return state.status === "ready" && state.offlineNoteEdits;
+    },
+    applyOfflineNoteEdit(userId, input) {
+      if (state.status !== "ready" || !state.offlineNoteEdits) {
+        return {
+          ok: false,
+          status: 403,
+          code: "FORBIDDEN",
+          error: "Offline Note editing is not enabled.",
+        };
+      }
+      return applyUserOfflineNoteEdit(state.database, userId, input);
     },
 
     getCollectionOverview(

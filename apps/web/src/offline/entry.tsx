@@ -1,12 +1,17 @@
-import type { CollectionSnapshot, Deck, DeckTreeNode } from "@openstudy/domain";
+import type { Deck, DeckTreeNode } from "@openstudy/domain";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createOfflineBrowser } from "./browse";
+import { OfflineNoteFieldEditor } from "./note-field-editor";
 import {
-  clearOfflineCollection,
-  readOfflineCollection,
+  displayOfflineSnapshot,
+  type OfflineReplicaView,
+  readOfflineReplica,
+  removeOfflineCollection,
   subscribeToReplicaChanges,
 } from "./replica";
+import { syncOfflineCollection } from "./replica-sync";
+import { OfflineSyncStatus } from "./sync-status";
 import "../styles/app.css";
 
 type OfflineBrowser = ReturnType<typeof createOfflineBrowser>;
@@ -31,9 +36,11 @@ const pageSize = 50;
 function Notes({
   browser,
   deckId,
+  replica,
 }: {
   readonly browser: OfflineBrowser;
   readonly deckId?: string;
+  readonly replica: OfflineReplicaView;
 }) {
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(pageSize);
@@ -72,6 +79,17 @@ function Notes({
                       <div key={name}>
                         <dt className="font-medium">{name}</dt>
                         <dd className="whitespace-pre-wrap">{value}</dd>
+                        {replica.writesAllowed && Object.hasOwn(note.editableFields, name) ? (
+                          <dd>
+                            <OfflineNoteFieldEditor
+                              replica={replica}
+                              noteId={note.id}
+                              fieldName={name}
+                              initialValue={note.editableFields[name] ?? ""}
+                              disabled={Boolean(replica.sync.pending || replica.sync.needsReseed)}
+                            />
+                          </dd>
+                        ) : null}
                       </div>
                     ))}
                     {note.tags.length ? (
@@ -102,8 +120,8 @@ function Notes({
   );
 }
 
-function OfflineRoutes({ snapshot }: { readonly snapshot: CollectionSnapshot }) {
-  const browser = useMemo(() => createOfflineBrowser(snapshot), [snapshot]);
+function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
+  const browser = useMemo(() => createOfflineBrowser(displayOfflineSnapshot(replica)), [replica]);
   const path = window.location.pathname.replace(/\/+$/, "");
   const deckId = path.startsWith("/app/decks/")
     ? [...browser.deckPaths.keys()].find((id) => path === `/app/decks/${encodeURIComponent(id)}`)
@@ -112,7 +130,7 @@ function OfflineRoutes({ snapshot }: { readonly snapshot: CollectionSnapshot }) 
 
   async function removeCollection() {
     try {
-      await clearOfflineCollection();
+      await removeOfflineCollection();
       window.location.replace("/app/sync");
     } catch {
       setRemoveError(true);
@@ -122,8 +140,9 @@ function OfflineRoutes({ snapshot }: { readonly snapshot: CollectionSnapshot }) 
   return (
     <>
       <p role="status" className="text-muted-foreground">
-        Offline · Read-only copy
+        {replica.writesAllowed ? "Offline Collection" : "Offline · Read-only copy"}
       </p>
+      <OfflineSyncStatus replica={replica} />
       <nav aria-label="Offline navigation" className="flex gap-4 [&_a]:underline">
         <a href="/app">Decks</a>
         <a href="/app/browser">Browser</a>
@@ -139,13 +158,18 @@ function OfflineRoutes({ snapshot }: { readonly snapshot: CollectionSnapshot }) 
           <h1 className="text-2xl font-semibold">
             {deckId ? browser.deckPaths.get(deckId) : "Browser"}
           </h1>
-          <Notes browser={browser} deckId={deckId} />
+          <Notes browser={browser} deckId={deckId} replica={replica} />
         </>
       ) : path === "/app/sync" ? (
         <>
           <h1 className="text-2xl font-semibold">Sync Hub</h1>
           <p>Ready offline. Reconnect to use online Collection features.</p>
-          <button className="underline" type="button" onClick={() => void removeCollection()}>
+          <button
+            className="underline"
+            type="button"
+            disabled={Boolean(replica.sync.pending)}
+            onClick={() => void removeCollection()}
+          >
             Remove offline Collection
           </button>
           {removeError ? (
@@ -163,36 +187,39 @@ function OfflineRoutes({ snapshot }: { readonly snapshot: CollectionSnapshot }) 
 }
 
 function OfflineApp() {
-  const [snapshot, setSnapshot] = useState<CollectionSnapshot | null | undefined>();
+  const [replica, setReplica] = useState<OfflineReplicaView | null | undefined>();
   useEffect(() => {
     let generation = 0;
     function load(grantChanged = false) {
-      if (grantChanged) setSnapshot(null);
+      if (grantChanged) setReplica(null);
       const request = ++generation;
-      void readOfflineCollection().then(
+      void readOfflineReplica().then(
         (loaded) => {
-          if (request === generation) setSnapshot(loaded);
+          if (request === generation) setReplica(loaded);
         },
         () => {
-          if (request === generation) setSnapshot(null);
+          if (request === generation) setReplica(null);
         },
       );
     }
     const unsubscribe = subscribeToReplicaChanges(load);
+    const reconnect = () => void syncOfflineCollection();
+    window.addEventListener("online", reconnect);
     load();
     return () => {
       generation++;
       unsubscribe();
+      window.removeEventListener("online", reconnect);
     };
   }, []);
 
   return (
     <main className="mx-auto max-w-3xl space-y-4 px-4 py-8">
       <p className="font-semibold">OpenStudy</p>
-      {snapshot === undefined ? (
+      {replica === undefined ? (
         <p role="status">Opening offline Collection…</p>
-      ) : snapshot ? (
-        <OfflineRoutes snapshot={snapshot} />
+      ) : replica ? (
+        <OfflineRoutes replica={replica} />
       ) : (
         <>
           <h1 className="text-2xl font-semibold">Collection unavailable offline</h1>

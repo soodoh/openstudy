@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { bootstrapGlobalInstance } from "../src/server/runtime";
+import { type BootstrapOptions, bootstrapGlobalInstance } from "../src/server/runtime";
 
 function formatStartupError(error: unknown): string {
   if (error instanceof Error) {
@@ -9,10 +9,10 @@ function formatStartupError(error: unknown): string {
   return String(error);
 }
 
-async function main(): Promise<void> {
+export async function startInstance(options?: BootstrapOptions): Promise<void> {
   let bootstrapped: ReturnType<typeof bootstrapGlobalInstance>;
   try {
-    bootstrapped = bootstrapGlobalInstance(process.env);
+    bootstrapped = bootstrapGlobalInstance(process.env, options);
   } catch (error) {
     console.error(`[openstudy] Startup aborted (fail-closed):\n${formatStartupError(error)}`);
     process.exit(1);
@@ -44,5 +44,5 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.main) {
-  await main();
+  await startInstance();
 }

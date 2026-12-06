@@ -1,0 +1,1 @@
+ALTER TABLE `command_receipts` ADD `replica_changes_json` text;

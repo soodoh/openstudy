@@ -2,31 +2,35 @@ import { Button } from "@openstudy/ui";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import {
-  clearOfflineCollection,
-  hasOfflineCollection,
+  type OfflineReplicaView,
+  readOfflineReplica,
+  removeOfflineCollection,
   seedOfflineCollection,
   subscribeToReplicaChanges,
 } from "../../offline/replica";
+import { syncOfflineCollection } from "../../offline/replica-sync";
 import { OfflineSetupError } from "../../offline/setup-error";
 import { isOfflineShellReady } from "../../offline/shell-client";
+import { OfflineSyncStatus } from "../../offline/sync-status";
 
 export const Route = createFileRoute("/app/sync")({ component: SyncHub });
 
 function SyncHub() {
   const { session } = Route.useRouteContext();
   const userId = session.user.id;
-  const [replica, setReplica] = useState(false);
+  const [replica, setReplica] = useState<OfflineReplicaView | null>(null);
   const [shell, setShell] = useState(false);
   const ready = replica && shell;
   const [busy, setBusy] = useState<"download" | "remove" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
 
   useEffect(() => {
     let generation = 0;
     function check() {
       const request = ++generation;
       void Promise.all([
-        hasOfflineCollection(userId).catch(() => false),
+        readOfflineReplica(userId).catch(() => null),
         isOfflineShellReady().catch(() => false),
       ]).then(([saved, installed]) => {
         if (request !== generation) return;
@@ -35,10 +39,14 @@ function SyncHub() {
       });
     }
     const unsubscribe = subscribeToReplicaChanges(check);
+    const reconnect = () => void syncOfflineCollection(userId);
+    window.addEventListener("online", reconnect);
     check();
+    reconnect();
     return () => {
       generation++;
       unsubscribe();
+      window.removeEventListener("online", reconnect);
     };
   }, [userId]);
 
@@ -47,10 +55,10 @@ function SyncHub() {
     setError(null);
     try {
       await seedOfflineCollection(userId);
-      setReplica(true);
+      setReplica(await readOfflineReplica(userId));
       setShell(true);
     } catch (failure) {
-      setReplica(false);
+      setReplica(await readOfflineReplica(userId).catch(() => null));
       const detail =
         failure instanceof OfflineSetupError
           ? failure.message
@@ -65,12 +73,21 @@ function SyncHub() {
     setBusy("remove");
     setError(null);
     try {
-      await clearOfflineCollection();
-      setReplica(false);
+      await removeOfflineCollection();
+      setReplica(null);
     } catch {
       setError("Could not remove the local Collection. Please try again.");
     } finally {
       setBusy(null);
+    }
+  }
+
+  async function syncNow() {
+    setSyncing(true);
+    try {
+      await syncOfflineCollection(userId);
+    } finally {
+      setSyncing(false);
     }
   }
 
@@ -85,12 +102,15 @@ function SyncHub() {
           connection; media and Review history are not downloaded.
         </p>
         <p role="status" className="text-sm">
-          {busy === "download"
-            ? "Preparing offline access…"
-            : ready
-              ? "Ready offline"
-              : "Not available offline"}
+          {syncing
+            ? "Syncing…"
+            : busy === "download"
+              ? "Preparing offline access…"
+              : ready
+                ? "Ready offline"
+                : "Not available offline"}
         </p>
+        {replica ? <OfflineSyncStatus replica={replica} /> : null}
         {error ? (
           <p role="alert" className="text-sm text-destructive">
             {error}
@@ -98,7 +118,16 @@ function SyncHub() {
         ) : null}
         {import.meta.env.PROD ? (
           <div className="flex flex-wrap gap-2">
-            {!ready ? (
+            {replica?.writesAllowed ? (
+              <Button
+                type="button"
+                disabled={syncing || Boolean(replica.sync.needsReseed)}
+                onClick={() => void syncNow()}
+              >
+                Sync now
+              </Button>
+            ) : null}
+            {!ready && !replica?.sync.pending ? (
               <Button type="button" disabled={busy !== null} onClick={() => void download()}>
                 Download Collection
               </Button>
@@ -107,7 +136,7 @@ function SyncHub() {
               <Button
                 type="button"
                 variant="outline"
-                disabled={busy !== null}
+                disabled={busy !== null || Boolean(replica.sync.pending)}
                 onClick={() => void remove()}
               >
                 Remove offline Collection

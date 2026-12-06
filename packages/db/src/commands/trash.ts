@@ -234,6 +234,10 @@ function purgeTrashedEntities(ctx: CommandExecutionContext, targets: PurgeTarget
       .run();
   }
 
+  // Deck purges also change Note Type templates; this slice cannot represent those deltas.
+  if (finalDeckIds.length === 0) {
+    ctx.recordReplicaChanges({ noteIds: finalNoteIds, cardIds: finalCardIds, tagIds: [] });
+  }
   return [...finalDeckIds, ...finalNoteIds, ...finalCardIds];
 }
 

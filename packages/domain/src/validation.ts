@@ -93,6 +93,16 @@ export function validateDomainCommandEnvelope(
     return { ok: false, issues };
   }
 
+  if (
+    cmd.type === "note.edit_field" &&
+    (typeof envelope.baseRevision !== "number" || !Number.isSafeInteger(envelope.baseRevision))
+  ) {
+    issues.push({
+      path: "baseRevision",
+      message: "A base revision is required for a single-field Note edit.",
+    });
+  }
+
   if (!Object.hasOwn(COMMAND_VALIDATORS, cmd.type)) {
     issues.push({ path: "command.type", message: "Unknown domain command type." });
   } else {

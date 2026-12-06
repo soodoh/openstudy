@@ -1,4 +1,16 @@
-import { COLLECTION_SNAPSHOT_VERSION, type CollectionSnapshot } from "@openstudy/domain";
+import {
+  COLLECTION_SNAPSHOT_VERSION,
+  type CollectionCursor,
+  type CollectionPull,
+  type CollectionSnapshot,
+  type DomainCommandReceipt,
+  isOfflineEditableField,
+  OFFLINE_NOTE_EDIT_HEADER,
+  OFFLINE_NOTE_EDIT_VERSION,
+  type PendingNoteEdit,
+  type ReplicaRows,
+} from "@openstudy/domain";
+import { createOperationId } from "../lib/operation-id";
 import { offlineGrantUserId, readOfflineGrant } from "./identity";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
@@ -7,10 +19,28 @@ const databaseName = "openstudy-offline";
 const storeName = "collection";
 const activeKey = "active";
 const snapshotKey = "snapshot";
+const syncKey = "pending-note-edit";
+const localFieldKey = "local-note-field";
+
+type LocalNoteField = PendingNoteEdit["command"]["payload"];
+
+interface OfflineSyncLedger {
+  readonly pending?: { readonly edit: PendingNoteEdit; readonly held?: string };
+  readonly verified?: DomainCommandReceipt;
+  readonly needsReseed?: boolean;
+}
+
+export interface OfflineReplicaView {
+  readonly generation: string;
+  readonly writesAllowed: boolean;
+  readonly snapshot: CollectionSnapshot;
+  readonly sync: OfflineSyncLedger;
+  readonly localField?: LocalNoteField;
+}
 
 type Replica = { readonly generation: string; readonly userId: string } & (
   | { readonly state: "seeding" }
-  | { readonly state: "ready"; readonly grant: string }
+  | { readonly state: "ready"; readonly grant: string; readonly writesAllowed?: boolean }
 );
 
 function openReplica(): Promise<IDBDatabase> {
@@ -42,7 +72,8 @@ async function accessReplica<T>(
         }
       };
       transaction.oncomplete = () => resolve(Promise.resolve(result));
-      transaction.onabort = () => reject(transaction.error);
+      transaction.onabort = () =>
+        reject(transaction.error ?? new Error("Offline transaction aborted."));
     });
   } finally {
     db.close();
@@ -94,24 +125,193 @@ export function hasOfflineCollection(userId: string): Promise<boolean> {
   );
 }
 
-export async function readOfflineCollection(): Promise<CollectionSnapshot | null> {
-  return accessReplica("readonly", (store, current) => {
+function accessReadyReplica<T>(
+  mode: IDBTransactionMode,
+  operate: (store: IDBObjectStore, replica: OfflineReplicaView) => T,
+): Promise<T | null> {
+  return accessReplica(mode, (store, current) => {
     if (current?.state !== "ready" || current.grant !== readOfflineGrant()) return null;
-    return new Promise<CollectionSnapshot | null>((resolve) => {
-      const request = store.get(snapshotKey);
-      request.onsuccess = () => {
-        const snapshot = request.result as CollectionSnapshot | undefined;
-        resolve(
-          snapshot?.version === COLLECTION_SNAPSHOT_VERSION &&
-            snapshot.instanceOrigin === location.origin &&
-            snapshot.collection.userId === current.userId &&
-            readOfflineGrant() === current.grant
-            ? snapshot
-            : null,
-        );
+    return new Promise<T | null>((resolve) => {
+      // IndexedDB delivers these results in request order within the same transaction.
+      const snapshotRequest = store.get(snapshotKey);
+      const syncRequest = store.get(syncKey);
+      const fieldRequest = store.get(localFieldKey);
+      fieldRequest.onsuccess = () => {
+        const snapshot = snapshotRequest.result as CollectionSnapshot | undefined;
+        if (
+          snapshot?.version !== COLLECTION_SNAPSHOT_VERSION ||
+          snapshot.instanceOrigin !== location.origin ||
+          snapshot.collection.userId !== current.userId ||
+          current.grant !== readOfflineGrant()
+        ) {
+          resolve(null);
+          return;
+        }
+        try {
+          resolve(
+            operate(store, {
+              generation: current.generation,
+              writesAllowed: current.writesAllowed === true,
+              snapshot,
+              sync: (syncRequest.result as OfflineSyncLedger | undefined) ?? {},
+              localField: fieldRequest.result as LocalNoteField | undefined,
+            }),
+          );
+        } catch {
+          store.transaction.abort();
+          resolve(null);
+        }
       };
     });
   });
+}
+
+export function readOfflineReplica(userId?: string): Promise<OfflineReplicaView | null> {
+  return accessReadyReplica("readonly", (_store, replica) =>
+    !userId || replica.snapshot.collection.userId === userId ? replica : null,
+  );
+}
+
+export function displayOfflineSnapshot({
+  snapshot,
+  localField,
+}: OfflineReplicaView): CollectionSnapshot {
+  if (!localField) return snapshot;
+  const { id, fieldName, value } = localField;
+  return {
+    ...snapshot,
+    notes: snapshot.notes.map((note) =>
+      note.id === id ? { ...note, fields: { ...note.fields, [fieldName]: value } } : note,
+    ),
+  };
+}
+
+function sameCursor(a: CollectionCursor, b: CollectionCursor) {
+  return a.collectionId === b.collectionId && a.revision === b.revision;
+}
+
+function matchesCheckpoint(current: OfflineReplicaView, expected: OfflineReplicaView) {
+  return (
+    current.generation === expected.generation &&
+    sameCursor(current.snapshot.cursor, expected.snapshot.cursor)
+  );
+}
+
+export async function saveOfflineNoteField(
+  expected: OfflineReplicaView,
+  field: LocalNoteField,
+): Promise<void> {
+  const saved = await accessReadyReplica("readwrite", (store, replica) => {
+    if (
+      !matchesCheckpoint(replica, expected) ||
+      !replica.writesAllowed ||
+      replica.sync.pending ||
+      replica.sync.needsReseed
+    )
+      return false;
+    const { snapshot } = replica;
+    const note = snapshot.notes.find(({ id, trashedAt }) => id === field.id && trashedAt === null);
+    const definition = snapshot.noteTypes
+      .find(({ id }) => id === note?.noteTypeId)
+      ?.fields.find(({ name }) => name === field.fieldName);
+    const operationId = createOperationId();
+    if (
+      !operationId ||
+      !note ||
+      !definition ||
+      !isOfflineEditableField(definition.kind) ||
+      !Object.hasOwn(note.fields, field.fieldName)
+    )
+      return false;
+    const edit: PendingNoteEdit = {
+      version: OFFLINE_NOTE_EDIT_VERSION,
+      operationId,
+      collectionId: snapshot.cursor.collectionId,
+      baseRevision: snapshot.cursor.revision,
+      dependsOn: [],
+      command: { type: "note.edit_field", payload: field },
+    };
+    store.put(field, localFieldKey);
+    store.put({ ...replica.sync, pending: { edit } } satisfies OfflineSyncLedger, syncKey);
+    return true;
+  });
+  if (!saved) throw new Error("Offline Note edit was not saved.");
+  notifyReplicaChanged();
+}
+
+function applyRows<T extends { readonly id: string }>(
+  rows: readonly T[],
+  changes: ReplicaRows<T>,
+): readonly T[] {
+  if (!changes.upserts.length && !changes.deletedIds.length) return rows;
+  const next = new Map(rows.map((row) => [row.id, row]));
+  for (const id of changes.deletedIds) next.delete(id);
+  for (const row of changes.upserts) next.set(row.id, row);
+  return [...next.values()];
+}
+
+export async function commitOfflinePull(
+  expected: OfflineReplicaView,
+  pull: CollectionPull,
+  receipt?: DomainCommandReceipt,
+): Promise<boolean> {
+  const committed = await accessReadyReplica("readwrite", (store, replica) => {
+    if (!matchesCheckpoint(replica, expected) || replica.sync.needsReseed) return "ignored";
+    if (pull.kind === "reseed-required") {
+      store.put({ ...replica.sync, needsReseed: true } satisfies OfflineSyncLedger, syncKey);
+      return "reseed-required";
+    }
+    const { cursor, notes, cards, tags, updatedAt } = pull;
+    const { snapshot } = replica;
+    if (
+      !sameCursor(pull.from, snapshot.cursor) ||
+      cursor.collectionId !== snapshot.collection.id ||
+      !Number.isSafeInteger(cursor.revision) ||
+      cursor.revision < snapshot.cursor.revision ||
+      (receipt && cursor.revision < receipt.resultingRevision)
+    )
+      return "ignored";
+    const advanced = cursor.revision > snapshot.cursor.revision;
+    if (advanced) {
+      store.put(
+        {
+          ...snapshot,
+          cursor,
+          collection: { ...snapshot.collection, revision: cursor.revision, updatedAt },
+          notes: applyRows(snapshot.notes, notes),
+          cards: applyRows(snapshot.cards, cards),
+          tags: applyRows(snapshot.tags, tags),
+        } satisfies CollectionSnapshot,
+        snapshotKey,
+      );
+    }
+    if (receipt && replica.sync.pending?.edit?.operationId === receipt.operationId) {
+      store.delete(localFieldKey);
+      store.put({ verified: receipt } satisfies OfflineSyncLedger, syncKey);
+      return "applied";
+    }
+    return advanced ? "applied" : "unchanged";
+  });
+  if (committed === "applied" || committed === "reseed-required") notifyReplicaChanged();
+  return committed === "applied" || committed === "unchanged";
+}
+
+export async function holdOfflineEdit(expected: OfflineReplicaView, reason: string): Promise<void> {
+  const held = await accessReadyReplica("readwrite", (store, replica) => {
+    const { pending } = replica.sync;
+    if (
+      !pending ||
+      replica.generation !== expected.generation ||
+      pending.edit?.operationId !== expected.sync.pending?.edit?.operationId
+    )
+      return false;
+    store.put(
+      { ...replica.sync, pending: { ...pending, held: reason } } satisfies OfflineSyncLedger,
+      syncKey,
+    );
+    return true;
+  });
+  if (held) notifyReplicaChanged();
 }
 
 export async function discardStaleOfflineCollection(activeUserId?: string): Promise<void> {
@@ -131,7 +331,20 @@ export async function clearOfflineCollection(): Promise<void> {
   notifyReplicaChanged();
 }
 
-async function downloadSnapshot(userId: string): Promise<CollectionSnapshot> {
+export async function removeOfflineCollection(): Promise<void> {
+  const removed = await accessReadyReplica("readwrite", (store, { sync }) => {
+    if (sync.pending) return false;
+    store.clear();
+    return true;
+  });
+  if (removed === false) throw new Error("A Pending Change is saved on this device.");
+  notifyReplicaChanged();
+}
+
+async function downloadSnapshot(userId: string): Promise<{
+  readonly snapshot: CollectionSnapshot;
+  readonly writesAllowed: boolean;
+}> {
   try {
     const response = await fetch("/api/collection/snapshot", {
       cache: "no-store",
@@ -147,7 +360,7 @@ async function downloadSnapshot(userId: string): Promise<CollectionSnapshot> {
       snapshot.cursor.revision !== snapshot.collection.revision
     )
       throw new OfflineSetupError("snapshot");
-    return snapshot;
+    return { snapshot, writesAllowed: response.headers.get(OFFLINE_NOTE_EDIT_HEADER) === "1" };
   } catch {
     throw new OfflineSetupError("snapshot");
   }
@@ -162,20 +375,42 @@ export async function seedOfflineCollection(userId: string): Promise<void> {
     const initialGrant = await accessReplica("readwrite", (store) => {
       const grant = readOfflineGrant();
       if (!grant || offlineGrantUserId(grant) !== userId) throw new OfflineSetupError("identity");
-      store.clear();
-      store.put({ state: "seeding", generation, userId } satisfies Replica, activeKey);
-      return grant;
+      return new Promise<string | null>((resolve) => {
+        const existing = store.get(syncKey);
+        existing.onsuccess = () => {
+          if (
+            (existing.result as OfflineSyncLedger | undefined)?.pending ||
+            grant !== readOfflineGrant()
+          ) {
+            resolve(null);
+            return;
+          }
+          store.clear();
+          store.put({ state: "seeding", generation, userId } satisfies Replica, activeKey);
+          resolve(grant);
+        };
+      });
     });
+    if (!initialGrant) throw new OfflineSetupError("identity");
     reserved = true;
     notifyReplicaChanged();
 
-    const [snapshot] = await Promise.all([downloadSnapshot(userId), prepareOfflineShell()]);
+    const [{ snapshot, writesAllowed }] = await Promise.all([
+      downloadSnapshot(userId),
+      prepareOfflineShell(),
+    ]);
     const committed = await accessReplica("readwrite", (store, current) => {
       if (current?.generation !== generation) return false;
       if (readOfflineGrant() !== initialGrant) return false;
       store.put(snapshot, snapshotKey);
       store.put(
-        { state: "ready", generation, userId, grant: initialGrant } satisfies Replica,
+        {
+          state: "ready",
+          generation,
+          userId,
+          grant: initialGrant,
+          writesAllowed,
+        } satisfies Replica,
         activeKey,
       );
       return true;

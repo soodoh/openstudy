@@ -55,6 +55,7 @@ function validateNoteIdOnly(payload: { readonly id: string }, issues: Validation
 export const noteCommandValidators: CommandValidatorMap<
   | "note.create"
   | "note.update"
+  | "note.edit_field"
   | "note.trash"
   | "note.restore"
   | "note.bulk_update_tags"
@@ -169,6 +170,21 @@ export const noteCommandValidators: CommandValidatorMap<
     }
   },
 
+  "note.edit_field"(payload, issues) {
+    if (
+      !isValidEntityId(payload?.id) ||
+      typeof payload?.fieldName !== "string" ||
+      !payload.fieldName ||
+      typeof payload.value !== "string" ||
+      payload.value.length > 65_536
+    ) {
+      issues.push({
+        path: "command.payload",
+        message:
+          "A Note ID, field name, and field value are required (value up to 65,536 characters).",
+      });
+    }
+  },
   "note.trash": validateNoteIdOnly,
 
   "note.restore"(payload, issues) {

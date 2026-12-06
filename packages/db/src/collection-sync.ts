@@ -1,0 +1,112 @@
+import type { CollectionCursor, CollectionPull, ReplicaRows } from "@openstudy/domain";
+import { and, asc, eq, gt, inArray } from "drizzle-orm";
+import type { OpenStudyDatabase } from "./client";
+import { loadCollectionTagNamesByNoteId } from "./note-tag-queries";
+import { mapCardRow, mapNoteRow } from "./row-mappers";
+import { cards, collections, commandReceipts, notes, tags } from "./schema";
+
+export interface ReplicaChangeIds {
+  readonly noteIds: readonly string[];
+  readonly cardIds: readonly string[];
+  readonly tagIds: readonly string[];
+}
+
+const maxRevisions = 500;
+const maxChangedRows = 2000;
+const reseed = { kind: "reseed-required" } as const;
+
+function replicaRows<T extends { readonly id: string }>(
+  changedIds: readonly string[],
+  upserts: readonly T[],
+): ReplicaRows<T> {
+  const present = new Set(upserts.map(({ id }) => id));
+  return { upserts, deletedIds: changedIds.filter((id) => !present.has(id)) };
+}
+
+/** Resolve all touched IDs to their canonical values at one pinned SQLite checkpoint. */
+export function pullCollectionChanges(
+  connection: OpenStudyDatabase,
+  userId: string,
+  from: CollectionCursor,
+): CollectionPull | null {
+  const { db, sqlite } = connection;
+  const { collectionId, revision } = from;
+  return sqlite.transaction((): CollectionPull | null => {
+    const collection = db
+      .select({ revision: collections.revision, updatedAt: collections.updatedAt })
+      .from(collections)
+      .where(and(eq(collections.id, collectionId), eq(collections.userId, userId)))
+      .get();
+    if (!collection) return null;
+    const distance = collection.revision - revision;
+    if (distance < 0 || distance > maxRevisions) return reseed;
+    const changes = db
+      .select({
+        revision: commandReceipts.resultingRevision,
+        json: commandReceipts.replicaChangesJson,
+      })
+      .from(commandReceipts)
+      .where(
+        and(
+          eq(commandReceipts.collectionId, collectionId),
+          gt(commandReceipts.resultingRevision, revision),
+        ),
+      )
+      .orderBy(asc(commandReceipts.resultingRevision))
+      .limit(maxRevisions + 1)
+      .all();
+    if (changes.length !== distance) return reseed;
+    const noteIds = new Set<string>();
+    const cardIds = new Set<string>();
+    const tagIds = new Set<string>();
+    for (const [index, change] of changes.entries()) {
+      if (change.revision !== revision + index + 1 || change.json === null) return reseed;
+      const ids = JSON.parse(change.json) as ReplicaChangeIds;
+      for (const id of ids.noteIds) noteIds.add(id);
+      for (const id of ids.cardIds) cardIds.add(id);
+      for (const id of ids.tagIds) tagIds.add(id);
+      if (noteIds.size + cardIds.size + tagIds.size > maxChangedRows) return reseed;
+    }
+    const noteKeys = [...noteIds];
+    const cardKeys = [...cardIds];
+    const tagKeys = [...tagIds];
+    const noteRows = noteKeys.length
+      ? db
+          .select()
+          .from(notes)
+          .where(and(eq(notes.collectionId, collectionId), inArray(notes.id, noteKeys)))
+          .all()
+      : [];
+    const cardRows = cardKeys.length
+      ? db
+          .select()
+          .from(cards)
+          .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, cardKeys)))
+          .all()
+      : [];
+    const tagRows = tagKeys.length
+      ? db
+          .select()
+          .from(tags)
+          .where(and(eq(tags.collectionId, collectionId), inArray(tags.id, tagKeys)))
+          .all()
+      : [];
+    const tagsByNote = loadCollectionTagNamesByNoteId(
+      connection,
+      collectionId,
+      noteRows.map(({ id }) => id),
+    );
+    return {
+      kind: "changes",
+      from,
+      cursor: { collectionId, revision: collection.revision },
+      updatedAt: collection.updatedAt,
+      notes: replicaRows(
+        noteKeys,
+        noteRows.map((row) => mapNoteRow(row, tagsByNote.get(row.id) ?? [])),
+      ),
+      cards: replicaRows(cardKeys, cardRows.map(mapCardRow)),
+      tags: replicaRows(tagKeys, tagRows),
+    };
+  })();
+}

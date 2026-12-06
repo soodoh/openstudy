@@ -9,6 +9,7 @@ import {
   type CollectionSnapshot,
   evaluateSearchExpr,
   getDeckAncestorIds,
+  isOfflineEditableField,
   parseSearchQuery,
   resolveDeckPath,
   type SearchableCardDocument,
@@ -84,6 +85,13 @@ export function createOfflineBrowser(snapshot: CollectionSnapshot) {
           id: note.id,
           title: sortFieldDisplay,
           fields: plainFields,
+          editableFields: Object.fromEntries(
+            type.fields.flatMap(({ name, kind }) =>
+              isOfflineEditableField(kind) && Object.hasOwn(note.fields, name)
+                ? [[name, note.fields[name]]]
+                : [],
+            ),
+          ),
           tags: note.tags,
           cards: cards.map((card) => ({
             deckId: card.deckId,

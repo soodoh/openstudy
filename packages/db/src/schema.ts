@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 14;
+export const SUPPORTED_SCHEMA_VERSION = 15;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -546,6 +546,7 @@ export const commandReceipts = sqliteTable(
     resultingRevision: integer("resulting_revision").notNull(),
     payloadHash: text("payload_hash").notNull(),
     resultJson: text("result_json").notNull(),
+    replicaChangesJson: text("replica_changes_json"),
     appliedAt: integer("applied_at").notNull(),
   },
   (table) => [

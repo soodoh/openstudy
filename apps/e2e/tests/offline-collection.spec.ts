@@ -1,6 +1,12 @@
 import { type APIRequestContext, type Browser, expect } from "@playwright/test";
 import type { ManagedHttpsOpenStudyServer } from "../scripts/https-e2e-harness";
-import { downloadOfflineCollection as downloadCollection, test } from "./offline-fixtures";
+import {
+  addOfflineNote,
+  downloadOfflineCollection as downloadCollection,
+  postOfflineRequest,
+  signInOfflineUser,
+  test,
+} from "./offline-fixtures";
 
 const learnerEmail = "offline-learner@openstudy.test";
 const snapshotPath = "/api/collection/snapshot";
@@ -11,39 +17,15 @@ let adminEmail: string;
 let password: string;
 
 function post(api: APIRequestContext, path: string, data: object) {
-  return api.post(`${server.origin}${path}`, { data, headers: { origin: server.origin } });
+  return postOfflineRequest(api, server.origin, path, data);
 }
 
-async function signIn(api: APIRequestContext, email = adminEmail) {
-  const response = await post(api, "/api/auth/sign-in/email", { email, password });
-  expect(response.ok()).toBe(true);
-  return ((await response.json()) as { user: { id: string } }).user.id;
+function signIn(api: APIRequestContext, email = adminEmail) {
+  return signInOfflineUser(api, server.origin, { email, password });
 }
 
-async function addNote(api: APIRequestContext, title: string) {
-  const response = await api.get(`${server.origin}/api/collection/overview`);
-  expect(response.ok()).toBe(true);
-  const { overview } = (await response.json()) as {
-    overview: { noteTypes: Array<{ id: string; builtInKind: string | null }> };
-  };
-  const basic = overview.noteTypes.find((type) => type.builtInKind === "basic");
-  if (!basic) throw new Error("Basic Note Type not seeded");
-  const deck = await post(api, "/api/collection/decks", { name: title, parentDeckId: null });
-  expect(deck.status()).toBe(201);
-  const { deckId } = (await deck.json()) as { deckId: string };
-  const note = await post(api, "/api/collection/notes", {
-    noteTypeId: basic.id,
-    deckId,
-    fields: { Front: "<b>Cold-open Note</b>", Back: "A searchable answer" },
-    tags: ["offline::example"],
-  });
-  expect(note.status()).toBe(201);
-  const result = (await note.json()) as {
-    note: { noteId: string; generatedCards: Array<{ id: string }> };
-  };
-  const cardId = result.note.generatedCards[0]?.id;
-  if (!cardId) throw new Error("Card not generated");
-  return { deckId, cardId, noteId: result.note.noteId };
+function addNote(api: APIRequestContext, title: string) {
+  return addOfflineNote(api, server.origin, title);
 }
 
 async function inviteLearner(api: APIRequestContext, email: string) {
@@ -109,6 +91,94 @@ test("snapshot carries the active User's Collection and revision, not Review his
   await context.close();
 });
 
+test("normal startup keeps offline Note editing disabled, including direct uploads", async () => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    await signIn(context.request);
+    const { noteId } = await addNote(context.request, "Read-only Replica Deck");
+    const snapshot = await context.request.get(`${server.origin}${snapshotPath}`);
+    expect(snapshot.headers()["x-openstudy-offline-note-edits"]).toBeUndefined();
+    const { cursor } = await snapshot.json();
+    const response = await post(context.request, "/api/collection/sync", {
+      version: 1,
+      operationId: "disabled-offline-edit",
+      collectionId: cursor.collectionId,
+      baseRevision: cursor.revision,
+      dependsOn: [],
+      command: {
+        type: "note.edit_field",
+        payload: { id: noteId, fieldName: "Back", value: "Blocked" },
+      },
+    });
+    expect(response.status()).toBe(403);
+    expect(await response.json()).toMatchObject({ error: "Offline Note editing is not enabled." });
+  } finally {
+    await context.close();
+  }
+});
+
+test("pulls canonical online Note updates and permanent deletions from a snapshot checkpoint", async () => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    const api = context.request;
+    await signIn(api);
+    const { noteId, cardId } = await addNote(api, "Incremental Changes Deck");
+    const { cursor } = await (await api.get(`${server.origin}${snapshotPath}`)).json();
+    const noteUrl = `${server.origin}/api/collection/notes/${noteId}`;
+    const headers = { origin: server.origin };
+    const edit = await api.patch(noteUrl, {
+      headers,
+      data: {
+        fields: { Front: "<b>Cold-open Note</b>", Back: "Edited on the Instance" },
+        tags: ["offline::edited"],
+      },
+    });
+    expect(edit.status()).toBe(200);
+    const pull = (revision: number) =>
+      api.get(
+        `${server.origin}/api/collection/sync?collectionId=${cursor.collectionId}&revision=${revision}`,
+      );
+    const response = await pull(cursor.revision);
+    expect(response.status()).toBe(200);
+    expect(response.headers()["cache-control"]).toBe("no-store");
+    const batch = await response.json();
+    expect(batch).toMatchObject({
+      kind: "changes",
+      from: cursor,
+      cursor: { ...cursor, revision: cursor.revision + 1 },
+      notes: {
+        upserts: [
+          { id: noteId, fields: { Back: "Edited on the Instance" }, tags: ["offline::edited"] },
+        ],
+        deletedIds: [],
+      },
+      tags: { upserts: [{ name: "offline::edited" }] },
+    });
+
+    expect((await api.delete(noteUrl, { headers })).status()).toBe(200);
+    const trashed = await (await pull(batch.cursor.revision)).json();
+    expect(trashed).toMatchObject({
+      kind: "changes",
+      notes: { upserts: [{ id: noteId, trashedAt: expect.any(Number) }] },
+      cards: { upserts: [{ id: cardId, trashedAt: expect.any(Number) }] },
+    });
+    expect((await post(api, "/api/collection/trash/purge", { noteIds: [noteId] })).status()).toBe(
+      200,
+    );
+    expect(await (await pull(batch.cursor.revision)).json()).toMatchObject({
+      kind: "changes",
+      cursor: { ...cursor, revision: cursor.revision + 3 },
+      notes: { upserts: [], deletedIds: [noteId] },
+      cards: { upserts: [], deletedIds: [cardId] },
+    });
+
+    await addNote(api, "Unsupported Delta Deck");
+    expect(await (await pull(cursor.revision + 3)).json()).toEqual({ kind: "reseed-required" });
+  } finally {
+    await context.close();
+  }
+});
+
 test("a trusted browser can cold-open Decks and search its Notes without Deck preparation", async () => {
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   await signIn(context.request);
@@ -150,6 +220,7 @@ test("a trusted browser can cold-open Decks and search its Notes without Deck pr
   await expect(cold.getByRole("heading", { name: "Cold Reload Deck" })).toBeVisible();
   await cold.locator("summary").filter({ hasText: "Cold-open Note" }).click();
   await expect(cold.getByText("A searchable answer")).toBeVisible();
+  await expect(cold.getByRole("button", { name: "Edit Back offline" })).toHaveCount(0);
   await cold.getByRole("link", { name: "Browser" }).click();
   await cold.reload();
   const search = cold.getByRole("searchbox", { name: "Search Notes" });

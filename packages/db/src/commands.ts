@@ -8,6 +8,7 @@ import {
 } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
+import type { ReplicaChangeIds } from "./collection-sync";
 import { collectionPresetCommandHandlers } from "./commands/collection-presets";
 import { deckCommandHandlers } from "./commands/decks";
 import { filteredDeckCommandHandlers } from "./commands/filtered-decks";
@@ -61,6 +62,8 @@ function hashCommandPayload(envelope: DomainCommandEnvelope): string {
   const canonical = canonicalStringify({
     schemaVersion: envelope.schemaVersion,
     command: envelope.command,
+    // A saved offline operation is immutable, including its original checkpoint.
+    ...(envelope.command.type === "note.edit_field" ? { baseRevision: envelope.baseRevision } : {}),
   });
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
@@ -171,8 +174,17 @@ export function executeCollectionCommand(
     }
 
     // 3. Apply mutation atomically
+    let replicaChanges: ReplicaChangeIds | undefined;
     const entityIds = applyCommand(
-      { connection, collectionId: col.id, now, importNoteCardsOnly: options?.importNoteCardsOnly },
+      {
+        connection,
+        collectionId: col.id,
+        now,
+        importNoteCardsOnly: options?.importNoteCardsOnly,
+        recordReplicaChanges: (changes) => {
+          replicaChanges = changes;
+        },
+      },
       envelope.command,
     );
 
@@ -206,6 +218,8 @@ export function executeCollectionCommand(
         resultingRevision,
         payloadHash,
         resultJson: JSON.stringify(receipt),
+        replicaChangesJson:
+          replicaChanges && !options?.importNoteCardsOnly ? JSON.stringify(replicaChanges) : null,
         appliedAt: now,
       })
       .run();

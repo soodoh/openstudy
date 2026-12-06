@@ -49,7 +49,7 @@ function scopedCardMembership(
         )
         .get();
       if (!root) return { status: "deck_not_found" };
-      const subtreeIds = collectDeckSubtreeIds({ connection, collectionId, now }, root.id, {
+      const subtreeIds = collectDeckSubtreeIds({ connection, collectionId }, root.id, {
         activeOnly: true,
       });
       return { status: "ready", where: inArray(cards.deckId, subtreeIds) };

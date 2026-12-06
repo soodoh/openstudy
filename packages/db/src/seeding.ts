@@ -16,7 +16,7 @@ import {
   type SeededBuiltInNoteTypeKind,
   type StandardBuiltInNoteTypeKind,
 } from "@openstudy/domain";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { mapCollectionRow, parseJsonSafe } from "./row-mappers";
 import { cardTemplates, collections, deckPresets, decks, noteTypes } from "./schema";
@@ -121,6 +121,7 @@ export function ensureUserCollectionSeeded(
 
     let col = connection.db.select().from(collections).where(eq(collections.userId, userId)).get();
 
+    const isNewCollection = !col;
     if (!col) {
       const collectionId = randomUUID();
       const timezone = resolveTimezone(options?.timezone);
@@ -294,6 +295,15 @@ export function ensureUserCollectionSeeded(
 
       builtInNoteTypeIds[spec.builtInKind] = noteTypeId;
       seeded = true;
+    }
+
+    if (seeded && !isNewCollection) {
+      // Repairing seed data has no exact command delta. Make existing checkpoints require reseed.
+      connection.db
+        .update(collections)
+        .set({ revision: sql`${collections.revision} + 1`, updatedAt: now })
+        .where(eq(collections.id, collectionId))
+        .run();
     }
 
     const standardNoteTypeIds: Record<StandardBuiltInNoteTypeKind, string> = {

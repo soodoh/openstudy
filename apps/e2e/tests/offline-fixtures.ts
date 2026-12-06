@@ -1,20 +1,22 @@
-import { test as base, expect, type Page } from "@playwright/test";
+import { type APIRequestContext, test as base, expect, type Page } from "@playwright/test";
 import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 
 interface OfflineFixtures {
+  readonly offlineNoteEdits: boolean;
   readonly httpsServer: ManagedHttpsOpenStudyServer;
   readonly offlineAdmin: { readonly email: string; readonly password: string };
 }
 
 export const test = base.extend<object, OfflineFixtures>({
+  offlineNoteEdits: [false, { scope: "worker", option: true }],
   httpsServer: [
-    async ({ browserName }, use) => {
+    async ({ browserName, offlineNoteEdits }, use) => {
       if (browserName !== "chromium")
         throw new Error("The HTTPS worker fixture requires Chromium.");
-      const server = await startHttpsOpenStudyServer({ mode: "local" });
+      const server = await startHttpsOpenStudyServer({ mode: "local", offlineNoteEdits });
       try {
         await use(server);
       } finally {
@@ -60,6 +62,54 @@ export const test = base.extend<object, OfflineFixtures>({
     });
   },
 });
+
+export function postOfflineRequest(
+  api: APIRequestContext,
+  origin: string,
+  path: string,
+  data: object,
+) {
+  return api.post(`${origin}${path}`, { data, headers: { origin } });
+}
+
+export async function signInOfflineUser(
+  api: APIRequestContext,
+  origin: string,
+  credentials: OfflineFixtures["offlineAdmin"],
+) {
+  const response = await postOfflineRequest(api, origin, "/api/auth/sign-in/email", credentials);
+  expect(response.ok()).toBe(true);
+  return ((await response.json()) as { user: { id: string } }).user.id;
+}
+
+export async function addOfflineNote(api: APIRequestContext, origin: string, title: string) {
+  const response = await api.get(`${origin}/api/collection/overview`);
+  expect(response.ok()).toBe(true);
+  const { overview } = (await response.json()) as {
+    overview: { noteTypes: Array<{ id: string; builtInKind: string | null }> };
+  };
+  const basic = overview.noteTypes.find((type) => type.builtInKind === "basic");
+  if (!basic) throw new Error("Basic Note Type not seeded");
+  const deck = await postOfflineRequest(api, origin, "/api/collection/decks", {
+    name: title,
+    parentDeckId: null,
+  });
+  expect(deck.status()).toBe(201);
+  const { deckId } = (await deck.json()) as { deckId: string };
+  const note = await postOfflineRequest(api, origin, "/api/collection/notes", {
+    noteTypeId: basic.id,
+    deckId,
+    fields: { Front: "<b>Cold-open Note</b>", Back: "A searchable answer" },
+    tags: ["offline::example"],
+  });
+  expect(note.status()).toBe(201);
+  const result = (await note.json()) as {
+    note: { noteId: string; generatedCards: Array<{ id: string }> };
+  };
+  const cardId = result.note.generatedCards[0]?.id;
+  if (!cardId) throw new Error("Card not generated");
+  return { deckId, cardId, noteId: result.note.noteId };
+}
 
 export async function downloadOfflineCollection(page: Page): Promise<void> {
   const ready = page.getByRole("status").filter({ hasText: /^Ready offline$/ });

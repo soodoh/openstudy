@@ -7,7 +7,7 @@ import type {
   StagedAnkiArchive,
 } from "@openstudy/anki-interop";
 import { DOMAIN_COMMAND_SCHEMA_VERSION } from "@openstudy/domain";
-import { and, eq, lte } from "drizzle-orm";
+import { and, eq, lte, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
 import { executeCollectionCommand } from "../commands";
 import { computeStudyDay } from "../deck-counts";
@@ -330,11 +330,14 @@ export function confirmAnkiImport(
         if (replacing) restoreReplacementDefaults(connection, collectionId, actorUserId, now);
         if (
           commands.length === 0 &&
-          (replacing || plan.reviews.length > 0 || plan.detachedImportCardIdentities?.length)
+          (replacing ||
+            plan.media?.markStaticAssetIds.length ||
+            plan.reviews.length > 0 ||
+            plan.detachedImportCardIdentities?.length)
         ) {
           connection.db
             .update(collections)
-            .set({ revision: revision + 1, updatedAt: now })
+            .set({ revision: sql`${collections.revision} + 1`, updatedAt: now })
             .where(eq(collections.id, collectionId))
             .run();
         }

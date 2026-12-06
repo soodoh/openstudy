@@ -1,5 +1,15 @@
 export { COLLECTION_SNAPSHOT_VERSION, type CollectionSnapshot } from "./collection-snapshot";
 export {
+  type CollectionCursor,
+  type CollectionPull,
+  isOfflineEditableField,
+  isSupportedPendingNoteEdit,
+  OFFLINE_NOTE_EDIT_HEADER,
+  OFFLINE_NOTE_EDIT_VERSION,
+  type PendingNoteEdit,
+  type ReplicaRows,
+} from "./collection-sync";
+export {
   type BulkCardStateAction,
   type CardTemplateInput,
   type CreateCardInput,

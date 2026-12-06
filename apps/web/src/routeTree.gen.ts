@@ -48,6 +48,7 @@ import { Route as ApiCollectionNotesRouteImport } from './routes/api/collection/
 import { Route as ApiCollectionOverviewRouteImport } from './routes/api/collection/overview'
 import { Route as ApiCollectionPreferencesRouteImport } from './routes/api/collection/preferences'
 import { Route as ApiCollectionSnapshotRouteImport } from './routes/api/collection/snapshot'
+import { Route as ApiCollectionSyncRouteImport } from './routes/api/collection/sync'
 import { Route as ApiCollectionTrashRouteImport } from './routes/api/collection/trash'
 import { Route as ApiInvitationsTokenRouteImport } from './routes/api/invitations.$token'
 import { Route as ApiMediaMediaAssetIdRouteImport } from './routes/api/media.$mediaAssetId'
@@ -279,6 +280,11 @@ const ApiCollectionSnapshotRoute = ApiCollectionSnapshotRouteImport.update({
   path: '/api/collection/snapshot',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCollectionSyncRoute = ApiCollectionSyncRouteImport.update({
+  id: '/api/collection/sync',
+  path: '/api/collection/sync',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiCollectionTrashRoute = ApiCollectionTrashRouteImport.update({
   id: '/api/collection/trash',
   path: '/api/collection/trash',
@@ -499,6 +505,7 @@ export interface FileRoutesByFullPath {
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/collection/preferences': typeof ApiCollectionPreferencesRoute
   '/api/collection/snapshot': typeof ApiCollectionSnapshotRoute
+  '/api/collection/sync': typeof ApiCollectionSyncRoute
   '/api/collection/trash': typeof ApiCollectionTrashRouteWithChildren
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
   '/api/media/$mediaAssetId': typeof ApiMediaMediaAssetIdRoute
@@ -571,6 +578,7 @@ export interface FileRoutesByTo {
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/collection/preferences': typeof ApiCollectionPreferencesRoute
   '/api/collection/snapshot': typeof ApiCollectionSnapshotRoute
+  '/api/collection/sync': typeof ApiCollectionSyncRoute
   '/api/collection/trash': typeof ApiCollectionTrashRouteWithChildren
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
   '/api/media/$mediaAssetId': typeof ApiMediaMediaAssetIdRoute
@@ -645,6 +653,7 @@ export interface FileRoutesById {
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/collection/preferences': typeof ApiCollectionPreferencesRoute
   '/api/collection/snapshot': typeof ApiCollectionSnapshotRoute
+  '/api/collection/sync': typeof ApiCollectionSyncRoute
   '/api/collection/trash': typeof ApiCollectionTrashRouteWithChildren
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
   '/api/media/$mediaAssetId': typeof ApiMediaMediaAssetIdRoute
@@ -720,6 +729,7 @@ export interface FileRouteTypes {
     | '/api/collection/overview'
     | '/api/collection/preferences'
     | '/api/collection/snapshot'
+    | '/api/collection/sync'
     | '/api/collection/trash'
     | '/api/invitations/$token'
     | '/api/media/$mediaAssetId'
@@ -792,6 +802,7 @@ export interface FileRouteTypes {
     | '/api/collection/overview'
     | '/api/collection/preferences'
     | '/api/collection/snapshot'
+    | '/api/collection/sync'
     | '/api/collection/trash'
     | '/api/invitations/$token'
     | '/api/media/$mediaAssetId'
@@ -865,6 +876,7 @@ export interface FileRouteTypes {
     | '/api/collection/overview'
     | '/api/collection/preferences'
     | '/api/collection/snapshot'
+    | '/api/collection/sync'
     | '/api/collection/trash'
     | '/api/invitations/$token'
     | '/api/media/$mediaAssetId'
@@ -926,6 +938,7 @@ export interface RootRouteChildren {
   ApiCollectionOverviewRoute: typeof ApiCollectionOverviewRoute
   ApiCollectionPreferencesRoute: typeof ApiCollectionPreferencesRoute
   ApiCollectionSnapshotRoute: typeof ApiCollectionSnapshotRoute
+  ApiCollectionSyncRoute: typeof ApiCollectionSyncRoute
   ApiCollectionTrashRoute: typeof ApiCollectionTrashRouteWithChildren
   ApiStudyActionRoute: typeof ApiStudyActionRoute
   ApiStudyRateRoute: typeof ApiStudyRateRoute
@@ -1208,6 +1221,13 @@ declare module '@tanstack/react-router' {
       path: '/api/collection/snapshot'
       fullPath: '/api/collection/snapshot'
       preLoaderRoute: typeof ApiCollectionSnapshotRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/collection/sync': {
+      id: '/api/collection/sync'
+      path: '/api/collection/sync'
+      fullPath: '/api/collection/sync'
+      preLoaderRoute: typeof ApiCollectionSyncRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/collection/trash': {
@@ -1707,6 +1727,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiCollectionOverviewRoute: ApiCollectionOverviewRoute,
   ApiCollectionPreferencesRoute: ApiCollectionPreferencesRoute,
   ApiCollectionSnapshotRoute: ApiCollectionSnapshotRoute,
+  ApiCollectionSyncRoute: ApiCollectionSyncRoute,
   ApiCollectionTrashRoute: ApiCollectionTrashRouteWithChildren,
   ApiStudyActionRoute: ApiStudyActionRoute,
   ApiStudyRateRoute: ApiStudyRateRoute,

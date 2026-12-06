@@ -15,6 +15,8 @@ import {
   createTestWebmVideoBytes,
 } from "@openstudy/config/test-media-fixtures";
 import {
+  cards,
+  cardTemplates,
   cleanupExpiredAnkiImports,
   DEFAULT_MIGRATIONS_FOLDER,
   ensureUserCollectionSeeded,
@@ -28,6 +30,8 @@ import {
   loadCardReviewHistory,
   loadCollectionStudySnapshot,
   migrateDatabase,
+  notes,
+  noteTypes,
   type OpenStudyDatabase,
   openDatabase,
   previewDeckPresetReschedule,
@@ -502,33 +506,57 @@ test("does not recreate a Card purged before the Anki observation migration", as
   const { noteType, schema } = mapped;
   const noteId = crypto.randomUUID();
   const cardId = crypto.randomUUID();
-  const generationKey = noteType.cardTemplates[0]?.id;
-  if (!generationKey) throw new Error("Expected a legacy Card Template");
+  const template = noteType.cardTemplates[0];
+  if (!template) throw new Error("Expected a legacy Card Template");
+  const generationKey = template.id;
   const fields: Record<string, string> = { Front: "Original", Back: "Back" };
-  const apply = (command: DomainCommand) => {
-    const result = executeCollectionCommand(
-      database,
-      {
-        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-        operationId: crypto.randomUUID(),
-        collectionId,
-        command,
-      },
-      { now: NOW },
-    );
-    if (!result.ok) throw new Error(result.message);
-  };
-  apply({ type: "note_type.create", payload: noteType });
-  apply({
-    type: "note.create",
-    payload: {
-      id: noteId,
+  // Seed the historical schema directly; today's command receipt writer requires a newer schema.
+  const timestamps = { createdAt: NOW, updatedAt: NOW };
+  database.db
+    .insert(noteTypes)
+    .values({
+      id: noteType.id,
+      collectionId,
+      name: noteType.name,
+      kind: noteType.kind,
+      css: noteType.css,
+      fieldsJson: JSON.stringify(noteType.fields),
+      ...timestamps,
+    })
+    .run();
+  database.db
+    .insert(cardTemplates)
+    .values({
+      ...template,
+      collectionId,
       noteTypeId: noteType.id,
-      fields,
-      tags: [],
-      cards: [{ id: cardId, generationKey, deckId: defaultDeckId }],
-    },
-  });
+      ...timestamps,
+    })
+    .run();
+  database.db
+    .insert(notes)
+    .values({
+      id: noteId,
+      collectionId,
+      noteTypeId: noteType.id,
+      fieldsJson: JSON.stringify(fields),
+      sortFieldNormalized: "original",
+      ...timestamps,
+    })
+    .run();
+  database.db
+    .insert(cards)
+    .values({
+      id: cardId,
+      collectionId,
+      noteId,
+      generationKey,
+      deckId: defaultDeckId,
+      trashedAt: NOW,
+      trashReason: "manual",
+      ...timestamps,
+    })
+    .run();
   const baseline = Object.fromEntries(
     noteType.fields.map(({ id, name }) => [
       id,
@@ -553,7 +581,6 @@ test("does not recreate a Card purged before the Anki observation migration", as
     generationKey,
     cardId,
   ]);
-  success(trashCollectionCard(database, "alice", { cardId }));
   // The historical purge detached history (none here) and deleted the Card and its binding.
   database.sqlite.run("DELETE FROM cards WHERE id = ? AND trashed_at IS NOT NULL", [cardId]);
   expect(getNoteDetailById(database, collectionId, noteId)?.cards).toEqual([]);

@@ -71,6 +71,7 @@ export {
   type UpcomingExamDeadlineSummary,
 } from "./collection-queries";
 export { readCollectionSnapshot } from "./collection-snapshot";
+export { pullCollectionChanges } from "./collection-sync";
 export { type ExecuteCommandOptions, executeCollectionCommand } from "./commands";
 export {
   type ComputeDeckTreeCountsInput,
