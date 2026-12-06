@@ -1,9 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  activeCardDeckOverride,
-  orphanedConversionKey,
-  trashedConversionKey,
-} from "@openstudy/card-runtime";
+import { activeCardDeckOverride } from "@openstudy/card-runtime";
 import { createInitialSchedulingState } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
 import type { BulkChangeNoteTypePlan } from "../bulk-previews";
@@ -31,7 +27,7 @@ export function applyPlannedNoteTypeConversion(
       `Changing Note Type will move ${plan.orphanedCards.length} Orphaned ${plan.orphanedCards.length === 1 ? "Card" : "Cards"} to Trash. Confirm to proceed.`,
       {
         kind: "orphan_cards_confirmation_required",
-        affectedCards: plan.orphanedCards,
+        affectedCards: plan.orphanedCards.map(({ impact }) => impact),
         affectedCount: plan.orphanedCards.length,
       },
     );
@@ -58,7 +54,7 @@ export function applyPlannedNoteTypeConversion(
     connection.db
       .update(cards)
       .set({
-        generationKey: trashedConversionKey(collision.previousGenerationKey, collision.cardId),
+        generationKey: collision.nextGenerationKey,
         updatedAt: now,
       })
       .where(and(eq(cards.collectionId, collectionId), eq(cards.id, collision.cardId)))
@@ -66,34 +62,19 @@ export function applyPlannedNoteTypeConversion(
     touchedCardIds.push(collision.cardId);
   }
 
-  // 3. Move confirmed Orphaned Cards to Trash (and disambiguate if their old key collides with a migrated/new key)
-  if (plan.orphanedCards.length > 0) {
-    const claimedKeysByNote = new Map<string, Set<string>>();
-    for (const m of plan.cardMigrations) {
-      const set = claimedKeysByNote.get(m.noteId) ?? new Set<string>();
-      set.add(m.nextGenerationKey);
-      claimedKeysByNote.set(m.noteId, set);
-    }
-    for (const c of plan.newCards) {
-      const set = claimedKeysByNote.get(c.noteId) ?? new Set<string>();
-      set.add(c.generationKey);
-      claimedKeysByNote.set(c.noteId, set);
-    }
-
-    for (const orphan of plan.orphanedCards) {
-      const claimed = claimedKeysByNote.get(orphan.noteId) ?? new Set<string>();
-      connection.db
-        .update(cards)
-        .set({
-          generationKey: orphanedConversionKey(orphan.generationKey, orphan.cardId, claimed),
-          trashedAt: now,
-          trashReason: "orphan",
-          updatedAt: now,
-        })
-        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, orphan.cardId)))
-        .run();
-      touchedCardIds.push(orphan.cardId);
-    }
+  // 3. Move confirmed Orphaned Cards to Trash using the planned non-colliding keys.
+  for (const { impact: orphan, nextGenerationKey } of plan.orphanedCards) {
+    connection.db
+      .update(cards)
+      .set({
+        generationKey: nextGenerationKey,
+        trashedAt: now,
+        trashReason: "orphan",
+        updatedAt: now,
+      })
+      .where(and(eq(cards.collectionId, collectionId), eq(cards.id, orphan.cardId)))
+      .run();
+    touchedCardIds.push(orphan.cardId);
   }
 
   // 4. Two-phase re-key for migrated active Cards so swaps never trip UNIQUE(noteId, generationKey)

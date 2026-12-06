@@ -53,12 +53,11 @@ export { doesStandardFrontGenerateCard, isFieldNonEmpty, parseTemplate } from ".
 export { describeOrphanedCards, reconcileNoteCards } from "./note-card-reconciliation";
 export {
   imageOcclusionNoteFieldError,
-  orphanedConversionKey,
   type PlannedCardMigration,
   type PlannedNewCardCreation,
+  type PlannedOrphanedCard,
   type PlannedTrashedCardCollision,
   planNoteTypeConversion,
-  trashedConversionKey,
   validateNoteTypeConversionMapping,
 } from "./note-type-conversion";
 export {

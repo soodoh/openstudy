@@ -6,7 +6,7 @@ import {
   type DomainCommandReceipt,
 } from "./commands";
 import { canonicalizeTagKey, normalizeTag } from "./hierarchy";
-import type { Card, CardTrashReason, Note, NoteFieldKind, Tag } from "./models";
+import type { Card, CardTrashReason, Note, NoteFieldKind, NoteTypeKind, Tag } from "./models";
 import { isNoteFieldValues, isValidEntityId } from "./validation/primitives";
 
 export const MAX_OFFLINE_NOTE_FIELD_LENGTH = 65_536;
@@ -97,6 +97,17 @@ const offlineEditableFields = {
   cloze_text: false,
   image_occlusion: false,
 } satisfies Record<NoteFieldKind, boolean>;
+
+const offlineAuthoringKinds = {
+  standard: true,
+  cloze: true,
+  image_occlusion: true,
+  programmable: false,
+} satisfies Record<NoteTypeKind, boolean>;
+
+export function isOfflineAuthorableNoteType(kind: NoteTypeKind): boolean {
+  return offlineAuthoringKinds[kind];
+}
 
 export function isOfflineEditableField(kind: NoteFieldKind): boolean {
   return offlineEditableFields[kind];

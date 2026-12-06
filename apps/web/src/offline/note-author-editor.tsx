@@ -1,4 +1,4 @@
-import type { CollectionSnapshot } from "@openstudy/domain";
+import { type CollectionSnapshot, isOfflineAuthorableNoteType } from "@openstudy/domain";
 import {
   BrowserChangeNoteTypeDialog,
   type BrowserChangeNoteTypeDialogProps,
@@ -36,7 +36,7 @@ export function OfflineNoteAuthorEditor({
   const [conversionBusy, setConversionBusy] = useState(false);
   const [conversionError, setConversionError] = useState<string | null>(null);
   const supported = useMemo(
-    () => snapshot.noteTypes.filter(({ kind }) => kind !== "programmable"),
+    () => snapshot.noteTypes.filter(({ kind }) => isOfflineAuthorableNoteType(kind)),
     [snapshot],
   );
   const noteId = initialNote?.id;
@@ -55,7 +55,7 @@ export function OfflineNoteAuthorEditor({
         preservedCardCount: result.plan.cardMigrations.length,
         newCardCount: result.plan.newCards.length,
         orphanedCardCount: result.plan.orphanedCards.length,
-        orphanedCards: result.plan.orphanedCards,
+        orphanedCards: result.plan.orphanedCards.map(({ impact }) => impact),
       };
     },
     [snapshot, noteId],

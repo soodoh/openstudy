@@ -4,16 +4,15 @@ import {
   findFallbackActiveDeckId,
   imageOcclusionNoteFieldError,
   listCardsSync,
-  orphanedConversionKey,
   planNoteTypeConversion,
   reconcileNoteCards,
   sanitizeNoteFields,
-  trashedConversionKey,
   validateNoteTypeConversionMapping,
 } from "@openstudy/card-runtime";
 import {
   type AuthoredCardTransition,
   type CollectionSnapshot,
+  isOfflineAuthorableNoteType,
   normalizeTagList,
   type OfflineNoteAuthoring,
   type OrphanConfirmationImpact,
@@ -38,7 +37,7 @@ export function prepareOfflineNoteAuthoring(
   const activeIds = new Set(
     snapshot.decks.filter((deck) => deck.trashedAt === null).map(({ id }) => id),
   );
-  if (!type || type.kind === "programmable" || !activeIds.has(input.deckId)) return null;
+  if (!type || !isOfflineAuthorableNoteType(type.kind) || !activeIds.has(input.deckId)) return null;
   const noteId = input.noteId ?? createOperationId();
   if (!noteId) return null;
   if (
@@ -128,8 +127,8 @@ export function previewOfflineNoteConversion(
     !source ||
     !target ||
     source.id === target.id ||
-    source.kind === "programmable" ||
-    target.kind === "programmable"
+    !isOfflineAuthorableNoteType(source.kind) ||
+    !isOfflineAuthorableNoteType(target.kind)
   ) {
     return { ok: false, message: "This Note Type conversion is not available offline." } as const;
   }
@@ -152,7 +151,7 @@ export function prepareOfflineNoteConversion(
     const impact: OrphanConfirmationImpact = {
       kind: "orphan_cards_confirmation_required",
       affectedCount: plan.orphanedCards.length,
-      affectedCards: plan.orphanedCards,
+      affectedCards: plan.orphanedCards.map(({ impact }) => impact),
     };
     return { status: "orphan_confirmation_required", impact } as const;
   }
@@ -167,10 +166,6 @@ export function prepareOfflineNoteConversion(
       activeCardDeckOverride(spec, activeIds) ??
       findFallbackActiveDeckId(undefined, spec.siblingDeckIds, activeIds, defaultDeckId),
   }));
-  const claimed = new Set([
-    ...plan.newCards.map(({ generationKey }) => generationKey),
-    ...plan.cardMigrations.map(({ nextGenerationKey }) => nextGenerationKey),
-  ]);
   const byId = new Map(before.map((card) => [card.id, card]));
   const transitions: AuthoredCardTransition[] = [];
   for (const { cardId, previousGenerationKey, nextGenerationKey } of plan.cardMigrations) {
@@ -184,21 +179,24 @@ export function prepareOfflineNoteConversion(
         trashReason: null,
       });
   }
-  for (const { cardId, previousGenerationKey } of plan.trashedCollisions) {
+  for (const { cardId, nextGenerationKey } of plan.trashedCollisions) {
     const card = byId.get(cardId);
     if (card)
       transitions.push({
         id: cardId,
-        generationKey: trashedConversionKey(previousGenerationKey, cardId),
+        generationKey: nextGenerationKey,
         deckId: card.deckId,
         trashed: true,
         trashReason: card.trashReason,
       });
   }
-  for (const { cardId, generationKey, deckId } of plan.orphanedCards) {
+  for (const {
+    impact: { cardId, deckId },
+    nextGenerationKey,
+  } of plan.orphanedCards) {
     transitions.push({
       id: cardId,
-      generationKey: orphanedConversionKey(generationKey, cardId, claimed),
+      generationKey: nextGenerationKey,
       deckId,
       trashed: true,
       trashReason: "orphan",

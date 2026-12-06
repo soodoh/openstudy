@@ -5,6 +5,7 @@ export {
   type CollectionCursor,
   type CollectionPull,
   type CollectionReseed,
+  isOfflineAuthorableNoteType,
   isOfflineEditableField,
   isSupportedLegacyNoteEdit as isSupportedPendingNoteEdit,
   isSupportedPendingNoteChange,

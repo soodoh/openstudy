@@ -24,8 +24,12 @@ export interface PlannedNewCardCreation {
 
 export interface PlannedTrashedCardCollision {
   readonly cardId: string;
-  readonly noteId: string;
-  readonly previousGenerationKey: string;
+  readonly nextGenerationKey: string;
+}
+
+export interface PlannedOrphanedCard {
+  readonly impact: OrphanedCardImpactEntry;
+  readonly nextGenerationKey: string;
 }
 
 interface ConversionMapping {
@@ -94,7 +98,7 @@ export function planNoteTypeConversion(
 ) {
   const cardMigrations: PlannedCardMigration[] = [];
   const trashedCollisions: PlannedTrashedCardCollision[] = [];
-  const orphanedCards: OrphanedCardImpactEntry[] = [];
+  const orphanedCards: PlannedOrphanedCard[] = [];
   const newCards: PlannedNewCardCreation[] = [];
   const primarySourceTplId = [...sourceNoteType.cardTemplates].sort(
     (a, b) => a.ordinal - b.ordinal,
@@ -278,23 +282,27 @@ export function planNoteTypeConversion(
   // Any active Card not migrated becomes an Orphaned Card (ADR-0005)
   for (const activeCard of activeCards) {
     if (!migratedActiveCardIds.has(activeCard.id)) {
+      const { id: cardId, generationKey, deckId } = activeCard;
       orphanedCards.push({
-        cardId: activeCard.id,
-        noteId: noteId,
-        generationKey: activeCard.generationKey,
-        templateName: resolveCardTemplateName(sourceNoteType, activeCard.generationKey),
-        deckId: activeCard.deckId,
+        impact: {
+          cardId,
+          noteId,
+          generationKey,
+          templateName: resolveCardTemplateName(sourceNoteType, generationKey),
+          deckId,
+        },
+        nextGenerationKey: expectedByKey.has(generationKey)
+          ? `orphan:${generationKey}:${cardId}`
+          : generationKey,
       });
     }
   }
 
   // Any expected target Card not satisfied by a migrated Card will be created as New
-  const newlyNeededKeys = new Set<string>();
   for (const spec of expectedSpecs) {
     if (!claimedTargetKeys.has(spec.generationKey)) {
-      newlyNeededKeys.add(spec.generationKey);
       newCards.push({
-        noteId: noteId,
+        noteId,
         generationKey: spec.generationKey,
         deckOverrideId: spec.deckOverrideId,
         siblingDeckIds,
@@ -303,16 +311,9 @@ export function planNoteTypeConversion(
   }
 
   // Detect any already-trashed Cards on this Note whose generationKey would collide with a target key
-  for (const trashedCard of trashedCards) {
-    if (
-      claimedTargetKeys.has(trashedCard.generationKey) ||
-      newlyNeededKeys.has(trashedCard.generationKey)
-    ) {
-      trashedCollisions.push({
-        cardId: trashedCard.id,
-        noteId: noteId,
-        previousGenerationKey: trashedCard.generationKey,
-      });
+  for (const { id: cardId, generationKey } of trashedCards) {
+    if (expectedByKey.has(generationKey)) {
+      trashedCollisions.push({ cardId, nextGenerationKey: `trashed:${generationKey}:${cardId}` });
     }
   }
   return {
@@ -323,16 +324,4 @@ export function planNoteTypeConversion(
     orphanedCards,
     newCards,
   } as const;
-}
-
-export function orphanedConversionKey(
-  key: string,
-  cardId: string,
-  claimedKeys: ReadonlySet<string>,
-): string {
-  return claimedKeys.has(key) ? `orphan:${key}:${cardId}` : key;
-}
-
-export function trashedConversionKey(key: string, cardId: string): string {
-  return `trashed:${key}:${cardId}`;
 }

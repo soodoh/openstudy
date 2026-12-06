@@ -2,6 +2,7 @@ import {
   listCardsSync,
   type PlannedCardMigration,
   type PlannedNewCardCreation,
+  type PlannedOrphanedCard,
   type PlannedTrashedCardCollision,
   planNoteTypeConversion,
   resolveCardTemplateName,
@@ -90,7 +91,7 @@ export interface BulkChangeNoteTypePlan {
   readonly noteUpdates: readonly PlannedNoteTypeNoteUpdate[];
   readonly cardMigrations: readonly PlannedCardMigration[];
   readonly trashedCollisions: readonly PlannedTrashedCardCollision[];
-  readonly orphanedCards: readonly OrphanedCardImpactEntry[];
+  readonly orphanedCards: readonly PlannedOrphanedCard[];
   readonly newCards: readonly PlannedNewCardCreation[];
 }
 
@@ -259,7 +260,7 @@ export function computeBulkChangeNoteTypePlan(
   const noteUpdates: PlannedNoteTypeNoteUpdate[] = [];
   const cardMigrations: PlannedCardMigration[] = [];
   const trashedCollisions: PlannedTrashedCardCollision[] = [];
-  const orphanedCards: OrphanedCardImpactEntry[] = [];
+  const orphanedCards: PlannedOrphanedCard[] = [];
   const newCards: PlannedNewCardCreation[] = [];
 
   for (const note of noteRows) {
@@ -351,7 +352,7 @@ export function previewBulkChangeNoteType(
     preservedCardCount: plan.cardMigrations.length,
     newCardCount: plan.newCards.length,
     orphanedCardCount: plan.orphanedCards.length,
-    orphanedCards: plan.orphanedCards,
+    orphanedCards: plan.orphanedCards.map(({ impact }) => impact),
   };
 }
 

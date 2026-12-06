@@ -4,7 +4,12 @@ import {
   reconcileNoteCards,
   sanitizeNoteFields,
 } from "@openstudy/card-runtime";
-import type { AuthoredCard, AuthoredCardTransition, OfflineNoteAuthoring } from "@openstudy/domain";
+import {
+  type AuthoredCard,
+  type AuthoredCardTransition,
+  isOfflineAuthorableNoteType,
+  type OfflineNoteAuthoring,
+} from "@openstudy/domain";
 import { and, eq, inArray } from "drizzle-orm";
 import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
 import { getNoteTypeById } from "../collection-queries";
@@ -103,7 +108,7 @@ function applyOfflineConversion(
   if (
     !computed.ok ||
     computed.plan.sourceNoteType.id !== intent.sourceNoteTypeId ||
-    computed.plan.sourceNoteType.kind === "programmable"
+    !isOfflineAuthorableNoteType(computed.plan.sourceNoteType.kind)
   )
     generationConflict();
   const { plan } = computed;
@@ -201,7 +206,7 @@ export function applyOfflineNoteAuthoring(
     generationConflict();
 
   const type = getNoteTypeById(connection, collectionId, noteTypeId);
-  if (!type || type.updatedAt !== noteTypeUpdatedAt || type.kind === "programmable")
+  if (!type || type.updatedAt !== noteTypeUpdatedAt || !isOfflineAuthorableNoteType(type.kind))
     generationConflict();
   const existing = connection.db
     .select({

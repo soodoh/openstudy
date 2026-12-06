@@ -1,4 +1,4 @@
-import type { Deck, DeckTreeNode } from "@openstudy/domain";
+import { type Deck, type DeckTreeNode, isOfflineAuthorableNoteType } from "@openstudy/domain";
 import { type NoteEditorInitialNote, syncHubLabel } from "@openstudy/ui";
 import {
   type MouseEvent,
@@ -218,7 +218,7 @@ function Notes({
                   </dl>
                   {writesAllowed ? (
                     <div className="mt-2 flex flex-wrap gap-4 text-sm">
-                      {note.typeKind !== "programmable" ? (
+                      {isOfflineAuthorableNoteType(note.typeKind) ? (
                         <button
                           type="button"
                           className="underline"
