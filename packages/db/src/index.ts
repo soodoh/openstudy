@@ -172,6 +172,7 @@ export {
   type SeedUserCollectionOptions,
   type SeedUserCollectionResult,
 } from "./seeding";
+export { type AnswerButtons, queryAnswerButtons } from "./stats/answer-buttons";
 export { type CalendarHeatmap, queryCalendarHeatmap } from "./stats/calendar-heatmap";
 export { type CardCounts, queryCardCounts } from "./stats/card-counts";
 export { eligibleReviewsWhere, scheduledReviewKind } from "./stats/eligible-reviews";

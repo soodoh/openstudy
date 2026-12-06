@@ -1,5 +1,6 @@
 import {
   type OpenStudyDatabase,
+  queryAnswerButtons,
   queryCalendarHeatmap,
   queryCardCounts,
   queryFsrsDistributions,
@@ -42,6 +43,7 @@ export function getUserCollectionStats(
           today: queryTodaySummary(database, resolved),
           heatmap: queryCalendarHeatmap(database, resolved, heatmapYear),
           reviewHistory: queryReviewHistory(database, resolved, window),
+          answerButtons: queryAnswerButtons(database, resolved, window),
           cardCounts: queryCardCounts(database, resolved),
           trueRetention: queryTrueRetention(database, resolved),
           fsrsDistributions: queryFsrsDistributions(database, resolved, includeSuspended),
