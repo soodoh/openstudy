@@ -28,6 +28,7 @@ import {
 } from "@openstudy/scheduler";
 
 import {
+  affectsLeechTag,
   captureUndoCard,
   type LocalUndoImpact,
   type ProjectedReviewEffect,
@@ -110,25 +111,40 @@ export function readSyncLedger(
 
 export function pendingChangeLabel(edit: SupportedPendingChange): string {
   if (!isSupportedPendingChange(edit)) return "Unsupported Pending Change";
-  if (edit.version === 4) return `Rate Card: ${RATING_LABELS[edit.command.payload.rating]}`;
-  if (edit.version === 5) return "Undo Review";
-  if (edit.version === 1) return `Edit ${edit.command.payload.fieldName}`;
-  if (edit.version === 3) {
-    const labels = {
-      create: "Create Note",
-      update: "Edit Note and Cards",
-      convert: "Change Note Type",
-    } satisfies Record<typeof edit.command.payload.intent.kind, string>;
-    return labels[edit.command.payload.intent.kind];
-  }
-  const { change } = edit.command.payload;
-  switch (change.kind) {
-    case "field":
-      return `Edit ${change.fieldName}`;
-    case "tags":
-      return "Edit Tags";
-    case "trash":
-      return "Move Note to Trash";
+  switch (edit.version) {
+    case 1:
+      return `Edit ${edit.command.payload.fieldName}`;
+    case 2: {
+      const { change } = edit.command.payload;
+      switch (change.kind) {
+        case "field":
+          return `Edit ${change.fieldName}`;
+        case "tags":
+          return "Edit Tags";
+        case "trash":
+          return "Move Note to Trash";
+        default: {
+          const exhaustive: never = change;
+          return exhaustive;
+        }
+      }
+    }
+    case 3: {
+      const labels = {
+        create: "Create Note",
+        update: "Edit Note and Cards",
+        convert: "Change Note Type",
+      } satisfies Record<typeof edit.command.payload.intent.kind, string>;
+      return labels[edit.command.payload.intent.kind];
+    }
+    case 4:
+      return `Rate Card: ${RATING_LABELS[edit.command.payload.rating]}`;
+    case 5:
+      return "Undo Review";
+    default: {
+      const exhaustive: never = edit;
+      return exhaustive;
+    }
   }
 }
 
@@ -373,161 +389,173 @@ export function projectPendingReplica(
       continue;
     }
     const { edit, localRating } = entry;
-    if (edit.version === 4) {
-      const { cardId, before, dayLoad } = edit.command.payload;
-      const card = cards.get(cardId);
-      const note = card && notes.get(card.noteId);
-      // A canonical pull may arrive before a receipt. Never overlay stale state or count twice.
-      if (
-        !localRating ||
-        !card ||
-        card.trashedAt !== null ||
-        !note ||
-        note.trashedAt !== null ||
-        !matchOfflineCardState(
-          card,
-          before,
-          entry.requires.flatMap((id) => predecessors.get(id) ?? []),
-          dayLoad === undefined,
-        )
-      ) {
-        skipped.add(entry.id);
+    switch (edit.version) {
+      case 4: {
+        const { cardId, before, dayLoad } = edit.command.payload;
+        const card = cards.get(cardId);
+        const note = card && notes.get(card.noteId);
+        // A canonical pull may arrive before a receipt. Never overlay stale state or count twice.
+        if (
+          !localRating ||
+          !card ||
+          card.trashedAt !== null ||
+          !note ||
+          note.trashedAt !== null ||
+          !matchOfflineCardState(
+            card,
+            before,
+            entry.requires.flatMap((id) => predecessors.get(id) ?? []),
+            dayLoad === undefined,
+          )
+        ) {
+          skipped.add(entry.id);
+          continue;
+        }
+        const rated = { ...card, scheduling: localRating.nextScheduling };
+        const inverse = undoTargets.has(edit.operationId)
+          ? [captureUndoCard(card, rated)]
+          : undefined;
+        cards.set(cardId, rated);
+        const untilDay = localRating.buriedUntilDay;
+        if (untilDay)
+          for (const id of localRating.buriedSiblingIds) {
+            const sibling = cards.get(id);
+            if (
+              sibling?.noteId === card.noteId &&
+              sibling.trashedAt === null &&
+              !sibling.scheduling.suspended &&
+              (sibling.scheduling.buriedUntilDay ?? "") < untilDay
+            ) {
+              const buried = {
+                ...sibling,
+                scheduling: buryCard(sibling.scheduling, untilDay, "sibling"),
+              };
+              cards.set(id, buried);
+              if (inverse) inverse.push(captureUndoCard(sibling, buried));
+            }
+          }
+        const addedLeechTag =
+          localRating.addedLeechTag &&
+          !note.tags.some((tag) => canonicalizeTagKey(tag) === LEECH_TAG);
+        if (addedLeechTag) {
+          notes.set(note.id, {
+            ...note,
+            tags: mergeOfflineNoteTags(note.tags, { add: [LEECH_TAG], remove: [] }),
+          });
+        }
+        if (inverse)
+          localEffects.set(edit.operationId, { cards: inverse, noteId: note.id, addedLeechTag });
+        localReviews.set(edit.operationId, { ...localRating, cardId, undoneAt: null });
         continue;
       }
-      const rated = { ...card, scheduling: localRating.nextScheduling };
-      const inverse = undoTargets.has(edit.operationId)
-        ? [captureUndoCard(card, rated)]
-        : undefined;
-      cards.set(cardId, rated);
-      const untilDay = localRating.buriedUntilDay;
-      if (untilDay)
-        for (const id of localRating.buriedSiblingIds) {
-          const sibling = cards.get(id);
-          if (
-            sibling?.noteId === card.noteId &&
-            sibling.trashedAt === null &&
-            !sibling.scheduling.suspended &&
-            (sibling.scheduling.buriedUntilDay ?? "") < untilDay
-          ) {
-            const buried = {
-              ...sibling,
-              scheduling: buryCard(sibling.scheduling, untilDay, "sibling"),
-            };
-            cards.set(id, buried);
-            if (inverse) inverse.push(captureUndoCard(sibling, buried));
-          }
+      case 5: {
+        const { ratingOperationId, reviewId } = edit.command.payload;
+        const rating = entry.requires
+          .flatMap((id) => predecessors.get(id) ?? [])
+          .find(({ operationId }) => operationId === ratingOperationId);
+        const confirmed = rating?.reviewUndo;
+        const local = localEffects.get(ratingOperationId);
+        if (local && restoreReviewEffect(cards, notes, local)) {
+          localReviews.delete(ratingOperationId);
+          localEffects.delete(ratingOperationId);
+        } else if (
+          confirmed?.reviewId === reviewId &&
+          confirmed.syncEpoch === edit.syncEpoch &&
+          restoreReviewEffect(cards, notes, confirmed, rating?.appliedAt)
+        ) {
+          canonicalUndos.push(confirmed);
+        } else {
+          skipped.add(entry.id);
         }
-      const addedLeechTag =
-        localRating.addedLeechTag &&
-        !note.tags.some((tag) => canonicalizeTagKey(tag) === LEECH_TAG);
-      if (addedLeechTag) {
-        notes.set(note.id, {
-          ...note,
-          tags: mergeOfflineNoteTags(note.tags, { add: [LEECH_TAG], remove: [] }),
+        continue;
+      }
+      case 1:
+      case 2: {
+        const { id } = edit.command.payload;
+        const note = notes.get(id);
+        if (note) notes.set(id, projectPendingNote(note, [entry]));
+        continue;
+      }
+      case 3: {
+        const { id } = edit.command.payload;
+        const note = notes.get(id);
+        const {
+          fields,
+          tags,
+          noteTypeId,
+          noteTypeUpdatedAt,
+          cards: created,
+          transitions,
+          intent,
+        } = edit.command.payload;
+        const type = types.get(noteTypeId);
+        const sourceId = intent.kind === "convert" ? intent.sourceNoteTypeId : noteTypeId;
+        // The canonical delta can arrive before the receipt. Don't create another copy.
+        if (
+          note?.noteTypeId === noteTypeId &&
+          note.trashedAt === null &&
+          intent.kind !== "update" &&
+          (intent.kind === "create" || sourceId !== note.noteTypeId) &&
+          created.every((card) => cards.get(card.id)?.noteId === id)
+        )
+          continue;
+        if (
+          !type ||
+          type.updatedAt !== noteTypeUpdatedAt ||
+          (intent.kind === "create"
+            ? note
+            : !note || note.trashedAt !== null || note.noteTypeId !== sourceId) ||
+          transitions.some((card) => cards.get(card.id)?.noteId !== id) ||
+          created.some((card) => cards.has(card.id) && cards.get(card.id)?.noteId !== id)
+        ) {
+          skipped.add(entry.id);
+          continue;
+        }
+        const sortField = type.fields.find((field) => field.isSortField) ?? type.fields[0];
+        const now = entry.authoredAt ?? 0;
+        const collectionId = snapshot.collection.id;
+        notes.set(id, {
+          id,
+          collectionId,
+          fields,
+          tags: intent.kind === "convert" && note ? note.tags : tags,
+          noteTypeId,
+          sortFieldNormalized: normalizeSortField(sortField ? (fields[sortField.name] ?? "") : ""),
+          trashedAt: null,
+          createdAt: note?.createdAt ?? now,
+          updatedAt: now,
         });
+        for (const transition of transitions) {
+          const card = cards.get(transition.id);
+          if (!card || card.noteId !== id) continue;
+          const { trashed, ...shape } = transition;
+          cards.set(card.id, {
+            ...card,
+            ...shape,
+            trashedAt: trashed ? (card.trashedAt ?? now) : null,
+            updatedAt: now,
+          });
+        }
+        for (const card of created) {
+          if (cards.has(card.id)) continue;
+          const row: Card = {
+            ...card,
+            collectionId,
+            noteId: id,
+            scheduling: createInitialSchedulingState(position++),
+            trashedAt: null,
+            trashReason: null,
+            createdAt: now,
+            updatedAt: now,
+          };
+          cards.set(card.id, row);
+        }
+        continue;
       }
-      if (inverse)
-        localEffects.set(edit.operationId, { cards: inverse, noteId: note.id, addedLeechTag });
-      localReviews.set(edit.operationId, { ...localRating, cardId, undoneAt: null });
-      continue;
-    }
-    if (edit.version === 5) {
-      const { ratingOperationId, reviewId } = edit.command.payload;
-      const rating = entry.requires
-        .flatMap((id) => predecessors.get(id) ?? [])
-        .find(({ operationId }) => operationId === ratingOperationId);
-      const confirmed = rating?.reviewUndo;
-      const local = localEffects.get(ratingOperationId);
-      if (local && restoreReviewEffect(cards, notes, local)) {
-        localReviews.delete(ratingOperationId);
-        localEffects.delete(ratingOperationId);
-      } else if (
-        confirmed?.reviewId === reviewId &&
-        confirmed.syncEpoch === edit.syncEpoch &&
-        restoreReviewEffect(cards, notes, confirmed, rating?.appliedAt)
-      ) {
-        canonicalUndos.push(confirmed);
-      } else {
-        skipped.add(entry.id);
+      default: {
+        const exhaustive: never = edit;
+        return exhaustive;
       }
-      continue;
-    }
-    const { id } = edit.command.payload;
-    const note = notes.get(id);
-    if (edit.version !== 3) {
-      if (note) notes.set(id, projectPendingNote(note, [entry]));
-      continue;
-    }
-    const {
-      fields,
-      tags,
-      noteTypeId,
-      noteTypeUpdatedAt,
-      cards: created,
-      transitions,
-      intent,
-    } = edit.command.payload;
-    const type = types.get(noteTypeId);
-    const sourceId = intent.kind === "convert" ? intent.sourceNoteTypeId : noteTypeId;
-    // The canonical delta can arrive before the receipt. Don't create another copy.
-    if (
-      note?.noteTypeId === noteTypeId &&
-      note.trashedAt === null &&
-      intent.kind !== "update" &&
-      (intent.kind === "create" || sourceId !== note.noteTypeId) &&
-      created.every((card) => cards.get(card.id)?.noteId === id)
-    )
-      continue;
-    if (
-      !type ||
-      type.updatedAt !== noteTypeUpdatedAt ||
-      (intent.kind === "create"
-        ? note
-        : !note || note.trashedAt !== null || note.noteTypeId !== sourceId) ||
-      transitions.some((card) => cards.get(card.id)?.noteId !== id) ||
-      created.some((card) => cards.has(card.id) && cards.get(card.id)?.noteId !== id)
-    ) {
-      skipped.add(entry.id);
-      continue;
-    }
-    const sortField = type.fields.find((field) => field.isSortField) ?? type.fields[0];
-    const now = entry.authoredAt ?? 0;
-    const collectionId = snapshot.collection.id;
-    notes.set(id, {
-      id,
-      collectionId,
-      fields,
-      tags: intent.kind === "convert" && note ? note.tags : tags,
-      noteTypeId,
-      sortFieldNormalized: normalizeSortField(sortField ? (fields[sortField.name] ?? "") : ""),
-      trashedAt: null,
-      createdAt: note?.createdAt ?? now,
-      updatedAt: now,
-    });
-    for (const transition of transitions) {
-      const card = cards.get(transition.id);
-      if (!card || card.noteId !== id) continue;
-      const { trashed, ...shape } = transition;
-      cards.set(card.id, {
-        ...card,
-        ...shape,
-        trashedAt: trashed ? (card.trashedAt ?? now) : null,
-        updatedAt: now,
-      });
-    }
-    for (const card of created) {
-      if (cards.has(card.id)) continue;
-      const row: Card = {
-        ...card,
-        collectionId,
-        noteId: id,
-        scheduling: createInitialSchedulingState(position++),
-        trashedAt: null,
-        trashReason: null,
-        createdAt: now,
-        updatedAt: now,
-      };
-      cards.set(card.id, row);
     }
   }
   const baseline = snapshot.studyUsage;
@@ -572,18 +600,18 @@ export function noteChangeDependencies(
 ): string[] {
   const tagMembership = new Set(change.kind === "tags" ? tagKeys(change) : []);
   const dependencies = new Set<string>();
-  for (const { id, edit, localRating, localUndo } of pending) {
-    if (edit.version === 4 || edit.version === 5) {
-      const effect = edit.version === 4 ? localRating : localUndo;
+  for (const entry of pending) {
+    const { id, edit } = entry;
+    if (!isSupportedPendingNoteChange(edit)) {
       if (
-        effect?.noteId === noteId &&
-        effect.addedLeechTag &&
+        affectsLeechTag(entry, noteId) &&
         (change.kind === "trash" || tagMembership.has(LEECH_TAG))
-      )
+      ) {
         dependencies.add(id);
+      }
       continue;
     }
-    if (!isSupportedPendingNoteChange(edit) || edit.command.payload.id !== noteId) continue;
+    if (edit.command.payload.id !== noteId) continue;
     if (edit.version === 3 || change.kind === "trash") dependencies.add(id);
     else if (edit.version === 1) {
       if (change.kind === "field" && edit.command.payload.fieldName === change.fieldName)

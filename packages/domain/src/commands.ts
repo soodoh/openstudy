@@ -489,7 +489,7 @@ export interface OfflineSchedulingAdjustment {
 export interface ReviewUndoCardEffect {
   readonly id: string;
   readonly before: SchedulingState;
-  readonly after: string;
+  readonly afterPrecondition: string;
 }
 
 /** Authoritative inverse of an accepted offline Review, not supplied by the device. */

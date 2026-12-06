@@ -77,9 +77,11 @@ export const offlineUndoHandlers: CommandHandlerMap<"review.offline_undo"> = {
       !detail ||
       detail.note.id !== effect.noteId ||
       detail.note.trashedAt !== null ||
-      effect.cards.some(({ id, after }) => {
+      effect.cards.some(({ id, afterPrecondition }) => {
         const card = current.get(id);
-        return !card || card.trashedAt !== null || offlineCardPrecondition(card) !== after;
+        return (
+          !card || card.trashedAt !== null || offlineCardPrecondition(card) !== afterPrecondition
+        );
       }) ||
       (effect.addedLeechTag &&
         !detail.note.tags.some((tag) => canonicalizeTagKey(tag) === LEECH_TAG))

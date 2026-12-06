@@ -192,7 +192,7 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
           .map((sibling) => ({
             id: sibling.id,
             before: sibling.scheduling,
-            after: offlineCardPrecondition({
+            afterPrecondition: offlineCardPrecondition({
               ...sibling,
               scheduling: buryCard(sibling.scheduling, untilDay, "sibling"),
             }),
@@ -214,7 +214,10 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
           {
             id: cardId,
             before: card.scheduling,
-            after: offlineCardPrecondition({ ...card, scheduling: scheduled.nextScheduling }),
+            afterPrecondition: offlineCardPrecondition({
+              ...card,
+              scheduling: scheduled.nextScheduling,
+            }),
           },
           ...buriedCards,
         ],

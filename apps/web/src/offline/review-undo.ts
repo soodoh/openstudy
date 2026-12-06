@@ -8,12 +8,17 @@ import {
   type ReviewUndoCardEffect,
 } from "@openstudy/domain";
 import { LEECH_TAG, offlineCardPrecondition } from "@openstudy/scheduler";
-import type { OfflineSyncLedger } from "./sync-ledger";
+import type { OfflinePendingChange, OfflineSyncLedger } from "./sync-ledger";
 
 export interface LocalUndoImpact {
   readonly noteId: string;
   readonly cardIds: readonly string[];
   readonly addedLeechTag: boolean;
+}
+
+export function affectsLeechTag(entry: OfflinePendingChange, noteId: string | undefined): boolean {
+  const effect = entry.localUndo ?? entry.localRating;
+  return effect !== undefined && effect.noteId === noteId && effect.addedLeechTag;
 }
 
 /** Only the last Review in this Deck made by offline study on this device is undoable. */
@@ -106,7 +111,11 @@ export function pullNeedsReviewReceipt(
 export type ProjectedReviewEffect = Pick<OfflineReviewUndo, "cards" | "noteId" | "addedLeechTag">;
 
 export function captureUndoCard(before: Card, after: Card): ReviewUndoCardEffect {
-  return { id: before.id, before: before.scheduling, after: offlineCardPrecondition(after) };
+  return {
+    id: before.id,
+    before: before.scheduling,
+    afterPrecondition: offlineCardPrecondition(after),
+  };
 }
 
 /** Validate every coupled effect before changing any of the local view. */
@@ -124,13 +133,13 @@ export function restoreReviewEffect(
   )
     return false;
   const restored: Card[] = [];
-  for (const { id, before, after } of effect.cards) {
+  for (const { id, before, afterPrecondition } of effect.cards) {
     const card = cards.get(id);
     if (
       !card ||
       card.trashedAt !== null ||
       (appliedAt !== undefined && card.updatedAt !== appliedAt) ||
-      offlineCardPrecondition(card) !== after
+      offlineCardPrecondition(card) !== afterPrecondition
     )
       return false;
     restored.push({ ...card, scheduling: before });

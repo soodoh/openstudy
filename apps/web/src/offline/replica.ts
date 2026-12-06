@@ -7,6 +7,7 @@ import {
   canonicalizeTagKey,
   type DomainCommandReceipt,
   isSupportedPendingChange,
+  isSupportedPendingNoteChange,
   isValidEntityId,
   isValidOfflineNoteAuthoring,
   isValidOfflineNoteChangePayload,
@@ -42,7 +43,7 @@ import {
   prepareOfflineNoteConversion,
 } from "./note-authoring";
 import { ratingDependencies } from "./rating-dependencies";
-import { latestOfflineReview, pullNeedsReviewReceipt } from "./review-undo";
+import { affectsLeechTag, latestOfflineReview, pullNeedsReviewReceipt } from "./review-undo";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
 import {
@@ -517,10 +518,10 @@ function noteChangesRead(
   noteId: string | undefined,
   mode: "convert" | "edit",
 ) {
-  return changes.filter(({ edit, localRating, localUndo }) => {
-    if (edit.version === 4 || edit.version === 5) {
-      const effect = edit.version === 4 ? localRating : localUndo;
-      return effect?.noteId === noteId && effect?.addedLeechTag && mode === "edit";
+  return changes.filter((entry) => {
+    const { edit } = entry;
+    if (!isSupportedPendingNoteChange(edit)) {
+      return mode === "edit" && affectsLeechTag(entry, noteId);
     }
     return (
       edit.command.payload.id === noteId &&
