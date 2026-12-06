@@ -72,6 +72,8 @@ export interface AppShellProps {
   readonly onAddNote?: () => void;
   readonly onSignOut?: () => void;
   readonly signingOut?: boolean;
+  readonly syncCount?: number;
+  readonly syncHasConflicts?: boolean;
   readonly renderLink?: (props: AppShellLinkProps) => ReactNode;
   /** Route navigation callback for Global chords (`g d`, `g b`, `g s`, `g y`, `g t`) & Command Palette. */
   readonly onNavigate?: (to: string) => void;
@@ -176,6 +178,11 @@ export function defaultAppShellRenderLink({ to, children, ...rest }: AppShellLin
   );
 }
 
+export function syncHubLabel(count: number, hasConflicts: boolean): string {
+  if (!count) return "Sync Hub";
+  return `Sync Hub, ${count} Pending Change${count === 1 ? "" : "s"}${hasConflicts ? ", needs resolution" : ""}`;
+}
+
 function AppShellInner({
   user,
   activePath,
@@ -184,6 +191,8 @@ function AppShellInner({
   onAddNote,
   onSignOut,
   signingOut = false,
+  syncCount = 0,
+  syncHasConflicts = false,
   renderLink = defaultAppShellRenderLink,
   onNavigate,
   decks = [],
@@ -612,11 +621,13 @@ function AppShellInner({
           {MOBILE_TABS.map((tab) => {
             const Icon = tab.icon;
             const active = isItemActive(activePath, tab);
+            const isSync = tab.to === "/app/sync";
             return (
               <div key={tab.to} className="flex flex-1">
                 {renderLink({
                   to: tab.to,
                   "aria-current": active ? "page" : undefined,
+                  "aria-label": isSync ? syncHubLabel(syncCount, syncHasConflicts) : undefined,
                   className: cn(
                     "flex min-h-14 min-w-11 flex-1 flex-col items-center justify-center gap-1 px-2 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
@@ -625,6 +636,20 @@ function AppShellInner({
                     <>
                       <span className="relative flex items-center justify-center">
                         <Icon className="h-5 w-5" />
+                        {isSync && syncCount > 0 ? (
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "absolute -top-1 left-full min-w-4 rounded-full px-1 text-center text-[10px] font-semibold",
+                              syncHasConflicts
+                                ? "bg-destructive text-white"
+                                : "bg-secondary text-secondary-foreground",
+                            )}
+                          >
+                            {syncCount}
+                            {syncHasConflicts ? "!" : ""}
+                          </span>
+                        ) : null}
                       </span>
                       <span>{tab.label}</span>
                     </>

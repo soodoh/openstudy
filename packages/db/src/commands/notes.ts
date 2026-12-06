@@ -11,6 +11,7 @@ import {
   compileFindReplacePattern,
   createInitialSchedulingState,
   isOfflineEditableField,
+  mergeOfflineNoteTags,
   type NoteType,
   type NoteTypeKind,
   normalizeTagList,
@@ -20,8 +21,10 @@ import {
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
 import { getNoteTypeById } from "../collection-queries";
+import { readReplicaHistory } from "../collection-sync";
+import { loadCollectionTagNamesByNoteId } from "../note-tag-queries";
 import { parseJsonSafe } from "../row-mappers";
-import { cards, decks, notes, noteTags, tags } from "../schema";
+import { cards, commandReceipts, decks, notes, noteTags, tags } from "../schema";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
@@ -82,10 +85,79 @@ function syncNoteTags(
   return createdTagIds;
 }
 
+function loadActiveNote({ connection, collectionId }: CommandExecutionContext, id: string) {
+  return connection.db
+    .select()
+    .from(notes)
+    .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id), isNull(notes.trashedAt)))
+    .get();
+}
+
+function editOfflineField(
+  { connection, collectionId, now, recordReplicaChanges }: CommandExecutionContext,
+  target: NonNullable<ReturnType<typeof loadActiveNote>>,
+  { fieldName, value, before }: { fieldName: string; value: string; before?: string },
+): string[] {
+  const { id } = target;
+  const noteType = getNoteTypeById(connection, collectionId, target.noteTypeId);
+  const field = noteType?.fields.find(({ name }) => name === fieldName);
+  const fields = parseJsonSafe<Record<string, string>>(target.fieldsJson, {});
+  if (
+    !noteType ||
+    !field ||
+    !isOfflineEditableField(field.kind) ||
+    !Object.hasOwn(fields, fieldName)
+  ) {
+    throw new CommandExecutionError(
+      "INVARIANT_VIOLATION",
+      "This Note field cannot be edited offline.",
+    );
+  }
+  const editedField = sanitizeNoteFields(noteType, { [fieldName]: value });
+  const current = fields[fieldName];
+  if (
+    before !== undefined &&
+    current !== editedField[fieldName] &&
+    current !== before &&
+    current !== sanitizeNoteFields(noteType, { [fieldName]: before })[fieldName]
+  ) {
+    throw new CommandExecutionError(
+      "OFFLINE_NOTE_CONFLICT",
+      "This Note field changed on the Instance.",
+    );
+  }
+  const nextFields = { ...fields, ...editedField };
+  const previousKeys = new Set(
+    listCardsSync(noteType, { fields }).map(({ generationKey }) => generationKey),
+  );
+  const nextCards = listCardsSync(noteType, { fields: nextFields });
+  if (
+    nextCards.length !== previousKeys.size ||
+    nextCards.some(({ generationKey }) => !previousKeys.has(generationKey))
+  ) {
+    throw new CommandExecutionError(
+      "INVARIANT_VIOLATION",
+      "This edit changes Card generation and must be made online.",
+    );
+  }
+  connection.db
+    .update(notes)
+    .set({
+      fieldsJson: JSON.stringify(nextFields),
+      sortFieldNormalized: resolveSortFieldNormalized(noteType.fields, nextFields),
+      updatedAt: now,
+    })
+    .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
+    .run();
+  recordReplicaChanges({ noteIds: [id], cardIds: [], tagIds: [] });
+  return [id];
+}
+
 export const noteCommandHandlers: CommandHandlerMap<
   | "note.create"
   | "note.update"
   | "note.edit_field"
+  | "note.offline_change"
   | "note.trash"
   | "note.restore"
   | "note.bulk_update_tags"
@@ -460,56 +532,85 @@ export const noteCommandHandlers: CommandHandlerMap<
     return [id, ...touchedCardIds];
   },
 
-  "note.edit_field"(
-    { connection, collectionId, now, recordReplicaChanges },
-    { id, fieldName, value },
-  ) {
-    const target = connection.db
-      .select()
-      .from(notes)
-      .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id), isNull(notes.trashedAt)))
-      .get();
+  "note.edit_field"(ctx, payload) {
+    const target = loadActiveNote(ctx, payload.id);
     if (!target) throw new CommandExecutionError("ENTITY_NOT_FOUND", "Active Note not found.");
-    const noteType = getNoteTypeById(connection, collectionId, target.noteTypeId);
-    const field = noteType?.fields.find(({ name }) => name === fieldName);
-    const fields = parseJsonSafe<Record<string, string>>(target.fieldsJson, {});
-    if (
-      !noteType ||
-      !field ||
-      !isOfflineEditableField(field.kind) ||
-      !Object.hasOwn(fields, fieldName)
-    ) {
+    return editOfflineField(ctx, target, payload);
+  },
+
+  "note.offline_change"(ctx, { id, change, dependsOn, resolution }) {
+    const { connection, collectionId, now, baseRevision, currentRevision } = ctx;
+    if (resolution && baseRevision !== currentRevision) {
       throw new CommandExecutionError(
-        "INVARIANT_VIOLATION",
-        "This Note field cannot be edited offline.",
+        "OFFLINE_NOTE_CONFLICT",
+        "The Collection changed while resolving this Pending Change.",
       );
     }
-    const editedField = sanitizeNoteFields(noteType, { [fieldName]: value });
-    const nextFields = { ...fields, ...editedField };
-    const before = new Set(
-      listCardsSync(noteType, { fields }).map(({ generationKey }) => generationKey),
-    );
-    const after = listCardsSync(noteType, { fields: nextFields });
-    if (
-      after.length !== before.size ||
-      after.some(({ generationKey }) => !before.has(generationKey))
-    ) {
+    const history =
+      baseRevision === null
+        ? null
+        : readReplicaHistory(connection, collectionId, baseRevision, currentRevision);
+    if (!history) {
       throw new CommandExecutionError(
-        "INVARIANT_VIOLATION",
-        "This edit changes Card generation and must be made online.",
+        "STALE_BASE_REVISION",
+        "The offline Collection checkpoint is no longer valid.",
       );
     }
-    connection.db
-      .update(notes)
-      .set({
-        fieldsJson: JSON.stringify(nextFields),
-        sortFieldNormalized: resolveSortFieldNormalized(noteType.fields, nextFields),
-        updatedAt: now,
-      })
-      .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
-      .run();
-    recordReplicaChanges({ noteIds: [id], cardIds: [], tagIds: [] });
-    return [id];
+    if (dependsOn.length > 0) {
+      const verified = connection.db
+        .select({ id: commandReceipts.operationId })
+        .from(commandReceipts)
+        .where(
+          and(
+            eq(commandReceipts.collectionId, collectionId),
+            inArray(commandReceipts.operationId, dependsOn),
+          ),
+        )
+        .all();
+      if (verified.length !== dependsOn.length) {
+        throw new CommandExecutionError(
+          "OFFLINE_DEPENDENCY_UNVERIFIED",
+          "A required Pending Change has not been verified.",
+        );
+      }
+    }
+    const target = loadActiveNote(ctx, id);
+    if (!target) {
+      throw new CommandExecutionError(
+        "OFFLINE_NOTE_CONFLICT",
+        "This Note is no longer available on the Instance.",
+      );
+    }
+    switch (change.kind) {
+      case "field":
+        return editOfflineField(ctx, target, change);
+      case "tags": {
+        const current =
+          loadCollectionTagNamesByNoteId(connection, collectionId, [id]).get(id) ?? [];
+        const tagIds = syncNoteTags(ctx, id, mergeOfflineNoteTags(current, change));
+        connection.db
+          .update(notes)
+          .set({ updatedAt: now })
+          .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
+          .run();
+        ctx.recordReplicaChanges({ noteIds: [id], cardIds: [], tagIds });
+        return [id];
+      }
+      case "trash": {
+        const dependencies = new Set(dependsOn);
+        if (
+          history.changes.some(
+            ({ operationId, noteIds }) => noteIds.includes(id) && !dependencies.has(operationId),
+          )
+        ) {
+          throw new CommandExecutionError(
+            "OFFLINE_NOTE_CONFLICT",
+            "This Note changed on the Instance before it could be moved to Trash.",
+          );
+        }
+        return noteCommandHandlers["note.trash"](ctx, { id });
+      }
+    }
   },
 
   "note.trash"({ connection, collectionId, now, recordReplicaChanges }, payload) {
@@ -638,7 +739,8 @@ export const noteCommandHandlers: CommandHandlerMap<
     const removeKeys = normalizeTagList(removeTags).map((tag) => canonicalizeTagKey(tag));
 
     // Resolve Tag IDs to add
-    const addTagIds = normalizedToAdd.map((tagName) => upsertCollectionTag(ctx, tagName).id);
+    const addedTags = normalizedToAdd.map((tagName) => upsertCollectionTag(ctx, tagName));
+    const addTagIds = addedTags.map(({ id }) => id);
 
     // Resolve Tag IDs to remove (case-insensitive via nameNormalized)
     const removeTagIds =
@@ -682,10 +784,15 @@ export const noteCommandHandlers: CommandHandlerMap<
       .where(and(eq(notes.collectionId, collectionId), inArray(notes.id, [...noteIds])))
       .run();
 
+    ctx.recordReplicaChanges({
+      noteIds,
+      cardIds: [],
+      tagIds: addedTags.filter(({ created }) => created).map(({ id }) => id),
+    });
     return [...noteIds];
   },
 
-  "note.bulk_trash"({ connection, collectionId, now }, payload) {
+  "note.bulk_trash"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { noteIds } = payload;
     const foundNotes = connection.db
       .select({ id: notes.id })
@@ -713,7 +820,7 @@ export const noteCommandHandlers: CommandHandlerMap<
       .run();
 
     // Only stamp currently active Cards with trashReason = "note"; preserve already-orphaned Cards
-    connection.db
+    const trashedCards = connection.db
       .update(cards)
       .set({ trashedAt: now, trashReason: "note", updatedAt: now })
       .where(
@@ -723,8 +830,9 @@ export const noteCommandHandlers: CommandHandlerMap<
           isNull(cards.trashedAt),
         ),
       )
-      .run();
-
+      .returning({ id: cards.id })
+      .all();
+    recordReplicaChanges({ noteIds, cardIds: trashedCards.map(({ id }) => id), tagIds: [] });
     return [...noteIds];
   },
 

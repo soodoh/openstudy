@@ -6,6 +6,7 @@ import {
 } from "@openstudy/ui";
 import {
   createFileRoute,
+  Link,
   Outlet,
   redirect,
   useNavigate,
@@ -16,6 +17,8 @@ import { postSignOut, renderAppRouterLink } from "../components/app-navigation";
 import { CollectionProvider, useCollection } from "../components/collection-context";
 import { getHttpErrorStatus } from "../lib/http-error";
 import { discardStaleOfflineCollection } from "../offline/replica";
+import { OfflineUrgentBanner } from "../offline/sync-status";
+import { OfflineReplicaContext, useOfflineReplica } from "../offline/use-offline-replica";
 import { getServerAuthState } from "../server/auth-fns";
 import { getCollectionOverviewFn } from "../server/collection-fns";
 import type { ActiveSessionInfo } from "../server/runtime-registry";
@@ -71,6 +74,12 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
   });
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
+  const replica = useOfflineReplica(session.user.id);
+  const hasConflicts =
+    replica?.sync.pending.some(({ problem }) => problem?.kind === "conflict") ?? false;
+  const showSyncBanner =
+    hasConflicts &&
+    (activePath === "/app" || activePath === "/app/" || activePath.startsWith("/app/decks/"));
   const { overview, openAddNote, distractionFree, contextualPaletteActions } = useCollection();
   const { preference: themePreference, setPreference: setThemePreference } = useTheme();
 
@@ -159,8 +168,21 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
       onSelectFilteredDeck={handleSelectFilteredDeckFromPalette}
       onSelectTheme={setThemePreference}
       signingOut={signingOut}
+      syncCount={replica?.sync.pending.length}
+      syncHasConflicts={hasConflicts}
     >
-      <Outlet />
+      <OfflineReplicaContext.Provider value={replica ?? null}>
+        {showSyncBanner ? (
+          <div className="mb-4">
+            <OfflineUrgentBanner>
+              <Link to="/app/sync" className="underline">
+                Open Sync Hub
+              </Link>
+            </OfflineUrgentBanner>
+          </div>
+        ) : null}
+        <Outlet />
+      </OfflineReplicaContext.Provider>
     </AppShell>
   );
 }

@@ -3,33 +3,38 @@ import {
   type CollectionCursor,
   type CollectionPull,
   type CollectionSnapshot,
+  canonicalizeTagKey,
   type DomainCommandReceipt,
-  isOfflineEditableField,
-  isValidNoteFieldEditPayload,
+  isValidOfflineNoteChangePayload,
+  OFFLINE_NOTE_CHANGE_VERSION,
   OFFLINE_NOTE_EDIT_HEADER,
-  OFFLINE_NOTE_EDIT_VERSION,
-  type PendingNoteEdit,
+  type OfflineNoteChange,
+  type PendingNoteChange,
   type ReplicaRows,
 } from "@openstudy/domain";
 import { createOperationId } from "../lib/operation-id";
 import { offlineGrantUserId, readOfflineGrant } from "./identity";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
+import {
+  dependencyReceipts,
+  editableNoteField,
+  noteChangeDependencies,
+  type OfflinePendingChange,
+  type OfflineSyncLedger,
+  type PendingChangeProblem,
+  projectableChanges,
+  projectPendingNote,
+  readSyncLedger,
+  recordVerified,
+} from "./sync-ledger";
 
 const databaseName = "openstudy-offline";
 const storeName = "collection";
 const activeKey = "active";
 const snapshotKey = "snapshot";
 const syncKey = "pending-note-edit";
-const localFieldKey = "local-note-field";
-
-type LocalNoteField = PendingNoteEdit["command"]["payload"];
-
-interface OfflineSyncLedger {
-  readonly pending?: { readonly edit: PendingNoteEdit; readonly held?: string };
-  readonly verified?: DomainCommandReceipt;
-  readonly needsReseed?: boolean;
-}
+const maxPendingChanges = 50;
 
 export interface OfflineReplicaCheckpoint {
   readonly generation: string;
@@ -41,7 +46,6 @@ export interface OfflineReplicaView {
   readonly writesAllowed: boolean;
   readonly snapshot: CollectionSnapshot;
   readonly sync: OfflineSyncLedger;
-  readonly localField?: LocalNoteField;
 }
 
 type Replica = { readonly generation: string; readonly userId: string } & (
@@ -141,8 +145,7 @@ function accessReadyReplica<T>(
       // IndexedDB delivers these results in request order within the same transaction.
       const snapshotRequest = store.get(snapshotKey);
       const syncRequest = store.get(syncKey);
-      const fieldRequest = store.get(localFieldKey);
-      fieldRequest.onsuccess = () => {
+      syncRequest.onsuccess = () => {
         const snapshot = snapshotRequest.result as CollectionSnapshot | undefined;
         if (
           snapshot?.version !== COLLECTION_SNAPSHOT_VERSION ||
@@ -157,10 +160,9 @@ function accessReadyReplica<T>(
           resolve(
             operate(store, {
               generation: current.generation,
-              writesAllowed: current.writesAllowed === true,
+              writesAllowed: current.writesAllowed === true && Boolean(navigator.locks),
               snapshot,
-              sync: (syncRequest.result as OfflineSyncLedger | undefined) ?? {},
-              localField: fieldRequest.result as LocalNoteField | undefined,
+              sync: readSyncLedger(syncRequest.result),
             }),
           );
         } catch {
@@ -178,18 +180,10 @@ export function readOfflineReplica(userId?: string): Promise<OfflineReplicaView 
   );
 }
 
-export function displayOfflineSnapshot({
-  snapshot,
-  localField,
-}: OfflineReplicaView): CollectionSnapshot {
-  if (!localField) return snapshot;
-  const { id, fieldName, value } = localField;
-  return {
-    ...snapshot,
-    notes: snapshot.notes.map((note) =>
-      note.id === id ? { ...note, fields: { ...note.fields, [fieldName]: value } } : note,
-    ),
-  };
+export function displayOfflineSnapshot({ snapshot, sync }: OfflineReplicaView): CollectionSnapshot {
+  const overlay = projectableChanges(sync);
+  if (!overlay.length) return snapshot;
+  return { ...snapshot, notes: snapshot.notes.map((note) => projectPendingNote(note, overlay)) };
 }
 
 function sameCursor(a: CollectionCursor, b: CollectionCursor) {
@@ -205,50 +199,70 @@ function matchesCheckpoint(current: OfflineReplicaView, expected: OfflineReplica
   );
 }
 
-export async function saveOfflineNoteField(
+function makePendingNoteChange(
+  { collectionId, revision: baseRevision, syncEpoch }: CollectionCursor,
+  id: string,
+  change: OfflineNoteChange,
+  resolution: boolean,
+): PendingNoteChange | null {
+  const operationId = createOperationId();
+  const payload = { id, change, resolution, dependsOn: [] };
+  if (!syncEpoch || !operationId || !isValidOfflineNoteChangePayload(payload)) return null;
+  return {
+    version: OFFLINE_NOTE_CHANGE_VERSION,
+    operationId,
+    collectionId,
+    baseRevision,
+    syncEpoch,
+    command: { type: "note.offline_change", payload },
+  };
+}
+
+export async function saveOfflineNoteChange(
   expected: OfflineReplicaCheckpoint,
-  field: LocalNoteField,
+  noteId: string,
+  change: OfflineNoteChange,
 ): Promise<"saved" | "stale"> {
   const saved = await accessReadyReplica("readwrite", (store, replica) => {
     if (!matchesCheckpoint(replica, expected)) return "stale";
-    if (
-      !replica.writesAllowed ||
-      replica.sync.pending ||
-      replica.sync.needsReseed ||
-      !isValidNoteFieldEditPayload(field)
-    )
+    const { snapshot, sync, writesAllowed } = replica;
+    if (!writesAllowed || sync.needsReseed || sync.pending.length >= maxPendingChanges)
       return false;
-    const { snapshot } = replica;
-    const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
-    if (!syncEpoch) return false;
-    const note = snapshot.notes.find(({ id, trashedAt }) => id === field.id && trashedAt === null);
-    const definition = snapshot.noteTypes
-      .find(({ id }) => id === note?.noteTypeId)
-      ?.fields.find(({ name }) => name === field.fieldName);
-    const operationId = createOperationId();
+    const canonical = snapshot.notes.find(({ id }) => id === noteId);
+    if (!canonical) return "stale";
+    const overlay = projectableChanges(sync);
+    const note = projectPendingNote(canonical, overlay);
+    if (note.trashedAt !== null) return "stale";
     if (
-      !operationId ||
-      !note ||
-      !definition ||
-      !isOfflineEditableField(definition.kind) ||
-      !Object.hasOwn(note.fields, field.fieldName)
+      change.kind === "field" &&
+      editableNoteField(snapshot, note, change.fieldName) !== change.before
     )
-      return false;
-    const edit: PendingNoteEdit = {
-      version: OFFLINE_NOTE_EDIT_VERSION,
-      operationId,
-      collectionId,
-      baseRevision,
-      syncEpoch,
-      dependsOn: [],
-      command: { type: "note.edit_field", payload: field },
-    };
-    store.put(field, localFieldKey);
-    store.put({ ...replica.sync, pending: { edit } } satisfies OfflineSyncLedger, syncKey);
+      return "stale";
+    if (change.kind === "tags") {
+      const current = new Set(note.tags.map(canonicalizeTagKey));
+      if (
+        change.remove.some((tag) => !current.has(canonicalizeTagKey(tag))) ||
+        change.add.some((tag) => current.has(canonicalizeTagKey(tag)))
+      )
+        return "stale";
+    }
+    const edit = makePendingNoteChange(snapshot.cursor, noteId, change, false);
+    if (!edit) return false;
+    const pending = [
+      ...sync.pending,
+      {
+        id: edit.operationId,
+        edit,
+        requires: noteChangeDependencies(overlay, noteId, change),
+        releasesDependents: true,
+      },
+    ];
+    // The durable command is also the local overlay, so they cannot be committed separately.
+    store.put({ ...sync, pending } satisfies OfflineSyncLedger, syncKey);
     return true;
   });
   if (saved === "stale") return saved;
-  if (!saved) throw new Error("Offline Note edit was not saved.");
+  if (!saved) throw new Error("Offline Note change was not saved.");
   notifyReplicaChanged();
   return "saved";
 }
@@ -314,10 +328,12 @@ export async function commitOfflinePull(
         snapshotKey,
       );
     }
-    if (receipt && replica.sync.pending?.edit?.operationId === receipt.operationId) {
-      store.delete(localFieldKey);
-      store.put({ verified: receipt } satisfies OfflineSyncLedger, syncKey);
-      return "applied";
+    if (receipt) {
+      const ledger = recordVerified(replica.sync, receipt);
+      if (ledger !== replica.sync) {
+        store.put(ledger, syncKey);
+        return "applied";
+      }
     }
     return advanced ? "applied" : "unchanged";
   });
@@ -325,22 +341,93 @@ export async function commitOfflinePull(
   return committed === "applied" || committed === "unchanged";
 }
 
-export async function holdOfflineEdit(expected: OfflineReplicaView, reason: string): Promise<void> {
+export async function holdOfflineChange(
+  generation: string,
+  operationId: string,
+  problem: PendingChangeProblem,
+): Promise<void> {
   const held = await accessReadyReplica("readwrite", (store, replica) => {
-    const { pending } = replica.sync;
+    const { sync } = replica;
     if (
-      !pending ||
-      replica.generation !== expected.generation ||
-      pending.edit?.operationId !== expected.sync.pending?.edit?.operationId
+      replica.generation !== generation ||
+      !sync.pending.some(({ edit }) => edit.operationId === operationId)
     )
       return false;
-    store.put(
-      { ...replica.sync, pending: { ...pending, held: reason } } satisfies OfflineSyncLedger,
-      syncKey,
+    const pending = sync.pending.map((entry) =>
+      entry.edit.operationId === operationId ? { ...entry, problem } : entry,
     );
+    store.put({ ...sync, pending } satisfies OfflineSyncLedger, syncKey);
     return true;
   });
   if (held) notifyReplicaChanged();
+}
+
+export type OfflineResolution =
+  | { readonly kind: "keep" }
+  | { readonly kind: "apply" }
+  | { readonly kind: "merge"; readonly value: string };
+
+export async function resolveOfflineChange(
+  expected: OfflineReplicaView,
+  target: OfflinePendingChange,
+  choice: OfflineResolution,
+): Promise<boolean> {
+  const saved = await accessReadyReplica("readwrite", (store, replica) => {
+    const { sync, snapshot } = replica;
+    const entry = sync.pending.find(({ id }) => id === target.id);
+    if (
+      replica.generation !== expected.generation ||
+      !entry ||
+      entry.edit.operationId !== target.edit.operationId
+    )
+      return false;
+    const dependencies = dependencyReceipts(sync, entry);
+    if (choice.kind === "keep") {
+      // Only rejected or unsent blocked work can be discarded here. An in-flight or
+      // committed command may have a receipt that this tab hasn't downloaded yet.
+      if (!entry.problem && dependencies !== null) return false;
+      store.put({ ...sync, pending: sync.pending.filter(({ id }) => id !== entry.id) }, syncKey);
+      return true;
+    }
+    if (
+      !replica.writesAllowed ||
+      sync.needsReseed ||
+      entry.problem?.kind !== "conflict" ||
+      (entry.problem.revision ?? Infinity) > snapshot.cursor.revision ||
+      !sameCursor(snapshot.cursor, expected.snapshot.cursor) ||
+      dependencies === null ||
+      entry.edit.version !== 2
+    )
+      return false;
+    const { id, change } = entry.edit.command.payload;
+    const note = snapshot.notes.find((row) => row.id === id && row.trashedAt === null);
+    if (!note) return false;
+    let next = change;
+    if (change.kind === "field") {
+      const before = editableNoteField(snapshot, note, change.fieldName);
+      if (before === undefined) return false;
+      next = { ...change, before, value: choice.kind === "merge" ? choice.value : change.value };
+    } else if (choice.kind === "merge") return false;
+    const edit = makePendingNoteChange(snapshot.cursor, id, next, true);
+    if (!edit) return false;
+    const pending = sync.pending.map((item) =>
+      item.id === entry.id
+        ? {
+            ...entry,
+            edit,
+            problem: undefined,
+            releasesDependents:
+              entry.releasesDependents &&
+              (choice.kind === "apply" ||
+                (change.kind === "field" && choice.value === change.value)),
+          }
+        : item,
+    );
+    store.put({ ...sync, pending } satisfies OfflineSyncLedger, syncKey);
+    return true;
+  });
+  if (saved) notifyReplicaChanged();
+  return saved === true;
 }
 
 export async function discardStaleOfflineCollection(activeUserId?: string): Promise<void> {
@@ -362,7 +449,7 @@ export async function clearOfflineCollection(): Promise<void> {
 
 export async function removeOfflineCollection(): Promise<void> {
   const removed = await accessReadyReplica("readwrite", (store, { sync }) => {
-    if (sync.pending) return false;
+    if (sync.pending.length) return false;
     store.clear();
     return true;
   });
@@ -407,10 +494,7 @@ export async function seedOfflineCollection(userId: string): Promise<void> {
       return new Promise<string | null>((resolve) => {
         const existing = store.get(syncKey);
         existing.onsuccess = () => {
-          if (
-            (existing.result as OfflineSyncLedger | undefined)?.pending ||
-            grant !== readOfflineGrant()
-          ) {
+          if (readSyncLedger(existing.result).pending.length || grant !== readOfflineGrant()) {
             resolve(null);
             return;
           }

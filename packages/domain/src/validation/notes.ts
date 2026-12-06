@@ -1,4 +1,8 @@
-import { isValidNoteFieldEditPayload, MAX_OFFLINE_NOTE_FIELD_LENGTH } from "../collection-sync";
+import {
+  isValidNoteFieldEditPayload,
+  isValidOfflineNoteChangePayload,
+  MAX_OFFLINE_NOTE_FIELD_LENGTH,
+} from "../collection-sync";
 import { compileFindReplacePattern } from "../find-replace";
 import { normalizeTag } from "../hierarchy";
 import {
@@ -57,6 +61,7 @@ export const noteCommandValidators: CommandValidatorMap<
   | "note.create"
   | "note.update"
   | "note.edit_field"
+  | "note.offline_change"
   | "note.trash"
   | "note.restore"
   | "note.bulk_update_tags"
@@ -168,6 +173,12 @@ export const noteCommandValidators: CommandValidatorMap<
           }
         }
       }
+    }
+  },
+
+  "note.offline_change"(payload, issues) {
+    if (!isValidOfflineNoteChangePayload(payload)) {
+      issues.push({ path: "command.payload", message: "Invalid offline Note change." });
     }
   },
 

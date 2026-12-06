@@ -1,5 +1,6 @@
 import type { CollectionSnapshot } from "./collection-snapshot";
 import type { DomainCommand } from "./commands";
+import { canonicalizeTagKey, normalizeTag } from "./hierarchy";
 import type { Card, Note, NoteFieldKind, Tag } from "./models";
 import { isValidEntityId } from "./validation/primitives";
 
@@ -8,15 +9,39 @@ export const OFFLINE_NOTE_EDIT_VERSION = 1;
 export const OFFLINE_NOTE_EDIT_HEADER = "x-openstudy-offline-note-edits";
 export type NoteFieldEdit = Extract<DomainCommand, { type: "note.edit_field" }>;
 
-export interface PendingNoteEdit {
-  readonly version: typeof OFFLINE_NOTE_EDIT_VERSION;
+export const OFFLINE_NOTE_CHANGE_VERSION = 2;
+
+export type OfflineNoteChange =
+  | {
+      readonly kind: "field";
+      readonly fieldName: string;
+      readonly before: string;
+      readonly value: string;
+    }
+  | { readonly kind: "tags"; readonly add: readonly string[]; readonly remove: readonly string[] }
+  | { readonly kind: "trash" };
+
+type OfflineNoteCommand = Extract<DomainCommand, { type: "note.offline_change" }>;
+
+interface PendingChangeCheckpoint {
   readonly operationId: string;
   readonly collectionId: string;
   readonly baseRevision: number;
   readonly syncEpoch: string;
+}
+
+export interface LegacyPendingNoteEdit extends PendingChangeCheckpoint {
+  readonly version: typeof OFFLINE_NOTE_EDIT_VERSION;
   readonly dependsOn: readonly string[];
   readonly command: NoteFieldEdit;
 }
+
+export interface PendingNoteChange extends PendingChangeCheckpoint {
+  readonly version: typeof OFFLINE_NOTE_CHANGE_VERSION;
+  readonly command: OfflineNoteCommand;
+}
+
+export type SupportedPendingNoteChange = LegacyPendingNoteEdit | PendingNoteChange;
 
 const offlineEditableFields = {
   rich_text: true,
@@ -53,8 +78,98 @@ export function isValidNoteFieldEditPayload(value: unknown): value is NoteFieldE
   );
 }
 
-/** V1 never replays unknown commands, versions, or dependency graphs. */
-export function isSupportedPendingNoteEdit(value: unknown): value is PendingNoteEdit {
+function isTagList(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= 100 &&
+    value.every((tag) => typeof tag === "string" && tag.length <= 256 && normalizeTag(tag) !== null)
+  );
+}
+
+export function mergeOfflineNoteTags(
+  current: readonly string[],
+  { add, remove }: Extract<OfflineNoteChange, { kind: "tags" }>,
+): readonly string[] {
+  const next = new Map(current.map((tag) => [canonicalizeTagKey(tag), tag]));
+  for (const tag of remove) next.delete(canonicalizeTagKey(tag));
+  for (const tag of add) {
+    const key = canonicalizeTagKey(tag);
+    const normalized = normalizeTag(tag);
+    if (normalized && !next.has(key)) next.set(key, normalized);
+  }
+  return [...next.values()];
+}
+
+export function isValidOfflineNoteChangePayload(
+  value: unknown,
+): value is OfflineNoteCommand["payload"] {
+  if (
+    !hasKeys(value, ["id", "change", "dependsOn", "resolution"]) ||
+    !isValidEntityId(value.id) ||
+    typeof value.resolution !== "boolean" ||
+    !Array.isArray(value.dependsOn) ||
+    value.dependsOn.length > 50 ||
+    !value.dependsOn.every(isValidEntityId) ||
+    new Set(value.dependsOn).size !== value.dependsOn.length
+  )
+    return false;
+  const { change } = value;
+  if (hasKeys(change, ["kind", "fieldName", "before", "value"]) && change.kind === "field") {
+    return (
+      typeof change.before === "string" &&
+      change.before.length <= MAX_OFFLINE_NOTE_FIELD_LENGTH &&
+      isValidNoteFieldEditPayload({
+        id: value.id,
+        fieldName: change.fieldName,
+        value: change.value,
+      })
+    );
+  }
+  if (
+    hasKeys(change, ["kind", "add", "remove"]) &&
+    change.kind === "tags" &&
+    isTagList(change.add) &&
+    isTagList(change.remove)
+  ) {
+    const removed = new Set(change.remove.map(canonicalizeTagKey));
+    return (
+      change.add.length + change.remove.length > 0 &&
+      change.add.every((tag) => !removed.has(canonicalizeTagKey(tag)))
+    );
+  }
+  return hasKeys(change, ["kind"]) && change.kind === "trash";
+}
+
+/** Unknown versions and unsupported commands are never replayed. */
+export function isSupportedPendingNoteChange(value: unknown): value is SupportedPendingNoteChange {
+  if (
+    hasKeys(value, [
+      "version",
+      "operationId",
+      "collectionId",
+      "baseRevision",
+      "syncEpoch",
+      "command",
+    ])
+  ) {
+    return (
+      value.version === OFFLINE_NOTE_CHANGE_VERSION &&
+      isValidEntityId(value.operationId) &&
+      isValidEntityId(value.collectionId) &&
+      isValidEntityId(value.syncEpoch) &&
+      typeof value.baseRevision === "number" &&
+      Number.isSafeInteger(value.baseRevision) &&
+      value.baseRevision >= 0 &&
+      hasKeys(value.command, ["type", "payload"]) &&
+      value.command.type === "note.offline_change" &&
+      isValidOfflineNoteChangePayload(value.command.payload) &&
+      !value.command.payload.dependsOn.includes(value.operationId)
+    );
+  }
+  return isSupportedLegacyNoteEdit(value);
+}
+
+export function isSupportedLegacyNoteEdit(value: unknown): value is LegacyPendingNoteEdit {
   if (
     !hasKeys(value, [
       "version",

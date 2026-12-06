@@ -1,26 +1,345 @@
-import type { OfflineReplicaView } from "./replica";
+import {
+  isSupportedPendingNoteChange,
+  MAX_OFFLINE_NOTE_FIELD_LENGTH,
+  type Note,
+} from "@openstudy/domain";
+import { type ReactNode, useId, useRef, useState } from "react";
+import { type OfflineReplicaView, type OfflineResolution, resolveOfflineChange } from "./replica";
+import { syncOfflineCollection } from "./replica-sync";
+import {
+  dependencyReceipts,
+  editableNoteField,
+  noteChangeLabel,
+  type OfflinePendingChange,
+} from "./sync-ledger";
 
-export function OfflineSyncStatus({ replica }: { readonly replica: OfflineReplicaView }) {
+export function OfflineSyncSummary({ replica }: { readonly replica: OfflineReplicaView }) {
   const { pending, verified, needsReseed } = replica.sync;
-  if (!pending && !verified && !needsReseed) return null;
   return (
     <div className="space-y-2 text-sm">
-      {pending ? <p role="status">Saved on device · Not yet verified on Instance</p> : null}
-      {pending?.held ? <p role="alert">Needs resolution. {pending.held}</p> : null}
+      <p role="status">
+        {pending.length ? `Saved on device · ${pending.length} not yet verified on Instance. ` : ""}
+        {verified.length ? `${verified.length} verified on Instance.` : ""}
+      </p>
       {needsReseed ? (
         <p role="alert">
           The offline Collection needs a new snapshot.{" "}
-          {pending
-            ? "Your Pending Change remains on this device."
+          {pending.length
+            ? "Your Pending Changes remain on this device."
             : "Remove the offline Collection and download it again."}
         </p>
       ) : null}
-      {pending && (pending.held || needsReseed) && replica.localField ? (
-        <p className="whitespace-pre-wrap break-words">
-          {replica.localField.fieldName}: {replica.localField.value}
-        </p>
-      ) : null}
-      {verified && !pending ? <p role="status">Verified on Instance</p> : null}
     </div>
+  );
+}
+
+export function OfflineUrgentBanner({
+  children,
+  unsaved,
+}: {
+  readonly children: ReactNode;
+  readonly unsaved?: string;
+}) {
+  return (
+    <div role="alert" className="rounded-lg border border-destructive bg-card p-3 text-sm">
+      <p>{unsaved ? `Unsaved edit. ${unsaved}` : "Pending Changes need resolution."}</p>
+      {children}
+    </div>
+  );
+}
+
+function AttemptedChange({ entry }: { readonly entry: OfflinePendingChange }) {
+  const { edit } = entry;
+  if (!isSupportedPendingNoteChange(edit)) return null;
+  if (edit.version === 1)
+    return (
+      <p>
+        {edit.command.payload.fieldName}: {edit.command.payload.value}
+      </p>
+    );
+  const { change } = edit.command.payload;
+  switch (change.kind) {
+    case "field":
+      return (
+        <p>
+          {change.fieldName}: {change.value}
+        </p>
+      );
+    case "tags":
+      return (
+        <p>
+          Add: {change.add.join(", ") || "None"} · Remove: {change.remove.join(", ") || "None"}
+        </p>
+      );
+    case "trash":
+      return <p>Move this Note and its Cards to Trash.</p>;
+  }
+}
+
+function InstanceValue({
+  entry,
+  note,
+}: {
+  readonly entry: OfflinePendingChange;
+  readonly note?: Note;
+}) {
+  if (!note || note.trashedAt !== null)
+    return <p>This Note was deleted or is no longer available.</p>;
+  if (entry.edit.version !== 2) return null;
+  const { change } = entry.edit.command.payload;
+  switch (change.kind) {
+    case "field":
+      return <p>{note.fields[change.fieldName] ?? "This field is no longer available."}</p>;
+    case "tags":
+      return <p>{note.tags.join(", ") || "No Tags"}</p>;
+    case "trash":
+      return (
+        <dl>
+          {Object.entries(note.fields).map(([name, value]) => (
+            <div key={name}>
+              <dt className="font-medium">{name}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+          <dt className="font-medium">Tags</dt>
+          <dd>{note.tags.join(", ") || "No Tags"}</dd>
+        </dl>
+      );
+  }
+}
+
+function ChangeActions({
+  replica,
+  entry,
+  note,
+  online,
+  onResolve,
+}: {
+  readonly replica: OfflineReplicaView;
+  readonly entry: OfflinePendingChange;
+  readonly note?: Note;
+  readonly online: boolean;
+  readonly onResolve: (entry: OfflinePendingChange, choice: OfflineResolution) => Promise<void>;
+}) {
+  const field =
+    entry.edit.version === 2 && entry.edit.command.payload.change.kind === "field"
+      ? entry.edit.command.payload.change
+      : null;
+  const [merged, setMerged] = useState(field?.value ?? "");
+  const [busy, setBusy] = useState(false);
+  const input = useId();
+  const canWrite =
+    online &&
+    replica.writesAllowed &&
+    !replica.sync.needsReseed &&
+    entry.problem?.kind === "conflict" &&
+    entry.edit.version === 2 &&
+    (entry.problem.revision ?? Infinity) <= replica.snapshot.cursor.revision &&
+    note &&
+    note.trashedAt === null &&
+    (!field || editableNoteField(replica.snapshot, note, field.fieldName) !== undefined);
+
+  async function choose(choice: OfflineResolution) {
+    setBusy(true);
+    try {
+      await onResolve(entry, choice);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-3">
+        <button
+          type="button"
+          className="min-h-11 underline"
+          disabled={busy}
+          onClick={() => void choose({ kind: "keep" })}
+        >
+          {entry.problem?.kind === "conflict" ? "Keep Instance" : "Discard this change"}
+        </button>
+        {canWrite ? (
+          <button
+            type="button"
+            className="min-h-11 underline"
+            disabled={busy}
+            onClick={() => void choose({ kind: "apply" })}
+          >
+            Apply mine
+          </button>
+        ) : null}
+      </div>
+      {canWrite && field ? (
+        <form
+          className="space-y-1"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!busy) void choose({ kind: "merge", value: merged });
+          }}
+        >
+          <label htmlFor={input} className="block">
+            Merged edit
+          </label>
+          <textarea
+            id={input}
+            value={merged}
+            maxLength={MAX_OFFLINE_NOTE_FIELD_LENGTH}
+            onChange={(event) => setMerged(event.currentTarget.value)}
+            className="block w-full rounded-md border border-border px-3 py-2"
+          />
+          <button type="submit" className="min-h-11 underline" disabled={busy}>
+            Apply merged edit
+          </button>
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
+export function OfflineSyncLedger({
+  replica,
+  online,
+}: {
+  readonly replica: OfflineReplicaView;
+  readonly online: boolean;
+}) {
+  const { sync, snapshot } = replica;
+  const { pending, verified } = sync;
+  const conflicts = pending.filter(({ problem }) => problem?.kind === "conflict");
+  const other = pending.filter(({ problem }) => problem?.kind !== "conflict");
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [error, setError] = useState(false);
+  const prefix = useId();
+
+  async function resolve(entry: OfflinePendingChange, choice: OfflineResolution) {
+    setError(false);
+    try {
+      if (!(await resolveOfflineChange(replica, entry, choice))) {
+        setError(true);
+        return;
+      }
+      // The acted-on control may disappear. Give keyboard users a stable restart point.
+      heading.current?.focus();
+      if (online && choice.kind !== "keep") await syncOfflineCollection(snapshot.collection.userId);
+    } catch {
+      setError(true);
+    }
+  }
+
+  return (
+    <section className="space-y-4 max-w-xl" aria-labelledby={`${prefix}-ledger`}>
+      <h2 ref={heading} tabIndex={-1} id={`${prefix}-ledger`} className="font-semibold">
+        Sync ledger
+      </h2>
+      <OfflineSyncSummary replica={replica} />
+      {error ? (
+        <p role="alert">The resolution was not saved. Check the current change and try again.</p>
+      ) : null}
+      <section aria-labelledby={`${prefix}-conflicts`} className="space-y-2">
+        <h3 id={`${prefix}-conflicts`} className="font-semibold">
+          Needs resolution
+        </h3>
+        {conflicts.length ? (
+          <ul className="space-y-2">
+            {conflicts.map((entry) => {
+              const note = snapshot.notes.find(({ id }) => id === entry.edit.command.payload.id);
+              const current =
+                (entry.problem?.revision ?? Infinity) <= snapshot.cursor.revision &&
+                !sync.needsReseed;
+              return (
+                <li
+                  key={entry.id}
+                  className="space-y-2 rounded-lg border border-border p-3 whitespace-pre-wrap break-words"
+                >
+                  <h4 className="font-medium">
+                    {noteChangeLabel(entry.edit)} ·{" "}
+                    {note?.sortFieldNormalized || entry.edit.command.payload.id}
+                  </h4>
+                  <p>{entry.problem?.message}</p>
+                  <h5 className="font-medium">Your change</h5>
+                  <AttemptedChange entry={entry} />
+                  <h5 className="font-medium">On the Instance</h5>
+                  {current ? (
+                    <InstanceValue entry={entry} note={note} />
+                  ) : (
+                    <p>Reconnect and sync to see the current Instance value.</p>
+                  )}
+                  <ChangeActions
+                    replica={replica}
+                    entry={entry}
+                    note={note}
+                    online={online}
+                    onResolve={resolve}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p>No conflicts</p>
+        )}
+      </section>
+      <section aria-labelledby={`${prefix}-queued`} className="space-y-2">
+        <h3 id={`${prefix}-queued`} className="font-semibold">
+          Held / Queued on device
+        </h3>
+        {other.length ? (
+          <ul className="space-y-2">
+            {other.map((entry) => {
+              const blocked = dependencyReceipts(sync, entry) === null;
+              const prerequisiteDiscarded =
+                blocked &&
+                entry.requires.some(
+                  (id) =>
+                    !pending.some((change) => change.id === id) &&
+                    !verified.some((change) => change.id === id && change.releasesDependents),
+                );
+              return (
+                <li
+                  key={entry.id}
+                  className="rounded-lg border border-border p-3 whitespace-pre-wrap break-words"
+                >
+                  <h4 className="font-medium">{noteChangeLabel(entry.edit)}</h4>
+                  <p>
+                    {entry.problem?.message ??
+                      (prerequisiteDiscarded
+                        ? "The required result was not applied. This change will not replay."
+                        : blocked
+                          ? "Waiting for a required Pending Change to be verified."
+                          : "Queued on device.")}
+                  </p>
+                  <AttemptedChange entry={entry} />
+                  {entry.problem || blocked ? (
+                    <ChangeActions
+                      replica={replica}
+                      entry={entry}
+                      online={online}
+                      onResolve={resolve}
+                    />
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p>No held or queued changes</p>
+        )}
+      </section>
+      <section aria-labelledby={`${prefix}-verified`}>
+        <h3 id={`${prefix}-verified`} className="font-semibold">
+          Verified on Instance
+        </h3>
+        {verified.length ? (
+          <ul className="list-disc ps-5">
+            {verified.map(({ label, id }) => (
+              <li key={id}>{label}</li>
+            ))}
+          </ul>
+        ) : (
+          <p>No changes verified yet</p>
+        )}
+      </section>
+    </section>
   );
 }

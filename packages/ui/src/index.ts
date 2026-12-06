@@ -20,6 +20,7 @@ export {
   type AppShellLinkProps,
   type AppShellProps,
   type AppShellUser,
+  syncHubLabel,
 } from "./components/app-shell";
 export {
   type AudioPlaybackStatus,

@@ -506,9 +506,10 @@ test("opt-out and clean sign-out remove the local Collection across tabs", async
   await signIn(context.request);
   const page = await context.newPage();
   await page.goto(`${server.origin}/app/sync`);
+  const readiness = page.getByRole("status").filter({ hasText: /^Not available offline$/ });
   await downloadCollection(page);
   await page.getByRole("button", { name: "Remove offline Collection" }).click();
-  await expect(page.getByRole("status")).toHaveText("Not available offline");
+  await expect(readiness).toBeVisible();
   await context.setOffline(true);
   const offline = await context.newPage();
   await offline.goto(`${server.origin}/app`);
@@ -520,7 +521,7 @@ test("opt-out and clean sign-out remove the local Collection across tabs", async
   const signOut = await context.newPage();
   await signOut.goto(`${server.origin}/sign-out`);
   await expect(signOut).toHaveURL(`${server.origin}/sign-in`);
-  await expect(page.getByRole("status")).toHaveText("Not available offline");
+  await expect(readiness).toBeVisible();
   await signIn(context.request);
   await context.setOffline(true);
   await offline.reload();

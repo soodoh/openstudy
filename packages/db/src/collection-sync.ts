@@ -32,6 +32,64 @@ function isIdList(value: unknown): value is readonly string[] {
   return Array.isArray(value) && value.every((id) => typeof id === "string");
 }
 
+interface ReplicaHistory {
+  readonly changes: readonly (ReplicaChangeIds & { readonly operationId: string })[];
+  readonly touched: ReplicaChangeIds;
+}
+
+/** Caller pins the current revision and these receipts in the same SQLite transaction. */
+export function readReplicaHistory(
+  connection: OpenStudyDatabase,
+  collectionId: string,
+  revision: number,
+  currentRevision: number,
+): ReplicaHistory | null {
+  const distance = currentRevision - revision;
+  if (distance < 0 || distance > maxRevisions) return null;
+  if (distance === 0) return { changes: [], touched: { noteIds: [], cardIds: [], tagIds: [] } };
+  const changes = connection.db
+    .select({
+      revision: commandReceipts.resultingRevision,
+      operationId: commandReceipts.operationId,
+      json: commandReceipts.replicaChangesJson,
+    })
+    .from(commandReceipts)
+    .where(
+      and(
+        eq(commandReceipts.collectionId, collectionId),
+        gt(commandReceipts.resultingRevision, revision),
+      ),
+    )
+    .orderBy(asc(commandReceipts.resultingRevision))
+    .limit(maxRevisions + 1)
+    .all();
+  if (changes.length !== distance) return null;
+  const history: (ReplicaChangeIds & { operationId: string })[] = [];
+  const noteIds = new Set<string>();
+  const cardIds = new Set<string>();
+  const tagIds = new Set<string>();
+  for (const [index, change] of changes.entries()) {
+    if (change.revision !== revision + index + 1) return null;
+    const ids = parseJsonSafe<Partial<ReplicaChangeIds> | null>(change.json, null);
+    if (!ids || !isIdList(ids.noteIds) || !isIdList(ids.cardIds) || !isIdList(ids.tagIds))
+      return null;
+    for (const id of ids.noteIds) noteIds.add(id);
+    for (const id of ids.cardIds) cardIds.add(id);
+    for (const id of ids.tagIds) tagIds.add(id);
+    if (noteIds.size + cardIds.size + tagIds.size > maxChangedRows) return null;
+    history.push({
+      noteIds: ids.noteIds,
+      cardIds: ids.cardIds,
+      tagIds: ids.tagIds,
+      operationId: change.operationId,
+    });
+  }
+  return {
+    changes: history,
+    touched: { noteIds: [...noteIds], cardIds: [...cardIds], tagIds: [...tagIds] },
+  };
+}
+
 function replicaRows<T extends { readonly id: string }>(
   changedIds: readonly string[],
   upserts: readonly T[],
@@ -55,40 +113,9 @@ export function pullCollectionChanges(
       .where(and(eq(collections.id, collectionId), eq(collections.userId, userId)))
       .get();
     if (!collection) return null;
-    const distance = collection.revision - revision;
-    if (distance < 0 || distance > maxRevisions) return reseed;
-    const changes = db
-      .select({
-        revision: commandReceipts.resultingRevision,
-        json: commandReceipts.replicaChangesJson,
-      })
-      .from(commandReceipts)
-      .where(
-        and(
-          eq(commandReceipts.collectionId, collectionId),
-          gt(commandReceipts.resultingRevision, revision),
-        ),
-      )
-      .orderBy(asc(commandReceipts.resultingRevision))
-      .limit(maxRevisions + 1)
-      .all();
-    if (changes.length !== distance) return reseed;
-    const noteIds = new Set<string>();
-    const cardIds = new Set<string>();
-    const tagIds = new Set<string>();
-    for (const [index, change] of changes.entries()) {
-      if (change.revision !== revision + index + 1) return reseed;
-      const ids = parseJsonSafe<Partial<ReplicaChangeIds> | null>(change.json, null);
-      if (!ids || !isIdList(ids.noteIds) || !isIdList(ids.cardIds) || !isIdList(ids.tagIds))
-        return reseed;
-      for (const id of ids.noteIds) noteIds.add(id);
-      for (const id of ids.cardIds) cardIds.add(id);
-      for (const id of ids.tagIds) tagIds.add(id);
-      if (noteIds.size + cardIds.size + tagIds.size > maxChangedRows) return reseed;
-    }
-    const noteKeys = [...noteIds];
-    const cardKeys = [...cardIds];
-    const tagKeys = [...tagIds];
+    const history = readReplicaHistory(connection, collectionId, revision, collection.revision);
+    if (!history) return reseed;
+    const { noteIds: noteKeys, cardIds: cardKeys, tagIds: tagKeys } = history.touched;
     const noteRows = noteKeys.length
       ? db
           .select()

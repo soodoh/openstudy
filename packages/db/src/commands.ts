@@ -63,7 +63,10 @@ function hashCommandPayload(envelope: DomainCommandEnvelope): string {
     schemaVersion: envelope.schemaVersion,
     command: envelope.command,
     // A saved offline operation is immutable, including its original checkpoint.
-    ...(envelope.command.type === "note.edit_field" ? { baseRevision: envelope.baseRevision } : {}),
+    ...(envelope.command.type === "note.edit_field" ||
+    envelope.command.type === "note.offline_change"
+      ? { baseRevision: envelope.baseRevision }
+      : {}),
   });
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
@@ -164,7 +167,12 @@ export function executeCollectionCommand(
     }
 
     // 2. Check optional optimistic baseRevision
-    if (baseRevision !== null && baseRevision !== col.revision) {
+    // Offline changes check field/Tag/Note preconditions in their handler instead.
+    if (
+      baseRevision !== null &&
+      baseRevision !== col.revision &&
+      envelope.command.type !== "note.offline_change"
+    ) {
       return {
         ok: false,
         code: "STALE_BASE_REVISION",
@@ -180,6 +188,8 @@ export function executeCollectionCommand(
         connection,
         collectionId: col.id,
         now,
+        baseRevision,
+        currentRevision: col.revision,
         importNoteCardsOnly: options?.importNoteCardsOnly,
         recordReplicaChanges: (changes) => {
           replicaChanges = changes;

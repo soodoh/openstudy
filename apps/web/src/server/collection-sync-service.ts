@@ -7,7 +7,7 @@ import {
   type CollectionCursor,
   type CollectionPull,
   DOMAIN_COMMAND_SCHEMA_VERSION,
-  isSupportedPendingNoteEdit,
+  isSupportedPendingNoteChange,
   isValidEntityId,
 } from "@openstudy/domain";
 import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
@@ -47,7 +47,7 @@ export function applyUserOfflineNoteEdit(
   input: unknown,
   syncEpoch: string,
 ): CollectionMutationResult<null> {
-  if (!isSupportedPendingNoteEdit(input)) {
+  if (!isSupportedPendingNoteChange(input)) {
     return {
       ok: false,
       status: 400,

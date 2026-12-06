@@ -17,6 +17,8 @@ export interface CommandExecutionContext {
   readonly connection: OpenStudyDatabase;
   readonly collectionId: string;
   readonly now: number;
+  readonly baseRevision: number | null;
+  readonly currentRevision: number;
   readonly importNoteCardsOnly?: boolean;
   /** Omit for commands without exact replica deltas. */
   readonly recordReplicaChanges: (changes: ReplicaChangeIds) => void;

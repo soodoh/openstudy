@@ -1,17 +1,16 @@
 import type { Deck, DeckTreeNode } from "@openstudy/domain";
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { syncHubLabel } from "@openstudy/ui";
+import { useDeferredValue, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createOfflineBrowser } from "./browse";
-import { OfflineNoteFieldEditor, type OfflineNoteFieldSelection } from "./note-field-editor";
+import { OfflineNoteChangeEditor, type OfflineNoteSelection } from "./note-change-editor";
 import {
   displayOfflineSnapshot,
   type OfflineReplicaView,
-  readOfflineReplica,
   removeOfflineCollection,
-  subscribeToReplicaChanges,
 } from "./replica";
-import { syncOfflineCollection } from "./replica-sync";
-import { OfflineSyncStatus } from "./sync-status";
+import { OfflineSyncLedger, OfflineSyncSummary, OfflineUrgentBanner } from "./sync-status";
+import { useOfflineReplica } from "./use-offline-replica";
 import "../styles/app.css";
 
 type OfflineBrowser = ReturnType<typeof createOfflineBrowser>;
@@ -45,8 +44,22 @@ function Notes({
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(pageSize);
   // Keep unsaved input mounted even if a pull or Search removes the underlying Note from view.
-  const [selection, setSelection] = useState<OfflineNoteFieldSelection | null>(null);
-  const editingUnavailable = Boolean(replica.sync.pending || replica.sync.needsReseed);
+  const [selection, setSelection] = useState<OfflineNoteSelection | null>(null);
+  const [unsaved, setUnsaved] = useState<string | null>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const editingUnavailable = Boolean(replica.sync.needsReseed || selection);
+  const openedAt = { generation: replica.generation, cursor: replica.snapshot.cursor };
+
+  function closeEditor() {
+    setUnsaved(null);
+    setSelection(null);
+    requestAnimationFrame(() => {
+      const button = trigger.current;
+      if (button?.isConnected) button.focus();
+      else search.current?.focus();
+    });
+  }
   const deferredQuery = useDeferredValue(query);
   const result = useMemo(
     () => browser.search(deferredQuery, deckId),
@@ -54,11 +67,18 @@ function Notes({
   );
   return (
     <section className="space-y-3">
+      {unsaved ? (
+        <OfflineUrgentBanner unsaved={unsaved}>
+          <a className="underline" href="#unsaved-note-change">
+            Return to unsaved edit
+          </a>
+        </OfflineUrgentBanner>
+      ) : null}
       {selection ? (
-        <OfflineNoteFieldEditor
+        <OfflineNoteChangeEditor
           selection={selection}
-          disabled={editingUnavailable}
-          onClose={() => setSelection(null)}
+          onClose={closeEditor}
+          onUnsaved={setUnsaved}
         />
       ) : null}
       <label className="block" htmlFor="offline-query">
@@ -66,6 +86,7 @@ function Notes({
       </label>
       <input
         id="offline-query"
+        ref={search}
         type="search"
         className="w-full rounded-md border border-border bg-card px-3 py-2"
         value={query}
@@ -94,19 +115,18 @@ function Notes({
                             <button
                               className="text-sm underline"
                               type="button"
-                              disabled={editingUnavailable || selection !== null}
-                              onClick={() =>
+                              disabled={editingUnavailable}
+                              onClick={(event) => {
+                                trigger.current = event.currentTarget;
                                 setSelection({
+                                  kind: "field",
                                   noteId: note.id,
                                   noteTitle: note.title,
                                   fieldName: name,
                                   initialValue: note.editableFields[name] ?? "",
-                                  openedAt: {
-                                    generation: replica.generation,
-                                    cursor: replica.snapshot.cursor,
-                                  },
-                                })
-                              }
+                                  openedAt,
+                                });
+                              }}
                             >
                               Edit {name} offline
                             </button>
@@ -121,6 +141,43 @@ function Notes({
                       </div>
                     ) : null}
                   </dl>
+                  {replica.writesAllowed ? (
+                    <div className="mt-2 flex flex-wrap gap-4 text-sm">
+                      <button
+                        type="button"
+                        className="underline"
+                        disabled={editingUnavailable}
+                        onClick={(event) => {
+                          trigger.current = event.currentTarget;
+                          setSelection({
+                            kind: "tags",
+                            noteId: note.id,
+                            noteTitle: note.title,
+                            tags: note.tags,
+                            openedAt,
+                          });
+                        }}
+                      >
+                        Edit Tags offline
+                      </button>
+                      <button
+                        type="button"
+                        className="underline"
+                        disabled={editingUnavailable}
+                        onClick={(event) => {
+                          trigger.current = event.currentTarget;
+                          setSelection({
+                            kind: "trash",
+                            noteId: note.id,
+                            noteTitle: note.title,
+                            openedAt,
+                          });
+                        }}
+                      >
+                        Move Note to Trash offline
+                      </button>
+                    </div>
+                  ) : null}
                 </details>
               </li>
             ))}
@@ -149,6 +206,9 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
     ? [...browser.deckPaths.keys()].find((id) => path === `/app/decks/${encodeURIComponent(id)}`)
     : undefined;
   const [removeError, setRemoveError] = useState(false);
+  const isDecks = path === "" || path === "/app";
+  const hasConflicts = replica.sync.pending.some(({ problem }) => problem?.kind === "conflict");
+  const count = replica.sync.pending.length;
 
   async function removeCollection() {
     try {
@@ -164,13 +224,22 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
       <p role="status" className="text-muted-foreground">
         {replica.writesAllowed ? "Offline Collection" : "Offline · Read-only copy"}
       </p>
-      <OfflineSyncStatus replica={replica} />
       <nav aria-label="Offline navigation" className="flex gap-4 [&_a]:underline">
         <a href="/app">Decks</a>
         <a href="/app/browser">Browser</a>
-        <a href="/app/sync">Sync Hub</a>
+        <a href="/app/sync" aria-label={syncHubLabel(count, hasConflicts)}>
+          Sync Hub{count ? ` (${count}${hasConflicts ? "!" : ""})` : ""}
+        </a>
       </nav>
-      {path === "" || path === "/app" ? (
+      {path !== "/app/sync" ? <OfflineSyncSummary replica={replica} /> : null}
+      {hasConflicts && (isDecks || deckId) ? (
+        <OfflineUrgentBanner>
+          <a className="underline" href="/app/sync">
+            Open Sync Hub
+          </a>
+        </OfflineUrgentBanner>
+      ) : null}
+      {isDecks ? (
         <>
           <h1 className="text-2xl font-semibold">Decks</h1>
           <DeckLinks nodes={browser.deckTree} />
@@ -186,10 +255,11 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
         <>
           <h1 className="text-2xl font-semibold">Sync Hub</h1>
           <p>Ready offline. Reconnect to use online Collection features.</p>
+          <OfflineSyncLedger replica={replica} online={false} />
           <button
             className="underline"
             type="button"
-            disabled={Boolean(replica.sync.pending)}
+            disabled={replica.sync.pending.length > 0}
             onClick={() => void removeCollection()}
           >
             Remove offline Collection
@@ -209,31 +279,7 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
 }
 
 function OfflineApp() {
-  const [replica, setReplica] = useState<OfflineReplicaView | null | undefined>();
-  useEffect(() => {
-    let generation = 0;
-    function load(grantChanged = false) {
-      if (grantChanged) setReplica(null);
-      const request = ++generation;
-      void readOfflineReplica().then(
-        (loaded) => {
-          if (request === generation) setReplica(loaded);
-        },
-        () => {
-          if (request === generation) setReplica(null);
-        },
-      );
-    }
-    const unsubscribe = subscribeToReplicaChanges(load);
-    const reconnect = () => void syncOfflineCollection();
-    window.addEventListener("online", reconnect);
-    load();
-    return () => {
-      generation++;
-      unsubscribe();
-      window.removeEventListener("online", reconnect);
-    };
-  }, []);
+  const replica = useOfflineReplica();
 
   return (
     <main className="mx-auto max-w-3xl space-y-4 px-4 py-8">

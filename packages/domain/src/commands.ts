@@ -1,3 +1,4 @@
+import type { OfflineNoteChange } from "./collection-sync";
 import type {
   AttemptGradingResult,
   BuiltInNoteTypeKind,
@@ -245,6 +246,15 @@ export type DomainCommand =
       };
     }
   | {
+      readonly type: "note.offline_change";
+      readonly payload: {
+        readonly id: string;
+        readonly change: OfflineNoteChange;
+        readonly dependsOn: readonly string[];
+        readonly resolution: boolean;
+      };
+    }
+  | {
       readonly type: "note.trash";
       readonly payload: {
         readonly id: string;
@@ -455,6 +465,8 @@ export type DomainCommandErrorCode =
   | "COLLECTION_NOT_FOUND"
   | "FORBIDDEN"
   | "STALE_BASE_REVISION"
+  | "OFFLINE_NOTE_CONFLICT"
+  | "OFFLINE_DEPENDENCY_UNVERIFIED"
   | "IDEMPOTENCY_CONFLICT"
   | "ENTITY_NOT_FOUND"
   | "ENTITY_ALREADY_EXISTS"

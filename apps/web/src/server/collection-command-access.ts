@@ -26,6 +26,7 @@ const genericCommandAccess: Readonly<Record<string, boolean | undefined>> = {
   "note.create": true,
   "note.update": true,
   "note.edit_field": false,
+  "note.offline_change": false,
   "note.trash": true,
   "note.restore": true,
   "note.bulk_update_tags": true,

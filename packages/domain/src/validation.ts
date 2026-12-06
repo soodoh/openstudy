@@ -94,12 +94,12 @@ export function validateDomainCommandEnvelope(
   }
 
   if (
-    cmd.type === "note.edit_field" &&
+    (cmd.type === "note.edit_field" || cmd.type === "note.offline_change") &&
     (typeof envelope.baseRevision !== "number" || !Number.isSafeInteger(envelope.baseRevision))
   ) {
     issues.push({
       path: "baseRevision",
-      message: "A base revision is required for a single-field Note edit.",
+      message: "A base revision is required for an offline Note change.",
     });
   }
 

@@ -22,6 +22,318 @@ async function editField(page: Page, name: string, value: string) {
   await page.getByRole("button", { name: "Save on device" }).click();
 }
 
+test("independent Note fields merge at the private sync boundary", async ({
+  browser,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  const device = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    const api = device.request;
+    await signInOfflineUser(api, origin, offlineAdmin);
+    const { noteId } = await addOfflineNote(api, origin, "Independent fields");
+    const snapshot = async () => (await api.get(`${origin}${snapshotPath}`)).json();
+    const { cursor } = await snapshot();
+    const send = (operationId: string, fieldName: string, before: string, value: string) =>
+      postOfflineRequest(api, origin, syncPath, {
+        version: 2,
+        operationId,
+        collectionId: cursor.collectionId,
+        baseRevision: cursor.revision,
+        syncEpoch: cursor.syncEpoch,
+        command: {
+          type: "note.offline_change",
+          payload: {
+            id: noteId,
+            dependsOn: [],
+            resolution: false,
+            change: {
+              kind: "field",
+              fieldName,
+              before,
+              value,
+            },
+          },
+        },
+      });
+    expect(
+      (await send("merge-front", "Front", "<b>Cold-open Note</b>", "Device title")).status(),
+    ).toBe(200);
+    const second = await send("merge-back", "Back", "A searchable answer", "Other answer");
+    expect(second.status()).toBe(200);
+    expect(await second.json()).toMatchObject({
+      receipt: { resultingRevision: cursor.revision + 2 },
+    });
+    expect((await snapshot()).notes).toContainEqual(
+      expect.objectContaining({
+        id: noteId,
+        fields: { Front: "Device title", Back: "Other answer" },
+      }),
+    );
+  } finally {
+    await device.close();
+  }
+});
+
+test("Sync Hub holds only dependent changes and checks the revision again when resolving", async ({
+  browser,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  const device = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    viewport: { width: 390, height: 844 },
+  });
+  try {
+    const api = device.request;
+    await signInOfflineUser(api, origin, offlineAdmin);
+    const { deckId, noteId } = await addOfflineNote(api, origin, "Conflict Ledger Deck");
+    const noteUrl = `${origin}/api/collection/notes/${noteId}`;
+    const revise = async (answer: string, front = "<b>Cold-open Note</b>") => {
+      expect(
+        (
+          await api.patch(noteUrl, {
+            headers: { origin },
+            data: { fields: { Front: front, Back: answer } },
+          })
+        ).status(),
+      ).toBe(200);
+    };
+    const page = await device.newPage();
+    await page.goto(`${origin}/app/sync`);
+    await downloadOfflineCollection(page);
+    await device.setOffline(true);
+    await page.goto(`${origin}/app/decks/${deckId}`);
+    await openNote(page);
+    await editField(page, "Back", "Offline answer");
+    await editField(page, "Back", "Dependent answer");
+    await editField(page, "Front", "Independent title");
+    await expect(page.getByRole("link", { name: /Sync Hub, 3 Pending Changes/ })).toBeVisible();
+    await page.getByRole("link", { name: "Decks" }).click();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await revise("Instance answer");
+    await device.setOffline(false);
+    await page.goto(`${origin}/app/sync`);
+    const conflicts = page.getByRole("region", { name: "Needs resolution" });
+    const held = page.getByRole("region", { name: "Held / Queued on device" });
+    const verified = page.getByRole("region", { name: "Verified on Instance" });
+    await expect(conflicts).toContainText("Offline answer");
+    await expect(conflicts).toContainText("Instance answer");
+    await expect(held).toContainText("Dependent answer");
+    await expect(held).toContainText("Waiting for a required Pending Change");
+    await expect(verified).toContainText("Edit Front");
+    const syncTab = page
+      .getByRole("navigation", { name: "Mobile navigation" })
+      .getByRole("link", { name: /Sync Hub, 2 Pending Changes, needs resolution/ });
+    await expect(syncTab).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "Mobile navigation" })
+      .getByRole("link", { name: "Decks" })
+      .click();
+    const urgent = page.getByRole("alert").filter({ hasText: /Pending Changes need resolution/ });
+    await expect(urgent).toBeVisible();
+    await urgent.getByRole("link", { name: "Open Sync Hub" }).press("Enter");
+    await expect(conflicts).toBeVisible();
+
+    await page.route(
+      `**${syncPath}`,
+      async (route) => {
+        await revise("Changed again during resolution", "Independent title");
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const applyMine = conflicts.getByRole("button", { name: "Apply mine" });
+    await applyMine.focus();
+    await page.keyboard.press("Enter");
+    await expect(conflicts).toContainText("Changed again during resolution");
+    await expect(conflicts).toContainText("Offline answer");
+    await expect(page.getByRole("heading", { name: "Sync ledger" })).toBeFocused();
+
+    await conflicts.getByRole("textbox", { name: "Merged edit" }).fill("Merged answer");
+    await conflicts.getByRole("button", { name: "Apply merged edit" }).press("Enter");
+    await expect(conflicts).toContainText("No conflicts");
+    await expect(held).toContainText("Dependent answer");
+    await expect(held).toContainText("The required result was not applied");
+    const canonical = await (await api.get(noteUrl)).json();
+    expect(canonical.noteDetail.note.fields).toEqual({
+      Front: "Independent title",
+      Back: "Merged answer",
+    });
+  } finally {
+    await device.close();
+  }
+});
+
+test("Apply mine verifies the required result before releasing its dependent edit", async ({
+  browser,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  const device = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    const api = device.request;
+    await signInOfflineUser(api, origin, offlineAdmin);
+    const { deckId, noteId } = await addOfflineNote(api, origin, "Apply Mine Deck");
+    const page = await device.newPage();
+    await page.goto(`${origin}/app/sync`);
+    await downloadOfflineCollection(page);
+    await device.setOffline(true);
+    await page.goto(`${origin}/app/decks/${deckId}`);
+    await openNote(page);
+    await editField(page, "Back", "My first edit");
+    await editField(page, "Back", "My dependent edit");
+    await expect(page.getByRole("link", { name: "Sync Hub, 2 Pending Changes" })).toBeVisible();
+    const noteUrl = `${origin}/api/collection/notes/${noteId}`;
+    const revised = await api.patch(noteUrl, {
+      headers: { origin },
+      data: {
+        fields: { Front: "<b>Cold-open Note</b>", Back: "Instance edit" },
+      },
+    });
+    expect(revised.ok()).toBe(true);
+    await device.setOffline(false);
+    await page.goto(`${origin}/app/sync`);
+    const conflicts = page.getByRole("region", { name: "Needs resolution" });
+    const held = page.getByRole("region", { name: "Held / Queued on device" });
+    await expect(held).toContainText("Waiting for a required Pending Change");
+    await conflicts.getByRole("button", { name: "Apply mine" }).press("Enter");
+    await expect(
+      page.getByRole("region", { name: "Verified on Instance" }).getByRole("listitem"),
+    ).toHaveCount(2);
+    await expect(held).toContainText("No held or queued changes");
+    const { noteDetail } = await (await api.get(noteUrl)).json();
+    expect(noteDetail.note.fields.Back).toBe("My dependent edit");
+  } finally {
+    await device.close();
+  }
+});
+
+test("offline Tag additions and removals merge with an independent online bulk Tag change", async ({
+  browser,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    const api = context.request;
+    await signInOfflineUser(api, origin, offlineAdmin);
+    const { deckId, noteId } = await addOfflineNote(api, origin, "Tag Change Deck");
+    const page = await context.newPage();
+    await page.goto(`${origin}/app/sync`);
+    await downloadOfflineCollection(page);
+    await context.setOffline(true);
+    await page.goto(`${origin}/app/decks/${deckId}`);
+    await openNote(page);
+    await page.getByRole("button", { name: "Edit Tags offline" }).click();
+    await page.getByRole("textbox", { name: "Tags", exact: true }).fill("device::added");
+    await page.getByRole("button", { name: "Save on device" }).click();
+    await expect(page.getByRole("status").filter({ hasText: /Saved on device/ })).toBeVisible();
+    await expect(page.getByText("device::added", { exact: true })).toBeVisible();
+    const { cursor } = await (await api.get(`${origin}${snapshotPath}`)).json();
+    const online = await postOfflineRequest(api, origin, "/api/collection/commands", {
+      schemaVersion: 1,
+      operationId: "sync-test-online-tag",
+      collectionId: cursor.collectionId,
+      baseRevision: cursor.revision,
+      command: {
+        type: "note.bulk_update_tags",
+        payload: { noteIds: [noteId], addTags: ["instance::added"] },
+      },
+    });
+    expect(online.status()).toBe(200);
+    await context.setOffline(false);
+    await page.goto(`${origin}/app/sync`);
+    await expect(page.getByRole("region", { name: "Verified on Instance" })).toContainText(
+      "Edit Tags",
+      { timeout: 5000 },
+    );
+    const { noteDetail } = await (await api.get(`${origin}/api/collection/notes/${noteId}`)).json();
+    expect(noteDetail.note.tags.toSorted()).toEqual(["device::added", "instance::added"]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("edit versus delete preserves both attempts without offering to restore a deleted Note", async ({
+  browser,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    const api = context.request;
+    await signInOfflineUser(api, origin, offlineAdmin);
+    const editedOnDevice = await addOfflineNote(api, origin, "Edited Offline Deck");
+    const trashedOnDevice = await addOfflineNote(api, origin, "Trashed Offline Deck");
+    const page = await context.newPage();
+    await page.goto(`${origin}/app/sync`);
+    await downloadOfflineCollection(page);
+    await context.setOffline(true);
+    await page.goto(`${origin}/app/decks/${editedOnDevice.deckId}`);
+    await openNote(page);
+    await editField(page, "Back", "Local work on a deleted Note");
+    await expect(page.getByRole("link", { name: "Sync Hub, 1 Pending Change" })).toBeVisible();
+    await expect(page.getByText("Local work on a deleted Note", { exact: true })).toBeVisible();
+    await page.goto(`${origin}/app/decks/${trashedOnDevice.deckId}`);
+    await openNote(page);
+    await page.getByRole("button", { name: "Move Note to Trash offline" }).click();
+    await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+    await page.getByRole("button", { name: "Save on device" }).click();
+    await expect(page.getByText("0 Notes", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Sync Hub, 2 Pending Changes" })).toBeVisible();
+
+    const { cursor } = await (await api.get(`${origin}${snapshotPath}`)).json();
+    const trash = await postOfflineRequest(api, origin, "/api/collection/commands", {
+      schemaVersion: 1,
+      operationId: "sync-test-online-trash",
+      collectionId: cursor.collectionId,
+      baseRevision: cursor.revision,
+      command: { type: "note.bulk_trash", payload: { noteIds: [editedOnDevice.noteId] } },
+    });
+    expect(trash.status()).toBe(200);
+    const purge = await postOfflineRequest(api, origin, "/api/collection/trash/purge", {
+      noteIds: [editedOnDevice.noteId],
+    });
+    expect(purge.status()).toBe(200);
+    const noteUrl = `${origin}/api/collection/notes/${trashedOnDevice.noteId}`;
+    const edit = await api.patch(noteUrl, {
+      headers: { origin },
+      data: {
+        fields: { Front: "Still active", Back: "Instance work before deletion" },
+      },
+    });
+    expect(edit.status()).toBe(200);
+
+    await context.setOffline(false);
+    await page.goto(`${origin}/app/sync`);
+    const conflicts = page.getByRole("region", { name: "Needs resolution" });
+    const offlineEdit = conflicts
+      .getByRole("listitem")
+      .filter({ hasText: "Local work on a deleted Note" });
+    await expect(offlineEdit).toContainText("This Note was deleted or is no longer available.");
+    await expect(offlineEdit.getByRole("button", { name: "Apply mine" })).toHaveCount(0);
+    await expect(offlineEdit.getByRole("textbox", { name: "Merged edit" })).toHaveCount(0);
+    const offlineDelete = conflicts
+      .getByRole("listitem")
+      .filter({ hasText: "Instance work before deletion" });
+    await expect(offlineDelete.getByRole("button", { name: "Apply mine" })).toBeVisible();
+    await offlineDelete.getByRole("button", { name: "Keep Instance" }).press("Enter");
+    await offlineEdit.getByRole("button", { name: "Keep Instance" }).press("Enter");
+    await expect(conflicts).toContainText("No conflicts");
+    expect(
+      (await api.get(`${origin}/api/collection/notes/${editedOnDevice.noteId}`)).status(),
+    ).toBe(404);
+    const { noteDetail } = await (await api.get(noteUrl)).json();
+    expect(noteDetail.note).toMatchObject({
+      fields: { Back: "Instance work before deletion" },
+      trashedAt: null,
+    });
+  } finally {
+    await context.close();
+  }
+});
+
 test("a cold offline reload preserves the edit, and a lost committed response replays once across devices", async ({
   browser,
   httpsServer: { origin },
@@ -74,14 +386,23 @@ test("a cold offline reload preserves the edit, and a lost committed response re
     await writer.setOffline(false);
     await firstCommit.promise;
     expect(firstUpload).toMatchObject({
-      version: 1,
+      version: 2,
       operationId: expect.any(String),
       baseRevision: initial.cursor.revision,
       syncEpoch: initial.cursor.syncEpoch,
-      dependsOn: [],
       command: {
-        type: "note.edit_field",
-        payload: { id: noteId, fieldName: "Back", value: originalEdit },
+        type: "note.offline_change",
+        payload: {
+          id: noteId,
+          dependsOn: [],
+          resolution: false,
+          change: {
+            kind: "field",
+            fieldName: "Back",
+            before: "A searchable answer",
+            value: originalEdit,
+          },
+        },
       },
     });
     expect(firstReceipt).toMatchObject({
@@ -142,13 +463,16 @@ test("a failed local transaction saves neither the edited field nor a Pending Ch
       const original = IDBObjectStore.prototype.put;
       IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
         const request = original.call(this, value, key);
-        // Fail the browser storage boundary after the projected field was queued.
+        // Fail the transaction after queuing the durable command and its projected edit.
         if (key === "pending-note-edit") this.transaction.abort();
         return request;
       };
     });
     await editField(page, "Back", "Must not survive");
-    await expect(page.getByRole("alert")).toContainText("Unsaved edit");
+    const writeFailure = page.getByRole("alert");
+    await expect(writeFailure).toContainText("Unsaved edit");
+    await writeFailure.getByRole("link", { name: "Return to unsaved edit" }).press("Enter");
+    await expect(page.locator("#unsaved-note-change")).toBeFocused();
     await expect(page.getByRole("textbox", { name: "Back", exact: true })).toHaveValue(
       "Must not survive",
     );
@@ -203,8 +527,10 @@ test("a canonical pull keeps a stale edit recoverable instead of retrying it aga
     ).toBe(200);
     await context.setOffline(false);
     await page.goto(`${origin}/app/sync`);
-    await expect(page.getByRole("alert")).toContainText("The Collection has changed");
-    await expect(page.getByText("Back: Keep my local answer")).toBeVisible();
+    const conflicts = page.getByRole("region", { name: "Needs resolution" });
+    await expect(conflicts).toContainText("The Note changed on the Instance");
+    await expect(conflicts).toContainText("Back: Keep my local answer");
+    await expect(conflicts).toContainText("Canonical answer");
     await expect(page.getByRole("button", { name: "Remove offline Collection" })).toBeDisabled();
     await context.setOffline(true);
     await page.goto(`${origin}/app/decks/${deckId}`);
