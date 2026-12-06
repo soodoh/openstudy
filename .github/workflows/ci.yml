@@ -93,8 +93,22 @@ jobs:
         # to avoid multi-minute apt mirror stalls on optional font packages.
         run: bunx --bun playwright install chromium
 
+      # Run the tests on every attempt so retry notices and traces describe this run.
       - name: Playwright UI story tests
-        run: bun run test:browser
+        run: bun run test:browser --force
 
       - name: Playwright E2E tests
-        run: bun run e2e
+        run: bun run e2e --force
+
+      - name: Upload Playwright failure diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-failure-diagnostics-${{ github.run_attempt }}
+          path: |
+            apps/e2e/test-results/**/trace.zip
+            apps/e2e/test-results/**/error-context.md
+            packages/ui/test-results/**/trace.zip
+            packages/ui/test-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 7

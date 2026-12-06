@@ -51,7 +51,7 @@ function createBasePlaywrightConfig(
     retries: isCI ? 2 : 0,
     reporter: isCI ? "github" : "list",
     use: {
-      trace: "on-first-retry",
+      trace: isCI ? "retain-on-failure" : "on-first-retry",
       ...overrides.use,
     },
     projects: overrides.projects,

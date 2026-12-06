@@ -42,11 +42,15 @@
       ]
     },
     "test:browser": {
-      "passThroughEnv": ["PLAYWRIGHT_*", "CI"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tooling/config/src/playwright.ts"],
+      "env": ["CI"],
+      "passThroughEnv": ["PLAYWRIGHT_*"]
     },
     "e2e": {
       "dependsOn": ["^build"],
-      "passThroughEnv": ["PLAYWRIGHT_*", "CI"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tooling/config/src/playwright.ts"],
+      "env": ["CI"],
+      "passThroughEnv": ["PLAYWRIGHT_*"]
     }
   }
 }
