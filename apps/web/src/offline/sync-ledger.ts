@@ -6,6 +6,7 @@ import {
   createInitialSchedulingState,
   type DomainCommandReceipt,
   isOfflineEditableField,
+  isSupportedPendingChange,
   isSupportedPendingNoteChange,
   mergeOfflineNoteTags,
   type Note,
@@ -13,8 +14,18 @@ import {
   type OfflineNoteChange,
   type PendingNoteChange,
   type PendingNoteEdit,
+  RATING_LABELS,
+  type StudyDay,
+  type SupportedPendingChange,
   type SupportedPendingNoteChange,
 } from "@openstudy/domain";
+import {
+  buryCard,
+  LEECH_TAG,
+  matchOfflineCardState,
+  type ScheduleReviewResult,
+  summarizeDailyUsageByCard,
+} from "@openstudy/scheduler";
 
 export interface PendingChangeProblem {
   readonly kind: "conflict" | "held";
@@ -26,7 +37,8 @@ export interface PendingChangeProblem {
 export interface OfflinePendingChange {
   /** Stable device-local dependency key, even if resolution issues a new operation ID. */
   readonly id: string;
-  readonly edit: SupportedPendingNoteChange;
+  readonly edit: SupportedPendingChange;
+  readonly localRating?: ScheduleReviewResult & { readonly noteId: string };
   readonly authoredAt?: number;
   /** Retained while a new operation attempts to resolve the conflict. */
   readonly original?: PendingNoteChange;
@@ -88,8 +100,9 @@ export function readSyncLedger(
   };
 }
 
-export function noteChangeLabel(edit: SupportedPendingNoteChange): string {
-  if (!isSupportedPendingNoteChange(edit)) return "Unsupported Pending Change";
+export function pendingChangeLabel(edit: SupportedPendingChange): string {
+  if (!isSupportedPendingChange(edit)) return "Unsupported Pending Change";
+  if (edit.version === 4) return `Rate Card: ${RATING_LABELS[edit.command.payload.rating]}`;
   if (edit.version === 1) return `Edit ${edit.command.payload.fieldName}`;
   if (edit.version === 3) {
     const labels = {
@@ -134,7 +147,7 @@ export function recordVerified(
   const verified = [
     {
       id: entry.id,
-      label: noteChangeLabel(entry.edit),
+      label: pendingChangeLabel(entry.edit),
       receipt,
       releasesDependents: entry.releasesDependents,
     },
@@ -192,8 +205,19 @@ export function revalidateReseed(
   const pending = updated.pending.map((entry): OfflinePendingChange => {
     const { edit } = entry;
     let message: string | undefined;
-    if (!isSupportedPendingNoteChange(edit) || edit.collectionId !== snapshot.collection.id) {
+    if (!isSupportedPendingChange(edit) || edit.collectionId !== snapshot.collection.id) {
       message = "This Pending Change cannot be replayed by this version of OpenStudy.";
+    } else if (edit.version === 4) {
+      // A rating missing its prerequisites could not have been uploaded with a valid
+      // payload. Keep it queued in the same history; the Instance will check its state.
+      const unsent = dependencyReceipts(ledger, entry) === null;
+      if (
+        (!safe.has(edit.operationId) && !unsent) ||
+        edit.syncEpoch !== snapshot.cursor.syncEpoch
+      ) {
+        message =
+          "The Instance cannot verify whether this rating ran or can be safely replayed. It remains on this device.";
+      }
     } else {
       const note = notes.get(edit.command.payload.id);
       const fieldName = editedField(edit);
@@ -241,13 +265,14 @@ export function projectableChanges(
     if (entry.problem?.kind === "held" || !entry.requires.every((id) => available.has(id)))
       continue;
     const { edit } = entry;
-    if (!isSupportedPendingNoteChange(edit)) continue;
+    if (!isSupportedPendingChange(edit)) continue;
     // Until receipt verification the overlay still uses the original, not the proposed resolution.
     const compatible =
       !entry.problem && !entry.original && entry.requires.every((id) => clean.has(id));
     if (cleanOnly && !compatible) continue;
     if (
       (edit.version === 3 ||
+        edit.version === 4 ||
         (edit.version === 2 && edit.command.payload.change.kind === "trash")) &&
       !compatible
     )
@@ -301,8 +326,17 @@ export function projectPendingSnapshot(
   snapshot: CollectionSnapshot,
   ledger: OfflineSyncLedger,
 ): CollectionSnapshot {
+  return projectPendingReplica(snapshot, ledger).snapshot;
+}
+
+export function projectPendingReplica(
+  snapshot: CollectionSnapshot,
+  ledger: OfflineSyncLedger,
+  studyDay?: StudyDay,
+): { readonly snapshot: CollectionSnapshot; readonly skipped: ReadonlySet<string> } {
   const pending = projectableChanges(ledger);
-  if (!pending.length) return snapshot;
+  const skipped = new Set<string>();
+  if (!pending.length) return { snapshot, skipped };
   const notes = new Map(snapshot.notes.map((note) => [note.id, note]));
   const cards = new Map(snapshot.cards.map((card) => [card.id, card]));
   const types = new Map(snapshot.noteTypes.map((type) => [type.id, type]));
@@ -310,13 +344,65 @@ export function projectPendingSnapshot(
     (next, card) => Math.max(next, card.scheduling.newPosition + 1),
     0,
   );
-  const skipped = new Set<string>();
+  const predecessors = new Map(
+    ledger.verified.flatMap(({ id, receipt, releasesDependents }) =>
+      releasesDependents ? [[id, receipt] as const] : [],
+    ),
+  );
+  const localReviews: Parameters<typeof summarizeDailyUsageByCard>[0][number][] = [];
   for (const entry of pending) {
     if (entry.requires.some((id) => skipped.has(id))) {
       skipped.add(entry.id);
       continue;
     }
-    const { edit } = entry;
+    const { edit, localRating } = entry;
+    if (edit.version === 4) {
+      const { cardId, before, dayLoad } = edit.command.payload;
+      const card = cards.get(cardId);
+      const note = card && notes.get(card.noteId);
+      // A canonical pull may arrive before a receipt. Never overlay stale state or count twice.
+      if (
+        !localRating ||
+        !card ||
+        card.trashedAt !== null ||
+        !note ||
+        note.trashedAt !== null ||
+        !matchOfflineCardState(
+          card,
+          before,
+          entry.requires.flatMap((id) => predecessors.get(id) ?? []),
+          dayLoad === undefined,
+        )
+      ) {
+        skipped.add(entry.id);
+        continue;
+      }
+      cards.set(cardId, { ...card, scheduling: localRating.nextScheduling });
+      const untilDay = localRating.buriedUntilDay;
+      if (untilDay)
+        for (const id of localRating.buriedSiblingIds) {
+          const sibling = cards.get(id);
+          if (
+            sibling?.noteId === card.noteId &&
+            sibling.trashedAt === null &&
+            !sibling.scheduling.suspended &&
+            (sibling.scheduling.buriedUntilDay ?? "") < untilDay
+          ) {
+            cards.set(id, {
+              ...sibling,
+              scheduling: buryCard(sibling.scheduling, untilDay, "sibling"),
+            });
+          }
+        }
+      if (localRating.addedLeechTag) {
+        notes.set(note.id, {
+          ...note,
+          tags: mergeOfflineNoteTags(note.tags, { add: [LEECH_TAG], remove: [] }),
+        });
+      }
+      localReviews.push({ ...localRating, cardId, undoneAt: null });
+      continue;
+    }
     const { id } = edit.command.payload;
     const note = notes.get(id);
     if (edit.version !== 3) {
@@ -395,7 +481,25 @@ export function projectPendingSnapshot(
       cards.set(card.id, row);
     }
   }
-  return { ...snapshot, notes: [...notes.values()], cards: [...cards.values()] };
+  const baseline = snapshot.studyUsage;
+  let studyUsage = baseline;
+  if (studyDay) {
+    const usage = new Map(
+      Object.entries(baseline?.studyDay === studyDay ? (baseline.byCardId ?? {}) : {}),
+    );
+    for (const [id, counts] of summarizeDailyUsageByCard(localReviews, studyDay)) {
+      const current = usage.get(id);
+      usage.set(id, {
+        newCount: counts.newCount + (current?.newCount ?? 0),
+        reviewCount: counts.reviewCount + (current?.reviewCount ?? 0),
+      });
+    }
+    studyUsage = { studyDay, byCardId: Object.fromEntries(usage) };
+  }
+  return {
+    snapshot: { ...snapshot, notes: [...notes.values()], cards: [...cards.values()], studyUsage },
+    skipped,
+  };
 }
 
 function tagKeys(change: Extract<OfflineNoteChange, { kind: "tags" }>): string[] {
@@ -410,7 +514,16 @@ export function noteChangeDependencies(
 ): string[] {
   const tagMembership = new Set(change.kind === "tags" ? tagKeys(change) : []);
   const dependencies = new Set<string>();
-  for (const { id, edit } of pending) {
+  for (const { id, edit, localRating } of pending) {
+    if (edit.version === 4) {
+      if (
+        localRating?.noteId === noteId &&
+        localRating.addedLeechTag &&
+        (change.kind === "trash" || tagMembership.has(LEECH_TAG))
+      )
+        dependencies.add(id);
+      continue;
+    }
     if (!isSupportedPendingNoteChange(edit) || edit.command.payload.id !== noteId) continue;
     if (edit.version === 3 || change.kind === "trash") dependencies.add(id);
     else if (edit.version === 1) {

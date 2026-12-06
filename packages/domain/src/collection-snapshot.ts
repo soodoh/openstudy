@@ -7,10 +7,23 @@ import type {
   MediaAsset,
   Note,
   NoteType,
+  StudyDay,
   Tag,
 } from "./models";
 
 export const COLLECTION_SNAPSHOT_VERSION = 1;
+
+type UsageCounts = Readonly<
+  Record<string, { readonly newCount: number; readonly reviewCount: number }>
+>;
+
+export interface StudyUsageBaseline {
+  readonly studyDay: StudyDay;
+  /** Older downloads may contain only per-Deck totals; refresh before rating. */
+  readonly byCardId?: UsageCounts;
+  /** Kept for readers using the previous per-Deck snapshot projection. */
+  readonly byDeckId?: UsageCounts;
+}
 
 /** A checkpoint and its structured Collection, with no Review history or media payloads. */
 export interface CollectionSnapshot {
@@ -31,4 +44,6 @@ export interface CollectionSnapshot {
   readonly cards: readonly Card[];
   readonly tags: readonly Tag[];
   readonly mediaAssets: readonly MediaAsset[];
+  /** Present on snapshots supporting offline study; only counts from this Study Day. */
+  readonly studyUsage?: StudyUsageBaseline;
 }

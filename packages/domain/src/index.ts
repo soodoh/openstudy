@@ -1,4 +1,8 @@
-export { COLLECTION_SNAPSHOT_VERSION, type CollectionSnapshot } from "./collection-snapshot";
+export {
+  COLLECTION_SNAPSHOT_VERSION,
+  type CollectionSnapshot,
+  type StudyUsageBaseline,
+} from "./collection-snapshot";
 export {
   type AuthoredCard,
   type AuthoredCardTransition,
@@ -8,6 +12,7 @@ export {
   isOfflineAuthorableNoteType,
   isOfflineEditableField,
   isSupportedLegacyNoteEdit as isSupportedPendingNoteEdit,
+  isSupportedPendingChange,
   isSupportedPendingNoteChange,
   isValidNoteFieldEditPayload,
   isValidOfflineNoteAuthoring,
@@ -20,13 +25,16 @@ export {
   OFFLINE_NOTE_CHANGE_VERSION,
   OFFLINE_NOTE_EDIT_HEADER,
   OFFLINE_NOTE_EDIT_VERSION,
+  OFFLINE_RATING_VERSION,
   OFFLINE_SYNC_USER_HEADER,
   type OfflineNoteAuthoring,
   type OfflineNoteChange,
   offlineCommandEnvelope,
   type PendingNoteAuthoring,
   type PendingNoteChange,
+  type PendingRating,
   type ReplicaRows,
+  type SupportedPendingChange,
   type SupportedPendingNoteChange,
 } from "./collection-sync";
 export {
@@ -39,6 +47,7 @@ export {
   type DomainCommandErrorCode,
   type DomainCommandReceipt,
   type DomainCommandResult,
+  type OfflineSchedulingAdjustment,
   type OrphanConfirmationImpact,
   type OrphanedCardImpactEntry,
 } from "./commands";

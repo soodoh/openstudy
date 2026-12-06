@@ -44,6 +44,47 @@ const VALID_BULK_CARD_STATE_ACTIONS = new Set<BulkCardStateAction>([
 ]);
 const MAX_DUE_OFFSET_DAYS = 36_500;
 
+type OfflineRatingPayload = Extract<
+  import("../commands").DomainCommand,
+  { type: "review.offline_rate" }
+>["payload"];
+
+export function isOfflineRatingPayload(value: unknown): value is OfflineRatingPayload {
+  if (!value || typeof value !== "object") return false;
+  const p = value as Partial<OfflineRatingPayload>;
+  return (
+    isValidEntityId(p.id) &&
+    isValidEntityId(p.cardId) &&
+    isValidEntityId(p.targetDeckId) &&
+    isNonNegativeInt(p.reviewedAt) &&
+    isValidStudyDay(p.studyDay) &&
+    typeof p.rating === "number" &&
+    VALID_REVIEW_RATINGS.has(p.rating) &&
+    isNonNegativeInt(p.durationMs) &&
+    typeof p.studyEarly === "boolean" &&
+    typeof p.before === "string" &&
+    p.before.length <= 4096 &&
+    typeof p.rules === "string" &&
+    p.rules.length <= 65_536 &&
+    Array.isArray(p.buriedSiblingIds) &&
+    p.buriedSiblingIds.length <= 1000 &&
+    p.buriedSiblingIds.every(isValidEntityId) &&
+    (p.dayLoad === undefined || isRatingDayLoad(p.dayLoad)) &&
+    Array.isArray(p.dependsOn) &&
+    p.dependsOn.length <= 50 &&
+    p.dependsOn.every(isValidEntityId)
+  );
+}
+
+function isRatingDayLoad(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return (
+    entries.length <= MAX_DUE_OFFSET_DAYS &&
+    entries.every(([day, load]) => isValidStudyDay(day) && Number.isSafeInteger(load) && load > 0)
+  );
+}
+
 function validateUniqueCardIds(cardIds: unknown, path: string, issues: ValidationIssue[]): void {
   if (!Array.isArray(cardIds) || cardIds.length === 0) {
     issues.push({ path, message: "At least one Card ID is required." });
@@ -312,6 +353,7 @@ export const studyCommandValidators: CommandValidatorMap<
   | "card.bulk_set_state"
   | "attempt.create"
   | "review.record"
+  | "review.offline_rate"
   | "review.undo"
 > = {
   "card.update_scheduling"(payload, issues) {
@@ -494,6 +536,12 @@ export const studyCommandValidators: CommandValidatorMap<
           message: "Must be an array of valid Card IDs.",
         });
       }
+    }
+  },
+
+  "review.offline_rate"(payload, issues) {
+    if (!isOfflineRatingPayload(payload)) {
+      issues.push({ path: "command.payload", message: "Invalid offline rating." });
     }
   },
 

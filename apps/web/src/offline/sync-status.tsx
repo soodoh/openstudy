@@ -1,8 +1,9 @@
 import {
+  isSupportedPendingChange,
   isSupportedPendingNoteChange,
   MAX_OFFLINE_NOTE_FIELD_LENGTH,
   type Note,
-  type SupportedPendingNoteChange,
+  type SupportedPendingChange,
 } from "@openstudy/domain";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { offlineDecksPath } from "./navigation";
@@ -11,8 +12,8 @@ import { syncOfflineCollection } from "./replica-sync";
 import {
   dependencyReceipts,
   editableNoteField,
-  noteChangeLabel,
   type OfflinePendingChange,
+  pendingChangeLabel,
 } from "./sync-ledger";
 
 export function OfflineSyncSummary({ replica }: { readonly replica: OfflineReplicaView }) {
@@ -91,8 +92,16 @@ function NoteContent({
   );
 }
 
-function AttemptedChange({ edit }: { readonly edit: SupportedPendingNoteChange }) {
-  if (!isSupportedPendingNoteChange(edit)) return null;
+function AttemptedChange({ edit }: { readonly edit: SupportedPendingChange }) {
+  if (!isSupportedPendingChange(edit)) return null;
+  if (edit.version === 4) {
+    const { reviewedAt, studyDay } = edit.command.payload;
+    return (
+      <p>
+        Answered {new Date(reviewedAt).toLocaleString()} · Study Day {studyDay}
+      </p>
+    );
+  }
   if (edit.version === 1)
     return (
       <p>
@@ -168,19 +177,38 @@ function InstanceValue({
   readonly note?: Note;
   readonly noteTypeName?: string;
 }) {
+  const { edit } = entry;
+  if (edit.version === 4) {
+    return <p>This rating was not verified. Dismiss it before starting a fresh Review.</p>;
+  }
   if (!note || note.trashedAt !== null)
     return <p>This Note was deleted or is no longer available.</p>;
-  if (entry.edit.version === 3)
-    return <NoteContent fields={note.fields} tags={note.tags} noteTypeName={noteTypeName} />;
-  if (entry.edit.version !== 2) return null;
-  const { change } = entry.edit.command.payload;
-  switch (change.kind) {
-    case "field":
-      return <p>{note.fields[change.fieldName] ?? "This field is no longer available."}</p>;
-    case "tags":
-      return <p>{note.tags.join(", ") || "No Tags"}</p>;
-    case "trash":
-      return <NoteContent fields={note.fields} tags={note.tags} />;
+  switch (edit.version) {
+    case 3:
+      return <NoteContent fields={note.fields} tags={note.tags} noteTypeName={noteTypeName} />;
+    case 1:
+      return (
+        <p>{note.fields[edit.command.payload.fieldName] ?? "This field is no longer available."}</p>
+      );
+    case 2: {
+      const { change } = edit.command.payload;
+      switch (change.kind) {
+        case "field":
+          return <p>{note.fields[change.fieldName] ?? "This field is no longer available."}</p>;
+        case "tags":
+          return <p>{note.tags.join(", ") || "No Tags"}</p>;
+        case "trash":
+          return <NoteContent fields={note.fields} tags={note.tags} />;
+        default: {
+          const exhaustive: never = change;
+          return exhaustive;
+        }
+      }
+    }
+    default: {
+      const exhaustive: never = edit;
+      return exhaustive;
+    }
   }
 }
 
@@ -235,7 +263,11 @@ function ChangeActions({
           disabled={busy}
           onClick={() => void choose({ kind: "keep" })}
         >
-          {entry.problem?.kind === "conflict" ? "Keep Instance" : "Discard this change"}
+          {entry.edit.version === 4
+            ? "Dismiss rating"
+            : entry.problem?.kind === "conflict"
+              ? "Keep Instance"
+              : "Discard this change"}
         </button>
         {canWrite ? (
           <button
@@ -324,7 +356,14 @@ export function OfflineSyncLedger({
         {conflicts.length ? (
           <ul className="space-y-2">
             {conflicts.map((entry) => {
-              const note = snapshot.notes.find(({ id }) => id === entry.edit.command.payload.id);
+              const edit = entry.edit;
+              const card =
+                edit.version === 4
+                  ? snapshot.cards.find(({ id }) => id === edit.command.payload.cardId)
+                  : undefined;
+              const note = snapshot.notes.find(
+                ({ id }) => id === (card?.noteId ?? edit.command.payload.id),
+              );
               const current =
                 (entry.problem?.revision ?? Infinity) <= snapshot.cursor.revision &&
                 !sync.needsReseed;
@@ -334,8 +373,10 @@ export function OfflineSyncLedger({
                   className="space-y-2 rounded-lg border border-border p-3 whitespace-pre-wrap break-words"
                 >
                   <h4 className="font-medium">
-                    {noteChangeLabel(entry.edit)} ·{" "}
-                    {note?.sortFieldNormalized || entry.edit.command.payload.id}
+                    {pendingChangeLabel(entry.edit)}
+                    {edit.version === 4
+                      ? null
+                      : ` · ${note?.sortFieldNormalized || edit.command.payload.id}`}
                   </h4>
                   <p role={entry.problem?.rejectedResolution ? "alert" : undefined}>
                     {entry.problem?.message}
@@ -395,7 +436,7 @@ export function OfflineSyncLedger({
                   key={entry.id}
                   className="rounded-lg border border-border p-3 whitespace-pre-wrap break-words"
                 >
-                  <h4 className="font-medium">{noteChangeLabel(entry.edit)}</h4>
+                  <h4 className="font-medium">{pendingChangeLabel(entry.edit)}</h4>
                   <p>
                     {entry.problem?.message ??
                       (prerequisiteDiscarded
@@ -427,10 +468,19 @@ export function OfflineSyncLedger({
         </h3>
         {verified.length ? (
           <ul className="list-disc ps-5">
-            {verified.map(({ label, id, previousHistory }) => (
+            {verified.map(({ label, id, previousHistory, receipt }) => (
               <li key={id}>
                 {label}
                 {previousHistory ? " (previous Instance history)" : ""}
+                {receipt.reviewDue ? (
+                  <span className="block text-muted-foreground">
+                    Instance due:{" "}
+                    {receipt.reviewDue.dueDay ??
+                      (receipt.reviewDue.dueAt !== null
+                        ? new Date(receipt.reviewDue.dueAt).toLocaleString()
+                        : "Not scheduled")}
+                  </span>
+                ) : null}
               </li>
             ))}
           </ul>

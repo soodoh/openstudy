@@ -15,6 +15,7 @@ import { filteredDeckCommandHandlers } from "./commands/filtered-decks";
 import { mediaCommandHandlers } from "./commands/media";
 import { noteTypeCommandHandlers } from "./commands/note-types";
 import { noteCommands } from "./commands/notes";
+import { offlineRatingHandlers } from "./commands/offline-rating";
 import { type CommandRegistry, registerCommandHandlers } from "./commands/registry";
 import { type CommandExecutionContext, CommandExecutionError } from "./commands/shared";
 import { studyCommandHandlers } from "./commands/study";
@@ -39,6 +40,7 @@ const COMMANDS: CommandRegistry = {
   ...registerCommandHandlers(mediaCommandHandlers, "online"),
   ...registerCommandHandlers(noteTypeCommandHandlers, "online"),
   ...noteCommands,
+  ...registerCommandHandlers(offlineRatingHandlers, "offline-merge"),
   ...registerCommandHandlers(studyCommandHandlers, "online"),
   ...registerCommandHandlers(trashCommandHandlers, "online"),
 };
@@ -192,6 +194,9 @@ export function executeCollectionCommand(
     }
 
     // 3. Apply mutation atomically
+    let reviewOutcome:
+      | Pick<DomainCommandReceipt, "reviewDue" | "reviewAdjustment" | "reviewBurial">
+      | undefined;
     let replicaChanges: ReplicaChangeIds | undefined;
     const entityIds = applyCommand(
       {
@@ -201,6 +206,9 @@ export function executeCollectionCommand(
         baseRevision,
         currentRevision: col.revision,
         importNoteCardsOnly: options?.importNoteCardsOnly,
+        recordReviewOutcome: (outcome) => {
+          reviewOutcome = outcome;
+        },
         recordReplicaChanges: (changes) => {
           replicaChanges = changes;
         },
@@ -225,6 +233,7 @@ export function executeCollectionCommand(
       appliedAt: now,
       entityIds,
       replayed: false,
+      ...reviewOutcome,
     };
 
     connection.db

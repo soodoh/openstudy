@@ -6,7 +6,7 @@ import {
 import {
   type CollectionCursor,
   type CollectionPull,
-  isSupportedPendingNoteChange,
+  isSupportedPendingChange,
   isValidEntityId,
   offlineCommandEnvelope,
 } from "@openstudy/domain";
@@ -39,12 +39,13 @@ export function getUserCollectionChanges(
   return data ? { ok: true, data } : forbidden;
 }
 
-export function applyUserOfflineNoteEdit(
+export function applyUserOfflineChange(
   database: OpenStudyDatabase,
   userId: string,
   input: unknown,
+  now?: number,
 ): CollectionMutationResult<null> {
-  if (!isSupportedPendingNoteChange(input)) {
+  if (!isSupportedPendingChange(input)) {
     return {
       ok: false,
       status: 400,
@@ -58,6 +59,7 @@ export function applyUserOfflineNoteEdit(
   const result = executeCollectionCommand(database, offlineCommandEnvelope(input), {
     actorUserId: userId,
     offlineSyncEpoch: input.syncEpoch,
+    now,
   });
   return result.ok
     ? { ok: true, status: 200, receipt: result.receipt, data: null }

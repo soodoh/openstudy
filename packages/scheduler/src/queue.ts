@@ -89,36 +89,16 @@ export function isImportedInterdayLearningReview(
   );
 }
 
-/**
- * Aggregates per-Home-Deck daily usage (`newCount` & `reviewCount`) from today's non-undone
- * Reviews (excluding `cram`, `manual`, and `rescheduled` kinds; counting interday `DayLearn`
- * toward `reviewCount` per Anki v3).
- */
-export function summarizeDailyUsageFromReviews(
+/** Count introductions, Reviews, and interday learning against daily limits per Card. */
+export function summarizeDailyUsageByCard(
   reviews: readonly DailyUsageReviewInput[],
-  cardsById: ReadonlyMap<string, Pick<Card, "id" | "deckId">>,
   currentStudyDay: StudyDay,
 ): Map<string, DeckDailyUsage> {
   const counts = new Map<string, { newCount: number; reviewCount: number }>();
-
   for (const rev of reviews) {
-    if (rev.undoneAt !== null || rev.studyDay !== currentStudyDay || rev.cardId === null) {
-      continue;
-    }
-    if (rev.kind === "cram" || rev.kind === "manual" || rev.kind === "rescheduled") {
-      continue;
-    }
-    const card = cardsById.get(rev.cardId);
-    if (!card) {
-      continue;
-    }
-
-    let entry = counts.get(card.deckId);
-    if (!entry) {
-      entry = { newCount: 0, reviewCount: 0 };
-      counts.set(card.deckId, entry);
-    }
-
+    if (rev.undoneAt !== null || rev.studyDay !== currentStudyDay || rev.cardId === null) continue;
+    if (rev.kind === "cram" || rev.kind === "manual" || rev.kind === "rescheduled") continue;
+    const entry = counts.get(rev.cardId) ?? { newCount: 0, reviewCount: 0 };
     if (rev.cardStateBefore === "new") {
       entry.newCount += 1;
     } else if (
@@ -129,9 +109,37 @@ export function summarizeDailyUsageFromReviews(
     ) {
       entry.reviewCount += 1;
     }
+    counts.set(rev.cardId, entry);
   }
-
   return counts;
+}
+
+/** Roll today's usage up to the current Home Deck of each active Card. */
+export function summarizeDailyUsageByHomeDeck(
+  countsByCard: ReadonlyMap<string, DeckDailyUsage>,
+  cardsById: ReadonlyMap<string, Pick<Card, "id" | "deckId">>,
+): Map<string, DeckDailyUsage> {
+  const counts = new Map<string, { newCount: number; reviewCount: number }>();
+  for (const [cardId, usage] of countsByCard) {
+    const card = cardsById.get(cardId);
+    if (!card) continue;
+    const entry = counts.get(card.deckId) ?? { newCount: 0, reviewCount: 0 };
+    entry.newCount += usage.newCount;
+    entry.reviewCount += usage.reviewCount;
+    counts.set(card.deckId, entry);
+  }
+  return counts;
+}
+
+export function summarizeDailyUsageFromReviews(
+  reviews: readonly DailyUsageReviewInput[],
+  cardsById: ReadonlyMap<string, Pick<Card, "id" | "deckId">>,
+  currentStudyDay: StudyDay,
+): Map<string, DeckDailyUsage> {
+  return summarizeDailyUsageByHomeDeck(
+    summarizeDailyUsageByCard(reviews, currentStudyDay),
+    cardsById,
+  );
 }
 
 interface HierarchyContext {

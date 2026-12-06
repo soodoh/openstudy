@@ -3,10 +3,10 @@ import {
   type CollectionReseed,
   type DomainCommandErrorCode,
   type DomainCommandReceipt,
-  isSupportedPendingNoteChange,
+  isSupportedPendingChange,
   OFFLINE_NOTE_EDIT_HEADER,
   OFFLINE_SYNC_USER_HEADER,
-  type SupportedPendingNoteChange,
+  type SupportedPendingChange,
 } from "@openstudy/domain";
 import { withoutOfflineEditors } from "./editor-lock";
 import { readOfflineGrant } from "./identity";
@@ -45,15 +45,20 @@ async function pull(replica: OfflineReplicaView, receipt?: DomainCommandReceipt)
 function uploadPayload(
   ledger: OfflineSyncLedger,
   pending: OfflinePendingChange,
-): SupportedPendingNoteChange | null {
+): SupportedPendingChange | null {
   const { edit } = pending;
-  if (!isSupportedPendingNoteChange(edit)) return null;
+  if (!isSupportedPendingChange(edit)) return null;
   const requires = dependencyReceipts(ledger, pending);
   if (!requires) return null;
   // Verified dependency receipts determine the same immutable payload for upload and recovery.
   switch (edit.version) {
     case 1:
       return edit;
+    case 4:
+      return {
+        ...edit,
+        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
+      };
     case 3:
       return {
         ...edit,
@@ -119,7 +124,7 @@ async function upload(
     });
   const { collectionId, syncEpoch } = replica.snapshot.cursor;
   if (
-    !isSupportedPendingNoteChange(edit) ||
+    !isSupportedPendingChange(edit) ||
     edit.collectionId !== collectionId ||
     edit.syncEpoch !== syncEpoch
   ) {
@@ -132,10 +137,24 @@ async function upload(
   const response = await post(replica, syncPath, payload);
   if (!response.ok) {
     if (![400, 403, 404, 409, 422].includes(response.status)) return false;
-    const { code, currentRevision } = (await response.json()) as {
+    const { code, currentRevision, error } = (await response.json()) as {
       code?: DomainCommandErrorCode;
+      error?: string;
       currentRevision?: number;
     };
+    if (
+      edit.version === 4 &&
+      (code === "OFFLINE_REVIEW_CONFLICT" || code === "ENTITY_ALREADY_EXISTS") &&
+      currentRevision !== undefined
+    ) {
+      await hold(
+        code === "ENTITY_ALREADY_EXISTS"
+          ? "A Review with this ID already exists, but the Instance could not verify its receipt."
+          : (error ?? "The Instance could not replay this rating."),
+        currentRevision,
+      );
+      return pull(replica);
+    }
     if (code === "OFFLINE_NOTE_CONFLICT" && currentRevision !== undefined) {
       await hold(
         edit.version === 3

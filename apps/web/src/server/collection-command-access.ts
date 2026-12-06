@@ -46,6 +46,7 @@ const genericCommandAccess: Readonly<Record<string, boolean | undefined>> = {
   "card.bulk_set_state": true,
   "attempt.create": true,
   "review.record": true,
+  "review.offline_rate": false,
   "review.undo": true,
   "media_asset.create": true,
   "media_asset.delete": true,

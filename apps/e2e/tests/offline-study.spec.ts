@@ -1,0 +1,398 @@
+import { expect } from "@playwright/test";
+import {
+  addOfflineNote,
+  downloadOfflineCollection,
+  postOfflineRequest,
+  signInOfflineUser,
+  test,
+} from "./offline-fixtures";
+
+test.use({ ignoreHTTPSErrors: true });
+
+test("studies a downloaded Deck, survives reload, and retries a lost Review response", async ({
+  context,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  await signInOfflineUser(context.request, origin, offlineAdmin);
+  const { deckId, cardId } = await addOfflineNote(context.request, origin, "Offline Study Deck");
+  const page = await context.newPage();
+  await page.goto(`${origin}/app/sync`);
+  await downloadOfflineCollection(page);
+  await context.setOffline(true);
+  await page.goto(`${origin}/app/decks/${deckId}`);
+  await page.getByRole("link", { name: "Study Deck offline" }).click();
+  const frame = page.frameLocator("iframe");
+  await expect(frame.getByText("Cold-open Note")).toBeVisible();
+  await expect(frame.getByText("A searchable answer")).toHaveCount(0);
+  await page.getByRole("button", { name: "Show Answer" }).click();
+  await expect(frame.getByText("A searchable answer")).toBeVisible();
+  await page.getByRole("button", { name: /^Easy/ }).click();
+  await expect(page.getByText("1 not yet verified", { exact: false })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("All caught up", { exact: false }).first()).toBeVisible();
+  await page.getByRole("link", { name: /Sync Hub/ }).click();
+  await expect(page.getByText("Rate Card: Easy")).toBeVisible();
+
+  const lost = Promise.withResolvers<string | null>();
+  await page.route("**/api/collection/sync", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const body = route.request().postData();
+    const result = await route.fetch();
+    expect(result.status()).toBe(200);
+    await route.abort();
+    lost.resolve(body);
+  });
+  await context.setOffline(false);
+  const body = await lost.promise;
+  await page.unroute("**/api/collection/sync");
+  const retry = page.waitForResponse(
+    (response) => response.request().method() === "POST" && response.request().postData() === body,
+  );
+  await page.getByRole("button", { name: "Sync now" }).click();
+  expect(await (await retry).json()).toMatchObject({ receipt: { replayed: true } });
+  const verified = page.getByRole("region", { name: "Verified on Instance" });
+  await expect(verified.getByText("Rate Card: Easy")).toBeVisible();
+  await expect(verified.getByText(/Instance due:/)).toBeVisible();
+  const snapshot = await context.request.get(`${origin}/api/collection/snapshot`);
+  expect((await snapshot.json()).cards).toContainEqual(
+    expect.objectContaining({ id: cardId, scheduling: expect.objectContaining({ reps: 1 }) }),
+  );
+});
+
+test("uses downloaded daily usage and keeps learning steps available after the new limit is reached", async ({
+  context,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  const api = context.request;
+  await signInOfflineUser(api, origin, offlineAdmin);
+  const { deckId, cardId } = await addOfflineNote(api, origin, "Limited offline Deck");
+  const { deckId: unrelated } = await addOfflineNote(api, origin, "Unrelated Deck");
+  const before = await (await api.get(`${origin}/api/collection/snapshot`)).json();
+  const noteTypeId = before.noteTypes.find(
+    ({ builtInKind }: { builtInKind: string }) => builtInKind === "basic",
+  ).id;
+  const deck = await api.patch(`${origin}/api/collection/decks/${deckId}`, {
+    headers: { origin },
+    data: { overrides: { dailyLimits: { newPerDay: 2, reviewsPerDay: 200 } } },
+  });
+  expect(deck.ok()).toBe(true);
+  const onlineRating = await postOfflineRequest(api, origin, "/api/study/rate", {
+    deckId,
+    cardId,
+    rating: 4,
+    durationMs: 100,
+  });
+  expect(onlineRating.status()).toBe(201);
+  for (const Front of ["Available introduction", "Beyond the daily limit"]) {
+    const note = await postOfflineRequest(api, origin, "/api/collection/notes", {
+      noteTypeId,
+      deckId,
+      fields: { Front, Back: "Answer" },
+      tags: [],
+    });
+    expect(note.status()).toBe(201);
+  }
+  const page = await context.newPage();
+  await page.goto(`${origin}/app/sync`);
+  await downloadOfflineCollection(page);
+  await context.setOffline(true);
+  await page.goto(`${origin}/app/decks/${deckId}`);
+  await page.getByRole("link", { name: "Study Deck offline" }).click();
+  const study = page.getByRole("region", { name: "Offline Deck study" });
+  await expect(study.getByText("1 New · 0 Learning · 0 Due")).toBeVisible();
+  await page.getByRole("button", { name: "Show Answer" }).click();
+  await page.getByRole("button", { name: /^Again/ }).click();
+  await expect(study.getByText("0 New · 1 Learning · 0 Due")).toBeVisible();
+  await page.reload();
+  await expect(study.getByText("0 New · 1 Learning · 0 Due")).toBeVisible();
+  await page.getByRole("button", { name: "Show Answer" }).click();
+  await page.getByRole("button", { name: /^Easy/ }).click();
+  await expect(study.getByText("All caught up")).toBeVisible();
+  await page.getByRole("link", { name: /Sync Hub/ }).click();
+  // Deck rename has no incremental delta, forcing a reseed before the first upload.
+  const rename = await api.patch(`${origin}/api/collection/decks/${unrelated}`, {
+    headers: { origin },
+    data: { name: "Renamed elsewhere" },
+  });
+  expect(rename.ok()).toBe(true);
+  await context.setOffline(false);
+  const verified = page.getByRole("region", { name: "Verified on Instance" });
+  await expect(verified.getByText("Rate Card: Again")).toBeVisible();
+  await expect(verified.getByText("Rate Card: Easy")).toBeVisible();
+});
+
+test("releases usage for a Note moved to Trash on this device", async ({
+  context,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  const api = context.request;
+  await signInOfflineUser(api, origin, offlineAdmin);
+  const { deckId, cardId } = await addOfflineNote(api, origin, "Again after Trash");
+  const before = await (await api.get(`${origin}/api/collection/snapshot`)).json();
+  const noteTypeId = before.noteTypes.find(
+    ({ builtInKind }: { builtInKind: string }) => builtInKind === "basic",
+  ).id;
+  const limited = await api.patch(`${origin}/api/collection/decks/${deckId}`, {
+    headers: { origin },
+    data: { overrides: { dailyLimits: { newPerDay: 1, reviewsPerDay: 200 } } },
+  });
+  expect(limited.ok()).toBe(true);
+  const online = await postOfflineRequest(api, origin, "/api/study/rate", {
+    deckId,
+    cardId,
+    rating: 4,
+    durationMs: 100,
+  });
+  expect(online.status()).toBe(201);
+  const remaining = await postOfflineRequest(api, origin, "/api/collection/notes", {
+    noteTypeId,
+    deckId,
+    fields: { Front: "Still available", Back: "Answer" },
+    tags: [],
+  });
+  expect(remaining.status()).toBe(201);
+  const page = await context.newPage();
+  await page.goto(`${origin}/app/sync`);
+  await downloadOfflineCollection(page);
+  await context.setOffline(true);
+  await page.goto(`${origin}/app/decks/${deckId}`);
+  await page.getByRole("link", { name: "Study Deck offline" }).click();
+  await expect(page.getByText("All caught up")).toBeVisible();
+  await page.getByRole("link", { name: "Back to Deck" }).click();
+  await page.locator("summary").filter({ hasText: "Cold-open Note" }).click();
+  await page.getByRole("button", { name: "Move Note to Trash offline" }).click();
+  await page.getByRole("button", { name: "Save on device" }).click();
+  await expect(page.getByText("1 not yet verified", { exact: false })).toBeVisible();
+  await page.getByRole("link", { name: "Study Deck offline" }).click();
+  await expect(page.frameLocator("iframe").getByText("Still available")).toBeVisible();
+});
+
+test("an independent Tag conflict does not block a rating on the same Note", async ({
+  context,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  const api = context.request;
+  await signInOfflineUser(api, origin, offlineAdmin);
+  const { deckId, noteId } = await addOfflineNote(api, origin, "Independent Rating");
+  const page = await context.newPage();
+  await page.goto(`${origin}/app/sync`);
+  await downloadOfflineCollection(page);
+  await context.setOffline(true);
+  await page.goto(`${origin}/app/decks/${deckId}`);
+  await page.locator("summary").filter({ hasText: "Cold-open Note" }).click();
+  await page.getByRole("button", { name: "Edit Tags offline" }).click();
+  await page.getByRole("textbox", { name: "Tags", exact: true }).fill("device::tag");
+  await page.getByRole("button", { name: "Save on device" }).click();
+  await expect(page.getByText("1 not yet verified", { exact: false })).toBeVisible();
+  for (const tags of [[], ["offline::example"]]) {
+    const remote = await api.patch(`${origin}/api/collection/notes/${noteId}`, {
+      headers: { origin },
+      data: { tags },
+    });
+    expect(remote.ok()).toBe(true);
+  }
+  await page.getByRole("link", { name: /Sync Hub/ }).click();
+  await context.setOffline(false);
+  const conflicts = page.getByRole("region", { name: "Needs resolution" });
+  await expect(conflicts.getByText(/Edit Tags/)).toBeVisible();
+  await context.setOffline(true);
+  await page.goto(`${origin}/app/decks/${deckId}`);
+  await page.getByRole("link", { name: "Study Deck offline" }).click();
+  await page.getByRole("button", { name: "Show Answer" }).click();
+  await page.getByRole("button", { name: /^Easy/ }).click();
+  await expect(page.getByText("All caught up")).toBeVisible();
+  await page.getByRole("link", { name: /Sync Hub/ }).click();
+  await context.setOffline(false);
+  await expect(
+    page.getByRole("region", { name: "Verified on Instance" }).getByText("Rate Card: Easy"),
+  ).toBeVisible();
+  await expect(conflicts.getByText(/Edit Tags/)).toBeVisible();
+});
+
+test("refreshes an older Deck usage baseline without replacing the offline replica", async ({
+  context,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  const userId = await signInOfflineUser(context.request, origin, offlineAdmin);
+  const { deckId } = await addOfflineNote(context.request, origin, "Older baseline");
+  const page = await context.newPage();
+  await page.goto(`${origin}/app/sync`);
+  await downloadOfflineCollection(page);
+  await context.setOffline(true);
+  // Simulate the persisted shape from the previous app build, not a fresh download.
+  await page.evaluate(
+    (owner) =>
+      new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open("openstudy-offline");
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const transaction = db.transaction("collection", "readwrite");
+          const store = transaction.objectStore("collection");
+          const key = [owner, "snapshot"];
+          const read = store.get(key);
+          read.onsuccess = () => {
+            const stored = read.result;
+            store.put(
+              { ...stored, studyUsage: { studyDay: stored.studyUsage.studyDay, byDeckId: {} } },
+              key,
+            );
+          };
+          transaction.onerror = () => {
+            db.close();
+            reject(transaction.error);
+          };
+          transaction.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+        };
+      }),
+    userId,
+  );
+  const study = `${origin}/app/study?deckId=${deckId}&offline=1`;
+  await page.goto(study);
+  await expect(page.getByText(/Reconnect and refresh your offline Collection/)).toBeVisible();
+  await page.getByRole("link", { name: /Sync Hub/ }).click();
+  await context.setOffline(false);
+  const refreshed = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" && response.url().includes("/api/collection/sync?"),
+  );
+  await page.getByRole("button", { name: "Sync now" }).click();
+  expect((await refreshed).ok()).toBe(true);
+  await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
+  await context.setOffline(true);
+  await page.goto(study);
+  await expect(page.frameLocator("iframe").getByText("Cold-open Note")).toBeVisible();
+});
+
+test("holds a Leech rating that used an unaccepted full Note edit", async ({
+  context,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  const api = context.request;
+  await signInOfflineUser(api, origin, offlineAdmin);
+  const { deckId, cardId, noteId } = await addOfflineNote(api, origin, "Leech review");
+  const snapshot = async () => (await api.get(`${origin}/api/collection/snapshot`)).json();
+  const initial = await snapshot();
+  const preset = initial.deckPresets.find(({ isDefault }: { isDefault: boolean }) => isDefault);
+  const run = async (command: object) => {
+    const { cursor } = await snapshot();
+    const result = await postOfflineRequest(api, origin, "/api/collection/commands", {
+      schemaVersion: 1,
+      operationId: crypto.randomUUID(),
+      collectionId: cursor.collectionId,
+      baseRevision: cursor.revision,
+      command,
+    });
+    expect(result.ok()).toBe(true);
+  };
+  await run({
+    type: "deck_preset.update",
+    payload: { id: preset.id, config: { ...preset.config, leechThreshold: 1 } },
+  });
+  expect(
+    (
+      await postOfflineRequest(api, origin, "/api/study/rate", {
+        deckId,
+        cardId,
+        rating: 4,
+        durationMs: 100,
+      })
+    ).status(),
+  ).toBe(201);
+  await run({
+    type: "card.set_due_date",
+    payload: { cardIds: [cardId], minOffsetDays: 0, maxOffsetDays: 0, updateInterval: false },
+  });
+  const page = await context.newPage();
+  await page.goto(`${origin}/app/sync`);
+  await downloadOfflineCollection(page);
+  await context.setOffline(true);
+  await page.goto(`${origin}/app/decks/${deckId}`);
+  await page.locator("summary").filter({ hasText: "Cold-open Note" }).click();
+  await page.getByRole("button", { name: "Edit Note offline" }).click();
+  await page.getByLabel("Add tag", { exact: true }).fill("leech");
+  await page.getByRole("button", { name: "Save Note", exact: true }).click();
+  await expect(page.getByText("1 not yet verified", { exact: false })).toBeVisible();
+  await page.getByRole("link", { name: "Study Deck offline" }).click();
+  await page.getByRole("button", { name: "Show Answer" }).click();
+  await page.getByRole("button", { name: /^Again/ }).click();
+  await expect(page.getByText("2 not yet verified", { exact: false })).toBeVisible();
+  const remote = await api.patch(`${origin}/api/collection/notes/${noteId}`, {
+    headers: { origin },
+    data: { fields: { Front: "Changed elsewhere", Back: "A searchable answer" } },
+  });
+  expect(remote.ok()).toBe(true);
+  await page.getByRole("link", { name: /Sync Hub/ }).click();
+  await context.setOffline(false);
+  await expect(
+    page.getByRole("region", { name: "Needs resolution" }).getByText(/Edit Note and Cards/),
+  ).toBeVisible();
+  const held = page.getByRole("region", { name: "Held / Queued on device" });
+  await expect(held.getByText("Rate Card: Again")).toBeVisible();
+  await expect(
+    held.getByText("Waiting for a required Pending Change to be verified."),
+  ).toBeVisible();
+  const canonical = await snapshot();
+  expect(canonical.cards).toContainEqual(
+    expect.objectContaining({
+      id: cardId,
+      scheduling: expect.objectContaining({ reps: 1, lapses: 0 }),
+    }),
+  );
+});
+
+test("holds a rating when another device reviewed the Card first", async ({
+  context,
+  browser,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  const writer = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    await signInOfflineUser(context.request, origin, offlineAdmin);
+    await signInOfflineUser(writer.request, origin, offlineAdmin);
+    const { deckId, cardId } = await addOfflineNote(
+      writer.request,
+      origin,
+      "Competing Review Deck",
+    );
+    const page = await context.newPage();
+    await page.goto(`${origin}/app/sync`);
+    await downloadOfflineCollection(page);
+    await context.setOffline(true);
+    await page.goto(`${origin}/app/decks/${deckId}`);
+    await page.getByRole("link", { name: "Study Deck offline" }).click();
+    await page.getByRole("button", { name: "Show Answer" }).click();
+    await page.getByRole("button", { name: /^Good/ }).click();
+    await expect(page.getByText("1 not yet verified", { exact: false })).toBeVisible();
+    const competing = await postOfflineRequest(writer.request, origin, "/api/study/rate", {
+      deckId,
+      cardId,
+      rating: 4,
+      durationMs: 100,
+    });
+    expect(competing.status()).toBe(201);
+    await page.getByRole("link", { name: /Sync Hub/ }).click();
+    await context.setOffline(false);
+    const conflicts = page.getByRole("region", { name: "Needs resolution" });
+    await expect(conflicts.getByText("Rate Card: Good")).toBeVisible();
+    await expect(conflicts.getByText(/Scheduling State changed/)).toBeVisible();
+    await conflicts.getByRole("button", { name: "Dismiss rating" }).click();
+    await expect(conflicts.getByText("Rate Card: Good")).toHaveCount(0);
+    const snapshot = await writer.request.get(`${origin}/api/collection/snapshot`);
+    expect((await snapshot.json()).cards).toContainEqual(
+      expect.objectContaining({ id: cardId, scheduling: expect.objectContaining({ reps: 1 }) }),
+    );
+  } finally {
+    await writer.close();
+  }
+});

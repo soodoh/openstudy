@@ -24,8 +24,10 @@ import {
   type OfflineReplicaView,
   removeOfflineCollection,
 } from "./replica";
+import { syncOfflineCollection } from "./replica-sync";
 import { type OfflineSessionStatus, permitsOfflineSync } from "./session";
 import { OfflineAccessLocked, SignOutScreen } from "./sign-out";
+import { OfflineStudy } from "./study";
 import {
   OfflineSyncLedger,
   OfflineSyncSummary,
@@ -299,6 +301,7 @@ function Notes({
 function readOfflineLocation(focus: boolean) {
   return {
     path: window.location.pathname.replace(/\/+$/, ""),
+    studyDeckId: new URLSearchParams(window.location.search).get("deckId"),
     focusTarget: focus
       ? window.location.hash === "#unsaved-note-change"
         ? "unsaved-note-change"
@@ -325,7 +328,8 @@ function OfflineRoutes({
   const snapshot = useMemo(() => displayOfflineSnapshot(replica), [replica]);
   const browser = useMemo(() => createOfflineBrowser(snapshot), [snapshot]);
   const [navigation, setNavigation] = useState(() => readOfflineLocation(false));
-  const { path } = navigation;
+  const { path, studyDeckId } = navigation;
+  const studyDeckName = studyDeckId ? browser.deckPaths.get(studyDeckId) : undefined;
   useLayoutEffect(() => {
     if (!navigation.focusTarget) return;
     const target = document.getElementById(navigation.focusTarget);
@@ -360,6 +364,7 @@ function OfflineRoutes({
   const deckId = path.startsWith("/app/decks/")
     ? [...browser.deckPaths.keys()].find((id) => path === `/app/decks/${encodeURIComponent(id)}`)
     : undefined;
+  const [syncing, setSyncing] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const isDecks = path === "" || path === "/app";
   const hasConflicts = replica.sync.pending.some(({ problem }) => problem?.kind === "conflict");
@@ -449,6 +454,18 @@ function OfflineRoutes({
           <OfflineHeading title="Decks" />
           <DeckLinks nodes={browser.deckTree} follow={followOfflineLink} />
         </>
+      ) : path === "/app/study" && studyDeckId ? (
+        <>
+          <OfflineHeading title={studyDeckName ?? "Study Deck"} />
+          <a
+            className="underline"
+            href={offlineShellPath(`/app/decks/${encodeURIComponent(studyDeckId)}`)}
+            onClick={followOfflineLink}
+          >
+            Back to Deck
+          </a>
+          <OfflineStudy key={studyDeckId} replica={replica} deckId={studyDeckId} />
+        </>
       ) : path === "/app/sync" ? (
         <>
           <OfflineHeading title="Sync Hub" />
@@ -471,6 +488,23 @@ function OfflineRoutes({
           ) : (
             <p>Ready offline. Reconnect to use online Collection features.</p>
           )}
+          {permitsOfflineSync(connected, session) ? (
+            <button
+              className="underline"
+              type="button"
+              disabled={syncing}
+              onClick={async () => {
+                setSyncing(true);
+                try {
+                  await syncOfflineCollection(snapshot.collection.userId, { afterCurrent: true });
+                } finally {
+                  setSyncing(false);
+                }
+              }}
+            >
+              {replica.sync.needsReseed ? "Refresh offline Collection" : "Sync now"}
+            </button>
+          ) : null}
           <OfflineSyncLedger replica={replica} online={permitsOfflineSync(connected, session)} />
           <button
             className="underline"
@@ -507,6 +541,15 @@ function OfflineRoutes({
             <OfflineHeading
               title={(editorDeck && browser.deckPaths.get(editorDeck)) || "Browser"}
             />
+          ) : null}
+          {editorDeck && editorPath === path ? (
+            <a
+              className="underline"
+              href={offlineShellPath(`/app/study?deckId=${encodeURIComponent(editorDeck)}`)}
+              onClick={followOfflineLink}
+            >
+              Study Deck offline
+            </a>
           ) : null}
           <Notes
             browser={browser}

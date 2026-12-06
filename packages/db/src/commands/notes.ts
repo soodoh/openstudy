@@ -616,7 +616,8 @@ const noteCommandHandlers: CommandHandlerMap<
         prerequisites.has(operationId) &&
         (commandType === "note.offline_change" ||
           commandType === "note.edit_field" ||
-          commandType === "note.offline_author")
+          commandType === "note.offline_author" ||
+          commandType === "review.offline_rate")
       );
       if (external) concurrentNoteChange = true;
       // A verified dependency accounts for a value only if it actually changed
