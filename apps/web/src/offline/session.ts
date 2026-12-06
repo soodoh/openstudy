@@ -1,12 +1,19 @@
-import { readOfflineGrant } from "./identity";
+import { type OfflineGrantOwner, readOfflineGrant } from "./identity";
 import { notifyReplicaChanged } from "./replica";
 
 export type OfflineSessionStatus = "active" | "expired" | "unreachable" | "unavailable";
 
-export async function checkOfflineSession(
-  grant: string,
-  userId: string,
-): Promise<OfflineSessionStatus> {
+export function permitsOfflineSync(
+  online: boolean,
+  status: OfflineSessionStatus | undefined,
+): boolean {
+  return online && status === "active";
+}
+
+export async function checkOfflineSession({
+  grant,
+  userId,
+}: OfflineGrantOwner): Promise<OfflineSessionStatus> {
   if (grant !== readOfflineGrant()) return "unavailable";
   if (!navigator.onLine) return "unreachable";
   try {

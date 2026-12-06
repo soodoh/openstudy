@@ -4,12 +4,13 @@ import { useContext, useEffect, useState } from "react";
 import { OfflineCollectionBusyError } from "../../offline/editor-lock";
 import { removeOfflineCollection, seedOfflineCollection } from "../../offline/replica";
 import { syncOfflineCollection } from "../../offline/replica-sync";
+import { permitsOfflineSync } from "../../offline/session";
 import { OfflineSetupError } from "../../offline/setup-error";
 import { isOfflineShellReady } from "../../offline/shell-client";
 import { OfflineSyncLedger, SessionExpiryNotice } from "../../offline/sync-status";
 import { OfflineReplicaContext } from "../../offline/use-offline-replica";
 
-import { OfflineSessionContext } from "../../offline/use-offline-session";
+import { OfflineSessionContext, useConnection } from "../../offline/use-offline-session";
 
 export const Route = createFileRoute("/app/sync")({ component: SyncHub });
 
@@ -18,7 +19,7 @@ function SyncHub() {
   const userId = session.user.id;
   const replica = useContext(OfflineReplicaContext);
   const sessionStatus = useContext(OfflineSessionContext);
-  const canSync = sessionStatus !== "expired" && sessionStatus !== "unavailable";
+  const canSync = permitsOfflineSync(useConnection(), sessionStatus);
   const [shell, setShell] = useState(false);
   const ready = replica && shell;
   const [busy, setBusy] = useState<"download" | "remove" | null>(null);

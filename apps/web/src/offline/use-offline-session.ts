@@ -1,5 +1,5 @@
 import { createContext, useEffect, useState } from "react";
-import { readOfflineIdentity } from "./identity";
+import { type OfflineBrowserIdentity, readOfflineIdentity } from "./identity";
 import {
   hasLocalGrant,
   readOfflineReplica,
@@ -66,15 +66,18 @@ export function useConnection() {
 }
 
 export function useOfflineSession(
-  identity: ReturnType<typeof useOfflineIdentity>,
-  expectedUserId?: string,
-  resume = true,
+  identity: OfflineBrowserIdentity | undefined,
+  {
+    expectedUserId,
+    resume = true,
+  }: { readonly expectedUserId?: string; readonly resume?: boolean } = {},
 ) {
   const [result, setResult] = useState<{ grant: string; status: OfflineSessionStatus }>();
   const grant = identity?.locked || identity?.signedOut ? undefined : identity?.grant;
   const userId = identity?.userId;
   useEffect(() => {
     if (!grant || !userId || (expectedUserId && expectedUserId !== userId)) return;
+    const owner = { grant, userId };
     let active = true;
     let checking = false;
     let previous: OfflineSessionStatus | undefined;
@@ -82,13 +85,13 @@ export function useOfflineSession(
       if (checking || !grant || !userId) return;
       checking = true;
       try {
-        const status = await checkOfflineSession(grant, userId);
+        const status = await checkOfflineSession(owner);
         if (!active) return;
         setResult({ grant, status });
         const prior = previous;
         previous = status;
         if (resume && status === "active" && prior !== "active") {
-          await recoverOfflineCollection(userId, grant).catch(() => false);
+          await recoverOfflineCollection(owner).catch(() => false);
           const replica = await readOfflineReplica(userId).catch(() => null);
           if (
             active &&

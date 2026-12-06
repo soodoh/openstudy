@@ -13,6 +13,11 @@ export const OFFLINE_COOKIE_OPTIONS = {
   maxAge: OFFLINE_USER_MAX_AGE,
 } as const;
 
+export interface OfflineGrantOwner {
+  readonly grant: string;
+  readonly userId: string;
+}
+
 export function offlineGrantUserId(grant: string | undefined): string | undefined {
   const boundary = grant?.lastIndexOf(":") ?? -1;
   return boundary > 0 ? grant?.slice(0, boundary) : undefined;
@@ -71,7 +76,14 @@ export function markLocalSignOut(grant: string): void {
   if (!isLocallySignedOut(document.cookie, grant)) throw new Error("Could not sign out locally.");
 }
 
-export function readOfflineIdentity(cookies = document.cookie) {
+export interface OfflineBrowserIdentity {
+  readonly grant?: string;
+  readonly userId?: string;
+  readonly signedOut: boolean;
+  readonly locked: boolean;
+}
+
+export function readOfflineIdentity(cookies = document.cookie): OfflineBrowserIdentity {
   const grant = readBrowserGrant(cookies);
   const revoked = offlineRevocationCookie(grant);
   const signedOut = grant === OFFLINE_SIGNED_OUT || isLocallySignedOut(cookies, grant);

@@ -3,7 +3,12 @@
 const worker = self as unknown as ServiceWorkerGlobalScope;
 const cachePrefix = "openstudy-app-";
 
-export function installOfflineWorker(build: string, shell: string, paths: readonly string[]): void {
+export function installOfflineWorker(
+  build: string,
+  shell: string,
+  paths: readonly string[],
+  offlineShellQuery: string,
+): void {
   const name = cachePrefix + build;
   const assets = new Set(paths.map((path) => new URL(path, worker.location.origin).href));
 
@@ -67,7 +72,7 @@ export function installOfflineWorker(build: string, shell: string, paths: readon
     ) {
       event.respondWith(
         (async () => {
-          if (!url.searchParams.has("offline") && worker.navigator.onLine) {
+          if (!url.searchParams.has(offlineShellQuery) && worker.navigator.onLine) {
             try {
               return await fetch(request);
             } catch {

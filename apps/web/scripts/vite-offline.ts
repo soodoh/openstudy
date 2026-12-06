@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { OPENSTUDY_MATHJAX_OUTPUT_FILENAME } from "@openstudy/config/vite-mathjax";
 import { type Plugin, transformWithOxc } from "vite";
+import { OFFLINE_SHELL_QUERY } from "../src/offline/navigation";
 
 const shellFilename = "offline-shell.html";
 const workerFilename = "service-worker.js";
@@ -36,12 +37,13 @@ export function openStudyOfflineVitePlugin(): Plugin {
         .update(mathJax.source)
         .digest("hex");
       this.emitFile({ type: "asset", fileName: shellFilename, source: shell });
+      // The worker is transpiled, not bundled. Pass shared navigation configuration as data.
       const { code } = await transformWithOxc(await readFile(offlineWorker, "utf8"), offlineWorker);
       this.emitFile({
         type: "asset",
         fileName: workerFilename,
         source: `${code}
-installOfflineWorker(${JSON.stringify(build)}, "/${shellFilename}", ${JSON.stringify(paths)});
+installOfflineWorker(${JSON.stringify(build)}, "/${shellFilename}", ${JSON.stringify(paths)}, ${JSON.stringify(OFFLINE_SHELL_QUERY)});
 `,
       });
     },

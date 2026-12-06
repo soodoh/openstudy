@@ -1,7 +1,7 @@
 import { Button, ThemeSwitcher } from "@openstudy/ui";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useContext } from "react";
-import { signOutPath } from "../../offline/sign-out";
+import { signOutPath } from "../../offline/navigation";
 import { SessionExpiryNotice } from "../../offline/sync-status";
 import { OfflineSessionContext } from "../../offline/use-offline-session";
 import { Route as AppRoute } from "../app";

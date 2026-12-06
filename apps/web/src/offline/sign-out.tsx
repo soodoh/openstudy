@@ -2,32 +2,38 @@ import { Button } from "@openstudy/ui";
 import { useEffect, useRef, useState } from "react";
 import { clearLastActiveStudyTarget } from "../lib/last-active-study";
 import { withoutOfflineEditors } from "./editor-lock";
-import { markLocalSignOut, OFFLINE_SIGN_OUT_GUARD, readOfflineIdentity } from "./identity";
+import {
+  markLocalSignOut,
+  OFFLINE_SIGN_OUT_GUARD,
+  type OfflineBrowserIdentity,
+  readOfflineIdentity,
+} from "./identity";
+import { signOutReturnPath } from "./navigation";
 import { clearOfflineCollection, notifyReplicaChanged, readOfflineReplica } from "./replica";
 import { syncOfflineCollection, withOfflineSyncLock } from "./replica-sync";
+import { permitsOfflineSync } from "./session";
 import { noteChangeLabel, type OfflinePendingChange } from "./sync-ledger";
 import { PendingChangeAttempt } from "./sync-status";
 import { useConnection, useOfflineIdentity, useOfflineSession } from "./use-offline-session";
 
-export function signOutPath(returnTo: string): string {
-  return `/sign-out?returnTo=${encodeURIComponent(returnTo)}`;
+async function pendingForIdentity({
+  grant,
+  userId,
+}: OfflineBrowserIdentity): Promise<readonly OfflinePendingChange[]> {
+  if (!userId || readOfflineIdentity().grant !== grant) return [];
+  const replica = await readOfflineReplica(userId);
+  return replica && replica.grant === grant ? replica.sync.pending : [];
 }
 
-function returnPath() {
-  const value = new URLSearchParams(location.search).get("returnTo");
-  if (!value) return "/app";
-  try {
-    const url = new URL(value, location.origin);
-    if (
-      url.origin === location.origin &&
-      (url.pathname === "/app" || url.pathname.startsWith("/app/"))
-    ) {
-      return `${url.pathname}${url.search}${url.hash}`;
-    }
-  } catch {
-    // A malformed return path must not prevent cancelling.
-  }
-  return "/app";
+function withExclusiveReplicaAccess<T>(change: () => Promise<T>): Promise<T> {
+  // Match the lock order used by sync when it needs to reseed the replica.
+  return withOfflineSyncLock(() => withoutOfflineEditors(change));
+}
+
+function signOutDevice(grant: string, userId?: string): void {
+  markLocalSignOut(grant);
+  if (userId) clearLastActiveStudyTarget(userId);
+  notifyReplicaChanged();
 }
 
 type SignOutMode = "clean" | "sync" | { readonly reviewedOperationIds: ReadonlySet<string> };
@@ -36,73 +42,69 @@ async function finishSignOut(
   grant: string | undefined,
   mode: SignOutMode,
 ): Promise<"online" | "local"> {
-  return withOfflineSyncLock(() =>
-    withoutOfflineEditors(async () => {
-      const identity = readOfflineIdentity();
-      if (identity.grant !== grant || identity.locked)
-        throw new Error("The User changed. Try again from the current session.");
-      if (!navigator.onLine && !identity.userId) throw new Error("Reconnect to complete sign-out.");
-      if (grant && identity.userId) {
-        const result = await clearOfflineCollection(
-          grant,
-          typeof mode === "object" ? mode : "verified",
-        );
-        switch (result) {
-          case "cleared":
-            break;
-          case "sealed":
-            throw new Error(
-              "This device has sealed Pending Changes. Cancel and sign in as the same User to recover them first.",
-            );
-          case "pending":
-            throw new Error(
-              mode === "sync"
-                ? "Sync did not verify all Pending Changes. Sign-out was cancelled and remaining changes are still on this device."
-                : "Review the latest Pending Changes before discarding work on this device.",
-            );
-          case "access-changed":
-            throw new Error("The User changed. Try again from the current session.");
-          default: {
-            const exhaustive: never = result;
-            throw new Error(`Unhandled device cleanup outcome: ${exhaustive}`);
-          }
+  return withExclusiveReplicaAccess(async () => {
+    const identity = readOfflineIdentity();
+    if (identity.grant !== grant || identity.locked)
+      throw new Error("The User changed. Try again from the current session.");
+    if (!navigator.onLine && !identity.userId) throw new Error("Reconnect to complete sign-out.");
+    if (grant && identity.userId) {
+      const result = await clearOfflineCollection(
+        grant,
+        typeof mode === "object" ? mode : "verified",
+      );
+      switch (result) {
+        case "cleared":
+          break;
+        case "sealed":
+          throw new Error(
+            "This device has sealed Pending Changes. Cancel and sign in as the same User to recover them first.",
+          );
+        case "pending":
+          throw new Error(
+            mode === "sync"
+              ? "Sync did not verify all Pending Changes. Sign-out was cancelled and remaining changes are still on this device."
+              : "Review the latest Pending Changes before discarding work on this device.",
+          );
+        case "access-changed":
+          throw new Error("The User changed. Try again from the current session.");
+        default: {
+          const exhaustive: never = result;
+          throw new Error(`Unhandled device cleanup outcome: ${exhaustive}`);
         }
       }
-      const ended =
-        navigator.onLine &&
-        (await fetch("/api/auth/sign-out", {
-          method: "POST",
-          headers: { "content-type": "application/json", [OFFLINE_SIGN_OUT_GUARD]: grant ?? "" },
-          cache: "no-store",
-          redirect: "error",
-          signal: AbortSignal.timeout(10_000),
-          body: "{}",
-        }).then(
-          (response) => response.ok,
-          () => false,
-        ));
-      if (ended) {
-        if (identity.userId && readOfflineIdentity().grant === grant)
-          clearLastActiveStudyTarget(identity.userId);
-        notifyReplicaChanged();
-        location.replace(typeof mode === "object" ? "/sign-in?device=discarded" : "/sign-in");
-        return "online";
-      }
-      if (!grant || !identity.userId)
-        throw new Error("Could not complete sign-out. Reconnect and try again.");
-      markLocalSignOut(grant);
-      clearLastActiveStudyTarget(identity.userId);
+    }
+    const ended =
+      navigator.onLine &&
+      (await fetch("/api/auth/sign-out", {
+        method: "POST",
+        headers: { "content-type": "application/json", [OFFLINE_SIGN_OUT_GUARD]: grant ?? "" },
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+        body: "{}",
+      }).then(
+        (response) => response.ok,
+        () => false,
+      ));
+    if (ended) {
+      if (identity.userId && readOfflineIdentity().grant === grant)
+        clearLastActiveStudyTarget(identity.userId);
       notifyReplicaChanged();
-      return "local";
-    }),
-  );
+      location.replace(typeof mode === "object" ? "/sign-in?device=discarded" : "/sign-in");
+      return "online";
+    }
+    if (!grant || !identity.userId)
+      throw new Error("Could not complete sign-out. Reconnect and try again.");
+    signOutDevice(grant, identity.userId);
+    return "local";
+  });
 }
 
 export function SignOutScreen() {
   const identity = useOfflineIdentity();
   const online = useConnection();
-  const session = useOfflineSession(identity, undefined, false);
-  const captured = useRef<{ grant?: string }>(undefined);
+  const session = useOfflineSession(identity, { resume: false });
+  const captured = useRef<OfflineBrowserIdentity>(undefined);
   const [pending, setPending] = useState<readonly OfflinePendingChange[]>();
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState<string>();
@@ -111,12 +113,11 @@ export function SignOutScreen() {
 
   useEffect(() => {
     if (!identity || identity.locked || identity.signedOut || captured.current) return;
-    const { grant, userId } = identity;
-    captured.current = { grant };
+    const { grant } = identity;
+    captured.current = identity;
     void (async () => {
       try {
-        const replica = userId ? await readOfflineReplica(userId) : null;
-        const changes = replica?.grant === grant ? (replica?.sync.pending ?? []) : [];
+        const changes = await pendingForIdentity(identity);
         setPending(changes);
         if (!changes.length) {
           setBusy(true);
@@ -124,10 +125,7 @@ export function SignOutScreen() {
         }
       } catch (failure) {
         setError(failure instanceof Error ? failure.message : "Could not complete sign-out.");
-        if (userId && readOfflineIdentity().grant === grant) {
-          const replica = await readOfflineReplica(userId).catch(() => null);
-          if (replica && replica.grant === grant) setPending(replica.sync.pending);
-        }
+        setPending(await pendingForIdentity(identity).catch(() => undefined));
       } finally {
         setBusy(false);
       }
@@ -171,16 +169,14 @@ export function SignOutScreen() {
           : null;
 
   async function submit(mode: "sync" | "discard") {
-    const grant = captured.current?.grant;
+    const owner = captured.current;
+    const grant = owner?.grant;
     if (!grant || changedUser || (mode === "discard" && !confirmed)) return;
     if (readOfflineIdentity().grant !== grant) return;
     setBusy(true);
     setError(undefined);
     try {
-      if (
-        mode === "sync" &&
-        !(await syncOfflineCollection(identity?.userId, { afterCurrent: true }))
-      ) {
+      if (mode === "sync" && !(await syncOfflineCollection(owner.userId, { afterCurrent: true }))) {
         throw new Error(
           "Sync did not finish. Sign-out was cancelled and unverified changes remain on this device.",
         );
@@ -194,11 +190,8 @@ export function SignOutScreen() {
       if (mode === "discard" && outcome === "local") setDiscarded(true);
     } catch (failure) {
       if (mode === "discard") setConfirmed(false);
-      if (identity?.userId && readOfflineIdentity().grant === grant) {
-        const replica = await readOfflineReplica(identity.userId).catch(() => null);
-        if (replica?.grant === grant && replica.sync.pending.length)
-          setPending(replica.sync.pending);
-      }
+      const changes = await pendingForIdentity(owner).catch(() => undefined);
+      if (changes?.length) setPending(changes);
       setError(failure instanceof Error ? failure.message : "Could not complete sign-out.");
     } finally {
       setBusy(false);
@@ -230,7 +223,7 @@ export function SignOutScreen() {
           </ul>
           <Button
             type="button"
-            disabled={busy || Boolean(syncUnavailable)}
+            disabled={busy || !permitsOfflineSync(online, session)}
             onClick={() => void submit("sync")}
           >
             Sync Pending Changes &amp; sign out
@@ -260,7 +253,7 @@ export function SignOutScreen() {
           type="button"
           variant="outline"
           disabled={busy}
-          onClick={() => location.replace(returnPath())}
+          onClick={() => location.replace(signOutReturnPath(new URL(location.href)))}
         >
           Cancel
         </Button>
@@ -281,20 +274,14 @@ export function OfflineAccessLocked({ grant }: { readonly grant?: string }) {
     if (!grant || !confirmed) return;
     setBusy(true);
     try {
-      await withOfflineSyncLock(() =>
-        withoutOfflineEditors(async () => {
-          const identity = readOfflineIdentity();
-          if (identity.grant !== grant || !identity.locked) throw new Error("User changed.");
-          if ((await clearOfflineCollection(grant, "locked")) !== "cleared")
-            throw new Error("User changed.");
-          markLocalSignOut(grant);
-          if (identity.userId) clearLastActiveStudyTarget(identity.userId);
-          notifyReplicaChanged();
-          location.replace(
-            navigator.onLine ? "/sign-in?device=cleared" : "/sign-out?device=cleared",
-          );
-        }),
-      );
+      await withExclusiveReplicaAccess(async () => {
+        const identity = readOfflineIdentity();
+        if (identity.grant !== grant || !identity.locked) throw new Error("User changed.");
+        if ((await clearOfflineCollection(grant, "locked")) !== "cleared")
+          throw new Error("User changed.");
+        signOutDevice(grant, identity.userId);
+        location.replace(navigator.onLine ? "/sign-in?device=cleared" : "/sign-out?device=cleared");
+      });
     } catch {
       setError(true);
     } finally {

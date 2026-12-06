@@ -16,7 +16,8 @@ import { useCallback, useMemo } from "react";
 import { renderAppRouterLink } from "../components/app-navigation";
 import { CollectionProvider, useCollection } from "../components/collection-context";
 import { getHttpErrorStatus } from "../lib/http-error";
-import { OfflineAccessLocked, signOutPath } from "../offline/sign-out";
+import { signOutPath } from "../offline/navigation";
+import { OfflineAccessLocked } from "../offline/sign-out";
 import { OfflineUrgentBanner, SessionExpiryNotice } from "../offline/sync-status";
 import { OfflineReplicaContext, useOfflineReplica } from "../offline/use-offline-replica";
 import {
@@ -79,7 +80,7 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
   });
   const navigate = useNavigate();
   const identity = useOfflineIdentity();
-  const offlineSession = useOfflineSession(identity, session.user.id);
+  const offlineSession = useOfflineSession(identity, { expectedUserId: session.user.id });
   const loadedReplica = useOfflineReplica(session.user.id);
   const replica = loadedReplica?.grant === identity?.grant ? loadedReplica : null;
   const expired = offlineSession === "expired" && Boolean(replica);

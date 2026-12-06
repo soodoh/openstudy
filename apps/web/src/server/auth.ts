@@ -48,6 +48,7 @@ import { createSmtpMailSender, type MailSender } from "./smtp";
 
 export const SESSION_ABSOLUTE_EXPIRY_SECONDS = 60 * 60 * 24 * 7; // 7 days
 export const OIDC_PROVIDER_ID = "oidc";
+const AUTH_BASE_PATH = "/api/auth";
 
 const JSON_NO_STORE_HEADERS = {
   "content-type": "application/json; charset=utf-8",
@@ -460,7 +461,7 @@ export function createAuthService(
 
   const auth = betterAuth({
     baseURL: config.origin,
-    basePath: "/api/auth",
+    basePath: AUTH_BASE_PATH,
     secret: config.secrets.getBetterAuthSecret(),
     trustedOrigins: [config.origin],
     disabledPaths: DISABLED_BETTER_AUTH_PATHS,
@@ -805,7 +806,7 @@ export function createAuthService(
     },
 
     async handleAuthRequest(request: Request): Promise<Response> {
-      const path = new URL(request.url).pathname.slice("/api/auth".length);
+      const path = new URL(request.url).pathname.slice(AUTH_BASE_PATH.length);
       const cookies = request.headers.get("cookie") ?? "";
       const expectedGrant = request.headers.get(OFFLINE_SIGN_OUT_GUARD);
       if (

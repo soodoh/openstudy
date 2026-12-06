@@ -17,7 +17,12 @@ import {
 } from "@openstudy/domain";
 import { createOperationId } from "../lib/operation-id";
 import { withoutOfflineEditors } from "./editor-lock";
-import { offlineGrantUserId, readOfflineGrant, readOfflineIdentity } from "./identity";
+import {
+  type OfflineGrantOwner,
+  offlineGrantUserId,
+  readOfflineGrant,
+  readOfflineIdentity,
+} from "./identity";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
 import {
@@ -531,7 +536,10 @@ export async function resolveOfflineChange(
 
 // Called only with an active session confirmed by the Instance. A new grant for
 // the same User can recover sealed work; a different User never opens this slot.
-export async function recoverOfflineCollection(userId: string, grant: string): Promise<boolean> {
+export async function recoverOfflineCollection({
+  grant,
+  userId,
+}: OfflineGrantOwner): Promise<boolean> {
   const recovered = await accessReplica(
     "readwrite",
     (store, current) => {

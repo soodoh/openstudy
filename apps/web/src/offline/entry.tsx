@@ -14,14 +14,15 @@ import { createRoot } from "react-dom/client";
 import { createOfflineBrowser } from "./browse";
 import { OfflineCollectionBusyError } from "./editor-lock";
 import { readOfflineIdentity } from "./identity";
+import { offlineShellPath, requestsOfflineShell, signOutPath } from "./navigation";
 import { OfflineNoteChangeEditor, type OfflineNoteSelection } from "./note-change-editor";
 import {
   displayOfflineSnapshot,
   type OfflineReplicaView,
   removeOfflineCollection,
 } from "./replica";
-import type { OfflineSessionStatus } from "./session";
-import { OfflineAccessLocked, SignOutScreen, signOutPath } from "./sign-out";
+import { type OfflineSessionStatus, permitsOfflineSync } from "./session";
+import { OfflineAccessLocked, SignOutScreen } from "./sign-out";
 import {
   OfflineSyncLedger,
   OfflineSyncSummary,
@@ -301,9 +302,10 @@ function OfflineRoutes({
 
   // Storage failure leaves the editor in memory. Keep that document alive when
   // following app links until the User saves or dismisses the unsaved edit.
-  function follow(event: MouseEvent<HTMLAnchorElement>) {
+  function followOfflineLink(event: MouseEvent<HTMLAnchorElement>) {
+    const forced = session === "expired" || requestsOfflineShell(new URL(location.href));
     if (
-      (!unsaved && session !== "expired" && !new URLSearchParams(location.search).has("offline")) ||
+      (!unsaved && !forced) ||
       event.button !== 0 ||
       event.ctrlKey ||
       event.metaKey ||
@@ -312,10 +314,9 @@ function OfflineRoutes({
     )
       return;
     event.preventDefault();
-    const url = new URL(event.currentTarget.href);
-    if (session === "expired" || new URLSearchParams(location.search).has("offline"))
-      url.searchParams.set("offline", "1");
-    if (url.href !== window.location.href) window.history.pushState(null, "", url);
+    const { href } = event.currentTarget;
+    const next = new URL(forced ? offlineShellPath(href) : href, location.origin);
+    if (next.href !== location.href) window.history.pushState(null, "", next);
     setNavigation(readOfflineLocation(true));
   }
 
@@ -339,30 +340,38 @@ function OfflineRoutes({
         {replica.writesAllowed ? "Offline Collection" : "Offline · Read-only copy"}
       </p>
       <nav aria-label="Offline navigation" className="flex gap-4 [&_a]:underline">
-        <a href="/app" onClick={follow}>
+        <a href="/app" onClick={followOfflineLink}>
           Decks
         </a>
-        <a href="/app/browser" onClick={follow}>
+        <a href="/app/browser" onClick={followOfflineLink}>
           Browser
         </a>
-        <a href="/app/sync" onClick={follow} aria-label={syncHubLabel(count, hasConflicts)}>
+        <a
+          href="/app/sync"
+          onClick={followOfflineLink}
+          aria-label={syncHubLabel(count, hasConflicts)}
+        >
           Sync Hub{count ? ` (${count}${hasConflicts ? "!" : ""})` : ""}
         </a>
         {session === "expired" ? <span>Session expired</span> : null}
-        {!unsaved ? <a href={signOutPath(`${path || "/app"}?offline=1`)}>Sign out</a> : null}
+        {!unsaved ? <a href={signOutPath(offlineShellPath(path || "/app"))}>Sign out</a> : null}
       </nav>
       {session === "expired" && (isDecks || deckId) ? <SessionExpiryNotice /> : null}
       {path !== "/app/sync" ? <OfflineSyncSummary replica={replica} /> : null}
       {unsaved ? (
         <OfflineUrgentBanner unsaved={unsaved.message}>
-          <a className="underline" href={`${unsaved.path}#unsaved-note-change`} onClick={follow}>
+          <a
+            className="underline"
+            href={`${unsaved.path}#unsaved-note-change`}
+            onClick={followOfflineLink}
+          >
             Return to unsaved edit
           </a>
         </OfflineUrgentBanner>
       ) : null}
       {hasConflicts && (isDecks || deckId) ? (
         <OfflineUrgentBanner>
-          <a className="underline" href="/app/sync" onClick={follow}>
+          <a className="underline" href="/app/sync" onClick={followOfflineLink}>
             Open Sync Hub
           </a>
         </OfflineUrgentBanner>
@@ -370,7 +379,7 @@ function OfflineRoutes({
       {isDecks ? (
         <>
           <OfflineHeading title="Decks" />
-          <DeckLinks nodes={browser.deckTree} follow={follow} />
+          <DeckLinks nodes={browser.deckTree} follow={followOfflineLink} />
         </>
       ) : path === "/app/sync" ? (
         <>
@@ -394,7 +403,7 @@ function OfflineRoutes({
           ) : (
             <p>Ready offline. Reconnect to use online Collection features.</p>
           )}
-          <OfflineSyncLedger replica={replica} online={connected && session === "active"} />
+          <OfflineSyncLedger replica={replica} online={permitsOfflineSync(connected, session)} />
           <button
             className="underline"
             type="button"

@@ -1,6 +1,7 @@
 import { Button } from "@openstudy/ui";
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
+import { offlineDecksPath } from "../offline/navigation";
 import { notifyReplicaChanged } from "../offline/replica";
 import { OfflineAccessLocked } from "../offline/sign-out";
 import { useLocalGrant, useOfflineIdentity } from "../offline/use-offline-session";
@@ -159,7 +160,7 @@ function SignInPage() {
       ) : null}
 
       {hasOfflineCollection && !offlineIdentity?.signedOut && !offlineIdentity?.locked ? (
-        <a href="/app?offline" className="text-sm underline">
+        <a href={offlineDecksPath} className="text-sm underline">
           Continue with the offline Collection
         </a>
       ) : null}

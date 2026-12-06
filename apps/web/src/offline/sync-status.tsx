@@ -5,6 +5,7 @@ import {
   type SupportedPendingNoteChange,
 } from "@openstudy/domain";
 import { type ReactNode, useId, useRef, useState } from "react";
+import { offlineDecksPath } from "./navigation";
 import { type OfflineReplicaView, type OfflineResolution, resolveOfflineChange } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 import {
@@ -41,7 +42,7 @@ export function SessionExpiryNotice() {
         Sign in as the same User
       </a>
       {" · "}
-      <a href="/app?offline=1" className="underline">
+      <a href={offlineDecksPath} className="underline">
         Open offline Decks
       </a>
     </div>

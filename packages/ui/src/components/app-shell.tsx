@@ -71,7 +71,6 @@ export interface AppShellProps {
   readonly distractionFree?: boolean;
   readonly onAddNote?: () => void;
   readonly onSignOut?: () => void;
-  readonly signingOut?: boolean;
   readonly userSessionExpired?: boolean;
   readonly syncCount?: number;
   readonly syncHasConflicts?: boolean;
@@ -191,7 +190,6 @@ function AppShellInner({
   distractionFree = false,
   onAddNote,
   onSignOut,
-  signingOut = false,
   userSessionExpired = false,
   syncCount = 0,
   syncHasConflicts = false,
@@ -541,14 +539,13 @@ function AppShellInner({
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={signingOut}
                     onClick={() => {
                       setUserMenuOpen(false);
                       onSignOut?.();
                     }}
-                    className="flex min-h-9 w-full items-center rounded-md px-2.5 py-1.5 text-left text-sm text-destructive-text hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                    className="flex min-h-9 w-full items-center rounded-md px-2.5 py-1.5 text-left text-sm text-destructive-text hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    {signingOut ? "Signing out…" : "Sign out"}
+                    Sign out
                   </button>
                 </div>
               </div>

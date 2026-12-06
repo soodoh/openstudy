@@ -207,7 +207,7 @@ async function sync(grant: string, expectedUserId?: string): Promise<boolean> {
   const initial = await readOfflineReplica(expectedUserId);
   if (!initial || initial.grant !== grant) return false;
   const userId = initial.snapshot.collection.userId;
-  if ((await checkOfflineSession(grant, userId)) !== "active") return false;
+  if ((await checkOfflineSession({ grant, userId })) !== "active") return false;
   const exchanged = !initial.sync.needsReseed && (await exchange(initial, userId));
   const stale = await readOfflineReplica(userId);
   if (stale?.generation !== initial.generation) return false;
