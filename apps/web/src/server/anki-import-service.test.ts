@@ -35,7 +35,9 @@ import {
   type OpenStudyDatabase,
   openDatabase,
   previewDeckPresetReschedule,
+  pullCollectionChanges,
   queryCalendarHeatmap,
+  readCollectionSnapshot,
   resolveStatsScope,
   storeMediaAsset,
   user,
@@ -2629,7 +2631,21 @@ test("retains detached lifetime Reviews without duplicating overlapping replacem
         NOW,
       ),
     );
+  const checkpoint = (userId: string) => {
+    const { collectionId } = ensureUserCollectionSeeded(database, userId);
+    const snapshot = readCollectionSnapshot(database, {
+      collectionId,
+      userId,
+      instanceOrigin: "https://openstudy.test",
+    });
+    if (!snapshot) throw new Error("Expected Collection snapshot");
+    return snapshot.cursor;
+  };
+  const before = checkpoint("alice");
+  const other = checkpoint("bob");
   const replacement = await stageReplacement();
+  expect(confirmCollectionAnkiImport(database, "alice", replacement.sessionId, NOW).ok).toBe(false);
+  expect(checkpoint("alice")).toEqual(before);
   expect(replacement.report.entries).toContainEqual(
     expect.objectContaining({
       entity: "Review",
@@ -2638,6 +2654,15 @@ test("retains detached lifetime Reviews without duplicating overlapping replacem
     }),
   );
   success(confirmCollectionAnkiImport(database, "alice", replacement.sessionId, NOW, true));
+  const replaced = checkpoint("alice");
+  expect(replaced.syncEpoch).toEqual(expect.any(String));
+  expect(replaced.syncEpoch).not.toBe(before.syncEpoch);
+  expect(
+    pullCollectionChanges(database, "alice", { ...before, revision: replaced.revision }),
+  ).toEqual({
+    kind: "reseed-required",
+  });
+  expect(checkpoint("bob")).toEqual(other);
   const after = loadCollectionStudySnapshot(database, collectionId, NOW)?.todayReviews ?? [];
   expect(after).toHaveLength(4);
   expect(after).toEqual(
@@ -3041,6 +3066,13 @@ test("a failed or stale replacement preserves all live study data and Media Asse
   success(createCollectionDeck(database, "alice", { name: "Updated after staging" }));
   const before = success(getUserCollectionOverview(database, "alice", NOW));
   const snapshot = loadCollectionStudySnapshot(database, collectionId, NOW);
+  const offlineCheckpoint = () =>
+    readCollectionSnapshot(database, {
+      collectionId,
+      userId: "alice",
+      instanceOrigin: "https://openstudy.test",
+    })?.cursor;
+  const checkpointBefore = offlineCheckpoint();
   const note = getNoteDetailById(database, collectionId, originalNoteId);
   const liveFiles = [localAsset.id];
   const confirm = (sessionId: string) =>
@@ -3048,6 +3080,7 @@ test("a failed or stale replacement preserves all live study data and Media Asse
   function expectNoMutation() {
     expect(success(getUserCollectionOverview(database, "alice", NOW))).toEqual(before);
     expect(loadCollectionStudySnapshot(database, collectionId, NOW)).toEqual(snapshot);
+    expect(offlineCheckpoint()).toEqual(checkpointBefore);
     expect(getNoteDetailById(database, collectionId, originalNoteId)).toEqual(note);
     expect(listMediaAssets(database, collectionId)).toEqual([localAsset]);
     expect(mediaFiles(mediaDir)).toEqual(liveFiles);

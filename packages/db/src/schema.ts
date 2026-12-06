@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 15;
+export const SUPPORTED_SCHEMA_VERSION = 16;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -158,6 +158,23 @@ export const collections = sqliteTable(
     check("collections_revision_non_negative", sql`${table.revision} >= 0`),
   ],
 );
+
+export const instanceSyncHistory = sqliteTable(
+  "instance_sync_history",
+  {
+    id: integer("id").primaryKey(),
+    marker: text("marker").notNull(),
+  },
+  (table) => [check("instance_sync_history_singleton", sql`${table.id} = 1`)],
+);
+
+// Only Collections that have been replaced need a non-default generation.
+export const collectionSyncGenerations = sqliteTable("collection_sync_generations", {
+  collectionId: text("collection_id")
+    .primaryKey()
+    .references(() => collections.id, { onDelete: "cascade" }),
+  generation: text("generation").notNull(),
+});
 
 export const deckPresets = sqliteTable(
   "deck_presets",
@@ -763,6 +780,8 @@ export const ankiReviewProvenance = sqliteTable(
 
 export const schema = {
   instanceMetadata,
+  instanceSyncHistory,
+  collectionSyncGenerations,
   user,
   session,
   account,

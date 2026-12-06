@@ -19,7 +19,7 @@ export interface CollectionSnapshot {
   readonly cursor: {
     readonly collectionId: string;
     readonly revision: number;
-    /** Absent on replicas downloaded before incremental pulls shipped. */
+    /** Opaque history identity; optional only for older browser replicas. */
     readonly syncEpoch?: string;
   };
   readonly collection: Collection;

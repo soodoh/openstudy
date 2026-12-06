@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { hydrateNoteTypesForCollection } from "./collection-queries";
 import { loadCollectionTagNamesByNoteId } from "./note-tag-queries";
+import { readSyncEpoch } from "./replica-epoch";
 import {
   mapCardRow,
   mapCollectionRow,
@@ -47,7 +48,11 @@ export function readCollectionSnapshot(
     return {
       version: COLLECTION_SNAPSHOT_VERSION,
       instanceOrigin,
-      cursor: { collectionId, revision: row.revision },
+      cursor: {
+        collectionId,
+        revision: row.revision,
+        syncEpoch: readSyncEpoch(connection, collectionId),
+      },
       collection: mapCollectionRow(row),
       decks: db
         .select()

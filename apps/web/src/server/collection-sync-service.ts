@@ -6,9 +6,9 @@ import {
 import {
   type CollectionCursor,
   type CollectionPull,
-  DOMAIN_COMMAND_SCHEMA_VERSION,
   isSupportedPendingNoteChange,
   isValidEntityId,
+  offlineCommandEnvelope,
 } from "@openstudy/domain";
 import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
 import { mapCommandFailure } from "./route-helpers";
@@ -24,7 +24,6 @@ export function getUserCollectionChanges(
   database: OpenStudyDatabase,
   userId: string,
   cursor: CollectionCursor,
-  syncEpoch: string,
 ): CollectionQueryResult<CollectionPull> {
   if (
     !isValidEntityId(cursor.collectionId) ||
@@ -36,7 +35,6 @@ export function getUserCollectionChanges(
   const access = resolveUserCollectionId(database, userId);
   if (!access.ok) return access;
   if (cursor.collectionId !== access.collectionId) return forbidden;
-  if (cursor.syncEpoch !== syncEpoch) return { ok: true, data: { kind: "reseed-required" } };
   const data = pullCollectionChanges(database, userId, cursor);
   return data ? { ok: true, data } : forbidden;
 }
@@ -45,7 +43,6 @@ export function applyUserOfflineNoteEdit(
   database: OpenStudyDatabase,
   userId: string,
   input: unknown,
-  syncEpoch: string,
 ): CollectionMutationResult<null> {
   if (!isSupportedPendingNoteChange(input)) {
     return {
@@ -58,25 +55,10 @@ export function applyUserOfflineNoteEdit(
   const access = resolveMutationCollectionId(database, userId);
   if (!access.ok) return access;
   if (input.collectionId !== access.collectionId) return { ...forbidden, code: "FORBIDDEN" };
-  if (input.syncEpoch !== syncEpoch) {
-    return {
-      ok: false,
-      status: 409,
-      code: "STALE_BASE_REVISION",
-      error: "The offline Collection checkpoint is no longer valid.",
-    };
-  }
-  const result = executeCollectionCommand(
-    database,
-    {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: input.operationId,
-      collectionId: access.collectionId,
-      baseRevision: input.baseRevision,
-      command: input.command,
-    },
-    { actorUserId: userId },
-  );
+  const result = executeCollectionCommand(database, offlineCommandEnvelope(input), {
+    actorUserId: userId,
+    offlineSyncEpoch: input.syncEpoch,
+  });
   return result.ok
     ? { ok: true, status: 200, receipt: result.receipt, data: null }
     : mapCommandFailure(result);

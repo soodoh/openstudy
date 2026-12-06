@@ -22,12 +22,15 @@ import {
 } from "./commands/shared";
 import { studyCommandHandlers } from "./commands/study";
 import { trashCommandHandlers } from "./commands/trash";
+import { readSyncEpoch } from "./replica-epoch";
 import { collections, commandReceipts } from "./schema";
 
 export interface ExecuteCommandOptions {
   /** When set, verifies that envelope.collectionId is owned by this authenticated User. */
   readonly actorUserId?: string;
   readonly now?: number;
+  /** Private sync only: prevent uploads crossing a change of history, even during a race. */
+  readonly offlineSyncEpoch?: string;
   /** Staged Anki imports only: do not synthesize Sibling Cards absent from the archive. */
   readonly importNoteCardsOnly?: boolean;
 }
@@ -71,6 +74,35 @@ function hashCommandPayload(envelope: DomainCommandEnvelope): string {
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
 
+/** Checks the exact payload, without authorizing or executing a write. Caller pins Collection scope. */
+export function lookupCollectionCommandReceipt(
+  connection: OpenStudyDatabase,
+  envelope: DomainCommandEnvelope,
+  currentRevision: number,
+): DomainCommandResult | null {
+  const existing = connection.db
+    .select()
+    .from(commandReceipts)
+    .where(
+      and(
+        eq(commandReceipts.collectionId, envelope.collectionId),
+        eq(commandReceipts.operationId, envelope.operationId),
+      ),
+    )
+    .get();
+  if (!existing) return null;
+  if (existing.payloadHash !== hashCommandPayload(envelope)) {
+    return {
+      ok: false,
+      code: "IDEMPOTENCY_CONFLICT",
+      message: `Operation ID "${envelope.operationId}" was already used with a different command payload.`,
+      currentRevision,
+    };
+  }
+  const receipt = JSON.parse(existing.resultJson) as DomainCommandReceipt;
+  return { ok: true, receipt: { ...receipt, replayed: true } };
+}
+
 function applyCommand(ctx: CommandExecutionContext, command: DomainCommand): string[] {
   const handler = COMMAND_HANDLERS[command.type] as (
     context: CommandExecutionContext,
@@ -103,7 +135,6 @@ export function executeCollectionCommand(
     };
   }
 
-  const payloadHash = hashCommandPayload(envelope);
   const now = options?.now ?? Date.now();
   const baseRevision = envelope.baseRevision ?? null;
 
@@ -134,37 +165,20 @@ export function executeCollectionCommand(
       };
     }
 
-    // 1. Check receipt ledger BEFORE baseRevision so legitimate retries after commit replay cleanly
-    const existingReceipt = connection.db
-      .select()
-      .from(commandReceipts)
-      .where(
-        and(
-          eq(commandReceipts.collectionId, col.id),
-          eq(commandReceipts.operationId, envelope.operationId),
-        ),
-      )
-      .get();
-
-    if (existingReceipt) {
-      if (existingReceipt.payloadHash !== payloadHash) {
-        return {
-          ok: false,
-          code: "IDEMPOTENCY_CONFLICT",
-          message: `Operation ID "${envelope.operationId}" was already used with a different command payload.`,
-          currentRevision: col.revision,
-        };
-      }
-
-      const saved = JSON.parse(existingReceipt.resultJson) as DomainCommandReceipt;
+    if (
+      options?.offlineSyncEpoch !== undefined &&
+      options.offlineSyncEpoch !== readSyncEpoch(connection, col.id)
+    ) {
       return {
-        ok: true,
-        receipt: {
-          ...saved,
-          replayed: true,
-        },
+        ok: false,
+        code: "STALE_BASE_REVISION",
+        message: "The offline Collection checkpoint is no longer valid.",
       };
     }
+
+    // 1. Check receipt ledger BEFORE baseRevision so legitimate retries after commit replay cleanly.
+    const existing = lookupCollectionCommandReceipt(connection, envelope, col.revision);
+    if (existing) return existing;
 
     // 2. Check optional optimistic baseRevision
     // Offline changes check field/Tag/Note preconditions in their handler instead.
@@ -226,7 +240,7 @@ export function executeCollectionCommand(
         commandSchemaVersion: envelope.schemaVersion,
         baseRevision,
         resultingRevision,
-        payloadHash,
+        payloadHash: hashCommandPayload(envelope),
         resultJson: JSON.stringify(receipt),
         replicaChangesJson:
           replicaChanges && !options?.importNoteCardsOnly ? JSON.stringify(replicaChanges) : null,

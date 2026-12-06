@@ -2,6 +2,7 @@ import type { CollectionCursor, CollectionPull, ReplicaRows } from "@openstudy/d
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { loadCollectionTagNamesByNoteId } from "./note-tag-queries";
+import { readSyncEpoch } from "./replica-epoch";
 import { mapCardRow, mapNoteRow, parseJsonSafe } from "./row-mappers";
 import { cards, collections, commandReceipts, notes, tags } from "./schema";
 
@@ -142,6 +143,7 @@ export function pullCollectionChanges(
       .where(and(eq(collections.id, collectionId), eq(collections.userId, userId)))
       .get();
     if (!collection) return null;
+    if (from.syncEpoch !== readSyncEpoch(connection, collectionId)) return reseed;
     const history = readReplicaHistory(connection, collectionId, revision, collection.revision);
     if (!history) return reseed;
     const { noteIds: noteKeys, cardIds: cardKeys, tagIds: tagKeys } = history.touched;

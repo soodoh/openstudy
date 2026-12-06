@@ -3,6 +3,7 @@ import type {
   Collection,
   CollectionCursor,
   CollectionPull,
+  CollectionReseed,
   CollectionSnapshot,
   DomainCommandEnvelope,
   DomainCommandResult,
@@ -145,6 +146,7 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
   cancelAnkiImport(userId: string, sessionId: string): CollectionQueryResult<null>;
   getUserCollection(userId: string): Collection | null;
   getCollectionSnapshot(userId: string): CollectionQueryResult<CollectionSnapshot>;
+  reseedCollection(userId: string, input: unknown): CollectionQueryResult<CollectionReseed>;
   getCollectionChanges(
     userId: string,
     cursor: CollectionCursor,
@@ -416,6 +418,7 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   cancelAnkiImport: () => NOT_READY_QUERY,
   getUserCollection: () => null,
   getCollectionSnapshot: () => NOT_READY_QUERY,
+  reseedCollection: () => NOT_READY_QUERY,
   getCollectionChanges: () => NOT_READY_QUERY,
   allowsOfflineNoteEdits: () => false,
   applyOfflineNoteEdit: () => ({ ...NOT_READY_QUERY, code: "INVARIANT_VIOLATION" }),

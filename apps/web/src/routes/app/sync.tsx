@@ -107,10 +107,10 @@ function SyncHub() {
             {replica ? (
               <Button
                 type="button"
-                disabled={syncing || Boolean(replica.sync.needsReseed)}
+                disabled={syncing || busy !== null}
                 onClick={() => void syncNow()}
               >
-                Sync now
+                {replica.sync.needsReseed ? "Refresh offline Collection" : "Sync now"}
               </Button>
             ) : null}
             {!ready && !replica?.sync.pending.length ? (

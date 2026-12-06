@@ -2,10 +2,13 @@ import {
   COLLECTION_SNAPSHOT_VERSION,
   type CollectionCursor,
   type CollectionPull,
+  type CollectionReseed,
   type CollectionSnapshot,
   canonicalizeTagKey,
   type DomainCommandReceipt,
+  isValidEntityId,
   isValidOfflineNoteChangePayload,
+  MAX_PENDING_CHANGES,
   OFFLINE_NOTE_CHANGE_VERSION,
   OFFLINE_NOTE_EDIT_HEADER,
   type OfflineNoteChange,
@@ -28,6 +31,7 @@ import {
   projectPendingNote,
   readSyncLedger,
   recordVerified,
+  revalidateReseed,
 } from "./sync-ledger";
 
 const databaseName = "openstudy-offline";
@@ -35,7 +39,6 @@ const storeName = "collection";
 const activeKey = "active";
 const snapshotKey = "snapshot";
 const syncKey = "pending-note-edit";
-const maxPendingChanges = 50;
 
 export interface OfflineReplicaCheckpoint {
   readonly generation: string;
@@ -138,7 +141,11 @@ export function hasOfflineCollection(userId: string): Promise<boolean> {
 
 function accessReadyReplica<T>(
   mode: IDBTransactionMode,
-  operate: (store: IDBObjectStore, replica: OfflineReplicaView) => T,
+  operate: (
+    store: IDBObjectStore,
+    replica: OfflineReplicaView,
+    active: Extract<Replica, { state: "ready" }>,
+  ) => T,
 ): Promise<T | null> {
   return accessReplica(mode, (store, current) => {
     if (current?.state !== "ready" || current.grant !== readOfflineGrant()) return null;
@@ -159,12 +166,16 @@ function accessReadyReplica<T>(
         }
         try {
           resolve(
-            operate(store, {
-              generation: current.generation,
-              writesAllowed: current.writesAllowed === true && Boolean(navigator.locks),
-              snapshot,
-              sync: readSyncLedger(syncRequest.result),
-            }),
+            operate(
+              store,
+              {
+                generation: current.generation,
+                writesAllowed: current.writesAllowed === true && Boolean(navigator.locks),
+                snapshot,
+                sync: readSyncLedger(syncRequest.result),
+              },
+              current,
+            ),
           );
         } catch {
           store.transaction.abort();
@@ -227,7 +238,7 @@ export async function saveOfflineNoteChange(
   const saved = await accessReadyReplica("readwrite", (store, replica) => {
     if (!matchesCheckpoint(replica, expected)) return "stale";
     const { snapshot, sync, writesAllowed } = replica;
-    if (!writesAllowed || sync.needsReseed || sync.pending.length >= maxPendingChanges)
+    if (!writesAllowed || sync.needsReseed || sync.pending.length >= MAX_PENDING_CHANGES)
       return false;
     const canonical = snapshot.notes.find(({ id }) => id === noteId);
     if (!canonical) return "stale";
@@ -340,6 +351,40 @@ export async function commitOfflinePull(
   });
   if (committed === "applied" || committed === "reseed-required") notifyReplicaChanged();
   return committed === "applied" || committed === "unchanged";
+}
+
+/** The new snapshot and revalidated ledger are published together, without clearing the store. */
+export async function commitOfflineReseed(
+  expected: OfflineReplicaView,
+  recovery: CollectionReseed,
+  writesAllowed: boolean,
+): Promise<boolean> {
+  const committed = await accessReadyReplica("readwrite", (store, replica, active) => {
+    const { snapshot } = recovery;
+    if (
+      !replica.sync.needsReseed ||
+      !matchesCheckpoint(replica, {
+        generation: expected.generation,
+        cursor: expected.snapshot.cursor,
+      }) ||
+      !isLocalSnapshot(snapshot, active.userId) ||
+      snapshot.collection.id !== replica.snapshot.collection.id ||
+      typeof recovery.sameInstanceHistory !== "boolean" ||
+      !Array.isArray(recovery.verified) ||
+      !Array.isArray(recovery.replayable)
+    )
+      return false;
+    const ledger = revalidateReseed(replica.sync, recovery);
+    store.put(snapshot, snapshotKey);
+    store.put(ledger, syncKey);
+    store.put(
+      { ...active, generation: crypto.randomUUID(), writesAllowed } satisfies Replica,
+      activeKey,
+    );
+    return true;
+  });
+  if (committed) notifyReplicaChanged();
+  return committed === true;
 }
 
 export async function holdOfflineChange(
@@ -460,6 +505,19 @@ export function removeOfflineCollection(): Promise<void> {
   });
 }
 
+function isLocalSnapshot(snapshot: CollectionSnapshot, userId: string): boolean {
+  return (
+    snapshot?.version === COLLECTION_SNAPSHOT_VERSION &&
+    snapshot.collection?.userId === userId &&
+    snapshot.instanceOrigin === location.origin &&
+    snapshot.cursor?.collectionId === snapshot.collection.id &&
+    snapshot.cursor.revision === snapshot.collection.revision &&
+    Number.isSafeInteger(snapshot.cursor.revision) &&
+    snapshot.cursor.revision >= 0 &&
+    isValidEntityId(snapshot.cursor.syncEpoch)
+  );
+}
+
 async function downloadSnapshot(userId: string): Promise<{
   readonly snapshot: CollectionSnapshot;
   readonly writesAllowed: boolean;
@@ -471,14 +529,7 @@ async function downloadSnapshot(userId: string): Promise<{
     });
     if (!response.ok) throw new OfflineSetupError("snapshot");
     const snapshot = (await response.json()) as CollectionSnapshot;
-    if (
-      snapshot.version !== COLLECTION_SNAPSHOT_VERSION ||
-      snapshot.collection.userId !== userId ||
-      snapshot.instanceOrigin !== location.origin ||
-      snapshot.cursor.collectionId !== snapshot.collection.id ||
-      snapshot.cursor.revision !== snapshot.collection.revision
-    )
-      throw new OfflineSetupError("snapshot");
+    if (!isLocalSnapshot(snapshot, userId)) throw new OfflineSetupError("snapshot");
     return { snapshot, writesAllowed: response.headers.get(OFFLINE_NOTE_EDIT_HEADER) === "1" };
   } catch {
     throw new OfflineSetupError("snapshot");

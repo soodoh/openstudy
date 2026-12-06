@@ -1,16 +1,25 @@
 import {
   type CollectionPull,
+  type CollectionReseed,
   type DomainCommandErrorCode,
   type DomainCommandReceipt,
   isSupportedPendingNoteChange,
+  OFFLINE_NOTE_EDIT_HEADER,
+  type SupportedPendingNoteChange,
 } from "@openstudy/domain";
+import { withoutOfflineEditors } from "./editor-lock";
 import {
   commitOfflinePull,
+  commitOfflineReseed,
   holdOfflineChange,
   type OfflineReplicaView,
   readOfflineReplica,
 } from "./replica";
-import { dependencyReceipts, type OfflinePendingChange } from "./sync-ledger";
+import {
+  dependencyReceipts,
+  type OfflinePendingChange,
+  type OfflineSyncLedger,
+} from "./sync-ledger";
 
 const syncPath = "/api/collection/sync";
 
@@ -27,6 +36,49 @@ async function pull(replica: OfflineReplicaView, receipt?: DomainCommandReceipt)
   const changes = (await response.json()) as CollectionPull | null;
   if (!changes || typeof changes !== "object") return false;
   return commitOfflinePull(replica, changes, receipt);
+}
+
+function uploadPayload(
+  ledger: OfflineSyncLedger,
+  pending: OfflinePendingChange,
+): SupportedPendingNoteChange | null {
+  const { edit } = pending;
+  if (!isSupportedPendingNoteChange(edit)) return null;
+  const requires = dependencyReceipts(ledger, pending);
+  if (!requires) return null;
+  // Verified dependency receipts determine the same immutable payload for upload and recovery.
+  return edit.version === 2
+    ? {
+        ...edit,
+        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
+      }
+    : edit;
+}
+
+function post(path: string, body: object): Promise<Response> {
+  return fetch(path, {
+    ...requestOptions(),
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+function reseed(replica: OfflineReplicaView): Promise<boolean> {
+  return withoutOfflineEditors(async () => {
+    const { collectionId, syncEpoch } = replica.snapshot.cursor;
+    const pending = replica.sync.pending.flatMap(
+      (entry) => uploadPayload(replica.sync, entry) ?? [],
+    );
+    const response = await post("/api/collection/snapshot", { collectionId, syncEpoch, pending });
+    if (!response.ok) return false;
+    const recovery = (await response.json()) as CollectionReseed;
+    return commitOfflineReseed(
+      replica,
+      recovery,
+      response.headers.get(OFFLINE_NOTE_EDIT_HEADER) === "1",
+    );
+  });
 }
 
 async function upload(
@@ -50,19 +102,9 @@ async function upload(
     await hold("This Pending Change cannot be replayed by this version of OpenStudy.");
     return true;
   }
-  const requires = dependencyReceipts(replica.sync, pending);
-  if (!requires) return true;
-  // A dependency's confirmed receipt is immutable, so the same operation always retries the same payload.
-  const command =
-    edit.version === 2
-      ? { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } }
-      : edit.command;
-  const response = await fetch(syncPath, {
-    ...requestOptions(),
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...edit, command }),
-  });
+  const payload = uploadPayload(replica.sync, pending);
+  if (!payload) return true;
+  const response = await post(syncPath, payload);
   if (!response.ok) {
     if (![400, 403, 404, 409, 422].includes(response.status)) return false;
     const { code, currentRevision } = (await response.json()) as {
@@ -91,10 +133,13 @@ async function upload(
       return pull(replica);
     }
     if (code === "STALE_BASE_REVISION") {
+      // A new boundary could have arrived between pull and upload. Recover its receipts
+      // before concluding this was a stale edit rather than an already-accepted retry.
+      if (!(await pull(replica))) return false;
       await hold(
         "The saved checkpoint is no longer valid. This Pending Change remains on this device.",
       );
-      return pull(replica);
+      return true;
     }
     await hold(
       code === "OFFLINE_DEPENDENCY_UNVERIFIED"
@@ -108,7 +153,7 @@ async function upload(
     receipt?.operationId !== edit.operationId ||
     receipt.collectionId !== edit.collectionId ||
     receipt.baseRevision !== edit.baseRevision ||
-    receipt.commandType !== command.type ||
+    receipt.commandType !== payload.command.type ||
     !Number.isSafeInteger(receipt.resultingRevision) ||
     receipt.resultingRevision <= edit.baseRevision ||
     (edit.version === 1 && receipt.resultingRevision !== edit.baseRevision + 1)
@@ -117,9 +162,7 @@ async function upload(
   return pull(replica, receipt);
 }
 
-async function sync(userId?: string): Promise<void> {
-  const initial = await readOfflineReplica(userId);
-  if (!initial || initial.sync.needsReseed || !navigator.onLine) return;
+async function exchange(initial: OfflineReplicaView, userId?: string): Promise<void> {
   // Read-only replicas also pull. Never upload through a known gap.
   if (!(await pull(initial)) || !initial.writesAllowed) return;
   const attempted = new Set<string>();
@@ -136,6 +179,18 @@ async function sync(userId?: string): Promise<void> {
     attempted.add(next.edit.operationId);
     if (!(await upload(current, next))) return;
   }
+}
+
+async function sync(userId?: string): Promise<void> {
+  const initial = await readOfflineReplica(userId);
+  if (!initial || !navigator.onLine) return;
+  if (!initial.sync.needsReseed) await exchange(initial, userId);
+  const stale = await readOfflineReplica(userId);
+  if (stale?.generation !== initial.generation || !stale.sync.needsReseed) return;
+  if (!(await reseed(stale))) return;
+  // At most one reseed per sync attempt. If the Instance changes again, leave it retryable.
+  const refreshed = await readOfflineReplica(userId);
+  if (refreshed && !refreshed.sync.needsReseed) await exchange(refreshed, userId);
 }
 
 // Serialize writes across tabs: a rejected upload must not become eligible for

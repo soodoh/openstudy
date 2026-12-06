@@ -44,7 +44,7 @@ import {
   updateCollectionNote,
   updateCollectionPreferences,
 } from "./collection-service";
-import { getUserCollectionSnapshot } from "./collection-snapshot-service";
+import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-snapshot-service";
 import { applyUserOfflineNoteEdit, getUserCollectionChanges } from "./collection-sync-service";
 import { type InstanceConfig, loadInstanceConfig } from "./config";
 import {
@@ -187,7 +187,6 @@ type RuntimeState =
       readonly authService: AuthService;
       readonly cleanupScheduler: InstanceCleanupScheduler;
       readonly offlineNoteEdits: boolean;
-      readonly syncEpoch: string;
     };
 
 export interface CreateInstanceRuntimeOptions {
@@ -266,7 +265,6 @@ export function createInstanceRuntime(
           cleanupScheduler,
           offlineNoteEdits: options?.offlineNoteEdits === true,
           // Until #86 supplies durable history identity, reject checkpoints from an earlier boot.
-          syncEpoch: crypto.randomUUID(),
         };
 
         return { config, migrationsApplied };
@@ -457,16 +455,15 @@ export function createInstanceRuntime(
 
     getCollectionSnapshot(userId) {
       if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
-      return getUserCollectionSnapshot(
-        state.database,
-        userId,
-        state.config.origin,
-        state.syncEpoch,
-      );
+      return getUserCollectionSnapshot(state.database, userId, state.config.origin);
+    },
+    reseedCollection(userId, input) {
+      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      return reseedUserCollection(state.database, userId, state.config.origin, input);
     },
     getCollectionChanges(userId, cursor) {
       if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
-      return getUserCollectionChanges(state.database, userId, cursor, state.syncEpoch);
+      return getUserCollectionChanges(state.database, userId, cursor);
     },
     allowsOfflineNoteEdits() {
       return state.status === "ready" && state.offlineNoteEdits;
@@ -480,7 +477,7 @@ export function createInstanceRuntime(
           error: "Offline Note editing is not enabled.",
         };
       }
-      return applyUserOfflineNoteEdit(state.database, userId, input, state.syncEpoch);
+      return applyUserOfflineNoteEdit(state.database, userId, input);
     },
 
     getCollectionOverview(

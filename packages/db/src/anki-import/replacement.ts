@@ -2,12 +2,26 @@ import { DEFAULT_DECK_NAME, DEFAULT_DECK_PRESET_NAME } from "@openstudy/domain";
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
 import { detachCardHistory } from "../detach-card-history";
-import { cards, deckPresets, decks, filteredDecks, notes, noteTypes, tags } from "../schema";
+import {
+  cards,
+  collectionSyncGenerations,
+  deckPresets,
+  decks,
+  filteredDecks,
+  notes,
+  noteTypes,
+  tags,
+} from "../schema";
 import { ensureUserCollectionSeeded } from "../seeding";
 
 /** Only inside the version-checked import transaction. Leave Review provenance and receipts intact. */
 export function clearReplacedStudyData(connection: OpenStudyDatabase, collectionId: string): void {
   const { db } = connection;
+  const generation = crypto.randomUUID();
+  db.insert(collectionSyncGenerations)
+    .values({ collectionId, generation })
+    .onConflictDoUpdate({ target: collectionSyncGenerations.collectionId, set: { generation } })
+    .run();
   detachCardHistory(connection, collectionId);
   // Entity provenance cascades; removing Notes and Note Types also removes the media references.
   db.delete(cards).where(eq(cards.collectionId, collectionId)).run();

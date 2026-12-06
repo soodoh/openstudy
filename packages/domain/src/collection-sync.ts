@@ -1,10 +1,16 @@
 import type { CollectionSnapshot } from "./collection-snapshot";
-import type { DomainCommand } from "./commands";
+import {
+  DOMAIN_COMMAND_SCHEMA_VERSION,
+  type DomainCommand,
+  type DomainCommandEnvelope,
+  type DomainCommandReceipt,
+} from "./commands";
 import { canonicalizeTagKey, normalizeTag } from "./hierarchy";
 import type { Card, Note, NoteFieldKind, Tag } from "./models";
 import { isValidEntityId } from "./validation/primitives";
 
 export const MAX_OFFLINE_NOTE_FIELD_LENGTH = 65_536;
+export const MAX_PENDING_CHANGES = 50;
 export const OFFLINE_NOTE_EDIT_VERSION = 1;
 export const OFFLINE_NOTE_EDIT_HEADER = "x-openstudy-offline-note-edits";
 export type NoteFieldEdit = Extract<DomainCommand, { type: "note.edit_field" }>;
@@ -188,7 +194,24 @@ export function isSupportedLegacyNoteEdit(value: unknown): value is LegacyPendin
   return isValidNoteFieldEditPayload(command.payload);
 }
 
+export function offlineCommandEnvelope(edit: SupportedPendingNoteChange): DomainCommandEnvelope {
+  return {
+    schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+    operationId: edit.operationId,
+    collectionId: edit.collectionId,
+    baseRevision: edit.baseRevision,
+    command: edit.command,
+  };
+}
+
 export type CollectionCursor = CollectionSnapshot["cursor"];
+
+export interface CollectionReseed {
+  readonly snapshot: CollectionSnapshot;
+  readonly sameInstanceHistory: boolean;
+  readonly verified: readonly DomainCommandReceipt[];
+  readonly replayable: readonly string[];
+}
 
 export interface ReplicaRows<T> {
   readonly upserts: readonly T[];

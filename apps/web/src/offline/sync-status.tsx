@@ -16,18 +16,17 @@ import {
 
 export function OfflineSyncSummary({ replica }: { readonly replica: OfflineReplicaView }) {
   const { pending, verified, needsReseed } = replica.sync;
+  const currentVerified = verified.filter(({ previousHistory }) => !previousHistory).length;
   return (
     <div className="space-y-2 text-sm">
       <p role="status">
         {pending.length ? `Saved on device · ${pending.length} not yet verified on Instance. ` : ""}
-        {verified.length ? `${verified.length} verified on Instance.` : ""}
+        {currentVerified ? `${currentVerified} verified on Instance.` : ""}
       </p>
       {needsReseed ? (
         <p role="alert">
-          The offline Collection needs a new snapshot.{" "}
-          {pending.length
-            ? "Your Pending Changes remain on this device."
-            : "Remove the offline Collection and download it again."}
+          The offline Collection needs a fresh snapshot. Close any offline Note editors, then
+          reconnect and refresh it from Sync Hub. Your Pending Changes remain on this device.
         </p>
       ) : null}
     </div>
@@ -77,7 +76,7 @@ function AttemptedChange({ edit }: { readonly edit: SupportedPendingNoteChange }
 }
 
 function hasProposedMerge({ edit, original }: OfflinePendingChange): boolean {
-  if (edit.version !== 2 || !original) return false;
+  if (!isSupportedPendingNoteChange(edit) || edit.version !== 2 || !original) return false;
   const before = original.command.payload.change;
   const after = edit.command.payload.change;
   return before.kind === "field" && after.kind === "field" && before.value !== after.value;
@@ -129,7 +128,9 @@ function ChangeActions({
   readonly onResolve: (entry: OfflinePendingChange, choice: OfflineResolution) => Promise<void>;
 }) {
   const field =
-    entry.edit.version === 2 && entry.edit.command.payload.change.kind === "field"
+    isSupportedPendingNoteChange(entry.edit) &&
+    entry.edit.version === 2 &&
+    entry.edit.command.payload.change.kind === "field"
       ? entry.edit.command.payload.change
       : null;
   const [merged, setMerged] = useState(field?.value ?? "");
@@ -326,7 +327,13 @@ export function OfflineSyncLedger({
                           ? "Waiting for a required Pending Change to be verified."
                           : "Queued on device.")}
                   </p>
-                  <AttemptedChange edit={entry.edit} />
+                  <AttemptedChange edit={entry.original ?? entry.edit} />
+                  {hasProposedMerge(entry) ? (
+                    <>
+                      <h5 className="font-medium">Proposed merged edit</h5>
+                      <AttemptedChange edit={entry.edit} />
+                    </>
+                  ) : null}
                   {entry.problem || blocked ? (
                     <ChangeActions
                       replica={replica}
@@ -349,8 +356,11 @@ export function OfflineSyncLedger({
         </h3>
         {verified.length ? (
           <ul className="list-disc ps-5">
-            {verified.map(({ label, id }) => (
-              <li key={id}>{label}</li>
+            {verified.map(({ label, id, previousHistory }) => (
+              <li key={id}>
+                {label}
+                {previousHistory ? " (previous Instance history)" : ""}
+              </li>
             ))}
           </ul>
         ) : (

@@ -1,4 +1,5 @@
 import {
+  type CollectionReseed,
   type CollectionSnapshot,
   canonicalizeTagKey,
   type DomainCommandReceipt,
@@ -35,6 +36,7 @@ export interface OfflineVerifiedChange {
   readonly label: string;
   readonly receipt: DomainCommandReceipt;
   readonly releasesDependents: boolean;
+  readonly previousHistory?: boolean;
 }
 
 export interface OfflineSyncLedger {
@@ -127,6 +129,50 @@ export function recordVerified(
     ...ledger.verified,
   ].filter(({ id }, index) => index < 50 || stillRequired.has(id));
   return { ...ledger, pending, verified };
+}
+
+/** Preserve the ledger; only matching receipts and provable replay survive the new checkpoint. */
+export function revalidateReseed(
+  ledger: OfflineSyncLedger,
+  { snapshot, sameInstanceHistory, verified, replayable }: CollectionReseed,
+): OfflineSyncLedger {
+  let updated = ledger;
+  if (!sameInstanceHistory) {
+    updated = {
+      ...updated,
+      verified: updated.verified.map((entry) => ({
+        ...entry,
+        previousHistory: true,
+        releasesDependents: false,
+      })),
+    };
+  }
+  for (const receipt of verified) updated = recordVerified(updated, receipt);
+  const safe = new Set(replayable);
+  const notes = new Map(snapshot.notes.map((note) => [note.id, note]));
+  const pending = updated.pending.map((entry): OfflinePendingChange => {
+    const { edit } = entry;
+    let message: string | undefined;
+    if (!isSupportedPendingNoteChange(edit) || edit.collectionId !== snapshot.collection.id) {
+      message = "This Pending Change cannot be replayed by this version of OpenStudy.";
+    } else {
+      const note = notes.get(edit.command.payload.id);
+      const change = edit.version === 1 ? edit.command.payload : edit.command.payload.change;
+      if (!note || note.trashedAt !== null) {
+        message = "This Note is no longer available. Your Pending Change remains on this device.";
+      } else if (
+        "fieldName" in change &&
+        editableNoteField(snapshot, note, change.fieldName) === undefined
+      ) {
+        message = "This Note field is no longer compatible with your Pending Change.";
+      } else if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
+        message =
+          "The Instance cannot verify whether this change ran or can be safely replayed. It remains on this device.";
+      }
+    }
+    return message ? { ...entry, problem: { kind: "held", message } } : entry;
+  });
+  return { ...updated, pending, needsReseed: false };
 }
 
 export function editableNoteField(

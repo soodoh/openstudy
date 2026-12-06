@@ -70,6 +70,7 @@ export {
   type NoteTypeUsageSummary,
   type UpcomingExamDeadlineSummary,
 } from "./collection-queries";
+export { readCollectionReseed } from "./collection-reseed";
 export { readCollectionSnapshot } from "./collection-snapshot";
 export { pullCollectionChanges } from "./collection-sync";
 export { type ExecuteCommandOptions, executeCollectionCommand } from "./commands";
