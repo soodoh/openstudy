@@ -313,7 +313,8 @@ test("a full Note edit cannot save against a conflicting quick field edit", asyn
   const deck = `${origin}/app/decks/${deckId}`;
   await context.setOffline(true);
   await page.goto(deck);
-  const note = await browserNote(page, "Cold-open Note");
+  // The worker's Collection can contain other Notes with the same title.
+  const note = page.locator(`details[data-note-id="${noteId}"]`);
   await note.locator("summary").click();
   await note.getByRole("button", { name: "Edit Back offline" }).click();
   await page.getByRole("textbox", { name: "Back", exact: true }).fill("Conflicting quick edit");
