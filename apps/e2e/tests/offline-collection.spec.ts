@@ -292,6 +292,8 @@ test("ordinary session expiry keeps the replica, but confirmed revocation locks 
 
   // Lose the online session without taking an explicit sign-out action.
   await context.clearCookies({ name: /better-auth.*session/ });
+  const expired = await context.request.get(`${server.origin}/api/session`);
+  expect(expired.status()).toBe(401);
   await page.goto(`${server.origin}/app`);
   await expect(page).toHaveURL(`${server.origin}/sign-in`);
   await context.setOffline(true);
@@ -327,6 +329,56 @@ test("ordinary session expiry keeps the replica, but confirmed revocation locks 
   await retryContext.close();
   await admin.close();
   await context.close();
+});
+
+test("a delayed revocation for a previous User cannot unlock the current User's replica", async () => {
+  const admin = await browser.newContext({ ignoreHTTPSErrors: true });
+  const profile = await browser.newContext({ ignoreHTTPSErrors: true });
+  const delayed = await browser.newContext({ ignoreHTTPSErrors: true });
+  await signIn(admin.request);
+  const firstEmail = "offline-delayed-first@openstudy.test";
+  const secondEmail = "offline-delayed-second@openstudy.test";
+  await inviteLearner(admin.request, firstEmail);
+  await inviteLearner(admin.request, secondEmail);
+  const firstId = await signIn(profile.request, firstEmail);
+  const page = await profile.newPage();
+  await page.goto(`${server.origin}/app/sync`);
+  await downloadCollection(page);
+  await delayed.addCookies(await profile.cookies(server.origin));
+
+  async function disableUser(id: string) {
+    const response = await admin.request.patch(`${server.origin}/api/admin/users/${id}/status`, {
+      data: { disabled: true },
+      headers: { origin: server.origin },
+    });
+    expect(response.ok()).toBe(true);
+  }
+
+  await disableUser(firstId);
+  const authPath = "/api/auth/get-session";
+  const lateFirstResponse = await delayed.request.get(`${server.origin}${authPath}`);
+  expect(lateFirstResponse.headers()["set-cookie"]).toContain("openstudy-offline-revoked");
+
+  const secondId = await signIn(profile.request, secondEmail);
+  await page.reload();
+  await downloadCollection(page);
+  await disableUser(secondId);
+  const revoked = await profile.request.get(`${server.origin}/api/session`);
+  expect(revoked.status()).toBe(401);
+  await profile.setOffline(true);
+  const cold = await profile.newPage();
+  await cold.goto(`${server.origin}/app`);
+  await expect(cold.getByRole("heading", { name: "Collection unavailable offline" })).toBeVisible();
+
+  await profile.setOffline(false);
+  await page.route(`**${authPath}`, (route) => route.fulfill({ response: lateFirstResponse }));
+  await page.evaluate((path) => fetch(path).then((response) => response.json()), authPath);
+  await profile.setOffline(true);
+  await cold.reload();
+  await expect(cold.getByRole("heading", { name: "Collection unavailable offline" })).toBeVisible();
+  await delayed.close();
+  await profile.close();
+  await admin.close();
 });
 
 test("opt-out and clean sign-out remove the local Collection across tabs", async () => {

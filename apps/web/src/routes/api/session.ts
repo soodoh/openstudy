@@ -10,16 +10,14 @@ export const Route = createFileRoute("/api/session")({
   server: {
     handlers: {
       GET: async ({ request }) => {
-        const session = await getGlobalInstanceRuntime().getActiveSession(request.headers);
-        if (!session) {
-          return new Response(JSON.stringify({ error: "unauthorized" }), {
-            status: 401,
-            headers: JSON_NO_STORE,
-          });
-        }
-        return new Response(JSON.stringify(session), {
-          status: 200,
-          headers: JSON_NO_STORE,
+        const runtime = getGlobalInstanceRuntime();
+        const session = await runtime.getActiveSession(request.headers);
+        const headers = new Headers(JSON_NO_STORE);
+        const offlineGrantUpdate = runtime.getOfflineGrantCookieUpdate(request.headers);
+        if (offlineGrantUpdate) headers.append("set-cookie", offlineGrantUpdate);
+        return new Response(JSON.stringify(session ?? { error: "unauthorized" }), {
+          status: session ? 200 : 401,
+          headers,
         });
       },
     },

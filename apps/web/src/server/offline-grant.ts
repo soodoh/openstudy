@@ -1,13 +1,13 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { OpenStudyDatabase } from "@openstudy/db";
 import {
+  OFFLINE_COOKIE_OPTIONS,
   OFFLINE_EXISTING_SESSION_COOKIE,
-  OFFLINE_REVOKED_COOKIE,
-  OFFLINE_USER_MAX_AGE,
   offlineGrantUserId,
+  offlineRevocationCookie,
   readBrowserGrant,
-  readCookieValue,
 } from "../offline/identity";
+import { readUserAccessStatus } from "./collection-access";
 
 function signature(key: string, payload: string): string {
   return createHmac("sha256", key)
@@ -34,29 +34,31 @@ export function issueOfflineGrant(key: string, userId: string, previous?: string
 }
 
 function offlineCookie(name: string, value: string): string {
-  return `${name}=${encodeURIComponent(value)}; Max-Age=${OFFLINE_USER_MAX_AGE}; Path=/; Secure; SameSite=Lax`;
+  return new Bun.Cookie(name, value, OFFLINE_COOKIE_OPTIONS).serialize();
 }
 
 export function getOfflineGrantCookieUpdate(
   database: OpenStudyDatabase,
   key: string,
   headers: Headers,
-  activeUserId?: string,
+  evidence?: { readonly activeUserId?: string; readonly passwordResetUserId?: string },
 ): string | null {
   const cookies = headers.get("cookie") ?? "";
   const grant = readBrowserGrant(cookies);
-  if (grant === undefined && activeUserId) {
-    return offlineCookie(OFFLINE_EXISTING_SESSION_COOKIE, issueOfflineGrant(key, activeUserId));
+  if (grant === undefined && evidence?.activeUserId) {
+    return offlineCookie(
+      OFFLINE_EXISTING_SESSION_COOKIE,
+      issueOfflineGrant(key, evidence.activeUserId),
+    );
   }
-  if (!grant || readCookieValue(cookies, OFFLINE_REVOKED_COOKIE) === grant) return null;
+  if (!grant) return null;
+  const revocation = offlineRevocationCookie(grant);
   const userId = verifyGrantUser(key, grant);
-  if (!userId) return null;
-  const owner = database.sqlite
-    .query<{ disabled_at: number | null }, [string]>(
-      "SELECT disabled_at FROM user WHERE id = ? LIMIT 1",
-    )
-    .get(userId);
-  // Missing/expired sessions aren't evidence of revocation. Only a confirmed disabled
-  // User invalidates this signed grant, and cannot revoke a newer grant in another tab.
-  return owner && owner.disabled_at !== null ? offlineCookie(OFFLINE_REVOKED_COOKIE, grant) : null;
+  if (!userId || !revocation) return null;
+  // A missing session isn't evidence of revocation. Only confirmed disablement or
+  // a successful password reset for the grant's owner can write this marker.
+  return userId === evidence?.passwordResetUserId ||
+    readUserAccessStatus(database, userId) === "disabled"
+    ? offlineCookie(revocation, "1")
+    : null;
 }

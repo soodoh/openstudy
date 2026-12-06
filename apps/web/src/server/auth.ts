@@ -13,9 +13,9 @@ import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
 import {
   OFFLINE_COOKIE_OPTIONS,
   OFFLINE_EXISTING_SESSION_COOKIE,
-  OFFLINE_REVOKED_COOKIE,
   OFFLINE_SIGNED_OUT,
   OFFLINE_USER_COOKIE,
+  offlineRevocationCookie,
 } from "../offline/identity";
 import type { InstanceConfig } from "./config";
 import {
@@ -300,6 +300,7 @@ export function createAuthService(
   options?: CreateAuthServiceOptions,
 ): AuthService {
   const isOidcMode = config.auth.mode === "oidc";
+  const passwordResetUsers = new WeakMap<Request, string>();
   const mailSender: MailSender | null =
     !isOidcMode && config.smtp
       ? (options?.sendMail ?? createSmtpMailSender(config.smtp, config.secrets))
@@ -505,6 +506,9 @@ export function createAuthService(
             disableSignUp: true,
             requireEmailVerification: false,
             revokeSessionsOnPasswordReset: true,
+            onPasswordReset: async ({ user: resetUser }, request) => {
+              if (request) passwordResetUsers.set(request, resetUser.id);
+            },
             minPasswordLength: MIN_PASSWORD_LENGTH,
             maxPasswordLength: MAX_PASSWORD_LENGTH,
             ...(mailSender
@@ -741,10 +745,11 @@ export function createAuthService(
         } else if (signedInUser) {
           const previous =
             ctx.getCookie(OFFLINE_USER_COOKIE) ?? ctx.getCookie(OFFLINE_EXISTING_SESSION_COOKIE);
+          const revocation = offlineRevocationCookie(previous);
           const grant = issueOfflineGrant(
             config.secrets.getAppSigningKey(),
             signedInUser,
-            previous === ctx.getCookie(OFFLINE_REVOKED_COOKIE) ? null : previous,
+            revocation && ctx.getCookie(revocation) === "1" ? null : previous,
           );
           ctx.setCookie(OFFLINE_USER_COOKIE, grant, OFFLINE_COOKIE_OPTIONS);
         }
@@ -796,6 +801,7 @@ export function createAuthService(
         database,
         config.secrets.getAppSigningKey(),
         request.headers,
+        { passwordResetUserId: response.ok ? passwordResetUsers.get(request) : undefined },
       );
       if (!cookie) return response;
       const headers = new Headers(response.headers);

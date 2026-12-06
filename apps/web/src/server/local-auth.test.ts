@@ -496,6 +496,7 @@ describe("local invite-only auth, sessions & SMTP password reset", () => {
         headers: {
           "content-type": "application/json",
           origin: "https://study.example.com",
+          cookie: preResetCookie,
         },
         body: JSON.stringify({
           token: tokenMatch?.[1],
@@ -504,6 +505,9 @@ describe("local invite-only auth, sessions & SMTP password reset", () => {
       }),
     );
     expect(resetCompleteRes.status).toBe(200);
+    expect(resetCompleteRes.headers.getSetCookie()).toEqual(
+      expect.arrayContaining([expect.stringContaining("__Host-openstudy-offline-revoked-")]),
+    );
 
     // Pre-existing session MUST be revoked by password reset
     expect(

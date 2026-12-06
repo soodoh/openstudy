@@ -324,7 +324,7 @@ export function createInstanceRuntime(
         state.database,
         state.config.secrets.getAppSigningKey(),
         headers,
-        activeUserId,
+        { activeUserId },
       );
     },
 
