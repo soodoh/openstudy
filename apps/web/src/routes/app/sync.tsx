@@ -1,6 +1,7 @@
 import { Button } from "@openstudy/ui";
 import { createFileRoute } from "@tanstack/react-router";
 import { useContext, useEffect, useState } from "react";
+import { DeckMediaPanel } from "../../offline/deck-media-panel";
 import { OfflineCollectionBusyError } from "../../offline/editor-lock";
 import { removeOfflineCollection, seedOfflineCollection } from "../../offline/replica";
 import { syncOfflineCollection } from "../../offline/replica-sync";
@@ -8,8 +9,8 @@ import { permitsOfflineSync } from "../../offline/session";
 import { OfflineSetupError } from "../../offline/setup-error";
 import { isOfflineShellReady } from "../../offline/shell-client";
 import { OfflineSyncLedger, SessionExpiryNotice } from "../../offline/sync-status";
+import { useDeckMedia } from "../../offline/use-deck-media";
 import { OfflineReplicaContext } from "../../offline/use-offline-replica";
-
 import { OfflineSessionContext, useConnection } from "../../offline/use-offline-session";
 
 export const Route = createFileRoute("/app/sync")({ component: SyncHub });
@@ -18,6 +19,7 @@ function SyncHub() {
   const { session } = Route.useRouteContext();
   const userId = session.user.id;
   const replica = useContext(OfflineReplicaContext);
+  const media = useDeckMedia(replica);
   const sessionStatus = useContext(OfflineSessionContext);
   const canSync = permitsOfflineSync(useConnection(), sessionStatus);
   const [shell, setShell] = useState(false);
@@ -95,7 +97,7 @@ function SyncHub() {
         <p className="text-sm text-muted-foreground">
           Only download your Collection on a browser you trust. Anyone with access to this browser
           profile can access its local storage. You can browse downloaded Notes and Decks without a
-          connection; media and Review history are not downloaded.
+          connection. Deck media is prepared separately; Review history is not downloaded.
         </p>
         <p role="status" className="text-sm">
           {syncing
@@ -144,6 +146,9 @@ function SyncHub() {
           </p>
         )}
       </section>
+      {replica && media ? (
+        <DeckMediaPanel key={replica.grant} replica={replica} media={media} online={canSync} />
+      ) : null}
       {replica ? <OfflineSyncLedger replica={replica} online={canSync} /> : null}
     </section>
   );

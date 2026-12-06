@@ -12,6 +12,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { createOfflineBrowser } from "./browse";
+import { DeckMediaPanel, deckMediaCount } from "./deck-media-panel";
 import { OfflineCollectionBusyError } from "./editor-lock";
 import { readOfflineIdentity } from "./identity";
 import { offlineShellPath, requestsOfflineShell, signOutPath } from "./navigation";
@@ -34,6 +35,7 @@ import {
   OfflineUrgentBanner,
   SessionExpiryNotice,
 } from "./sync-status";
+import { type DeckMediaView, useDeckMedia } from "./use-deck-media";
 import { useOfflineReplica } from "./use-offline-replica";
 import { useOfflineIdentity, useOfflineSession } from "./use-offline-session";
 import "../styles/app.css";
@@ -45,24 +47,41 @@ type FollowLink = (event: MouseEvent<HTMLAnchorElement>) => void;
 function DeckLinks({
   nodes,
   follow,
+  media,
 }: {
   readonly nodes: readonly DeckTreeNode<Deck>[];
   readonly follow: FollowLink;
+  readonly media: DeckMediaView | null;
 }) {
   return (
     <ul className="space-y-2 pl-4">
-      {nodes.map(({ deck, children }) => (
-        <li key={deck.id}>
-          <a
-            className="underline"
-            href={`/app/decks/${encodeURIComponent(deck.id)}`}
-            onClick={follow}
-          >
-            {deck.name}
-          </a>
-          {children.length ? <DeckLinks nodes={children} follow={follow} /> : null}
-        </li>
-      ))}
+      {nodes.map(({ deck, children }) => {
+        const status = media?.readiness.get(deck.id);
+        return (
+          <li key={deck.id}>
+            <a
+              className="underline"
+              href={`/app/decks/${encodeURIComponent(deck.id)}`}
+              onClick={follow}
+            >
+              {deck.name}
+            </a>
+            {status ? (
+              <a
+                className="ml-2 rounded bg-secondary px-1.5 py-1 text-xs text-secondary-foreground underline"
+                href={`/app/sync#offline-deck-${deck.id}`}
+                onClick={follow}
+                aria-label={`${deck.name}: ${deckMediaCount(status)}`}
+              >
+                {status.available === status.required
+                  ? "7d"
+                  : `${status.available}/${status.required}`}
+              </a>
+            ) : null}
+            {children.length ? <DeckLinks nodes={children} follow={follow} media={media} /> : null}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -326,6 +345,7 @@ function OfflineRoutes({
   readonly session?: OfflineSessionStatus;
 }) {
   const snapshot = useMemo(() => displayOfflineSnapshot(replica), [replica]);
+  const media = useDeckMedia(replica);
   const browser = useMemo(() => createOfflineBrowser(snapshot), [snapshot]);
   const [navigation, setNavigation] = useState(() => readOfflineLocation(false));
   const { path, studyDeckId } = navigation;
@@ -452,7 +472,7 @@ function OfflineRoutes({
       {isDecks ? (
         <>
           <OfflineHeading title="Decks" />
-          <DeckLinks nodes={browser.deckTree} follow={followOfflineLink} />
+          <DeckLinks nodes={browser.deckTree} follow={followOfflineLink} media={media} />
         </>
       ) : path === "/app/study" && studyDeckId ? (
         <>
@@ -504,6 +524,13 @@ function OfflineRoutes({
             >
               {replica.sync.needsReseed ? "Refresh offline Collection" : "Sync now"}
             </button>
+          ) : null}
+          {media ? (
+            <DeckMediaPanel
+              replica={replica}
+              media={media}
+              online={permitsOfflineSync(connected, session)}
+            />
           ) : null}
           <OfflineSyncLedger replica={replica} online={permitsOfflineSync(connected, session)} />
           <button

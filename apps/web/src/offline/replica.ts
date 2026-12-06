@@ -29,6 +29,12 @@ import {
   planOfflineRating,
 } from "@openstudy/scheduler";
 import { createOperationId } from "../lib/operation-id";
+import {
+  isStorageQuotaError,
+  notifyDownloadedMediaChanged,
+  type ReplicaDownloadedMediaStore,
+  replicaDownloadedMediaStore,
+} from "./downloaded-media-store";
 import { withoutOfflineEditors } from "./editor-lock";
 import {
   type OfflineGrantOwner,
@@ -81,12 +87,15 @@ const replicaKeys = [activeKey, snapshotKey, syncKey] as const;
 type ReplicaKey = (typeof replicaKeys)[number];
 
 function replicaStore(store: IDBObjectStore, userId: string) {
+  const downloadedMedia = replicaDownloadedMediaStore(store, userId);
   return {
+    downloadedMedia,
     transaction: store.transaction,
     get: (key: ReplicaKey) => store.get([userId, key]),
     put: (value: unknown, key: ReplicaKey) => store.put(value, [userId, key]),
     clear: () => {
       for (const key of replicaKeys) store.delete([userId, key]);
+      downloadedMedia.clear();
     },
   };
 }
@@ -154,17 +163,18 @@ async function accessReplica<T>(
     return await new Promise<Awaited<T>>((resolve, reject) => {
       const transaction = db.transaction(storeName, mode);
       const store = replicaStore(transaction.objectStore(storeName), userId);
-      let result: T;
+      let result: Promise<Awaited<T>>;
       const request = store.get(activeKey);
       request.onsuccess = () => {
         try {
-          result = operation(store, request.result as Replica | undefined);
+          result = Promise.resolve(operation(store, request.result as Replica | undefined));
+          void result.catch(reject);
         } catch (error) {
           transaction.abort();
           reject(error);
         }
       };
-      transaction.oncomplete = () => resolve(Promise.resolve(result));
+      transaction.oncomplete = () => resolve(result);
       transaction.onabort = () =>
         reject(transaction.error ?? new Error("Offline transaction aborted."));
     });
@@ -233,14 +243,45 @@ export async function hasOfflineCollection(userId: string): Promise<boolean> {
   return Boolean(await readOfflineReplica(userId));
 }
 
-function accessReadyReplica<T>(
+type ReadyReplicaOperation<T> = (
+  store: ReplicaStore,
+  replica: OfflineReplicaView,
+  active: Extract<Replica, { state: "ready" }>,
+) => T;
+
+async function accessReadyReplica<T>(
   mode: IDBTransactionMode,
-  operate: (
-    store: ReplicaStore,
-    replica: OfflineReplicaView,
-    active: Extract<Replica, { state: "ready" }>,
-  ) => T,
+  operate: ReadyReplicaOperation<T>,
 ): Promise<T | null> {
+  let owner: OfflineReplicaOwner | undefined;
+  try {
+    return await accessReadyReplicaOnce(mode, (store, replica, active) => {
+      owner = active;
+      return operate(store, replica, active);
+    });
+  } catch (error) {
+    if (mode !== "readwrite" || !owner || !isStorageQuotaError(error)) throw error;
+    // Only disposable downloads can be reclaimed. Retry the original write once, against
+    // the same replica, so a storage failure never applies an edit after opt-out or sign-out.
+    const reclaimed = await accessOfflineDownloadedMedia(owner, "readwrite", (store) =>
+      store.read((state) => store.discardCopies(state)),
+    );
+    if (!reclaimed) throw error;
+    notifyDownloadedMediaChanged();
+    const { generation, grant } = owner;
+    return accessReadyReplicaOnce(mode, (store, replica, active) =>
+      active.generation === generation && active.grant === grant
+        ? operate(store, replica, active)
+        : null,
+    );
+  }
+}
+
+async function accessReadyReplicaOnce<T>(
+  mode: IDBTransactionMode,
+  operate: ReadyReplicaOperation<T>,
+): Promise<T | null> {
+  let operationError: unknown;
   return accessReplica(mode, (store, current) => {
     if (current?.state !== "ready" || current.grant !== readOfflineGrant()) return null;
     return new Promise<T | null>((resolve) => {
@@ -272,12 +313,35 @@ function accessReadyReplica<T>(
               current,
             ),
           );
-        } catch {
+        } catch (error) {
+          operationError = error;
           store.transaction.abort();
           resolve(null);
         }
       };
     });
+  }).catch((error) => {
+    throw operationError ?? error;
+  });
+}
+
+export type OfflineReplicaOwner = Pick<OfflineReplicaView, "generation" | "grant">;
+
+/** Media uses the same grant and generation gate without reading the structured snapshot per file. */
+export function accessOfflineDownloadedMedia<T>(
+  owner: OfflineReplicaOwner,
+  mode: IDBTransactionMode,
+  operate: (store: ReplicaDownloadedMediaStore) => T,
+): Promise<Awaited<T> | null> {
+  return accessReplica(mode, (store, active) => {
+    if (
+      active?.state !== "ready" ||
+      active.generation !== owner.generation ||
+      active.grant !== owner.grant ||
+      active.grant !== readOfflineGrant()
+    )
+      return null;
+    return operate(store.downloadedMedia);
   });
 }
 
@@ -728,6 +792,13 @@ export async function commitOfflineReseed(
       { ...active, generation: crypto.randomUUID(), writesAllowed } satisfies Replica,
       activeKey,
     );
+    if (snapshot.cursor.syncEpoch !== replica.snapshot.cursor.syncEpoch) {
+      // A Replace can reuse IDs with different bytes. Keep budget and attempts, not old files.
+      return store.downloadedMedia.read((state) => {
+        store.downloadedMedia.discardCopies(state);
+        return true;
+      });
+    }
     return true;
   });
   if (committed) notifyReplicaChanged();

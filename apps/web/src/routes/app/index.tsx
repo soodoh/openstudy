@@ -7,8 +7,8 @@ import {
   type FilteredDeckSectionItem,
   FilteredDecksSection,
 } from "@openstudy/ui";
-import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { renderAppRouterLink } from "../../components/app-navigation";
 import { useCollection } from "../../components/collection-context";
 import { CustomStudyLauncher } from "../../components/custom-study-launcher";
@@ -22,6 +22,9 @@ import {
 } from "../../lib/filtered-deck-client";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import { createOperationId } from "../../lib/operation-id";
+import { deckMediaCount } from "../../offline/deck-media-panel";
+import { useDeckMedia } from "../../offline/use-deck-media";
+import { OfflineReplicaContext } from "../../offline/use-offline-replica";
 import { getCollectionOverviewFn } from "../../server/collection-fns";
 import type { CollectionOverviewData } from "../../server/runtime-registry";
 
@@ -47,6 +50,7 @@ function DecksIndexPage() {
   const loaderData = Route.useLoaderData();
   const navigate = useNavigate();
   const { overview: collectionOverview, setOverview, openAddNote } = useCollection();
+  const media = useDeckMedia(useContext(OfflineReplicaContext));
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -573,6 +577,22 @@ function DecksIndexPage() {
         onApplyPresetToSubdecks={handleApplyPresetToSubdecks}
         onTrashDeck={handleTrashDeck}
         renderLink={renderAppRouterLink}
+        renderDeckStatus={(deck) => {
+          const status = media?.readiness.get(deck.id);
+          if (!status) return null;
+          return (
+            <Link
+              to="/app/sync"
+              hash={`offline-deck-${deck.id}`}
+              aria-label={`${deck.name}: ${deckMediaCount(status)}`}
+              className="shrink-0 whitespace-nowrap rounded bg-secondary px-1.5 py-1 text-xs text-secondary-foreground underline"
+            >
+              {status.available === status.required
+                ? "7d"
+                : `${status.available}/${status.required}`}
+            </Link>
+          );
+        }}
       />
 
       <FilteredDecksSection

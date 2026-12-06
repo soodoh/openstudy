@@ -1,5 +1,10 @@
+import { OFFLINE_SYNC_USER_HEADER } from "@openstudy/domain";
 import { createFileRoute } from "@tanstack/react-router";
-import { jsonNoStore, requireAuthenticatedApiRequest } from "../../server/route-helpers";
+import {
+  jsonNoStore,
+  requireAuthenticatedApiRequest,
+  verifyOfflineSyncUser,
+} from "../../server/route-helpers";
 
 export const Route = createFileRoute("/api/media/sign")({
   server: {
@@ -8,6 +13,11 @@ export const Route = createFileRoute("/api/media/sign")({
         const gate = await requireAuthenticatedApiRequest(request, { verifyOrigin: true });
         if (!gate.ok) {
           return gate.response;
+        }
+
+        if (request.headers.has(OFFLINE_SYNC_USER_HEADER)) {
+          const mismatch = verifyOfflineSyncUser(request, gate.session.user.id);
+          if (mismatch) return mismatch;
         }
 
         let body: { mediaAssetIds?: unknown };

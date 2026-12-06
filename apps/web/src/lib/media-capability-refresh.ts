@@ -1,3 +1,4 @@
+import { OFFLINE_SYNC_USER_HEADER } from "@openstudy/domain";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 export const DEFAULT_MEDIA_REFRESH_LEAD_MS = 2 * 60 * 1_000;
@@ -88,14 +89,21 @@ export function computeMediaRefreshDelayMs(
 
 export async function fetchSignedMediaUrls(
   mediaAssetIds: readonly string[],
+  options?: { readonly offlineUserId: string; readonly signal: AbortSignal },
 ): Promise<SignedMediaBatchResponse> {
   if (mediaAssetIds.length === 0) {
     return { urls: {}, expiresAt: null };
   }
   const response = await fetch("/api/media/sign", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      ...(options && { [OFFLINE_SYNC_USER_HEADER]: options.offlineUserId }),
+    },
     credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+    signal: options?.signal,
     body: JSON.stringify({ mediaAssetIds }),
   });
   if (!response.ok) {

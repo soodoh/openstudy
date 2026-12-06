@@ -96,6 +96,7 @@ export interface DeckTreeProps {
   }) => Promise<void> | void;
   readonly onTrashDeck?: (input: { readonly deckId: string }) => Promise<void> | void;
   readonly renderLink?: (props: AppShellLinkProps) => ReactNode;
+  readonly renderDeckStatus?: (deck: DeckTreeItem) => ReactNode;
 }
 
 type DeckModalState =
@@ -130,6 +131,7 @@ export function DeckTree({
   onApplyPresetToSubdecks,
   onTrashDeck,
   renderLink = defaultAppShellRenderLink,
+  renderDeckStatus,
 }: DeckTreeProps) {
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [searchQuery, setSearchQuery] = useState("");
@@ -724,6 +726,7 @@ export function DeckTree({
                       </span>
                     ) : null}
                   </button>
+                  {renderDeckStatus?.(deck)}
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 text-right font-mono text-sm tabular-nums sm:gap-4">
