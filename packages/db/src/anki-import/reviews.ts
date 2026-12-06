@@ -233,7 +233,8 @@ export function createAnkiReviewPlanner(
   report: ImportReportBuilder,
   replacing: boolean,
 ) {
-  const { byCard, invalidReviewIds } = groupAnkiSourceReviews(archive, context.now);
+  const { byCard, invalidReviewIds, invalidReviewCardIds, hasUnattributedReviewOmission } =
+    groupAnkiSourceReviews(archive, context.now);
   for (const id of invalidReviewIds)
     report.add("omission", "Review", "Invalid source Review fields", String(id));
   const handled = new Set<number>();
@@ -427,8 +428,12 @@ export function createAnkiReviewPlanner(
               : [],
           );
           // Legacy provenance proves matching events, not the original archive bytes.
-          // Do not group legacy events with new or already identified events.
-          if (exact.length === entries.length) {
+          // Require a complete group without new or already identified events.
+          if (
+            !hasUnattributedReviewOmission &&
+            !invalidReviewCardIds.has(cardId) &&
+            exact.length === entries.length
+          ) {
             for (const identity of exact) detachedImportCardIdentities.push(identity);
           }
           append(null, entries, detachedImportCardKey);

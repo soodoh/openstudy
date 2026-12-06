@@ -71,7 +71,12 @@ function today(
 }
 
 function archiveBytes(
-  rows: readonly (readonly [cardId: number, secondsAgo: number, durationMs?: number])[],
+  rows: readonly (readonly [
+    cardId: number,
+    secondsAgo: number,
+    durationMs?: number,
+    reviewKind?: number,
+  ])[],
 ) {
   return buildAnkiArchiveFixture({
     version: 2,
@@ -79,11 +84,12 @@ function archiveBytes(
     configureDatabase(db) {
       db.run("UPDATE col SET conf = '{\"schedVer\":2}'");
       db.run("DELETE FROM revlog");
-      for (const [cardId, secondsAgo, durationMs = 1_000] of rows) {
-        db.run("INSERT INTO revlog VALUES (?, ?, 0, 3, -60, 0, 2500, ?, 0)", [
+      for (const [cardId, secondsAgo, durationMs = 1_000, reviewKind = 0] of rows) {
+        db.run("INSERT INTO revlog VALUES (?, ?, 0, 3, -60, 0, 2500, ?, ?)", [
           STATS_NOW - secondsAgo * 1000,
           cardId,
           durationMs,
+          reviewKind,
         ]);
       }
     },
@@ -94,9 +100,10 @@ function stageCollectionArchive(
   connection: OpenStudyDatabase,
   collectionId: string,
   bytes: Uint8Array,
+  now = STATS_NOW,
 ) {
   using archive = readAnkiArchive(bytes);
-  const staged = stageAnkiImport(connection, collectionId, archive, "additive", STATS_NOW, {
+  const staged = stageAnkiImport(connection, collectionId, archive, "additive", now, {
     archiveKind: "colpkg",
   });
   if (!staged.ok) throw new Error(staged.error);
@@ -108,10 +115,20 @@ function confirmCollectionArchive(
   collectionId: string,
   sessionId: string,
   user = "alice",
+  now = STATS_NOW,
 ) {
-  const imported = confirmAnkiImport(connection, collectionId, sessionId, user, STATS_NOW);
+  const imported = confirmAnkiImport(connection, collectionId, sessionId, user, now);
   if (!imported.ok) throw new Error(imported.error);
   return imported.data;
+}
+
+function loadReviewHistory(connection: OpenStudyDatabase, collectionId: string) {
+  return connection.db
+    .select()
+    .from(reviews)
+    .where(eq(reviews.collectionId, collectionId))
+    .orderBy(asc(reviews.reviewedAt))
+    .all();
 }
 
 test("Today Summary and its sync baseline count distinct detached New Cards without assigning a Home Deck", () => {
@@ -201,13 +218,7 @@ test("only an exact missing Card history reimport recovers legacy detached New C
     "bob",
   );
 
-  const loadHistory = (collectionId: string) =>
-    connection.db
-      .select()
-      .from(reviews)
-      .where(eq(reviews.collectionId, collectionId))
-      .orderBy(asc(reviews.reviewedAt))
-      .all();
+  const loadHistory = (collectionId: string) => loadReviewHistory(connection, collectionId);
   const aliceHistory = loadHistory(alice.collectionId);
   const originalKey = aliceHistory[0]?.detachedImportCardKey;
   expect(originalKey).toBeString();
@@ -238,6 +249,18 @@ test("only an exact missing Card history reimport recovers legacy detached New C
   };
   expectCounters(3, 1);
 
+  // The decoder drops this invalid kind and does not report its source Card ID.
+  const malformed = archiveBytes([
+    [20, 1],
+    [100, 2],
+    [100, 3],
+    [20, 4, 1_000, 6],
+  ]);
+  confirm(stage(malformed));
+  const legacy = aliceHistory.map((row) => ({ ...row, detachedImportCardKey: null }));
+  expect(loadHistory(alice.collectionId)).toEqual(legacy);
+  expectCounters(3, 1);
+
   // Same Card ID and timestamps, but the second Review has different source evidence.
   const near = archiveBytes([
     [20, 1],
@@ -249,9 +272,7 @@ test("only an exact missing Card history reimport recovers legacy detached New C
   const nearReview = afterNear.find((row) => row.durationMs === 2_000);
   expect(nearReview?.detachedImportCardKey).toBeString();
   expect(nearReview?.detachedImportCardKey).not.toBe(originalKey);
-  expect(afterNear.filter((row) => row.id !== nearReview?.id)).toEqual(
-    aliceHistory.map((row) => ({ ...row, detachedImportCardKey: null })),
-  );
+  expect(afterNear.filter((row) => row.id !== nearReview?.id)).toEqual(legacy);
   expectCounters(4, 2);
   confirm(stage(near));
   expect(loadHistory(alice.collectionId)).toEqual(afterNear);
@@ -272,6 +293,63 @@ test("only an exact missing Card history reimport recovers legacy detached New C
   confirm(stage(first));
   expect(loadHistory(alice.collectionId)).toEqual(repaired);
   expectCounters(4, 3);
+});
+
+test("a future-dated Review blocks legacy identity repair only for its source Card's history", () => {
+  using database = openStatsTestDatabase();
+  const { connection } = database;
+  const { collectionId } = seedStatsTestCollection(connection);
+  function importCollection(bytes: Uint8Array, now = STATS_NOW) {
+    const session = stageCollectionArchive(connection, collectionId, bytes, now);
+    return confirmCollectionArchive(connection, collectionId, session, "alice", now);
+  }
+
+  importCollection(
+    archiveBytes([
+      [20, 1],
+      [100, 2],
+      [100, 3],
+      [101, 4],
+    ]),
+  );
+  const [otherCard, ...original] = loadReviewHistory(connection, collectionId);
+  expect(otherCard?.detachedImportCardKey).toBeString();
+  connection.db
+    .update(reviews)
+    .set({ detachedImportCardKey: null })
+    .where(eq(reviews.collectionId, collectionId))
+    .run();
+  const legacy = original.map((row) => ({ ...row, detachedImportCardKey: null }));
+  const futureAt = STATS_NOW + 1_000;
+  const archive = archiveBytes([
+    [20, 1],
+    [100, 2],
+    [100, 3],
+    [101, 4],
+    [100, -1],
+  ]);
+  const report = importCollection(archive);
+  expect(report.entries).toContainEqual({
+    category: "omission",
+    entity: "Review",
+    reason: "Invalid source Review fields",
+    count: 1,
+    items: [{ id: String(futureAt), label: String(futureAt) }],
+  });
+  const [repaired, ...afterRejected] = loadReviewHistory(connection, collectionId);
+  if (!repaired) throw new Error("Expected the unaffected detached Review");
+  expect(repaired.detachedImportCardKey).toBeString();
+  expect(
+    afterRejected.filter((row) => row.cardId === null).map((row) => row.detachedImportCardKey),
+  ).toEqual([null, null]);
+  expect(afterRejected).toEqual(legacy);
+
+  importCollection(archive, STATS_NOW + 2_000);
+  const afterAccepted = loadReviewHistory(connection, collectionId);
+  expect(afterAccepted.slice(0, -1)).toEqual([repaired, ...legacy]);
+  expect(afterAccepted.at(-1)).toMatchObject({ reviewedAt: futureAt, cardId: null });
+  expect(afterAccepted.at(-1)?.detachedImportCardKey).toBeString();
+  expect(afterAccepted.at(-1)?.detachedImportCardKey).not.toBe(repaired.detachedImportCardKey);
 });
 
 test("Deck and Search history follow the current active Home Deck through a move, Trash, and purge", () => {

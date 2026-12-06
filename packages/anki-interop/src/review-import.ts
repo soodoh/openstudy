@@ -36,16 +36,22 @@ export function ankiRating(
 export function groupAnkiSourceReviews(archive: AnkiDecodedArchive, now: number) {
   const byCard = new Map<number, AnkiRevlogEntry[]>();
   const invalidReviewIds: number[] = [];
+  const invalidReviewCardIds = new Set<number>();
   for (const row of archive.revlogs) {
     if (!isValidAnkiReview(row, now)) {
       invalidReviewIds.push(row.id);
+      invalidReviewCardIds.add(row.cardId);
       continue;
     }
     const group = byCard.get(row.cardId) ?? [];
     group.push(row);
     byCard.set(row.cardId, group);
   }
-  return { byCard, invalidReviewIds };
+  // Reader diagnostics for discarded Reviews do not identify their source Card.
+  const hasUnattributedReviewOmission = archive.diagnostics.some(
+    ({ code }) => code === "MALFORMED_REVLOG",
+  );
+  return { byCard, invalidReviewIds, invalidReviewCardIds, hasUnattributedReviewOmission };
 }
 
 export function isValidAnkiReview(row: AnkiRevlogEntry, now: number): boolean {

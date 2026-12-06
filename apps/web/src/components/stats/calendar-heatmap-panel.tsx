@@ -149,13 +149,15 @@ function HeatmapDays({ heatmap }: { readonly heatmap: CalendarHeatmap }) {
                     setSelectedIndex(index);
                     const button = event.currentTarget;
                     if (button.matches(":focus-visible")) {
+                      setHoveredDay(undefined);
                       setFocusedDay({ button, index });
-                      if (!hoveredDay) positionTooltip(button);
+                      positionTooltip(button);
                     }
                   }}
                   onBlur={() => setFocusedDay(undefined)}
-                  onPointerEnter={(event) => {
-                    if (event.pointerType === "touch") return;
+                  onPointerMove={(event) => {
+                    // A scroll can move a day under a stationary pointer.
+                    if (event.pointerType === "touch" || hoveredDay?.index === index) return;
                     setSelectedIndex(index);
                     setHoveredDay({ button: event.currentTarget, index });
                     positionTooltip(event.currentTarget);

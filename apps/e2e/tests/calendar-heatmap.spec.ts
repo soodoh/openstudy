@@ -103,13 +103,14 @@ test("Calendar Heatmap follows the current Study Day and shows past years and da
     await january.tap();
     await expect(dayDetails).toContainText("0 Reviews · 0 s");
     const december = heatmap.getByRole("button", { name: pastDay, exact: true });
-    await december.tap();
+    await december.hover();
     await expect(dayDetails).toContainText("2 Reviews · 6 s");
+    await expect(tooltip).toHaveText("2 Reviews · 6 s");
     await december.press("ArrowUp");
-    await expect(
-      heatmap.getByRole("button", { name: `${year - 1}-12-30`, exact: true }),
-    ).toBeFocused();
+    const december30 = heatmap.getByRole("button", { name: `${year - 1}-12-30`, exact: true });
+    await expect(december30).toBeFocused();
     await expect(dayDetails).toContainText("0 Reviews · 0 s");
+    await expect(december30).toHaveAccessibleDescription("0 Reviews · 0 s");
     await expect(tooltip).toHaveText("0 Reviews · 0 s");
 
     await january.tap();
