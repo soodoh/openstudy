@@ -22,5 +22,10 @@ export function readSyncEpoch(connection: OpenStudyDatabase, collectionId: strin
 
 /** A replacement changes the generation but retains receipts from this Instance history. */
 export function sharesInstanceHistory(previous: string, current: string): boolean {
-  return previous.startsWith(current.slice(0, current.lastIndexOf(":") + 1));
+  // The generation is assigned by this module's schema and Replace (never contains a colon).
+  const generationBoundary = current.lastIndexOf(":");
+  return (
+    previous.lastIndexOf(":") === generationBoundary &&
+    previous.slice(0, generationBoundary) === current.slice(0, generationBoundary)
+  );
 }

@@ -30,6 +30,7 @@ test("recovers after Replace without losing queued work or replaying an accepted
   offlineAdmin,
 }) => {
   const writer = await browser.newContext({ ignoreHTTPSErrors: true });
+  const releaseRetry = Promise.withResolvers<void>();
   try {
     await signInOfflineUser(device.request, origin, offlineAdmin);
     await signInOfflineUser(writer.request, origin, offlineAdmin);
@@ -46,9 +47,11 @@ test("recovers after Replace without losing queued work or replaying an accepted
     await expect(page.getByText("3 not yet verified", { exact: false })).toBeVisible();
 
     const committed = Promise.withResolvers<void>();
+    let acceptedUpload: string | null = null;
     await page.route(
       `**${syncPath}`,
       async (route) => {
+        acceptedUpload = route.request().postData();
         const accepted = await route.fetch();
         expect(accepted.status()).toBe(200);
         await route.abort();
@@ -58,6 +61,24 @@ test("recovers after Replace without losing queued work or replaying an accepted
     );
     await device.setOffline(false);
     await committed.promise;
+
+    // Let the retry pull the old history, then pause the write until Replace commits.
+    const retryStarted = Promise.withResolvers<void>();
+    await page.route(
+      `**${syncPath}`,
+      async (route) => {
+        retryStarted.resolve();
+        await releaseRetry.promise;
+        await route.fulfill({ response: await route.fetch() });
+      },
+      { times: 1 },
+    );
+    const retry = page.waitForResponse(
+      (response) =>
+        response.url() === `${origin}${syncPath}` && response.request().method() === "POST",
+    );
+    await page.goto(`${origin}/app/sync`);
+    await retryStarted.promise;
 
     const api = writer.request;
     const path = `${origin}/api/collection/anki-import`;
@@ -83,7 +104,11 @@ test("recovers after Replace without losing queued work or replaying an accepted
       (request) => request.url() === `${origin}${snapshotPath}` && request.method() === "POST",
     );
     await page.route(`**${snapshotPath}`, (route) => route.abort());
-    await page.goto(`${origin}/app/sync`);
+    releaseRetry.resolve();
+    const rejected = await retry;
+    expect(acceptedUpload).not.toBeNull();
+    expect(rejected.request().postData()).toBe(acceptedUpload);
+    expect(rejected.status()).toBe(409);
     await interrupted;
     await expect(page.getByText("3 not yet verified", { exact: false })).toBeVisible();
     await expect(page.getByText("No changes verified yet")).toBeVisible();
@@ -105,6 +130,7 @@ test("recovers after Replace without losing queued work or replaying an accepted
     await expect(page.getByText("Child", { exact: true })).toBeVisible();
     await expect(page.getByText("Before Replace", { exact: true })).toHaveCount(0);
   } finally {
+    releaseRetry.resolve();
     await writer.close();
   }
 });

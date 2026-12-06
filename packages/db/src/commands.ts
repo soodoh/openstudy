@@ -29,7 +29,7 @@ export interface ExecuteCommandOptions {
   /** When set, verifies that envelope.collectionId is owned by this authenticated User. */
   readonly actorUserId?: string;
   readonly now?: number;
-  /** Private sync only: prevent uploads crossing a change of history, even during a race. */
+  /** Required for private offline commands; checked in the same transaction as execution. */
   readonly offlineSyncEpoch?: string;
   /** Staged Anki imports only: do not synthesize Sibling Cards absent from the archive. */
   readonly importNoteCardsOnly?: boolean;
@@ -61,15 +61,16 @@ function canonicalStringify(value: unknown): string {
     .join(",")}}`;
 }
 
+function isOfflineNoteCommand(type: DomainCommand["type"]): boolean {
+  return type === "note.edit_field" || type === "note.offline_change";
+}
+
 function hashCommandPayload(envelope: DomainCommandEnvelope): string {
   const canonical = canonicalStringify({
     schemaVersion: envelope.schemaVersion,
     command: envelope.command,
     // A saved offline operation is immutable, including its original checkpoint.
-    ...(envelope.command.type === "note.edit_field" ||
-    envelope.command.type === "note.offline_change"
-      ? { baseRevision: envelope.baseRevision }
-      : {}),
+    ...(isOfflineNoteCommand(envelope.command.type) ? { baseRevision: envelope.baseRevision } : {}),
   });
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
@@ -166,8 +167,8 @@ export function executeCollectionCommand(
     }
 
     if (
-      options?.offlineSyncEpoch !== undefined &&
-      options.offlineSyncEpoch !== readSyncEpoch(connection, col.id)
+      isOfflineNoteCommand(envelope.command.type) &&
+      options?.offlineSyncEpoch !== readSyncEpoch(connection, col.id)
     ) {
       return {
         ok: false,

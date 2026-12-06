@@ -1,6 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
-import { ensureUserCollectionSeeded, migrateDatabase, openDatabase, user } from "@openstudy/db";
-import type { CollectionCursor, PendingNoteChange } from "@openstudy/domain";
+import {
+  ensureUserCollectionSeeded,
+  executeCollectionCommand,
+  migrateDatabase,
+  openDatabase,
+  user,
+} from "@openstudy/db";
+import {
+  type CollectionCursor,
+  offlineCommandEnvelope,
+  type PendingNoteChange,
+} from "@openstudy/domain";
 import { createCollectionNote, updateCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-snapshot-service";
 import { applyUserOfflineNoteEdit, getUserCollectionChanges } from "./collection-sync-service";
@@ -80,6 +90,17 @@ function pending(cursor: CollectionCursor, id: string, operationId: string): Pen
   };
 }
 
+test("offline commands require the history marker at the Collection command boundary", async () => {
+  const { db, noteId, cursor } = await setup();
+  const edit = pending(cursor, noteId, "Offline edit");
+  const envelope = offlineCommandEnvelope(edit);
+  const executeWithoutMarker = () =>
+    executeCollectionCommand(db, envelope, { actorUserId: "learner" });
+  expect(executeWithoutMarker()).toMatchObject({ ok: false, code: "STALE_BASE_REVISION" });
+  expect(applyUserOfflineNoteEdit(db, "learner", edit).ok).toBe(true);
+  expect(executeWithoutMarker()).toMatchObject({ ok: false, code: "STALE_BASE_REVISION" });
+});
+
 test("expired cursors reseed at a fresh checkpoint, verifying retained receipts but not assuming the rest are safe", async () => {
   const { db, noteId, cursor } = await setup();
   const accepted = pending(cursor, noteId, "Accepted edit");
@@ -128,7 +149,9 @@ test("expired cursors reseed at a fresh checkpoint, verifying retained receipts 
 });
 
 test("an Instance restart preserves history, but a restored history rejects the same numeric revision and its old receipts", async () => {
-  const { db, dataDir, noteId, cursor } = await setup();
+  const { db, dataDir, noteId } = await setup();
+  db.sqlite.run("UPDATE instance_sync_history SET marker = 'backup:old' WHERE id = 1");
+  const cursor = data(getUserCollectionSnapshot(db, "learner", origin)).cursor;
   const accepted = pending(cursor, noteId, "Before restore");
   expect(applyUserOfflineNoteEdit(db, "learner", accepted).ok).toBe(true);
   const before = data(getUserCollectionSnapshot(db, "learner", origin)).cursor;
@@ -140,7 +163,7 @@ test("an Instance restart preserves history, but a restored history rejects the 
     cursor: before,
   });
   // The future restore-prep command must set a distinct marker even if receipts survived.
-  reopened.sqlite.run("UPDATE instance_sync_history SET marker = 'restored-history' WHERE id = 1");
+  reopened.sqlite.run("UPDATE instance_sync_history SET marker = 'backup' WHERE id = 1");
   const queued = pending(before, noteId, "Queued in the old history");
   expect(data(getUserCollectionChanges(reopened, "learner", before))).toEqual({
     kind: "reseed-required",

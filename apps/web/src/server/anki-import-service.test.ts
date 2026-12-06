@@ -2655,6 +2655,10 @@ test("retains detached lifetime Reviews without duplicating overlapping replacem
   );
   success(confirmCollectionAnkiImport(database, "alice", replacement.sessionId, NOW, true));
   const replaced = checkpoint("alice");
+  expect(confirmCollectionAnkiImport(database, "alice", replacement.sessionId, NOW, true).ok).toBe(
+    false,
+  );
+  expect(checkpoint("alice")).toEqual(replaced);
   expect(replaced.syncEpoch).toEqual(expect.any(String));
   expect(replaced.syncEpoch).not.toBe(before.syncEpoch);
   expect(
