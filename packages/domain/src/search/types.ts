@@ -148,12 +148,8 @@ export interface SearchableRatedEvent {
   readonly rating: ReviewRating | null;
 }
 
-export interface SearchableCardDocument {
-  readonly cardId: string;
-  readonly noteId: string;
-  readonly deckPath: string;
+export interface SearchableNoteDocument {
   readonly noteTypeName: string;
-  readonly templateName: string;
   /**
    * Raw or plain-text Note field values keyed by field name.
    * Normalized on demand or pre-normalized via `normalizedFields` if provided.
@@ -161,8 +157,15 @@ export interface SearchableCardDocument {
   readonly fields: Readonly<Record<string, string>>;
   readonly normalizedFields?: Readonly<Record<string, string>>;
   readonly tags: readonly string[];
-  readonly scheduling: SchedulingState;
   readonly media: SearchableMediaFlags;
+}
+
+export interface SearchableCardDocument extends SearchableNoteDocument {
+  readonly cardId: string;
+  readonly noteId: string;
+  readonly deckPath: string;
+  readonly templateName: string;
+  readonly scheduling: SchedulingState;
   readonly createdStudyDay: StudyDay;
   readonly ratedStudyDays: readonly StudyDay[];
   readonly ratedEvents?: readonly SearchableRatedEvent[];

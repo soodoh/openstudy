@@ -8,6 +8,7 @@ import { compileFindReplacePattern } from "../find-replace";
 import { normalizeTag } from "../hierarchy";
 import {
   type CommandValidatorMap,
+  isNoteFieldValues,
   isValidEntityId,
   pushPrefixedIssues,
   type ValidationIssue,
@@ -78,8 +79,11 @@ export const noteCommandValidators: CommandValidatorMap<
     if (!isValidEntityId(payload.noteTypeId)) {
       issues.push({ path: "command.payload.noteTypeId", message: "Invalid noteTypeId." });
     }
-    if (!payload.fields || typeof payload.fields !== "object") {
-      issues.push({ path: "command.payload.fields", message: "Fields map is required." });
+    if (!isNoteFieldValues(payload.fields)) {
+      issues.push({
+        path: "command.payload.fields",
+        message: "Fields map with string values is required.",
+      });
     }
     validateTagList(payload.tags, issues);
     if (!Array.isArray(payload.cards) || payload.cards.length === 0) {
@@ -117,6 +121,12 @@ export const noteCommandValidators: CommandValidatorMap<
   },
 
   "note.update"(payload, issues) {
+    if (payload.fields !== undefined && !isNoteFieldValues(payload.fields)) {
+      issues.push({
+        path: "command.payload.fields",
+        message: "Fields map must have string values.",
+      });
+    }
     if (!isValidEntityId(payload.id)) {
       issues.push({ path: "command.payload.id", message: "Invalid Note ID." });
     }

@@ -365,6 +365,18 @@ export async function saveOfflineNoteAuthoring(
       (input.noteId && noteEditorPendingKey(sync, input.noteId) !== expected.notePendingKey)
     )
       return null;
+    const base = projectableChanges(sync).filter(
+      ({ edit }) => edit.command.payload.id === input.noteId,
+    );
+    if (base.length) {
+      const ready = new Set(projectableChanges(sync, true).map(({ id }) => id));
+      if (base.some(({ id }) => !ready.has(id)))
+        return {
+          status: "invalid",
+          message:
+            "Resolve the earlier conflict for this Note in Sync Hub before saving this edit.",
+        } as const;
+    }
     const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
     const local = displayOfflineSnapshot(replica);
     const plan =
@@ -383,9 +395,7 @@ export async function saveOfflineNoteAuthoring(
       syncEpoch,
       command: { type: "note.offline_author", payload },
     };
-    const requires = projectableChanges(sync)
-      .filter(({ edit }) => edit.command.payload.id === payload.id)
-      .map(({ id }) => id);
+    const requires = base.map(({ id }) => id);
     store.put(
       {
         ...sync,

@@ -9,6 +9,7 @@ import { diffStudyDayCalendar, normalizeSearchText } from "./normalize";
 import { parseSearchQuery } from "./parser";
 import type {
   SearchableCardDocument,
+  SearchableNoteDocument,
   SearchComparisonOp,
   SearchEvaluationContext,
   SearchExpr,
@@ -47,7 +48,7 @@ function isCardCurrentlyBuried(doc: SearchableCardDocument, ctx: SearchEvaluatio
 }
 
 function evaluateIsState(
-  state: SearchIsState,
+  state: Exclude<SearchIsState, "leech">,
   doc: SearchableCardDocument,
   ctx: SearchEvaluationContext,
 ): boolean {
@@ -80,8 +81,6 @@ function evaluateIsState(
       return scheduling.suspended;
     case "buried":
       return isCardCurrentlyBuried(doc, ctx);
-    case "leech":
-      return doc.tags.some((tag) => canonicalizeTagKey(tag) === "leech");
     case "filtered":
       return scheduling.filteredDeckId !== null;
     default: {
@@ -91,7 +90,7 @@ function evaluateIsState(
   }
 }
 
-function evaluateHasMedia(kind: SearchHasMediaKind, doc: SearchableCardDocument): boolean {
+function evaluateHasMedia(kind: SearchHasMediaKind, doc: SearchableNoteDocument): boolean {
   switch (kind) {
     case "media":
       return doc.media.hasMedia;
@@ -141,7 +140,7 @@ function getPropValue(
   }
 }
 
-function getNormalizedFieldEntries(doc: SearchableCardDocument): Readonly<Record<string, string>> {
+function getNormalizedFieldEntries(doc: SearchableNoteDocument): Readonly<Record<string, string>> {
   if (doc.normalizedFields) {
     return doc.normalizedFields;
   }
@@ -154,9 +153,9 @@ function getNormalizedFieldEntries(doc: SearchableCardDocument): Readonly<Record
 
 function evaluatePredicate(
   predicate: SearchPredicate,
-  doc: SearchableCardDocument,
+  doc: SearchableNoteDocument | SearchableCardDocument,
   ctx: SearchEvaluationContext,
-): boolean {
+): boolean | null {
   switch (predicate.type) {
     case "text": {
       const needle = normalizeSearchText(predicate.value);
@@ -173,6 +172,7 @@ function evaluatePredicate(
     }
 
     case "deck": {
+      if (!("cardId" in doc)) return null;
       const docDeckKey = normalizeDeckPathKey(doc.deckPath);
       const targetKey = normalizeDeckPathKey(predicate.path);
       if (!targetKey) {
@@ -196,7 +196,9 @@ function evaluatePredicate(
       return doc.noteTypeName.trim().toLowerCase() === predicate.name.trim().toLowerCase();
 
     case "card_template":
-      return doc.templateName.trim().toLowerCase() === predicate.name.trim().toLowerCase();
+      return "cardId" in doc
+        ? doc.templateName.trim().toLowerCase() === predicate.name.trim().toLowerCase()
+        : null;
 
     case "field": {
       const targetFieldLower = predicate.fieldName.trim().toLowerCase();
@@ -214,12 +216,15 @@ function evaluatePredicate(
     }
 
     case "is":
-      return evaluateIsState(predicate.state, doc, ctx);
+      if (predicate.state === "leech")
+        return doc.tags.some((tag) => canonicalizeTagKey(tag) === "leech");
+      return "cardId" in doc ? evaluateIsState(predicate.state, doc, ctx) : null;
 
     case "has":
       return evaluateHasMedia(predicate.mediaKind, doc);
 
     case "prop": {
+      if (!("cardId" in doc)) return null;
       const actual = getPropValue(predicate.property, doc, ctx);
       if (actual === null || !Number.isFinite(actual)) {
         return false;
@@ -228,11 +233,13 @@ function evaluatePredicate(
     }
 
     case "added": {
+      if (!("cardId" in doc)) return null;
       const diff = diffStudyDayCalendar(doc.createdStudyDay, ctx.currentStudyDay);
       return diff !== null && diff >= 0 && diff < predicate.days;
     }
 
     case "rated": {
+      if (!("cardId" in doc)) return null;
       if (predicate.rating !== undefined) {
         if (!doc.ratedEvents) {
           return false;
@@ -258,23 +265,33 @@ function evaluatePredicate(
   }
 }
 
-export function evaluateSearchExpr(
+// Card-only predicates are indeterminate on a cardless Note, even under negation.
+function matchSearchExpr(
   expr: SearchExpr | null,
-  doc: SearchableCardDocument,
+  doc: SearchableNoteDocument | SearchableCardDocument,
   ctx: SearchEvaluationContext,
-): boolean {
+): boolean | null {
   if (!expr) {
     return true;
   }
   switch (expr.kind) {
     case "and":
-      return expr.children.every((child) => evaluateSearchExpr(child, doc, ctx));
-    case "or":
-      return expr.children.some((child) => evaluateSearchExpr(child, doc, ctx));
-    case "not":
-      return !evaluateSearchExpr(expr.child, doc, ctx);
+    case "or": {
+      const decisive = expr.kind === "or";
+      let indeterminate = false;
+      for (const child of expr.children) {
+        const match = matchSearchExpr(child, doc, ctx);
+        if (match === decisive) return decisive;
+        if (match === null) indeterminate = true;
+      }
+      return indeterminate ? null : !decisive;
+    }
+    case "not": {
+      const match = matchSearchExpr(expr.child, doc, ctx);
+      return match === null ? null : !match;
+    }
     case "group":
-      return evaluateSearchExpr(expr.child, doc, ctx);
+      return matchSearchExpr(expr.child, doc, ctx);
     case "predicate":
       return evaluatePredicate(expr.predicate, doc, ctx);
     default: {
@@ -282,6 +299,14 @@ export function evaluateSearchExpr(
       return exhaustive;
     }
   }
+}
+
+export function evaluateSearchExpr(
+  expr: SearchExpr | null,
+  doc: SearchableNoteDocument | SearchableCardDocument,
+  ctx: SearchEvaluationContext,
+): boolean {
+  return matchSearchExpr(expr, doc, ctx) === true;
 }
 
 /**

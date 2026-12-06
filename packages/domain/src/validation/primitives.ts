@@ -49,6 +49,15 @@ export function pushPrefixedIssues(
   }
 }
 
+export function isNoteFieldValues(value: unknown): value is Readonly<Record<string, string>> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.values(value).every((field) => typeof field === "string")
+  );
+}
+
 export function isValidEntityId(value: unknown): value is string {
   if (typeof value !== "string") {
     return false;

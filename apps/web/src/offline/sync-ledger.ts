@@ -229,7 +229,10 @@ export function editableNoteField(
 }
 
 /** A discarded/replaced dependency cannot keep its old result in the local view. */
-export function projectableChanges(ledger: OfflineSyncLedger): OfflinePendingChange[] {
+export function projectableChanges(
+  ledger: OfflineSyncLedger,
+  cleanOnly = false,
+): OfflinePendingChange[] {
   const satisfied = ledger.verified.filter(({ releasesDependents }) => releasesDependents);
   const available = new Set(satisfied.map(({ id }) => id));
   const clean = new Set(available);
@@ -240,6 +243,7 @@ export function projectableChanges(ledger: OfflineSyncLedger): OfflinePendingCha
     const { edit } = entry;
     if (!isSupportedPendingNoteChange(edit)) continue;
     const compatible = !entry.problem && entry.requires.every((id) => clean.has(id));
+    if (cleanOnly && !compatible) continue;
     if (
       (edit.version === 3 ||
         (edit.version === 2 && edit.command.payload.change.kind === "trash")) &&
@@ -356,7 +360,7 @@ export function projectPendingSnapshot(
       id,
       collectionId,
       fields,
-      tags,
+      tags: intent.kind === "convert" && note ? note.tags : tags,
       noteTypeId,
       sortFieldNormalized: normalizeSortField(sortField ? (fields[sortField.name] ?? "") : ""),
       trashedAt: null,

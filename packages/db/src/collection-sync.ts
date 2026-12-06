@@ -53,7 +53,7 @@ function isNoteReplicaEdit(edit: unknown): edit is NoteReplicaEdit {
   );
 }
 
-interface ReplicaHistoryChange extends ReplicaChangeIds {
+export interface ReplicaHistoryChange extends ReplicaChangeIds {
   readonly operationId: string;
   readonly commandType: string;
 }

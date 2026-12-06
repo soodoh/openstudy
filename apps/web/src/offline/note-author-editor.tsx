@@ -74,7 +74,10 @@ export function OfflineNoteAuthorEditor({
       onUnsaved(message);
       throw new Error(message);
     }
-    if (result.status === "invalid") throw new Error(result.message);
+    if (result.status === "invalid") {
+      onUnsaved(result.message);
+      throw new Error(result.message);
+    }
     if (result.status === "saved") finish();
     return result;
   }

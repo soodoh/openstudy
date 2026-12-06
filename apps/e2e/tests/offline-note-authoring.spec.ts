@@ -113,7 +113,7 @@ test("a generation-changing edit confirms Trash and restores the same Card and S
     noteTypeId: initial.noteTypes.find((type) => type.builtInKind === "basic_optional_reversed")
       ?.id,
     deckId: initial.decks.find((deck) => deck.isDefault)?.id,
-    fields: { Front: title, Back: "Reverse answer", "Add Reverse": "yes" },
+    fields: { Front: title, Back: "Reverse answer ".repeat(4_400), "Add Reverse": "yes" },
     tags: [],
   });
   expect(created.status()).toBe(201);
@@ -143,25 +143,34 @@ test("a generation-changing edit confirms Trash and restores the same Card and S
   await page.goto(`${origin}/app/sync`);
   await downloadOfflineCollection(page);
   await context.setOffline(true);
-  await page.goto(`${origin}/app/browser`);
-  const edit = async (value: string) => {
-    const note = await browserNote(page, title);
+  await page.goto(`${origin}/app/decks/${initial.decks.find((deck) => deck.isDefault)?.id}`);
+  const edit = async (note: ReturnType<Page["locator"]>, field: string, value: string) => {
     await note.locator("summary").click();
     await note.getByRole("button", { name: "Edit Note offline", exact: true }).click();
-    await page.getByLabel("Add Reverse", { exact: true }).fill(value);
-    await page.getByRole("button", { name: "Save Note", exact: true }).click();
-    return note;
+    await page.getByLabel(field, { exact: true }).fill(value);
   };
-  const local = await edit("");
-  await expect(page.getByText("Move 1 Orphaned Card to Trash?", { exact: false })).toBeVisible();
+  const original = await browserNote(page, title);
+  const id = await original.getAttribute("data-note-id");
+  const local = page.locator(`[data-note-id="${id}"]`);
+  await edit(local, "Front", "");
+  await page.getByLabel("Add Reverse", { exact: true }).fill("");
+  await page.getByRole("button", { name: "Save Note", exact: true }).click();
+  await expect(page.getByText("Move 2 Orphaned Cards to Trash?", { exact: false })).toBeVisible();
   await expect(local.locator(`[data-card-id="${reverse.id}"]`)).toHaveCount(1);
   await page.getByRole("button", { name: "Confirm & move to Trash" }).click();
   await expect(local.locator(`[data-card-id="${reverse.id}"]`)).toHaveCount(0);
   await page.reload();
-  await expect(local.locator(`[data-card-id="${reverse.id}"]`)).toHaveCount(0);
-  await edit("yes again");
+  const search = page.getByRole("searchbox", { name: "Search Notes" });
+  await search.fill("-is:new");
+  await expect(local).toHaveCount(0);
+  await search.fill("Reverse answer");
+  await expect(local).toHaveCount(1);
+  await expect(local.locator("[data-card-id]")).toHaveCount(0);
+  await edit(local, "Front", title);
+  await page.getByLabel("Add Reverse", { exact: true }).fill("yes again");
+  await page.getByRole("button", { name: "Save Note", exact: true }).click();
   await expect(local.locator(`[data-card-id="${reverse.id}"]`)).toHaveCount(1);
-  await page.getByRole("searchbox", { name: "Search Notes" }).fill(`is:suspended`);
+  await search.fill("is:suspended");
   await expect(local).toHaveCount(1);
 
   await context.setOffline(false);
@@ -234,18 +243,31 @@ test("incompatible two-device conversions keep the losing attempt without applyi
     expect(newCardId).toBeTruthy();
     await page.reload();
     await expect(newCard).toHaveAttribute("data-card-id", newCardId ?? "");
+    const { cursor } = await (await other.request.get(`${origin}/api/collection/snapshot`)).json();
+    const tagEdit = await postOfflineRequest(other.request, origin, "/api/collection/commands", {
+      schemaVersion: 1,
+      operationId: crypto.randomUUID(),
+      collectionId: cursor.collectionId,
+      baseRevision: cursor.revision,
+      command: {
+        type: "note.bulk_update_tags",
+        payload: { noteIds: [noteId], addTags: ["independent::tag"] },
+      },
+    });
+    expect(tagEdit.ok()).toBe(true);
     await device.setOffline(false);
     await expect(
       page.getByRole("status").filter({ hasText: /^1 verified on Instance\.$/ }),
     ).toBeVisible();
     const readSnapshot = async () =>
       (await (await device.request.get(`${origin}/api/collection/snapshot`)).json()) as {
-        notes: { id: string; noteTypeId: string; fields: Record<string, string> }[];
+        notes: { id: string; noteTypeId: string; fields: Record<string, string>; tags: string[] }[];
         noteTypes: { id: string; builtInKind: string }[];
         cards: { id: string; noteId: string; trashedAt: number | null }[];
       };
     const accepted = await readSnapshot();
     const winner = accepted.notes.find(({ id }) => id === noteId);
+    expect(winner?.tags).toContain("independent::tag");
     expect(winner?.noteTypeId).toBe(
       accepted.noteTypes.find((type) => type.builtInKind === "basic_reversed")?.id,
     );
@@ -275,4 +297,48 @@ test("incompatible two-device conversions keep the losing attempt without applyi
   } finally {
     await other.close();
   }
+});
+
+test("a full Note edit cannot save against a conflicting quick field edit", async ({
+  context,
+  page,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  await signInOfflineUser(context.request, origin, offlineAdmin);
+  const { deckId, noteId } = await addOfflineNote(context.request, origin, "Editor conflict base");
+  await page.goto(`${origin}/app/sync`);
+  await downloadOfflineCollection(page);
+  const deck = `${origin}/app/decks/${deckId}`;
+  await context.setOffline(true);
+  await page.goto(deck);
+  const note = await browserNote(page, "Cold-open Note");
+  await note.locator("summary").click();
+  await note.getByRole("button", { name: "Edit Back offline" }).click();
+  await page.getByRole("textbox", { name: "Back", exact: true }).fill("Conflicting quick edit");
+  await page.getByRole("button", { name: "Save on device" }).click();
+  await expect(note).toContainText("Conflicting quick edit");
+  expect(
+    (
+      await context.request.patch(`${origin}/api/collection/notes/${noteId}`, {
+        headers: { origin },
+        data: { fields: { Front: "<b>Cold-open Note</b>", Back: "Instance answer" } },
+      })
+    ).ok(),
+  ).toBe(true);
+  await context.setOffline(false);
+  const pending = page.getByRole("link", { name: "Sync Hub, 1 Pending Change, needs resolution" });
+  await expect(pending).toBeVisible();
+  await context.setOffline(true);
+  await note.getByRole("button", { name: "Edit Note offline", exact: true }).click();
+  await page.getByLabel("Front", { exact: true }).fill("Keep this edit open");
+  await page.getByRole("button", { name: "Save Note", exact: true }).click();
+  await expect(
+    page
+      .locator("#unsaved-note-change")
+      .getByRole("alert")
+      .filter({ hasText: "Resolve the earlier conflict for this Note" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Front", { exact: true })).toHaveText("Keep this edit open");
+  await expect(pending).toBeVisible();
 });

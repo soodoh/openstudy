@@ -13,6 +13,7 @@ import {
   parseSearchQuery,
   resolveDeckPath,
   type SearchableCardDocument,
+  type SearchableNoteDocument,
   type SearchExpr,
   type SearchPredicate,
 } from "@openstudy/domain";
@@ -64,8 +65,17 @@ export function createOfflineBrowser(snapshot: CollectionSnapshot) {
   const noteTypes = new Map(snapshot.noteTypes.map((type) => [type.id, type]));
   const mimeTypes = new Map(snapshot.mediaAssets.map((asset) => [asset.id, asset.mimeType]));
   const cardsByNoteId = new Map<string, Card[]>();
+  const orphanDecksByNote = new Map<string, Set<string>>();
   for (const card of snapshot.cards) {
-    if (card.trashedAt !== null || !deckPaths.has(card.deckId)) continue;
+    if (!deckPaths.has(card.deckId)) continue;
+    if (card.trashedAt !== null) {
+      if (card.trashReason === "orphan") {
+        const homeDeckIds = orphanDecksByNote.get(card.noteId) ?? new Set<string>();
+        homeDeckIds.add(card.deckId);
+        orphanDecksByNote.set(card.noteId, homeDeckIds);
+      }
+      continue;
+    }
     const cards = cardsByNoteId.get(card.noteId);
     if (cards) cards.push(card);
     else cardsByNoteId.set(card.noteId, [card]);
@@ -79,7 +89,13 @@ export function createOfflineBrowser(snapshot: CollectionSnapshot) {
         type,
         note.fields,
       );
-      const media = computeNoteMediaFlags(type, note.fields, mimeTypes);
+      const doc = {
+        noteTypeName: type.name,
+        fields: plainFields,
+        normalizedFields,
+        tags: note.tags,
+        media: computeNoteMediaFlags(type, note.fields, mimeTypes),
+      } satisfies SearchableNoteDocument;
       return [
         {
           id: note.id,
@@ -94,20 +110,17 @@ export function createOfflineBrowser(snapshot: CollectionSnapshot) {
             ),
           ),
           tags: note.tags,
+          doc,
           cards: cards.map((card) => ({
             id: card.id,
             deckId: card.deckId,
             doc: {
+              ...doc,
               cardId: card.id,
               noteId: note.id,
               deckPath: deckPaths.get(card.deckId) ?? "",
               templateName: resolveCardTemplateName(type, card.generationKey),
-              noteTypeName: type.name,
-              fields: plainFields,
-              normalizedFields,
-              tags: note.tags,
               scheduling: card.scheduling,
-              media,
               ratedStudyDays: [],
               createdStudyDay: getStudyDay(card.createdAt, snapshot.collection),
             } satisfies SearchableCardDocument,
@@ -130,14 +143,18 @@ export function createOfflineBrowser(snapshot: CollectionSnapshot) {
       const context = { now, currentStudyDay: getStudyDay(now, snapshot.collection) };
       return {
         ok: true,
-        notes: entries.filter(
-          (note) =>
-            (!deckId && !parsed.ast) ||
-            note.cards.some(
-              (card) =>
-                (!deckId || deckScopes.get(card.deckId)?.has(deckId)) &&
-                evaluateSearchExpr(parsed.ast, card.doc, context),
-            ),
+        notes: entries.filter((note) =>
+          !note.cards.length
+            ? (!deckId ||
+                [...(orphanDecksByNote.get(note.id) ?? [])].some((home) =>
+                  deckScopes.get(home)?.has(deckId),
+                )) &&
+              evaluateSearchExpr(parsed.ast, note.doc, context)
+            : note.cards.some(
+                (card) =>
+                  (!deckId || deckScopes.get(card.deckId)?.has(deckId)) &&
+                  evaluateSearchExpr(parsed.ast, card.doc, context),
+              ),
         ),
       } as const;
     },

@@ -4,17 +4,11 @@ import {
   reconcileNoteCards,
   sanitizeNoteFields,
 } from "@openstudy/card-runtime";
-import {
-  type AuthoredCard,
-  type AuthoredCardTransition,
-  canonicalizeTagKey,
-  type OfflineNoteAuthoring,
-} from "@openstudy/domain";
+import type { AuthoredCard, AuthoredCardTransition, OfflineNoteAuthoring } from "@openstudy/domain";
 import { and, eq, inArray } from "drizzle-orm";
 import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
 import { getNoteTypeById } from "../collection-queries";
-import { readReplicaHistory } from "../collection-sync";
-import { loadCollectionTagNamesByNoteId } from "../note-tag-queries";
+import { type ReplicaHistoryChange, readReplicaHistory } from "../collection-sync";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, commandReceipts, notes } from "../schema";
 import { applyPlannedNoteTypeConversion } from "./note-type-conversion";
@@ -99,7 +93,7 @@ function applyOfflineConversion(
   payload: OfflineNoteAuthoring,
   intent: Extract<OfflineNoteAuthoring["intent"], { kind: "convert" }>,
 ) {
-  const { id, noteTypeId, fields, tags, cards: created } = payload;
+  const { id, noteTypeId, fields, cards: created } = payload;
   const { connection, collectionId } = ctx;
   const computed = computeBulkChangeNoteTypePlan(connection, collectionId, {
     noteIds: [id],
@@ -117,18 +111,11 @@ function applyOfflineConversion(
     plan.noteUpdates[0]?.fieldsJson ?? null,
     {},
   );
-  const currentTags = new Set(
-    (loadCollectionTagNamesByNoteId(connection, collectionId, [id]).get(id) ?? []).map(
-      canonicalizeTagKey,
-    ),
-  );
   if (
     Object.keys(remapped).length !== Object.keys(fields).length ||
     Object.entries(remapped).some(
       ([key, value]) => !Object.hasOwn(fields, key) || fields[key] !== value,
-    ) ||
-    currentTags.size !== tags.length ||
-    tags.some((tag) => !currentTags.has(canonicalizeTagKey(tag)))
+    )
   )
     generationConflict();
   const ids = new Map(created.map((card) => [card.generationKey, card.id]));
@@ -143,6 +130,14 @@ function applyOfflineConversion(
     true,
     (key) => ids.get(key) ?? generationConflict(),
   );
+}
+
+// Conversion maps fields and Cards, but never writes Tags.
+function isIndependentTagChange(change: ReplicaHistoryChange, noteId: string): boolean {
+  if (change.commandType === "note.bulk_update_tags") return true;
+  if (change.cardIds.length) return false;
+  const edit = change.noteEdits?.find(({ id }) => id === noteId);
+  return Boolean(edit && !edit.noteTypeChanged && !edit.fields.length && edit.tagKeys.length);
 }
 
 /** Apply the existing online commands, rejecting the whole transaction if their impact differs. */
@@ -194,6 +189,7 @@ export function applyOfflineNoteAuthoring(
     history.changes.some(
       (change) =>
         change.noteIds.includes(id) &&
+        !(intent.kind === "convert" && isIndependentTagChange(change, id)) &&
         !(
           dependencies.has(change.operationId) &&
           ["note.offline_author", "note.offline_change", "note.edit_field"].includes(

@@ -226,6 +226,7 @@ export {
   SEARCH_PROP_NAMES,
   type SearchableCardDocument,
   type SearchableMediaFlags,
+  type SearchableNoteDocument,
   type SearchableRatedEvent,
   type SearchComparisonOp,
   type SearchDiagnostic,

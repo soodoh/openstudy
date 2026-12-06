@@ -7,7 +7,7 @@ import {
 } from "./commands";
 import { canonicalizeTagKey, normalizeTag } from "./hierarchy";
 import type { Card, CardTrashReason, Note, NoteFieldKind, Tag } from "./models";
-import { isValidEntityId } from "./validation/primitives";
+import { isNoteFieldValues, isValidEntityId } from "./validation/primitives";
 
 export const MAX_OFFLINE_NOTE_FIELD_LENGTH = 65_536;
 export const MAX_PENDING_CHANGES = 50;
@@ -188,21 +188,6 @@ export function isValidOfflineNoteChangePayload(
   return hasKeys(change, ["kind"]) && change.kind === "trash";
 }
 
-function isAuthoringFields(value: unknown): value is Readonly<Record<string, string>> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const entries = Object.entries(value);
-  return (
-    entries.length <= 100 &&
-    entries.every(
-      ([name, field]) =>
-        name.length > 0 &&
-        name.length <= 256 &&
-        typeof field === "string" &&
-        field.length <= MAX_OFFLINE_NOTE_FIELD_LENGTH,
-    )
-  );
-}
-
 function isAuthoredCard(card: Record<keyof AuthoredCard, unknown>): boolean {
   return (
     isValidEntityId(card.id) &&
@@ -251,7 +236,7 @@ export function isValidOfflineNoteAuthoring(value: unknown): value is OfflineNot
     Number.isSafeInteger(value.noteTypeUpdatedAt) &&
     typeof value.noteTypeName === "string" &&
     value.noteTypeName.length <= 256 &&
-    isAuthoringFields(value.fields) &&
+    isNoteFieldValues(value.fields) &&
     isTagList(value.tags) &&
     Array.isArray(cards) &&
     cards.length <= 1000 &&
