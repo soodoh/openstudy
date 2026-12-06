@@ -6,7 +6,63 @@ import {
   selectEligibleSiblingsToBury,
 } from "@openstudy/scheduler";
 import type { OfflineStudyCard } from "./study-state";
-import { type OfflineSyncLedger, projectableChanges } from "./sync-ledger";
+import {
+  type OfflinePendingChange,
+  type OfflineSyncLedger,
+  projectableChanges,
+} from "./sync-ledger";
+
+function includesLeech(tags: readonly string[]): boolean {
+  return tags.some((tag) => canonicalizeTagKey(tag) === LEECH_TAG);
+}
+
+function leechMembershipAfter(
+  entry: OfflinePendingChange,
+  noteId: string,
+  before: boolean,
+): boolean {
+  const edit = entry.original ?? entry.edit;
+  switch (edit.version) {
+    case 1:
+      return before;
+    case 2: {
+      const { id, change } = edit.command.payload;
+      if (id !== noteId) return before;
+      switch (change.kind) {
+        case "field":
+        case "trash":
+          return before;
+        case "tags":
+          return includesLeech(change.add) || (before && !includesLeech(change.remove));
+        default: {
+          const exhaustive: never = change;
+          return exhaustive;
+        }
+      }
+    }
+    case 3: {
+      const { id, tags, intent } = edit.command.payload;
+      if (id !== noteId) return before;
+      switch (intent.kind) {
+        case "create":
+        case "update":
+          return includesLeech(tags);
+        case "convert":
+          return before;
+        default: {
+          const exhaustive: never = intent;
+          return exhaustive;
+        }
+      }
+    }
+    case 4:
+      return before || (entry.localRating?.noteId === noteId && entry.localRating.addedLeechTag);
+    default: {
+      const exhaustive: never = edit;
+      return exhaustive;
+    }
+  }
+}
 
 /** A rating depends on local Card state and coupled effects, not unrelated edits to its Note. */
 export function ratingDependencies(
@@ -22,27 +78,9 @@ export function ratingDependencies(
   const visible = new Set(projected.map(({ id }) => id));
   const changesLeech = new Set<string>();
   if (scheduled.leechTriggered) {
-    const includesLeech = (tags: readonly string[]) =>
-      tags.some((tag) => canonicalizeTagKey(tag) === LEECH_TAG);
     let hasLeech = includesLeech(canonical.notes.find(({ id }) => id === card.noteId)?.tags ?? []);
     for (const entry of projected) {
-      const edit = entry.original ?? entry.edit;
-      let next = hasLeech;
-      if (edit.version === 2 && edit.command.payload.id === card.noteId) {
-        const { change } = edit.command.payload;
-        if (change.kind === "tags") {
-          if (includesLeech(change.remove)) next = false;
-          if (includesLeech(change.add)) next = true;
-        }
-      } else if (
-        edit.version === 3 &&
-        edit.command.payload.id === card.noteId &&
-        edit.command.payload.intent.kind !== "convert"
-      ) {
-        next = includesLeech(edit.command.payload.tags);
-      } else if (entry.localRating?.noteId === card.noteId && entry.localRating.addedLeechTag) {
-        next = true;
-      }
+      const next = leechMembershipAfter(entry, card.noteId, hasLeech);
       if (hasLeech !== next) changesLeech.add(entry.id);
       hasLeech = next;
     }
