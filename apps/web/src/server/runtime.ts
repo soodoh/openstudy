@@ -43,6 +43,7 @@ import {
   updateCollectionNote,
   updateCollectionPreferences,
 } from "./collection-service";
+import { getUserCollectionSnapshot } from "./collection-snapshot-service";
 import { type InstanceConfig, loadInstanceConfig } from "./config";
 import {
   applyPresetToCollectionSubdecks,
@@ -432,6 +433,11 @@ export function createInstanceRuntime(
         return null;
       }
       return getCollectionByUserId(state.database, userId);
+    },
+
+    getCollectionSnapshot(userId) {
+      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      return getUserCollectionSnapshot(state.database, userId, state.config.origin);
     },
 
     getCollectionOverview(

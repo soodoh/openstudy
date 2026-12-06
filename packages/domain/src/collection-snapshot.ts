@@ -1,0 +1,29 @@
+import type {
+  Card,
+  Collection,
+  Deck,
+  DeckPreset,
+  FilteredDeck,
+  MediaAsset,
+  Note,
+  NoteType,
+  Tag,
+} from "./models";
+
+export const COLLECTION_SNAPSHOT_VERSION = 1;
+
+/** A checkpoint and its structured Collection, with no Review history or media payloads. */
+export interface CollectionSnapshot {
+  readonly version: typeof COLLECTION_SNAPSHOT_VERSION;
+  readonly instanceOrigin: string;
+  readonly cursor: { readonly collectionId: string; readonly revision: number };
+  readonly collection: Collection;
+  readonly decks: readonly Deck[];
+  readonly deckPresets: readonly DeckPreset[];
+  readonly filteredDecks: readonly FilteredDeck[];
+  readonly noteTypes: readonly NoteType[];
+  readonly notes: readonly Note[];
+  readonly cards: readonly Card[];
+  readonly tags: readonly Tag[];
+  readonly mediaAssets: readonly MediaAsset[];
+}

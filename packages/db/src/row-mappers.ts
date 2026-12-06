@@ -16,6 +16,7 @@ import {
   type FilteredDeckCramDelays,
   type FilteredDeckFilter,
   type MediaAsset,
+  type Note,
   type NoteFieldDefinition,
   type NoteType,
   type NoteTypeKind,
@@ -34,6 +35,7 @@ import type {
   decks,
   filteredDecks,
   mediaAssets,
+  notes,
   noteTypes,
   reviews,
 } from "./schema";
@@ -131,6 +133,11 @@ export function mapCardSchedulingRow(row: typeof cards.$inferSelect): Scheduling
     filteredOrder: row.filteredOrder,
     filteredCramDueAt: row.filteredCramDueAt,
   };
+}
+
+export function mapNoteRow(row: typeof notes.$inferSelect, tags: readonly string[]): Note {
+  const { fieldsJson, ...note } = row;
+  return { ...note, fields: parseJsonSafe<Record<string, string>>(fieldsJson, {}), tags };
 }
 
 export function mapCardRow(row: typeof cards.$inferSelect): Card {

@@ -1,3 +1,4 @@
+export { COLLECTION_SNAPSHOT_VERSION, type CollectionSnapshot } from "./collection-snapshot";
 export {
   type BulkCardStateAction,
   type CardTemplateInput,

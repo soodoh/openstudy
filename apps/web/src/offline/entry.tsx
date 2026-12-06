@@ -1,0 +1,212 @@
+import type { CollectionSnapshot, Deck, DeckTreeNode } from "@openstudy/domain";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { createOfflineBrowser } from "./browse";
+import {
+  clearOfflineCollection,
+  readOfflineCollection,
+  subscribeToReplicaChanges,
+} from "./replica";
+import "../styles/app.css";
+
+type OfflineBrowser = ReturnType<typeof createOfflineBrowser>;
+
+function DeckLinks({ nodes }: { readonly nodes: readonly DeckTreeNode<Deck>[] }) {
+  return (
+    <ul className="space-y-2 pl-4">
+      {nodes.map(({ deck, children }) => (
+        <li key={deck.id}>
+          <a className="underline" href={`/app/decks/${encodeURIComponent(deck.id)}`}>
+            {deck.name}
+          </a>
+          {children.length ? <DeckLinks nodes={children} /> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const pageSize = 50;
+
+function Notes({
+  browser,
+  deckId,
+}: {
+  readonly browser: OfflineBrowser;
+  readonly deckId?: string;
+}) {
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(pageSize);
+  const deferredQuery = useDeferredValue(query);
+  const result = useMemo(
+    () => browser.search(deferredQuery, deckId),
+    [browser, deferredQuery, deckId],
+  );
+  return (
+    <section className="space-y-3">
+      <label className="block" htmlFor="offline-query">
+        Search Notes
+      </label>
+      <input
+        id="offline-query"
+        type="search"
+        className="w-full rounded-md border border-border bg-card px-3 py-2"
+        value={query}
+        onChange={(event) => {
+          setQuery(event.currentTarget.value);
+          setLimit(pageSize);
+        }}
+      />
+      {result.ok ? (
+        <>
+          <p role="status">
+            {result.notes.length} {result.notes.length === 1 ? "Note" : "Notes"}
+          </p>
+          <ul className="space-y-2">
+            {result.notes.slice(0, limit).map((note) => (
+              <li className="rounded-md border border-border bg-card p-3" key={note.id}>
+                <details>
+                  <summary className="cursor-pointer font-medium">{note.title}</summary>
+                  <dl className="mt-2 space-y-2 break-words">
+                    {Object.entries(note.fields).map(([name, value]) => (
+                      <div key={name}>
+                        <dt className="font-medium">{name}</dt>
+                        <dd className="whitespace-pre-wrap">{value}</dd>
+                      </div>
+                    ))}
+                    {note.tags.length ? (
+                      <div>
+                        <dt className="font-medium">Tags</dt>
+                        <dd>{note.tags.join(", ")}</dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                </details>
+              </li>
+            ))}
+          </ul>
+          {result.notes.length > limit ? (
+            <button className="underline" type="button" onClick={() => setLimit(limit + pageSize)}>
+              Show more Notes
+            </button>
+          ) : null}
+        </>
+      ) : (
+        <ul className="text-destructive" role="alert">
+          {[...new Set(result.diagnostics)].map((message) => (
+            <li key={message}>{message}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function OfflineRoutes({ snapshot }: { readonly snapshot: CollectionSnapshot }) {
+  const browser = useMemo(() => createOfflineBrowser(snapshot), [snapshot]);
+  const path = window.location.pathname.replace(/\/+$/, "");
+  const deckId = path.startsWith("/app/decks/")
+    ? [...browser.deckPaths.keys()].find((id) => path === `/app/decks/${encodeURIComponent(id)}`)
+    : undefined;
+  const [removeError, setRemoveError] = useState(false);
+
+  async function removeCollection() {
+    try {
+      await clearOfflineCollection();
+      window.location.replace("/app/sync");
+    } catch {
+      setRemoveError(true);
+    }
+  }
+
+  return (
+    <>
+      <p role="status" className="text-muted-foreground">
+        Offline · Read-only copy
+      </p>
+      <nav aria-label="Offline navigation" className="flex gap-4 [&_a]:underline">
+        <a href="/app">Decks</a>
+        <a href="/app/browser">Browser</a>
+        <a href="/app/sync">Sync Hub</a>
+      </nav>
+      {path === "" || path === "/app" ? (
+        <>
+          <h1 className="text-2xl font-semibold">Decks</h1>
+          <DeckLinks nodes={browser.deckTree} />
+        </>
+      ) : path === "/app/browser" || deckId ? (
+        <>
+          <h1 className="text-2xl font-semibold">
+            {deckId ? browser.deckPaths.get(deckId) : "Browser"}
+          </h1>
+          <Notes browser={browser} deckId={deckId} />
+        </>
+      ) : path === "/app/sync" ? (
+        <>
+          <h1 className="text-2xl font-semibold">Sync Hub</h1>
+          <p>Ready offline. Reconnect to use online Collection features.</p>
+          <button className="underline" type="button" onClick={() => void removeCollection()}>
+            Remove offline Collection
+          </button>
+          {removeError ? (
+            <p role="alert">Could not remove the local Collection. Please try again.</p>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <h1 className="text-2xl font-semibold">Page unavailable offline</h1>
+          <p>Browse downloaded Decks and Notes, or reconnect to use this page.</p>
+        </>
+      )}
+    </>
+  );
+}
+
+function OfflineApp() {
+  const [snapshot, setSnapshot] = useState<CollectionSnapshot | null | undefined>();
+  useEffect(() => {
+    let generation = 0;
+    function load() {
+      const request = ++generation;
+      void readOfflineCollection().then(
+        (loaded) => {
+          if (request === generation) setSnapshot(loaded);
+        },
+        () => {
+          if (request === generation) setSnapshot(null);
+        },
+      );
+    }
+    const unsubscribe = subscribeToReplicaChanges(load);
+    load();
+    return () => {
+      generation++;
+      unsubscribe();
+    };
+  }, []);
+
+  return (
+    <main className="mx-auto max-w-3xl space-y-4 px-4 py-8">
+      <p className="font-semibold">OpenStudy</p>
+      {snapshot === undefined ? (
+        <p role="status">Opening offline Collection…</p>
+      ) : snapshot ? (
+        <OfflineRoutes snapshot={snapshot} />
+      ) : (
+        <>
+          <h1 className="text-2xl font-semibold">Collection unavailable offline</h1>
+          <p>
+            Connect to your Instance, sign in, and download your Collection on this browser in Sync
+            Hub.
+          </p>
+          <a className="underline" href="/app/sync">
+            Retry connection
+          </a>
+        </>
+      )}
+    </main>
+  );
+}
+
+const root = document.getElementById("offline-root");
+if (root) createRoot(root).render(<OfflineApp />);

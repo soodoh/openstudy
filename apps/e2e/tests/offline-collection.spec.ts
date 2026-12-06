@@ -1,0 +1,295 @@
+import {
+  type APIRequestContext,
+  type Browser,
+  chromium,
+  expect,
+  type Page,
+  test,
+} from "@playwright/test";
+import {
+  type ManagedHttpsOpenStudyServer,
+  startHttpsOpenStudyServer,
+} from "../scripts/https-e2e-harness";
+
+const password = "offline-collection-password-001";
+const adminEmail = "offline-admin@openstudy.test";
+const learnerEmail = "offline-learner@openstudy.test";
+const snapshotPath = "/api/collection/snapshot";
+
+let server: ManagedHttpsOpenStudyServer;
+let browser: Browser;
+
+function post(api: APIRequestContext, path: string, data: object) {
+  return api.post(`${server.origin}${path}`, { data, headers: { origin: server.origin } });
+}
+
+async function signIn(api: APIRequestContext, email = adminEmail) {
+  const response = await post(api, "/api/auth/sign-in/email", { email, password });
+  expect(response.ok()).toBe(true);
+  return ((await response.json()) as { user: { id: string } }).user.id;
+}
+
+async function addNote(api: APIRequestContext, title: string) {
+  const response = await api.get(`${server.origin}/api/collection/overview`);
+  expect(response.ok()).toBe(true);
+  const { overview } = (await response.json()) as {
+    overview: { noteTypes: Array<{ id: string; builtInKind: string | null }> };
+  };
+  const basic = overview.noteTypes.find((type) => type.builtInKind === "basic");
+  if (!basic) throw new Error("Basic Note Type not seeded");
+  const deck = await post(api, "/api/collection/decks", { name: title, parentDeckId: null });
+  expect(deck.status()).toBe(201);
+  const { deckId } = (await deck.json()) as { deckId: string };
+  const note = await post(api, "/api/collection/notes", {
+    noteTypeId: basic.id,
+    deckId,
+    fields: { Front: "<b>Cold-open Note</b>", Back: "A searchable answer" },
+    tags: ["offline::example"],
+  });
+  expect(note.status()).toBe(201);
+  const result = (await note.json()) as {
+    note: { noteId: string; generatedCards: Array<{ id: string }> };
+  };
+  const cardId = result.note.generatedCards[0]?.id;
+  if (!cardId) throw new Error("Card not generated");
+  return { deckId, cardId, noteId: result.note.noteId };
+}
+
+async function downloadCollection(page: Page) {
+  await page.getByRole("button", { name: "Download Collection" }).click();
+  await expect(page.getByRole("status")).toHaveText("Ready offline");
+}
+
+test.beforeAll(async () => {
+  server = await startHttpsOpenStudyServer({ mode: "local" });
+  // A Playwright context's ignoreHTTPSErrors does not cover worker script installation.
+  browser = await chromium.launch({
+    args: [`--ignore-certificate-errors-spki-list=${server.tlsSpkiHash}`],
+  });
+  const admin = Bun.spawnSync(
+    [
+      "bun",
+      server.adminScriptPath,
+      "create-local-admin",
+      "--email",
+      adminEmail,
+      "--password-stdin",
+    ],
+    {
+      env: { PATH: process.env.PATH ?? "", OPENSTUDY_DATA_DIR: server.dataDir },
+      stdin: Buffer.from(`${password}\n`),
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  expect(admin.exitCode, admin.stderr.toString()).toBe(0);
+});
+
+test.afterAll(async () => {
+  await browser?.close();
+  await server?.stop();
+});
+
+test("snapshot carries the active User's Collection and revision, not Review history", async () => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  const api = context.request;
+  expect((await api.get(`${server.origin}${snapshotPath}`)).status()).toBe(401);
+  const userId = await signIn(api);
+  const { cardId, deckId, noteId } = await addNote(api, "Snapshot Deck");
+  const rating = await post(api, "/api/study/rate", {
+    cardId,
+    deckId,
+    rating: 3,
+    durationMs: 2100,
+  });
+  expect(rating.status()).toBe(201);
+  const response = await api.get(`${server.origin}${snapshotPath}?userId=not-the-active-user`);
+  expect(response.status()).toBe(200);
+  expect(response.headers()["cache-control"]).toBe("no-store");
+  const snapshot = await response.json();
+  expect(snapshot).toMatchObject({
+    version: 1,
+    instanceOrigin: server.origin,
+    collection: { userId },
+    decks: expect.arrayContaining([expect.objectContaining({ id: deckId })]),
+    notes: expect.arrayContaining([
+      expect.objectContaining({
+        id: noteId,
+        fields: { Front: "<b>Cold-open Note</b>", Back: "A searchable answer" },
+        tags: ["offline::example"],
+      }),
+    ]),
+    cards: expect.arrayContaining([expect.objectContaining({ id: cardId })]),
+  });
+  expect(snapshot.cursor).toEqual({
+    collectionId: snapshot.collection.id,
+    revision: snapshot.collection.revision,
+  });
+  expect(snapshot.cursor.revision).toBeGreaterThan(0);
+  expect(snapshot).not.toHaveProperty("reviews");
+  expect(snapshot).not.toHaveProperty("attempts");
+  await context.close();
+});
+
+test("a trusted browser can cold-open Decks and search its Notes without Deck preparation", async () => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  await signIn(context.request);
+  const { deckId } = await addNote(context.request, "Cold Reload Deck");
+  const page = await context.newPage();
+  const online = await page.goto(`${server.origin}/app/sync`);
+  expect(online?.headers()["cache-control"]).toBe("no-store");
+  await downloadCollection(page);
+  const cachedPaths = await page.evaluate(async () => {
+    const cacheEntries = await Promise.all(
+      (await caches.keys()).map(async (name) => (await caches.open(name)).keys()),
+    );
+    return cacheEntries.flat().map(({ url }) => new URL(url).pathname);
+  });
+  expect(cachedPaths).toContain("/offline-shell.html");
+  expect(cachedPaths).toContain("/mathjax/tex-svg-full.js");
+  expect(cachedPaths.some((path) => path.startsWith("/assets/") && path.endsWith(".js"))).toBe(
+    true,
+  );
+  expect(
+    cachedPaths.every(
+      (path) =>
+        path === "/offline-shell.html" ||
+        path.startsWith("/assets/") ||
+        path.startsWith("/mathjax/"),
+    ),
+  ).toBe(true);
+  await page.close();
+
+  await context.setOffline(true);
+  const cold = await context.newPage();
+  const response = await cold.goto(`${server.origin}/app`);
+  expect(response?.fromServiceWorker()).toBe(true);
+  await expect(cold.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
+  await cold.getByRole("link", { name: "Cold Reload Deck", exact: true }).click();
+  await expect(cold).toHaveURL(`${server.origin}/app/decks/${deckId}`);
+  await expect(cold.getByRole("heading", { name: "Cold Reload Deck" })).toBeVisible();
+  await cold.locator("summary").filter({ hasText: "Cold-open Note" }).click();
+  await expect(cold.getByText("A searchable answer")).toBeVisible();
+  await cold.getByRole("link", { name: "Browser" }).click();
+  await cold.reload();
+  const search = cold.getByRole("searchbox", { name: "Search Notes" });
+  await search.fill('field:Back:"searchable answer" tag:offline deck:"Cold Reload Deck"');
+  await expect(cold.getByText("1 Note", { exact: true })).toBeVisible();
+  await search.fill("NOT (rated:7 OR tag:offline)");
+  await expect(cold.getByRole("alert")).toContainText("rated: is unavailable offline");
+  await expect(cold.getByText("0 Notes", { exact: true })).toHaveCount(0);
+  await context.close();
+});
+
+test("a non-opted-in browser cannot cold-open the Collection", async () => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  await signIn(context.request);
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/app/sync`);
+  await expect(page.getByRole("status")).toHaveText("Not available offline");
+  await context.setOffline(true);
+  const cold = await context.newPage();
+  await expect(cold.goto(`${server.origin}/app/browser`)).rejects.toThrow("net::");
+  await context.close();
+});
+
+test("interrupted seeding never exposes a partial Collection and can be retried", async () => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  await signIn(context.request);
+  await addNote(context.request, "Interrupted Deck");
+  const page = await context.newPage();
+  const { promise: snapshotRequested, resolve: requested } = Promise.withResolvers<void>();
+  const { promise: interruption, resolve: interrupt } = Promise.withResolvers<void>();
+  await page.route(`**${snapshotPath}`, async (route) => {
+    requested();
+    await interruption;
+    await route.abort();
+  });
+  await page.goto(`${server.origin}/app/sync`);
+  await page.getByRole("button", { name: "Download Collection" }).click();
+  await snapshotRequested;
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+  await expect(page.getByRole("status")).toHaveText("Preparing offline access…");
+  await context.setOffline(true);
+  interrupt();
+  await expect(page.getByRole("alert")).toContainText("Offline setup did not finish");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Collection unavailable offline" })).toBeVisible();
+  await context.setOffline(false);
+  await page.unroute(`**${snapshotPath}`);
+  await page.reload();
+  await downloadCollection(page);
+  await context.close();
+});
+
+test("a User switch cannot reopen the old replica, even after switching back", async () => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  const adminId = await signIn(context.request);
+  await addNote(context.request, "Admin-only Deck");
+  const invitation = await post(context.request, "/api/admin/invitations", { email: learnerEmail });
+  expect(invitation.status()).toBe(201);
+  const {
+    invitation: { token },
+  } = (await invitation.json()) as { invitation: { token: string } };
+  const invitee = await browser.newContext({ ignoreHTTPSErrors: true });
+  const redeemed = await post(invitee.request, `/api/invitations/${token}`, {
+    name: "Offline Learner",
+    password,
+  });
+  expect(redeemed.ok()).toBe(true);
+  await invitee.close();
+
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/app/sync`);
+  await downloadCollection(page);
+  const learnerId = await signIn(context.request, learnerEmail);
+  expect(learnerId).not.toBe(adminId);
+  const response = await context.request.get(`${server.origin}${snapshotPath}?userId=${adminId}`);
+  expect(response.ok()).toBe(true);
+  const learnerSnapshot = await response.json();
+  expect(learnerSnapshot).toMatchObject({ collection: { userId: learnerId }, notes: [] });
+  expect(JSON.stringify(learnerSnapshot)).not.toContain("Admin-only Deck");
+  await context.setOffline(true);
+  const second = await context.newPage();
+  await second.goto(`${server.origin}/app`);
+  await expect(
+    second.getByRole("heading", { name: "Collection unavailable offline" }),
+  ).toBeVisible();
+  await context.setOffline(false);
+  await signIn(context.request);
+  await context.setOffline(true);
+  await second.reload();
+  await expect(
+    second.getByRole("heading", { name: "Collection unavailable offline" }),
+  ).toBeVisible();
+  await context.close();
+});
+
+test("opt-out and clean sign-out remove the local Collection across tabs", async () => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  await signIn(context.request);
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/app/sync`);
+  await downloadCollection(page);
+  await page.getByRole("button", { name: "Remove offline Collection" }).click();
+  await expect(page.getByRole("status")).toHaveText("Not available offline");
+  await context.setOffline(true);
+  const offline = await context.newPage();
+  await offline.goto(`${server.origin}/app`);
+  await expect(
+    offline.getByRole("heading", { name: "Collection unavailable offline" }),
+  ).toBeVisible();
+  await context.setOffline(false);
+  await downloadCollection(page);
+  const signOut = await context.newPage();
+  await signOut.goto(`${server.origin}/sign-out`);
+  await expect(signOut).toHaveURL(`${server.origin}/sign-in`);
+  await expect(page.getByRole("status")).toHaveText("Not available offline");
+  await signIn(context.request);
+  await context.setOffline(true);
+  await offline.reload();
+  await expect(
+    offline.getByRole("heading", { name: "Collection unavailable offline" }),
+  ).toBeVisible();
+  await context.close();
+});

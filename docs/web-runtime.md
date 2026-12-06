@@ -34,6 +34,12 @@ Nitro (`srvx`) owns `SIGINT` and `SIGTERM` listeners to drain in-flight HTTP req
 - **Active-User enforcement**: Better Auth's `getSessionFromCtx` calls `getSession()` directly, bypassing `/get-session`'s `hooks.after`. Enforce live `user.disabled_at IS NULL` in `hooks.before` via `ctx.getSignedCookie(...)` + SQLite lookup across authenticated endpoints, as well as in `getActiveSession` and `databaseHooks.session.create.before`.
 - **Reset-password token fallback**: Better Auth resolves `ctx.body.token || ctx.query?.token` (truthy fallback), so treat empty strings `""` as absent when inspecting reset tokens in hooks.
 
+## Offline browsing (production build)
+
+- A signed-in User opts in on one trusted browser via **Sync Hub → Download Collection**. The private snapshot and its Collection revision come from one SQLite read transaction. Media metadata is structured data; file bytes, Attempts, and lifetime Reviews are excluded. The revision is the seed checkpoint, not a sync-history validity guarantee (ADR-0009 and ADR-0012).
+- The production build generates a generic HTML shell and a versioned static precache list. The service worker serves the shell on disconnected app navigations and never writes authenticated documents, API responses, or signed media URLs to Cache Storage. The shell loads the read-only replica directly from IndexedDB. The online app still owns authentication and writes.
+- IndexedDB publishes the snapshot only after the static shell is ready. The local replica is bound to the canonical Instance origin and an offline browser grant for the User, not to an expiring online session. Auth transitions invalidate old grants; opt-out and app sign-out delete the local snapshot. This is isolation within the app, not encryption against someone with access to the browser profile.
+
 ## Container image & release contract
 
 - **Image & user**: Root `Dockerfile` uses `turbo prune openstudy --docker` (excluding `apps/landing` and `apps/e2e`), builds `apps/web/.output/`, installs production dependencies only, and runs on `oven/bun:1-slim` as numeric non-root `USER 1000:1000` (with `/app` owned by `root:root`).

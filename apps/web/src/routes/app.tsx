@@ -11,15 +11,17 @@ import {
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { postSignOut, renderAppRouterLink } from "../components/app-navigation";
 import { CollectionProvider, useCollection } from "../components/collection-context";
 import { getHttpErrorStatus } from "../lib/http-error";
+import { discardStaleOfflineCollection } from "../offline/replica";
 import { getServerAuthState } from "../server/auth-fns";
 import { getCollectionOverviewFn } from "../server/collection-fns";
 import type { ActiveSessionInfo } from "../server/runtime-registry";
 
 export const Route = createFileRoute("/app")({
+  headers: () => ({ "cache-control": "no-store" }),
   beforeLoad: async () => {
     const authState = await getServerAuthState();
     if (!authState.session) {
@@ -165,6 +167,12 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
 
 function AuthenticatedAppLayout() {
   const { session, initialOverview } = Route.useLoaderData();
+  const userId = session.user.id;
+  useEffect(() => {
+    // A different User's sign-in changes the browser grant. The old data is
+    // already inaccessible and can be removed without fetching the snapshot.
+    void discardStaleOfflineCollection(userId).catch(() => {});
+  }, [userId]);
 
   return (
     <CollectionProvider initialOverview={initialOverview}>

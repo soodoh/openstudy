@@ -4,6 +4,7 @@ import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import { nitro } from "nitro/vite";
 import { defineConfig } from "vite";
+import { openStudyOfflineVitePlugin } from "./scripts/vite-offline";
 
 export default defineConfig({
   server: {
@@ -15,5 +16,6 @@ export default defineConfig({
     nitro({ preset: "bun" }),
     viteReact(),
     openstudyMathJaxVitePlugin({ resolveFrom: import.meta.url }),
+    openStudyOfflineVitePlugin(),
   ],
 });

@@ -10,6 +10,13 @@ import { hashPassword } from "better-auth/crypto";
 import { validateAuthorizationCode } from "better-auth/oauth2";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
+import {
+  grantForOfflineUser,
+  OFFLINE_EXISTING_SESSION_COOKIE,
+  OFFLINE_SIGNED_OUT,
+  OFFLINE_USER_COOKIE,
+  OFFLINE_USER_MAX_AGE,
+} from "../offline/identity";
 import type { InstanceConfig } from "./config";
 import {
   createLocalInvitation,
@@ -725,6 +732,26 @@ export function createAuthService(
               message: "OIDC authorization endpoint must use HTTPS.",
             });
           }
+        }
+
+        const signedInUser = ctx.context.newSession?.user.id;
+        const offlineGrant =
+          ctx.path === "/sign-out"
+            ? OFFLINE_SIGNED_OUT
+            : signedInUser
+              ? grantForOfflineUser(
+                  signedInUser,
+                  ctx.getCookie(OFFLINE_USER_COOKIE) ??
+                    ctx.getCookie(OFFLINE_EXISTING_SESSION_COOKIE),
+                )
+              : undefined;
+        if (offlineGrant) {
+          ctx.setCookie(OFFLINE_USER_COOKIE, offlineGrant, {
+            path: "/",
+            secure: true,
+            sameSite: "lax",
+            maxAge: OFFLINE_USER_MAX_AGE,
+          });
         }
 
         if (ctx.path === "/get-session") {

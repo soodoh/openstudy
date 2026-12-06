@@ -63,6 +63,7 @@ export {
   sanitizeNoteFieldHtml,
   sanitizeNoteFields,
 } from "./sanitize";
+export { buildSearchableFieldMaps, computeNoteMediaFlags } from "./searchable-note";
 export type {
   AudioCue,
   CardBackPayload,

@@ -1,5 +1,10 @@
 import type { AnkiExportOptions } from "@openstudy/anki-interop/export-report";
-import type { Collection, DomainCommandEnvelope, DomainCommandResult } from "@openstudy/domain";
+import type {
+  Collection,
+  CollectionSnapshot,
+  DomainCommandEnvelope,
+  DomainCommandResult,
+} from "@openstudy/domain";
 import type { AnkiExportResult } from "./runtime-types/anki-export";
 import type {
   AnkiImportInput,
@@ -136,6 +141,7 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
   ): AnkiImportReportResult;
   cancelAnkiImport(userId: string, sessionId: string): CollectionQueryResult<null>;
   getUserCollection(userId: string): Collection | null;
+  getCollectionSnapshot(userId: string): CollectionQueryResult<CollectionSnapshot>;
   getCollectionOverview(
     userId: string,
     now?: number,
@@ -399,6 +405,7 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   confirmAnkiImport: () => NOT_READY_QUERY,
   cancelAnkiImport: () => NOT_READY_QUERY,
   getUserCollection: () => null,
+  getCollectionSnapshot: () => NOT_READY_QUERY,
   getCollectionOverview: () => NOT_READY_QUERY,
   getCollectionStats: () => NOT_READY_QUERY,
   createDeck: () => NOT_READY_MUTATION,

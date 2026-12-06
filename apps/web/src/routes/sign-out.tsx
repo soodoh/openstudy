@@ -1,6 +1,7 @@
 import { Button } from "@openstudy/ui";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { postSignOut } from "../components/app-navigation";
 
 export const Route = createFileRoute("/sign-out")({
   component: SignOutPage,
@@ -14,12 +15,7 @@ function SignOutPage() {
     let active = true;
     async function performSignOut() {
       try {
-        await fetch("/api/auth/sign-out", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({}),
-        });
+        await postSignOut();
         if (active) {
           await navigate({ to: "/sign-in", replace: true });
         }

@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, X509Certificate } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -6,6 +6,7 @@ import { generateSelfSignedLocalhostCert } from "openstudy/test-helpers/tls";
 
 export interface ManagedHttpsOpenStudyServer {
   readonly origin: string;
+  readonly tlsSpkiHash: string;
   readonly dataDir: string;
   readonly adminScriptPath: string;
   stop(): Promise<void>;
@@ -168,6 +169,9 @@ export async function startHttpsOpenStudyServer(options: {
 
   return {
     origin: tlsOrigin,
+    tlsSpkiHash: createHash("sha256")
+      .update(new X509Certificate(tlsCert.cert).publicKey.export({ type: "spki", format: "der" }))
+      .digest("base64"),
     dataDir,
     adminScriptPath,
     async stop() {

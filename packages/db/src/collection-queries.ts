@@ -42,6 +42,7 @@ import {
   mapDeckPresetRow,
   mapDeckRow,
   mapMediaAssetRow,
+  mapNoteRow,
   mapNoteTypeRow,
   parseJsonSafe,
 } from "./row-mappers";
@@ -541,17 +542,10 @@ export function getNoteDetailById(
 
   return {
     revision: colRow.revision,
-    note: {
-      id: noteRow.id,
-      collectionId: noteRow.collectionId,
-      noteTypeId: noteRow.noteTypeId,
-      fields: parseJsonSafe<Record<string, string>>(noteRow.fieldsJson, {}),
-      sortFieldNormalized: noteRow.sortFieldNormalized,
-      tags: tagRows.map((row) => row.name),
-      trashedAt: noteRow.trashedAt,
-      createdAt: noteRow.createdAt,
-      updatedAt: noteRow.updatedAt,
-    },
+    note: mapNoteRow(
+      noteRow,
+      tagRows.map((row) => row.name),
+    ),
     noteType,
     cards: cardRows.map(mapCardRow),
   };
