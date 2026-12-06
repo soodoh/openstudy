@@ -10,7 +10,7 @@ import {
 const syncPath = "/api/collection/sync";
 const snapshotPath = "/api/collection/snapshot";
 
-test.use({ offlineNoteEdits: true });
+test.use({ offlineNoteEdits: true, ignoreHTTPSErrors: true });
 
 async function openNote(page: Page) {
   await page.locator("summary").filter({ hasText: "Cold-open Note" }).click();
@@ -73,6 +73,88 @@ test("independent Note fields merge at the private sync boundary", async ({
   } finally {
     await device.close();
   }
+});
+
+test("a concurrent Tag removal is not undone by a dependent offline re-add", async ({
+  context: { request: api },
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  await signInOfflineUser(api, origin, offlineAdmin);
+  const { noteId } = await addOfflineNote(api, origin, "Overlapping Tag changes");
+  const { cursor } = await (await api.get(`${origin}${snapshotPath}`)).json();
+  const noteUrl = `${origin}/api/collection/notes/${noteId}`;
+  const remote = await api.patch(noteUrl, { headers: { origin }, data: { tags: [] } });
+  expect(remote.status()).toBe(200);
+  const submit = (operationId: string, change: object, dependsOn: string[] = []) =>
+    postOfflineRequest(api, origin, syncPath, {
+      version: 2,
+      operationId,
+      collectionId: cursor.collectionId,
+      baseRevision: cursor.revision,
+      syncEpoch: cursor.syncEpoch,
+      command: {
+        type: "note.offline_change",
+        payload: { id: noteId, change, dependsOn, resolution: false },
+      },
+    });
+  const remove = await submit("remove-tag", {
+    kind: "tags",
+    add: [],
+    remove: ["offline::example"],
+  });
+  expect(remove.status()).toBe(200);
+  const restored = await submit(
+    "restore-tag",
+    { kind: "tags", add: ["OFFLINE::example"], remove: [] },
+    ["remove-tag"],
+  );
+  expect(restored.status()).toBe(409);
+  expect(await restored.json()).toMatchObject({ code: "OFFLINE_NOTE_CONFLICT" });
+  const { noteDetail } = await (await api.get(noteUrl)).json();
+  expect(noteDetail.note.tags).toEqual([]);
+});
+
+test("listing an independent online edit receipt does not let stale Trash overwrite it", async ({
+  context: { request: api },
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  await signInOfflineUser(api, origin, offlineAdmin);
+  const { noteId } = await addOfflineNote(api, origin, "Independent edit before Trash");
+  const { cursor } = await (await api.get(`${origin}${snapshotPath}`)).json();
+  const noteUrl = `${origin}/api/collection/notes/${noteId}`;
+  const remote = await api.patch(noteUrl, {
+    headers: { origin },
+    data: {
+      fields: {
+        Front: "<b>Cold-open Note</b>",
+        Back: "Independent edit",
+      },
+    },
+  });
+  expect(remote.status()).toBe(200);
+  const { receipt } = await remote.json();
+  const stale = await postOfflineRequest(api, origin, syncPath, {
+    version: 2,
+    operationId: "stale-trash",
+    collectionId: cursor.collectionId,
+    baseRevision: cursor.revision,
+    syncEpoch: cursor.syncEpoch,
+    command: {
+      type: "note.offline_change",
+      payload: {
+        id: noteId,
+        change: { kind: "trash" },
+        dependsOn: [receipt.operationId],
+        resolution: false,
+      },
+    },
+  });
+  expect(stale.status()).toBe(409);
+  expect(await stale.json()).toMatchObject({ code: "OFFLINE_NOTE_CONFLICT" });
+  const { noteDetail } = await (await api.get(noteUrl)).json();
+  expect(noteDetail.note).toMatchObject({ fields: { Back: "Independent edit" }, trashedAt: null });
 });
 
 test("Sync Hub holds only dependent changes and checks the revision again when resolving", async ({
@@ -165,7 +247,7 @@ test("Sync Hub holds only dependent changes and checks the revision again when r
   }
 });
 
-test("Apply mine verifies the required result before releasing its dependent edit", async ({
+test("a rejected merged edit keeps the original conflict, and Apply mine releases its dependent", async ({
   browser,
   httpsServer: { origin },
   offlineAdmin,
@@ -181,14 +263,14 @@ test("Apply mine verifies the required result before releasing its dependent edi
     await device.setOffline(true);
     await page.goto(`${origin}/app/decks/${deckId}`);
     await openNote(page);
-    await editField(page, "Back", "My first edit");
-    await editField(page, "Back", "My dependent edit");
+    await editField(page, "Front", "My first edit");
+    await editField(page, "Front", "My dependent edit");
     await expect(page.getByRole("link", { name: "Sync Hub, 2 Pending Changes" })).toBeVisible();
     const noteUrl = `${origin}/api/collection/notes/${noteId}`;
     const revised = await api.patch(noteUrl, {
       headers: { origin },
       data: {
-        fields: { Front: "<b>Cold-open Note</b>", Back: "Instance edit" },
+        fields: { Front: "Instance title", Back: "A searchable answer" },
       },
     });
     expect(revised.ok()).toBe(true);
@@ -197,13 +279,19 @@ test("Apply mine verifies the required result before releasing its dependent edi
     const conflicts = page.getByRole("region", { name: "Needs resolution" });
     const held = page.getByRole("region", { name: "Held / Queued on device" });
     await expect(held).toContainText("Waiting for a required Pending Change");
+    await conflicts.getByRole("textbox", { name: "Merged edit" }).fill("");
+    await conflicts.getByRole("button", { name: "Apply merged edit" }).press("Enter");
+    await expect(conflicts).toContainText("This resolution is not valid");
+    await expect(conflicts).toContainText("My first edit");
+    await expect(conflicts).toContainText("Instance title");
+    await expect(conflicts.getByRole("textbox", { name: "Merged edit" })).toHaveValue("");
     await conflicts.getByRole("button", { name: "Apply mine" }).press("Enter");
     await expect(
       page.getByRole("region", { name: "Verified on Instance" }).getByRole("listitem"),
     ).toHaveCount(2);
     await expect(held).toContainText("No held or queued changes");
     const { noteDetail } = await (await api.get(noteUrl)).json();
-    expect(noteDetail.note.fields.Back).toBe("My dependent edit");
+    expect(noteDetail.note.fields.Front).toBe("My dependent edit");
   } finally {
     await device.close();
   }
@@ -471,11 +559,17 @@ test("a failed local transaction saves neither the edited field nor a Pending Ch
     await editField(page, "Back", "Must not survive");
     const writeFailure = page.getByRole("alert");
     await expect(writeFailure).toContainText("Unsaved edit");
+    await page.getByRole("link", { name: "Decks", exact: true }).press("Enter");
+    await expect(page.getByRole("heading", { name: "Decks", exact: true })).toBeFocused();
+    await expect(writeFailure).toContainText("Unsaved edit");
     await writeFailure.getByRole("link", { name: "Return to unsaved edit" }).press("Enter");
     await expect(page.locator("#unsaved-note-change")).toBeFocused();
     await expect(page.getByRole("textbox", { name: "Back", exact: true })).toHaveValue(
       "Must not survive",
     );
+    await openNote(page); // Collapse the Note so the original Edit button cannot receive focus.
+    await page.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+    await expect(page.getByRole("searchbox", { name: "Search Notes" })).toBeFocused();
     await page.reload();
     await openNote(page);
     await expect(page.getByText("A searchable answer", { exact: true })).toBeVisible();

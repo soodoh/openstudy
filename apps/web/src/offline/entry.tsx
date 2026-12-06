@@ -1,6 +1,15 @@
 import type { Deck, DeckTreeNode } from "@openstudy/domain";
 import { syncHubLabel } from "@openstudy/ui";
-import { useDeferredValue, useMemo, useRef, useState } from "react";
+import {
+  type MouseEvent,
+  useDeferredValue,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { createOfflineBrowser } from "./browse";
 import { OfflineNoteChangeEditor, type OfflineNoteSelection } from "./note-change-editor";
@@ -15,15 +24,27 @@ import "../styles/app.css";
 
 type OfflineBrowser = ReturnType<typeof createOfflineBrowser>;
 
-function DeckLinks({ nodes }: { readonly nodes: readonly DeckTreeNode<Deck>[] }) {
+type FollowLink = (event: MouseEvent<HTMLAnchorElement>) => void;
+
+function DeckLinks({
+  nodes,
+  follow,
+}: {
+  readonly nodes: readonly DeckTreeNode<Deck>[];
+  readonly follow: FollowLink;
+}) {
   return (
     <ul className="space-y-2 pl-4">
       {nodes.map(({ deck, children }) => (
         <li key={deck.id}>
-          <a className="underline" href={`/app/decks/${encodeURIComponent(deck.id)}`}>
+          <a
+            className="underline"
+            href={`/app/decks/${encodeURIComponent(deck.id)}`}
+            onClick={follow}
+          >
             {deck.name}
           </a>
-          {children.length ? <DeckLinks nodes={children} /> : null}
+          {children.length ? <DeckLinks nodes={children} follow={follow} /> : null}
         </li>
       ))}
     </ul>
@@ -36,30 +57,35 @@ function Notes({
   browser,
   deckId,
   replica,
+  onUnsaved,
 }: {
   readonly browser: OfflineBrowser;
   readonly deckId?: string;
   readonly replica: OfflineReplicaView;
+  readonly onUnsaved?: (message: string | null) => void;
 }) {
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(pageSize);
   // Keep unsaved input mounted even if a pull or Search removes the underlying Note from view.
   const [selection, setSelection] = useState<OfflineNoteSelection | null>(null);
-  const [unsaved, setUnsaved] = useState<string | null>(null);
+  const searchId = useId();
+  const writesAllowed = Boolean(onUnsaved && replica.writesAllowed);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const editingUnavailable = Boolean(replica.sync.needsReseed || selection);
   const openedAt = { generation: replica.generation, cursor: replica.snapshot.cursor };
 
   function closeEditor() {
-    setUnsaved(null);
+    onUnsaved?.(null);
     setSelection(null);
-    requestAnimationFrame(() => {
-      const button = trigger.current;
-      if (button?.isConnected) button.focus();
-      else search.current?.focus();
-    });
   }
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    if (selection || !button) return;
+    trigger.current = null;
+    button.focus();
+    if (document.activeElement !== button) search.current?.focus();
+  }, [selection]);
   const deferredQuery = useDeferredValue(query);
   const result = useMemo(
     () => browser.search(deferredQuery, deckId),
@@ -67,25 +93,18 @@ function Notes({
   );
   return (
     <section className="space-y-3">
-      {unsaved ? (
-        <OfflineUrgentBanner unsaved={unsaved}>
-          <a className="underline" href="#unsaved-note-change">
-            Return to unsaved edit
-          </a>
-        </OfflineUrgentBanner>
-      ) : null}
-      {selection ? (
+      {selection && onUnsaved ? (
         <OfflineNoteChangeEditor
           selection={selection}
           onClose={closeEditor}
-          onUnsaved={setUnsaved}
+          onUnsaved={onUnsaved}
         />
       ) : null}
-      <label className="block" htmlFor="offline-query">
+      <label className="block" htmlFor={searchId}>
         Search Notes
       </label>
       <input
-        id="offline-query"
+        id={searchId}
         ref={search}
         type="search"
         className="w-full rounded-md border border-border bg-card px-3 py-2"
@@ -110,7 +129,7 @@ function Notes({
                       <div key={name}>
                         <dt className="font-medium">{name}</dt>
                         <dd className="whitespace-pre-wrap">{value}</dd>
-                        {replica.writesAllowed && Object.hasOwn(note.editableFields, name) ? (
+                        {writesAllowed && Object.hasOwn(note.editableFields, name) ? (
                           <dd>
                             <button
                               className="text-sm underline"
@@ -141,7 +160,7 @@ function Notes({
                       </div>
                     ) : null}
                   </dl>
-                  {replica.writesAllowed ? (
+                  {writesAllowed ? (
                     <div className="mt-2 flex flex-wrap gap-4 text-sm">
                       <button
                         type="button"
@@ -199,9 +218,40 @@ function Notes({
   );
 }
 
+function readOfflineLocation(focus: boolean) {
+  return {
+    path: window.location.pathname.replace(/\/+$/, ""),
+    focusTarget: focus
+      ? window.location.hash === "#unsaved-note-change"
+        ? "unsaved-note-change"
+        : "offline-page-title"
+      : null,
+  };
+}
+
+function OfflineHeading({ title }: { readonly title: string }) {
+  return (
+    <h1 id="offline-page-title" tabIndex={-1} className="text-2xl font-semibold">
+      {title}
+    </h1>
+  );
+}
+
 function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
   const browser = useMemo(() => createOfflineBrowser(displayOfflineSnapshot(replica)), [replica]);
-  const path = window.location.pathname.replace(/\/+$/, "");
+  const [navigation, setNavigation] = useState(() => readOfflineLocation(false));
+  const { path } = navigation;
+  useLayoutEffect(() => {
+    if (navigation.focusTarget) document.getElementById(navigation.focusTarget)?.focus();
+  }, [navigation]);
+  const [unsaved, setUnsaved] = useState<{ path: string; deckId?: string; message: string } | null>(
+    null,
+  );
+  useEffect(() => {
+    const followHistory = () => setNavigation(readOfflineLocation(true));
+    window.addEventListener("popstate", followHistory);
+    return () => window.removeEventListener("popstate", followHistory);
+  }, []);
   const deckId = path.startsWith("/app/decks/")
     ? [...browser.deckPaths.keys()].find((id) => path === `/app/decks/${encodeURIComponent(id)}`)
     : undefined;
@@ -209,6 +259,27 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
   const isDecks = path === "" || path === "/app";
   const hasConflicts = replica.sync.pending.some(({ problem }) => problem?.kind === "conflict");
   const count = replica.sync.pending.length;
+  const viewingNotes = path === "/app/browser" || Boolean(deckId);
+  const editorPath = unsaved?.path ?? path;
+  const editorDeck = unsaved ? unsaved.deckId : deckId;
+
+  // Storage failure leaves the editor in memory. Keep that document alive when
+  // following app links until the User saves or dismisses the unsaved edit.
+  function follow(event: MouseEvent<HTMLAnchorElement>) {
+    if (
+      !unsaved ||
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    event.preventDefault();
+    const { href } = event.currentTarget;
+    if (href !== window.location.href) window.history.pushState(null, "", href);
+    setNavigation(readOfflineLocation(true));
+  }
 
   async function removeCollection() {
     try {
@@ -225,41 +296,45 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
         {replica.writesAllowed ? "Offline Collection" : "Offline · Read-only copy"}
       </p>
       <nav aria-label="Offline navigation" className="flex gap-4 [&_a]:underline">
-        <a href="/app">Decks</a>
-        <a href="/app/browser">Browser</a>
-        <a href="/app/sync" aria-label={syncHubLabel(count, hasConflicts)}>
+        <a href="/app" onClick={follow}>
+          Decks
+        </a>
+        <a href="/app/browser" onClick={follow}>
+          Browser
+        </a>
+        <a href="/app/sync" onClick={follow} aria-label={syncHubLabel(count, hasConflicts)}>
           Sync Hub{count ? ` (${count}${hasConflicts ? "!" : ""})` : ""}
         </a>
       </nav>
       {path !== "/app/sync" ? <OfflineSyncSummary replica={replica} /> : null}
+      {unsaved ? (
+        <OfflineUrgentBanner unsaved={unsaved.message}>
+          <a className="underline" href={`${unsaved.path}#unsaved-note-change`} onClick={follow}>
+            Return to unsaved edit
+          </a>
+        </OfflineUrgentBanner>
+      ) : null}
       {hasConflicts && (isDecks || deckId) ? (
         <OfflineUrgentBanner>
-          <a className="underline" href="/app/sync">
+          <a className="underline" href="/app/sync" onClick={follow}>
             Open Sync Hub
           </a>
         </OfflineUrgentBanner>
       ) : null}
       {isDecks ? (
         <>
-          <h1 className="text-2xl font-semibold">Decks</h1>
-          <DeckLinks nodes={browser.deckTree} />
-        </>
-      ) : path === "/app/browser" || deckId ? (
-        <>
-          <h1 className="text-2xl font-semibold">
-            {deckId ? browser.deckPaths.get(deckId) : "Browser"}
-          </h1>
-          <Notes browser={browser} deckId={deckId} replica={replica} />
+          <OfflineHeading title="Decks" />
+          <DeckLinks nodes={browser.deckTree} follow={follow} />
         </>
       ) : path === "/app/sync" ? (
         <>
-          <h1 className="text-2xl font-semibold">Sync Hub</h1>
+          <OfflineHeading title="Sync Hub" />
           <p>Ready offline. Reconnect to use online Collection features.</p>
           <OfflineSyncLedger replica={replica} online={false} />
           <button
             className="underline"
             type="button"
-            disabled={replica.sync.pending.length > 0}
+            disabled={replica.sync.pending.length > 0 || unsaved !== null}
             onClick={() => void removeCollection()}
           >
             Remove offline Collection
@@ -268,12 +343,36 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
             <p role="alert">Could not remove the local Collection. Please try again.</p>
           ) : null}
         </>
+      ) : viewingNotes ? (
+        editorPath !== path ? (
+          <>
+            <OfflineHeading title={(deckId && browser.deckPaths.get(deckId)) || "Browser"} />
+            <Notes key={path} browser={browser} deckId={deckId} replica={replica} />
+          </>
+        ) : null
       ) : (
         <>
-          <h1 className="text-2xl font-semibold">Page unavailable offline</h1>
+          <OfflineHeading title="Page unavailable offline" />
           <p>Browse downloaded Decks and Notes, or reconnect to use this page.</p>
         </>
       )}
+      {viewingNotes || unsaved ? (
+        <div key={editorPath} hidden={editorPath !== path} className="space-y-4">
+          {editorPath === path ? (
+            <OfflineHeading
+              title={(editorDeck && browser.deckPaths.get(editorDeck)) || "Browser"}
+            />
+          ) : null}
+          <Notes
+            browser={browser}
+            deckId={editorDeck}
+            replica={replica}
+            onUnsaved={(message) => {
+              setUnsaved(message ? { path: editorPath, deckId: editorDeck, message } : null);
+            }}
+          />
+        </div>
+      ) : null}
     </>
   );
 }
@@ -287,7 +386,7 @@ function OfflineApp() {
       {replica === undefined ? (
         <p role="status">Opening offline Collection…</p>
       ) : replica ? (
-        <OfflineRoutes replica={replica} />
+        <OfflineRoutes key={replica.generation} replica={replica} />
       ) : (
         <>
           <h1 className="text-2xl font-semibold">Collection unavailable offline</h1>

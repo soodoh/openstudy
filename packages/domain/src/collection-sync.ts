@@ -88,7 +88,7 @@ function isTagList(value: unknown): value is readonly string[] {
 
 export function mergeOfflineNoteTags(
   current: readonly string[],
-  { add, remove }: Extract<OfflineNoteChange, { kind: "tags" }>,
+  { add, remove }: Pick<Extract<OfflineNoteChange, { kind: "tags" }>, "add" | "remove">,
 ): readonly string[] {
   const next = new Map(current.map((tag) => [canonicalizeTagKey(tag), tag]));
   for (const tag of remove) next.delete(canonicalizeTagKey(tag));
@@ -140,57 +140,45 @@ export function isValidOfflineNoteChangePayload(
   return hasKeys(change, ["kind"]) && change.kind === "trash";
 }
 
+const checkpointKeys = ["operationId", "collectionId", "baseRevision", "syncEpoch"] as const;
+
+function isValidChangeCheckpoint({
+  operationId,
+  collectionId,
+  baseRevision,
+  syncEpoch,
+}: Record<(typeof checkpointKeys)[number], unknown>): boolean {
+  return (
+    isValidEntityId(operationId) &&
+    isValidEntityId(collectionId) &&
+    isValidEntityId(syncEpoch) &&
+    typeof baseRevision === "number" &&
+    Number.isSafeInteger(baseRevision) &&
+    baseRevision >= 0
+  );
+}
+
 /** Unknown versions and unsupported commands are never replayed. */
 export function isSupportedPendingNoteChange(value: unknown): value is SupportedPendingNoteChange {
-  if (
-    hasKeys(value, [
-      "version",
-      "operationId",
-      "collectionId",
-      "baseRevision",
-      "syncEpoch",
-      "command",
-    ])
-  ) {
+  if (hasKeys(value, [...checkpointKeys, "version", "command"])) {
     return (
       value.version === OFFLINE_NOTE_CHANGE_VERSION &&
-      isValidEntityId(value.operationId) &&
-      isValidEntityId(value.collectionId) &&
-      isValidEntityId(value.syncEpoch) &&
-      typeof value.baseRevision === "number" &&
-      Number.isSafeInteger(value.baseRevision) &&
-      value.baseRevision >= 0 &&
+      isValidChangeCheckpoint(value) &&
       hasKeys(value.command, ["type", "payload"]) &&
       value.command.type === "note.offline_change" &&
       isValidOfflineNoteChangePayload(value.command.payload) &&
-      !value.command.payload.dependsOn.includes(value.operationId)
+      !value.command.payload.dependsOn.some((id) => id === value.operationId)
     );
   }
   return isSupportedLegacyNoteEdit(value);
 }
 
 export function isSupportedLegacyNoteEdit(value: unknown): value is LegacyPendingNoteEdit {
-  if (
-    !hasKeys(value, [
-      "version",
-      "operationId",
-      "collectionId",
-      "baseRevision",
-      "syncEpoch",
-      "dependsOn",
-      "command",
-    ])
-  )
-    return false;
-  const { command, baseRevision } = value;
+  if (!hasKeys(value, [...checkpointKeys, "version", "dependsOn", "command"])) return false;
+  const { command } = value;
   if (
     value.version !== OFFLINE_NOTE_EDIT_VERSION ||
-    !isValidEntityId(value.operationId) ||
-    !isValidEntityId(value.collectionId) ||
-    !isValidEntityId(value.syncEpoch) ||
-    typeof baseRevision !== "number" ||
-    !Number.isSafeInteger(baseRevision) ||
-    baseRevision < 0 ||
+    !isValidChangeCheckpoint(value) ||
     !Array.isArray(value.dependsOn) ||
     value.dependsOn.length !== 0 ||
     !hasKeys(command, ["type", "payload"]) ||

@@ -5,10 +5,18 @@ import { loadCollectionTagNamesByNoteId } from "./note-tag-queries";
 import { mapCardRow, mapNoteRow, parseJsonSafe } from "./row-mappers";
 import { cards, collections, commandReceipts, notes, tags } from "./schema";
 
+interface NoteReplicaEdit {
+  readonly id: string;
+  readonly fields: readonly string[];
+  readonly tagKeys: readonly string[];
+}
+
 export interface ReplicaChangeIds {
   readonly noteIds: readonly string[];
   readonly cardIds: readonly string[];
   readonly tagIds: readonly string[];
+  /** Field or membership transitions and explicit resolutions, not implicit convergence. */
+  readonly noteEdits?: readonly NoteReplicaEdit[];
 }
 
 const maxRevisions = 500;
@@ -32,8 +40,19 @@ function isIdList(value: unknown): value is readonly string[] {
   return Array.isArray(value) && value.every((id) => typeof id === "string");
 }
 
+function isNoteReplicaEdit(edit: unknown): edit is NoteReplicaEdit {
+  if (typeof edit !== "object" || edit === null) return false;
+  const value = edit as Partial<NoteReplicaEdit>;
+  return typeof value.id === "string" && isIdList(value.fields) && isIdList(value.tagKeys);
+}
+
+interface ReplicaHistoryChange extends ReplicaChangeIds {
+  readonly operationId: string;
+  readonly commandType: string;
+}
+
 interface ReplicaHistory {
-  readonly changes: readonly (ReplicaChangeIds & { readonly operationId: string })[];
+  readonly changes: readonly ReplicaHistoryChange[];
   readonly touched: ReplicaChangeIds;
 }
 
@@ -51,6 +70,7 @@ export function readReplicaHistory(
     .select({
       revision: commandReceipts.resultingRevision,
       operationId: commandReceipts.operationId,
+      commandType: commandReceipts.commandType,
       json: commandReceipts.replicaChangesJson,
     })
     .from(commandReceipts)
@@ -64,14 +84,21 @@ export function readReplicaHistory(
     .limit(maxRevisions + 1)
     .all();
   if (changes.length !== distance) return null;
-  const history: (ReplicaChangeIds & { operationId: string })[] = [];
+  const history: ReplicaHistoryChange[] = [];
   const noteIds = new Set<string>();
   const cardIds = new Set<string>();
   const tagIds = new Set<string>();
   for (const [index, change] of changes.entries()) {
     if (change.revision !== revision + index + 1) return null;
     const ids = parseJsonSafe<Partial<ReplicaChangeIds> | null>(change.json, null);
-    if (!ids || !isIdList(ids.noteIds) || !isIdList(ids.cardIds) || !isIdList(ids.tagIds))
+    if (
+      !ids ||
+      !isIdList(ids.noteIds) ||
+      !isIdList(ids.cardIds) ||
+      !isIdList(ids.tagIds) ||
+      (ids.noteEdits !== undefined &&
+        (!Array.isArray(ids.noteEdits) || !ids.noteEdits.every(isNoteReplicaEdit)))
+    )
       return null;
     for (const id of ids.noteIds) noteIds.add(id);
     for (const id of ids.cardIds) cardIds.add(id);
@@ -81,7 +108,9 @@ export function readReplicaHistory(
       noteIds: ids.noteIds,
       cardIds: ids.cardIds,
       tagIds: ids.tagIds,
+      noteEdits: ids.noteEdits,
       operationId: change.operationId,
+      commandType: change.commandType,
     });
   }
   return {

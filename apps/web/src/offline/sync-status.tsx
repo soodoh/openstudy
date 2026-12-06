@@ -2,6 +2,7 @@ import {
   isSupportedPendingNoteChange,
   MAX_OFFLINE_NOTE_FIELD_LENGTH,
   type Note,
+  type SupportedPendingNoteChange,
 } from "@openstudy/domain";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { type OfflineReplicaView, type OfflineResolution, resolveOfflineChange } from "./replica";
@@ -48,8 +49,7 @@ export function OfflineUrgentBanner({
   );
 }
 
-function AttemptedChange({ entry }: { readonly entry: OfflinePendingChange }) {
-  const { edit } = entry;
+function AttemptedChange({ edit }: { readonly edit: SupportedPendingNoteChange }) {
   if (!isSupportedPendingNoteChange(edit)) return null;
   if (edit.version === 1)
     return (
@@ -74,6 +74,13 @@ function AttemptedChange({ entry }: { readonly entry: OfflinePendingChange }) {
     case "trash":
       return <p>Move this Note and its Cards to Trash.</p>;
   }
+}
+
+function hasProposedMerge({ edit, original }: OfflinePendingChange): boolean {
+  if (edit.version !== 2 || !original) return false;
+  const before = original.command.payload.change;
+  const after = edit.command.payload.change;
+  return before.kind === "field" && after.kind === "field" && before.value !== after.value;
 }
 
 function InstanceValue({
@@ -256,9 +263,17 @@ export function OfflineSyncLedger({
                     {noteChangeLabel(entry.edit)} ·{" "}
                     {note?.sortFieldNormalized || entry.edit.command.payload.id}
                   </h4>
-                  <p>{entry.problem?.message}</p>
+                  <p role={entry.problem?.rejectedResolution ? "alert" : undefined}>
+                    {entry.problem?.message}
+                  </p>
                   <h5 className="font-medium">Your change</h5>
-                  <AttemptedChange entry={entry} />
+                  <AttemptedChange edit={entry.original ?? entry.edit} />
+                  {hasProposedMerge(entry) ? (
+                    <>
+                      <h5 className="font-medium">Proposed merged edit</h5>
+                      <AttemptedChange edit={entry.edit} />
+                    </>
+                  ) : null}
                   <h5 className="font-medium">On the Instance</h5>
                   {current ? (
                     <InstanceValue entry={entry} note={note} />
@@ -309,7 +324,7 @@ export function OfflineSyncLedger({
                           ? "Waiting for a required Pending Change to be verified."
                           : "Queued on device.")}
                   </p>
-                  <AttemptedChange entry={entry} />
+                  <AttemptedChange edit={entry.edit} />
                   {entry.problem || blocked ? (
                     <ChangeActions
                       replica={replica}

@@ -82,7 +82,6 @@ export function OfflineNoteChangeEditor({
       return;
     }
     setSaving(true);
-    onUnsaved(null);
     try {
       const result = await saveOfflineNoteChange(selection.openedAt, selection.noteId, change);
       if (result === "stale") {

@@ -34,11 +34,12 @@ async function upload(
   pending: OfflinePendingChange,
 ): Promise<boolean> {
   const { edit } = pending;
-  const hold = (message: string, revision?: number) =>
+  const hold = (message: string, revision?: number, rejectedResolution = false) =>
     holdOfflineChange(replica.generation, edit.operationId, {
       kind: revision === undefined ? "held" : "conflict",
       message,
       revision,
+      rejectedResolution,
     });
   const { collectionId, syncEpoch } = replica.snapshot.cursor;
   if (
@@ -74,6 +75,19 @@ async function upload(
         currentRevision,
       );
       // Resolution must not offer a write against an older value than the one rejected.
+      return pull(replica);
+    }
+    if (
+      code === "INVARIANT_VIOLATION" &&
+      currentRevision !== undefined &&
+      edit.version === 2 &&
+      edit.command.payload.resolution
+    ) {
+      await hold(
+        "This resolution is not valid. Try a different merged edit or keep the Instance value.",
+        currentRevision,
+        true,
+      );
       return pull(replica);
     }
     if (code === "STALE_BASE_REVISION") {

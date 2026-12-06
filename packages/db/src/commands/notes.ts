@@ -85,6 +85,21 @@ function syncNoteTags(
   return createdTagIds;
 }
 
+function changedTagKeys(before: readonly string[], after: readonly string[]): string[] {
+  const previous = new Set(before.map(canonicalizeTagKey).filter(Boolean));
+  const next = new Set(after.map(canonicalizeTagKey).filter(Boolean));
+  return [...previous]
+    .filter((key) => !next.has(key))
+    .concat([...next].filter((key) => !previous.has(key)));
+}
+
+function changedFieldNames(before: string, after: string): string[] {
+  const previous = parseJsonSafe<Record<string, string>>(before, {});
+  const next = parseJsonSafe<Record<string, string>>(after, {});
+  const names = new Set([...Object.keys(previous), ...Object.keys(next)]);
+  return [...names].filter((name) => previous[name] !== next[name]);
+}
+
 function loadActiveNote({ connection, collectionId }: CommandExecutionContext, id: string) {
   return connection.db
     .select()
@@ -97,6 +112,8 @@ function editOfflineField(
   { connection, collectionId, now, recordReplicaChanges }: CommandExecutionContext,
   target: NonNullable<ReturnType<typeof loadActiveNote>>,
   { fieldName, value, before }: { fieldName: string; value: string; before?: string },
+  fieldChangedOnInstance = false,
+  resolution = false,
 ): string[] {
   const { id } = target;
   const noteType = getNoteTypeById(connection, collectionId, target.noteTypeId);
@@ -118,8 +135,9 @@ function editOfflineField(
   if (
     before !== undefined &&
     current !== editedField[fieldName] &&
-    current !== before &&
-    current !== sanitizeNoteFields(noteType, { [fieldName]: before })[fieldName]
+    (fieldChangedOnInstance ||
+      (current !== before &&
+        current !== sanitizeNoteFields(noteType, { [fieldName]: before })[fieldName]))
   ) {
     throw new CommandExecutionError(
       "OFFLINE_NOTE_CONFLICT",
@@ -149,7 +167,15 @@ function editOfflineField(
     })
     .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
     .run();
-  recordReplicaChanges({ noteIds: [id], cardIds: [], tagIds: [] });
+  recordReplicaChanges({
+    noteIds: [id],
+    cardIds: [],
+    tagIds: [],
+    noteEdits:
+      resolution || current !== editedField[fieldName]
+        ? [{ id, fields: [fieldName], tagKeys: [] }]
+        : [],
+  });
   return [id];
 }
 
@@ -527,8 +553,25 @@ export const noteCommandHandlers: CommandHandlerMap<
         .run();
     }
 
+    const tagKeys =
+      rawTags === undefined
+        ? []
+        : changedTagKeys(
+            loadCollectionTagNamesByNoteId(connection, collectionId, [id]).get(id) ?? [],
+            rawTags,
+          );
     const tagIds = rawTags === undefined ? [] : syncNoteTags(ctx, id, rawTags);
-    ctx.recordReplicaChanges({ noteIds: [id], cardIds: touchedCardIds, tagIds });
+    const changedFields =
+      updates.fieldsJson === undefined
+        ? []
+        : changedFieldNames(existing.fieldsJson, updates.fieldsJson);
+    ctx.recordReplicaChanges({
+      noteIds: [id],
+      cardIds: touchedCardIds,
+      tagIds,
+      noteEdits:
+        changedFields.length || tagKeys.length ? [{ id, fields: changedFields, tagKeys }] : [],
+    });
     return [id, ...touchedCardIds];
   },
 
@@ -581,28 +624,63 @@ export const noteCommandHandlers: CommandHandlerMap<
         "This Note is no longer available on the Instance.",
       );
     }
+    // Only verified offline changes to this Note can account for its local base.
+    // An ordinary Instance write is concurrent even if its receipt ID was supplied.
+    const prerequisites = new Set(dependsOn);
+    const fieldWriters = new Map<string, boolean>();
+    const tagWriters = new Map<string, boolean>();
+    let concurrentNoteChange = false;
+    for (const { operationId, commandType, noteIds, noteEdits } of history.changes) {
+      if (!noteIds.includes(id)) continue;
+      const external = !(
+        prerequisites.has(operationId) &&
+        (commandType === "note.offline_change" || commandType === "note.edit_field")
+      );
+      if (external) concurrentNoteChange = true;
+      // A verified dependency accounts for a value only if it actually changed
+      // that field/Tag (or the User explicitly confirmed the current value).
+      const touch = noteEdits?.find((entry) => entry.id === id);
+      for (const field of touch?.fields ?? []) fieldWriters.set(field, external);
+      for (const key of touch?.tagKeys ?? []) tagWriters.set(key, external);
+    }
     switch (change.kind) {
       case "field":
-        return editOfflineField(ctx, target, change);
+        return editOfflineField(
+          ctx,
+          target,
+          change,
+          fieldWriters.get(change.fieldName),
+          resolution,
+        );
       case "tags": {
         const current =
           loadCollectionTagNamesByNoteId(connection, collectionId, [id]).get(id) ?? [];
-        const tagIds = syncNoteTags(ctx, id, mergeOfflineNoteTags(current, change));
+        const merged = mergeOfflineNoteTags(current, change);
+        const tagKeys = resolution
+          ? [...new Set([...change.add, ...change.remove].map(canonicalizeTagKey))]
+          : changedTagKeys(current, merged);
+        if (tagKeys.some((key) => tagWriters.get(key))) {
+          throw new CommandExecutionError(
+            "OFFLINE_NOTE_CONFLICT",
+            "These Tags changed on the Instance.",
+          );
+        }
+        const tagIds = syncNoteTags(ctx, id, merged);
         connection.db
           .update(notes)
           .set({ updatedAt: now })
           .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
           .run();
-        ctx.recordReplicaChanges({ noteIds: [id], cardIds: [], tagIds });
+        ctx.recordReplicaChanges({
+          noteIds: [id],
+          cardIds: [],
+          tagIds,
+          noteEdits: tagKeys.length ? [{ id, fields: [], tagKeys }] : [],
+        });
         return [id];
       }
       case "trash": {
-        const dependencies = new Set(dependsOn);
-        if (
-          history.changes.some(
-            ({ operationId, noteIds }) => noteIds.includes(id) && !dependencies.has(operationId),
-          )
-        ) {
+        if (concurrentNoteChange) {
           throw new CommandExecutionError(
             "OFFLINE_NOTE_CONFLICT",
             "This Note changed on the Instance before it could be moved to Trash.",
@@ -735,6 +813,7 @@ export const noteCommandHandlers: CommandHandlerMap<
       }
     }
 
+    const before = loadCollectionTagNamesByNoteId(connection, collectionId, noteIds);
     const normalizedToAdd = normalizeTagList(addTags);
     const removeKeys = normalizeTagList(removeTags).map((tag) => canonicalizeTagKey(tag));
 
@@ -788,6 +867,14 @@ export const noteCommandHandlers: CommandHandlerMap<
       noteIds,
       cardIds: [],
       tagIds: addedTags.filter(({ created }) => created).map(({ id }) => id),
+      noteEdits: noteIds.flatMap((id) => {
+        const current = before.get(id) ?? [];
+        const tagKeys = changedTagKeys(
+          current,
+          mergeOfflineNoteTags(current, { add: normalizedToAdd, remove: removeKeys }),
+        );
+        return tagKeys.length ? [{ id, fields: [], tagKeys }] : [];
+      }),
     });
     return [...noteIds];
   },

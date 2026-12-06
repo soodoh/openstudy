@@ -7,6 +7,7 @@ import {
   mergeOfflineNoteTags,
   type Note,
   type OfflineNoteChange,
+  type PendingNoteChange,
   type PendingNoteEdit,
   type SupportedPendingNoteChange,
 } from "@openstudy/domain";
@@ -15,12 +16,15 @@ export interface PendingChangeProblem {
   readonly kind: "conflict" | "held";
   readonly message: string;
   readonly revision?: number;
+  readonly rejectedResolution?: boolean;
 }
 
 export interface OfflinePendingChange {
   /** Stable device-local dependency key, even if resolution issues a new operation ID. */
   readonly id: string;
   readonly edit: SupportedPendingNoteChange;
+  /** Retained while a new operation attempts to resolve the conflict. */
+  readonly original?: PendingNoteChange;
   readonly requires: readonly string[];
   readonly problem?: PendingChangeProblem;
   readonly releasesDependents: boolean;
@@ -183,6 +187,10 @@ export function projectPendingNote(note: Note, pending: readonly OfflinePendingC
       case "trash":
         local = { ...local, trashedAt: 0 };
         break;
+      default: {
+        const exhaustive: never = change;
+        return exhaustive;
+      }
     }
   }
   return local;

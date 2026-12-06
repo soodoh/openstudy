@@ -399,7 +399,8 @@ export async function resolveOfflineChange(
       entry.edit.version !== 2
     )
       return false;
-    const { id, change } = entry.edit.command.payload;
+    const original = entry.original ?? entry.edit;
+    const { id, change } = original.command.payload;
     const note = snapshot.notes.find((row) => row.id === id && row.trashedAt === null);
     if (!note) return false;
     let next = change;
@@ -414,12 +415,11 @@ export async function resolveOfflineChange(
       item.id === entry.id
         ? {
             ...entry,
+            original,
             edit,
             problem: undefined,
             releasesDependents:
-              entry.releasesDependents &&
-              (choice.kind === "apply" ||
-                (change.kind === "field" && choice.value === change.value)),
+              choice.kind === "apply" || (change.kind === "field" && choice.value === change.value),
           }
         : item,
     );
