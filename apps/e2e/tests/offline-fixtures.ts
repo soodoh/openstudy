@@ -112,8 +112,12 @@ export function postOfflineRequest(
   origin: string,
   path: string,
   data: object,
+  expectedSyncUser?: string,
 ) {
-  return api.post(`${origin}${path}`, { data, headers: { origin } });
+  const headers: Record<string, string> = expectedSyncUser
+    ? { origin, "x-openstudy-offline-sync-user": expectedSyncUser }
+    : { origin };
+  return api.post(`${origin}${path}`, { data, headers });
 }
 
 export async function signInOfflineUser(

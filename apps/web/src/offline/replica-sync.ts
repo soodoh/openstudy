@@ -5,6 +5,7 @@ import {
   type DomainCommandReceipt,
   isSupportedPendingNoteChange,
   OFFLINE_NOTE_EDIT_HEADER,
+  OFFLINE_SYNC_USER_HEADER,
   type SupportedPendingNoteChange,
 } from "@openstudy/domain";
 import { withoutOfflineEditors } from "./editor-lock";
@@ -65,11 +66,14 @@ function uploadPayload(
   }
 }
 
-function post(path: string, body: object): Promise<Response> {
+function post(replica: OfflineReplicaView, path: string, body: object): Promise<Response> {
   return fetch(path, {
     ...requestOptions(),
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      [OFFLINE_SYNC_USER_HEADER]: replica.snapshot.collection.userId,
+    },
     body: JSON.stringify(body),
   });
 }
@@ -81,7 +85,11 @@ function reseed(replica: OfflineReplicaView): Promise<boolean> {
     const pending = replica.sync.pending.flatMap(
       (entry) => uploadPayload(replica.sync, entry) ?? [],
     );
-    const response = await post("/api/collection/snapshot", { collectionId, syncEpoch, pending });
+    const response = await post(replica, "/api/collection/snapshot", {
+      collectionId,
+      syncEpoch,
+      pending,
+    });
     if (!response.ok) return false;
     const recovery = (await response.json()) as CollectionReseed;
     return commitOfflineReseed(
@@ -116,7 +124,7 @@ async function upload(
   const payload = uploadPayload(replica.sync, pending);
   if (!payload) return true;
   if (replica.grant !== readOfflineGrant()) return false;
-  const response = await post(syncPath, payload);
+  const response = await post(replica, syncPath, payload);
   if (!response.ok) {
     if (![400, 403, 404, 409, 422].includes(response.status)) return false;
     const { code, currentRevision } = (await response.json()) as {

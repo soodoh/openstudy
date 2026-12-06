@@ -1,5 +1,6 @@
 import { Button } from "@openstudy/ui";
 import { useEffect, useRef, useState } from "react";
+import { clearLastActiveStudyTarget } from "../lib/last-active-study";
 import { withoutOfflineEditors } from "./editor-lock";
 import { markLocalSignOut, OFFLINE_SIGN_OUT_GUARD, readOfflineIdentity } from "./identity";
 import { clearOfflineCollection, notifyReplicaChanged, readOfflineReplica } from "./replica";
@@ -29,8 +30,13 @@ function returnPath() {
   return "/app";
 }
 
-async function finishSignOut(grant: string | undefined, mode: "clean" | "sync" | "discard") {
-  await withOfflineSyncLock(() =>
+type SignOutMode = "clean" | "sync" | { readonly reviewedOperationIds: ReadonlySet<string> };
+
+async function finishSignOut(
+  grant: string | undefined,
+  mode: SignOutMode,
+): Promise<"online" | "local"> {
+  return withOfflineSyncLock(() =>
     withoutOfflineEditors(async () => {
       const identity = readOfflineIdentity();
       if (identity.grant !== grant || identity.locked)
@@ -39,7 +45,7 @@ async function finishSignOut(grant: string | undefined, mode: "clean" | "sync" |
       if (grant && identity.userId) {
         const result = await clearOfflineCollection(
           grant,
-          mode === "discard" ? "discard" : "verified",
+          typeof mode === "object" ? mode : "verified",
         );
         switch (result) {
           case "cleared":
@@ -52,10 +58,14 @@ async function finishSignOut(grant: string | undefined, mode: "clean" | "sync" |
             throw new Error(
               mode === "sync"
                 ? "Sync did not verify all Pending Changes. Sign-out was cancelled and remaining changes are still on this device."
-                : "New Pending Changes were saved on this device.",
+                : "Review the latest Pending Changes before discarding work on this device.",
             );
           case "access-changed":
             throw new Error("The User changed. Try again from the current session.");
+          default: {
+            const exhaustive: never = result;
+            throw new Error(`Unhandled device cleanup outcome: ${exhaustive}`);
+          }
         }
       }
       const ended =
@@ -72,14 +82,18 @@ async function finishSignOut(grant: string | undefined, mode: "clean" | "sync" |
           () => false,
         ));
       if (ended) {
+        if (identity.userId && readOfflineIdentity().grant === grant)
+          clearLastActiveStudyTarget(identity.userId);
         notifyReplicaChanged();
-        location.replace("/sign-in");
-      } else if (grant && identity.userId) {
-        markLocalSignOut(grant);
-        notifyReplicaChanged();
-      } else {
-        throw new Error("Could not complete sign-out. Reconnect and try again.");
+        location.replace(typeof mode === "object" ? "/sign-in?device=discarded" : "/sign-in");
+        return "online";
       }
+      if (!grant || !identity.userId)
+        throw new Error("Could not complete sign-out. Reconnect and try again.");
+      markLocalSignOut(grant);
+      clearLastActiveStudyTarget(identity.userId);
+      notifyReplicaChanged();
+      return "local";
     }),
   );
 }
@@ -93,6 +107,7 @@ export function SignOutScreen() {
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [discarded, setDiscarded] = useState(false);
 
   useEffect(() => {
     if (!identity || identity.locked || identity.signedOut || captured.current) return;
@@ -123,9 +138,13 @@ export function SignOutScreen() {
   if (identity?.signedOut) {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 p-6">
-        <h1 className="text-2xl font-semibold" aria-live="assertive">
-          Signed out on this device
-        </h1>
+        <div role="alert">
+          <h1 className="text-2xl font-semibold">Signed out on this device</h1>
+          {discarded ? <p>Pending Changes were discarded from this device.</p> : null}
+          {new URLSearchParams(location.search).get("device") === "cleared" ? (
+            <p>The offline Collection was cleared from this device.</p>
+          ) : null}
+        </div>
         <p>
           The Instance session could not be ended over the network. It cannot resume on this
           browser. Reconnect and sign in to use OpenStudy again.
@@ -166,8 +185,15 @@ export function SignOutScreen() {
           "Sync did not finish. Sign-out was cancelled and unverified changes remain on this device.",
         );
       }
-      await finishSignOut(grant, mode);
+      const outcome = await finishSignOut(
+        grant,
+        mode === "sync"
+          ? mode
+          : { reviewedOperationIds: new Set(pending?.map(({ edit }) => edit.operationId)) },
+      );
+      if (mode === "discard" && outcome === "local") setDiscarded(true);
     } catch (failure) {
+      if (mode === "discard") setConfirmed(false);
       if (identity?.userId && readOfflineIdentity().grant === grant) {
         const replica = await readOfflineReplica(identity.userId).catch(() => null);
         if (replica?.grant === grant && replica.sync.pending.length)
@@ -262,8 +288,11 @@ export function OfflineAccessLocked({ grant }: { readonly grant?: string }) {
           if ((await clearOfflineCollection(grant, "locked")) !== "cleared")
             throw new Error("User changed.");
           markLocalSignOut(grant);
+          if (identity.userId) clearLastActiveStudyTarget(identity.userId);
           notifyReplicaChanged();
-          location.replace(navigator.onLine ? "/sign-in" : "/sign-out");
+          location.replace(
+            navigator.onLine ? "/sign-in?device=cleared" : "/sign-out?device=cleared",
+          );
         }),
       );
     } catch {

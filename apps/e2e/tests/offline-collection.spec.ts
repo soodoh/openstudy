@@ -95,7 +95,7 @@ test("snapshot carries the active User's Collection and revision, not Review his
 test("normal startup enables Note edits only through private offline sync", async () => {
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
-    await signIn(context.request);
+    const userId = await signIn(context.request);
     const { noteId } = await addNote(context.request, "Writable Replica Deck");
     const snapshot = await context.request.get(`${server.origin}${snapshotPath}`);
     expect(snapshot.headers()["x-openstudy-offline-note-edits"]).toBe("1");
@@ -112,7 +112,14 @@ test("normal startup enables Note edits only through private offline sync", asyn
         payload: { id: noteId, fieldName: "Back", value: "Verified by private sync" },
       },
     };
-    const response = await post(context.request, "/api/collection/sync", upload);
+    expect((await post(context.request, "/api/collection/sync", upload)).status()).toBe(412);
+    const response = await postOfflineRequest(
+      context.request,
+      server.origin,
+      "/api/collection/sync",
+      upload,
+      userId,
+    );
     expect(response.status()).toBe(200);
     expect(await response.json()).toMatchObject({ receipt: { operationId: upload.operationId } });
     const { collectionId, baseRevision, operationId, command } = upload;

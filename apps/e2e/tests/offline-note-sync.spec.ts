@@ -139,32 +139,38 @@ test("independent Note fields merge at the private sync boundary", async ({
   const device = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
     const api = device.request;
-    await signInOfflineUser(api, origin, offlineAdmin);
+    const userId = await signInOfflineUser(api, origin, offlineAdmin);
     const { noteId } = await addOfflineNote(api, origin, "Independent fields");
     const snapshot = async () => (await api.get(`${origin}${snapshotPath}`)).json();
     const { cursor } = await snapshot();
     const send = (operationId: string, fieldName: string, before: string, value: string) =>
-      postOfflineRequest(api, origin, syncPath, {
-        version: 2,
-        operationId,
-        collectionId: cursor.collectionId,
-        baseRevision: cursor.revision,
-        syncEpoch: cursor.syncEpoch,
-        command: {
-          type: "note.offline_change",
-          payload: {
-            id: noteId,
-            dependsOn: [],
-            resolution: false,
-            change: {
-              kind: "field",
-              fieldName,
-              before,
-              value,
+      postOfflineRequest(
+        api,
+        origin,
+        syncPath,
+        {
+          version: 2,
+          operationId,
+          collectionId: cursor.collectionId,
+          baseRevision: cursor.revision,
+          syncEpoch: cursor.syncEpoch,
+          command: {
+            type: "note.offline_change",
+            payload: {
+              id: noteId,
+              dependsOn: [],
+              resolution: false,
+              change: {
+                kind: "field",
+                fieldName,
+                before,
+                value,
+              },
             },
           },
         },
-      });
+        userId,
+      );
     expect(
       (await send("merge-front", "Front", "<b>Cold-open Note</b>", "Device title")).status(),
     ).toBe(200);
@@ -189,24 +195,30 @@ test("a concurrent Tag removal is not undone by a dependent offline re-add", asy
   httpsServer: { origin },
   offlineAdmin,
 }) => {
-  await signInOfflineUser(api, origin, offlineAdmin);
+  const userId = await signInOfflineUser(api, origin, offlineAdmin);
   const { noteId } = await addOfflineNote(api, origin, "Overlapping Tag changes");
   const { cursor } = await (await api.get(`${origin}${snapshotPath}`)).json();
   const noteUrl = `${origin}/api/collection/notes/${noteId}`;
   const remote = await api.patch(noteUrl, { headers: { origin }, data: { tags: [] } });
   expect(remote.status()).toBe(200);
   const submit = (operationId: string, change: object, dependsOn: string[] = []) =>
-    postOfflineRequest(api, origin, syncPath, {
-      version: 2,
-      operationId,
-      collectionId: cursor.collectionId,
-      baseRevision: cursor.revision,
-      syncEpoch: cursor.syncEpoch,
-      command: {
-        type: "note.offline_change",
-        payload: { id: noteId, change, dependsOn, resolution: false },
+    postOfflineRequest(
+      api,
+      origin,
+      syncPath,
+      {
+        version: 2,
+        operationId,
+        collectionId: cursor.collectionId,
+        baseRevision: cursor.revision,
+        syncEpoch: cursor.syncEpoch,
+        command: {
+          type: "note.offline_change",
+          payload: { id: noteId, change, dependsOn, resolution: false },
+        },
       },
-    });
+      userId,
+    );
   const remove = await submit("remove-tag", {
     kind: "tags",
     add: [],
@@ -229,7 +241,7 @@ test("listing an independent online edit receipt does not let stale Trash overwr
   httpsServer: { origin },
   offlineAdmin,
 }) => {
-  await signInOfflineUser(api, origin, offlineAdmin);
+  const userId = await signInOfflineUser(api, origin, offlineAdmin);
   const { noteId } = await addOfflineNote(api, origin, "Independent edit before Trash");
   const { cursor } = await (await api.get(`${origin}${snapshotPath}`)).json();
   const noteUrl = `${origin}/api/collection/notes/${noteId}`;
@@ -244,22 +256,28 @@ test("listing an independent online edit receipt does not let stale Trash overwr
   });
   expect(remote.status()).toBe(200);
   const { receipt } = await remote.json();
-  const stale = await postOfflineRequest(api, origin, syncPath, {
-    version: 2,
-    operationId: "stale-trash",
-    collectionId: cursor.collectionId,
-    baseRevision: cursor.revision,
-    syncEpoch: cursor.syncEpoch,
-    command: {
-      type: "note.offline_change",
-      payload: {
-        id: noteId,
-        change: { kind: "trash" },
-        dependsOn: [receipt.operationId],
-        resolution: false,
+  const stale = await postOfflineRequest(
+    api,
+    origin,
+    syncPath,
+    {
+      version: 2,
+      operationId: "stale-trash",
+      collectionId: cursor.collectionId,
+      baseRevision: cursor.revision,
+      syncEpoch: cursor.syncEpoch,
+      command: {
+        type: "note.offline_change",
+        payload: {
+          id: noteId,
+          change: { kind: "trash" },
+          dependsOn: [receipt.operationId],
+          resolution: false,
+        },
       },
     },
-  });
+    userId,
+  );
   expect(stale.status()).toBe(409);
   expect(await stale.json()).toMatchObject({ code: "OFFLINE_NOTE_CONFLICT" });
   const { noteDetail } = await (await api.get(noteUrl)).json();
@@ -849,7 +867,7 @@ test("generic Collection commands cannot execute a sync-only edit even with offl
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
     const api = context.request;
-    await signInOfflineUser(api, origin, offlineAdmin);
+    const userId = await signInOfflineUser(api, origin, offlineAdmin);
     const { deckId, noteId } = await addOfflineNote(api, origin, "Command Access Deck");
     const { cursor } = await (await api.get(`${origin}${snapshotPath}`)).json();
     const edit = {
@@ -870,12 +888,18 @@ test("generic Collection commands cannot execute a sync-only edit even with offl
     expect(denied.status()).toBe(403);
     expect(await denied.json()).toMatchObject({ code: "FORBIDDEN" });
 
-    const synced = await postOfflineRequest(api, origin, syncPath, {
-      ...edit,
-      version: 1,
-      syncEpoch: cursor.syncEpoch,
-      dependsOn: [],
-    });
+    const synced = await postOfflineRequest(
+      api,
+      origin,
+      syncPath,
+      {
+        ...edit,
+        version: 1,
+        syncEpoch: cursor.syncEpoch,
+        dependsOn: [],
+      },
+      userId,
+    );
     expect(synced.status()).toBe(200);
     expect(await synced.json()).toMatchObject({ receipt: { replayed: false } });
 
@@ -904,7 +928,7 @@ test("sync rejects another User, unsupported commands, and an operation ID reuse
   const other = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
     const api = owner.request;
-    await signInOfflineUser(api, origin, offlineAdmin);
+    const ownerId = await signInOfflineUser(api, origin, offlineAdmin);
     const { noteId } = await addOfflineNote(api, origin, "Private Sync Deck");
     const { cursor } = await (await api.get(`${origin}${snapshotPath}`)).json();
     const pullUrl = `${origin}${syncPath}?${new URLSearchParams({
@@ -924,7 +948,7 @@ test("sync rejects another User, unsupported commands, and an operation ID reuse
         payload: { id: noteId, fieldName: "Back", value: "Verified answer" },
       },
     };
-    const send = (input: object) => postOfflineRequest(api, origin, syncPath, input);
+    const send = (input: object) => postOfflineRequest(api, origin, syncPath, input, ownerId);
     expect((await other.request.get(pullUrl)).status()).toBe(401);
     expect((await postOfflineRequest(other.request, origin, syncPath, upload)).status()).toBe(401);
 
@@ -947,18 +971,31 @@ test("sync rejects another User, unsupported commands, and an operation ID reuse
         })
       ).ok(),
     ).toBe(true);
-    await signInOfflineUser(other.request, origin, credentials);
+    const otherId = await signInOfflineUser(other.request, origin, credentials);
     expect((await other.request.get(pullUrl)).status()).toBe(403);
-    expect((await postOfflineRequest(other.request, origin, syncPath, upload)).status()).toBe(403);
+    for (const path of [syncPath, snapshotPath]) {
+      expect(
+        (await postOfflineRequest(other.request, origin, path, upload, ownerId)).status(),
+      ).toBe(412);
+    }
+    expect(
+      (await postOfflineRequest(other.request, origin, syncPath, upload, otherId)).status(),
+    ).toBe(403);
     const foreignScope = await (await other.request.get(`${origin}${snapshotPath}`)).json();
     expect(
       (
-        await postOfflineRequest(other.request, origin, syncPath, {
-          ...upload,
-          collectionId: foreignScope.cursor.collectionId,
-          baseRevision: foreignScope.cursor.revision,
-          syncEpoch: foreignScope.cursor.syncEpoch,
-        })
+        await postOfflineRequest(
+          other.request,
+          origin,
+          syncPath,
+          {
+            ...upload,
+            collectionId: foreignScope.cursor.collectionId,
+            baseRevision: foreignScope.cursor.revision,
+            syncEpoch: foreignScope.cursor.syncEpoch,
+          },
+          otherId,
+        )
       ).status(),
     ).toBe(404);
 

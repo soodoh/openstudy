@@ -1,6 +1,5 @@
 import { createContext, useEffect, useState } from "react";
 import { type OfflineReplicaView, readOfflineReplica, subscribeToReplicaChanges } from "./replica";
-import { syncOfflineCollection } from "./replica-sync";
 
 export const OfflineReplicaContext = createContext<OfflineReplicaView | null>(null);
 
@@ -22,13 +21,10 @@ export function useOfflineReplica(userId?: string): OfflineReplicaView | null | 
         });
     }
     const unsubscribe = subscribeToReplicaChanges(load);
-    const reconnect = () => void syncOfflineCollection(userId);
-    window.addEventListener("online", reconnect);
     load();
     return () => {
       generation++;
       unsubscribe();
-      window.removeEventListener("online", reconnect);
     };
   }, [userId]);
   return userId && replica && replica.snapshot.collection.userId !== userId ? null : replica;

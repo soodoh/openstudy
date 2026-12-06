@@ -13,6 +13,7 @@ export const MAX_OFFLINE_NOTE_FIELD_LENGTH = 65_536;
 export const MAX_PENDING_CHANGES = 50;
 export const OFFLINE_NOTE_EDIT_VERSION = 1;
 export const OFFLINE_NOTE_EDIT_HEADER = "x-openstudy-offline-note-edits";
+export const OFFLINE_SYNC_USER_HEADER = "x-openstudy-offline-sync-user";
 export type NoteFieldEdit = Extract<DomainCommand, { type: "note.edit_field" }>;
 
 export const OFFLINE_NOTE_CHANGE_VERSION = 2;

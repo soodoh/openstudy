@@ -1,6 +1,11 @@
 import { createContext, useEffect, useState } from "react";
 import { readOfflineIdentity } from "./identity";
-import { hasLocalGrant, recoverOfflineCollection, subscribeToReplicaChanges } from "./replica";
+import {
+  hasLocalGrant,
+  readOfflineReplica,
+  recoverOfflineCollection,
+  subscribeToReplicaChanges,
+} from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 import { checkOfflineSession, type OfflineSessionStatus } from "./session";
 
@@ -80,13 +85,19 @@ export function useOfflineSession(
         const status = await checkOfflineSession(grant, userId);
         if (!active) return;
         setResult({ grant, status });
-        if (resume && status === "active" && previous !== "active") {
-          const recovered = await recoverOfflineCollection(userId, grant).catch(() => false);
-          if (active && (recovered || previous === "expired")) {
-            void syncOfflineCollection(userId, { afterCurrent: true });
+        const prior = previous;
+        previous = status;
+        if (resume && status === "active" && prior !== "active") {
+          await recoverOfflineCollection(userId, grant).catch(() => false);
+          const replica = await readOfflineReplica(userId).catch(() => null);
+          if (
+            active &&
+            replica?.grant === grant &&
+            (prior !== undefined || replica.sync.pending.length)
+          ) {
+            void syncOfflineCollection(userId);
           }
         }
-        previous = status;
       } finally {
         checking = false;
       }
@@ -94,14 +105,20 @@ export function useOfflineSession(
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void poll();
     }, 4_000);
+    function disconnected() {
+      previous = "unreachable";
+      if (grant) setResult({ grant, status: "unreachable" });
+    }
     window.addEventListener("focus", poll);
     window.addEventListener("online", poll);
+    window.addEventListener("offline", disconnected);
     void poll();
     return () => {
       active = false;
       window.clearInterval(timer);
       window.removeEventListener("focus", poll);
       window.removeEventListener("online", poll);
+      window.removeEventListener("offline", disconnected);
     };
   }, [expectedUserId, grant, resume, userId]);
   return result?.grant === grant ? result?.status : undefined;

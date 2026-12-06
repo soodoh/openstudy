@@ -564,7 +564,7 @@ type ClearResult = "cleared" | "pending" | "sealed" | "access-changed";
 /** Clear only the captured User's slot, checking the ledger in the deletion transaction. */
 export async function clearOfflineCollection(
   grant: string,
-  mode: "verified" | "discard" | "locked",
+  mode: "verified" | "locked" | { readonly reviewedOperationIds: ReadonlySet<string> },
 ): Promise<ClearResult> {
   const userId = offlineGrantUserId(grant);
   if (!userId || typeof indexedDB === "undefined") return "cleared";
@@ -589,12 +589,16 @@ export async function clearOfflineCollection(
             resolve("access-changed");
             return;
           }
-          if (readSyncLedger(ledger.result).pending.length) {
+          const { pending } = readSyncLedger(ledger.result);
+          if (pending.length) {
             if (current?.state !== "ready" || current.grant !== grant) {
               resolve("sealed");
               return;
             }
-            if (mode === "verified") {
+            if (
+              mode === "verified" ||
+              pending.some(({ edit }) => !mode.reviewedOperationIds.has(edit.operationId))
+            ) {
               resolve("pending");
               return;
             }
