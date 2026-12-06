@@ -16,6 +16,7 @@ import { mediaCommandHandlers } from "./commands/media";
 import { noteTypeCommandHandlers } from "./commands/note-types";
 import { noteCommands } from "./commands/notes";
 import { offlineRatingHandlers } from "./commands/offline-rating";
+import { offlineUndoHandlers } from "./commands/offline-undo";
 import { type CommandRegistry, registerCommandHandlers } from "./commands/registry";
 import { type CommandExecutionContext, CommandExecutionError } from "./commands/shared";
 import { studyCommandHandlers } from "./commands/study";
@@ -41,6 +42,7 @@ const COMMANDS: CommandRegistry = {
   ...registerCommandHandlers(noteTypeCommandHandlers, "online"),
   ...noteCommands,
   ...registerCommandHandlers(offlineRatingHandlers, "offline-merge"),
+  ...registerCommandHandlers(offlineUndoHandlers, "offline-merge"),
   ...registerCommandHandlers(studyCommandHandlers, "online"),
   ...registerCommandHandlers(trashCommandHandlers, "online"),
 };
@@ -195,7 +197,7 @@ export function executeCollectionCommand(
 
     // 3. Apply mutation atomically
     let reviewOutcome:
-      | Pick<DomainCommandReceipt, "reviewDue" | "reviewAdjustment" | "reviewBurial">
+      | Pick<DomainCommandReceipt, "reviewDue" | "reviewAdjustment" | "reviewBurial" | "reviewUndo">
       | undefined;
     let replicaChanges: ReplicaChangeIds | undefined;
     const entityIds = applyCommand(

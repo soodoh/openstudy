@@ -57,6 +57,8 @@ function leechMembershipAfter(
     }
     case 4:
       return before || (entry.localRating?.noteId === noteId && entry.localRating.addedLeechTag);
+    case 5:
+      return before && !(entry.localUndo?.noteId === noteId && entry.localUndo.addedLeechTag);
     default: {
       const exhaustive: never = edit;
       return exhaustive;
@@ -100,7 +102,7 @@ export function ratingDependencies(
     );
   }
   return ledger.pending
-    .filter(({ id, edit, localRating }) => {
+    .filter(({ id, edit, localRating, localUndo }) => {
       if (changesLeech.has(id)) return true;
       switch (edit.version) {
         case 1:
@@ -148,6 +150,11 @@ export function ratingDependencies(
             );
           });
         }
+        case 5:
+          return (
+            localUndo?.noteId === card.noteId &&
+            localUndo.cardIds.some((id) => id === card.id || siblingsById.has(id))
+          );
         default: {
           const exhaustive: never = edit;
           return exhaustive;

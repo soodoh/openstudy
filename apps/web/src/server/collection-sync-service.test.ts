@@ -183,6 +183,113 @@ test("replays a pre-rollover answer exactly once on its original Study Day", asy
   });
 });
 
+function offlineUndo(rating: PendingRating, baseRevision = rating.baseRevision) {
+  return {
+    version: 5,
+    operationId: `undo-${rating.operationId}`,
+    collectionId: rating.collectionId,
+    baseRevision,
+    syncEpoch: rating.syncEpoch,
+    command: {
+      type: "review.offline_undo",
+      payload: { reviewId: rating.command.payload.id, ratingOperationId: rating.operationId },
+    },
+  } as const;
+}
+
+test("orders a queued Undo after its exact Review and retries both without duplicating it", async () => {
+  const { db, noteId } = await setup();
+  const before = data(getUserCollectionSnapshot(db, "learner", origin));
+  const card = before.cards.find((row) => row.noteId === noteId);
+  if (!card) throw new Error("No Card");
+  const rating = offlineRating(before, card.id);
+  const undo = offlineUndo(rating);
+  expect(applyUserOfflineChange(db, "learner", undo, afterRollover)).toMatchObject({
+    ok: false,
+    code: "OFFLINE_DEPENDENCY_UNVERIFIED",
+  });
+  expect(applyUserOfflineChange(db, "learner", rating, afterRollover)).toMatchObject({
+    ok: true,
+    receipt: { replayed: false },
+  });
+  expect(applyUserOfflineChange(db, "learner", rating, afterRollover)).toMatchObject({
+    ok: true,
+    receipt: { replayed: true },
+  });
+  expect(applyUserOfflineChange(db, "learner", undo, afterRollover + 1)).toMatchObject({
+    ok: true,
+    receipt: { replayed: false },
+  });
+  expect(applyUserOfflineChange(db, "learner", undo, afterRollover + 2)).toMatchObject({
+    ok: true,
+    receipt: { replayed: true },
+  });
+  expect(loadCardReviewHistory(db, before.collection.id, card.id)).toMatchObject([
+    { id: rating.command.payload.id, undoneAt: afterRollover + 1 },
+  ]);
+  expect(data(getUserCollectionChanges(db, "learner", before.cursor))).toMatchObject({
+    kind: "changes",
+    cards: { upserts: [{ id: card.id, scheduling: card.scheduling }] },
+  });
+});
+
+test.each([false, true])(
+  "Undo a suspension and leech Tag without undoing newer Tag work (leech touched: %s)",
+  async (retagged) => {
+    const { db, defaultPresetId, defaultDeckId, noteId, cursor } = await setup();
+    const snapshot = () => data(getUserCollectionSnapshot(db, "learner", origin));
+    const initial = snapshot();
+    const card = initial.cards.find((row) => row.noteId === noteId);
+    const preset = initial.deckPresets.find(({ id }) => id === defaultPresetId);
+    if (!card || !preset) throw new Error("Missing initial Card or preset");
+    writeCommand(db, cursor.collectionId, {
+      type: "deck_preset.update",
+      payload: { id: preset.id, config: { ...preset.config, leechThreshold: 1 } },
+    });
+    expect(
+      (
+        await rateStudyCard(db, "learner", {
+          deckId: defaultDeckId,
+          cardId: card.id,
+          now: answerTime,
+          durationMs: 100,
+          rating: 4,
+        })
+      ).ok,
+    ).toBe(true);
+    const lapseTime = Date.UTC(2050, 0, 20);
+    const before = snapshot();
+    const rating = offlineRating(before, card.id, 1, lapseTime);
+    expect(applyUserOfflineChange(db, "learner", rating, lapseTime + 1).ok).toBe(true);
+    const rated = snapshot();
+    expect(rated.cards.find(({ id }) => id === card.id)?.scheduling.suspended).toBe(true);
+    expect(rated.notes.find(({ id }) => id === noteId)?.tags).toEqual(["leech"]);
+    for (const tags of retagged
+      ? [["independent"], ["independent", "leech"]]
+      : [["independent", "leech"]]) {
+      data(updateCollectionNote(db, "learner", { noteId, tags }));
+    }
+    const undo = offlineUndo(rating, rated.cursor.revision);
+    const result = applyUserOfflineChange(db, "learner", undo, lapseTime + 2);
+    const after = snapshot();
+    if (retagged) {
+      expect(result).toMatchObject({ ok: false, code: "OFFLINE_REVIEW_CONFLICT" });
+      expect(after.cards).toEqual(rated.cards);
+      expect(after.notes.find(({ id }) => id === noteId)?.tags).toEqual(["independent", "leech"]);
+      expect(loadCardReviewHistory(db, cursor.collectionId, card.id)[0]?.undoneAt).toBeNull();
+    } else {
+      expect(result.ok).toBe(true);
+      expect(after.cards.find(({ id }) => id === card.id)?.scheduling).toEqual(
+        before.cards.find(({ id }) => id === card.id)?.scheduling,
+      );
+      expect(after.notes.find(({ id }) => id === noteId)?.tags).toEqual(["independent"]);
+      expect(loadCardReviewHistory(db, cursor.collectionId, card.id)[0]?.undoneAt).toBe(
+        lapseTime + 2,
+      );
+    }
+  },
+);
+
 test("replays and recovers an older rating without a load witness", async () => {
   const { db, noteId } = await setup();
   const before = data(getUserCollectionSnapshot(db, "learner", origin));

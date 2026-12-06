@@ -2,13 +2,17 @@ import type { DomainCommandReceipt } from "@openstudy/domain";
 import {
   buildScheduleContextForCard,
   buildStudyQueue,
+  buryCard,
   explainOfflineSchedulingAdjustment,
   matchOfflineCardState,
+  offlineCardPrecondition,
   offlineStudyRules,
   scheduledReviewRecord,
   scheduleReview,
+  summarizeDailyUsageByCard,
 } from "@openstudy/scheduler";
 import { and, eq, inArray } from "drizzle-orm";
+import { readSyncEpoch } from "../replica-epoch";
 import { parseJsonSafe } from "../row-mappers";
 import { commandReceipts } from "../schema";
 import { loadCardStudyDetail, loadCollectionStudySnapshot } from "../study-queries";
@@ -181,8 +185,44 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
       scheduled.nextScheduling,
       deviceSchedule,
     );
+    const untilDay = scheduled.buriedUntilDay;
+    const buriedCards = untilDay
+      ? siblings
+          .filter((sibling) => buried.includes(sibling.id))
+          .map((sibling) => ({
+            id: sibling.id,
+            before: sibling.scheduling,
+            after: offlineCardPrecondition({
+              ...sibling,
+              scheduling: buryCard(sibling.scheduling, untilDay, "sibling"),
+            }),
+          }))
+      : [];
+    const usage = summarizeDailyUsageByCard(
+      [{ ...scheduled, cardId, undoneAt: null }],
+      studyDay,
+    ).get(cardId);
     ctx.recordReviewOutcome({
       reviewDue: { dueAt, dueDay },
+      reviewUndo: {
+        syncEpoch: readSyncEpoch(connection, collectionId),
+        reviewId: payload.id,
+        targetDeckId,
+        cardId,
+        noteId: note.id,
+        cards: [
+          {
+            id: cardId,
+            before: card.scheduling,
+            after: offlineCardPrecondition({ ...card, scheduling: scheduled.nextScheduling }),
+          },
+          ...buriedCards,
+        ],
+        addedLeechTag: scheduled.addedLeechTag,
+        reviewedAt,
+        studyDay,
+        usage: usage ?? { newCount: 0, reviewCount: 0 },
+      },
       ...(adjustment ? { reviewAdjustment: adjustment } : {}),
       ...(scheduled.buriedUntilDay && buried.length
         ? { reviewBurial: { cardIds: buried, untilDay: scheduled.buriedUntilDay } }

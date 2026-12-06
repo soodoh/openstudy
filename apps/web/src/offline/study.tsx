@@ -9,8 +9,9 @@ import {
 import { Button, CardStage } from "@openstudy/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatRatingIntervalLabel } from "../lib/study-interval";
-import { type OfflineReplicaView, saveOfflineRating } from "./replica";
+import { type OfflineReplicaView, saveOfflineRating, saveOfflineReviewUndo } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
+import { latestOfflineReview } from "./review-undo";
 import {
   type OfflineStudyCard,
   ratingContext,
@@ -191,6 +192,25 @@ export function OfflineStudy({
 }) {
   const [studyEarly, setStudyEarly] = useState(false);
   const [now, setNow] = useState(Date.now);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const [undoError, setUndoError] = useState(false);
+  const undo = latestOfflineReview(replica.snapshot, replica.sync, deckId);
+
+  async function undoReview(reviewId: string) {
+    setUndoBusy(true);
+    setUndoError(false);
+    try {
+      if (!(await saveOfflineReviewUndo(replica.generation, deckId, reviewId))) {
+        setUndoError(true);
+      } else if (navigator.onLine) {
+        void syncOfflineCollection(replica.snapshot.collection.userId, { afterCurrent: true });
+      }
+    } catch {
+      setUndoError(true);
+    } finally {
+      setUndoBusy(false);
+    }
+  }
   const study = useMemo(() => {
     // The tick refreshes time-based queues even when IndexedDB didn't change.
     return readOfflineStudy(replica, deckId, Math.max(now, Date.now()), studyEarly);
@@ -221,6 +241,19 @@ export function OfflineStudy({
       </p>
       {replica.sync.needsReseed ? (
         <p role="status">Refresh the offline Collection in Sync Hub before rating.</p>
+      ) : null}
+      {undo ? (
+        <Button
+          disabled={undoBusy || replica.sync.needsReseed}
+          onClick={() => void undoReview(undo.reviewId)}
+        >
+          Undo last Review
+        </Button>
+      ) : null}
+      {undoError ? (
+        <p role="alert">
+          Undo was not saved. The Review may have changed; check Sync Hub before trying again.
+        </p>
       ) : null}
       {studyCard ? (
         <OfflineCard

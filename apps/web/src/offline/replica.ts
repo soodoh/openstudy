@@ -15,6 +15,7 @@ import {
   OFFLINE_NOTE_CHANGE_VERSION,
   OFFLINE_NOTE_EDIT_HEADER,
   OFFLINE_RATING_VERSION,
+  OFFLINE_REVIEW_UNDO_VERSION,
   type OfflineNoteChange,
   type PendingNoteAuthoring,
   type PendingNoteChange,
@@ -41,6 +42,7 @@ import {
   prepareOfflineNoteConversion,
 } from "./note-authoring";
 import { ratingDependencies } from "./rating-dependencies";
+import { latestOfflineReview } from "./review-undo";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
 import {
@@ -57,6 +59,7 @@ import {
   type OfflineSyncLedger,
   type PendingChangeProblem,
   projectableChanges,
+  projectPendingReplica,
   projectPendingSnapshot,
   readSyncLedger,
   recordVerified,
@@ -446,14 +449,74 @@ export async function saveOfflineRating(
   return "saved";
 }
 
+export async function saveOfflineReviewUndo(
+  generation: string,
+  deckId: string,
+  reviewId: string,
+): Promise<boolean> {
+  const saved = await accessReadyReplica("readwrite", (store, replica) => {
+    const { snapshot, sync, writesAllowed } = replica;
+    const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
+    if (
+      generation !== replica.generation ||
+      !writesAllowed ||
+      !syncEpoch ||
+      sync.needsReseed ||
+      sync.pending.length >= MAX_PENDING_CHANGES
+    )
+      return false;
+    const target = latestOfflineReview(snapshot, sync, deckId);
+    if (!target || target.reviewId !== reviewId) return false;
+    const operationId = createOperationId();
+    if (!operationId) return false;
+    const edit = {
+      version: OFFLINE_REVIEW_UNDO_VERSION,
+      operationId,
+      collectionId,
+      baseRevision,
+      syncEpoch,
+      command: {
+        type: "review.offline_undo",
+        payload: { reviewId, ratingOperationId: target.operationId },
+      },
+    } as const;
+    if (!isSupportedPendingChange(edit)) return false;
+    const next: OfflineSyncLedger = {
+      ...sync,
+      pending: [
+        ...sync.pending,
+        {
+          id: operationId,
+          edit,
+          requires: [target.id],
+          releasesDependents: true,
+          localUndo: target.impact,
+        },
+      ],
+    };
+    if (
+      !projectableChanges(next, true).some(({ id }) => id === operationId) ||
+      projectPendingReplica(snapshot, next).skipped.has(operationId)
+    )
+      return false;
+    // The inverse and its upload are one durable overlay, including across a reload.
+    store.put(next, syncKey);
+    return true;
+  });
+  if (saved) notifyReplicaChanged();
+  return saved === true;
+}
+
 function noteChangesRead(
   changes: readonly OfflinePendingChange[],
   noteId: string | undefined,
   mode: "convert" | "edit",
 ) {
-  return changes.filter(({ edit, localRating }) => {
-    if (edit.version === 4)
-      return localRating?.noteId === noteId && localRating?.addedLeechTag && mode === "edit";
+  return changes.filter(({ edit, localRating, localUndo }) => {
+    if (edit.version === 4 || edit.version === 5) {
+      const effect = edit.version === 4 ? localRating : localUndo;
+      return effect?.noteId === noteId && effect?.addedLeechTag && mode === "edit";
+    }
     return (
       edit.command.payload.id === noteId &&
       // Conversion reads fields and Cards, never Tags.

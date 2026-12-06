@@ -76,6 +76,21 @@ export function isOfflineRatingPayload(value: unknown): value is OfflineRatingPa
   );
 }
 
+type OfflineUndoPayload = Extract<
+  import("../commands").DomainCommand,
+  { type: "review.offline_undo" }
+>["payload"];
+
+export function isOfflineUndoPayload(value: unknown): value is OfflineUndoPayload {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const p = value as Partial<OfflineUndoPayload>;
+  return (
+    Object.keys(value).length === 2 &&
+    isValidEntityId(p.reviewId) &&
+    isValidEntityId(p.ratingOperationId)
+  );
+}
+
 function isRatingDayLoad(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const entries = Object.entries(value);
@@ -354,6 +369,7 @@ export const studyCommandValidators: CommandValidatorMap<
   | "attempt.create"
   | "review.record"
   | "review.offline_rate"
+  | "review.offline_undo"
   | "review.undo"
 > = {
   "card.update_scheduling"(payload, issues) {
@@ -542,6 +558,12 @@ export const studyCommandValidators: CommandValidatorMap<
   "review.offline_rate"(payload, issues) {
     if (!isOfflineRatingPayload(payload)) {
       issues.push({ path: "command.payload", message: "Invalid offline rating." });
+    }
+  },
+
+  "review.offline_undo"(payload, issues) {
+    if (!isOfflineUndoPayload(payload)) {
+      issues.push({ path: "command.payload", message: "Invalid offline Review Undo." });
     }
   },
 

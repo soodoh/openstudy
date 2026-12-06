@@ -438,6 +438,13 @@ export type DomainCommand =
       };
     }
   | {
+      readonly type: "review.offline_undo";
+      readonly payload: {
+        readonly reviewId: string;
+        readonly ratingOperationId: string;
+      };
+    }
+  | {
       readonly type: "review.undo";
       readonly payload: {
         readonly reviewId: string;
@@ -479,6 +486,26 @@ export interface OfflineSchedulingAdjustment {
   readonly deviceScheduledDays: number;
 }
 
+export interface ReviewUndoCardEffect {
+  readonly id: string;
+  readonly before: SchedulingState;
+  readonly after: string;
+}
+
+/** Authoritative inverse of an accepted offline Review, not supplied by the device. */
+export interface OfflineReviewUndo {
+  readonly syncEpoch: string;
+  readonly reviewId: string;
+  readonly targetDeckId: string;
+  readonly cardId: string;
+  readonly noteId: string;
+  readonly cards: readonly ReviewUndoCardEffect[];
+  readonly addedLeechTag: boolean;
+  readonly reviewedAt: number;
+  readonly studyDay: StudyDay;
+  readonly usage: { readonly newCount: number; readonly reviewCount: number };
+}
+
 export interface DomainCommandReceipt {
   readonly operationId: string;
   readonly collectionId: string;
@@ -491,6 +518,7 @@ export interface DomainCommandReceipt {
   readonly reviewDue?: Pick<SchedulingState, "dueAt" | "dueDay">;
   readonly reviewAdjustment?: OfflineSchedulingAdjustment;
   readonly reviewBurial?: { readonly cardIds: readonly string[]; readonly untilDay: StudyDay };
+  readonly reviewUndo?: OfflineReviewUndo;
 }
 
 export type DomainCommandErrorCode =

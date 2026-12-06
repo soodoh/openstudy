@@ -18,8 +18,9 @@ function canReplay(
     case 1:
       return edit.baseRevision === revision;
     case 4:
-      // Reviews compare exact Scheduling State and rules inside the write transaction.
-      // A retained Review ID also prevents duplication if the receipt is unavailable.
+    case 5:
+      // The Instance verifies the Review or its inverse in the write transaction.
+      // A retained Review ID prevents duplication if the rating receipt is missing.
       return edit.baseRevision <= revision;
     case 3:
       return hasCompleteHistory(edit.baseRevision);

@@ -27,6 +27,13 @@ import {
   summarizeDailyUsageByCard,
 } from "@openstudy/scheduler";
 
+import {
+  captureUndoCard,
+  type LocalUndoImpact,
+  type ProjectedReviewEffect,
+  restoreReviewEffect,
+} from "./review-undo";
+
 export interface PendingChangeProblem {
   readonly kind: "conflict" | "held";
   readonly message: string;
@@ -39,6 +46,7 @@ export interface OfflinePendingChange {
   readonly id: string;
   readonly edit: SupportedPendingChange;
   readonly localRating?: ScheduleReviewResult & { readonly noteId: string };
+  readonly localUndo?: LocalUndoImpact;
   readonly authoredAt?: number;
   /** Retained while a new operation attempts to resolve the conflict. */
   readonly original?: PendingNoteChange;
@@ -103,6 +111,7 @@ export function readSyncLedger(
 export function pendingChangeLabel(edit: SupportedPendingChange): string {
   if (!isSupportedPendingChange(edit)) return "Unsupported Pending Change";
   if (edit.version === 4) return `Rate Card: ${RATING_LABELS[edit.command.payload.rating]}`;
+  if (edit.version === 5) return "Undo Review";
   if (edit.version === 1) return `Edit ${edit.command.payload.fieldName}`;
   if (edit.version === 3) {
     const labels = {
@@ -207,8 +216,8 @@ export function revalidateReseed(
     let message: string | undefined;
     if (!isSupportedPendingChange(edit) || edit.collectionId !== snapshot.collection.id) {
       message = "This Pending Change cannot be replayed by this version of OpenStudy.";
-    } else if (edit.version === 4) {
-      // A rating missing its prerequisites could not have been uploaded with a valid
+    } else if (edit.version === 4 || edit.version === 5) {
+      // A Review change missing its prerequisites could not have been uploaded with a valid
       // payload. Keep it queued in the same history; the Instance will check its state.
       const unsent = dependencyReceipts(ledger, entry) === null;
       if (
@@ -216,7 +225,7 @@ export function revalidateReseed(
         edit.syncEpoch !== snapshot.cursor.syncEpoch
       ) {
         message =
-          "The Instance cannot verify whether this rating ran or can be safely replayed. It remains on this device.";
+          "The Instance cannot verify whether this Review change ran or can be safely replayed. It remains on this device.";
       }
     } else {
       const note = notes.get(edit.command.payload.id);
@@ -273,6 +282,7 @@ export function projectableChanges(
     if (
       (edit.version === 3 ||
         edit.version === 4 ||
+        edit.version === 5 ||
         (edit.version === 2 && edit.command.payload.change.kind === "trash")) &&
       !compatible
     )
@@ -349,7 +359,14 @@ export function projectPendingReplica(
       releasesDependents ? [[id, receipt] as const] : [],
     ),
   );
-  const localReviews: Parameters<typeof summarizeDailyUsageByCard>[0][number][] = [];
+  const localReviews = new Map<string, Parameters<typeof summarizeDailyUsageByCard>[0][number]>();
+  const undoTargets = new Set(
+    pending.flatMap(({ edit }) =>
+      edit.version === 5 ? [edit.command.payload.ratingOperationId] : [],
+    ),
+  );
+  const localEffects = new Map<string, ProjectedReviewEffect>();
+  const canonicalUndos: NonNullable<DomainCommandReceipt["reviewUndo"]>[] = [];
   for (const entry of pending) {
     if (entry.requires.some((id) => skipped.has(id))) {
       skipped.add(entry.id);
@@ -377,7 +394,11 @@ export function projectPendingReplica(
         skipped.add(entry.id);
         continue;
       }
-      cards.set(cardId, { ...card, scheduling: localRating.nextScheduling });
+      const rated = { ...card, scheduling: localRating.nextScheduling };
+      const inverse = undoTargets.has(edit.operationId)
+        ? [captureUndoCard(card, rated)]
+        : undefined;
+      cards.set(cardId, rated);
       const untilDay = localRating.buriedUntilDay;
       if (untilDay)
         for (const id of localRating.buriedSiblingIds) {
@@ -388,19 +409,47 @@ export function projectPendingReplica(
             !sibling.scheduling.suspended &&
             (sibling.scheduling.buriedUntilDay ?? "") < untilDay
           ) {
-            cards.set(id, {
+            const buried = {
               ...sibling,
               scheduling: buryCard(sibling.scheduling, untilDay, "sibling"),
-            });
+            };
+            cards.set(id, buried);
+            if (inverse) inverse.push(captureUndoCard(sibling, buried));
           }
         }
-      if (localRating.addedLeechTag) {
+      const addedLeechTag =
+        localRating.addedLeechTag &&
+        !note.tags.some((tag) => canonicalizeTagKey(tag) === LEECH_TAG);
+      if (addedLeechTag) {
         notes.set(note.id, {
           ...note,
           tags: mergeOfflineNoteTags(note.tags, { add: [LEECH_TAG], remove: [] }),
         });
       }
-      localReviews.push({ ...localRating, cardId, undoneAt: null });
+      if (inverse)
+        localEffects.set(edit.operationId, { cards: inverse, noteId: note.id, addedLeechTag });
+      localReviews.set(edit.operationId, { ...localRating, cardId, undoneAt: null });
+      continue;
+    }
+    if (edit.version === 5) {
+      const { ratingOperationId, reviewId } = edit.command.payload;
+      const rating = entry.requires
+        .flatMap((id) => predecessors.get(id) ?? [])
+        .find(({ operationId }) => operationId === ratingOperationId);
+      const confirmed = rating?.reviewUndo;
+      const local = localEffects.get(ratingOperationId);
+      if (local && restoreReviewEffect(cards, notes, local)) {
+        localReviews.delete(ratingOperationId);
+        localEffects.delete(ratingOperationId);
+      } else if (
+        confirmed?.reviewId === reviewId &&
+        confirmed.syncEpoch === edit.syncEpoch &&
+        restoreReviewEffect(cards, notes, confirmed, rating?.appliedAt)
+      ) {
+        canonicalUndos.push(confirmed);
+      } else {
+        skipped.add(entry.id);
+      }
       continue;
     }
     const { id } = edit.command.payload;
@@ -487,7 +536,16 @@ export function projectPendingReplica(
     const usage = new Map(
       Object.entries(baseline?.studyDay === studyDay ? (baseline.byCardId ?? {}) : {}),
     );
-    for (const [id, counts] of summarizeDailyUsageByCard(localReviews, studyDay)) {
+    for (const undo of canonicalUndos) {
+      if (undo.studyDay !== studyDay) continue;
+      const current = usage.get(undo.cardId);
+      if (!current) continue;
+      usage.set(undo.cardId, {
+        newCount: Math.max(0, current.newCount - undo.usage.newCount),
+        reviewCount: Math.max(0, current.reviewCount - undo.usage.reviewCount),
+      });
+    }
+    for (const [id, counts] of summarizeDailyUsageByCard([...localReviews.values()], studyDay)) {
       const current = usage.get(id);
       usage.set(id, {
         newCount: counts.newCount + (current?.newCount ?? 0),
@@ -514,11 +572,12 @@ export function noteChangeDependencies(
 ): string[] {
   const tagMembership = new Set(change.kind === "tags" ? tagKeys(change) : []);
   const dependencies = new Set<string>();
-  for (const { id, edit, localRating } of pending) {
-    if (edit.version === 4) {
+  for (const { id, edit, localRating, localUndo } of pending) {
+    if (edit.version === 4 || edit.version === 5) {
+      const effect = edit.version === 4 ? localRating : localUndo;
       if (
-        localRating?.noteId === noteId &&
-        localRating.addedLeechTag &&
+        effect?.noteId === noteId &&
+        effect.addedLeechTag &&
         (change.kind === "trash" || tagMembership.has(LEECH_TAG))
       )
         dependencies.add(id);

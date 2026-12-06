@@ -26,6 +26,7 @@ export {
   OFFLINE_NOTE_EDIT_HEADER,
   OFFLINE_NOTE_EDIT_VERSION,
   OFFLINE_RATING_VERSION,
+  OFFLINE_REVIEW_UNDO_VERSION,
   OFFLINE_SYNC_USER_HEADER,
   type OfflineNoteAuthoring,
   type OfflineNoteChange,
@@ -33,6 +34,7 @@ export {
   type PendingNoteAuthoring,
   type PendingNoteChange,
   type PendingRating,
+  type PendingReviewUndo,
   type ReplicaRows,
   type SupportedPendingChange,
   type SupportedPendingNoteChange,
@@ -47,9 +49,11 @@ export {
   type DomainCommandErrorCode,
   type DomainCommandReceipt,
   type DomainCommandResult,
+  type OfflineReviewUndo,
   type OfflineSchedulingAdjustment,
   type OrphanConfirmationImpact,
   type OrphanedCardImpactEntry,
+  type ReviewUndoCardEffect,
 } from "./commands";
 export { activeDeckTodayLimits, resolveEffectiveDailyLimits } from "./deck-daily-limits";
 export {

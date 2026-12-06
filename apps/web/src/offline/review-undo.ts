@@ -1,0 +1,116 @@
+import {
+  type Card,
+  type CollectionSnapshot,
+  canonicalizeTagKey,
+  type Note,
+  type OfflineReviewUndo,
+  type ReviewUndoCardEffect,
+} from "@openstudy/domain";
+import { LEECH_TAG, offlineCardPrecondition } from "@openstudy/scheduler";
+import type { OfflineSyncLedger } from "./sync-ledger";
+
+export interface LocalUndoImpact {
+  readonly noteId: string;
+  readonly cardIds: readonly string[];
+  readonly addedLeechTag: boolean;
+}
+
+/** Only the last Review in this Deck made by offline study on this device is undoable. */
+export function latestOfflineReview(
+  snapshot: CollectionSnapshot,
+  sync: OfflineSyncLedger,
+  deckId: string,
+) {
+  const pending = sync.pending.findLast(
+    ({ edit }) => edit.version === 4 && edit.command.payload.targetDeckId === deckId,
+  );
+  const verified = sync.verified.find(({ receipt }) => receipt.reviewUndo?.targetDeckId === deckId);
+  const effect = verified?.receipt.reviewUndo;
+  const local =
+    pending?.edit.version === 4 &&
+    pending.localRating &&
+    pending.edit.command.payload.reviewedAt >= (effect?.reviewedAt ?? -1);
+  const target =
+    local && pending?.edit.version === 4 && pending.localRating
+      ? {
+          id: pending.id,
+          operationId: pending.edit.operationId,
+          reviewId: pending.edit.command.payload.id,
+          syncEpoch: pending.edit.syncEpoch,
+          impact: {
+            noteId: pending.localRating.noteId,
+            cardIds: [pending.edit.command.payload.cardId, ...pending.localRating.buriedSiblingIds],
+            addedLeechTag: pending.localRating.addedLeechTag,
+          },
+        }
+      : verified && effect && !verified.previousHistory && verified.releasesDependents
+        ? {
+            id: verified.id,
+            operationId: verified.receipt.operationId,
+            reviewId: effect.reviewId,
+            syncEpoch: effect.syncEpoch,
+            impact: {
+              noteId: effect.noteId,
+              cardIds: effect.cards.map(({ id }) => id),
+              addedLeechTag: effect.addedLeechTag,
+            },
+          }
+        : undefined;
+  if (
+    !target ||
+    (local && pending?.problem) ||
+    target.syncEpoch !== snapshot.cursor.syncEpoch ||
+    sync.pending.some(
+      ({ edit }) => edit.version === 5 && edit.command.payload.reviewId === target.reviewId,
+    ) ||
+    sync.verified.some(
+      ({ receipt }) =>
+        receipt.commandType === "review.offline_undo" &&
+        receipt.entityIds.includes(target.reviewId),
+    )
+  )
+    return undefined;
+  return target;
+}
+
+export type ProjectedReviewEffect = Pick<OfflineReviewUndo, "cards" | "noteId" | "addedLeechTag">;
+
+export function captureUndoCard(before: Card, after: Card): ReviewUndoCardEffect {
+  return { id: before.id, before: before.scheduling, after: offlineCardPrecondition(after) };
+}
+
+/** Validate every coupled effect before changing any of the local view. */
+export function restoreReviewEffect(
+  cards: Map<string, Card>,
+  notes: Map<string, Note>,
+  effect: ProjectedReviewEffect,
+  appliedAt?: number,
+): boolean {
+  const note = notes.get(effect.noteId);
+  if (
+    !note ||
+    note.trashedAt !== null ||
+    (effect.addedLeechTag && !note.tags.some((tag) => canonicalizeTagKey(tag) === LEECH_TAG))
+  )
+    return false;
+  const restored: Card[] = [];
+  for (const { id, before, after } of effect.cards) {
+    const card = cards.get(id);
+    if (
+      !card ||
+      card.trashedAt !== null ||
+      (appliedAt !== undefined && card.updatedAt !== appliedAt) ||
+      offlineCardPrecondition(card) !== after
+    )
+      return false;
+    restored.push({ ...card, scheduling: before });
+  }
+  for (const card of restored) cards.set(card.id, card);
+  if (effect.addedLeechTag) {
+    notes.set(note.id, {
+      ...note,
+      tags: note.tags.filter((tag) => canonicalizeTagKey(tag) !== LEECH_TAG),
+    });
+  }
+  return true;
+}

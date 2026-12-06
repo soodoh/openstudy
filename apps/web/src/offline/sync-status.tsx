@@ -94,6 +94,7 @@ function NoteContent({
 
 function AttemptedChange({ edit }: { readonly edit: SupportedPendingChange }) {
   if (!isSupportedPendingChange(edit)) return null;
+  if (edit.version === 5) return <p>Undo Review {edit.command.payload.reviewId}.</p>;
   if (edit.version === 4) {
     const { reviewedAt, studyDay } = edit.command.payload;
     return (
@@ -181,6 +182,9 @@ function InstanceValue({
   if (edit.version === 4) {
     return <p>This rating was not verified. Dismiss it before starting a fresh Review.</p>;
   }
+  if (edit.version === 5) {
+    return <p>The Instance kept its current Scheduling State. Dismiss Undo to keep that state.</p>;
+  }
   if (!note || note.trashedAt !== null)
     return <p>This Note was deleted or is no longer available.</p>;
   switch (edit.version) {
@@ -265,9 +269,11 @@ function ChangeActions({
         >
           {entry.edit.version === 4
             ? "Dismiss rating"
-            : entry.problem?.kind === "conflict"
-              ? "Keep Instance"
-              : "Discard this change"}
+            : entry.edit.version === 5
+              ? "Dismiss Undo"
+              : entry.problem?.kind === "conflict"
+                ? "Keep Instance"
+                : "Discard this change"}
         </button>
         {canWrite ? (
           <button
@@ -357,13 +363,10 @@ export function OfflineSyncLedger({
           <ul className="space-y-2">
             {conflicts.map((entry) => {
               const edit = entry.edit;
-              const card =
-                edit.version === 4
-                  ? snapshot.cards.find(({ id }) => id === edit.command.payload.cardId)
-                  : undefined;
-              const note = snapshot.notes.find(
-                ({ id }) => id === (card?.noteId ?? edit.command.payload.id),
-              );
+              const noteId = isSupportedPendingNoteChange(edit)
+                ? edit.command.payload.id
+                : undefined;
+              const note = snapshot.notes.find(({ id }) => id === noteId);
               const current =
                 (entry.problem?.revision ?? Infinity) <= snapshot.cursor.revision &&
                 !sync.needsReseed;
@@ -374,9 +377,7 @@ export function OfflineSyncLedger({
                 >
                   <h4 className="font-medium">
                     {pendingChangeLabel(entry.edit)}
-                    {edit.version === 4
-                      ? null
-                      : ` · ${note?.sortFieldNormalized || edit.command.payload.id}`}
+                    {noteId ? ` · ${note?.sortFieldNormalized || noteId}` : null}
                   </h4>
                   <p role={entry.problem?.rejectedResolution ? "alert" : undefined}>
                     {entry.problem?.message}

@@ -53,6 +53,7 @@ function uploadPayload(
   // Verified dependency receipts determine the same immutable payload for upload and recovery.
   switch (edit.version) {
     case 1:
+    case 5:
       return edit;
     case 4:
       return {
@@ -143,14 +144,14 @@ async function upload(
       currentRevision?: number;
     };
     if (
-      edit.version === 4 &&
+      (edit.version === 4 || edit.version === 5) &&
       (code === "OFFLINE_REVIEW_CONFLICT" || code === "ENTITY_ALREADY_EXISTS") &&
       currentRevision !== undefined
     ) {
       await hold(
         code === "ENTITY_ALREADY_EXISTS"
           ? "A Review with this ID already exists, but the Instance could not verify its receipt."
-          : (error ?? "The Instance could not replay this rating."),
+          : (error ?? "The Instance could not replay this Review change."),
         currentRevision,
       );
       return pull(replica);
