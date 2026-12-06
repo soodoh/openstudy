@@ -145,6 +145,8 @@ const ALLOWED_WEB_ROUTE_SERVER_TARGETS = new Set([
   "src/server/auth-fns.ts",
   "src/server/collection-fns",
   "src/server/collection-fns.ts",
+  "src/server/stats-fns",
+  "src/server/stats-fns.ts",
 ]);
 
 const FORBIDDEN_CLIENT_BUNDLE_MARKERS = [
@@ -687,7 +689,7 @@ async function checkWebApp(
           violations.push({
             packageName,
             file: relative(repoRoot, fullPath),
-            reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like src/server/runtime-registry, src/server/route-helpers, src/server/health, src/server/auth-fns, or src/server/collection-fns may be imported from routes so Nitro stays isolated from DB/auth internals)`,
+            reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like src/server/runtime-registry, src/server/route-helpers, src/server/health, src/server/auth-fns, src/server/collection-fns, or src/server/stats-fns may be imported from routes so Nitro stays isolated from DB/auth internals)`,
           });
         }
 

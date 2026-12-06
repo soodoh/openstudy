@@ -1,0 +1,73 @@
+import type { StudyDay } from "@openstudy/domain";
+import { and, eq, sql } from "drizzle-orm";
+import type { OpenStudyDatabase } from "../client";
+import { cards } from "../schema";
+import { cardQueueBucket, isScheduledCardQueueState } from "./card-queue-bucket";
+import {
+  type FutureDueExamDeadline,
+  queryFutureDueExamDeadlines,
+} from "./future-due-exam-deadlines";
+import { getFutureDueTiming } from "./future-due-timing";
+import type { ResolvedStatsScope } from "./scope";
+
+export interface FutureDueBucket {
+  readonly studyDay: StudyDay;
+  readonly overdue: number;
+  readonly learning: number;
+  readonly young: number;
+  readonly mature: number;
+}
+
+export interface FutureDue {
+  readonly buckets: readonly FutureDueBucket[];
+  readonly averageDailyReviewLoad: number;
+  readonly examDeadlines: readonly FutureDueExamDeadline[];
+}
+
+export function queryFutureDue(
+  connection: OpenStudyDatabase,
+  scope: ResolvedStatsScope,
+): FutureDue {
+  const timing = getFutureDueTiming(scope.currentStudyDay);
+  const projected = connection.db.$with("future_due_projection").as(
+    connection.db
+      .select({
+        studyDay: timing.studyDay.as("study_day"),
+        bucket: sql`case
+          when ${timing.overdue} then 'overdue'
+          else ${cardQueueBucket}
+        end`.as("bucket"),
+        reviewLoad: sql<number>`case
+          when ${cards.state} = 'review' and ${cards.scheduledDays} > 0 then 1.0 / ${cards.scheduledDays}
+          else 0
+        end`.as("review_load"),
+      })
+      .from(cards)
+      .where(and(scope.activeCardsWhere, eq(cards.suspended, false), isScheduledCardQueueState)),
+  );
+  const rows = connection.db
+    .with(projected)
+    .select({
+      studyDay: projected.studyDay,
+      overdue: sql<number>`count(*) filter (where ${projected.bucket} = 'overdue')`,
+      learning: sql<number>`count(*) filter (where ${projected.bucket} = 'learning')`,
+      young: sql<number>`count(*) filter (where ${projected.bucket} = 'young')`,
+      mature: sql<number>`count(*) filter (where ${projected.bucket} = 'mature')`,
+      reviewLoad: sql<number>`sum(${projected.reviewLoad})`,
+    })
+    .from(projected)
+    .groupBy(sql`${projected.studyDay}`)
+    .orderBy(sql`${projected.studyDay}`)
+    .all();
+  const buckets: FutureDueBucket[] = [];
+  let averageDailyReviewLoad = 0;
+  for (const { studyDay, reviewLoad, ...counts } of rows) {
+    averageDailyReviewLoad += reviewLoad;
+    if (studyDay !== null) buckets.push({ studyDay, ...counts });
+  }
+  return {
+    buckets,
+    averageDailyReviewLoad,
+    examDeadlines: queryFutureDueExamDeadlines(connection, scope),
+  };
+}

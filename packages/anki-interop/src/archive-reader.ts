@@ -263,6 +263,7 @@ export function readAnkiArchive(
         ...records,
         mediaManifest,
       },
+      databaseSha256: createHash("sha256").update(database).digest("hex"),
       stagingDir,
       mediaPayloads,
       cleanup,

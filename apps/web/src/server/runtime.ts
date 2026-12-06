@@ -151,6 +151,7 @@ import {
   type UploadMediaAssetRequest,
 } from "./runtime-registry";
 import type { MailSender } from "./smtp";
+import { getUserCollectionStats } from "./stats-service";
 import {
   applyStudyCardAction,
   getStudyCardInfo,
@@ -441,6 +442,11 @@ export function createInstanceRuntime(
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return getUserCollectionOverview(state.database, userId, now);
+    },
+
+    getCollectionStats(userId, request) {
+      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      return getUserCollectionStats(state.database, userId, request);
     },
 
     createDeck(

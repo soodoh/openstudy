@@ -1,0 +1,1 @@
+ALTER TABLE `reviews` ADD `detached_import_card_key` text;

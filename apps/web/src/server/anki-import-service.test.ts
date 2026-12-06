@@ -31,6 +31,8 @@ import {
   type OpenStudyDatabase,
   openDatabase,
   previewDeckPresetReschedule,
+  queryCalendarHeatmap,
+  resolveStatsScope,
   storeMediaAsset,
   user,
 } from "@openstudy/db";
@@ -1211,6 +1213,119 @@ test("retains attached and detached historical Reviews once, without Attempts or
     [card.id],
   );
 });
+
+test.each([
+  { config: { schedVer: 2, localOffset: 120, rollover: 6 }, day: "2026-01-07" },
+  { config: { schedVer: 2, rollover: 6 }, day: "2026-01-07" },
+  { config: { schedVer: 2, localOffset: 120 }, day: "2026-01-07" },
+  { config: { schedVer: 2 }, day: "2026-01-08" },
+  { config: { schedVer: 1 }, day: "2026-01-07" },
+  { config: { schedVer: 1, localOffset: 120, rollover: 6 }, day: "2026-01-08", reviewHour: 7 },
+  {
+    config: { schedVer: 3, localOffset: 120, rollover: 6 },
+    day: "2026-01-07",
+    interdayDueUnknown: true,
+  },
+  { config: { schedVer: "invalid", rollover: 6 }, day: "2026-01-07", interdayDueUnknown: true },
+  {
+    config: { schedVer: 3, localOffset: 300 },
+    day: "2026-01-07",
+    interdayDueUnknown: true,
+    reviewHour: 7,
+  },
+  {
+    config: { schedVer: 3, localOffset: 1440, rollover: 24 },
+    day: "2026-01-08",
+    interdayDueUnknown: true,
+  },
+  { config: { localOffset: 120, rollover: 6 }, day: "2026-01-07", interdayDueUnknown: true },
+  { config: { rollover: 6 }, day: "2026-01-07", interdayDueUnknown: true },
+  { config: { localOffset: 300 }, day: "2026-01-07", reviewHour: 7 },
+])(
+  "stamps attached and detached Anki Reviews once using source timing with receiving fallback ($config)",
+  async ({ config, day, interdayDueUnknown, reviewHour = 5 }) => {
+    const database = setup();
+    const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+    const setClock = (timezone: string, dayRolloverHour: number) => {
+      const result = executeCollectionCommand(
+        database,
+        {
+          collectionId,
+          operationId: `import-clock-${timezone}`,
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          command: {
+            type: "collection.update_preferences",
+            payload: { timezone, dayRolloverHour },
+          },
+        },
+        { actorUserId: "alice", now: NOW },
+      );
+      if (!result.ok) throw new Error(result.message);
+    };
+    setClock("UTC", 4);
+    const bytes = buildAnkiArchiveFixture({
+      version: 2,
+      media: [],
+      configureDatabase(db) {
+        db.run("UPDATE col SET crt = ?, conf = ?", [
+          Date.UTC(2026, 0, 1, 6) / 1000,
+          JSON.stringify(config),
+        ]);
+        db.run("UPDATE cards SET type = 2, queue = 2, due = 8, ivl = 10, reps = 1");
+        db.run("DELETE FROM revlog");
+        db.run(
+          "INSERT INTO revlog VALUES (?, 20, 0, 3, 10, 0, 2500, 1200, 0), (?, 100, 0, 3, 4, 2, 2500, 800, 1)",
+          [Date.UTC(2026, 0, 8, reviewHour), Date.UTC(2026, 0, 8, reviewHour, 1)],
+        );
+      },
+    });
+    const stage = async () =>
+      success(
+        await stageCollectionAnkiImport(
+          database,
+          "alice",
+          {
+            filename: "schedule.colpkg",
+            mode: "additive",
+            overwriteScheduling: true,
+            body: new Blob([new Uint8Array(bytes)]).stream(),
+          },
+          NOW,
+        ),
+      );
+    const importOnce = async () => {
+      const staged = await stage();
+      success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+      return staged;
+    };
+    const staged = await importOnce();
+    const card = getNoteDetailById(database, collectionId, createdNoteId(staged.report))?.cards[0];
+    if (!card) throw new Error("Expected imported Card");
+    // Calendar evidence alone does not establish the source scheduler's interday index.
+    expect(card.scheduling).toMatchObject(
+      interdayDueUnknown
+        ? { state: "new", dueDay: null, dueAt: null }
+        : { state: "review", dueDay: "2026-01-09", dueAt: null },
+    );
+    const history = loadCardReviewHistory(database, collectionId, card.id);
+    expect(history).toEqual([expect.objectContaining({ studyDay: day })]);
+
+    setClock("America/Los_Angeles", 8);
+    await importOnce();
+    expect(loadCardReviewHistory(database, collectionId, card.id)).toEqual(history);
+    const scope = resolveStatsScope(
+      database,
+      collectionId,
+      { kind: "collection" },
+      NOW + 86_400_000,
+    );
+    if (scope.status !== "ready")
+      throw new Error(`Expected a resolved Stats scope: ${scope.status}`);
+    expect(queryCalendarHeatmap(database, scope).activeDays).toEqual([
+      { studyDay: day, reviewCount: 2, durationMs: 2000, level: 1 },
+    ]);
+  },
+);
 
 test("re-exports attached signed Anki Reviews in target FSRS encoding without detached history", async () => {
   const database = setup();

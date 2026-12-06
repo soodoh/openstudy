@@ -1,3 +1,4 @@
+import type { StudyDay } from "@openstudy/domain";
 import {
   addStudyDays,
   diffStudyDays,
@@ -75,6 +76,46 @@ export interface AnkiScheduleContext {
   readonly receiving: StudyDayContext;
 }
 
+function validOffset(value: unknown): number | null {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    Math.abs(value) <= MAX_OFFSET_MINUTES
+    ? value
+    : null;
+}
+
+function fixedDay(timestamp: number, minutesWest: number, rolloverHour = 0): StudyDay {
+  return new Date(timestamp - minutesWest * MINUTE_MS - rolloverHour * HOUR_MS)
+    .toISOString()
+    .slice(0, 10);
+}
+
+/** Calendar labels for new Reviews, independent of the due/FSRS clock. */
+export function resolveAnkiReviewStudyDay({ collection, now, receiving }: AnkiScheduleContext) {
+  const offset = validOffset(collection.rawConfig.localOffset);
+  const hasCalendarEvidence = collection.rolloverHour !== null || offset !== null;
+  const explicitV1 =
+    collection.sourceSchedulerVersion === 1 && Object.hasOwn(collection.rawConfig, "schedVer");
+  if (collection.sourceSchedulerVersion === 2 || (!explicitV1 && hasCalendarEvidence)) {
+    const hour = collection.rolloverHour ?? receiving.dayRolloverHour;
+    const context = { ...receiving, dayRolloverHour: hour };
+    return (timestamp: number) =>
+      offset === null ? getStudyDay(timestamp, context) : fixedDay(timestamp, offset, hour);
+  }
+  if (collection.sourceSchedulerVersion === 1 && verifyAnkiSourceStudyDay(collection, now)) {
+    // V1 counts 24-hour days from creation; the creation date labels day zero.
+    const creation = collection.creationTimestampSecs * 1000;
+    const creationOffset = validOffset(collection.creationOffsetMinutes) ?? offset;
+    const firstDay =
+      creationOffset === null
+        ? getStudyDay(creation, { ...receiving, dayRolloverHour: 0 })
+        : fixedDay(creation, creationOffset);
+    return (timestamp: number) =>
+      addStudyDays(firstDay, Math.floor((timestamp - creation) / DAY_MS));
+  }
+  return (timestamp: number) => getStudyDay(timestamp, receiving);
+}
+
 export function resolveAnkiScheduleClock({ collection, now, receiving }: AnkiScheduleContext) {
   const verified = verifyAnkiSourceStudyDay(collection, now);
   if (verified) {
@@ -101,18 +142,8 @@ export function resolveAnkiScheduleClock({ collection, now, receiving }: AnkiSch
   // If the package omits a source offset, use the receiving IANA zone (including its DST);
   // if it omits rollover, use the receiving User's rollover. Retain source creation offset if known.
   const hour = collection.rolloverHour ?? receiving.dayRolloverHour;
-  const sourceOffset = collection.rawConfig.localOffset;
-  const offset =
-    typeof sourceOffset === "number" &&
-    Number.isInteger(sourceOffset) &&
-    Math.abs(sourceOffset) <= MAX_OFFSET_MINUTES
-      ? sourceOffset
-      : null;
+  const offset = validOffset(collection.rawConfig.localOffset);
   const sourceContext = { ...receiving, dayRolloverHour: hour };
-  const fixedDay = (timestamp: number, minutesWest: number, rolloverHour = 0) =>
-    new Date(timestamp - minutesWest * MINUTE_MS - rolloverHour * HOUR_MS)
-      .toISOString()
-      .slice(0, 10);
   const dayAt = (timestamp: number) =>
     offset === null ? getStudyDay(timestamp, sourceContext) : fixedDay(timestamp, offset, hour);
   const today = dayAt(now);

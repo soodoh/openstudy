@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 13;
+export const SUPPORTED_SCHEMA_VERSION = 14;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -490,6 +490,7 @@ export const reviews = sqliteTable(
     attemptId: text("attempt_id"),
     detachedCardId: text("detached_card_id"),
     detachedNoteId: text("detached_note_id"),
+    detachedImportCardKey: text("detached_import_card_key"),
     reviewedAt: integer("reviewed_at").notNull(),
     studyDay: text("study_day").notNull(),
     kind: text("kind", {

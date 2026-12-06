@@ -1,6 +1,10 @@
 import type { Review, ReviewRating } from "@openstudy/domain";
 import { diffStudyDays, getStudyDay } from "@openstudy/scheduler";
-import { type AnkiScheduleContext, resolveAnkiScheduleClock } from "./source-study-day";
+import {
+  type AnkiScheduleContext,
+  resolveAnkiReviewStudyDay,
+  resolveAnkiScheduleClock,
+} from "./source-study-day";
 import type { AnkiDecodedArchive, AnkiRevlogEntry } from "./types";
 
 const DAY_SECS = 86_400;
@@ -32,16 +36,22 @@ export function ankiRating(
 export function groupAnkiSourceReviews(archive: AnkiDecodedArchive, now: number) {
   const byCard = new Map<number, AnkiRevlogEntry[]>();
   const invalidReviewIds: number[] = [];
+  const invalidReviewCardIds = new Set<number>();
   for (const row of archive.revlogs) {
     if (!isValidAnkiReview(row, now)) {
       invalidReviewIds.push(row.id);
+      invalidReviewCardIds.add(row.cardId);
       continue;
     }
     const group = byCard.get(row.cardId) ?? [];
     group.push(row);
     byCard.set(row.cardId, group);
   }
-  return { byCard, invalidReviewIds };
+  // Reader diagnostics for discarded Reviews do not identify their source Card.
+  const hasUnattributedReviewOmission = archive.diagnostics.some(
+    ({ code }) => code === "MALFORMED_REVLOG",
+  );
+  return { byCard, invalidReviewIds, invalidReviewCardIds, hasUnattributedReviewOmission };
 }
 
 export function isValidAnkiReview(row: AnkiRevlogEntry, now: number): boolean {
@@ -72,7 +82,8 @@ export function mapAnkiReviewHistory(
   context: AnkiScheduleContext,
   clock = resolveAnkiScheduleClock(context),
 ): { readonly source: AnkiRevlogEntry; readonly review: AnkiImportedReview }[] {
-  let previousGrade: { id: number; studyDay: string } | null = null;
+  const reviewStudyDay = resolveAnkiReviewStudyDay(context);
+  let previousGrade: number | null = null;
   let learningKind: "learn" | "relearn" | null = null;
   let startKnown = false;
   return rows
@@ -110,7 +121,7 @@ export function mapAnkiReviewHistory(
         learningKind = null;
         startKnown = true;
       }
-      const studyDay = getStudyDay(row.id, context.receiving);
+      const studyDay = reviewStudyDay(row.id);
       const rating = ankiRating(row, context);
       const graded = rating !== null && kind !== "cram";
       const cardStateBefore =
@@ -126,11 +137,14 @@ export function mapAnkiReviewHistory(
       const elapsedDays =
         graded && previousGrade !== null
           ? clock
-            ? clock.daysAgo(previousGrade.id) - clock.daysAgo(row.id)
-            : diffStudyDays(previousGrade.studyDay, studyDay)
+            ? clock.daysAgo(previousGrade) - clock.daysAgo(row.id)
+            : diffStudyDays(
+                getStudyDay(previousGrade, context.receiving),
+                getStudyDay(row.id, context.receiving),
+              )
           : null;
       if (graded) {
-        previousGrade = { id: row.id, studyDay };
+        previousGrade = row.id;
         learningKind = kind === "learn" || kind === "relearn" ? kind : null;
         startKnown = false;
       }

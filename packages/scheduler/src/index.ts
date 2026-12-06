@@ -76,6 +76,7 @@ export {
 export {
   type EffectiveDailyLimits,
   type EffectiveDeckConfig,
+  resolveDeckDesiredRetention,
   resolveEffectiveDeckConfig,
   type SchedulerDeckInput,
   type SchedulerPresetInput,

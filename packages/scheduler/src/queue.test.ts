@@ -80,6 +80,7 @@ describe("Effective presets, queue priority, display sort orders & Limits Start 
     });
     const grandChildDeck = makeDeck("d-grand", "d-child", "p-default", {
       overrides: {
+        desiredRetention: null,
         examDeadline: { targetDate: "2026-06-25", leadTimeDays: 1 },
         dailyLimits: { reviewsPerDay: 80 }, // permanent override (no studyDay)
       },
@@ -105,6 +106,7 @@ describe("Effective presets, queue priority, display sort orders & Limits Start 
 
     // Grandchild overrides Exam Deadline and has permanent reviewsPerDay=80
     const grandConfig = resolveEffectiveDeckConfig("d-grand", decksById, presetsById, "2026-06-16");
+    expect(grandConfig.preset.desiredRetention).toBe(0.9);
     expect(grandConfig.examDeadline).toEqual({ targetDate: "2026-06-25", leadTimeDays: 1 });
     expect(grandConfig.dailyLimits).toEqual({ newPerDay: 20, reviewsPerDay: 80 });
   });

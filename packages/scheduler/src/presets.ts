@@ -26,6 +26,13 @@ export interface EffectiveDeckConfig {
   readonly examDeadline: ExamDeadline | null;
 }
 
+export function resolveDeckDesiredRetention(
+  preset: DeckPresetConfig,
+  overrides: Deck["overrides"],
+): number {
+  return overrides?.desiredRetention ?? preset.desiredRetention;
+}
+
 /**
  * Resolves the effective scheduling configuration for a Deck on `currentStudyDay`:
  * - Starts from the Deck's assigned Deck Preset (`deck.presetId`).
@@ -52,10 +59,7 @@ export function resolveEffectiveDeckConfig(
   const baseConfig = presetEntry.config;
   const overrides = deck.overrides ?? {};
 
-  const desiredRetention =
-    overrides.desiredRetention !== undefined && overrides.desiredRetention !== null
-      ? overrides.desiredRetention
-      : baseConfig.desiredRetention;
+  const desiredRetention = resolveDeckDesiredRetention(baseConfig, overrides);
 
   const { newPerDay, reviewsPerDay } = resolveEffectiveDailyLimits(
     baseConfig,

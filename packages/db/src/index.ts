@@ -172,6 +172,41 @@ export {
   type SeedUserCollectionOptions,
   type SeedUserCollectionResult,
 } from "./seeding";
+export { type AnswerButtons, queryAnswerButtons } from "./stats/answer-buttons";
+export { type CalendarHeatmap, queryCalendarHeatmap } from "./stats/calendar-heatmap";
+export { type CardCounts, queryCardCounts } from "./stats/card-counts";
+export { eligibleReviewsWhere, scheduledReviewKind } from "./stats/eligible-reviews";
+export {
+  type FsrsDistributions,
+  type FsrsHistogramBin,
+  queryFsrsDistributions,
+} from "./stats/fsrs-distributions";
+export { type FutureDue, type FutureDueBucket, queryFutureDue } from "./stats/future-due";
+export {
+  historicalReviewDayBounds,
+  type ResolvedHistoricalStatsWindow,
+  resolveHistoricalStatsWindow,
+} from "./stats/historical-window";
+export {
+  queryReviewHistory,
+  type ReviewHistoryBucket,
+  type ReviewHistorySeries,
+} from "./stats/review-history";
+export { historicalReviewMaturity } from "./stats/review-maturity";
+export {
+  type ResolvedStatsScope,
+  resolveStatsScope,
+  type StatsScope,
+  type StatsScopeResolution,
+} from "./stats/scope";
+export { computeStudyDayStreaks } from "./stats/study-day-streaks";
+export { queryTodayStatsBaseline, type TodayStatsBaseline } from "./stats/today-stats-baseline";
+export {
+  queryTodaySummary,
+  type TodayStatsCounters,
+  type TodaySummary,
+} from "./stats/today-summary";
+export { queryTrueRetention, type TrueRetention } from "./stats/true-retention";
 export {
   DEFAULT_DATA_DIR,
   DEFAULT_DATABASE_FILENAME,
