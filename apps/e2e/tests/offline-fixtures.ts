@@ -68,10 +68,14 @@ export const test = base.extend<object, OfflineFixtures>({
   },
 });
 
+const offlineRequestTimeoutMs = 10_000;
+
 interface HeldOfflineRequest extends AsyncDisposable {
   waitForRequest(): Promise<Request>;
   release(): void;
   fail(status: number): void;
+  /** Forward a sync upload once, require HTTP 200, then drop the response. */
+  commitAndDropResponse(): Promise<Request>;
 }
 
 /** Use `await using` to abort an unfinished request and unregister the route on scope exit. */
@@ -94,28 +98,53 @@ export async function holdNextOfflineRequest(
     return handling;
   }
 
+  async function waitForRequest(): Promise<Request> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        started.promise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(
+              new Error(
+                `Timed out waiting for ${description} at ${path} (${offlineRequestTimeoutMs}ms).`,
+              ),
+            );
+          }, offlineRequestTimeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   await page.route(matchUrl, intercept);
   return {
-    async waitForRequest() {
-      const milliseconds = 10_000;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        return await Promise.race([
-          started.promise,
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
-              reject(
-                new Error(`Timed out waiting for ${description} at ${path} (${milliseconds}ms).`),
-              );
-            }, milliseconds);
-          }),
-        ]);
-      } finally {
-        clearTimeout(timer);
-      }
-    },
+    waitForRequest,
     release: () => finish.resolve((route) => route.fallback()),
     fail: (status) => finish.resolve((route) => route.fulfill({ status })),
+    async commitAndDropResponse() {
+      const request = await waitForRequest();
+      let failure: Error | undefined;
+      finish.resolve(async (route) => {
+        try {
+          const response = await route.fetch({ timeout: offlineRequestTimeoutMs, maxRedirects: 0 });
+          if (response.status() !== 200)
+            throw new Error(`Expected HTTP 200, got ${response.status()}.`);
+          await route.abort();
+        } catch (cause) {
+          failure = new Error(
+            `Could not commit and drop the response for ${description} at ${path}.`,
+            { cause },
+          );
+          // Unblock the browser if forwarding failed before we could drop the response.
+          await route.abort().catch(() => undefined);
+        }
+      });
+      await handling;
+      if (failure) throw failure;
+      return request;
+    },
     async [Symbol.asyncDispose]() {
       disposed = true;
       finish.resolve((route) => route.abort());

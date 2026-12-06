@@ -11,6 +11,8 @@ import {
 
 test.use({ ignoreHTTPSErrors: true });
 
+const syncPath = "/api/collection/sync";
+
 test("can Undo after a lost rating response and a second interrupted reconnect", async ({
   context,
   httpsServer: { origin },
@@ -47,17 +49,20 @@ test("can Undo after a lost rating response and a second interrupted reconnect",
   await page.getByRole("link", { name: /Sync Hub/ }).click();
   await expect(page.getByText("Rate Card: Easy")).toBeVisible();
 
-  const lost = Promise.withResolvers<void>();
-  await page.route("**/api/collection/sync", async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    const result = await route.fetch();
-    expect(result.status()).toBe(200);
-    await route.abort();
-    lost.resolve();
-  });
-  await context.setOffline(false);
-  await lost.promise;
-  await page.unroute("**/api/collection/sync");
+  {
+    await using rating = await holdNextOfflineRequest(
+      page,
+      syncPath,
+      (request) => {
+        if (request.method() !== "POST") return false;
+        const { command } = request.postDataJSON();
+        return command.type === "review.offline_rate" && command.payload.cardId === cardId;
+      },
+      "offline rating upload",
+    );
+    await context.setOffline(false);
+    await rating.commitAndDropResponse();
+  }
   const interrupted = Promise.withResolvers<void>();
   await page.route(/\/api\/collection\/(sync|snapshot)$/, async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
@@ -159,21 +164,24 @@ test("undoes a queued Review offline across reload and syncs after a lost rating
   await page.getByRole("button", { name: "Save on device" }).click();
   await expect(page.getByRole("link", { name: /Sync Hub, 7 Pending Changes/ })).toBeVisible();
   await page.getByRole("link", { name: /Sync Hub/ }).click();
-  const lost = Promise.withResolvers<void>();
-  await page.route("**/api/collection/sync", async (route) => {
-    if (
-      route.request().method() !== "POST" ||
-      route.request().postDataJSON().command.payload.cardId === cardId
-    )
-      return route.fallback();
-    const result = await route.fetch();
-    expect(result.status()).toBe(200);
-    await route.abort();
-    lost.resolve();
-  });
-  await context.setOffline(false);
-  await lost.promise;
-  await page.unroute("**/api/collection/sync");
+  {
+    await using rating = await holdNextOfflineRequest(
+      page,
+      syncPath,
+      (request) => {
+        if (request.method() !== "POST") return false;
+        const { command } = request.postDataJSON();
+        return (
+          command.type === "review.offline_rate" &&
+          command.payload.targetDeckId === deckId &&
+          command.payload.cardId !== cardId
+        );
+      },
+      "Cloze Card rating upload",
+    );
+    await context.setOffline(false);
+    await rating.commitAndDropResponse();
+  }
   const interrupted = Promise.withResolvers<void>();
   await page.route("**/api/collection/sync", async (route) => {
     // Let the canonical pull through, but interrupt before any retry or Undo can write.
@@ -305,17 +313,16 @@ for (const [scenario, title] of Object.entries(verifiedUndoScenarios)) {
         await conflicts.getByRole("button", { name: "Dismiss Undo" }).click();
         await expect(conflicts.getByText("Undo Review", { exact: true })).toHaveCount(0);
       } else {
-        const lost = Promise.withResolvers<string | null>();
-        await page.route("**/api/collection/sync", async (route) => {
-          if (route.request().method() !== "POST") return route.fallback();
-          const result = await route.fetch();
-          expect(result.status()).toBe(200);
-          await route.abort();
-          lost.resolve(route.request().postData());
-        });
+        await using undo = await holdNextOfflineRequest(
+          page,
+          syncPath,
+          (request) =>
+            request.method() === "POST" &&
+            request.postDataJSON().command.type === "review.offline_undo",
+          "offline Review Undo upload",
+        );
         await context.setOffline(false);
-        const body = await lost.promise;
-        await page.unroute("**/api/collection/sync");
+        const body = (await undo.commitAndDropResponse()).postData();
         const retry = page.waitForResponse(
           (response) =>
             response.request().method() === "POST" && response.request().postData() === body,
