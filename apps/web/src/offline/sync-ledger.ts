@@ -209,7 +209,7 @@ function editedField(edit: SupportedPendingNoteChange): string | undefined {
   }
 }
 
-/** Preserve the ledger; only matching receipts and provable replay survive the new checkpoint. */
+/** Verify submitted changes against the new checkpoint; leave unsent same-epoch changes for upload validation. */
 export function revalidateReseed(
   ledger: OfflineSyncLedger,
   { snapshot, sameInstanceHistory, verified, replayable }: CollectionReseed,
