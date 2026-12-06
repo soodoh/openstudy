@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import deckOnlyStudyUsage from "./fixtures/study-usage-deck-only.json";
 import {
   addOfflineNote,
   downloadOfflineCollection,
@@ -224,10 +225,9 @@ test("refreshes an older Deck usage baseline without replacing the offline repli
   await page.goto(`${origin}/app/sync`);
   await downloadOfflineCollection(page);
   await context.setOffline(true);
-  // Simulate the persisted shape from the previous app build, not a fresh download.
-  await page.evaluate(
-    (owner) =>
-      new Promise<void>((resolve, reject) => {
+  const { revision, studyDay } = await page.evaluate(
+    ({ owner, studyUsage }) =>
+      new Promise<{ revision: number; studyDay: string }>((resolve, reject) => {
         const request = indexedDB.open("openstudy-offline");
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
@@ -239,7 +239,7 @@ test("refreshes an older Deck usage baseline without replacing the offline repli
           read.onsuccess = () => {
             const stored = read.result;
             store.put(
-              { ...stored, studyUsage: { studyDay: stored.studyUsage.studyDay, byDeckId: {} } },
+              { ...stored, studyUsage: { ...studyUsage, studyDay: stored.studyUsage.studyDay } },
               key,
             );
           };
@@ -249,12 +249,17 @@ test("refreshes an older Deck usage baseline without replacing the offline repli
           };
           transaction.oncomplete = () => {
             db.close();
-            resolve();
+            const stored = read.result;
+            resolve({ revision: stored.cursor.revision, studyDay: stored.studyUsage.studyDay });
           };
         };
       }),
-    userId,
+    { owner: userId, studyUsage: deckOnlyStudyUsage },
   );
+  let snapshotRequests = 0;
+  page.on("request", (request) => {
+    if (request.url() === `${origin}/api/collection/snapshot`) snapshotRequests += 1;
+  });
   const study = `${origin}/app/study?deckId=${deckId}&offline=1`;
   await page.goto(study);
   await expect(page.getByText(/Reconnect and refresh your offline Collection/)).toBeVisible();
@@ -265,11 +270,19 @@ test("refreshes an older Deck usage baseline without replacing the offline repli
       response.request().method() === "GET" && response.url().includes("/api/collection/sync?"),
   );
   await page.getByRole("button", { name: "Sync now" }).click();
-  expect((await refreshed).ok()).toBe(true);
+  const pull = await refreshed;
+  expect(pull.ok()).toBe(true);
+  expect(await pull.json()).toMatchObject({
+    kind: "changes",
+    from: { revision },
+    cursor: { revision },
+    studyUsage: { studyDay },
+  });
   await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
   await context.setOffline(true);
   await page.goto(study);
   await expect(page.frameLocator("iframe").getByText("Cold-open Note")).toBeVisible();
+  expect(snapshotRequests).toBe(0);
 });
 
 test("holds a Leech rating that used an unaccepted full Note edit", async ({

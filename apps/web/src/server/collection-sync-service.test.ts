@@ -32,6 +32,7 @@ import {
 import { createCollectionNote, updateCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-snapshot-service";
 import { applyUserOfflineChange, getUserCollectionChanges } from "./collection-sync-service";
+import pendingRatingV4Legacy from "./fixtures/pending-rating-v4-legacy.json";
 import { rateStudyCard, revealStudyCard } from "./study-service";
 import { createTempDirTracker } from "./test-helpers";
 
@@ -186,18 +187,32 @@ test("replays and recovers an older rating without a load witness", async () => 
   const { db, noteId } = await setup();
   const before = data(getUserCollectionSnapshot(db, "learner", origin));
   const card = before.cards.find((row) => row.noteId === noteId);
-  if (!card) throw new Error("Missing Card");
-  const current = offlineRating(before, card.id);
-  const { dayLoad: _absent, ...payload } = current.command.payload;
-  const { id: _oldKey, ...legacyState } = JSON.parse(payload.before);
+  const { collectionId, revision: baseRevision, syncEpoch } = before.cursor;
+  if (!card || !syncEpoch) throw new Error("Offline Card checkpoint missing");
+  const { command } = pendingRatingV4Legacy;
   const legacy = {
-    ...current,
-    command: { ...current.command, payload: { ...payload, before: JSON.stringify(legacyState) } },
+    ...pendingRatingV4Legacy,
+    collectionId,
+    baseRevision,
+    syncEpoch,
+    command: {
+      ...command,
+      payload: {
+        ...command.payload,
+        cardId: card.id,
+        targetDeckId: card.deckId,
+        before: command.payload.before
+          .replace("<deck-id>", card.deckId)
+          .replace("<generation-key>", card.generationKey)
+          .replace("<note-id>", noteId),
+      },
+    },
   };
   const first = applyUserOfflineChange(db, "learner", legacy, afterRollover);
   if (!first.ok) throw new Error(first.error);
-  expect(applyUserOfflineChange(db, "learner", legacy, afterRollover + 86_400_000)).toMatchObject({
-    ok: true,
+  expect(first.receipt.replayed).toBe(false);
+  expect(applyUserOfflineChange(db, "learner", legacy, afterRollover + 86_400_000)).toEqual({
+    ...first,
     receipt: { ...first.receipt, replayed: true },
   });
   expect(

@@ -1,0 +1,24 @@
+{
+  "version": 4,
+  "operationId": "legacy-rating-operation",
+  "collectionId": "<collection-id>",
+  "baseRevision": 0,
+  "syncEpoch": "<sync-epoch>",
+  "command": {
+    "type": "review.offline_rate",
+    "payload": {
+      "id": "legacy-rating-review",
+      "cardId": "<card-id>",
+      "targetDeckId": "<deck-id>",
+      "reviewedAt": 2524708200000,
+      "studyDay": "2050-01-01",
+      "rating": 1,
+      "durationMs": 900,
+      "studyEarly": false,
+      "before": "{\"deckId\":\"<deck-id>\",\"generationKey\":\"<generation-key>\",\"noteId\":\"<note-id>\",\"scheduling\":{\"buriedUntilDay\":null,\"buryKind\":null,\"difficulty\":null,\"dueAt\":null,\"dueDay\":null,\"filteredCramDueAt\":null,\"filteredDeckId\":null,\"filteredOrder\":null,\"lapses\":0,\"lastReviewAt\":null,\"lastReviewStudyDay\":null,\"newPosition\":0,\"reps\":0,\"scheduledDays\":null,\"stability\":null,\"state\":\"new\",\"stepIndex\":null,\"suspended\":false}}",
+      "rules": "{\"examDeadline\":null,\"preset\":{\"buryInterdayLearningSiblings\":false,\"buryNewSiblings\":true,\"buryReviewSiblings\":true,\"desiredRetention\":0.9,\"easyDays\":{\"fri\":1,\"mon\":1,\"sat\":1,\"sun\":1,\"thu\":1,\"tue\":1,\"wed\":1},\"enableShortTerm\":true,\"fsrsWeights\":[0.212,1.2931,2.3065,8.2956,6.4133,0.8334,3.0194,0.001,1.8722,0.1666,0.796,1.4835,0.0614,0.2629,1.6483,0.6014,1.8729,0.5425,0.0912,0.0658,0.1542],\"learnAheadMinutes\":20,\"learningStepsMinutes\":[1,10],\"leechAction\":\"suspend\",\"leechThreshold\":8,\"maxAnswerSeconds\":60,\"maximumInterval\":36500,\"newCardMix\":\"after_reviews\",\"newCardsIgnoreReviewLimit\":false,\"newPerDay\":20,\"newSortOrder\":\"sequential\",\"relearningStepsMinutes\":[10],\"reviewSortOrder\":\"due_then_random\",\"reviewsPerDay\":200},\"selection\":{\"learnAheadMinutes\":20,\"limits\":[{\"newCardsIgnoreReviewLimit\":false,\"newPerDay\":20,\"reviewsPerDay\":200}],\"newCardMix\":\"after_reviews\",\"newSortOrder\":\"sequential\",\"reviewSortOrder\":\"due_then_random\"},\"studyDayContext\":{\"dayRolloverHour\":4,\"timezone\":\"UTC\"}}",
+      "buriedSiblingIds": [],
+      "dependsOn": []
+    }
+  }
+}
