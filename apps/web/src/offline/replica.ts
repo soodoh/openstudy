@@ -73,6 +73,10 @@ export interface OfflineReplicaCheckpoint {
   readonly cursor: CollectionCursor;
 }
 
+export interface OfflineNoteEditorCheckpoint extends OfflineReplicaCheckpoint {
+  readonly notePendingKeys?: ReturnType<typeof noteEditorPendingKeys>;
+}
+
 export interface OfflineReplicaView {
   readonly generation: string;
   readonly grant: string;
@@ -342,32 +346,48 @@ export async function saveOfflineNoteChange(
   return "saved";
 }
 
-/** Detect same-Note editor changes in another tab even when the canonical cursor hasn't moved. */
-export function noteEditorPendingKey(sync: OfflineSyncLedger, noteId: string): string {
-  return JSON.stringify(
-    sync.pending
-      .filter(({ edit }) => edit.command.payload.id === noteId)
-      .map(({ edit, problem }) => [edit.operationId, problem?.kind]),
+function noteChangesRead(
+  changes: readonly OfflinePendingChange[],
+  noteId: string | undefined,
+  mode: "convert" | "edit",
+) {
+  return changes.filter(
+    ({ edit }) =>
+      edit.command.payload.id === noteId &&
+      // Conversion reads fields and Cards, never Tags.
+      !(mode === "convert" && edit.version === 2 && edit.command.payload.change.kind === "tags"),
   );
 }
 
+/** Detect changes in another tab even when the canonical cursor hasn't moved. */
+export function noteEditorPendingKeys(sync: OfflineSyncLedger, noteId: string) {
+  const key = (mode: "convert" | "edit") =>
+    JSON.stringify(
+      noteChangesRead(sync.pending, noteId, mode).map(({ edit, problem }) => [
+        edit.operationId,
+        problem?.kind,
+      ]),
+    );
+  return { edit: key("edit"), convert: key("convert") };
+}
+
 export async function saveOfflineNoteAuthoring(
-  expected: OfflineReplicaCheckpoint & { readonly notePendingKey?: string },
+  expected: OfflineNoteEditorCheckpoint,
   input: OfflineAuthorInput | OfflineConversionInput,
 ) {
   const saved = await accessReadyReplica("readwrite", (store, replica) => {
     const { snapshot, sync, writesAllowed } = replica;
+    const mode = "targetNoteTypeId" in input ? "convert" : "edit";
     if (
       !matchesCheckpoint(replica, expected) ||
       !writesAllowed ||
       sync.needsReseed ||
       sync.pending.length >= MAX_PENDING_CHANGES ||
-      (input.noteId && noteEditorPendingKey(sync, input.noteId) !== expected.notePendingKey)
+      (input.noteId &&
+        noteEditorPendingKeys(sync, input.noteId)[mode] !== expected.notePendingKeys?.[mode])
     )
       return null;
-    const base = projectableChanges(sync).filter(
-      ({ edit }) => edit.command.payload.id === input.noteId,
-    );
+    const base = noteChangesRead(projectableChanges(sync), input.noteId, mode);
     if (base.length) {
       const ready = new Set(projectableChanges(sync, true).map(({ id }) => id));
       if (base.some(({ id }) => !ready.has(id)))

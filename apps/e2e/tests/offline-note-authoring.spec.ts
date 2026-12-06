@@ -2,6 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import {
   addOfflineNote,
   downloadOfflineCollection,
+  holdNextOfflineRequest,
   postOfflineRequest,
   signInOfflineUser,
   test,
@@ -341,4 +342,93 @@ test("a full Note edit cannot save against a conflicting quick field edit", asyn
   ).toBeVisible();
   await expect(page.getByLabel("Front", { exact: true })).toHaveText("Keep this edit open");
   await expect(pending).toBeVisible();
+
+  await page.locator("#unsaved-note-change").getByRole("button", { name: "Cancel" }).click();
+  await context.setOffline(false);
+  await page.goto(`${origin}/app/sync?offline=1`);
+  await using merge = await holdNextOfflineRequest(
+    page,
+    "/api/collection/sync",
+    (request) =>
+      request.method() === "POST" && request.postDataJSON()?.command?.payload?.resolution === true,
+  );
+  await page.getByLabel("Merged edit").fill("A different merged resolution");
+  await page.getByRole("button", { name: "Apply merged edit" }).click();
+  await merge.request;
+  await page.getByRole("link", { name: "Browser", exact: true }).click();
+  await note.locator("summary").click();
+  await expect(note).toContainText("Conflicting quick edit");
+  await note.getByRole("button", { name: "Edit Note offline", exact: true }).click();
+  await page.getByLabel("Front", { exact: true }).fill("Keep this edit open too");
+  await page.getByRole("button", { name: "Save Note", exact: true }).click();
+  await expect(page.locator("#unsaved-note-change").getByRole("alert")).toContainText(
+    "Resolve the earlier conflict for this Note",
+  );
+  await expect(page.getByLabel("Front", { exact: true })).toHaveText("Keep this edit open too");
+  merge.release();
+});
+
+test("conversion can sync while an independent local Tag edit is conflicted", async ({
+  context,
+  page,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  await signInOfflineUser(context.request, origin, offlineAdmin);
+  const { deckId, noteId } = await addOfflineNote(
+    context.request,
+    origin,
+    "Conversion with a Tag conflict",
+  );
+  await page.goto(`${origin}/app/sync`);
+  await downloadOfflineCollection(page);
+  await context.setOffline(true);
+  await page.goto(`${origin}/app/decks/${deckId}`);
+  const note = await browserNote(page, "Cold-open Note");
+  await note.locator("summary").click();
+  await note.getByRole("button", { name: "Edit Tags offline" }).click();
+  await page
+    .getByRole("textbox", { name: "Tags", exact: true })
+    .fill("offline::example local::tag");
+  await page.getByRole("button", { name: "Save on device" }).click();
+  await expect(note).toContainText("local::tag");
+
+  // Return membership to the original value, but make the Instance its last writer.
+  for (const tags of [{ addTags: ["local::tag"] }, { removeTags: ["local::tag"] }]) {
+    const { cursor } = await (
+      await context.request.get(`${origin}/api/collection/snapshot`)
+    ).json();
+    expect(
+      (
+        await postOfflineRequest(context.request, origin, "/api/collection/commands", {
+          schemaVersion: 1,
+          operationId: crypto.randomUUID(),
+          collectionId: cursor.collectionId,
+          baseRevision: cursor.revision,
+          command: { type: "note.bulk_update_tags", payload: { noteIds: [noteId], ...tags } },
+        })
+      ).ok(),
+    ).toBe(true);
+  }
+  await context.setOffline(false);
+  const pending = page.getByRole("link", { name: "Sync Hub, 1 Pending Change, needs resolution" });
+  await expect(pending).toBeVisible();
+  await context.setOffline(true);
+  await note.getByRole("button", { name: "Edit Note offline", exact: true }).click();
+  await page.getByRole("button", { name: "Change Note Type", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Change Note Type" });
+  await dialog.getByLabel("Target Note Type").selectOption({ label: "Basic (and reversed card)" });
+  await dialog.getByRole("button", { name: "Change Note Type" }).click();
+  await expect(note.locator("[data-card-id]")).toHaveCount(2);
+  await context.setOffline(false);
+  await expect(pending).toBeVisible();
+  await pending.click();
+  await expect(page.getByRole("region", { name: "Verified on Instance" })).toContainText(
+    "Change Note Type",
+  );
+  await expect(page.getByRole("region", { name: "Needs resolution" })).toContainText("local::tag");
+  const { noteDetail } = await (
+    await context.request.get(`${origin}/api/collection/notes/${noteId}`)
+  ).json();
+  expect(noteDetail.note.tags).toEqual(["offline::example"]);
 });

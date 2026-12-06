@@ -242,7 +242,9 @@ export function projectableChanges(
       continue;
     const { edit } = entry;
     if (!isSupportedPendingNoteChange(edit)) continue;
-    const compatible = !entry.problem && entry.requires.every((id) => clean.has(id));
+    // Until receipt verification the overlay still uses the original, not the proposed resolution.
+    const compatible =
+      !entry.problem && !entry.original && entry.requires.every((id) => clean.has(id));
     if (cleanOnly && !compatible) continue;
     if (
       (edit.version === 3 ||

@@ -8,7 +8,7 @@ import {
 import { useCallback, useMemo, useState } from "react";
 import { NOTE_EDITOR_CUSTOM_FIELD_EDITORS } from "../lib/note-editor-client";
 import { previewOfflineNoteConversion } from "./note-authoring";
-import { type OfflineReplicaCheckpoint, saveOfflineNoteAuthoring } from "./replica";
+import { type OfflineNoteEditorCheckpoint, saveOfflineNoteAuthoring } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 import { useOfflineEditorLock } from "./use-offline-editor-lock";
 
@@ -24,7 +24,7 @@ export function OfflineNoteAuthorEditor({
   readonly snapshot: CollectionSnapshot;
   readonly deckPaths: ReadonlyMap<string, string>;
   readonly deckId?: string;
-  readonly openedAt: OfflineReplicaCheckpoint & { readonly notePendingKey?: string };
+  readonly openedAt: OfflineNoteEditorCheckpoint;
   readonly initialNote?: NoteEditorInitialNote;
   readonly onClose: () => void;
   readonly onUnsaved: (message: string | null) => void;

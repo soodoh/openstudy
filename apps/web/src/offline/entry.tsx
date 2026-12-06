@@ -19,8 +19,8 @@ import { OfflineNoteAuthorEditor } from "./note-author-editor";
 import { OfflineNoteChangeEditor, type OfflineNoteSelection } from "./note-change-editor";
 import {
   displayOfflineSnapshot,
-  noteEditorPendingKey,
-  type OfflineReplicaCheckpoint,
+  noteEditorPendingKeys,
+  type OfflineNoteEditorCheckpoint,
   type OfflineReplicaView,
   removeOfflineCollection,
 } from "./replica";
@@ -87,7 +87,7 @@ function Notes({
     | OfflineNoteSelection
     | {
         kind: "author";
-        openedAt: OfflineReplicaCheckpoint & { notePendingKey?: string };
+        openedAt: OfflineNoteEditorCheckpoint;
         note?: NoteEditorInitialNote;
       }
     | null
@@ -231,7 +231,7 @@ function Notes({
                               kind: "author",
                               openedAt: {
                                 ...openedAt,
-                                notePendingKey: noteEditorPendingKey(replica.sync, row.id),
+                                notePendingKeys: noteEditorPendingKeys(replica.sync, row.id),
                               },
                               note: { ...row, deckId: note.cards[0]?.deckId ?? deckId },
                             });
