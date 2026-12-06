@@ -1,4 +1,5 @@
 import type {
+  AnswerButtons,
   CalendarHeatmap,
   CardCounts,
   FsrsDistributions,
@@ -12,6 +13,7 @@ import type {
 import type { HistoricalStatsWindow, StudyDay } from "@openstudy/domain";
 
 export type {
+  AnswerButtons,
   CalendarHeatmap,
   CardCounts,
   FsrsDistributions,
@@ -39,6 +41,7 @@ export type CollectionStatsData =
       readonly today: TodaySummary;
       readonly heatmap: CalendarHeatmap;
       readonly reviewHistory: readonly ReviewHistoryBucket[];
+      readonly answerButtons: AnswerButtons;
       readonly cardCounts: CardCounts;
       readonly futureDue: FutureDue;
       readonly trueRetention: TrueRetention;

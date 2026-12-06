@@ -1,6 +1,7 @@
 import { type HistoricalStatsWindow, isHistoricalStatsWindow } from "@openstudy/domain";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useCollection } from "../../components/collection-context";
+import { AnswerButtonsPanel } from "../../components/stats/answer-buttons-panel";
 import { CalendarHeatmapPanel } from "../../components/stats/calendar-heatmap-panel";
 import { CardCountsPanel } from "../../components/stats/card-counts-panel";
 import { FsrsDistributionsPanel } from "../../components/stats/fsrs-distributions-panel";
@@ -129,6 +130,7 @@ function StatsPage() {
               }
             />
             <ReviewHistoryPanel buckets={stats.reviewHistory} />
+            <AnswerButtonsPanel counts={stats.answerButtons} />
           </div>
           <CardCountsPanel counts={stats.cardCounts} />
           <FutureDuePanel currentStudyDay={stats.currentStudyDay} futureDue={stats.futureDue} />
