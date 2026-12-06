@@ -94,6 +94,11 @@ export function useOfflineSession(
       retryDelay = probeInterval;
     }
 
+    function scheduleSyncRetry() {
+      retryAt = Date.now() + retryDelay;
+      retryDelay = Math.min(retryDelay * 2, maxSyncRetryDelay);
+    }
+
     async function poll() {
       if (checking || !grant || !userId) return;
       checking = true;
@@ -111,8 +116,13 @@ export function useOfflineSession(
         const resumed = prior !== "active";
         if (!resumed && Date.now() < retryAt) return;
         retryAt = Infinity;
-        if (resumed) await recoverOfflineCollection(owner).catch(() => false);
-        const replica = await readOfflineReplica(userId).catch(() => null);
+        const replica = await recoverOfflineCollection(owner)
+          .then(() => readOfflineReplica(userId))
+          .catch(() => {
+            // A storage error is retryable; a successfully read missing replica is not.
+            if (active && previous === "active") scheduleSyncRetry();
+            return null;
+          });
         if (!active || previous !== "active" || replica?.grant !== grant) return;
         const hasWork = replica.sync.pending.length > 0;
         if (!hasWork && !(resumed && prior !== undefined)) return;
@@ -123,10 +133,7 @@ export function useOfflineSession(
           (finished) => {
             if (!active || currentAttempt !== attempt) return;
             if (finished) retryDelay = probeInterval;
-            else if (hasWork) {
-              retryAt = Date.now() + retryDelay;
-              retryDelay = Math.min(retryDelay * 2, maxSyncRetryDelay);
-            }
+            else if (hasWork) scheduleSyncRetry();
           },
         );
       } finally {
