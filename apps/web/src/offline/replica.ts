@@ -1,5 +1,6 @@
 import { COLLECTION_SNAPSHOT_VERSION, type CollectionSnapshot } from "@openstudy/domain";
 import { offlineGrantUserId, readOfflineGrant } from "./identity";
+import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
 
 const databaseName = "openstudy-offline";
@@ -130,26 +131,13 @@ export async function clearOfflineCollection(): Promise<void> {
   notifyReplicaChanged();
 }
 
-export async function seedOfflineCollection(userId: string): Promise<void> {
-  const generation = crypto.randomUUID();
-  // Reserve the slot before any network work. Opt-out, sign-out, and superseding
-  // downloads invalidate late responses from any tab.
-  const initialGrant = await accessReplica("readwrite", (store) => {
-    const grant = readOfflineGrant();
-    if (!grant || offlineGrantUserId(grant) !== userId)
-      throw new Error("No offline grant for this User.");
-    store.clear();
-    store.put({ state: "seeding", generation, userId } satisfies Replica, activeKey);
-    return grant;
-  });
-  notifyReplicaChanged();
-
+async function downloadSnapshot(userId: string): Promise<CollectionSnapshot> {
   try {
-    const [response] = await Promise.all([
-      fetch("/api/collection/snapshot", { cache: "no-store", redirect: "error" }),
-      prepareOfflineShell(),
-    ]);
-    if (!response.ok) throw new Error("The Instance could not provide the Collection.");
+    const response = await fetch("/api/collection/snapshot", {
+      cache: "no-store",
+      redirect: "error",
+    });
+    if (!response.ok) throw new OfflineSetupError("snapshot");
     const snapshot = (await response.json()) as CollectionSnapshot;
     if (
       snapshot.version !== COLLECTION_SNAPSHOT_VERSION ||
@@ -158,8 +146,30 @@ export async function seedOfflineCollection(userId: string): Promise<void> {
       snapshot.cursor.collectionId !== snapshot.collection.id ||
       snapshot.cursor.revision !== snapshot.collection.revision
     )
-      throw new Error("The snapshot does not match this User and Instance.");
+      throw new OfflineSetupError("snapshot");
+    return snapshot;
+  } catch {
+    throw new OfflineSetupError("snapshot");
+  }
+}
 
+export async function seedOfflineCollection(userId: string): Promise<void> {
+  const generation = crypto.randomUUID();
+  let reserved = false;
+  try {
+    // Reserve the slot before any network work. Opt-out, sign-out, and superseding
+    // downloads invalidate late responses from any tab.
+    const initialGrant = await accessReplica("readwrite", (store) => {
+      const grant = readOfflineGrant();
+      if (!grant || offlineGrantUserId(grant) !== userId) throw new OfflineSetupError("identity");
+      store.clear();
+      store.put({ state: "seeding", generation, userId } satisfies Replica, activeKey);
+      return grant;
+    });
+    reserved = true;
+    notifyReplicaChanged();
+
+    const [snapshot] = await Promise.all([downloadSnapshot(userId), prepareOfflineShell()]);
     const committed = await accessReplica("readwrite", (store, current) => {
       if (current?.generation !== generation) return false;
       if (readOfflineGrant() !== initialGrant) return false;
@@ -171,13 +181,16 @@ export async function seedOfflineCollection(userId: string): Promise<void> {
       return true;
     });
     if (!committed || !(await hasOfflineCollection(userId)))
-      throw new Error("Offline setup was interrupted.");
+      throw new OfflineSetupError("identity");
   } catch (error) {
-    await accessReplica("readwrite", (store, current) => {
-      if (current?.generation === generation) store.clear();
-    });
-    throw error;
+    if (reserved) {
+      // A failed cleanup must not hide which part of setup failed.
+      await accessReplica("readwrite", (store, current) => {
+        if (current?.generation === generation) store.clear();
+      }).catch(() => {});
+    }
+    throw error instanceof OfflineSetupError ? error : new OfflineSetupError("storage");
   } finally {
-    notifyReplicaChanged();
+    if (reserved) notifyReplicaChanged();
   }
 }

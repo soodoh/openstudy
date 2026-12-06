@@ -24,4 +24,4 @@ OpenStudy verification (`bun run verify`), review diff helper (`bun run review:d
 
 ## Web runtime
 
-Split server entrypoint, Nitro route boundaries, Better Auth hooks, shutdown ownership, and startup env config: read `docs/web-runtime.md` before modifying `apps/web` routes, server handles, auth hooks, or startup env vars.
+Web runtime and offline browsing: read `docs/web-runtime.md` before modifying `apps/web` routes, server handles, auth hooks, startup config, or service workers.

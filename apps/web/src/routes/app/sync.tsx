@@ -7,6 +7,7 @@ import {
   seedOfflineCollection,
   subscribeToReplicaChanges,
 } from "../../offline/replica";
+import { OfflineSetupError } from "../../offline/setup-error";
 import { isOfflineShellReady } from "../../offline/shell-client";
 
 export const Route = createFileRoute("/app/sync")({ component: SyncHub });
@@ -48,9 +49,13 @@ function SyncHub() {
       await seedOfflineCollection(userId);
       setReplica(true);
       setShell(true);
-    } catch {
+    } catch (failure) {
       setReplica(false);
-      setError("Offline setup did not finish. Reconnect and try downloading the Collection again.");
+      const detail =
+        failure instanceof OfflineSetupError
+          ? failure.message
+          : "Reconnect and try downloading the Collection again.";
+      setError(`Offline setup did not finish. ${detail}`);
     } finally {
       setBusy(null);
     }

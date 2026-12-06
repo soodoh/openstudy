@@ -1,23 +1,14 @@
-import {
-  type APIRequestContext,
-  type Browser,
-  chromium,
-  expect,
-  type Page,
-  test,
-} from "@playwright/test";
-import {
-  type ManagedHttpsOpenStudyServer,
-  startHttpsOpenStudyServer,
-} from "../scripts/https-e2e-harness";
+import { type APIRequestContext, type Browser, expect } from "@playwright/test";
+import type { ManagedHttpsOpenStudyServer } from "../scripts/https-e2e-harness";
+import { downloadOfflineCollection as downloadCollection, test } from "./offline-fixtures";
 
-const password = "offline-collection-password-001";
-const adminEmail = "offline-admin@openstudy.test";
 const learnerEmail = "offline-learner@openstudy.test";
 const snapshotPath = "/api/collection/snapshot";
 
 let server: ManagedHttpsOpenStudyServer;
 let browser: Browser;
+let adminEmail: string;
+let password: string;
 
 function post(api: APIRequestContext, path: string, data: object) {
   return api.post(`${server.origin}${path}`, { data, headers: { origin: server.origin } });
@@ -70,39 +61,11 @@ async function inviteLearner(api: APIRequestContext, email: string) {
   await invitee.close();
 }
 
-async function downloadCollection(page: Page) {
-  await page.getByRole("button", { name: "Download Collection" }).click();
-  await expect(page.getByRole("status")).toHaveText("Ready offline");
-}
-
-test.beforeAll(async () => {
-  server = await startHttpsOpenStudyServer({ mode: "local" });
-  // A Playwright context's ignoreHTTPSErrors does not cover worker script installation.
-  browser = await chromium.launch({
-    args: [`--ignore-certificate-errors-spki-list=${server.tlsSpkiHash}`],
-  });
-  const admin = Bun.spawnSync(
-    [
-      "bun",
-      server.adminScriptPath,
-      "create-local-admin",
-      "--email",
-      adminEmail,
-      "--password-stdin",
-    ],
-    {
-      env: { PATH: process.env.PATH ?? "", OPENSTUDY_DATA_DIR: server.dataDir },
-      stdin: Buffer.from(`${password}\n`),
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
-  expect(admin.exitCode, admin.stderr.toString()).toBe(0);
-});
-
-test.afterAll(async () => {
-  await browser?.close();
-  await server?.stop();
+test.beforeAll(async ({ httpsServer, browser: workerBrowser, offlineAdmin }) => {
+  server = httpsServer;
+  browser = workerBrowser;
+  adminEmail = offlineAdmin.email;
+  password = offlineAdmin.password;
 });
 
 test("snapshot carries the active User's Collection and revision, not Review history", async () => {
@@ -210,6 +173,54 @@ test("a non-opted-in browser cannot cold-open the Collection", async () => {
   await context.close();
 });
 
+test("reports when the browser prevents service worker registration", async () => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: "block" });
+  try {
+    await signIn(context.request);
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/app/sync`);
+    await expect(downloadCollection(page)).rejects.toThrow("Could not register the service worker");
+    await expect(page.getByRole("status")).toHaveText("Not available offline");
+  } finally {
+    await context.close();
+  }
+});
+
+test("reports when a required app shell asset cannot be cached", async () => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    await context.route("**/mathjax/tex-svg-full.js", (route) => route.abort());
+    await signIn(context.request);
+    const page = await context.newPage();
+    await page.goto(`${server.origin}/app/sync`);
+    await expect(downloadCollection(page)).rejects.toThrow(
+      "Could not prepare the cached app shell",
+    );
+  } finally {
+    await context.close();
+  }
+});
+
+test("reports blocked browser storage without leaking the browser error", async () => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    await signIn(context.request);
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      IDBFactory.prototype.open = () => {
+        throw new DOMException("private storage detail", "SecurityError");
+      };
+    });
+    await page.goto(`${server.origin}/app/sync`);
+    await expect(downloadCollection(page)).rejects.toThrow(
+      "Could not save the offline Collection in browser storage",
+    );
+    await expect(page.getByRole("alert")).not.toContainText("private storage detail");
+  } finally {
+    await context.close();
+  }
+});
+
 test("interrupted seeding never exposes a partial Collection and can be retried", async () => {
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   await signIn(context.request);
@@ -229,7 +240,7 @@ test("interrupted seeding never exposes a partial Collection and can be retried"
   await expect(page.getByRole("status")).toHaveText("Preparing offline access…");
   await context.setOffline(true);
   interrupt();
-  await expect(page.getByRole("alert")).toContainText("Offline setup did not finish");
+  await expect(page.getByRole("alert")).toContainText("Could not download the Collection snapshot");
   await page.reload();
   await expect(page.getByRole("heading", { name: "Collection unavailable offline" })).toBeVisible();
   await context.setOffline(false);
