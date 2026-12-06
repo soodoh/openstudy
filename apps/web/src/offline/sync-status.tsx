@@ -177,23 +177,38 @@ function InstanceValue({
   readonly note?: Note;
   readonly noteTypeName?: string;
 }) {
-  if (entry.edit.version === 4)
-    return (
-      <p>No Review was recorded for this rating. Dismiss it before studying the Card again.</p>
-    );
+  const { edit } = entry;
+  if (edit.version === 4) {
+    return <p>This rating was not verified. Dismiss it before starting a fresh Review.</p>;
+  }
   if (!note || note.trashedAt !== null)
     return <p>This Note was deleted or is no longer available.</p>;
-  if (entry.edit.version === 3)
-    return <NoteContent fields={note.fields} tags={note.tags} noteTypeName={noteTypeName} />;
-  if (entry.edit.version !== 2) return null;
-  const { change } = entry.edit.command.payload;
-  switch (change.kind) {
-    case "field":
-      return <p>{note.fields[change.fieldName] ?? "This field is no longer available."}</p>;
-    case "tags":
-      return <p>{note.tags.join(", ") || "No Tags"}</p>;
-    case "trash":
-      return <NoteContent fields={note.fields} tags={note.tags} />;
+  switch (edit.version) {
+    case 3:
+      return <NoteContent fields={note.fields} tags={note.tags} noteTypeName={noteTypeName} />;
+    case 1:
+      return (
+        <p>{note.fields[edit.command.payload.fieldName] ?? "This field is no longer available."}</p>
+      );
+    case 2: {
+      const { change } = edit.command.payload;
+      switch (change.kind) {
+        case "field":
+          return <p>{note.fields[change.fieldName] ?? "This field is no longer available."}</p>;
+        case "tags":
+          return <p>{note.tags.join(", ") || "No Tags"}</p>;
+        case "trash":
+          return <NoteContent fields={note.fields} tags={note.tags} />;
+        default: {
+          const exhaustive: never = change;
+          return exhaustive;
+        }
+      }
+    }
+    default: {
+      const exhaustive: never = edit;
+      return exhaustive;
+    }
   }
 }
 

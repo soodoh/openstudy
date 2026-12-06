@@ -5,17 +5,18 @@ import {
   getStudyDay,
   offlineCardPrecondition,
   type StudyQueueResult,
+  summarizeDailyUsageByHomeDeck,
 } from "@openstudy/scheduler";
 import { type OfflineSyncLedger, projectPendingReplica } from "./sync-ledger";
 
-export interface OfflinePrompt {
+export interface OfflineStudyCard {
   readonly card: Card;
   readonly note: Note;
   readonly noteType: NoteType;
   readonly deckContext: { readonly deckPath: string; readonly subdeckName: string };
 }
 
-export function promptCheckpoint({ card, note, noteType, deckContext }: OfflinePrompt) {
+export function studyCardCheckpoint({ card, note, noteType, deckContext }: OfflineStudyCard) {
   return JSON.stringify([
     offlineCardPrecondition(card),
     note.fields,
@@ -32,7 +33,7 @@ export function readOfflineStudy(
 ): {
   snapshot: CollectionSnapshot;
   queue: StudyQueueResult;
-  prompt: OfflinePrompt | null;
+  studyCard: OfflineStudyCard | null;
   skipped: ReadonlySet<string>;
 } | null {
   const { collection } = replica.snapshot;
@@ -52,10 +53,13 @@ export function readOfflineStudy(
     presets: snapshot.deckPresets,
     now,
     studyDayContext: { timezone, dayRolloverHour },
-    dailyUsageByDeckId: new Map(
-      Object.entries(
-        snapshot.studyUsage?.studyDay === studyDay ? snapshot.studyUsage.byDeckId : {},
+    dailyUsageByDeckId: summarizeDailyUsageByHomeDeck(
+      new Map(
+        Object.entries(
+          snapshot.studyUsage?.studyDay === studyDay ? snapshot.studyUsage.byCardId : {},
+        ),
       ),
+      new Map(cards.filter(({ trashedAt }) => trashedAt === null).map((card) => [card.id, card])),
     ),
     includeWaitingLearning: studyEarly,
   });
@@ -67,7 +71,7 @@ export function readOfflineStudy(
     snapshot,
     queue,
     skipped,
-    prompt:
+    studyCard:
       card && note && noteType && homeDeck
         ? {
             card,
@@ -86,7 +90,7 @@ export function readOfflineStudy(
 
 export interface OfflineRatingInput {
   readonly deckId: string;
-  readonly promptCheckpoint: string;
+  readonly studyCardCheckpoint: string;
   readonly reviewedAt: number;
   readonly durationMs: number;
   readonly rating: ReviewRating;

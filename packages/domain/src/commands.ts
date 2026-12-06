@@ -433,6 +433,7 @@ export type DomainCommand =
         readonly before: string;
         readonly rules: string;
         readonly buriedSiblingIds: readonly string[];
+        readonly dayLoad: Readonly<Record<StudyDay, number>>;
         readonly dependsOn: readonly string[];
       };
     }
@@ -470,6 +471,14 @@ export interface DomainCommandEnvelope {
   readonly command: DomainCommand;
 }
 
+/** Exact post-Review checkpoints for the two schedules of a verified rating. */
+export interface OfflineSchedulingAdjustment {
+  readonly instanceState: string;
+  readonly deviceState: string;
+  readonly deviceDueDay: StudyDay;
+  readonly deviceScheduledDays: number;
+}
+
 export interface DomainCommandReceipt {
   readonly operationId: string;
   readonly collectionId: string;
@@ -480,6 +489,7 @@ export interface DomainCommandReceipt {
   readonly entityIds: readonly string[];
   readonly replayed: boolean;
   readonly reviewDue?: Pick<SchedulingState, "dueAt" | "dueDay">;
+  readonly reviewAdjustment?: OfflineSchedulingAdjustment;
 }
 
 export type DomainCommandErrorCode =

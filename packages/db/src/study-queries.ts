@@ -10,7 +10,7 @@ import type {
   StudyDay,
   StudyUsageBaseline,
 } from "@openstudy/domain";
-import { summarizeDailyUsageFromReviews } from "@openstudy/scheduler";
+import { summarizeDailyUsageByCard } from "@openstudy/scheduler";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { getNoteTypeById } from "./collection-queries";
@@ -71,7 +71,7 @@ export function loadStudyUsageBaseline(
 ): StudyUsageBaseline {
   const studyDay = computeStudyDay(now, collection.timezone, collection.dayRolloverHour);
   const rows = connection.db
-    .select({ review: reviews, home: { id: cards.id, deckId: cards.deckId } })
+    .select({ review: reviews })
     .from(reviews)
     .innerJoin(
       cards,
@@ -88,10 +88,9 @@ export function loadStudyUsageBaseline(
     .all();
   return {
     studyDay,
-    byDeckId: Object.fromEntries(
-      summarizeDailyUsageFromReviews(
+    byCardId: Object.fromEntries(
+      summarizeDailyUsageByCard(
         rows.map(({ review }) => mapReviewRow(review)),
-        new Map(rows.map(({ home }) => [home.id, home])),
         studyDay,
       ),
     ),

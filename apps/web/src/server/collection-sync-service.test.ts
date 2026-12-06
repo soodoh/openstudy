@@ -20,8 +20,11 @@ import {
 import {
   buildScheduleContextForCard,
   diffStudyDays,
+  getStudyDay,
   offlineCardPrecondition,
   offlineStudyRules,
+  planOfflineRating,
+  scheduleReview,
 } from "@openstudy/scheduler";
 import { createCollectionNote, updateCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-snapshot-service";
@@ -96,32 +99,35 @@ function offlineRating(
   snapshot: CollectionSnapshot,
   cardId: string,
   rating: 1 | 4 = 1,
+  reviewedAt = answerTime,
 ): PendingRating {
   const card = snapshot.cards.find(({ id }) => id === cardId);
   const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
   if (!card || !syncEpoch) throw new Error("Offline Card checkpoint missing");
-  const source = { ...snapshot, presets: snapshot.deckPresets, studyDay: answerDay };
-  const context = buildScheduleContextForCard(source, card, answerTime);
+  const studyDay = getStudyDay(reviewedAt, snapshot.collection);
+  const source = { ...snapshot, presets: snapshot.deckPresets, studyDay };
+  const context = buildScheduleContextForCard(source, card, reviewedAt);
   return {
     version: 4,
-    operationId: `answer-${cardId}`,
+    operationId: `answer-${cardId}-${reviewedAt}`,
     collectionId,
     baseRevision,
     syncEpoch,
     command: {
       type: "review.offline_rate",
       payload: {
-        id: `review-${cardId}`,
+        id: `review-${cardId}-${reviewedAt}`,
         cardId,
         targetDeckId: card.deckId,
-        reviewedAt: answerTime,
-        studyDay: answerDay,
+        reviewedAt,
+        studyDay,
         rating,
         durationMs: 900,
         studyEarly: false,
         before: offlineCardPrecondition(card),
         rules: offlineStudyRules(source, card, card.deckId, context),
         buriedSiblingIds: [],
+        dayLoad: planOfflineRating({ card, rating, durationMs: 900, context }).dayLoad,
         dependsOn: [],
       },
     },
@@ -195,7 +201,30 @@ test("accepted offline queues can together exceed a daily cap and use the Instan
   const independent = await add("Introduced on another device");
   const load = await add("Moves into the same due day");
   if (!independent || !load) throw new Error("Missing competing Cards");
-  const edit = offlineRating(snapshot(), card.id, 4);
+  const downloaded = snapshot();
+  const edit = offlineRating(downloaded, card.id, 4);
+  const simulated = scheduleReview({
+    card,
+    rating: 4,
+    durationMs: 900,
+    context: buildScheduleContextForCard(
+      { ...downloaded, presets: downloaded.deckPresets, studyDay: answerDay },
+      card,
+      answerTime,
+    ),
+  });
+  const nextTime = Date.UTC(2050, 1, 1, 9);
+  const later = offlineRating(
+    {
+      ...downloaded,
+      cards: downloaded.cards.map((row) =>
+        row.id === card.id ? { ...row, scheduling: simulated.nextScheduling } : row,
+      ),
+    },
+    card.id,
+    4,
+    nextTime,
+  );
   const preview = async () =>
     data(
       await revealStudyCard(db, "learner", {
@@ -236,6 +265,27 @@ test("accepted offline queues can together exceed a daily cap and use the Instan
       scheduling: expect.objectContaining({ reps: 1, dueDay: instanceDue }),
     }),
   );
+  expect(applyUserOfflineChange(db, "learner", later, nextTime + 1)).toMatchObject({
+    ok: false,
+    code: "OFFLINE_REVIEW_CONFLICT",
+  });
+  const following = {
+    ...later,
+    command: {
+      ...later.command,
+      payload: { ...later.command.payload, dependsOn: [edit.operationId] },
+    },
+  };
+  expect(applyUserOfflineChange(db, "learner", following, nextTime + 1)).toMatchObject({
+    ok: true,
+  });
+  if (!instanceDue) throw new Error("No authoritative due day");
+  expect(loadCardReviewHistory(db, cursor.collectionId, card.id)[0]).toMatchObject({
+    reviewedAt: nextTime,
+    studyDay: "2050-02-01",
+    kind: "review",
+    scheduledDaysBefore: diffStudyDays(answerDay, instanceDue),
+  });
 });
 
 test("replays cross-Deck sibling burial with the Review and canonical delta", async () => {

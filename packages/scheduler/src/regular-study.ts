@@ -20,7 +20,7 @@ export function buildScheduleContextForCard(
   { collection, cards, decks, presets, studyDay }: SchedulingInputs,
   card: Pick<Card, "deckId">,
   now: number,
-): ScheduleContext {
+): ScheduleContext & { readonly loadByDay: ReadonlyMap<StudyDay, number> } {
   const effective = resolveEffectiveDeckConfig(
     card.deckId,
     new Map(decks.map((deck) => [deck.id, deck])),

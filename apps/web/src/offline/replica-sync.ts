@@ -143,12 +143,14 @@ async function upload(
       currentRevision?: number;
     };
     if (
-      (code === "OFFLINE_REVIEW_CONFLICT" ||
-        (edit.version === 4 && code === "ENTITY_ALREADY_EXISTS")) &&
+      edit.version === 4 &&
+      (code === "OFFLINE_REVIEW_CONFLICT" || code === "ENTITY_ALREADY_EXISTS") &&
       currentRevision !== undefined
     ) {
       await hold(
-        typeof error === "string" ? error : "The Instance could not replay this rating.",
+        code === "ENTITY_ALREADY_EXISTS"
+          ? "A Review with this ID already exists, but the Instance could not verify its receipt."
+          : (error ?? "The Instance could not replay this rating."),
         currentRevision,
       );
       return pull(replica);

@@ -194,7 +194,7 @@ export function executeCollectionCommand(
     }
 
     // 3. Apply mutation atomically
-    let reviewDue: DomainCommandReceipt["reviewDue"];
+    let reviewOutcome: Pick<DomainCommandReceipt, "reviewDue" | "reviewAdjustment"> | undefined;
     let replicaChanges: ReplicaChangeIds | undefined;
     const entityIds = applyCommand(
       {
@@ -204,8 +204,8 @@ export function executeCollectionCommand(
         baseRevision,
         currentRevision: col.revision,
         importNoteCardsOnly: options?.importNoteCardsOnly,
-        recordReviewDue: (due) => {
-          reviewDue = due;
+        recordReviewOutcome: (outcome) => {
+          reviewOutcome = outcome;
         },
         recordReplicaChanges: (changes) => {
           replicaChanges = changes;
@@ -231,7 +231,7 @@ export function executeCollectionCommand(
       appliedAt: now,
       entityIds,
       replayed: false,
-      ...(reviewDue ? { reviewDue } : {}),
+      ...reviewOutcome,
     };
 
     connection.db

@@ -22,9 +22,9 @@ import {
 import {
   buryCard,
   LEECH_TAG,
-  offlineCardPrecondition,
+  matchOfflineCardState,
   type ScheduleReviewResult,
-  summarizeDailyUsageFromReviews,
+  summarizeDailyUsageByCard,
 } from "@openstudy/scheduler";
 
 export interface PendingChangeProblem {
@@ -208,7 +208,13 @@ export function revalidateReseed(
     if (!isSupportedPendingChange(edit) || edit.collectionId !== snapshot.collection.id) {
       message = "This Pending Change cannot be replayed by this version of OpenStudy.";
     } else if (edit.version === 4) {
-      if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
+      // A rating missing its prerequisites could not have been uploaded with a valid
+      // payload. Keep it queued in the same history; the Instance will check its state.
+      const unsent = dependencyReceipts(ledger, entry) === null;
+      if (
+        (!safe.has(edit.operationId) && !unsent) ||
+        edit.syncEpoch !== snapshot.cursor.syncEpoch
+      ) {
         message =
           "The Instance cannot verify whether this rating ran or can be safely replayed. It remains on this device.";
       }
@@ -338,7 +344,14 @@ export function projectPendingReplica(
     (next, card) => Math.max(next, card.scheduling.newPosition + 1),
     0,
   );
-  const localReviews: Parameters<typeof summarizeDailyUsageFromReviews>[0][number][] = [];
+  const adjustments = new Map(
+    ledger.verified.flatMap(({ id, receipt, releasesDependents }) =>
+      releasesDependents && receipt.reviewAdjustment
+        ? [[id, receipt.reviewAdjustment] as const]
+        : [],
+    ),
+  );
+  const localReviews: Parameters<typeof summarizeDailyUsageByCard>[0][number][] = [];
   for (const entry of pending) {
     if (entry.requires.some((id) => skipped.has(id))) {
       skipped.add(entry.id);
@@ -356,7 +369,11 @@ export function projectPendingReplica(
         card.trashedAt !== null ||
         !note ||
         note.trashedAt !== null ||
-        offlineCardPrecondition(card) !== before
+        !matchOfflineCardState(
+          card,
+          before,
+          entry.requires.flatMap((id) => adjustments.get(id) ?? []),
+        )
       ) {
         skipped.add(entry.id);
         continue;
@@ -468,24 +485,15 @@ export function projectPendingReplica(
   const baseline = snapshot.studyUsage;
   let studyUsage = baseline;
   if (studyDay) {
-    const activeCards = new Map(
-      [...cards].filter(
-        ([, card]) => card.trashedAt === null && notes.get(card.noteId)?.trashedAt === null,
-      ),
-    );
-    const usage = new Map(Object.entries(baseline?.studyDay === studyDay ? baseline.byDeckId : {}));
-    for (const [id, counts] of summarizeDailyUsageFromReviews(
-      localReviews,
-      activeCards,
-      studyDay,
-    )) {
+    const usage = new Map(Object.entries(baseline?.studyDay === studyDay ? baseline.byCardId : {}));
+    for (const [id, counts] of summarizeDailyUsageByCard(localReviews, studyDay)) {
       const current = usage.get(id);
       usage.set(id, {
         newCount: counts.newCount + (current?.newCount ?? 0),
         reviewCount: counts.reviewCount + (current?.reviewCount ?? 0),
       });
     }
-    studyUsage = { studyDay, byDeckId: Object.fromEntries(usage) };
+    studyUsage = { studyDay, byCardId: Object.fromEntries(usage) };
   }
   return {
     snapshot: { ...snapshot, notes: [...notes.values()], cards: [...cards.values()], studyUsage },

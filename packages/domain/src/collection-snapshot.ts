@@ -15,7 +15,7 @@ export const COLLECTION_SNAPSHOT_VERSION = 1;
 
 export interface StudyUsageBaseline {
   readonly studyDay: StudyDay;
-  readonly byDeckId: Readonly<
+  readonly byCardId: Readonly<
     Record<string, { readonly newCount: number; readonly reviewCount: number }>
   >;
 }

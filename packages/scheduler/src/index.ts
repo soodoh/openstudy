@@ -94,6 +94,8 @@ export {
   type StudyQueueBucket,
   type StudyQueueItem,
   type StudyQueueResult,
+  summarizeDailyUsageByCard,
+  summarizeDailyUsageByHomeDeck,
   summarizeDailyUsageFromReviews,
 } from "./queue";
 export {
@@ -123,5 +125,11 @@ export function isMatureInterval(intervalDays: number): boolean {
   return intervalDays >= MATURE_INTERVAL_DAYS;
 }
 
-export { offlineCardPrecondition, offlineStudyRules } from "./offline-study";
+export {
+  explainOfflineSchedulingAdjustment,
+  matchOfflineCardState,
+  offlineCardPrecondition,
+  offlineStudyRules,
+  planOfflineRating,
+} from "./offline-study";
 export { buildScheduleContextForCard, scheduledReviewRecord } from "./regular-study";

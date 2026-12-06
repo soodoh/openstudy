@@ -24,7 +24,7 @@ import {
   buildScheduleContextForCard,
   offlineCardPrecondition,
   offlineStudyRules,
-  scheduleReview,
+  planOfflineRating,
 } from "@openstudy/scheduler";
 import { createOperationId } from "../lib/operation-id";
 import { withoutOfflineEditors } from "./editor-lock";
@@ -40,13 +40,14 @@ import {
   prepareOfflineNoteAuthoring,
   prepareOfflineNoteConversion,
 } from "./note-authoring";
+import { ratingDependencies } from "./rating-dependencies";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
 import {
   type OfflineRatingInput,
-  promptCheckpoint,
   ratingContext,
   readOfflineStudy,
+  studyCardCheckpoint,
 } from "./study-state";
 import {
   dependencyReceipts,
@@ -377,23 +378,30 @@ export async function saveOfflineRating(
     )
       return false;
     const study = readOfflineStudy(replica, input.deckId, input.reviewedAt, input.studyEarly);
-    if (!study?.prompt || promptCheckpoint(study.prompt) !== input.promptCheckpoint) return "stale";
-    const { card, note } = study.prompt;
+    if (!study?.studyCard || studyCardCheckpoint(study.studyCard) !== input.studyCardCheckpoint)
+      return "stale";
+    const { card, note } = study.studyCard;
     const source = ratingContext(study);
     const context = buildScheduleContextForCard(source, card, input.reviewedAt);
-    const localRating = scheduleReview({
+    const siblings = source.cards.filter((sibling) => sibling.noteId === note.id);
+    const { scheduled: localRating, dayLoad } = planOfflineRating({
       card,
       rating: input.rating,
       durationMs: input.durationMs,
       context,
-      siblings: source.cards.filter((sibling) => sibling.noteId === note.id),
+      siblings,
       noteTags: note.tags,
     });
     const clean = new Set(projectableChanges(sync, true).map(({ id }) => id));
-    const related = sync.pending.filter(({ edit, localRating }) =>
-      edit.version === 4 ? localRating?.noteId === note.id : edit.command.payload.id === note.id,
+    const requires = ratingDependencies(
+      sync,
+      study.studyCard,
+      siblings,
+      snapshot.cards,
+      localRating,
+      context,
     );
-    if (related.some(({ id }) => !clean.has(id) || study.skipped.has(id))) return "stale";
+    if (requires.some((id) => !clean.has(id) || study.skipped.has(id))) return "stale";
     const operationId = createOperationId();
     const edit = {
       version: OFFLINE_RATING_VERSION,
@@ -415,6 +423,7 @@ export async function saveOfflineRating(
           before: offlineCardPrecondition(card),
           rules: offlineStudyRules(source, card, input.deckId, context),
           buriedSiblingIds: localRating.buriedSiblingIds,
+          dayLoad,
           dependsOn: [],
         },
       },
@@ -424,7 +433,7 @@ export async function saveOfflineRating(
       id: edit.operationId,
       edit,
       localRating: { ...localRating, noteId: note.id },
-      requires: related.map(({ id }) => id),
+      requires,
       releasesDependents: true,
     };
     // One IndexedDB commit publishes both the rating's local effects and its immutable upload.

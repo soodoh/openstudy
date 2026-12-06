@@ -2,7 +2,8 @@ import type { DomainCommandReceipt } from "@openstudy/domain";
 import {
   buildScheduleContextForCard,
   buildStudyQueue,
-  offlineCardPrecondition,
+  explainOfflineSchedulingAdjustment,
+  matchOfflineCardState,
   offlineStudyRules,
   scheduledReviewRecord,
   scheduleReview,
@@ -83,7 +84,15 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
       conflict("This Card is no longer available for study.");
     }
     const { card, note, siblings } = detail;
-    if (payload.before !== offlineCardPrecondition(card)) {
+    const confirmed = receipts.map(({ result }) =>
+      parseJsonSafe<DomainCommandReceipt | null>(result, null),
+    );
+    const deviceCard = matchOfflineCardState(
+      card,
+      payload.before,
+      confirmed.flatMap((receipt) => receipt?.reviewAdjustment ?? []),
+    );
+    if (!deviceCard) {
       conflict("The Card's Scheduling State changed on the Instance.");
     }
     const createdOffline = receipts.some(
@@ -154,7 +163,26 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
       }),
     );
     const { dueAt, dueDay } = scheduled.nextScheduling;
-    ctx.recordReviewDue({ dueAt, dueDay });
+    const deviceSchedule =
+      scheduled.nextScheduling.state === "review"
+        ? scheduleReview({
+            card: deviceCard,
+            rating,
+            durationMs,
+            siblings,
+            noteTags: note.tags,
+            context: { ...context, loadByDay: payload.dayLoad },
+          }).nextScheduling
+        : scheduled.nextScheduling;
+    const adjustment = explainOfflineSchedulingAdjustment(
+      card,
+      scheduled.nextScheduling,
+      deviceSchedule,
+    );
+    ctx.recordReviewOutcome({
+      reviewDue: { dueAt, dueDay },
+      ...(adjustment ? { reviewAdjustment: adjustment } : {}),
+    });
     return ids;
   },
 };

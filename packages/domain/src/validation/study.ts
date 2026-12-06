@@ -69,9 +69,19 @@ export function isOfflineRatingPayload(value: unknown): value is OfflineRatingPa
     Array.isArray(p.buriedSiblingIds) &&
     p.buriedSiblingIds.length <= 1000 &&
     p.buriedSiblingIds.every(isValidEntityId) &&
+    isRatingDayLoad(p.dayLoad) &&
     Array.isArray(p.dependsOn) &&
     p.dependsOn.length <= 50 &&
     p.dependsOn.every(isValidEntityId)
+  );
+}
+
+function isRatingDayLoad(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return (
+    entries.length <= MAX_DUE_OFFSET_DAYS &&
+    entries.every(([day, load]) => isValidStudyDay(day) && Number.isSafeInteger(load) && load > 0)
   );
 }
 

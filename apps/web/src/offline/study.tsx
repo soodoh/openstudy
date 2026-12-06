@@ -12,15 +12,15 @@ import { formatRatingIntervalLabel } from "../lib/study-interval";
 import { type OfflineReplicaView, saveOfflineRating } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 import {
-  type OfflinePrompt,
-  promptCheckpoint,
+  type OfflineStudyCard,
   ratingContext,
   readOfflineStudy,
+  studyCardCheckpoint,
 } from "./study-state";
 
 const ratings: readonly ReviewRating[] = [1, 2, 3, 4];
 
-function prepare({ card, note, noteType, deckContext }: OfflinePrompt) {
+function prepare({ card, note, noteType, deckContext }: OfflineStudyCard) {
   return cardRuntime.prepare({
     note,
     noteType,
@@ -39,14 +39,14 @@ interface FrontFace {
 function OfflineCard({
   replica,
   study,
-  prompt,
+  studyCard,
   deckId,
   studyEarly,
   onRefresh,
 }: {
   readonly replica: OfflineReplicaView;
   readonly study: NonNullable<ReturnType<typeof readOfflineStudy>>;
-  readonly prompt: OfflinePrompt;
+  readonly studyCard: OfflineStudyCard;
   readonly deckId: string;
   readonly studyEarly: boolean;
   readonly onRefresh: () => void;
@@ -62,12 +62,12 @@ function OfflineCard({
   const pending = useRef(false);
   const answer = useRef("");
   const [shownAt] = useState(() => performance.now());
-  const checkpoint = promptCheckpoint(prompt);
-  const initialPrompt = useRef(prompt);
+  const checkpoint = studyCardCheckpoint(studyCard);
+  const initialCard = useRef(studyCard);
   const canRate = replica.writesAllowed && !replica.sync.needsReseed;
   useEffect(() => {
     let active = true;
-    void prepare(initialPrompt.current).then(
+    void prepare(initialCard.current).then(
       ({ front }) => {
         if (active) setFront({ html: front.html, css: front.css, hasTypeIn: front.hasTypeIn });
       },
@@ -86,12 +86,12 @@ function OfflineCard({
     setBusy(true);
     setError(undefined);
     try {
-      const prepared = await prepare(prompt);
+      const prepared = await prepare(studyCard);
       const html = prepared.typeIn
         ? (await cardRuntime.grade(prepared, { submittedAnswer: submitted })).backHtml
         : prepared.back.html;
-      const context = buildScheduleContextForCard(ratingContext(study), prompt.card, Date.now());
-      const previews = previewRatings(prompt.card, context);
+      const context = buildScheduleContextForCard(ratingContext(study), studyCard.card, Date.now());
+      const previews = previewRatings(studyCard.card, context);
       setReveal({
         html,
         css: prepared.back.css,
@@ -116,7 +116,7 @@ function OfflineCard({
     try {
       const result = await saveOfflineRating(replica.generation, {
         deckId,
-        promptCheckpoint: checkpoint,
+        studyCardCheckpoint: checkpoint,
         reviewedAt: Date.now(),
         durationMs: Math.max(0, Math.round(performance.now() - shownAt)),
         rating,
@@ -148,7 +148,7 @@ function OfflineCard({
     <div className="space-y-4">
       {front ? (
         <CardStage
-          cardKey={`${prompt.card.id}:${prompt.card.scheduling.reps}`}
+          cardKey={`${studyCard.card.id}:${studyCard.card.scheduling.reps}`}
           side={reveal ? "back" : "front"}
           frontHtml={front.html}
           css={front.css}
@@ -212,7 +212,7 @@ export function OfflineStudy({
     );
   }
   if (!study) return <p>This Deck is not available offline.</p>;
-  const { prompt, queue } = study;
+  const { studyCard, queue } = study;
   return (
     <section aria-label="Offline Deck study" className="space-y-4">
       <p>
@@ -222,12 +222,12 @@ export function OfflineStudy({
       {replica.sync.needsReseed ? (
         <p role="status">Refresh the offline Collection in Sync Hub before rating.</p>
       ) : null}
-      {prompt ? (
+      {studyCard ? (
         <OfflineCard
-          key={promptCheckpoint(prompt)}
+          key={studyCardCheckpoint(studyCard)}
           replica={replica}
           study={study}
-          prompt={prompt}
+          studyCard={studyCard}
           deckId={deckId}
           studyEarly={studyEarly}
           onRefresh={() => setNow(Date.now())}

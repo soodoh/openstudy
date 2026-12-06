@@ -4,6 +4,7 @@ import { findFallbackActiveDeckId } from "@openstudy/card-runtime";
 import {
   type DomainCommand,
   type DomainCommandErrorCode,
+  type DomainCommandReceipt,
   type NoteFieldDefinition,
   normalizeSortField,
   type OrphanConfirmationImpact,
@@ -21,10 +22,10 @@ export interface CommandExecutionContext {
   readonly baseRevision: number | null;
   readonly currentRevision: number;
   readonly importNoteCardsOnly?: boolean;
-  /** Omit for commands without exact replica deltas. */
-  readonly recordReviewDue: (
-    due: NonNullable<import("@openstudy/domain").DomainCommandReceipt["reviewDue"]>,
+  readonly recordReviewOutcome: (
+    outcome: Pick<DomainCommandReceipt, "reviewDue" | "reviewAdjustment">,
   ) => void;
+  /** Omit for commands without exact replica deltas. */
   readonly recordReplicaChanges: (changes: ReplicaChangeIds) => void;
 }
 

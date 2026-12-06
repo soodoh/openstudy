@@ -47,6 +47,7 @@ export {
   type DomainCommandErrorCode,
   type DomainCommandReceipt,
   type DomainCommandResult,
+  type OfflineSchedulingAdjustment,
   type OrphanConfirmationImpact,
   type OrphanedCardImpactEntry,
 } from "./commands";

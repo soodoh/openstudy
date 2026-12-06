@@ -1,5 +1,10 @@
-import type { Card } from "@openstudy/domain";
-import type { ScheduleContext } from "./fsrs";
+import type {
+  Card,
+  OfflineSchedulingAdjustment,
+  SchedulingState,
+  StudyDay,
+} from "@openstudy/domain";
+import { type ScheduleContext, type ScheduleReviewInput, scheduleReview } from "./fsrs";
 import { resolveEffectiveDeckConfig } from "./presets";
 import type { SchedulingInputs } from "./regular-study";
 
@@ -12,12 +17,13 @@ function stableJson(value: unknown): string {
 }
 
 export function offlineCardPrecondition({
+  id,
   deckId,
   generationKey,
   noteId,
   scheduling,
 }: Card): string {
-  return stableJson({ deckId, generationKey, noteId, scheduling });
+  return stableJson({ id, deckId, generationKey, noteId, scheduling });
 }
 
 /** Effective rules, excluding the changing aggregate load used by Easy Days. */
@@ -56,4 +62,80 @@ export function offlineStudyRules(
       limits,
     },
   });
+}
+
+class ObservedDayLoad extends Map<StudyDay, number> {
+  readonly used = new Map<StudyDay, number>();
+
+  constructor(private readonly source: ReadonlyMap<StudyDay, number>) {
+    super();
+  }
+
+  override get(day: StudyDay) {
+    const load = this.source.get(day);
+    if (load) this.used.set(day, load);
+    return load;
+  }
+}
+
+/** Save only nonzero loads consulted by the shared scheduler's fuzz windows. */
+export function planOfflineRating(
+  input: ScheduleReviewInput & {
+    readonly context: ScheduleContext & { readonly loadByDay: ReadonlyMap<StudyDay, number> };
+  },
+) {
+  const loadByDay = new ObservedDayLoad(input.context.loadByDay);
+  const scheduled = scheduleReview({ ...input, context: { ...input.context, loadByDay } });
+  return { scheduled, dayLoad: Object.fromEntries(loadByDay.used) };
+}
+
+/** Accept only the exact saved device state of a verified, still-current predecessor. */
+export function matchOfflineCardState(
+  card: Card,
+  deviceState: string,
+  adjustments: readonly OfflineSchedulingAdjustment[],
+): Card | null {
+  const current = offlineCardPrecondition(card);
+  if (current === deviceState) return card;
+  for (const adjustment of adjustments) {
+    if (adjustment.instanceState === current && adjustment.deviceState === deviceState) {
+      return {
+        ...card,
+        scheduling: {
+          ...card.scheduling,
+          dueDay: adjustment.deviceDueDay,
+          scheduledDays: adjustment.deviceScheduledDays,
+        },
+      };
+    }
+  }
+  return null;
+}
+
+export function explainOfflineSchedulingAdjustment(
+  card: Card,
+  instance: SchedulingState,
+  device: SchedulingState,
+): OfflineSchedulingAdjustment | undefined {
+  const { dueDay, scheduledDays } = device;
+  if (
+    device.state !== "review" ||
+    dueDay === null ||
+    scheduledDays === null ||
+    dueDay === instance.dueDay
+  )
+    return;
+  const deviceState = offlineCardPrecondition({ ...card, scheduling: device });
+  // Under the same inputs, Easy Days can change only the graduated due day and interval.
+  if (
+    deviceState !==
+    offlineCardPrecondition({ ...card, scheduling: { ...instance, dueDay, scheduledDays } })
+  )
+    return;
+  return {
+    instanceState: offlineCardPrecondition({ ...card, scheduling: instance }),
+    deviceState,
+    deviceDueDay: dueDay,
+    deviceScheduledDays: scheduledDays,
+  };
 }
