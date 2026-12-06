@@ -92,29 +92,36 @@ test("snapshot carries the active User's Collection and revision, not Review his
   await context.close();
 });
 
-test("normal startup keeps offline Note editing disabled, including direct uploads", async () => {
+test("normal startup enables Note edits only through private offline sync", async () => {
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
-    await signIn(context.request);
-    const { noteId } = await addNote(context.request, "Read-only Replica Deck");
+    const userId = await signIn(context.request);
+    const { noteId } = await addNote(context.request, "Writable Replica Deck");
     const snapshot = await context.request.get(`${server.origin}${snapshotPath}`);
-    expect(snapshot.headers()["x-openstudy-offline-note-edits"]).toBeUndefined();
+    expect(snapshot.headers()["x-openstudy-offline-note-edits"]).toBe("1");
     const { cursor } = await snapshot.json();
     const upload = {
       version: 1,
-      operationId: "disabled-offline-edit",
+      operationId: "production-offline-edit",
       collectionId: cursor.collectionId,
       baseRevision: cursor.revision,
       syncEpoch: cursor.syncEpoch,
       dependsOn: [],
       command: {
         type: "note.edit_field",
-        payload: { id: noteId, fieldName: "Back", value: "Blocked" },
+        payload: { id: noteId, fieldName: "Back", value: "Verified by private sync" },
       },
     };
-    const response = await post(context.request, "/api/collection/sync", upload);
-    expect(response.status()).toBe(403);
-    expect(await response.json()).toMatchObject({ error: "Offline Note editing is not enabled." });
+    expect((await post(context.request, "/api/collection/sync", upload)).status()).toBe(412);
+    const response = await postOfflineRequest(
+      context.request,
+      server.origin,
+      "/api/collection/sync",
+      upload,
+      userId,
+    );
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toMatchObject({ receipt: { operationId: upload.operationId } });
     const { collectionId, baseRevision, operationId, command } = upload;
     expect(
       (
@@ -190,7 +197,7 @@ test("pulls canonical online Note updates and permanent deletions from a snapsho
     await page.goto(`${server.origin}/app/decks/${deckId}`);
     await page.locator("summary").filter({ hasText: "Cold-open Note" }).click();
     await expect(page.getByText("Edited on the Instance", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Edit Back offline" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Edit Back offline" })).toBeVisible();
     await context.setOffline(false);
 
     expect((await api.delete(noteUrl, { headers })).status()).toBe(200);
@@ -258,7 +265,7 @@ test("a trusted browser can cold-open Decks and search its Notes without Deck pr
   await expect(cold.getByRole("heading", { name: "Cold Reload Deck" })).toBeVisible();
   await cold.locator("summary").filter({ hasText: "Cold-open Note" }).click();
   await expect(cold.getByText("A searchable answer")).toBeVisible();
-  await expect(cold.getByRole("button", { name: "Edit Back offline" })).toHaveCount(0);
+  await expect(cold.getByRole("button", { name: "Edit Back offline" })).toBeVisible();
   await cold.getByRole("link", { name: "Browser" }).click();
   await cold.reload();
   const search = cold.getByRole("searchbox", { name: "Search Notes" });
@@ -431,10 +438,10 @@ test("ordinary session expiry keeps the replica, but confirmed revocation locks 
   });
   expect(disabled.ok()).toBe(true);
   await page.goto(`${server.origin}/app`);
-  await expect(page).toHaveURL(`${server.origin}/sign-in`);
+  await expect(page.getByRole("heading", { name: "Offline Collection locked" })).toBeVisible();
   await context.setOffline(true);
   await page.goto(`${server.origin}/app`);
-  await expect(page.getByRole("heading", { name: "Collection unavailable offline" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Offline Collection locked" })).toBeVisible();
 
   const failedSignIn = await post(retryContext.request, "/api/auth/sign-in/email", {
     email,
@@ -443,9 +450,7 @@ test("ordinary session expiry keeps the replica, but confirmed revocation locks 
   expect(failedSignIn.status()).toBe(403);
   await retryContext.setOffline(true);
   await retryPage.goto(`${server.origin}/app`);
-  await expect(
-    retryPage.getByRole("heading", { name: "Collection unavailable offline" }),
-  ).toBeVisible();
+  await expect(retryPage.getByRole("heading", { name: "Offline Collection locked" })).toBeVisible();
   await retryContext.close();
   await admin.close();
   await context.close();
@@ -488,14 +493,14 @@ test("a delayed revocation for a previous User cannot unlock the current User's 
   await profile.setOffline(true);
   const cold = await profile.newPage();
   await cold.goto(`${server.origin}/app`);
-  await expect(cold.getByRole("heading", { name: "Collection unavailable offline" })).toBeVisible();
+  await expect(cold.getByRole("heading", { name: "Offline Collection locked" })).toBeVisible();
 
   await profile.setOffline(false);
   await page.route(`**${authPath}`, (route) => route.fulfill({ response: lateFirstResponse }));
   await page.evaluate((path) => fetch(path).then((response) => response.json()), authPath);
   await profile.setOffline(true);
   await cold.reload();
-  await expect(cold.getByRole("heading", { name: "Collection unavailable offline" })).toBeVisible();
+  await expect(cold.getByRole("heading", { name: "Offline Collection locked" })).toBeVisible();
   await delayed.close();
   await profile.close();
   await admin.close();
@@ -521,7 +526,9 @@ test("opt-out and clean sign-out remove the local Collection across tabs", async
   const signOut = await context.newPage();
   await signOut.goto(`${server.origin}/sign-out`);
   await expect(signOut).toHaveURL(`${server.origin}/sign-in`);
-  await expect(readiness).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "This tab is no longer signed in" }),
+  ).toBeVisible();
   await signIn(context.request);
   await context.setOffline(true);
   await offline.reload();

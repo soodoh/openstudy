@@ -3,6 +3,7 @@ import {
   commandErrorResponse,
   jsonNoStore,
   requireAuthenticatedApiRequest,
+  verifyOfflineSyncUser,
 } from "../../../server/route-helpers";
 
 export const Route = createFileRoute("/api/collection/sync")({
@@ -25,6 +26,8 @@ export const Route = createFileRoute("/api/collection/sync")({
       POST: async ({ request }) => {
         const gate = await requireAuthenticatedApiRequest(request, { verifyOrigin: true });
         if (!gate.ok) return gate.response;
+        const mismatch = verifyOfflineSyncUser(request, gate.session.user.id);
+        if (mismatch) return mismatch;
         let body: unknown;
         try {
           body = await request.json();

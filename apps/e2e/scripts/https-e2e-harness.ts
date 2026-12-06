@@ -52,7 +52,6 @@ function allocateEphemeralPort(): number {
 
 export async function startHttpsOpenStudyServer(options: {
   mode: "local" | "oidc";
-  offlineNoteEdits?: boolean;
   oidc?: {
     issuer: string;
     clientId: string;
@@ -149,12 +148,7 @@ export async function startHttpsOpenStudyServer(options: {
     env.NODE_EXTRA_CA_CERTS = options.oidc.extraCaCertPath;
   }
 
-  const startEntrypoint = resolve(
-    import.meta.dir,
-    options.offlineNoteEdits
-      ? "../../web/scripts/start-test-offline-writes.ts"
-      : "../../web/scripts/start.ts",
-  );
+  const startEntrypoint = resolve(import.meta.dir, "../../web/scripts/start.ts");
   const adminScriptPath = resolve(import.meta.dir, "../../web/scripts/admin.ts");
 
   const child = Bun.spawn(["bun", startEntrypoint], {

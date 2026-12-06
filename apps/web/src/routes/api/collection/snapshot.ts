@@ -1,6 +1,10 @@
 import { OFFLINE_NOTE_EDIT_HEADER } from "@openstudy/domain";
 import { createFileRoute } from "@tanstack/react-router";
-import { jsonNoStore, requireAuthenticatedApiRequest } from "../../../server/route-helpers";
+import {
+  jsonNoStore,
+  requireAuthenticatedApiRequest,
+  verifyOfflineSyncUser,
+} from "../../../server/route-helpers";
 import type { CollectionQueryResult } from "../../../server/runtime-registry";
 
 function snapshotResponse<T>(result: CollectionQueryResult<T>, allowsEdits: boolean): Response {
@@ -24,6 +28,8 @@ export const Route = createFileRoute("/api/collection/snapshot")({
       POST: async ({ request }) => {
         const gate = await requireAuthenticatedApiRequest(request, { verifyOrigin: true });
         if (!gate.ok) return gate.response;
+        const mismatch = verifyOfflineSyncUser(request, gate.session.user.id);
+        if (mismatch) return mismatch;
         let input: unknown;
         try {
           input = await request.json();

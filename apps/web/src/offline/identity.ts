@@ -13,16 +13,28 @@ export const OFFLINE_COOKIE_OPTIONS = {
   maxAge: OFFLINE_USER_MAX_AGE,
 } as const;
 
+export interface OfflineGrantOwner {
+  readonly grant: string;
+  readonly userId: string;
+}
+
 export function offlineGrantUserId(grant: string | undefined): string | undefined {
   const boundary = grant?.lastIndexOf(":") ?? -1;
   return boundary > 0 ? grant?.slice(0, boundary) : undefined;
 }
 
-// Separate markers so a delayed response for an older grant cannot unlock a newer one.
-export function offlineRevocationCookie(grant: string | null | undefined): string | undefined {
+export const OFFLINE_SIGN_OUT_GUARD = "x-openstudy-offline-grant";
+const localSignOutPrefix = "__Host-openstudy-offline-local-sign-out-";
+
+// Separate markers so a delayed response for an older grant cannot affect a newer one.
+function grantCookie(prefix: string, grant: string | null | undefined): string | undefined {
   if (!grant) return undefined;
   const nonce = grant.slice(grant.lastIndexOf(":") + 1, grant.lastIndexOf("."));
-  return /^[a-f0-9-]{36}$/.test(nonce) ? OFFLINE_REVOKED_COOKIE_PREFIX + nonce : undefined;
+  return /^[a-f0-9-]{36}$/.test(nonce) ? prefix + nonce : undefined;
+}
+
+export function offlineRevocationCookie(grant: string | null | undefined): string | undefined {
+  return grantCookie(OFFLINE_REVOKED_COOKIE_PREFIX, grant);
 }
 
 function readCookieValue(cookies: string, name: string): string | undefined {
@@ -47,9 +59,43 @@ export function readBrowserGrant(cookies: string): string | undefined {
   );
 }
 
-export function readOfflineGrant(): string | undefined {
-  const cookies = document.cookie;
+export function localSignOutCookie(grant: string | undefined): string | undefined {
+  return grantCookie(localSignOutPrefix, grant);
+}
+
+export function isLocallySignedOut(cookies: string, grant = readBrowserGrant(cookies)): boolean {
+  const name = localSignOutCookie(grant);
+  return Boolean(name && readCookieValue(cookies, name) === "1");
+}
+
+export function markLocalSignOut(grant: string): void {
+  const name = localSignOutCookie(grant);
+  if (!name || readBrowserGrant(document.cookie) !== grant) throw new Error("User changed.");
+  // biome-ignore lint/suspicious/noDocumentCookie: Offline sign-out also supports browsers without the Cookie Store API; name is validated above.
+  document.cookie = `${name}=1; Path=/; Secure; SameSite=Lax; Max-Age=${OFFLINE_USER_MAX_AGE}`;
+  if (!isLocallySignedOut(document.cookie, grant)) throw new Error("Could not sign out locally.");
+}
+
+export interface OfflineBrowserIdentity {
+  readonly grant?: string;
+  readonly userId?: string;
+  readonly signedOut: boolean;
+  readonly locked: boolean;
+}
+
+export function readOfflineIdentity(cookies = document.cookie): OfflineBrowserIdentity {
   const grant = readBrowserGrant(cookies);
   const revoked = offlineRevocationCookie(grant);
-  return revoked && readCookieValue(cookies, revoked) === "1" ? OFFLINE_SIGNED_OUT : grant;
+  const signedOut = grant === OFFLINE_SIGNED_OUT || isLocallySignedOut(cookies, grant);
+  return {
+    grant,
+    userId: offlineGrantUserId(grant),
+    signedOut,
+    locked: !signedOut && Boolean(revoked && readCookieValue(cookies, revoked) === "1"),
+  };
+}
+
+export function readOfflineGrant(): string | undefined {
+  const identity = readOfflineIdentity();
+  return identity.locked || identity.signedOut ? undefined : identity.grant;
 }

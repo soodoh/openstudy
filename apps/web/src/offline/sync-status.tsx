@@ -5,6 +5,7 @@ import {
   type SupportedPendingNoteChange,
 } from "@openstudy/domain";
 import { type ReactNode, useId, useRef, useState } from "react";
+import { offlineDecksPath } from "./navigation";
 import { type OfflineReplicaView, type OfflineResolution, resolveOfflineChange } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 import {
@@ -29,6 +30,21 @@ export function OfflineSyncSummary({ replica }: { readonly replica: OfflineRepli
           reconnect and refresh it from Sync Hub. Your Pending Changes remain on this device.
         </p>
       ) : null}
+    </div>
+  );
+}
+
+export function SessionExpiryNotice() {
+  return (
+    <div role="status" className="rounded-lg border border-border bg-card p-3 text-sm">
+      Your session expired. Sync is paused; you can keep working offline.{" "}
+      <a href="/sign-in" target="_blank" rel="noopener noreferrer" className="underline">
+        Sign in as the same User
+      </a>
+      {" · "}
+      <a href={offlineDecksPath} className="underline">
+        Open offline Decks
+      </a>
     </div>
   );
 }
@@ -88,7 +104,7 @@ function hasProposedMerge({ edit, original }: OfflinePendingChange): boolean {
   return before.kind === "field" && after.kind === "field" && before.value !== after.value;
 }
 
-function PendingChangeAttempt({ entry }: { readonly entry: OfflinePendingChange }) {
+export function PendingChangeAttempt({ entry }: { readonly entry: OfflinePendingChange }) {
   return (
     <>
       <AttemptedChange edit={entry.original ?? entry.edit} />

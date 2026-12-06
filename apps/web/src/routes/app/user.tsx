@@ -1,7 +1,9 @@
 import { Button, ThemeSwitcher } from "@openstudy/ui";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
-import { postSignOut } from "../../components/app-navigation";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useContext } from "react";
+import { signOutPath } from "../../offline/navigation";
+import { SessionExpiryNotice } from "../../offline/sync-status";
+import { OfflineSessionContext } from "../../offline/use-offline-session";
 import { Route as AppRoute } from "../app";
 
 export const Route = createFileRoute("/app/user")({
@@ -10,18 +12,7 @@ export const Route = createFileRoute("/app/user")({
 
 function UserHubPage() {
   const { session } = AppRoute.useLoaderData();
-  const navigate = useNavigate();
-  const [signingOut, setSigningOut] = useState(false);
-
-  async function handleSignOut() {
-    setSigningOut(true);
-    try {
-      await postSignOut();
-      await navigate({ to: "/sign-in", replace: true });
-    } finally {
-      setSigningOut(false);
-    }
-  }
+  const sessionStatus = useContext(OfflineSessionContext);
 
   const menuLinks = [
     { label: "Settings", to: "/app/settings" },
@@ -34,6 +25,7 @@ function UserHubPage() {
 
   return (
     <div className="space-y-6">
+      {sessionStatus === "expired" ? <SessionExpiryNotice /> : null}
       <header className="rounded-xl border border-border bg-card p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -92,10 +84,9 @@ function UserHubPage() {
         type="button"
         variant="outline"
         className="min-h-11 w-full text-destructive-text"
-        disabled={signingOut}
-        onClick={handleSignOut}
+        onClick={() => window.location.assign(signOutPath("/app/user"))}
       >
-        {signingOut ? "Signing out…" : "Sign out"}
+        Sign out
       </Button>
     </div>
   );

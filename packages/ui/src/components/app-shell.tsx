@@ -71,7 +71,7 @@ export interface AppShellProps {
   readonly distractionFree?: boolean;
   readonly onAddNote?: () => void;
   readonly onSignOut?: () => void;
-  readonly signingOut?: boolean;
+  readonly userSessionExpired?: boolean;
   readonly syncCount?: number;
   readonly syncHasConflicts?: boolean;
   readonly renderLink?: (props: AppShellLinkProps) => ReactNode;
@@ -190,7 +190,7 @@ function AppShellInner({
   distractionFree = false,
   onAddNote,
   onSignOut,
-  signingOut = false,
+  userSessionExpired = false,
   syncCount = 0,
   syncHasConflicts = false,
   renderLink = defaultAppShellRenderLink,
@@ -488,6 +488,9 @@ function AppShellInner({
                 <div className="border-b border-border px-2.5 py-2">
                   <p className="truncate text-sm font-medium">{user.name}</p>
                   <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+                  {userSessionExpired ? (
+                    <p className="text-xs text-muted-foreground">Session expired · sync paused</p>
+                  ) : null}
                 </div>
                 <div className="mt-1 flex flex-col gap-0.5">
                   {renderLink({
@@ -536,14 +539,13 @@ function AppShellInner({
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={signingOut}
                     onClick={() => {
                       setUserMenuOpen(false);
                       onSignOut?.();
                     }}
-                    className="flex min-h-9 w-full items-center rounded-md px-2.5 py-1.5 text-left text-sm text-destructive-text hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                    className="flex min-h-9 w-full items-center rounded-md px-2.5 py-1.5 text-left text-sm text-destructive-text hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    {signingOut ? "Signing out…" : "Sign out"}
+                    Sign out
                   </button>
                 </div>
               </div>
@@ -552,7 +554,7 @@ function AppShellInner({
             <button
               ref={userMenuTriggerRef}
               type="button"
-              aria-label={`User menu for ${user.name}`}
+              aria-label={`User menu for ${user.name}${userSessionExpired ? " · session expired" : ""}`}
               aria-haspopup="menu"
               aria-expanded={userMenuOpen}
               aria-controls={userMenuOpen ? userMenuId : undefined}
@@ -572,7 +574,7 @@ function AppShellInner({
                       {user.name}
                     </span>
                     <span className="block truncate text-xs text-muted-foreground">
-                      {user.email}
+                      {userSessionExpired ? "Session expired" : user.email}
                     </span>
                   </span>
                   <ChevronUpDownIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -622,12 +624,17 @@ function AppShellInner({
             const Icon = tab.icon;
             const active = isItemActive(activePath, tab);
             const isSync = tab.to === "/app/sync";
+            const expiredUser = tab.to === "/app/user" && userSessionExpired;
             return (
               <div key={tab.to} className="flex flex-1">
                 {renderLink({
                   to: tab.to,
                   "aria-current": active ? "page" : undefined,
-                  "aria-label": isSync ? syncHubLabel(syncCount, syncHasConflicts) : undefined,
+                  "aria-label": isSync
+                    ? syncHubLabel(syncCount, syncHasConflicts)
+                    : expiredUser
+                      ? "User · session expired"
+                      : undefined,
                   className: cn(
                     "flex min-h-14 min-w-11 flex-1 flex-col items-center justify-center gap-1 px-2 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
@@ -651,7 +658,7 @@ function AppShellInner({
                           </span>
                         ) : null}
                       </span>
-                      <span>{tab.label}</span>
+                      <span>{expiredUser ? "Session expired" : tab.label}</span>
                     </>
                   ),
                 })}

@@ -15,6 +15,7 @@ export {
   OFFLINE_NOTE_CHANGE_VERSION,
   OFFLINE_NOTE_EDIT_HEADER,
   OFFLINE_NOTE_EDIT_VERSION,
+  OFFLINE_SYNC_USER_HEADER,
   type OfflineNoteChange,
   offlineCommandEnvelope,
   type PendingNoteChange,

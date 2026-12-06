@@ -1,10 +1,16 @@
 import { Button } from "@openstudy/ui";
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
+import { offlineDecksPath } from "../offline/navigation";
+import { notifyReplicaChanged } from "../offline/replica";
+import { OfflineAccessLocked } from "../offline/sign-out";
+import { useLocalGrant, useOfflineIdentity } from "../offline/use-offline-session";
 import { getServerAuthState } from "../server/auth-fns";
 
 interface SignInSearch {
   error?: string;
+  unlock?: boolean;
+  device?: "discarded" | "cleared";
 }
 
 function formatSignInError(code: string | undefined): string | null {
@@ -31,6 +37,9 @@ function formatSignInError(code: string | undefined): string | null {
 export const Route = createFileRoute("/sign-in")({
   validateSearch: (search: Record<string, unknown>): SignInSearch => ({
     error: typeof search.error === "string" ? search.error : undefined,
+    unlock: search.unlock === true ? true : undefined,
+    device:
+      search.device === "discarded" || search.device === "cleared" ? search.device : undefined,
   }),
   beforeLoad: async () => {
     const authState = await getServerAuthState();
@@ -45,7 +54,9 @@ export const Route = createFileRoute("/sign-in")({
 
 function SignInPage() {
   const { metadata } = Route.useLoaderData();
-  const { error: queryError } = Route.useSearch();
+  const { error: queryError, unlock, device } = Route.useSearch();
+  const offlineIdentity = useOfflineIdentity();
+  const hasOfflineCollection = useLocalGrant(offlineIdentity?.grant);
   const navigate = useNavigate();
 
   const [email, setEmail] = useState("");
@@ -54,6 +65,10 @@ function SignInPage() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const displayedError = formError ?? formatSignInError(queryError);
+
+  if (offlineIdentity?.locked && hasOfflineCollection && !unlock && !queryError) {
+    return <OfflineAccessLocked grant={offlineIdentity.grant} />;
+  }
 
   async function handleLocalSignIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -81,6 +96,7 @@ function SignInPage() {
         }
         return;
       }
+      notifyReplicaChanged();
       await navigate({ to: "/app" });
     } catch {
       setFormError("Unable to reach the OpenStudy server. Please try again.");
@@ -134,6 +150,20 @@ function SignInPage() {
             : "Sign in with your OpenStudy email and password."}
         </p>
       </div>
+
+      {device ? (
+        <p role="alert">
+          {device === "discarded"
+            ? "Pending Changes were discarded from this device."
+            : "The offline Collection was cleared from this device."}
+        </p>
+      ) : null}
+
+      {hasOfflineCollection && !offlineIdentity?.signedOut && !offlineIdentity?.locked ? (
+        <a href={offlineDecksPath} className="text-sm underline">
+          Continue with the offline Collection
+        </a>
+      ) : null}
 
       {displayedError ? (
         <div

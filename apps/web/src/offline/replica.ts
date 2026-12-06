@@ -17,7 +17,12 @@ import {
 } from "@openstudy/domain";
 import { createOperationId } from "../lib/operation-id";
 import { withoutOfflineEditors } from "./editor-lock";
-import { offlineGrantUserId, readOfflineGrant } from "./identity";
+import {
+  type OfflineGrantOwner,
+  offlineGrantUserId,
+  readOfflineGrant,
+  readOfflineIdentity,
+} from "./identity";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
 import {
@@ -39,6 +44,20 @@ const storeName = "collection";
 const activeKey = "active";
 const snapshotKey = "snapshot";
 const syncKey = "pending-note-edit";
+const replicaKeys = [activeKey, snapshotKey, syncKey] as const;
+type ReplicaKey = (typeof replicaKeys)[number];
+
+function replicaStore(store: IDBObjectStore, userId: string) {
+  return {
+    transaction: store.transaction,
+    get: (key: ReplicaKey) => store.get([userId, key]),
+    put: (value: unknown, key: ReplicaKey) => store.put(value, [userId, key]),
+    clear: () => {
+      for (const key of replicaKeys) store.delete([userId, key]);
+    },
+  };
+}
+type ReplicaStore = ReturnType<typeof replicaStore>;
 
 export interface OfflineReplicaCheckpoint {
   readonly generation: string;
@@ -47,6 +66,7 @@ export interface OfflineReplicaCheckpoint {
 
 export interface OfflineReplicaView {
   readonly generation: string;
+  readonly grant: string;
   readonly writesAllowed: boolean;
   readonly snapshot: CollectionSnapshot;
   readonly sync: OfflineSyncLedger;
@@ -59,8 +79,28 @@ type Replica = { readonly generation: string; readonly userId: string } & (
 
 function openReplica(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(databaseName, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(storeName);
+    const request = indexedDB.open(databaseName, 2);
+    request.onupgradeneeded = ({ oldVersion }) => {
+      if (oldVersion === 0) {
+        request.result.createObjectStore(storeName);
+        return;
+      }
+      const store = request.transaction?.objectStore(storeName);
+      if (!store) return;
+      const owner = store.get(activeKey);
+      owner.onsuccess = () => {
+        const previous = owner.result as Replica | undefined;
+        for (const key of replicaKeys) {
+          const legacy = store.get(key);
+          legacy.onsuccess = () => {
+            if (previous && legacy.result !== undefined) {
+              store.put(legacy.result, [previous.userId, key]);
+            }
+            store.delete(key);
+          };
+        }
+      };
+    };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
@@ -68,13 +108,15 @@ function openReplica(): Promise<IDBDatabase> {
 
 async function accessReplica<T>(
   mode: IDBTransactionMode,
-  operation: (store: IDBObjectStore, current: Replica | undefined) => T,
-): Promise<Awaited<T>> {
+  operation: (store: ReplicaStore, current: Replica | undefined) => T,
+  userId = readOfflineIdentity().userId,
+): Promise<Awaited<T> | null> {
+  if (!userId) return null;
   const db = await openReplica();
   try {
     return await new Promise<Awaited<T>>((resolve, reject) => {
       const transaction = db.transaction(storeName, mode);
-      const store = transaction.objectStore(storeName);
+      const store = replicaStore(transaction.objectStore(storeName), userId);
       let result: T;
       const request = store.get(activeKey);
       request.onsuccess = () => {
@@ -94,7 +136,7 @@ async function accessReplica<T>(
   }
 }
 
-function notifyReplicaChanged(): void {
+export function notifyReplicaChanged(): void {
   if (typeof BroadcastChannel === "undefined") return;
   const channel = new BroadcastChannel(databaseName);
   channel.postMessage("changed");
@@ -104,45 +146,60 @@ function notifyReplicaChanged(): void {
 export function subscribeToReplicaChanges(onChange: (grantChanged: boolean) => void): () => void {
   const channel =
     typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(databaseName);
-  let lastGrant = readOfflineGrant();
+  function accessKey() {
+    const { grant, locked, signedOut } = readOfflineIdentity();
+    return `${grant}:${locked}:${signedOut}`;
+  }
+  let lastAccess = accessKey();
   function check() {
-    const grant = readOfflineGrant();
-    const changed = grant !== lastGrant;
-    lastGrant = grant;
+    const access = accessKey();
+    const changed = access !== lastAccess;
+    lastAccess = access;
     onChange(changed);
   }
   channel?.addEventListener("message", check);
+  window.cookieStore?.addEventListener("change", checkGrant);
   window.addEventListener("focus", check);
   window.addEventListener("pageshow", check);
   document.addEventListener("visibilitychange", check);
   // Cookie replacement does not reliably emit change events. Cover auth requests
   // made outside the app and tabs that remain visible without a focus event.
-  const timer = window.setInterval(() => {
-    if (readOfflineGrant() !== lastGrant) check();
-  }, 500);
+  function checkGrant() {
+    if (accessKey() !== lastAccess) check();
+  }
+  const timer = window.setInterval(checkGrant, 500);
   return () => {
     window.clearInterval(timer);
     channel?.close();
+    window.cookieStore?.removeEventListener("change", checkGrant);
     window.removeEventListener("focus", check);
     window.removeEventListener("pageshow", check);
     document.removeEventListener("visibilitychange", check);
   };
 }
 
-export function hasOfflineCollection(userId: string): Promise<boolean> {
-  return accessReplica(
+export async function hasLocalGrant(grant: string): Promise<boolean> {
+  const userId = offlineGrantUserId(grant);
+  if (!userId) return false;
+  const found = await accessReplica(
     "readonly",
     (_store, current) =>
       current?.state === "ready" &&
-      current.userId === userId &&
-      current.grant === readOfflineGrant(),
+      current.grant === grant &&
+      readOfflineIdentity().grant === grant,
+    userId,
   );
+  return found === true;
+}
+
+export async function hasOfflineCollection(userId: string): Promise<boolean> {
+  return Boolean(await readOfflineReplica(userId));
 }
 
 function accessReadyReplica<T>(
   mode: IDBTransactionMode,
   operate: (
-    store: IDBObjectStore,
+    store: ReplicaStore,
     replica: OfflineReplicaView,
     active: Extract<Replica, { state: "ready" }>,
   ) => T,
@@ -170,6 +227,7 @@ function accessReadyReplica<T>(
               store,
               {
                 generation: current.generation,
+                grant: current.grant,
                 writesAllowed: current.writesAllowed === true && Boolean(navigator.locks),
                 snapshot,
                 sync: readSyncLedger(syncRequest.result),
@@ -476,21 +534,92 @@ export async function resolveOfflineChange(
   return saved === true;
 }
 
-export async function discardStaleOfflineCollection(activeUserId?: string): Promise<void> {
-  const removed = await accessReplica("readwrite", (store, current) => {
-    const grant = readOfflineGrant();
-    if (activeUserId && offlineGrantUserId(grant) !== activeUserId) return false;
-    if (current?.state !== "ready" || current.grant === grant) return false;
-    store.clear();
-    return true;
-  });
-  if (removed) notifyReplicaChanged();
+// Called only with an active session confirmed by the Instance. A new grant for
+// the same User can recover sealed work; a different User never opens this slot.
+export async function recoverOfflineCollection({
+  grant,
+  userId,
+}: OfflineGrantOwner): Promise<boolean> {
+  const recovered = await accessReplica(
+    "readwrite",
+    (store, current) => {
+      if (current?.state !== "ready" || current.grant === grant) return false;
+      return new Promise<boolean>((resolve) => {
+        const ledger = store.get(syncKey);
+        ledger.onsuccess = () => {
+          if (
+            grant !== readOfflineGrant() ||
+            offlineGrantUserId(grant) !== userId ||
+            !readSyncLedger(ledger.result).pending.length
+          ) {
+            resolve(false);
+            return;
+          }
+          // A new generation invalidates requests and editors from the sealed grant.
+          store.put({ ...current, generation: crypto.randomUUID(), grant }, activeKey);
+          resolve(true);
+        };
+      });
+    },
+    userId,
+  );
+  if (recovered) notifyReplicaChanged();
+  return recovered === true;
 }
 
-export async function clearOfflineCollection(): Promise<void> {
-  if (typeof indexedDB === "undefined") return;
-  await accessReplica("readwrite", (store) => store.clear());
-  notifyReplicaChanged();
+type ClearResult = "cleared" | "pending" | "sealed" | "access-changed";
+
+/** Clear only the captured User's slot, checking the ledger in the deletion transaction. */
+export async function clearOfflineCollection(
+  grant: string,
+  mode: "verified" | "locked" | { readonly reviewedOperationIds: ReadonlySet<string> },
+): Promise<ClearResult> {
+  const userId = offlineGrantUserId(grant);
+  if (!userId || typeof indexedDB === "undefined") return "cleared";
+  const result = await accessReplica(
+    "readwrite",
+    (store, current) => {
+      function canClear() {
+        const identity = readOfflineIdentity();
+        return (
+          identity.grant === grant && !identity.signedOut && identity.locked === (mode === "locked")
+        );
+      }
+      if (!canClear()) return "access-changed" satisfies ClearResult;
+      if (mode === "locked") {
+        store.clear();
+        return "cleared" satisfies ClearResult;
+      }
+      return new Promise<ClearResult>((resolve) => {
+        const ledger = store.get(syncKey);
+        ledger.onsuccess = () => {
+          if (!canClear()) {
+            resolve("access-changed");
+            return;
+          }
+          const { pending } = readSyncLedger(ledger.result);
+          if (pending.length) {
+            if (current?.state !== "ready" || current.grant !== grant) {
+              resolve("sealed");
+              return;
+            }
+            if (
+              mode === "verified" ||
+              pending.some(({ edit }) => !mode.reviewedOperationIds.has(edit.operationId))
+            ) {
+              resolve("pending");
+              return;
+            }
+          }
+          store.clear();
+          resolve("cleared");
+        };
+      });
+    },
+    userId,
+  );
+  if (result === "cleared") notifyReplicaChanged();
+  return result ?? "access-changed";
 }
 
 export function removeOfflineCollection(): Promise<void> {

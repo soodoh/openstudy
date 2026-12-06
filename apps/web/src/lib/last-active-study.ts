@@ -102,6 +102,18 @@ export function readLastActiveStudyTargetFromStorage(userId: string): LastActive
   }
 }
 
+export function clearLastActiveStudyTarget(userId: string): void {
+  try {
+    window.localStorage.removeItem(`${STORAGE_KEY_PREFIX}${userId}`);
+  } catch {
+    // The browser may restrict access to localStorage.
+  }
+  if (readLastActiveStudyTargetFromCookieHeader(document.cookie, userId)) {
+    // biome-ignore lint/suspicious/noDocumentCookie: Expire only this User's cookie without yielding between the ownership check and deletion.
+    document.cookie = `${LAST_ACTIVE_STUDY_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`;
+  }
+}
+
 interface CookieStoreLike {
   set(options: {
     readonly name: string;

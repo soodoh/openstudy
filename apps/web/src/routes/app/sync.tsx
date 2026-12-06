@@ -4,10 +4,13 @@ import { useContext, useEffect, useState } from "react";
 import { OfflineCollectionBusyError } from "../../offline/editor-lock";
 import { removeOfflineCollection, seedOfflineCollection } from "../../offline/replica";
 import { syncOfflineCollection } from "../../offline/replica-sync";
+import { permitsOfflineSync } from "../../offline/session";
 import { OfflineSetupError } from "../../offline/setup-error";
 import { isOfflineShellReady } from "../../offline/shell-client";
-import { OfflineSyncLedger } from "../../offline/sync-status";
+import { OfflineSyncLedger, SessionExpiryNotice } from "../../offline/sync-status";
 import { OfflineReplicaContext } from "../../offline/use-offline-replica";
+
+import { OfflineSessionContext, useConnection } from "../../offline/use-offline-session";
 
 export const Route = createFileRoute("/app/sync")({ component: SyncHub });
 
@@ -15,6 +18,8 @@ function SyncHub() {
   const { session } = Route.useRouteContext();
   const userId = session.user.id;
   const replica = useContext(OfflineReplicaContext);
+  const sessionStatus = useContext(OfflineSessionContext);
+  const canSync = permitsOfflineSync(useConnection(), sessionStatus);
   const [shell, setShell] = useState(false);
   const ready = replica && shell;
   const [busy, setBusy] = useState<"download" | "remove" | null>(null);
@@ -72,7 +77,10 @@ function SyncHub() {
   async function syncNow() {
     setSyncing(true);
     try {
-      await syncOfflineCollection(userId, { afterCurrent: true });
+      setError(null);
+      if (!(await syncOfflineCollection(userId, { afterCurrent: true }))) {
+        setError("Sync did not finish. Unverified Pending Changes remain on this device.");
+      }
     } finally {
       setSyncing(false);
     }
@@ -81,6 +89,7 @@ function SyncHub() {
   return (
     <section className="space-y-4">
       <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Sync Hub</h1>
+      {sessionStatus === "expired" && replica ? <SessionExpiryNotice /> : null}
       <section className="max-w-xl space-y-3 rounded-xl border border-border bg-card p-5">
         <h2 className="font-semibold">Offline Collection</h2>
         <p className="text-sm text-muted-foreground">
@@ -107,7 +116,7 @@ function SyncHub() {
             {replica ? (
               <Button
                 type="button"
-                disabled={syncing || busy !== null}
+                disabled={!canSync || syncing || busy !== null}
                 onClick={() => void syncNow()}
               >
                 {replica.sync.needsReseed ? "Refresh offline Collection" : "Sync now"}
@@ -135,7 +144,7 @@ function SyncHub() {
           </p>
         )}
       </section>
-      {replica ? <OfflineSyncLedger replica={replica} online /> : null}
+      {replica ? <OfflineSyncLedger replica={replica} online={canSync} /> : null}
     </section>
   );
 }

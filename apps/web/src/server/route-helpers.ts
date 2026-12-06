@@ -1,7 +1,8 @@
-import type {
-  DomainCommandErrorCode,
-  DomainCommandResult,
-  OrphanConfirmationImpact,
+import {
+  type DomainCommandErrorCode,
+  type DomainCommandResult,
+  OFFLINE_SYNC_USER_HEADER,
+  type OrphanConfirmationImpact,
 } from "@openstudy/domain";
 import {
   type ActiveSessionInfo,
@@ -127,6 +128,13 @@ export async function requireAuthenticatedApiRequest(
 }
 
 export type AdminApiGateResult = AuthenticatedApiGateResult;
+
+// Check the captured owner before either private sync POST reads its ledger payload.
+export function verifyOfflineSyncUser(request: Request, activeUserId: string): Response | null {
+  return request.headers.get(OFFLINE_SYNC_USER_HEADER) === activeUserId
+    ? null
+    : jsonNoStore({ error: "Offline sync does not match the active User." }, 412);
+}
 
 export async function requireAdminApiRequest(
   request: Request,
