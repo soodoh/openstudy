@@ -378,7 +378,7 @@ test("a User switch cannot reopen the old replica, even after switching back", a
   await context.setOffline(true);
   const open = await context.newPage();
   await open.goto(`${server.origin}/app`);
-  await expect(open.getByRole("link", { name: "Admin-only Deck" })).toBeVisible();
+  await expect(open.getByRole("link", { name: "Admin-only Deck", exact: true })).toBeVisible();
   await context.setOffline(false);
   const learnerId = await signIn(context.request, learnerEmail);
   await expect(open.getByRole("heading", { name: "Collection unavailable offline" })).toBeVisible();
@@ -425,7 +425,7 @@ test("ordinary session expiry keeps the replica, but confirmed revocation locks 
   await expect(page).toHaveURL(`${server.origin}/sign-in`);
   await context.setOffline(true);
   await page.goto(`${server.origin}/app`);
-  await expect(page.getByRole("link", { name: "Revocable Deck" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Revocable Deck", exact: true })).toBeVisible();
   await context.setOffline(false);
   await signIn(retryContext.request, email);
   const retryPage = await retryContext.newPage();
