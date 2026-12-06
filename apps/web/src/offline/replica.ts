@@ -112,6 +112,8 @@ export interface OfflineNoteEditorCheckpoint extends OfflineReplicaCheckpoint {
 
 export interface OfflineReplicaView {
   readonly generation: string;
+  /** Survives a refresh, but never opt-out or a fresh download. */
+  readonly replicaId: string;
   readonly grant: string;
   readonly writesAllowed: boolean;
   readonly snapshot: CollectionSnapshot;
@@ -120,7 +122,12 @@ export interface OfflineReplicaView {
 
 type Replica = { readonly generation: string; readonly userId: string } & (
   | { readonly state: "seeding" }
-  | { readonly state: "ready"; readonly grant: string; readonly writesAllowed?: boolean }
+  | {
+      readonly state: "ready";
+      readonly grant: string;
+      readonly writesAllowed?: boolean;
+      readonly replicaId?: string;
+    }
 );
 
 function openReplica(): Promise<IDBDatabase> {
@@ -305,6 +312,7 @@ async function accessReadyReplicaOnce<T>(
               store,
               {
                 generation: current.generation,
+                replicaId: current.replicaId ?? current.generation,
                 grant: current.grant,
                 writesAllowed: current.writesAllowed === true && Boolean(navigator.locks),
                 snapshot,
@@ -789,17 +797,38 @@ export async function commitOfflineReseed(
     store.put(snapshot, snapshotKey);
     store.put(ledger, syncKey);
     store.put(
-      { ...active, generation: crypto.randomUUID(), writesAllowed } satisfies Replica,
+      {
+        ...active,
+        generation: crypto.randomUUID(),
+        replicaId: replica.replicaId,
+        writesAllowed,
+      } satisfies Replica,
       activeKey,
     );
-    if (snapshot.cursor.syncEpoch !== replica.snapshot.cursor.syncEpoch) {
-      // A Replace can reuse IDs with different bytes. Keep budget and attempts, not old files.
-      return store.downloadedMedia.read((state) => {
+    // Media commands can also remove and reuse an ID without rotating history. Only keep
+    // bytes whose identity still matches the new canonical snapshot.
+    return store.downloadedMedia.read((state) => {
+      if (!state.copies.size) return true;
+      if (snapshot.cursor.syncEpoch !== replica.snapshot.cursor.syncEpoch) {
         store.downloadedMedia.discardCopies(state);
-        return true;
-      });
-    }
-    return true;
+      } else {
+        const previous = new Map(replica.snapshot.mediaAssets.map((asset) => [asset.id, asset]));
+        const keep = new Set<string>();
+        for (const asset of snapshot.mediaAssets) {
+          if (!state.copies.has(asset.id)) continue;
+          const prior = previous.get(asset.id);
+          if (
+            prior?.sha256 === asset.sha256 &&
+            prior.mimeType === asset.mimeType &&
+            prior.byteSize === asset.byteSize
+          ) {
+            keep.add(asset.id);
+          }
+        }
+        store.downloadedMedia.discardCopies(state, keep);
+      }
+      return true;
+    });
   });
   if (committed) notifyReplicaChanged();
   return committed === true;

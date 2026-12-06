@@ -3,19 +3,15 @@ import { Button } from "@openstudy/ui";
 import { type FormEvent, useEffect, useId, useState } from "react";
 import {
   browserMediaCeiling,
-  type DeckMediaReadiness,
   deckMediaErrorMessage,
   prepareDeckMedia,
   reclaimDownloadedMedia,
   setDownloadedMediaBudget,
 } from "./deck-media";
+import { deckMediaCount, deckMediaSectionId, deckMediaSectionPrefix } from "./deck-media-display";
 import { downloadedMediaBytes, MIB } from "./downloaded-media-store";
 import type { OfflineReplicaView } from "./replica";
 import type { DeckMediaView } from "./use-deck-media";
-
-export function deckMediaCount({ available, required }: DeckMediaReadiness) {
-  return `${available}/${required} Media Assets available`;
-}
 
 function mib(bytes: number) {
   return `${(bytes / MIB).toLocaleString(undefined, { maximumFractionDigits: 2 })} MiB`;
@@ -39,6 +35,11 @@ export function DeckMediaPanel({
   const [error, setError] = useState<string>();
   const limit = Math.min(state.budgetBytes, ceiling);
   const decks = new Map(replica.snapshot.decks.map((deck) => [deck.id, deck]));
+
+  useEffect(() => {
+    const fragment = window.location.hash.slice(1);
+    if (fragment.startsWith(deckMediaSectionPrefix)) document.getElementById(fragment)?.focus();
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -153,7 +154,8 @@ export function DeckMediaPanel({
           return (
             <li key={id} className="py-3">
               <section
-                id={`offline-deck-${id}`}
+                id={deckMediaSectionId(id)}
+                tabIndex={-1}
                 aria-labelledby={`${prefix}-${id}`}
                 className="space-y-1"
               >

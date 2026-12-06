@@ -2,7 +2,7 @@ export const MIB = 1024 ** 2;
 export const DEFAULT_DOWNLOADED_MEDIA_BUDGET = 250 * MIB;
 export const downloadedMediaChannel = "openstudy-downloaded-media";
 
-export interface DeckMediaAttempt {
+export interface DeckMediaPreparation {
   readonly cardIds: ReadonlySet<string>;
   readonly assetIds: ReadonlySet<string>;
   readonly budgetPausedIds: ReadonlySet<string>;
@@ -11,7 +11,7 @@ export interface DeckMediaAttempt {
 export interface DownloadedMediaState {
   readonly budgetBytes: number;
   readonly copies: ReadonlyMap<string, number>;
-  readonly decks: ReadonlyMap<string, DeckMediaAttempt>;
+  readonly decks: ReadonlyMap<string, DeckMediaPreparation>;
 }
 
 const empty: DownloadedMediaState = {
@@ -75,11 +75,19 @@ export function replicaDownloadedMediaStore(store: IDBObjectStore, userId: strin
     },
     save: (state: DownloadedMediaState) => store.put(state, stateKey),
     storeCopy: (id: string, blob: Blob) => store.put(blob, copyKey(id)),
-    removeCopy: (id: string) => store.delete(copyKey(id)),
-    discardCopies(state: DownloadedMediaState) {
+    discardCopies(state: DownloadedMediaState, keep?: ReadonlySet<string>) {
       if (!state.copies.size) return false;
-      store.delete(copiesRange());
-      store.put({ ...state, copies: new Map() } satisfies DownloadedMediaState, stateKey);
+      const copies = new Map<string, number>();
+      if (keep) {
+        for (const [id, size] of state.copies) {
+          if (keep.has(id)) copies.set(id, size);
+          else store.delete(copyKey(id));
+        }
+      } else {
+        store.delete(copiesRange());
+      }
+      if (copies.size === state.copies.size) return false;
+      store.put({ ...state, copies } satisfies DownloadedMediaState, stateKey);
       return true;
     },
     clear() {

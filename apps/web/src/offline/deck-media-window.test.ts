@@ -6,6 +6,7 @@ import {
   type Note,
   type NoteType,
   type SchedulingState,
+  serializeImageOcclusionPayload,
 } from "@openstudy/domain";
 import { getStudyDay } from "@openstudy/scheduler";
 import { buildDeckMediaWindow } from "./deck-media-window";
@@ -36,6 +37,7 @@ function noteType(kind: NoteType["kind"], fieldKind: NoteType["fields"][number][
     builtInKind: null,
     fields: [
       { id: "field", name: "Front", kind: fieldKind, ordinal: 0, sticky: false, rtl: false },
+      { id: "unused", name: "Unused", kind: "rich_text", ordinal: 1, sticky: false, rtl: false },
     ],
     css: "@font-face { font-family: example; src: url(openstudy-media://font); }",
     cardTemplates: [
@@ -75,8 +77,25 @@ function cardWithNote(
       fields: {
         Front:
           kind === "image_occlusion"
-            ? JSON.stringify({ imageAssetId: id })
+            ? serializeImageOcclusionPayload({
+                imageAssetId: id,
+                naturalWidth: 100,
+                naturalHeight: 100,
+                revealMode: "hide-one-guess-one",
+                shapes: [
+                  {
+                    id: "mask",
+                    groupId: "group",
+                    kind: "rect",
+                    x: 0,
+                    y: 0,
+                    width: 0.5,
+                    height: 0.5,
+                  },
+                ],
+              })
             : `<img src="openstudy-media://${id}"><img src="https://example.test/not-canonical">`,
+        Unused: '<img src="openstudy-media://not-rendered">',
       },
       tags: [],
       sortFieldNormalized: "",
@@ -103,7 +122,8 @@ test("Deck media covers today and six more Study Days across a DST rollover", ()
       state: "relearning",
       dueAt: Date.parse("2026-03-14T08:00:00Z"),
     }),
-    cardWithNote("buried-within-window", { buriedUntilDay: "2026-03-13" }),
+    cardWithNote("buried-within-window", { buriedUntilDay: "2026-03-12" }),
+    cardWithNote("buried-through-seventh", { buriedUntilDay: "2026-03-13" }),
     cardWithNote("buried-past-window", { buriedUntilDay: "2026-03-20" }),
     cardWithNote("suspended", { suspended: true }),
     cardWithNote("filtered", { filteredDeckId: "custom-study" }),
@@ -139,5 +159,5 @@ test("Deck media covers today and six more Study Days across a DST rollover", ()
     [...(after.get("parent")?.assetIds ?? [])]
       .filter((id) => !parentBefore?.assetIds.has(id))
       .sort(),
-  ).toEqual(["eighth-day-learning", "eighth-day-review"]);
+  ).toEqual(["buried-through-seventh", "eighth-day-learning", "eighth-day-review"]);
 });

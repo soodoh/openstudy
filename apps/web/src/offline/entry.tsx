@@ -12,7 +12,13 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { createOfflineBrowser } from "./browse";
-import { DeckMediaPanel, deckMediaCount } from "./deck-media-panel";
+import {
+  deckMediaBadge,
+  deckMediaCount,
+  deckMediaSectionId,
+  deckMediaSectionPrefix,
+} from "./deck-media-display";
+import { DeckMediaPanel } from "./deck-media-panel";
 import { OfflineCollectionBusyError } from "./editor-lock";
 import { readOfflineIdentity } from "./identity";
 import { offlineShellPath, requestsOfflineShell, signOutPath } from "./navigation";
@@ -69,13 +75,11 @@ function DeckLinks({
             {status ? (
               <a
                 className="ml-2 rounded bg-secondary px-1.5 py-1 text-xs text-secondary-foreground underline"
-                href={`/app/sync#offline-deck-${deck.id}`}
+                href={`/app/sync#${deckMediaSectionId(deck.id)}`}
                 onClick={follow}
                 aria-label={`${deck.name}: ${deckMediaCount(status)}`}
               >
-                {status.available === status.required
-                  ? "7d"
-                  : `${status.available}/${status.required}`}
+                {deckMediaBadge(status)}
               </a>
             ) : null}
             {children.length ? <DeckLinks nodes={children} follow={follow} media={media} /> : null}
@@ -318,14 +322,15 @@ function Notes({
 }
 
 function readOfflineLocation(focus: boolean) {
+  const fragment = window.location.hash.slice(1);
+  const path = window.location.pathname.replace(/\/+$/, "");
+  const focusFragment =
+    fragment === "unsaved-note-change" ||
+    (path === "/app/sync" && fragment.startsWith(deckMediaSectionPrefix));
   return {
-    path: window.location.pathname.replace(/\/+$/, ""),
+    path,
     studyDeckId: new URLSearchParams(window.location.search).get("deckId"),
-    focusTarget: focus
-      ? window.location.hash === "#unsaved-note-change"
-        ? "unsaved-note-change"
-        : "offline-page-title"
-      : null,
+    focusTarget: focus ? (focusFragment ? fragment : "offline-page-title") : null,
   };
 }
 
@@ -345,10 +350,11 @@ function OfflineRoutes({
   readonly session?: OfflineSessionStatus;
 }) {
   const snapshot = useMemo(() => displayOfflineSnapshot(replica), [replica]);
-  const media = useDeckMedia(replica);
   const browser = useMemo(() => createOfflineBrowser(snapshot), [snapshot]);
   const [navigation, setNavigation] = useState(() => readOfflineLocation(false));
   const { path, studyDeckId } = navigation;
+  const isDecks = path === "" || path === "/app";
+  const media = useDeckMedia(isDecks || path === "/app/sync" ? replica : null);
   const studyDeckName = studyDeckId ? browser.deckPaths.get(studyDeckId) : undefined;
   useLayoutEffect(() => {
     if (!navigation.focusTarget) return;
@@ -386,7 +392,6 @@ function OfflineRoutes({
     : undefined;
   const [syncing, setSyncing] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
-  const isDecks = path === "" || path === "/app";
   const hasConflicts = replica.sync.pending.some(({ problem }) => problem?.kind === "conflict");
   const count = replica.sync.pending.length;
   const viewingNotes = path === "/app/browser" || Boolean(deckId);

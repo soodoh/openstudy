@@ -1,15 +1,13 @@
+import { resolveCardMediaAssetIds } from "@openstudy/card-runtime";
 import {
-  extractMediaAssetIdsFromCss,
-  extractMediaAssetIdsFromHtml,
-  extractMediaAssetIdsFromNote,
-} from "@openstudy/card-runtime";
-import type {
-  CollectionPreferences,
-  CollectionSnapshot,
-  SchedulingState,
-  StudyDay,
+  type CollectionPreferences,
+  type CollectionSnapshot,
+  getDeckAncestorIds,
+  resolveDeckPath,
+  type SchedulingState,
+  type StudyDay,
 } from "@openstudy/domain";
-import { addStudyDays, getStudyDay, isIntradayLearningCard } from "@openstudy/scheduler";
+import { addStudyDays, getStudyDay, isCardBuried } from "@openstudy/scheduler";
 
 type WindowSnapshot = Pick<CollectionSnapshot, "decks" | "cards" | "notes" | "noteTypes"> & {
   readonly collection: CollectionPreferences;
@@ -20,20 +18,24 @@ export interface DeckMediaWindow {
   readonly assetsByCard: ReadonlyMap<string, readonly string[]>;
 }
 
-function withinWindow(state: SchedulingState, end: StudyDay, context: CollectionPreferences) {
-  if (
-    state.suspended ||
-    state.filteredDeckId ||
-    (state.buriedUntilDay && state.buriedUntilDay >= end)
-  ) {
+function withinWindow(state: SchedulingState, lastDay: StudyDay, context: CollectionPreferences) {
+  if (state.suspended || state.filteredDeckId !== null || isCardBuried(state, lastDay))
     return false;
+  switch (state.state) {
+    case "new":
+      return true;
+    case "review":
+      return state.dueDay !== null && state.dueDay <= lastDay;
+    case "learning":
+    case "relearning": {
+      const dueDay = state.dueAt === null ? state.dueDay : getStudyDay(state.dueAt, context);
+      return dueDay !== null && dueDay <= lastDay;
+    }
+    default: {
+      const exhaustive: never = state.state;
+      throw new Error(`Unsupported Scheduling State: ${exhaustive}`);
+    }
   }
-  if (state.state === "new") return true;
-  const dueDay =
-    isIntradayLearningCard(state) && state.dueAt !== null
-      ? getStudyDay(state.dueAt, context)
-      : state.dueDay;
-  return dueDay !== null && dueDay < end;
 }
 
 /** Today plus six Study Days, with descendants and without predicting future ratings or daily limits. */
@@ -41,9 +43,9 @@ export function buildDeckMediaWindow(
   snapshot: WindowSnapshot,
   studyDay: StudyDay,
 ): ReadonlyMap<string, DeckMediaWindow> {
-  const end = addStudyDays(studyDay, 7);
+  const lastDay = addStudyDays(studyDay, 6);
   const decks = new Map(
-    snapshot.decks.filter((deck) => deck.trashedAt === null).map((deck) => [deck.id, deck]),
+    snapshot.decks.filter(({ trashedAt }) => trashedAt === null).map((deck) => [deck.id, deck]),
   );
   const windows = new Map(
     [...decks.keys()].map((id) => [
@@ -55,63 +57,47 @@ export function buildDeckMediaWindow(
     ]),
   );
   const notes = new Map(
-    snapshot.notes.filter((note) => note.trashedAt === null).map((note) => [note.id, note]),
+    snapshot.notes.filter(({ trashedAt }) => trashedAt === null).map((note) => [note.id, note]),
   );
-  const types = new Map(
-    snapshot.noteTypes.map((type) => [
-      type.id,
-      {
-        type,
-        cssAssets: extractMediaAssetIdsFromCss(type.css),
-        templateAssets: new Map(
-          type.cardTemplates.map((template) => [
-            template.id,
-            [
-              ...extractMediaAssetIdsFromHtml(template.frontTemplate),
-              ...extractMediaAssetIdsFromHtml(template.backTemplate),
-            ],
-          ]),
-        ),
-      },
-    ]),
-  );
-  const assetsByNote = new Map<string, readonly string[]>();
+  const types = new Map(snapshot.noteTypes.map((type) => [type.id, type]));
+  const deckPaths = new Map<
+    string,
+    { deckPath: string; subdeckName: string; containingDeckIds: string[] }
+  >();
 
   for (const card of snapshot.cards) {
-    if (
-      card.trashedAt !== null ||
-      !decks.has(card.deckId) ||
-      !withinWindow(card.scheduling, end, snapshot.collection)
-    )
+    if (card.trashedAt !== null || !withinWindow(card.scheduling, lastDay, snapshot.collection))
       continue;
+    const home = decks.get(card.deckId);
     const note = notes.get(card.noteId);
-    const assets = note && types.get(note.noteTypeId);
-    if (!note || !assets) continue;
-    let noteAssets = assetsByNote.get(note.id);
-    if (!noteAssets) {
-      noteAssets = extractMediaAssetIdsFromNote(assets.type, note.fields);
-      assetsByNote.set(note.id, noteAssets);
+    const noteType = note && types.get(note.noteTypeId);
+    if (!home || !note || !noteType) continue;
+    let context = deckPaths.get(home.id);
+    if (!context) {
+      context = {
+        deckPath: resolveDeckPath(home.id, decks),
+        subdeckName: home.name,
+        containingDeckIds: [home.id, ...getDeckAncestorIds(home.id, decks)],
+      };
+      deckPaths.set(home.id, context);
     }
-    const templateId =
-      assets.type.kind === "cloze" || assets.type.kind === "image_occlusion"
-        ? assets.type.cardTemplates[0]?.id
-        : card.generationKey;
-    const cardAssets = [
-      ...new Set([
-        ...noteAssets,
-        ...assets.cssAssets,
-        ...(templateId ? (assets.templateAssets.get(templateId) ?? []) : []),
-      ]),
-    ];
-    let deckId: string | null = card.deckId;
-    const visited = new Set<string>();
-    while (deckId && !visited.has(deckId)) {
-      const window = windows.get(deckId);
-      if (!window) break;
+    let cardAssets: readonly string[];
+    try {
+      cardAssets = resolveCardMediaAssetIds({
+        note,
+        noteType,
+        generationKey: card.generationKey,
+        deckContext: context,
+      });
+    } catch {
+      // A Card with an unsupported or broken template is not renderable for study.
+      continue;
+    }
+    for (const id of context.containingDeckIds) {
+      const window = windows.get(id);
+      if (!window) continue;
       window.assetsByCard.set(card.id, cardAssets);
       for (const assetId of cardAssets) window.assetIds.add(assetId);
-      visited.add(deckId);
-      deckId = decks.get(deckId)?.parentDeckId ?? null;
     }
   }
   return windows;

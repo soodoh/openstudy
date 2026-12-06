@@ -3,6 +3,7 @@ import { type APIRequestContext, expect } from "@playwright/test";
 import {
   addOfflineNote,
   downloadOfflineCollection,
+  holdNextOfflineRequest,
   postOfflineRequest,
   signInOfflineUser,
   test,
@@ -10,14 +11,20 @@ import {
 
 test.use({ ignoreHTTPSErrors: true });
 
-async function uploadAudio(api: APIRequestContext, origin: string, frequency: number) {
+async function uploadAudio(
+  api: APIRequestContext,
+  origin: string,
+  frequency: number,
+  options?: { id: string; durationMs: number },
+) {
   const response = await api.post(`${origin}/api/media`, {
     headers: { origin },
     multipart: {
+      ...(options ? { id: options.id } : {}),
       file: {
         name: `tone-${frequency}.wav`,
         mimeType: "audio/wav",
-        buffer: createTestWavBytes(54_000, frequency),
+        buffer: createTestWavBytes(options?.durationMs ?? 54_000, frequency),
       },
     },
   });
@@ -138,10 +145,10 @@ test("resumes interrupted and budget-paused preparation without redownloading sh
     page.getByRole("link", { name: "Media source: 2/3 Media Assets available" }),
   ).toBeVisible();
   await context.setOffline(true);
-  await page.reload();
-  await expect(
-    page.getByRole("link", { name: "Media source: 2/3 Media Assets available" }),
-  ).toBeVisible();
+  await page.goto(`${origin}/app?offline=1`);
+  await page.getByRole("link", { name: "Media source: 2/3 Media Assets available" }).click();
+  await expect(sourceRow).toBeFocused();
+  await page.getByRole("link", { name: "Decks", exact: true }).click();
 
   await page.getByRole("link", { name: "Media source", exact: true }).click();
   await page.locator("summary").filter({ hasText: "Cold-open Note" }).click();
@@ -162,6 +169,56 @@ test("resumes interrupted and budget-paused preparation without redownloading sh
   await expect(gauge).toHaveAttribute("value", "0");
   await expect(sourceRow.getByText("0/3 Media Assets available")).toBeVisible();
   await expect(page.getByText("Saved after quota reclaim").first()).toBeVisible();
+});
+
+test("preparation refreshes a replica and replaces stale bytes when the Instance reuses an asset ID", async ({
+  context,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  const api = context.request;
+  await signInOfflineUser(api, origin, offlineAdmin);
+  const { noteId } = await addOfflineNote(api, origin, "Updated audio");
+  const original = await uploadAudio(api, origin, 700);
+  const editFront = (front: string) =>
+    api.patch(`${origin}/api/collection/notes/${noteId}`, {
+      headers: { origin },
+      data: { fields: { Front: front, Back: "Media" } },
+    });
+  const front = `Tone [sound:${original.uri}]`;
+  expect((await editFront(front)).ok()).toBe(true);
+  const page = await context.newPage();
+  await page.goto(`${origin}/app/sync`);
+  await downloadOfflineCollection(page);
+  const deck = page.getByRole("region", { name: "Updated audio", exact: true });
+  const gauge = page.getByRole("meter", { name: "Downloaded Media Budget" });
+  await deck.getByRole("button", { name: "Prepare Deck" }).click();
+  await expect(gauge).toHaveAttribute("value", String(original.mediaAsset.byteSize));
+  await expect(deck.getByRole("button", { name: "Refresh preparation" })).toBeEnabled();
+
+  expect((await editFront("No current media")).ok()).toBe(true);
+  const path = `/api/media/${original.mediaAsset.id}`;
+  expect((await api.delete(`${origin}${path}`, { headers: { origin } })).ok()).toBe(true);
+  const replacement = await uploadAudio(api, origin, 800, {
+    id: original.mediaAsset.id,
+    durationMs: 500,
+  });
+  expect(replacement.uri).toBe(original.uri);
+  expect((await editFront(front)).ok()).toBe(true);
+
+  await using transfer = await holdNextOfflineRequest(
+    page,
+    path,
+    (request) => request.method() === "GET",
+    "replacement download",
+  );
+  await deck.getByRole("button", { name: "Refresh preparation" }).click();
+  await expect(gauge).toHaveAttribute("value", "0");
+  await expect(deck.getByText("0/1 Media Assets available")).toBeVisible();
+  await transfer.waitForRequest();
+  transfer.release();
+  await expect(gauge).toHaveAttribute("value", String(replacement.mediaAsset.byteSize));
+  await expect(deck.getByText("1/1 Media Assets available")).toBeVisible();
 });
 
 test("readiness updates at Study Day rollover without reconnecting", async ({

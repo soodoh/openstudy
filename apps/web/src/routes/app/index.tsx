@@ -22,7 +22,11 @@ import {
 } from "../../lib/filtered-deck-client";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import { createOperationId } from "../../lib/operation-id";
-import { deckMediaCount } from "../../offline/deck-media-panel";
+import {
+  deckMediaBadge,
+  deckMediaCount,
+  deckMediaSectionId,
+} from "../../offline/deck-media-display";
 import { useDeckMedia } from "../../offline/use-deck-media";
 import { OfflineReplicaContext } from "../../offline/use-offline-replica";
 import { getCollectionOverviewFn } from "../../server/collection-fns";
@@ -583,13 +587,11 @@ function DecksIndexPage() {
           return (
             <Link
               to="/app/sync"
-              hash={`offline-deck-${deck.id}`}
+              hash={deckMediaSectionId(deck.id)}
               aria-label={`${deck.name}: ${deckMediaCount(status)}`}
               className="shrink-0 whitespace-nowrap rounded bg-secondary px-1.5 py-1 text-xs text-secondary-foreground underline"
             >
-              {status.available === status.required
-                ? "7d"
-                : `${status.available}/${status.required}`}
+              {deckMediaBadge(status)}
             </Link>
           );
         }}

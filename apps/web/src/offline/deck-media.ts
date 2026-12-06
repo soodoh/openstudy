@@ -3,7 +3,7 @@ import { getStudyDay } from "@openstudy/scheduler";
 import { fetchSignedMediaUrls } from "../lib/media-capability-refresh";
 import { buildDeckMediaWindow, type DeckMediaWindow } from "./deck-media-window";
 import {
-  type DeckMediaAttempt,
+  type DeckMediaPreparation,
   type DownloadedMediaState,
   downloadedMediaBytes,
   downloadedMediaChannel,
@@ -44,18 +44,15 @@ export function deckMediaReadiness(
   state: DownloadedMediaState,
   deckId: string,
 ) {
-  const attempt = state.decks.get(deckId);
-  const newlyNeeded = new Set<string>();
+  const preparation = state.decks.get(deckId);
   const stillNeeded = new Set<string>();
   let newlyEligible = 0;
-  if (attempt) {
+  if (preparation) {
     for (const [id, assets] of window.assetsByCard) {
-      const missing = assets.filter((assetId) => !state.copies.has(assetId));
-      if (attempt.cardIds.has(id)) {
-        for (const assetId of missing) stillNeeded.add(assetId);
-      } else if (missing.length) {
+      if (preparation.cardIds.has(id)) {
+        for (const assetId of assets) if (!state.copies.has(assetId)) stillNeeded.add(assetId);
+      } else if (assets.some((assetId) => !state.copies.has(assetId))) {
         newlyEligible++;
-        for (const assetId of missing) newlyNeeded.add(assetId);
       }
     }
   }
@@ -64,13 +61,13 @@ export function deckMediaReadiness(
   let incomplete = 0;
   for (const id of window.assetIds) {
     if (state.copies.has(id)) available++;
-    else if (attempt?.budgetPausedIds.has(id)) budgetPaused++;
-    else if (attempt && (stillNeeded.has(id) || !newlyNeeded.has(id))) incomplete++;
+    else if (preparation?.budgetPausedIds.has(id)) budgetPaused++;
+    else if (stillNeeded.has(id)) incomplete++;
   }
   return {
     available,
     required: window.assetIds.size,
-    prepared: Boolean(attempt),
+    prepared: Boolean(preparation),
     budgetPaused,
     incomplete,
     newlyEligible,
@@ -131,7 +128,7 @@ export function setDownloadedMediaBudget(owner: OfflineReplicaOwner, bytes: numb
 
 async function currentMediaReplica(expected: OfflineReplicaView): Promise<OfflineReplicaView> {
   const replica = await readOfflineReplica(expected.snapshot.collection.userId);
-  if (replica?.generation !== expected.generation || replica.grant !== expected.grant) {
+  if (replica?.replicaId !== expected.replicaId || replica.grant !== expected.grant) {
     throw new DeckMediaError(replicaChanged);
   }
   return replica;
@@ -148,24 +145,19 @@ export function reclaimDownloadedMedia(owner: OfflineReplicaView, deckId?: strin
       for (const id of decks.keys()) {
         for (const assetId of windows.get(id)?.assetIds ?? []) keep.add(assetId);
       }
-      const copies = new Map(state.copies);
-      for (const id of copies.keys()) {
-        if (keep.has(id)) continue;
-        store.removeCopy(id);
-        copies.delete(id);
-      }
-      store.save({ ...state, decks, copies });
+      const next = { ...state, decks };
+      if (!store.discardCopies(next, keep) && deckId) store.save(next);
     });
   });
 }
 
-function saveAttempt(
+function savePreparation(
   store: ReplicaDownloadedMediaStore,
   state: DownloadedMediaState,
   deckId: string,
-  attempt: DeckMediaAttempt,
+  preparation: DeckMediaPreparation,
 ) {
-  store.save({ ...state, decks: new Map(state.decks).set(deckId, attempt) });
+  store.save({ ...state, decks: new Map(state.decks).set(deckId, preparation) });
 }
 
 async function fetchMediaCopy(asset: MediaAsset, signedUrl?: string): Promise<Blob | null> {
@@ -201,7 +193,7 @@ async function downloadDeckCopies(
   window: DeckMediaWindow,
 ) {
   const start = await updateMedia(replica, (store, state) => {
-    saveAttempt(store, state, deckId, {
+    savePreparation(store, state, deckId, {
       cardIds: new Set(window.assetsByCard.keys()),
       assetIds: window.assetIds,
       budgetPausedIds: new Set(),
@@ -215,11 +207,11 @@ async function downloadDeckCopies(
 
   async function pause(assetId: string) {
     await updateMedia(replica, (store, state) => {
-      const attempt = state.decks.get(deckId);
-      if (attempt?.assetIds.has(assetId) && !state.copies.has(assetId)) {
-        saveAttempt(store, state, deckId, {
-          ...attempt,
-          budgetPausedIds: new Set(attempt.budgetPausedIds).add(assetId),
+      const preparation = state.decks.get(deckId);
+      if (preparation?.assetIds.has(assetId) && !state.copies.has(assetId)) {
+        savePreparation(store, state, deckId, {
+          ...preparation,
+          budgetPausedIds: new Set(preparation.budgetPausedIds).add(assetId),
         });
       }
     });
@@ -271,7 +263,7 @@ async function downloadDeckCopies(
 export function prepareDeckMedia(owner: OfflineReplicaView, deckId: string): Promise<void> {
   return withMediaLock(async () => {
     const userId = owner.snapshot.collection.userId;
-    if (owner.grant !== readOfflineGrant()) throw new DeckMediaError(replicaChanged);
+    await currentMediaReplica(owner);
     await syncOfflineCollection(userId, { afterCurrent: true });
     const replica = await currentMediaReplica(owner);
     if (replica.sync.needsReseed)
