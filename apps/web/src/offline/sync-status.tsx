@@ -171,6 +171,7 @@ function ChangeActions({
             type="button"
             className="min-h-11 underline"
             disabled={busy}
+            data-sync-online-action
             onClick={() => void choose({ kind: "apply" })}
           >
             Apply mine
@@ -179,6 +180,7 @@ function ChangeActions({
       </div>
       {canWrite && field ? (
         <form
+          data-sync-online-action
           className="space-y-1"
           onSubmit={(event) => {
             event.preventDefault();

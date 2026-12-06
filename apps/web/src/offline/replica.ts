@@ -13,6 +13,7 @@ import {
   type ReplicaRows,
 } from "@openstudy/domain";
 import { createOperationId } from "../lib/operation-id";
+import { withoutOfflineEditors } from "./editor-lock";
 import { offlineGrantUserId, readOfflineGrant } from "./identity";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
@@ -447,14 +448,16 @@ export async function clearOfflineCollection(): Promise<void> {
   notifyReplicaChanged();
 }
 
-export async function removeOfflineCollection(): Promise<void> {
-  const removed = await accessReadyReplica("readwrite", (store, { sync }) => {
-    if (sync.pending.length) return false;
-    store.clear();
-    return true;
+export function removeOfflineCollection(): Promise<void> {
+  return withoutOfflineEditors(async () => {
+    const removed = await accessReadyReplica("readwrite", (store, { sync }) => {
+      if (sync.pending.length) return false;
+      store.clear();
+      return true;
+    });
+    if (removed === false) throw new Error("A Pending Change is saved on this device.");
+    notifyReplicaChanged();
   });
-  if (removed === false) throw new Error("A Pending Change is saved on this device.");
-  notifyReplicaChanged();
 }
 
 async function downloadSnapshot(userId: string): Promise<{
@@ -482,7 +485,11 @@ async function downloadSnapshot(userId: string): Promise<{
   }
 }
 
-export async function seedOfflineCollection(userId: string): Promise<void> {
+export function seedOfflineCollection(userId: string): Promise<void> {
+  return withoutOfflineEditors(() => seedReplica(userId));
+}
+
+async function seedReplica(userId: string): Promise<void> {
   const generation = crypto.randomUUID();
   let reserved = false;
   try {

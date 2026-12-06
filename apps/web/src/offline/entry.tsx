@@ -12,6 +12,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { createOfflineBrowser } from "./browse";
+import { OfflineEditorOpenError } from "./editor-lock";
 import { OfflineNoteChangeEditor, type OfflineNoteSelection } from "./note-change-editor";
 import {
   displayOfflineSnapshot,
@@ -255,7 +256,13 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
   );
   useEffect(() => {
     const followHistory = () => setNavigation(readOfflineLocation(true));
-    const updateConnection = () => setConnected(navigator.onLine);
+    const updateConnection = () => {
+      const online = navigator.onLine;
+      if (!online && document.activeElement?.closest("[data-sync-online-action]")) {
+        document.getElementById("offline-page-title")?.focus();
+      }
+      setConnected(online);
+    };
     window.addEventListener("popstate", followHistory);
     window.addEventListener("online", updateConnection);
     window.addEventListener("offline", updateConnection);
@@ -269,7 +276,7 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
   const deckId = path.startsWith("/app/decks/")
     ? [...browser.deckPaths.keys()].find((id) => path === `/app/decks/${encodeURIComponent(id)}`)
     : undefined;
-  const [removeError, setRemoveError] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const isDecks = path === "" || path === "/app";
   const hasConflicts = replica.sync.pending.some(({ problem }) => problem?.kind === "conflict");
   const count = replica.sync.pending.length;
@@ -296,11 +303,16 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
   }
 
   async function removeCollection() {
+    setRemoveError(null);
     try {
       await removeOfflineCollection();
       window.location.replace("/app/sync");
-    } catch {
-      setRemoveError(true);
+    } catch (failure) {
+      setRemoveError(
+        failure instanceof OfflineEditorOpenError
+          ? failure.message
+          : "Could not remove the local Collection. Please try again.",
+      );
     }
   }
 
@@ -345,11 +357,17 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
           <OfflineHeading title="Sync Hub" />
           {connected ? (
             unsaved ? (
-              <a className="underline" href="/app/sync" target="_blank" rel="noopener noreferrer">
+              <a
+                className="underline"
+                href="/app/sync"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-sync-online-action
+              >
                 Open online Sync Hub in a new tab
               </a>
             ) : (
-              <a className="underline" href="/app/sync">
+              <a className="underline" href="/app/sync" data-sync-online-action>
                 Open online Sync Hub
               </a>
             )
@@ -365,9 +383,7 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
           >
             Remove offline Collection
           </button>
-          {removeError ? (
-            <p role="alert">Could not remove the local Collection. Please try again.</p>
-          ) : null}
+          {removeError ? <p role="alert">{removeError}</p> : null}
         </>
       ) : viewingNotes ? (
         editorPath !== path ? (

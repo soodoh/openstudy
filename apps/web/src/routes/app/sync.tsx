@@ -1,6 +1,7 @@
 import { Button } from "@openstudy/ui";
 import { createFileRoute } from "@tanstack/react-router";
 import { useContext, useEffect, useState } from "react";
+import { OfflineEditorOpenError } from "../../offline/editor-lock";
 import { removeOfflineCollection, seedOfflineCollection } from "../../offline/replica";
 import { syncOfflineCollection } from "../../offline/replica-sync";
 import { OfflineSetupError } from "../../offline/setup-error";
@@ -43,7 +44,7 @@ function SyncHub() {
       setShell(true);
     } catch (failure) {
       const detail =
-        failure instanceof OfflineSetupError
+        failure instanceof OfflineSetupError || failure instanceof OfflineEditorOpenError
           ? failure.message
           : "Reconnect and try downloading the Collection again.";
       setError(`Offline setup did not finish. ${detail}`);
@@ -57,8 +58,12 @@ function SyncHub() {
     setError(null);
     try {
       await removeOfflineCollection();
-    } catch {
-      setError("Could not remove the local Collection. Please try again.");
+    } catch (failure) {
+      setError(
+        failure instanceof OfflineEditorOpenError
+          ? failure.message
+          : "Could not remove the local Collection. Please try again.",
+      );
     } finally {
       setBusy(null);
     }

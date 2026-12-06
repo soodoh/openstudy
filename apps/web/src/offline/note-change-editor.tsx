@@ -5,6 +5,7 @@ import {
   type OfflineNoteChange,
 } from "@openstudy/domain";
 import { useEffect, useId, useRef, useState } from "react";
+import { protectOfflineEditor } from "./editor-lock";
 import { type OfflineReplicaCheckpoint, saveOfflineNoteChange } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 
@@ -64,12 +65,27 @@ export function OfflineNoteChangeEditor({
         : "",
   );
   const [saving, setSaving] = useState(false);
+  const [lockState, setLockState] = useState<"opening" | "ready" | "failed">("opening");
   useEffect(() => {
-    (input.current ?? cancel.current)?.focus();
+    const controller = new AbortController();
+    const closed = Promise.withResolvers<void>();
+    void protectOfflineEditor(controller.signal, () => {
+      if (!controller.signal.aborted) setLockState("ready");
+      return closed.promise;
+    }).catch(() => {
+      if (!controller.signal.aborted) setLockState("failed");
+    });
+    return () => {
+      controller.abort();
+      closed.resolve();
+    };
   }, []);
+  useEffect(() => {
+    if (lockState === "ready") (input.current ?? cancel.current)?.focus();
+  }, [lockState]);
 
   async function save() {
-    if (saving) return;
+    if (saving || lockState !== "ready") return;
     let change: OfflineNoteChange | null;
     try {
       change = requestedChange(selection, value);
@@ -110,6 +126,9 @@ export function OfflineNoteChangeEditor({
       }}
     >
       <p className="font-medium">Editing Note: {selection.noteTitle}</p>
+      {lockState === "failed" ? (
+        <p role="alert">Could not open the offline Note editor. Close it and try again.</p>
+      ) : null}
       {selection.kind === "trash" ? (
         <p>Move this Note and its Cards to Trash on this device?</p>
       ) : (
@@ -121,6 +140,7 @@ export function OfflineNoteChangeEditor({
             ref={input}
             id={inputId}
             maxLength={MAX_OFFLINE_NOTE_FIELD_LENGTH}
+            disabled={lockState !== "ready"}
             value={value}
             onChange={(event) => setValue(event.currentTarget.value)}
             className="block w-full rounded-md border border-border px-3 py-2"
@@ -133,7 +153,7 @@ export function OfflineNoteChangeEditor({
         </>
       )}
       <div className="flex gap-4 text-sm">
-        <button className="underline" type="submit" disabled={saving}>
+        <button className="underline" type="submit" disabled={saving || lockState !== "ready"}>
           Save on device
         </button>
         <button

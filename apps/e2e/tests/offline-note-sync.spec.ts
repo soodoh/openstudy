@@ -583,9 +583,15 @@ test("a failed local transaction saves neither the edited field nor a Pending Ch
     ]);
     await expect(onlineHub).toHaveURL(`${origin}/app/sync`);
     await expect(onlineHub.getByRole("button", { name: "Sync now" })).toBeVisible();
+    await onlineHub.getByRole("button", { name: "Remove offline Collection" }).click();
+    await expect(onlineHub.getByRole("alert")).toContainText(
+      "Close the offline Note editor in the other tab first",
+    );
     await onlineHub.close();
     await page.bringToFront();
+    await onlineLink.focus();
     await context.setOffline(true);
+    await expect(page.getByRole("heading", { name: "Sync Hub", exact: true })).toBeFocused();
     await writeFailure.getByRole("link", { name: "Return to unsaved edit" }).press("Enter");
     await expect(page.locator("#unsaved-note-change")).toBeFocused();
     await expect(page.getByRole("textbox", { name: "Back", exact: true })).toHaveValue(
