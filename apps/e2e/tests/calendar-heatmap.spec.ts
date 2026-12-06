@@ -89,6 +89,13 @@ test("Calendar Heatmap follows the current Study Day and shows past years and da
     await expect(tooltip).toBeHidden();
     await today.hover();
     await expect(tooltip).toHaveText("1 Review · 3 s");
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toBeHidden();
+    await page.mouse.move(dayBox.x + dayBox.width / 2 + 1, dayBox.y + dayBox.height / 2);
+    await expect(tooltip).toBeHidden();
+    await yearLabel.hover();
+    await today.hover();
+    await expect(tooltip).toHaveText("1 Review · 3 s");
     await yearLabel.hover();
     await expect(tooltip).toBeHidden();
     await page.keyboard.press("Tab");

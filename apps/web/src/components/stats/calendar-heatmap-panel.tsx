@@ -54,6 +54,7 @@ function HeatmapDays({ heatmap }: { readonly heatmap: CalendarHeatmap }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
+  const dismissedDayButton = useRef<HTMLButtonElement>(null);
   const tooltipId = useId();
   const [focusedDay, setFocusedDay] = useState<DayAnchor>();
   const [hoveredDay, setHoveredDay] = useState<DayAnchor>();
@@ -65,6 +66,7 @@ function HeatmapDays({ heatmap }: { readonly heatmap: CalendarHeatmap }) {
     if (!anchor) return;
     const dismiss = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      dismissedDayButton.current = anchor.button;
       setHoveredDay(undefined);
       setFocusedDay(undefined);
     };
@@ -155,9 +157,17 @@ function HeatmapDays({ heatmap }: { readonly heatmap: CalendarHeatmap }) {
                     }
                   }}
                   onBlur={() => setFocusedDay(undefined)}
+                  onPointerEnter={(event) => {
+                    if (event.pointerType !== "touch") dismissedDayButton.current = null;
+                  }}
                   onPointerMove={(event) => {
                     // A scroll can move a day under a stationary pointer.
-                    if (event.pointerType === "touch" || hoveredDay?.index === index) return;
+                    if (
+                      event.pointerType === "touch" ||
+                      dismissedDayButton.current === event.currentTarget ||
+                      hoveredDay?.index === index
+                    )
+                      return;
                     setSelectedIndex(index);
                     setHoveredDay({ button: event.currentTarget, index });
                     positionTooltip(event.currentTarget);
