@@ -164,7 +164,10 @@ export function projectableChanges(ledger: OfflineSyncLedger): OfflinePendingCha
 
 export function projectPendingNote(note: Note, pending: readonly OfflinePendingChange[]): Note {
   let local = note;
-  for (const { edit } of pending) {
+  for (const entry of pending) {
+    // Proposed resolutions live in Sync Hub until verified. New local work
+    // must not depend on a rejected or still-unverified proposal.
+    const edit = entry.original ?? entry.edit;
     if (
       local.trashedAt !== null ||
       !isSupportedPendingNoteChange(edit) ||

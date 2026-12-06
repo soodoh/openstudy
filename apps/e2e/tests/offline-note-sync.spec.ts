@@ -264,8 +264,7 @@ test("a rejected merged edit keeps the original conflict, and Apply mine release
     await page.goto(`${origin}/app/decks/${deckId}`);
     await openNote(page);
     await editField(page, "Front", "My first edit");
-    await editField(page, "Front", "My dependent edit");
-    await expect(page.getByRole("link", { name: "Sync Hub, 2 Pending Changes" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Sync Hub, 1 Pending Change" })).toBeVisible();
     const noteUrl = `${origin}/api/collection/notes/${noteId}`;
     const revised = await api.patch(noteUrl, {
       headers: { origin },
@@ -278,13 +277,26 @@ test("a rejected merged edit keeps the original conflict, and Apply mine release
     await page.goto(`${origin}/app/sync`);
     const conflicts = page.getByRole("region", { name: "Needs resolution" });
     const held = page.getByRole("region", { name: "Held / Queued on device" });
-    await expect(held).toContainText("Waiting for a required Pending Change");
     await conflicts.getByRole("textbox", { name: "Merged edit" }).fill("");
     await conflicts.getByRole("button", { name: "Apply merged edit" }).press("Enter");
     await expect(conflicts).toContainText("This resolution is not valid");
     await expect(conflicts).toContainText("My first edit");
     await expect(conflicts).toContainText("Instance title");
     await expect(conflicts.getByRole("textbox", { name: "Merged edit" })).toHaveValue("");
+    await device.setOffline(true);
+    await page.goto(`${origin}/app/decks/${deckId}`);
+    await page.locator("summary").click();
+    await page.getByRole("button", { name: "Edit Front offline" }).click();
+    const front = page.getByRole("textbox", { name: "Front", exact: true });
+    await expect(front).toHaveValue("My first edit");
+    await front.fill("My dependent edit");
+    await page.getByRole("button", { name: "Save on device" }).click();
+    await expect(
+      page.getByRole("link", { name: "Sync Hub, 2 Pending Changes, needs resolution" }),
+    ).toBeVisible();
+    await device.setOffline(false);
+    await page.goto(`${origin}/app/sync`);
+    await expect(held).toContainText("Waiting for a required Pending Change");
     await conflicts.getByRole("button", { name: "Apply mine" }).press("Enter");
     await expect(
       page.getByRole("region", { name: "Verified on Instance" }).getByRole("listitem"),
@@ -562,6 +574,18 @@ test("a failed local transaction saves neither the edited field nor a Pending Ch
     await page.getByRole("link", { name: "Decks", exact: true }).press("Enter");
     await expect(page.getByRole("heading", { name: "Decks", exact: true })).toBeFocused();
     await expect(writeFailure).toContainText("Unsaved edit");
+    await context.setOffline(false);
+    await page.getByRole("link", { name: "Sync Hub", exact: true }).press("Enter");
+    const onlineLink = page.getByRole("link", { name: "Open online Sync Hub in a new tab" });
+    const [onlineHub] = await Promise.all([
+      context.waitForEvent("page"),
+      onlineLink.click({ timeout: 5000 }),
+    ]);
+    await expect(onlineHub).toHaveURL(`${origin}/app/sync`);
+    await expect(onlineHub.getByRole("button", { name: "Sync now" })).toBeVisible();
+    await onlineHub.close();
+    await page.bringToFront();
+    await context.setOffline(true);
     await writeFailure.getByRole("link", { name: "Return to unsaved edit" }).press("Enter");
     await expect(page.locator("#unsaved-note-change")).toBeFocused();
     await expect(page.getByRole("textbox", { name: "Back", exact: true })).toHaveValue(
@@ -570,6 +594,10 @@ test("a failed local transaction saves neither the edited field nor a Pending Ch
     await openNote(page); // Collapse the Note so the original Edit button cannot receive focus.
     await page.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
     await expect(page.getByRole("searchbox", { name: "Search Notes" })).toBeFocused();
+    await page.goBack();
+    await expect(page.getByRole("heading", { name: "Sync Hub", exact: true })).toBeFocused();
+    await page.goForward();
+    await expect(page.getByRole("heading", { name: "Atomic Local Write Deck" })).toBeFocused();
     await page.reload();
     await openNote(page);
     await expect(page.getByText("A searchable answer", { exact: true })).toBeVisible();

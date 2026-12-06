@@ -242,15 +242,29 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
   const [navigation, setNavigation] = useState(() => readOfflineLocation(false));
   const { path } = navigation;
   useLayoutEffect(() => {
-    if (navigation.focusTarget) document.getElementById(navigation.focusTarget)?.focus();
+    if (!navigation.focusTarget) return;
+    const target = document.getElementById(navigation.focusTarget);
+    target?.focus();
+    if (!target || document.activeElement !== target) {
+      document.getElementById("offline-page-title")?.focus();
+    }
   }, [navigation]);
+  const [connected, setConnected] = useState(() => navigator.onLine);
   const [unsaved, setUnsaved] = useState<{ path: string; deckId?: string; message: string } | null>(
     null,
   );
   useEffect(() => {
     const followHistory = () => setNavigation(readOfflineLocation(true));
+    const updateConnection = () => setConnected(navigator.onLine);
     window.addEventListener("popstate", followHistory);
-    return () => window.removeEventListener("popstate", followHistory);
+    window.addEventListener("online", updateConnection);
+    window.addEventListener("offline", updateConnection);
+    updateConnection();
+    return () => {
+      window.removeEventListener("popstate", followHistory);
+      window.removeEventListener("online", updateConnection);
+      window.removeEventListener("offline", updateConnection);
+    };
   }, []);
   const deckId = path.startsWith("/app/decks/")
     ? [...browser.deckPaths.keys()].find((id) => path === `/app/decks/${encodeURIComponent(id)}`)
@@ -329,8 +343,20 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
       ) : path === "/app/sync" ? (
         <>
           <OfflineHeading title="Sync Hub" />
-          <p>Ready offline. Reconnect to use online Collection features.</p>
-          <OfflineSyncLedger replica={replica} online={false} />
+          {connected ? (
+            unsaved ? (
+              <a className="underline" href="/app/sync" target="_blank" rel="noopener noreferrer">
+                Open online Sync Hub in a new tab
+              </a>
+            ) : (
+              <a className="underline" href="/app/sync">
+                Open online Sync Hub
+              </a>
+            )
+          ) : (
+            <p>Ready offline. Reconnect to use online Collection features.</p>
+          )}
+          <OfflineSyncLedger replica={replica} online={connected} />
           <button
             className="underline"
             type="button"
