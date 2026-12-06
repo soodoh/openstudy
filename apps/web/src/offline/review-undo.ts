@@ -80,32 +80,32 @@ export function latestOfflineReview(
 }
 
 /**
- * If a pull changed a queued rating's Card but lacks its receipt, publishing
- * the Card alone could hide an existing local Undo. Recover both together.
+ * If a changed Card appears to contain a pending rating, don't publish it
+ * without its receipt. A different due date is possible after a load adjustment;
+ * time and count only trigger recovery, never verify the rating themselves.
  */
 export function pullNeedsReviewReceipt(
   sync: OfflineSyncLedger,
   changedCards: ReplicaRows<Card>,
   verifiedOperationId: string | undefined,
 ): boolean {
-  const targets = new Set(
-    sync.pending.flatMap(({ edit, problem }) =>
-      edit.version === 5 && !problem ? [edit.command.payload.ratingOperationId] : [],
-    ),
-  );
-  if (!targets.size) return false;
-  const changed = new Set([
-    ...changedCards.deletedIds,
-    ...changedCards.upserts.map(({ id }) => id),
-  ]);
-  return sync.pending.some(
-    ({ edit, problem }) =>
-      edit.version === 4 &&
-      !problem &&
-      edit.operationId !== verifiedOperationId &&
-      targets.has(edit.operationId) &&
-      changed.has(edit.command.payload.cardId),
-  );
+  if (!sync.pending.length || !changedCards.upserts.length) return false;
+  const changed = new Map(changedCards.upserts.map(({ id, scheduling }) => [id, scheduling]));
+  return sync.pending.some(({ edit, problem, localRating }) => {
+    if (edit.version !== 4 || !localRating || problem || edit.operationId === verifiedOperationId) {
+      return false;
+    }
+    const { cardId, reviewedAt } = edit.command.payload;
+    const scheduling = changed.get(cardId);
+    return (
+      scheduling?.lastReviewAt === reviewedAt && scheduling.reps === localRating.nextScheduling.reps
+    );
+  });
+}
+
+export function canQueueReviewUndo(sync: OfflineSyncLedger): boolean {
+  // Receipt recovery hasn't yet published any changes to the saved replica.
+  return !sync.needsReseed || sync.awaitingReviewReceipt === true;
 }
 
 export type ProjectedReviewEffect = Pick<OfflineReviewUndo, "cards" | "noteId" | "addedLeechTag">;
@@ -114,7 +114,7 @@ export function captureUndoCard(before: Card, after: Card): ReviewUndoCardEffect
   return {
     id: before.id,
     before: before.scheduling,
-    afterPrecondition: offlineCardPrecondition(after),
+    after: offlineCardPrecondition(after),
   };
 }
 
@@ -133,7 +133,7 @@ export function restoreReviewEffect(
   )
     return false;
   const restored: Card[] = [];
-  for (const { id, before, afterPrecondition } of effect.cards) {
+  for (const { id, before, after: afterPrecondition } of effect.cards) {
     const card = cards.get(id);
     if (
       !card ||

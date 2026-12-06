@@ -43,7 +43,12 @@ import {
   prepareOfflineNoteConversion,
 } from "./note-authoring";
 import { ratingDependencies } from "./rating-dependencies";
-import { affectsLeechTag, latestOfflineReview, pullNeedsReviewReceipt } from "./review-undo";
+import {
+  affectsLeechTag,
+  canQueueReviewUndo,
+  latestOfflineReview,
+  pullNeedsReviewReceipt,
+} from "./review-undo";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
 import {
@@ -462,7 +467,7 @@ export async function saveOfflineReviewUndo(
       generation !== replica.generation ||
       !writesAllowed ||
       !syncEpoch ||
-      sync.needsReseed ||
+      !canQueueReviewUndo(sync) ||
       sync.pending.length >= MAX_PENDING_CHANGES
     )
       return false;
@@ -653,7 +658,14 @@ export async function commitOfflinePull(
       return "ignored";
     const advanced = cursor.revision > snapshot.cursor.revision;
     if (advanced && pullNeedsReviewReceipt(replica.sync, cards, receipt?.operationId)) {
-      store.put({ ...replica.sync, needsReseed: true } satisfies OfflineSyncLedger, syncKey);
+      store.put(
+        {
+          ...replica.sync,
+          needsReseed: true,
+          awaitingReviewReceipt: true,
+        } satisfies OfflineSyncLedger,
+        syncKey,
+      );
       return "reseed-required";
     }
     const usageChanged =

@@ -11,7 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { formatRatingIntervalLabel } from "../lib/study-interval";
 import { type OfflineReplicaView, saveOfflineRating, saveOfflineReviewUndo } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
-import { latestOfflineReview } from "./review-undo";
+import { canQueueReviewUndo, latestOfflineReview } from "./review-undo";
 import {
   type OfflineStudyCard,
   ratingContext,
@@ -202,14 +202,24 @@ export function OfflineStudy({
     const notSaved = "Undo was not saved. Check Sync Hub and try again.";
     try {
       const result = await saveOfflineReviewUndo(replica.generation, deckId, reviewId);
-      if (result === "conflict") {
-        setUndoMessage(
-          "Undo needs resolution in Sync Hub. Your current Scheduling State was kept.",
-        );
-      } else if (result === "unavailable") {
-        setUndoMessage(notSaved);
-      } else if (navigator.onLine) {
-        void syncOfflineCollection(replica.snapshot.collection.userId, { afterCurrent: true });
+      switch (result) {
+        case "conflict":
+          setUndoMessage(
+            "Undo needs resolution in Sync Hub. Your current Scheduling State was kept.",
+          );
+          break;
+        case "unavailable":
+          setUndoMessage(notSaved);
+          break;
+        case "saved":
+          if (navigator.onLine) {
+            void syncOfflineCollection(replica.snapshot.collection.userId, { afterCurrent: true });
+          }
+          break;
+        default: {
+          const exhaustive: never = result;
+          return exhaustive;
+        }
       }
     } catch {
       setUndoMessage(notSaved);
@@ -250,7 +260,7 @@ export function OfflineStudy({
       ) : null}
       {undo ? (
         <Button
-          disabled={undoBusy || replica.sync.needsReseed}
+          disabled={undoBusy || !canQueueReviewUndo(replica.sync)}
           onClick={() => void undoReview(undo.reviewId)}
         >
           Undo last Review

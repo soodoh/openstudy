@@ -489,7 +489,8 @@ export interface OfflineSchedulingAdjustment {
 export interface ReviewUndoCardEffect {
   readonly id: string;
   readonly before: SchedulingState;
-  readonly afterPrecondition: string;
+  /** The saved post-Review Card precondition, not a restorable Scheduling State. */
+  readonly after: string;
 }
 
 /** Authoritative inverse of an accepted offline Review, not supplied by the device. */
