@@ -11,11 +11,11 @@ import { validateAuthorizationCode } from "better-auth/oauth2";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
 import {
-  grantForOfflineUser,
+  OFFLINE_COOKIE_OPTIONS,
   OFFLINE_EXISTING_SESSION_COOKIE,
+  OFFLINE_REVOKED_COOKIE,
   OFFLINE_SIGNED_OUT,
   OFFLINE_USER_COOKIE,
-  OFFLINE_USER_MAX_AGE,
 } from "../offline/identity";
 import type { InstanceConfig } from "./config";
 import {
@@ -28,6 +28,7 @@ import {
   revokeLocalInvitation,
   validatePassword,
 } from "./invitations";
+import { getOfflineGrantCookieUpdate, issueOfflineGrant } from "./offline-grant";
 import type {
   ActiveSessionInfo,
   AdminListInvitationsResult,
@@ -735,23 +736,17 @@ export function createAuthService(
         }
 
         const signedInUser = ctx.context.newSession?.user.id;
-        const offlineGrant =
-          ctx.path === "/sign-out"
-            ? OFFLINE_SIGNED_OUT
-            : signedInUser
-              ? grantForOfflineUser(
-                  signedInUser,
-                  ctx.getCookie(OFFLINE_USER_COOKIE) ??
-                    ctx.getCookie(OFFLINE_EXISTING_SESSION_COOKIE),
-                )
-              : undefined;
-        if (offlineGrant) {
-          ctx.setCookie(OFFLINE_USER_COOKIE, offlineGrant, {
-            path: "/",
-            secure: true,
-            sameSite: "lax",
-            maxAge: OFFLINE_USER_MAX_AGE,
-          });
+        if (ctx.path === "/sign-out") {
+          ctx.setCookie(OFFLINE_USER_COOKIE, OFFLINE_SIGNED_OUT, OFFLINE_COOKIE_OPTIONS);
+        } else if (signedInUser) {
+          const previous =
+            ctx.getCookie(OFFLINE_USER_COOKIE) ?? ctx.getCookie(OFFLINE_EXISTING_SESSION_COOKIE);
+          const grant = issueOfflineGrant(
+            config.secrets.getAppSigningKey(),
+            signedInUser,
+            previous === ctx.getCookie(OFFLINE_REVOKED_COOKIE) ? null : previous,
+          );
+          ctx.setCookie(OFFLINE_USER_COOKIE, grant, OFFLINE_COOKIE_OPTIONS);
         }
 
         if (ctx.path === "/get-session") {
@@ -796,7 +791,20 @@ export function createAuthService(
     },
 
     async handleAuthRequest(request: Request): Promise<Response> {
-      return auth.handler(request);
+      const response = await auth.handler(request);
+      const cookie = getOfflineGrantCookieUpdate(
+        database,
+        config.secrets.getAppSigningKey(),
+        request.headers,
+      );
+      if (!cookie) return response;
+      const headers = new Headers(response.headers);
+      headers.append("set-cookie", cookie);
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      });
     },
 
     async getActiveSession(headers: Headers): Promise<ActiveSessionInfo | null> {

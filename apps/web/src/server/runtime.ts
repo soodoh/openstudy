@@ -74,6 +74,7 @@ import {
   getUserNoteTypesOverview,
   updateCollectionNoteType,
 } from "./note-type-service";
+import { getOfflineGrantCookieUpdate } from "./offline-grant";
 import {
   type ActiveSessionInfo,
   type AdminListInvitationsResult,
@@ -315,6 +316,16 @@ export function createInstanceRuntime(
         return null;
       }
       return state.authService.getActiveSession(headers);
+    },
+
+    getOfflineGrantCookieUpdate(headers, activeUserId) {
+      if (state.status !== "ready") return null;
+      return getOfflineGrantCookieUpdate(
+        state.database,
+        state.config.secrets.getAppSigningKey(),
+        headers,
+        activeUserId,
+      );
     },
 
     previewInvitation(token: string): InvitationPreview {

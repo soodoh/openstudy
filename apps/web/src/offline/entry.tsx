@@ -166,7 +166,8 @@ function OfflineApp() {
   const [snapshot, setSnapshot] = useState<CollectionSnapshot | null | undefined>();
   useEffect(() => {
     let generation = 0;
-    function load() {
+    function load(grantChanged = false) {
+      if (grantChanged) setSnapshot(null);
       const request = ++generation;
       void readOfflineCollection().then(
         (loaded) => {

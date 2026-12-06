@@ -1,5 +1,5 @@
 import { COLLECTION_SNAPSHOT_VERSION, type CollectionSnapshot } from "@openstudy/domain";
-import { bindExistingSession, matchesOfflineUser, readOfflineGrant } from "./identity";
+import { offlineGrantUserId, readOfflineGrant } from "./identity";
 import { prepareOfflineShell } from "./shell-client";
 
 const databaseName = "openstudy-offline";
@@ -55,19 +55,31 @@ function notifyReplicaChanged(): void {
   channel.close();
 }
 
-export function subscribeToReplicaChanges(onChange: () => void): () => void {
+export function subscribeToReplicaChanges(onChange: (grantChanged: boolean) => void): () => void {
   const channel =
     typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(databaseName);
-  channel?.addEventListener("message", onChange);
-  // Re-check ownership after authentication in another tab and back/forward restores.
-  window.addEventListener("focus", onChange);
-  window.addEventListener("pageshow", onChange);
-  document.addEventListener("visibilitychange", onChange);
+  let lastGrant = readOfflineGrant();
+  function check() {
+    const grant = readOfflineGrant();
+    const changed = grant !== lastGrant;
+    lastGrant = grant;
+    onChange(changed);
+  }
+  channel?.addEventListener("message", check);
+  window.addEventListener("focus", check);
+  window.addEventListener("pageshow", check);
+  document.addEventListener("visibilitychange", check);
+  // Cookie replacement does not reliably emit change events. Cover auth requests
+  // made outside the app and tabs that remain visible without a focus event.
+  const timer = window.setInterval(() => {
+    if (readOfflineGrant() !== lastGrant) check();
+  }, 500);
   return () => {
+    window.clearInterval(timer);
     channel?.close();
-    window.removeEventListener("focus", onChange);
-    window.removeEventListener("pageshow", onChange);
-    document.removeEventListener("visibilitychange", onChange);
+    window.removeEventListener("focus", check);
+    window.removeEventListener("pageshow", check);
+    document.removeEventListener("visibilitychange", check);
   };
 }
 
@@ -104,7 +116,7 @@ export async function readOfflineCollection(): Promise<CollectionSnapshot | null
 export async function discardStaleOfflineCollection(activeUserId?: string): Promise<void> {
   const removed = await accessReplica("readwrite", (store, current) => {
     const grant = readOfflineGrant();
-    if (activeUserId && !matchesOfflineUser(grant, activeUserId)) return false;
+    if (activeUserId && offlineGrantUserId(grant) !== activeUserId) return false;
     if (current?.state !== "ready" || current.grant === grant) return false;
     store.clear();
     return true;
@@ -124,7 +136,8 @@ export async function seedOfflineCollection(userId: string): Promise<void> {
   // downloads invalidate late responses from any tab.
   const initialGrant = await accessReplica("readwrite", (store) => {
     const grant = readOfflineGrant();
-    if (grant !== undefined && !matchesOfflineUser(grant, userId)) throw new Error("User changed.");
+    if (!grant || offlineGrantUserId(grant) !== userId)
+      throw new Error("No offline grant for this User.");
     store.clear();
     store.put({ state: "seeding", generation, userId } satisfies Replica, activeKey);
     return grant;
@@ -149,10 +162,12 @@ export async function seedOfflineCollection(userId: string): Promise<void> {
 
     const committed = await accessReplica("readwrite", (store, current) => {
       if (current?.generation !== generation) return false;
-      const grant = bindExistingSession(userId);
-      if (!grant || (initialGrant !== undefined && grant !== initialGrant)) return false;
+      if (readOfflineGrant() !== initialGrant) return false;
       store.put(snapshot, snapshotKey);
-      store.put({ state: "ready", generation, userId, grant } satisfies Replica, activeKey);
+      store.put(
+        { state: "ready", generation, userId, grant: initialGrant } satisfies Replica,
+        activeKey,
+      );
       return true;
     });
     if (!committed || !(await hasOfflineCollection(userId)))

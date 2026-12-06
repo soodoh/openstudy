@@ -113,6 +113,7 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
   isTrustedRequestOrigin(headers: Headers): boolean;
   handleAuthRequest(request: Request): Promise<Response>;
   getActiveSession(headers: Headers): Promise<ActiveSessionInfo | null>;
+  getOfflineGrantCookieUpdate(headers: Headers, activeUserId?: string): string | null;
   previewInvitation(token: string): InvitationPreview;
   redeemInvitation(input: RedeemInvitationInput): Promise<Response>;
   createInvitation(
@@ -392,6 +393,7 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   isTrustedRequestOrigin: () => false,
   handleAuthRequest: async () => notReadyResponse(),
   getActiveSession: async () => null,
+  getOfflineGrantCookieUpdate: () => null,
   previewInvitation: () => ({ valid: false, reason: "unsupported_mode" }),
   redeemInvitation: async () => notReadyResponse(),
   createInvitation: async () => NOT_READY_QUERY,

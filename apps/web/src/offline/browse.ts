@@ -13,8 +13,24 @@ import {
   resolveDeckPath,
   type SearchableCardDocument,
   type SearchExpr,
+  type SearchPredicate,
 } from "@openstudy/domain";
 import { getStudyDay } from "@openstudy/scheduler";
+
+const needsReviewHistory = {
+  text: false,
+  deck: false,
+  tag: false,
+  tag_none: false,
+  note_type: false,
+  card_template: false,
+  field: false,
+  is: false,
+  has: false,
+  prop: false,
+  added: false,
+  rated: true,
+} satisfies Record<SearchPredicate["type"], boolean>;
 
 function usesReviewHistory(expr: SearchExpr): boolean {
   switch (expr.kind) {
@@ -25,7 +41,11 @@ function usesReviewHistory(expr: SearchExpr): boolean {
     case "group":
       return usesReviewHistory(expr.child);
     case "predicate":
-      return expr.predicate.type === "rated";
+      return needsReviewHistory[expr.predicate.type];
+    default: {
+      const exhaustive: never = expr;
+      return exhaustive;
+    }
   }
 }
 

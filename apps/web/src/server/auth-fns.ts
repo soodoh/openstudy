@@ -1,5 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getRequestHeaders, setResponseStatus } from "@tanstack/react-start/server";
+import {
+  appendResponseHeader,
+  getRequestHeaders,
+  setResponseHeader,
+  setResponseStatus,
+} from "@tanstack/react-start/server";
 import {
   type ActiveSessionInfo,
   type AdminInvitationSummary,
@@ -34,6 +39,9 @@ export const getServerAuthState = createServerFn({ method: "GET" }).handler(
       Promise.resolve(runtime.getAuthMetadata()),
       runtime.getActiveSession(headers),
     ]);
+    const offlineGrantUpdate = runtime.getOfflineGrantCookieUpdate(headers, session?.user.id);
+    if (offlineGrantUpdate) appendResponseHeader("set-cookie", offlineGrantUpdate);
+    setResponseHeader("cache-control", "no-store");
     return { metadata, session };
   },
 );

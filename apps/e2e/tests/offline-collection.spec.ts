@@ -55,6 +55,21 @@ async function addNote(api: APIRequestContext, title: string) {
   return { deckId, cardId, noteId: result.note.noteId };
 }
 
+async function inviteLearner(api: APIRequestContext, email: string) {
+  const response = await post(api, "/api/admin/invitations", { email });
+  expect(response.status()).toBe(201);
+  const {
+    invitation: { token },
+  } = (await response.json()) as { invitation: { token: string } };
+  const invitee = await browser.newContext({ ignoreHTTPSErrors: true });
+  const redeemed = await post(invitee.request, `/api/invitations/${token}`, {
+    name: "Offline Learner",
+    password,
+  });
+  expect(redeemed.ok()).toBe(true);
+  await invitee.close();
+}
+
 async function downloadCollection(page: Page) {
   await page.getByRole("button", { name: "Download Collection" }).click();
   await expect(page.getByRole("status")).toHaveText("Ready offline");
@@ -135,6 +150,8 @@ test("a trusted browser can cold-open Decks and search its Notes without Deck pr
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   await signIn(context.request);
   const { deckId } = await addNote(context.request, "Cold Reload Deck");
+  // An online session from before offline browsing shipped can still opt in.
+  await context.clearCookies({ name: "__Host-openstudy-offline-user" });
   const page = await context.newPage();
   const online = await page.goto(`${server.origin}/app/sync`);
   expect(online?.headers()["cache-control"]).toBe("no-store");
@@ -226,23 +243,18 @@ test("a User switch cannot reopen the old replica, even after switching back", a
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const adminId = await signIn(context.request);
   await addNote(context.request, "Admin-only Deck");
-  const invitation = await post(context.request, "/api/admin/invitations", { email: learnerEmail });
-  expect(invitation.status()).toBe(201);
-  const {
-    invitation: { token },
-  } = (await invitation.json()) as { invitation: { token: string } };
-  const invitee = await browser.newContext({ ignoreHTTPSErrors: true });
-  const redeemed = await post(invitee.request, `/api/invitations/${token}`, {
-    name: "Offline Learner",
-    password,
-  });
-  expect(redeemed.ok()).toBe(true);
-  await invitee.close();
+  await inviteLearner(context.request, learnerEmail);
 
   const page = await context.newPage();
   await page.goto(`${server.origin}/app/sync`);
   await downloadCollection(page);
+  await context.setOffline(true);
+  const open = await context.newPage();
+  await open.goto(`${server.origin}/app`);
+  await expect(open.getByRole("link", { name: "Admin-only Deck" })).toBeVisible();
+  await context.setOffline(false);
   const learnerId = await signIn(context.request, learnerEmail);
+  await expect(open.getByRole("heading", { name: "Collection unavailable offline" })).toBeVisible();
   expect(learnerId).not.toBe(adminId);
   const response = await context.request.get(`${server.origin}${snapshotPath}?userId=${adminId}`);
   expect(response.ok()).toBe(true);
@@ -262,6 +274,58 @@ test("a User switch cannot reopen the old replica, even after switching back", a
   await expect(
     second.getByRole("heading", { name: "Collection unavailable offline" }),
   ).toBeVisible();
+  await context.close();
+});
+
+test("ordinary session expiry keeps the replica, but confirmed revocation locks it", async () => {
+  const admin = await browser.newContext({ ignoreHTTPSErrors: true });
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  const retryContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  const email = "offline-revokable@openstudy.test";
+  await signIn(admin.request);
+  await inviteLearner(admin.request, email);
+  const userId = await signIn(context.request, email);
+  await addNote(context.request, "Revocable Deck");
+  const page = await context.newPage();
+  await page.goto(`${server.origin}/app/sync`);
+  await downloadCollection(page);
+
+  // Lose the online session without taking an explicit sign-out action.
+  await context.clearCookies({ name: /better-auth.*session/ });
+  await page.goto(`${server.origin}/app`);
+  await expect(page).toHaveURL(`${server.origin}/sign-in`);
+  await context.setOffline(true);
+  await page.goto(`${server.origin}/app`);
+  await expect(page.getByRole("link", { name: "Revocable Deck" })).toBeVisible();
+  await context.setOffline(false);
+  await signIn(retryContext.request, email);
+  const retryPage = await retryContext.newPage();
+  await retryPage.goto(`${server.origin}/app/sync`);
+  await downloadCollection(retryPage);
+
+  const disabled = await admin.request.patch(`${server.origin}/api/admin/users/${userId}/status`, {
+    data: { disabled: true },
+    headers: { origin: server.origin },
+  });
+  expect(disabled.ok()).toBe(true);
+  await page.goto(`${server.origin}/app`);
+  await expect(page).toHaveURL(`${server.origin}/sign-in`);
+  await context.setOffline(true);
+  await page.goto(`${server.origin}/app`);
+  await expect(page.getByRole("heading", { name: "Collection unavailable offline" })).toBeVisible();
+
+  const failedSignIn = await post(retryContext.request, "/api/auth/sign-in/email", {
+    email,
+    password,
+  });
+  expect(failedSignIn.status()).toBe(403);
+  await retryContext.setOffline(true);
+  await retryPage.goto(`${server.origin}/app`);
+  await expect(
+    retryPage.getByRole("heading", { name: "Collection unavailable offline" }),
+  ).toBeVisible();
+  await retryContext.close();
+  await admin.close();
   await context.close();
 });
 
