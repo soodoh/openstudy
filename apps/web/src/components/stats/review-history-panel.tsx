@@ -6,6 +6,7 @@ const seriesStyles = {
   learn: { label: "Learn", color: "bg-sky-600 dark:bg-sky-400" },
   young: { label: "Young", color: "bg-emerald-600 dark:bg-emerald-400" },
   mature: { label: "Mature", color: "bg-indigo-600 dark:bg-indigo-400" },
+  unknown: { label: "Unknown interval", color: "bg-slate-500 dark:bg-slate-400" },
   relearn: { label: "Relearn", color: "bg-orange-500 dark:bg-orange-400" },
   cram: { label: "Cram", color: "bg-fuchsia-600 dark:bg-fuchsia-400" },
 } as const satisfies Record<ReviewHistorySeries, { label: string; color: string }>;

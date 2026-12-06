@@ -14,6 +14,7 @@ import {
   mapAnkiReviewHistory,
   primaryAnkiId,
   type resolveAnkiScheduleClock,
+  type StagedAnkiArchive,
 } from "@openstudy/anki-interop";
 import type { Card, SchedulingState } from "@openstudy/domain";
 import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
@@ -32,6 +33,7 @@ interface ReviewSource {
 export interface PlannedAnkiReview {
   readonly id: string;
   readonly cardId: string | null;
+  readonly detachedImportCardKey?: string;
   readonly review: AnkiImportedReview;
   readonly identityKey: string | null;
   readonly eventKey: string;
@@ -216,7 +218,7 @@ function loadReviewBaseline(connection: OpenStudyDatabase, collectionId: string,
 export function createAnkiReviewPlanner(
   connection: OpenStudyDatabase,
   collectionId: string,
-  archive: AnkiDecodedArchive,
+  { decoded: archive, databaseSha256 }: StagedAnkiArchive,
   context: AnkiScheduleContext,
   clock: ReturnType<typeof resolveAnkiScheduleClock>,
   retainDetached: boolean,
@@ -303,7 +305,11 @@ export function createAnkiReviewPlanner(
     });
   }
 
-  function append(cardId: string | null, entries: ReturnType<typeof inspect>) {
+  function append(
+    cardId: string | null,
+    entries: ReturnType<typeof inspect>,
+    detachedImportCardKey?: string,
+  ) {
     for (const { candidate, duplicate, exported, conflict } of entries) {
       const id = String(candidate.review.reviewedAt);
       if (conflict)
@@ -312,7 +318,7 @@ export function createAnkiReviewPlanner(
         if (exported) reviewAliases.push(exported);
         report.add("preserve", "Review", "Source Review already retained", id);
       } else {
-        planned.push({ ...candidate, id: randomUUID(), cardId });
+        planned.push({ ...candidate, id: randomUUID(), cardId, detachedImportCardKey });
         report.add(
           "create",
           "Review",
@@ -396,7 +402,8 @@ export function createAnkiReviewPlanner(
       for (const [cardId, history] of byCard) {
         if (handled.has(cardId)) continue;
         if (!sourceCardIds.has(cardId) && retainDetached) {
-          append(null, inspect({ cardKey: null, history }));
+          // A missing source Card has no verified identity beyond this database snapshot.
+          append(null, inspect({ cardKey: null, history }), `${databaseSha256}:${cardId}`);
           continue;
         }
         const reason = sourceCardIds.has(cardId)
@@ -423,10 +430,19 @@ export function persistAnkiReviews(
       .onConflictDoNothing()
       .run();
   }
-  for (const { id, cardId, review, identityKey, eventKey, eventHash, eventEvidence } of planned) {
+  for (const {
+    id,
+    cardId,
+    detachedImportCardKey,
+    review,
+    identityKey,
+    eventKey,
+    eventHash,
+    eventEvidence,
+  } of planned) {
     connection.db
       .insert(reviews)
-      .values({ ...review, id, collectionId, cardId })
+      .values({ ...review, id, collectionId, cardId, detachedImportCardKey })
       .run();
     const source = { collectionId, reviewId: id, eventHash };
     if (identityKey !== null)

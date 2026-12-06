@@ -65,7 +65,7 @@ test("Answer Buttons groups Learn and Relearn and splits by the interval before 
 
 const noRatings = { 1: 0, 2: 0, 3: 0, 4: 0 };
 
-test("Answer Buttons excludes Cram, manual, rescheduled, undone, and unrated Reviews", () => {
+test("Answer Buttons excludes unrated or ineligible events and review-kind grades with unknown intervals", () => {
   using database = openStatsTestDatabase();
   const { connection } = database;
   const alice = seedStatsTestCollection(connection);

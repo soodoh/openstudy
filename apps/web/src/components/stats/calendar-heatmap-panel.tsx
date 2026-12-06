@@ -1,6 +1,6 @@
 import type { StudyDay } from "@openstudy/domain";
 import { addStudyDays, diffStudyDays, getStudyDayWeekday } from "@openstudy/scheduler";
-import { type KeyboardEvent, useMemo, useState } from "react";
+import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
 import type { CalendarHeatmap } from "../../server/runtime-registry";
 
 const weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
@@ -20,6 +20,16 @@ const arrowOffsets: Readonly<Record<string, number>> = {
   ArrowRight: 7,
 };
 
+function formatDayActivity({
+  reviewCount,
+  durationMs,
+}: {
+  reviewCount: number;
+  durationMs: number;
+}) {
+  return `${number.format(reviewCount)} ${reviewCount === 1 ? "Review" : "Reviews"} · ${number.format(durationMs / 1_000)} s`;
+}
+
 function HeatmapDays({ heatmap }: { readonly heatmap: CalendarHeatmap }) {
   const days = useMemo(() => {
     const activeDays = new Map(heatmap.activeDays.map((day) => [day.studyDay, day]));
@@ -36,8 +46,24 @@ function HeatmapDays({ heatmap }: { readonly heatmap: CalendarHeatmap }) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const selected = days[selectedIndex] ?? days[0];
   const rowOffset = weekdays.indexOf(getStudyDayWeekday(heatmap.firstDay));
+  const frameRef = useRef<HTMLDivElement>(null);
+  const tooltipId = useId();
+  const [tooltip, setTooltip] = useState<{ index: number; x: number; y: number }>();
+  const tooltipDay = tooltip && days[tooltip.index];
+
+  function showTooltip(button: HTMLButtonElement, index: number) {
+    const frame = frameRef.current?.getBoundingClientRect();
+    if (!frame) return;
+    const cell = button.getBoundingClientRect();
+    setTooltip({ index, x: cell.left + cell.width / 2 - frame.left, y: cell.bottom - frame.top });
+  }
+
+  function hideTooltip(index: number) {
+    setTooltip((current) => (current?.index === index ? undefined : current));
+  }
 
   function moveFocus(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.key === "Escape") hideTooltip(index);
     const offset = arrowOffsets[event.key];
     if (offset === undefined) return;
     event.preventDefault();
@@ -47,66 +73,88 @@ function HeatmapDays({ heatmap }: { readonly heatmap: CalendarHeatmap }) {
 
   return (
     <>
-      <div className="max-w-full overflow-x-auto pb-2">
-        <div className="grid w-max grid-cols-[auto_auto] gap-2 text-xs text-muted-foreground">
-          <div
-            aria-hidden="true"
-            className="col-start-2 row-start-1 grid auto-cols-[1rem] grid-flow-col gap-1"
-          >
-            {days.map(({ studyDay }, index) =>
-              studyDay.endsWith("-01") ? (
-                <span
+      <div ref={frameRef} className="relative">
+        <div className="max-w-full overflow-x-auto pb-2" onScroll={() => setTooltip(undefined)}>
+          <div className="grid w-max grid-cols-[auto_auto] gap-2 text-xs text-muted-foreground">
+            <div
+              aria-hidden="true"
+              className="col-start-2 row-start-1 grid auto-cols-[1rem] grid-flow-col gap-1"
+            >
+              {days.map(({ studyDay }, index) =>
+                studyDay.endsWith("-01") ? (
+                  <span
+                    key={studyDay}
+                    style={{ gridColumn: Math.floor((index + rowOffset) / 7) + 1 }}
+                  >
+                    {monthName.format(Date.parse(studyDay))}
+                  </span>
+                ) : null,
+              )}
+            </div>
+            <div
+              aria-hidden="true"
+              className="col-start-1 row-start-2 grid grid-rows-[repeat(7,1rem)] gap-1"
+            >
+              <span className="row-start-1">Mon</span>
+              <span className="row-start-3">Wed</span>
+              <span className="row-start-5">Fri</span>
+            </div>
+            <fieldset
+              aria-label="Study Days (use the arrow keys to navigate)"
+              className="col-start-2 row-start-2 grid auto-cols-[1rem] grid-flow-col grid-rows-[repeat(7,1rem)] gap-1"
+            >
+              {days.map(({ studyDay, level }, index) => (
+                <button
                   key={studyDay}
-                  style={{ gridColumn: Math.floor((index + rowOffset) / 7) + 1 }}
-                >
-                  {monthName.format(Date.parse(studyDay))}
-                </span>
-              ) : null,
-            )}
+                  type="button"
+                  aria-label={studyDay}
+                  aria-pressed={index === selectedIndex}
+                  aria-describedby={tooltip?.index === index ? tooltipId : undefined}
+                  tabIndex={index === selectedIndex ? 0 : -1}
+                  className={`size-4 rounded-sm outline-offset-1 aria-pressed:outline aria-pressed:outline-foreground focus-visible:outline-2 ${activityColors[level]}`}
+                  style={{
+                    gridRow: ((index + rowOffset) % 7) + 1,
+                    gridColumn: Math.floor((index + rowOffset) / 7) + 1,
+                  }}
+                  onClick={() => setSelectedIndex(index)}
+                  onFocus={(event) => {
+                    setSelectedIndex(index);
+                    if (event.currentTarget.matches(":focus-visible")) {
+                      showTooltip(event.currentTarget, index);
+                    }
+                  }}
+                  onBlur={() => hideTooltip(index)}
+                  onPointerEnter={(event) => {
+                    if (event.pointerType === "touch") return;
+                    setSelectedIndex(index);
+                    showTooltip(event.currentTarget, index);
+                  }}
+                  onPointerLeave={(event) => {
+                    if (!event.currentTarget.matches(":focus-visible")) hideTooltip(index);
+                  }}
+                  onKeyDown={(event) => moveFocus(event, index)}
+                />
+              ))}
+            </fieldset>
           </div>
-          <div
-            aria-hidden="true"
-            className="col-start-1 row-start-2 grid grid-rows-[repeat(7,1rem)] gap-1"
-          >
-            <span className="row-start-1">Mon</span>
-            <span className="row-start-3">Wed</span>
-            <span className="row-start-5">Fri</span>
-          </div>
-          <fieldset
-            aria-label="Study Days (use the arrow keys to navigate)"
-            className="col-start-2 row-start-2 grid auto-cols-[1rem] grid-flow-col grid-rows-[repeat(7,1rem)] gap-1"
-          >
-            {days.map(({ studyDay, level }, index) => (
-              <button
-                key={studyDay}
-                type="button"
-                aria-label={studyDay}
-                aria-pressed={index === selectedIndex}
-                tabIndex={index === selectedIndex ? 0 : -1}
-                className={`size-4 rounded-sm outline-offset-1 aria-pressed:outline aria-pressed:outline-foreground focus-visible:outline-2 ${activityColors[level]}`}
-                style={{
-                  gridRow: ((index + rowOffset) % 7) + 1,
-                  gridColumn: Math.floor((index + rowOffset) / 7) + 1,
-                }}
-                onClick={() => setSelectedIndex(index)}
-                onFocus={() => setSelectedIndex(index)}
-                onMouseEnter={() => setSelectedIndex(index)}
-                onKeyDown={(event) => moveFocus(event, index)}
-              />
-            ))}
-          </fieldset>
         </div>
+        {tooltip && tooltipDay ? (
+          <div
+            id={tooltipId}
+            role="tooltip"
+            className="pointer-events-none absolute z-10 mt-1 w-48 max-w-full rounded-md border border-border bg-popover px-2 py-1 text-center text-xs text-popover-foreground shadow-sm"
+            style={{ left: `clamp(0px, ${tooltip.x}px - 6rem, 100% - 12rem)`, top: tooltip.y }}
+          >
+            {formatDayActivity(tooltipDay)}
+          </div>
+        ) : null}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm">
         {selected ? (
           <p aria-live="polite">
             <time dateTime={selected.studyDay}>{selected.studyDay}</time>
             {" · "}
-            <span>
-              {number.format(selected.reviewCount)}{" "}
-              {selected.reviewCount === 1 ? "Review" : "Reviews"} ·{" "}
-              {number.format(selected.durationMs / 1_000)} s
-            </span>
+            <span>{formatDayActivity(selected)}</span>
           </p>
         ) : null}
         <div className="flex items-center gap-1 text-xs text-muted-foreground">

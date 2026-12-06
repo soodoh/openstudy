@@ -1220,9 +1220,12 @@ test.each([
   { config: { schedVer: 2, localOffset: 120 }, day: "2026-01-07" },
   { config: { schedVer: 2 }, day: "2026-01-08" },
   { config: { schedVer: 1 }, day: "2026-01-07" },
+  { config: { localOffset: 120, rollover: 6 }, day: "2026-01-07", interdayDueUnknown: true },
+  { config: { rollover: 6 }, day: "2026-01-07", interdayDueUnknown: true },
+  { config: { localOffset: 300 }, day: "2026-01-07", reviewHour: 7 },
 ])(
   "stamps attached and detached Anki Reviews once using source timing with receiving fallback ($config)",
-  async ({ config, day }) => {
+  async ({ config, day, interdayDueUnknown, reviewHour = 5 }) => {
     const database = setup();
     const { collectionId } = ensureUserCollectionSeeded(database, "alice");
     const setClock = (timezone: string, dayRolloverHour: number) => {
@@ -1250,10 +1253,11 @@ test.each([
           Date.UTC(2026, 0, 1, 6) / 1000,
           JSON.stringify(config),
         ]);
+        db.run("UPDATE cards SET type = 2, queue = 2, due = 8, ivl = 10, reps = 1");
         db.run("DELETE FROM revlog");
         db.run(
           "INSERT INTO revlog VALUES (?, 20, 0, 3, 10, 0, 2500, 1200, 0), (?, 100, 0, 3, 4, 2, 2500, 800, 1)",
-          [Date.UTC(2026, 0, 8, 5), Date.UTC(2026, 0, 8, 5, 1)],
+          [Date.UTC(2026, 0, 8, reviewHour), Date.UTC(2026, 0, 8, reviewHour, 1)],
         );
       },
     });
@@ -1279,6 +1283,12 @@ test.each([
     const staged = await importOnce();
     const card = getNoteDetailById(database, collectionId, createdNoteId(staged.report))?.cards[0];
     if (!card) throw new Error("Expected imported Card");
+    // Calendar evidence alone does not establish the source scheduler's interday index.
+    expect(card.scheduling).toMatchObject(
+      interdayDueUnknown
+        ? { state: "new", dueDay: null, dueAt: null }
+        : { state: "review", dueDay: "2026-01-09", dueAt: null },
+    );
     const history = loadCardReviewHistory(database, collectionId, card.id);
     expect(history).toEqual([expect.objectContaining({ studyDay: day })]);
 

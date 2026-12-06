@@ -57,6 +57,7 @@ async function seedReviewHistory(server: ManagedHttpsOpenStudyServer, request: A
     insert into reviews (id, collection_id, card_id, reviewed_at, study_day, kind, rating, duration_ms, scheduled_days_before)
     values ('recent-learn', ?1, ?2, ?3, ?4, 'learn', 3, 2000, null),
            ('recent-young', ?1, ?2, ?3, ?4, 'review', 2, 3500, 20),
+           ('recent-unknown', ?1, ?2, ?3, ?4, 'review', 3, 1500, null),
            ('past-mature', ?1, null, ?3, ?5, 'review', 3, 7000, 21),
            ('past-cram', ?1, null, ?3, ?6, 'cram', 3, 2000, null)
   `)
@@ -110,27 +111,28 @@ test("Review Counts and Time responds to historical windows and Stats scopes (#7
     const history = page.getByRole("region", { name: "Review Counts and Time" });
     const details = history.getByRole("region", { name: "Bucket details" });
     await expect(window).toHaveValue("1m");
-    await expect(history.getByRole("heading", { name: "Review counts: 2" })).toBeVisible();
-    await expect(history.getByRole("heading", { name: "Study time: 5.5 s" })).toBeVisible();
+    await expect(history.getByRole("heading", { name: "Review counts: 3" })).toBeVisible();
+    await expect(history.getByRole("heading", { name: "Study time: 7 s" })).toBeVisible();
     await expect(details).toContainText(today);
     await expect(details.getByRole("row", { name: "Young 1 3.5 s" })).toBeVisible();
+    await expect(details.getByRole("row", { name: "Unknown interval 1 1.5 s" })).toBeVisible();
 
     await window.selectOption("3m");
-    await expect(history.getByRole("heading", { name: "Review counts: 3" })).toBeVisible();
+    await expect(history.getByRole("heading", { name: "Review counts: 4" })).toBeVisible();
     await history.getByRole("button", { name: `${matureDay}: 7 s` }).click();
     await expect(details.getByRole("row", { name: "Mature 1 7 s" })).toBeVisible();
     await expect(details.getByRole("row", { name: "Young 0 0 s" })).toBeVisible();
     await window.selectOption("1y");
-    await expect(history.getByRole("heading", { name: "Study time: 12.5 s" })).toBeVisible();
+    await expect(history.getByRole("heading", { name: "Study time: 14 s" })).toBeVisible();
     await window.selectOption({ label: "All time" });
-    await expect(history.getByRole("heading", { name: "Review counts: 4" })).toBeVisible();
-    await expect(history.getByRole("heading", { name: "Study time: 14.5 s" })).toBeVisible();
+    await expect(history.getByRole("heading", { name: "Review counts: 5" })).toBeVisible();
+    await expect(history.getByRole("heading", { name: "Study time: 16 s" })).toBeVisible();
     await page.getByLabel("Stats scope").selectOption(`deck:${deckId}`);
-    await expect(history.getByRole("heading", { name: "Review counts: 2" })).toBeVisible();
+    await expect(history.getByRole("heading", { name: "Review counts: 3" })).toBeVisible();
     await expect(window).toHaveValue("all");
     await expect(
       page.getByRole("region", { name: "Today Summary" }).getByTestId("stats-total-reviews"),
-    ).toHaveText("2");
+    ).toHaveText("3");
     await page.getByLabel("Stats scope").selectOption("search");
     await page.getByLabel("Search query").fill("tag:no-match");
     await page.getByRole("button", { name: "Apply Search" }).click();

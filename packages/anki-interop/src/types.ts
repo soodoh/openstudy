@@ -375,6 +375,7 @@ export interface AnkiMediaPayloadMetadata {
 
 export interface StagedAnkiArchive {
   readonly decoded: AnkiDecodedArchive;
+  readonly databaseSha256: string;
   readonly stagingDir: string;
   readonly mediaPayloads: ReadonlyMap<string, AnkiMediaPayloadMetadata>;
   readMediaPayload(zipEntryName: string): Uint8Array;

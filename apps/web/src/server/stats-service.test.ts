@@ -54,7 +54,8 @@ test("Stats resolve the active User's Collection and cannot scope to another Use
       data: {
         status: "ready",
         today: { totalCount: 1 },
-        reviewHistory: [{ counts: { young: 1 } }],
+        reviewHistory: [{ counts: { young: 0, unknown: 1 } }],
+        answerButtons: { young: { 2: 0 } },
       },
     });
     expect(

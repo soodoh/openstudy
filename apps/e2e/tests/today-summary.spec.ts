@@ -56,9 +56,11 @@ async function seedReviewHistory(server: ManagedHttpsOpenStudyServer, request: A
   if (!card) throw new Error("Expected generated Cell Card");
   sqlite
     .query(`
-    insert into reviews (id, collection_id, card_id, reviewed_at, study_day, kind, rating, duration_ms, card_state_before)
-    values ('cell-review', ?1, ?2, ?3, ?4, 'learn', 3, 3000, 'new'),
-           ('detached-review', ?1, null, ?3, ?4, 'review', 1, 7000, 'review')
+    insert into reviews (id, collection_id, card_id, reviewed_at, study_day, kind, rating, duration_ms, card_state_before, undone_at)
+    values ('cell-review', ?1, ?2, ?3, ?4, 'learn', 3, 3000, 'new', null),
+           ('detached-review', ?1, null, ?3, ?4, 'review', 1, 7000, 'review', null),
+           ('cram-review', ?1, ?2, ?3, ?4, 'cram', 1, 2000, 'review', null),
+           ('undone-review', ?1, ?2, ?3, ?4, 'learn', 1, 11000, 'new', ?3)
   `)
     .run(overview.collection.id, card.id, Date.now(), overview.studyDay);
 }
@@ -108,12 +110,15 @@ test("Stats shows Today Summary for Collection, Deck, and Search on desktop and 
     const summary = page.getByRole("region", { name: "Today Summary" });
     const scope = page.getByLabel("Stats scope");
     await expect(scope).toHaveValue("collection");
-    await expect(summary.getByTestId("stats-total-reviews")).toHaveText("2");
+    // Three retained study Reviews, 3 + 7 + 2 seconds, and one passing grade out of two scheduled.
+    await expect(summary.getByTestId("stats-total-reviews")).toHaveText("3");
     await expect(summary.getByTestId("stats-scheduled-pass-rate")).toHaveText("50%");
-    await expect(summary.getByText("10 s", { exact: true })).toBeVisible();
+    await expect(summary.getByText("12 s", { exact: true })).toBeVisible();
     await scope.selectOption({ label: "Science" });
-    await expect(summary.getByTestId("stats-total-reviews")).toHaveText("1");
+    // Only the attached Learn and Cram; the undone Learn contributes neither time nor grade.
+    await expect(summary.getByTestId("stats-total-reviews")).toHaveText("2");
     await expect(summary.getByTestId("stats-scheduled-pass-rate")).toHaveText("100%");
+    await expect(summary.getByText("5 s", { exact: true })).toBeVisible();
     desktopGuard.assertClean();
 
     const mobile = await browser.newContext({
@@ -127,7 +132,7 @@ test("Stats shows Today Summary for Collection, Deck, and Search on desktop and 
     const mobileGuard = attachPageErrorGuard(mobilePage);
     await mobilePage.goto(`${server.origin}/app/stats`);
     const mobileSummary = mobilePage.getByRole("region", { name: "Today Summary" });
-    await expect(mobileSummary.getByTestId("stats-total-reviews")).toHaveText("2");
+    await expect(mobileSummary.getByTestId("stats-total-reviews")).toHaveText("3");
     await mobilePage.getByLabel("Stats scope").selectOption({ label: "Search" });
     const query = mobilePage.getByLabel("Search query");
     const apply = mobilePage.getByRole("button", { name: "Apply Search" });
@@ -137,13 +142,13 @@ test("Stats shows Today Summary for Collection, Deck, and Search on desktop and 
     await expect(mobileSummary.getByTestId("stats-scheduled-pass-rate")).toHaveText("—");
     await query.fill("tag:science");
     await apply.click();
-    await expect(mobileSummary.getByTestId("stats-total-reviews")).toHaveText("1");
+    await expect(mobileSummary.getByTestId("stats-total-reviews")).toHaveText("2");
     await query.fill("is:typo");
     await apply.click();
     await expect(mobilePage.getByRole("alert")).toContainText("typo");
     await expect(mobileSummary).toHaveCount(0);
     await mobilePage.getByLabel("Stats scope").selectOption({ label: "Collection" });
-    await expect(mobileSummary.getByTestId("stats-total-reviews")).toHaveText("2");
+    await expect(mobileSummary.getByTestId("stats-total-reviews")).toHaveText("3");
     await expect
       .poll(() => mobilePage.evaluate(() => document.documentElement.scrollWidth))
       .toBe(375);

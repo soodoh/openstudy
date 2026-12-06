@@ -88,7 +88,7 @@ export function planAnkiImport(
   const history = createAnkiReviewPlanner(
     connection,
     collectionId,
-    archive,
+    stagedArchive,
     context,
     scheduleClock,
     options.archiveKind === "colpkg",

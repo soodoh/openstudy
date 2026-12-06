@@ -66,22 +66,38 @@ test("Calendar Heatmap follows the current Study Day and shows past years and da
     const nextYear = heatmap.getByRole("button", { name: "Next year" });
     await expect(yearLabel).toHaveText(String(year));
     await expect(nextYear).toBeDisabled();
-    await heatmap.getByRole("button", { name: overview.studyDay, exact: true }).click();
-    await expect(heatmap.getByText("1 Review · 3 s", { exact: true })).toBeVisible();
+    const today = heatmap.getByRole("button", { name: overview.studyDay, exact: true });
+    await today.tap();
+    const dayDetails = heatmap.locator("[aria-live=polite]");
+    await expect(dayDetails).toContainText("1 Review · 3 s");
 
-    await heatmap.getByRole("button", { name: "Previous year" }).click();
+    await today.hover();
+    const tooltip = heatmap.getByRole("tooltip");
+    await expect(tooltip).toHaveText("1 Review · 3 s");
+    await yearLabel.hover();
+    await expect(tooltip).toBeHidden();
+    const previousYear = heatmap.getByRole("button", { name: "Previous year" });
+    await previousYear.focus();
+    await page.keyboard.press("Tab");
+    await expect(today).toBeFocused();
+    await expect(tooltip).toHaveText("1 Review · 3 s");
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toBeHidden();
+
+    await previousYear.click();
     await expect(yearLabel).toHaveText(String(year - 1));
     const january = heatmap.getByRole("button", { name: `${year - 1}-01-01`, exact: true });
     await january.tap();
-    await expect(heatmap.getByText("0 Reviews · 0 s", { exact: true })).toBeVisible();
+    await expect(dayDetails).toContainText("0 Reviews · 0 s");
     const december = heatmap.getByRole("button", { name: pastDay, exact: true });
-    await december.click();
-    await expect(heatmap.getByText("2 Reviews · 6 s", { exact: true })).toBeVisible();
+    await december.tap();
+    await expect(dayDetails).toContainText("2 Reviews · 6 s");
     await december.press("ArrowUp");
     await expect(
       heatmap.getByRole("button", { name: `${year - 1}-12-30`, exact: true }),
     ).toBeFocused();
-    await expect(heatmap.getByText("0 Reviews · 0 s", { exact: true })).toBeVisible();
+    await expect(dayDetails).toContainText("0 Reviews · 0 s");
+    await expect(tooltip).toHaveText("0 Reviews · 0 s");
     await expect(page.getByTestId("stats-total-reviews")).toHaveText("1");
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 

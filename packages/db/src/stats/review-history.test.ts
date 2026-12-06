@@ -30,8 +30,8 @@ function learnBucket(startDay: string, endDay = startDay, count = 1) {
   return {
     startDay,
     endDay,
-    counts: { learn: count, young: 0, mature: 0, relearn: 0, cram: 0 },
-    durationMs: { learn: 1_000 * count, young: 0, mature: 0, relearn: 0, cram: 0 },
+    counts: { learn: count, young: 0, mature: 0, unknown: 0, relearn: 0, cram: 0 },
+    durationMs: { learn: 1_000 * count, young: 0, mature: 0, unknown: 0, relearn: 0, cram: 0 },
   };
 }
 
@@ -57,19 +57,26 @@ test("Review Counts and Time stacks stored activity within the inclusive 30 Stud
   expect(buckets).toHaveLength(30);
   expect(activeBuckets(buckets)).toEqual([
     learnBucket("2026-06-11"),
-    // Old Review with no interval: keep the activity, but do not assume it was Mature.
+    // Old Review with no interval: keep the activity, without calling it Young or Mature.
     {
       startDay: "2026-07-09",
       endDay: "2026-07-09",
-      counts: { learn: 0, young: 1, mature: 0, relearn: 0, cram: 0 },
-      durationMs: { learn: 0, young: 1_000, mature: 0, relearn: 0, cram: 0 },
+      counts: { learn: 0, young: 0, mature: 0, unknown: 1, relearn: 0, cram: 0 },
+      durationMs: { learn: 0, young: 0, mature: 0, unknown: 1_000, relearn: 0, cram: 0 },
     },
     // The current Cell Card is New; its historical Review intervals were 20 and 21 days.
     {
       startDay: "2026-07-10",
       endDay: "2026-07-10",
-      counts: { learn: 2, young: 1, mature: 1, relearn: 1, cram: 1 },
-      durationMs: { learn: 95_000, young: 10_000, mature: 8_000, relearn: 6_000, cram: 4_000 },
+      counts: { learn: 2, young: 1, mature: 1, unknown: 0, relearn: 1, cram: 1 },
+      durationMs: {
+        learn: 95_000,
+        young: 10_000,
+        mature: 8_000,
+        unknown: 0,
+        relearn: 6_000,
+        cram: 4_000,
+      },
     },
   ]);
 });

@@ -1,8 +1,8 @@
+import { MATURE_INTERVAL_DAYS } from "@openstudy/scheduler";
 import { sql } from "drizzle-orm";
 import { reviews } from "../schema";
 
-// For review-kind activity, an unknown historical interval never implies Mature.
-// Rating metrics must apply their own graded-row eligibility before grouping.
-export const historicalReviewMaturity = sql<"young" | "mature">`
-  case when ${reviews.scheduledDaysBefore} >= 21 then 'mature' else 'young' end
-`;
+export const historicalReviewMaturity = sql<"young" | "mature" | null>`case
+  when ${reviews.scheduledDaysBefore} >= ${MATURE_INTERVAL_DAYS} then 'mature'
+  when ${reviews.scheduledDaysBefore} < ${MATURE_INTERVAL_DAYS} then 'young'
+end`;

@@ -93,7 +93,11 @@ function fixedDay(timestamp: number, minutesWest: number, rolloverHour = 0): Stu
 /** Calendar labels for new Reviews, independent of the due/FSRS clock. */
 export function resolveAnkiReviewStudyDay({ collection, now, receiving }: AnkiScheduleContext) {
   const offset = validOffset(collection.rawConfig.localOffset);
-  if (collection.sourceSchedulerVersion === 2) {
+  const hasCalendarEvidence = collection.rolloverHour !== null || offset !== null;
+  if (
+    collection.sourceSchedulerVersion === 2 ||
+    (!Object.hasOwn(collection.rawConfig, "schedVer") && hasCalendarEvidence)
+  ) {
     const hour = collection.rolloverHour ?? receiving.dayRolloverHour;
     const context = { ...receiving, dayRolloverHour: hour };
     return (timestamp: number) =>

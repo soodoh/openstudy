@@ -29,9 +29,11 @@ export const todayStatsCountersSelect = {
   againCount: sql<number>`count(*) filter (where ${scheduledReviewKind} and ${reviews.rating} = 1)`,
   scheduledCount: sql<number>`count(*) filter (where ${scheduledReviewKind})`,
   scheduledPassCount: sql<number>`count(*) filter (where ${scheduledReviewKind} and ${reviews.rating} in (2, 3, 4))`,
-  // A purged Card keeps its identity; an anonymous detached import cannot be deduplicated by Card.
-  newCardsCount: sql<number>`count(distinct coalesce(${reviews.cardId}, ${reviews.detachedCardId}))
-    filter (where ${scheduledReviewKind} and ${reviews.cardStateBefore} = 'new')`,
+  // Purged Cards retain their OpenStudy ID. Unlinked imports only have snapshot-scoped identity.
+  newCardsCount: sql<number>`count(distinct coalesce(
+      'card:' || coalesce(${reviews.cardId}, ${reviews.detachedCardId}),
+      'anki:' || ${reviews.detachedImportCardKey}
+    )) filter (where ${scheduledReviewKind} and ${reviews.cardStateBefore} = 'new')`,
 };
 
 export function queryTodaySummary(

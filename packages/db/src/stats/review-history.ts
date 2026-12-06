@@ -13,7 +13,7 @@ import { historicalReviewDayBounds, type ResolvedHistoricalStatsWindow } from ".
 import { historicalReviewMaturity } from "./review-maturity";
 import type { ResolvedStatsScope } from "./scope";
 
-export type ReviewHistorySeries = "learn" | "young" | "mature" | "relearn" | "cram";
+export type ReviewHistorySeries = "learn" | "young" | "mature" | "unknown" | "relearn" | "cram";
 
 export interface ReviewHistoryBucket {
   readonly startDay: StudyDay;
@@ -23,7 +23,8 @@ export interface ReviewHistoryBucket {
 }
 
 const reviewSeries = sql<ReviewHistorySeries>`
-  case when ${reviews.kind} = 'review' then ${historicalReviewMaturity} else ${reviews.kind} end
+  case when ${reviews.kind} = 'review' then coalesce(${historicalReviewMaturity}, 'unknown')
+  else ${reviews.kind} end
 `;
 
 const daysSinceMonday = { mon: 0, tue: 1, wed: 2, thu: 3, fri: 4, sat: 5, sun: 6 };
@@ -86,8 +87,8 @@ export function queryReviewHistory(
     buckets.set(day, {
       startDay: compareStudyDays(day, startDay) < 0 ? startDay : day,
       endDay: compareStudyDays(bucketEnd, endDay) > 0 ? endDay : bucketEnd,
-      counts: { learn: 0, young: 0, mature: 0, relearn: 0, cram: 0 },
-      durationMs: { learn: 0, young: 0, mature: 0, relearn: 0, cram: 0 },
+      counts: { learn: 0, young: 0, mature: 0, unknown: 0, relearn: 0, cram: 0 },
+      durationMs: { learn: 0, young: 0, mature: 0, unknown: 0, relearn: 0, cram: 0 },
     });
   }
   for (const row of rows) {
