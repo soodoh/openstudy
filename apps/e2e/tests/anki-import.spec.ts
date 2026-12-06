@@ -6,26 +6,29 @@ import {
   createTestWavBytes,
   createTestWebmVideoBytes,
 } from "@openstudy/config/test-media-fixtures";
-import { expect, test } from "@playwright/test";
+import { test as base, expect } from "@playwright/test";
 import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
 
+const test = base.extend<{ server: ManagedHttpsOpenStudyServer }>({
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright requires fixture parameter destructuring even with no dependencies.
+  server: async ({}, use) => {
+    const server = await startHttpsOpenStudyServer({ mode: "local" });
+    try {
+      await use(server);
+    } finally {
+      await server.stop();
+    }
+  },
+});
+
 test.describe("Anki Import (#61, #62, #63, #64, #66)", () => {
-  let server: ManagedHttpsOpenStudyServer;
-
-  test.beforeAll(async () => {
-    server = await startHttpsOpenStudyServer({ mode: "local" });
-  });
-
-  test.afterAll(async () => {
-    await server?.stop();
-  });
-
   test("plays imported private media, cancels a repeat, and reports Deck settings findings", async ({
     browser,
+    server,
   }) => {
     const password = "e2e-anki-import-password-001";
     const account = Bun.spawnSync(
@@ -238,6 +241,7 @@ test.describe("Anki Import (#61, #62, #63, #64, #66)", () => {
 
   test("reviews migrated scheduling and explicitly accepts a safe continuation", async ({
     browser,
+    server,
   }) => {
     const password = "e2e-anki-scheduling-password-001";
     const account = Bun.spawnSync(
@@ -318,6 +322,7 @@ test.describe("Anki Import (#61, #62, #63, #64, #66)", () => {
 
   test("requires separate confirmation to replace a Collection from a .colpkg", async ({
     browser,
+    server,
   }) => {
     const password = "e2e-anki-replace-password-001";
     const email = "replace@openstudy.test";
