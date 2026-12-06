@@ -106,7 +106,9 @@ export function SignOutScreen() {
   const session = useOfflineSession(identity, { resume: false });
   const captured = useRef<OfflineBrowserIdentity>(undefined);
   const [pending, setPending] = useState<readonly OfflinePendingChange[]>();
-  const [confirmed, setConfirmed] = useState(false);
+  const [reviewedOperationIds, setReviewedOperationIds] = useState<ReadonlySet<string> | null>(
+    null,
+  );
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [discarded, setDiscarded] = useState(false);
@@ -158,6 +160,10 @@ export function SignOutScreen() {
 
   const changedUser = captured.current && captured.current.grant !== identity?.grant;
   const hasWork = !changedUser && (pending?.length ?? 0) > 0;
+  const discardConfirmed =
+    reviewedOperationIds !== null &&
+    pending?.length === reviewedOperationIds.size &&
+    pending.every(({ edit }) => reviewedOperationIds.has(edit.operationId));
   const syncUnavailable = !online
     ? "Reconnect to sync your Pending Changes before signing out."
     : session === "expired"
@@ -168,10 +174,10 @@ export function SignOutScreen() {
           ? "Checking whether the Instance is reachable…"
           : null;
 
-  async function submit(mode: "sync" | "discard") {
+  async function submit(mode: Exclude<SignOutMode, "clean">) {
     const owner = captured.current;
     const grant = owner?.grant;
-    if (!grant || changedUser || (mode === "discard" && !confirmed)) return;
+    if (!grant || changedUser || (mode !== "sync" && !discardConfirmed)) return;
     if (readOfflineIdentity().grant !== grant) return;
     setBusy(true);
     setError(undefined);
@@ -181,15 +187,11 @@ export function SignOutScreen() {
           "Sync did not finish. Sign-out was cancelled and unverified changes remain on this device.",
         );
       }
-      const outcome = await finishSignOut(
-        grant,
-        mode === "sync"
-          ? mode
-          : { reviewedOperationIds: new Set(pending?.map(({ edit }) => edit.operationId)) },
-      );
-      if (mode === "discard" && outcome === "local") setDiscarded(true);
+      const outcome = await finishSignOut(grant, mode);
+      if (mode !== "sync" && outcome === "local") setDiscarded(true);
     } catch (failure) {
-      if (mode === "discard") setConfirmed(false);
+      // A sync or discard failure can refresh this list; never transfer approval.
+      setReviewedOperationIds(null);
       const changes = await pendingForIdentity(owner).catch(() => undefined);
       if (changes?.length) setPending(changes);
       setError(failure instanceof Error ? failure.message : "Could not complete sign-out.");
@@ -233,16 +235,22 @@ export function SignOutScreen() {
             <input
               type="checkbox"
               disabled={busy}
-              checked={confirmed}
-              onChange={(event) => setConfirmed(event.target.checked)}
+              checked={discardConfirmed}
+              onChange={(event) =>
+                setReviewedOperationIds(
+                  event.target.checked
+                    ? new Set(pending?.map(({ edit }) => edit.operationId))
+                    : null,
+                )
+              }
             />
             I understand this will permanently discard unverified work on this device.
           </label>
           <Button
             type="button"
             variant="destructive"
-            disabled={busy || !confirmed}
-            onClick={() => void submit("discard")}
+            disabled={busy || !discardConfirmed}
+            onClick={() => reviewedOperationIds && void submit({ reviewedOperationIds })}
           >
             Discard Pending Changes &amp; sign out
           </Button>

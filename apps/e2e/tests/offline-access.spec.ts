@@ -160,6 +160,46 @@ test("expiry pauses uploads, not local edits, and signing in as the same User re
   );
 });
 
+test("reauthentication retries after an older upload finishes and recovers from a transient failure", async ({
+  page,
+  context,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  await signInOfflineUser(context.request, origin, offlineAdmin);
+  const { deckId } = await addOfflineNote(context.request, origin, "Interrupted Upload Deck");
+  await page.goto(`${origin}/app/sync`);
+  await downloadOfflineCollection(page);
+  await queueEdit(page, origin, deckId, "Retry after reauthentication");
+  await using oldUpload = await holdNextOfflineRequest(
+    page,
+    syncPath,
+    (request) => request.method() === "POST",
+  );
+  await context.setOffline(false);
+  await oldUpload.request;
+
+  await context.clearCookies({ name: /better-auth.*session/ });
+  const expired = page.getByRole("status").filter({ hasText: "Your session expired" });
+  await expect(expired).toBeVisible();
+  await signInOfflineUser(context.request, origin, offlineAdmin);
+  await expect(expired).toHaveCount(0);
+  // Let a subsequent active-session probe finish before releasing the older upload.
+  // This makes rejoining that pass distinguishable from queuing a fresh one.
+  await page.waitForResponse(
+    (response) => response.url() === `${origin}${sessionPath}` && response.ok(),
+  );
+  let interruptedRetry = false;
+  await page.route(`**${syncPath}`, (route) => {
+    if (interruptedRetry || route.request().method() !== "POST") return route.fallback();
+    interruptedRetry = true;
+    return route.fulfill({ status: 503 });
+  });
+  oldUpload.fail(503);
+  await expect(page.getByText(/1 verified on Instance/)).toBeVisible({ timeout: 13_000 });
+  expect(interruptedRetry).toBe(true);
+});
+
 test("sync-first sign-out stays in preflight after failure and exits only after verification", async ({
   page,
   context,
@@ -173,7 +213,13 @@ test("sync-first sign-out stays in preflight after failure and exits only after 
   await queueEdit(page, origin, deckId, "Verify before sign-out");
   await page.getByRole("link", { name: "Sign out", exact: true }).click();
   const sync = page.getByRole("button", { name: "Sync Pending Changes & sign out" });
+  const confirmation = page.getByRole("checkbox", { name: /permanently discard/ });
   await expect(sync).toBeDisabled();
+  await confirmation.check();
+  const anotherTab = await context.newPage();
+  await queueEdit(anotherTab, origin, deckId, "New work after the discard checkbox was checked");
+  await expect(anotherTab.getByText(/2 not yet verified/)).toBeVisible();
+  await anotherTab.close();
   await context.setOffline(false);
   await using failed = await holdNextOfflineRequest(
     page,
@@ -185,6 +231,11 @@ test("sync-first sign-out stays in preflight after failure and exits only after 
   failed.fail(503);
   await expect(page.getByRole("alert")).toContainText("Sync did not finish");
   await expect(page.getByText(/Verify before sign-out/)).toBeVisible();
+  await expect(page.getByText(/New work after the discard checkbox was checked/)).toBeVisible();
+  await expect(confirmation).not.toBeChecked();
+  await expect(
+    page.getByRole("button", { name: "Discard Pending Changes & sign out" }),
+  ).toBeDisabled();
   expect((await context.request.get(`${origin}${sessionPath}`)).ok()).toBe(true);
   const before = await (await context.request.get(`${origin}${snapshotPath}`)).json();
   expect(before.notes.find((note: { id: string }) => note.id === noteId).fields.Back).toBe(
@@ -197,7 +248,7 @@ test("sync-first sign-out stays in preflight after failure and exits only after 
   await signInOfflineUser(context.request, origin, offlineAdmin);
   const after = await (await context.request.get(`${origin}${snapshotPath}`)).json();
   expect(after.notes.find((note: { id: string }) => note.id === noteId).fields.Back).toBe(
-    "Verify before sign-out",
+    "New work after the discard checkbox was checked",
   );
   await context.setOffline(true);
   await page.goto(`${origin}/app`);

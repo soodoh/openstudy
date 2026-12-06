@@ -11,6 +11,9 @@ import { checkOfflineSession, type OfflineSessionStatus } from "./session";
 
 export const OfflineSessionContext = createContext<OfflineSessionStatus | undefined>(undefined);
 
+const probeInterval = 4_000;
+const maxSyncRetryDelay = 30_000;
+
 export function useOfflineIdentity() {
   const [identity, setIdentity] = useState<ReturnType<typeof readOfflineIdentity>>();
   useEffect(() => {
@@ -81,6 +84,16 @@ export function useOfflineSession(
     let active = true;
     let checking = false;
     let previous: OfflineSessionStatus | undefined;
+    let attempt = 0;
+    let retryAt = Infinity;
+    let retryDelay = probeInterval;
+
+    function pauseSync() {
+      ++attempt;
+      retryAt = Infinity;
+      retryDelay = probeInterval;
+    }
+
     async function poll() {
       if (checking || !grant || !userId) return;
       checking = true;
@@ -90,25 +103,41 @@ export function useOfflineSession(
         setResult({ grant, status });
         const prior = previous;
         previous = status;
-        if (resume && status === "active" && prior !== "active") {
-          await recoverOfflineCollection(owner).catch(() => false);
-          const replica = await readOfflineReplica(userId).catch(() => null);
-          if (
-            active &&
-            replica?.grant === grant &&
-            (prior !== undefined || replica.sync.pending.length)
-          ) {
-            void syncOfflineCollection(userId);
-          }
+        if (!resume) return;
+        if (status !== "active") {
+          pauseSync();
+          return;
         }
+        const resumed = prior !== "active";
+        if (!resumed && Date.now() < retryAt) return;
+        retryAt = Infinity;
+        if (resumed) await recoverOfflineCollection(owner).catch(() => false);
+        const replica = await readOfflineReplica(userId).catch(() => null);
+        if (!active || previous !== "active" || replica?.grant !== grant) return;
+        const hasWork = replica.sync.pending.length > 0;
+        if (!hasWork && !(resumed && prior !== undefined)) return;
+        const currentAttempt = ++attempt;
+        // A pass started before expiry or disconnect can still be failing. Resume
+        // behind it, rather than treating its outcome as the recovery attempt.
+        void syncOfflineCollection(userId, { afterCurrent: resumed && prior !== undefined }).then(
+          (finished) => {
+            if (!active || currentAttempt !== attempt) return;
+            if (finished) retryDelay = probeInterval;
+            else if (hasWork) {
+              retryAt = Date.now() + retryDelay;
+              retryDelay = Math.min(retryDelay * 2, maxSyncRetryDelay);
+            }
+          },
+        );
       } finally {
         checking = false;
       }
     }
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void poll();
-    }, 4_000);
+    }, probeInterval);
     function disconnected() {
+      pauseSync();
       previous = "unreachable";
       if (grant) setResult({ grant, status: "unreachable" });
     }
