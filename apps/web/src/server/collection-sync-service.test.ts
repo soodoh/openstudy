@@ -2,19 +2,31 @@ import { afterEach, expect, test } from "bun:test";
 import {
   ensureUserCollectionSeeded,
   executeCollectionCommand,
+  loadCardReviewHistory,
   migrateDatabase,
   openDatabase,
   user,
 } from "@openstudy/db";
 import {
   type CollectionCursor,
+  type CollectionSnapshot,
+  DOMAIN_COMMAND_SCHEMA_VERSION,
+  type DomainCommand,
   offlineCommandEnvelope,
   type PendingNoteAuthoring,
   type PendingNoteChange,
+  type PendingRating,
 } from "@openstudy/domain";
+import {
+  buildScheduleContextForCard,
+  diffStudyDays,
+  offlineCardPrecondition,
+  offlineStudyRules,
+} from "@openstudy/scheduler";
 import { createCollectionNote, updateCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-snapshot-service";
-import { applyUserOfflineNoteEdit, getUserCollectionChanges } from "./collection-sync-service";
+import { applyUserOfflineChange, getUserCollectionChanges } from "./collection-sync-service";
+import { rateStudyCard, revealStudyCard } from "./study-service";
 import { createTempDirTracker } from "./test-helpers";
 
 const origin = "https://openstudy.test";
@@ -51,7 +63,10 @@ async function setup() {
       updatedAt: new Date(),
     })
     .run();
-  const { defaultDeckId } = ensureUserCollectionSeeded(db, "learner");
+  const { defaultDeckId, defaultPresetId } = ensureUserCollectionSeeded(db, "learner", {
+    timezone: "UTC",
+    dayRolloverHour: 4,
+  });
   const initial = data(getUserCollectionSnapshot(db, "learner", origin));
   const basic = initial.noteTypes.find(({ builtInKind }) => builtInKind === "basic");
   if (!basic) throw new Error("No Basic Note Type");
@@ -67,9 +82,258 @@ async function setup() {
     db,
     dataDir,
     noteId,
+    defaultDeckId,
+    defaultPresetId,
     cursor: data(getUserCollectionSnapshot(db, "learner", origin)).cursor,
   };
 }
+
+const answerTime = Date.UTC(2050, 0, 2, 3, 50);
+const answerDay = "2050-01-01";
+const afterRollover = Date.UTC(2050, 0, 2, 4, 1);
+
+function offlineRating(
+  snapshot: CollectionSnapshot,
+  cardId: string,
+  rating: 1 | 4 = 1,
+): PendingRating {
+  const card = snapshot.cards.find(({ id }) => id === cardId);
+  const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
+  if (!card || !syncEpoch) throw new Error("Offline Card checkpoint missing");
+  const source = { ...snapshot, presets: snapshot.deckPresets, studyDay: answerDay };
+  const context = buildScheduleContextForCard(source, card, answerTime);
+  return {
+    version: 4,
+    operationId: `answer-${cardId}`,
+    collectionId,
+    baseRevision,
+    syncEpoch,
+    command: {
+      type: "review.offline_rate",
+      payload: {
+        id: `review-${cardId}`,
+        cardId,
+        targetDeckId: card.deckId,
+        reviewedAt: answerTime,
+        studyDay: answerDay,
+        rating,
+        durationMs: 900,
+        studyEarly: false,
+        before: offlineCardPrecondition(card),
+        rules: offlineStudyRules(source, card, card.deckId, context),
+        buriedSiblingIds: [],
+        dependsOn: [],
+      },
+    },
+  };
+}
+
+function writeCommand(
+  db: Awaited<ReturnType<typeof setup>>["db"],
+  collectionId: string,
+  command: DomainCommand,
+) {
+  const result = executeCollectionCommand(
+    db,
+    {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      collectionId,
+      operationId: crypto.randomUUID(),
+      command,
+    },
+    { actorUserId: "learner", now: answerTime - 1_000 },
+  );
+  if (!result.ok) throw new Error(result.message);
+}
+
+test("replays a pre-rollover answer exactly once on its original Study Day", async () => {
+  const { db, noteId } = await setup();
+  const before = data(getUserCollectionSnapshot(db, "learner", origin));
+  const card = before.cards.find((card) => card.noteId === noteId);
+  if (!card) throw new Error("No Card");
+  const edit = offlineRating(before, card.id);
+  const first = applyUserOfflineChange(db, "learner", edit, afterRollover);
+  const retry = applyUserOfflineChange(db, "learner", edit, afterRollover + 86_400_000);
+  expect(first).toMatchObject({
+    ok: true,
+    receipt: { replayed: false, reviewDue: { dueAt: answerTime + 60_000, dueDay: null } },
+  });
+  if (!first.ok) throw new Error(first.error);
+  expect(retry).toMatchObject({ ok: true, receipt: { ...first.receipt, replayed: true } });
+  expect(loadCardReviewHistory(db, before.collection.id, card.id)).toMatchObject([
+    { id: edit.command.payload.id, reviewedAt: answerTime, studyDay: "2050-01-01", rating: 1 },
+  ]);
+  expect(data(getUserCollectionChanges(db, "learner", before.cursor))).toMatchObject({
+    kind: "changes",
+    cards: {
+      upserts: [
+        { id: card.id, scheduling: { state: "learning", reps: 1, dueAt: answerTime + 60_000 } },
+      ],
+    },
+  });
+});
+
+test("accepted offline queues can together exceed a daily cap and use the Instance's Easy Days load", async () => {
+  const { db, noteId, defaultDeckId, defaultPresetId, cursor } = await setup();
+  const snapshot = () => data(getUserCollectionSnapshot(db, "learner", origin));
+  const preset = snapshot().deckPresets.find(({ id }) => id === defaultPresetId);
+  const card = snapshot().cards.find((card) => card.noteId === noteId);
+  if (!preset || !card) throw new Error("Missing study fixture");
+  writeCommand(db, cursor.collectionId, {
+    type: "deck_preset.update",
+    payload: { id: preset.id, config: { ...preset.config, newPerDay: 1 } },
+  });
+  const add = async (Front: string) =>
+    data(
+      await createCollectionNote(db, "learner", {
+        deckId: defaultDeckId,
+        noteTypeId: snapshot().notes[0]?.noteTypeId ?? "",
+        fields: { Front, Back: "Answer" },
+        tags: [],
+      }),
+    ).generatedCards[0]?.id;
+  const independent = await add("Introduced on another device");
+  const load = await add("Moves into the same due day");
+  if (!independent || !load) throw new Error("Missing competing Cards");
+  const edit = offlineRating(snapshot(), card.id, 4);
+  const preview = async () =>
+    data(
+      await revealStudyCard(db, "learner", {
+        cardId: card.id,
+        deckId: defaultDeckId,
+        now: answerTime,
+      }),
+    ).ratingPreviews[4].dueDay;
+  const deviceDue = await preview();
+  if (!deviceDue) throw new Error("Easy should graduate to an interday Review");
+  const offset = diffStudyDays(answerDay, deviceDue);
+  writeCommand(db, cursor.collectionId, {
+    type: "card.set_due_date",
+    payload: {
+      cardIds: [load],
+      minOffsetDays: offset,
+      maxOffsetDays: offset,
+      updateInterval: false,
+    },
+  });
+  const remote = await rateStudyCard(db, "learner", {
+    deckId: defaultDeckId,
+    cardId: independent,
+    now: answerTime,
+    durationMs: 90,
+    rating: 1,
+  });
+  expect(remote.ok).toBe(true);
+  const instanceDue = await preview();
+  expect(instanceDue).not.toBe(deviceDue);
+  expect(applyUserOfflineChange(db, "learner", edit, afterRollover)).toMatchObject({
+    ok: true,
+    receipt: { reviewDue: { dueAt: null, dueDay: instanceDue } },
+  });
+  expect(snapshot().cards).toContainEqual(
+    expect.objectContaining({
+      id: card.id,
+      scheduling: expect.objectContaining({ reps: 1, dueDay: instanceDue }),
+    }),
+  );
+});
+
+test("replays cross-Deck sibling burial with the Review and canonical delta", async () => {
+  const { db, defaultDeckId, defaultPresetId, cursor } = await setup();
+  const snapshot = () => data(getUserCollectionSnapshot(db, "learner", origin));
+  const reversed = snapshot().noteTypes.find(({ builtInKind }) => builtInKind === "basic_reversed");
+  if (!reversed) throw new Error("No reversible Note Type");
+  const {
+    generatedCards: [card, sibling],
+  } = data(
+    await createCollectionNote(db, "learner", {
+      deckId: defaultDeckId,
+      noteTypeId: reversed.id,
+      fields: { Front: "One side", Back: "The other side" },
+      tags: [],
+    }),
+  );
+  if (!card || !sibling) throw new Error("No Sibling Cards");
+  writeCommand(db, cursor.collectionId, {
+    type: "deck.create",
+    payload: {
+      id: "other-home",
+      name: "Other Home",
+      parentDeckId: null,
+      presetId: defaultPresetId,
+    },
+  });
+  writeCommand(db, cursor.collectionId, {
+    type: "card.bulk_change_home_deck",
+    payload: { cardIds: [sibling.id], targetDeckId: "other-home" },
+  });
+  const base = snapshot();
+  const edit = offlineRating(base, card.id);
+  expect(applyUserOfflineChange(db, "learner", edit, afterRollover)).toMatchObject({
+    ok: false,
+    code: "OFFLINE_REVIEW_CONFLICT",
+  });
+  expect(snapshot().cursor.revision).toBe(base.cursor.revision);
+  const withBurial = {
+    ...edit,
+    command: {
+      ...edit.command,
+      payload: { ...edit.command.payload, buriedSiblingIds: [sibling.id] },
+    },
+  };
+  expect(applyUserOfflineChange(db, "learner", withBurial, afterRollover)).toMatchObject({
+    ok: true,
+  });
+  expect(data(getUserCollectionChanges(db, "learner", base.cursor))).toMatchObject({
+    kind: "changes",
+    cards: {
+      upserts: expect.arrayContaining([
+        expect.objectContaining({
+          id: sibling.id,
+          deckId: "other-home",
+          scheduling: expect.objectContaining({
+            buriedUntilDay: "2050-01-01",
+            buryKind: "sibling",
+          }),
+        }),
+      ]),
+    },
+  });
+});
+
+test("invalid times and changed effective rules hold the rating without a Review or receipt", async () => {
+  const { db, noteId, defaultPresetId, cursor } = await setup();
+  const before = data(getUserCollectionSnapshot(db, "learner", origin));
+  const card = before.cards.find((card) => card.noteId === noteId);
+  const preset = before.deckPresets.find(({ id }) => id === defaultPresetId);
+  if (!card || !preset) throw new Error("Missing study fixture");
+  const edit = offlineRating(before, card.id);
+  for (const timing of [{ reviewedAt: afterRollover + 86_400_000 }, { studyDay: "2050-01-02" }]) {
+    expect(
+      applyUserOfflineChange(
+        db,
+        "learner",
+        { ...edit, command: { ...edit.command, payload: { ...edit.command.payload, ...timing } } },
+        afterRollover,
+      ),
+    ).toMatchObject({ ok: false, code: "OFFLINE_REVIEW_CONFLICT" });
+  }
+  writeCommand(db, cursor.collectionId, {
+    type: "deck_preset.update",
+    payload: { id: preset.id, config: { ...preset.config, learningStepsMinutes: [2, 12] } },
+  });
+  const held = applyUserOfflineChange(db, "learner", edit, afterRollover);
+  expect(held).toMatchObject({
+    ok: false,
+    code: "OFFLINE_REVIEW_CONFLICT",
+    error: "The effective Deck study rules changed on the Instance.",
+  });
+  expect(loadCardReviewHistory(db, cursor.collectionId, card.id)).toEqual([]);
+  const recovery = data(
+    reseedUserCollection(db, "learner", origin, { ...before.cursor, pending: [edit] }),
+  );
+  expect(recovery.verified).toEqual([]);
+});
 
 function pending(cursor: CollectionCursor, id: string, operationId: string): PendingNoteChange {
   if (!cursor.syncEpoch) throw new Error("No sync history");
@@ -128,7 +392,7 @@ test("a stale Card impact rolls back the entire offline Note edit", async () => 
       },
     },
   };
-  expect(applyUserOfflineNoteEdit(db, "learner", edit)).toMatchObject({
+  expect(applyUserOfflineChange(db, "learner", edit)).toMatchObject({
     ok: false,
     code: "OFFLINE_NOTE_CONFLICT",
   });
@@ -155,7 +419,7 @@ test.each([
 
     const offlineTag = pending(cursor, noteId, "tag-add");
     const applyTag = () =>
-      applyUserOfflineNoteEdit(db, "learner", {
+      applyUserOfflineChange(db, "learner", {
         ...offlineTag,
         command: {
           ...offlineTag.command,
@@ -226,7 +490,7 @@ test.each([
         },
       },
     };
-    expect(applyUserOfflineNoteEdit(db, "learner", convert).ok).toBe(true);
+    expect(applyUserOfflineChange(db, "learner", convert).ok).toBe(true);
     if (tagEdit === "queued") expect(applyTag().ok).toBe(true);
     const after = snapshot();
     expect(after.notes).toMatchObject([{ id: noteId, noteTypeId: target.id, tags }]);
@@ -249,7 +513,7 @@ test("offline commands require the history marker at the Collection command boun
   const executeWithoutMarker = () =>
     executeCollectionCommand(db, envelope, { actorUserId: "learner" });
   expect(executeWithoutMarker()).toMatchObject({ ok: false, code: "STALE_BASE_REVISION" });
-  expect(applyUserOfflineNoteEdit(db, "learner", edit).ok).toBe(true);
+  expect(applyUserOfflineChange(db, "learner", edit).ok).toBe(true);
   expect(executeWithoutMarker()).toMatchObject({ ok: false, code: "STALE_BASE_REVISION" });
 });
 
@@ -257,7 +521,7 @@ test("expired cursors reseed at a fresh checkpoint, verifying retained receipts 
   const { db, noteId, cursor } = await setup();
   const accepted = pending(cursor, noteId, "Accepted edit");
   const queued = pending(cursor, noteId, "Queued edit");
-  const applied = applyUserOfflineNoteEdit(db, "learner", accepted);
+  const applied = applyUserOfflineChange(db, "learner", accepted);
   if (!applied.ok) throw new Error(applied.error);
   for (let number = 1; number <= 500; number++) {
     data(
@@ -305,7 +569,7 @@ test("an Instance restart preserves history, but a restored history rejects the 
   db.sqlite.run("UPDATE instance_sync_history SET marker = 'backup:old' WHERE id = 1");
   const cursor = data(getUserCollectionSnapshot(db, "learner", origin)).cursor;
   const accepted = pending(cursor, noteId, "Before restore");
-  expect(applyUserOfflineNoteEdit(db, "learner", accepted).ok).toBe(true);
+  expect(applyUserOfflineChange(db, "learner", accepted).ok).toBe(true);
   const before = data(getUserCollectionSnapshot(db, "learner", origin)).cursor;
   db.close();
   const reopened = open(dataDir);
@@ -321,7 +585,7 @@ test("an Instance restart preserves history, but a restored history rejects the 
     kind: "reseed-required",
   });
   for (const edit of [accepted, queued]) {
-    expect(applyUserOfflineNoteEdit(reopened, "learner", edit)).toMatchObject({
+    expect(applyUserOfflineChange(reopened, "learner", edit)).toMatchObject({
       ok: false,
       status: 409,
     });

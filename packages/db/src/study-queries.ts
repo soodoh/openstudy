@@ -8,7 +8,9 @@ import type {
   NoteType,
   Review,
   StudyDay,
+  StudyUsageBaseline,
 } from "@openstudy/domain";
+import { summarizeDailyUsageFromReviews } from "@openstudy/scheduler";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { getNoteTypeById } from "./collection-queries";
@@ -59,6 +61,41 @@ export interface CardStudyDetail {
   readonly note: Note;
   readonly noteType: NoteType;
   readonly siblings: readonly Card[];
+}
+
+/** Keep only usage counters in the replica, not the underlying Reviews. Caller pins the read. */
+export function loadStudyUsageBaseline(
+  connection: OpenStudyDatabase,
+  collection: Pick<Collection, "id" | "timezone" | "dayRolloverHour">,
+  now: number,
+): StudyUsageBaseline {
+  const studyDay = computeStudyDay(now, collection.timezone, collection.dayRolloverHour);
+  const rows = connection.db
+    .select({ review: reviews, home: { id: cards.id, deckId: cards.deckId } })
+    .from(reviews)
+    .innerJoin(
+      cards,
+      and(eq(cards.id, reviews.cardId), eq(cards.collectionId, reviews.collectionId)),
+    )
+    .where(
+      and(
+        eq(reviews.collectionId, collection.id),
+        eq(reviews.studyDay, studyDay),
+        isNull(reviews.undoneAt),
+        isNull(cards.trashedAt),
+      ),
+    )
+    .all();
+  return {
+    studyDay,
+    byDeckId: Object.fromEntries(
+      summarizeDailyUsageFromReviews(
+        rows.map(({ review }) => mapReviewRow(review)),
+        new Map(rows.map(({ home }) => [home.id, home])),
+        studyDay,
+      ),
+    ),
+  };
 }
 
 export function loadCollectionStudySnapshot(

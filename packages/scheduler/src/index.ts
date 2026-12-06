@@ -123,4 +123,5 @@ export function isMatureInterval(intervalDays: number): boolean {
   return intervalDays >= MATURE_INTERVAL_DAYS;
 }
 
+export { offlineCardPrecondition, offlineStudyRules } from "./offline-study";
 export { buildScheduleContextForCard, scheduledReviewRecord } from "./regular-study";

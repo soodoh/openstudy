@@ -6,7 +6,7 @@ import {
 import {
   type CollectionReseed,
   type CollectionSnapshot,
-  isSupportedPendingNoteChange,
+  isSupportedPendingChange,
   isValidEntityId,
   MAX_PENDING_CHANGES,
 } from "@openstudy/domain";
@@ -62,7 +62,7 @@ export function reseedUserCollection(
     database,
     { userId, collectionId, instanceOrigin },
     syncEpoch,
-    pending.filter(isSupportedPendingNoteChange),
+    pending.filter(isSupportedPendingChange),
   );
   return data ? { ok: true, data } : { ok: false, status: 404, error: "Collection not found." };
 }

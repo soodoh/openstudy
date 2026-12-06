@@ -140,7 +140,13 @@ function applyOfflineConversion(
 // Conversion maps fields and Cards, but never writes Tags.
 function isIndependentTagChange(change: ReplicaHistoryChange, noteId: string): boolean {
   if (change.commandType === "note.bulk_update_tags") return true;
-  if (change.cardIds.length) return false;
+  // A Review can change Scheduling State and add a Tag, but not Card generation.
+  if (
+    change.cardIds.length &&
+    change.commandType !== "review.record" &&
+    change.commandType !== "review.offline_rate"
+  )
+    return false;
   const edit = change.noteEdits?.find(({ id }) => id === noteId);
   return Boolean(
     edit && !edit.noteTypeChanged && !edit.fields.length && (edit.tagsOnly || edit.tagKeys.length),
@@ -199,9 +205,12 @@ export function applyOfflineNoteAuthoring(
         !(intent.kind === "convert" && isIndependentTagChange(change, id)) &&
         !(
           dependencies.has(change.operationId) &&
-          ["note.offline_author", "note.offline_change", "note.edit_field"].includes(
-            change.commandType,
-          )
+          [
+            "note.offline_author",
+            "note.offline_change",
+            "note.edit_field",
+            "review.offline_rate",
+          ].includes(change.commandType)
         ),
     )
   )

@@ -6,6 +6,8 @@ import { readSyncEpoch } from "./replica-epoch";
 import { mapCardRow, mapNoteRow, parseJsonSafe } from "./row-mappers";
 import { cards, collections, commandReceipts, notes, tags } from "./schema";
 
+import { loadStudyUsageBaseline } from "./study-queries";
+
 interface NoteReplicaEdit {
   readonly id: string;
   readonly fields: readonly string[];
@@ -146,7 +148,13 @@ export function pullCollectionChanges(
   const { collectionId, revision } = from;
   return sqlite.transaction((): CollectionPull | null => {
     const collection = db
-      .select({ revision: collections.revision, updatedAt: collections.updatedAt })
+      .select({
+        id: collections.id,
+        revision: collections.revision,
+        updatedAt: collections.updatedAt,
+        timezone: collections.timezone,
+        dayRolloverHour: collections.dayRolloverHour,
+      })
       .from(collections)
       .where(and(eq(collections.id, collectionId), eq(collections.userId, userId)))
       .get();
@@ -186,6 +194,7 @@ export function pullCollectionChanges(
       from,
       cursor: { ...from, revision: collection.revision },
       updatedAt: collection.updatedAt,
+      studyUsage: loadStudyUsageBaseline(connection, collection, Date.now()),
       notes: replicaRows(
         noteKeys,
         noteRows.map((row) => mapNoteRow(row, tagsByNote.get(row.id) ?? [])),

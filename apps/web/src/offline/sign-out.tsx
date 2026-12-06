@@ -12,7 +12,7 @@ import { signOutReturnPath } from "./navigation";
 import { clearOfflineCollection, notifyReplicaChanged, readOfflineReplica } from "./replica";
 import { syncOfflineCollection, withOfflineSyncLock } from "./replica-sync";
 import { permitsOfflineSync } from "./session";
-import { noteChangeLabel, type OfflinePendingChange } from "./sync-ledger";
+import { type OfflinePendingChange, pendingChangeLabel } from "./sync-ledger";
 import { PendingChangeAttempt } from "./sync-status";
 import { useConnection, useOfflineIdentity, useOfflineSession } from "./use-offline-session";
 
@@ -217,7 +217,7 @@ export function SignOutScreen() {
           <ul className="space-y-2 rounded-md border border-border bg-card p-4">
             {pending?.map((entry) => (
               <li key={entry.id} className="break-words text-sm">
-                <p className="font-semibold">{noteChangeLabel(entry.original ?? entry.edit)}</p>
+                <p className="font-semibold">{pendingChangeLabel(entry.original ?? entry.edit)}</p>
                 <PendingChangeAttempt entry={entry} />
                 {entry.problem ? <p>{entry.problem.message}</p> : null}
               </li>

@@ -24,6 +24,8 @@ import {
   tags,
 } from "./schema";
 
+import { loadStudyUsageBaseline } from "./study-queries";
+
 export function readCollectionSnapshot(
   connection: OpenStudyDatabase,
   scope: {
@@ -54,6 +56,7 @@ export function readCollectionSnapshot(
         syncEpoch: readSyncEpoch(connection, collectionId),
       },
       collection: mapCollectionRow(row),
+      studyUsage: loadStudyUsageBaseline(connection, row, Date.now()),
       decks: db
         .select()
         .from(decks)

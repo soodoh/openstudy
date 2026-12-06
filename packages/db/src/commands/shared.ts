@@ -22,6 +22,9 @@ export interface CommandExecutionContext {
   readonly currentRevision: number;
   readonly importNoteCardsOnly?: boolean;
   /** Omit for commands without exact replica deltas. */
+  readonly recordReviewDue: (
+    due: NonNullable<import("@openstudy/domain").DomainCommandReceipt["reviewDue"]>,
+  ) => void;
   readonly recordReplicaChanges: (changes: ReplicaChangeIds) => void;
 }
 

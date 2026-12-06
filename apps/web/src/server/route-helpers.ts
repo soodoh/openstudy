@@ -56,6 +56,7 @@ export function mapCommandErrorToHttpStatus(code: DomainCommandErrorCode): numbe
     case "ENTITY_NOT_FOUND":
       return 404;
     case "STALE_BASE_REVISION":
+    case "OFFLINE_REVIEW_CONFLICT":
     case "OFFLINE_NOTE_CONFLICT":
     case "OFFLINE_DEPENDENCY_UNVERIFIED":
     case "IDEMPOTENCY_CONFLICT":

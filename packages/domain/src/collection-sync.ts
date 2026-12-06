@@ -1,4 +1,4 @@
-import type { CollectionSnapshot } from "./collection-snapshot";
+import type { CollectionSnapshot, StudyUsageBaseline } from "./collection-snapshot";
 import {
   DOMAIN_COMMAND_SCHEMA_VERSION,
   type DomainCommand,
@@ -8,6 +8,7 @@ import {
 import { canonicalizeTagKey, normalizeTag } from "./hierarchy";
 import type { Card, CardTrashReason, Note, NoteFieldKind, NoteTypeKind, Tag } from "./models";
 import { isNoteFieldValues, isValidEntityId } from "./validation/primitives";
+import { isOfflineRatingPayload } from "./validation/study";
 
 export const MAX_OFFLINE_NOTE_FIELD_LENGTH = 65_536;
 export const MAX_PENDING_CHANGES = 50;
@@ -18,6 +19,7 @@ export type NoteFieldEdit = Extract<DomainCommand, { type: "note.edit_field" }>;
 
 export const OFFLINE_NOTE_CHANGE_VERSION = 2;
 export const OFFLINE_NOTE_AUTHOR_VERSION = 3;
+export const OFFLINE_RATING_VERSION = 4;
 
 export interface AuthoredCard {
   readonly id: string;
@@ -90,6 +92,13 @@ export type SupportedPendingNoteChange =
   | LegacyPendingNoteEdit
   | PendingNoteChange
   | PendingNoteAuthoring;
+
+export interface PendingRating extends PendingChangeCheckpoint {
+  readonly version: typeof OFFLINE_RATING_VERSION;
+  readonly command: Extract<DomainCommand, { type: "review.offline_rate" }>;
+}
+
+export type SupportedPendingChange = SupportedPendingNoteChange | PendingRating;
 
 const offlineEditableFields = {
   rich_text: true,
@@ -345,7 +354,23 @@ export function isSupportedLegacyNoteEdit(value: unknown): value is LegacyPendin
   return isValidNoteFieldEditPayload(command.payload);
 }
 
-export function offlineCommandEnvelope(edit: SupportedPendingNoteChange): DomainCommandEnvelope {
+export function isSupportedPendingChange(value: unknown): value is SupportedPendingChange {
+  if (
+    hasKeys(value, [...checkpointKeys, "version", "command"]) &&
+    value.version === OFFLINE_RATING_VERSION
+  ) {
+    return (
+      isValidChangeCheckpoint(value) &&
+      hasKeys(value.command, ["type", "payload"]) &&
+      value.command.type === "review.offline_rate" &&
+      isOfflineRatingPayload(value.command.payload) &&
+      !value.command.payload.dependsOn.includes(value.operationId as string)
+    );
+  }
+  return isSupportedPendingNoteChange(value);
+}
+
+export function offlineCommandEnvelope(edit: SupportedPendingChange): DomainCommandEnvelope {
   return {
     schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
     operationId: edit.operationId,
@@ -376,6 +401,7 @@ export type CollectionPull =
       readonly from: CollectionCursor;
       readonly cursor: CollectionCursor;
       readonly updatedAt: number;
+      readonly studyUsage: StudyUsageBaseline;
       readonly notes: ReplicaRows<Note>;
       readonly cards: ReplicaRows<Card>;
       readonly tags: ReplicaRows<Tag>;

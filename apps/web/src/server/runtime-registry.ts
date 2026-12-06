@@ -152,7 +152,7 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     cursor: CollectionCursor,
   ): CollectionQueryResult<CollectionPull>;
   allowsOfflineNoteEdits(): boolean;
-  applyOfflineNoteEdit(userId: string, input: unknown): CollectionMutationResult<null>;
+  applyOfflineChange(userId: string, input: unknown): CollectionMutationResult<null>;
   getCollectionOverview(
     userId: string,
     now?: number,
@@ -421,7 +421,7 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   reseedCollection: () => NOT_READY_QUERY,
   getCollectionChanges: () => NOT_READY_QUERY,
   allowsOfflineNoteEdits: () => false,
-  applyOfflineNoteEdit: () => ({ ...NOT_READY_QUERY, code: "INVARIANT_VIOLATION" }),
+  applyOfflineChange: () => ({ ...NOT_READY_QUERY, code: "INVARIANT_VIOLATION" }),
   getCollectionOverview: () => NOT_READY_QUERY,
   getCollectionStats: () => NOT_READY_QUERY,
   createDeck: () => NOT_READY_MUTATION,

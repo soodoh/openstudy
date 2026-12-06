@@ -34,7 +34,7 @@ export const Route = createFileRoute("/api/collection/sync")({
         } catch {
           return jsonNoStore({ error: "Invalid JSON payload." }, 400);
         }
-        const result = gate.runtime.applyOfflineNoteEdit(gate.session.user.id, body);
+        const result = gate.runtime.applyOfflineChange(gate.session.user.id, body);
         return result.ok
           ? jsonNoStore({ receipt: result.receipt }, 200)
           : commandErrorResponse(result);

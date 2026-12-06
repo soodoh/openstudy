@@ -420,6 +420,23 @@ export type DomainCommand =
       };
     }
   | {
+      readonly type: "review.offline_rate";
+      readonly payload: {
+        readonly id: string;
+        readonly cardId: string;
+        readonly targetDeckId: string;
+        readonly reviewedAt: number;
+        readonly studyDay: StudyDay;
+        readonly rating: ReviewRating;
+        readonly durationMs: number;
+        readonly studyEarly: boolean;
+        readonly before: string;
+        readonly rules: string;
+        readonly buriedSiblingIds: readonly string[];
+        readonly dependsOn: readonly string[];
+      };
+    }
+  | {
       readonly type: "review.undo";
       readonly payload: {
         readonly reviewId: string;
@@ -462,6 +479,7 @@ export interface DomainCommandReceipt {
   readonly appliedAt: number;
   readonly entityIds: readonly string[];
   readonly replayed: boolean;
+  readonly reviewDue?: Pick<SchedulingState, "dueAt" | "dueDay">;
 }
 
 export type DomainCommandErrorCode =
@@ -470,6 +488,7 @@ export type DomainCommandErrorCode =
   | "FORBIDDEN"
   | "STALE_BASE_REVISION"
   | "OFFLINE_NOTE_CONFLICT"
+  | "OFFLINE_REVIEW_CONFLICT"
   | "OFFLINE_DEPENDENCY_UNVERIFIED"
   | "IDEMPOTENCY_CONFLICT"
   | "ENTITY_NOT_FOUND"

@@ -611,28 +611,26 @@ export const studyCommandHandlers: CommandHandlerMap<
       .run();
 
     // 3. Optionally bury eligible Sibling Cards of the same Note
-    if (burySiblings && burySiblings.cardIds.length > 0) {
-      connection.db
-        .update(cards)
-        .set({
-          buriedUntilDay: burySiblings.untilDay,
-          buryKind: "sibling",
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(cards.collectionId, collectionId),
-            eq(cards.noteId, card.noteId),
-            inArray(cards.id, [...burySiblings.cardIds]),
-          ),
-        )
-        .run();
-    }
+    const buried = burySiblings?.cardIds.length
+      ? connection.db
+          .update(cards)
+          .set({ buriedUntilDay: burySiblings.untilDay, buryKind: "sibling", updatedAt: now })
+          .where(
+            and(
+              eq(cards.collectionId, collectionId),
+              eq(cards.noteId, card.noteId),
+              inArray(cards.id, [...burySiblings.cardIds]),
+            ),
+          )
+          .returning({ id: cards.id })
+          .all()
+      : [];
 
     // 4. Optionally attach idempotent `leech` Tag to the Card's Note
+    let addedTagId: string | undefined;
     if (addLeechTagToNote) {
       const { id: leechTagId } = upsertCollectionTag(ctx, "leech");
-      connection.db
+      addedTagId = connection.db
         .insert(noteTags)
         .values({
           collectionId,
@@ -640,9 +638,18 @@ export const studyCommandHandlers: CommandHandlerMap<
           tagId: leechTagId,
         })
         .onConflictDoNothing()
-        .run();
+        .returning({ id: noteTags.tagId })
+        .get()?.id;
     }
 
+    ctx.recordReplicaChanges({
+      noteIds: addedTagId ? [card.noteId] : [],
+      cardIds: [cardId, ...buried.map(({ id }) => id)],
+      tagIds: addedTagId ? [addedTagId] : [],
+      ...(addedTagId
+        ? { noteEdits: [{ id: card.noteId, fields: [], tagKeys: ["leech"], tagsOnly: true }] }
+        : {}),
+    });
     return [id, cardId];
   },
 

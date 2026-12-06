@@ -1,7 +1,7 @@
 import {
   type CollectionReseed,
   offlineCommandEnvelope,
-  type SupportedPendingNoteChange,
+  type SupportedPendingChange,
 } from "@openstudy/domain";
 import type { OpenStudyDatabase } from "./client";
 import { readCollectionSnapshot } from "./collection-snapshot";
@@ -10,13 +10,17 @@ import { lookupCollectionCommandReceipt } from "./commands";
 import { sharesInstanceHistory } from "./replica-epoch";
 
 function canReplay(
-  edit: SupportedPendingNoteChange,
+  edit: SupportedPendingChange,
   revision: number,
   hasCompleteHistory: (baseRevision: number) => boolean,
 ): boolean {
   switch (edit.version) {
     case 1:
       return edit.baseRevision === revision;
+    case 4:
+      // Reviews compare exact Scheduling State and rules inside the write transaction.
+      // A retained Review ID also prevents duplication if the receipt is unavailable.
+      return edit.baseRevision <= revision;
     case 3:
       return hasCompleteHistory(edit.baseRevision);
     case 2:
@@ -35,7 +39,7 @@ export function readCollectionReseed(
   connection: OpenStudyDatabase,
   scope: Parameters<typeof readCollectionSnapshot>[1],
   previousEpoch: string | undefined,
-  pending: readonly SupportedPendingNoteChange[],
+  pending: readonly SupportedPendingChange[],
 ): CollectionReseed | null {
   return connection.sqlite.transaction(() => {
     const snapshot = readCollectionSnapshot(connection, scope);

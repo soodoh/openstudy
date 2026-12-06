@@ -6,6 +6,7 @@ import {
   type CollectionSnapshot,
   canonicalizeTagKey,
   type DomainCommandReceipt,
+  isSupportedPendingChange,
   isValidEntityId,
   isValidOfflineNoteAuthoring,
   isValidOfflineNoteChangePayload,
@@ -13,11 +14,18 @@ import {
   OFFLINE_NOTE_AUTHOR_VERSION,
   OFFLINE_NOTE_CHANGE_VERSION,
   OFFLINE_NOTE_EDIT_HEADER,
+  OFFLINE_RATING_VERSION,
   type OfflineNoteChange,
   type PendingNoteAuthoring,
   type PendingNoteChange,
   type ReplicaRows,
 } from "@openstudy/domain";
+import {
+  buildScheduleContextForCard,
+  offlineCardPrecondition,
+  offlineStudyRules,
+  scheduleReview,
+} from "@openstudy/scheduler";
 import { createOperationId } from "../lib/operation-id";
 import { withoutOfflineEditors } from "./editor-lock";
 import {
@@ -34,6 +42,12 @@ import {
 } from "./note-authoring";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
+import {
+  type OfflineRatingInput,
+  promptCheckpoint,
+  ratingContext,
+  readOfflineStudy,
+} from "./study-state";
 import {
   dependencyReceipts,
   editableNoteField,
@@ -346,17 +360,97 @@ export async function saveOfflineNoteChange(
   return "saved";
 }
 
+export async function saveOfflineRating(
+  generation: string,
+  input: OfflineRatingInput,
+): Promise<"saved" | "stale"> {
+  const saved = await accessReadyReplica("readwrite", (store, replica) => {
+    if (generation !== replica.generation) return "stale";
+    const { snapshot, sync, writesAllowed } = replica;
+    const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
+    if (
+      !writesAllowed ||
+      !snapshot.studyUsage ||
+      !syncEpoch ||
+      sync.needsReseed ||
+      sync.pending.length >= MAX_PENDING_CHANGES
+    )
+      return false;
+    const study = readOfflineStudy(replica, input.deckId, input.reviewedAt, input.studyEarly);
+    if (!study?.prompt || promptCheckpoint(study.prompt) !== input.promptCheckpoint) return "stale";
+    const { card, note } = study.prompt;
+    const source = ratingContext(study);
+    const context = buildScheduleContextForCard(source, card, input.reviewedAt);
+    const localRating = scheduleReview({
+      card,
+      rating: input.rating,
+      durationMs: input.durationMs,
+      context,
+      siblings: source.cards.filter((sibling) => sibling.noteId === note.id),
+      noteTags: note.tags,
+    });
+    const clean = new Set(projectableChanges(sync, true).map(({ id }) => id));
+    const related = sync.pending.filter(({ edit, localRating }) =>
+      edit.version === 4 ? localRating?.noteId === note.id : edit.command.payload.id === note.id,
+    );
+    if (related.some(({ id }) => !clean.has(id) || study.skipped.has(id))) return "stale";
+    const operationId = createOperationId();
+    const edit = {
+      version: OFFLINE_RATING_VERSION,
+      operationId,
+      collectionId,
+      baseRevision,
+      syncEpoch,
+      command: {
+        type: "review.offline_rate",
+        payload: {
+          id: createOperationId(),
+          cardId: card.id,
+          targetDeckId: input.deckId,
+          reviewedAt: input.reviewedAt,
+          studyDay: localRating.studyDay,
+          rating: input.rating,
+          durationMs: localRating.durationMs,
+          studyEarly: input.studyEarly,
+          before: offlineCardPrecondition(card),
+          rules: offlineStudyRules(source, card, input.deckId, context),
+          buriedSiblingIds: localRating.buriedSiblingIds,
+          dependsOn: [],
+        },
+      },
+    } as const;
+    if (!isSupportedPendingChange(edit)) return false;
+    const entry = {
+      id: edit.operationId,
+      edit,
+      localRating: { ...localRating, noteId: note.id },
+      requires: related.map(({ id }) => id),
+      releasesDependents: true,
+    };
+    // One IndexedDB commit publishes both the rating's local effects and its immutable upload.
+    store.put({ ...sync, pending: [...sync.pending, entry] } satisfies OfflineSyncLedger, syncKey);
+    return true;
+  });
+  if (saved === "stale") return saved;
+  if (!saved) throw new Error("Offline rating was not saved.");
+  notifyReplicaChanged();
+  return "saved";
+}
+
 function noteChangesRead(
   changes: readonly OfflinePendingChange[],
   noteId: string | undefined,
   mode: "convert" | "edit",
 ) {
-  return changes.filter(
-    ({ edit }) =>
+  return changes.filter(({ edit, localRating }) => {
+    if (edit.version === 4)
+      return localRating?.noteId === noteId && localRating?.addedLeechTag && mode === "edit";
+    return (
       edit.command.payload.id === noteId &&
       // Conversion reads fields and Cards, never Tags.
-      !(mode === "convert" && edit.version === 2 && edit.command.payload.change.kind === "tags"),
-  );
+      !(mode === "convert" && edit.version === 2 && edit.command.payload.change.kind === "tags")
+    );
+  });
 }
 
 /** Detect changes in another tab even when the canonical cursor hasn't moved. */
@@ -468,7 +562,7 @@ export async function commitOfflinePull(
         return exhaustive;
       }
     }
-    const { cursor, notes, cards, tags, updatedAt } = pull;
+    const { cursor, notes, cards, tags, updatedAt, studyUsage } = pull;
     const { snapshot } = replica;
     if (
       !sameCursor(pull.from, snapshot.cursor) ||
@@ -480,11 +574,13 @@ export async function commitOfflinePull(
     )
       return "ignored";
     const advanced = cursor.revision > snapshot.cursor.revision;
-    if (advanced) {
+    const usageChanged = studyUsage && studyUsage.studyDay !== snapshot.studyUsage?.studyDay;
+    if (advanced || usageChanged) {
       store.put(
         {
           ...snapshot,
           cursor,
+          studyUsage: studyUsage ?? snapshot.studyUsage,
           collection: { ...snapshot.collection, revision: cursor.revision, updatedAt },
           notes: applyRows(snapshot.notes, notes),
           cards: applyRows(snapshot.cards, cards),
@@ -500,7 +596,7 @@ export async function commitOfflinePull(
         return "applied";
       }
     }
-    return advanced ? "applied" : "unchanged";
+    return advanced || usageChanged ? "applied" : "unchanged";
   });
   if (committed === "applied" || committed === "reseed-required") notifyReplicaChanged();
   return committed === "applied" || committed === "unchanged";

@@ -45,7 +45,7 @@ import {
   updateCollectionPreferences,
 } from "./collection-service";
 import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-snapshot-service";
-import { applyUserOfflineNoteEdit, getUserCollectionChanges } from "./collection-sync-service";
+import { applyUserOfflineChange, getUserCollectionChanges } from "./collection-sync-service";
 import { type InstanceConfig, loadInstanceConfig } from "./config";
 import {
   applyPresetToCollectionSubdecks,
@@ -463,11 +463,11 @@ export function createInstanceRuntime(
     allowsOfflineNoteEdits() {
       return state.status === "ready";
     },
-    applyOfflineNoteEdit(userId, input) {
+    applyOfflineChange(userId, input) {
       if (state.status !== "ready") {
         return { ok: false, status: 503, code: "FORBIDDEN", error: "Instance not ready" };
       }
-      return applyUserOfflineNoteEdit(state.database, userId, input);
+      return applyUserOfflineChange(state.database, userId, input);
     },
 
     getCollectionOverview(
