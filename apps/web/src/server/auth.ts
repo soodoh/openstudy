@@ -11,11 +11,15 @@ import { validateAuthorizationCode } from "better-auth/oauth2";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
 import {
+  isLocallySignedOut,
+  localSignOutCookie,
   OFFLINE_COOKIE_OPTIONS,
   OFFLINE_EXISTING_SESSION_COOKIE,
+  OFFLINE_SIGN_OUT_GUARD,
   OFFLINE_SIGNED_OUT,
   OFFLINE_USER_COOKIE,
   offlineRevocationCookie,
+  readBrowserGrant,
 } from "../offline/identity";
 import type { InstanceConfig } from "./config";
 import {
@@ -741,7 +745,9 @@ export function createAuthService(
 
         const signedInUser = ctx.context.newSession?.user.id;
         if (ctx.path === "/sign-out") {
-          ctx.setCookie(OFFLINE_USER_COOKIE, OFFLINE_SIGNED_OUT, OFFLINE_COOKIE_OPTIONS);
+          const marker = localSignOutCookie(ctx.headers?.get(OFFLINE_SIGN_OUT_GUARD) ?? undefined);
+          if (marker) ctx.setCookie(marker, "1", OFFLINE_COOKIE_OPTIONS);
+          else ctx.setCookie(OFFLINE_USER_COOKIE, OFFLINE_SIGNED_OUT, OFFLINE_COOKIE_OPTIONS);
         } else if (signedInUser) {
           const previous =
             ctx.getCookie(OFFLINE_USER_COOKIE) ?? ctx.getCookie(OFFLINE_EXISTING_SESSION_COOKIE);
@@ -749,7 +755,10 @@ export function createAuthService(
           const grant = issueOfflineGrant(
             config.secrets.getAppSigningKey(),
             signedInUser,
-            revocation && ctx.getCookie(revocation) === "1" ? null : previous,
+            (revocation && ctx.getCookie(revocation) === "1") ||
+              isLocallySignedOut(ctx.headers?.get("cookie") ?? "", previous ?? undefined)
+              ? null
+              : previous,
           );
           ctx.setCookie(OFFLINE_USER_COOKIE, grant, OFFLINE_COOKIE_OPTIONS);
         }
@@ -796,6 +805,31 @@ export function createAuthService(
     },
 
     async handleAuthRequest(request: Request): Promise<Response> {
+      const path = new URL(request.url).pathname.slice("/api/auth".length);
+      const cookies = request.headers.get("cookie") ?? "";
+      const expectedGrant = request.headers.get(OFFLINE_SIGN_OUT_GUARD);
+      if (
+        path === "/sign-out" &&
+        expectedGrant !== null &&
+        expectedGrant !== (readBrowserGrant(cookies) ?? "")
+      ) {
+        return new Response(null, { status: 409 });
+      }
+      // An offline sign-out cannot revoke an HttpOnly session token. Do not let
+      // the old session resume in this browser once the connection returns.
+      if (
+        isLocallySignedOut(cookies) &&
+        path !== "/sign-out" &&
+        !path.startsWith("/sign-in/") &&
+        !path.startsWith("/callback/") &&
+        path !== "/request-password-reset" &&
+        path !== "/reset-password" &&
+        !path.startsWith("/reset-password/")
+      ) {
+        return path === "/get-session"
+          ? Response.json(null, { headers: JSON_NO_STORE_HEADERS })
+          : new Response(null, { status: 401 });
+      }
       const response = await auth.handler(request);
       const cookie = getOfflineGrantCookieUpdate(
         database,
@@ -814,6 +848,7 @@ export function createAuthService(
     },
 
     async getActiveSession(headers: Headers): Promise<ActiveSessionInfo | null> {
+      if (isLocallySignedOut(headers.get("cookie") ?? "")) return null;
       const result = await auth.api.getSession({ headers });
       if (!result?.session || !result.user) {
         return null;

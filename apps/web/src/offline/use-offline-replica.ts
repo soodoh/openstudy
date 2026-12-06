@@ -7,6 +7,10 @@ export const OfflineReplicaContext = createContext<OfflineReplicaView | null>(nu
 export function useOfflineReplica(userId?: string): OfflineReplicaView | null | undefined {
   const [replica, setReplica] = useState<OfflineReplicaView | null>();
   useEffect(() => {
+    if (!userId) {
+      setReplica(null);
+      return;
+    }
     let generation = 0;
     function load(grantChanged = false) {
       if (grantChanged) setReplica(null);

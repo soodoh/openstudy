@@ -12,7 +12,7 @@ import {
 const syncPath = "/api/collection/sync";
 const snapshotPath = "/api/collection/snapshot";
 
-test.use({ offlineNoteEdits: true, ignoreHTTPSErrors: true });
+test.use({ ignoreHTTPSErrors: true });
 
 async function openNote(page: Page) {
   await page.locator("summary").filter({ hasText: "Cold-open Note" }).click();
@@ -682,7 +682,7 @@ test("a failed local transaction saves neither the edited field nor a Pending Ch
       IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
         const request = original.call(this, value, key);
         // Fail the transaction after queuing the durable command and its projected edit.
-        if (key === "pending-note-edit") this.transaction.abort();
+        if (Array.isArray(key) && key[1] === "pending-note-edit") this.transaction.abort();
         return request;
       };
     });

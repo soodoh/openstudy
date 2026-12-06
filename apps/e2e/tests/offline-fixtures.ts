@@ -12,18 +12,16 @@ import {
 } from "../scripts/https-e2e-harness";
 
 interface OfflineFixtures {
-  readonly offlineNoteEdits: boolean;
   readonly httpsServer: ManagedHttpsOpenStudyServer;
   readonly offlineAdmin: { readonly email: string; readonly password: string };
 }
 
 export const test = base.extend<object, OfflineFixtures>({
-  offlineNoteEdits: [false, { scope: "worker", option: true }],
   httpsServer: [
-    async ({ browserName, offlineNoteEdits }, use) => {
+    async ({ browserName }, use) => {
       if (browserName !== "chromium")
         throw new Error("The HTTPS worker fixture requires Chromium.");
-      const server = await startHttpsOpenStudyServer({ mode: "local", offlineNoteEdits });
+      const server = await startHttpsOpenStudyServer({ mode: "local" });
       try {
         await use(server);
       } finally {

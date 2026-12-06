@@ -60,11 +60,14 @@ export function installOfflineWorker(build: string, shell: string, paths: readon
 
     if (
       request.mode === "navigate" &&
-      (url.pathname === "/" || url.pathname === "/app" || url.pathname.startsWith("/app/"))
+      (url.pathname === "/" ||
+        url.pathname === "/sign-out" ||
+        url.pathname === "/app" ||
+        url.pathname.startsWith("/app/"))
     ) {
       event.respondWith(
         (async () => {
-          if (worker.navigator.onLine) {
+          if (!url.searchParams.has("offline") && worker.navigator.onLine) {
             try {
               return await fetch(request);
             } catch {

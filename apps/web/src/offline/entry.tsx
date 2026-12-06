@@ -13,14 +13,23 @@ import {
 import { createRoot } from "react-dom/client";
 import { createOfflineBrowser } from "./browse";
 import { OfflineCollectionBusyError } from "./editor-lock";
+import { readOfflineIdentity } from "./identity";
 import { OfflineNoteChangeEditor, type OfflineNoteSelection } from "./note-change-editor";
 import {
   displayOfflineSnapshot,
   type OfflineReplicaView,
   removeOfflineCollection,
 } from "./replica";
-import { OfflineSyncLedger, OfflineSyncSummary, OfflineUrgentBanner } from "./sync-status";
+import type { OfflineSessionStatus } from "./session";
+import { OfflineAccessLocked, SignOutScreen, signOutPath } from "./sign-out";
+import {
+  OfflineSyncLedger,
+  OfflineSyncSummary,
+  OfflineUrgentBanner,
+  SessionExpiryNotice,
+} from "./sync-status";
 import { useOfflineReplica } from "./use-offline-replica";
+import { useOfflineIdentity, useOfflineSession } from "./use-offline-session";
 import "../styles/app.css";
 
 type OfflineBrowser = ReturnType<typeof createOfflineBrowser>;
@@ -238,7 +247,13 @@ function OfflineHeading({ title }: { readonly title: string }) {
   );
 }
 
-function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
+function OfflineRoutes({
+  replica,
+  session,
+}: {
+  readonly replica: OfflineReplicaView;
+  readonly session?: OfflineSessionStatus;
+}) {
   const browser = useMemo(() => createOfflineBrowser(displayOfflineSnapshot(replica)), [replica]);
   const [navigation, setNavigation] = useState(() => readOfflineLocation(false));
   const { path } = navigation;
@@ -288,7 +303,7 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
   // following app links until the User saves or dismisses the unsaved edit.
   function follow(event: MouseEvent<HTMLAnchorElement>) {
     if (
-      !unsaved ||
+      (!unsaved && session !== "expired" && !new URLSearchParams(location.search).has("offline")) ||
       event.button !== 0 ||
       event.ctrlKey ||
       event.metaKey ||
@@ -297,8 +312,10 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
     )
       return;
     event.preventDefault();
-    const { href } = event.currentTarget;
-    if (href !== window.location.href) window.history.pushState(null, "", href);
+    const url = new URL(event.currentTarget.href);
+    if (session === "expired" || new URLSearchParams(location.search).has("offline"))
+      url.searchParams.set("offline", "1");
+    if (url.href !== window.location.href) window.history.pushState(null, "", url);
     setNavigation(readOfflineLocation(true));
   }
 
@@ -331,7 +348,10 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
         <a href="/app/sync" onClick={follow} aria-label={syncHubLabel(count, hasConflicts)}>
           Sync Hub{count ? ` (${count}${hasConflicts ? "!" : ""})` : ""}
         </a>
+        {session === "expired" ? <span>Session expired</span> : null}
+        {!unsaved ? <a href={signOutPath(`${path || "/app"}?offline=1`)}>Sign out</a> : null}
       </nav>
+      {session === "expired" && (isDecks || deckId) ? <SessionExpiryNotice /> : null}
       {path !== "/app/sync" ? <OfflineSyncSummary replica={replica} /> : null}
       {unsaved ? (
         <OfflineUrgentBanner unsaved={unsaved.message}>
@@ -374,7 +394,7 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
           ) : (
             <p>Ready offline. Reconnect to use online Collection features.</p>
           )}
-          <OfflineSyncLedger replica={replica} online={connected} />
+          <OfflineSyncLedger replica={replica} online={connected && session === "active"} />
           <button
             className="underline"
             type="button"
@@ -420,15 +440,24 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
 }
 
 function OfflineApp() {
-  const replica = useOfflineReplica();
+  const [owner] = useState(() => readOfflineIdentity().userId);
+  const replica = useOfflineReplica(owner);
+  const identity = useOfflineIdentity();
+  const currentIdentity = owner && identity?.userId === owner ? identity : undefined;
+  const session = useOfflineSession(currentIdentity);
+  if (currentIdentity?.locked) return <OfflineAccessLocked grant={currentIdentity.grant} />;
+  const visibleReplica =
+    replica && replica.grant === currentIdentity?.grant && !currentIdentity.signedOut
+      ? replica
+      : null;
 
   return (
     <main className="mx-auto max-w-3xl space-y-4 px-4 py-8">
       <p className="font-semibold">OpenStudy</p>
       {replica === undefined ? (
         <p role="status">Opening offline Collection…</p>
-      ) : replica ? (
-        <OfflineRoutes key={replica.generation} replica={replica} />
+      ) : visibleReplica ? (
+        <OfflineRoutes key={visibleReplica.generation} replica={visibleReplica} session={session} />
       ) : (
         <>
           <h1 className="text-2xl font-semibold">Collection unavailable offline</h1>
@@ -446,4 +475,5 @@ function OfflineApp() {
 }
 
 const root = document.getElementById("offline-root");
-if (root) createRoot(root).render(<OfflineApp />);
+if (root)
+  createRoot(root).render(location.pathname === "/sign-out" ? <SignOutScreen /> : <OfflineApp />);

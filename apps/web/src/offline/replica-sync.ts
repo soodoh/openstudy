@@ -8,6 +8,7 @@ import {
   type SupportedPendingNoteChange,
 } from "@openstudy/domain";
 import { withoutOfflineEditors } from "./editor-lock";
+import { readOfflineGrant } from "./identity";
 import {
   commitOfflinePull,
   commitOfflineReseed,
@@ -15,6 +16,7 @@ import {
   type OfflineReplicaView,
   readOfflineReplica,
 } from "./replica";
+import { checkOfflineSession } from "./session";
 import {
   dependencyReceipts,
   type OfflinePendingChange,
@@ -28,6 +30,7 @@ function requestOptions(): RequestInit {
 }
 
 async function pull(replica: OfflineReplicaView, receipt?: DomainCommandReceipt): Promise<boolean> {
+  if (replica.grant !== readOfflineGrant()) return false;
   const { collectionId, revision, syncEpoch } = replica.snapshot.cursor;
   const query = new URLSearchParams({ collectionId, revision: String(revision) });
   if (syncEpoch) query.set("syncEpoch", syncEpoch);
@@ -73,6 +76,7 @@ function post(path: string, body: object): Promise<Response> {
 
 function reseed(replica: OfflineReplicaView): Promise<boolean> {
   return withoutOfflineEditors(async () => {
+    if (replica.grant !== readOfflineGrant()) return false;
     const { collectionId, syncEpoch } = replica.snapshot.cursor;
     const pending = replica.sync.pending.flatMap(
       (entry) => uploadPayload(replica.sync, entry) ?? [],
@@ -111,6 +115,7 @@ async function upload(
   }
   const payload = uploadPayload(replica.sync, pending);
   if (!payload) return true;
+  if (replica.grant !== readOfflineGrant()) return false;
   const response = await post(syncPath, payload);
   if (!response.ok) {
     if (![400, 403, 404, 409, 422].includes(response.status)) return false;
@@ -169,56 +174,70 @@ async function upload(
   return pull(replica, receipt);
 }
 
-async function exchange(initial: OfflineReplicaView, userId?: string): Promise<void> {
+async function exchange(initial: OfflineReplicaView, userId: string): Promise<boolean> {
   // Read-only replicas also pull. Never upload through a known gap.
-  if (!(await pull(initial)) || !initial.writesAllowed) return;
+  if (!(await pull(initial))) return false;
+  if (!initial.writesAllowed) return true;
   const attempted = new Set<string>();
   for (;;) {
     const current = await readOfflineReplica(userId);
-    if (!current || current.generation !== initial.generation || current.sync.needsReseed) return;
+    if (!current || current.generation !== initial.generation) return false;
+    if (current.sync.needsReseed) return true;
     const next = current.sync.pending.find(
       (entry) =>
         !entry.problem &&
         !attempted.has(entry.edit.operationId) &&
         dependencyReceipts(current.sync, entry) !== null,
     );
-    if (!next) return;
+    if (!next) return true;
     attempted.add(next.edit.operationId);
-    if (!(await upload(current, next))) return;
+    if (!(await upload(current, next))) return false;
   }
 }
 
-async function sync(userId?: string): Promise<void> {
-  const initial = await readOfflineReplica(userId);
-  if (!initial || !navigator.onLine) return;
-  if (!initial.sync.needsReseed) await exchange(initial, userId);
+async function sync(grant: string, expectedUserId?: string): Promise<boolean> {
+  const initial = await readOfflineReplica(expectedUserId);
+  if (!initial || initial.grant !== grant) return false;
+  const userId = initial.snapshot.collection.userId;
+  if ((await checkOfflineSession(grant, userId)) !== "active") return false;
+  const exchanged = !initial.sync.needsReseed && (await exchange(initial, userId));
   const stale = await readOfflineReplica(userId);
-  if (stale?.generation !== initial.generation || !stale.sync.needsReseed) return;
-  if (!(await reseed(stale))) return;
+  if (stale?.generation !== initial.generation) return false;
+  if (!stale.sync.needsReseed) return exchanged;
+  if (!(await reseed(stale))) return false;
   // At most one reseed per sync attempt. If the Instance changes again, leave it retryable.
   const refreshed = await readOfflineReplica(userId);
-  if (refreshed && !refreshed.sync.needsReseed) await exchange(refreshed, userId);
+  return Boolean(
+    refreshed &&
+      refreshed.grant === grant &&
+      !refreshed.sync.needsReseed &&
+      (await exchange(refreshed, userId)),
+  );
+}
+
+export function withOfflineSyncLock<T>(run: () => Promise<T>): Promise<T> {
+  return navigator.locks ? navigator.locks.request("openstudy-collection-sync", run) : run();
 }
 
 // Serialize writes across tabs: a rejected upload must not become eligible for
 // resolution while another tab is still uploading that same operation.
-let activeSync: Promise<void> | undefined;
+let activeSync: { grant: string; pass: Promise<boolean> } | undefined;
 export async function syncOfflineCollection(
   userId?: string,
   options?: { readonly afterCurrent?: boolean },
-): Promise<void> {
+): Promise<boolean> {
+  const grant = readOfflineGrant();
+  if (!grant) return false;
   // A save or explicit retry may come after the active pass has read the queue.
-  if (options?.afterCurrent && activeSync) await activeSync;
-  activeSync ??= (
-    navigator.locks
-      ? navigator.locks.request("openstudy-collection-sync", () => sync(userId))
-      : sync(userId)
-  )
-    .catch(() => {
-      // Transport or storage failures leave device work queued for another attempt.
-    })
-    .finally(() => {
-      activeSync = undefined;
-    });
-  return activeSync;
+  if (activeSync && (options?.afterCurrent || activeSync.grant !== grant)) await activeSync.pass;
+  if (grant !== readOfflineGrant()) return false;
+  activeSync ??= {
+    grant,
+    pass: withOfflineSyncLock(() => sync(grant, userId))
+      .catch(() => false) // Transport or storage failures leave work queued.
+      .finally(() => {
+        activeSync = undefined;
+      }),
+  };
+  return activeSync.pass;
 }

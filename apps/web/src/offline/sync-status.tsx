@@ -33,6 +33,21 @@ export function OfflineSyncSummary({ replica }: { readonly replica: OfflineRepli
   );
 }
 
+export function SessionExpiryNotice() {
+  return (
+    <div role="status" className="rounded-lg border border-border bg-card p-3 text-sm">
+      Your session expired. Sync is paused; you can keep working offline.{" "}
+      <a href="/sign-in" target="_blank" rel="noopener noreferrer" className="underline">
+        Sign in as the same User
+      </a>
+      {" · "}
+      <a href="/app?offline=1" className="underline">
+        Open offline Decks
+      </a>
+    </div>
+  );
+}
+
 export function OfflineUrgentBanner({
   children,
   unsaved,
@@ -88,7 +103,7 @@ function hasProposedMerge({ edit, original }: OfflinePendingChange): boolean {
   return before.kind === "field" && after.kind === "field" && before.value !== after.value;
 }
 
-function PendingChangeAttempt({ entry }: { readonly entry: OfflinePendingChange }) {
+export function PendingChangeAttempt({ entry }: { readonly entry: OfflinePendingChange }) {
   return (
     <>
       <AttemptedChange edit={entry.original ?? entry.edit} />
