@@ -12,7 +12,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { createOfflineBrowser } from "./browse";
-import { OfflineEditorOpenError } from "./editor-lock";
+import { OfflineCollectionBusyError } from "./editor-lock";
 import { OfflineNoteChangeEditor, type OfflineNoteSelection } from "./note-change-editor";
 import {
   displayOfflineSnapshot,
@@ -309,7 +309,7 @@ function OfflineRoutes({ replica }: { readonly replica: OfflineReplicaView }) {
       window.location.replace("/app/sync");
     } catch (failure) {
       setRemoveError(
-        failure instanceof OfflineEditorOpenError
+        failure instanceof OfflineCollectionBusyError
           ? failure.message
           : "Could not remove the local Collection. Please try again.",
       );

@@ -585,7 +585,7 @@ test("a failed local transaction saves neither the edited field nor a Pending Ch
     await expect(onlineHub.getByRole("button", { name: "Sync now" })).toBeVisible();
     await onlineHub.getByRole("button", { name: "Remove offline Collection" }).click();
     await expect(onlineHub.getByRole("alert")).toContainText(
-      "Close the offline Note editor in the other tab first",
+      "Another tab is editing a Note or updating the offline Collection",
     );
     await onlineHub.close();
     await page.bringToFront();

@@ -1,9 +1,11 @@
 const editorLock = "openstudy-offline-note-editor";
 
-export class OfflineEditorOpenError extends Error {
+export class OfflineCollectionBusyError extends Error {
   constructor() {
-    super("Close the offline Note editor in the other tab first.");
-    this.name = "OfflineEditorOpenError";
+    super(
+      "Another tab is editing a Note or updating the offline Collection. Close the editor or wait, then try again.",
+    );
+    this.name = "OfflineCollectionBusyError";
   }
 }
 
@@ -18,7 +20,7 @@ export function protectOfflineEditor(
 export function withoutOfflineEditors<T>(changeReplica: () => Promise<T>): Promise<T> {
   if (!navigator.locks) return changeReplica();
   return navigator.locks.request(editorLock, { ifAvailable: true }, (lock) => {
-    if (!lock) throw new OfflineEditorOpenError();
+    if (!lock) throw new OfflineCollectionBusyError();
     return changeReplica();
   });
 }
