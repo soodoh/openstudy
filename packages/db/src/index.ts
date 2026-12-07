@@ -112,6 +112,7 @@ export {
   selectFilteredDeckCardsForBuild,
 } from "./filtered-deck-queries";
 export {
+  findMissingNoteMediaAssetIds,
   getMediaAssetById,
   getMediaAssetsByIds,
   isMediaAssetReferencedInCollection,

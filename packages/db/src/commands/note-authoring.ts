@@ -1,6 +1,5 @@
 import {
   activeCardDeckOverride,
-  extractMediaAssetIdsFromNote,
   listCardsSync,
   reconcileNoteCards,
   sanitizeNoteFields,
@@ -15,8 +14,9 @@ import { and, eq, inArray } from "drizzle-orm";
 import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
 import { getNoteTypeById } from "../collection-queries";
 import { type ReplicaHistoryChange, readReplicaHistory } from "../collection-sync";
+import { findMissingNoteMediaAssetIds } from "../media-queries";
 import { parseJsonSafe } from "../row-mappers";
-import { cards, mediaAssets, notes } from "../schema";
+import { cards, notes } from "../schema";
 import { applyPlannedNoteTypeConversion } from "./note-type-conversion";
 import {
   type CommandExecutionContext,
@@ -165,20 +165,15 @@ function requireReferencedMediaAssets(
   fields: Readonly<Record<string, string>>,
   existing: { readonly noteTypeId: string; readonly fieldsJson: string } | undefined,
 ) {
-  const before = new Set<string>();
   const previousType = existing && getNoteTypeById(connection, collectionId, existing.noteTypeId);
-  if (existing && previousType) {
-    const previous = parseJsonSafe<Record<string, string>>(existing.fieldsJson, {});
-    for (const assetId of extractMediaAssetIdsFromNote(previousType, previous)) before.add(assetId);
-  }
-  const added = [...extractMediaAssetIdsFromNote(type, fields)].filter((id) => !before.has(id));
-  if (!added.length) return;
-  const stored = connection.db
-    .select({ id: mediaAssets.id })
-    .from(mediaAssets)
-    .where(and(eq(mediaAssets.collectionId, collectionId), inArray(mediaAssets.id, added)))
-    .all();
-  if (stored.length !== added.length) {
+  const previous =
+    existing && previousType
+      ? {
+          noteType: previousType,
+          fields: parseJsonSafe<Record<string, string>>(existing.fieldsJson, {}),
+        }
+      : undefined;
+  if (findMissingNoteMediaAssetIds(connection, collectionId, type, fields, previous).length) {
     throw new CommandExecutionError(
       "OFFLINE_DEPENDENCY_UNVERIFIED",
       "A Media Asset this Note references is no longer on the Instance.",
