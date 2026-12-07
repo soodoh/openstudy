@@ -8,6 +8,7 @@ Every **Collection** write invariant belongs inside `@openstudy/db` (`executeCol
 
 - Sanitize Rich Text **Note** fields (`sanitizeNoteFields`), validate **Card** generation against `@openstudy/card-runtime`, and recompute normalized sort fields inside command execution so direct callers, offline sync (M7), and public REST (M8) cannot bypass invariants.
 - Pass `baseRevision` on stateful mutations (study ratings, bury/suspend, undo, edits) and verify cross-entity ownership (e.g. `attempts.cardId === cardId` alongside `collectionId`).
+  - Exception: public REST (`/api/v1`) writes pass `baseRevision: null` (`executePublicApiCommand`). Their optimistic-concurrency check is the per-resource `If-Match` ETag, which `runConditionalWrite` compares inside the same immediate transaction as the command; the Collection-wide revision would refuse writes over unrelated changes.
 - Guard eligibility before mutating (reject rating trashed, suspended, currently buried, or mismatched **Filtered Deck** **Cards**).
 - Whenever adding a new `ReviewKind` or logging `rating: null` **Reviews** (`manual`, `rescheduled`), audit every `reviews`-reading query (`rated:<N>`, bulk `replay_history`, analytics/True Retention) so null-rating rows and `Reset / Forget` (`cardStateBefore === "new"`) boundaries are handled explicitly.
 - When adding M3+ write invariants (**Media Asset** write-before-publish, **Orphaned Card** moves to **Trash**, **Trash** media pinning), enforce them inside the command transaction rather than relying on caller pre-checks alone.
