@@ -575,7 +575,10 @@ function AdminDashboard({
                             {inv.status}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-xs text-muted-foreground">
+                        <td
+                          className="px-4 py-3 text-xs text-muted-foreground"
+                          suppressHydrationWarning
+                        >
                           {formatDateTime(inv.expiresAt)}
                         </td>
                         <td className="px-4 py-3 text-right">
