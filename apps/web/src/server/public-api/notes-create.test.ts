@@ -259,7 +259,10 @@ describe("POST /api/v1/notes", () => {
 
     expect(response.status).toBe(422);
     expect(response.headers.get("content-type")).toBe("application/problem+json");
-    const problem = (await response.json()) as { code: string; errors: { pointer: string }[] };
+    const problem = (await response.json()) as {
+      code: string;
+      errors: { pointer: string; detail: string }[];
+    };
     expect(problem.code).toBe("validation_failed");
     expect(problem.errors).toContainEqual({ pointer, detail });
     expect(noteCount(harness, alice)).toBe(0);
