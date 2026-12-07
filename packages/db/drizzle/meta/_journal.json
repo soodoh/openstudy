@@ -127,6 +127,13 @@
       "when": 1796673525574,
       "tag": "0017_api_idempotency_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1796674208984,
+      "tag": "0018_api_card_list_indexes",
+      "breakpoints": true
     }
   ]
 }

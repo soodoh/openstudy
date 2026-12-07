@@ -619,3 +619,68 @@ describe("the read-only Note Type and Deck Preset contract", () => {
     expect(schemas.DeckPresetConfig).toMatchObject({ additionalProperties: false });
   });
 });
+
+describe("the Card contract", () => {
+  const CARD_BODY = {
+    id: "card-1",
+    noteId: "note-1",
+    homeDeckId: "deck-cells",
+    cardTemplateId: "template-front",
+    clozeOrdinal: null,
+    occlusionGroupId: null,
+    createdAt: "2026-03-04T05:06:07.000Z",
+    updatedAt: "2026-03-04T05:06:07.000Z",
+  };
+
+  test("GET /cards and GET /cards/{id} document cards:read, the Note and Home Deck filters, and their responses", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const listCards = document.paths["/cards"]?.get;
+    const getCard = document.paths["/cards/{id}"]?.get;
+    const schemaOf = (status: string, operation: typeof listCards) => {
+      const response = operation?.responses[status];
+      const mediaType = status === "200" ? "application/json" : "application/problem+json";
+      return response && "content" in response ? response.content?.[mediaType]?.schema : undefined;
+    };
+    const parameters = Object.fromEntries(
+      (listCards?.parameters ?? []).map((parameter) => [parameter.name, parameter]),
+    );
+
+    expect(listCards?.operationId).toBe("listCards");
+    expect(getCard?.operationId).toBe("getCard");
+    for (const operation of [listCards, getCard]) {
+      expect(operation?.security).toEqual([{ personalAccessToken: ["cards:read"] }]);
+      expect(operation?.description).toContain("`cards:write`");
+    }
+    expect(Object.keys(parameters).sort()).toEqual(["cursor", "homeDeck", "limit", "note"]);
+    for (const filter of [parameters.note, parameters.homeDeck]) {
+      expect(filter).toMatchObject({ in: "query", schema: { type: "string", minLength: 1 } });
+    }
+    expect(schemaOf("200", listCards)).toEqual({ $ref: "#/components/schemas/CardPage" });
+    expect(schemaOf("422", listCards)).toEqual({
+      $ref: "#/components/schemas/ValidationFailedProblem",
+    });
+    expect(schemaOf("200", getCard)).toEqual({ $ref: "#/components/schemas/Card" });
+    const getOk = getCard?.responses["200"];
+    expect(getOk && "headers" in getOk ? Object.keys(getOk.headers ?? {}) : []).toContain("ETag");
+    expect(schemaOf("404", getCard)).toEqual({ $ref: "#/components/schemas/NotFoundProblem" });
+    expect(document.components.schemas.CardPage).toMatchObject({
+      properties: { items: { items: { $ref: "#/components/schemas/Card" } } },
+    });
+  });
+
+  test("a Card body that leaks Scheduling State or Filtered Deck membership fails the contract", async () => {
+    const harness = await harnesses.start();
+    const contract = createOpenApiContract(await servedDocument(harness));
+    const card = (body: unknown): PublicApiExchange =>
+      exchange({ path: "/cards/card-1", body: JSON.stringify(body) });
+
+    expect(contract.checkExchange(card(CARD_BODY))).toEqual([]);
+    expect(contract.checkExchange(card({ ...CARD_BODY, state: "review" })).join("\n")).toContain(
+      "state",
+    );
+    expect(
+      contract.checkExchange(card({ ...CARD_BODY, filteredDeckId: "filtered-1" })).join("\n"),
+    ).toContain("filteredDeckId");
+  });
+});
