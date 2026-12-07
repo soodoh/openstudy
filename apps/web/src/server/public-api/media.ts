@@ -85,7 +85,7 @@ export function readMediaAssetProjection(
   return row ? toMediaAssetProjection(row) : null;
 }
 
-const MEDIA_ASSET_EXAMPLE: MediaAssetProjection = {
+export const MEDIA_ASSET_EXAMPLE: MediaAssetProjection = {
   id: "3c9d2e1f-8a7b-4c6d-9e0f-1a2b3c4d5e6f",
   originalFilename: "mitochondrion.png",
   mimeType: "image/png",

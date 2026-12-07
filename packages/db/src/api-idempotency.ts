@@ -36,6 +36,12 @@ export interface ClaimApiIdempotencyKeyInput<Ids> extends ApiIdempotencyScope {
   readonly leaseMs: number;
   /** Fresh operation and entity IDs; called only when a new reservation is made. */
   readonly reserve: () => ApiIdempotencyReservation<Ids>;
+  /**
+   * Whether a recorded response may still be replayed, checked in the claim transaction
+   * (e.g. that the created resource still exists). When it returns false the record is
+   * dropped and the request executes again as a new reservation.
+   */
+  readonly isReplayCurrent?: (response: RecordedApiResponse) => boolean;
 }
 
 export type ApiIdempotencyClaim<Ids> =
@@ -54,6 +60,14 @@ interface ApiIdempotencyKeyRow {
   readonly response_headers_json: string | null;
   readonly response_body: string | null;
   readonly expires_at: number;
+}
+
+function recordedResponse(row: ApiIdempotencyKeyRow): RecordedApiResponse {
+  return {
+    status: row.response_status ?? 500,
+    headers: JSON.parse(row.response_headers_json ?? "{}") as Record<string, string>,
+    body: row.response_body ?? "",
+  };
 }
 
 const SCOPE_WHERE = "token_id = ? AND operation = ? AND key_hash = ?";
@@ -86,6 +100,15 @@ export function claimApiIdempotencyKey<Ids>(
         sqlite.query(`DELETE FROM api_idempotency_keys WHERE ${SCOPE_WHERE}`).run(...params);
         row = null;
       }
+      if (
+        row?.state === "completed" &&
+        row.request_hash === input.requestHash &&
+        input.isReplayCurrent &&
+        !input.isReplayCurrent(recordedResponse(row))
+      ) {
+        sqlite.query(`DELETE FROM api_idempotency_keys WHERE ${SCOPE_WHERE}`).run(...params);
+        row = null;
+      }
 
       if (!row) {
         const reservation = input.reserve();
@@ -109,16 +132,7 @@ export function claimApiIdempotencyKey<Ids>(
       }
 
       if (row.request_hash !== input.requestHash) return { kind: "request_mismatch" };
-      if (row.state === "completed") {
-        return {
-          kind: "replay",
-          response: {
-            status: row.response_status ?? 500,
-            headers: JSON.parse(row.response_headers_json ?? "{}") as Record<string, string>,
-            body: row.response_body ?? "",
-          },
-        };
-      }
+      if (row.state === "completed") return { kind: "replay", response: recordedResponse(row) };
       if ((row.lease_expires_at ?? 0) > input.now) return { kind: "in_progress" };
 
       sqlite
