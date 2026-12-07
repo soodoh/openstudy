@@ -31,6 +31,7 @@ export {
   OFFLINE_NOTE_EDIT_VERSION,
   OFFLINE_RATING_VERSION,
   OFFLINE_REVIEW_UNDO_VERSION,
+  OFFLINE_STUDY_SETTINGS_VERSION,
   OFFLINE_SYNC_USER_HEADER,
   OFFLINE_TRASH_VERSION,
   type OfflineDeckChange,
@@ -43,6 +44,7 @@ export {
   type PendingNoteChange,
   type PendingRating,
   type PendingReviewUndo,
+  type PendingStudySettingsChange,
   type PendingTrashChange,
   type ReplicaRows,
   type SupportedPendingChange,
@@ -64,7 +66,11 @@ export {
   type OrphanedCardImpactEntry,
   type ReviewUndoCardEffect,
 } from "./commands";
-export { activeDeckTodayLimits, resolveEffectiveDailyLimits } from "./deck-daily-limits";
+export {
+  activeDeckTodayLimits,
+  mergeDeckOverrides,
+  resolveEffectiveDailyLimits,
+} from "./deck-daily-limits";
 export {
   BROWSER_CARD_COLUMN_KEYS,
   BROWSER_NOTE_COLUMN_KEYS,
@@ -233,6 +239,17 @@ export {
   type StudyPreferencesPatch,
   type Tag,
 } from "./models";
+export {
+  mergeOfflineCollectionPreferences,
+  mergeOfflineDeckPresetSettings,
+  mergeOfflineDeckSettings,
+  type OfflineDeckPresetSettings,
+  type OfflineDeckSettings,
+  type OfflineSettingsMerge,
+  type OfflineStudySettingsChange,
+  type OfflineStudySettingsPayload,
+  sameSettingsValue,
+} from "./offline-study-settings";
 export {
   addSearchFilterChip,
   diffStudyDayCalendar,

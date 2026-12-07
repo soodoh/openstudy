@@ -38,10 +38,14 @@ export function readOfflineStudy(
   studyCard: OfflineStudyCard | null;
   skipped: ReadonlySet<string>;
 } | null {
-  const { collection } = replica.snapshot;
-  const { timezone, dayRolloverHour } = collection;
+  // Study Day settings changed on this device apply to new decisions; Reviews keep their stamp.
+  const { snapshot, skipped } = projectPendingReplica(
+    replica.snapshot,
+    replica.sync,
+    (collection) => getStudyDay(now, collection),
+  );
+  const { timezone, dayRolloverHour } = snapshot.collection;
   const studyDay = getStudyDay(now, { timezone, dayRolloverHour });
-  const { snapshot, skipped } = projectPendingReplica(replica.snapshot, replica.sync, studyDay);
   const decks = snapshot.decks.filter(({ trashedAt }) => trashedAt === null);
   if (!decks.some(({ id }) => id === deckId)) return null;
   const notes = new Map(

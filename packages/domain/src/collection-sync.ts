@@ -20,6 +20,7 @@ import type {
 } from "./models";
 import { isNoteFieldValues, isValidEntityId } from "./validation/primitives";
 import { isOfflineRatingPayload, isOfflineUndoPayload } from "./validation/study";
+import { isOfflineStudySettingsPayload } from "./validation/study-settings";
 
 export const MAX_OFFLINE_NOTE_FIELD_LENGTH = 65_536;
 export const MAX_PENDING_CHANGES = 50;
@@ -34,6 +35,7 @@ export const OFFLINE_RATING_VERSION = 4;
 export const OFFLINE_REVIEW_UNDO_VERSION = 5;
 export const OFFLINE_TRASH_VERSION = 6;
 export const OFFLINE_DECK_CHANGE_VERSION = 7;
+export const OFFLINE_STUDY_SETTINGS_VERSION = 8;
 
 export interface AuthoredCard {
   readonly id: string;
@@ -158,12 +160,18 @@ export interface PendingDeckChange extends PendingChangeCheckpoint {
   readonly command: OfflineDeckCommand;
 }
 
+export interface PendingStudySettingsChange extends PendingChangeCheckpoint {
+  readonly version: typeof OFFLINE_STUDY_SETTINGS_VERSION;
+  readonly command: Extract<DomainCommand, { type: "study_settings.offline_change" }>;
+}
+
 export type SupportedPendingChange =
   | SupportedPendingNoteChange
   | PendingRating
   | PendingReviewUndo
   | PendingTrashChange
-  | PendingDeckChange;
+  | PendingDeckChange
+  | PendingStudySettingsChange;
 
 const offlineEditableFields = {
   rich_text: true,
@@ -488,6 +496,18 @@ export function isSupportedLegacyNoteEdit(value: unknown): value is LegacyPendin
 }
 
 export function isSupportedPendingChange(value: unknown): value is SupportedPendingChange {
+  if (
+    hasKeys(value, [...checkpointKeys, "version", "command"]) &&
+    value.version === OFFLINE_STUDY_SETTINGS_VERSION
+  ) {
+    return (
+      isValidChangeCheckpoint(value) &&
+      hasKeys(value.command, ["type", "payload"]) &&
+      value.command.type === "study_settings.offline_change" &&
+      isOfflineStudySettingsPayload(value.command.payload) &&
+      !value.command.payload.dependsOn.includes(value.operationId as string)
+    );
+  }
   if (
     hasKeys(value, [...checkpointKeys, "version", "command"]) &&
     value.version === OFFLINE_TRASH_VERSION

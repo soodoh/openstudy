@@ -24,6 +24,7 @@ import type {
   SchedulingState,
   StudyDay,
 } from "./models";
+import type { OfflineStudySettingsPayload } from "./offline-study-settings";
 
 export const DOMAIN_COMMAND_SCHEMA_VERSION = 1;
 
@@ -94,6 +95,10 @@ export type DomainCommand =
         readonly presetId: string;
         readonly mode: RescheduleMode;
       };
+    }
+  | {
+      readonly type: "study_settings.offline_change";
+      readonly payload: OfflineStudySettingsPayload;
     }
   | {
       readonly type: "deck.create";
@@ -550,6 +555,7 @@ export type DomainCommandErrorCode =
   | "STALE_BASE_REVISION"
   | "OFFLINE_NOTE_CONFLICT"
   | "OFFLINE_REVIEW_CONFLICT"
+  | "OFFLINE_SETTINGS_CONFLICT"
   | "OFFLINE_TRASH_CONFLICT"
   | "OFFLINE_DECK_CONFLICT"
   | "OFFLINE_DEPENDENCY_UNVERIFIED"

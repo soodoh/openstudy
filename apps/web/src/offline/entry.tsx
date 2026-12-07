@@ -38,6 +38,11 @@ import { OfflineAccessLocked, SignOutScreen } from "./sign-out";
 import { OfflineStats } from "./stats";
 import { OfflineStudy } from "./study";
 import {
+  OfflineDeckPresets,
+  OfflineDeckSettings,
+  OfflineStudyDaySettings,
+} from "./study-settings-pages";
+import {
   OfflineSyncLedger,
   OfflineSyncSummary,
   OfflineUrgentBanner,
@@ -491,6 +496,12 @@ function OfflineRoutes({
         <a href="/app/browser" onClick={followOfflineLink}>
           Browser
         </a>
+        <a href="/app/deck-presets" onClick={followOfflineLink}>
+          Deck Presets
+        </a>
+        <a href="/app/settings" onClick={followOfflineLink}>
+          Settings
+        </a>
         <a href="/app/stats" onClick={followOfflineLink}>
           Stats
         </a>
@@ -635,6 +646,13 @@ function OfflineRoutes({
           </button>
           {removeError ? <p role="alert">{removeError}</p> : null}
         </>
+      ) : path === "/app/deck-presets" ? (
+        <OfflineDeckPresets replica={replica} snapshot={snapshot} />
+      ) : path === "/app/settings" ? (
+        <>
+          <OfflineHeading title="Settings" />
+          <OfflineStudyDaySettings replica={replica} snapshot={snapshot} />
+        </>
       ) : viewingNotes ? (
         editorPath !== path ? (
           <>
@@ -669,6 +687,9 @@ function OfflineRoutes({
             >
               Study Deck offline
             </a>
+          ) : null}
+          {editorDeck && editorPath === path ? (
+            <OfflineDeckSettings replica={replica} snapshot={snapshot} deckId={editorDeck} />
           ) : null}
           <Notes
             browser={browser}

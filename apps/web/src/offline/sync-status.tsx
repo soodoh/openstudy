@@ -13,6 +13,12 @@ import { resolvedDeckChange } from "./deck-hierarchy";
 import { offlineDecksPath } from "./navigation";
 import { type OfflineReplicaView, type OfflineResolution, resolveOfflineChange } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
+import { describeStudySettingsChange, instanceStudySettings } from "./study-settings";
+import {
+  type SettingsNameLookup,
+  StudySettingsValues,
+  settingsNames,
+} from "./study-settings-values";
 import {
   dependencyReceipts,
   editableNoteField,
@@ -129,11 +135,20 @@ function TrashInstanceState({
 function AttemptedChange({
   edit,
   deckPaths,
+  nameOf,
 }: {
   readonly edit: SupportedPendingChange;
   readonly deckPaths?: ReadonlyMap<string, string>;
+  readonly nameOf?: SettingsNameLookup;
 }) {
   if (!isSupportedPendingChange(edit)) return null;
+  if (edit.version === 8)
+    return (
+      <StudySettingsValues
+        rows={describeStudySettingsChange(edit.command.payload.change)}
+        nameOf={nameOf}
+      />
+    );
   if (edit.version === 6) return <p>{trashAttempts[edit.command.payload.change.kind]}</p>;
   if (edit.version === 7)
     return <DeckChangeAttempt payload={edit.command.payload} deckPaths={deckPaths} />;
@@ -201,13 +216,15 @@ function hasProposedMerge({ edit, original }: OfflinePendingChange): boolean {
 export function PendingChangeAttempt({
   entry,
   deckPaths,
+  nameOf,
 }: {
   readonly entry: OfflinePendingChange;
   readonly deckPaths?: ReadonlyMap<string, string>;
+  readonly nameOf?: SettingsNameLookup;
 }) {
   return (
     <>
-      <AttemptedChange edit={entry.original ?? entry.edit} deckPaths={deckPaths} />
+      <AttemptedChange edit={entry.original ?? entry.edit} deckPaths={deckPaths} nameOf={nameOf} />
       {hasProposedMerge(entry) ? (
         <>
           <h5 className="font-medium">Proposed merged edit</h5>
@@ -230,6 +247,14 @@ function InstanceValue({
   readonly snapshot: CollectionSnapshot;
 }) {
   const { edit } = entry;
+  if (edit.version === 8) {
+    const rows = instanceStudySettings(snapshot, edit.command.payload.change);
+    return rows ? (
+      <StudySettingsValues rows={rows} nameOf={settingsNames(snapshot)} />
+    ) : (
+      <p>This Deck or Deck Preset is no longer available.</p>
+    );
+  }
   if (edit.version === 6) {
     return <TrashInstanceState change={edit.command.payload.change} snapshot={snapshot} />;
   }
@@ -307,10 +332,11 @@ function ChangeActions({
           edit.command.payload.id,
           edit.command.payload.change,
         ) !== null
-      : edit.version === 2 &&
-        note &&
-        note.trashedAt === null &&
-        (!field || editableNoteField(replica.snapshot, note, field.fieldName) !== undefined));
+      : edit.version === 8 ||
+        (edit.version === 2 &&
+          note &&
+          note.trashedAt === null &&
+          (!field || editableNoteField(replica.snapshot, note, field.fieldName) !== undefined)));
 
   async function choose(choice: OfflineResolution) {
     setBusy(true);
@@ -455,7 +481,11 @@ export function OfflineSyncLedger({
                     {entry.problem?.message}
                   </p>
                   <h5 className="font-medium">Your change</h5>
-                  <PendingChangeAttempt entry={entry} deckPaths={deckPaths} />
+                  <PendingChangeAttempt
+                    entry={entry}
+                    deckPaths={deckPaths}
+                    nameOf={settingsNames(snapshot)}
+                  />
                   <h5 className="font-medium">On the Instance</h5>
                   {current ? (
                     <InstanceValue
@@ -519,7 +549,11 @@ export function OfflineSyncLedger({
                           ? "Waiting for a required Pending Change to be verified."
                           : "Queued on device.")}
                   </p>
-                  <PendingChangeAttempt entry={entry} deckPaths={deckPaths} />
+                  <PendingChangeAttempt
+                    entry={entry}
+                    deckPaths={deckPaths}
+                    nameOf={settingsNames(snapshot)}
+                  />
                   {entry.problem || blocked ? (
                     <ChangeActions
                       replica={replica}

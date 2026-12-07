@@ -26,6 +26,7 @@ function canReplay(
       // A retained Review ID prevents duplication if the rating receipt is missing.
       return edit.baseRevision <= revision;
     case 3:
+    case 8:
     case 6:
       return hasCompleteHistory(edit.baseRevision);
     case 2:

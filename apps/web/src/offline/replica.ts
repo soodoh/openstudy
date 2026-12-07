@@ -18,13 +18,16 @@ import {
   OFFLINE_NOTE_EDIT_HEADER,
   OFFLINE_RATING_VERSION,
   OFFLINE_REVIEW_UNDO_VERSION,
+  OFFLINE_STUDY_SETTINGS_VERSION,
   OFFLINE_TRASH_VERSION,
   type OfflineDeckChange,
   type OfflineNoteChange,
+  type OfflineStudySettingsChange,
   type OfflineTrashChange,
   type PendingDeckChange,
   type PendingNoteAuthoring,
   type PendingNoteChange,
+  type PendingStudySettingsChange,
 } from "@openstudy/domain";
 import {
   buildScheduleContextForCard,
@@ -70,6 +73,11 @@ import {
 } from "./review-undo";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
+import {
+  type OfflineStudySettingsIntent,
+  planOfflineStudySettings,
+  rebaseStudySettingsChange,
+} from "./study-settings";
 import {
   type OfflineRatingInput,
   ratingContext,
@@ -454,6 +462,63 @@ export async function saveOfflineNoteChange(
   if (!saved) throw new Error("Offline Note change was not saved.");
   notifyReplicaChanged();
   return "saved";
+}
+
+function makePendingStudySettings(
+  { collectionId, revision: baseRevision, syncEpoch }: CollectionCursor,
+  change: OfflineStudySettingsChange,
+): PendingStudySettingsChange | null {
+  const operationId = createOperationId();
+  if (!syncEpoch || !operationId) return null;
+  const edit = {
+    version: OFFLINE_STUDY_SETTINGS_VERSION,
+    operationId,
+    collectionId,
+    baseRevision,
+    syncEpoch,
+    command: { type: "study_settings.offline_change", payload: { change, dependsOn: [] } },
+  } as const;
+  return isSupportedPendingChange(edit) ? edit : null;
+}
+
+/** Saves a Deck Preset or study-settings change; the record is also its local overlay. */
+export async function saveOfflineStudySettings(
+  generation: string,
+  intent: OfflineStudySettingsIntent,
+): Promise<{ readonly presetId?: string }> {
+  const saved = await accessReadyReplica("readwrite", (store, replica) => {
+    const { snapshot, sync, writesAllowed } = replica;
+    if (
+      generation !== replica.generation ||
+      !writesAllowed ||
+      sync.needsReseed ||
+      sync.pending.length >= MAX_PENDING_CHANGES
+    )
+      return null;
+    const planned = planOfflineStudySettings(
+      displayOfflineSnapshot(replica),
+      { ...sync, pending: projectableChanges(sync) },
+      intent,
+      () => createOperationId() ?? "",
+    );
+    if (!planned) return {};
+    const edit = makePendingStudySettings(snapshot.cursor, planned.change);
+    if (!edit) return null;
+    const entry: OfflinePendingChange = {
+      id: edit.operationId,
+      edit,
+      requires: planned.requires,
+      releasesDependents: true,
+      authoredAt: Date.now(),
+    };
+    store.put({ ...sync, pending: [...sync.pending, entry] } satisfies OfflineSyncLedger, syncKey);
+    return planned.change.kind === "deck_preset_create"
+      ? { presetId: planned.change.presetId }
+      : {};
+  });
+  if (!saved) throw new Error("These settings were not saved on this device.");
+  notifyReplicaChanged();
+  return saved;
 }
 
 /**
@@ -1017,6 +1082,18 @@ export async function resolveOfflineChange(
       const edit = resolved && makePendingDeckChange(snapshot.cursor, id, resolved);
       if (!edit) return false;
       // The proposed result is unchanged, so the overlay and dependents keep using it.
+      const pending = sync.pending.map((item) =>
+        item.id === entry.id ? { ...entry, edit, problem: undefined } : item,
+      );
+      store.put({ ...sync, pending } satisfies OfflineSyncLedger, syncKey);
+      return true;
+    }
+    if (entry.edit.version === 8) {
+      // Reapply the attempted fields over the Instance values shown in Sync Hub.
+      const change = rebaseStudySettingsChange(snapshot, entry.edit.command.payload.change);
+      const edit =
+        choice.kind === "apply" && change && makePendingStudySettings(snapshot.cursor, change);
+      if (!edit) return false;
       const pending = sync.pending.map((item) =>
         item.id === entry.id ? { ...entry, edit, problem: undefined } : item,
       );

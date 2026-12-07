@@ -247,6 +247,9 @@ export function trashChangeDependencies(
             (change.kind === "move" && change.before !== null && decks.has(change.before))
           );
         }
+        case 8:
+          // Study settings never change Trash state.
+          return false;
         default: {
           const exhaustive: never = edit;
           return exhaustive;
