@@ -163,7 +163,7 @@ function recordedMediaAssetId(body: string): string {
 }
 
 function mediaLocation(id: string): string {
-  return `/api/v1/media/${id}`;
+  return `/api/v1/media/${encodeURIComponent(id)}`;
 }
 
 /** `components.schemas` for the upload; registered in `operations.ts`. */
