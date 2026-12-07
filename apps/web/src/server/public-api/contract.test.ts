@@ -239,7 +239,7 @@ describe("the OpenAPI document", () => {
     expect(document.components.schemas.ValidationFailedProblem).toBeDefined();
   });
 
-  test("PATCH /notes/{id} documents If-Match, its body, and the orphaning 409", async () => {
+  test("PATCH /notes/{id} documents If-Match, its body, and the orphaning edit's confirmation", async () => {
     const harness = await harnesses.start();
     const document = await servedDocument(harness);
     const patchNote = document.paths["/notes/{id}"]?.patch;
@@ -264,8 +264,16 @@ describe("the OpenAPI document", () => {
     });
     expect(Object.keys(response("200")?.headers ?? {})).toContain("ETag");
     expect(problemSchema("409")).toEqual({
-      $ref: "#/components/schemas/OrphanConfirmationRequiredProblem",
+      oneOf: [
+        { $ref: "#/components/schemas/ConfirmationRequiredProblem" },
+        { $ref: "#/components/schemas/ConfirmationInvalidProblem" },
+      ],
     });
+    expect(patchNote?.parameters).toContainEqual(
+      expect.objectContaining({ name: "OpenStudy-Confirmation", in: "header", required: false }),
+    );
+    expect(JSON.stringify(response("403"))).toContain("cards:delete");
+    expect(document.components.schemas.OrphanConfirmationRequiredProblem).toBeUndefined();
     expect(problemSchema("428")).toEqual({
       $ref: "#/components/schemas/PreconditionRequiredProblem",
     });
