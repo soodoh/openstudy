@@ -8,7 +8,7 @@ import {
 } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
-import type { ReplicaChangeIds } from "./collection-sync";
+import { normalizeReplicaChanges, type ReplicaChangeIds } from "./collection-sync";
 import { collectionPresetCommandHandlers } from "./commands/collection-presets";
 import { deckCommandHandlers } from "./commands/decks";
 import { filteredDeckCommandHandlers } from "./commands/filtered-decks";
@@ -212,7 +212,7 @@ export function executeCollectionCommand(
           reviewOutcome = outcome;
         },
         recordReplicaChanges: (changes) => {
-          replicaChanges = changes;
+          replicaChanges = normalizeReplicaChanges(changes);
         },
       },
       envelope.command,

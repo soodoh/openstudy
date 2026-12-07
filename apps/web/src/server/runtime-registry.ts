@@ -150,6 +150,7 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
   getCollectionChanges(
     userId: string,
     cursor: CollectionCursor,
+    version: number,
   ): CollectionQueryResult<CollectionPull>;
   allowsOfflineNoteEdits(): boolean;
   applyOfflineChange(userId: string, input: unknown): CollectionMutationResult<null>;

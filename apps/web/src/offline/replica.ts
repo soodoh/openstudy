@@ -20,7 +20,6 @@ import {
   type OfflineNoteChange,
   type PendingNoteAuthoring,
   type PendingNoteChange,
-  type ReplicaRows,
 } from "@openstudy/domain";
 import {
   buildScheduleContextForCard,
@@ -49,6 +48,7 @@ import {
   prepareOfflineNoteConversion,
 } from "./note-authoring";
 import { ratingDependencies } from "./rating-dependencies";
+import { applyCollectionPull, keptMediaCopies } from "./replica-pull";
 import {
   affectsLeechTag,
   canQueueReviewUndo,
@@ -681,17 +681,6 @@ export async function saveOfflineNoteAuthoring(
   return saved;
 }
 
-function applyRows<T extends { readonly id: string }>(
-  rows: readonly T[],
-  changes: ReplicaRows<T>,
-): readonly T[] {
-  if (!changes.upserts.length && !changes.deletedIds.length) return rows;
-  const next = new Map(rows.map((row) => [row.id, row]));
-  for (const id of changes.deletedIds) next.delete(id);
-  for (const row of changes.upserts) next.set(row.id, row);
-  return [...next.values()];
-}
-
 export async function commitOfflinePull(
   expected: OfflineReplicaView,
   pull: CollectionPull,
@@ -717,7 +706,7 @@ export async function commitOfflinePull(
         return exhaustive;
       }
     }
-    const { cursor, notes, cards, tags, updatedAt, studyUsage } = pull;
+    const { cursor, cards, studyUsage } = pull;
     const { snapshot } = replica;
     if (
       !sameCursor(pull.from, snapshot.cursor) ||
@@ -744,28 +733,27 @@ export async function commitOfflinePull(
       studyUsage &&
       (studyUsage.studyDay !== snapshot.studyUsage?.studyDay ||
         (studyUsage.byCardId && !snapshot.studyUsage?.byCardId));
+    let next = snapshot;
     if (advanced || usageChanged) {
-      store.put(
-        {
-          ...snapshot,
-          cursor,
-          studyUsage: studyUsage ?? snapshot.studyUsage,
-          collection: { ...snapshot.collection, revision: cursor.revision, updatedAt },
-          notes: applyRows(snapshot.notes, notes),
-          cards: applyRows(snapshot.cards, cards),
-          tags: applyRows(snapshot.tags, tags),
-        } satisfies CollectionSnapshot,
-        snapshotKey,
-      );
+      next = applyCollectionPull(snapshot, pull);
+      store.put(next satisfies CollectionSnapshot, snapshotKey);
     }
+    let result: "applied" | "unchanged" = advanced || usageChanged ? "applied" : "unchanged";
     if (receipt) {
       const ledger = recordVerified(replica.sync, receipt);
       if (ledger !== replica.sync) {
         store.put(ledger, syncKey);
-        return "applied";
+        result = "applied";
       }
     }
-    return advanced || usageChanged ? "applied" : "unchanged";
+    if (next.mediaAssets === snapshot.mediaAssets) return result;
+    return store.downloadedMedia.read((state) => {
+      store.downloadedMedia.discardCopies(
+        state,
+        keptMediaCopies(snapshot.mediaAssets, next.mediaAssets, state.copies.keys()),
+      );
+      return result;
+    });
   });
   if (committed === "applied" || committed === "reseed-required") notifyReplicaChanged();
   return committed === "applied" || committed === "unchanged";
@@ -805,27 +793,15 @@ export async function commitOfflineReseed(
       } satisfies Replica,
       activeKey,
     );
-    // Media commands can also remove and reuse an ID without rotating history. Only keep
-    // bytes whose identity still matches the new canonical snapshot.
     return store.downloadedMedia.read((state) => {
       if (!state.copies.size) return true;
       if (snapshot.cursor.syncEpoch !== replica.snapshot.cursor.syncEpoch) {
         store.downloadedMedia.discardCopies(state);
       } else {
-        const previous = new Map(replica.snapshot.mediaAssets.map((asset) => [asset.id, asset]));
-        const keep = new Set<string>();
-        for (const asset of snapshot.mediaAssets) {
-          if (!state.copies.has(asset.id)) continue;
-          const prior = previous.get(asset.id);
-          if (
-            prior?.sha256 === asset.sha256 &&
-            prior.mimeType === asset.mimeType &&
-            prior.byteSize === asset.byteSize
-          ) {
-            keep.add(asset.id);
-          }
-        }
-        store.downloadedMedia.discardCopies(state, keep);
+        store.downloadedMedia.discardCopies(
+          state,
+          keptMediaCopies(replica.snapshot.mediaAssets, snapshot.mediaAssets, state.copies.keys()),
+        );
       }
       return true;
     });

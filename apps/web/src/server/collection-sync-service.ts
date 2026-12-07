@@ -24,6 +24,8 @@ export function getUserCollectionChanges(
   database: OpenStudyDatabase,
   userId: string,
   cursor: CollectionCursor,
+  /** Pull format the browser can apply; absent for shells older than version 2. */
+  version?: number,
 ): CollectionQueryResult<CollectionPull> {
   if (
     !isValidEntityId(cursor.collectionId) ||
@@ -35,7 +37,7 @@ export function getUserCollectionChanges(
   const access = resolveUserCollectionId(database, userId);
   if (!access.ok) return access;
   if (cursor.collectionId !== access.collectionId) return forbidden;
-  const data = pullCollectionChanges(database, userId, cursor);
+  const data = pullCollectionChanges(database, userId, cursor, version);
   return data ? { ok: true, data } : forbidden;
 }
 

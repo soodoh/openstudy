@@ -774,6 +774,10 @@ const noteCommandHandlers: CommandHandlerMap<
         .run();
       restoredIds.push(card.id);
     }
+    ctx.recordReplicaChanges({
+      noteIds: [id],
+      cardIds: restorableCards.map((card) => card.id),
+    });
 
     return restoredIds;
   },

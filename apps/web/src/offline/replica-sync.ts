@@ -1,4 +1,5 @@
 import {
+  COLLECTION_PULL_VERSION,
   type CollectionPull,
   type CollectionReseed,
   type DomainCommandErrorCode,
@@ -33,7 +34,11 @@ function requestOptions(): RequestInit {
 async function pull(replica: OfflineReplicaView, receipt?: DomainCommandReceipt): Promise<boolean> {
   if (replica.grant !== readOfflineGrant()) return false;
   const { collectionId, revision, syncEpoch } = replica.snapshot.cursor;
-  const query = new URLSearchParams({ collectionId, revision: String(revision) });
+  const query = new URLSearchParams({
+    collectionId,
+    revision: String(revision),
+    version: String(COLLECTION_PULL_VERSION),
+  });
   if (syncEpoch) query.set("syncEpoch", syncEpoch);
   const response = await fetch(`${syncPath}?${query}`, requestOptions());
   if (!response.ok) return false;
