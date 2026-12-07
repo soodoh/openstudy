@@ -3,6 +3,7 @@ import { type ApiScope, missingApiScopes } from "@openstudy/domain";
 import { resolveUserCollectionId } from "../collection-access";
 import type { InstanceConfig } from "../config";
 import { authenticatePublicApiRequest } from "./authenticate";
+import { UPLOAD_MEDIA_ASSET_OPERATION_ID } from "./media-upload";
 import { type PublicApiSchemaGroup, withOpenApiDocument } from "./openapi";
 import type { PublicApiContext, PublicApiOperation } from "./operation";
 import { PUBLIC_API_OPERATIONS, PUBLIC_API_SCHEMAS } from "./operations";
@@ -14,6 +15,7 @@ import {
   problemResponse,
   unauthorizedProblem,
 } from "./problem";
+import { createPublicApiRateLimiter } from "./rate-limit";
 import { createPublicApiRouter } from "./router";
 
 export const PUBLIC_API_BASE_PATH = "/api/v1";
@@ -44,7 +46,8 @@ function requireScopes(granted: readonly ApiScope[], required: readonly ApiScope
 
 /**
  * The `/api/v1` request pipeline: route match (`404`/`405`) → Bearer PAT authentication
- * (`401`) → static scope check (`403`) → Collection resolution → operation handler.
+ * (`401`) → per-User rate limit (`429`) → static scope check (`403`) → Collection
+ * resolution → operation handler. The rate limiter lives for the life of this instance.
  * Problems thrown anywhere become RFC 9457 responses; anything else is a generic `500`.
  */
 export function createPublicApi(options: CreatePublicApiOptions): PublicApi {
@@ -54,6 +57,10 @@ export function createPublicApi(options: CreatePublicApiOptions): PublicApi {
   );
   const router = createPublicApiRouter(operations);
   const now = options.now ?? Date.now;
+  const rateLimiter = createPublicApiRateLimiter({
+    requestsPerMinute: options.config.limits.apiRateLimitPerMin,
+    uploadsPerMinute: options.config.limits.apiUploadRateLimitPerMin,
+  });
   const reportError =
     options.reportError ??
     ((error: unknown) => console.error("Public API request failed unexpectedly", error));
@@ -75,6 +82,13 @@ export function createPublicApi(options: CreatePublicApiOptions): PublicApi {
       return await route.operation.handle({ request, params: route.params, now: requestTime });
     }
     const principal = authenticatePublicApiRequest(options.database, request, requestTime);
+    // Keyed by the authenticated User, so a bad credential never spends anyone's budget.
+    // Runs before the handler reads the body, so a throttled upload is not read.
+    rateLimiter.consume(
+      principal.userId,
+      { upload: route.operation.operationId === UPLOAD_MEDIA_ASSET_OPERATION_ID },
+      requestTime,
+    );
     requireScopes(principal.scopes, route.operation.requiredScopes);
 
     const collection = resolveUserCollectionId(options.database, principal.userId);

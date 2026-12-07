@@ -30,7 +30,10 @@ export interface OperatorLimitsConfig {
   readonly maxApiBodyBytes: number;
   /** Per-file cap for public API (`/api/v1`) Media Asset uploads; the web cap is `maxUploadBytes`. */
   readonly apiMaxUploadBytes: number;
+  /** Public API requests per User per minute, across all of the User's PATs. */
   readonly apiRateLimitPerMin: number;
+  /** Public API Media Asset uploads per User per minute (a sublimit of `apiRateLimitPerMin`). */
+  readonly apiUploadRateLimitPerMin: number;
 }
 
 export interface SecretStore {
@@ -80,6 +83,7 @@ const DEFAULT_API_MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MiB
 const DEFAULT_API_RATE_LIMIT_PER_MIN = 120;
 const MIN_API_RATE_LIMIT_PER_MIN = 1;
 const MAX_API_RATE_LIMIT_PER_MIN = 100_000;
+const DEFAULT_API_UPLOAD_RATE_LIMIT_PER_MIN = 10;
 
 const MIN_CRYPTO_SECRET_LENGTH = 32;
 const MAX_SECRET_FILE_BYTES = 64 * 1024;
@@ -607,6 +611,14 @@ export function loadInstanceConfig(
       "OPENSTUDY_API_RATE_LIMIT_PER_MIN",
       getTrimmedEnv(env, "OPENSTUDY_API_RATE_LIMIT_PER_MIN"),
       DEFAULT_API_RATE_LIMIT_PER_MIN,
+      MIN_API_RATE_LIMIT_PER_MIN,
+      MAX_API_RATE_LIMIT_PER_MIN,
+      issues,
+    ),
+    apiUploadRateLimitPerMin: parseStrictPositiveInt(
+      "OPENSTUDY_API_UPLOAD_RATE_LIMIT_PER_MIN",
+      getTrimmedEnv(env, "OPENSTUDY_API_UPLOAD_RATE_LIMIT_PER_MIN"),
+      DEFAULT_API_UPLOAD_RATE_LIMIT_PER_MIN,
       MIN_API_RATE_LIMIT_PER_MIN,
       MAX_API_RATE_LIMIT_PER_MIN,
       issues,
