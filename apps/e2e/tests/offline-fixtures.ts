@@ -16,7 +16,17 @@ interface OfflineFixtures {
   readonly offlineAdmin: { readonly email: string; readonly password: string };
 }
 
-export const test = base.extend<object, OfflineFixtures>({
+interface OfflineWorkerOptions {
+  /**
+   * Tests in a worker share one HTTPS server and Collection. A test that replaces the whole
+   * Collection sets its own value so it runs in a separate worker and cannot leak the imported
+   * state (such as a Default Deck Preset that does not bury siblings) into later tests.
+   */
+  readonly offlineServerGroup: string;
+}
+
+export const test = base.extend<object, OfflineFixtures & OfflineWorkerOptions>({
+  offlineServerGroup: ["shared", { scope: "worker", option: true }],
   httpsServer: [
     async ({ browserName }, use) => {
       if (browserName !== "chromium")
