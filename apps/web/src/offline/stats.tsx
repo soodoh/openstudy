@@ -5,7 +5,10 @@ import { CardCountsPanel } from "../components/stats/card-counts-panel";
 import { FsrsDistributionsPanel } from "../components/stats/fsrs-distributions-panel";
 import { FutureDuePanel } from "../components/stats/future-due-panel";
 import { StatsScopeControls } from "../components/stats/stats-scope-controls";
+import { TodaySummaryPanel } from "../components/stats/today-summary-panel";
+import type { OfflineReplicaView } from "./replica";
 import { readOfflineCardStats } from "./stats-state";
+import { readOfflineTodaySummary } from "./today-summary";
 
 export function offlineStatsPath(deckId: string | undefined, includeSuspended: boolean) {
   const params = new URLSearchParams();
@@ -26,20 +29,23 @@ function OnlineOnlyStats() {
         Review history stats
       </h2>
       <p className="text-muted-foreground">
-        Today Summary, Calendar Heatmap, Review History, Answer Buttons, and True Retention use
-        Review history from your Instance and are available online only. Reconnect to see them.
+        Calendar Heatmap, Review History, Answer Buttons, and True Retention use Review history from
+        your Instance and are available online only. Reconnect to see them.
       </p>
     </section>
   );
 }
 
 export function OfflineStats({
+  replica,
   snapshot,
   deckId,
   includeSuspended,
   deckPaths,
   onNavigate,
 }: {
+  /** The canonical replica and ledger, for today's Reviews relative to its baseline. */
+  readonly replica: OfflineReplicaView;
   /** The replica with Pending Changes applied. */
   readonly snapshot: CollectionSnapshot;
   readonly deckId?: string;
@@ -58,6 +64,10 @@ export function OfflineStats({
         includeSuspended,
       ),
     [snapshot, deckId, includeSuspended, now],
+  );
+  const today = useMemo(
+    () => readOfflineTodaySummary(replica, deckId ?? null, Math.max(now, Date.now())),
+    [replica, deckId, now],
   );
   const { collection } = snapshot;
   useEffect(() => {
@@ -82,9 +92,16 @@ export function OfflineStats({
           )
         }
       />
-      <OnlineOnlyStats />
-      {stats.status === "ready" ? (
+      {stats.status === "ready" && today.status === "ready" ? (
         <>
+          {today.baseline === "missing" ? (
+            <p role="status" className="text-sm">
+              Today Summary shows only Reviews from this device. Reconnect and sync to include
+              today&apos;s Reviews from your Instance.
+            </p>
+          ) : null}
+          <TodaySummaryPanel today={today.today} currentStudyDay={today.studyDay} />
+          <OnlineOnlyStats />
           <CardCountsPanel counts={stats.cardCounts} />
           <FutureDuePanel currentStudyDay={currentStudyDay} futureDue={stats.futureDue} />
           <FsrsDistributionsPanel

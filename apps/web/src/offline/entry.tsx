@@ -581,6 +581,7 @@ function OfflineRoutes({
         <>
           <OfflineHeading title="Stats" />
           <OfflineStats
+            replica={replica}
             snapshot={snapshot}
             deckId={studyDeckId ?? undefined}
             includeSuspended={navigation.includeSuspended}

@@ -24,6 +24,7 @@ import {
   tags,
 } from "./schema";
 
+import { queryTodayStatsBaseline } from "./stats/today-stats-baseline";
 import { loadStudyUsageBaseline } from "./study-queries";
 
 export function readCollectionSnapshot(
@@ -46,6 +47,7 @@ export function readCollectionSnapshot(
     if (!row) return null;
 
     const tagsByNoteId = loadCollectionTagNamesByNoteId(connection, collectionId);
+    const now = Date.now();
 
     return {
       version: COLLECTION_SNAPSHOT_VERSION,
@@ -56,7 +58,8 @@ export function readCollectionSnapshot(
         syncEpoch: readSyncEpoch(connection, collectionId),
       },
       collection: mapCollectionRow(row),
-      studyUsage: loadStudyUsageBaseline(connection, row, Date.now()),
+      studyUsage: loadStudyUsageBaseline(connection, row, now),
+      todayStats: queryTodayStatsBaseline(connection, collectionId, now) ?? undefined,
       decks: db
         .select()
         .from(decks)

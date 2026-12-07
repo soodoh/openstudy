@@ -28,6 +28,7 @@ import {
   tags,
 } from "./schema";
 
+import { queryTodayStatsBaseline } from "./stats/today-stats-baseline";
 import { loadStudyUsageBaseline } from "./study-queries";
 
 interface NoteReplicaEdit {
@@ -296,12 +297,14 @@ export function pullCollectionChanges(
       collectionId,
       noteRows.map(({ id }) => id),
     );
+    const now = Date.now();
     return {
       kind: "changes",
       from,
       cursor: { ...from, revision: collection.revision },
       updatedAt: collection.updatedAt,
-      studyUsage: loadStudyUsageBaseline(connection, collection, Date.now()),
+      studyUsage: loadStudyUsageBaseline(connection, collection, now),
+      todayStats: queryTodayStatsBaseline(connection, collectionId, now) ?? undefined,
       collection: mapCollectionRow(collection),
       notes: replicaRows(
         touched.noteIds,

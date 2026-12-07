@@ -64,7 +64,7 @@ import {
 } from "./note-authoring";
 import { applyOfflineTrashChange, trashChangeDependencies } from "./offline-trash";
 import { ratingDependencies } from "./rating-dependencies";
-import { applyCollectionPull, keptMediaCopies } from "./replica-pull";
+import { applyCollectionPull, keptMediaCopies, pullRefreshesBaselines } from "./replica-pull";
 import {
   affectsLeechTag,
   canQueueReviewUndo,
@@ -914,7 +914,7 @@ export async function commitOfflinePull(
         return exhaustive;
       }
     }
-    const { cursor, cards, studyUsage } = pull;
+    const { cursor, cards } = pull;
     const { snapshot } = replica;
     if (
       !sameCursor(pull.from, snapshot.cursor) ||
@@ -937,16 +937,13 @@ export async function commitOfflinePull(
       );
       return "reseed-required";
     }
-    const usageChanged =
-      studyUsage &&
-      (studyUsage.studyDay !== snapshot.studyUsage?.studyDay ||
-        (studyUsage.byCardId && !snapshot.studyUsage?.byCardId));
+    const refreshed = advanced || pullRefreshesBaselines(snapshot, pull);
     let next = snapshot;
-    if (advanced || usageChanged) {
+    if (refreshed) {
       next = applyCollectionPull(snapshot, pull);
       store.put(next satisfies CollectionSnapshot, snapshotKey);
     }
-    let result: "applied" | "unchanged" = advanced || usageChanged ? "applied" : "unchanged";
+    let result: "applied" | "unchanged" = refreshed ? "applied" : "unchanged";
     if (receipt) {
       const ledger = recordVerified(replica.sync, receipt);
       if (ledger !== replica.sync) {

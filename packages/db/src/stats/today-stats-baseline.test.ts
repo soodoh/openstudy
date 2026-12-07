@@ -101,6 +101,8 @@ test("Today Stats baseline has compact Collection and Home Deck counters with se
         newCardsCount: 1,
       },
     },
+    // Two scheduled new-state Reviews of `cell`; cram, detached, and manual rows never dedupe.
+    newCardReviewCounts: { cell: 2 },
     streakBeforeToday: 2,
     studiedYesterday: true,
   });
@@ -160,6 +162,7 @@ test("Today Stats baseline reflects Undo, Home Deck moves, Trash, and completed 
   });
   const recorded = readBaseline(connection, collectionId);
   expect(recorded.collection.newCardsCount).toBe(2);
+  expect(recorded.newCardReviewCounts).toEqual({ cell: 2, extra: 1 });
   expect(recorded.byHomeDeck[defaultDeckId]?.scheduledPassCount).toBe(1);
   alice.command({ type: "review.undo", payload: { reviewId: "extra-learn" } });
   expect(readBaseline(connection, collectionId)).toEqual(initial);
@@ -193,7 +196,8 @@ test("Today Stats baseline reflects Undo, Home Deck moves, Trash, and completed 
   const trashed = readBaseline(connection, collectionId);
   const { biology } = moved.byHomeDeck;
   if (!biology) throw new Error("Expected the Cram Reviews in their Home Deck");
-  expect(trashed).toEqual({ ...moved, byHomeDeck: { biology } });
+  // A trashed Card cannot be studied or undone offline, so it needs no reconciliation entry.
+  expect(trashed).toEqual({ ...moved, byHomeDeck: { biology }, newCardReviewCounts: {} });
   alice.command({ type: "trash.purge_items", payload: { cardIds: ["cell"] } });
   const purged = readBaseline(connection, collectionId);
   expect(purged).toEqual(trashed);
@@ -223,6 +227,7 @@ test("Today Stats baseline changes at Study Day rollover without re-stamping Rev
       newCardsCount: 0,
     },
     byHomeDeck: {},
+    newCardReviewCounts: {},
     streakBeforeToday: 2,
     studiedYesterday: true,
   });

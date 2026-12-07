@@ -10,6 +10,7 @@ import type {
   StudyDay,
   Tag,
 } from "./models";
+import type { TodayStatsBaseline } from "./today-stats";
 
 export const COLLECTION_SNAPSHOT_VERSION = 1;
 
@@ -46,4 +47,6 @@ export interface CollectionSnapshot {
   readonly mediaAssets: readonly MediaAsset[];
   /** Present on snapshots supporting offline study; only counts from this Study Day. */
   readonly studyUsage?: StudyUsageBaseline;
+  /** Today's eligible Review counters at `cursor`, never Review history. Absent on older replicas. */
+  readonly todayStats?: TodayStatsBaseline;
 }

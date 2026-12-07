@@ -1,22 +1,9 @@
+import type { TodaySummary } from "@openstudy/domain";
 import { and, eq, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
 import { reviews } from "../schema";
 import { eligibleReviewsWhere, scheduledReviewKind } from "./eligible-reviews";
 import type { ResolvedStatsScope } from "./scope";
-
-export interface TodayStatsCounters {
-  readonly countsByKind: Readonly<Record<"learn" | "review" | "relearn" | "cram", number>>;
-  readonly durationMs: number;
-  readonly againCount: number;
-  readonly scheduledCount: number;
-  readonly scheduledPassCount: number;
-  readonly newCardsCount: number;
-}
-
-export interface TodaySummary extends TodayStatsCounters {
-  readonly totalCount: number;
-  readonly averageDurationMs: number | null;
-}
 
 export const todayStatsCountersSelect = {
   countsByKind: {

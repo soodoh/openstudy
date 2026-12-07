@@ -30,6 +30,8 @@ export function applyCollectionPull(
     ...snapshot,
     cursor,
     studyUsage: pull.studyUsage ?? snapshot.studyUsage,
+    // Never keep a baseline from an older checkpoint: it may lack a Review just verified.
+    todayStats: pull.todayStats,
     collection: {
       ...(changes.collection ?? snapshot.collection),
       revision: cursor.revision,
@@ -42,6 +44,21 @@ export function applyCollectionPull(
     deckPresets: applyRows(snapshot.deckPresets, changes.deckPresets),
     mediaAssets: applyRows(snapshot.mediaAssets, changes.mediaAssets),
   };
+}
+
+/**
+ * Daily baselines change at Study Day rollover without a new revision. At the same
+ * checkpoint, publish them when the day changes or the replica lacks them.
+ */
+export function pullRefreshesBaselines(snapshot: CollectionSnapshot, pull: PullChanges): boolean {
+  const { studyUsage, todayStats } = pull;
+  const usageChanged =
+    studyUsage &&
+    (studyUsage.studyDay !== snapshot.studyUsage?.studyDay ||
+      (studyUsage.byCardId !== undefined && !snapshot.studyUsage?.byCardId));
+  const todayChanged =
+    todayStats !== undefined && todayStats.currentStudyDay !== snapshot.todayStats?.currentStudyDay;
+  return Boolean(usageChanged || todayChanged);
 }
 
 /**

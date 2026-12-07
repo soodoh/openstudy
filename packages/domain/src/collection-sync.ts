@@ -18,6 +18,7 @@ import type {
   NoteTypeKind,
   Tag,
 } from "./models";
+import type { TodayStatsBaseline } from "./today-stats";
 import { isNoteFieldValues, isValidEntityId } from "./validation/primitives";
 import { isOfflineRatingPayload, isOfflineUndoPayload } from "./validation/study";
 import { isOfflineStudySettingsPayload } from "./validation/study-settings";
@@ -598,6 +599,8 @@ export type CollectionPull =
       readonly cursor: CollectionCursor;
       readonly updatedAt: number;
       readonly studyUsage: StudyUsageBaseline;
+      /** Today's eligible Reviews at `cursor`; older Instances omit it. */
+      readonly todayStats?: TodayStatsBaseline;
       /** Canonical Collection row (preferences included) at `cursor`. */
       readonly collection: Collection;
       readonly notes: ReplicaRows<Note>;
