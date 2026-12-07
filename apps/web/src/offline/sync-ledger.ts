@@ -8,6 +8,7 @@ import {
   isOfflineEditableField,
   isSupportedPendingChange,
   isSupportedPendingNoteChange,
+  type LocalTodayActivity,
   mergeOfflineNoteTags,
   type Note,
   normalizeSortField,
@@ -18,6 +19,7 @@ import {
   type StudyDay,
   type SupportedPendingChange,
   type SupportedPendingNoteChange,
+  type TodayReviewActivity,
 } from "@openstudy/domain";
 import {
   buryCard,
@@ -62,6 +64,8 @@ export interface OfflineVerifiedChange {
   readonly receipt: DomainCommandReceipt;
   readonly releasesDependents: boolean;
   readonly previousHistory?: boolean;
+  /** Today Summary inputs of a verified offline rating, so a later Undo can subtract it. */
+  readonly review?: TodayReviewActivity;
 }
 
 export interface OfflineSyncLedger {
@@ -162,6 +166,11 @@ export function dependencyReceipts(
   return operations;
 }
 
+function todayReview(rating: ScheduleReviewResult, cardId: string): TodayReviewActivity {
+  const { studyDay, kind, rating: value, durationMs, cardStateBefore } = rating;
+  return { cardId, studyDay, kind, rating: value, durationMs, cardStateBefore };
+}
+
 export function recordVerified(
   ledger: OfflineSyncLedger,
   receipt: DomainCommandReceipt,
@@ -170,12 +179,16 @@ export function recordVerified(
   if (!entry) return ledger;
   const pending = ledger.pending.filter(({ id }) => id !== entry.id);
   const stillRequired = new Set(pending.flatMap(({ requires }) => requires));
-  const verified = [
+  const { edit, localRating } = entry;
+  const verified: OfflineVerifiedChange[] = [
     {
       id: entry.id,
-      label: pendingChangeLabel(entry.edit),
+      label: pendingChangeLabel(edit),
       receipt,
       releasesDependents: entry.releasesDependents,
+      ...(edit.version === 4 && localRating
+        ? { review: todayReview(localRating, edit.command.payload.cardId) }
+        : {}),
     },
     ...ledger.verified,
   ].filter(({ id }, index) => index < 50 || stillRequired.has(id));
@@ -363,10 +376,15 @@ export function projectPendingReplica(
   snapshot: CollectionSnapshot,
   ledger: OfflineSyncLedger,
   studyDay?: StudyDay,
-): { readonly snapshot: CollectionSnapshot; readonly skipped: ReadonlySet<string> } {
+): {
+  readonly snapshot: CollectionSnapshot;
+  readonly skipped: ReadonlySet<string>;
+  /** Reviews this device added to, or undid from, the snapshot's Today Stats baseline. */
+  readonly todayActivity: LocalTodayActivity;
+} {
   const pending = projectableChanges(ledger);
   const skipped = new Set<string>();
-  if (!pending.length) return { snapshot, skipped };
+  if (!pending.length) return { snapshot, skipped, todayActivity: { added: [], undone: [] } };
   // Working copies of the row kinds an overlay case may change; the projected snapshot
   // is rebuilt from them.
   const notes = new Map(snapshot.notes.map((note) => [note.id, note]));
@@ -384,7 +402,10 @@ export function projectPendingReplica(
       releasesDependents ? [[id, receipt] as const] : [],
     ),
   );
-  const localReviews = new Map<string, Parameters<typeof summarizeDailyUsageByCard>[0][number]>();
+  const localReviews = new Map<
+    string,
+    ScheduleReviewResult & { readonly cardId: string; readonly undoneAt: null }
+  >();
   const undoTargets = new Set(
     pending.flatMap(({ edit }) =>
       edit.version === 5 ? [edit.command.payload.ratingOperationId] : [],
@@ -392,6 +413,12 @@ export function projectPendingReplica(
   );
   const localEffects = new Map<string, ProjectedReviewEffect>();
   const canonicalUndos: NonNullable<DomainCommandReceipt["reviewUndo"]>[] = [];
+  const verifiedReviews = new Map(
+    ledger.verified.flatMap(({ receipt, review }) =>
+      review ? [[receipt.operationId, review] as const] : [],
+    ),
+  );
+  const undoneReviews: TodayReviewActivity[] = [];
   for (const entry of pending) {
     if (entry.requires.some((id) => skipped.has(id))) {
       skipped.add(entry.id);
@@ -473,6 +500,8 @@ export function projectPendingReplica(
           restoreReviewEffect(cards, notes, confirmed, rating?.appliedAt)
         ) {
           canonicalUndos.push(confirmed);
+          const review = verifiedReviews.get(ratingOperationId);
+          if (review) undoneReviews.push(review);
         } else {
           skipped.add(entry.id);
         }
@@ -602,6 +631,10 @@ export function projectPendingReplica(
       studyUsage,
     },
     skipped,
+    todayActivity: {
+      added: [...localReviews.values()].map((review) => todayReview(review, review.cardId)),
+      undone: undoneReviews,
+    },
   };
 }
 
