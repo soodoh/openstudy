@@ -3,6 +3,7 @@ import {
   type Deck,
   getDeckAncestorIds,
   normalizeDeckSegment,
+  OFFLINE_TRASH_VERSION,
   type OfflineDeckChange,
   type PendingDeckChange,
   wouldCreateDeckCycle,
@@ -233,7 +234,10 @@ export function deckRuleDependencies(
   );
 }
 
-/** A Note or Card placed in an offline-created Deck waits for that Deck on the Instance. */
+/**
+ * A Note or Card placed in a Deck created or restored from Trash on this device waits for that
+ * Deck to be active on the Instance.
+ */
 export function deckCreationDependencies(
   pending: readonly OfflinePendingChange[],
   deckIds: readonly string[],
@@ -241,6 +245,16 @@ export function deckCreationDependencies(
   const placed = new Set(deckIds);
   return pending.flatMap((entry) => {
     const payload = deckChangeOf(entry)?.command.payload;
-    return payload?.change.kind === "create" && placed.has(payload.id) ? [entry.id] : [];
+    if (payload)
+      return payload.change.kind === "create" && placed.has(payload.id) ? [entry.id] : [];
+    return restoresDeck(entry) && entry.localTrash?.deckIds.some((id) => placed.has(id))
+      ? [entry.id]
+      : [];
   });
+}
+
+function restoresDeck({ edit }: OfflinePendingChange): boolean {
+  return (
+    edit.version === OFFLINE_TRASH_VERSION && edit.command.payload.change.kind === "restore_deck"
+  );
 }

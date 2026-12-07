@@ -50,6 +50,7 @@ function OfflineCard({
   studyCard,
   deckId,
   studyEarly,
+  sessionSkippedCardIds,
   onRefresh,
   onSkip,
 }: {
@@ -58,6 +59,7 @@ function OfflineCard({
   readonly studyCard: OfflineStudyCard;
   readonly deckId: string;
   readonly studyEarly: boolean;
+  readonly sessionSkippedCardIds: ReadonlySet<string>;
   readonly onRefresh: () => void;
   readonly onSkip: () => void;
 }) {
@@ -145,6 +147,7 @@ function OfflineCard({
         durationMs: Math.max(0, Math.round(performance.now() - shownAt)),
         rating,
         studyEarly,
+        sessionSkippedCardIds,
       });
       if (result === "stale") {
         setError(
@@ -330,6 +333,7 @@ export function OfflineStudy({
           studyCard={studyCard}
           deckId={deckId}
           studyEarly={studyEarly}
+          sessionSkippedCardIds={skipped}
           onRefresh={() => setNow(Date.now())}
           onSkip={() => setSkipped((current) => new Set(current).add(studyCard.card.id))}
         />

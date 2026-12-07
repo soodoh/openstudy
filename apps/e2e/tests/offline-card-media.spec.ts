@@ -64,8 +64,8 @@ test("studies prepared image, audio, and MathJax Cards offline without network a
     expect(response.status()).toBe(201);
   }
   await addNote(`Picture and tone <img src="${image.uri}"> [sound:${tone.uri}]`, "Media answer");
-  await addNote("Energy \\(E = mc^2\\)", "Math answer");
   await addNote(`Absent figure <img src="${absent.uri}">`, "Absent answer");
+  await addNote("Energy \\(E = mc^2\\)", "Math answer");
 
   const page = await context.newPage();
   await page.goto(`${origin}/app/sync`);
@@ -119,7 +119,18 @@ test("studies prepared image, audio, and MathJax Cards offline without network a
   await expect(frame.getByText("Media answer")).toBeVisible();
   await page.getByRole("button", { name: /^Easy/ }).click();
 
-  // MathJax loads lazily from the precached bundle.
+  // A Card missing a downloaded Media Asset can be skipped without writing anything.
+  await expect(frame.getByText("Absent figure")).toBeVisible();
+  await expect(frame.getByRole("img", { name: "Media unavailable offline" })).toBeVisible();
+  await expect(frame.locator("img")).toHaveCount(0);
+  await expect(study.getByText("Some media for this Card isn't downloaded")).toBeVisible();
+  await expect(study.getByText("2 New · 0 Learning · 0 Due")).toBeVisible();
+  await study.getByRole("button", { name: "Skip" }).click();
+  await expect(study.getByText("Skipped 1 Card")).toBeVisible();
+  await expect(study.getByText("2 New · 0 Learning · 0 Due")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Sync Hub, 1 Pending Change/ })).toBeVisible();
+
+  // The next Card can still be rated, and MathJax loads lazily from the precached bundle.
   await expect(frame.getByText("Energy")).toBeVisible();
   await expect(frame.locator("html")).toHaveAttribute("data-openstudy-mathjax", "ready", {
     timeout: 15_000,
@@ -128,17 +139,9 @@ test("studies prepared image, audio, and MathJax Cards offline without network a
   await page.getByRole("button", { name: "Show Answer" }).click();
   await page.getByRole("button", { name: /^Easy/ }).click();
   await expect(page.getByRole("link", { name: /Sync Hub, 2 Pending Changes/ })).toBeVisible();
-
-  // A Card missing a downloaded Media Asset can be skipped without writing anything.
-  await expect(frame.getByText("Absent figure")).toBeVisible();
-  await expect(frame.getByRole("img", { name: "Media unavailable offline" })).toBeVisible();
-  await expect(frame.locator("img")).toHaveCount(0);
-  await expect(study.getByText("Some media for this Card isn't downloaded")).toBeVisible();
+  await expect(study.getByText("All caught up")).toBeVisible();
   await expect(study.getByText("1 New · 0 Learning · 0 Due")).toBeVisible();
-  await study.getByRole("button", { name: "Skip" }).click();
-  await expect(study.getByText("Skipped 1 Card")).toBeVisible();
-  await expect(study.getByText("1 New · 0 Learning · 0 Due")).toBeVisible();
-  await expect(page.getByRole("link", { name: /Sync Hub, 2 Pending Changes/ })).toBeVisible();
+  await expect(study.getByRole("alert")).toHaveCount(0);
   context.off("request", record);
   expect(await networkRequests()).toEqual([]);
 

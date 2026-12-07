@@ -33,6 +33,13 @@ export function queryTodayStatsBaseline(
     .where(today)
     .groupBy(cards.deckId)
     .all();
+  const reviewedCards = connection.db
+    .select({ cardId: cards.id, ...todayStatsCountersSelect })
+    .from(reviews)
+    .innerJoin(cards, and(eq(reviews.cardId, cards.id), scope.activeCardsWhere))
+    .where(today)
+    .groupBy(cards.id)
+    .all();
   const newCards = connection.db
     .select({ cardId: cards.id, count: sql<number>`count(*)` })
     .from(reviews)
@@ -55,6 +62,7 @@ export function queryTodayStatsBaseline(
     currentStudyDay,
     collection,
     byHomeDeck: Object.fromEntries(homeDecks.map(({ deckId, ...counters }) => [deckId, counters])),
+    byCard: Object.fromEntries(reviewedCards.map(({ cardId, ...counters }) => [cardId, counters])),
     newCardReviewCounts: Object.fromEntries(newCards.map(({ cardId, count }) => [cardId, count])),
     streakBeforeToday,
     studiedYesterday,

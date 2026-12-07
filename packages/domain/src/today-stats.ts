@@ -21,6 +21,12 @@ export interface TodayStatsBaseline {
   /** Direct Home Deck counters only. Decks without eligible Reviews today are omitted. */
   readonly byHomeDeck: Readonly<Record<string, TodayStatsCounters>>;
   /**
+   * Counters of each active Card reviewed today. Bounded by today's reviewed Cards; lets a replica
+   * attribute them to the Card's local Home Deck after a Trash or move on this device. Absent on
+   * older replicas, which fall back to `byHomeDeck`.
+   */
+  readonly byCard?: Readonly<Record<string, TodayStatsCounters>>;
+  /**
    * Active Cards counted as New Cards today, with their count of scheduled new-state Reviews.
    * Bounded by today's New Cards; lets a replica keep New Cards distinct across local Reviews and Undo.
    */
@@ -67,6 +73,19 @@ export interface TodaySummaryProjection {
   readonly deckIds?: ReadonlySet<string>;
 }
 
+/** Baseline counters of a Deck subtree, by each Card's local Home Deck when the baseline has them. */
+function deckCounters(
+  baseline: TodayStatsBaseline,
+  deckIds: ReadonlySet<string>,
+  activeCardDecks: ReadonlyMap<string, string>,
+): (TodayStatsCounters | undefined)[] {
+  if (!baseline.byCard) return [...deckIds].map((id) => baseline.byHomeDeck[id]);
+  return Object.entries(baseline.byCard).map(([cardId, counters]) => {
+    const deckId = activeCardDecks.get(cardId);
+    return deckId !== undefined && deckIds.has(deckId) ? counters : undefined;
+  });
+}
+
 /**
  * Today Summary for a replica: the baseline from its canonical checkpoint plus local activity.
  * Collection totals keep detached and trashed history from the baseline; Deck totals count only
@@ -90,7 +109,7 @@ export function projectTodaySummary({
   };
   const counted = current
     ? deckIds
-      ? [...deckIds].map((id) => current.byHomeDeck[id])
+      ? deckCounters(current, deckIds, activeCardDecks)
       : [current.collection]
     : [];
   for (const counters of counted) {

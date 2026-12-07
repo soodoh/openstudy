@@ -49,4 +49,6 @@ export interface CollectionSnapshot {
   readonly studyUsage?: StudyUsageBaseline;
   /** Today's eligible Review counters at `cursor`, never Review history. Absent on older replicas. */
   readonly todayStats?: TodayStatsBaseline;
+  /** The Instance's maximum Media Asset upload size, checked before an offline attach. */
+  readonly mediaUploadLimitBytes?: number;
 }

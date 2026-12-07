@@ -9,7 +9,9 @@ import {
   getDeckAncestorIds,
   isSupportedPendingChange,
   mergeDeckOverrides,
+  OFFLINE_DECK_CHANGE_VERSION,
   OFFLINE_STUDY_SETTINGS_VERSION,
+  OFFLINE_TRASH_VERSION,
   type OfflineStudySettingsChange,
   sameSettingsValue,
   validateCollectionPreferences,
@@ -277,15 +279,26 @@ export function studySettingsPlacePreset(
   return settingsAccess(change).writes.some((key) => keys.some((read) => overlaps(key, read)));
 }
 
-/** The local base comes from projected changes; only those are dependencies. */
+/**
+ * The local base comes from projected changes, so they are the dependencies. A Deck Preset delete
+ * also waits for unprojected (for example held) work that still uses the Deck Preset, because the
+ * Instance may apply that work later.
+ */
 export function planOfflineStudySettings(
   snapshot: CollectionSnapshot,
   ledger: OfflineSyncLedger,
   intent: OfflineStudySettingsIntent,
   newId: () => string,
+  unprojected: readonly OfflinePendingChange[] = [],
 ): { readonly change: OfflineStudySettingsChange; readonly requires: string[] } | null {
   const change = buildChange(snapshot, intent, newId);
   if (!change) return null;
+  const presetUsers =
+    change.kind === "deck_preset_delete"
+      ? [...ledger.pending, ...unprojected].flatMap((entry) =>
+          usesDeckPreset(entry, change.presetId) ? [entry.id] : [],
+        )
+      : [];
   const { reads, writes } = settingsAccess(change);
   const touched = [...reads, ...writes];
   // The displayed subtree excludes Decks trashed on this device, so it uploads after them.
@@ -299,9 +312,12 @@ export function planOfflineStudySettings(
         )
       : new Set<string>();
   const named = new Set(studySettingsDeckIds(change));
-  const requires = ledger.pending.flatMap((entry) => {
+  const projected = ledger.pending.flatMap((entry) => {
     if (entry.problem?.kind === "held") return [];
     if (entry.localTrash?.deckIds.some((id) => subtree.has(id))) return [entry.id];
+    // Settings written to a Deck wait for its Trash or restore on this device.
+    if (trashesOrRestoresDeck(entry) && entry.localTrash?.deckIds.some((id) => named.has(id)))
+      return [entry.id];
     if (entry.edit.version === 7) {
       const { id, change: deck } = entry.edit.command.payload;
       // A Deck created on this device, or a subtree it created, renamed, or moved into or
@@ -321,7 +337,26 @@ export function planOfflineStudySettings(
       ? [entry.id]
       : [];
   });
-  return { change, requires };
+  return { change, requires: [...new Set([...projected, ...presetUsers])] };
+}
+
+function trashesOrRestoresDeck({ edit }: OfflinePendingChange): boolean {
+  if (edit.version !== OFFLINE_TRASH_VERSION) return false;
+  const { kind } = edit.command.payload.change;
+  return kind === "trash_deck" || kind === "restore_deck";
+}
+
+/** A Deck creation or settings change that names the Deck Preset (assigns, applies, or edits it). */
+function usesDeckPreset(entry: OfflinePendingChange, presetId: string): boolean {
+  const { edit } = entry;
+  if (edit.version === OFFLINE_DECK_CHANGE_VERSION) {
+    const { change } = edit.command.payload;
+    return change.kind === "create" && change.presetId === presetId;
+  }
+  const previous = pendingStudySettings(entry);
+  return Boolean(
+    previous && settingsAccess(previous).reads.some((key) => overlaps(key, `preset:${presetId}#`)),
+  );
 }
 
 export interface StudySettingsRows {

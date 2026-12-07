@@ -80,18 +80,22 @@ export function OfflineNoteAuthorEditor({
   // Attached files stay in memory until the Note is saved; then the bytes, their uploads,
   // and the Note change are committed together.
   const localAssets = useRef(new Map<string, LocalMediaAsset>());
-  const uploadMedia = useCallback(async (file: File): Promise<NoteEditorUploadedMedia> => {
-    const localAsset = await prepareLocalMediaAsset(file);
-    localAssets.current.set(localAsset.id, localAsset);
-    return {
-      mediaAssetId: localAsset.id,
-      uri: formatMediaAssetUri(localAsset.id),
-      url: await mediaPreviewUrl(localAsset.blob),
-      expiresAt: null,
-      mimeType: localAsset.mimeType,
-      originalFilename: localAsset.originalFilename,
-    };
-  }, []);
+  const { mediaUploadLimitBytes } = snapshot;
+  const uploadMedia = useCallback(
+    async (file: File): Promise<NoteEditorUploadedMedia> => {
+      const localAsset = await prepareLocalMediaAsset(file, mediaUploadLimitBytes);
+      localAssets.current.set(localAsset.id, localAsset);
+      return {
+        mediaAssetId: localAsset.id,
+        uri: formatMediaAssetUri(localAsset.id),
+        url: await mediaPreviewUrl(localAsset.blob),
+        expiresAt: null,
+        mimeType: localAsset.mimeType,
+        originalFilename: localAsset.originalFilename,
+      };
+    },
+    [mediaUploadLimitBytes],
+  );
   const resolveMediaUrls = useCallback(async (ids: readonly string[]) => {
     const saved = await readOfflinePendingMedia(ids);
     const urls: Record<string, string> = {};

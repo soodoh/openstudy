@@ -57,9 +57,11 @@ import {
   readOfflineIdentity,
 } from "./identity";
 import {
+  heldMediaAssetIds,
   type LocalMediaAsset,
-  pendingMediaUploadAssetId,
+  noteMediaAssetIds,
   planMediaUploads,
+  requeueCollectedUploads,
 } from "./local-media-assets";
 import {
   type OfflineAuthorInput,
@@ -135,12 +137,14 @@ function replicaStore(store: IDBObjectStore, userId: string) {
     transaction: store.transaction,
     get: (key: ReplicaKey) => store.get([userId, key]),
     put: (value: unknown, key: ReplicaKey) => store.put(value, [userId, key]),
-    /** Publishes a ledger and drops the bytes of uploads that left the queue. */
+    /**
+     * Publishes a ledger and drops the bytes of uploads that left the queue once no pending
+     * change still depends on them.
+     */
     putLedger(previous: OfflineSyncLedger, next: OfflineSyncLedger) {
-      const kept = new Set(next.pending.flatMap((entry) => pendingMediaUploadAssetId(entry) ?? []));
-      for (const entry of previous.pending) {
-        const assetId = pendingMediaUploadAssetId(entry);
-        if (assetId && !kept.has(assetId)) pendingMedia.delete(assetId);
+      const kept = heldMediaAssetIds(next);
+      for (const assetId of heldMediaAssetIds(previous)) {
+        if (!kept.has(assetId)) pendingMedia.delete(assetId);
       }
       store.put(next, [userId, syncKey]);
     },
@@ -411,13 +415,13 @@ export function readOfflineReplica(userId?: string): Promise<OfflineReplicaView 
   );
 }
 
-/** Reads the saved bytes of Media Assets still waiting to upload from this device. */
+/** Reads the saved bytes of Media Assets this device still holds for upload. */
 export async function readOfflinePendingMedia(
   assetIds: readonly string[],
 ): Promise<ReadonlyMap<string, Blob>> {
   const found = await accessReadyReplica("readonly", (store, { sync }) => {
-    const queued = new Set(sync.pending.flatMap((entry) => pendingMediaUploadAssetId(entry) ?? []));
-    const wanted = assetIds.filter((id) => queued.has(id));
+    const held = heldMediaAssetIds(sync);
+    const wanted = assetIds.filter((id) => held.has(id));
     return new Promise<Map<string, Blob>>((resolve) => {
       const blobs = new Map<string, Blob>();
       if (!wanted.length) resolve(blobs);
@@ -549,11 +553,14 @@ export async function saveOfflineStudySettings(
       sync.pending.length >= MAX_PENDING_CHANGES
     )
       return null;
+    const projected = projectableChanges(sync);
+    const shown = new Set(projected.map(({ id }) => id));
     const planned = planOfflineStudySettings(
       displayOfflineSnapshot(replica),
-      { ...sync, pending: projectableChanges(sync) },
+      { ...sync, pending: projected },
       intent,
       () => createOperationId() ?? "",
+      sync.pending.filter(({ id }) => !shown.has(id)),
     );
     if (!planned) return {};
     const edit = makePendingStudySettings(snapshot.cursor, planned.change);
@@ -709,7 +716,13 @@ export async function saveOfflineRating(
       sync.pending.length >= MAX_PENDING_CHANGES
     )
       return false;
-    const study = readOfflineStudy(replica, input.deckId, input.reviewedAt, input.studyEarly);
+    const study = readOfflineStudy(
+      replica,
+      input.deckId,
+      input.reviewedAt,
+      input.studyEarly,
+      input.sessionSkippedCardIds,
+    );
     if (!study?.studyCard || studyCardCheckpoint(study.studyCard) !== input.studyCardCheckpoint)
       return "stale";
     const { card, note } = study.studyCard;
@@ -911,7 +924,13 @@ export async function saveOfflineNoteAuthoring(
     if (plan?.status !== "planned") return plan;
     const { payload, cardCount } = plan;
     const operationId = createOperationId();
-    const media = planMediaUploads(snapshot, sync, payload, localAssets);
+    const media = planMediaUploads(
+      snapshot,
+      sync,
+      payload,
+      localAssets,
+      noteMediaAssetIds(local, input.noteId),
+    );
     if (
       !syncEpoch ||
       !operationId ||
@@ -1014,13 +1033,15 @@ export async function commitOfflinePull(
       store.put(next satisfies CollectionSnapshot, snapshotKey);
     }
     let result: "applied" | "unchanged" = refreshed ? "applied" : "unchanged";
-    if (receipt) {
-      const ledger = recordVerified(replica.sync, receipt);
-      if (ledger !== replica.sync) {
-        // A verified upload no longer needs its local bytes; the Instance has the file.
-        store.putLedger(replica.sync, ledger);
-        result = "applied";
-      }
+    const ledger = requeueCollectedUploads(
+      next,
+      receipt ? recordVerified(replica.sync, receipt) : replica.sync,
+      createOperationId,
+    );
+    if (ledger !== replica.sync) {
+      // Bytes stay until the Note changes that reference the file are verified too.
+      store.putLedger(replica.sync, ledger);
+      result = "applied";
     }
     if (next.mediaAssets === snapshot.mediaAssets) return result;
     return store.downloadedMedia.read((state) => {
@@ -1057,7 +1078,11 @@ export async function commitOfflineReseed(
       !Array.isArray(recovery.replayable)
     )
       return false;
-    const ledger = revalidateReseed(replica.sync, recovery, requestedOperations);
+    const ledger = requeueCollectedUploads(
+      snapshot,
+      revalidateReseed(replica.sync, recovery, requestedOperations),
+      createOperationId,
+    );
     store.put(snapshot, snapshotKey);
     store.putLedger(replica.sync, ledger);
     store.put(

@@ -363,3 +363,25 @@ test("Deck hierarchy and Trash changes on the same Decks wait for each other", (
     }),
   ).toEqual([]);
 });
+
+test("a Note placed in a Deck restored from Trash on this device waits for that restore", () => {
+  const restore: OfflinePendingChange = {
+    id: "restore-french",
+    requires: [],
+    releasesDependents: true,
+    localTrash: { deckIds: ["deck-french", "deck-verbs"], noteIds: [], cardIds: [] },
+    edit: {
+      version: 6,
+      operationId: "restore-french",
+      collectionId,
+      baseRevision: 10,
+      syncEpoch: "epoch",
+      command: {
+        type: "trash.offline_change",
+        payload: { change: { kind: "restore_deck", id: "deck-french" }, dependsOn: [] },
+      },
+    },
+  };
+  expect(deckCreationDependencies([restore], ["deck-verbs"])).toEqual(["restore-french"]);
+  expect(deckCreationDependencies([restore], ["deck-default"])).toEqual([]);
+});

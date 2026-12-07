@@ -381,3 +381,80 @@ test("settings and Deck hierarchy changes on the same Decks upload in order", ()
     trashChangeDependencies(ledger.pending, { deckIds: ["other"], noteIds: [], cardIds: [] }),
   ).toEqual([unrelated.entry.id]);
 });
+
+function deckTrash(id: string, kind: "trash_deck" | "restore_deck", deckId: string) {
+  return {
+    id,
+    requires: [],
+    releasesDependents: true,
+    localTrash: { deckIds: [deckId], noteIds: [], cardIds: [] },
+    edit: {
+      version: 6,
+      operationId: id,
+      collectionId,
+      baseRevision: 4,
+      syncEpoch: "epoch",
+      command: {
+        type: "trash.offline_change",
+        payload: { change: { kind, id: deckId }, dependsOn: [] },
+      },
+    },
+  } satisfies OfflinePendingChange;
+}
+
+test("per-Deck settings upload after that Deck's Trash or restore on this device", () => {
+  const restored = deckTrash("restore-other", "restore_deck", "other");
+  const ledger: OfflineSyncLedger = { ...empty, pending: [restored] };
+  expect(
+    planOfflineStudySettings(
+      snapshot,
+      ledger,
+      { kind: "deck_settings", deckId: "other", overrides: { desiredRetention: 0.95 } },
+      nextId,
+    )?.requires,
+  ).toEqual(["restore-other"]);
+  expect(
+    planOfflineStudySettings(
+      snapshot,
+      ledger,
+      { kind: "deck_settings", deckId: "parent", overrides: { desiredRetention: 0.95 } },
+      nextId,
+    )?.requires,
+  ).toEqual([]);
+});
+
+test("deleting a Deck Preset waits for a held Deck creation or assignment that uses it", () => {
+  const held = { kind: "held", message: "Waiting" } as const;
+  const createdWithExam = {
+    ...deckChange("create-held", "held-deck", {
+      kind: "create",
+      parentDeckId: null,
+      name: "Held",
+      presetId: "exam",
+    }),
+    problem: held,
+  };
+  const assignedExam: OfflinePendingChange = {
+    ...queue(empty, { kind: "deck_settings", deckId: "parent", presetId: "exam" }).entry,
+    problem: held,
+  };
+  const unrelated = {
+    ...deckChange("create-other", "other-deck", {
+      kind: "create",
+      parentDeckId: null,
+      name: "Other",
+      presetId: "default",
+    }),
+    problem: held,
+  };
+  // Held work is not in the local view, but the Instance may still apply it later.
+  expect(
+    planOfflineStudySettings(
+      snapshot,
+      empty,
+      { kind: "deck_preset_delete", presetId: "exam" },
+      nextId,
+      [createdWithExam, assignedExam, unrelated],
+    )?.requires,
+  ).toEqual(["create-held", assignedExam.id]);
+});

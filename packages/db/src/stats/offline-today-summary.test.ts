@@ -272,3 +272,50 @@ test("Deck totals exclude Reviews of trashed Cards while Collection totals keep 
     expect(offline(baseline, activity, scope, STATS_TODAY, trashedDecks)).toEqual(instance);
   }
 });
+
+test("Deck totals drop baseline Reviews of a Card trashed or moved out of the Deck on this device", () => {
+  using database = openStatsTestDatabase();
+  const { connection } = database;
+  const alice = seedTodayStatsFixture(connection);
+  alice.addDeck("history", "History");
+  const baseline = baselineAt(connection, alice.collectionId);
+  // `cell` has learn-again, learn-hard, scheduled-good (Biology); `cram-only` one cram (Biology).
+  const local = { cell: "biology", "cram-only": "biology" };
+  expect(offline(baseline, none, "science", STATS_TODAY, local).totalCount).toBe(4);
+
+  // This device moved `cell` to Trash: only the cram Review stays in the Science subtree.
+  const trashed = { "cram-only": "biology" };
+  expect(offline(baseline, none, "science", STATS_TODAY, trashed)).toMatchObject({
+    totalCount: 1,
+    countsByKind: { learn: 0, review: 0, relearn: 0, cram: 1 },
+    scheduledCount: 0,
+    newCardsCount: 0,
+  });
+  expect(offline(baseline, none, "collection", STATS_TODAY, trashed).totalCount).toBe(5);
+  alice.command({ type: "card.trash", payload: { id: "cell" } });
+  for (const scope of ["collection", "science"] as const) {
+    const instance = online(
+      connection,
+      alice.collectionId,
+      scope === "science" ? science : collection,
+    );
+    expect(offline(baseline, none, scope, STATS_TODAY, trashed)).toEqual(instance);
+  }
+  alice.command({ type: "card.restore", payload: { id: "cell" } });
+
+  // This device moved `cell` to another Deck: its Reviews follow the Card's Home Deck.
+  const moved = { cell: "history", "cram-only": "biology" };
+  expect(offline(baseline, none, "science", STATS_TODAY, moved).totalCount).toBe(1);
+  alice.command({
+    type: "card.bulk_change_home_deck",
+    payload: { cardIds: ["cell"], targetDeckId: "history" },
+  });
+  for (const scope of ["collection", "science"] as const) {
+    const instance = online(
+      connection,
+      alice.collectionId,
+      scope === "science" ? science : collection,
+    );
+    expect(offline(baseline, none, scope, STATS_TODAY, moved)).toEqual(instance);
+  }
+});

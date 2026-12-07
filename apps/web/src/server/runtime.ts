@@ -451,11 +451,22 @@ export function createInstanceRuntime(
 
     getCollectionSnapshot(userId) {
       if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
-      return getUserCollectionSnapshot(state.database, userId, state.config.origin);
+      return getUserCollectionSnapshot(
+        state.database,
+        userId,
+        state.config.origin,
+        state.config.limits.maxUploadBytes,
+      );
     },
     reseedCollection(userId, input) {
       if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
-      return reseedUserCollection(state.database, userId, state.config.origin, input);
+      return reseedUserCollection(
+        state.database,
+        userId,
+        state.config.origin,
+        input,
+        state.config.limits.maxUploadBytes,
+      );
     },
     getCollectionChanges(userId, cursor, version) {
       if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };

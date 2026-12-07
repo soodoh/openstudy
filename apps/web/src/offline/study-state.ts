@@ -102,6 +102,8 @@ export interface OfflineRatingInput {
   readonly durationMs: number;
   readonly rating: ReviewRating;
   readonly studyEarly: boolean;
+  /** Cards skipped this session, so the rated Card is the one the queue showed. */
+  readonly sessionSkippedCardIds?: ReadonlySet<string>;
 }
 
 export function ratingContext(study: NonNullable<ReturnType<typeof readOfflineStudy>>) {

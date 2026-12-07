@@ -27,11 +27,22 @@ function hex(buffer: ArrayBuffer): string {
   return [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** Applies the Instance's Media Asset filename and MIME rules before anything is saved. */
-export async function prepareLocalMediaAsset(file: File): Promise<LocalMediaAsset> {
+/**
+ * Applies the Instance's Media Asset filename, MIME, and size rules before anything is saved.
+ * Older downloads don't know the size limit; the Instance still enforces it on upload.
+ */
+export async function prepareLocalMediaAsset(
+  file: File,
+  maxUploadBytes?: number,
+): Promise<LocalMediaAsset> {
   const mimeType = normalizeMediaMimeType(file.type);
   if (!mimeType) throw new LocalMediaAssetError("This file type can't be attached.");
   if (file.size <= 0) throw new LocalMediaAssetError("This file is empty.");
+  if (maxUploadBytes !== undefined && file.size > maxUploadBytes) {
+    throw new LocalMediaAssetError(
+      `This file is larger than the Instance accepts (${maxUploadBytes} bytes).`,
+    );
+  }
   const id = createOperationId();
   if (!id) throw new LocalMediaAssetError("This browser can't attach files offline.");
   const bytes = await file.arrayBuffer();
@@ -62,13 +73,16 @@ export interface PlannedMediaUploads {
 
 /**
  * Every Media Asset the saved fields reference must already be canonical, already queued for
- * upload, or attached in this editor. New local assets become uploads saved with the Note change.
+ * upload, attached in this editor, or referenced by the Note before this edit. New local assets
+ * become uploads saved with the Note change. Any other reference would be broken, so the save is
+ * refused (`null`).
  */
 export function planMediaUploads(
   snapshot: CollectionSnapshot,
   sync: OfflineSyncLedger,
   payload: Pick<OfflineNoteAuthoring, "noteTypeId" | "fields">,
   localAssets: ReadonlyMap<string, LocalMediaAsset>,
+  previouslyReferenced: ReadonlySet<string> = new Set(),
 ): PlannedMediaUploads | null {
   const type = snapshot.noteTypes.find(({ id }) => id === payload.noteTypeId);
   if (!type) return { requires: [], uploads: [] };
@@ -90,7 +104,10 @@ export function planMediaUploads(
       continue;
     }
     const localAsset = localAssets.get(assetId);
-    if (!localAsset) continue;
+    if (!localAsset) {
+      if (previouslyReferenced.has(assetId)) continue;
+      return null;
+    }
     const operationId = createOperationId();
     if (!operationId || !syncEpoch) return null;
     const edit: PendingMediaUpload = {
@@ -119,6 +136,76 @@ export function planMediaUploads(
     requires.push(operationId);
   }
   return { requires, uploads };
+}
+
+/** Media Assets a Note referenced before an edit; an existing reference never blocks a save. */
+export function noteMediaAssetIds(
+  snapshot: CollectionSnapshot,
+  noteId: string | undefined,
+): Set<string> {
+  const note = noteId ? snapshot.notes.find(({ id }) => id === noteId) : undefined;
+  const type = note && snapshot.noteTypes.find(({ id }) => id === note.noteTypeId);
+  return new Set(note && type ? extractMediaAssetIdsFromNote(type, note.fields) : []);
+}
+
+/**
+ * Assets whose saved bytes must stay on this device: queued uploads, and verified uploads whose
+ * dependent changes are still pending (the Instance could collect the file before they arrive).
+ */
+export function heldMediaAssetIds(ledger: OfflineSyncLedger): Set<string> {
+  const required = new Set(ledger.pending.flatMap(({ requires }) => requires));
+  const held = new Set(ledger.pending.flatMap((entry) => pendingMediaUploadAssetId(entry) ?? []));
+  for (const { id, mediaUpload } of ledger.verified) {
+    if (mediaUpload && required.has(id)) held.add(mediaUpload.id);
+  }
+  return held;
+}
+
+/**
+ * Unused-media cleanup can delete a verified upload while the changes that reference it are
+ * still pending. Queue the saved bytes again under a new operation and make those changes wait
+ * for it, so no Note reference is released against a missing file.
+ */
+export function requeueCollectedUploads(
+  snapshot: CollectionSnapshot,
+  ledger: OfflineSyncLedger,
+  newOperationId: () => string | undefined,
+): OfflineSyncLedger {
+  const canonical = new Set(snapshot.mediaAssets.map(({ id }) => id));
+  const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
+  let pending = ledger.pending;
+  for (const { id, mediaUpload } of ledger.verified) {
+    if (!mediaUpload || canonical.has(mediaUpload.id) || !syncEpoch) continue;
+    const first = pending.findIndex(({ requires }) => requires.includes(id));
+    if (first < 0) continue;
+    const operationId = newOperationId();
+    if (!operationId) continue;
+    const edit: PendingMediaUpload = {
+      version: OFFLINE_MEDIA_UPLOAD_VERSION,
+      operationId,
+      collectionId,
+      baseRevision,
+      syncEpoch,
+      command: { type: "media_asset.create", payload: mediaUpload },
+    };
+    if (!isSupportedPendingChange(edit)) continue;
+    const upload: QueuedMediaUpload = {
+      id: operationId,
+      edit,
+      requires: [],
+      releasesDependents: true,
+    };
+    const rewired = pending.map((entry) =>
+      entry.requires.includes(id)
+        ? {
+            ...entry,
+            requires: entry.requires.map((required) => (required === id ? operationId : required)),
+          }
+        : entry,
+    );
+    pending = [...rewired.slice(0, first), upload, ...rewired.slice(first)];
+  }
+  return pending === ledger.pending ? ledger : { ...ledger, pending };
 }
 
 /** Reads a saved Blob as a `data:` URL, which the opaque Card preview can also display. */

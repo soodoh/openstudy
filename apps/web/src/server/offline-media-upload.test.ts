@@ -7,6 +7,7 @@ import {
   type OpenStudyDatabase,
   openDatabase,
   resolveMediaAssetFilePath,
+  runScheduledUnusedMediaCleanup,
   user,
 } from "@openstudy/db";
 import {
@@ -123,6 +124,24 @@ test("an offline upload publishes the declared Media Asset once and replays a lo
   expect(readFileSync(stored)).toEqual(Buffer.from(bytes));
 });
 
+test("snapshots and recovery tell the offline editor the Instance's maximum upload size", () => {
+  const { config, database, cursor } = setup();
+  const limit = config.limits.maxUploadBytes;
+  expect(getUserCollectionSnapshot(database, "learner", origin, limit)).toMatchObject({
+    ok: true,
+    data: { mediaUploadLimitBytes: 2048 },
+  });
+  expect(
+    reseedUserCollection(
+      database,
+      "learner",
+      origin,
+      { collectionId: cursor.collectionId, syncEpoch: cursor.syncEpoch, pending: [] },
+      limit,
+    ),
+  ).toMatchObject({ ok: true, data: { snapshot: { mediaUploadLimitBytes: 2048 } } });
+});
+
 test("bytes that differ from the attached file are rejected without publishing anything", async () => {
   const { config, database, cursor } = setup();
   const change = pendingUpload(cursor);
@@ -209,6 +228,50 @@ test("a new Note referencing the new Media Asset is accepted only after the uplo
   expect(snapshot.data.notes.find(({ id }) => id === "note-with-media")?.fields.Front).toBe(
     '<img src="openstudy-media://offline-asset">',
   );
+});
+
+test("a Note change held past unused-media cleanup is refused until its collected upload is sent again", async () => {
+  const { config, database, cursor } = setup();
+  const upload = pendingUpload(cursor);
+  expect(await uploadOfflineMediaAsset(database, config, "learner", upload, bytes)).toMatchObject({
+    ok: true,
+  });
+  // The dependent Note change was held for longer than the upload grace window.
+  const cleanup = runScheduledUnusedMediaCleanup(database, {
+    collectionId: cursor.collectionId,
+    force: true,
+    now: Date.now() + 7 * 24 * 60 * 60 * 1000,
+  });
+  expect(cleanup.deletedAssetIds).toEqual(["offline-asset"]);
+
+  // The verified receipt alone must not release a Note that would reference a missing file.
+  expect(
+    applyUserOfflineChange(
+      database,
+      "learner",
+      noteReferencingUpload(database, cursor, [upload.operationId]),
+    ),
+  ).toMatchObject({ ok: false, code: "OFFLINE_DEPENDENCY_UNVERIFIED" });
+  let snapshot = getUserCollectionSnapshot(database, "learner", origin);
+  if (!snapshot.ok) throw new Error(snapshot.error);
+  expect(snapshot.data.notes.some(({ id }) => id === "note-with-media")).toBe(false);
+
+  // The device still has the bytes and uploads them again under a new operation.
+  const again = pendingUpload(cursor, bytes, "attach-again");
+  expect(await uploadOfflineMediaAsset(database, config, "learner", again, bytes)).toMatchObject({
+    ok: true,
+    status: 201,
+  });
+  expect(
+    applyUserOfflineChange(
+      database,
+      "learner",
+      noteReferencingUpload(database, cursor, [again.operationId]),
+    ),
+  ).toMatchObject({ ok: true });
+  snapshot = getUserCollectionSnapshot(database, "learner", origin);
+  if (!snapshot.ok) throw new Error(snapshot.error);
+  expect(snapshot.data.mediaAssets.map(({ id }) => id)).toContain("offline-asset");
 });
 
 test("recovery replays an unsent upload and verifies one whose acknowledgement was lost", async () => {

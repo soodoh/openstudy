@@ -293,6 +293,14 @@ async function upload(
       );
       return pull(replica);
     }
+    if (code === "OFFLINE_DEPENDENCY_UNVERIFIED" && edit.version === 3) {
+      // Cleanup may have collected a verified upload. The pull removes it, and its saved bytes are
+      // queued again ahead of this change; anything else stays held.
+      if (!(await pull(replica))) return false;
+      const current = await readOfflineReplica(replica.snapshot.collection.userId);
+      const entry = current?.sync.pending.find(({ id }) => id === pending.id);
+      if (current && entry && dependencyReceipts(current.sync, entry) === null) return true;
+    }
     if (code === "STALE_BASE_REVISION") {
       // A new boundary could have arrived between pull and upload. Recover its receipts
       // before concluding this was a stale edit rather than an already-accepted retry.
@@ -304,7 +312,7 @@ async function upload(
     }
     await hold(
       code === "OFFLINE_DEPENDENCY_UNVERIFIED"
-        ? "A required Pending Change has not been verified."
+        ? (error ?? "A required Pending Change has not been verified.")
         : "The Instance could not apply this Pending Change.",
     );
     return true;

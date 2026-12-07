@@ -15,6 +15,7 @@ import {
   normalizeSortField,
   type OfflineNoteChange,
   type OfflineTrashChange,
+  type PendingMediaUpload,
   type PendingNoteChange,
   type PendingNoteEdit,
   RATING_LABELS,
@@ -72,6 +73,8 @@ export interface OfflineVerifiedChange {
   readonly previousHistory?: boolean;
   /** Today Summary inputs of a verified offline rating, so a later Undo can subtract it. */
   readonly review?: TodayReviewActivity;
+  /** A verified upload's file, so it can be sent again if collected before its dependents. */
+  readonly mediaUpload?: PendingMediaUpload["command"]["payload"];
 }
 
 export interface OfflineSyncLedger {
@@ -217,6 +220,7 @@ export function recordVerified(
       ...(edit.version === 4 && localRating
         ? { review: todayReview(localRating, edit.command.payload.cardId) }
         : {}),
+      ...(edit.version === 9 ? { mediaUpload: edit.command.payload } : {}),
     },
     ...ledger.verified,
   ].filter(({ id }, index) => index < 50 || stillRequired.has(id));
