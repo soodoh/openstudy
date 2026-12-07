@@ -1,4 +1,6 @@
+import { deckPresetOperations, deckPresetSchemas } from "./deck-presets";
 import { deckOperations, deckSchemas } from "./decks";
+import { noteTypeOperations, noteTypeSchemas } from "./note-types";
 import type { PublicApiSchemaGroup } from "./openapi";
 import type { PublicApiOperation } from "./operation";
 
@@ -7,10 +9,18 @@ import type { PublicApiOperation } from "./operation";
  * `openapi` documentation) from a `public-api/<resource>.ts` module and spreading them
  * here; the dispatcher, the OpenAPI document, and the contract test all read this list.
  */
-export const PUBLIC_API_OPERATIONS: readonly PublicApiOperation[] = [...deckOperations];
+export const PUBLIC_API_OPERATIONS: readonly PublicApiOperation[] = [
+  ...deckOperations,
+  ...noteTypeOperations,
+  ...deckPresetOperations,
+];
 
 /**
  * `components.schemas` groups, one per resource module. A schema name used by two
  * groups fails at startup.
  */
-export const PUBLIC_API_SCHEMAS: readonly PublicApiSchemaGroup[] = [deckSchemas];
+export const PUBLIC_API_SCHEMAS: readonly PublicApiSchemaGroup[] = [
+  deckSchemas,
+  noteTypeSchemas,
+  deckPresetSchemas,
+];
