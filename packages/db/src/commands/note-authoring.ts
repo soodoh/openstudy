@@ -210,6 +210,7 @@ export function applyOfflineNoteAuthoring(
             "note.offline_change",
             "note.edit_field",
             "review.offline_rate",
+            "trash.offline_change",
           ].includes(change.commandType)
         ),
     )

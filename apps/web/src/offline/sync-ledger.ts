@@ -12,6 +12,7 @@ import {
   type Note,
   normalizeSortField,
   type OfflineNoteChange,
+  type OfflineTrashChange,
   type PendingNoteChange,
   type PendingNoteEdit,
   RATING_LABELS,
@@ -27,6 +28,7 @@ import {
   summarizeDailyUsageByCard,
 } from "@openstudy/scheduler";
 
+import { applyOfflineTrashChange, type OfflineTrashImpact } from "./offline-trash";
 import {
   affectsLeechTag,
   captureUndoCard,
@@ -48,6 +50,8 @@ export interface OfflinePendingChange {
   readonly edit: SupportedPendingChange;
   readonly localRating?: ScheduleReviewResult & { readonly noteId: string };
   readonly localUndo?: LocalUndoImpact;
+  /** Rows an offline Trash change affected when saved; later changes to them depend on it. */
+  readonly localTrash?: OfflineTrashImpact;
   readonly authoredAt?: number;
   /** Retained while a new operation attempts to resolve the conflict. */
   readonly original?: PendingNoteChange;
@@ -142,6 +146,16 @@ export function pendingChangeLabel(edit: SupportedPendingChange): string {
       return `Rate Card: ${RATING_LABELS[edit.command.payload.rating]}`;
     case 5:
       return "Undo Review";
+    case 6: {
+      const labels = {
+        trash_card: "Move Card to Trash",
+        trash_deck: "Move Deck to Trash",
+        restore_note: "Restore Note",
+        restore_card: "Restore Card",
+        restore_deck: "Restore Deck",
+      } satisfies Record<OfflineTrashChange["kind"], string>;
+      return labels[edit.command.payload.change.kind];
+    }
     default: {
       const exhaustive: never = edit;
       return exhaustive;
@@ -209,6 +223,23 @@ function editedField(edit: SupportedPendingNoteChange): string | undefined {
   }
 }
 
+export const trashTargetLabel = {
+  trash_card: "Card",
+  trash_deck: "Deck",
+  restore_note: "Note",
+  restore_card: "Card",
+  restore_deck: "Deck",
+} as const satisfies Record<OfflineTrashChange["kind"], string>;
+
+function trashTargetExists(snapshot: CollectionSnapshot, change: OfflineTrashChange): boolean {
+  const rows = {
+    Card: snapshot.cards,
+    Deck: snapshot.decks,
+    Note: snapshot.notes,
+  }[trashTargetLabel[change.kind]];
+  return rows.some(({ id }) => id === change.id);
+}
+
 /** Verify submitted changes against the new checkpoint; leave unsent same-epoch changes for upload validation. */
 export function revalidateReseed(
   ledger: OfflineSyncLedger,
@@ -246,6 +277,23 @@ export function revalidateReseed(
       if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
         message =
           "The Instance cannot verify whether this Review change ran or can be safely replayed. It remains on this device.";
+      }
+    } else if (edit.version === 6) {
+      const { change } = edit.command.payload;
+      if (!trashTargetExists(snapshot, change)) {
+        // A purge is final, so this is a conflict to dismiss rather than work to retry.
+        return {
+          ...entry,
+          problem: {
+            kind: "conflict",
+            revision: snapshot.cursor.revision,
+            message: `This ${trashTargetLabel[change.kind]} was permanently deleted on the Instance.`,
+          },
+        };
+      }
+      if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
+        message =
+          "The Instance cannot verify whether this change ran or can be safely replayed. It remains on this device.";
       }
     } else {
       const note = notes.get(edit.command.payload.id);
@@ -303,6 +351,7 @@ export function projectableChanges(
       (edit.version === 3 ||
         edit.version === 4 ||
         edit.version === 5 ||
+        edit.version === 6 ||
         (edit.version === 2 && edit.command.payload.change.kind === "trash")) &&
       !compatible
     )
@@ -482,7 +531,24 @@ export function projectPendingReplica(
       case 2: {
         const { id } = edit.command.payload;
         const note = notes.get(id);
-        if (note) notes.set(id, projectPendingNote(note, [entry]));
+        if (!note) continue;
+        const local = projectPendingNote(note, [entry]);
+        if (note.trashedAt === null && local.trashedAt !== null) {
+          // Like `note.trash`: its active Cards move to Trash with it.
+          const trashedAt = entry.authoredAt ?? local.trashedAt;
+          notes.set(id, { ...local, trashedAt, updatedAt: trashedAt });
+          for (const card of cards.values()) {
+            if (card.noteId === id && card.trashedAt === null)
+              cards.set(card.id, { ...card, trashedAt, trashReason: "note", updatedAt: trashedAt });
+          }
+        } else notes.set(id, local);
+        continue;
+      }
+      case 6: {
+        // A purged target is gone from the canonical rows: never recreate it locally.
+        const rows = { notes, cards, decks };
+        if (!applyOfflineTrashChange(rows, edit.command.payload.change, entry.authoredAt ?? 0))
+          skipped.add(entry.id);
         continue;
       }
       case 3: {
@@ -621,8 +687,9 @@ export function noteChangeDependencies(
     const { id, edit } = entry;
     if (!isSupportedPendingNoteChange(edit)) {
       if (
-        affectsLeechTag(entry, noteId) &&
-        (change.kind === "trash" || tagMembership.has(LEECH_TAG))
+        (affectsLeechTag(entry, noteId) &&
+          (change.kind === "trash" || tagMembership.has(LEECH_TAG))) ||
+        entry.localTrash?.noteIds.includes(noteId)
       ) {
         dependencies.add(id);
       }
