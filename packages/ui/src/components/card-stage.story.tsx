@@ -699,3 +699,71 @@ export function ClozeInsideMathJax() {
     </div>
   );
 }
+
+function blobFromBase64(base64: string, type: string): Blob {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type });
+}
+
+export function OfflineMediaBlobs({
+  pngBase64,
+  backPngBase64,
+  fontBase64,
+}: {
+  readonly pngBase64: string;
+  readonly backPngBase64: string;
+  readonly fontBase64: string;
+}) {
+  const [side, setSide] = useState<CardStageSide>("front");
+  const [mediaBlobs] = useState(() => ({
+    "img-1": blobFromBase64(pngBase64, "image/png"),
+    "img-2": blobFromBase64(backPngBase64, "image/png"),
+    "font-1": blobFromBase64(fontBase64, "font/ttf"),
+  }));
+
+  const frontHtml = [
+    '<div id="offline-font-sample" class="offline-font-sample">A</div>',
+    '<img id="offline-img" src="openstudy-media://img-1" alt="Downloaded figure" />',
+    '<img id="missing-img" src="openstudy-media://missing-1" alt="Missing figure" />',
+    '<div id="offline-marker">pending</div>',
+    "<script>",
+    "window.__offlineMarker = (window.__offlineMarker || 0) + 1;",
+    "document.getElementById('offline-marker').textContent = 'mount-count=' + window.__offlineMarker;",
+    "</script>",
+  ].join("\n");
+  const backHtml = [
+    '<div class="offline-font-sample">A</div>',
+    '<div id="offline-marker">pending</div>',
+    "<script>",
+    "document.getElementById('offline-marker').textContent = 'mount-count=' + window.__offlineMarker;",
+    "</script>",
+    '<hr id="answer">',
+    '<img id="back-img" src="openstudy-media://img-2" alt="Answer figure" />',
+    "<p>\\(E = mc^2\\)</p>",
+  ].join("\n");
+  const css = [
+    "@font-face {",
+    '  font-family: "OpenStudyOfflineFont";',
+    '  src: url("openstudy-media://font-1") format("truetype");',
+    "}",
+    '.offline-font-sample { font-family: "OpenStudyOfflineFont", monospace; font-size: 28px; }',
+  ].join("\n");
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4 p-6">
+      <Button onClick={() => setSide("back")} size="sm">
+        Show Answer
+      </Button>
+      <CardStage
+        backHtml={side === "back" ? backHtml : null}
+        cardKey="offline-media-card"
+        css={css}
+        frontHtml={frontHtml}
+        mediaBlobs={mediaBlobs}
+        side={side}
+      />
+    </div>
+  );
+}

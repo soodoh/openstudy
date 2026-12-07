@@ -75,6 +75,23 @@ export function replicaDownloadedMediaStore(store: IDBObjectStore, userId: strin
     },
     save: (state: DownloadedMediaState) => store.put(state, stateKey),
     storeCopy: (id: string, blob: Blob) => store.put(blob, copyKey(id)),
+    /** Reads the downloaded copies that exist; absent ids are simply left out. */
+    readCopies(ids: readonly string[]): Promise<ReadonlyMap<string, Blob>> {
+      const copies = new Map<string, Blob>();
+      return Promise.all(
+        ids.map(
+          (id) =>
+            new Promise<void>((resolve, reject) => {
+              const request = store.get(copyKey(id));
+              request.onsuccess = () => {
+                if (request.result instanceof Blob) copies.set(id, request.result);
+                resolve();
+              };
+              request.onerror = () => reject(request.error);
+            }),
+        ),
+      ).then(() => copies);
+    },
     discardCopies(state: DownloadedMediaState, keep?: ReadonlySet<string>) {
       if (!state.copies.size) return false;
       const copies = new Map<string, number>();
