@@ -107,41 +107,65 @@ const MISSING_PARENT = "No active Deck with this ID exists in this Collection.";
 const MISSING_PRESET = "No Deck Preset with this ID exists in this Collection.";
 const DECK_CYCLE = "A Deck cannot be moved under itself or one of its descendants.";
 
-function parseDeckPatch(body: Readonly<Record<string, unknown>>): DeckPatch {
-  const errors = unacceptedMemberErrors(body, DECK_PATCH_FIELDS, DECK_READ_ONLY_FIELDS);
-  const patch: { name?: string; parentDeckId?: string | null; deckPresetId?: string } = {};
+const PARENT_RULE = "Must be a Deck ID, or null for a top-level Deck.";
+const PRESET_RULE = "Must be a Deck Preset ID.";
+
+/** The Deck members a request sent, each validated the same way for create and patch. */
+interface DeckMembers {
+  readonly name?: string;
+  readonly parentDeckId?: string | null;
+  readonly deckPresetId?: string | null;
+}
+
+/** A nullable ID member: absent, null, or a non-empty string. */
+function readIdMember(
+  body: Readonly<Record<string, unknown>>,
+  field: string,
+  detail: string,
+  errors: PublicApiValidationError[],
+): string | null | undefined {
+  if (!Object.hasOwn(body, field)) return undefined;
+  const value = body[field];
+  if (value === null || (typeof value === "string" && value.length > 0)) return value;
+  errors.push({ pointer: memberPointer(field), detail });
+  return undefined;
+}
+
+/** Parses the Deck members create and patch both accept, pushing one error per bad member. */
+function readDeckMembers(
+  body: Readonly<Record<string, unknown>>,
+  errors: PublicApiValidationError[],
+): DeckMembers {
+  const members: { name?: string; parentDeckId?: string | null; deckPresetId?: string | null } = {};
   if (Object.hasOwn(body, "name")) {
     if (typeof body.name !== "string" || normalizeDeckSegment(body.name) === null) {
       errors.push({ pointer: memberPointer("name"), detail: NAME_RULE });
     } else {
-      patch.name = body.name;
+      members.name = body.name;
     }
   }
-  if (Object.hasOwn(body, "parentDeckId")) {
-    if (body.parentDeckId !== null && typeof body.parentDeckId !== "string") {
-      errors.push({
-        pointer: memberPointer("parentDeckId"),
-        detail: "Must be a Deck ID, or null for a top-level Deck.",
-      });
-    } else {
-      patch.parentDeckId = body.parentDeckId;
-    }
+  const parentDeckId = readIdMember(body, "parentDeckId", PARENT_RULE, errors);
+  if (parentDeckId !== undefined) members.parentDeckId = parentDeckId;
+  const deckPresetId = readIdMember(body, "deckPresetId", PRESET_RULE, errors);
+  if (deckPresetId !== undefined) members.deckPresetId = deckPresetId;
+  return members;
+}
+
+function parseDeckPatch(body: Readonly<Record<string, unknown>>): DeckPatch {
+  const errors = unacceptedMemberErrors(body, DECK_PATCH_FIELDS, DECK_READ_ONLY_FIELDS);
+  const { deckPresetId, ...patch } = readDeckMembers(body, errors);
+  // Create's null means "the default Deck Preset"; an existing Deck always keeps one.
+  if (deckPresetId === null) {
+    errors.push({ pointer: memberPointer("deckPresetId"), detail: PRESET_RULE });
   }
-  if (Object.hasOwn(body, "deckPresetId")) {
-    if (typeof body.deckPresetId !== "string") {
-      errors.push({ pointer: memberPointer("deckPresetId"), detail: "Must be a Deck Preset ID." });
-    } else {
-      patch.deckPresetId = body.deckPresetId;
-    }
-  }
-  if (errors.length === 0 && Object.keys(patch).length === 0) {
+  if (errors.length === 0 && Object.keys(patch).length === 0 && deckPresetId === undefined) {
     errors.push({
       pointer: "",
       detail: `Provide at least one of ${DECK_PATCH_FIELDS.join(", ")}.`,
     });
   }
   if (errors.length > 0) throw validationFailedProblem(errors);
-  return patch;
+  return deckPresetId ? { ...patch, deckPresetId } : patch;
 }
 
 function deckPresetExists(
@@ -265,11 +289,13 @@ export const deckSchemas: PublicApiSchemaGroup = {
       },
       parentDeckId: {
         type: ["string", "null"],
+        minLength: 1,
         description:
           "Move under this active Deck, or null to make the Deck top-level. Moving a Deck under itself or a descendant is `422`.",
       },
       deckPresetId: {
         type: "string",
+        minLength: 1,
         description: "Use this Deck Preset (in the caller's Collection).",
       },
     },
@@ -288,11 +314,13 @@ export const deckSchemas: PublicApiSchemaGroup = {
       },
       parentDeckId: {
         type: ["string", "null"],
+        minLength: 1,
         description:
           "The parent Deck's ID, or null or omitted for a top-level Deck. It must be an active regular Deck (not trashed and not a Filtered Deck).",
       },
       deckPresetId: {
         type: ["string", "null"],
+        minLength: 1,
         description:
           "The Deck Preset to use. When null or omitted, a subdeck uses its parent's Deck Preset and a top-level Deck uses the Collection's default Deck Preset.",
       },
@@ -407,31 +435,18 @@ interface CreateDeckInput {
 
 const CREATE_DECK_FIELDS = ["name", "parentDeckId", "deckPresetId"] as const;
 
-function optionalId(
-  body: Readonly<Record<string, unknown>>,
-  field: string,
-  errors: PublicApiValidationError[],
-): string | null {
-  const value = body[field];
-  if (value === undefined || value === null) return null;
-  if (typeof value === "string" && value.length > 0) return value;
-  errors.push({
-    pointer: memberPointer(field),
-    detail: `${field} must be a non-empty string or null.`,
-  });
-  return null;
-}
-
 function parseCreateDeckBody(body: Readonly<Record<string, unknown>>): CreateDeckInput {
   const errors = unacceptedMemberErrors(body, CREATE_DECK_FIELDS, DECK_READ_ONLY_FIELDS);
-  const { name } = body;
-  if (typeof name !== "string" || normalizeDeckSegment(name) === null) {
+  const members = readDeckMembers(body, errors);
+  if (!Object.hasOwn(body, "name")) {
     errors.push({ pointer: memberPointer("name"), detail: NAME_RULE });
   }
-  const parentDeckId = optionalId(body, "parentDeckId", errors);
-  const deckPresetId = optionalId(body, "deckPresetId", errors);
   if (errors.length > 0) throw validationFailedProblem(errors);
-  return { name: name as string, parentDeckId, deckPresetId };
+  return {
+    name: members.name as string,
+    parentDeckId: members.parentDeckId ?? null,
+    deckPresetId: members.deckPresetId ?? null,
+  };
 }
 
 function referenceErrors(
