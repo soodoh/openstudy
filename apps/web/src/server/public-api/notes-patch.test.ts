@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { createTestPngBytes } from "@openstudy/config/test-media-fixtures";
 import type { BuiltInNoteTypeKind } from "@openstudy/domain";
 import { createPublicApiHarnessTracker, type PublicApiHarness } from "./test-harness";
 
@@ -45,6 +46,16 @@ async function createNote(
   const result = await harness.runtime.createStandardNote(userId, { tags: [], ...input });
   if (!result.ok) throw new Error(result.error);
   return result.data.generatedCards.map((card) => card.id);
+}
+
+async function uploadImage(harness: PublicApiHarness, userId: string, id: string): Promise<void> {
+  const result = await harness.runtime.uploadMediaAsset(userId, {
+    id,
+    originalFilename: `${id}.png`,
+    mimeType: "image/png",
+    bytes: createTestPngBytes(8, 8),
+  });
+  if (!result.ok) throw new Error(result.error);
 }
 
 interface NoteBody {
@@ -192,41 +203,6 @@ describe("PATCH /api/v1/notes/{id}", () => {
     expect(collection.defaultDeckId).not.toBe("deck-biology");
   });
 
-  test("an edit that would orphan Cards is 409 and writes nothing", async () => {
-    const harness = await harnesses.start();
-    const alice = await harness.seedUser();
-    const collection = collectionFixture(harness, alice);
-    await createNote(harness, alice, {
-      id: "note-cell",
-      noteTypeId: collection.noteTypeId("cloze"),
-      deckId: collection.defaultDeckId,
-      fields: { Text: "The {{c1::mitochondrion}} makes {{c2::ATP}}.", "Back Extra": "" },
-      tags: ["bio"],
-    });
-    const { secret } = harness.mintToken(alice, ["notes:write", "cards:delete"]);
-    const before = await readNote(harness, secret, "note-cell");
-
-    const response = await patchNote(
-      harness,
-      secret,
-      "note-cell",
-      { fields: { Text: "The {{c1::mitochondrion}} makes ATP." }, tags: ["changed"] },
-      before.etag,
-    );
-
-    expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({
-      type: "urn:openstudy:problem:orphan_confirmation_required",
-      code: "orphan_confirmation_required",
-      status: 409,
-      detail: expect.stringContaining("1 Card "),
-    });
-    expect(await readNote(harness, secret, "note-cell")).toEqual(before);
-    const trash = harness.runtime.getCollectionTrash(alice);
-    if (!trash.ok) throw new Error(trash.error);
-    expect(JSON.stringify(trash.data)).not.toContain("note-cell");
-  });
-
   test("a missing If-Match is 428, and a stale, weak, or malformed one is 412; nothing is written", async () => {
     const { harness, alice, secret, readSecret } = await basicNoteFixture(["notes:write"]);
     const stale = await readNote(harness, readSecret, "note-japan");
@@ -359,6 +335,71 @@ describe("PATCH /api/v1/notes/{id}", () => {
     expect(current.etag).toBe(winner?.headers.get("etag") ?? "");
   });
 
+  test("adding a reference to a missing or another User's Media Asset is an identical 422 that writes nothing", async () => {
+    const { harness, alice, secret, readSecret } = await basicNoteFixture(["notes:write"]);
+    const bob = await harness.seedUser();
+    await uploadImage(harness, alice, "asset-alice");
+    await uploadImage(harness, bob, "asset-bob");
+    const before = await readNote(harness, readSecret, "note-japan");
+
+    const results = await Promise.all(
+      ["asset-missing", "asset-bob"].map(async (assetId) => {
+        const response = await patchNote(
+          harness,
+          secret,
+          "note-japan",
+          {
+            fields: {
+              Front: '<img src="openstudy-media://asset-alice">',
+              Back: `Tokyo <img src="openstudy-media://${assetId}">`,
+            },
+          },
+          before.etag,
+        );
+        return { status: response.status, text: (await response.text()).replaceAll(assetId, "") };
+      }),
+    );
+
+    const [missing, foreign] = results;
+    expect(missing?.status).toBe(422);
+    expect(foreign).toEqual(missing as NonNullable<typeof foreign>);
+    expect(JSON.parse(missing?.text ?? "{}")).toMatchObject({
+      code: "validation_failed",
+      errors: [
+        {
+          pointer: "/fields/Back",
+          detail: "References a Media Asset that is not in this Collection.",
+        },
+      ],
+    });
+    expect(await readNote(harness, readSecret, "note-japan")).toEqual(before);
+  });
+
+  test("references to the Collection's Media Assets can be added and kept", async () => {
+    const { harness, alice, secret } = await basicNoteFixture(["notes:write"]);
+    await uploadImage(harness, alice, "asset-map");
+    const before = await readNote(harness, secret, "note-japan");
+
+    const added = await patchNote(
+      harness,
+      secret,
+      "note-japan",
+      { fields: { Back: 'Tokyo <img src="openstudy-media://asset-map">' } },
+      before.etag,
+    );
+    expect(added.status).toBe(200);
+    const kept = await patchNote(
+      harness,
+      secret,
+      "note-japan",
+      { fields: { Front: "Capital city of Japan" } },
+      added.headers.get("etag") ?? "",
+    );
+
+    expect(kept.status).toBe(200);
+    expect(((await kept.json()) as NoteBody).fields.Back).toContain("openstudy-media://asset-map");
+  });
+
   test("a body over OPENSTUDY_MAX_API_BODY_BYTES is 413 and nothing is written", async () => {
     const harness = await harnesses.start({ OPENSTUDY_MAX_API_BODY_BYTES: "1024" });
     const alice = await harness.seedUser();
@@ -383,5 +424,269 @@ describe("PATCH /api/v1/notes/{id}", () => {
     expect(response.status).toBe(413);
     expect(await response.json()).toMatchObject({ code: "payload_too_large" });
     expect(await readNote(harness, secret, "note-japan")).toEqual(before);
+  });
+});
+
+const CONFIRMATION_HEADER = "OpenStudy-Confirmation";
+const ORPHAN_SCOPES = ["notes:write", "cards:delete"] as const;
+const DROP_C2 = { fields: { Text: "The {{c1::mitochondrion}} makes ATP." }, tags: ["bio"] };
+
+interface ConfirmationPreview {
+  readonly code: string;
+  readonly impact: { decks: string[]; notes: string[]; cards: string[] };
+  readonly confirmationToken: string;
+  readonly expiresAt: string;
+  readonly etag: string;
+}
+
+interface CardState {
+  readonly trashReason: string | null;
+  readonly scheduling: unknown;
+}
+
+/** A cloze Note with one Card per cloze (`c1`, `c2`, …), owned by a fresh User. */
+async function clozeNoteFixture(text = "The {{c1::mitochondrion}} makes {{c2::ATP}}.") {
+  const harness = await harnesses.start();
+  const alice = await harness.seedUser();
+  const collection = collectionFixture(harness, alice);
+  const cardIds = await createNote(harness, alice, {
+    id: "note-cell",
+    noteTypeId: collection.noteTypeId("cloze"),
+    deckId: collection.defaultDeckId,
+    fields: { Text: text, "Back Extra": "" },
+    tags: ["bio"],
+  });
+  const { secret } = harness.mintToken(alice, [...ORPHAN_SCOPES]);
+  /** Every Card of the Note, including trashed ones, by ID. */
+  const cardState = (): Record<string, CardState | undefined> => {
+    const detail = harness.runtime.getNoteDetail(alice, "note-cell");
+    if (!detail.ok) throw new Error(detail.error);
+    return Object.fromEntries(
+      detail.data.cards.map((card) => [
+        card.id,
+        { trashReason: card.trashReason, scheduling: card.scheduling },
+      ]),
+    );
+  };
+  return { harness, alice, cardIds, secret, cardState };
+}
+
+function sendPatch(
+  harness: PublicApiHarness,
+  secret: string,
+  body: unknown,
+  headers: { ifMatch?: string; confirmation?: string },
+): Promise<Response> {
+  return harness.request("/notes/note-cell", {
+    method: "PATCH",
+    token: secret,
+    headers: {
+      "content-type": "application/json",
+      ...(headers.ifMatch === undefined ? {} : { "if-match": headers.ifMatch }),
+      ...(headers.confirmation === undefined
+        ? {}
+        : { [CONFIRMATION_HEADER]: headers.confirmation }),
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+async function previewOrphaning(
+  harness: PublicApiHarness,
+  secret: string,
+  body: unknown,
+  ifMatch: string,
+): Promise<ConfirmationPreview> {
+  const response = await sendPatch(harness, secret, body, { ifMatch });
+  expect(response.status).toBe(409);
+  return (await response.json()) as ConfirmationPreview;
+}
+
+describe("PATCH /api/v1/notes/{id}: edits that orphan Cards", () => {
+  test("without cards:delete an orphaning edit is 403 and writes nothing", async () => {
+    const { harness, alice, cardState } = await clozeNoteFixture();
+    const { secret } = harness.mintToken(alice, ["notes:write"]);
+    const before = await readNote(harness, secret, "note-cell");
+    const cardsBefore = cardState();
+
+    const response = await sendPatch(harness, secret, DROP_C2, { ifMatch: before.etag });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      code: "insufficient_scope",
+      requiredScopes: ["cards:delete"],
+    });
+    expect(await readNote(harness, secret, "note-cell")).toEqual(before);
+    expect(cardState()).toEqual(cardsBefore);
+  });
+
+  test("with cards:delete it is a 409 preview listing the Cards it would orphan, and writes nothing", async () => {
+    const { harness, cardIds, secret, cardState } = await clozeNoteFixture();
+    const before = await readNote(harness, secret, "note-cell");
+    const cardsBefore = cardState();
+
+    const preview = await previewOrphaning(harness, secret, DROP_C2, before.etag);
+
+    expect(preview).toMatchObject({
+      code: "confirmation_required",
+      impact: { decks: [], notes: [], cards: [cardIds[1]] },
+      confirmationToken: expect.any(String),
+      etag: before.etag,
+    });
+    expect(await readNote(harness, secret, "note-cell")).toEqual(before);
+    expect(cardState()).toEqual(cardsBefore);
+  });
+
+  test("confirming applies the edit and orphans exactly the previewed Cards with their Scheduling State; restoring the cloze reactivates them", async () => {
+    const { harness, cardIds, secret, cardState } = await clozeNoteFixture(
+      "The {{c1::mitochondrion}} makes {{c2::ATP}} from {{c3::glucose}}.",
+    );
+    const [c1, c2, c3] = cardIds as [string, string, string];
+    const before = await readNote(harness, secret, "note-cell");
+    const cardsBefore = cardState();
+    const edit = { fields: { Text: "The {{c1::mitochondrion}} makes ATP from {{c3::glucose}}." } };
+    const preview = await previewOrphaning(harness, secret, edit, before.etag);
+    expect(preview.impact.cards).toEqual([c2]);
+
+    const confirmed = await sendPatch(harness, secret, edit, {
+      ifMatch: preview.etag,
+      confirmation: preview.confirmationToken,
+    });
+
+    expect(confirmed.status).toBe(200);
+    const body = (await confirmed.json()) as NoteBody;
+    expect(body.fields.Text).toBe(edit.fields.Text);
+    expect([...body.cardIds].sort()).toEqual([c1, c3].sort());
+    expect(confirmed.headers.get("etag")).not.toBe(before.etag);
+    expect(cardState()).toEqual({
+      [c1]: cardsBefore[c1],
+      [c2]: { scheduling: cardsBefore[c2]?.scheduling, trashReason: "orphan" },
+      [c3]: cardsBefore[c3],
+    });
+
+    const restored = await sendPatch(
+      harness,
+      secret,
+      { fields: before.body.fields },
+      { ifMatch: confirmed.headers.get("etag") ?? "" },
+    );
+    expect(restored.status).toBe(200);
+    expect([...((await restored.json()) as NoteBody).cardIds].sort()).toEqual([c1, c2, c3].sort());
+    expect(cardState()).toEqual(cardsBefore);
+  });
+
+  test("a token is refused for a different patch body, and nothing is written", async () => {
+    const { harness, secret, cardState } = await clozeNoteFixture();
+    const before = await readNote(harness, secret, "note-cell");
+    const cardsBefore = cardState();
+    const preview = await previewOrphaning(harness, secret, DROP_C2, before.etag);
+
+    for (const body of [
+      { ...DROP_C2, tags: ["bio", "other"] },
+      { fields: { Text: "The {{c1::mitochondrion}} makes {{c2::ATP}}!" } },
+    ]) {
+      const response = await sendPatch(harness, secret, body, {
+        ifMatch: preview.etag,
+        confirmation: preview.confirmationToken,
+      });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "confirmation_invalid" });
+    }
+    expect(await readNote(harness, secret, "note-cell")).toEqual(before);
+    expect(cardState()).toEqual(cardsBefore);
+  });
+
+  test("a token is refused after the Note changed so the orphan set differs, and nothing more is written", async () => {
+    const { harness, alice, secret } = await clozeNoteFixture(
+      "The {{c1::mitochondrion}} makes {{c2::ATP}} from {{c3::glucose}}.",
+    );
+    const before = await readNote(harness, secret, "note-cell");
+    const edit = { fields: { Text: "The {{c1::mitochondrion}} makes ATP from glucose." } };
+    const preview = await previewOrphaning(harness, secret, edit, before.etag);
+    expect(preview.impact.cards).toHaveLength(2);
+    const dropC3 = harness.runtime.updateNote(alice, {
+      noteId: "note-cell",
+      fields: {
+        Text: "The {{c1::mitochondrion}} makes {{c2::ATP}} from glucose.",
+        "Back Extra": "",
+      },
+      confirmOrphanCards: true,
+    });
+    expect(dropC3.ok).toBe(true);
+    const changed = await readNote(harness, secret, "note-cell");
+
+    const stale = await sendPatch(harness, secret, edit, {
+      ifMatch: preview.etag,
+      confirmation: preview.confirmationToken,
+    });
+    expect(stale.status).toBe(412);
+    const refetched = await sendPatch(harness, secret, edit, {
+      ifMatch: changed.etag,
+      confirmation: preview.confirmationToken,
+    });
+    expect(refetched.status).toBe(409);
+    expect(await refetched.json()).toMatchObject({ code: "confirmation_invalid" });
+    expect(await readNote(harness, secret, "note-cell")).toEqual(changed);
+  });
+
+  test("confirming without If-Match is 428, and a used token cannot confirm again", async () => {
+    const { harness, secret } = await clozeNoteFixture();
+    const before = await readNote(harness, secret, "note-cell");
+    const preview = await previewOrphaning(harness, secret, DROP_C2, before.etag);
+
+    const missing = await sendPatch(harness, secret, DROP_C2, {
+      confirmation: preview.confirmationToken,
+    });
+    expect(missing.status).toBe(428);
+    expect(await readNote(harness, secret, "note-cell")).toEqual(before);
+
+    const confirmed = await sendPatch(harness, secret, DROP_C2, {
+      ifMatch: preview.etag,
+      confirmation: preview.confirmationToken,
+    });
+    expect(confirmed.status).toBe(200);
+    const after = await readNote(harness, secret, "note-cell");
+    const replay = await sendPatch(harness, secret, DROP_C2, {
+      ifMatch: after.etag,
+      confirmation: preview.confirmationToken,
+    });
+    expect(replay.status).toBe(409);
+    expect(await replay.json()).toMatchObject({ code: "confirmation_invalid" });
+    expect(await readNote(harness, secret, "note-cell")).toEqual(after);
+  });
+
+  test("two concurrent confirmations with one token apply the edit once", async () => {
+    const { harness, cardIds, secret } = await clozeNoteFixture();
+    const before = await readNote(harness, secret, "note-cell");
+    const preview = await previewOrphaning(harness, secret, DROP_C2, before.etag);
+
+    const responses = await Promise.all(
+      [0, 1].map(() =>
+        sendPatch(harness, secret, DROP_C2, {
+          ifMatch: preview.etag,
+          confirmation: preview.confirmationToken,
+        }),
+      ),
+    );
+
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 412]);
+    expect((await readNote(harness, secret, "note-cell")).body.cardIds).toEqual(
+      cardIds.slice(0, 1),
+    );
+  });
+
+  test("an edit that orphans nothing needs no confirmation, even with cards:delete", async () => {
+    const { harness, secret } = await clozeNoteFixture();
+    const before = await readNote(harness, secret, "note-cell");
+
+    const response = await sendPatch(
+      harness,
+      secret,
+      { fields: { "Back Extra": "Cell biology" } },
+      { ifMatch: before.etag },
+    );
+
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as NoteBody).cardIds).toEqual(before.body.cardIds);
   });
 });

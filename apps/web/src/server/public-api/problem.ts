@@ -109,12 +109,6 @@ export const PUBLIC_API_PROBLEMS = {
     description:
       "The `OpenStudy-Confirmation` token is malformed, expired, already used, issued to another personal access token, or issued for another target or change, or the target or its impact changed since the preview. Nothing was written. Repeat the request without the header for a fresh preview.",
   },
-  orphan_confirmation_required: {
-    status: 409,
-    title: "Orphan confirmation required",
-    description:
-      "The Note edit would stop generating some of its Cards, which would move them to Trash as Orphaned Cards. Nothing was written. Change the edit so every existing Card is still generated.",
-  },
   media_referenced: {
     status: 409,
     title: "Media Asset referenced",

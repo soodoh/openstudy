@@ -217,6 +217,32 @@ function requireLiveScopes(context: PublicApiContext, required: readonly ApiScop
   if (missing.length > 0) throw insufficientScopeProblem(missing);
 }
 
+/**
+ * The preview for `current` and its `impact`, computed by the caller inside its own
+ * transaction: checks the impact's scopes (`403` first), then returns the `409
+ * confirmation_required` problem (with a token bound exactly as `runCascadeConfirmation`
+ * verifies it) for the caller to throw. For an operation that learns it cascades only
+ * while applying the change (#117: a Note edit that would orphan Cards); the caller must
+ * have written nothing, and confirms through `runCascadeConfirmation` with the same spec.
+ */
+export function confirmationPreviewProblem<Projection>(
+  context: PublicApiContext,
+  spec: CascadeConfirmationSpec<Projection, unknown>,
+  current: Projection,
+  impact: ConfirmationImpact,
+): PublicApiProblem {
+  context.requireScopes(spec.requiredScopes(impact));
+  const etag = computeStrongEtag(current);
+  const binding = confirmationBinding(
+    context,
+    spec as CascadeConfirmationSpec<unknown, unknown>,
+    etag,
+    impact,
+  );
+  const { token, expiresAt } = issueToken(context, binding);
+  return confirmationRequiredProblem({ impact, confirmationToken: token, expiresAt, etag });
+}
+
 function preview<Projection>(
   context: PublicApiContext,
   spec: CascadeConfirmationSpec<Projection, unknown>,

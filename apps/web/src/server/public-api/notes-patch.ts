@@ -1,5 +1,11 @@
-import { getNoteTypeById } from "@openstudy/db";
-import { normalizeTag, type OrphanConfirmationImpact } from "@openstudy/domain";
+import { sanitizeNoteFields } from "@openstudy/card-runtime";
+import { findMissingNoteMediaAssetIds, getNoteTypeById } from "@openstudy/db";
+import {
+  type ApiScope,
+  type NoteType,
+  normalizeTag,
+  type OrphanConfirmationImpact,
+} from "@openstudy/domain";
 import { executePublicApiCommand } from "./commands";
 import {
   conditionalWriteProblems,
@@ -7,6 +13,15 @@ import {
   requireIfMatch,
   runConditionalWrite,
 } from "./conditional-write";
+import {
+  type CascadeConfirmationSpec,
+  CONFIRMATION_HEADER,
+  type ConfirmationImpact,
+  confirmationHeaderParameter,
+  confirmationPreviewProblem,
+  confirmationProblems,
+  runCascadeConfirmation,
+} from "./confirmation";
 import { NOTE_EXAMPLE, type NoteProjection, readNoteProjection } from "./notes";
 import {
   documentProblems,
@@ -17,8 +32,8 @@ import {
 } from "./openapi";
 import type { PublicApiContext, PublicApiOperation } from "./operation";
 import {
+  insufficientScopeProblem,
   notFoundProblem,
-  PublicApiProblem,
   type PublicApiValidationError,
   validationFailedProblem,
 } from "./problem";
@@ -44,6 +59,7 @@ const NOTE_READ_ONLY_FIELDS = ["id", "noteTypeId", "cardIds", "createdAt", "upda
 const TAG_RULE = "Must be a Tag name; levels are separated by `::` and contain no spaces.";
 const UNKNOWN_FIELD = "Not a field of this Note's Note Type.";
 const INVALID_FIELDS = "These field values are not valid for this Note's Note Type.";
+const MISSING_MEDIA = "References a Media Asset that is not in this Collection.";
 
 function fieldPointer(name: string): string {
   return `${memberPointer("fields")}${memberPointer(name)}`;
@@ -100,12 +116,48 @@ export function parseNotePatch(body: Readonly<Record<string, unknown>>): NotePat
 }
 
 /**
- * What applying a patch did. An edit that would orphan Cards writes nothing (the
- * command's savepoint rolls back) and reports the Cards it would move to Trash.
+ * What applying a patch did. An edit that would orphan Cards without
+ * `confirmOrphanCards` writes nothing (the command's savepoint rolls back) and reports
+ * the Cards it would move to Trash.
  */
 export type NotePatchOutcome =
   | { readonly kind: "applied" }
   | { readonly kind: "orphans_cards"; readonly impact: OrphanConfirmationImpact };
+
+/** How `applyNotePatch` runs `note.update`. */
+export interface NotePatchOptions {
+  /** Moves the Cards the edit stops generating to Trash as Orphaned Cards. */
+  readonly confirmOrphanCards?: boolean;
+  /** The command's `operationId` (a confirmed write passes `ConfirmedWrite.operationId`). */
+  readonly operationId?: string;
+}
+
+/**
+ * A `/fields/<name>` error for each patched field that adds a reference to a Media Asset
+ * not stored in the Collection (missing and other-Collection assets are identical).
+ * References the Note already has are never rechecked, matching `note.update`.
+ */
+function addedMissingMediaErrors(
+  context: PublicApiContext,
+  noteType: NoteType,
+  current: NoteProjection,
+  patched: Readonly<Record<string, string>>,
+): PublicApiValidationError[] {
+  const sanitized = sanitizeNoteFields(noteType, patched);
+  const previous = { noteType, fields: current.fields };
+  return Object.keys(patched)
+    .filter(
+      (name) =>
+        findMissingNoteMediaAssetIds(
+          context.database,
+          context.collectionId,
+          noteType,
+          { [name]: sanitized[name] ?? "" },
+          previous,
+        ).length > 0,
+    )
+    .map((name) => ({ pointer: fieldPointer(name), detail: MISSING_MEDIA }));
+}
 
 /**
  * Applies a parsed patch inside the conditional-write transaction with the web app's
@@ -120,6 +172,7 @@ export function applyNotePatch(
   context: PublicApiContext,
   current: NoteProjection,
   patch: NotePatch,
+  options: NotePatchOptions = {},
 ): NotePatchOutcome {
   let fields: Record<string, string> | undefined;
   if (patch.fields !== undefined) {
@@ -131,16 +184,25 @@ export function applyNotePatch(
         unknown.map((name) => ({ pointer: fieldPointer(name), detail: UNKNOWN_FIELD })),
       );
     }
+    if (noteType) {
+      const missingMedia = addedMissingMediaErrors(context, noteType, current, patch.fields);
+      if (missingMedia.length > 0) throw validationFailedProblem(missingMedia);
+    }
     fields = { ...current.fields, ...patch.fields };
   }
-  const result = executePublicApiCommand(context, {
-    type: "note.update",
-    payload: {
-      id: current.id,
-      ...(fields !== undefined ? { fields } : {}),
-      ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
+  const result = executePublicApiCommand(
+    context,
+    {
+      type: "note.update",
+      payload: {
+        id: current.id,
+        ...(fields !== undefined ? { fields } : {}),
+        ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
+        ...(options.confirmOrphanCards ? { confirmOrphanCards: true } : {}),
+      },
     },
-  });
+    options.operationId,
+  );
   if (result.ok) return { kind: "applied" };
   if (result.code === "ORPHAN_CONFIRMATION_REQUIRED" && result.impact) {
     return { kind: "orphans_cards", impact: result.impact };
@@ -151,11 +213,60 @@ export function applyNotePatch(
   throw new Error(`note.update failed with ${result.code}.`);
 }
 
-/** `409`: the edit would orphan Cards, and this operation does not confirm that. */
-export function orphanConfirmationRequiredProblem(affectedCount: number): PublicApiProblem {
-  return new PublicApiProblem("orphan_confirmation_required", {
-    detail: `This edit would move ${affectedCount} ${affectedCount === 1 ? "Card" : "Cards"} to Trash as Orphaned Cards. Nothing was written. Change the edit so every existing Card is still generated.`,
-  });
+const ORPHAN_SCOPES: readonly ApiScope[] = ["notes:write", "cards:delete"];
+
+/** The cascade-confirmation impact of an edit: the active Cards it would orphan. */
+function orphanImpact(outcome: NotePatchOutcome): ConfirmationImpact {
+  const cards =
+    outcome.kind === "orphans_cards" ? outcome.impact.affectedCards.map((card) => card.cardId) : [];
+  return { decks: [], notes: [], cards };
+}
+
+const DRY_RUN = Symbol("note patch dry run");
+
+/** What the patch would orphan right now; runs it in a savepoint that always rolls back. */
+function dryRunOrphanImpact(
+  context: PublicApiContext,
+  current: NoteProjection,
+  patch: NotePatch,
+): ConfirmationImpact {
+  let outcome: NotePatchOutcome = { kind: "applied" };
+  try {
+    context.database.sqlite.transaction(() => {
+      outcome = applyNotePatch(context, current, patch);
+      throw DRY_RUN;
+    })();
+  } catch (error) {
+    if (error !== DRY_RUN) throw error;
+  }
+  return orphanImpact(outcome);
+}
+
+/**
+ * The cascade confirmation of an edit that orphans Cards: the token binds the parsed
+ * patch and the orphaned Card IDs, and the confirmed write applies the patch with
+ * `confirmOrphanCards`.
+ */
+function orphaningEdit(
+  context: PublicApiContext,
+  read: () => NoteProjection | null,
+  patch: NotePatch,
+): CascadeConfirmationSpec<NoteProjection, NoteProjection | null> {
+  return {
+    action: "patchNote",
+    change: patch,
+    read,
+    impact: (current) => dryRunOrphanImpact(context, current, patch),
+    requiredScopes: () => ORPHAN_SCOPES,
+    write: (current, { operationId }) => {
+      const outcome = applyNotePatch(context, current, patch, {
+        confirmOrphanCards: true,
+        operationId,
+      });
+      if (outcome.kind !== "applied") throw new Error("A confirmed Note edit was not applied.");
+      return read();
+    },
+  };
 }
 
 /** `components.schemas` for Note writes; registered in `operations.ts`. */
@@ -170,7 +281,7 @@ export const notePatchSchemas: PublicApiSchemaGroup = {
       fields: {
         type: "object",
         description:
-          "Field values (HTML) to replace, keyed by the Note Type's field names. Fields not named keep their values. A name the Note Type does not have is `422`. HTML is sanitized as in the web app.",
+          "Field values (HTML) to replace, keyed by the Note Type's field names. Fields not named keep their values. A name the Note Type does not have is `422`, as is a newly added `openstudy-media://` reference to a Media Asset that is not in this Collection (references the Note already has are kept). HTML is sanitized as in the web app.",
         minProperties: 1,
         additionalProperties: { type: "string" },
       },
@@ -198,10 +309,20 @@ export const notePatchOperations: readonly PublicApiOperation[] = [
     requiredScopes: ["notes:write"],
     openapi: {
       summary: "Update a Note",
-      description:
-        "Partially updates a Note's field values and Tags with the same rules as the web app, all or nothing. Editing never converts the Note Type. When new field values generate a new Card, it is created in the Note's established Home Deck (a Card Template's Deck override wins; otherwise the Home Deck of the Note's active Cards, or the Default Deck when it has none); Orphaned Cards whose cloze or template is restored become active again with their Scheduling State intact. An edit that would stop generating an existing Card (creating an Orphaned Card) is refused with `409 orphan_confirmation_required` and nothing is written. `If-Match` must carry the Note's current strong ETag; it is compared inside the write transaction, so a change made since your read (including a Card moved to Trash) is `412` and is never overwritten.\n\nChecks run in this order: `If-Match` present (`428`), body (`413`, `422`), Note exists (`404`), ETag current (`412`), field names and domain rules (`422`), orphaned Cards (`409`).",
+      description: [
+        "Partially updates a Note's field values and Tags with the same rules as the web app, all or nothing. Editing never converts the Note Type. When new field values generate a new Card, it is created in the Note's established Home Deck (a Card Template's Deck override wins; otherwise the Home Deck of the Note's active Cards, or the Default Deck when it has none); Orphaned Cards whose cloze or template is restored become active again with their Scheduling State intact. `If-Match` must carry the Note's current strong ETag; it is compared inside the write transaction, so a change made since your read (including a Card moved to Trash) is `412` and is never overwritten.",
+        "An edit that would stop generating existing Cards moves them to Trash as Orphaned Cards (their Scheduling State is kept), so it needs `cards:delete` (`403` without it) and confirmation. It takes two requests:",
+        "1. Without `OpenStudy-Confirmation`, the response is `409 confirmation_required`: `impact.cards` lists the Cards that would be orphaned (`impact.decks` and `impact.notes` are empty), with `etag` and a `confirmationToken` that expires at `expiresAt`. Nothing is written.",
+        "2. Repeat the identical request body with `If-Match: <etag>` and `OpenStudy-Confirmation: <confirmationToken>` to apply the edit (`200`).",
+        "The token is single use and works only for the same personal access token, Note, and request body while the Note and the Cards the edit orphans are unchanged; otherwise confirmation is refused (`412` for a stale `If-Match`, else `409 confirmation_invalid`). An edit that orphans nothing never needs a token, and sending one with it is `409 confirmation_invalid`.",
+        "Checks run in this order: `If-Match` present (`428`), body (`413`, `422`), Note exists (`404`), ETag current (`412`), field names, added Media Asset references, and domain rules (`422`), then for an orphaning edit `cards:delete` (`403`) and the confirmation (`409`).",
+      ].join("\n\n"),
       tags: ["Notes"],
-      parameters: [idPathParameter("id", "The Note ID."), ifMatchParameter],
+      parameters: [
+        idPathParameter("id", "The Note ID."),
+        ifMatchParameter,
+        confirmationHeaderParameter,
+      ],
       requestBody: {
         required: true,
         content: {
@@ -221,14 +342,21 @@ export const notePatchOperations: readonly PublicApiOperation[] = [
           example: PATCHED_EXAMPLE,
         }),
         ...documentProblems(
+          insufficientScopeProblem(["notes:write"]),
+          insufficientScopeProblem(["cards:delete"]),
           notFoundProblem(),
-          orphanConfirmationRequiredProblem(1),
+          ...confirmationProblems({
+            decks: [],
+            notes: [],
+            cards: ["5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f"],
+          }),
           ...conditionalWriteProblems(),
           payloadTooLargeProblem(2_097_152),
           validationFailedProblem([
             { pointer: "/noteTypeId", detail: '"noteTypeId" is read-only.' },
           ]),
           validationFailedProblem([{ pointer: "/fields/Extra", detail: UNKNOWN_FIELD }]),
+          validationFailedProblem([{ pointer: "/fields/Back", detail: MISSING_MEDIA }]),
           validationFailedProblem([{ pointer: "/tags/0", detail: TAG_RULE }]),
         ),
       },
@@ -240,17 +368,27 @@ export const notePatchOperations: readonly PublicApiOperation[] = [
       );
       const noteId = context.params.id ?? "";
       const read = () => readNoteProjection(context.database, context.collectionId, noteId);
-      const updated = runConditionalWrite(context.database, {
-        ifMatch,
-        read,
-        write: (current) => {
-          const outcome = applyNotePatch(context, current, patch);
-          if (outcome.kind === "orphans_cards") {
-            throw orphanConfirmationRequiredProblem(outcome.impact.affectedCount);
-          }
-          return read();
-        },
-      });
+      const confirmation = orphaningEdit(context, read, patch);
+      // A token always goes through the confirmation runner, so one sent with an edit
+      // that no longer orphans anything is refused rather than ignored.
+      const updated = context.request.headers.has(CONFIRMATION_HEADER)
+        ? runCascadeConfirmation(context, confirmation)
+        : runConditionalWrite(context.database, {
+            ifMatch,
+            read,
+            write: (current) => {
+              const outcome = applyNotePatch(context, current, patch);
+              if (outcome.kind === "orphans_cards") {
+                throw confirmationPreviewProblem(
+                  context,
+                  confirmation,
+                  current,
+                  orphanImpact(outcome),
+                );
+              }
+              return read();
+            },
+          });
       if (!updated) throw new Error("The patched Note could not be read back.");
       return resourceResponse(updated);
     },

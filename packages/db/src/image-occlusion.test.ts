@@ -87,18 +87,21 @@ describe("@openstudy/db Image Occlusion command seam, orphans & media pinning", 
       insertUser(conn, "usr-io", "io@example.com");
       const seed = ensureUserCollectionSeeded(conn, "usr-io");
       expect(seed.imageOcclusionNoteTypeId).toBeTruthy();
-      // note.create only accepts references to Media Assets stored in the Collection.
+      // note.create and note.update only accept references to Media Assets stored in the
+      // Collection.
       conn.db
         .insert(mediaAssets)
-        .values({
-          id: "img-io-1",
-          collectionId: seed.collectionId,
-          originalFilename: "diagram.png",
-          mimeType: "image/png",
-          byteSize: 1,
-          sha256: "img-io-1",
-          createdAt: 0,
-        })
+        .values(
+          ["img-io-1", "img-io-2"].map((id) => ({
+            id,
+            collectionId: seed.collectionId,
+            originalFilename: "diagram.png",
+            mimeType: "image/png",
+            byteSize: 1,
+            sha256: id,
+            createdAt: 0,
+          })),
+        )
         .run();
 
       // 1. Reject malformed coordinates outside 0..1
