@@ -1,0 +1,387 @@
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import type { BuiltInNoteTypeKind } from "@openstudy/domain";
+import { createPublicApiHarnessTracker, type PublicApiHarness } from "./test-harness";
+
+const harnesses = createPublicApiHarnessTracker("openstudy-public-api-note-patch-");
+
+afterEach(() => {
+  setSystemTime();
+  harnesses.cleanup();
+});
+
+const CREATED_AT = "2026-03-04T05:06:07.000Z";
+const PATCHED_AT = "2026-03-05T08:09:10.000Z";
+
+interface CollectionFixture {
+  readonly defaultDeckId: string;
+  noteTypeId(kind: BuiltInNoteTypeKind): string;
+}
+
+function collectionFixture(harness: PublicApiHarness, userId: string): CollectionFixture {
+  const overview = harness.runtime.getCollectionOverview(userId);
+  if (!overview.ok) throw new Error(overview.error);
+  const { defaultDeckId, noteTypes } = overview.data;
+  return {
+    defaultDeckId,
+    noteTypeId(kind) {
+      const noteType = noteTypes.find((candidate) => candidate.builtInKind === kind);
+      if (!noteType) throw new Error(`No ${kind} Note Type`);
+      return noteType.id;
+    },
+  };
+}
+
+async function createNote(
+  harness: PublicApiHarness,
+  userId: string,
+  input: {
+    id: string;
+    noteTypeId: string;
+    deckId: string;
+    fields: Record<string, string>;
+    tags?: string[];
+  },
+): Promise<readonly string[]> {
+  const result = await harness.runtime.createStandardNote(userId, { tags: [], ...input });
+  if (!result.ok) throw new Error(result.error);
+  return result.data.generatedCards.map((card) => card.id);
+}
+
+interface NoteBody {
+  readonly id: string;
+  readonly noteTypeId: string;
+  readonly fields: Record<string, string>;
+  readonly tags: string[];
+  readonly cardIds: string[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+async function readNote(
+  harness: PublicApiHarness,
+  secret: string,
+  noteId: string,
+): Promise<{ readonly etag: string; readonly body: NoteBody }> {
+  const response = await harness.request(`/notes/${noteId}`, { token: secret });
+  expect(response.status).toBe(200);
+  return {
+    etag: response.headers.get("etag") ?? "",
+    body: (await response.json()) as NoteBody,
+  };
+}
+
+function patchNote(
+  harness: PublicApiHarness,
+  secret: string,
+  noteId: string,
+  body: unknown,
+  ifMatch?: string,
+): Promise<Response> {
+  return harness.request(`/notes/${noteId}`, {
+    method: "PATCH",
+    token: secret,
+    headers: {
+      "content-type": "application/json",
+      ...(ifMatch === undefined ? {} : { "if-match": ifMatch }),
+    },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+/** A basic Note (one Card) owned by a fresh User, plus a PAT with `scopes`. */
+async function basicNoteFixture(scopes: Parameters<PublicApiHarness["mintToken"]>[1]) {
+  const harness = await harnesses.start();
+  const alice = await harness.seedUser();
+  const collection = collectionFixture(harness, alice);
+  setSystemTime(new Date(CREATED_AT));
+  const cardIds = await createNote(harness, alice, {
+    id: "note-japan",
+    noteTypeId: collection.noteTypeId("basic"),
+    deckId: collection.defaultDeckId,
+    fields: { Front: "Capital of Japan", Back: "Tokyo" },
+    tags: ["geo::asia"],
+  });
+  setSystemTime();
+  const { secret } = harness.mintToken(alice, scopes);
+  const readSecret = harness.mintToken(alice, ["notes:read"]).secret;
+  return { harness, alice, collection, cardIds, secret, readSecret };
+}
+
+describe("PATCH /api/v1/notes/{id}", () => {
+  test("supplying only fields changes only those fields and returns the new projection and ETag", async () => {
+    const { harness, secret, readSecret } = await basicNoteFixture(["notes:write"]);
+    const before = await readNote(harness, readSecret, "note-japan");
+
+    setSystemTime(new Date(PATCHED_AT));
+    const response = await patchNote(
+      harness,
+      secret,
+      "note-japan",
+      { fields: { Back: "<b>Tokyo</b>" } },
+      before.etag,
+    );
+    setSystemTime();
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as NoteBody;
+    expect(body).toEqual({
+      ...before.body,
+      fields: { Front: "Capital of Japan", Back: "<b>Tokyo</b>" },
+      updatedAt: PATCHED_AT,
+    });
+    const etag = response.headers.get("etag");
+    expect(etag).toMatch(/^"[A-Za-z0-9_-]{43}"$/);
+    expect(etag).not.toBe(before.etag);
+    expect(await readNote(harness, readSecret, "note-japan")).toEqual({ etag: etag ?? "", body });
+  });
+
+  test("supplying only Tags replaces the Tags and leaves the fields and Cards unchanged", async () => {
+    const { harness, secret, readSecret } = await basicNoteFixture(["notes:write"]);
+    const before = await readNote(harness, readSecret, "note-japan");
+
+    const response = await patchNote(
+      harness,
+      secret,
+      "note-japan",
+      { tags: ["travel", "Capitals", "travel"] },
+      before.etag,
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as NoteBody;
+    expect(body.tags).toEqual(["Capitals", "travel"]);
+    expect(body.fields).toEqual(before.body.fields);
+    expect(body.cardIds).toEqual(before.body.cardIds);
+    expect(body.noteTypeId).toBe(before.body.noteTypeId);
+  });
+
+  test("a new Card generated by the edit is created in the Note's established Home Deck", async () => {
+    const harness = await harnesses.start();
+    const alice = await harness.seedUser();
+    const collection = collectionFixture(harness, alice);
+    const deck = harness.runtime.createDeck(alice, { id: "deck-biology", name: "Biology" });
+    if (!deck.ok) throw new Error(deck.error);
+    const [firstCard] = await createNote(harness, alice, {
+      id: "note-cell",
+      noteTypeId: collection.noteTypeId("cloze"),
+      deckId: "deck-biology",
+      fields: { Text: "The {{c1::mitochondrion}} makes ATP.", "Back Extra": "" },
+    });
+    const { secret } = harness.mintToken(alice, ["notes:write", "cards:read"]);
+    const before = await readNote(harness, secret, "note-cell");
+
+    const response = await patchNote(
+      harness,
+      secret,
+      "note-cell",
+      { fields: { Text: "The {{c1::mitochondrion}} makes {{c2::ATP}}." } },
+      before.etag,
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as NoteBody;
+    expect(body.cardIds).toHaveLength(2);
+    expect(body.cardIds[0]).toBe(firstCard as string);
+    const newCard = await harness.request(`/cards/${body.cardIds[1]}`, { token: secret });
+    expect(newCard.status).toBe(200);
+    expect(await newCard.json()).toMatchObject({
+      noteId: "note-cell",
+      homeDeckId: "deck-biology",
+      clozeOrdinal: 2,
+    });
+    expect(collection.defaultDeckId).not.toBe("deck-biology");
+  });
+
+  test("an edit that would orphan Cards is 409 and writes nothing", async () => {
+    const harness = await harnesses.start();
+    const alice = await harness.seedUser();
+    const collection = collectionFixture(harness, alice);
+    await createNote(harness, alice, {
+      id: "note-cell",
+      noteTypeId: collection.noteTypeId("cloze"),
+      deckId: collection.defaultDeckId,
+      fields: { Text: "The {{c1::mitochondrion}} makes {{c2::ATP}}.", "Back Extra": "" },
+      tags: ["bio"],
+    });
+    const { secret } = harness.mintToken(alice, ["notes:write", "cards:delete"]);
+    const before = await readNote(harness, secret, "note-cell");
+
+    const response = await patchNote(
+      harness,
+      secret,
+      "note-cell",
+      { fields: { Text: "The {{c1::mitochondrion}} makes ATP." }, tags: ["changed"] },
+      before.etag,
+    );
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      type: "urn:openstudy:problem:orphan_confirmation_required",
+      code: "orphan_confirmation_required",
+      status: 409,
+      detail: expect.stringContaining("1 Card "),
+    });
+    expect(await readNote(harness, secret, "note-cell")).toEqual(before);
+    const trash = harness.runtime.getCollectionTrash(alice);
+    if (!trash.ok) throw new Error(trash.error);
+    expect(JSON.stringify(trash.data)).not.toContain("note-cell");
+  });
+
+  test("a missing If-Match is 428, and a stale, weak, or malformed one is 412; nothing is written", async () => {
+    const { harness, alice, secret, readSecret } = await basicNoteFixture(["notes:write"]);
+    const stale = await readNote(harness, readSecret, "note-japan");
+    expect(harness.runtime.updateNote(alice, { noteId: "note-japan", tags: ["moved"] }).ok).toBe(
+      true,
+    );
+    const current = await readNote(harness, readSecret, "note-japan");
+
+    for (const ifMatch of [undefined, "*", " "]) {
+      const response = await patchNote(harness, secret, "note-japan", { tags: [] }, ifMatch);
+      expect(response.status).toBe(428);
+      expect(await response.json()).toMatchObject({ code: "precondition_required" });
+    }
+    for (const ifMatch of [stale.etag, `W/${current.etag}`, "not-a-tag"]) {
+      const response = await patchNote(harness, secret, "note-japan", { tags: [] }, ifMatch);
+      expect(response.status).toBe(412);
+      expect(await response.json()).toMatchObject({ code: "precondition_failed" });
+    }
+    expect(await readNote(harness, readSecret, "note-japan")).toEqual(current);
+  });
+
+  test("changing the Note Type, ID, or generated Cards is 422, as are unknown members and invalid values", async () => {
+    const { harness, collection, secret, readSecret } = await basicNoteFixture(["notes:write"]);
+    const before = await readNote(harness, readSecret, "note-japan");
+    const tagRule = "Must be a Tag name; levels are separated by `::` and contain no spaces.";
+    const cases: [unknown, { pointer: string; detail: string }[]][] = [
+      [
+        { noteTypeId: collection.noteTypeId("cloze"), fields: { Back: "x" } },
+        [{ pointer: "/noteTypeId", detail: '"noteTypeId" is read-only.' }],
+      ],
+      [{ id: "note-other" }, [{ pointer: "/id", detail: '"id" is read-only.' }]],
+      [{ cardIds: [] }, [{ pointer: "/cardIds", detail: '"cardIds" is read-only.' }]],
+      [{ cards: [] }, [{ pointer: "/cards", detail: '"cards" is not a field of this request.' }]],
+      [
+        { fields: { Back: 42, "a/b": null } },
+        [
+          { pointer: "/fields/Back", detail: "Must be a string." },
+          { pointer: "/fields/a~1b", detail: "Must be a string." },
+        ],
+      ],
+      [
+        { fields: { Extra: "x", Back: "y" } },
+        [{ pointer: "/fields/Extra", detail: "Not a field of this Note's Note Type." }],
+      ],
+      [{ fields: {} }, [{ pointer: "/fields", detail: "Name at least one field." }]],
+      [
+        { fields: ["Front"] },
+        [{ pointer: "/fields", detail: "Must be an object of field values keyed by field name." }],
+      ],
+      [{ tags: "bio" }, [{ pointer: "/tags", detail: "Must be an array of Tag names." }]],
+      [
+        { tags: ["ok", "has space", 3, ""] },
+        ["/tags/1", "/tags/2", "/tags/3"].map((pointer) => ({ pointer, detail: tagRule })),
+      ],
+      [{}, [{ pointer: "", detail: "Provide at least one of fields, tags." }]],
+      ["[]", [{ pointer: "", detail: "The request body must be a JSON object." }]],
+      ["{not json", [{ pointer: "", detail: "The request body must be a JSON object." }]],
+    ];
+
+    for (const [body, errors] of cases) {
+      const response = await patchNote(harness, secret, "note-japan", body, before.etag);
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({ code: "validation_failed", errors });
+    }
+    expect(await readNote(harness, readSecret, "note-japan")).toEqual(before);
+  });
+
+  test("notes:write is required; notes:read, notes:delete, and cards:write are 403 and nothing is written", async () => {
+    const { harness, alice, readSecret } = await basicNoteFixture(["notes:read"]);
+    const before = await readNote(harness, readSecret, "note-japan");
+
+    for (const scope of ["notes:read", "notes:delete", "cards:write"] as const) {
+      const { secret } = harness.mintToken(alice, [scope]);
+      const response = await patchNote(harness, secret, "note-japan", { tags: ["x"] }, before.etag);
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({
+        code: "insufficient_scope",
+        requiredScopes: ["notes:write"],
+      });
+    }
+    expect(await readNote(harness, readSecret, "note-japan")).toEqual(before);
+  });
+
+  test("a missing, foreign, or trashed Note is the shared 404", async () => {
+    const { harness, alice, collection, secret } = await basicNoteFixture(["notes:write"]);
+    await createNote(harness, alice, {
+      id: "note-trashed",
+      noteTypeId: collection.noteTypeId("basic"),
+      deckId: collection.defaultDeckId,
+      fields: { Front: "Old", Back: "Gone" },
+    });
+    expect(harness.runtime.trashNote(alice, { noteId: "note-trashed" }).ok).toBe(true);
+    const bob = await harness.seedUser();
+    const bobCollection = collectionFixture(harness, bob);
+    await createNote(harness, bob, {
+      id: "note-bob",
+      noteTypeId: bobCollection.noteTypeId("basic"),
+      deckId: bobCollection.defaultDeckId,
+      fields: { Front: "Bob", Back: "Note" },
+    });
+    const bobRead = harness.mintToken(bob, ["notes:read"]).secret;
+    const bobNote = await readNote(harness, bobRead, "note-bob");
+    const notFound = await (await harness.request("/notes/note-missing", { token: secret })).text();
+
+    for (const noteId of ["note-missing", "note-bob", "note-trashed"]) {
+      const response = await patchNote(harness, secret, noteId, { tags: ["x"] }, bobNote.etag);
+      expect(response.status).toBe(404);
+      expect(await response.text()).toBe(notFound);
+    }
+    expect(await readNote(harness, bobRead, "note-bob")).toEqual(bobNote);
+  });
+
+  test("a change between the client's read and its write is 412, not overwritten", async () => {
+    const { harness, secret } = await basicNoteFixture(["notes:write"]);
+    const { etag } = await readNote(harness, secret, "note-japan");
+
+    // Two clients patch from the same read; their bodies are read concurrently, so both
+    // pass every check outside the transaction before either writes.
+    const responses = await Promise.all(
+      ["Kyoto", "Osaka"].map((back) =>
+        patchNote(harness, secret, "note-japan", { fields: { Back: back } }, etag),
+      ),
+    );
+
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 412]);
+    const winner = responses.find((response) => response.status === 200);
+    const winnerBody = (await winner?.json()) as NoteBody;
+    const current = await readNote(harness, secret, "note-japan");
+    expect(current.body).toEqual(winnerBody);
+    expect(current.etag).toBe(winner?.headers.get("etag") ?? "");
+  });
+
+  test("a body over OPENSTUDY_MAX_API_BODY_BYTES is 413 and nothing is written", async () => {
+    const harness = await harnesses.start({ OPENSTUDY_MAX_API_BODY_BYTES: "1024" });
+    const alice = await harness.seedUser();
+    const collection = collectionFixture(harness, alice);
+    await createNote(harness, alice, {
+      id: "note-japan",
+      noteTypeId: collection.noteTypeId("basic"),
+      deckId: collection.defaultDeckId,
+      fields: { Front: "Capital of Japan", Back: "Tokyo" },
+    });
+    const { secret } = harness.mintToken(alice, ["notes:write"]);
+    const before = await readNote(harness, secret, "note-japan");
+
+    const response = await patchNote(
+      harness,
+      secret,
+      "note-japan",
+      { fields: { Back: "T".repeat(1100) } },
+      before.etag,
+    );
+
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ code: "payload_too_large" });
+    expect(await readNote(harness, secret, "note-japan")).toEqual(before);
+  });
+});

@@ -325,7 +325,7 @@ export const studyCommandHandlers: CommandHandlerMap<
     return [...createdReviewIds, ...cardIds];
   },
 
-  "card.bulk_change_home_deck"({ connection, collectionId, now }, payload) {
+  "card.bulk_change_home_deck"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { cardIds, targetDeckId } = payload;
     const targetDeck = connection.db
       .select({ id: decks.id, trashedAt: decks.trashedAt })
@@ -365,6 +365,7 @@ export const studyCommandHandlers: CommandHandlerMap<
       .set({ deckId: targetDeckId, updatedAt: now })
       .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, [...cardIds])))
       .run();
+    recordReplicaChanges({ cardIds });
 
     return [...cardIds];
   },

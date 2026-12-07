@@ -173,7 +173,7 @@ export function readNoteProjection(
   return row ? (projectNotes(database, collectionId, [row])[0] ?? null) : null;
 }
 
-const NOTE_EXAMPLE: NoteProjection = {
+export const NOTE_EXAMPLE: NoteProjection = {
   id: "3a9d5c1e-2b4f-4e6a-8c0d-1e2f3a4b5c6d",
   noteTypeId: "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
   fields: { Front: "Capital of <b>Japan</b>", Back: "Tokyo" },

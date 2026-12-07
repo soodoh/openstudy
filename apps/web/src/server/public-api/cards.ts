@@ -1,5 +1,13 @@
 import { parseClozeGenerationKey } from "@openstudy/card-runtime";
 import type { OpenStudyDatabase } from "@openstudy/db";
+import { executePublicApiCommand } from "./commands";
+import {
+  conditionalWriteProblems,
+  ifMatchParameter,
+  requireIfMatch,
+  runConditionalWrite,
+} from "./conditional-write";
+import { readDeckProjection } from "./decks";
 import {
   documentJson,
   documentProblems,
@@ -8,7 +16,7 @@ import {
   type PublicApiSchemaGroup,
   schemaRef,
 } from "./openapi";
-import type { PublicApiOperation } from "./operation";
+import type { PublicApiContext, PublicApiOperation } from "./operation";
 import {
   keysetAfter,
   type ListQuery,
@@ -18,6 +26,12 @@ import {
   readListQuery,
 } from "./pagination";
 import { notFoundProblem, validationFailedProblem } from "./problem";
+import {
+  memberPointer,
+  payloadTooLargeProblem,
+  readJsonObjectBody,
+  unacceptedMemberErrors,
+} from "./request-body";
 import { jsonResponse, resourceResponse } from "./responses";
 
 /**
@@ -117,6 +131,20 @@ const CARD_EXAMPLE: CardProjection = {
 /** `components.schemas` for Card operations; registered in `operations.ts`. */
 export const cardSchemas: PublicApiSchemaGroup = {
   CardPage: pageSchema("Card", "active Cards"),
+  CardPatch: {
+    type: "object",
+    description:
+      "The only writable Card field. Any other member, including the Card's read-only fields, is `422`.",
+    additionalProperties: false,
+    required: ["homeDeckId"],
+    properties: {
+      homeDeckId: {
+        type: "string",
+        minLength: 1,
+        description: "An active regular Deck in this Collection; never a Filtered Deck.",
+      },
+    },
+  },
   Card: {
     type: "object",
     description:
@@ -261,6 +289,51 @@ const listCardsOperation: PublicApiOperation = {
 
 const cardIdParameter = idPathParameter("id", "The Card ID.");
 
+/** The only writable Card field. Everything else in the projection is read-only. */
+const CARD_PATCH_FIELDS = ["homeDeckId"] as const;
+const CARD_READ_ONLY_FIELDS = [
+  "id",
+  "noteId",
+  "cardTemplateId",
+  "clozeOrdinal",
+  "occlusionGroupId",
+  "createdAt",
+  "updatedAt",
+] as const;
+
+const HOME_DECK_RULE = "Must be a Deck ID.";
+const MISSING_HOME_DECK = "No active regular Deck with this ID exists in this Collection.";
+
+/** Validates a Card patch body; returns the requested Home Deck ID or throws `422`. */
+function parseCardPatch(body: Readonly<Record<string, unknown>>): string {
+  const errors = unacceptedMemberErrors(body, CARD_PATCH_FIELDS, CARD_READ_ONLY_FIELDS);
+  const { homeDeckId } = body;
+  if (!Object.hasOwn(body, "homeDeckId")) {
+    if (errors.length === 0) errors.push({ pointer: "", detail: "Provide homeDeckId." });
+  } else if (typeof homeDeckId !== "string" || homeDeckId.length === 0) {
+    errors.push({ pointer: memberPointer("homeDeckId"), detail: HOME_DECK_RULE });
+  }
+  if (errors.length > 0) throw validationFailedProblem(errors);
+  return homeDeckId as string;
+}
+
+/**
+ * Moves one Card to another regular Home Deck with the same command as the Browser's
+ * Change Home Deck. Runs inside the conditional write, so the Deck is resolved in the same
+ * transaction: a missing, trashed, Filtered, or other Collection's Deck is one `422`.
+ */
+function changeHomeDeck(context: PublicApiContext, cardId: string, homeDeckId: string): void {
+  const missing = validationFailedProblem([
+    { pointer: memberPointer("homeDeckId"), detail: MISSING_HOME_DECK },
+  ]);
+  if (!readDeckProjection(context.database, context.collectionId, homeDeckId)) throw missing;
+  const result = executePublicApiCommand(context, {
+    type: "card.bulk_change_home_deck",
+    payload: { cardIds: [cardId], targetDeckId: homeDeckId },
+  });
+  if (!result.ok) throw new Error(`Card Home Deck change failed with ${result.code}.`);
+}
+
 export const cardOperations: readonly PublicApiOperation[] = [
   listCardsOperation,
   {
@@ -287,6 +360,95 @@ export const cardOperations: readonly PublicApiOperation[] = [
       const card = readCardProjection(database, collectionId, params.id ?? "");
       if (!card) throw notFoundProblem();
       return resourceResponse(card);
+    },
+  },
+  {
+    operationId: "patchCard",
+    method: "PATCH",
+    path: "/cards/{id}",
+    requiredScopes: ["cards:write"],
+    openapi: {
+      summary: "Change a Card's Home Deck",
+      description:
+        "Moves an active Card to another regular Home Deck, the same as Change Home Deck in the Browser. `homeDeckId` is the only writable field: a Card's content comes from its Note, and Scheduling State, suspension, and ratings are not writable through the API. The Card's Sibling Cards keep their Home Decks. A Card temporarily in a Filtered Deck stays there; its Home Deck is where it returns.\n\nChecks run in this order: `If-Match` present (`428`), body (`413`, `422`), Card exists (`404`), ETag current (`412`), Home Deck (`422`). A missing, trashed, Filtered, or other Collection's Deck gives the same `422`. The ETag changes whenever the Card changes, including through study, so a Card studied after your read is `412`.",
+      tags: ["Cards"],
+      parameters: [cardIdParameter, ifMatchParameter],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: schemaRef("CardPatch"),
+            examples: { move: { value: { homeDeckId: CARD_EXAMPLE.homeDeckId } } },
+          },
+        },
+      },
+      responses: {
+        ...documentResource({
+          description: "The updated Card, with its new ETag.",
+          schema: schemaRef("Card"),
+          example: { ...CARD_EXAMPLE, updatedAt: "2026-03-05T08:09:10.000Z" },
+        }),
+        ...documentProblems(
+          notFoundProblem(),
+          ...conditionalWriteProblems(),
+          payloadTooLargeProblem(2_097_152),
+          validationFailedProblem([{ pointer: "/noteId", detail: '"noteId" is read-only.' }]),
+          validationFailedProblem([
+            { pointer: memberPointer("homeDeckId"), detail: MISSING_HOME_DECK },
+          ]),
+        ),
+      },
+    },
+    async handle(context) {
+      const ifMatch = requireIfMatch(context.request);
+      const homeDeckId = parseCardPatch(
+        await readJsonObjectBody(context.request, context.config.limits.maxApiBodyBytes),
+      );
+      const cardId = context.params.id ?? "";
+      const read = () => readCardProjection(context.database, context.collectionId, cardId);
+      const updated = runConditionalWrite(context.database, {
+        ifMatch,
+        read,
+        write: () => {
+          changeHomeDeck(context, cardId, homeDeckId);
+          return read();
+        },
+      });
+      if (!updated) throw new Error("The patched Card could not be read back.");
+      return resourceResponse(updated);
+    },
+  },
+  {
+    operationId: "trashCard",
+    method: "DELETE",
+    path: "/cards/{id}",
+    requiredScopes: ["cards:delete"],
+    openapi: {
+      summary: "Move a Card to Trash",
+      description:
+        "Moves one active Card to Trash, the same as deleting a single Card in the web app. Its Note and Sibling Cards stay active. The Card can be restored from the web Trash with its Scheduling State intact until Trash retention purges it. `cards:write` does not grant this operation.\n\nChecks run in this order: `If-Match` present (`428`), Card exists (`404`), ETag current (`412`). A Card already in Trash is `404`.",
+      tags: ["Cards"],
+      parameters: [cardIdParameter, ifMatchParameter],
+      responses: {
+        "204": { description: "The Card is in Trash." },
+        ...documentProblems(notFoundProblem(), ...conditionalWriteProblems()),
+      },
+    },
+    handle(context) {
+      const ifMatch = requireIfMatch(context.request);
+      const cardId = context.params.id ?? "";
+      runConditionalWrite(context.database, {
+        ifMatch,
+        read: () => readCardProjection(context.database, context.collectionId, cardId),
+        write: () => {
+          const result = executePublicApiCommand(context, {
+            type: "card.trash",
+            payload: { id: cardId },
+          });
+          if (!result.ok) throw new Error(`Card Trash failed with ${result.code}.`);
+        },
+      });
+      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
     },
   },
 ];
