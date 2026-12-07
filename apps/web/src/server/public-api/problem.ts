@@ -55,6 +55,18 @@ export const PUBLIC_API_PROBLEMS = {
     description:
       "The path exists but does not support this method. The Allow header lists the supported methods.",
   },
+  idempotency_key_reused: {
+    status: 409,
+    title: "Idempotency key reused",
+    description:
+      "This Idempotency-Key was already used by this personal access token for this operation with a different request within the last 24 hours. Nothing was changed. Use a new key for a different request.",
+  },
+  idempotency_key_in_progress: {
+    status: 409,
+    title: "Idempotency key in progress",
+    description:
+      "A request with this Idempotency-Key is still being processed. Nothing was changed by this request. Retry the same request later to receive its recorded outcome.",
+  },
   precondition_failed: {
     status: 412,
     title: "Precondition failed",

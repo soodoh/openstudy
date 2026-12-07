@@ -1,6 +1,7 @@
 import {
   cleanupExpiredAnkiImports,
   type OpenStudyDatabase,
+  purgeExpiredApiIdempotencyKeys,
   runScheduledTrashAutoPurge,
   runScheduledUnusedMediaCleanup,
   type SweepTempFilesSummary,
@@ -16,6 +17,8 @@ export interface CleanupTickSummary {
   readonly trash: TrashAutoPurgeSummary;
   readonly media: UnusedMediaCleanupSummary;
   readonly tempFiles: SweepTempFilesSummary;
+  /** Public API `Idempotency-Key` records past their 24-hour window. */
+  readonly expiredIdempotencyKeys: number;
 }
 
 export interface InstanceCleanupScheduler {
@@ -29,7 +32,8 @@ export interface StartCleanupSchedulerOptions {
 
 /**
  * Starts the Instance-scoped background cleanup scheduler (Trash auto-purge, daily unused
- * Media Asset GC, and abandoned staged Import sessions and temp uploads).
+ * Media Asset GC, abandoned staged Import sessions and temp uploads, and expired public API
+ * `Idempotency-Key` records).
  * Always calls `.unref()` on the interval timer so process shutdown (`beforeExit`) and tests
  * are never held open, and guarantees zero DB access after `stop()` is invoked.
  */
@@ -55,7 +59,8 @@ export function startInstanceCleanupScheduler(
         lastRunLocalDateByCollection,
       });
       const tempFiles = sweepAbandonedMediaTempFiles(database.paths.mediaDir, { now });
-      return { ranAt: now, trash, media, tempFiles };
+      const expiredIdempotencyKeys = purgeExpiredApiIdempotencyKeys(database, now);
+      return { ranAt: now, trash, media, tempFiles, expiredIdempotencyKeys };
     } finally {
       running = false;
     }
