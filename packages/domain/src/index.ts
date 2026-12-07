@@ -56,7 +56,11 @@ export {
   type OrphanedCardImpactEntry,
   type ReviewUndoCardEffect,
 } from "./commands";
-export { activeDeckTodayLimits, resolveEffectiveDailyLimits } from "./deck-daily-limits";
+export {
+  activeDeckTodayLimits,
+  mergeDeckOverrides,
+  resolveEffectiveDailyLimits,
+} from "./deck-daily-limits";
 export {
   BROWSER_CARD_COLUMN_KEYS,
   BROWSER_NOTE_COLUMN_KEYS,
