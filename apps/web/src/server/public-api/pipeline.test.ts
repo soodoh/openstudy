@@ -314,7 +314,8 @@ describe("public API routing and failures", () => {
     const alice = await aliceWithDeck(harness);
     const { secret } = harness.mintToken(alice, ["decks:read"]);
 
-    const response = await harness.request("/decks/deck-biology", {
+    // `/openapi.json` stays GET-only as resources gain write methods.
+    const response = await harness.request("/openapi.json", {
       method: "PUT",
       token: secret,
       body: "{}",
