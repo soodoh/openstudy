@@ -3,6 +3,7 @@ import {
   createE2EPlaywrightConfig,
   createStoryGalleryPlaywrightConfig,
   resolvePlaywrightServerSettings,
+  resolvePlaywrightWorkers,
 } from "./playwright";
 
 describe("shared Playwright config helpers", () => {
@@ -77,6 +78,21 @@ describe("shared Playwright config helpers", () => {
       resolvePlaywrightServerSettings("PLAYWRIGHT_GALLERY_PORT", 4173, { ...env, CI: "true" }),
     ).toEqual({ port: 14173, reuseExistingServer: false });
   });
+
+  test("caps workers from PLAYWRIGHT_WORKERS so parallel lanes share the CPU", () => {
+    expect(resolvePlaywrightWorkers({})).toBeUndefined();
+    expect(resolvePlaywrightWorkers({ PLAYWRIGHT_WORKERS: "2" })).toBe(2);
+    expect(resolvePlaywrightWorkers({ PLAYWRIGHT_WORKERS: "25%" })).toBe("25%");
+  });
+
+  test.each(["", "0", "1.5", "two", "0%", "101%"])(
+    "rejects an invalid PLAYWRIGHT_WORKERS override %j",
+    (workers) => {
+      expect(() => resolvePlaywrightWorkers({ PLAYWRIGHT_WORKERS: workers })).toThrow(
+        "PLAYWRIGHT_WORKERS must be a positive integer or a percentage from 1% to 100%",
+      );
+    },
+  );
 
   test.each(["", "0", "1.5", "4100oops", "65536"])(
     "rejects an invalid port override %j",

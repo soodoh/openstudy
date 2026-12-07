@@ -35,6 +35,25 @@ export function resolvePlaywrightServerSettings(
   return { port, reuseExistingServer: !env.CI && env.PLAYWRIGHT_REUSE_SERVER === "1" };
 }
 
+/**
+ * Worker cap from `PLAYWRIGHT_WORKERS` (a count or a percentage of CPU cores).
+ * Parallel worktree lanes set it so their combined workers don't oversubscribe the CPU.
+ */
+export function resolvePlaywrightWorkers(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): number | string | undefined {
+  const override = env.PLAYWRIGHT_WORKERS;
+  if (override === undefined) return undefined;
+  const percent = /^(\d+)%$/.exec(override);
+  if (percent) {
+    const value = Number(percent[1]);
+    if (value >= 1 && value <= 100) return override;
+  } else if (/^\d+$/.test(override) && Number(override) >= 1) {
+    return Number(override);
+  }
+  throw new Error("PLAYWRIGHT_WORKERS must be a positive integer or a percentage from 1% to 100%");
+}
+
 const isCI = Boolean(process.env.CI);
 
 /** Story tests tagged with this also run in the Firefox and WebKit gallery projects. */
@@ -50,6 +69,7 @@ function createBasePlaywrightConfig(
   return defineConfig({
     testDir: options.testDir ?? "./tests",
     fullyParallel: true,
+    workers: resolvePlaywrightWorkers(),
     forbidOnly: isCI,
     retries: isCI ? 2 : 0,
     reporter: isCI ? "github" : "list",
