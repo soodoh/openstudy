@@ -6,7 +6,18 @@ import {
   type DomainCommandReceipt,
 } from "./commands";
 import { canonicalizeTagKey, normalizeTag } from "./hierarchy";
-import type { Card, CardTrashReason, Note, NoteFieldKind, NoteTypeKind, Tag } from "./models";
+import type {
+  Card,
+  CardTrashReason,
+  Collection,
+  Deck,
+  DeckPreset,
+  MediaAsset,
+  Note,
+  NoteFieldKind,
+  NoteTypeKind,
+  Tag,
+} from "./models";
 import { isNoteFieldValues, isValidEntityId } from "./validation/primitives";
 import { isOfflineRatingPayload, isOfflineUndoPayload } from "./validation/study";
 
@@ -412,6 +423,13 @@ export interface ReplicaRows<T> {
   readonly deletedIds: readonly string[];
 }
 
+/**
+ * Pull format the browser declares so an older shell that cannot apply a row kind
+ * reseeds instead of silently skipping it. 1 (or absent): Notes, Cards, Tags only.
+ * 2: also Decks, Deck Presets, Media Assets, and the Collection row.
+ */
+export const COLLECTION_PULL_VERSION = 2;
+
 export type CollectionPull =
   | { readonly kind: "reseed-required" }
   | {
@@ -420,7 +438,12 @@ export type CollectionPull =
       readonly cursor: CollectionCursor;
       readonly updatedAt: number;
       readonly studyUsage: StudyUsageBaseline;
+      /** Canonical Collection row (preferences included) at `cursor`. */
+      readonly collection: Collection;
       readonly notes: ReplicaRows<Note>;
       readonly cards: ReplicaRows<Card>;
       readonly tags: ReplicaRows<Tag>;
+      readonly decks: ReplicaRows<Deck>;
+      readonly deckPresets: ReplicaRows<DeckPreset>;
+      readonly mediaAssets: ReplicaRows<MediaAsset>;
     };

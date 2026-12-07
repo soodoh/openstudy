@@ -456,9 +456,9 @@ export function createInstanceRuntime(
       if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
       return reseedUserCollection(state.database, userId, state.config.origin, input);
     },
-    getCollectionChanges(userId, cursor) {
+    getCollectionChanges(userId, cursor, version) {
       if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
-      return getUserCollectionChanges(state.database, userId, cursor);
+      return getUserCollectionChanges(state.database, userId, cursor, version);
     },
     allowsOfflineNoteEdits() {
       return state.status === "ready";

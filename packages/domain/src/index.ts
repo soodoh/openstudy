@@ -6,6 +6,7 @@ export {
 export {
   type AuthoredCard,
   type AuthoredCardTransition,
+  COLLECTION_PULL_VERSION,
   type CollectionCursor,
   type CollectionPull,
   type CollectionReseed,

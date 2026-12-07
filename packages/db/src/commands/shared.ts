@@ -12,7 +12,7 @@ import {
 } from "@openstudy/domain";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
-import type { ReplicaChangeIds } from "../collection-sync";
+import type { ReplicaChanges } from "../collection-sync";
 import { cards, decks, tags } from "../schema";
 
 export interface CommandExecutionContext {
@@ -28,8 +28,11 @@ export interface CommandExecutionContext {
       "reviewDue" | "reviewAdjustment" | "reviewBurial" | "reviewUndo"
     >,
   ) => void;
-  /** Omit for commands without exact replica deltas. */
-  readonly recordReplicaChanges: (changes: ReplicaChangeIds) => void;
+  /**
+   * Record every row the command changed so browser replicas can pull it; a command that
+   * never calls this forces replicas to reseed and breaks offline history checks.
+   */
+  readonly recordReplicaChanges: (changes: ReplicaChanges) => void;
 }
 
 export type CommandPayloadHandler<K extends DomainCommand["type"]> = (
