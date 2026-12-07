@@ -9,6 +9,7 @@
     "includes": [
       "**",
       "!.agents",
+      "!.claude",
       "!skills-lock.json",
       "!**/routeTree.gen.ts",
       "!packages/db/drizzle"

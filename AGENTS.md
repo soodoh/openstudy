@@ -20,7 +20,7 @@ Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root, created l
 
 ### Workflow
 
-OpenStudy verification (`bun run verify`), review diff helper (`bun run review:diff`), CI wait rules, and vendored-skills policy (`.agents/skills/` is managed by `skills-lock.json` — keep repo rules in `docs/agents/` or `CODING_STANDARDS.md`, not `.agents/skills/`). See `docs/agents/workflow.md`.
+OpenStudy verification (`bun run verify`), CI wait rules, and vendored-skills policy (`.agents/skills/` is managed by `skills-lock.json` — keep repo rules in `docs/agents/` or `CODING_STANDARDS.md`, not `.agents/skills/`). See `docs/agents/workflow.md`.
 
 ## Web runtime
 

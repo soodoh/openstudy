@@ -1,0 +1,6 @@
+# Generated or noisy files: hide their contents from `git diff` (and so from
+# agent code reviews) and collapse them in GitHub PRs.
+bun.lock -diff linguist-generated
+**/routeTree.gen.ts -diff linguist-generated
+packages/db/drizzle/meta/*_snapshot.json -diff linguist-generated
+LICENSE -diff
