@@ -1,5 +1,11 @@
-import { getNoteTypeById } from "@openstudy/db";
-import { type ApiScope, normalizeTag, type OrphanConfirmationImpact } from "@openstudy/domain";
+import { sanitizeNoteFields } from "@openstudy/card-runtime";
+import { findMissingNoteMediaAssetIds, getNoteTypeById } from "@openstudy/db";
+import {
+  type ApiScope,
+  type NoteType,
+  normalizeTag,
+  type OrphanConfirmationImpact,
+} from "@openstudy/domain";
 import { executePublicApiCommand } from "./commands";
 import {
   conditionalWriteProblems,
@@ -53,6 +59,7 @@ const NOTE_READ_ONLY_FIELDS = ["id", "noteTypeId", "cardIds", "createdAt", "upda
 const TAG_RULE = "Must be a Tag name; levels are separated by `::` and contain no spaces.";
 const UNKNOWN_FIELD = "Not a field of this Note's Note Type.";
 const INVALID_FIELDS = "These field values are not valid for this Note's Note Type.";
+const MISSING_MEDIA = "References a Media Asset that is not in this Collection.";
 
 function fieldPointer(name: string): string {
   return `${memberPointer("fields")}${memberPointer(name)}`;
@@ -126,6 +133,33 @@ export interface NotePatchOptions {
 }
 
 /**
+ * A `/fields/<name>` error for each patched field that adds a reference to a Media Asset
+ * not stored in the Collection (missing and other-Collection assets are identical).
+ * References the Note already has are never rechecked, matching `note.update`.
+ */
+function addedMissingMediaErrors(
+  context: PublicApiContext,
+  noteType: NoteType,
+  current: NoteProjection,
+  patched: Readonly<Record<string, string>>,
+): PublicApiValidationError[] {
+  const sanitized = sanitizeNoteFields(noteType, patched);
+  const previous = { noteType, fields: current.fields };
+  return Object.keys(patched)
+    .filter(
+      (name) =>
+        findMissingNoteMediaAssetIds(
+          context.database,
+          context.collectionId,
+          noteType,
+          { [name]: sanitized[name] ?? "" },
+          previous,
+        ).length > 0,
+    )
+    .map((name) => ({ pointer: fieldPointer(name), detail: MISSING_MEDIA }));
+}
+
+/**
  * Applies a parsed patch inside the conditional-write transaction with the web app's
  * `note.update` command, so field sanitizing, Tag normalization, and Card reconciliation
  * (ADR-0005) are shared. Named fields are merged over the current values; the Note Type
@@ -149,6 +183,10 @@ export function applyNotePatch(
       throw validationFailedProblem(
         unknown.map((name) => ({ pointer: fieldPointer(name), detail: UNKNOWN_FIELD })),
       );
+    }
+    if (noteType) {
+      const missingMedia = addedMissingMediaErrors(context, noteType, current, patch.fields);
+      if (missingMedia.length > 0) throw validationFailedProblem(missingMedia);
     }
     fields = { ...current.fields, ...patch.fields };
   }
@@ -243,7 +281,7 @@ export const notePatchSchemas: PublicApiSchemaGroup = {
       fields: {
         type: "object",
         description:
-          "Field values (HTML) to replace, keyed by the Note Type's field names. Fields not named keep their values. A name the Note Type does not have is `422`. HTML is sanitized as in the web app.",
+          "Field values (HTML) to replace, keyed by the Note Type's field names. Fields not named keep their values. A name the Note Type does not have is `422`, as is a newly added `openstudy-media://` reference to a Media Asset that is not in this Collection (references the Note already has are kept). HTML is sanitized as in the web app.",
         minProperties: 1,
         additionalProperties: { type: "string" },
       },
@@ -277,7 +315,7 @@ export const notePatchOperations: readonly PublicApiOperation[] = [
         "1. Without `OpenStudy-Confirmation`, the response is `409 confirmation_required`: `impact.cards` lists the Cards that would be orphaned (`impact.decks` and `impact.notes` are empty), with `etag` and a `confirmationToken` that expires at `expiresAt`. Nothing is written.",
         "2. Repeat the identical request body with `If-Match: <etag>` and `OpenStudy-Confirmation: <confirmationToken>` to apply the edit (`200`).",
         "The token is single use and works only for the same personal access token, Note, and request body while the Note and the Cards the edit orphans are unchanged; otherwise confirmation is refused (`412` for a stale `If-Match`, else `409 confirmation_invalid`). An edit that orphans nothing never needs a token, and sending one with it is `409 confirmation_invalid`.",
-        "Checks run in this order: `If-Match` present (`428`), body (`413`, `422`), Note exists (`404`), ETag current (`412`), field names and domain rules (`422`), then for an orphaning edit `cards:delete` (`403`) and the confirmation (`409`).",
+        "Checks run in this order: `If-Match` present (`428`), body (`413`, `422`), Note exists (`404`), ETag current (`412`), field names, added Media Asset references, and domain rules (`422`), then for an orphaning edit `cards:delete` (`403`) and the confirmation (`409`).",
       ].join("\n\n"),
       tags: ["Notes"],
       parameters: [
@@ -318,6 +356,7 @@ export const notePatchOperations: readonly PublicApiOperation[] = [
             { pointer: "/noteTypeId", detail: '"noteTypeId" is read-only.' },
           ]),
           validationFailedProblem([{ pointer: "/fields/Extra", detail: UNKNOWN_FIELD }]),
+          validationFailedProblem([{ pointer: "/fields/Back", detail: MISSING_MEDIA }]),
           validationFailedProblem([{ pointer: "/tags/0", detail: TAG_RULE }]),
         ),
       },

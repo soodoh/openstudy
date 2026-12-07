@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { createTestPngBytes } from "@openstudy/config/test-media-fixtures";
 import type { BuiltInNoteTypeKind } from "@openstudy/domain";
 import { createPublicApiHarnessTracker, type PublicApiHarness } from "./test-harness";
 
@@ -45,6 +46,16 @@ async function createNote(
   const result = await harness.runtime.createStandardNote(userId, { tags: [], ...input });
   if (!result.ok) throw new Error(result.error);
   return result.data.generatedCards.map((card) => card.id);
+}
+
+async function uploadImage(harness: PublicApiHarness, userId: string, id: string): Promise<void> {
+  const result = await harness.runtime.uploadMediaAsset(userId, {
+    id,
+    originalFilename: `${id}.png`,
+    mimeType: "image/png",
+    bytes: createTestPngBytes(8, 8),
+  });
+  if (!result.ok) throw new Error(result.error);
 }
 
 interface NoteBody {
@@ -322,6 +333,71 @@ describe("PATCH /api/v1/notes/{id}", () => {
     const current = await readNote(harness, secret, "note-japan");
     expect(current.body).toEqual(winnerBody);
     expect(current.etag).toBe(winner?.headers.get("etag") ?? "");
+  });
+
+  test("adding a reference to a missing or another User's Media Asset is an identical 422 that writes nothing", async () => {
+    const { harness, alice, secret, readSecret } = await basicNoteFixture(["notes:write"]);
+    const bob = await harness.seedUser();
+    await uploadImage(harness, alice, "asset-alice");
+    await uploadImage(harness, bob, "asset-bob");
+    const before = await readNote(harness, readSecret, "note-japan");
+
+    const results = await Promise.all(
+      ["asset-missing", "asset-bob"].map(async (assetId) => {
+        const response = await patchNote(
+          harness,
+          secret,
+          "note-japan",
+          {
+            fields: {
+              Front: '<img src="openstudy-media://asset-alice">',
+              Back: `Tokyo <img src="openstudy-media://${assetId}">`,
+            },
+          },
+          before.etag,
+        );
+        return { status: response.status, text: (await response.text()).replaceAll(assetId, "") };
+      }),
+    );
+
+    const [missing, foreign] = results;
+    expect(missing?.status).toBe(422);
+    expect(foreign).toEqual(missing as NonNullable<typeof foreign>);
+    expect(JSON.parse(missing?.text ?? "{}")).toMatchObject({
+      code: "validation_failed",
+      errors: [
+        {
+          pointer: "/fields/Back",
+          detail: "References a Media Asset that is not in this Collection.",
+        },
+      ],
+    });
+    expect(await readNote(harness, readSecret, "note-japan")).toEqual(before);
+  });
+
+  test("references to the Collection's Media Assets can be added and kept", async () => {
+    const { harness, alice, secret } = await basicNoteFixture(["notes:write"]);
+    await uploadImage(harness, alice, "asset-map");
+    const before = await readNote(harness, secret, "note-japan");
+
+    const added = await patchNote(
+      harness,
+      secret,
+      "note-japan",
+      { fields: { Back: 'Tokyo <img src="openstudy-media://asset-map">' } },
+      before.etag,
+    );
+    expect(added.status).toBe(200);
+    const kept = await patchNote(
+      harness,
+      secret,
+      "note-japan",
+      { fields: { Front: "Capital city of Japan" } },
+      added.headers.get("etag") ?? "",
+    );
+
+    expect(kept.status).toBe(200);
+    expect(((await kept.json()) as NoteBody).fields.Back).toContain("openstudy-media://asset-map");
   });
 
   test("a body over OPENSTUDY_MAX_API_BODY_BYTES is 413 and nothing is written", async () => {
