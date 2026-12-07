@@ -2,11 +2,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DOMAIN_COMMAND_SCHEMA_VERSION, type DomainCommand } from "@openstudy/domain";
+import { type CardStatsScope, computeCardStats, getStudyDay } from "@openstudy/scheduler";
 import { eq } from "drizzle-orm";
 import { type OpenStudyDatabase, openDatabase } from "../client";
+import { readCollectionSnapshot } from "../collection-snapshot";
 import { executeCollectionCommand } from "../commands";
 import { migrateDatabase } from "../migrations";
-import { cardTemplates, reviews, user } from "../schema";
+import { cardTemplates, collections, reviews, user } from "../schema";
 import { ensureUserCollectionSeeded } from "../seeding";
 
 // 02:30 in New York with a 04:00 rollover is still the previous Study Day.
@@ -24,6 +26,30 @@ export function openStatsTestDatabase() {
       rmSync(dataDir, { recursive: true, force: true });
     },
   };
+}
+
+/** What the offline shell computes from a downloaded snapshot of the same Collection. */
+export function offlineCardStats(
+  connection: OpenStudyDatabase,
+  collectionId: string,
+  scope: CardStatsScope,
+  { now = STATS_NOW, includeSuspended = false } = {},
+) {
+  const owner = connection.db
+    .select({ userId: collections.userId })
+    .from(collections)
+    .where(eq(collections.id, collectionId))
+    .get();
+  if (!owner) throw new Error("Expected a Collection");
+  const snapshot = readCollectionSnapshot(connection, {
+    userId: owner.userId,
+    collectionId,
+    instanceOrigin: "https://openstudy.test",
+  });
+  if (!snapshot) throw new Error("Expected a Collection snapshot");
+  return computeCardStats(snapshot, scope, getStudyDay(now, snapshot.collection), {
+    includeSuspended,
+  });
 }
 
 export function seedStatsTestCollection(connection: OpenStudyDatabase, userId = "alice") {

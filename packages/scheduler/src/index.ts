@@ -1,4 +1,10 @@
 export {
+  type CardStatsResult,
+  type CardStatsScope,
+  type CardStatsSource,
+  computeCardStats,
+} from "./card-stats";
+export {
   buryCard,
   type EvaluateLeechInput,
   evaluateLeech,
@@ -73,6 +79,14 @@ export {
   planSetDueDate,
   type SetDueDateSpec,
 } from "./manual";
+export { isMatureInterval, MATURE_INTERVAL_DAYS } from "./maturity";
+export {
+  explainOfflineSchedulingAdjustment,
+  matchOfflineCardState,
+  offlineCardPrecondition,
+  offlineStudyRules,
+  planOfflineRating,
+} from "./offline-study";
 export {
   type EffectiveDailyLimits,
   type EffectiveDeckConfig,
@@ -98,6 +112,7 @@ export {
   summarizeDailyUsageByHomeDeck,
   summarizeDailyUsageFromReviews,
 } from "./queue";
+export { buildScheduleContextForCard, scheduledReviewRecord } from "./regular-study";
 export {
   type BulkRescheduleCardChange,
   type BulkReschedulePlan,
@@ -105,6 +120,21 @@ export {
   planBulkReschedule,
   type RescheduleReviewHistoryEntry,
 } from "./reschedule";
+export {
+  type CardCountBucket,
+  type CardCounts,
+  type CardQueueBucket,
+  type ExamDeadlineWorkload,
+  type FsrsDistributions,
+  type FsrsHistogramBin,
+  type FsrsPopulationCard,
+  type FutureDue,
+  type FutureDueBucket,
+  type FutureDueExamDeadline,
+  type SummarizeExamDeadlinesInput,
+  summarizeExamDeadlines,
+  summarizeFsrsDistributions,
+} from "./stats-summaries";
 export {
   addStudyDays,
   compareStudyDays,
@@ -115,21 +145,3 @@ export {
   type StudyDayContext,
   type WeekdayKey,
 } from "./study-day";
-
-/**
- * Threshold in days separating a Young Card (< 21 days) from a Mature Card (>= 21 days).
- */
-export const MATURE_INTERVAL_DAYS = 21;
-
-export function isMatureInterval(intervalDays: number): boolean {
-  return intervalDays >= MATURE_INTERVAL_DAYS;
-}
-
-export {
-  explainOfflineSchedulingAdjustment,
-  matchOfflineCardState,
-  offlineCardPrecondition,
-  offlineStudyRules,
-  planOfflineRating,
-} from "./offline-study";
-export { buildScheduleContextForCard, scheduledReviewRecord } from "./regular-study";

@@ -4,7 +4,12 @@ import { eq } from "drizzle-orm";
 import { cards } from "../schema";
 import { queryFutureDue } from "./future-due";
 import { resolveStatsScope, type StatsScope } from "./scope";
-import { openStatsTestDatabase, STATS_NOW, seedStatsTestCollection } from "./stats-test-fixtures";
+import {
+  offlineCardStats,
+  openStatsTestDatabase,
+  STATS_NOW,
+  seedStatsTestCollection,
+} from "./stats-test-fixtures";
 
 type Connection = ReturnType<typeof openStatsTestDatabase>["connection"];
 type Seed = ReturnType<typeof seedStatsTestCollection>;
@@ -23,7 +28,12 @@ function schedule(connection: Connection, id: string, state: Partial<typeof card
 function deadlines(connection: Connection, collectionId: string, scope: StatsScope) {
   const resolved = resolveStatsScope(connection, collectionId, scope, STATS_NOW);
   if (resolved.status !== "ready") throw new Error(`Expected a ready scope: ${resolved.status}`);
-  return queryFutureDue(connection, resolved).examDeadlines;
+  const online = queryFutureDue(connection, resolved).examDeadlines;
+  if (scope.kind !== "search") {
+    const offline = offlineCardStats(connection, collectionId, scope);
+    expect(offline.status === "ready" ? offline.futureDue.examDeadlines : offline).toEqual(online);
+  }
+  return online;
 }
 
 test("Future Due shows one inherited Exam Deadline with current workload by Home Deck", () => {
