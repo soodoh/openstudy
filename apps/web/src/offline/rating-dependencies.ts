@@ -69,6 +69,7 @@ function leechMembershipAfter(
     case 8:
     case 6:
     case 7:
+    case 9:
       return before;
     default: {
       const exhaustive: never = edit;
@@ -126,6 +127,7 @@ export function ratingDependencies(
       switch (edit.version) {
         case 1:
         case 2:
+        case 9:
           return false;
         case 3:
           return (

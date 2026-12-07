@@ -251,6 +251,9 @@ export function trashChangeDependencies(
         // Settings written to a Deck are a change the Instance checks before Trash.
         case 8:
           return studySettingsDeckIds(edit.command.payload.change).some((id) => decks.has(id));
+        case 9:
+          // A new Media Asset changes no Deck, Note, or Card.
+          return false;
         default: {
           const exhaustive: never = edit;
           return exhaustive;

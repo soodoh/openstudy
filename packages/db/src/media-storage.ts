@@ -19,9 +19,11 @@ import {
   normalizeMediaFilename,
   normalizeMediaMimeType,
 } from "@openstudy/domain";
+import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { executeCollectionCommand } from "./commands";
 import { getMediaAssetById, resolveMediaAssetFilePath, resolveMediaTempDir } from "./media-queries";
+import { commandReceipts } from "./schema";
 
 export type MediaStorageErrorCode =
   | "INVALID_ASSET_ID"
@@ -29,7 +31,8 @@ export type MediaStorageErrorCode =
   | "UNSUPPORTED_MIME_TYPE"
   | "EMPTY_FILE"
   | "FILE_TOO_LARGE"
-  | "ASSET_ALREADY_EXISTS";
+  | "ASSET_ALREADY_EXISTS"
+  | "CONTENT_MISMATCH";
 
 export class MediaStorageError extends Error {
   readonly code: MediaStorageErrorCode;
@@ -205,6 +208,8 @@ export interface StoreMediaAssetInput {
   readonly operationId?: string;
   readonly baseRevision?: number | null;
   readonly now?: number;
+  /** Bytes declared by an offline device; a mismatch is rejected before anything is published. */
+  readonly expected?: { readonly byteSize: number; readonly sha256: string };
 }
 
 export type StoreMediaAssetResult =
@@ -252,17 +257,9 @@ export async function storeMediaAsset(
     );
   }
 
-  const written = await writeMediaAssetToDisk(connection.paths.mediaDir, {
-    collectionId: input.collectionId,
-    mediaAssetId,
-    bytes: input.bytes,
-    maxBytes: input.maxBytes,
-  });
-
   const operationId = input.operationId?.trim() || randomUUID();
-  let cmdResult: ReturnType<typeof executeCollectionCommand>;
-  try {
-    cmdResult = executeCollectionCommand(
+  const execute = (bytes: Pick<StoredMediaAssetBytes, "byteSize" | "sha256">) =>
+    executeCollectionCommand(
       connection,
       {
         schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
@@ -275,8 +272,8 @@ export async function storeMediaAsset(
             id: mediaAssetId,
             originalFilename: normalizedFilename,
             mimeType: normalizedMime,
-            byteSize: written.byteSize,
-            sha256: written.sha256,
+            byteSize: bytes.byteSize,
+            sha256: bytes.sha256,
             isStaticTemplateAsset: Boolean(input.isStaticTemplateAsset),
           },
         },
@@ -286,6 +283,45 @@ export async function storeMediaAsset(
         now: input.now,
       },
     );
+  const publishedResult = (cmdResult: ReturnType<typeof executeCollectionCommand>) => {
+    if (!cmdResult.ok) return cmdResult;
+    const published = getMediaAssetById(connection, input.collectionId, mediaAssetId);
+    return published
+      ? { ok: true as const, mediaAsset: published, receipt: cmdResult.receipt }
+      : {
+          ok: false as const,
+          code: "INVARIANT_VIOLATION" as const,
+          message: `Published Media Asset "${mediaAssetId}" could not be read back.`,
+        };
+  };
+
+  // A retry after a lost acknowledgement must replay the receipt, not collide with its own file.
+  if (input.operationId && hasCommandReceipt(connection, input.collectionId, operationId)) {
+    const digest = await digestMediaBytes(input.bytes, input.maxBytes);
+    return publishedResult(execute(digest));
+  }
+
+  const written = await writeMediaAssetToDisk(connection.paths.mediaDir, {
+    collectionId: input.collectionId,
+    mediaAssetId,
+    bytes: input.bytes,
+    maxBytes: input.maxBytes,
+  });
+
+  if (
+    input.expected &&
+    (input.expected.byteSize !== written.byteSize || input.expected.sha256 !== written.sha256)
+  ) {
+    safeUnlink(written.filePath);
+    throw new MediaStorageError(
+      "CONTENT_MISMATCH",
+      `Media Asset "${mediaAssetId}" bytes do not match the attached file.`,
+    );
+  }
+
+  let cmdResult: ReturnType<typeof executeCollectionCommand>;
+  try {
+    cmdResult = execute(written);
   } catch (error) {
     safeUnlink(written.filePath);
     throw error;
@@ -296,20 +332,46 @@ export async function storeMediaAsset(
     return cmdResult;
   }
 
-  const published = getMediaAssetById(connection, input.collectionId, mediaAssetId);
-  if (!published) {
-    return {
-      ok: false,
-      code: "INVARIANT_VIOLATION",
-      message: `Published Media Asset "${mediaAssetId}" could not be read back.`,
-    };
-  }
+  return publishedResult(cmdResult);
+}
 
-  return {
-    ok: true,
-    mediaAsset: published,
-    receipt: cmdResult.receipt,
-  };
+function hasCommandReceipt(
+  connection: OpenStudyDatabase,
+  collectionId: string,
+  operationId: string,
+): boolean {
+  return Boolean(
+    connection.db
+      .select({ operationId: commandReceipts.operationId })
+      .from(commandReceipts)
+      .where(
+        and(
+          eq(commandReceipts.collectionId, collectionId),
+          eq(commandReceipts.operationId, operationId),
+        ),
+      )
+      .get(),
+  );
+}
+
+/** Hashes a retried upload without touching the published file. */
+async function digestMediaBytes(
+  source: MediaByteSource,
+  maxBytes: number,
+): Promise<Pick<StoredMediaAssetBytes, "byteSize" | "sha256">> {
+  const hash = createHash("sha256");
+  let byteSize = 0;
+  for await (const chunk of iterateByteSource(source)) {
+    byteSize += chunk.byteLength;
+    if (byteSize > maxBytes) {
+      throw new MediaStorageError(
+        "FILE_TOO_LARGE",
+        `Media Asset exceeds maximum upload size of ${maxBytes} bytes.`,
+      );
+    }
+    hash.update(chunk);
+  }
+  return { byteSize, sha256: hash.digest("hex") };
 }
 
 export interface DeleteMediaAssetInput {

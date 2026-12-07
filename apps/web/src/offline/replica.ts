@@ -57,6 +57,11 @@ import {
   readOfflineIdentity,
 } from "./identity";
 import {
+  type LocalMediaAsset,
+  pendingMediaUploadAssetId,
+  planMediaUploads,
+} from "./local-media-assets";
+import {
   type OfflineAuthorInput,
   type OfflineConversionInput,
   prepareOfflineNoteAuthoring,
@@ -107,16 +112,42 @@ const syncKey = "pending-note-edit";
 const replicaKeys = [activeKey, snapshotKey, syncKey] as const;
 type ReplicaKey = (typeof replicaKeys)[number];
 
+/**
+ * Bytes of Media Assets attached offline, keyed by asset ID. They live outside the downloaded
+ * media range, so reclaiming disposable copies never touches them.
+ */
+function pendingMediaStore(store: IDBObjectStore, userId: string) {
+  const prefix = [userId, "pending-media"];
+  return {
+    put: (assetId: string, blob: Blob) => store.put(blob, [...prefix, assetId]),
+    get: (assetId: string) => store.get([...prefix, assetId]),
+    delete: (assetId: string) => store.delete([...prefix, assetId]),
+    clear: () => store.delete(IDBKeyRange.bound(prefix, [...prefix, []], true, true)),
+  };
+}
+
 function replicaStore(store: IDBObjectStore, userId: string) {
   const downloadedMedia = replicaDownloadedMediaStore(store, userId);
+  const pendingMedia = pendingMediaStore(store, userId);
   return {
     downloadedMedia,
+    pendingMedia,
     transaction: store.transaction,
     get: (key: ReplicaKey) => store.get([userId, key]),
     put: (value: unknown, key: ReplicaKey) => store.put(value, [userId, key]),
+    /** Publishes a ledger and drops the bytes of uploads that left the queue. */
+    putLedger(previous: OfflineSyncLedger, next: OfflineSyncLedger) {
+      const kept = new Set(next.pending.flatMap((entry) => pendingMediaUploadAssetId(entry) ?? []));
+      for (const entry of previous.pending) {
+        const assetId = pendingMediaUploadAssetId(entry);
+        if (assetId && !kept.has(assetId)) pendingMedia.delete(assetId);
+      }
+      store.put(next, [userId, syncKey]);
+    },
     clear: () => {
       for (const key of replicaKeys) store.delete([userId, key]);
       downloadedMedia.clear();
+      pendingMedia.clear();
     },
   };
 }
@@ -378,6 +409,29 @@ export function readOfflineReplica(userId?: string): Promise<OfflineReplicaView 
   return accessReadyReplica("readonly", (_store, replica) =>
     !userId || replica.snapshot.collection.userId === userId ? replica : null,
   );
+}
+
+/** Reads the saved bytes of Media Assets still waiting to upload from this device. */
+export async function readOfflinePendingMedia(
+  assetIds: readonly string[],
+): Promise<ReadonlyMap<string, Blob>> {
+  const found = await accessReadyReplica("readonly", (store, { sync }) => {
+    const queued = new Set(sync.pending.flatMap((entry) => pendingMediaUploadAssetId(entry) ?? []));
+    const wanted = assetIds.filter((id) => queued.has(id));
+    return new Promise<Map<string, Blob>>((resolve) => {
+      const blobs = new Map<string, Blob>();
+      if (!wanted.length) resolve(blobs);
+      let remaining = wanted.length;
+      for (const id of wanted) {
+        const request = store.pendingMedia.get(id);
+        request.onsuccess = () => {
+          if (request.result instanceof Blob) blobs.set(id, request.result);
+          if (--remaining === 0) resolve(blobs);
+        };
+      }
+    });
+  });
+  return found ?? new Map();
 }
 
 export function displayOfflineSnapshot({ snapshot, sync }: OfflineReplicaView): CollectionSnapshot {
@@ -824,6 +878,7 @@ export function noteEditorPendingKeys(sync: OfflineSyncLedger, noteId: string) {
 export async function saveOfflineNoteAuthoring(
   expected: OfflineNoteEditorCheckpoint,
   input: OfflineAuthorInput | OfflineConversionInput,
+  localAssets: ReadonlyMap<string, LocalMediaAsset> = new Map(),
 ) {
   const saved = await accessReadyReplica("readwrite", (store, replica) => {
     const { snapshot, sync, writesAllowed } = replica;
@@ -856,7 +911,15 @@ export async function saveOfflineNoteAuthoring(
     if (plan?.status !== "planned") return plan;
     const { payload, cardCount } = plan;
     const operationId = createOperationId();
-    if (!syncEpoch || !operationId || !isValidOfflineNoteAuthoring(payload)) return null;
+    const media = planMediaUploads(snapshot, sync, payload, localAssets);
+    if (
+      !syncEpoch ||
+      !operationId ||
+      !media ||
+      !isValidOfflineNoteAuthoring(payload) ||
+      sync.pending.length + media.uploads.length >= MAX_PENDING_CHANGES
+    )
+      return null;
     const edit: PendingNoteAuthoring = {
       version: OFFLINE_NOTE_AUTHOR_VERSION,
       operationId,
@@ -871,13 +934,20 @@ export async function saveOfflineNoteAuthoring(
       ...new Set([
         ...base.map(({ id }) => id),
         ...deckCreationDependencies(projectableChanges(sync, true), placedIn),
+        ...media.requires,
       ]),
     ];
+    // The attached bytes, their uploads, and the Note change that references them commit
+    // together. If storage refuses any part, nothing is queued and the editor stays unsaved.
+    for (const { entry, blob } of media.uploads) {
+      store.pendingMedia.put(entry.edit.command.payload.id, blob);
+    }
     store.put(
       {
         ...sync,
         pending: [
           ...sync.pending,
+          ...media.uploads.map(({ entry }) => entry),
           { id: operationId, edit, requires, releasesDependents: true, authoredAt: Date.now() },
         ],
       } satisfies OfflineSyncLedger,
@@ -947,7 +1017,8 @@ export async function commitOfflinePull(
     if (receipt) {
       const ledger = recordVerified(replica.sync, receipt);
       if (ledger !== replica.sync) {
-        store.put(ledger, syncKey);
+        // A verified upload no longer needs its local bytes; the Instance has the file.
+        store.putLedger(replica.sync, ledger);
         result = "applied";
       }
     }
@@ -988,7 +1059,7 @@ export async function commitOfflineReseed(
       return false;
     const ledger = revalidateReseed(replica.sync, recovery, requestedOperations);
     store.put(snapshot, snapshotKey);
-    store.put(ledger, syncKey);
+    store.putLedger(replica.sync, ledger);
     store.put(
       {
         ...active,
@@ -1060,7 +1131,7 @@ export async function resolveOfflineChange(
       // Only rejected or unsent blocked work can be discarded here. An in-flight or
       // committed command may have a receipt that this tab hasn't downloaded yet.
       if (!entry.problem && dependencies !== null) return false;
-      store.put({ ...sync, pending: sync.pending.filter(({ id }) => id !== entry.id) }, syncKey);
+      store.putLedger(sync, { ...sync, pending: sync.pending.filter(({ id }) => id !== entry.id) });
       return true;
     }
     if (

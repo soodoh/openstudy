@@ -69,6 +69,7 @@ import { Route as ApiCollectionFilteredDecksPreviewRouteImport } from './routes/
 import { Route as ApiCollectionNoteTypesNoteTypeIdRouteImport } from './routes/api/collection/note-types.$noteTypeId'
 import { Route as ApiCollectionNotesNoteIdRouteImport } from './routes/api/collection/notes.$noteId'
 import { Route as ApiCollectionNotesDuplicateCheckRouteImport } from './routes/api/collection/notes.duplicate-check'
+import { Route as ApiCollectionSyncMediaRouteImport } from './routes/api/collection/sync.media'
 import { Route as ApiCollectionTrashPurgeRouteImport } from './routes/api/collection/trash.purge'
 import { Route as ApiCollectionTrashRestoreRouteImport } from './routes/api/collection/trash.restore'
 import { Route as ApiAdminInvitationsInvitationIdRevokeRouteImport } from './routes/api/admin/invitations.$invitationId.revoke'
@@ -395,6 +396,11 @@ const ApiCollectionNotesDuplicateCheckRoute =
     path: '/duplicate-check',
     getParentRoute: () => ApiCollectionNotesRoute,
   } as any)
+const ApiCollectionSyncMediaRoute = ApiCollectionSyncMediaRouteImport.update({
+  id: '/media',
+  path: '/media',
+  getParentRoute: () => ApiCollectionSyncRoute,
+} as any)
 const ApiCollectionTrashPurgeRoute = ApiCollectionTrashPurgeRouteImport.update({
   id: '/purge',
   path: '/purge',
@@ -505,7 +511,7 @@ export interface FileRoutesByFullPath {
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/collection/preferences': typeof ApiCollectionPreferencesRoute
   '/api/collection/snapshot': typeof ApiCollectionSnapshotRoute
-  '/api/collection/sync': typeof ApiCollectionSyncRoute
+  '/api/collection/sync': typeof ApiCollectionSyncRouteWithChildren
   '/api/collection/trash': typeof ApiCollectionTrashRouteWithChildren
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
   '/api/media/$mediaAssetId': typeof ApiMediaMediaAssetIdRoute
@@ -526,6 +532,7 @@ export interface FileRoutesByFullPath {
   '/api/collection/note-types/$noteTypeId': typeof ApiCollectionNoteTypesNoteTypeIdRoute
   '/api/collection/notes/$noteId': typeof ApiCollectionNotesNoteIdRoute
   '/api/collection/notes/duplicate-check': typeof ApiCollectionNotesDuplicateCheckRoute
+  '/api/collection/sync/media': typeof ApiCollectionSyncMediaRoute
   '/api/collection/trash/purge': typeof ApiCollectionTrashPurgeRoute
   '/api/collection/trash/restore': typeof ApiCollectionTrashRestoreRoute
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
@@ -578,7 +585,7 @@ export interface FileRoutesByTo {
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/collection/preferences': typeof ApiCollectionPreferencesRoute
   '/api/collection/snapshot': typeof ApiCollectionSnapshotRoute
-  '/api/collection/sync': typeof ApiCollectionSyncRoute
+  '/api/collection/sync': typeof ApiCollectionSyncRouteWithChildren
   '/api/collection/trash': typeof ApiCollectionTrashRouteWithChildren
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
   '/api/media/$mediaAssetId': typeof ApiMediaMediaAssetIdRoute
@@ -599,6 +606,7 @@ export interface FileRoutesByTo {
   '/api/collection/note-types/$noteTypeId': typeof ApiCollectionNoteTypesNoteTypeIdRoute
   '/api/collection/notes/$noteId': typeof ApiCollectionNotesNoteIdRoute
   '/api/collection/notes/duplicate-check': typeof ApiCollectionNotesDuplicateCheckRoute
+  '/api/collection/sync/media': typeof ApiCollectionSyncMediaRoute
   '/api/collection/trash/purge': typeof ApiCollectionTrashPurgeRoute
   '/api/collection/trash/restore': typeof ApiCollectionTrashRestoreRoute
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
@@ -653,7 +661,7 @@ export interface FileRoutesById {
   '/api/collection/overview': typeof ApiCollectionOverviewRoute
   '/api/collection/preferences': typeof ApiCollectionPreferencesRoute
   '/api/collection/snapshot': typeof ApiCollectionSnapshotRoute
-  '/api/collection/sync': typeof ApiCollectionSyncRoute
+  '/api/collection/sync': typeof ApiCollectionSyncRouteWithChildren
   '/api/collection/trash': typeof ApiCollectionTrashRouteWithChildren
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
   '/api/media/$mediaAssetId': typeof ApiMediaMediaAssetIdRoute
@@ -674,6 +682,7 @@ export interface FileRoutesById {
   '/api/collection/note-types/$noteTypeId': typeof ApiCollectionNoteTypesNoteTypeIdRoute
   '/api/collection/notes/$noteId': typeof ApiCollectionNotesNoteIdRoute
   '/api/collection/notes/duplicate-check': typeof ApiCollectionNotesDuplicateCheckRoute
+  '/api/collection/sync/media': typeof ApiCollectionSyncMediaRoute
   '/api/collection/trash/purge': typeof ApiCollectionTrashPurgeRoute
   '/api/collection/trash/restore': typeof ApiCollectionTrashRestoreRoute
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
@@ -750,6 +759,7 @@ export interface FileRouteTypes {
     | '/api/collection/note-types/$noteTypeId'
     | '/api/collection/notes/$noteId'
     | '/api/collection/notes/duplicate-check'
+    | '/api/collection/sync/media'
     | '/api/collection/trash/purge'
     | '/api/collection/trash/restore'
     | '/api/admin/invitations/$invitationId/revoke'
@@ -823,6 +833,7 @@ export interface FileRouteTypes {
     | '/api/collection/note-types/$noteTypeId'
     | '/api/collection/notes/$noteId'
     | '/api/collection/notes/duplicate-check'
+    | '/api/collection/sync/media'
     | '/api/collection/trash/purge'
     | '/api/collection/trash/restore'
     | '/api/admin/invitations/$invitationId/revoke'
@@ -897,6 +908,7 @@ export interface FileRouteTypes {
     | '/api/collection/note-types/$noteTypeId'
     | '/api/collection/notes/$noteId'
     | '/api/collection/notes/duplicate-check'
+    | '/api/collection/sync/media'
     | '/api/collection/trash/purge'
     | '/api/collection/trash/restore'
     | '/api/admin/invitations/$invitationId/revoke'
@@ -938,7 +950,7 @@ export interface RootRouteChildren {
   ApiCollectionOverviewRoute: typeof ApiCollectionOverviewRoute
   ApiCollectionPreferencesRoute: typeof ApiCollectionPreferencesRoute
   ApiCollectionSnapshotRoute: typeof ApiCollectionSnapshotRoute
-  ApiCollectionSyncRoute: typeof ApiCollectionSyncRoute
+  ApiCollectionSyncRoute: typeof ApiCollectionSyncRouteWithChildren
   ApiCollectionTrashRoute: typeof ApiCollectionTrashRouteWithChildren
   ApiStudyActionRoute: typeof ApiStudyActionRoute
   ApiStudyRateRoute: typeof ApiStudyRateRoute
@@ -1370,6 +1382,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCollectionNotesDuplicateCheckRouteImport
       parentRoute: typeof ApiCollectionNotesRoute
     }
+    '/api/collection/sync/media': {
+      id: '/api/collection/sync/media'
+      path: '/media'
+      fullPath: '/api/collection/sync/media'
+      preLoaderRoute: typeof ApiCollectionSyncMediaRouteImport
+      parentRoute: typeof ApiCollectionSyncRoute
+    }
     '/api/collection/trash/purge': {
       id: '/api/collection/trash/purge'
       path: '/purge'
@@ -1687,6 +1706,17 @@ const ApiCollectionNotesRouteChildren: ApiCollectionNotesRouteChildren = {
 const ApiCollectionNotesRouteWithChildren =
   ApiCollectionNotesRoute._addFileChildren(ApiCollectionNotesRouteChildren)
 
+interface ApiCollectionSyncRouteChildren {
+  ApiCollectionSyncMediaRoute: typeof ApiCollectionSyncMediaRoute
+}
+
+const ApiCollectionSyncRouteChildren: ApiCollectionSyncRouteChildren = {
+  ApiCollectionSyncMediaRoute: ApiCollectionSyncMediaRoute,
+}
+
+const ApiCollectionSyncRouteWithChildren =
+  ApiCollectionSyncRoute._addFileChildren(ApiCollectionSyncRouteChildren)
+
 interface ApiCollectionTrashRouteChildren {
   ApiCollectionTrashPurgeRoute: typeof ApiCollectionTrashPurgeRoute
   ApiCollectionTrashRestoreRoute: typeof ApiCollectionTrashRestoreRoute
@@ -1727,7 +1757,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiCollectionOverviewRoute: ApiCollectionOverviewRoute,
   ApiCollectionPreferencesRoute: ApiCollectionPreferencesRoute,
   ApiCollectionSnapshotRoute: ApiCollectionSnapshotRoute,
-  ApiCollectionSyncRoute: ApiCollectionSyncRoute,
+  ApiCollectionSyncRoute: ApiCollectionSyncRouteWithChildren,
   ApiCollectionTrashRoute: ApiCollectionTrashRouteWithChildren,
   ApiStudyActionRoute: ApiStudyActionRoute,
   ApiStudyRateRoute: ApiStudyRateRoute,

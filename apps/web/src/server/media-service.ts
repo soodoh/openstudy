@@ -9,6 +9,7 @@ import {
   resolveMediaAssetFilePath,
   storeMediaAsset,
 } from "@openstudy/db";
+import { isSupportedPendingChange, OFFLINE_MEDIA_UPLOAD_VERSION } from "@openstudy/domain";
 import {
   isUserActive,
   resolveMutationCollectionId,
@@ -33,7 +34,9 @@ import type {
 
 const MAX_BATCH_SIGN_IDS = 200;
 
-export type UploadMediaAssetInput = UploadMediaAssetRequest;
+export type UploadMediaAssetInput = UploadMediaAssetRequest & {
+  readonly expected?: { readonly byteSize: number; readonly sha256: string };
+};
 
 function mapMediaStorageErrorStatus(error: MediaStorageError): {
   readonly status: number;
@@ -46,6 +49,8 @@ function mapMediaStorageErrorStatus(error: MediaStorageError): {
       return { status: 415, code: "INVARIANT_VIOLATION" };
     case "ASSET_ALREADY_EXISTS":
       return { status: 409, code: "ENTITY_ALREADY_EXISTS" };
+    case "CONTENT_MISMATCH":
+      return { status: 422, code: "INVALID_COMMAND" };
     case "EMPTY_FILE":
     case "INVALID_FILENAME":
     case "INVALID_ASSET_ID":
@@ -78,6 +83,7 @@ export async function uploadCollectionMediaAsset(
       operationId: input.operationId,
       baseRevision: input.baseRevision,
       now: input.now,
+      expected: input.expected,
     });
   } catch (error) {
     if (error instanceof MediaStorageError) {
@@ -115,6 +121,48 @@ export async function uploadCollectionMediaAsset(
     },
     receipt: stored.receipt,
   };
+}
+
+/**
+ * Uploads a Media Asset attached offline. The device's immutable Pending Change names the asset,
+ * operation, and exact bytes; a retried upload replays its receipt instead of colliding.
+ */
+export async function uploadOfflineMediaAsset(
+  database: OpenStudyDatabase,
+  config: InstanceConfig,
+  userId: string,
+  change: unknown,
+  bytes: UploadMediaAssetRequest["bytes"],
+  now?: number,
+): Promise<CollectionMutationResult<UploadMediaAssetData>> {
+  if (!isSupportedPendingChange(change) || change.version !== OFFLINE_MEDIA_UPLOAD_VERSION) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_COMMAND",
+      error: "Unsupported offline Media Asset upload.",
+    };
+  }
+  const access = resolveMutationCollectionId(database, userId);
+  if (!access.ok) return access;
+  if (change.collectionId !== access.collectionId) {
+    return {
+      ok: false,
+      status: 403,
+      code: "FORBIDDEN",
+      error: "You do not have access to this Collection.",
+    };
+  }
+  const { id, originalFilename, mimeType, byteSize, sha256 } = change.command.payload;
+  return uploadCollectionMediaAsset(database, config, userId, {
+    id,
+    originalFilename,
+    mimeType,
+    bytes,
+    operationId: change.operationId,
+    expected: { byteSize, sha256 },
+    now,
+  });
 }
 
 export interface MediaSigningCredentials {
