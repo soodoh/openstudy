@@ -7,7 +7,7 @@ import {
   requireIfMatch,
   runConditionalWrite,
 } from "./conditional-write";
-import { readDeckProjection } from "./decks";
+import { MISSING_DECK, readDeckProjection } from "./decks";
 import {
   documentJson,
   documentProblems,
@@ -302,7 +302,6 @@ const CARD_READ_ONLY_FIELDS = [
 ] as const;
 
 const HOME_DECK_RULE = "Must be a Deck ID.";
-const MISSING_HOME_DECK = "No active regular Deck with this ID exists in this Collection.";
 
 /** Validates a Card patch body; returns the requested Home Deck ID or throws `422`. */
 function parseCardPatch(body: Readonly<Record<string, unknown>>): string {
@@ -324,7 +323,7 @@ function parseCardPatch(body: Readonly<Record<string, unknown>>): string {
  */
 function changeHomeDeck(context: PublicApiContext, cardId: string, homeDeckId: string): void {
   const missing = validationFailedProblem([
-    { pointer: memberPointer("homeDeckId"), detail: MISSING_HOME_DECK },
+    { pointer: memberPointer("homeDeckId"), detail: MISSING_DECK },
   ]);
   if (!readDeckProjection(context.database, context.collectionId, homeDeckId)) throw missing;
   const result = executePublicApiCommand(context, {
@@ -393,9 +392,7 @@ export const cardOperations: readonly PublicApiOperation[] = [
           ...conditionalWriteProblems(),
           payloadTooLargeProblem(2_097_152),
           validationFailedProblem([{ pointer: "/noteId", detail: '"noteId" is read-only.' }]),
-          validationFailedProblem([
-            { pointer: memberPointer("homeDeckId"), detail: MISSING_HOME_DECK },
-          ]),
+          validationFailedProblem([{ pointer: memberPointer("homeDeckId"), detail: MISSING_DECK }]),
         ),
       },
     },

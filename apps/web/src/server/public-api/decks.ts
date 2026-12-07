@@ -103,7 +103,8 @@ const DECK_READ_ONLY_FIELDS = ["id", "isDefault", "createdAt", "updatedAt"] as c
 
 const NAME_RULE =
   "Must be a non-empty Deck name without '::' or control characters (it names this Deck only, not its path).";
-const MISSING_PARENT = "No active Deck with this ID exists in this Collection.";
+/** The `422` detail for a Deck reference that is not an active regular Deck in the Collection. */
+export const MISSING_DECK = "No active regular Deck with this ID exists in this Collection.";
 const MISSING_PRESET = "No Deck Preset with this ID exists in this Collection.";
 const DECK_CYCLE = "A Deck cannot be moved under itself or one of its descendants.";
 
@@ -196,7 +197,7 @@ function applyDeckPatch(context: PublicApiContext, deckId: string, patch: DeckPa
     typeof patch.parentDeckId === "string" &&
     readDeckProjection(database, collectionId, patch.parentDeckId) === null
   ) {
-    referenceErrors.push({ pointer: memberPointer("parentDeckId"), detail: MISSING_PARENT });
+    referenceErrors.push({ pointer: memberPointer("parentDeckId"), detail: MISSING_DECK });
   }
   if (
     patch.deckPresetId !== undefined &&
@@ -222,7 +223,7 @@ function applyDeckPatch(context: PublicApiContext, deckId: string, patch: DeckPa
     steps.push({
       field: "parentDeckId",
       command: { type: "deck.move", payload: { id: deckId, parentDeckId: patch.parentDeckId } },
-      detail: (failure) => (failure.code === "INVARIANT_VIOLATION" ? DECK_CYCLE : MISSING_PARENT),
+      detail: (failure) => (failure.code === "INVARIANT_VIOLATION" ? DECK_CYCLE : MISSING_DECK),
     });
   }
   if (patch.deckPresetId !== undefined) {
@@ -456,7 +457,7 @@ function referenceErrors(
 ): PublicApiValidationError[] {
   const errors: PublicApiValidationError[] = [];
   if (input.parentDeckId && !readDeckProjection(database, collectionId, input.parentDeckId)) {
-    errors.push({ pointer: memberPointer("parentDeckId"), detail: MISSING_PARENT });
+    errors.push({ pointer: memberPointer("parentDeckId"), detail: MISSING_DECK });
   }
   if (input.deckPresetId && !deckPresetExists(database, collectionId, input.deckPresetId)) {
     errors.push({ pointer: memberPointer("deckPresetId"), detail: MISSING_PRESET });
@@ -629,7 +630,7 @@ export const deckOperations: readonly PublicApiOperation[] = [
         ...documentProblems(
           payloadTooLargeProblem(2_097_152),
           validationFailedProblem([
-            { pointer: memberPointer("parentDeckId"), detail: MISSING_PARENT },
+            { pointer: memberPointer("parentDeckId"), detail: MISSING_DECK },
           ]),
           validationFailedProblem([{ pointer: memberPointer("name"), detail: NAME_RULE }]),
           ...idempotencyProblems(),

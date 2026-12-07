@@ -15,7 +15,7 @@ import {
   type SearchPredicate,
 } from "@openstudy/domain";
 import { createCollectionNote } from "../collection-service";
-import { readDeckProjection } from "./decks";
+import { MISSING_DECK, readDeckProjection } from "./decks";
 import { idempotencyKeyParameter, idempotencyProblems, withIdempotencyKey } from "./idempotency";
 import {
   documentJson,
@@ -458,8 +458,7 @@ const CREATE_NOTE_FIELDS = ["noteTypeId", "homeDeckId", "fields", "tags"] as con
 const NOTE_READ_ONLY_FIELDS = ["id", "cardIds", "createdAt", "updatedAt"] as const;
 const MISSING_NOTE_TYPE = "No Note Type with this ID exists in this Collection.";
 const UNSUPPORTED_NOTE_TYPE = "Notes of this Note Type cannot be created yet.";
-const MISSING_HOME_DECK = "No active Deck with this ID exists in this Collection.";
-const UNKNOWN_NOTE_FIELD = "Not a field of this Note Type.";
+const UNKNOWN_NOTE_FIELD = "Not a field of this Note's Note Type.";
 const MISSING_MEDIA = "References a Media Asset that is not in this Collection.";
 const TAG_RULE = "Must be a Tag name; levels are separated by `::` and contain no spaces.";
 const NO_CARDS =
@@ -472,34 +471,38 @@ function fieldPointer(name: string): string {
 function requiredId(
   body: Readonly<Record<string, unknown>>,
   member: string,
+  detail: string,
   errors: PublicApiValidationError[],
 ): string {
   const value = body[member];
   if (typeof value === "string" && value.length > 0) return value;
-  errors.push({ pointer: memberPointer(member), detail: `${member} must be a non-empty string.` });
+  errors.push({ pointer: memberPointer(member), detail });
   return "";
 }
 
 function parseCreateNoteBody(body: Readonly<Record<string, unknown>>): CreateNoteInput {
   const errors = unacceptedMemberErrors(body, CREATE_NOTE_FIELDS, NOTE_READ_ONLY_FIELDS);
-  const noteTypeId = requiredId(body, "noteTypeId", errors);
-  const homeDeckId = requiredId(body, "homeDeckId", errors);
+  const noteTypeId = requiredId(body, "noteTypeId", "Must be a Note Type ID.", errors);
+  const homeDeckId = requiredId(body, "homeDeckId", "Must be a Deck ID.", errors);
 
   const fields: Record<string, string> = {};
   const rawFields = body.fields;
   if (typeof rawFields !== "object" || rawFields === null || Array.isArray(rawFields)) {
-    errors.push({ pointer: "/fields", detail: "fields must be an object of strings." });
+    errors.push({
+      pointer: "/fields",
+      detail: "Must be an object of field values keyed by field name.",
+    });
   } else {
     for (const [name, value] of Object.entries(rawFields)) {
       if (typeof value === "string") fields[name] = value;
-      else errors.push({ pointer: fieldPointer(name), detail: "Field values must be strings." });
+      else errors.push({ pointer: fieldPointer(name), detail: "Must be a string." });
     }
   }
 
   const tags: string[] = [];
   const rawTags = body.tags ?? [];
   if (!Array.isArray(rawTags)) {
-    errors.push({ pointer: "/tags", detail: "tags must be an array of Tag names." });
+    errors.push({ pointer: "/tags", detail: "Must be an array of Tag names." });
   } else {
     rawTags.forEach((tag: unknown, index) => {
       if (typeof tag === "string" && normalizeTag(tag) !== null) tags.push(tag);
@@ -522,7 +525,7 @@ function referenceErrors(
 ): PublicApiValidationError[] {
   const errors: PublicApiValidationError[] = [];
   if (!readDeckProjection(database, collectionId, input.homeDeckId)) {
-    errors.push({ pointer: memberPointer("homeDeckId"), detail: MISSING_HOME_DECK });
+    errors.push({ pointer: memberPointer("homeDeckId"), detail: MISSING_DECK });
   }
   const noteType = getNoteTypeById(database, collectionId, input.noteTypeId);
   if (!noteType) {
@@ -673,7 +676,7 @@ const createNoteOperation: PublicApiOperation = {
       }),
       ...documentProblems(
         payloadTooLargeProblem(2_097_152),
-        validationFailedProblem([{ pointer: "/homeDeckId", detail: MISSING_HOME_DECK }]),
+        validationFailedProblem([{ pointer: "/homeDeckId", detail: MISSING_DECK }]),
         validationFailedProblem([{ pointer: "/fields/Extra", detail: UNKNOWN_NOTE_FIELD }]),
         validationFailedProblem([{ pointer: "/fields/Front", detail: MISSING_MEDIA }]),
         validationFailedProblem([{ pointer: "/fields", detail: NO_CARDS }]),
