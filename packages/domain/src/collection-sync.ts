@@ -38,6 +38,7 @@ export const OFFLINE_NOTE_CHANGE_VERSION = 2;
 export const OFFLINE_NOTE_AUTHOR_VERSION = 3;
 export const OFFLINE_RATING_VERSION = 4;
 export const OFFLINE_REVIEW_UNDO_VERSION = 5;
+export const OFFLINE_TRASH_VERSION = 6;
 /** Version range 9, 19–21 is reserved for offline Media Asset uploads. */
 export const OFFLINE_MEDIA_UPLOAD_VERSION = 9;
 
@@ -83,6 +84,17 @@ export type OfflineNoteChange =
   | { readonly kind: "tags"; readonly add: readonly string[]; readonly remove: readonly string[] }
   | { readonly kind: "trash" };
 
+/**
+ * Offline Trash and restore. Moving a Note to Trash stays a V2 Note change; purge is online only.
+ * A restore names an active Home Deck only when the original one is in Trash on this device.
+ */
+export type OfflineTrashChange =
+  | { readonly kind: "trash_card"; readonly id: string }
+  | { readonly kind: "trash_deck"; readonly id: string }
+  | { readonly kind: "restore_note"; readonly id: string; readonly targetDeckId: string | null }
+  | { readonly kind: "restore_card"; readonly id: string; readonly targetDeckId: string | null }
+  | { readonly kind: "restore_deck"; readonly id: string };
+
 type OfflineNoteCommand = Extract<DomainCommand, { type: "note.offline_change" }>;
 
 interface PendingChangeCheckpoint {
@@ -123,6 +135,11 @@ export interface PendingReviewUndo extends PendingChangeCheckpoint {
   readonly command: Extract<DomainCommand, { type: "review.offline_undo" }>;
 }
 
+export interface PendingTrashChange extends PendingChangeCheckpoint {
+  readonly version: typeof OFFLINE_TRASH_VERSION;
+  readonly command: Extract<DomainCommand, { type: "trash.offline_change" }>;
+}
+
 /**
  * A new Media Asset attached offline. The bytes are stored on the device beside the ledger and
  * sent with this exact `media_asset.create` payload; the Instance recomputes and must match it.
@@ -138,6 +155,7 @@ export type SupportedPendingChange =
   | SupportedPendingNoteChange
   | PendingRating
   | PendingReviewUndo
+  | PendingTrashChange
   | PendingMediaUpload;
 
 const offlineEditableFields = {
@@ -246,6 +264,36 @@ export function isValidOfflineNoteChangePayload(
     );
   }
   return hasKeys(change, ["kind"]) && change.kind === "trash";
+}
+
+function isOfflineTrashChange(value: unknown): value is OfflineTrashChange {
+  if (hasKeys(value, ["kind", "id"])) {
+    return (
+      (value.kind === "trash_card" ||
+        value.kind === "trash_deck" ||
+        value.kind === "restore_deck") &&
+      isValidEntityId(value.id)
+    );
+  }
+  return (
+    hasKeys(value, ["kind", "id", "targetDeckId"]) &&
+    (value.kind === "restore_note" || value.kind === "restore_card") &&
+    isValidEntityId(value.id) &&
+    (value.targetDeckId === null || isValidEntityId(value.targetDeckId))
+  );
+}
+
+export function isValidOfflineTrashPayload(
+  value: unknown,
+): value is PendingTrashChange["command"]["payload"] {
+  return (
+    hasKeys(value, ["change", "dependsOn"]) &&
+    isOfflineTrashChange(value.change) &&
+    Array.isArray(value.dependsOn) &&
+    value.dependsOn.length <= MAX_PENDING_CHANGES &&
+    value.dependsOn.every(isValidEntityId) &&
+    new Set(value.dependsOn).size === value.dependsOn.length
+  );
 }
 
 function isAuthoredCard(card: Record<keyof AuthoredCard, unknown>): boolean {
@@ -428,6 +476,18 @@ export function isSupportedPendingChange(value: unknown): value is SupportedPend
       hasKeys(value.command, ["type", "payload"]) &&
       value.command.type === "media_asset.create" &&
       isValidOfflineMediaUploadPayload(value.command.payload)
+    );
+  }
+  if (
+    hasKeys(value, [...checkpointKeys, "version", "command"]) &&
+    value.version === OFFLINE_TRASH_VERSION
+  ) {
+    return (
+      isValidChangeCheckpoint(value) &&
+      hasKeys(value.command, ["type", "payload"]) &&
+      value.command.type === "trash.offline_change" &&
+      isValidOfflineTrashPayload(value.command.payload) &&
+      !value.command.payload.dependsOn.includes(value.operationId as string)
     );
   }
   if (

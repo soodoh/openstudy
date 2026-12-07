@@ -34,6 +34,7 @@ import {
 import { syncOfflineCollection } from "./replica-sync";
 import { type OfflineSessionStatus, permitsOfflineSync } from "./session";
 import { OfflineAccessLocked, SignOutScreen } from "./sign-out";
+import { OfflineStats } from "./stats";
 import { OfflineStudy } from "./study";
 import {
   OfflineSyncLedger,
@@ -41,6 +42,7 @@ import {
   OfflineUrgentBanner,
   SessionExpiryNotice,
 } from "./sync-status";
+import { OfflineTrash, saveOfflineTrashAction } from "./trash";
 import { type DeckMediaView, useDeckMedia } from "./use-deck-media";
 import { type DeckMediaActions, useDeckMediaActions } from "./use-deck-media-actions";
 import { useOfflineReplica } from "./use-offline-replica";
@@ -55,10 +57,12 @@ function DeckLinks({
   nodes,
   follow,
   media,
+  onTrash,
 }: {
   readonly nodes: readonly DeckTreeNode<Deck>[];
   readonly follow: FollowLink;
   readonly media: DeckMediaView | null;
+  readonly onTrash?: (deck: Deck) => void;
 }) {
   return (
     <ul className="space-y-2 pl-4">
@@ -83,7 +87,19 @@ function DeckLinks({
                 {deckMediaBadge(status)}
               </a>
             ) : null}
-            {children.length ? <DeckLinks nodes={children} follow={follow} media={media} /> : null}
+            {onTrash && !deck.isDefault ? (
+              <button
+                type="button"
+                className="ml-2 text-sm underline"
+                aria-label={`Move ${deck.name} to Trash offline`}
+                onClick={() => onTrash(deck)}
+              >
+                Move to Trash
+              </button>
+            ) : null}
+            {children.length ? (
+              <DeckLinks nodes={children} follow={follow} media={media} onTrash={onTrash} />
+            ) : null}
           </li>
         );
       })}
@@ -108,6 +124,7 @@ function Notes({
 }) {
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(pageSize);
+  const [trashError, setTrashError] = useState<string | null>(null);
   // Keep unsaved input mounted even if a pull or Search removes the underlying Note from view.
   const [selection, setSelection] = useState<
     | OfflineNoteSelection
@@ -189,6 +206,7 @@ function Notes({
           setLimit(pageSize);
         }}
       />
+      {trashError ? <p role="alert">{trashError}</p> : null}
       {result.ok ? (
         <>
           <p role="status">
@@ -203,6 +221,21 @@ function Notes({
                     {note.cards.map(({ id, doc }) => (
                       <li data-card-id={id} key={id}>
                         {doc.templateName} · {doc.deckPath}
+                        {writesAllowed ? (
+                          <button
+                            type="button"
+                            className="ml-2 underline"
+                            disabled={editingUnavailable}
+                            aria-label={`Move Card ${doc.templateName} to Trash offline`}
+                            onClick={async () => {
+                              setTrashError(
+                                await saveOfflineTrashAction(replica, [{ kind: "trash_card", id }]),
+                              );
+                            }}
+                          >
+                            Move Card to Trash
+                          </button>
+                        ) : null}
                       </li>
                     ))}
                   </ul>
@@ -328,9 +361,11 @@ function readOfflineLocation(focus: boolean) {
   const focusFragment =
     fragment === "unsaved-note-change" ||
     (path === "/app/sync" && fragment.startsWith(deckMediaSectionPrefix));
+  const search = new URLSearchParams(window.location.search);
   return {
     path,
-    studyDeckId: new URLSearchParams(window.location.search).get("deckId"),
+    studyDeckId: search.get("deckId"),
+    includeSuspended: search.get("includeSuspended") === "true",
     focusTarget: focus ? (focusFragment ? fragment : "offline-page-title") : null,
   };
 }
@@ -395,6 +430,7 @@ function OfflineRoutes({
     : undefined;
   const [syncing, setSyncing] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [deckTrashError, setDeckTrashError] = useState<string | null>(null);
   const hasConflicts = replica.sync.pending.some(({ problem }) => problem?.kind === "conflict");
   const count = replica.sync.pending.length;
   const viewingNotes = path === "/app/browser" || Boolean(deckId);
@@ -419,6 +455,13 @@ function OfflineRoutes({
     const next = new URL(forced ? offlineShellPath(href) : href, location.origin);
     if (next.href !== location.href) window.history.pushState(null, "", next);
     setNavigation(readOfflineLocation(true));
+  }
+
+  function navigateWithinShell(href: string) {
+    const forced = session === "expired" || requestsOfflineShell(new URL(location.href));
+    const next = new URL(forced ? offlineShellPath(href) : href, location.origin);
+    if (next.href !== location.href) window.history.pushState(null, "", next);
+    setNavigation(readOfflineLocation(false));
   }
 
   async function removeCollection() {
@@ -446,6 +489,12 @@ function OfflineRoutes({
         </a>
         <a href="/app/browser" onClick={followOfflineLink}>
           Browser
+        </a>
+        <a href="/app/stats" onClick={followOfflineLink}>
+          Stats
+        </a>
+        <a href="/app/trash" onClick={followOfflineLink}>
+          Trash
         </a>
         <a
           href="/app/sync"
@@ -480,8 +529,23 @@ function OfflineRoutes({
       {isDecks ? (
         <>
           <OfflineHeading title="Decks" />
-          <DeckLinks nodes={browser.deckTree} follow={followOfflineLink} media={media} />
+          {deckTrashError ? <p role="alert">{deckTrashError}</p> : null}
+          <DeckLinks
+            nodes={browser.deckTree}
+            follow={followOfflineLink}
+            media={media}
+            onTrash={
+              replica.writesAllowed && !replica.sync.needsReseed
+                ? async (deck) =>
+                    setDeckTrashError(
+                      await saveOfflineTrashAction(replica, [{ kind: "trash_deck", id: deck.id }]),
+                    )
+                : undefined
+            }
+          />
         </>
+      ) : path === "/app/trash" ? (
+        <OfflineTrash replica={replica} snapshot={snapshot} />
       ) : path === "/app/study" && studyDeckId ? (
         <>
           <OfflineHeading title={studyDeckName ?? "Study Deck"} />
@@ -493,6 +557,17 @@ function OfflineRoutes({
             Back to Deck
           </a>
           <OfflineStudy key={studyDeckId} replica={replica} deckId={studyDeckId} />
+        </>
+      ) : path === "/app/stats" ? (
+        <>
+          <OfflineHeading title="Stats" />
+          <OfflineStats
+            snapshot={snapshot}
+            deckId={studyDeckId ?? undefined}
+            includeSuspended={navigation.includeSuspended}
+            deckPaths={browser.deckPaths}
+            onNavigate={navigateWithinShell}
+          />
         </>
       ) : path === "/app/sync" ? (
         <>

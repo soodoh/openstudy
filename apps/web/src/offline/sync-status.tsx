@@ -1,8 +1,10 @@
 import {
+  type CollectionSnapshot,
   isSupportedPendingChange,
   isSupportedPendingNoteChange,
   MAX_OFFLINE_NOTE_FIELD_LENGTH,
   type Note,
+  type OfflineTrashChange,
   type SupportedPendingChange,
 } from "@openstudy/domain";
 import { type ReactNode, useId, useRef, useState } from "react";
@@ -14,6 +16,7 @@ import {
   editableNoteField,
   type OfflinePendingChange,
   pendingChangeLabel,
+  trashTargetLabel,
 } from "./sync-ledger";
 
 export function OfflineSyncSummary({ replica }: { readonly replica: OfflineReplicaView }) {
@@ -92,8 +95,37 @@ function NoteContent({
   );
 }
 
+const trashAttempts = {
+  trash_card: "Move this Card to Trash.",
+  trash_deck: "Move this Deck, its subdecks, and their Cards to Trash.",
+  restore_note: "Restore this Note and its Cards from Trash.",
+  restore_card: "Restore this Card from Trash.",
+  restore_deck: "Restore this Deck, its subdecks, and their Cards from Trash.",
+} satisfies Record<OfflineTrashChange["kind"], string>;
+
+function TrashInstanceState({
+  change,
+  snapshot,
+}: {
+  readonly change: OfflineTrashChange;
+  readonly snapshot: CollectionSnapshot;
+}) {
+  const label = trashTargetLabel[change.kind];
+  const rows: readonly { readonly id: string; readonly trashedAt: number | null }[] = {
+    Card: snapshot.cards,
+    Deck: snapshot.decks,
+    Note: snapshot.notes,
+  }[label];
+  const row = rows.find(({ id }) => id === change.id);
+  if (!row) return <p>This {label} was permanently deleted. It will not be recreated.</p>;
+  return (
+    <p>{row.trashedAt === null ? `This ${label} is active.` : `This ${label} is in Trash.`}</p>
+  );
+}
+
 function AttemptedChange({ edit }: { readonly edit: SupportedPendingChange }) {
   if (!isSupportedPendingChange(edit)) return null;
+  if (edit.version === 6) return <p>{trashAttempts[edit.command.payload.change.kind]}</p>;
   if (edit.version === 9) {
     const { originalFilename, mimeType, byteSize } = edit.command.payload;
     return (
@@ -182,12 +214,17 @@ function InstanceValue({
   entry,
   note,
   noteTypeName,
+  snapshot,
 }: {
   readonly entry: OfflinePendingChange;
   readonly note?: Note;
   readonly noteTypeName?: string;
+  readonly snapshot: CollectionSnapshot;
 }) {
   const { edit } = entry;
+  if (edit.version === 6) {
+    return <TrashInstanceState change={edit.command.payload.change} snapshot={snapshot} />;
+  }
   if (edit.version === 4) {
     return <p>This rating was not verified. Dismiss it before starting a fresh Review.</p>;
   }
@@ -400,6 +437,7 @@ export function OfflineSyncLedger({
                   {current ? (
                     <InstanceValue
                       entry={entry}
+                      snapshot={snapshot}
                       note={note}
                       noteTypeName={
                         snapshot.noteTypes.find(({ id }) => id === note?.noteTypeId)?.name

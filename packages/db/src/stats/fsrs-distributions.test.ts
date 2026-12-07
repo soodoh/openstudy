@@ -4,7 +4,12 @@ import { eq } from "drizzle-orm";
 import { cards } from "../schema";
 import { queryFsrsDistributions } from "./fsrs-distributions";
 import { resolveStatsScope, type StatsScope } from "./scope";
-import { openStatsTestDatabase, STATS_NOW, seedStatsTestCollection } from "./stats-test-fixtures";
+import {
+  offlineCardStats,
+  openStatsTestDatabase,
+  STATS_NOW,
+  seedStatsTestCollection,
+} from "./stats-test-fixtures";
 
 type Connection = Parameters<typeof resolveStatsScope>[0];
 
@@ -17,7 +22,26 @@ function distributions(
   const resolved = resolveStatsScope(connection, collectionId, scope, now);
   if (resolved.status !== "ready")
     throw new Error(`Expected ready Stats scope: ${resolved.status}`);
-  return queryFsrsDistributions(connection, resolved, includeSuspended);
+  const online = queryFsrsDistributions(connection, resolved, includeSuspended);
+  if (scope.kind !== "search") {
+    // The offline shell must report the same memory distributions from its downloaded snapshot.
+    expect(
+      offlineCardStats(connection, collectionId, scope, { now, includeSuspended }),
+    ).toMatchObject({ status: "ready", fsrsDistributions: closeToNumbers(online) });
+  }
+  return online;
+}
+
+/** Float sums may differ by rounding when Cards are visited in another order. */
+function closeToNumbers<T>(value: T): T {
+  if (typeof value === "number") return expect.closeTo(value, 12) as T;
+  if (Array.isArray(value)) return value.map(closeToNumbers) as T;
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, closeToNumbers(entry)]),
+    ) as T;
+  }
+  return value;
 }
 
 function setScheduling(
