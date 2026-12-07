@@ -571,3 +571,51 @@ describe("the Media Asset contract", () => {
     ).toContain("X-Content-Type-Options");
   });
 });
+
+describe("the read-only Note Type and Deck Preset contract", () => {
+  test.each([
+    ["/note-types", "listNoteTypes", "note-types:read", "NoteTypePage", false],
+    ["/note-types/{id}", "getNoteType", "note-types:read", "NoteType", true],
+    ["/deck-presets", "listDeckPresets", "deck-presets:read", "DeckPresetPage", false],
+    ["/deck-presets/{id}", "getDeckPreset", "deck-presets:read", "DeckPreset", true],
+  ] as const)(
+    "GET %s (%s) documents its scope, its schema, and that writes are unsupported",
+    async (path, operationId, scope, schema, isItem) => {
+      const harness = await harnesses.start();
+      const document = await servedDocument(harness);
+      const item = document.paths[path];
+      const ok = item?.get?.responses["200"];
+      const okResponse = ok && "content" in ok ? ok : undefined;
+
+      expect(Object.keys(item ?? {})).toEqual(["get"]);
+      expect(item?.get?.operationId).toBe(operationId);
+      expect(item?.get?.["x-required-scopes"]).toEqual([scope]);
+      expect(item?.get?.description).toContain("405 method_not_allowed");
+      expect(okResponse?.content?.["application/json"]?.schema).toEqual({
+        $ref: `#/components/schemas/${schema}`,
+      });
+      expect(Object.keys(okResponse?.headers ?? {}).includes("ETag")).toBe(isItem);
+      expect(Object.keys(item?.get?.responses ?? {})).toContain(isItem ? "404" : "422");
+    },
+  );
+
+  test("projections reference other resources by ID and leak no extra members", async () => {
+    const harness = await harnesses.start();
+    const { schemas } = (await servedDocument(harness)).components;
+
+    expect(schemas.NoteType).toMatchObject({
+      additionalProperties: false,
+      properties: { kind: { enum: ["standard", "cloze", "image_occlusion", "programmable"] } },
+    });
+    expect(schemas.NoteTypeField).toMatchObject({ additionalProperties: false });
+    expect(schemas.CardTemplate).toMatchObject({
+      additionalProperties: false,
+      properties: { deckOverrideId: { type: ["string", "null"] } },
+    });
+    expect(schemas.DeckPreset).toMatchObject({
+      additionalProperties: false,
+      properties: { config: { $ref: "#/components/schemas/DeckPresetConfig" } },
+    });
+    expect(schemas.DeckPresetConfig).toMatchObject({ additionalProperties: false });
+  });
+});
