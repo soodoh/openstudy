@@ -10,6 +10,7 @@ import {
   CARD_SANDBOX_POLICY,
   type CardSandboxFrameMessage,
   type CardSandboxHostMessage,
+  type CardSandboxMediaBlobs,
   type CardSandboxThemeTokens,
   DEFAULT_DARK_CARD_THEME_TOKENS,
   DEFAULT_LIGHT_CARD_THEME_TOKENS,
@@ -114,6 +115,13 @@ export interface CardStageProps {
    * in-place over `MessageChannel` without remounting the iframe.
    */
   readonly mediaUrls?: Readonly<Record<string, string>>;
+  /**
+   * Offline Media Asset Blobs keyed by `mediaAssetId`, transferred over `MessageChannel` with each
+   * face. The opaque iframe mints and revokes its own `blob:` URLs (ADR-0010). When set, any
+   * `openstudy-media://` element without a Blob renders an inline "Media unavailable offline"
+   * placeholder instead of loading.
+   */
+  readonly mediaBlobs?: CardSandboxMediaBlobs;
   /**
    * Optional override URL for the self-hosted MathJax static bundle (defaults to `/mathjax/tex-svg-full.js`).
    */
@@ -248,6 +256,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       resolvedTheme: explicitTheme,
       allowedMediaOrigin,
       mediaUrls,
+      mediaBlobs,
       mathJaxAssetUrl,
       autoFocusTypeInput = false,
       swipeGesturesEnabled = false,
@@ -344,6 +353,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       css,
       backCss,
       mediaUrls,
+      mediaBlobs,
       explicitTheme,
       autoFocusTypeInput,
       swipeGesturesEnabled,
@@ -367,6 +377,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       css,
       backCss,
       mediaUrls,
+      mediaBlobs,
       explicitTheme,
       autoFocusTypeInput,
       swipeGesturesEnabled,
@@ -502,6 +513,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           autoFocusTypeInput: props.autoFocusTypeInput,
           swipeEnabled: props.swipeGesturesEnabled,
           hasMath: containsMathJax(rewrittenFrontHtml),
+          ...(props.mediaBlobs ? { mediaBlobs: props.mediaBlobs } : {}),
         };
         lastSentFrontRef.current = { html: props.frontHtml, css: props.css };
         lastSentMediaUrlsRef.current = { ...(props.mediaUrls ?? {}) };
@@ -557,6 +569,9 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
               css: rewriteWithMediaUrls(effectiveCss, latestMediaUrls),
               hasMath: containsMathJax(rewrittenBackHtml),
               scrollToAnswerInternally: maxHeight !== undefined,
+              ...(latestPropsRef.current.mediaBlobs
+                ? { mediaBlobs: latestPropsRef.current.mediaBlobs }
+                : {}),
             };
             if (latestMediaUrls) {
               lastSentMediaUrlsRef.current = {
@@ -592,6 +607,9 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           autoFocusTypeInput,
           swipeEnabled: latestPropsRef.current.swipeGesturesEnabled,
           hasMath: containsMathJax(rewrittenFrontHtml),
+          ...(latestPropsRef.current.mediaBlobs
+            ? { mediaBlobs: latestPropsRef.current.mediaBlobs }
+            : {}),
         };
         if (latestMediaUrls) {
           lastSentMediaUrlsRef.current = {
