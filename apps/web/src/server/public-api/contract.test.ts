@@ -889,6 +889,70 @@ describe("the cascade confirmation contract", () => {
     expect(document.components.schemas.ConfirmationInvalidProblem).toBeDefined();
   });
 
+  test("DELETE /decks/{id} documents decks:delete, the impact-dependent 403, and the Default Deck 409 next to the preview", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const trashDeck = document.paths["/decks/{id}"]?.delete;
+    const response = (status: string) => {
+      const documented = trashDeck?.responses[status];
+      return documented && !("$ref" in documented) ? documented : undefined;
+    };
+    const parameters = Object.fromEntries(
+      (trashDeck?.parameters ?? []).map((parameter) => [parameter.name, parameter]),
+    );
+
+    expect(trashDeck?.operationId).toBe("trashDeck");
+    expect(trashDeck?.security).toEqual([{ personalAccessToken: ["decks:delete"] }]);
+    expect(trashDeck?.description).toContain("`cards:delete` when Cards move");
+    expect(trashDeck?.description).toContain("`notes:delete` when Notes move");
+    expect(parameters["OpenStudy-Confirmation"]).toMatchObject({ in: "header", required: false });
+    expect(parameters["If-Match"]).toMatchObject({ in: "header", required: false });
+    expect(response("204")?.content).toBeUndefined();
+    const forbidden = response("403")?.content?.["application/problem+json"]?.examples;
+    expect(Object.values(forbidden ?? {}).map((example) => example.value)).toContainEqual(
+      expect.objectContaining({
+        requiredScopes: ["decks:delete", "cards:delete", "notes:delete"],
+      }),
+    );
+    expect(response("409")?.content?.["application/problem+json"]?.schema).toEqual({
+      oneOf: [
+        { $ref: "#/components/schemas/ConfirmationRequiredProblem" },
+        { $ref: "#/components/schemas/ConfirmationInvalidProblem" },
+        { $ref: "#/components/schemas/DefaultDeckProtectedProblem" },
+      ],
+    });
+    for (const status of ["404", "412", "428"]) expect(response(status)).toBeDefined();
+
+    const contract = createOpenApiContract(document);
+    const deckExchange = (status: number, body: unknown): PublicApiExchange =>
+      exchange({
+        method: "DELETE",
+        path: "/decks/deck-1",
+        status,
+        headers: new Headers(PROBLEM_HEADERS),
+        body: JSON.stringify(body),
+      });
+    expect(
+      contract.checkExchange(
+        deckExchange(409, {
+          ...PREVIEW_BODY,
+          impact: { decks: ["deck-1", "deck-2"], notes: [], cards: ["card-1"] },
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      contract.checkExchange(
+        deckExchange(409, {
+          type: "urn:openstudy:problem:default_deck_protected",
+          title: "Default Deck protected",
+          status: 409,
+          detail: "This Deck is the Collection's Default Deck or contains it.",
+          code: "default_deck_protected",
+        }),
+      ),
+    ).toEqual([]);
+  });
+
   test("a preview must carry its impact, token, expiry, and ETag", async () => {
     const harness = await harnesses.start();
     const contract = createOpenApiContract(await servedDocument(harness));
