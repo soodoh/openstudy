@@ -235,3 +235,38 @@ test("a rating depends only on settings that change its effective rules", () => 
     rollover.entry.id,
   ]);
 });
+
+test("applying a Deck Preset to subdecks uploads after a subdeck moved to Trash on this device", () => {
+  const trashChild: OfflinePendingChange = {
+    id: "trash-child",
+    requires: [],
+    releasesDependents: true,
+    localTrash: { deckIds: ["child"], noteIds: [], cardIds: [] },
+    edit: {
+      version: 6,
+      operationId: "trash-child",
+      collectionId,
+      baseRevision: 4,
+      syncEpoch: "epoch",
+      command: {
+        type: "trash.offline_change",
+        payload: { change: { kind: "trash_deck", id: "child" }, dependsOn: [] },
+      },
+    },
+  };
+  const ledger: OfflineSyncLedger = { ...empty, pending: [trashChild] };
+  const local = {
+    ...snapshot,
+    decks: snapshot.decks.map((row) => (row.id === "child" ? { ...row, trashedAt: 1 } : row)),
+  };
+
+  const planned = planOfflineStudySettings(
+    local,
+    ledger,
+    { kind: "deck_preset_apply_to_subdecks", deckId: "parent", presetId: "exam" },
+    nextId,
+  );
+
+  expect(planned?.change).toMatchObject({ before: { parent: "default" } });
+  expect(planned?.requires).toEqual(["trash-child"]);
+});

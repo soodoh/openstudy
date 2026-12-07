@@ -258,9 +258,21 @@ export function planOfflineStudySettings(
   if (!change) return null;
   const { reads, writes } = settingsAccess(change);
   const touched = [...reads, ...writes];
+  // The displayed subtree excludes Decks trashed on this device, so it uploads after them.
+  const subtree =
+    change.kind === "deck_preset_apply_to_subdecks"
+      ? new Set(
+          activeSubtree(
+            snapshot.decks.map((deck) => ({ ...deck, trashedAt: null })),
+            change.deckId,
+          ),
+        )
+      : new Set<string>();
   const requires = ledger.pending.flatMap((entry) => {
+    if (entry.problem?.kind === "held") return [];
+    if (entry.localTrash?.deckIds.some((id) => subtree.has(id))) return [entry.id];
     const previous = pendingStudySettings(entry);
-    if (!previous || entry.problem?.kind === "held") return [];
+    if (!previous) return [];
     return settingsAccess(previous).writes.some((key) =>
       touched.some((read) => overlaps(key, read)),
     )
