@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 19;
+export const SUPPORTED_SCHEMA_VERSION = 20;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -402,6 +402,10 @@ export const notes = sqliteTable(
       table.sortFieldNormalized,
     ),
     index("notes_collection_trashed_idx").on(table.collectionId, table.trashedAt),
+    // Public API Note list order: `(createdAt, id)` keyset pages over active Notes.
+    index("notes_active_collection_created_idx")
+      .on(table.collectionId, table.createdAt, table.id)
+      .where(sql`${table.trashedAt} IS NULL`),
   ],
 );
 

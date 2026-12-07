@@ -421,6 +421,42 @@ describe("the list pagination contract", () => {
     });
   });
 
+  test("GET /notes documents its filters and a NotePage; GET /notes/{id} a Note with an ETag and 404", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const listNotes = document.paths["/notes"]?.get;
+    const getNote = document.paths["/notes/{id}"]?.get;
+    const parameters = Object.fromEntries(
+      (listNotes?.parameters ?? []).map((parameter) => [parameter.name, parameter]),
+    );
+    const ok = listNotes?.responses["200"];
+    const invalid = listNotes?.responses["422"];
+    const item = getNote?.responses["200"];
+
+    expect(listNotes?.operationId).toBe("listNotes");
+    expect(listNotes?.["x-required-scopes"]).toEqual(["notes:read"]);
+    expect(Object.keys(parameters).sort()).toEqual(["cursor", "limit", "noteType", "tag", "text"]);
+    for (const name of ["noteType", "tag", "text"]) {
+      expect(parameters[name]).toMatchObject({ in: "query", required: false });
+    }
+    expect(ok && "content" in ok ? ok.content?.["application/json"]?.schema : undefined).toEqual({
+      $ref: "#/components/schemas/NotePage",
+    });
+    expect(
+      invalid && "content" in invalid
+        ? invalid.content?.["application/problem+json"]?.schema
+        : undefined,
+    ).toEqual({ $ref: "#/components/schemas/ValidationFailedProblem" });
+    expect(getNote?.operationId).toBe("getNote");
+    expect(getNote?.["x-required-scopes"]).toEqual(["notes:read"]);
+    expect(item && "headers" in item ? Object.keys(item.headers ?? {}) : []).toContain("ETag");
+    expect(getNote?.responses["404"]).toBeDefined();
+    expect(document.components.schemas.Note).toMatchObject({
+      additionalProperties: false,
+      required: ["id", "noteTypeId", "fields", "tags", "cardIds", "createdAt", "updatedAt"],
+    });
+  });
+
   test("a recorded page must match the documented page schema", async () => {
     const harness = await harnesses.start();
     const contract = createOpenApiContract(await servedDocument(harness));
