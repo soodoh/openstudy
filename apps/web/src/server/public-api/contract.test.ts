@@ -570,4 +570,45 @@ describe("the Media Asset contract", () => {
       contract.checkExchange(content({ ...CONTENT_HEADERS, "x-content-type-options": "" })).join(),
     ).toContain("X-Content-Type-Options");
   });
+
+  test("DELETE /media/{id} documents media:delete, If-Match, a bodiless 204, and its 404, 409, 412, and 428", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const contract = createOpenApiContract(document);
+    const remove = document.paths["/media/{id}"]?.delete;
+    const response = (status: string) => {
+      const documented = remove?.responses[status];
+      return documented && !("$ref" in documented) ? documented : undefined;
+    };
+    const exampleCodes = (status: string) =>
+      Object.values(response(status)?.content?.["application/problem+json"]?.examples ?? {}).map(
+        (example) => (example.value as { code: string }).code,
+      );
+    const deleted = (headers: Record<string, string>, body: string) =>
+      contract.checkExchange(
+        exchange({
+          method: "DELETE",
+          path: "/media/media-diagram",
+          status: 204,
+          headers: new Headers(headers),
+          body,
+        }),
+      );
+
+    expect(remove?.operationId).toBe("deleteMediaAsset");
+    expect(remove?.["x-required-scopes"]).toEqual(["media:delete"]);
+    expect(remove?.parameters).toContainEqual(
+      expect.objectContaining({ name: "If-Match", in: "header", required: true }),
+    );
+    expect(response("204")?.content).toBeUndefined();
+    expect(exampleCodes("404")).toEqual(["not_found"]);
+    expect(exampleCodes("409")).toEqual(["media_referenced"]);
+    expect(exampleCodes("412")).toEqual(["precondition_failed"]);
+    expect(exampleCodes("428")).toEqual(["precondition_required"]);
+    expect(document.components.schemas.MediaReferencedProblem).toBeDefined();
+    expect(deleted({ "cache-control": "no-store" }, "")).toEqual([]);
+    expect(
+      deleted({ "cache-control": "no-store", "content-type": "application/json" }, "{}").join(),
+    ).toContain("documents no body");
+  });
 });
