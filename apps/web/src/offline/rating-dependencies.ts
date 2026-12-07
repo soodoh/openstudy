@@ -1,10 +1,16 @@
-import { type Card, type CollectionSnapshot, canonicalizeTagKey } from "@openstudy/domain";
+import {
+  type Card,
+  type CollectionSnapshot,
+  canonicalizeTagKey,
+  type Deck,
+} from "@openstudy/domain";
 import {
   LEECH_TAG,
   type ScheduleContext,
   type ScheduleReviewResult,
   selectEligibleSiblingsToBury,
 } from "@openstudy/scheduler";
+import { studyRulesDependencies } from "./study-settings";
 import type { OfflineStudyCard } from "./study-state";
 import {
   type OfflinePendingChange,
@@ -59,6 +65,8 @@ function leechMembershipAfter(
       return before || (entry.localRating?.noteId === noteId && entry.localRating.addedLeechTag);
     case 5:
       return before && !(entry.localUndo?.noteId === noteId && entry.localUndo.addedLeechTag);
+    case 8:
+      return before;
     default: {
       const exhaustive: never = edit;
       return exhaustive;
@@ -74,9 +82,12 @@ export function ratingDependencies(
   canonical: Pick<CollectionSnapshot, "cards" | "notes">,
   scheduled: ScheduleReviewResult,
   context: ScheduleContext,
+  { decks, targetDeckId }: { readonly decks: readonly Deck[]; readonly targetDeckId: string },
 ) {
   const { card } = studyCard;
   const projected = projectableChanges(ledger);
+  // Settings saved before this rating shaped its effective rules, so they upload first.
+  const rules = new Set(studyRulesDependencies(ledger, decks, card.deckId, targetDeckId));
   const visible = new Set(projected.map(({ id }) => id));
   const changesLeech = new Set<string>();
   if (scheduled.leechTriggered) {
@@ -155,6 +166,8 @@ export function ratingDependencies(
             localUndo?.noteId === card.noteId &&
             localUndo.cardIds.some((id) => id === card.id || siblingsById.has(id))
           );
+        case 8:
+          return visible.has(id) && rules.has(id);
         default: {
           const exhaustive: never = edit;
           return exhaustive;

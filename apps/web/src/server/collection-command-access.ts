@@ -48,6 +48,7 @@ const genericCommandAccess: Readonly<Record<string, boolean | undefined>> = {
   "review.record": true,
   "review.offline_rate": false,
   "review.offline_undo": false,
+  "study_settings.offline_change": false,
   "review.undo": true,
   "media_asset.create": true,
   "media_asset.delete": true,

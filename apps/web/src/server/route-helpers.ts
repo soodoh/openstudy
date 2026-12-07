@@ -58,6 +58,7 @@ export function mapCommandErrorToHttpStatus(code: DomainCommandErrorCode): numbe
     case "STALE_BASE_REVISION":
     case "OFFLINE_REVIEW_CONFLICT":
     case "OFFLINE_NOTE_CONFLICT":
+    case "OFFLINE_SETTINGS_CONFLICT":
     case "OFFLINE_DEPENDENCY_UNVERIFIED":
     case "IDEMPOTENCY_CONFLICT":
     case "ENTITY_ALREADY_EXISTS":

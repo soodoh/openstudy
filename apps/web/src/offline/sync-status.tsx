@@ -9,6 +9,12 @@ import { type ReactNode, useId, useRef, useState } from "react";
 import { offlineDecksPath } from "./navigation";
 import { type OfflineReplicaView, type OfflineResolution, resolveOfflineChange } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
+import { describeStudySettingsChange, instanceStudySettings } from "./study-settings";
+import {
+  type SettingsNameLookup,
+  StudySettingsValues,
+  settingsNames,
+} from "./study-settings-values";
 import {
   dependencyReceipts,
   editableNoteField,
@@ -92,8 +98,21 @@ function NoteContent({
   );
 }
 
-function AttemptedChange({ edit }: { readonly edit: SupportedPendingChange }) {
+function AttemptedChange({
+  edit,
+  nameOf,
+}: {
+  readonly edit: SupportedPendingChange;
+  readonly nameOf?: SettingsNameLookup;
+}) {
   if (!isSupportedPendingChange(edit)) return null;
+  if (edit.version === 8)
+    return (
+      <StudySettingsValues
+        rows={describeStudySettingsChange(edit.command.payload.change)}
+        nameOf={nameOf}
+      />
+    );
   if (edit.version === 5) return <p>Undo Review {edit.command.payload.reviewId}.</p>;
   if (edit.version === 4) {
     const { reviewedAt, studyDay } = edit.command.payload;
@@ -155,10 +174,16 @@ function hasProposedMerge({ edit, original }: OfflinePendingChange): boolean {
   return before.kind === "field" && after.kind === "field" && before.value !== after.value;
 }
 
-export function PendingChangeAttempt({ entry }: { readonly entry: OfflinePendingChange }) {
+export function PendingChangeAttempt({
+  entry,
+  nameOf,
+}: {
+  readonly entry: OfflinePendingChange;
+  readonly nameOf?: SettingsNameLookup;
+}) {
   return (
     <>
-      <AttemptedChange edit={entry.original ?? entry.edit} />
+      <AttemptedChange edit={entry.original ?? entry.edit} nameOf={nameOf} />
       {hasProposedMerge(entry) ? (
         <>
           <h5 className="font-medium">Proposed merged edit</h5>
@@ -173,12 +198,22 @@ function InstanceValue({
   entry,
   note,
   noteTypeName,
+  snapshot,
 }: {
   readonly entry: OfflinePendingChange;
   readonly note?: Note;
   readonly noteTypeName?: string;
+  readonly snapshot: OfflineReplicaView["snapshot"];
 }) {
   const { edit } = entry;
+  if (edit.version === 8) {
+    const rows = instanceStudySettings(snapshot, edit.command.payload.change);
+    return rows ? (
+      <StudySettingsValues rows={rows} nameOf={settingsNames(snapshot)} />
+    ) : (
+      <p>This Deck or Deck Preset is no longer available.</p>
+    );
+  }
   if (edit.version === 4) {
     return <p>This rating was not verified. Dismiss it before starting a fresh Review.</p>;
   }
@@ -243,11 +278,12 @@ function ChangeActions({
     replica.writesAllowed &&
     !replica.sync.needsReseed &&
     entry.problem?.kind === "conflict" &&
-    entry.edit.version === 2 &&
     (entry.problem.revision ?? Infinity) <= replica.snapshot.cursor.revision &&
-    note &&
-    note.trashedAt === null &&
-    (!field || editableNoteField(replica.snapshot, note, field.fieldName) !== undefined);
+    (entry.edit.version === 8 ||
+      (entry.edit.version === 2 &&
+        note &&
+        note.trashedAt === null &&
+        (!field || editableNoteField(replica.snapshot, note, field.fieldName) !== undefined)));
 
   async function choose(choice: OfflineResolution) {
     setBusy(true);
@@ -383,11 +419,12 @@ export function OfflineSyncLedger({
                     {entry.problem?.message}
                   </p>
                   <h5 className="font-medium">Your change</h5>
-                  <PendingChangeAttempt entry={entry} />
+                  <PendingChangeAttempt entry={entry} nameOf={settingsNames(snapshot)} />
                   <h5 className="font-medium">On the Instance</h5>
                   {current ? (
                     <InstanceValue
                       entry={entry}
+                      snapshot={snapshot}
                       note={note}
                       noteTypeName={
                         snapshot.noteTypes.find(({ id }) => id === note?.noteTypeId)?.name
@@ -446,7 +483,7 @@ export function OfflineSyncLedger({
                           ? "Waiting for a required Pending Change to be verified."
                           : "Queued on device.")}
                   </p>
-                  <PendingChangeAttempt entry={entry} />
+                  <PendingChangeAttempt entry={entry} nameOf={settingsNames(snapshot)} />
                   {entry.problem || blocked ? (
                     <ChangeActions
                       replica={replica}

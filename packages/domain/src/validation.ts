@@ -18,6 +18,7 @@ import {
   type ValidationResult,
 } from "./validation/primitives";
 import { studyCommandValidators } from "./validation/study";
+import { studySettingsCommandValidators } from "./validation/study-settings";
 import { trashCommandValidators } from "./validation/trash";
 
 export {
@@ -56,6 +57,7 @@ const COMMAND_VALIDATORS: CommandValidatorMap = {
   ...noteTypeCommandValidators,
   ...noteCommandValidators,
   ...studyCommandValidators,
+  ...studySettingsCommandValidators,
   ...trashCommandValidators,
 };
 
@@ -94,12 +96,14 @@ export function validateDomainCommandEnvelope(
   }
 
   if (
-    (cmd.type === "note.edit_field" || cmd.type === "note.offline_change") &&
+    (cmd.type === "note.edit_field" ||
+      cmd.type === "note.offline_change" ||
+      cmd.type === "study_settings.offline_change") &&
     (typeof envelope.baseRevision !== "number" || !Number.isSafeInteger(envelope.baseRevision))
   ) {
     issues.push({
       path: "baseRevision",
-      message: "A base revision is required for an offline Note change.",
+      message: "A base revision is required for an offline change.",
     });
   }
 

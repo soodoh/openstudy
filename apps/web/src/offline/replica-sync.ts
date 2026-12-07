@@ -75,6 +75,11 @@ function uploadPayload(
         ...edit,
         command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
       };
+    case 8:
+      return {
+        ...edit,
+        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
+      };
     default: {
       const exhaustive: never = edit;
       return exhaustive;
@@ -158,6 +163,17 @@ async function upload(
         code === "ENTITY_ALREADY_EXISTS"
           ? "A Review with this ID already exists, but the Instance could not verify its receipt."
           : (error ?? "The Instance could not replay this Review change."),
+        currentRevision,
+      );
+      return pull(replica);
+    }
+    if (
+      code === "OFFLINE_SETTINGS_CONFLICT" &&
+      edit.version === 8 &&
+      currentRevision !== undefined
+    ) {
+      await hold(
+        `${error ?? "These settings changed on the Instance."} Your attempted settings were kept.`,
         currentRevision,
       );
       return pull(replica);

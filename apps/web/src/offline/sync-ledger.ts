@@ -1,5 +1,6 @@
 import {
   type Card,
+  type Collection,
   type CollectionReseed,
   type CollectionSnapshot,
   canonicalizeTagKey,
@@ -26,7 +27,6 @@ import {
   type ScheduleReviewResult,
   summarizeDailyUsageByCard,
 } from "@openstudy/scheduler";
-
 import {
   affectsLeechTag,
   captureUndoCard,
@@ -34,6 +34,7 @@ import {
   type ProjectedReviewEffect,
   restoreReviewEffect,
 } from "./review-undo";
+import { projectStudySettingsChange, studySettingsLabel } from "./study-settings";
 
 export interface PendingChangeProblem {
   readonly kind: "conflict" | "held";
@@ -142,6 +143,8 @@ export function pendingChangeLabel(edit: SupportedPendingChange): string {
       return `Rate Card: ${RATING_LABELS[edit.command.payload.rating]}`;
     case 5:
       return "Undo Review";
+    case 8:
+      return studySettingsLabel(edit.command.payload.change);
     default: {
       const exhaustive: never = edit;
       return exhaustive;
@@ -242,10 +245,12 @@ export function revalidateReseed(
       // Undo may also have been saved while recovery was in flight. Leave both for normal
       // upload validation: absence from the response is not a rejection of an unsent edit.
       return entry;
-    } else if (edit.version === 4 || edit.version === 5) {
+    } else if (edit.version === 4 || edit.version === 5 || edit.version === 8) {
       if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
         message =
-          "The Instance cannot verify whether this Review change ran or can be safely replayed. It remains on this device.";
+          edit.version === 8
+            ? "The Instance cannot verify whether this settings change ran or can be safely replayed. It remains on this device."
+            : "The Instance cannot verify whether this Review change ran or can be safely replayed. It remains on this device.";
       }
     } else {
       const note = notes.get(edit.command.payload.id);
@@ -303,6 +308,8 @@ export function projectableChanges(
       (edit.version === 3 ||
         edit.version === 4 ||
         edit.version === 5 ||
+        // Rejected settings must not keep shaping local study rules.
+        edit.version === 8 ||
         (edit.version === 2 && edit.command.payload.change.kind === "trash")) &&
       !compatible
     )
@@ -362,7 +369,8 @@ export function projectPendingSnapshot(
 export function projectPendingReplica(
   snapshot: CollectionSnapshot,
   ledger: OfflineSyncLedger,
-  studyDay?: StudyDay,
+  /** A function reads the locally changed Study Day settings. */
+  studyDayAt?: StudyDay | ((collection: Collection) => StudyDay),
 ): { readonly snapshot: CollectionSnapshot; readonly skipped: ReadonlySet<string> } {
   const pending = projectableChanges(ledger);
   const skipped = new Set<string>();
@@ -374,6 +382,7 @@ export function projectPendingReplica(
   const decks = new Map(snapshot.decks.map((deck) => [deck.id, deck]));
   const deckPresets = new Map(snapshot.deckPresets.map((preset) => [preset.id, preset]));
   const mediaAssets = new Map(snapshot.mediaAssets.map((asset) => [asset.id, asset]));
+  const settings = { collection: snapshot.collection, decks, deckPresets };
   const types = new Map(snapshot.noteTypes.map((type) => [type.id, type]));
   let position = snapshot.cards.reduce(
     (next, card) => Math.max(next, card.scheduling.newPosition + 1),
@@ -561,6 +570,12 @@ export function projectPendingReplica(
         }
         continue;
       }
+      case 8:
+        if (
+          !projectStudySettingsChange(settings, edit.command.payload.change, entry.authoredAt ?? 0)
+        )
+          skipped.add(entry.id);
+        continue;
       default: {
         const exhaustive: never = edit;
         return exhaustive;
@@ -569,6 +584,7 @@ export function projectPendingReplica(
   }
   const baseline = snapshot.studyUsage;
   let studyUsage = baseline;
+  const studyDay = typeof studyDayAt === "function" ? studyDayAt(settings.collection) : studyDayAt;
   if (studyDay) {
     const usage = new Map(
       Object.entries(baseline?.studyDay === studyDay ? (baseline.byCardId ?? {}) : {}),
@@ -594,6 +610,7 @@ export function projectPendingReplica(
   return {
     snapshot: {
       ...snapshot,
+      collection: settings.collection,
       notes: [...notes.values()],
       cards: [...cards.values()],
       decks: [...decks.values()],
