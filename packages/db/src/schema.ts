@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 17;
+export const SUPPORTED_SCHEMA_VERSION = 18;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -142,6 +142,36 @@ export const personalAccessToken = sqliteTable(
     revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
   },
   (table) => [index("personal_access_token_user_id_idx").on(table.userId)],
+);
+
+// Public API `Idempotency-Key` records (M8): one per (PAT, operation, key) for 24 hours.
+// A `pending` row reserves the operation ID and entity IDs a create will use, so a retry
+// after a crash replays through command receipts; a `completed` row holds the recorded
+// response. Only a SHA-256 of the client's key and of its request is stored.
+export const apiIdempotencyKeys = sqliteTable(
+  "api_idempotency_keys",
+  {
+    tokenId: text("token_id")
+      .notNull()
+      .references(() => personalAccessToken.id, { onDelete: "cascade" }),
+    operation: text("operation").notNull(),
+    keyHash: text("key_hash").notNull(),
+    requestHash: text("request_hash").notNull(),
+    state: text("state").notNull(),
+    operationId: text("operation_id").notNull(),
+    reservedIdsJson: text("reserved_ids_json").notNull(),
+    leaseExpiresAt: integer("lease_expires_at"),
+    responseStatus: integer("response_status"),
+    responseHeadersJson: text("response_headers_json"),
+    responseBody: text("response_body"),
+    createdAt: integer("created_at").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tokenId, table.operation, table.keyHash] }),
+    index("api_idempotency_keys_expires_at_idx").on(table.expiresAt),
+    check("api_idempotency_keys_state", sql`${table.state} IN ('pending', 'completed')`),
+  ],
 );
 
 // ============================================================================
@@ -808,6 +838,7 @@ export const schema = {
   verification,
   invitation,
   personalAccessToken,
+  apiIdempotencyKeys,
   collections,
   deckPresets,
   decks,

@@ -55,6 +55,49 @@ export const PUBLIC_API_PROBLEMS = {
     description:
       "The path exists but does not support this method. The Allow header lists the supported methods.",
   },
+  idempotency_key_reused: {
+    status: 409,
+    title: "Idempotency key reused",
+    description:
+      "This Idempotency-Key was already used by this personal access token for this operation with a different request within the last 24 hours. Nothing was changed. Use a new key for a different request.",
+  },
+  idempotency_key_in_progress: {
+    status: 409,
+    title: "Idempotency key in progress",
+    description:
+      "A request with this Idempotency-Key is still being processed. Nothing was changed by this request. Retry the same request later to receive its recorded outcome.",
+  },
+  payload_too_large: {
+    status: 413,
+    title: "Payload too large",
+    description: "The request body exceeds the Instance's configured limit. Nothing was changed.",
+  },
+  validation_failed: {
+    status: 422,
+    title: "Validation failed",
+    description:
+      "The request is well-formed HTTP but its content is invalid: a malformed or unknown field, an invalid value, or a reference (such as a parent Deck or Deck Preset) that does not resolve to a usable resource in the caller's Collection. A reference to a resource in another Collection is reported exactly like a missing one. Nothing was changed.",
+    members: {
+      properties: {
+        errors: {
+          type: "array",
+          description:
+            "One entry per invalid input. `pointer` is a JSON Pointer into the request body; `header` names an invalid request header.",
+          minItems: 1,
+          items: {
+            type: "object",
+            required: ["detail"],
+            properties: {
+              detail: { type: "string" },
+              pointer: { type: "string" },
+              header: { type: "string" },
+            },
+          },
+        },
+      },
+      required: ["errors"],
+    },
+  },
   internal_error: {
     status: 500,
     title: "Internal error",
@@ -175,5 +218,27 @@ export function insufficientScopeProblem(missing: readonly ApiScope[]): PublicAp
 export function notFoundProblem(): PublicApiProblem {
   return new PublicApiProblem("not_found", {
     detail: "The requested resource does not exist in this Collection.",
+  });
+}
+
+/** One invalid input in a `validation_failed` problem. */
+export interface PublicApiValidationError {
+  readonly detail: string;
+  /** JSON Pointer into the request body, e.g. `/parentDeckId` (`""` for the whole body). */
+  readonly pointer?: string;
+  /** The invalid request header, e.g. `Idempotency-Key`. */
+  readonly header?: string;
+}
+
+/** A `422` listing each invalid input. Never name or describe a resource in another Collection. */
+export function validationProblem(
+  errors: readonly [PublicApiValidationError, ...PublicApiValidationError[]],
+): PublicApiProblem {
+  return new PublicApiProblem("validation_failed", {
+    detail:
+      errors.length === 1
+        ? errors[0].detail
+        : `The request has ${errors.length} invalid inputs; see errors.`,
+    extensions: { errors },
   });
 }

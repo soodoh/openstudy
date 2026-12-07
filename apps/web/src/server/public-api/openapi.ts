@@ -58,17 +58,34 @@ export function idPathParameter(name: string, description: string): OpenApiParam
   };
 }
 
-/** A `200` (or other status) JSON resource that carries its strong `ETag` (`resourceResponse`). */
+/**
+ * A `200` (or other status) JSON resource that carries its strong `ETag` (`resourceResponse`).
+ * Creates pass `status: 201` and `location: true` to document the `Location` header.
+ */
 export function documentResource(init: {
   readonly description: string;
   readonly schema: OpenApiSchema;
   readonly example: unknown;
   readonly status?: number;
+  readonly location?: boolean;
+  /** Optional success headers by `components.headers` name, e.g. `Idempotent-Replayed`. */
+  readonly optionalHeaders?: readonly string[];
 }): OpenApiResponses {
+  const optional = Object.fromEntries(
+    (init.optionalHeaders ?? []).map((name) => {
+      const shared = COMPONENT_HEADERS[name];
+      if (!shared) throw new Error(`Document the ${name} header in COMPONENT_HEADERS.`);
+      return [name, { ...shared, required: false }];
+    }),
+  );
   return {
     [String(init.status ?? 200)]: {
       description: init.description,
-      headers: { ETag: headerRef("ETag") },
+      headers: {
+        ETag: headerRef("ETag"),
+        ...(init.location ? { Location: headerRef("Location") } : {}),
+        ...optional,
+      },
       content: {
         [JSON_CONTENT_TYPE]: {
           schema: init.schema,
@@ -132,6 +149,17 @@ const COMPONENT_HEADERS: Readonly<Record<string, OpenApiHeader>> = {
       'RFC 6750 Bearer challenge. `Bearer realm="openstudy"` when no credential was sent; `error="invalid_token"` when one was rejected; `error="insufficient_scope"` with the missing `scope` on `403`.',
     required: true,
     schema: { type: "string", pattern: '^Bearer realm="openstudy"' },
+  },
+  Location: {
+    description: "The path of the created resource, e.g. `/api/v1/decks/{id}`.",
+    required: true,
+    schema: { type: "string", pattern: "^/api/v1/" },
+  },
+  "Idempotent-Replayed": {
+    description:
+      "`true` when this response replays the recorded outcome of an earlier request with the same `Idempotency-Key`; absent otherwise.",
+    required: true,
+    schema: { type: "string", const: "true" },
   },
   Allow: {
     description: "The methods the path supports.",
