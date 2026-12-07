@@ -587,3 +587,68 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
     expect(externalRequests).toEqual([]);
   });
 });
+
+test.describe("CardStage offline Media Asset Blobs", () => {
+  test("mints transferred Blobs inside the opaque iframe for Front and Back, renders an inline placeholder for missing media, and stays off the network", {
+    tag: "@cross-browser",
+  }, async ({ baseURL, mount, page }) => {
+    const galleryOrigin = getGalleryOrigin(baseURL);
+    const mediaRequests: string[] = [];
+    page.on("request", (request) => {
+      const url = request.url();
+      if (url.includes("/api/media") || isExternalRequest(url, galleryOrigin)) {
+        mediaRequests.push(url);
+      }
+    });
+
+    const component = await mount("components/card-stage/OfflineMediaBlobs", {
+      pngBase64: createTestPngBytes(4, 4).toString("base64"),
+      backPngBase64: createTestPngBytes(6, 3).toString("base64"),
+      fontBase64: createTestTrueTypeFontBytes("OpenStudyOfflineFont").toString("base64"),
+    });
+    const iframe = component.locator("iframe");
+    await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
+    const frame = component.frameLocator("iframe");
+    const imageSize = (selector: string) =>
+      frame.locator(selector).evaluate((el) => {
+        const img = el as HTMLImageElement;
+        return { complete: img.complete, width: img.naturalWidth, height: img.naturalHeight };
+      });
+
+    await expect(frame.locator("#offline-marker")).toHaveText("mount-count=1");
+    await expect(frame.locator("#offline-img")).toHaveAttribute("src", /^blob:/);
+    await expect
+      .poll(() => imageSize("#offline-img"))
+      .toEqual({ complete: true, width: 4, height: 4 });
+    await expect
+      .poll(() =>
+        frame.locator("#offline-font-sample").evaluate(async () => {
+          await document.fonts.ready;
+          return Array.from(document.fonts).some(
+            (font) =>
+              font.family.replace(/['"]/g, "") === "OpenStudyOfflineFont" &&
+              font.status === "loaded",
+          );
+        }),
+      )
+      .toBe(true);
+
+    await expect(frame.locator("#missing-img")).toHaveCount(0);
+    await expect(frame.getByRole("img", { name: "Media unavailable offline" })).toHaveText(
+      "Media unavailable offline",
+    );
+
+    await component.getByRole("button", { name: "Show Answer" }).click();
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect
+      .poll(() => imageSize("#back-img"))
+      .toEqual({ complete: true, width: 6, height: 3 });
+    await expect(frame.locator("html")).toHaveAttribute("data-openstudy-mathjax", "ready", {
+      timeout: 15_000,
+    });
+    await expect(frame.locator('#qa mjx-container[jax="SVG"] > svg')).toHaveCount(1);
+    await expect(frame.locator("#offline-marker")).toHaveText("mount-count=1");
+
+    expect(mediaRequests).toEqual([]);
+  });
+});

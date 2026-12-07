@@ -37,6 +37,9 @@ export function resolvePlaywrightServerSettings(
 
 const isCI = Boolean(process.env.CI);
 
+/** Story tests tagged with this also run in the Firefox and WebKit gallery projects. */
+export const CROSS_BROWSER_TAG = /@cross-browser/;
+
 function createBasePlaywrightConfig(
   options: Omit<PlaywrightServerOptions, "port"> & {
     webServerUrl: string;
@@ -90,6 +93,17 @@ export function createStoryGalleryPlaywrightConfig(
             reuseContext: true,
           },
         },
+        // ADR-0010: opaque-iframe rendering must behave the same in every engine.
+        ...(["Desktop Firefox", "Desktop Safari"] as const).map((device) => ({
+          name: device === "Desktop Firefox" ? "components-firefox" : "components-webkit",
+          grep: CROSS_BROWSER_TAG,
+          use: {
+            ...devices[device],
+            baseURL: galleryUrl,
+            serviceWorkers: "block" as const,
+            reuseContext: true,
+          },
+        })),
       ],
     },
   );
