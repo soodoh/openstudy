@@ -106,6 +106,21 @@ export {
   type RescheduleReviewHistoryEntry,
 } from "./reschedule";
 export {
+  type CardCountBucket,
+  type CardCounts,
+  type CardQueueBucket,
+  type ExamDeadlineWorkload,
+  type FsrsDistributions,
+  type FsrsHistogramBin,
+  type FsrsPopulationCard,
+  type FutureDue,
+  type FutureDueBucket,
+  type FutureDueExamDeadline,
+  type SummarizeExamDeadlinesInput,
+  summarizeExamDeadlines,
+  summarizeFsrsDistributions,
+} from "./stats-summaries";
+export {
   addStudyDays,
   compareStudyDays,
   diffStudyDays,

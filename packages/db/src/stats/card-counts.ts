@@ -1,17 +1,11 @@
+import type { CardCountBucket, CardCounts } from "@openstudy/scheduler";
 import { sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
 import { cards } from "../schema";
-import { type CardQueueBucket, cardQueueBucket } from "./card-queue-bucket";
+import { cardQueueBucket } from "./card-queue-bucket";
 import type { ResolvedStatsScope } from "./scope";
 
-type CardCountBucket = "suspended" | "buried" | CardQueueBucket;
-
-export interface CardCounts {
-  readonly totalCards: number;
-  readonly totalNotes: number;
-  readonly countsByBucket: Readonly<Record<CardCountBucket, number>>;
-  readonly relearningCount: number;
-}
+export type { CardCounts } from "@openstudy/scheduler";
 
 export function queryCardCounts(
   connection: OpenStudyDatabase,
