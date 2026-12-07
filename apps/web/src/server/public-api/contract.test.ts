@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { ALLOWED_MEDIA_MIME_TYPES } from "@openstudy/domain";
 import { Validator } from "@seriousme/openapi-schema-validator";
 import { withOpenApiDocument } from "./openapi";
 import { createOpenApiContract, type PublicApiExchange } from "./openapi-contract";
@@ -469,5 +470,104 @@ describe("the list pagination contract", () => {
     expect(contract.checkExchange(problem([{ parameter: "limit", detail: "Bad." }]))).toEqual([]);
     expect(contract.checkExchange(problem([])).join("\n")).toContain("errors");
     expect(contract.checkExchange(problem(undefined)).join("\n")).toContain("errors");
+  });
+});
+
+describe("the Media Asset contract", () => {
+  const MEDIA_BODY = {
+    id: "media-diagram",
+    originalFilename: "diagram.png",
+    mimeType: "image/png",
+    byteSize: 11,
+    sha256: "b944018ef9802bada2fa5b24099d8d1bb28ac56621cae5e0634532fbbb6a791a",
+    createdAt: "2026-03-04T05:06:07.000Z",
+  };
+  const CONTENT_HEADERS = {
+    "content-type": "image/png",
+    "content-length": "11",
+    "content-disposition": `attachment; filename="diagram.png"; filename*=UTF-8''diagram.png`,
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox",
+  };
+  const content = (headers: Record<string, string>): PublicApiExchange =>
+    exchange({
+      path: "/media/media-diagram/content",
+      headers: new Headers(headers),
+      body: "\u0089PNG",
+    });
+
+  test("documents list, metadata, and binary content, all requiring media:read", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const list = document.paths["/media"]?.get;
+    const get = document.paths["/media/{id}"]?.get;
+    const download = document.paths["/media/{id}/content"]?.get;
+    const ok = (operation: typeof get) => {
+      const response = operation?.responses["200"];
+      return response && !("$ref" in response) ? response : undefined;
+    };
+
+    for (const operation of [list, get, download]) {
+      expect(operation?.["x-required-scopes"]).toEqual(["media:read"]);
+    }
+    expect(ok(list)?.content?.["application/json"]?.schema).toEqual({
+      $ref: "#/components/schemas/MediaAssetPage",
+    });
+    expect(Object.keys(ok(get)?.headers ?? {})).toContain("ETag");
+    expect(Object.keys(get?.responses ?? {})).toContain("404");
+    expect(Object.keys(download?.responses ?? {})).toContain("404");
+    expect(Object.keys(ok(download)?.content ?? {}).sort()).toEqual(
+      [...ALLOWED_MEDIA_MIME_TYPES].sort(),
+    );
+    expect(ok(download)?.content?.["audio/mpeg"]?.schema).toEqual({
+      type: "string",
+      format: "binary",
+      contentMediaType: "audio/mpeg",
+    });
+    expect(Object.keys(ok(download)?.headers ?? {}).sort()).toEqual([
+      "Cache-Control",
+      "Content-Disposition",
+      "Content-Length",
+      "Content-Security-Policy",
+      "X-Content-Type-Options",
+    ]);
+  });
+
+  test("Media Asset metadata may not carry a URL or a storage path", async () => {
+    const harness = await harnesses.start();
+    const contract = createOpenApiContract(await servedDocument(harness));
+    const metadata = (body: unknown) =>
+      contract.checkExchange(
+        exchange({ path: "/media/media-diagram", body: JSON.stringify(body) }),
+      );
+
+    expect(metadata(MEDIA_BODY)).toEqual([]);
+    expect(metadata({ ...MEDIA_BODY, url: "https://x/api/media/m?sig=1" }).join("\n")).toContain(
+      "url",
+    );
+    expect(metadata({ ...MEDIA_BODY, path: "/data/media/c/m" }).join("\n")).toContain("path");
+  });
+
+  test("a binary download must use an allowed media type and the safe download headers", async () => {
+    const harness = await harnesses.start();
+    const contract = createOpenApiContract(await servedDocument(harness));
+    const { "content-disposition": _omitted, ...withoutDisposition } = CONTENT_HEADERS;
+
+    expect(contract.checkExchange(content(CONTENT_HEADERS))).toEqual([]);
+    expect(
+      contract.checkExchange(content({ ...CONTENT_HEADERS, "content-type": "text/html" })).join(),
+    ).toContain("text/html");
+    expect(contract.checkExchange(content(withoutDisposition)).join()).toContain(
+      "Content-Disposition",
+    );
+    expect(
+      contract
+        .checkExchange(content({ ...CONTENT_HEADERS, "content-disposition": "inline" }))
+        .join(),
+    ).toContain("Content-Disposition");
+    expect(
+      contract.checkExchange(content({ ...CONTENT_HEADERS, "x-content-type-options": "" })).join(),
+    ).toContain("X-Content-Type-Options");
   });
 });
