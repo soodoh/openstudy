@@ -20,6 +20,7 @@ import {
   decks,
   ensureUserCollectionSeeded,
   executeCollectionCommand,
+  mediaAssets,
   migrateDatabase,
   notes,
   noteTags,
@@ -636,6 +637,19 @@ describe("@openstudy/db idempotent domain command seam", () => {
         .all();
       const [revTpl1, revTpl2] = reversedTemplates;
       if (!revTpl1 || !revTpl2) throw new Error("Expected 2 Basic (and reversed card) templates");
+
+      conn.db
+        .insert(mediaAssets)
+        .values({
+          id: "a1",
+          collectionId: seed.collectionId,
+          originalFilename: "a1.png",
+          mimeType: "image/png",
+          byteSize: 1,
+          sha256: "a1",
+          createdAt: 0,
+        })
+        .run();
 
       // 1. note.create strips unsafe HTML (<script>, onerror=...) and recomputes sortFieldNormalized from sanitized HTML
       const sanitizedCreate = executeCollectionCommand(conn, {

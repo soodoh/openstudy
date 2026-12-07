@@ -769,13 +769,22 @@ describe("study-service", () => {
       noteTypeId: seed.standardNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: {
-        Front: `<img src="openstudy-media://img-front-1"><img src="openstudy-media://foreign-img-1">`,
+        Front: `<img src="openstudy-media://img-front-1">`,
         Back: `Answer [sound:openstudy-media://aud-back-1]`,
       },
       tags: [],
     });
     expect(noteRes.ok).toBe(true);
     if (!noteRes.ok) return;
+    // Commands reject references to another Collection's Media Asset, so plant one
+    // directly to check that rendering never signs a URL for it.
+    db.sqlite.query("UPDATE notes SET fields_json = ? WHERE id = ?").run(
+      JSON.stringify({
+        Front: `<img src="openstudy-media://img-front-1"><img src="openstudy-media://foreign-img-1">`,
+        Back: `Answer [sound:openstudy-media://aud-back-1]`,
+      }),
+      noteRes.data.noteId,
+    );
 
     const mediaSigning = {
       origin: "https://study.example.com",
