@@ -67,6 +67,23 @@ export interface ConditionalWriteOptions<Projection, Result> {
 }
 
 /**
+ * Reads the target of a conditional request (`404` when `read` gives null) and, when
+ * `ifMatch` is given, compares it with the target's current strong ETag (`412`). Call it
+ * inside the transaction that acts on the target.
+ */
+export function readConditionalTarget<Projection>(
+  read: () => Projection | null,
+  ifMatch: IfMatchCondition | null,
+): Projection {
+  const current = read();
+  if (current === null) throw notFoundProblem();
+  if (ifMatch && !ifMatchSatisfied(ifMatch, computeStrongEtag(current))) {
+    throw preconditionFailedProblem();
+  }
+  return current;
+}
+
+/**
  * The shared conditional-write rule for every `PATCH` and `DELETE`: in one immediate
  * transaction, read the target (`404`), compare `If-Match` with its current strong ETag
  * (`412`), then write. A change committed between the client's read and this write is
@@ -77,14 +94,7 @@ export function runConditionalWrite<Projection, Result>(
   options: ConditionalWriteOptions<Projection, Result>,
 ): Result {
   return database.sqlite
-    .transaction((): Result => {
-      const current = options.read();
-      if (current === null) throw notFoundProblem();
-      if (!ifMatchSatisfied(options.ifMatch, computeStrongEtag(current))) {
-        throw preconditionFailedProblem();
-      }
-      return options.write(current);
-    })
+    .transaction((): Result => options.write(readConditionalTarget(options.read, options.ifMatch)))
     .immediate();
 }
 

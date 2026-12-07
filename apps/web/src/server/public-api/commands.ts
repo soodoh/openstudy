@@ -46,3 +46,17 @@ export function executePublicApiCommand(
   if (REQUEST_FAILURE_CODES.has(result.code)) return result;
   throw new Error(`Domain command ${command.type} failed with ${result.code}.`);
 }
+
+/**
+ * Runs a command whose request-caused failures were already ruled out (its target and
+ * references were checked in the same transaction), so any failure is unexpected and
+ * throws, becoming the generic `500`.
+ */
+export function runPublicApiCommand(
+  context: Pick<PublicApiContext, "database" | "collectionId" | "principal" | "now">,
+  command: DomainCommand,
+  operationId?: string,
+): void {
+  const result = executePublicApiCommand(context, command, operationId);
+  if (!result.ok) throw new Error(`Domain command ${command.type} failed with ${result.code}.`);
+}

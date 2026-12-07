@@ -21,13 +21,15 @@ import type { OpenApiHeader, OpenApiMediaType } from "./openapi-types";
 import type { PublicApiOperation } from "./operation";
 import {
   keysetAfter,
+  type ListQuery,
   type ListQuerySpec,
   PAGINATION_PARAMETERS,
   pageSchema,
   readListQuery,
+  rowKeysetPosition,
 } from "./pagination";
 import { notFoundProblem, PublicApiProblem, validationFailedProblem } from "./problem";
-import { jsonResponse, resourceResponse } from "./responses";
+import { jsonResponse, noContentResponse, resourceResponse } from "./responses";
 
 /**
  * The documented public representation of a Media Asset: metadata only. It never
@@ -83,6 +85,21 @@ export function readMediaAssetProjection(
     )
     .get(mediaAssetId, collectionId);
   return row ? toMediaAssetProjection(row) : null;
+}
+
+function listMediaRows(
+  database: OpenStudyDatabase,
+  collectionId: string,
+  query: ListQuery<null>,
+): MediaAssetProjectionRow[] {
+  const after = keysetAfter(query.after);
+  return database.sqlite
+    .query<MediaAssetProjectionRow, (string | number)[]>(
+      `SELECT ${MEDIA_ASSET_COLUMNS} FROM media_assets
+       WHERE collection_id = ? AND ${after.sql}
+       ORDER BY created_at, id LIMIT ?`,
+    )
+    .all(collectionId, ...after.params, query.limit + 1);
 }
 
 export const MEDIA_ASSET_EXAMPLE: MediaAssetProjection = {
@@ -218,26 +235,10 @@ export const mediaOperations: readonly PublicApiOperation[] = [
         ),
       },
     },
-    handle({ database, collectionId, request, config }) {
-      const query = readListQuery(
-        { request, collectionId, signingKey: config.secrets.getAppSigningKey() },
-        MEDIA_LIST_QUERY,
-      );
-      const after = keysetAfter(query.after);
-      const rows = database.sqlite
-        .query<MediaAssetProjectionRow, (string | number)[]>(
-          `SELECT ${MEDIA_ASSET_COLUMNS} FROM media_assets
-           WHERE collection_id = ? AND ${after.sql}
-           ORDER BY created_at, id LIMIT ?`,
-        )
-        .all(collectionId, ...after.params, query.limit + 1);
-      return jsonResponse(
-        query.page(
-          rows,
-          (row) => ({ createdAt: row.created_at, id: row.id }),
-          toMediaAssetProjection,
-        ),
-      );
+    handle(context) {
+      const query = readListQuery(context, MEDIA_LIST_QUERY);
+      const rows = listMediaRows(context.database, context.collectionId, query);
+      return jsonResponse(query.page(rows, rowKeysetPosition, toMediaAssetProjection));
     },
   },
   {
@@ -357,7 +358,7 @@ export const mediaOperations: readonly PublicApiOperation[] = [
       } catch {
         // Ignore cleanup errors, as `deleteMediaAsset` does.
       }
-      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+      return noContentResponse();
     },
   },
 ];

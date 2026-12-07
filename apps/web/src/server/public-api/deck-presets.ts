@@ -6,6 +6,7 @@ import {
   documentResource,
   idPathParameter,
   type PublicApiSchemaGroup,
+  readOnlyResourceNote,
   schemaRef,
 } from "./openapi";
 import type { PublicApiOperation } from "./operation";
@@ -16,6 +17,7 @@ import {
   PAGINATION_PARAMETERS,
   pageSchema,
   readListQuery,
+  rowKeysetPosition,
 } from "./pagination";
 import { notFoundProblem, validationFailedProblem } from "./problem";
 import { jsonResponse, resourceResponse } from "./responses";
@@ -140,8 +142,7 @@ const DECK_PRESET_EXAMPLE: DeckPresetProjection = {
   updatedAt: "2026-03-04T05:06:07.000Z",
 };
 
-const READ_ONLY_NOTE =
-  "Deck Presets are read-only in `/api/v1`: `POST`, `PATCH`, `PUT`, and `DELETE` on Deck Preset paths return `405 method_not_allowed` with `Allow: GET`. Manage Deck Presets in the OpenStudy app.";
+const READ_ONLY_NOTE = readOnlyResourceNote("Deck Preset");
 
 const nonNegativeInteger = { type: "integer", minimum: 0 } as const;
 const minuteSteps = {
@@ -312,19 +313,10 @@ export const deckPresetOperations: readonly PublicApiOperation[] = [
         ),
       },
     },
-    handle({ database, collectionId, request, config }) {
-      const query = readListQuery(
-        { request, collectionId, signingKey: config.secrets.getAppSigningKey() },
-        DECK_PRESET_LIST_QUERY,
-      );
-      const rows = listDeckPresetRows(database, collectionId, query);
-      return jsonResponse(
-        query.page(
-          rows,
-          (row) => ({ createdAt: row.created_at, id: row.id }),
-          toDeckPresetProjection,
-        ),
-      );
+    handle(context) {
+      const query = readListQuery(context, DECK_PRESET_LIST_QUERY);
+      const rows = listDeckPresetRows(context.database, context.collectionId, query);
+      return jsonResponse(query.page(rows, rowKeysetPosition, toDeckPresetProjection));
     },
   },
   {

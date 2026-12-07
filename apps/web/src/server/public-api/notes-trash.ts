@@ -1,15 +1,14 @@
 import type { ApiScope } from "@openstudy/domain";
-import { executePublicApiCommand } from "./commands";
 import { preconditionFailedProblem, preconditionRequiredProblem } from "./conditional-write";
 import {
   type ConfirmationImpact,
   cascadeIfMatchParameter,
   confirmationHeaderParameter,
   confirmationProblems,
-  runCascadeConfirmation,
+  runCascadeTrash,
 } from "./confirmation";
-import { readNoteProjection } from "./notes";
-import { documentProblems, idPathParameter } from "./openapi";
+import { noteIdParameter, readNoteProjection } from "./notes";
+import { documentProblems } from "./openapi";
 import type { PublicApiOperation } from "./operation";
 import { insufficientScopeProblem, notFoundProblem } from "./problem";
 
@@ -35,11 +34,7 @@ export const noteTrashOperations: readonly PublicApiOperation[] = [
         "The token is single use and works only for the same personal access token and Note. If the Note changed since the preview (its fields, Tags, or active Cards), confirmation is refused (`412` for a stale `If-Match`, otherwise `409 confirmation_invalid`); request a fresh preview. A Note in Trash is `404`, the same as a missing one.",
       ].join("\n\n"),
       tags: ["Notes"],
-      parameters: [
-        idPathParameter("id", "The Note ID."),
-        cascadeIfMatchParameter,
-        confirmationHeaderParameter,
-      ],
+      parameters: [noteIdParameter, cascadeIfMatchParameter, confirmationHeaderParameter],
       responses: {
         204: { description: "The Note and its active Cards are in Trash." },
         ...documentProblems(
@@ -57,21 +52,13 @@ export const noteTrashOperations: readonly PublicApiOperation[] = [
     },
     handle(context) {
       const noteId = context.params.id ?? "";
-      runCascadeConfirmation(context, {
+      return runCascadeTrash(context, {
         action: "trashNote",
         read: () => readNoteProjection(context.database, context.collectionId, noteId),
         impact: (note) => ({ decks: [], notes: [note.id], cards: note.cardIds }),
         requiredScopes: noteTrashScopes,
-        write: (note, { operationId }) => {
-          const result = executePublicApiCommand(
-            context,
-            { type: "note.trash", payload: { id: note.id } },
-            operationId,
-          );
-          if (!result.ok) throw new Error(`note.trash failed with ${result.code}.`);
-        },
+        command: (note) => ({ type: "note.trash", payload: { id: note.id } }),
       });
-      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
     },
   },
 ];

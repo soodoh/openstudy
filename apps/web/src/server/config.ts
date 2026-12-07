@@ -74,11 +74,13 @@ const DEFAULT_MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MiB
 const MIN_UPLOAD_BYTES = 1024;
 const MAX_UPLOAD_BYTES = 512 * 1024 * 1024; // 512 MiB
 
-const DEFAULT_MAX_API_BODY_BYTES = 2 * 1024 * 1024; // 2 MiB
+/** `OPENSTUDY_MAX_API_BODY_BYTES` when unset; the OpenAPI `413` examples quote it. */
+export const DEFAULT_MAX_API_BODY_BYTES = 2 * 1024 * 1024; // 2 MiB
 const MIN_API_BODY_BYTES = 1024;
 const MAX_API_BODY_BYTES = 64 * 1024 * 1024; // 64 MiB
 
-const DEFAULT_API_MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MiB
+/** `OPENSTUDY_API_MAX_UPLOAD_BYTES` when unset; the OpenAPI `413` example quotes it. */
+export const DEFAULT_API_MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MiB
 
 const DEFAULT_API_RATE_LIMIT_PER_MIN = 120;
 const MIN_API_RATE_LIMIT_PER_MIN = 1;

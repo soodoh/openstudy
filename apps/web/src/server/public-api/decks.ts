@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { OpenStudyDatabase } from "@openstudy/db";
 import { type DomainCommand, normalizeDeckSegment } from "@openstudy/domain";
 import { createCollectionDeck } from "../collection-service";
+import { DEFAULT_MAX_API_BODY_BYTES } from "../config";
 import { executePublicApiCommand, type PublicApiCommandFailure } from "./commands";
 import {
   conditionalWriteProblems,
@@ -26,6 +27,7 @@ import {
   PAGINATION_PARAMETERS,
   pageSchema,
   readListQuery,
+  rowKeysetPosition,
 } from "./pagination";
 import { notFoundProblem, type PublicApiValidationError, validationFailedProblem } from "./problem";
 import {
@@ -98,7 +100,8 @@ interface DeckPatch {
   readonly deckPresetId?: string;
 }
 
-const DECK_PATCH_FIELDS = ["name", "parentDeckId", "deckPresetId"] as const;
+/** The Deck members create and patch accept. */
+const DECK_FIELDS = ["name", "parentDeckId", "deckPresetId"] as const;
 const DECK_READ_ONLY_FIELDS = ["id", "isDefault", "createdAt", "updatedAt"] as const;
 
 const NAME_RULE =
@@ -153,7 +156,7 @@ function readDeckMembers(
 }
 
 function parseDeckPatch(body: Readonly<Record<string, unknown>>): DeckPatch {
-  const errors = unacceptedMemberErrors(body, DECK_PATCH_FIELDS, DECK_READ_ONLY_FIELDS);
+  const errors = unacceptedMemberErrors(body, DECK_FIELDS, DECK_READ_ONLY_FIELDS);
   const { deckPresetId, ...patch } = readDeckMembers(body, errors);
   // Create's null means "the default Deck Preset"; an existing Deck always keeps one.
   if (deckPresetId === null) {
@@ -162,7 +165,7 @@ function parseDeckPatch(body: Readonly<Record<string, unknown>>): DeckPatch {
   if (errors.length === 0 && Object.keys(patch).length === 0 && deckPresetId === undefined) {
     errors.push({
       pointer: "",
-      detail: `Provide at least one of ${DECK_PATCH_FIELDS.join(", ")}.`,
+      detail: `Provide at least one of ${DECK_FIELDS.join(", ")}.`,
     });
   }
   if (errors.length > 0) throw validationFailedProblem(errors);
@@ -184,6 +187,26 @@ function deckPresetExists(
 }
 
 /**
+ * Resolves a create's or patch's parent Deck and Deck Preset in the caller's Collection.
+ * A missing, foreign, trashed, or Filtered parent and an unknown Deck Preset are each one
+ * `422` detail that never reveals which.
+ */
+function referenceErrors(
+  database: OpenStudyDatabase,
+  collectionId: string,
+  members: Pick<DeckMembers, "parentDeckId" | "deckPresetId">,
+): PublicApiValidationError[] {
+  const errors: PublicApiValidationError[] = [];
+  if (members.parentDeckId && !readDeckProjection(database, collectionId, members.parentDeckId)) {
+    errors.push({ pointer: memberPointer("parentDeckId"), detail: MISSING_DECK });
+  }
+  if (members.deckPresetId && !deckPresetExists(database, collectionId, members.deckPresetId)) {
+    errors.push({ pointer: memberPointer("deckPresetId"), detail: MISSING_PRESET });
+  }
+  return errors;
+}
+
+/**
  * Applies a parsed patch inside the conditional-write transaction with the same domain
  * commands as the web app (`deck.rename`, `deck.move`, `deck.update`). References resolve
  * in the caller's Collection first, so a missing, foreign, trashed, or Filtered parent and
@@ -191,24 +214,11 @@ function deckPresetExists(
  * rolls back the steps already applied.
  */
 function applyDeckPatch(context: PublicApiContext, deckId: string, patch: DeckPatch): void {
-  const { database, collectionId } = context;
-  const referenceErrors: PublicApiValidationError[] = [];
-  if (
-    typeof patch.parentDeckId === "string" &&
-    readDeckProjection(database, collectionId, patch.parentDeckId) === null
-  ) {
-    referenceErrors.push({ pointer: memberPointer("parentDeckId"), detail: MISSING_DECK });
-  }
-  if (
-    patch.deckPresetId !== undefined &&
-    !deckPresetExists(database, collectionId, patch.deckPresetId)
-  ) {
-    referenceErrors.push({ pointer: memberPointer("deckPresetId"), detail: MISSING_PRESET });
-  }
-  if (referenceErrors.length > 0) throw validationFailedProblem(referenceErrors);
+  const errors = referenceErrors(context.database, context.collectionId, patch);
+  if (errors.length > 0) throw validationFailedProblem(errors);
 
   const steps: {
-    readonly field: (typeof DECK_PATCH_FIELDS)[number];
+    readonly field: (typeof DECK_FIELDS)[number];
     readonly command: DomainCommand;
     readonly detail: (failure: PublicApiCommandFailure) => string;
   }[] = [];
@@ -414,19 +424,14 @@ const listDecksOperation: PublicApiOperation = {
       ),
     },
   },
-  handle({ database, collectionId, request, config }) {
-    const query = readListQuery(
-      { request, collectionId, signingKey: config.secrets.getAppSigningKey() },
-      DECK_LIST_QUERY,
-    );
-    const rows = listDeckRows(database, collectionId, query);
-    return jsonResponse(
-      query.page(rows, (row) => ({ createdAt: row.created_at, id: row.id }), toDeckProjection),
-    );
+  handle(context) {
+    const query = readListQuery(context, DECK_LIST_QUERY);
+    const rows = listDeckRows(context.database, context.collectionId, query);
+    return jsonResponse(query.page(rows, rowKeysetPosition, toDeckProjection));
   },
 };
 
-const deckIdParameter = idPathParameter("id", "The Deck ID.");
+export const deckIdParameter = idPathParameter("id", "The Deck ID.");
 
 interface CreateDeckInput {
   readonly name: string;
@@ -434,10 +439,8 @@ interface CreateDeckInput {
   readonly deckPresetId: string | null;
 }
 
-const CREATE_DECK_FIELDS = ["name", "parentDeckId", "deckPresetId"] as const;
-
 function parseCreateDeckBody(body: Readonly<Record<string, unknown>>): CreateDeckInput {
-  const errors = unacceptedMemberErrors(body, CREATE_DECK_FIELDS, DECK_READ_ONLY_FIELDS);
+  const errors = unacceptedMemberErrors(body, DECK_FIELDS, DECK_READ_ONLY_FIELDS);
   const members = readDeckMembers(body, errors);
   if (!Object.hasOwn(body, "name")) {
     errors.push({ pointer: memberPointer("name"), detail: NAME_RULE });
@@ -448,21 +451,6 @@ function parseCreateDeckBody(body: Readonly<Record<string, unknown>>): CreateDec
     parentDeckId: members.parentDeckId ?? null,
     deckPresetId: members.deckPresetId ?? null,
   };
-}
-
-function referenceErrors(
-  database: OpenStudyDatabase,
-  collectionId: string,
-  input: CreateDeckInput,
-): PublicApiValidationError[] {
-  const errors: PublicApiValidationError[] = [];
-  if (input.parentDeckId && !readDeckProjection(database, collectionId, input.parentDeckId)) {
-    errors.push({ pointer: memberPointer("parentDeckId"), detail: MISSING_DECK });
-  }
-  if (input.deckPresetId && !deckPresetExists(database, collectionId, input.deckPresetId)) {
-    errors.push({ pointer: memberPointer("deckPresetId"), detail: MISSING_PRESET });
-  }
-  return errors;
 }
 
 /**
@@ -569,7 +557,7 @@ export const deckOperations: readonly PublicApiOperation[] = [
         ...documentProblems(
           notFoundProblem(),
           ...conditionalWriteProblems(),
-          payloadTooLargeProblem(2_097_152),
+          payloadTooLargeProblem(DEFAULT_MAX_API_BODY_BYTES),
           validationFailedProblem([{ pointer: "/id", detail: '"id" is read-only.' }]),
           validationFailedProblem([{ pointer: "/parentDeckId", detail: DECK_CYCLE }]),
           validationFailedProblem([{ pointer: "/deckPresetId", detail: MISSING_PRESET }]),
@@ -628,7 +616,7 @@ export const deckOperations: readonly PublicApiOperation[] = [
           example: DECK_EXAMPLE,
         }),
         ...documentProblems(
-          payloadTooLargeProblem(2_097_152),
+          payloadTooLargeProblem(DEFAULT_MAX_API_BODY_BYTES),
           validationFailedProblem([
             { pointer: memberPointer("parentDeckId"), detail: MISSING_DECK },
           ]),

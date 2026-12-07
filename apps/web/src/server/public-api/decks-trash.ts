@@ -1,16 +1,15 @@
 import { computeDeckTrashImpact } from "@openstudy/db";
 import type { ApiScope } from "@openstudy/domain";
-import { executePublicApiCommand } from "./commands";
 import { preconditionFailedProblem, preconditionRequiredProblem } from "./conditional-write";
 import {
   type ConfirmationImpact,
   cascadeIfMatchParameter,
   confirmationHeaderParameter,
   confirmationProblems,
-  runCascadeConfirmation,
+  runCascadeTrash,
 } from "./confirmation";
-import { readDeckProjection } from "./decks";
-import { documentProblems, idPathParameter } from "./openapi";
+import { deckIdParameter, readDeckProjection } from "./decks";
+import { documentProblems } from "./openapi";
 import type { PublicApiContext, PublicApiOperation } from "./operation";
 import { insufficientScopeProblem, notFoundProblem, PublicApiProblem } from "./problem";
 
@@ -55,11 +54,7 @@ export const deckTrashOperations: readonly PublicApiOperation[] = [
         "The token is single use and works only for the same personal access token and Deck. If the Deck or its impact changed since the preview (for example, a Card was added to the subtree), confirmation is refused (`412` for a stale `If-Match`, otherwise `409 confirmation_invalid`) and nothing is written; request a fresh preview. The Collection's Default Deck, and any Deck whose subtree contains it, cannot be trashed (`409 default_deck_protected`). A Deck in Trash or a Filtered Deck ID is `404`, the same as a missing one.",
       ].join("\n\n"),
       tags: ["Decks"],
-      parameters: [
-        idPathParameter("id", "The Deck ID."),
-        cascadeIfMatchParameter,
-        confirmationHeaderParameter,
-      ],
+      parameters: [deckIdParameter, cascadeIfMatchParameter, confirmationHeaderParameter],
       responses: {
         204: { description: "The Deck subtree and the listed Cards and Notes are in Trash." },
         ...documentProblems(
@@ -78,21 +73,13 @@ export const deckTrashOperations: readonly PublicApiOperation[] = [
     },
     handle(context) {
       const deckId = context.params.id ?? "";
-      runCascadeConfirmation(context, {
+      return runCascadeTrash(context, {
         action: "trashDeck",
         read: () => readDeckProjection(context.database, context.collectionId, deckId),
         impact: (deck) => deckTrashImpact(context, deck.id),
         requiredScopes: deckTrashScopes,
-        write: (deck, { operationId }) => {
-          const result = executePublicApiCommand(
-            context,
-            { type: "deck.trash", payload: { id: deck.id } },
-            operationId,
-          );
-          if (!result.ok) throw new Error(`deck.trash failed with ${result.code}.`);
-        },
+        command: (deck) => ({ type: "deck.trash", payload: { id: deck.id } }),
       });
-      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
     },
   },
 ];

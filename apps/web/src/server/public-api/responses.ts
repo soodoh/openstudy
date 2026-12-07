@@ -30,3 +30,8 @@ export function resourceResponse(projection: unknown, init: JsonResponseInit = {
     headers: { ...init.headers, etag: computeStrongEtag(projection) },
   });
 }
+
+/** The bodiless `204` a successful delete returns. */
+export function noContentResponse(): Response {
+  return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+}

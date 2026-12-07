@@ -6,6 +6,7 @@ import {
   documentResource,
   idPathParameter,
   type PublicApiSchemaGroup,
+  readOnlyResourceNote,
   schemaRef,
 } from "./openapi";
 import type { PublicApiOperation } from "./operation";
@@ -17,6 +18,7 @@ import {
   type Page,
   pageSchema,
   readListQuery,
+  rowKeysetPosition,
 } from "./pagination";
 import { notFoundProblem, validationFailedProblem } from "./problem";
 import { jsonResponse, resourceResponse } from "./responses";
@@ -202,8 +204,7 @@ const NOTE_TYPE_EXAMPLE: NoteTypeProjection = {
   updatedAt: "2026-03-04T05:06:07.000Z",
 };
 
-const READ_ONLY_NOTE =
-  "Note Types are read-only in `/api/v1`: `POST`, `PATCH`, `PUT`, and `DELETE` on Note Type paths return `405 method_not_allowed` with `Allow: GET`. Manage Note Types in the OpenStudy app.";
+const READ_ONLY_NOTE = readOnlyResourceNote("Note Type");
 
 /** `components.schemas` for Note Type operations; registered in `operations.ts`. */
 export const noteTypeSchemas: PublicApiSchemaGroup = {
@@ -325,10 +326,8 @@ function listNoteTypes(
     .all(collectionId, ...after.params, query.limit + 1);
   const pageIds = rows.slice(0, query.limit).map((row) => row.id);
   const templates = readCardTemplateRows(database, collectionId, pageIds);
-  return query.page(
-    rows,
-    (row) => ({ createdAt: row.created_at, id: row.id }),
-    (row) => toNoteTypeProjection(row, templates.get(row.id) ?? []),
+  return query.page(rows, rowKeysetPosition, (row) =>
+    toNoteTypeProjection(row, templates.get(row.id) ?? []),
   );
 }
 
@@ -358,12 +357,9 @@ export const noteTypeOperations: readonly PublicApiOperation[] = [
         ),
       },
     },
-    handle({ database, collectionId, request, config }) {
-      const query = readListQuery(
-        { request, collectionId, signingKey: config.secrets.getAppSigningKey() },
-        NOTE_TYPE_LIST_QUERY,
-      );
-      return jsonResponse(listNoteTypes(database, collectionId, query));
+    handle(context) {
+      const query = readListQuery(context, NOTE_TYPE_LIST_QUERY);
+      return jsonResponse(listNoteTypes(context.database, context.collectionId, query));
     },
   },
   {

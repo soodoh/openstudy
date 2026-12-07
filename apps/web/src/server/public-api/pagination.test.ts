@@ -12,7 +12,7 @@ function context(query: string, collectionId = "collection-a") {
   return {
     request: new Request(`https://study.example.com/api/v1/things${query}`),
     collectionId,
-    signingKey: SIGNING_KEY,
+    config: { secrets: { getAppSigningKey: () => SIGNING_KEY } },
   };
 }
 
