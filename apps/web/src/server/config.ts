@@ -28,7 +28,12 @@ export interface SmtpConfig {
 export interface OperatorLimitsConfig {
   readonly maxUploadBytes: number;
   readonly maxApiBodyBytes: number;
+  /** Per-file cap for public API (`/api/v1`) Media Asset uploads; the web cap is `maxUploadBytes`. */
+  readonly apiMaxUploadBytes: number;
+  /** Public API requests per User per minute, across all of the User's PATs. */
   readonly apiRateLimitPerMin: number;
+  /** Public API Media Asset uploads per User per minute (a sublimit of `apiRateLimitPerMin`). */
+  readonly apiUploadRateLimitPerMin: number;
 }
 
 export interface SecretStore {
@@ -69,13 +74,18 @@ const DEFAULT_MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MiB
 const MIN_UPLOAD_BYTES = 1024;
 const MAX_UPLOAD_BYTES = 512 * 1024 * 1024; // 512 MiB
 
-const DEFAULT_MAX_API_BODY_BYTES = 2 * 1024 * 1024; // 2 MiB
+/** `OPENSTUDY_MAX_API_BODY_BYTES` when unset; the OpenAPI `413` examples quote it. */
+export const DEFAULT_MAX_API_BODY_BYTES = 2 * 1024 * 1024; // 2 MiB
 const MIN_API_BODY_BYTES = 1024;
 const MAX_API_BODY_BYTES = 64 * 1024 * 1024; // 64 MiB
+
+/** `OPENSTUDY_API_MAX_UPLOAD_BYTES` when unset; the OpenAPI `413` example quotes it. */
+export const DEFAULT_API_MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MiB
 
 const DEFAULT_API_RATE_LIMIT_PER_MIN = 120;
 const MIN_API_RATE_LIMIT_PER_MIN = 1;
 const MAX_API_RATE_LIMIT_PER_MIN = 100_000;
+const DEFAULT_API_UPLOAD_RATE_LIMIT_PER_MIN = 10;
 
 const MIN_CRYPTO_SECRET_LENGTH = 32;
 const MAX_SECRET_FILE_BYTES = 64 * 1024;
@@ -591,10 +601,26 @@ export function loadInstanceConfig(
       MAX_API_BODY_BYTES,
       issues,
     ),
+    apiMaxUploadBytes: parseStrictPositiveInt(
+      "OPENSTUDY_API_MAX_UPLOAD_BYTES",
+      getTrimmedEnv(env, "OPENSTUDY_API_MAX_UPLOAD_BYTES"),
+      DEFAULT_API_MAX_UPLOAD_BYTES,
+      MIN_UPLOAD_BYTES,
+      MAX_UPLOAD_BYTES,
+      issues,
+    ),
     apiRateLimitPerMin: parseStrictPositiveInt(
       "OPENSTUDY_API_RATE_LIMIT_PER_MIN",
       getTrimmedEnv(env, "OPENSTUDY_API_RATE_LIMIT_PER_MIN"),
       DEFAULT_API_RATE_LIMIT_PER_MIN,
+      MIN_API_RATE_LIMIT_PER_MIN,
+      MAX_API_RATE_LIMIT_PER_MIN,
+      issues,
+    ),
+    apiUploadRateLimitPerMin: parseStrictPositiveInt(
+      "OPENSTUDY_API_UPLOAD_RATE_LIMIT_PER_MIN",
+      getTrimmedEnv(env, "OPENSTUDY_API_UPLOAD_RATE_LIMIT_PER_MIN"),
+      DEFAULT_API_UPLOAD_RATE_LIMIT_PER_MIN,
       MIN_API_RATE_LIMIT_PER_MIN,
       MAX_API_RATE_LIMIT_PER_MIN,
       issues,

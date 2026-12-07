@@ -79,6 +79,13 @@ import {
 } from "./note-type-service";
 import { getOfflineGrantCookieUpdate } from "./offline-grant";
 import {
+  createPersonalAccessToken,
+  listPersonalAccessTokens,
+  revokePersonalAccessToken,
+} from "./personal-access-tokens";
+import { createPublicApi, type PublicApi } from "./public-api";
+import { publicApiNotReadyResponse } from "./public-api/problem";
+import {
   type ActiveSessionInfo,
   type AdminListInvitationsResult,
   type AdminListUsersResult,
@@ -187,6 +194,7 @@ type RuntimeState =
       readonly manifest: MigrationManifest;
       readonly authService: AuthService;
       readonly cleanupScheduler: InstanceCleanupScheduler;
+      readonly publicApi: PublicApi;
     };
 
 export interface CreateInstanceRuntimeOptions {
@@ -261,6 +269,7 @@ export function createInstanceRuntime(
           manifest,
           authService,
           cleanupScheduler,
+          publicApi: createPublicApi({ database, config }),
         };
 
         return { config, migrationsApplied };
@@ -312,6 +321,11 @@ export function createInstanceRuntime(
         });
       }
       return state.authService.handleAuthRequest(request);
+    },
+
+    async handlePublicApiRequest(request: Request): Promise<Response> {
+      if (state.status !== "ready") return publicApiNotReadyResponse();
+      return state.publicApi.handle(request);
     },
 
     async getActiveSession(headers: Headers): Promise<ActiveSessionInfo | null> {
@@ -373,6 +387,21 @@ export function createInstanceRuntime(
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return state.authService.revokeInvitation(adminUserId, invitationId);
+    },
+
+    createPersonalAccessToken(userId, input) {
+      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      return createPersonalAccessToken(state.database, userId, input);
+    },
+
+    listPersonalAccessTokens(userId) {
+      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      return listPersonalAccessTokens(state.database, userId);
+    },
+
+    revokePersonalAccessToken(userId, tokenId) {
+      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      return revokePersonalAccessToken(state.database, userId, tokenId);
     },
 
     async listUsers(adminUserId: string): Promise<AdminListUsersResult> {

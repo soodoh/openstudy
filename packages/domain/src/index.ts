@@ -1,4 +1,18 @@
 export {
+  API_ACTIONS,
+  API_RESOURCE_ACTIONS,
+  API_RESOURCES,
+  API_SCOPES,
+  type ApiAction,
+  type ApiResource,
+  type ApiScope,
+  grantsApiScope,
+  isApiScope,
+  missingApiScopes,
+  type ParseApiScopesResult,
+  parseApiScopes,
+} from "./api-scopes";
+export {
   COLLECTION_SNAPSHOT_VERSION,
   type CollectionSnapshot,
   type StudyUsageBaseline,

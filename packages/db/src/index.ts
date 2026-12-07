@@ -7,6 +7,20 @@ export {
   stageAnkiImport,
 } from "./anki-import/sessions";
 export {
+  API_IDEMPOTENCY_KEY_TTL_MS,
+  type ApiIdempotencyClaim,
+  type ApiIdempotencyReservation,
+  type ApiIdempotencyScope,
+  abandonApiIdempotencyKey,
+  type ClaimApiIdempotencyKeyInput,
+  claimApiIdempotencyKey,
+  completeApiIdempotencyKey,
+  purgeExpiredApiIdempotencyKeys,
+  type RecordedApiResponse,
+  releaseApiIdempotencyKey,
+  type SettleApiIdempotencyKeyInput,
+} from "./api-idempotency";
+export {
   type BrowserCardRow,
   type BrowserDeckFacet,
   type BrowserNoteRow,
@@ -73,7 +87,11 @@ export {
 export { readCollectionReseed } from "./collection-reseed";
 export { readCollectionSnapshot } from "./collection-snapshot";
 export { pullCollectionChanges } from "./collection-sync";
-export { type ExecuteCommandOptions, executeCollectionCommand } from "./commands";
+export {
+  canonicalStringify,
+  type ExecuteCommandOptions,
+  executeCollectionCommand,
+} from "./commands";
 export {
   type ComputeDeckTreeCountsInput,
   computeDeckTreeCounts,
@@ -83,6 +101,7 @@ export {
   type DeckCountReviewInput,
   type DeckRollupCounts,
 } from "./deck-counts";
+export { computeDeckTrashImpact, type DeckTrashImpact } from "./deck-trash-impact";
 export {
   type FilteredDeckFilterMatchPreview,
   type FilteredDeckMatchPreview,
@@ -94,6 +113,7 @@ export {
   selectFilteredDeckCardsForBuild,
 } from "./filtered-deck-queries";
 export {
+  findMissingNoteMediaAssetIds,
   getMediaAssetById,
   getMediaAssetsByIds,
   isMediaAssetReferencedInCollection,

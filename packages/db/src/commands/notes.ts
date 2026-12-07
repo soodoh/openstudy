@@ -25,6 +25,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
 import { getNoteTypeById } from "../collection-queries";
 import { readReplicaHistory } from "../collection-sync";
+import { findMissingNoteMediaAssetIds } from "../media-queries";
 import { loadCollectionTagNamesByNoteId } from "../note-tag-queries";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, decks, notes, noteTags, tags } from "../schema";
@@ -205,6 +206,12 @@ const noteCommandHandlers: CommandHandlerMap<
 
     const sanitizedFields = sanitizeNoteFields(noteType, fields);
     validateImageOcclusionNoteFields(noteType, sanitizedFields);
+    if (findMissingNoteMediaAssetIds(connection, collectionId, noteType, sanitizedFields).length) {
+      throw new CommandExecutionError(
+        "INVARIANT_VIOLATION",
+        "A Media Asset this Note references is not stored in the Collection.",
+      );
+    }
 
     if (
       noteType.kind === "standard" ||
@@ -352,7 +359,28 @@ const noteCommandHandlers: CommandHandlerMap<
             ? sanitizeNoteFields(noteType, fields)
             : fields;
       if (fields !== undefined) {
-        if (noteType) validateImageOcclusionNoteFields(noteType, sanitizedFields);
+        if (noteType) {
+          validateImageOcclusionNoteFields(noteType, sanitizedFields);
+          // Only references this edit adds are checked, so keeping one never fails.
+          const previous = {
+            noteType,
+            fields: parseJsonSafe<Record<string, string>>(existing.fieldsJson, {}),
+          };
+          if (
+            findMissingNoteMediaAssetIds(
+              connection,
+              collectionId,
+              noteType,
+              sanitizedFields,
+              previous,
+            ).length
+          ) {
+            throw new CommandExecutionError(
+              "INVARIANT_VIOLATION",
+              "A Media Asset this Note references is not stored in the Collection.",
+            );
+          }
+        }
         updates.fieldsJson = JSON.stringify(sanitizedFields);
         updates.sortFieldNormalized = resolveSortFieldNormalized(
           noteType?.fields ?? [],

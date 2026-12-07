@@ -18,6 +18,10 @@ _Avoid_: Account, Profile, Tenant
 The complete, isolated set of study data and collection-wide preferences belonging to a single **User**.
 _Avoid_: Workspace, Profile, Vault
 
+**Personal Access Token (PAT)**:
+A revocable, scoped bearer secret a **User** creates (shown once, stored only as a hash) so scripts can call the public REST API (`/api/v1`) on their **Collection**; it never acts as a browser session, and it stops working when revoked, expired, or its **User** is disabled.
+_Avoid_: API Key, Session Token
+
 **Deck**:
 A named node in a **User**'s hierarchical tree of study containers that holds **Cards**.
 _Avoid_: Folder, Category

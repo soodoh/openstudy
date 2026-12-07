@@ -3,6 +3,7 @@ import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
+import { attachPageErrorGuard } from "./page-error-guard";
 
 test.describe("Instance Admin management, adaptive App Shell & 3-way no-flash theming E2E", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -46,6 +47,7 @@ test.describe("Instance Admin management, adaptive App Shell & 3-way no-flash th
       viewport: { width: 1280, height: 800 },
     });
     const adminPage = await adminContext.newPage();
+    const adminGuard = attachPageErrorGuard(adminPage);
     await adminPage.goto(`${server.origin}/sign-in`);
     await adminPage.getByLabel("Email").fill("admin@openstudy.test");
     await adminPage.getByLabel("Password").fill(adminPassword);
@@ -174,6 +176,8 @@ test.describe("Instance Admin management, adaptive App Shell & 3-way no-flash th
     const learnerRow = adminPage.getByTestId("admin-user-row-learner@openstudy.test");
     await learnerRow.getByRole("button", { name: "Promote to Admin" }).click();
     await expect(adminPage.getByTestId("user-role-learner@openstudy.test")).toHaveText("Admin");
+    // The server-rendered Admin page (Invitation expiry dates included) hydrates cleanly.
+    adminGuard.assertClean();
     // With 2 active Admins, original Admin's Demote button unlocks
     await expect(adminRow.getByRole("button", { name: "Demote" })).toBeEnabled();
 

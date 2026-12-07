@@ -818,6 +818,48 @@ test("reports blocked external, missing, and dynamic references without fetching
   }
 });
 
+test("an .apkg whose Notes reference media missing from the archive still imports, with only stored Media Assets referenced", async () => {
+  const database = setup();
+  const { collectionId } = ensureUserCollectionSeeded(database, "alice");
+  const foreignId = "8d7c6b5a-4f3e-4d2c-9b1a-0f9e8d7c6b5a";
+  const bytes = buildAnkiArchiveFixture({
+    version: 2,
+    media: [{ filename: "present.png", bytes: createTestPngBytes() }],
+    front: `<img src="present.png"><img src="missing.png">[sound:gone.wav]<img src="openstudy-media://${foreignId}">Front`,
+  });
+
+  const staged = success(
+    await stageCollectionAnkiImport(
+      database,
+      "alice",
+      {
+        filename: "notes.apkg",
+        mode: "additive",
+        body: new Blob([new Uint8Array(bytes)]).stream(),
+      },
+      NOW,
+    ),
+  );
+  expect(staged.report.entries).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        entity: "Media Asset",
+        reason: "Media filename or payload missing from archive",
+        count: 2,
+      }),
+    ]),
+  );
+  success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+
+  const [present] = listMediaAssets(database, collectionId);
+  expect(listMediaAssets(database, collectionId)).toHaveLength(1);
+  const note = getNoteDetailById(database, collectionId, createdNoteId(staged.report));
+  expect(note?.note.fields.Front).toContain(`openstudy-media://${present?.id}`);
+  expect(note?.note.fields.Front).not.toContain("missing.png");
+  expect(note?.note.fields.Front).not.toContain(foreignId);
+  expect(note?.cards).toHaveLength(1);
+});
+
 function mediaFiles(mediaDir: string): string[] {
   return readdirSync(mediaDir, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())

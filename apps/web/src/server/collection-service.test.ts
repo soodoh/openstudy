@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createTestPngBytes } from "@openstudy/config/test-media-fixtures";
 import {
   ensureUserCollectionSeeded,
   migrateDatabase,
   type OpenStudyDatabase,
   openDatabase,
+  storeMediaAsset,
   user,
 } from "@openstudy/db";
 import {
@@ -293,6 +295,16 @@ describe("collection-service", () => {
     const ioNt = overviewBefore.data.noteTypes.find((nt) => nt.builtInKind === "image_occlusion");
     expect(ioNt).toBeDefined();
     if (!ioNt) throw new Error("Expected backfilled Image Occlusion Note Type");
+    const baseImage = await storeMediaAsset(db, {
+      id: "img-a",
+      collectionId: seeded.collectionId,
+      actorUserId: "u-m2",
+      originalFilename: "diagram.png",
+      mimeType: "image/png",
+      bytes: createTestPngBytes(8, 8),
+      maxBytes: 1024 * 1024,
+    });
+    expect(baseImage.ok).toBe(true);
 
     // Zero-cloze Note creation is rejected (422)
     const zeroCloze = await createCollectionNote(db, "u-m2", {

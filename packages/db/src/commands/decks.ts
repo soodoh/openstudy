@@ -6,6 +6,7 @@ import {
 } from "@openstudy/domain";
 import { and, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
 import { computeStudyDay } from "../deck-counts";
+import { computeDeckTrashImpact } from "../deck-trash-impact";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, collections, deckPresets, decks, notes } from "../schema";
 import { CommandExecutionError, type CommandHandlerMap, collectDeckSubtreeIds } from "./shared";
@@ -302,97 +303,46 @@ export const deckCommandHandlers: CommandHandlerMap<
       );
     }
 
-    const subtreeIds = collectDeckSubtreeIds(ctx, id);
-    const defaultInSubtree = connection.db
-      .select({ id: decks.id })
-      .from(decks)
-      .where(
-        and(
-          eq(decks.collectionId, collectionId),
-          eq(decks.isDefault, true),
-          inArray(decks.id, subtreeIds),
-        ),
-      )
-      .get();
-    if (defaultInSubtree) {
+    const impact = computeDeckTrashImpact(connection, collectionId, id);
+    if (impact.containsDefaultDeck) {
       throw new CommandExecutionError(
         "INVARIANT_VIOLATION",
         "Cannot trash a Deck subtree containing the Default Deck.",
       );
     }
+    const movedDeckIds = [...impact.deckIds];
 
-    connection.db
-      .update(decks)
-      .set({ trashedAt: now, updatedAt: now })
-      .where(and(eq(decks.collectionId, collectionId), inArray(decks.id, subtreeIds)))
-      .run();
+    // ADR-0005: descendants already in Trash keep their own Trash time and retention window.
+    if (movedDeckIds.length > 0) {
+      connection.db
+        .update(decks)
+        .set({ trashedAt: now, updatedAt: now })
+        .where(and(eq(decks.collectionId, collectionId), inArray(decks.id, movedDeckIds)))
+        .run();
+    }
 
-    const affectedCards = connection.db
-      .select({ id: cards.id, noteId: cards.noteId })
-      .from(cards)
-      .where(
-        and(
-          eq(cards.collectionId, collectionId),
-          inArray(cards.deckId, subtreeIds),
-          isNull(cards.trashedAt),
-        ),
-      )
-      .all();
-
-    const trashedNoteIds: string[] = [];
-    if (affectedCards.length > 0) {
+    if (impact.cardIds.length > 0) {
       connection.db
         .update(cards)
         .set({ trashedAt: now, trashReason: "deck", updatedAt: now })
-        .where(
-          and(
-            eq(cards.collectionId, collectionId),
-            inArray(
-              cards.id,
-              affectedCards.map((c) => c.id),
-            ),
-          ),
-        )
+        .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, [...impact.cardIds])))
         .run();
-
-      // ADR-0005: keep Notes active when surviving sibling Cards exist outside the trashed subtree
-      const affectedNoteIds = [...new Set(affectedCards.map((c) => c.noteId))];
-      for (const noteId of affectedNoteIds) {
-        const survivingSibling = connection.db
-          .select({ id: cards.id })
-          .from(cards)
-          .where(
-            and(
-              eq(cards.collectionId, collectionId),
-              eq(cards.noteId, noteId),
-              isNull(cards.trashedAt),
-            ),
-          )
-          .get();
-        if (!survivingSibling) {
-          const trashed = connection.db
-            .update(notes)
-            .set({ trashedAt: now, updatedAt: now })
-            .where(
-              and(
-                eq(notes.collectionId, collectionId),
-                eq(notes.id, noteId),
-                isNull(notes.trashedAt),
-              ),
-            )
-            .returning({ id: notes.id })
-            .get();
-          if (trashed) trashedNoteIds.push(trashed.id);
-        }
-      }
+    }
+    // ADR-0005: Notes with a surviving sibling Card outside the subtree stay active.
+    if (impact.noteIds.length > 0) {
+      connection.db
+        .update(notes)
+        .set({ trashedAt: now, updatedAt: now })
+        .where(and(eq(notes.collectionId, collectionId), inArray(notes.id, [...impact.noteIds])))
+        .run();
     }
     ctx.recordReplicaChanges({
-      deckIds: subtreeIds,
-      cardIds: affectedCards.map(({ id }) => id),
-      noteIds: trashedNoteIds,
+      deckIds: movedDeckIds,
+      cardIds: impact.cardIds,
+      noteIds: impact.noteIds,
     });
 
-    return subtreeIds;
+    return movedDeckIds;
   },
 
   "deck.restore"(ctx, payload) {

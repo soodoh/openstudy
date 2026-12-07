@@ -8,6 +8,7 @@ import type {
   DomainCommandEnvelope,
   DomainCommandResult,
 } from "@openstudy/domain";
+import { publicApiNotReadyResponse } from "./public-api/problem";
 import type { AnkiExportResult } from "./runtime-types/anki-export";
 import type {
   AnkiImportInput,
@@ -88,6 +89,12 @@ import type {
   UploadMediaAssetData,
   UploadMediaAssetRequest,
 } from "./runtime-types/collection";
+import type {
+  CreatePersonalAccessTokenInput,
+  CreatePersonalAccessTokenResult,
+  ListPersonalAccessTokensResult,
+  RevokePersonalAccessTokenResult,
+} from "./runtime-types/personal-access-tokens";
 import type { CollectionStatsData, CollectionStatsRequest } from "./runtime-types/stats";
 import type {
   GetStudySessionOptions,
@@ -108,6 +115,7 @@ export type * from "./runtime-types/anki-import";
 export type * from "./runtime-types/auth-admin";
 export type * from "./runtime-types/browser";
 export type * from "./runtime-types/collection";
+export type * from "./runtime-types/personal-access-tokens";
 export type * from "./runtime-types/stats";
 export type * from "./runtime-types/study";
 
@@ -115,6 +123,8 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
   getAuthMetadata(): AuthPublicMetadata;
   isTrustedRequestOrigin(headers: Headers): boolean;
   handleAuthRequest(request: Request): Promise<Response>;
+  /** Runs the PAT-authenticated `/api/v1` pipeline; always answers with JSON or problem+json. */
+  handlePublicApiRequest(request: Request): Promise<Response>;
   getActiveSession(headers: Headers): Promise<ActiveSessionInfo | null>;
   getOfflineGrantCookieUpdate(headers: Headers, activeUserId?: string): string | null;
   previewInvitation(token: string): InvitationPreview;
@@ -126,6 +136,12 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
   listInvitations(adminUserId: string): Promise<AdminListInvitationsResult>;
   revokeInvitation(adminUserId: string, invitationId: string): Promise<AdminRevokeInvitationResult>;
   listUsers(adminUserId: string): Promise<AdminListUsersResult>;
+  createPersonalAccessToken(
+    userId: string,
+    input: CreatePersonalAccessTokenInput,
+  ): CreatePersonalAccessTokenResult;
+  listPersonalAccessTokens(userId: string): ListPersonalAccessTokensResult;
+  revokePersonalAccessToken(userId: string, tokenId: string): RevokePersonalAccessTokenResult;
   setUserRole(
     adminUserId: string,
     targetUserId: string,
@@ -409,6 +425,7 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   getAuthMetadata: () => ({ mode: "local", passwordResetEnabled: false }),
   isTrustedRequestOrigin: () => false,
   handleAuthRequest: async () => notReadyResponse(),
+  handlePublicApiRequest: async () => publicApiNotReadyResponse(),
   getActiveSession: async () => null,
   getOfflineGrantCookieUpdate: () => null,
   previewInvitation: () => ({ valid: false, reason: "unsupported_mode" }),
@@ -417,6 +434,9 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   listInvitations: async () => NOT_READY_QUERY,
   revokeInvitation: async () => NOT_READY_QUERY,
   listUsers: async () => NOT_READY_QUERY,
+  createPersonalAccessToken: () => NOT_READY_QUERY,
+  listPersonalAccessTokens: () => NOT_READY_QUERY,
+  revokePersonalAccessToken: () => NOT_READY_QUERY,
   setUserRole: async () => NOT_READY_QUERY,
   setUserDisabled: async () => NOT_READY_QUERY,
   prepareAnkiExport: () => NOT_READY_QUERY,

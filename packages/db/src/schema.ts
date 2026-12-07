@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 16;
+export const SUPPORTED_SCHEMA_VERSION = 20;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -121,6 +121,56 @@ export const invitation = sqliteTable(
   (table) => [
     index("invitation_email_idx").on(table.email),
     index("invitation_expires_at_idx").on(table.expiresAt),
+  ],
+);
+
+// Public API personal access tokens (M8). Only a SHA-256 verifier of the
+// high-entropy secret is stored; `scopes` is a canonical JSON array of ApiScope.
+export const personalAccessToken = sqliteTable(
+  "personal_access_token",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    scopes: text("scopes").notNull(),
+    secretHash: text("secret_hash").notNull().unique(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    lastUsedAt: integer("last_used_at", { mode: "timestamp_ms" }),
+    revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [index("personal_access_token_user_id_idx").on(table.userId)],
+);
+
+// Public API `Idempotency-Key` records (M8): one per (PAT, operation, key) for 24 hours.
+// A `pending` row reserves the operation ID and entity IDs a create will use, so a retry
+// after a crash replays through command receipts; a `completed` row holds the recorded
+// response. Only a SHA-256 of the client's key and of its request is stored.
+export const apiIdempotencyKeys = sqliteTable(
+  "api_idempotency_keys",
+  {
+    tokenId: text("token_id")
+      .notNull()
+      .references(() => personalAccessToken.id, { onDelete: "cascade" }),
+    operation: text("operation").notNull(),
+    keyHash: text("key_hash").notNull(),
+    requestHash: text("request_hash").notNull(),
+    state: text("state").notNull(),
+    operationId: text("operation_id").notNull(),
+    reservedIdsJson: text("reserved_ids_json").notNull(),
+    leaseExpiresAt: integer("lease_expires_at"),
+    responseStatus: integer("response_status"),
+    responseHeadersJson: text("response_headers_json"),
+    responseBody: text("response_body"),
+    createdAt: integer("created_at").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tokenId, table.operation, table.keyHash] }),
+    index("api_idempotency_keys_expires_at_idx").on(table.expiresAt),
+    check("api_idempotency_keys_state", sql`${table.state} IN ('pending', 'completed')`),
   ],
 );
 
@@ -352,6 +402,10 @@ export const notes = sqliteTable(
       table.sortFieldNormalized,
     ),
     index("notes_collection_trashed_idx").on(table.collectionId, table.trashedAt),
+    // Public API Note list order: `(createdAt, id)` keyset pages over active Notes.
+    index("notes_active_collection_created_idx")
+      .on(table.collectionId, table.createdAt, table.id)
+      .where(sql`${table.trashedAt} IS NULL`),
   ],
 );
 
@@ -457,8 +511,9 @@ export const cards = sqliteTable(
     ),
     index("cards_collection_note_idx").on(table.collectionId, table.noteId),
     // ADR-0014 partial indexes
+    // `(created_at, id)` also serves `/api/v1/cards?homeDeck=` keyset pages without a sort.
     index("cards_active_collection_deck_idx")
-      .on(table.collectionId, table.deckId)
+      .on(table.collectionId, table.deckId, table.createdAt, table.id)
       .where(sql`${table.trashedAt} IS NULL`),
     index("cards_active_collection_due_day_idx")
       .on(table.collectionId, table.dueDay)
@@ -469,6 +524,10 @@ export const cards = sqliteTable(
     index("cards_active_collection_filtered_deck_idx")
       .on(table.collectionId, table.filteredDeckId, table.filteredOrder)
       .where(sql`${table.filteredDeckId} IS NOT NULL AND ${table.trashedAt} IS NULL`),
+    // `/api/v1/cards` keyset pages: `(created_at, id)` order without sorting every Card.
+    index("cards_active_collection_created_idx")
+      .on(table.collectionId, table.createdAt, table.id)
+      .where(sql`${table.trashedAt} IS NULL`),
   ],
 );
 
@@ -787,6 +846,8 @@ export const schema = {
   account,
   verification,
   invitation,
+  personalAccessToken,
+  apiIdempotencyKeys,
   collections,
   deckPresets,
   decks,
