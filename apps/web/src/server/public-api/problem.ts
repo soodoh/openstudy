@@ -55,6 +55,52 @@ export const PUBLIC_API_PROBLEMS = {
     description:
       "The path exists but does not support this method. The Allow header lists the supported methods.",
   },
+  precondition_failed: {
+    status: 412,
+    title: "Precondition failed",
+    description:
+      "If-Match does not name the resource's current strong ETag: it changed since you read it (or the tag is weak or malformed). Nothing was written. Read the resource again and retry with its new ETag.",
+  },
+  payload_too_large: {
+    status: 413,
+    title: "Payload too large",
+    description:
+      "The request body exceeds the Instance's JSON body limit (`OPENSTUDY_MAX_API_BODY_BYTES`, 2 MiB by default). Nothing was written.",
+  },
+  validation_failed: {
+    status: 422,
+    title: "Validation failed",
+    description:
+      "The request is well-formed HTTP but its content is invalid: malformed JSON, an unknown or read-only field, a value of the wrong type, a reference to a resource that does not exist in the caller's Collection, or a change the domain rules forbid. `errors` lists each problem with a JSON Pointer into the request body. Nothing was written.",
+    members: {
+      properties: {
+        errors: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["pointer", "detail"],
+            properties: {
+              pointer: {
+                type: "string",
+                description:
+                  "RFC 6901 JSON Pointer to the offending member of the request body; empty for the body as a whole.",
+              },
+              detail: { type: "string" },
+            },
+          },
+        },
+      },
+      required: ["errors"],
+    },
+  },
+  precondition_required: {
+    status: 428,
+    title: "Precondition required",
+    description:
+      "This write must be conditional: send If-Match with the strong ETag from your latest read of the resource. `If-Match: *` is not accepted. Nothing was written.",
+  },
   internal_error: {
     status: 500,
     title: "Internal error",
@@ -165,6 +211,25 @@ export function insufficientScopeProblem(missing: readonly ApiScope[]): PublicAp
     headers: {
       "www-authenticate": `${BEARER_CHALLENGE}, error="insufficient_scope", scope="${missing.join(" ")}"`,
     },
+  });
+}
+
+/** One request-content problem: an RFC 6901 pointer into the body and what is wrong there. */
+export interface PublicApiValidationError {
+  readonly pointer: string;
+  readonly detail: string;
+}
+
+/** `422 validation_failed` listing every offending body member. */
+export function validationFailedProblem(
+  errors: readonly PublicApiValidationError[],
+): PublicApiProblem {
+  return new PublicApiProblem("validation_failed", {
+    detail:
+      errors.length === 1
+        ? "The request content is invalid. See errors."
+        : `The request content has ${errors.length} problems. See errors.`,
+    extensions: { errors },
   });
 }
 

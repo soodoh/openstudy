@@ -1,4 +1,12 @@
 import type { OpenStudyDatabase } from "@openstudy/db";
+import { type DomainCommand, normalizeDeckSegment } from "@openstudy/domain";
+import { executePublicApiCommand, type PublicApiCommandFailure } from "./commands";
+import {
+  conditionalWriteProblems,
+  ifMatchParameter,
+  requireIfMatch,
+  runConditionalWrite,
+} from "./conditional-write";
 import {
   documentProblems,
   documentResource,
@@ -6,8 +14,14 @@ import {
   type PublicApiSchemaGroup,
   schemaRef,
 } from "./openapi";
-import type { PublicApiOperation } from "./operation";
-import { notFoundProblem } from "./problem";
+import type { PublicApiContext, PublicApiOperation } from "./operation";
+import { notFoundProblem, type PublicApiValidationError, validationFailedProblem } from "./problem";
+import {
+  memberPointer,
+  payloadTooLargeProblem,
+  readJsonObjectBody,
+  unacceptedMemberErrors,
+} from "./request-body";
 import { resourceResponse } from "./responses";
 
 /**
@@ -65,6 +79,133 @@ export function readDeckProjection(
   return row ? toDeckProjection(row) : null;
 }
 
+/** The documented mutable Deck fields. Everything else in the projection is read-only. */
+interface DeckPatch {
+  readonly name?: string;
+  readonly parentDeckId?: string | null;
+  readonly deckPresetId?: string;
+}
+
+const DECK_PATCH_FIELDS = ["name", "parentDeckId", "deckPresetId"] as const;
+const DECK_READ_ONLY_FIELDS = ["id", "isDefault", "createdAt", "updatedAt"] as const;
+
+const NAME_RULE =
+  "Must be a non-empty Deck name without '::' or control characters (it names this Deck only, not its path).";
+const MISSING_PARENT = "No active Deck with this ID exists in this Collection.";
+const MISSING_PRESET = "No Deck Preset with this ID exists in this Collection.";
+const DECK_CYCLE = "A Deck cannot be moved under itself or one of its descendants.";
+
+function parseDeckPatch(body: Readonly<Record<string, unknown>>): DeckPatch {
+  const errors = unacceptedMemberErrors(body, DECK_PATCH_FIELDS, DECK_READ_ONLY_FIELDS);
+  const patch: { name?: string; parentDeckId?: string | null; deckPresetId?: string } = {};
+  if (Object.hasOwn(body, "name")) {
+    if (typeof body.name !== "string" || normalizeDeckSegment(body.name) === null) {
+      errors.push({ pointer: memberPointer("name"), detail: NAME_RULE });
+    } else {
+      patch.name = body.name;
+    }
+  }
+  if (Object.hasOwn(body, "parentDeckId")) {
+    if (body.parentDeckId !== null && typeof body.parentDeckId !== "string") {
+      errors.push({
+        pointer: memberPointer("parentDeckId"),
+        detail: "Must be a Deck ID, or null for a top-level Deck.",
+      });
+    } else {
+      patch.parentDeckId = body.parentDeckId;
+    }
+  }
+  if (Object.hasOwn(body, "deckPresetId")) {
+    if (typeof body.deckPresetId !== "string") {
+      errors.push({ pointer: memberPointer("deckPresetId"), detail: "Must be a Deck Preset ID." });
+    } else {
+      patch.deckPresetId = body.deckPresetId;
+    }
+  }
+  if (errors.length === 0 && Object.keys(patch).length === 0) {
+    errors.push({
+      pointer: "",
+      detail: `Provide at least one of ${DECK_PATCH_FIELDS.join(", ")}.`,
+    });
+  }
+  if (errors.length > 0) throw validationFailedProblem(errors);
+  return patch;
+}
+
+function deckPresetExists(
+  database: OpenStudyDatabase,
+  collectionId: string,
+  deckPresetId: string,
+): boolean {
+  return (
+    database.sqlite
+      .query<{ id: string }, [string, string]>(
+        "SELECT id FROM deck_presets WHERE id = ? AND collection_id = ? LIMIT 1",
+      )
+      .get(deckPresetId, collectionId) !== null
+  );
+}
+
+/**
+ * Applies a parsed patch inside the conditional-write transaction with the same domain
+ * commands as the web app (`deck.rename`, `deck.move`, `deck.update`). References resolve
+ * in the caller's Collection first, so a missing, foreign, trashed, or Filtered parent and
+ * an unknown Deck Preset are one `422` that discloses nothing. Any failure throws, which
+ * rolls back the steps already applied.
+ */
+function applyDeckPatch(context: PublicApiContext, deckId: string, patch: DeckPatch): void {
+  const { database, collectionId } = context;
+  const referenceErrors: PublicApiValidationError[] = [];
+  if (
+    typeof patch.parentDeckId === "string" &&
+    readDeckProjection(database, collectionId, patch.parentDeckId) === null
+  ) {
+    referenceErrors.push({ pointer: memberPointer("parentDeckId"), detail: MISSING_PARENT });
+  }
+  if (
+    patch.deckPresetId !== undefined &&
+    !deckPresetExists(database, collectionId, patch.deckPresetId)
+  ) {
+    referenceErrors.push({ pointer: memberPointer("deckPresetId"), detail: MISSING_PRESET });
+  }
+  if (referenceErrors.length > 0) throw validationFailedProblem(referenceErrors);
+
+  const steps: {
+    readonly field: (typeof DECK_PATCH_FIELDS)[number];
+    readonly command: DomainCommand;
+    readonly detail: (failure: PublicApiCommandFailure) => string;
+  }[] = [];
+  if (patch.name !== undefined) {
+    steps.push({
+      field: "name",
+      command: { type: "deck.rename", payload: { id: deckId, name: patch.name } },
+      detail: () => NAME_RULE,
+    });
+  }
+  if (patch.parentDeckId !== undefined) {
+    steps.push({
+      field: "parentDeckId",
+      command: { type: "deck.move", payload: { id: deckId, parentDeckId: patch.parentDeckId } },
+      detail: (failure) => (failure.code === "INVARIANT_VIOLATION" ? DECK_CYCLE : MISSING_PARENT),
+    });
+  }
+  if (patch.deckPresetId !== undefined) {
+    steps.push({
+      field: "deckPresetId",
+      command: { type: "deck.update", payload: { id: deckId, presetId: patch.deckPresetId } },
+      detail: () => MISSING_PRESET,
+    });
+  }
+  for (const step of steps) {
+    const result = executePublicApiCommand(context, step.command);
+    if (!result.ok) {
+      throw validationFailedProblem([
+        { pointer: memberPointer(step.field), detail: step.detail(result) },
+      ]);
+    }
+  }
+}
+
 const DECK_EXAMPLE: DeckProjection = {
   id: "0f4c8f0e-6c55-4d39-9c3e-0d0f7f5b2a11",
   name: "Cells",
@@ -96,6 +237,30 @@ export const deckSchemas: PublicApiSchemaGroup = {
       updatedAt: { type: "string", format: "date-time" },
     },
   },
+  DeckPatch: {
+    type: "object",
+    description:
+      "A partial update of a Deck's mutable fields. Omitted fields are unchanged. Any other member, including the read-only `id`, `isDefault`, `createdAt`, and `updatedAt`, is `422`.",
+    additionalProperties: false,
+    minProperties: 1,
+    properties: {
+      name: {
+        type: "string",
+        minLength: 1,
+        description:
+          "The Deck's own name (not its path): non-empty, without `::` or control characters. Surrounding whitespace is trimmed.",
+      },
+      parentDeckId: {
+        type: ["string", "null"],
+        description:
+          "Move under this active Deck, or null to make the Deck top-level. Moving a Deck under itself or a descendant is `422`.",
+      },
+      deckPresetId: {
+        type: "string",
+        description: "Use this Deck Preset (in the caller's Collection).",
+      },
+    },
+  },
 };
 
 const deckIdParameter = idPathParameter("id", "The Deck ID.");
@@ -123,6 +288,69 @@ export const deckOperations: readonly PublicApiOperation[] = [
       const deck = readDeckProjection(database, collectionId, params.id ?? "");
       if (!deck) throw notFoundProblem();
       return resourceResponse(deck);
+    },
+  },
+  {
+    operationId: "patchDeck",
+    method: "PATCH",
+    path: "/decks/{id}",
+    requiredScopes: ["decks:write"],
+    openapi: {
+      summary: "Update a Deck",
+      description:
+        "Partially updates a Deck's name, parent Deck, and Deck Preset with the same rules as the web app, all or nothing. `If-Match` must carry the Deck's current strong ETag; it is compared inside the write transaction, so a change made since your read is `412` and is never overwritten.\n\nChecks run in this order: `If-Match` present (`428`), body (`413`, `422`), Deck exists (`404`), ETag current (`412`), references and domain rules (`422`).",
+      tags: ["Decks"],
+      parameters: [deckIdParameter, ifMatchParameter],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: schemaRef("DeckPatch"),
+            examples: {
+              rename: { value: { name: "Organelles" } },
+              move: { value: { parentDeckId: null } },
+              all: {
+                value: {
+                  name: "Organelles",
+                  parentDeckId: DECK_EXAMPLE.parentDeckId,
+                  deckPresetId: DECK_EXAMPLE.deckPresetId,
+                },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        ...documentResource({
+          description: "The updated Deck, with its new ETag.",
+          schema: schemaRef("Deck"),
+          example: { ...DECK_EXAMPLE, name: "Organelles", updatedAt: "2026-03-05T08:09:10.000Z" },
+        }),
+        ...documentProblems(
+          notFoundProblem(),
+          ...conditionalWriteProblems(),
+          payloadTooLargeProblem(2_097_152),
+          validationFailedProblem([{ pointer: "/id", detail: '"id" is read-only.' }]),
+          validationFailedProblem([{ pointer: "/parentDeckId", detail: DECK_CYCLE }]),
+          validationFailedProblem([{ pointer: "/deckPresetId", detail: MISSING_PRESET }]),
+        ),
+      },
+    },
+    async handle(context) {
+      const ifMatch = requireIfMatch(context.request);
+      const patch = parseDeckPatch(await readJsonObjectBody(context));
+      const deckId = context.params.id ?? "";
+      const read = () => readDeckProjection(context.database, context.collectionId, deckId);
+      const updated = runConditionalWrite(context.database, {
+        ifMatch,
+        read,
+        write: () => {
+          applyDeckPatch(context, deckId, patch);
+          return read();
+        },
+      });
+      if (!updated) throw new Error("The patched Deck could not be read back.");
+      return resourceResponse(updated);
     },
   },
 ];
