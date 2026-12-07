@@ -7,6 +7,20 @@ export {
   stageAnkiImport,
 } from "./anki-import/sessions";
 export {
+  API_IDEMPOTENCY_KEY_TTL_MS,
+  type ApiIdempotencyClaim,
+  type ApiIdempotencyReservation,
+  type ApiIdempotencyScope,
+  abandonApiIdempotencyKey,
+  type ClaimApiIdempotencyKeyInput,
+  claimApiIdempotencyKey,
+  completeApiIdempotencyKey,
+  purgeExpiredApiIdempotencyKeys,
+  type RecordedApiResponse,
+  releaseApiIdempotencyKey,
+  type SettleApiIdempotencyKeyInput,
+} from "./api-idempotency";
+export {
   type BrowserCardRow,
   type BrowserDeckFacet,
   type BrowserNoteRow,

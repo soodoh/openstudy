@@ -55,6 +55,30 @@ export const PUBLIC_API_PROBLEMS = {
     description:
       "The path exists but does not support this method. The Allow header lists the supported methods.",
   },
+  idempotency_key_reused: {
+    status: 409,
+    title: "Idempotency key reused",
+    description:
+      "This Idempotency-Key was already used by this personal access token for this operation with a different request within the last 24 hours. Nothing was changed. Use a new key for a different request.",
+  },
+  idempotency_key_in_progress: {
+    status: 409,
+    title: "Idempotency key in progress",
+    description:
+      "A request with this Idempotency-Key is still being processed. Nothing was changed by this request. Retry the same request later to receive its recorded outcome.",
+  },
+  precondition_failed: {
+    status: 412,
+    title: "Precondition failed",
+    description:
+      "If-Match does not name the resource's current strong ETag: it changed since you read it (or the tag is weak or malformed). Nothing was written. Read the resource again and retry with its new ETag.",
+  },
+  payload_too_large: {
+    status: 413,
+    title: "Payload too large",
+    description:
+      "The request body exceeds the Instance's JSON body limit (`OPENSTUDY_MAX_API_BODY_BYTES`, 2 MiB by default). Nothing was written.",
+  },
   validation_failed: {
     status: 422,
     title: "Validation failed",
@@ -86,6 +110,12 @@ export const PUBLIC_API_PROBLEMS = {
       },
       required: ["errors"],
     },
+  },
+  precondition_required: {
+    status: 428,
+    title: "Precondition required",
+    description:
+      "This write must be conditional: send If-Match with the strong ETag from your latest read of the resource. `If-Match: *` is not accepted. Nothing was written.",
   },
   internal_error: {
     status: 500,

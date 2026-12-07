@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "5300a841-2ffd-4d67-b7d0-6f9be2b481e2",
+  "id": "423c6d20-0941-4e75-be44-40717a634c15",
   "prevId": "2a020db0-0523-450b-a897-b244bacdbf6d",
   "tables": {
     "account": {
@@ -737,6 +737,143 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "api_idempotency_keys": {
+      "name": "api_idempotency_keys",
+      "columns": {
+        "token_id": {
+          "name": "token_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "operation": {
+          "name": "operation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "key_hash": {
+          "name": "key_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request_hash": {
+          "name": "request_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "operation_id": {
+          "name": "operation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reserved_ids_json": {
+          "name": "reserved_ids_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "lease_expires_at": {
+          "name": "lease_expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "response_status": {
+          "name": "response_status",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "response_headers_json": {
+          "name": "response_headers_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "response_body": {
+          "name": "response_body",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "api_idempotency_keys_expires_at_idx": {
+          "name": "api_idempotency_keys_expires_at_idx",
+          "columns": [
+            "expires_at"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "api_idempotency_keys_token_id_personal_access_token_id_fk": {
+          "name": "api_idempotency_keys_token_id_personal_access_token_id_fk",
+          "tableFrom": "api_idempotency_keys",
+          "tableTo": "personal_access_token",
+          "columnsFrom": [
+            "token_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "api_idempotency_keys_token_id_operation_key_hash_pk": {
+          "columns": [
+            "token_id",
+            "operation",
+            "key_hash"
+          ],
+          "name": "api_idempotency_keys_token_id_operation_key_hash_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "api_idempotency_keys_state": {
+          "name": "api_idempotency_keys_state",
+          "value": "\"api_idempotency_keys\".\"state\" IN ('pending', 'completed')"
+        }
+      }
+    },
     "attempts": {
       "name": "attempts",
       "columns": {
@@ -1202,9 +1339,7 @@
           "name": "cards_active_collection_deck_idx",
           "columns": [
             "collection_id",
-            "deck_id",
-            "created_at",
-            "id"
+            "deck_id"
           ],
           "isUnique": false,
           "where": "\"cards\".\"trashed_at\" IS NULL"
@@ -1236,16 +1371,6 @@
           ],
           "isUnique": false,
           "where": "\"cards\".\"filtered_deck_id\" IS NOT NULL AND \"cards\".\"trashed_at\" IS NULL"
-        },
-        "cards_active_collection_created_idx": {
-          "name": "cards_active_collection_created_idx",
-          "columns": [
-            "collection_id",
-            "created_at",
-            "id"
-          ],
-          "isUnique": false,
-          "where": "\"cards\".\"trashed_at\" IS NULL"
         },
         "cards_collection_id_id_uniq": {
           "name": "cards_collection_id_id_uniq",
