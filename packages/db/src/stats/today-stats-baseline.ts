@@ -1,20 +1,11 @@
-import type { StudyDay } from "@openstudy/domain";
+import type { TodayStatsBaseline } from "@openstudy/domain";
 import { and, eq, lt } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
 import { cards, reviews } from "../schema";
 import { eligibleReviewsWhere } from "./eligible-reviews";
 import { resolveStatsScope } from "./scope";
 import { computeStudyDayStreaks } from "./study-day-streaks";
-import { type TodayStatsCounters, todayStatsCountersSelect } from "./today-summary";
-
-export interface TodayStatsBaseline {
-  readonly currentStudyDay: StudyDay;
-  readonly collection: TodayStatsCounters;
-  /** Direct Home Deck counters only. Decks without eligible Reviews today are omitted. */
-  readonly byHomeDeck: Readonly<Record<string, TodayStatsCounters>>;
-  readonly streakBeforeToday: number;
-  readonly studiedYesterday: boolean;
-}
+import { todayStatsCountersSelect } from "./today-summary";
 
 /** Server-only projection for a Collection already resolved by the caller. */
 export function queryTodayStatsBaseline(

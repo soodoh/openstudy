@@ -1,5 +1,5 @@
+export type { TodayStatsBaseline, TodayStatsCounters, TodaySummary } from "@openstudy/domain";
 export { getAnkiExportCollection } from "./anki-export";
-
 export {
   cancelAnkiImport,
   cleanupExpiredAnkiImports,
@@ -203,12 +203,8 @@ export {
   type StatsScopeResolution,
 } from "./stats/scope";
 export { computeStudyDayStreaks } from "./stats/study-day-streaks";
-export { queryTodayStatsBaseline, type TodayStatsBaseline } from "./stats/today-stats-baseline";
-export {
-  queryTodaySummary,
-  type TodayStatsCounters,
-  type TodaySummary,
-} from "./stats/today-summary";
+export { queryTodayStatsBaseline } from "./stats/today-stats-baseline";
+export { queryTodaySummary } from "./stats/today-summary";
 export { queryTrueRetention, type TrueRetention } from "./stats/true-retention";
 export {
   DEFAULT_DATA_DIR,

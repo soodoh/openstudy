@@ -258,6 +258,7 @@ export {
   setExclusiveSearchFilterChip,
   toggleSearchFilterChip,
 } from "./search";
+export type { TodayStatsBaseline, TodayStatsCounters, TodaySummary } from "./today-stats";
 export {
   type AttemptValidationInput,
   isValidEntityId,
