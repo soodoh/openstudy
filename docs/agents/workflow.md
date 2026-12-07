@@ -25,17 +25,10 @@ OpenStudy-specific implementation, verification, and review rules that complemen
 - **Platform-sensitive interop**: Before review, run `bun run verify:linux-interop` for changes to SQLite opening, native interop dependencies, or package encoding/decoding. It tests `HEAD` (or a supplied commit) with that commit’s pinned Bun in a disposable Linux container. Use the existing Linux CI job as the merge gate.
 - **Analytics**: Use a hand-calculated fixture at the first end-to-end slice. For Review totals, include attached, detached, undone, and cram rows; assert the expected attribution and exclusions per metric instead of deriving expectations from another implementation query.
 
-## Code review diff preparation
+## Code review
 
 - **Shared-code extractions**: commit a behavior-preserving move separately from protocol or behavior changes so reviewers can isolate the behavior diff. Use the existing targeted tests to check the extraction.
-
-Materialize committed diffs for `/code-review` with:
-
-```sh
-DIFF_FILE=$(bun run --silent review:diff <fixed-point>)
-```
-
-`bun run review:diff` validates `<fixed-point>`, confirms `<fixed-point>...HEAD` is non-empty, excludes OpenStudy's noisy/generated files (`bun.lock`, `LICENSE`, `**/routeTree.gen.ts`, `packages/db/drizzle/meta/*_snapshot.json`), and writes the `Excluded paths:` header, `Commits:` list (`git log --oneline <fixed-point>..HEAD`), stat, and diff to a temp file. For large cross-cutting or multi-ticket diffs (over ~1,500–2,000 lines; `review:diff` hints on stderr when exceeded), pass `--prod-only` (`bun run --silent review:diff --prod-only <fixed-point>`) to keep the full `--stat` while excluding `**/*.{test,spec,story}.{ts,tsx}` from the inline diff body so reviewers focus on production code first and read targeted tests on demand. Pass extra noisy pathspecs after `<fixed-point>` if needed, and delete the temp file's parent directory after aggregating review results.
+- **Generated files**: `.gitattributes` marks noisy generated files `-diff` so they stay out of review diffs. Add new generated paths there.
 
 ## Worktree & PR notes
 
