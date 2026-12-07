@@ -128,12 +128,11 @@ function trashState({ harness, userId }: Fixture, noteId: string) {
 }
 
 describe("DELETE /api/v1/notes/{id}: scopes and lookup", () => {
-  test("without cards:delete (or notes:delete) the request is 403 before any preview or lookup", async () => {
+  test("without notes:delete the request is 403 before any lookup", async () => {
     const f = await fixture();
     await f.createNote("note-japan");
 
     const scopeSets: readonly (readonly ApiScope[])[] = [
-      ["notes:delete"],
       ["cards:delete"],
       ["notes:write", "cards:write"],
     ];
@@ -142,10 +141,52 @@ describe("DELETE /api/v1/notes/{id}: scopes and lookup", () => {
       for (const noteId of ["note-japan", "note-missing"]) {
         const response = await f.harness.request(`/notes/${noteId}`, { method: "DELETE", token });
         expect(response.status).toBe(403);
-        expect(await response.json()).toMatchObject({ code: "insufficient_scope" });
+        expect(await response.json()).toMatchObject({
+          code: "insufficient_scope",
+          requiredScopes: ["notes:delete"],
+        });
       }
     }
     expect(trashState(f, "note-japan").noteTrashed).toBe(false);
+  });
+
+  test("the preview of a Note with active Cards is 403 without cards:delete, and nothing is shown or written", async () => {
+    const f = await fixture();
+    await f.createNote("note-japan");
+
+    const response = await f.harness.request("/notes/note-japan", {
+      method: "DELETE",
+      token: f.secret(["notes:delete"]),
+    });
+
+    expect(response.status).toBe(403);
+    const body = await response.json();
+    expect(body).toMatchObject({ code: "insufficient_scope", requiredScopes: ["cards:delete"] });
+    expect(body).not.toHaveProperty("impact");
+    expect(trashState(f, "note-japan").noteTrashed).toBe(false);
+  });
+
+  test("a Note with no active Cards moves to Trash with notes:delete alone", async () => {
+    const f = await fixture();
+    const [forward, reverse] = await f.createNote("note-japan");
+    for (const cardId of [forward, reverse]) {
+      expect(f.harness.runtime.trashCard(f.userId, { cardId: cardId as string }).ok).toBe(true);
+    }
+    const token = f.secret(["notes:delete"]);
+
+    const { status, body } = await preview(f, "note-japan", token);
+    expect(status).toBe(409);
+    expect(body.impact).toEqual({ decks: [], notes: ["note-japan"], cards: [] });
+    const response = await confirm(f, "note-japan", token, {
+      ifMatch: body.etag,
+      confirmation: body.confirmationToken,
+    });
+
+    expect(response.status).toBe(204);
+    expect(trashState(f, "note-japan")).toEqual({
+      noteTrashed: true,
+      cards: { [forward as string]: "manual", [reverse as string]: "manual" },
+    });
   });
 
   test("a missing, trashed, or other User's Note is the shared 404, for preview and confirmation alike", async () => {
