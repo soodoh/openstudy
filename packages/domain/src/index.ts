@@ -260,6 +260,12 @@ export {
 } from "./search";
 export type { TodayStatsBaseline, TodayStatsCounters, TodaySummary } from "./today-stats";
 export {
+  type LocalTodayActivity,
+  projectTodaySummary,
+  type TodayReviewActivity,
+  type TodaySummaryProjection,
+} from "./today-stats";
+export {
   type AttemptValidationInput,
   isValidEntityId,
   isValidIanaTimezone,
