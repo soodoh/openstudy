@@ -4,6 +4,7 @@ import { deckOperations, deckSchemas } from "./decks";
 import { mediaOperations, mediaSchemas } from "./media";
 import { noteTypeOperations, noteTypeSchemas } from "./note-types";
 import { noteOperations, noteSchemas } from "./notes";
+import { notePatchOperations, notePatchSchemas } from "./notes-patch";
 import type { PublicApiSchemaGroup } from "./openapi";
 import type { PublicApiOperation } from "./operation";
 
@@ -19,6 +20,7 @@ export const PUBLIC_API_OPERATIONS: readonly PublicApiOperation[] = [
   ...deckPresetOperations,
   ...cardOperations,
   ...noteOperations,
+  ...notePatchOperations,
 ];
 
 /**
@@ -32,4 +34,5 @@ export const PUBLIC_API_SCHEMAS: readonly PublicApiSchemaGroup[] = [
   deckPresetSchemas,
   cardSchemas,
   noteSchemas,
+  notePatchSchemas,
 ];

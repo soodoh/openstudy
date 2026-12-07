@@ -238,6 +238,44 @@ describe("the OpenAPI document", () => {
     expect(exampleCodes("413")).toEqual(["payload_too_large"]);
     expect(document.components.schemas.ValidationFailedProblem).toBeDefined();
   });
+
+  test("PATCH /notes/{id} documents If-Match, its body, and the orphaning 409", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const patchNote = document.paths["/notes/{id}"]?.patch;
+    const response = (status: string) => {
+      const documented = patchNote?.responses[status];
+      return documented && !("$ref" in documented) ? documented : undefined;
+    };
+    const problemSchema = (status: string) =>
+      response(status)?.content?.["application/problem+json"]?.schema;
+
+    expect(patchNote?.operationId).toBe("patchNote");
+    expect(patchNote?.security).toEqual([{ personalAccessToken: ["notes:write"] }]);
+    expect(patchNote?.parameters).toContainEqual(
+      expect.objectContaining({ name: "If-Match", in: "header", required: true }),
+    );
+    expect(patchNote?.requestBody?.content["application/json"]?.schema).toEqual({
+      $ref: "#/components/schemas/NotePatch",
+    });
+    expect(document.components.schemas.NotePatch).toMatchObject({
+      additionalProperties: false,
+      properties: { fields: expect.any(Object), tags: expect.any(Object) },
+    });
+    expect(Object.keys(response("200")?.headers ?? {})).toContain("ETag");
+    expect(problemSchema("409")).toEqual({
+      $ref: "#/components/schemas/OrphanConfirmationRequiredProblem",
+    });
+    expect(problemSchema("428")).toEqual({
+      $ref: "#/components/schemas/PreconditionRequiredProblem",
+    });
+    expect(problemSchema("412")).toEqual({
+      $ref: "#/components/schemas/PreconditionFailedProblem",
+    });
+    expect(problemSchema("422")).toEqual({
+      $ref: "#/components/schemas/ValidationFailedProblem",
+    });
+  });
 });
 
 describe("recorded /api/v1 exchanges against the contract", () => {

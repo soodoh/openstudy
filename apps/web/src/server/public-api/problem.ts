@@ -67,6 +67,12 @@ export const PUBLIC_API_PROBLEMS = {
     description:
       "A request with this Idempotency-Key is still being processed. Nothing was changed by this request. Retry the same request later to receive its recorded outcome.",
   },
+  orphan_confirmation_required: {
+    status: 409,
+    title: "Orphan confirmation required",
+    description:
+      "The Note edit would stop generating some of its Cards, which would move them to Trash as Orphaned Cards. Nothing was written. Change the edit so every existing Card is still generated.",
+  },
   precondition_failed: {
     status: 412,
     title: "Precondition failed",
