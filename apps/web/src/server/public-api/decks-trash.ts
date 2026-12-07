@@ -48,7 +48,7 @@ export const deckTrashOperations: readonly PublicApiOperation[] = [
     openapi: {
       summary: "Move a Deck subtree to Trash",
       description: [
-        "Moves the Deck, its descendant Decks, and every active Card whose Home Deck is in that subtree to Trash together. A Note moves to Trash only when none of its Cards stays active in another Deck; a Note with a surviving sibling Card elsewhere stays active and is not in the impact. Nothing is partially trashed. It takes two requests:",
+        "Moves the Deck, its active descendant Decks, and every active Card whose Home Deck is in that subtree to Trash together (descendant Decks and Cards already in Trash stay as they are). A Note moves to Trash only when none of its Cards stays active in another Deck; a Note with a surviving sibling Card elsewhere stays active and is not in the impact. Nothing is partially trashed. It takes two requests:",
         "1. Without `OpenStudy-Confirmation`, the response is `409 confirmation_required`: `impact` lists the Deck, Card, and Note IDs that would move, with `etag` and a `confirmationToken` that expires at `expiresAt`. Nothing is written. An empty Deck has the same two steps; its impact lists only Decks.",
         "2. Repeat the request with `If-Match: <etag>` and `OpenStudy-Confirmation: <confirmationToken>` to move exactly that impact to Trash (`204`).",
         "Scopes depend on the impact: `decks:delete` always, plus `cards:delete` when Cards move and `notes:delete` when Notes move. They are checked before the preview is shown (`403`) and again on confirmation.",

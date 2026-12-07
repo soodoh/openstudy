@@ -9,6 +9,7 @@ import {
   DEFAULT_UNUSED_MEDIA_CLEANUP_HOUR,
   DEFAULT_UNUSED_MEDIA_GRACE_HOURS,
   DOMAIN_COMMAND_SCHEMA_VERSION,
+  type DomainCommand,
 } from "@openstudy/domain";
 import { eq } from "drizzle-orm";
 import {
@@ -575,6 +576,70 @@ describe("@openstudy/db Orphaned Card reconciliation, unified Trash & Review-pre
       expect(
         conn.db.select().from(noteTypes).where(eq(noteTypes.id, optRevNtId)).get(),
       ).toBeUndefined();
+    } finally {
+      conn.close();
+    }
+  });
+
+  test("Deck trash keeps an already-trashed descendant's Trash time; restore and retention purge still follow the subtree", () => {
+    const { conn, seed } = createTempDb();
+    try {
+      const t0 = 1_750_000_000_000;
+      const run = (operationId: string, command: DomainCommand, now: number) => {
+        const result = executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId,
+            collectionId: seed.collectionId,
+            command,
+          },
+          { actorUserId: "user-1", now },
+        );
+        if (!result.ok) throw new Error(`${operationId}: ${result.code}`);
+        return result;
+      };
+      const trashedAt = (id: string) =>
+        conn.db.select().from(decks).where(eq(decks.id, id)).get()?.trashedAt;
+      const createDeck = (id: string, parentDeckId: string | null) =>
+        run(
+          `create-${id}`,
+          {
+            type: "deck.create",
+            payload: { id, parentDeckId, name: id, presetId: seed.defaultPresetId },
+          },
+          t0,
+        );
+      createDeck("deck-parent", null);
+      createDeck("deck-child", "deck-parent");
+
+      run("trash-child", { type: "deck.trash", payload: { id: "deck-child" } }, t0 + 1000);
+      const trashParent = run(
+        "trash-parent",
+        { type: "deck.trash", payload: { id: "deck-parent" } },
+        t0 + 2000,
+      );
+
+      expect(trashParent.receipt.entityIds).toEqual(["deck-parent"]);
+      expect(trashedAt("deck-child")).toBe(t0 + 1000);
+      expect(trashedAt("deck-parent")).toBe(t0 + 2000);
+      const trashView = getCollectionTrash(conn, seed.collectionId, { now: t0 + 3000 });
+      const child = trashView?.items.find(
+        (item) => item.kind === "deck" && item.id === "deck-child",
+      );
+      expect(child?.kind === "deck" && child.parentIsTrashed).toBe(true);
+
+      // Restoring the parent still brings the whole subtree back.
+      run("restore-parent", { type: "deck.restore", payload: { id: "deck-parent" } }, t0 + 3000);
+      expect(trashedAt("deck-parent")).toBeNull();
+      expect(trashedAt("deck-child")).toBeNull();
+
+      // Each Deck is purged once its own retention window passes.
+      run("trash-child-2", { type: "deck.trash", payload: { id: "deck-child" } }, t0 + 4000);
+      run("trash-parent-2", { type: "deck.trash", payload: { id: "deck-parent" } }, t0 + 5000);
+      run("empty", { type: "trash.empty", payload: { olderThanOrEqualTo: t0 + 4000 } }, t0 + 6000);
+      expect(conn.db.select().from(decks).where(eq(decks.id, "deck-child")).get()).toBeUndefined();
+      expect(trashedAt("deck-parent")).toBe(t0 + 5000);
     } finally {
       conn.close();
     }
