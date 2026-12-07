@@ -3,6 +3,8 @@ import {
   type CollectionSnapshot,
   canonicalizeTagKey,
   type Note,
+  OFFLINE_RATING_VERSION,
+  OFFLINE_REVIEW_UNDO_VERSION,
   type OfflineReviewUndo,
   type ReplicaRows,
   type ReviewUndoCardEffect,
@@ -28,16 +30,17 @@ export function latestOfflineReview(
   deckId: string,
 ) {
   const pending = sync.pending.findLast(
-    ({ edit }) => edit.version === 4 && edit.command.payload.targetDeckId === deckId,
+    ({ edit }) =>
+      edit.version === OFFLINE_RATING_VERSION && edit.command.payload.targetDeckId === deckId,
   );
   const verified = sync.verified.find(({ receipt }) => receipt.reviewUndo?.targetDeckId === deckId);
   const effect = verified?.receipt.reviewUndo;
   const local =
-    pending?.edit.version === 4 &&
+    pending?.edit.version === OFFLINE_RATING_VERSION &&
     pending.localRating &&
     pending.edit.command.payload.reviewedAt >= (effect?.reviewedAt ?? -1);
   const target =
-    local && pending?.edit.version === 4 && pending.localRating
+    local && pending?.edit.version === OFFLINE_RATING_VERSION && pending.localRating
       ? {
           id: pending.id,
           operationId: pending.edit.operationId,
@@ -67,7 +70,9 @@ export function latestOfflineReview(
     (local && pending?.problem) ||
     target.syncEpoch !== snapshot.cursor.syncEpoch ||
     sync.pending.some(
-      ({ edit }) => edit.version === 5 && edit.command.payload.reviewId === target.reviewId,
+      ({ edit }) =>
+        edit.version === OFFLINE_REVIEW_UNDO_VERSION &&
+        edit.command.payload.reviewId === target.reviewId,
     ) ||
     sync.verified.some(
       ({ receipt }) =>
@@ -92,7 +97,12 @@ export function pullNeedsReviewReceipt(
   if (!sync.pending.length || !changedCards.upserts.length) return false;
   const changed = new Map(changedCards.upserts.map(({ id, scheduling }) => [id, scheduling]));
   return sync.pending.some(({ edit, problem, localRating }) => {
-    if (edit.version !== 4 || !localRating || problem || edit.operationId === verifiedOperationId) {
+    if (
+      edit.version !== OFFLINE_RATING_VERSION ||
+      !localRating ||
+      problem ||
+      edit.operationId === verifiedOperationId
+    ) {
       return false;
     }
     const { cardId, reviewedAt } = edit.command.payload;

@@ -8,7 +8,7 @@ import {
 } from "@openstudy/domain";
 import { and, eq, inArray } from "drizzle-orm";
 import { mapCollectionRow, mapDeckPresetRow, mapDeckRow } from "../row-mappers";
-import { collections, commandReceipts, deckPresets, decks } from "../schema";
+import { collections, deckPresets, decks } from "../schema";
 import { collectionPresetCommandHandlers } from "./collection-presets";
 import { deckCommandHandlers } from "./decks";
 import {
@@ -16,6 +16,7 @@ import {
   CommandExecutionError,
   type CommandHandlerMap,
   collectDeckSubtreeIds,
+  requireVerifiedDependencies,
 } from "./shared";
 
 function conflict(message: string): never {
@@ -27,29 +28,6 @@ function merged<T>(result: OfflineSettingsMerge<T>, subject: string): Partial<T>
     conflict(`${subject} changed on the Instance (${result.fields.join(", ")}).`);
   }
   return result.changes;
-}
-
-function requireVerified(
-  { connection, collectionId }: CommandExecutionContext,
-  dependsOn: readonly string[],
-) {
-  if (!dependsOn.length) return;
-  const verified = connection.db
-    .select({ id: commandReceipts.operationId })
-    .from(commandReceipts)
-    .where(
-      and(
-        eq(commandReceipts.collectionId, collectionId),
-        inArray(commandReceipts.operationId, [...dependsOn]),
-      ),
-    )
-    .all();
-  if (verified.length !== dependsOn.length) {
-    throw new CommandExecutionError(
-      "OFFLINE_DEPENDENCY_UNVERIFIED",
-      "A required Pending Change has not been verified.",
-    );
-  }
 }
 
 function loadPreset({ connection, collectionId }: CommandExecutionContext, id: string) {
@@ -185,7 +163,7 @@ export const offlineStudySettingsHandlers: CommandHandlerMap<"study_settings.off
     if (ctx.baseRevision === null || ctx.baseRevision > ctx.currentRevision) {
       conflict("This change has an invalid Collection checkpoint.");
     }
-    requireVerified(ctx, dependsOn);
+    requireVerifiedDependencies(ctx, dependsOn);
     return applyChange(ctx, change);
   },
 };

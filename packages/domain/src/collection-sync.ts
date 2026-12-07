@@ -25,7 +25,7 @@ import type {
   Tag,
 } from "./models";
 import type { TodayStatsBaseline } from "./today-stats";
-import { isNoteFieldValues, isValidEntityId } from "./validation/primitives";
+import { isNoteFieldValues, isUniqueIdList, isValidEntityId } from "./validation/primitives";
 import { isOfflineRatingPayload, isOfflineUndoPayload } from "./validation/study";
 import { isOfflineStudySettingsPayload } from "./validation/study-settings";
 
@@ -43,7 +43,6 @@ export const OFFLINE_REVIEW_UNDO_VERSION = 5;
 export const OFFLINE_TRASH_VERSION = 6;
 export const OFFLINE_DECK_CHANGE_VERSION = 7;
 export const OFFLINE_STUDY_SETTINGS_VERSION = 8;
-/** Version range 9, 19–21 is reserved for offline Media Asset uploads. */
 export const OFFLINE_MEDIA_UPLOAD_VERSION = 9;
 
 export interface AuthoredCard {
@@ -121,7 +120,7 @@ export type OfflineDeckChange =
 
 type OfflineDeckCommand = Extract<DomainCommand, { type: "deck.offline_change" }>;
 
-interface PendingChangeCheckpoint {
+export interface PendingChangeCheckpoint {
   readonly operationId: string;
   readonly collectionId: string;
   readonly baseRevision: number;
@@ -290,10 +289,7 @@ export function isValidOfflineNoteChangePayload(
     !hasKeys(value, ["id", "change", "dependsOn", "resolution"]) ||
     !isValidEntityId(value.id) ||
     typeof value.resolution !== "boolean" ||
-    !Array.isArray(value.dependsOn) ||
-    value.dependsOn.length > 50 ||
-    !value.dependsOn.every(isValidEntityId) ||
-    new Set(value.dependsOn).size !== value.dependsOn.length
+    !isUniqueIdList(value.dependsOn, MAX_PENDING_CHANGES)
   )
     return false;
   const { change } = value;
@@ -346,10 +342,7 @@ export function isValidOfflineTrashPayload(
   return (
     hasKeys(value, ["change", "dependsOn"]) &&
     isOfflineTrashChange(value.change) &&
-    Array.isArray(value.dependsOn) &&
-    value.dependsOn.length <= MAX_PENDING_CHANGES &&
-    value.dependsOn.every(isValidEntityId) &&
-    new Set(value.dependsOn).size === value.dependsOn.length
+    isUniqueIdList(value.dependsOn, MAX_PENDING_CHANGES)
   );
 }
 
@@ -367,10 +360,7 @@ export function isValidOfflineDeckChangePayload(
   if (
     !hasKeys(value, ["id", "change", "dependsOn"]) ||
     !isValidEntityId(value.id) ||
-    !Array.isArray(value.dependsOn) ||
-    value.dependsOn.length > MAX_PENDING_CHANGES ||
-    !value.dependsOn.every(isValidEntityId) ||
-    new Set(value.dependsOn).size !== value.dependsOn.length
+    !isUniqueIdList(value.dependsOn, MAX_PENDING_CHANGES)
   )
     return false;
   const { id, change } = value;
@@ -462,10 +452,7 @@ export function isValidOfflineNoteAuthoring(value: unknown): value is OfflineNot
     new Set([...cards, ...transitions].map(({ id }) => id)).size ===
       cards.length + transitions.length &&
     new Set(cards.map(({ generationKey }) => generationKey)).size === cards.length &&
-    Array.isArray(dependsOn) &&
-    dependsOn.length <= MAX_PENDING_CHANGES &&
-    dependsOn.every(isValidEntityId) &&
-    new Set(dependsOn).size === dependsOn.length &&
+    isUniqueIdList(dependsOn, MAX_PENDING_CHANGES) &&
     ((hasKeys(intent, ["kind", "deckId"]) &&
       isValidEntityId(intent.deckId) &&
       (intent.kind === "update" ||
@@ -499,28 +486,23 @@ function isValidChangeCheckpoint({
   );
 }
 
+export type PendingVersion = SupportedPendingChange["version"];
+
+const noteChangeVersions = {
+  [OFFLINE_NOTE_EDIT_VERSION]: true,
+  [OFFLINE_NOTE_CHANGE_VERSION]: true,
+  [OFFLINE_NOTE_AUTHOR_VERSION]: true,
+  [OFFLINE_RATING_VERSION]: false,
+  [OFFLINE_REVIEW_UNDO_VERSION]: false,
+  [OFFLINE_TRASH_VERSION]: false,
+  [OFFLINE_DECK_CHANGE_VERSION]: false,
+  [OFFLINE_STUDY_SETTINGS_VERSION]: false,
+  [OFFLINE_MEDIA_UPLOAD_VERSION]: false,
+} as const satisfies Record<PendingVersion, boolean>;
+
 /** Unknown versions and unsupported commands are never replayed. */
 export function isSupportedPendingNoteChange(value: unknown): value is SupportedPendingNoteChange {
-  if (hasKeys(value, [...checkpointKeys, "version", "command"])) {
-    if (value.version === OFFLINE_NOTE_AUTHOR_VERSION) {
-      return (
-        isValidChangeCheckpoint(value) &&
-        hasKeys(value.command, ["type", "payload"]) &&
-        value.command.type === "note.offline_author" &&
-        isValidOfflineNoteAuthoring(value.command.payload) &&
-        !value.command.payload.dependsOn.some((id) => id === value.operationId)
-      );
-    }
-    return (
-      value.version === OFFLINE_NOTE_CHANGE_VERSION &&
-      isValidChangeCheckpoint(value) &&
-      hasKeys(value.command, ["type", "payload"]) &&
-      value.command.type === "note.offline_change" &&
-      isValidOfflineNoteChangePayload(value.command.payload) &&
-      !value.command.payload.dependsOn.some((id) => id === value.operationId)
-    );
-  }
-  return isSupportedLegacyNoteEdit(value);
+  return isSupportedPendingChange(value) && noteChangeVersions[value.version];
 }
 
 export function isSupportedLegacyNoteEdit(value: unknown): value is LegacyPendingNoteEdit {
@@ -564,79 +546,74 @@ export function isValidOfflineMediaUploadPayload(
   );
 }
 
+type PendingCommandCheck = (command: unknown, operationId: unknown) => boolean;
+
+/** A supported command of one type whose payload never depends on its own operation. */
+function pendingCommand<P>(
+  type: SupportedPendingChange["command"]["type"],
+  isPayload: (payload: unknown) => payload is P,
+  prerequisites: (payload: P) => readonly string[],
+): PendingCommandCheck {
+  return (command, operationId) =>
+    hasKeys(command, ["type", "payload"]) &&
+    command.type === type &&
+    isPayload(command.payload) &&
+    !prerequisites(command.payload).includes(operationId as string);
+}
+
+const dependencies = ({ dependsOn }: { readonly dependsOn: readonly string[] }) => dependsOn;
+
+/** The legacy V1 edit has its own envelope shape (`isSupportedLegacyNoteEdit`). */
+const pendingCommands = {
+  [OFFLINE_NOTE_CHANGE_VERSION]: pendingCommand(
+    "note.offline_change",
+    isValidOfflineNoteChangePayload,
+    dependencies,
+  ),
+  [OFFLINE_NOTE_AUTHOR_VERSION]: pendingCommand(
+    "note.offline_author",
+    isValidOfflineNoteAuthoring,
+    dependencies,
+  ),
+  [OFFLINE_RATING_VERSION]: pendingCommand(
+    "review.offline_rate",
+    isOfflineRatingPayload,
+    dependencies,
+  ),
+  [OFFLINE_REVIEW_UNDO_VERSION]: pendingCommand(
+    "review.offline_undo",
+    isOfflineUndoPayload,
+    ({ ratingOperationId }) => [ratingOperationId],
+  ),
+  [OFFLINE_TRASH_VERSION]: pendingCommand(
+    "trash.offline_change",
+    isValidOfflineTrashPayload,
+    dependencies,
+  ),
+  [OFFLINE_DECK_CHANGE_VERSION]: pendingCommand(
+    "deck.offline_change",
+    isValidOfflineDeckChangePayload,
+    dependencies,
+  ),
+  [OFFLINE_STUDY_SETTINGS_VERSION]: pendingCommand(
+    "study_settings.offline_change",
+    isOfflineStudySettingsPayload,
+    dependencies,
+  ),
+  [OFFLINE_MEDIA_UPLOAD_VERSION]: pendingCommand(
+    "media_asset.create",
+    isValidOfflineMediaUploadPayload,
+    () => [],
+  ),
+} satisfies Record<Exclude<PendingVersion, typeof OFFLINE_NOTE_EDIT_VERSION>, PendingCommandCheck>;
+
 export function isSupportedPendingChange(value: unknown): value is SupportedPendingChange {
-  if (
-    hasKeys(value, [...checkpointKeys, "version", "command"]) &&
-    value.version === OFFLINE_MEDIA_UPLOAD_VERSION
-  ) {
-    return (
-      isValidChangeCheckpoint(value) &&
-      hasKeys(value.command, ["type", "payload"]) &&
-      value.command.type === "media_asset.create" &&
-      isValidOfflineMediaUploadPayload(value.command.payload)
-    );
-  }
-  if (
-    hasKeys(value, [...checkpointKeys, "version", "command"]) &&
-    value.version === OFFLINE_STUDY_SETTINGS_VERSION
-  ) {
-    return (
-      isValidChangeCheckpoint(value) &&
-      hasKeys(value.command, ["type", "payload"]) &&
-      value.command.type === "study_settings.offline_change" &&
-      isOfflineStudySettingsPayload(value.command.payload) &&
-      !value.command.payload.dependsOn.includes(value.operationId as string)
-    );
-  }
-  if (
-    hasKeys(value, [...checkpointKeys, "version", "command"]) &&
-    value.version === OFFLINE_TRASH_VERSION
-  ) {
-    return (
-      isValidChangeCheckpoint(value) &&
-      hasKeys(value.command, ["type", "payload"]) &&
-      value.command.type === "trash.offline_change" &&
-      isValidOfflineTrashPayload(value.command.payload) &&
-      !value.command.payload.dependsOn.includes(value.operationId as string)
-    );
-  }
-  if (
-    hasKeys(value, [...checkpointKeys, "version", "command"]) &&
-    value.version === OFFLINE_DECK_CHANGE_VERSION
-  ) {
-    return (
-      isValidChangeCheckpoint(value) &&
-      hasKeys(value.command, ["type", "payload"]) &&
-      value.command.type === "deck.offline_change" &&
-      isValidOfflineDeckChangePayload(value.command.payload) &&
-      !value.command.payload.dependsOn.includes(value.operationId as string)
-    );
-  }
-  if (
-    hasKeys(value, [...checkpointKeys, "version", "command"]) &&
-    value.version === OFFLINE_REVIEW_UNDO_VERSION
-  ) {
-    return (
-      isValidChangeCheckpoint(value) &&
-      hasKeys(value.command, ["type", "payload"]) &&
-      value.command.type === "review.offline_undo" &&
-      isOfflineUndoPayload(value.command.payload) &&
-      value.command.payload.ratingOperationId !== value.operationId
-    );
-  }
-  if (
-    hasKeys(value, [...checkpointKeys, "version", "command"]) &&
-    value.version === OFFLINE_RATING_VERSION
-  ) {
-    return (
-      isValidChangeCheckpoint(value) &&
-      hasKeys(value.command, ["type", "payload"]) &&
-      value.command.type === "review.offline_rate" &&
-      isOfflineRatingPayload(value.command.payload) &&
-      !value.command.payload.dependsOn.includes(value.operationId as string)
-    );
-  }
-  return isSupportedPendingNoteChange(value);
+  if (!hasKeys(value, [...checkpointKeys, "version", "command"]))
+    return isSupportedLegacyNoteEdit(value);
+  const accepts = Object.hasOwn(pendingCommands, String(value.version))
+    ? pendingCommands[value.version as keyof typeof pendingCommands]
+    : undefined;
+  return Boolean(accepts?.(value.command, value.operationId)) && isValidChangeCheckpoint(value);
 }
 
 export function offlineCommandEnvelope(edit: SupportedPendingChange): DomainCommandEnvelope {
@@ -669,6 +646,8 @@ export interface ReplicaRows<T> {
  * 2: also Decks, Deck Presets, Media Assets, and the Collection row.
  */
 export const COLLECTION_PULL_VERSION = 2;
+/** Shells older than the pull `version` parameter apply only Note, Card, and Tag rows. */
+export const LEGACY_COLLECTION_PULL_VERSION = 1;
 
 export type CollectionPull =
   | { readonly kind: "reseed-required" }

@@ -13,6 +13,15 @@ import {
   mergeOfflineNoteTags,
   type Note,
   normalizeSortField,
+  OFFLINE_DECK_CHANGE_VERSION,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
+  OFFLINE_NOTE_AUTHOR_VERSION,
+  OFFLINE_NOTE_CHANGE_VERSION,
+  OFFLINE_NOTE_EDIT_VERSION,
+  OFFLINE_RATING_VERSION,
+  OFFLINE_REVIEW_UNDO_VERSION,
+  OFFLINE_STUDY_SETTINGS_VERSION,
+  OFFLINE_TRASH_VERSION,
   type OfflineNoteChange,
   type OfflineTrashChange,
   type PendingMediaUpload,
@@ -33,6 +42,7 @@ import {
 } from "@openstudy/scheduler";
 import { projectDeckChange } from "./deck-hierarchy";
 import { applyOfflineTrashChange, type OfflineTrashImpact } from "./offline-trash";
+import { pendingVersionTraits } from "./pending-versions";
 import {
   affectsLeechTag,
   captureUndoCard,
@@ -126,9 +136,9 @@ export function readSyncLedger(
 export function pendingChangeLabel(edit: SupportedPendingChange): string {
   if (!isSupportedPendingChange(edit)) return "Unsupported Pending Change";
   switch (edit.version) {
-    case 1:
+    case OFFLINE_NOTE_EDIT_VERSION:
       return `Edit ${edit.command.payload.fieldName}`;
-    case 2: {
+    case OFFLINE_NOTE_CHANGE_VERSION: {
       const { change } = edit.command.payload;
       switch (change.kind) {
         case "field":
@@ -143,7 +153,7 @@ export function pendingChangeLabel(edit: SupportedPendingChange): string {
         }
       }
     }
-    case 3: {
+    case OFFLINE_NOTE_AUTHOR_VERSION: {
       const labels = {
         create: "Create Note",
         update: "Edit Note and Cards",
@@ -151,11 +161,11 @@ export function pendingChangeLabel(edit: SupportedPendingChange): string {
       } satisfies Record<typeof edit.command.payload.intent.kind, string>;
       return labels[edit.command.payload.intent.kind];
     }
-    case 4:
+    case OFFLINE_RATING_VERSION:
       return `Rate Card: ${RATING_LABELS[edit.command.payload.rating]}`;
-    case 5:
+    case OFFLINE_REVIEW_UNDO_VERSION:
       return "Undo Review";
-    case 6: {
+    case OFFLINE_TRASH_VERSION: {
       const labels = {
         trash_card: "Move Card to Trash",
         trash_deck: "Move Deck to Trash",
@@ -165,7 +175,7 @@ export function pendingChangeLabel(edit: SupportedPendingChange): string {
       } satisfies Record<OfflineTrashChange["kind"], string>;
       return labels[edit.command.payload.change.kind];
     }
-    case 7: {
+    case OFFLINE_DECK_CHANGE_VERSION: {
       const labels = {
         create: "Create Deck",
         rename: "Rename Deck",
@@ -173,9 +183,9 @@ export function pendingChangeLabel(edit: SupportedPendingChange): string {
       } satisfies Record<typeof edit.command.payload.change.kind, string>;
       return labels[edit.command.payload.change.kind];
     }
-    case 8:
+    case OFFLINE_STUDY_SETTINGS_VERSION:
       return studySettingsLabel(edit.command.payload.change);
-    case 9:
+    case OFFLINE_MEDIA_UPLOAD_VERSION:
       return `Attach ${edit.command.payload.originalFilename}`;
     default: {
       const exhaustive: never = edit;
@@ -217,10 +227,12 @@ export function recordVerified(
       label: pendingChangeLabel(edit),
       receipt,
       releasesDependents: entry.releasesDependents,
-      ...(edit.version === 4 && localRating
+      ...(edit.version === OFFLINE_RATING_VERSION && localRating
         ? { review: todayReview(localRating, edit.command.payload.cardId) }
         : {}),
-      ...(edit.version === 9 ? { mediaUpload: edit.command.payload } : {}),
+      ...(edit.version === OFFLINE_MEDIA_UPLOAD_VERSION
+        ? { mediaUpload: edit.command.payload }
+        : {}),
     },
     ...ledger.verified,
   ].filter(({ id }, index) => index < 50 || stillRequired.has(id));
@@ -229,11 +241,11 @@ export function recordVerified(
 
 function editedField(edit: SupportedPendingNoteChange): string | undefined {
   switch (edit.version) {
-    case 1:
+    case OFFLINE_NOTE_EDIT_VERSION:
       return edit.command.payload.fieldName;
-    case 3:
+    case OFFLINE_NOTE_AUTHOR_VERSION:
       return undefined;
-    case 2: {
+    case OFFLINE_NOTE_CHANGE_VERSION: {
       const { change } = edit.command.payload;
       switch (change.kind) {
         case "field":
@@ -304,54 +316,56 @@ export function revalidateReseed(
       // Undo may also have been saved while recovery was in flight. Leave both for normal
       // upload validation: absence from the response is not a rejection of an unsent edit.
       return entry;
-    } else if (edit.version === 4 || edit.version === 5 || edit.version === 8) {
-      if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
-        message =
-          edit.version === 8
-            ? "The Instance cannot verify whether this settings change ran or can be safely replayed. It remains on this device."
-            : "The Instance cannot verify whether this Review change ran or can be safely replayed. It remains on this device.";
-      }
-    } else if (edit.version === 6) {
-      const { change } = edit.command.payload;
-      if (!trashTargetExists(snapshot, change)) {
-        // A purge is final, so this is a conflict to dismiss rather than work to retry.
-        return {
-          ...entry,
-          problem: {
-            kind: "conflict",
-            revision: snapshot.cursor.revision,
-            message: `This ${trashTargetLabel[change.kind]} was permanently deleted on the Instance.`,
-          },
-        };
-      }
-      if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
-        message =
-          "The Instance cannot verify whether this change ran or can be safely replayed. It remains on this device.";
-      }
-    } else if (edit.version === 7) {
-      if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
-        message =
-          "The Instance cannot verify whether this Deck change ran or can be safely replayed. It remains on this device.";
-      }
-    } else if (edit.version === 9) {
-      if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
-        message =
-          "The Instance cannot verify whether this file was uploaded or can be safely uploaded again. It remains on this device.";
-      }
     } else {
-      const note = notes.get(edit.command.payload.id);
-      const fieldName = editedField(edit);
-      if (edit.version !== 3 && (!note || note.trashedAt !== null)) {
-        message = "This Note is no longer available. Your Pending Change remains on this device.";
-      } else if (
-        note &&
-        fieldName !== undefined &&
-        editableNoteField(snapshot, note, fieldName) === undefined
+      switch (edit.version) {
+        case OFFLINE_TRASH_VERSION: {
+          const { change } = edit.command.payload;
+          if (!trashTargetExists(snapshot, change)) {
+            // A purge is final, so this is a conflict to dismiss rather than work to retry.
+            return {
+              ...entry,
+              problem: {
+                kind: "conflict",
+                revision: snapshot.cursor.revision,
+                message: `This ${trashTargetLabel[change.kind]} was permanently deleted on the Instance.`,
+              },
+            };
+          }
+          break;
+        }
+        case OFFLINE_NOTE_EDIT_VERSION:
+        case OFFLINE_NOTE_CHANGE_VERSION:
+        case OFFLINE_NOTE_AUTHOR_VERSION: {
+          const note = notes.get(edit.command.payload.id);
+          const fieldName = editedField(edit);
+          if (edit.version !== OFFLINE_NOTE_AUTHOR_VERSION && (!note || note.trashedAt !== null)) {
+            message =
+              "This Note is no longer available. Your Pending Change remains on this device.";
+          } else if (
+            note &&
+            fieldName !== undefined &&
+            editableNoteField(snapshot, note, fieldName) === undefined
+          ) {
+            message = "This Note field is no longer compatible with your Pending Change.";
+          }
+          break;
+        }
+        case OFFLINE_RATING_VERSION:
+        case OFFLINE_REVIEW_UNDO_VERSION:
+        case OFFLINE_DECK_CHANGE_VERSION:
+        case OFFLINE_STUDY_SETTINGS_VERSION:
+        case OFFLINE_MEDIA_UPLOAD_VERSION:
+          break;
+        default: {
+          const exhaustive: never = edit;
+          return exhaustive;
+        }
+      }
+      if (
+        !message &&
+        (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch)
       ) {
-        message = "This Note field is no longer compatible with your Pending Change.";
-      } else if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
-        message =
-          "The Instance cannot verify whether this change ran or can be safely replayed. It remains on this device.";
+        message = pendingVersionTraits(edit).unverifiedMessage;
       }
     }
     return message ? { ...entry, problem: { kind: "held", message } } : entry;
@@ -390,19 +404,7 @@ export function projectableChanges(
     const compatible =
       !entry.problem && !entry.original && entry.requires.every((id) => clean.has(id));
     if (cleanOnly && !compatible) continue;
-    if (
-      (edit.version === 3 ||
-        edit.version === 4 ||
-        edit.version === 5 ||
-        edit.version === 6 ||
-        // A Deck change shows whole or not at all, so its subtree never partially moves.
-        edit.version === 7 ||
-        // Rejected settings must not keep shaping local study rules.
-        edit.version === 8 ||
-        (edit.version === 2 && edit.command.payload.change.kind === "trash")) &&
-      !compatible
-    )
-      continue;
+    if (!compatible && pendingVersionTraits(edit).projectsOnlyWhenClean(edit)) continue;
     projected.push(entry);
     available.add(entry.id);
     if (compatible) clean.add(entry.id);
@@ -422,12 +424,12 @@ export function projectPendingNote(note: Note, pending: readonly OfflinePendingC
       edit.command.payload.id !== note.id
     )
       continue;
-    if (edit.version === 1) {
+    if (edit.version === OFFLINE_NOTE_EDIT_VERSION) {
       const { fieldName, value } = edit.command.payload;
       local = { ...local, fields: { ...local.fields, [fieldName]: value } };
       continue;
     }
-    if (edit.version === 3) continue;
+    if (edit.version === OFFLINE_NOTE_AUTHOR_VERSION) continue;
     const { change } = edit.command.payload;
     switch (change.kind) {
       case "field":
@@ -493,7 +495,7 @@ export function projectPendingReplica(
   >();
   const undoTargets = new Set(
     pending.flatMap(({ edit }) =>
-      edit.version === 5 ? [edit.command.payload.ratingOperationId] : [],
+      edit.version === OFFLINE_REVIEW_UNDO_VERSION ? [edit.command.payload.ratingOperationId] : [],
     ),
   );
   const localEffects = new Map<string, ProjectedReviewEffect>();
@@ -511,7 +513,7 @@ export function projectPendingReplica(
     }
     const { edit, localRating } = entry;
     switch (edit.version) {
-      case 4: {
+      case OFFLINE_RATING_VERSION: {
         const { cardId, before, dayLoad } = edit.command.payload;
         const card = cards.get(cardId);
         const note = card && notes.get(card.noteId);
@@ -569,7 +571,7 @@ export function projectPendingReplica(
         localReviews.set(edit.operationId, { ...localRating, cardId, undoneAt: null });
         continue;
       }
-      case 5: {
+      case OFFLINE_REVIEW_UNDO_VERSION: {
         const { ratingOperationId, reviewId } = edit.command.payload;
         const rating = entry.requires
           .flatMap((id) => predecessors.get(id) ?? [])
@@ -592,8 +594,8 @@ export function projectPendingReplica(
         }
         continue;
       }
-      case 1:
-      case 2: {
+      case OFFLINE_NOTE_EDIT_VERSION:
+      case OFFLINE_NOTE_CHANGE_VERSION: {
         const { id } = edit.command.payload;
         const note = notes.get(id);
         if (!note) continue;
@@ -609,17 +611,17 @@ export function projectPendingReplica(
         } else notes.set(id, local);
         continue;
       }
-      case 6: {
+      case OFFLINE_TRASH_VERSION: {
         // A purged target is gone from the canonical rows: never recreate it locally.
         const rows = { notes, cards, decks };
         if (!applyOfflineTrashChange(rows, edit.command.payload.change, entry.authoredAt ?? 0))
           skipped.add(entry.id);
         continue;
       }
-      case 7:
+      case OFFLINE_DECK_CHANGE_VERSION:
         if (!projectDeckChange(decks, edit, entry.authoredAt ?? 0)) skipped.add(entry.id);
         continue;
-      case 3: {
+      case OFFLINE_NOTE_AUTHOR_VERSION: {
         const { id } = edit.command.payload;
         const note = notes.get(id);
         const {
@@ -695,13 +697,13 @@ export function projectPendingReplica(
         }
         continue;
       }
-      case 8:
+      case OFFLINE_STUDY_SETTINGS_VERSION:
         if (
           !projectStudySettingsChange(settings, edit.command.payload.change, entry.authoredAt ?? 0)
         )
           skipped.add(entry.id);
         continue;
-      case 9:
+      case OFFLINE_MEDIA_UPLOAD_VERSION:
         // The bytes stay on this device until the Instance verifies the upload. Canonical Media
         // Asset rows (and Deck media preparation) start with that receipt and pull.
         continue;
@@ -780,8 +782,9 @@ export function noteChangeDependencies(
       continue;
     }
     if (edit.command.payload.id !== noteId) continue;
-    if (edit.version === 3 || change.kind === "trash") dependencies.add(id);
-    else if (edit.version === 1) {
+    if (edit.version === OFFLINE_NOTE_AUTHOR_VERSION || change.kind === "trash")
+      dependencies.add(id);
+    else if (edit.version === OFFLINE_NOTE_EDIT_VERSION) {
       if (change.kind === "field" && edit.command.payload.fieldName === change.fieldName)
         dependencies.add(id);
     } else {

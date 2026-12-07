@@ -1,4 +1,18 @@
-import type { Card, Deck, Note, OfflineTrashChange } from "@openstudy/domain";
+import {
+  type Card,
+  type Deck,
+  type Note,
+  OFFLINE_DECK_CHANGE_VERSION,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
+  OFFLINE_NOTE_AUTHOR_VERSION,
+  OFFLINE_NOTE_CHANGE_VERSION,
+  OFFLINE_NOTE_EDIT_VERSION,
+  OFFLINE_RATING_VERSION,
+  OFFLINE_REVIEW_UNDO_VERSION,
+  OFFLINE_STUDY_SETTINGS_VERSION,
+  OFFLINE_TRASH_VERSION,
+  type OfflineTrashChange,
+} from "@openstudy/domain";
 import { studySettingsDeckIds } from "./study-settings";
 import type { OfflinePendingChange } from "./sync-ledger";
 
@@ -220,25 +234,25 @@ export function trashChangeDependencies(
   return pending
     .filter(({ edit, localRating, localUndo, localTrash }) => {
       switch (edit.version) {
-        case 1:
-        case 2:
-        case 3:
+        case OFFLINE_NOTE_EDIT_VERSION:
+        case OFFLINE_NOTE_CHANGE_VERSION:
+        case OFFLINE_NOTE_AUTHOR_VERSION:
           return notes.has(edit.command.payload.id);
-        case 4:
+        case OFFLINE_RATING_VERSION:
           return (
             cards.has(edit.command.payload.cardId) ||
             (localRating !== undefined && notes.has(localRating.noteId))
           );
-        case 5:
+        case OFFLINE_REVIEW_UNDO_VERSION:
           return localUndo !== undefined && notes.has(localUndo.noteId);
-        case 6:
+        case OFFLINE_TRASH_VERSION:
           return (
             intersects(localTrash?.deckIds, decks) ||
             intersects(localTrash?.noteIds, notes) ||
             intersects(localTrash?.cardIds, cards)
           );
         // A Deck this device created, renamed, or moved (or the parent it left or joined).
-        case 7: {
+        case OFFLINE_DECK_CHANGE_VERSION: {
           const { id, change } = edit.command.payload;
           return (
             decks.has(id) ||
@@ -249,9 +263,9 @@ export function trashChangeDependencies(
           );
         }
         // Settings written to a Deck are a change the Instance checks before Trash.
-        case 8:
+        case OFFLINE_STUDY_SETTINGS_VERSION:
           return studySettingsDeckIds(edit.command.payload.change).some((id) => decks.has(id));
-        case 9:
+        case OFFLINE_MEDIA_UPLOAD_VERSION:
           // A new Media Asset changes no Deck, Note, or Card.
           return false;
         default: {

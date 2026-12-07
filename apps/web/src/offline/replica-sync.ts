@@ -6,14 +6,23 @@ import {
   type DomainCommandReceipt,
   isSupportedPendingChange,
   type MediaAsset,
+  OFFLINE_DECK_CHANGE_VERSION,
   OFFLINE_MEDIA_UPLOAD_VERSION,
+  OFFLINE_NOTE_AUTHOR_VERSION,
+  OFFLINE_NOTE_CHANGE_VERSION,
   OFFLINE_NOTE_EDIT_HEADER,
+  OFFLINE_NOTE_EDIT_VERSION,
+  OFFLINE_RATING_VERSION,
+  OFFLINE_REVIEW_UNDO_VERSION,
+  OFFLINE_STUDY_SETTINGS_VERSION,
   OFFLINE_SYNC_USER_HEADER,
+  OFFLINE_TRASH_VERSION,
   type PendingMediaUpload,
   type SupportedPendingChange,
 } from "@openstudy/domain";
 import { withoutOfflineEditors } from "./editor-lock";
 import { readOfflineGrant } from "./identity";
+import { pendingVersionTraits } from "./pending-versions";
 import {
   commitOfflinePull,
   commitOfflineReseed,
@@ -60,46 +69,7 @@ function uploadPayload(
   const requires = dependencyReceipts(ledger, pending);
   if (!requires) return null;
   // Verified dependency receipts determine the same immutable payload for upload and recovery.
-  switch (edit.version) {
-    case 1:
-    case 5:
-    case 9:
-      return edit;
-    case 4:
-      return {
-        ...edit,
-        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
-      };
-    case 3:
-      return {
-        ...edit,
-        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
-      };
-    case 2:
-      return {
-        ...edit,
-        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
-      };
-    case 6:
-      return {
-        ...edit,
-        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
-      };
-    case 7:
-      return {
-        ...edit,
-        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
-      };
-    case 8:
-      return {
-        ...edit,
-        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
-      };
-    default: {
-      const exhaustive: never = edit;
-      return exhaustive;
-    }
-  }
+  return pendingVersionTraits(edit).withDependencies(edit, requires);
 }
 
 function post(replica: OfflineReplicaView, path: string, body: object): Promise<Response> {
@@ -229,7 +199,7 @@ async function upload(
       currentRevision?: number;
     };
     if (
-      (edit.version === 4 || edit.version === 5) &&
+      (edit.version === OFFLINE_RATING_VERSION || edit.version === OFFLINE_REVIEW_UNDO_VERSION) &&
       (code === "OFFLINE_REVIEW_CONFLICT" || code === "ENTITY_ALREADY_EXISTS") &&
       currentRevision !== undefined
     ) {
@@ -243,7 +213,7 @@ async function upload(
     }
     if (
       code === "OFFLINE_SETTINGS_CONFLICT" &&
-      edit.version === 8 &&
+      edit.version === OFFLINE_STUDY_SETTINGS_VERSION &&
       currentRevision !== undefined
     ) {
       await hold(
@@ -252,14 +222,18 @@ async function upload(
       );
       return pull(replica);
     }
-    if (code === "OFFLINE_TRASH_CONFLICT" && currentRevision !== undefined) {
+    if (
+      code === "OFFLINE_TRASH_CONFLICT" &&
+      edit.version === OFFLINE_TRASH_VERSION &&
+      currentRevision !== undefined
+    ) {
       // Kept for resolution; a purged entity stays deleted once the pull removes it.
       await hold(error ?? "The Instance could not apply this Trash change.", currentRevision);
       return pull(replica);
     }
     if (code === "OFFLINE_NOTE_CONFLICT" && currentRevision !== undefined) {
       await hold(
-        edit.version === 3
+        edit.version === OFFLINE_NOTE_AUTHOR_VERSION
           ? "The Note or its Card generation inputs changed on the Instance. The entire attempted change was kept."
           : "The Note changed on the Instance. Compare the values before resolving.",
         currentRevision,
@@ -267,14 +241,18 @@ async function upload(
       // Resolution must not offer a write against an older value than the one rejected.
       return pull(replica);
     }
-    if (edit.version === 7 && code === "OFFLINE_DECK_CONFLICT" && currentRevision !== undefined) {
+    if (
+      edit.version === OFFLINE_DECK_CHANGE_VERSION &&
+      code === "OFFLINE_DECK_CONFLICT" &&
+      currentRevision !== undefined
+    ) {
       await hold(
         `${error ?? "This Deck changed on the Instance."} The whole Deck change was kept for resolution.`,
         currentRevision,
       );
       return pull(replica);
     }
-    if (edit.version === 7 && code === "ENTITY_ALREADY_EXISTS") {
+    if (edit.version === OFFLINE_DECK_CHANGE_VERSION && code === "ENTITY_ALREADY_EXISTS") {
       await hold(
         "A Deck with this ID already exists, but the Instance could not verify this change's receipt.",
       );
@@ -283,7 +261,7 @@ async function upload(
     if (
       code === "INVARIANT_VIOLATION" &&
       currentRevision !== undefined &&
-      edit.version === 2 &&
+      edit.version === OFFLINE_NOTE_CHANGE_VERSION &&
       edit.command.payload.resolution
     ) {
       await hold(
@@ -293,7 +271,7 @@ async function upload(
       );
       return pull(replica);
     }
-    if (code === "OFFLINE_DEPENDENCY_UNVERIFIED" && edit.version === 3) {
+    if (code === "OFFLINE_DEPENDENCY_UNVERIFIED" && edit.version === OFFLINE_NOTE_AUTHOR_VERSION) {
       // Cleanup may have collected a verified upload. The pull removes it, and its saved bytes are
       // queued again ahead of this change; anything else stays held.
       if (!(await pull(replica))) return false;
@@ -325,7 +303,8 @@ async function upload(
     receipt.commandType !== payload.command.type ||
     !Number.isSafeInteger(receipt.resultingRevision) ||
     receipt.resultingRevision <= edit.baseRevision ||
-    (edit.version === 1 && receipt.resultingRevision !== edit.baseRevision + 1)
+    (edit.version === OFFLINE_NOTE_EDIT_VERSION &&
+      receipt.resultingRevision !== edit.baseRevision + 1)
   )
     return false;
   return pull(replica, receipt);

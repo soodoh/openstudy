@@ -1,13 +1,14 @@
 import type { DomainCommand, OfflineTrashChange } from "@openstudy/domain";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { type ReplicaHistoryChange, readReplicaHistory } from "../collection-sync";
-import { cards, commandReceipts, decks, notes } from "../schema";
+import { cards, decks, notes } from "../schema";
 import { deckCommandHandlers } from "./decks";
 import { noteCommands } from "./notes";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
   type CommandHandlerMap,
+  requireVerifiedDependencies,
 } from "./shared";
 import { trashCommandHandlers } from "./trash";
 
@@ -136,24 +137,7 @@ export const offlineTrashHandlers: CommandHandlerMap<"trash.offline_change"> = {
         "The offline Collection checkpoint is no longer valid.",
       );
     }
-    if (
-      dependsOn.length > 0 &&
-      connection.db
-        .select({ id: commandReceipts.operationId })
-        .from(commandReceipts)
-        .where(
-          and(
-            eq(commandReceipts.collectionId, collectionId),
-            inArray(commandReceipts.operationId, dependsOn),
-          ),
-        )
-        .all().length !== dependsOn.length
-    ) {
-      throw new CommandExecutionError(
-        "OFFLINE_DEPENDENCY_UNVERIFIED",
-        "A required Pending Change has not been verified.",
-      );
-    }
+    requireVerifiedDependencies(ctx, dependsOn);
     const { entity, trash } = changeTarget[change.kind];
     const label = entityLabel[entity];
     const target = loadTarget(ctx, entity, change.id);

@@ -3,6 +3,7 @@ import {
   type Deck,
   getDeckAncestorIds,
   normalizeDeckSegment,
+  OFFLINE_DECK_CHANGE_VERSION,
   OFFLINE_TRASH_VERSION,
   type OfflineDeckChange,
   type PendingDeckChange,
@@ -39,7 +40,7 @@ function activeDecks(snapshot: Pick<CollectionSnapshot, "decks">) {
 }
 
 function deckChangeOf(entry: OfflinePendingChange): PendingDeckChange | undefined {
-  return entry.edit.version === 7 ? entry.edit : undefined;
+  return entry.edit.version === OFFLINE_DECK_CHANGE_VERSION ? entry.edit : undefined;
 }
 
 /** Only an earlier device-local result that this change reads is a dependency. */
@@ -51,7 +52,7 @@ function deckChangeDependencies(
   const parentDeckId = change.kind === "rename" ? null : change.parentDeckId;
   return pending.flatMap((entry) => {
     // A local Trash change can make this Deck or its new parent active, or reparent it.
-    if (entry.edit.version === 6)
+    if (entry.edit.version === OFFLINE_TRASH_VERSION)
       return entry.localTrash?.deckIds.some((deckId) => deckId === id || deckId === parentDeckId)
         ? [entry.id]
         : [];

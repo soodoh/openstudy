@@ -318,7 +318,7 @@ export function planOfflineStudySettings(
     // Settings written to a Deck wait for its Trash or restore on this device.
     if (trashesOrRestoresDeck(entry) && entry.localTrash?.deckIds.some((id) => named.has(id)))
       return [entry.id];
-    if (entry.edit.version === 7) {
+    if (entry.edit.version === OFFLINE_DECK_CHANGE_VERSION) {
       const { id, change: deck } = entry.edit.command.payload;
       // A Deck created on this device, or a subtree it created, renamed, or moved into or
       // out of: the Instance must hold the same Decks before this change applies to them.

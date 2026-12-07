@@ -4,13 +4,24 @@ import {
   isSupportedPendingNoteChange,
   MAX_OFFLINE_NOTE_FIELD_LENGTH,
   type Note,
+  OFFLINE_DECK_CHANGE_VERSION,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
+  OFFLINE_NOTE_AUTHOR_VERSION,
+  OFFLINE_NOTE_CHANGE_VERSION,
+  OFFLINE_NOTE_EDIT_VERSION,
+  OFFLINE_RATING_VERSION,
+  OFFLINE_REVIEW_UNDO_VERSION,
+  OFFLINE_STUDY_SETTINGS_VERSION,
+  OFFLINE_TRASH_VERSION,
   type OfflineTrashChange,
   type SupportedPendingChange,
+  type SupportedPendingNoteChange,
 } from "@openstudy/domain";
 import { type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { DeckChangeAttempt, DeckInstanceValue, deckPathLookup } from "./deck-change-status";
 import { resolvedDeckChange } from "./deck-hierarchy";
 import { offlineDecksPath } from "./navigation";
+import { pendingVersionTraits } from "./pending-versions";
 import { type OfflineReplicaView, type OfflineResolution, resolveOfflineChange } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 import { describeStudySettingsChange, instanceStudySettings } from "./study-settings";
@@ -142,79 +153,93 @@ function AttemptedChange({
   readonly nameOf?: SettingsNameLookup;
 }) {
   if (!isSupportedPendingChange(edit)) return null;
-  if (edit.version === 8)
-    return (
-      <StudySettingsValues
-        rows={describeStudySettingsChange(edit.command.payload.change)}
-        nameOf={nameOf}
-      />
-    );
-  if (edit.version === 6) return <p>{trashAttempts[edit.command.payload.change.kind]}</p>;
-  if (edit.version === 7)
-    return <DeckChangeAttempt payload={edit.command.payload} deckPaths={deckPaths} />;
-  if (edit.version === 9) {
-    const { originalFilename, mimeType, byteSize } = edit.command.payload;
-    return (
-      <p>
-        {originalFilename} · {mimeType} · {byteSize.toLocaleString()} bytes, saved on this device
-        until the Instance verifies the upload.
-      </p>
-    );
-  }
-  if (edit.version === 5) return <p>Undo Review {edit.command.payload.reviewId}.</p>;
-  if (edit.version === 4) {
-    const { reviewedAt, studyDay } = edit.command.payload;
-    return (
-      <p>
-        Answered {new Date(reviewedAt).toLocaleString()} · Study Day {studyDay}
-      </p>
-    );
-  }
-  if (edit.version === 1)
-    return (
-      <p>
-        {edit.command.payload.fieldName}: {edit.command.payload.value}
-      </p>
-    );
-  if (edit.version === 3) {
-    const { fields, tags, noteTypeName, cards, transitions } = edit.command.payload;
-    const orphans = transitions.filter(
-      ({ trashed, trashReason }) => trashed && trashReason === "orphan",
-    ).length;
-    return (
-      <>
-        <NoteContent fields={fields} tags={tags} noteTypeName={noteTypeName} />
-        <p>
-          Planned Card changes: {cards.length} new, {orphans} Orphaned.
-        </p>
-      </>
-    );
-  }
-  const { change } = edit.command.payload;
-  switch (change.kind) {
-    case "field":
+  switch (edit.version) {
+    case OFFLINE_STUDY_SETTINGS_VERSION:
+      return (
+        <StudySettingsValues
+          rows={describeStudySettingsChange(edit.command.payload.change)}
+          nameOf={nameOf}
+        />
+      );
+    case OFFLINE_TRASH_VERSION:
+      return <p>{trashAttempts[edit.command.payload.change.kind]}</p>;
+    case OFFLINE_DECK_CHANGE_VERSION:
+      return <DeckChangeAttempt payload={edit.command.payload} deckPaths={deckPaths} />;
+    case OFFLINE_MEDIA_UPLOAD_VERSION: {
+      const { originalFilename, mimeType, byteSize } = edit.command.payload;
       return (
         <p>
-          {change.fieldName}: {change.value}
+          {originalFilename} · {mimeType} · {byteSize.toLocaleString()} bytes, saved on this device
+          until the Instance verifies the upload.
         </p>
       );
-    case "tags":
+    }
+    case OFFLINE_REVIEW_UNDO_VERSION:
+      return <p>Undo Review {edit.command.payload.reviewId}.</p>;
+    case OFFLINE_RATING_VERSION: {
+      const { reviewedAt, studyDay } = edit.command.payload;
       return (
         <p>
-          Add: {change.add.join(", ") || "None"} · Remove: {change.remove.join(", ") || "None"}
+          Answered {new Date(reviewedAt).toLocaleString()} · Study Day {studyDay}
         </p>
       );
-    case "trash":
-      return <p>Move this Note and its Cards to Trash.</p>;
+    }
+    case OFFLINE_NOTE_EDIT_VERSION:
+      return (
+        <p>
+          {edit.command.payload.fieldName}: {edit.command.payload.value}
+        </p>
+      );
+    case OFFLINE_NOTE_AUTHOR_VERSION: {
+      const { fields, tags, noteTypeName, cards, transitions } = edit.command.payload;
+      const orphans = transitions.filter(
+        ({ trashed, trashReason }) => trashed && trashReason === "orphan",
+      ).length;
+      return (
+        <>
+          <NoteContent fields={fields} tags={tags} noteTypeName={noteTypeName} />
+          <p>
+            Planned Card changes: {cards.length} new, {orphans} Orphaned.
+          </p>
+        </>
+      );
+    }
+    case OFFLINE_NOTE_CHANGE_VERSION: {
+      const { change } = edit.command.payload;
+      switch (change.kind) {
+        case "field":
+          return (
+            <p>
+              {change.fieldName}: {change.value}
+            </p>
+          );
+        case "tags":
+          return (
+            <p>
+              Add: {change.add.join(", ") || "None"} · Remove: {change.remove.join(", ") || "None"}
+            </p>
+          );
+        case "trash":
+          return <p>Move this Note and its Cards to Trash.</p>;
+        default: {
+          const exhaustive: never = change;
+          return exhaustive;
+        }
+      }
+    }
+    default: {
+      const exhaustive: never = edit;
+      return exhaustive;
+    }
   }
 }
 
 function hasProposedMerge({ edit, original }: OfflinePendingChange): boolean {
   if (
     !isSupportedPendingNoteChange(edit) ||
-    edit.version !== 2 ||
+    edit.version !== OFFLINE_NOTE_CHANGE_VERSION ||
     !isSupportedPendingNoteChange(original) ||
-    original.version !== 2
+    original.version !== OFFLINE_NOTE_CHANGE_VERSION
   )
     return false;
   const before = original.command.payload.change;
@@ -256,38 +281,57 @@ function InstanceValue({
   readonly snapshot: CollectionSnapshot;
 }) {
   const { edit } = entry;
-  if (edit.version === 8) {
-    const rows = instanceStudySettings(snapshot, edit.command.payload.change);
-    return rows ? (
-      <StudySettingsValues rows={rows} nameOf={settingsNames(snapshot)} />
-    ) : (
-      <p>This Deck or Deck Preset is no longer available.</p>
-    );
+  switch (edit.version) {
+    case OFFLINE_STUDY_SETTINGS_VERSION: {
+      const rows = instanceStudySettings(snapshot, edit.command.payload.change);
+      return rows ? (
+        <StudySettingsValues rows={rows} nameOf={settingsNames(snapshot)} />
+      ) : (
+        <p>This Deck or Deck Preset is no longer available.</p>
+      );
+    }
+    case OFFLINE_TRASH_VERSION:
+      return <TrashInstanceState change={edit.command.payload.change} snapshot={snapshot} />;
+    case OFFLINE_DECK_CHANGE_VERSION:
+      return <DeckInstanceValue payload={edit.command.payload} canonical={snapshot} />;
+    case OFFLINE_RATING_VERSION:
+      return <p>This rating was not verified. Dismiss it before starting a fresh Review.</p>;
+    case OFFLINE_REVIEW_UNDO_VERSION:
+      return (
+        <p>The Instance kept its current Scheduling State. Dismiss Undo to keep that state.</p>
+      );
+    case OFFLINE_MEDIA_UPLOAD_VERSION:
+      return <p>This file is not on the Instance.</p>;
+    case OFFLINE_NOTE_EDIT_VERSION:
+    case OFFLINE_NOTE_CHANGE_VERSION:
+    case OFFLINE_NOTE_AUTHOR_VERSION:
+      return <InstanceNoteValue edit={edit} note={note} noteTypeName={noteTypeName} />;
+    default: {
+      const exhaustive: never = edit;
+      return exhaustive;
+    }
   }
-  if (edit.version === 6) {
-    return <TrashInstanceState change={edit.command.payload.change} snapshot={snapshot} />;
-  }
-  if (edit.version === 7)
-    return <DeckInstanceValue payload={edit.command.payload} canonical={snapshot} />;
-  if (edit.version === 4) {
-    return <p>This rating was not verified. Dismiss it before starting a fresh Review.</p>;
-  }
-  if (edit.version === 5) {
-    return <p>The Instance kept its current Scheduling State. Dismiss Undo to keep that state.</p>;
-  }
-  if (edit.version === 9) {
-    return <p>This file is not on the Instance.</p>;
-  }
+}
+
+function InstanceNoteValue({
+  edit,
+  note,
+  noteTypeName,
+}: {
+  readonly edit: SupportedPendingNoteChange;
+  readonly note?: Note;
+  readonly noteTypeName?: string;
+}) {
   if (!note || note.trashedAt !== null)
     return <p>This Note was deleted or is no longer available.</p>;
   switch (edit.version) {
-    case 3:
+    case OFFLINE_NOTE_AUTHOR_VERSION:
       return <NoteContent fields={note.fields} tags={note.tags} noteTypeName={noteTypeName} />;
-    case 1:
+    case OFFLINE_NOTE_EDIT_VERSION:
       return (
         <p>{note.fields[edit.command.payload.fieldName] ?? "This field is no longer available."}</p>
       );
-    case 2: {
+    case OFFLINE_NOTE_CHANGE_VERSION: {
       const { change } = edit.command.payload;
       switch (change.kind) {
         case "field":
@@ -302,6 +346,40 @@ function InstanceValue({
         }
       }
     }
+    default: {
+      const exhaustive: never = edit;
+      return exhaustive;
+    }
+  }
+}
+
+/** Whether "Apply mine" can rewrite this rejected change against the current Instance value. */
+function canApplyMine(
+  snapshot: CollectionSnapshot,
+  edit: SupportedPendingChange,
+  note: Note | undefined,
+  fieldName: string | undefined,
+): boolean {
+  switch (edit.version) {
+    case OFFLINE_DECK_CHANGE_VERSION: {
+      const { id, change } = edit.command.payload;
+      return resolvedDeckChange(snapshot, id, change) !== null;
+    }
+    case OFFLINE_STUDY_SETTINGS_VERSION:
+      return true;
+    case OFFLINE_NOTE_CHANGE_VERSION:
+      return Boolean(
+        note &&
+          note.trashedAt === null &&
+          (fieldName === undefined || editableNoteField(snapshot, note, fieldName) !== undefined),
+      );
+    case OFFLINE_NOTE_EDIT_VERSION:
+    case OFFLINE_NOTE_AUTHOR_VERSION:
+    case OFFLINE_RATING_VERSION:
+    case OFFLINE_REVIEW_UNDO_VERSION:
+    case OFFLINE_TRASH_VERSION:
+    case OFFLINE_MEDIA_UPLOAD_VERSION:
+      return false;
     default: {
       const exhaustive: never = edit;
       return exhaustive;
@@ -324,7 +402,7 @@ function ChangeActions({
 }) {
   const field =
     isSupportedPendingNoteChange(entry.edit) &&
-    entry.edit.version === 2 &&
+    entry.edit.version === OFFLINE_NOTE_CHANGE_VERSION &&
     entry.edit.command.payload.change.kind === "field"
       ? entry.edit.command.payload.change
       : null;
@@ -338,17 +416,7 @@ function ChangeActions({
     !replica.sync.needsReseed &&
     entry.problem?.kind === "conflict" &&
     (entry.problem.revision ?? Infinity) <= replica.snapshot.cursor.revision &&
-    (edit.version === 7
-      ? resolvedDeckChange(
-          replica.snapshot,
-          edit.command.payload.id,
-          edit.command.payload.change,
-        ) !== null
-      : edit.version === 8 ||
-        (edit.version === 2 &&
-          note &&
-          note.trashedAt === null &&
-          (!field || editableNoteField(replica.snapshot, note, field.fieldName) !== undefined)));
+    canApplyMine(replica.snapshot, edit, note, field?.fieldName);
 
   async function choose(choice: OfflineResolution) {
     setBusy(true);
@@ -368,13 +436,8 @@ function ChangeActions({
           disabled={busy}
           onClick={() => void choose({ kind: "keep" })}
         >
-          {entry.edit.version === 4
-            ? "Dismiss rating"
-            : entry.edit.version === 5
-              ? "Dismiss Undo"
-              : entry.problem?.kind === "conflict"
-                ? "Keep Instance"
-                : "Discard this change"}
+          {pendingVersionTraits(entry.edit).dismissLabel ??
+            (entry.problem?.kind === "conflict" ? "Keep Instance" : "Discard this change")}
         </button>
         {canWrite ? (
           <button
@@ -511,7 +574,7 @@ export function OfflineSyncLedger({
                   ) : (
                     <p>Reconnect and sync to see the current Instance value.</p>
                   )}
-                  {entry.edit.version === 3 ? (
+                  {entry.edit.version === OFFLINE_NOTE_AUTHOR_VERSION ? (
                     <p>
                       To try again, copy your attempted values and make a new edit using the current
                       Note Type and Cards.

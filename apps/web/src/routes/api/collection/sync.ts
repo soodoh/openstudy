@@ -1,3 +1,4 @@
+import { LEGACY_COLLECTION_PULL_VERSION } from "@openstudy/domain";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   commandErrorResponse,
@@ -22,8 +23,7 @@ export const Route = createFileRoute("/api/collection/sync")({
             revision: revision && /^\d+$/.test(revision) ? Number(revision) : Number.NaN,
             syncEpoch: params.get("syncEpoch") ?? undefined,
           },
-          // Shells older than the version parameter can apply only Note, Card, and Tag rows.
-          version && /^\d+$/.test(version) ? Number(version) : 1,
+          version && /^\d+$/.test(version) ? Number(version) : LEGACY_COLLECTION_PULL_VERSION,
         );
         return result.ok
           ? jsonNoStore(result.data, 200)

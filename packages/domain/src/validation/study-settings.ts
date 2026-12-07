@@ -5,7 +5,7 @@ import type {
 } from "../offline-study-settings";
 import { validateCollectionPreferences, validateDeckPresetConfig } from "./collection-presets";
 import { validateDeckOverrides } from "./decks";
-import { type CommandValidatorMap, isValidEntityId } from "./primitives";
+import { type CommandValidatorMap, isUniqueIdList, isValidEntityId } from "./primitives";
 
 const MAX_OFFLINE_SETTINGS_DECKS = 10_000;
 const MAX_OFFLINE_SETTINGS_DEPENDENCIES = 50;
@@ -22,15 +22,6 @@ function hasKeys<K extends string>(
     isRecord(value) &&
     Object.keys(value).length === keys.length &&
     keys.every((key) => Object.hasOwn(value, key))
-  );
-}
-
-function isUniqueIdList(value: unknown, max: number): value is readonly string[] {
-  return (
-    Array.isArray(value) &&
-    value.length <= max &&
-    value.every(isValidEntityId) &&
-    new Set(value).size === value.length
   );
 }
 

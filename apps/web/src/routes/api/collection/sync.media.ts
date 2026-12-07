@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   commandErrorResponse,
   jsonNoStore,
+  readMediaUploadForm,
   requireAuthenticatedApiRequest,
   verifyOfflineSyncUser,
 } from "../../../server/route-helpers";
@@ -15,26 +16,19 @@ export const Route = createFileRoute("/api/collection/sync/media")({
         if (!gate.ok) return gate.response;
         const mismatch = verifyOfflineSyncUser(request, gate.session.user.id);
         if (mismatch) return mismatch;
-        if (!request.headers.get("content-type")?.toLowerCase().includes("multipart/form-data")) {
-          return jsonNoStore({ error: "Offline Media Asset uploads must use multipart." }, 415);
-        }
+        const upload = await readMediaUploadForm(request);
+        if (!upload.ok) return upload.response;
         let change: unknown;
-        let file: FormDataEntryValue | null;
         try {
-          const form = await request.formData();
-          const raw = form.get("change");
+          const raw = upload.form.get("change");
           change = typeof raw === "string" ? JSON.parse(raw) : null;
-          file = form.get("file");
         } catch {
           return jsonNoStore({ error: "Invalid offline Media Asset upload." }, 400);
-        }
-        if (!(file instanceof File)) {
-          return jsonNoStore({ error: 'A "file" upload field is required.' }, 400);
         }
         const result = await gate.runtime.uploadOfflineMediaAsset(
           gate.session.user.id,
           change,
-          file.stream(),
+          upload.file.stream(),
         );
         return result.ok
           ? jsonNoStore({ receipt: result.receipt, mediaAsset: result.data.mediaAsset }, 200)

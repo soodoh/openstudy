@@ -9,6 +9,7 @@ import {
   type PendingMediaUpload,
 } from "@openstudy/domain";
 import { createOperationId } from "../lib/operation-id";
+import { pendingCheckpoint } from "./pending-versions";
 import type { OfflinePendingChange, OfflineSyncLedger } from "./sync-ledger";
 
 /** A file attached in the offline Note Editor, kept in memory until its Note is saved. */
@@ -93,7 +94,6 @@ export function planMediaUploads(
       return assetId ? [[assetId, entry.id] as const] : [];
     }),
   );
-  const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
   const requires: string[] = [];
   const uploads: { entry: QueuedMediaUpload; blob: Blob }[] = [];
   for (const assetId of extractMediaAssetIdsFromNote(type, payload.fields)) {
@@ -108,14 +108,12 @@ export function planMediaUploads(
       if (previouslyReferenced.has(assetId)) continue;
       return null;
     }
-    const operationId = createOperationId();
-    if (!operationId || !syncEpoch) return null;
+    const checkpoint = pendingCheckpoint(snapshot.cursor);
+    if (!checkpoint) return null;
+    const { operationId } = checkpoint;
     const edit: PendingMediaUpload = {
       version: OFFLINE_MEDIA_UPLOAD_VERSION,
-      operationId,
-      collectionId,
-      baseRevision,
-      syncEpoch,
+      ...checkpoint,
       command: {
         type: "media_asset.create",
         payload: {
@@ -172,20 +170,17 @@ export function requeueCollectedUploads(
   newOperationId: () => string | undefined,
 ): OfflineSyncLedger {
   const canonical = new Set(snapshot.mediaAssets.map(({ id }) => id));
-  const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
   let pending = ledger.pending;
   for (const { id, mediaUpload } of ledger.verified) {
-    if (!mediaUpload || canonical.has(mediaUpload.id) || !syncEpoch) continue;
+    if (!mediaUpload || canonical.has(mediaUpload.id)) continue;
     const first = pending.findIndex(({ requires }) => requires.includes(id));
     if (first < 0) continue;
-    const operationId = newOperationId();
-    if (!operationId) continue;
+    const checkpoint = pendingCheckpoint(snapshot.cursor, newOperationId());
+    if (!checkpoint) continue;
+    const { operationId } = checkpoint;
     const edit: PendingMediaUpload = {
       version: OFFLINE_MEDIA_UPLOAD_VERSION,
-      operationId,
-      collectionId,
-      baseRevision,
-      syncEpoch,
+      ...checkpoint,
       command: { type: "media_asset.create", payload: mediaUpload },
     };
     if (!isSupportedPendingChange(edit)) continue;

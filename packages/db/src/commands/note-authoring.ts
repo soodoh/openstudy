@@ -16,13 +16,14 @@ import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
 import { getNoteTypeById } from "../collection-queries";
 import { type ReplicaHistoryChange, readReplicaHistory } from "../collection-sync";
 import { parseJsonSafe } from "../row-mappers";
-import { cards, commandReceipts, mediaAssets, notes } from "../schema";
+import { cards, mediaAssets, notes } from "../schema";
 import { applyPlannedNoteTypeConversion } from "./note-type-conversion";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
   type CommandHandlerMap,
   loadActiveDeckSet,
+  requireVerifiedDependencies,
 } from "./shared";
 
 function generationConflict(): never {
@@ -211,25 +212,8 @@ export function applyOfflineNoteAuthoring(
       "STALE_BASE_REVISION",
       "The offline Collection checkpoint is no longer valid.",
     );
+  requireVerifiedDependencies(ctx, dependsOn);
   const dependencies = new Set(dependsOn);
-  if (
-    dependencies.size &&
-    connection.db
-      .select({ id: commandReceipts.operationId })
-      .from(commandReceipts)
-      .where(
-        and(
-          eq(commandReceipts.collectionId, collectionId),
-          inArray(commandReceipts.operationId, dependsOn),
-        ),
-      )
-      .all().length !== dependencies.size
-  ) {
-    throw new CommandExecutionError(
-      "OFFLINE_DEPENDENCY_UNVERIFIED",
-      "A required Pending Change has not been verified.",
-    );
-  }
   if (
     history.changes.some(
       (change) =>

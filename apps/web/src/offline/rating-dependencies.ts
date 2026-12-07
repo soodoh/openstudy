@@ -3,6 +3,15 @@ import {
   type CollectionSnapshot,
   canonicalizeTagKey,
   type Deck,
+  OFFLINE_DECK_CHANGE_VERSION,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
+  OFFLINE_NOTE_AUTHOR_VERSION,
+  OFFLINE_NOTE_CHANGE_VERSION,
+  OFFLINE_NOTE_EDIT_VERSION,
+  OFFLINE_RATING_VERSION,
+  OFFLINE_REVIEW_UNDO_VERSION,
+  OFFLINE_STUDY_SETTINGS_VERSION,
+  OFFLINE_TRASH_VERSION,
 } from "@openstudy/domain";
 import {
   LEECH_TAG,
@@ -30,9 +39,9 @@ function leechMembershipAfter(
 ): boolean {
   const edit = entry.original ?? entry.edit;
   switch (edit.version) {
-    case 1:
+    case OFFLINE_NOTE_EDIT_VERSION:
       return before;
-    case 2: {
+    case OFFLINE_NOTE_CHANGE_VERSION: {
       const { id, change } = edit.command.payload;
       if (id !== noteId) return before;
       switch (change.kind) {
@@ -47,7 +56,7 @@ function leechMembershipAfter(
         }
       }
     }
-    case 3: {
+    case OFFLINE_NOTE_AUTHOR_VERSION: {
       const { id, tags, intent } = edit.command.payload;
       if (id !== noteId) return before;
       switch (intent.kind) {
@@ -62,14 +71,14 @@ function leechMembershipAfter(
         }
       }
     }
-    case 4:
+    case OFFLINE_RATING_VERSION:
       return before || (entry.localRating?.noteId === noteId && entry.localRating.addedLeechTag);
-    case 5:
+    case OFFLINE_REVIEW_UNDO_VERSION:
       return before && !(entry.localUndo?.noteId === noteId && entry.localUndo.addedLeechTag);
-    case 8:
-    case 6:
-    case 7:
-    case 9:
+    case OFFLINE_STUDY_SETTINGS_VERSION:
+    case OFFLINE_TRASH_VERSION:
+    case OFFLINE_DECK_CHANGE_VERSION:
+    case OFFLINE_MEDIA_UPLOAD_VERSION:
       return before;
     default: {
       const exhaustive: never = edit;
@@ -125,11 +134,11 @@ export function ratingDependencies(
     .filter(({ id, edit, localRating, localUndo, localTrash }) => {
       if (changesLeech.has(id)) return true;
       switch (edit.version) {
-        case 1:
-        case 2:
-        case 9:
+        case OFFLINE_NOTE_EDIT_VERSION:
+        case OFFLINE_NOTE_CHANGE_VERSION:
+        case OFFLINE_MEDIA_UPLOAD_VERSION:
           return false;
-        case 3:
+        case OFFLINE_NOTE_AUTHOR_VERSION:
           return (
             visible.has(id) &&
             edit.command.payload.id === card.noteId &&
@@ -140,7 +149,7 @@ export function ratingDependencies(
                 return previous && eligible(previous) !== buried.has(transition.id);
               }))
           );
-        case 4: {
+        case OFFLINE_RATING_VERSION: {
           if (edit.command.payload.cardId === card.id) return true;
           if (!localRating || localRating.noteId !== card.noteId || !visible.has(id)) return false;
           if (
@@ -171,20 +180,20 @@ export function ratingDependencies(
             );
           });
         }
-        case 5:
+        case OFFLINE_REVIEW_UNDO_VERSION:
           return (
             localUndo?.noteId === card.noteId &&
             localUndo.cardIds.some((id) => id === card.id || siblingsById.has(id))
           );
-        case 8:
+        case OFFLINE_STUDY_SETTINGS_VERSION:
           return visible.has(id) && rules.has(id);
         // The rated Card or a Sibling could only be studied because of this Trash change.
-        case 6:
+        case OFFLINE_TRASH_VERSION:
           return Boolean(
             localTrash?.noteIds.includes(card.noteId) ||
               localTrash?.cardIds.some((id) => id === card.id || siblingsById.has(id)),
           );
-        case 7:
+        case OFFLINE_DECK_CHANGE_VERSION:
           return placesRuleDecks.has(id);
         default: {
           const exhaustive: never = edit;

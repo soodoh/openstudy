@@ -140,6 +140,42 @@ export function verifyOfflineSyncUser(request: Request, activeUserId: string): R
     : jsonNoStore({ error: "Offline sync does not match the active User." }, 412);
 }
 
+/** Reads a Media Asset upload body: multipart/form-data with a `file` field. */
+export async function readMediaUploadForm(
+  request: Request,
+): Promise<
+  | { readonly ok: true; readonly form: FormData; readonly file: File }
+  | { readonly ok: false; readonly response: Response }
+> {
+  const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
+  if (!contentType.includes("multipart/form-data")) {
+    return {
+      ok: false,
+      response: jsonNoStore(
+        { error: "Media Asset uploads must use multipart/form-data with a file field." },
+        415,
+      ),
+    };
+  }
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return {
+      ok: false,
+      response: jsonNoStore({ error: "Invalid multipart/form-data upload payload." }, 400),
+    };
+  }
+  const file = form.get("file");
+  if (!(file instanceof File)) {
+    return {
+      ok: false,
+      response: jsonNoStore({ error: 'A "file" upload field is required.' }, 400),
+    };
+  }
+  return { ok: true, form, file };
+}
+
 export async function requireAdminApiRequest(
   request: Request,
   options?: { readonly verifyOrigin?: boolean },

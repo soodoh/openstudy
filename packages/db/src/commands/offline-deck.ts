@@ -1,8 +1,12 @@
 import { wouldCreateDeckCycle } from "@openstudy/domain";
-import { and, eq, inArray } from "drizzle-orm";
-import { commandReceipts, deckPresets, decks } from "../schema";
+import { and, eq } from "drizzle-orm";
+import { deckPresets, decks } from "../schema";
 import { deckCommandHandlers } from "./decks";
-import { CommandExecutionError, type CommandHandlerMap } from "./shared";
+import {
+  CommandExecutionError,
+  type CommandHandlerMap,
+  requireVerifiedDependencies,
+} from "./shared";
 
 function conflict(message: string): never {
   throw new CommandExecutionError("OFFLINE_DECK_CONFLICT", message);
@@ -22,24 +26,7 @@ export const offlineDeckHandlers: CommandHandlerMap<"deck.offline_change"> = {
         "The offline Collection checkpoint is no longer valid.",
       );
     }
-    if (
-      dependsOn.length &&
-      connection.db
-        .select({ id: commandReceipts.operationId })
-        .from(commandReceipts)
-        .where(
-          and(
-            eq(commandReceipts.collectionId, collectionId),
-            inArray(commandReceipts.operationId, [...dependsOn]),
-          ),
-        )
-        .all().length !== dependsOn.length
-    ) {
-      throw new CommandExecutionError(
-        "OFFLINE_DEPENDENCY_UNVERIFIED",
-        "A required Pending Change has not been verified.",
-      );
-    }
+    requireVerifiedDependencies(ctx, dependsOn);
     const rows = connection.db
       .select({
         id: decks.id,

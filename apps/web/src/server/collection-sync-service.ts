@@ -8,6 +8,7 @@ import {
   type CollectionPull,
   isSupportedPendingChange,
   isValidEntityId,
+  LEGACY_COLLECTION_PULL_VERSION,
   OFFLINE_MEDIA_UPLOAD_VERSION,
   offlineCommandEnvelope,
 } from "@openstudy/domain";
@@ -25,8 +26,8 @@ export function getUserCollectionChanges(
   database: OpenStudyDatabase,
   userId: string,
   cursor: CollectionCursor,
-  /** Pull format the browser can apply; absent for shells older than version 2. */
-  version?: number,
+  /** Pull format the browser can apply; absent for shells older than the `version` parameter. */
+  version: number = LEGACY_COLLECTION_PULL_VERSION,
 ): CollectionQueryResult<CollectionPull> {
   if (
     !isValidEntityId(cursor.collectionId) ||

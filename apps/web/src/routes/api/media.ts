@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   commandErrorResponse,
   jsonNoStore,
+  readMediaUploadForm,
   requireAuthenticatedApiRequest,
 } from "../../server/route-helpers";
 
@@ -30,25 +31,11 @@ export const Route = createFileRoute("/api/media")({
           return gate.response;
         }
 
-        const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
-        if (!contentType.includes("multipart/form-data")) {
-          return jsonNoStore(
-            { error: "Media Asset uploads must use multipart/form-data with a file field." },
-            415,
-          );
+        const upload = await readMediaUploadForm(request);
+        if (!upload.ok) {
+          return upload.response;
         }
-
-        let formData: FormData;
-        try {
-          formData = await request.formData();
-        } catch {
-          return jsonNoStore({ error: "Invalid multipart/form-data upload payload." }, 400);
-        }
-
-        const fileEntry = formData.get("file");
-        if (!(fileEntry instanceof File)) {
-          return jsonNoStore({ error: 'A "file" upload field is required.' }, 400);
-        }
+        const { form: formData, file: fileEntry } = upload;
 
         const filenameOverride = formData.get("filename");
         const originalFilename =

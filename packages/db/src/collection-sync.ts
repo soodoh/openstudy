@@ -2,6 +2,7 @@ import {
   COLLECTION_PULL_VERSION,
   type CollectionCursor,
   type CollectionPull,
+  LEGACY_COLLECTION_PULL_VERSION,
   type ReplicaRows,
 } from "@openstudy/domain";
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
@@ -220,7 +221,7 @@ export function pullCollectionChanges(
   connection: OpenStudyDatabase,
   userId: string,
   from: CollectionCursor,
-  version = 1,
+  version: number = LEGACY_COLLECTION_PULL_VERSION,
 ): CollectionPull | null {
   const { db, sqlite } = connection;
   const { collectionId, revision } = from;
