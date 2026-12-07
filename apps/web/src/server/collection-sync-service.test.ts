@@ -233,6 +233,53 @@ test("orders a queued Undo after its exact Review and retries both without dupli
   });
 });
 
+test("snapshots, pulls, and recovery carry today's Review baseline at their checkpoint, counting a replayed rating once", async () => {
+  const { db, noteId } = await setup();
+  const before = data(getUserCollectionSnapshot(db, "learner", origin));
+  const card = before.cards.find((row) => row.noteId === noteId);
+  if (!card) throw new Error("No Card");
+  const reviewedAt = Date.now();
+  const today = getStudyDay(reviewedAt, before.collection);
+  const zero = { learn: 0, review: 0, relearn: 0, cram: 0 };
+  expect(before.todayStats).toMatchObject({
+    currentStudyDay: today,
+    collection: { countsByKind: zero, durationMs: 0, newCardsCount: 0 },
+    byHomeDeck: {},
+    newCardReviewCounts: {},
+  });
+
+  // The first upload commits but its response is lost; the retry replays the same receipt.
+  const rating = offlineRating(before, card.id, 4, reviewedAt);
+  expect(applyUserOfflineChange(db, "learner", rating, reviewedAt + 1)).toMatchObject({ ok: true });
+  expect(applyUserOfflineChange(db, "learner", rating, reviewedAt + 2)).toMatchObject({
+    ok: true,
+    receipt: { replayed: true },
+  });
+  const counted = {
+    currentStudyDay: today,
+    collection: {
+      countsByKind: { ...zero, learn: 1 },
+      durationMs: 900,
+      againCount: 0,
+      scheduledCount: 1,
+      scheduledPassCount: 1,
+      newCardsCount: 1,
+    },
+    byHomeDeck: { [card.deckId]: { countsByKind: { ...zero, learn: 1 }, newCardsCount: 1 } },
+    newCardReviewCounts: { [card.id]: 1 },
+  };
+  expect(data(getUserCollectionChanges(db, "learner", before.cursor, 2))).toMatchObject({
+    kind: "changes",
+    todayStats: counted,
+  });
+  const recovered = data(
+    reseedUserCollection(db, "learner", origin, { ...before.cursor, pending: [rating] }),
+  );
+  expect(recovered.verified).toMatchObject([{ operationId: rating.operationId }]);
+  expect(recovered.snapshot.todayStats).toMatchObject(counted);
+  expect(data(getUserCollectionSnapshot(db, "learner", origin)).todayStats).toMatchObject(counted);
+});
+
 test.each([false, true])(
   "Undo a suspension and leech Tag without undoing newer Tag work (leech touched: %s)",
   async (retagged) => {
