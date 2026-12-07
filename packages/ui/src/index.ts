@@ -302,8 +302,10 @@ export {
   CARD_SANDBOX_POLICY,
   type CardSandboxFrameMessage,
   type CardSandboxHostMessage,
+  type CardSandboxMediaBlobs,
   type CardSandboxShortcutMessage,
   type CardSandboxThemeTokens,
+  MISSING_MEDIA_PLACEHOLDER_HTML,
   OPENSTUDY_CARD_THEME_TOKENS,
   validateExternalHref,
 } from "./lib/card-sandbox";

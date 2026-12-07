@@ -5,7 +5,7 @@ interface StatsScopeControlsProps {
   readonly scope: StatsScope;
   readonly decks: readonly { readonly id: string; readonly path: string }[];
   readonly onScopeChange: (scope: StatsScope) => void;
-  /** Search scope needs Review history from the Instance; offline it is unavailable. */
+  /** The offline shell has no Collection search engine for Stats. */
   readonly searchAvailable?: boolean;
 }
 

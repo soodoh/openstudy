@@ -329,9 +329,11 @@ function readOfflineLocation(focus: boolean) {
   const focusFragment =
     fragment === "unsaved-note-change" ||
     (path === "/app/sync" && fragment.startsWith(deckMediaSectionPrefix));
+  const search = new URLSearchParams(window.location.search);
   return {
     path,
-    studyDeckId: new URLSearchParams(window.location.search).get("deckId"),
+    studyDeckId: search.get("deckId"),
+    includeSuspended: search.get("includeSuspended") === "true",
     focusTarget: focus ? (focusFragment ? fragment : "offline-page-title") : null,
   };
 }
@@ -422,6 +424,13 @@ function OfflineRoutes({
     setNavigation(readOfflineLocation(true));
   }
 
+  function navigateWithinShell(href: string) {
+    const forced = session === "expired" || requestsOfflineShell(new URL(location.href));
+    const next = new URL(forced ? offlineShellPath(href) : href, location.origin);
+    if (next.href !== location.href) window.history.pushState(null, "", next);
+    setNavigation(readOfflineLocation(false));
+  }
+
   async function removeCollection() {
     setRemoveError(null);
     try {
@@ -503,16 +512,11 @@ function OfflineRoutes({
           <OfflineHeading title="Stats" />
           <OfflineStats
             replica={replica}
-            deckId={studyDeckId}
+            snapshot={snapshot}
+            deckId={studyDeckId ?? undefined}
+            includeSuspended={navigation.includeSuspended}
             deckPaths={browser.deckPaths}
-            onScopeChange={(scopeDeckId) => {
-              const href = scopeDeckId
-                ? `/app/stats?deckId=${encodeURIComponent(scopeDeckId)}`
-                : "/app/stats";
-              const forced = requestsOfflineShell(new URL(location.href));
-              window.history.pushState(null, "", forced ? offlineShellPath(href) : href);
-              setNavigation(readOfflineLocation(false));
-            }}
+            onNavigate={navigateWithinShell}
           />
         </>
       ) : path === "/app/sync" ? (

@@ -51,9 +51,9 @@ test("shows Today Summary offline without double-counting queued, undone, or rep
   await rateOffline(page, origin, queuedDeck.deckId, /^Easy/);
   await page.getByRole("link", { name: "Stats", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Stats", exact: true })).toBeVisible();
-  await expect(
-    page.getByText("Review history charts and Search stats", { exact: false }),
-  ).toBeVisible();
+  const historyStats = page.getByRole("region", { name: "Review history stats" });
+  await expect(historyStats).toContainText("available online only");
+  await expect(historyStats).not.toContainText("Today Summary");
   await expect(page.getByLabel("Stats scope").locator("option", { hasText: "Search" })).toHaveCount(
     0,
   );
