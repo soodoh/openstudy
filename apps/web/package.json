@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     "./test-helpers/oidc-stub": "./src/server/oidc-test-stub.ts",
+    "./test-helpers/openapi-contract": "./src/server/public-api/openapi-contract.ts",
     "./test-helpers/tls": "./src/server/test-tls.ts"
   },
   "scripts": {
@@ -35,11 +36,14 @@
   },
   "devDependencies": {
     "@openstudy/config": "workspace:*",
+    "@seriousme/openapi-schema-validator": "2.12.0",
     "@tailwindcss/vite": "4.3.5",
     "@types/bun": "1.4.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
     "mathjax": "3.2.2",
     "nitro": "3.0.261103-rc",
     "tailwindcss": "4.3.5",

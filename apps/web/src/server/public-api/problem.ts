@@ -1,18 +1,72 @@
 import type { ApiScope } from "@openstudy/domain";
+import type { OpenApiSchema } from "./openapi-types";
+
+export interface PublicApiProblemDefinition {
+  readonly status: number;
+  readonly title: string;
+  /** Documents the code in OpenAPI: when it happens and what a client should do. */
+  readonly description: string;
+  /** Extension members this code always or sometimes adds, as JSON Schema. */
+  readonly members?: {
+    readonly properties: Readonly<Record<string, OpenApiSchema>>;
+    readonly required: readonly string[];
+  };
+}
 
 /**
  * Stable machine-readable problem codes for `/api/v1` (RFC 9457). Each code has one
  * HTTP status and title; clients branch on `code`, never on `title` or `detail`.
- * Endpoint tickets add their codes here so the OpenAPI document can list them all.
+ * Endpoint tickets add their codes here; the OpenAPI document publishes one schema per
+ * code (`<PascalCode>Problem`) from this table.
  */
 export const PUBLIC_API_PROBLEMS = {
-  unauthorized: { status: 401, title: "Unauthorized" },
-  insufficient_scope: { status: 403, title: "Insufficient scope" },
-  not_found: { status: 404, title: "Not found" },
-  method_not_allowed: { status: 405, title: "Method not allowed" },
-  internal_error: { status: 500, title: "Internal error" },
-  service_unavailable: { status: 503, title: "Service unavailable" },
-} as const satisfies Record<string, { readonly status: number; readonly title: string }>;
+  unauthorized: {
+    status: 401,
+    title: "Unauthorized",
+    description:
+      "The Authorization: Bearer personal access token is missing, malformed, unknown, expired, or revoked, or its User is disabled. The body is identical in every case.",
+  },
+  insufficient_scope: {
+    status: 403,
+    title: "Insufficient scope",
+    description:
+      "The personal access token is valid but lacks a scope this request needs. Checked before the target is looked up, so it never reveals whether the target exists.",
+    members: {
+      properties: {
+        requiredScopes: {
+          type: "array",
+          description: "The missing scopes.",
+          items: { $ref: "#/components/schemas/ApiScope" },
+          minItems: 1,
+        },
+      },
+      required: ["requiredScopes"],
+    },
+  },
+  not_found: {
+    status: 404,
+    title: "Not found",
+    description:
+      "No such route, or the target does not exist in the caller's Collection. A missing ID, an ID in another Collection, a trashed resource, and an ID that is not exposed (such as a Filtered Deck) share one identical body.",
+  },
+  method_not_allowed: {
+    status: 405,
+    title: "Method not allowed",
+    description:
+      "The path exists but does not support this method. The Allow header lists the supported methods.",
+  },
+  internal_error: {
+    status: 500,
+    title: "Internal error",
+    description:
+      "An unexpected failure. The body is generic and never includes database errors or credentials.",
+  },
+  service_unavailable: {
+    status: 503,
+    title: "Service unavailable",
+    description: "The Instance is starting up or shutting down. Retry later.",
+  },
+} as const satisfies Record<string, PublicApiProblemDefinition>;
 
 export type PublicApiProblemCode = keyof typeof PUBLIC_API_PROBLEMS;
 
@@ -50,22 +104,34 @@ export class PublicApiProblem extends Error {
   }
 }
 
-export function problemResponse(problem: PublicApiProblem): Response {
+/** The RFC 9457 body for a problem; also the OpenAPI example for it. */
+export function problemBody(problem: PublicApiProblem): Record<string, unknown> {
   const { status, title } = PUBLIC_API_PROBLEMS[problem.code];
+  return {
+    ...problem.extensions,
+    type: problemTypeUri(problem.code),
+    title,
+    status,
+    detail: problem.detail,
+    code: problem.code,
+  };
+}
+
+export function problemResponse(problem: PublicApiProblem): Response {
   const headers = new Headers(problem.headers);
   headers.set("content-type", PROBLEM_CONTENT_TYPE);
   headers.set("cache-control", "no-store");
-  return new Response(
-    JSON.stringify({
-      ...problem.extensions,
-      type: problemTypeUri(problem.code),
-      title,
-      status,
-      detail: problem.detail,
-      code: problem.code,
-    }),
-    { status, headers },
-  );
+  return new Response(JSON.stringify(problemBody(problem)), {
+    status: PUBLIC_API_PROBLEMS[problem.code].status,
+    headers,
+  });
+}
+
+/** The generic `500` for any failure that is not a `PublicApiProblem`. */
+export function internalErrorProblem(): PublicApiProblem {
+  return new PublicApiProblem("internal_error", {
+    detail: "The request could not be completed. Try again later.",
+  });
 }
 
 /** Answers `/api/v1` before bootstrap finishes or after shutdown. */
