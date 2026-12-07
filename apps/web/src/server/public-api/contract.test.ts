@@ -168,6 +168,41 @@ describe("the OpenAPI document", () => {
     expect(document.paths["/openapi.json"]?.get?.security).toEqual([]);
   });
 
+  test("every authenticated operation documents the 429 rate_limited problem with Retry-After", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const rateLimited = document.components.responses.RateLimited;
+    expect(rateLimited?.headers?.["Retry-After"]).toEqual({
+      $ref: "#/components/headers/Retry-After",
+    });
+    const example = Object.values(
+      rateLimited?.content?.["application/problem+json"]?.examples ?? {},
+    )[0]?.value as { code?: string } | undefined;
+    expect(example?.code).toBe("rate_limited");
+    expect(document.components.schemas.RateLimitedProblem).toBeDefined();
+    const description = (document.components.schemas.RateLimitedProblem as { description?: string })
+      .description;
+    expect(description).toContain("OPENSTUDY_API_RATE_LIMIT_PER_MIN");
+    expect(description).toContain("OPENSTUDY_API_UPLOAD_RATE_LIMIT_PER_MIN");
+
+    const operations = Object.entries(document.paths).flatMap(([path, item]) =>
+      Object.entries(item ?? {}).map(([method, operation]) => ({ path, method, operation })),
+    );
+    expect(operations.length).toBe(PUBLIC_API_OPERATIONS.length + 1);
+    for (const { path, method, operation } of operations) {
+      const documented = operation?.responses["429"];
+      if (path === "/openapi.json") {
+        expect(documented).toBeUndefined();
+      } else {
+        expect({ path, method, documented }).toEqual({
+          path,
+          method,
+          documented: { $ref: "#/components/responses/RateLimited" },
+        });
+      }
+    }
+  });
+
   test("GET /decks/{id} documents its scope and 200, 401, 403, and 404 with examples", async () => {
     const harness = await harnesses.start();
     const document = await servedDocument(harness);
@@ -334,6 +369,50 @@ describe("recorded /api/v1 exchanges against the contract", () => {
         )
         .join("\n"),
     ).toContain("text/html");
+  });
+
+  test("a 429 must carry Retry-After and the rate_limited code", async () => {
+    const harness = await harnesses.start();
+    const contract = createOpenApiContract(await servedDocument(harness));
+    const rateLimited = {
+      type: "urn:openstudy:problem:rate_limited",
+      title: "Too many requests",
+      status: 429,
+      detail: "Too many requests for this User in the last minute. Retry after 12 seconds.",
+      code: "rate_limited",
+    };
+
+    expect(
+      contract.checkExchange(
+        exchange({
+          status: 429,
+          headers: new Headers({ ...PROBLEM_HEADERS, "retry-after": "12" }),
+          body: JSON.stringify(rateLimited),
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      contract
+        .checkExchange(
+          exchange({
+            status: 429,
+            headers: new Headers(PROBLEM_HEADERS),
+            body: JSON.stringify(rateLimited),
+          }),
+        )
+        .join("\n"),
+    ).toContain("Retry-After");
+    expect(
+      contract
+        .checkExchange(
+          exchange({
+            status: 429,
+            headers: new Headers({ ...PROBLEM_HEADERS, "retry-after": "0" }),
+            body: JSON.stringify(rateLimited),
+          }),
+        )
+        .join("\n"),
+    ).toContain("Retry-After");
   });
 
   test("a problem whose code does not match its documented status fails", async () => {
