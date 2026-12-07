@@ -75,6 +75,11 @@ function uploadPayload(
         ...edit,
         command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
       };
+    case 6:
+      return {
+        ...edit,
+        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
+      };
     case 8:
       return {
         ...edit,
@@ -176,6 +181,11 @@ async function upload(
         `${error ?? "These settings changed on the Instance."} Your attempted settings were kept.`,
         currentRevision,
       );
+      return pull(replica);
+    }
+    if (code === "OFFLINE_TRASH_CONFLICT" && currentRevision !== undefined) {
+      // Kept for resolution; a purged entity stays deleted once the pull removes it.
+      await hold(error ?? "The Instance could not apply this Trash change.", currentRevision);
       return pull(replica);
     }
     if (code === "OFFLINE_NOTE_CONFLICT" && currentRevision !== undefined) {

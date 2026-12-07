@@ -1,4 +1,8 @@
-import type { OfflineNoteAuthoring, OfflineNoteChange } from "./collection-sync";
+import type {
+  OfflineNoteAuthoring,
+  OfflineNoteChange,
+  OfflineTrashChange,
+} from "./collection-sync";
 import type {
   AttemptGradingResult,
   BuiltInNoteTypeKind,
@@ -326,6 +330,13 @@ export type DomainCommand =
       };
     }
   | {
+      readonly type: "trash.offline_change";
+      readonly payload: {
+        readonly change: OfflineTrashChange;
+        readonly dependsOn: readonly string[];
+      };
+    }
+  | {
       readonly type: "trash.purge_items";
       readonly payload: {
         readonly noteIds?: readonly string[];
@@ -535,6 +546,7 @@ export type DomainCommandErrorCode =
   | "OFFLINE_NOTE_CONFLICT"
   | "OFFLINE_REVIEW_CONFLICT"
   | "OFFLINE_SETTINGS_CONFLICT"
+  | "OFFLINE_TRASH_CONFLICT"
   | "OFFLINE_DEPENDENCY_UNVERIFIED"
   | "IDEMPOTENCY_CONFLICT"
   | "ENTITY_NOT_FOUND"

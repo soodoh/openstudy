@@ -98,7 +98,8 @@ export function validateDomainCommandEnvelope(
   if (
     (cmd.type === "note.edit_field" ||
       cmd.type === "note.offline_change" ||
-      cmd.type === "study_settings.offline_change") &&
+      cmd.type === "study_settings.offline_change" ||
+      cmd.type === "trash.offline_change") &&
     (typeof envelope.baseRevision !== "number" || !Number.isSafeInteger(envelope.baseRevision))
   ) {
     issues.push({

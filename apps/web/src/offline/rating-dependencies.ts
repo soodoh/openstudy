@@ -66,6 +66,7 @@ function leechMembershipAfter(
     case 5:
       return before && !(entry.localUndo?.noteId === noteId && entry.localUndo.addedLeechTag);
     case 8:
+    case 6:
       return before;
     default: {
       const exhaustive: never = edit;
@@ -113,7 +114,7 @@ export function ratingDependencies(
     );
   }
   return ledger.pending
-    .filter(({ id, edit, localRating, localUndo }) => {
+    .filter(({ id, edit, localRating, localUndo, localTrash }) => {
       if (changesLeech.has(id)) return true;
       switch (edit.version) {
         case 1:
@@ -168,6 +169,12 @@ export function ratingDependencies(
           );
         case 8:
           return visible.has(id) && rules.has(id);
+        // The rated Card or a Sibling could only be studied because of this Trash change.
+        case 6:
+          return Boolean(
+            localTrash?.noteIds.includes(card.noteId) ||
+              localTrash?.cardIds.some((id) => id === card.id || siblingsById.has(id)),
+          );
         default: {
           const exhaustive: never = edit;
           return exhaustive;
