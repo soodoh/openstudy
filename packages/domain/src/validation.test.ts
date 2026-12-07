@@ -347,6 +347,25 @@ describe("@openstudy/domain validators", () => {
     ).toBe(false);
   });
 
+  test("every offline-only command requires the checkpoint revision it was saved against", () => {
+    const deckChange = {
+      type: "deck.offline_change",
+      payload: {
+        id: "deck-1",
+        change: { kind: "rename", before: "Old", name: "New" },
+        dependsOn: [],
+      },
+    } as const;
+    const envelope = { schemaVersion: 1, operationId: "op-1", collectionId: "col-1" } as const;
+    expect(validateDomainCommandEnvelope({ ...envelope, command: deckChange })).toMatchObject({
+      ok: false,
+      issues: [{ path: "baseRevision" }],
+    });
+    expect(
+      validateDomainCommandEnvelope({ ...envelope, baseRevision: 3, command: deckChange }).ok,
+    ).toBe(true);
+  });
+
   test("validates Collection-scoped DomainCommandEnvelope", () => {
     expect(DOMAIN_COMMAND_SCHEMA_VERSION).toBe(1);
 

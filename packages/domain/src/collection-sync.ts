@@ -194,6 +194,27 @@ export type SupportedPendingChange =
   | PendingStudySettingsChange
   | PendingMediaUpload;
 
+/** Whether the Instance needs the checkpoint revision a device saved an offline command against. */
+const offlineCommandRequiresBaseRevision = {
+  "note.edit_field": true,
+  "note.offline_change": true,
+  "note.offline_author": true,
+  "review.offline_rate": true,
+  "review.offline_undo": true,
+  "trash.offline_change": true,
+  "deck.offline_change": true,
+  "study_settings.offline_change": true,
+  // Online uploads use the same command without one.
+  "media_asset.create": false,
+} as const satisfies Record<SupportedPendingChange["command"]["type"], boolean>;
+
+export function requiresOfflineBaseRevision(type: DomainCommand["type"]): boolean {
+  return (
+    Object.hasOwn(offlineCommandRequiresBaseRevision, type) &&
+    offlineCommandRequiresBaseRevision[type as keyof typeof offlineCommandRequiresBaseRevision]
+  );
+}
+
 const offlineEditableFields = {
   rich_text: true,
   plain_text: true,
