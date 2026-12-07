@@ -132,11 +132,20 @@ test("undoes a queued Review offline across reload and syncs after a lost rating
   await page.getByRole("link", { name: "Study Deck offline" }).click();
   const study = page.getByRole("region", { name: "Offline Deck study" });
   await expect(study.getByText("3 New · 0 Learning · 0 Due")).toBeVisible();
+  const frame = page.frameLocator("iframe");
+  // New Cards come in creation order: the Basic Card, then the first Cloze sibling, whose
+  // rating buries the other sibling for today.
+  await expect(frame.getByText("Cold-open Note")).toBeVisible();
   await page.getByRole("button", { name: "Show Answer" }).click();
   await page.getByRole("button", { name: /^Easy/ }).click();
+  await expect(page.getByRole("link", { name: "Sync Hub, 1 Pending Change" })).toBeVisible();
   await expect(study.getByText("2 New · 0 Learning · 0 Due")).toBeVisible();
+  await expect(frame.getByText("Second sister")).toBeVisible();
   await page.getByRole("button", { name: "Show Answer" }).click();
+  await expect(frame.getByText("First sister")).toBeVisible();
   await page.getByRole("button", { name: /^Easy/ }).click();
+  await expect(page.getByRole("link", { name: "Sync Hub, 2 Pending Changes" })).toBeVisible();
+  await expect(study.getByRole("alert")).toHaveCount(0);
   await expect(study.getByText("All caught up")).toBeVisible();
   await page.getByRole("button", { name: "Undo last Review" }).click();
   await expect(study.getByText("2 New · 0 Learning · 0 Due")).toBeVisible();

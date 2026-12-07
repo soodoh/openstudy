@@ -72,7 +72,10 @@ test("an offline Deck delete survives reload, restores from Trash, and syncs onc
   await deckItem.getByRole("button", { name: "Restore" }).click();
   await expect(page.getByTestId("trash-status")).toContainText("Restored 1 item from Trash");
   await page.reload();
-  await expect(page.getByTestId("trash-empty-state")).toContainText("Trash is empty");
+  // Other tests in this worker share the Collection and may leave their own items in Trash.
+  await expect(page.getByRole("region", { name: "Trash" })).toBeVisible();
+  await expect(deckItem).toHaveCount(0);
+  await expect(page.getByTestId(`trash-item-note-${noteId}`)).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Sync Hub, 2 Pending Changes" })).toBeVisible();
   await page.goto(`${origin}/app/browser`);
   await expect(offlineNoteById(page, noteId).locator(`[data-card-id="${cardId}"]`)).toHaveCount(1);

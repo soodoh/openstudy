@@ -558,6 +558,10 @@ test("edit versus delete preserves both attempts without offering to restore a d
       .filter({ hasText: "Instance work before deletion" });
     await expect(offlineDelete.getByRole("button", { name: "Apply mine" })).toBeVisible();
     await offlineDelete.getByRole("button", { name: "Keep Instance" }).press("Enter");
+    // A saved resolution moves focus to the ledger heading. Wait for it before the next key
+    // press, or the heading can take focus between Playwright focusing the button and Enter.
+    await expect(offlineDelete).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Sync ledger" })).toBeFocused();
     await offlineEdit.getByRole("button", { name: "Keep Instance" }).press("Enter");
     await expect(conflicts).toContainText("No conflicts");
     expect(
