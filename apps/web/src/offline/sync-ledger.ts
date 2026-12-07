@@ -367,8 +367,13 @@ export function projectPendingReplica(
   const pending = projectableChanges(ledger);
   const skipped = new Set<string>();
   if (!pending.length) return { snapshot, skipped };
+  // Working copies of the row kinds an overlay case may change; the projected snapshot
+  // is rebuilt from them.
   const notes = new Map(snapshot.notes.map((note) => [note.id, note]));
   const cards = new Map(snapshot.cards.map((card) => [card.id, card]));
+  const decks = new Map(snapshot.decks.map((deck) => [deck.id, deck]));
+  const deckPresets = new Map(snapshot.deckPresets.map((preset) => [preset.id, preset]));
+  const mediaAssets = new Map(snapshot.mediaAssets.map((asset) => [asset.id, asset]));
   const types = new Map(snapshot.noteTypes.map((type) => [type.id, type]));
   let position = snapshot.cards.reduce(
     (next, card) => Math.max(next, card.scheduling.newPosition + 1),
@@ -587,7 +592,15 @@ export function projectPendingReplica(
     studyUsage = { studyDay, byCardId: Object.fromEntries(usage) };
   }
   return {
-    snapshot: { ...snapshot, notes: [...notes.values()], cards: [...cards.values()], studyUsage },
+    snapshot: {
+      ...snapshot,
+      notes: [...notes.values()],
+      cards: [...cards.values()],
+      decks: [...decks.values()],
+      deckPresets: [...deckPresets.values()],
+      mediaAssets: [...mediaAssets.values()],
+      studyUsage,
+    },
     skipped,
   };
 }
