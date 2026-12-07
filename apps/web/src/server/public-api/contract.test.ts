@@ -238,6 +238,44 @@ describe("the OpenAPI document", () => {
     expect(exampleCodes("413")).toEqual(["payload_too_large"]);
     expect(document.components.schemas.ValidationFailedProblem).toBeDefined();
   });
+
+  test("PATCH /notes/{id} documents If-Match, its body, and the orphaning 409", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const patchNote = document.paths["/notes/{id}"]?.patch;
+    const response = (status: string) => {
+      const documented = patchNote?.responses[status];
+      return documented && !("$ref" in documented) ? documented : undefined;
+    };
+    const problemSchema = (status: string) =>
+      response(status)?.content?.["application/problem+json"]?.schema;
+
+    expect(patchNote?.operationId).toBe("patchNote");
+    expect(patchNote?.security).toEqual([{ personalAccessToken: ["notes:write"] }]);
+    expect(patchNote?.parameters).toContainEqual(
+      expect.objectContaining({ name: "If-Match", in: "header", required: true }),
+    );
+    expect(patchNote?.requestBody?.content["application/json"]?.schema).toEqual({
+      $ref: "#/components/schemas/NotePatch",
+    });
+    expect(document.components.schemas.NotePatch).toMatchObject({
+      additionalProperties: false,
+      properties: { fields: expect.any(Object), tags: expect.any(Object) },
+    });
+    expect(Object.keys(response("200")?.headers ?? {})).toContain("ETag");
+    expect(problemSchema("409")).toEqual({
+      $ref: "#/components/schemas/OrphanConfirmationRequiredProblem",
+    });
+    expect(problemSchema("428")).toEqual({
+      $ref: "#/components/schemas/PreconditionRequiredProblem",
+    });
+    expect(problemSchema("412")).toEqual({
+      $ref: "#/components/schemas/PreconditionFailedProblem",
+    });
+    expect(problemSchema("422")).toEqual({
+      $ref: "#/components/schemas/ValidationFailedProblem",
+    });
+  });
 });
 
 describe("recorded /api/v1 exchanges against the contract", () => {
@@ -606,6 +644,47 @@ describe("the Media Asset contract", () => {
       contract.checkExchange(content({ ...CONTENT_HEADERS, "x-content-type-options": "" })).join(),
     ).toContain("X-Content-Type-Options");
   });
+
+  test("DELETE /media/{id} documents media:delete, If-Match, a bodiless 204, and its 404, 409, 412, and 428", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const contract = createOpenApiContract(document);
+    const remove = document.paths["/media/{id}"]?.delete;
+    const response = (status: string) => {
+      const documented = remove?.responses[status];
+      return documented && !("$ref" in documented) ? documented : undefined;
+    };
+    const exampleCodes = (status: string) =>
+      Object.values(response(status)?.content?.["application/problem+json"]?.examples ?? {}).map(
+        (example) => (example.value as { code: string }).code,
+      );
+    const deleted = (headers: Record<string, string>, body: string) =>
+      contract.checkExchange(
+        exchange({
+          method: "DELETE",
+          path: "/media/media-diagram",
+          status: 204,
+          headers: new Headers(headers),
+          body,
+        }),
+      );
+
+    expect(remove?.operationId).toBe("deleteMediaAsset");
+    expect(remove?.["x-required-scopes"]).toEqual(["media:delete"]);
+    expect(remove?.parameters).toContainEqual(
+      expect.objectContaining({ name: "If-Match", in: "header", required: true }),
+    );
+    expect(response("204")?.content).toBeUndefined();
+    expect(exampleCodes("404")).toEqual(["not_found"]);
+    expect(exampleCodes("409")).toEqual(["media_referenced"]);
+    expect(exampleCodes("412")).toEqual(["precondition_failed"]);
+    expect(exampleCodes("428")).toEqual(["precondition_required"]);
+    expect(document.components.schemas.MediaReferencedProblem).toBeDefined();
+    expect(deleted({ "cache-control": "no-store" }, "")).toEqual([]);
+    expect(
+      deleted({ "cache-control": "no-store", "content-type": "application/json" }, "{}").join(),
+    ).toContain("documents no body");
+  });
 });
 
 describe("the read-only Note Type and Deck Preset contract", () => {
@@ -718,6 +797,52 @@ describe("the Card contract", () => {
     expect(
       contract.checkExchange(card({ ...CARD_BODY, filteredDeckId: "filtered-1" })).join("\n"),
     ).toContain("filteredDeckId");
+  });
+
+  test("PATCH and DELETE /cards/{id} document separate scopes, If-Match, the homeDeckId-only body, and their problems", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const patchCard = document.paths["/cards/{id}"]?.patch;
+    const trashCard = document.paths["/cards/{id}"]?.delete;
+    const response = (operation: typeof patchCard, status: string) => {
+      const documented = operation?.responses[status];
+      return documented && !("$ref" in documented) ? documented : undefined;
+    };
+    const problemCodes = (operation: typeof patchCard, status: string) =>
+      Object.values(
+        response(operation, status)?.content?.["application/problem+json"]?.examples ?? {},
+      ).map((example) => (example.value as { code: string }).code);
+
+    expect(patchCard?.operationId).toBe("patchCard");
+    expect(trashCard?.operationId).toBe("trashCard");
+    expect(patchCard?.security).toEqual([{ personalAccessToken: ["cards:write"] }]);
+    expect(trashCard?.security).toEqual([{ personalAccessToken: ["cards:delete"] }]);
+    for (const operation of [patchCard, trashCard]) {
+      expect(operation?.parameters).toContainEqual(
+        expect.objectContaining({ name: "If-Match", in: "header", required: true }),
+      );
+      expect(problemCodes(operation, "428")).toEqual(["precondition_required"]);
+      expect(problemCodes(operation, "412")).toEqual(["precondition_failed"]);
+      expect(problemCodes(operation, "404")).toEqual(["not_found"]);
+    }
+    expect(patchCard?.requestBody?.content["application/json"]?.schema).toEqual({
+      $ref: "#/components/schemas/CardPatch",
+    });
+    expect(document.components.schemas.CardPatch).toMatchObject({
+      additionalProperties: false,
+      required: ["homeDeckId"],
+    });
+    expect(
+      Object.keys((document.components.schemas.CardPatch as { properties: object }).properties),
+    ).toEqual(["homeDeckId"]);
+    expect(response(patchCard, "200")?.content?.["application/json"]?.schema).toEqual({
+      $ref: "#/components/schemas/Card",
+    });
+    expect(Object.keys(response(patchCard, "200")?.headers ?? {})).toContain("ETag");
+    expect(problemCodes(patchCard, "422")).toContain("validation_failed");
+    expect(problemCodes(patchCard, "413")).toEqual(["payload_too_large"]);
+    expect(trashCard?.requestBody).toBeUndefined();
+    expect(response(trashCard, "204")?.content).toBeUndefined();
   });
 });
 
