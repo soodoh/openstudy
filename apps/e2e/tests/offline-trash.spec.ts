@@ -54,7 +54,7 @@ test("an offline Deck delete survives reload, restores from Trash, and syncs onc
   await page.getByRole("button", { name: `Move ${title} to Trash offline` }).click();
   await expect(page.getByRole("link", { name: title, exact: true })).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Decks" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: title, exact: true })).toHaveCount(0);
 
   await page

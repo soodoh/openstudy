@@ -1,4 +1,5 @@
 import type {
+  OfflineDeckChange,
   OfflineNoteAuthoring,
   OfflineNoteChange,
   OfflineTrashChange,
@@ -116,6 +117,15 @@ export type DomainCommand =
       readonly payload: {
         readonly id: string;
         readonly parentDeckId: string | null;
+      };
+    }
+  | {
+      /** Private offline sync only: one Deck hierarchy change with explicit preconditions. */
+      readonly type: "deck.offline_change";
+      readonly payload: {
+        readonly id: string;
+        readonly change: OfflineDeckChange;
+        readonly dependsOn: readonly string[];
       };
     }
   | {
@@ -541,6 +551,7 @@ export type DomainCommandErrorCode =
   | "OFFLINE_NOTE_CONFLICT"
   | "OFFLINE_REVIEW_CONFLICT"
   | "OFFLINE_TRASH_CONFLICT"
+  | "OFFLINE_DECK_CONFLICT"
   | "OFFLINE_DEPENDENCY_UNVERIFIED"
   | "IDEMPOTENCY_CONFLICT"
   | "ENTITY_NOT_FOUND"

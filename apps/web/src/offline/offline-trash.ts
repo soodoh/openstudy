@@ -236,6 +236,17 @@ export function trashChangeDependencies(
             intersects(localTrash?.noteIds, notes) ||
             intersects(localTrash?.cardIds, cards)
           );
+        // A Deck this device created, renamed, or moved (or the parent it left or joined).
+        case 7: {
+          const { id, change } = edit.command.payload;
+          return (
+            decks.has(id) ||
+            (change.kind !== "rename" &&
+              change.parentDeckId !== null &&
+              decks.has(change.parentDeckId)) ||
+            (change.kind === "move" && change.before !== null && decks.has(change.before))
+          );
+        }
         default: {
           const exhaustive: never = edit;
           return exhaustive;

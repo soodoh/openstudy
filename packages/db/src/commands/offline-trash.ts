@@ -37,6 +37,7 @@ const offlineCommandTypes = new Set<DomainCommand["type"]>([
   "review.offline_rate",
   "review.offline_undo",
   "trash.offline_change",
+  "deck.offline_change",
 ]);
 
 function conflict(message: string): never {

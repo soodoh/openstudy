@@ -10,6 +10,7 @@ const genericCommandAccess: Readonly<Record<string, boolean | undefined>> = {
   "deck.create": true,
   "deck.rename": true,
   "deck.move": true,
+  "deck.offline_change": false,
   "deck.update": true,
   "deck.apply_preset_to_subdecks": true,
   "deck.unbury": true,

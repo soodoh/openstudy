@@ -5,7 +5,7 @@ import {
   type DomainCommandEnvelope,
   type DomainCommandReceipt,
 } from "./commands";
-import { canonicalizeTagKey, normalizeTag } from "./hierarchy";
+import { canonicalizeTagKey, normalizeDeckSegment, normalizeTag } from "./hierarchy";
 import type {
   Card,
   CardTrashReason,
@@ -33,6 +33,7 @@ export const OFFLINE_NOTE_AUTHOR_VERSION = 3;
 export const OFFLINE_RATING_VERSION = 4;
 export const OFFLINE_REVIEW_UNDO_VERSION = 5;
 export const OFFLINE_TRASH_VERSION = 6;
+export const OFFLINE_DECK_CHANGE_VERSION = 7;
 
 export interface AuthoredCard {
   readonly id: string;
@@ -89,6 +90,26 @@ export type OfflineTrashChange =
 
 type OfflineNoteCommand = Extract<DomainCommand, { type: "note.offline_change" }>;
 
+/**
+ * One Deck hierarchy change. Rename and move carry the value the device saw so the
+ * Instance can surface a concurrent change instead of overwriting it.
+ */
+export type OfflineDeckChange =
+  | {
+      readonly kind: "create";
+      readonly parentDeckId: string | null;
+      readonly name: string;
+      readonly presetId: string;
+    }
+  | { readonly kind: "rename"; readonly before: string; readonly name: string }
+  | {
+      readonly kind: "move";
+      readonly before: string | null;
+      readonly parentDeckId: string | null;
+    };
+
+type OfflineDeckCommand = Extract<DomainCommand, { type: "deck.offline_change" }>;
+
 interface PendingChangeCheckpoint {
   readonly operationId: string;
   readonly collectionId: string;
@@ -132,11 +153,17 @@ export interface PendingTrashChange extends PendingChangeCheckpoint {
   readonly command: Extract<DomainCommand, { type: "trash.offline_change" }>;
 }
 
+export interface PendingDeckChange extends PendingChangeCheckpoint {
+  readonly version: typeof OFFLINE_DECK_CHANGE_VERSION;
+  readonly command: OfflineDeckCommand;
+}
+
 export type SupportedPendingChange =
   | SupportedPendingNoteChange
   | PendingRating
   | PendingReviewUndo
-  | PendingTrashChange;
+  | PendingTrashChange
+  | PendingDeckChange;
 
 const offlineEditableFields = {
   rich_text: true,
@@ -276,6 +303,46 @@ export function isValidOfflineTrashPayload(
   );
 }
 
+function isDeckName(value: unknown): value is string {
+  return typeof value === "string" && normalizeDeckSegment(value) === value;
+}
+
+function isParentDeckId(value: unknown): value is string | null {
+  return value === null || isValidEntityId(value);
+}
+
+export function isValidOfflineDeckChangePayload(
+  value: unknown,
+): value is OfflineDeckCommand["payload"] {
+  if (
+    !hasKeys(value, ["id", "change", "dependsOn"]) ||
+    !isValidEntityId(value.id) ||
+    !Array.isArray(value.dependsOn) ||
+    value.dependsOn.length > MAX_PENDING_CHANGES ||
+    !value.dependsOn.every(isValidEntityId) ||
+    new Set(value.dependsOn).size !== value.dependsOn.length
+  )
+    return false;
+  const { id, change } = value;
+  if (hasKeys(change, ["kind", "parentDeckId", "name", "presetId"]) && change.kind === "create")
+    return (
+      isParentDeckId(change.parentDeckId) &&
+      change.parentDeckId !== id &&
+      isDeckName(change.name) &&
+      isValidEntityId(change.presetId)
+    );
+  if (hasKeys(change, ["kind", "before", "name"]) && change.kind === "rename")
+    return isDeckName(change.before) && isDeckName(change.name) && change.before !== change.name;
+  return (
+    hasKeys(change, ["kind", "before", "parentDeckId"]) &&
+    change.kind === "move" &&
+    isParentDeckId(change.before) &&
+    isParentDeckId(change.parentDeckId) &&
+    change.parentDeckId !== id &&
+    change.before !== change.parentDeckId
+  );
+}
+
 function isAuthoredCard(card: Record<keyof AuthoredCard, unknown>): boolean {
   return (
     isValidEntityId(card.id) &&
@@ -352,10 +419,8 @@ export function isValidOfflineNoteAuthoring(value: unknown): value is OfflineNot
     ((hasKeys(intent, ["kind", "deckId"]) &&
       isValidEntityId(intent.deckId) &&
       (intent.kind === "update" ||
-        (intent.kind === "create" &&
-          cards.length > 0 &&
-          !transitions.length &&
-          !dependsOn.length))) ||
+        // A new Note can depend on a Deck created on the same device.
+        (intent.kind === "create" && cards.length > 0 && !transitions.length))) ||
       (hasKeys(intent, ["kind", "sourceNoteTypeId", "fieldMapping", "templateMapping"]) &&
         intent.kind === "convert" &&
         isValidEntityId(intent.sourceNoteTypeId) &&
@@ -432,6 +497,18 @@ export function isSupportedPendingChange(value: unknown): value is SupportedPend
       hasKeys(value.command, ["type", "payload"]) &&
       value.command.type === "trash.offline_change" &&
       isValidOfflineTrashPayload(value.command.payload) &&
+      !value.command.payload.dependsOn.includes(value.operationId as string)
+    );
+  }
+  if (
+    hasKeys(value, [...checkpointKeys, "version", "command"]) &&
+    value.version === OFFLINE_DECK_CHANGE_VERSION
+  ) {
+    return (
+      isValidChangeCheckpoint(value) &&
+      hasKeys(value.command, ["type", "payload"]) &&
+      value.command.type === "deck.offline_change" &&
+      isValidOfflineDeckChangePayload(value.command.payload) &&
       !value.command.payload.dependsOn.includes(value.operationId as string)
     );
   }

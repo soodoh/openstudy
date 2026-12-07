@@ -12,6 +12,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { createOfflineBrowser } from "./browse";
+import { OfflineDeckHierarchyEditor } from "./deck-hierarchy-editor";
 import {
   deckMediaBadge,
   deckMediaCount,
@@ -543,6 +544,13 @@ function OfflineRoutes({
                 : undefined
             }
           />
+          {replica.writesAllowed ? (
+            <OfflineDeckHierarchyEditor
+              replica={replica}
+              snapshot={snapshot}
+              deckPaths={browser.deckPaths}
+            />
+          ) : null}
         </>
       ) : path === "/app/trash" ? (
         <OfflineTrash replica={replica} snapshot={snapshot} />
