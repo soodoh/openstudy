@@ -76,21 +76,27 @@ export const PUBLIC_API_PROBLEMS = {
     status: 422,
     title: "Validation failed",
     description:
-      "The request is well-formed HTTP but its content is invalid: a malformed or unknown field, an invalid value, or a reference (such as a parent Deck or Deck Preset) that does not resolve to a usable resource in the caller's Collection. A reference to a resource in another Collection is reported exactly like a missing one. Nothing was changed.",
+      "A query parameter, header, or request body member is invalid. `errors` names each one; fix them and retry. Never discloses anything about other Collections.",
     members: {
       properties: {
         errors: {
           type: "array",
-          description:
-            "One entry per invalid input. `pointer` is a JSON Pointer into the request body; `header` names an invalid request header.",
           minItems: 1,
           items: {
             type: "object",
+            additionalProperties: false,
             required: ["detail"],
             properties: {
-              detail: { type: "string" },
-              pointer: { type: "string" },
-              header: { type: "string" },
+              detail: { type: "string", description: "What is wrong with this input." },
+              parameter: {
+                type: "string",
+                description: "The query parameter or header name, when the input is one.",
+              },
+              pointer: {
+                type: "string",
+                description:
+                  "An RFC 6901 JSON Pointer into the request body, when the input is a body member.",
+              },
             },
           },
         },
@@ -224,21 +230,18 @@ export function notFoundProblem(): PublicApiProblem {
 /** One invalid input in a `validation_failed` problem. */
 export interface PublicApiValidationError {
   readonly detail: string;
-  /** JSON Pointer into the request body, e.g. `/parentDeckId` (`""` for the whole body). */
+  /** A query parameter or header name. */
+  readonly parameter?: string;
+  /** An RFC 6901 JSON Pointer into the request body. */
   readonly pointer?: string;
-  /** The invalid request header, e.g. `Idempotency-Key`. */
-  readonly header?: string;
 }
 
-/** A `422` listing each invalid input. Never name or describe a resource in another Collection. */
-export function validationProblem(
-  errors: readonly [PublicApiValidationError, ...PublicApiValidationError[]],
+/** The `422` for invalid query parameters, headers, or body members. */
+export function validationFailedProblem(
+  errors: readonly PublicApiValidationError[],
 ): PublicApiProblem {
   return new PublicApiProblem("validation_failed", {
-    detail:
-      errors.length === 1
-        ? errors[0].detail
-        : `The request has ${errors.length} invalid inputs; see errors.`,
+    detail: "The request has invalid input; see errors.",
     extensions: { errors },
   });
 }

@@ -1,4 +1,4 @@
-import { PublicApiProblem, validationProblem } from "./problem";
+import { PublicApiProblem, validationFailedProblem } from "./problem";
 
 /** The `413` for a request body over the configured cap. */
 export function payloadTooLargeProblem(maxBytes: number): PublicApiProblem {
@@ -43,7 +43,9 @@ export async function readJsonObjectBody(
     parsed = undefined;
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw validationProblem([{ pointer: "", detail: "The request body must be a JSON object." }]);
+    throw validationFailedProblem([
+      { pointer: "", detail: "The request body must be a JSON object." },
+    ]);
   }
   return parsed as Record<string, unknown>;
 }

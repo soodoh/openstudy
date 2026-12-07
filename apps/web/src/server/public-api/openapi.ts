@@ -336,7 +336,9 @@ const API_DESCRIPTION = `The OpenStudy public REST/JSON API for one User's Colle
 
 **Errors.** Every error is RFC 9457 \`application/problem+json\` with a stable \`code\`. Route resolution happens before authentication: an unknown path is \`404 not_found\` and an unsupported method on a known path is \`405 method_not_allowed\` with \`Allow\`. Scope checks (\`403\`) happen before the target is looked up. While the Instance is starting or stopping, any path may return \`503 service_unavailable\`.
 
-**Caching.** Every response is \`Cache-Control: no-store\`.`;
+**Caching.** Every response is \`Cache-Control: no-store\`.
+
+**Pagination.** List operations return \`{ items, nextCursor }\`, oldest first by \`createdAt\` and then \`id\`. \`limit\` is 1–100 (default 50). Pass \`nextCursor\` back as \`cursor\` until it is null. Cursors are opaque and work only with the same list, filters, and Collection that issued them; anything else is \`422 validation_failed\`. Paging is not a snapshot: an item created or removed while paging may or may not appear, but every item present throughout appears exactly once. Unknown or repeated query parameters are \`422 validation_failed\`. A filter naming an ID that is not in the Collection matches nothing (an empty page), never \`404\`.`;
 
 function securitySchemeDescription(): string {
   return [

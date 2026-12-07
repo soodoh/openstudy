@@ -403,7 +403,7 @@ describe("POST /api/v1/decks", () => {
       expect(response.status).toBe(422);
       expect(await response.json()).toMatchObject({
         code: "validation_failed",
-        errors: [{ header: "Idempotency-Key" }],
+        errors: [{ parameter: "Idempotency-Key" }],
       });
       expect(deckNames(harness, alice)).not.toContain("Cells");
     });

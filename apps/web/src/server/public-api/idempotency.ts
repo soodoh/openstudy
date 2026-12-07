@@ -9,7 +9,7 @@ import {
 } from "@openstudy/db";
 import type { OpenApiParameter } from "./openapi-types";
 import type { PublicApiContext } from "./operation";
-import { PublicApiProblem, validationProblem } from "./problem";
+import { PublicApiProblem, validationFailedProblem } from "./problem";
 
 export const IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
 /** Set to `true` on a response that replays a recorded outcome. */
@@ -53,9 +53,9 @@ export function idempotencyKeyInProgressProblem(): PublicApiProblem {
 }
 
 export function invalidIdempotencyKeyProblem(): PublicApiProblem {
-  return validationProblem([
+  return validationFailedProblem([
     {
-      header: IDEMPOTENCY_KEY_HEADER,
+      parameter: IDEMPOTENCY_KEY_HEADER,
       detail: "Idempotency-Key must be 1 to 255 visible ASCII characters.",
     },
   ]);
