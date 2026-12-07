@@ -6,19 +6,26 @@ import {
 } from "./playwright";
 
 describe("shared Playwright config helpers", () => {
-  test("creates a Chromium story gallery config pointing baseURL at the gallery page", () => {
+  test("creates a story gallery config with Chromium for every story and Firefox/WebKit for @cross-browser stories", () => {
     const config = createStoryGalleryPlaywrightConfig({
       port: 4173,
       webServerCommand: "bunx --bun vite --port 4173 --strictPort",
     });
 
     expect(config.testDir).toBe("./tests");
-    expect(config.projects).toHaveLength(1);
-    expect(config.projects?.[0]?.name).toBe("components");
-    expect(config.projects?.[0]?.use?.baseURL).toBe(
-      "http://127.0.0.1:4173/playwright/gallery/index.html",
-    );
-    expect(config.projects?.[0]?.use?.serviceWorkers).toBe("block");
+    expect(config.projects?.map(({ name, use }) => [name, use?.defaultBrowserType])).toEqual([
+      ["components", "chromium"],
+      ["components-firefox", "firefox"],
+      ["components-webkit", "webkit"],
+    ]);
+    expect(config.projects?.[0]?.grep).toBeUndefined();
+    for (const project of config.projects ?? []) {
+      expect(project.use?.baseURL).toBe("http://127.0.0.1:4173/playwright/gallery/index.html");
+      expect(project.use?.serviceWorkers).toBe("block");
+    }
+    const crossBrowserGrep = config.projects?.[1]?.grep as RegExp;
+    expect(crossBrowserGrep.test("renders offline media @cross-browser")).toBe(true);
+    expect(crossBrowserGrep.test("renders offline media")).toBe(false);
     expect(config.webServer).toMatchObject({
       command: "bunx --bun vite --port 4173 --strictPort",
       url: "http://127.0.0.1:4173/playwright/gallery/index.html",
