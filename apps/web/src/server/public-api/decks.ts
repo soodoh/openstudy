@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import type { OpenStudyDatabase } from "@openstudy/db";
 import { type DomainCommand, normalizeDeckSegment } from "@openstudy/domain";
+import { createCollectionDeck } from "../collection-service";
 import { executePublicApiCommand, type PublicApiCommandFailure } from "./commands";
 import {
   conditionalWriteProblems,
@@ -7,6 +9,7 @@ import {
   requireIfMatch,
   runConditionalWrite,
 } from "./conditional-write";
+import { idempotencyKeyParameter, idempotencyProblems, withIdempotencyKey } from "./idempotency";
 import {
   documentJson,
   documentProblems,
@@ -271,6 +274,30 @@ export const deckSchemas: PublicApiSchemaGroup = {
       },
     },
   },
+  DeckCreate: {
+    type: "object",
+    description:
+      "A new regular Deck. References resolve within the caller's Collection. Other fields (such as `id` or `isDefault`) are rejected.",
+    additionalProperties: false,
+    required: ["name"],
+    properties: {
+      name: {
+        type: "string",
+        description:
+          'The Deck\'s own name. Surrounding whitespace is trimmed; it must not be empty or contain "::" or control characters. Names need not be unique.',
+      },
+      parentDeckId: {
+        type: ["string", "null"],
+        description:
+          "The parent Deck's ID, or null or omitted for a top-level Deck. It must be an active regular Deck (not trashed and not a Filtered Deck).",
+      },
+      deckPresetId: {
+        type: ["string", "null"],
+        description:
+          "The Deck Preset to use. When null or omitted, a subdeck uses its parent's Deck Preset and a top-level Deck uses the Collection's default Deck Preset.",
+      },
+    },
+  },
 };
 
 /** `GET /decks` filters: direct children of one Deck, only top-level Decks, or all. */
@@ -372,6 +399,95 @@ const listDecksOperation: PublicApiOperation = {
 
 const deckIdParameter = idPathParameter("id", "The Deck ID.");
 
+interface CreateDeckInput {
+  readonly name: string;
+  readonly parentDeckId: string | null;
+  readonly deckPresetId: string | null;
+}
+
+const CREATE_DECK_FIELDS = ["name", "parentDeckId", "deckPresetId"] as const;
+
+function optionalId(
+  body: Readonly<Record<string, unknown>>,
+  field: string,
+  errors: PublicApiValidationError[],
+): string | null {
+  const value = body[field];
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string" && value.length > 0) return value;
+  errors.push({
+    pointer: memberPointer(field),
+    detail: `${field} must be a non-empty string or null.`,
+  });
+  return null;
+}
+
+function parseCreateDeckBody(body: Readonly<Record<string, unknown>>): CreateDeckInput {
+  const errors = unacceptedMemberErrors(body, CREATE_DECK_FIELDS, DECK_READ_ONLY_FIELDS);
+  const { name } = body;
+  if (typeof name !== "string" || normalizeDeckSegment(name) === null) {
+    errors.push({ pointer: memberPointer("name"), detail: NAME_RULE });
+  }
+  const parentDeckId = optionalId(body, "parentDeckId", errors);
+  const deckPresetId = optionalId(body, "deckPresetId", errors);
+  if (errors.length > 0) throw validationFailedProblem(errors);
+  return { name: name as string, parentDeckId, deckPresetId };
+}
+
+function referenceErrors(
+  database: OpenStudyDatabase,
+  collectionId: string,
+  input: CreateDeckInput,
+): PublicApiValidationError[] {
+  const errors: PublicApiValidationError[] = [];
+  if (input.parentDeckId && !readDeckProjection(database, collectionId, input.parentDeckId)) {
+    errors.push({ pointer: memberPointer("parentDeckId"), detail: MISSING_PARENT });
+  }
+  if (input.deckPresetId && !deckPresetExists(database, collectionId, input.deckPresetId)) {
+    errors.push({ pointer: memberPointer("deckPresetId"), detail: MISSING_PRESET });
+  }
+  return errors;
+}
+
+/**
+ * Creates the Deck through the same service as the web app, after resolving its
+ * references inside the same transaction so a foreign, missing, trashed, or Filtered
+ * reference is a `422` that never reveals which. Returns the created projection.
+ */
+function createDeck(
+  context: PublicApiContext,
+  input: CreateDeckInput,
+  ids: { readonly deckId: string; readonly operationId: string },
+): DeckProjection {
+  const { database, collectionId, principal } = context;
+  return database.sqlite
+    .transaction(() => {
+      const errors = referenceErrors(database, collectionId, input);
+      if (errors.length > 0) throw validationFailedProblem(errors);
+      const result = createCollectionDeck(database, principal.userId, {
+        id: ids.deckId,
+        operationId: ids.operationId,
+        name: input.name,
+        parentDeckId: input.parentDeckId,
+        ...(input.deckPresetId ? { presetId: input.deckPresetId } : {}),
+      });
+      if (!result.ok) {
+        if (result.code === "INVALID_COMMAND") {
+          throw validationFailedProblem([{ pointer: memberPointer("name"), detail: NAME_RULE }]);
+        }
+        throw new Error(`Deck create failed: ${result.code ?? result.status}`);
+      }
+      const created = readDeckProjection(database, collectionId, result.data.deckId);
+      if (!created) throw new Error("The created Deck could not be read back.");
+      return created;
+    })
+    .immediate();
+}
+
+function deckLocation(deckId: string): string {
+  return `/api/v1/decks/${encodeURIComponent(deckId)}`;
+}
+
 export const deckOperations: readonly PublicApiOperation[] = [
   listDecksOperation,
   {
@@ -446,7 +562,9 @@ export const deckOperations: readonly PublicApiOperation[] = [
     },
     async handle(context) {
       const ifMatch = requireIfMatch(context.request);
-      const patch = parseDeckPatch(await readJsonObjectBody(context));
+      const patch = parseDeckPatch(
+        await readJsonObjectBody(context.request, context.config.limits.maxApiBodyBytes),
+      );
       const deckId = context.params.id ?? "";
       const read = () => readDeckProjection(context.database, context.collectionId, deckId);
       const updated = runConditionalWrite(context.database, {
@@ -459,6 +577,64 @@ export const deckOperations: readonly PublicApiOperation[] = [
       });
       if (!updated) throw new Error("The patched Deck could not be read back.");
       return resourceResponse(updated);
+    },
+  },
+  {
+    operationId: "createDeck",
+    method: "POST",
+    path: "/decks",
+    requiredScopes: ["decks:write"],
+    openapi: {
+      summary: "Create a Deck",
+      description:
+        "Creates a regular Deck with the same naming, Deck Preset default, and hierarchy rules as the web app.",
+      tags: ["Decks"],
+      parameters: [idempotencyKeyParameter],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: schemaRef("DeckCreate"),
+            examples: {
+              default: { value: { name: "Cells", parentDeckId: DECK_EXAMPLE.parentDeckId } },
+            },
+          },
+        },
+      },
+      responses: {
+        ...documentResource({
+          status: 201,
+          location: true,
+          optionalHeaders: ["Idempotent-Replayed"],
+          description:
+            "The created Deck, or the recorded response replayed for a retry with the same `Idempotency-Key`.",
+          schema: schemaRef("Deck"),
+          example: DECK_EXAMPLE,
+        }),
+        ...documentProblems(
+          payloadTooLargeProblem(2_097_152),
+          validationFailedProblem([
+            { pointer: memberPointer("parentDeckId"), detail: MISSING_PARENT },
+          ]),
+          validationFailedProblem([{ pointer: memberPointer("name"), detail: NAME_RULE }]),
+          ...idempotencyProblems(),
+        ),
+      },
+    },
+    async handle(context) {
+      const body = await readJsonObjectBody(context.request, context.config.limits.maxApiBodyBytes);
+      const input = parseCreateDeckBody(body);
+      return withIdempotencyKey(
+        context,
+        { operation: "createDeck", request: body, reserveIds: () => ({ deckId: randomUUID() }) },
+        ({ operationId, ids }) => {
+          const deck = createDeck(context, input, { deckId: ids.deckId, operationId });
+          return resourceResponse(deck, {
+            status: 201,
+            headers: { location: deckLocation(deck.id) },
+          });
+        },
+      );
     },
   },
 ];
