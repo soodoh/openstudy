@@ -27,7 +27,7 @@ import { getNoteTypeById } from "../collection-queries";
 import { readReplicaHistory } from "../collection-sync";
 import { loadCollectionTagNamesByNoteId } from "../note-tag-queries";
 import { parseJsonSafe } from "../row-mappers";
-import { cards, commandReceipts, decks, notes, noteTags, tags } from "../schema";
+import { cards, decks, notes, noteTags, tags } from "../schema";
 import { applyOfflineNoteAuthoring } from "./note-authoring";
 import { applyPlannedNoteTypeConversion } from "./note-type-conversion";
 import { registerCommandHandlers } from "./registry";
@@ -37,6 +37,7 @@ import {
   type CommandHandlerMap,
   loadActiveDeckSet,
   nextNewCardPosition,
+  requireVerifiedDependencies,
   resolveFallbackActiveDeckId,
   resolveSortFieldNormalized,
   schedulingColumns,
@@ -578,24 +579,7 @@ const noteCommandHandlers: CommandHandlerMap<
         "The offline Collection checkpoint is no longer valid.",
       );
     }
-    if (dependsOn.length > 0) {
-      const verified = connection.db
-        .select({ id: commandReceipts.operationId })
-        .from(commandReceipts)
-        .where(
-          and(
-            eq(commandReceipts.collectionId, collectionId),
-            inArray(commandReceipts.operationId, dependsOn),
-          ),
-        )
-        .all();
-      if (verified.length !== dependsOn.length) {
-        throw new CommandExecutionError(
-          "OFFLINE_DEPENDENCY_UNVERIFIED",
-          "A required Pending Change has not been verified.",
-        );
-      }
-    }
+    requireVerifiedDependencies(ctx, dependsOn);
     const target = loadActiveNote(ctx, id);
     if (!target) {
       throw new CommandExecutionError(
@@ -617,7 +601,8 @@ const noteCommandHandlers: CommandHandlerMap<
         (commandType === "note.offline_change" ||
           commandType === "note.edit_field" ||
           commandType === "note.offline_author" ||
-          commandType === "review.offline_rate")
+          commandType === "review.offline_rate" ||
+          commandType === "trash.offline_change")
       );
       if (external) concurrentNoteChange = true;
       // A verified dependency accounts for a value only if it actually changed
@@ -774,6 +759,10 @@ const noteCommandHandlers: CommandHandlerMap<
         .run();
       restoredIds.push(card.id);
     }
+    ctx.recordReplicaChanges({
+      noteIds: [id],
+      cardIds: restorableCards.map((card) => card.id),
+    });
 
     return restoredIds;
   },

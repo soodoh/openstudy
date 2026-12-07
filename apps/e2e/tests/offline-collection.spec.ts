@@ -139,7 +139,7 @@ test("normal startup enables Note edits only through private offline sync", asyn
   }
 });
 
-test("pulls canonical online Note updates and permanent deletions from a snapshot checkpoint", async () => {
+test("pulls canonical online Note updates, permanent deletions, and new Decks from a snapshot checkpoint", async () => {
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
     const api = context.request;
@@ -159,12 +159,13 @@ test("pulls canonical online Note updates and permanent deletions from a snapsho
       },
     });
     expect(edit.status()).toBe(200);
-    const pull = (revision: number, syncEpoch = cursor.syncEpoch) =>
+    const pull = (revision: number, syncEpoch = cursor.syncEpoch, version?: number) =>
       api.get(
         `${server.origin}/api/collection/sync?${new URLSearchParams({
           collectionId: cursor.collectionId,
           revision: String(revision),
           syncEpoch,
+          ...(version === undefined ? {} : { version: String(version) }),
         })}`,
       );
     expect(await (await pull(cursor.revision + 1, "different-instance-epoch")).json()).toEqual({
@@ -217,8 +218,25 @@ test("pulls canonical online Note updates and permanent deletions from a snapsho
       cards: { upserts: [], deletedIds: [cardId] },
     });
 
-    await addNote(api, "Unsupported Delta Deck");
+    const { deckId: pulledDeckId } = await addNote(api, "Pulled Delta Deck");
+    // A shell that predates Deck rows reseeds; a current shell pulls the Deck.
     expect(await (await pull(cursor.revision + 3)).json()).toEqual({ kind: "reseed-required" });
+    expect(await (await pull(cursor.revision + 3, cursor.syncEpoch, 2)).json()).toMatchObject({
+      kind: "changes",
+      decks: { upserts: [{ id: pulledDeckId, name: "Pulled Delta Deck" }], deletedIds: [] },
+    });
+    const reseeds: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith(snapshotPath))
+        reseeds.push(request.url());
+    });
+    await page.goto(`${server.origin}/app/sync`);
+    await page.getByRole("button", { name: "Sync now" }).click({ timeout: 5000 });
+    await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
+    await context.setOffline(true);
+    await page.goto(`${server.origin}/app`);
+    await expect(page.getByRole("link", { name: "Pulled Delta Deck", exact: true })).toBeVisible();
+    expect(reseeds).toEqual([]);
   } finally {
     await context.close();
   }

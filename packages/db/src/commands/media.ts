@@ -81,6 +81,7 @@ export const mediaCommandHandlers: CommandHandlerMap<"media_asset.create" | "med
           createdAt: now,
         })
         .run();
+      ctx.recordReplicaChanges({ mediaAssetIds: [id] });
 
       return [id];
     },
@@ -113,6 +114,7 @@ export const mediaCommandHandlers: CommandHandlerMap<"media_asset.create" | "med
         .delete(mediaAssets)
         .where(and(eq(mediaAssets.collectionId, collectionId), eq(mediaAssets.id, id)))
         .run();
+      ctx.recordReplicaChanges({ mediaAssetIds: [id] });
 
       return [id];
     },

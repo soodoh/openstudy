@@ -1,3 +1,4 @@
+import { isValidOfflineTrashPayload } from "../collection-sync";
 import {
   type CommandValidatorMap,
   isFiniteNumber,
@@ -27,8 +28,14 @@ function validateEntityIdArray(
 }
 
 export const trashCommandValidators: CommandValidatorMap<
-  "card.trash" | "card.restore" | "trash.purge_items" | "trash.empty"
+  "card.trash" | "card.restore" | "trash.offline_change" | "trash.purge_items" | "trash.empty"
 > = {
+  "trash.offline_change"(payload, issues) {
+    if (!isValidOfflineTrashPayload(payload)) {
+      issues.push({ path: "command.payload", message: "Invalid offline Trash change." });
+    }
+  },
+
   "card.trash"(payload, issues) {
     if (!isValidEntityId(payload.id)) {
       issues.push({ path: "command.payload.id", message: "Invalid Card ID." });

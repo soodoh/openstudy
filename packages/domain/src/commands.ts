@@ -1,4 +1,9 @@
-import type { OfflineNoteAuthoring, OfflineNoteChange } from "./collection-sync";
+import type {
+  OfflineDeckChange,
+  OfflineNoteAuthoring,
+  OfflineNoteChange,
+  OfflineTrashChange,
+} from "./collection-sync";
 import type {
   AttemptGradingResult,
   BuiltInNoteTypeKind,
@@ -19,6 +24,7 @@ import type {
   SchedulingState,
   StudyDay,
 } from "./models";
+import type { OfflineStudySettingsPayload } from "./offline-study-settings";
 
 export const DOMAIN_COMMAND_SCHEMA_VERSION = 1;
 
@@ -91,6 +97,10 @@ export type DomainCommand =
       };
     }
   | {
+      readonly type: "study_settings.offline_change";
+      readonly payload: OfflineStudySettingsPayload;
+    }
+  | {
       readonly type: "deck.create";
       readonly payload: {
         readonly id: string;
@@ -112,6 +122,15 @@ export type DomainCommand =
       readonly payload: {
         readonly id: string;
         readonly parentDeckId: string | null;
+      };
+    }
+  | {
+      /** Private offline sync only: one Deck hierarchy change with explicit preconditions. */
+      readonly type: "deck.offline_change";
+      readonly payload: {
+        readonly id: string;
+        readonly change: OfflineDeckChange;
+        readonly dependsOn: readonly string[];
       };
     }
   | {
@@ -318,6 +337,13 @@ export type DomainCommand =
       readonly payload: {
         readonly id: string;
         readonly targetDeckId?: string;
+      };
+    }
+  | {
+      readonly type: "trash.offline_change";
+      readonly payload: {
+        readonly change: OfflineTrashChange;
+        readonly dependsOn: readonly string[];
       };
     }
   | {
@@ -529,6 +555,9 @@ export type DomainCommandErrorCode =
   | "STALE_BASE_REVISION"
   | "OFFLINE_NOTE_CONFLICT"
   | "OFFLINE_REVIEW_CONFLICT"
+  | "OFFLINE_SETTINGS_CONFLICT"
+  | "OFFLINE_TRASH_CONFLICT"
+  | "OFFLINE_DECK_CONFLICT"
   | "OFFLINE_DEPENDENCY_UNVERIFIED"
   | "IDEMPOTENCY_CONFLICT"
   | "ENTITY_NOT_FOUND"

@@ -1,9 +1,7 @@
 import type { CardQueueState } from "@openstudy/domain";
-import { MATURE_INTERVAL_DAYS } from "@openstudy/scheduler";
+import { type CardQueueBucket, MATURE_INTERVAL_DAYS } from "@openstudy/scheduler";
 import { inArray, type SQL, sql } from "drizzle-orm";
 import { cards } from "../schema";
-
-export type CardQueueBucket = "new" | "learning" | "young" | "mature";
 
 const bucketByState = {
   new: "new",

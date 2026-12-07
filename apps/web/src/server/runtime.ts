@@ -69,6 +69,7 @@ import {
   serveSignedMediaAsset,
   signCollectionMediaAssets,
   uploadCollectionMediaAsset,
+  uploadOfflineMediaAsset,
 } from "./media-service";
 import {
   createCollectionNoteType,
@@ -450,15 +451,26 @@ export function createInstanceRuntime(
 
     getCollectionSnapshot(userId) {
       if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
-      return getUserCollectionSnapshot(state.database, userId, state.config.origin);
+      return getUserCollectionSnapshot(
+        state.database,
+        userId,
+        state.config.origin,
+        state.config.limits.maxUploadBytes,
+      );
     },
     reseedCollection(userId, input) {
       if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
-      return reseedUserCollection(state.database, userId, state.config.origin, input);
+      return reseedUserCollection(
+        state.database,
+        userId,
+        state.config.origin,
+        input,
+        state.config.limits.maxUploadBytes,
+      );
     },
-    getCollectionChanges(userId, cursor) {
+    getCollectionChanges(userId, cursor, version) {
       if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
-      return getUserCollectionChanges(state.database, userId, cursor);
+      return getUserCollectionChanges(state.database, userId, cursor, version);
     },
     allowsOfflineNoteEdits() {
       return state.status === "ready";
@@ -1175,6 +1187,18 @@ export function createInstanceRuntime(
         };
       }
       return uploadCollectionMediaAsset(state.database, state.config, userId, input);
+    },
+
+    async uploadOfflineMediaAsset(userId, change, bytes) {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return uploadOfflineMediaAsset(state.database, state.config, userId, change, bytes);
     },
 
     signMediaAssets(

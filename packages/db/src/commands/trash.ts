@@ -244,7 +244,7 @@ function purgeTrashedEntities(ctx: CommandExecutionContext, targets: PurgeTarget
 export const trashCommandHandlers: CommandHandlerMap<
   "card.trash" | "card.restore" | "trash.purge_items" | "trash.empty"
 > = {
-  "card.trash"({ connection, collectionId, now }, payload) {
+  "card.trash"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { id } = payload;
     const target = connection.db
       .select({ id: cards.id, trashedAt: cards.trashedAt })
@@ -262,11 +262,12 @@ export const trashCommandHandlers: CommandHandlerMap<
         .where(and(eq(cards.collectionId, collectionId), eq(cards.id, id)))
         .run();
     }
+    recordReplicaChanges({ cardIds: target.trashedAt === null ? [id] : [] });
 
     return [id];
   },
 
-  "card.restore"({ connection, collectionId, now }, payload) {
+  "card.restore"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { id, targetDeckId } = payload;
     const target = connection.db
       .select({
@@ -337,7 +338,7 @@ export const trashCommandHandlers: CommandHandlerMap<
       .run();
 
     // Ensure parent Note is active when a Card is restored
-    connection.db
+    const restoredNote = connection.db
       .update(notes)
       .set({ trashedAt: null, updatedAt: now })
       .where(
@@ -347,7 +348,9 @@ export const trashCommandHandlers: CommandHandlerMap<
           isNotNull(notes.trashedAt),
         ),
       )
-      .run();
+      .returning({ id: notes.id })
+      .get();
+    recordReplicaChanges({ cardIds: [id], noteIds: restoredNote ? [restoredNote.id] : [] });
 
     return [id];
   },

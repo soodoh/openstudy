@@ -1,10 +1,26 @@
-import { type Card, type CollectionSnapshot, canonicalizeTagKey } from "@openstudy/domain";
+import {
+  type Card,
+  type CollectionSnapshot,
+  canonicalizeTagKey,
+  type Deck,
+  OFFLINE_DECK_CHANGE_VERSION,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
+  OFFLINE_NOTE_AUTHOR_VERSION,
+  OFFLINE_NOTE_CHANGE_VERSION,
+  OFFLINE_NOTE_EDIT_VERSION,
+  OFFLINE_RATING_VERSION,
+  OFFLINE_REVIEW_UNDO_VERSION,
+  OFFLINE_STUDY_SETTINGS_VERSION,
+  OFFLINE_TRASH_VERSION,
+} from "@openstudy/domain";
 import {
   LEECH_TAG,
   type ScheduleContext,
   type ScheduleReviewResult,
   selectEligibleSiblingsToBury,
 } from "@openstudy/scheduler";
+import { deckRuleDependencies } from "./deck-hierarchy";
+import { studyRulesDependencies } from "./study-settings";
 import type { OfflineStudyCard } from "./study-state";
 import {
   type OfflinePendingChange,
@@ -23,9 +39,9 @@ function leechMembershipAfter(
 ): boolean {
   const edit = entry.original ?? entry.edit;
   switch (edit.version) {
-    case 1:
+    case OFFLINE_NOTE_EDIT_VERSION:
       return before;
-    case 2: {
+    case OFFLINE_NOTE_CHANGE_VERSION: {
       const { id, change } = edit.command.payload;
       if (id !== noteId) return before;
       switch (change.kind) {
@@ -40,7 +56,7 @@ function leechMembershipAfter(
         }
       }
     }
-    case 3: {
+    case OFFLINE_NOTE_AUTHOR_VERSION: {
       const { id, tags, intent } = edit.command.payload;
       if (id !== noteId) return before;
       switch (intent.kind) {
@@ -55,10 +71,15 @@ function leechMembershipAfter(
         }
       }
     }
-    case 4:
+    case OFFLINE_RATING_VERSION:
       return before || (entry.localRating?.noteId === noteId && entry.localRating.addedLeechTag);
-    case 5:
+    case OFFLINE_REVIEW_UNDO_VERSION:
       return before && !(entry.localUndo?.noteId === noteId && entry.localUndo.addedLeechTag);
+    case OFFLINE_STUDY_SETTINGS_VERSION:
+    case OFFLINE_TRASH_VERSION:
+    case OFFLINE_DECK_CHANGE_VERSION:
+    case OFFLINE_MEDIA_UPLOAD_VERSION:
+      return before;
     default: {
       const exhaustive: never = edit;
       return exhaustive;
@@ -74,10 +95,18 @@ export function ratingDependencies(
   canonical: Pick<CollectionSnapshot, "cards" | "notes">,
   scheduled: ScheduleReviewResult,
   context: ScheduleContext,
+  { decks, targetDeckId }: { readonly decks: readonly Deck[]; readonly targetDeckId: string },
 ) {
   const { card } = studyCard;
   const projected = projectableChanges(ledger);
+  // Settings saved before this rating shaped its effective rules, so they upload first.
+  const rules = new Set(studyRulesDependencies(ledger, decks, card.deckId, targetDeckId));
   const visible = new Set(projected.map(({ id }) => id));
+  // The rating's rules embed limits and settings inherited through these Decks' ancestry.
+  const placesRuleDecks = deckRuleDependencies(ledger.pending, visible, decks, [
+    card.deckId,
+    targetDeckId,
+  ]);
   const changesLeech = new Set<string>();
   if (scheduled.leechTriggered) {
     let hasLeech = includesLeech(canonical.notes.find(({ id }) => id === card.noteId)?.tags ?? []);
@@ -102,13 +131,14 @@ export function ratingDependencies(
     );
   }
   return ledger.pending
-    .filter(({ id, edit, localRating, localUndo }) => {
+    .filter(({ id, edit, localRating, localUndo, localTrash }) => {
       if (changesLeech.has(id)) return true;
       switch (edit.version) {
-        case 1:
-        case 2:
+        case OFFLINE_NOTE_EDIT_VERSION:
+        case OFFLINE_NOTE_CHANGE_VERSION:
+        case OFFLINE_MEDIA_UPLOAD_VERSION:
           return false;
-        case 3:
+        case OFFLINE_NOTE_AUTHOR_VERSION:
           return (
             visible.has(id) &&
             edit.command.payload.id === card.noteId &&
@@ -119,7 +149,7 @@ export function ratingDependencies(
                 return previous && eligible(previous) !== buried.has(transition.id);
               }))
           );
-        case 4: {
+        case OFFLINE_RATING_VERSION: {
           if (edit.command.payload.cardId === card.id) return true;
           if (!localRating || localRating.noteId !== card.noteId || !visible.has(id)) return false;
           if (
@@ -150,11 +180,21 @@ export function ratingDependencies(
             );
           });
         }
-        case 5:
+        case OFFLINE_REVIEW_UNDO_VERSION:
           return (
             localUndo?.noteId === card.noteId &&
             localUndo.cardIds.some((id) => id === card.id || siblingsById.has(id))
           );
+        case OFFLINE_STUDY_SETTINGS_VERSION:
+          return visible.has(id) && rules.has(id);
+        // The rated Card or a Sibling could only be studied because of this Trash change.
+        case OFFLINE_TRASH_VERSION:
+          return Boolean(
+            localTrash?.noteIds.includes(card.noteId) ||
+              localTrash?.cardIds.some((id) => id === card.id || siblingsById.has(id)),
+          );
+        case OFFLINE_DECK_CHANGE_VERSION:
+          return placesRuleDecks.has(id);
         default: {
           const exhaustive: never = edit;
           return exhaustive;

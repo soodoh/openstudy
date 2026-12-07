@@ -1,11 +1,35 @@
-import type { CollectionCursor, CollectionPull, ReplicaRows } from "@openstudy/domain";
+import {
+  COLLECTION_PULL_VERSION,
+  type CollectionCursor,
+  type CollectionPull,
+  LEGACY_COLLECTION_PULL_VERSION,
+  type ReplicaRows,
+} from "@openstudy/domain";
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { loadCollectionTagNamesByNoteId } from "./note-tag-queries";
 import { readSyncEpoch } from "./replica-epoch";
-import { mapCardRow, mapNoteRow, parseJsonSafe } from "./row-mappers";
-import { cards, collections, commandReceipts, notes, tags } from "./schema";
+import {
+  mapCardRow,
+  mapCollectionRow,
+  mapDeckPresetRow,
+  mapDeckRow,
+  mapMediaAssetRow,
+  mapNoteRow,
+  parseJsonSafe,
+} from "./row-mappers";
+import {
+  cards,
+  collections,
+  commandReceipts,
+  deckPresets,
+  decks,
+  mediaAssets,
+  notes,
+  tags,
+} from "./schema";
 
+import { queryTodayStatsBaseline } from "./stats/today-stats-baseline";
 import { loadStudyUsageBaseline } from "./study-queries";
 
 interface NoteReplicaEdit {
@@ -16,12 +40,46 @@ interface NoteReplicaEdit {
   readonly tagsOnly?: boolean;
 }
 
+/** Exact rows a command changed, stored with its receipt and replayed by pulls and history checks. */
 export interface ReplicaChangeIds {
   readonly noteIds: readonly string[];
   readonly cardIds: readonly string[];
   readonly tagIds: readonly string[];
+  readonly deckIds: readonly string[];
+  readonly deckPresetIds: readonly string[];
+  readonly mediaAssetIds: readonly string[];
+  /** The Collection row itself (preferences) changed. */
+  readonly collection: boolean;
   /** Field or membership transitions and explicit resolutions, not implicit convergence. */
   readonly noteEdits?: readonly NoteReplicaEdit[];
+}
+
+/** What a handler records; omitted kinds are unchanged. Record `{}` for a tracked no-op. */
+export type ReplicaChanges = Partial<ReplicaChangeIds>;
+
+const rowKinds = [
+  "noteIds",
+  "cardIds",
+  "tagIds",
+  "deckIds",
+  "deckPresetIds",
+  "mediaAssetIds",
+] as const;
+/** Row kinds a version-1 pull cannot carry. */
+const versionTwoKinds = ["deckIds", "deckPresetIds", "mediaAssetIds"] as const;
+
+const noChanges: ReplicaChangeIds = {
+  noteIds: [],
+  cardIds: [],
+  tagIds: [],
+  deckIds: [],
+  deckPresetIds: [],
+  mediaAssetIds: [],
+  collection: false,
+};
+
+export function normalizeReplicaChanges(changes: ReplicaChanges): ReplicaChangeIds {
+  return { ...noChanges, ...changes };
 }
 
 const maxRevisions = 500;
@@ -57,6 +115,24 @@ function isNoteReplicaEdit(edit: unknown): edit is NoteReplicaEdit {
   );
 }
 
+/** Receipts written before a row kind existed omit it; it was unchanged. */
+function parseReplicaChanges(json: string | null): ReplicaChangeIds | null {
+  const value = parseJsonSafe<Record<string, unknown> | null>(json, null);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const ids = value as Partial<Record<keyof ReplicaChangeIds, unknown>>;
+  if (
+    !isIdList(ids.noteIds) ||
+    !isIdList(ids.cardIds) ||
+    !isIdList(ids.tagIds) ||
+    rowKinds.some((kind) => ids[kind] !== undefined && !isIdList(ids[kind])) ||
+    (ids.collection !== undefined && typeof ids.collection !== "boolean") ||
+    (ids.noteEdits !== undefined &&
+      (!Array.isArray(ids.noteEdits) || !ids.noteEdits.every(isNoteReplicaEdit)))
+  )
+    return null;
+  return normalizeReplicaChanges(value as ReplicaChanges);
+}
+
 export interface ReplicaHistoryChange extends ReplicaChangeIds {
   readonly operationId: string;
   readonly commandType: string;
@@ -76,7 +152,7 @@ export function readReplicaHistory(
 ): ReplicaHistory | null {
   const distance = currentRevision - revision;
   if (distance < 0 || distance > maxRevisions) return null;
-  if (distance === 0) return { changes: [], touched: { noteIds: [], cardIds: [], tagIds: [] } };
+  if (distance === 0) return { changes: [], touched: noChanges };
   const changes = connection.db
     .select({
       revision: commandReceipts.resultingRevision,
@@ -96,37 +172,36 @@ export function readReplicaHistory(
     .all();
   if (changes.length !== distance) return null;
   const history: ReplicaHistoryChange[] = [];
-  const noteIds = new Set<string>();
-  const cardIds = new Set<string>();
-  const tagIds = new Set<string>();
+  const touched = Object.fromEntries(rowKinds.map((kind) => [kind, new Set<string>()])) as Record<
+    (typeof rowKinds)[number],
+    Set<string>
+  >;
+  let collection = false;
+  let rows = 0;
   for (const [index, change] of changes.entries()) {
     if (change.revision !== revision + index + 1) return null;
-    const ids = parseJsonSafe<Partial<ReplicaChangeIds> | null>(change.json, null);
-    if (
-      !ids ||
-      !isIdList(ids.noteIds) ||
-      !isIdList(ids.cardIds) ||
-      !isIdList(ids.tagIds) ||
-      (ids.noteEdits !== undefined &&
-        (!Array.isArray(ids.noteEdits) || !ids.noteEdits.every(isNoteReplicaEdit)))
-    )
-      return null;
-    for (const id of ids.noteIds) noteIds.add(id);
-    for (const id of ids.cardIds) cardIds.add(id);
-    for (const id of ids.tagIds) tagIds.add(id);
-    if (noteIds.size + cardIds.size + tagIds.size > maxChangedRows) return null;
-    history.push({
-      noteIds: ids.noteIds,
-      cardIds: ids.cardIds,
-      tagIds: ids.tagIds,
-      noteEdits: ids.noteEdits,
-      operationId: change.operationId,
-      commandType: change.commandType,
-    });
+    const ids = parseReplicaChanges(change.json);
+    if (!ids) return null;
+    for (const kind of rowKinds) {
+      for (const id of ids[kind]) {
+        if (touched[kind].has(id)) continue;
+        touched[kind].add(id);
+        rows++;
+      }
+    }
+    collection ||= ids.collection;
+    if (rows > maxChangedRows) return null;
+    history.push({ ...ids, operationId: change.operationId, commandType: change.commandType });
   }
   return {
     changes: history,
-    touched: { noteIds: [...noteIds], cardIds: [...cardIds], tagIds: [...tagIds] },
+    touched: {
+      ...(Object.fromEntries(rowKinds.map((kind) => [kind, [...touched[kind]]])) as Record<
+        (typeof rowKinds)[number],
+        string[]
+      >),
+      collection,
+    },
   };
 }
 
@@ -138,23 +213,21 @@ function replicaRows<T extends { readonly id: string }>(
   return { upserts, deletedIds: changedIds.filter((id) => !present.has(id)) };
 }
 
-/** Resolve all touched IDs to their canonical values at one pinned SQLite checkpoint. */
+/**
+ * Resolve all touched IDs to their canonical values at one pinned SQLite checkpoint.
+ * `version` is the pull format the browser can apply (`COLLECTION_PULL_VERSION`).
+ */
 export function pullCollectionChanges(
   connection: OpenStudyDatabase,
   userId: string,
   from: CollectionCursor,
+  version: number = LEGACY_COLLECTION_PULL_VERSION,
 ): CollectionPull | null {
   const { db, sqlite } = connection;
   const { collectionId, revision } = from;
   return sqlite.transaction((): CollectionPull | null => {
     const collection = db
-      .select({
-        id: collections.id,
-        revision: collections.revision,
-        updatedAt: collections.updatedAt,
-        timezone: collections.timezone,
-        dayRolloverHour: collections.dayRolloverHour,
-      })
+      .select()
       .from(collections)
       .where(and(eq(collections.id, collectionId), eq(collections.userId, userId)))
       .get();
@@ -162,26 +235,62 @@ export function pullCollectionChanges(
     if (from.syncEpoch !== readSyncEpoch(connection, collectionId)) return reseed;
     const history = readReplicaHistory(connection, collectionId, revision, collection.revision);
     if (!history) return reseed;
-    const { noteIds: noteKeys, cardIds: cardKeys, tagIds: tagKeys } = history.touched;
-    const noteRows = noteKeys.length
+    const { touched } = history;
+    if (
+      version < COLLECTION_PULL_VERSION &&
+      (touched.collection || versionTwoKinds.some((kind) => touched[kind].length))
+    )
+      return reseed;
+    const noteRows = touched.noteIds.length
       ? db
           .select()
           .from(notes)
-          .where(and(eq(notes.collectionId, collectionId), inArray(notes.id, noteKeys)))
+          .where(and(eq(notes.collectionId, collectionId), inArray(notes.id, [...touched.noteIds])))
           .all()
       : [];
-    const cardRows = cardKeys.length
+    const cardRows = touched.cardIds.length
       ? db
           .select()
           .from(cards)
-          .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, cardKeys)))
+          .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, [...touched.cardIds])))
           .all()
       : [];
-    const tagRows = tagKeys.length
+    const tagRows = touched.tagIds.length
       ? db
           .select()
           .from(tags)
-          .where(and(eq(tags.collectionId, collectionId), inArray(tags.id, tagKeys)))
+          .where(and(eq(tags.collectionId, collectionId), inArray(tags.id, [...touched.tagIds])))
+          .all()
+      : [];
+    const deckRows = touched.deckIds.length
+      ? db
+          .select()
+          .from(decks)
+          .where(and(eq(decks.collectionId, collectionId), inArray(decks.id, [...touched.deckIds])))
+          .all()
+      : [];
+    const presetRows = touched.deckPresetIds.length
+      ? db
+          .select()
+          .from(deckPresets)
+          .where(
+            and(
+              eq(deckPresets.collectionId, collectionId),
+              inArray(deckPresets.id, [...touched.deckPresetIds]),
+            ),
+          )
+          .all()
+      : [];
+    const mediaRows = touched.mediaAssetIds.length
+      ? db
+          .select()
+          .from(mediaAssets)
+          .where(
+            and(
+              eq(mediaAssets.collectionId, collectionId),
+              inArray(mediaAssets.id, [...touched.mediaAssetIds]),
+            ),
+          )
           .all()
       : [];
     const tagsByNote = loadCollectionTagNamesByNoteId(
@@ -189,18 +298,24 @@ export function pullCollectionChanges(
       collectionId,
       noteRows.map(({ id }) => id),
     );
+    const now = Date.now();
     return {
       kind: "changes",
       from,
       cursor: { ...from, revision: collection.revision },
       updatedAt: collection.updatedAt,
-      studyUsage: loadStudyUsageBaseline(connection, collection, Date.now()),
+      studyUsage: loadStudyUsageBaseline(connection, collection, now),
+      todayStats: queryTodayStatsBaseline(connection, collectionId, now) ?? undefined,
+      collection: mapCollectionRow(collection),
       notes: replicaRows(
-        noteKeys,
+        touched.noteIds,
         noteRows.map((row) => mapNoteRow(row, tagsByNote.get(row.id) ?? [])),
       ),
-      cards: replicaRows(cardKeys, cardRows.map(mapCardRow)),
-      tags: replicaRows(tagKeys, tagRows),
+      cards: replicaRows(touched.cardIds, cardRows.map(mapCardRow)),
+      tags: replicaRows(touched.tagIds, tagRows),
+      decks: replicaRows(touched.deckIds, deckRows.map(mapDeckRow)),
+      deckPresets: replicaRows(touched.deckPresetIds, presetRows.map(mapDeckPresetRow)),
+      mediaAssets: replicaRows(touched.mediaAssetIds, mediaRows.map(mapMediaAssetRow)),
     };
   })();
 }

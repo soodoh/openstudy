@@ -1,4 +1,4 @@
-import { cardRuntime } from "@openstudy/card-runtime";
+import { type AudioCue, cardRuntime } from "@openstudy/card-runtime";
 import { RATING_LABELS, type ReviewRating } from "@openstudy/domain";
 import {
   addStudyDays,
@@ -6,9 +6,10 @@ import {
   getStudyDayStartAt,
   previewRatings,
 } from "@openstudy/scheduler";
-import { Button, CardStage } from "@openstudy/ui";
+import { AudioPlayerDock, type AudioPlayerDockHandle, Button, CardStage } from "@openstudy/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatRatingIntervalLabel } from "../lib/study-interval";
+import { loadOfflineCardMedia, markUnavailableAudio, type OfflineCardMedia } from "./card-media";
 import { type OfflineReplicaView, saveOfflineRating, saveOfflineReviewUndo } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 import { canQueueReviewUndo, latestOfflineReview } from "./review-undo";
@@ -21,13 +22,17 @@ import {
 
 const ratings: readonly ReviewRating[] = [1, 2, 3, 4];
 
-function prepare({ card, note, noteType, deckContext }: OfflineStudyCard) {
+function prepare(
+  { card, note, noteType, deckContext }: OfflineStudyCard,
+  mediaMimeTypes: Readonly<Record<string, string>>,
+) {
   return cardRuntime.prepare({
     note,
     noteType,
     deckContext,
     generationKey: card.generationKey,
     seed: `${card.id}:${card.scheduling.reps}`,
+    mediaMimeTypes,
   });
 }
 
@@ -35,6 +40,8 @@ interface FrontFace {
   readonly html: string;
   readonly css: string;
   readonly hasTypeIn: boolean;
+  readonly audio: readonly AudioCue[];
+  readonly media: OfflineCardMedia;
 }
 
 function OfflineCard({
@@ -43,21 +50,27 @@ function OfflineCard({
   studyCard,
   deckId,
   studyEarly,
+  sessionSkippedCardIds,
   onRefresh,
+  onSkip,
 }: {
   readonly replica: OfflineReplicaView;
   readonly study: NonNullable<ReturnType<typeof readOfflineStudy>>;
   readonly studyCard: OfflineStudyCard;
   readonly deckId: string;
   readonly studyEarly: boolean;
+  readonly sessionSkippedCardIds: ReadonlySet<string>;
   readonly onRefresh: () => void;
+  readonly onSkip: () => void;
 }) {
   const [front, setFront] = useState<FrontFace>();
   const [reveal, setReveal] = useState<{
     html: string;
     css: string;
+    audio: readonly AudioCue[];
     labels: ReadonlyMap<ReviewRating, string>;
   }>();
+  const audioDock = useRef<AudioPlayerDockHandle | null>(null);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -65,19 +78,29 @@ function OfflineCard({
   const [shownAt] = useState(() => performance.now());
   const checkpoint = studyCardCheckpoint(studyCard);
   const initialCard = useRef(studyCard);
+  const owner = useRef({ generation: replica.generation, grant: replica.grant });
+  // Video `[sound:]` Media Assets render inline in the iframe; audio stays host-owned.
+  const [mediaMimeTypes] = useState(() =>
+    Object.fromEntries(study.snapshot.mediaAssets.map(({ id, mimeType }) => [id, mimeType])),
+  );
+  const initialMimeTypes = useRef(mediaMimeTypes);
   const canRate = replica.writesAllowed && !replica.sync.needsReseed;
   useEffect(() => {
     let active = true;
-    void prepare(initialCard.current).then(
-      ({ front }) => {
-        if (active) setFront({ html: front.html, css: front.css, hasTypeIn: front.hasTypeIn });
-      },
-      () => {
-        if (active) setError("Could not render this Card offline.");
-      },
-    );
+    let loaded: OfflineCardMedia | undefined;
+    void (async () => {
+      const prepared = await prepare(initialCard.current, initialMimeTypes.current);
+      const media = await loadOfflineCardMedia(owner.current, prepared);
+      if (!active) return media.release();
+      loaded = media;
+      const { html, css, hasTypeIn, audio } = prepared.front;
+      setFront({ html: markUnavailableAudio(html, audio, media), css, hasTypeIn, audio, media });
+    })().catch(() => {
+      if (active) setError("Could not render this Card offline.");
+    });
     return () => {
       active = false;
+      loaded?.release();
     };
   }, []);
 
@@ -87,15 +110,16 @@ function OfflineCard({
     setBusy(true);
     setError(undefined);
     try {
-      const prepared = await prepare(studyCard);
+      const prepared = await prepare(studyCard, mediaMimeTypes);
       const html = prepared.typeIn
         ? (await cardRuntime.grade(prepared, { submittedAnswer: submitted })).backHtml
         : prepared.back.html;
       const context = buildScheduleContextForCard(ratingContext(study), studyCard.card, Date.now());
       const previews = previewRatings(studyCard.card, context);
       setReveal({
-        html,
+        html: markUnavailableAudio(html, prepared.back.audio, front.media),
         css: prepared.back.css,
+        audio: prepared.back.audio,
         labels: new Map(
           ratings.map((rating) => [rating, formatRatingIntervalLabel(previews[rating])]),
         ),
@@ -114,6 +138,7 @@ function OfflineCard({
     setBusy(true);
     setError(undefined);
     let saved = false;
+    audioDock.current?.stop();
     try {
       const result = await saveOfflineRating(replica.generation, {
         deckId,
@@ -122,6 +147,7 @@ function OfflineCard({
         durationMs: Math.max(0, Math.round(performance.now() - shownAt)),
         rating,
         studyEarly,
+        sessionSkippedCardIds,
       });
       if (result === "stale") {
         setError(
@@ -155,6 +181,8 @@ function OfflineCard({
           css={front.css}
           backHtml={reveal?.html}
           backCss={reveal?.css}
+          mediaBlobs={front.media.blobs}
+          onPlayAudio={({ index }) => audioDock.current?.playIndex(index)}
           autoFocusTypeInput={front.hasTypeIn}
           onTypeInputChange={(value) => {
             answer.current = value;
@@ -163,6 +191,29 @@ function OfflineCard({
         />
       ) : !error ? (
         <p role="status">Rendering Card…</p>
+      ) : null}
+      {front && (reveal ? reveal.audio : front.audio).length ? (
+        <AudioPlayerDock
+          ref={audioDock}
+          cues={reveal ? reveal.audio : front.audio}
+          faceKey={`${studyCard.card.id}:${studyCard.card.scheduling.reps}:${reveal ? "back" : "front"}`}
+          mediaUrls={front.media.audioUrls}
+        />
+      ) : null}
+      {front?.media.missing.length ? (
+        <div role="status" className="flex flex-wrap items-center gap-2">
+          <p>Some media for this Card isn't downloaded on this device.</p>
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() => {
+              audioDock.current?.stop();
+              onSkip();
+            }}
+          >
+            Skip
+          </Button>
+        </div>
       ) : null}
       {front && !reveal ? (
         <Button disabled={busy} onClick={() => void showAnswer()}>
@@ -194,6 +245,7 @@ export function OfflineStudy({
   const [now, setNow] = useState(Date.now);
   const [undoBusy, setUndoBusy] = useState(false);
   const [undoMessage, setUndoMessage] = useState<string>();
+  const [skipped, setSkipped] = useState<ReadonlySet<string>>(() => new Set());
   const undo = latestOfflineReview(replica.snapshot, replica.sync, deckId);
 
   async function undoReview(reviewId: string) {
@@ -229,8 +281,8 @@ export function OfflineStudy({
   }
   const study = useMemo(() => {
     // The tick refreshes time-based queues even when IndexedDB didn't change.
-    return readOfflineStudy(replica, deckId, Math.max(now, Date.now()), studyEarly);
-  }, [replica, deckId, now, studyEarly]);
+    return readOfflineStudy(replica, deckId, Math.max(now, Date.now()), studyEarly, skipped);
+  }, [replica, deckId, now, studyEarly, skipped]);
   const waitingAt = study?.queue.nextWaitingLearningDueAt;
   const studyDay = study?.queue.studyDay;
   const collection = replica.snapshot.collection;
@@ -267,6 +319,12 @@ export function OfflineStudy({
         </Button>
       ) : null}
       {undoMessage ? <p role="alert">{undoMessage}</p> : null}
+      {skipped.size ? (
+        <p role="status">
+          Skipped {skipped.size} Card{skipped.size === 1 ? "" : "s"} with media that isn't on this
+          device. Skipped Cards return when you reopen this Deck.
+        </p>
+      ) : null}
       {studyCard ? (
         <OfflineCard
           key={studyCardCheckpoint(studyCard)}
@@ -275,7 +333,9 @@ export function OfflineStudy({
           studyCard={studyCard}
           deckId={deckId}
           studyEarly={studyEarly}
+          sessionSkippedCardIds={skipped}
           onRefresh={() => setNow(Date.now())}
+          onSkip={() => setSkipped((current) => new Set(current).add(studyCard.card.id))}
         />
       ) : queue.waitingLearningCardIds.length ? (
         <>

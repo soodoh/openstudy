@@ -8,14 +8,17 @@ import {
 } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
-import type { ReplicaChangeIds } from "./collection-sync";
+import { normalizeReplicaChanges, type ReplicaChangeIds } from "./collection-sync";
 import { collectionPresetCommandHandlers } from "./commands/collection-presets";
 import { deckCommandHandlers } from "./commands/decks";
 import { filteredDeckCommandHandlers } from "./commands/filtered-decks";
 import { mediaCommandHandlers } from "./commands/media";
 import { noteTypeCommandHandlers } from "./commands/note-types";
 import { noteCommands } from "./commands/notes";
+import { offlineDeckHandlers } from "./commands/offline-deck";
 import { offlineRatingHandlers } from "./commands/offline-rating";
+import { offlineStudySettingsHandlers } from "./commands/offline-study-settings";
+import { offlineTrashHandlers } from "./commands/offline-trash";
 import { offlineUndoHandlers } from "./commands/offline-undo";
 import { type CommandRegistry, registerCommandHandlers } from "./commands/registry";
 import { type CommandExecutionContext, CommandExecutionError } from "./commands/shared";
@@ -43,6 +46,9 @@ const COMMANDS: CommandRegistry = {
   ...noteCommands,
   ...registerCommandHandlers(offlineRatingHandlers, "offline-merge"),
   ...registerCommandHandlers(offlineUndoHandlers, "offline-merge"),
+  ...registerCommandHandlers(offlineStudySettingsHandlers, "offline-merge"),
+  ...registerCommandHandlers(offlineTrashHandlers, "offline-merge"),
+  ...registerCommandHandlers(offlineDeckHandlers, "offline-merge"),
   ...registerCommandHandlers(studyCommandHandlers, "online"),
   ...registerCommandHandlers(trashCommandHandlers, "online"),
 };
@@ -212,7 +218,7 @@ export function executeCollectionCommand(
           reviewOutcome = outcome;
         },
         recordReplicaChanges: (changes) => {
-          replicaChanges = changes;
+          replicaChanges = normalizeReplicaChanges(changes);
         },
       },
       envelope.command,

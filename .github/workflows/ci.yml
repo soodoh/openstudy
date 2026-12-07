@@ -79,14 +79,14 @@ jobs:
           VERSION=$(bun -e 'console.log(require("./package.json").devDependencies["@playwright/test"])')
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Playwright Chromium binaries
+      - name: Cache Playwright browser binaries
         id: playwright-cache
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+          key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}-chromium
 
-      - name: Install Playwright Chromium
+      - name: Install Playwright browsers
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         timeout-minutes: 5
         # ubuntu-latest already ships Chromium's shared system libraries; omit --with-deps
@@ -94,8 +94,9 @@ jobs:
         run: bunx --bun playwright install chromium
 
       # Run the tests on every attempt so retry notices and traces describe this run.
+      # Firefox and WebKit run in the cross-browser job, whose image ships their system libraries.
       - name: Playwright UI story tests
-        run: bun run test:browser --force
+        run: bun run test:browser --force -- --project=components
 
       - name: Playwright E2E tests
         run: bun run e2e --force
@@ -108,6 +109,50 @@ jobs:
           path: |
             apps/e2e/test-results/**/trace.zip
             apps/e2e/test-results/**/error-context.md
+            packages/ui/test-results/**/trace.zip
+            packages/ui/test-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 7
+
+  cross-browser:
+    name: Browser (@cross-browser Stories in Firefox & WebKit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # ADR-0010: opaque-iframe rendering must behave the same in every engine. The official image
+    # ships Firefox, WebKit, and their system libraries, so this job never waits on the apt mirror.
+    # Keep its tag equal to the pinned @playwright/test version (checked below).
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+      options: --user 1001
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check image matches the pinned Playwright version
+        run: |
+          PINNED=$(node -p 'require("./package.json").devDependencies["@playwright/test"]')
+          [ "$PINNED" = "1.65.2" ] || { echo "::error::Set the cross-browser container image to v${PINNED}-noble"; exit 1; }
+
+      # oven-sh/setup-bun extracts with unzip, which the image lacks; npm ships the same pinned Bun.
+      - name: Setup Bun
+        run: |
+          BUN_VERSION=$(node -p 'require("./package.json").packageManager.split("@")[1]')
+          npm install --global --prefix "$HOME/.bun-npm" --no-fund --no-audit --allow-scripts=bun "bun@${BUN_VERSION}"
+          echo "$HOME/.bun-npm/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Playwright @cross-browser story tests
+        run: bun run --cwd packages/ui test:browser --project=components-firefox --project=components-webkit
+
+      - name: Upload Playwright failure diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-cross-browser-failure-diagnostics-${{ github.run_attempt }}
+          path: |
             packages/ui/test-results/**/trace.zip
             packages/ui/test-results/**/error-context.md
           if-no-files-found: ignore

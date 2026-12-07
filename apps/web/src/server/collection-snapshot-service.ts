@@ -17,6 +17,7 @@ export function getUserCollectionSnapshot(
   database: OpenStudyDatabase,
   userId: string,
   instanceOrigin: string,
+  mediaUploadLimitBytes?: number,
 ): CollectionQueryResult<CollectionSnapshot> {
   const access = resolveUserCollectionId(database, userId);
   if (!access.ok) return access;
@@ -26,8 +27,16 @@ export function getUserCollectionSnapshot(
     instanceOrigin,
   });
   return snapshot
-    ? { ok: true, data: snapshot }
+    ? { ok: true, data: withInstanceLimits(snapshot, mediaUploadLimitBytes) }
     : { ok: false, status: 404, error: "Collection not found." };
+}
+
+/** Instance limits are configuration, not Collection data, so they ride along with each read. */
+function withInstanceLimits(
+  snapshot: CollectionSnapshot,
+  mediaUploadLimitBytes: number | undefined,
+): CollectionSnapshot {
+  return mediaUploadLimitBytes === undefined ? snapshot : { ...snapshot, mediaUploadLimitBytes };
 }
 
 export function reseedUserCollection(
@@ -35,6 +44,7 @@ export function reseedUserCollection(
   userId: string,
   instanceOrigin: string,
   input: unknown,
+  mediaUploadLimitBytes?: number,
 ): CollectionQueryResult<CollectionReseed> {
   const invalid = {
     ok: false,
@@ -64,5 +74,10 @@ export function reseedUserCollection(
     syncEpoch,
     pending.filter(isSupportedPendingChange),
   );
-  return data ? { ok: true, data } : { ok: false, status: 404, error: "Collection not found." };
+  return data
+    ? {
+        ok: true,
+        data: { ...data, snapshot: withInstanceLimits(data.snapshot, mediaUploadLimitBytes) },
+      }
+    : { ok: false, status: 404, error: "Collection not found." };
 }

@@ -1,5 +1,14 @@
 import {
   type CollectionReseed,
+  OFFLINE_DECK_CHANGE_VERSION,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
+  OFFLINE_NOTE_AUTHOR_VERSION,
+  OFFLINE_NOTE_CHANGE_VERSION,
+  OFFLINE_NOTE_EDIT_VERSION,
+  OFFLINE_RATING_VERSION,
+  OFFLINE_REVIEW_UNDO_VERSION,
+  OFFLINE_STUDY_SETTINGS_VERSION,
+  OFFLINE_TRASH_VERSION,
   offlineCommandEnvelope,
   type SupportedPendingChange,
 } from "@openstudy/domain";
@@ -15,16 +24,25 @@ function canReplay(
   hasCompleteHistory: (baseRevision: number) => boolean,
 ): boolean {
   switch (edit.version) {
-    case 1:
+    case OFFLINE_NOTE_EDIT_VERSION:
       return edit.baseRevision === revision;
-    case 4:
-    case 5:
+    case OFFLINE_DECK_CHANGE_VERSION:
+      // The Instance checks the saved Deck values in the write transaction.
+      return edit.baseRevision <= revision;
+    case OFFLINE_RATING_VERSION:
+    case OFFLINE_REVIEW_UNDO_VERSION:
       // The Instance verifies the Review or its inverse in the write transaction.
       // A retained Review ID prevents duplication if the rating receipt is missing.
       return edit.baseRevision <= revision;
-    case 3:
+    case OFFLINE_NOTE_AUTHOR_VERSION:
+    case OFFLINE_STUDY_SETTINGS_VERSION:
+    case OFFLINE_TRASH_VERSION:
       return hasCompleteHistory(edit.baseRevision);
-    case 2:
+    case OFFLINE_MEDIA_UPLOAD_VERSION:
+      // A new Media Asset reads no Collection state. Its ID prevents a second copy, and
+      // the upload replays its own receipt after a lost acknowledgement.
+      return true;
+    case OFFLINE_NOTE_CHANGE_VERSION:
       return edit.command.payload.resolution
         ? edit.baseRevision === revision
         : hasCompleteHistory(edit.baseRevision);

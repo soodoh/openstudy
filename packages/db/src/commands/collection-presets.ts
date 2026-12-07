@@ -21,7 +21,10 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
   | "deck_preset.delete"
   | "deck_preset.reschedule_cards"
 > = {
-  "collection.update_preferences"({ connection, collectionId, now }, payload) {
+  "collection.update_preferences"(
+    { connection, collectionId, now, recordReplicaChanges },
+    payload,
+  ) {
     const updates: {
       timezone?: string;
       dayRolloverHour?: number;
@@ -77,10 +80,11 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
       updates.uiPreferencesJson = JSON.stringify(merged);
     }
     connection.db.update(collections).set(updates).where(eq(collections.id, collectionId)).run();
+    recordReplicaChanges({ collection: true });
     return [collectionId];
   },
 
-  "deck_preset.create"({ connection, collectionId, now }, payload) {
+  "deck_preset.create"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { id, name, config } = payload;
     const existing = connection.db
       .select({ id: deckPresets.id })
@@ -105,10 +109,11 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
         updatedAt: now,
       })
       .run();
+    recordReplicaChanges({ deckPresetIds: [id] });
     return [id];
   },
 
-  "deck_preset.update"({ connection, collectionId, now }, payload) {
+  "deck_preset.update"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { id, name, config } = payload;
     const existing = connection.db
       .select({ id: deckPresets.id })
@@ -130,10 +135,11 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
       .set(updates)
       .where(and(eq(deckPresets.collectionId, collectionId), eq(deckPresets.id, id)))
       .run();
+    recordReplicaChanges({ deckPresetIds: [id] });
     return [id];
   },
 
-  "deck_preset.delete"({ connection, collectionId, now }, payload) {
+  "deck_preset.delete"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { id } = payload;
     const target = connection.db
       .select({ id: deckPresets.id, isDefault: deckPresets.isDefault })
@@ -163,21 +169,23 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
     }
 
     // Reassign any Decks using this preset to the Collection's Default preset
-    connection.db
+    const reassigned = connection.db
       .update(decks)
       .set({ presetId: defaultPreset.id, updatedAt: now })
       .where(and(eq(decks.collectionId, collectionId), eq(decks.presetId, id)))
-      .run();
+      .returning({ id: decks.id })
+      .all();
 
     connection.db
       .delete(deckPresets)
       .where(and(eq(deckPresets.collectionId, collectionId), eq(deckPresets.id, id)))
       .run();
+    recordReplicaChanges({ deckPresetIds: [id], deckIds: reassigned.map((deck) => deck.id) });
 
     return [id];
   },
 
-  "deck_preset.reschedule_cards"({ connection, collectionId, now }, payload) {
+  "deck_preset.reschedule_cards"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { presetId, mode } = payload;
     const presetRow = connection.db
       .select({ id: deckPresets.id })
@@ -237,6 +245,7 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
 
       touchedCardIds.push(change.cardId);
     }
+    recordReplicaChanges({ cardIds: touchedCardIds });
 
     return touchedCardIds;
   },

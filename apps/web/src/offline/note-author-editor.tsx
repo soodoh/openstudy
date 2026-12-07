@@ -1,14 +1,25 @@
+import { formatMediaAssetUri } from "@openstudy/card-runtime";
 import { type CollectionSnapshot, isOfflineAuthorableNoteType } from "@openstudy/domain";
 import {
   BrowserChangeNoteTypeDialog,
   type BrowserChangeNoteTypeDialogProps,
   NoteEditor,
   type NoteEditorInitialNote,
+  type NoteEditorUploadedMedia,
 } from "@openstudy/ui";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { NOTE_EDITOR_CUSTOM_FIELD_EDITORS } from "../lib/note-editor-client";
+import {
+  type LocalMediaAsset,
+  mediaPreviewUrl,
+  prepareLocalMediaAsset,
+} from "./local-media-assets";
 import { previewOfflineNoteConversion } from "./note-authoring";
-import { type OfflineNoteEditorCheckpoint, saveOfflineNoteAuthoring } from "./replica";
+import {
+  type OfflineNoteEditorCheckpoint,
+  readOfflinePendingMedia,
+  saveOfflineNoteAuthoring,
+} from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 import { useOfflineEditorLock } from "./use-offline-editor-lock";
 
@@ -66,10 +77,42 @@ export function OfflineNoteAuthorEditor({
     if (navigator.onLine) void syncOfflineCollection(undefined, { afterCurrent: true });
   }
 
+  // Attached files stay in memory until the Note is saved; then the bytes, their uploads,
+  // and the Note change are committed together.
+  const localAssets = useRef(new Map<string, LocalMediaAsset>());
+  const { mediaUploadLimitBytes } = snapshot;
+  const uploadMedia = useCallback(
+    async (file: File): Promise<NoteEditorUploadedMedia> => {
+      const localAsset = await prepareLocalMediaAsset(file, mediaUploadLimitBytes);
+      localAssets.current.set(localAsset.id, localAsset);
+      return {
+        mediaAssetId: localAsset.id,
+        uri: formatMediaAssetUri(localAsset.id),
+        url: await mediaPreviewUrl(localAsset.blob),
+        expiresAt: null,
+        mimeType: localAsset.mimeType,
+        originalFilename: localAsset.originalFilename,
+      };
+    },
+    [mediaUploadLimitBytes],
+  );
+  const resolveMediaUrls = useCallback(async (ids: readonly string[]) => {
+    const saved = await readOfflinePendingMedia(ids);
+    const urls: Record<string, string> = {};
+    const mimeTypes: Record<string, string> = {};
+    for (const [id, blob] of saved) {
+      urls[id] = await mediaPreviewUrl(blob);
+      mimeTypes[id] = blob.type;
+    }
+    return { urls, mimeTypes };
+  }, []);
+
   async function save(input: Parameters<typeof saveOfflineNoteAuthoring>[1]) {
     const message =
-      "The Note, Cards, and Pending Change were not saved. Copy your work before closing the editor.";
-    const result = await saveOfflineNoteAuthoring(openedAt, input).catch(() => null);
+      "The Note, Cards, new Media Assets, and Pending Change were not saved. Copy your work before closing the editor.";
+    const result = await saveOfflineNoteAuthoring(openedAt, input, localAssets.current).catch(
+      () => null,
+    );
     if (!result) {
       onUnsaved(message);
       throw new Error(message);
@@ -101,6 +144,8 @@ export function OfflineNoteAuthorEditor({
               })}
               existingTags={snapshot.tags.map(({ name }) => name)}
               customFieldEditors={NOTE_EDITOR_CUSTOM_FIELD_EDITORS}
+              onUploadMedia={uploadMedia}
+              onResolveMediaUrls={resolveMediaUrls}
               initialDeckId={deckId ?? snapshot.decks.find(({ isDefault }) => isDefault)?.id}
               layout="stacked"
               closeLabel="Cancel"

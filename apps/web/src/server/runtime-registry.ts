@@ -150,6 +150,7 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
   getCollectionChanges(
     userId: string,
     cursor: CollectionCursor,
+    version: number,
   ): CollectionQueryResult<CollectionPull>;
   allowsOfflineNoteEdits(): boolean;
   applyOfflineChange(userId: string, input: unknown): CollectionMutationResult<null>;
@@ -357,6 +358,12 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     userId: string,
     input: UploadMediaAssetRequest,
   ): Promise<CollectionMutationResult<UploadMediaAssetData>>;
+  /** Uploads the bytes of a Media Asset attached offline under its saved Pending Change. */
+  uploadOfflineMediaAsset(
+    userId: string,
+    change: unknown,
+    bytes: UploadMediaAssetRequest["bytes"],
+  ): Promise<CollectionMutationResult<UploadMediaAssetData>>;
   signMediaAssets(
     userId: string,
     input: SignMediaAssetsRequest,
@@ -476,6 +483,7 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   undoStudyAction: async () => NOT_READY_MUTATION,
   getStudyCardInfo: () => NOT_READY_QUERY,
   uploadMediaAsset: async () => NOT_READY_MUTATION,
+  uploadOfflineMediaAsset: async () => NOT_READY_MUTATION,
   signMediaAssets: () => NOT_READY_QUERY,
   deleteMediaAsset: () => NOT_READY_MUTATION,
   serveSignedMediaRequest: async () => notReadyResponse(),

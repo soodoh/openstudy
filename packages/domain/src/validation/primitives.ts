@@ -58,6 +58,16 @@ export function isNoteFieldValues(value: unknown): value is Readonly<Record<stri
   );
 }
 
+/** At most `max` distinct entity IDs, such as a Pending Change's `dependsOn`. */
+export function isUniqueIdList(value: unknown, max: number): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= max &&
+    value.every(isValidEntityId) &&
+    new Set(value).size === value.length
+  );
+}
+
 export function isValidEntityId(value: unknown): value is string {
   if (typeof value !== "string") {
     return false;

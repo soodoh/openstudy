@@ -30,16 +30,22 @@ export function readOfflineStudy(
   deckId: string,
   now: number,
   studyEarly: boolean,
+  /** Cards skipped this session; Skip never writes, so they stay in the queue counts. */
+  sessionSkippedCardIds: ReadonlySet<string> = new Set(),
 ): {
   snapshot: CollectionSnapshot;
   queue: StudyQueueResult;
   studyCard: OfflineStudyCard | null;
   skipped: ReadonlySet<string>;
 } | null {
-  const { collection } = replica.snapshot;
-  const { timezone, dayRolloverHour } = collection;
+  // Study Day settings changed on this device apply to new decisions; Reviews keep their stamp.
+  const { snapshot, skipped } = projectPendingReplica(
+    replica.snapshot,
+    replica.sync,
+    (collection) => getStudyDay(now, collection),
+  );
+  const { timezone, dayRolloverHour } = snapshot.collection;
   const studyDay = getStudyDay(now, { timezone, dayRolloverHour });
-  const { snapshot, skipped } = projectPendingReplica(replica.snapshot, replica.sync, studyDay);
   const decks = snapshot.decks.filter(({ trashedAt }) => trashedAt === null);
   if (!decks.some(({ id }) => id === deckId)) return null;
   const notes = new Map(
@@ -63,7 +69,8 @@ export function readOfflineStudy(
     ),
     includeWaitingLearning: studyEarly,
   });
-  const card = cards.find(({ id }) => id === queue.nextCardId);
+  const nextCardId = queue.items.find(({ cardId }) => !sessionSkippedCardIds.has(cardId))?.cardId;
+  const card = cards.find(({ id }) => id === nextCardId);
   const note = card && notes.get(card.noteId);
   const noteType = snapshot.noteTypes.find(({ id }) => id === note?.noteTypeId);
   const homeDeck = decks.find(({ id }) => id === card?.deckId);
@@ -95,6 +102,8 @@ export interface OfflineRatingInput {
   readonly durationMs: number;
   readonly rating: ReviewRating;
   readonly studyEarly: boolean;
+  /** Cards skipped this session, so the rated Card is the one the queue showed. */
+  readonly sessionSkippedCardIds?: ReadonlySet<string>;
 }
 
 export function ratingContext(study: NonNullable<ReturnType<typeof readOfflineStudy>>) {

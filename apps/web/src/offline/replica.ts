@@ -12,15 +12,22 @@ import {
   isValidOfflineNoteAuthoring,
   isValidOfflineNoteChangePayload,
   MAX_PENDING_CHANGES,
+  OFFLINE_DECK_CHANGE_VERSION,
   OFFLINE_NOTE_AUTHOR_VERSION,
   OFFLINE_NOTE_CHANGE_VERSION,
   OFFLINE_NOTE_EDIT_HEADER,
   OFFLINE_RATING_VERSION,
   OFFLINE_REVIEW_UNDO_VERSION,
+  OFFLINE_STUDY_SETTINGS_VERSION,
+  OFFLINE_TRASH_VERSION,
+  type OfflineDeckChange,
   type OfflineNoteChange,
+  type OfflineStudySettingsChange,
+  type OfflineTrashChange,
+  type PendingDeckChange,
   type PendingNoteAuthoring,
   type PendingNoteChange,
-  type ReplicaRows,
+  type PendingStudySettingsChange,
 } from "@openstudy/domain";
 import {
   buildScheduleContextForCard,
@@ -29,6 +36,13 @@ import {
   planOfflineRating,
 } from "@openstudy/scheduler";
 import { createOperationId } from "../lib/operation-id";
+import {
+  deckCreationDependencies,
+  type OfflineDeckInput,
+  type OfflineDeckPlan,
+  planOfflineDeckChange,
+  resolvedDeckChange,
+} from "./deck-hierarchy";
 import {
   isStorageQuotaError,
   notifyDownloadedMediaChanged,
@@ -43,12 +57,22 @@ import {
   readOfflineIdentity,
 } from "./identity";
 import {
+  heldMediaAssetIds,
+  type LocalMediaAsset,
+  noteMediaAssetIds,
+  planMediaUploads,
+  requeueCollectedUploads,
+} from "./local-media-assets";
+import {
   type OfflineAuthorInput,
   type OfflineConversionInput,
   prepareOfflineNoteAuthoring,
   prepareOfflineNoteConversion,
 } from "./note-authoring";
+import { applyOfflineTrashChange, trashChangeDependencies } from "./offline-trash";
+import { pendingCheckpoint } from "./pending-versions";
 import { ratingDependencies } from "./rating-dependencies";
+import { applyCollectionPull, keptMediaCopies, pullRefreshesBaselines } from "./replica-pull";
 import {
   affectsLeechTag,
   canQueueReviewUndo,
@@ -57,6 +81,11 @@ import {
 } from "./review-undo";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
+import {
+  type OfflineStudySettingsIntent,
+  planOfflineStudySettings,
+  rebaseStudySettingsChange,
+} from "./study-settings";
 import {
   type OfflineRatingInput,
   ratingContext,
@@ -86,16 +115,44 @@ const syncKey = "pending-note-edit";
 const replicaKeys = [activeKey, snapshotKey, syncKey] as const;
 type ReplicaKey = (typeof replicaKeys)[number];
 
+/**
+ * Bytes of Media Assets attached offline, keyed by asset ID. They live outside the downloaded
+ * media range, so reclaiming disposable copies never touches them.
+ */
+function pendingMediaStore(store: IDBObjectStore, userId: string) {
+  const prefix = [userId, "pending-media"];
+  return {
+    put: (assetId: string, blob: Blob) => store.put(blob, [...prefix, assetId]),
+    get: (assetId: string) => store.get([...prefix, assetId]),
+    delete: (assetId: string) => store.delete([...prefix, assetId]),
+    clear: () => store.delete(IDBKeyRange.bound(prefix, [...prefix, []], true, true)),
+  };
+}
+
 function replicaStore(store: IDBObjectStore, userId: string) {
   const downloadedMedia = replicaDownloadedMediaStore(store, userId);
+  const pendingMedia = pendingMediaStore(store, userId);
   return {
     downloadedMedia,
+    pendingMedia,
     transaction: store.transaction,
     get: (key: ReplicaKey) => store.get([userId, key]),
     put: (value: unknown, key: ReplicaKey) => store.put(value, [userId, key]),
+    /**
+     * Publishes a ledger and drops the bytes of uploads that left the queue once no pending
+     * change still depends on them.
+     */
+    putLedger(previous: OfflineSyncLedger, next: OfflineSyncLedger) {
+      const kept = heldMediaAssetIds(next);
+      for (const assetId of heldMediaAssetIds(previous)) {
+        if (!kept.has(assetId)) pendingMedia.delete(assetId);
+      }
+      store.put(next, [userId, syncKey]);
+    },
     clear: () => {
       for (const key of replicaKeys) store.delete([userId, key]);
       downloadedMedia.clear();
+      pendingMedia.clear();
     },
   };
 }
@@ -359,6 +416,29 @@ export function readOfflineReplica(userId?: string): Promise<OfflineReplicaView 
   );
 }
 
+/** Reads the saved bytes of Media Assets this device still holds for upload. */
+export async function readOfflinePendingMedia(
+  assetIds: readonly string[],
+): Promise<ReadonlyMap<string, Blob>> {
+  const found = await accessReadyReplica("readonly", (store, { sync }) => {
+    const held = heldMediaAssetIds(sync);
+    const wanted = assetIds.filter((id) => held.has(id));
+    return new Promise<Map<string, Blob>>((resolve) => {
+      const blobs = new Map<string, Blob>();
+      if (!wanted.length) resolve(blobs);
+      let remaining = wanted.length;
+      for (const id of wanted) {
+        const request = store.pendingMedia.get(id);
+        request.onsuccess = () => {
+          if (request.result instanceof Blob) blobs.set(id, request.result);
+          if (--remaining === 0) resolve(blobs);
+        };
+      }
+    });
+  });
+  return found ?? new Map();
+}
+
 export function displayOfflineSnapshot({ snapshot, sync }: OfflineReplicaView): CollectionSnapshot {
   return projectPendingSnapshot(snapshot, sync);
 }
@@ -369,28 +449,32 @@ function sameCursor(a: CollectionCursor, b: CollectionCursor) {
   );
 }
 
-function matchesCheckpoint(current: OfflineReplicaView, expected: OfflineReplicaCheckpoint) {
+/**
+ * Rejects a write planned against another replica. Writes that rebuild their plan from the current
+ * replica inside the transaction (ratings, Undo, settings, Sync Hub) pin only its generation.
+ */
+function matchesCheckpoint(
+  current: OfflineReplicaView,
+  expected: Pick<OfflineReplicaCheckpoint, "generation"> & Partial<OfflineReplicaCheckpoint>,
+) {
   return (
     current.generation === expected.generation &&
-    sameCursor(current.snapshot.cursor, expected.cursor)
+    (!expected.cursor || sameCursor(current.snapshot.cursor, expected.cursor))
   );
 }
 
 function makePendingNoteChange(
-  { collectionId, revision: baseRevision, syncEpoch }: CollectionCursor,
+  cursor: CollectionCursor,
   id: string,
   change: OfflineNoteChange,
   resolution: boolean,
 ): PendingNoteChange | null {
-  const operationId = createOperationId();
+  const checkpoint = pendingCheckpoint(cursor);
   const payload = { id, change, resolution, dependsOn: [] };
-  if (!syncEpoch || !operationId || !isValidOfflineNoteChangePayload(payload)) return null;
+  if (!checkpoint || !isValidOfflineNoteChangePayload(payload)) return null;
   return {
     version: OFFLINE_NOTE_CHANGE_VERSION,
-    operationId,
-    collectionId,
-    baseRevision,
-    syncEpoch,
+    ...checkpoint,
     command: { type: "note.offline_change", payload },
   };
 }
@@ -430,6 +514,7 @@ export async function saveOfflineNoteChange(
         edit,
         requires: noteChangeDependencies(overlay, noteId, change),
         releasesDependents: true,
+        authoredAt: Date.now(),
       },
     ];
     // The durable command is also the local overlay, so they cannot be committed separately.
@@ -442,23 +527,197 @@ export async function saveOfflineNoteChange(
   return "saved";
 }
 
+function makePendingStudySettings(
+  cursor: CollectionCursor,
+  change: OfflineStudySettingsChange,
+): PendingStudySettingsChange | null {
+  const checkpoint = pendingCheckpoint(cursor);
+  if (!checkpoint) return null;
+  const edit = {
+    version: OFFLINE_STUDY_SETTINGS_VERSION,
+    ...checkpoint,
+    command: { type: "study_settings.offline_change", payload: { change, dependsOn: [] } },
+  } as const;
+  return isSupportedPendingChange(edit) ? edit : null;
+}
+
+/** Saves a Deck Preset or study-settings change; the record is also its local overlay. */
+export async function saveOfflineStudySettings(
+  generation: string,
+  intent: OfflineStudySettingsIntent,
+): Promise<{ readonly presetId?: string }> {
+  const saved = await accessReadyReplica("readwrite", (store, replica) => {
+    const { snapshot, sync, writesAllowed } = replica;
+    if (
+      !matchesCheckpoint(replica, { generation }) ||
+      !writesAllowed ||
+      sync.needsReseed ||
+      sync.pending.length >= MAX_PENDING_CHANGES
+    )
+      return null;
+    const projected = projectableChanges(sync);
+    const shown = new Set(projected.map(({ id }) => id));
+    const planned = planOfflineStudySettings(
+      displayOfflineSnapshot(replica),
+      { ...sync, pending: projected },
+      intent,
+      () => createOperationId() ?? "",
+      sync.pending.filter(({ id }) => !shown.has(id)),
+    );
+    if (!planned) return {};
+    const edit = makePendingStudySettings(snapshot.cursor, planned.change);
+    if (!edit) return null;
+    const entry: OfflinePendingChange = {
+      id: edit.operationId,
+      edit,
+      requires: planned.requires,
+      releasesDependents: true,
+      authoredAt: Date.now(),
+    };
+    store.put({ ...sync, pending: [...sync.pending, entry] } satisfies OfflineSyncLedger, syncKey);
+    return planned.change.kind === "deck_preset_create"
+      ? { presetId: planned.change.presetId }
+      : {};
+  });
+  if (!saved) throw new Error("These settings were not saved on this device.");
+  notifyReplicaChanged();
+  return saved;
+}
+
+/**
+ * Saves related Trash changes (for example a multi-item restore) in one IndexedDB commit, in
+ * order. Each one depends on earlier local changes to the rows it affects.
+ */
+export async function saveOfflineTrashChanges(
+  expected: OfflineReplicaCheckpoint,
+  changes: readonly OfflineTrashChange[],
+): Promise<"saved" | "stale"> {
+  const saved = await accessReadyReplica("readwrite", (store, replica) => {
+    if (!matchesCheckpoint(replica, expected)) return "stale";
+    const { snapshot, sync, writesAllowed } = replica;
+    if (
+      !writesAllowed ||
+      !snapshot.cursor.syncEpoch ||
+      sync.needsReseed ||
+      !changes.length ||
+      sync.pending.length + changes.length > MAX_PENDING_CHANGES
+    )
+      return false;
+    let ledger: OfflineSyncLedger = sync;
+    const authoredAt = Date.now();
+    for (const change of changes) {
+      const local = projectPendingReplica(snapshot, ledger).snapshot;
+      const rows = {
+        notes: new Map(local.notes.map((note) => [note.id, note])),
+        cards: new Map(local.cards.map((card) => [card.id, card])),
+        decks: new Map(local.decks.map((deck) => [deck.id, deck])),
+      };
+      const impact = applyOfflineTrashChange(rows, change, authoredAt);
+      // The local view no longer matches what the User chose, or the change would do nothing.
+      if (!impact || !(impact.deckIds.length || impact.noteIds.length || impact.cardIds.length))
+        return "stale";
+      const requires = trashChangeDependencies(projectableChanges(ledger), impact);
+      const clean = new Set(projectableChanges(ledger, true).map(({ id }) => id));
+      if (requires.some((id) => !clean.has(id))) return "stale";
+      const checkpoint = pendingCheckpoint(snapshot.cursor);
+      if (!checkpoint) return false;
+      const edit = {
+        version: OFFLINE_TRASH_VERSION,
+        ...checkpoint,
+        command: { type: "trash.offline_change", payload: { change, dependsOn: [] } },
+      } as const;
+      if (!isSupportedPendingChange(edit)) return false;
+      const entry: OfflinePendingChange = {
+        id: edit.operationId,
+        edit,
+        requires,
+        releasesDependents: true,
+        localTrash: impact,
+        authoredAt,
+      };
+      ledger = { ...ledger, pending: [...ledger.pending, entry] };
+    }
+    // The durable commands are also the local overlay, so they commit together.
+    store.put(ledger satisfies OfflineSyncLedger, syncKey);
+    return true;
+  });
+  if (saved === "stale") return saved;
+  if (!saved) throw new Error("Offline Trash change was not saved.");
+  notifyReplicaChanged();
+  return "saved";
+}
+
+function makePendingDeckChange(
+  cursor: CollectionCursor,
+  id: string,
+  change: OfflineDeckChange,
+): PendingDeckChange | null {
+  const checkpoint = pendingCheckpoint(cursor);
+  if (!checkpoint) return null;
+  const edit: PendingDeckChange = {
+    version: OFFLINE_DECK_CHANGE_VERSION,
+    ...checkpoint,
+    command: { type: "deck.offline_change", payload: { id, change, dependsOn: [] } },
+  };
+  return isSupportedPendingChange(edit) ? edit : null;
+}
+
+/** One IndexedDB commit saves the whole Deck change as both its upload and local overlay. */
+export async function saveOfflineDeckChange(
+  expected: OfflineReplicaCheckpoint,
+  input: OfflineDeckInput,
+): Promise<OfflineDeckPlan | "stale"> {
+  const saved = await accessReadyReplica("readwrite", (store, replica) => {
+    if (!matchesCheckpoint(replica, expected)) return "stale" as const;
+    const { snapshot, sync, writesAllowed } = replica;
+    if (!writesAllowed || sync.needsReseed || sync.pending.length >= MAX_PENDING_CHANGES)
+      return null;
+    const plan = planOfflineDeckChange(
+      displayOfflineSnapshot(replica),
+      projectableChanges(sync, true),
+      input,
+    );
+    if (plan.status !== "planned") return plan;
+    const edit = makePendingDeckChange(snapshot.cursor, plan.id, plan.change);
+    if (!edit) return null;
+    const entry: OfflinePendingChange = {
+      id: edit.operationId,
+      edit,
+      requires: [...plan.requires],
+      releasesDependents: true,
+      authoredAt: Date.now(),
+    };
+    store.put({ ...sync, pending: [...sync.pending, entry] } satisfies OfflineSyncLedger, syncKey);
+    return plan;
+  });
+  if (saved === "stale") return saved;
+  if (!saved) throw new Error("Offline Deck change was not saved.");
+  if (saved.status === "planned") notifyReplicaChanged();
+  return saved;
+}
+
 export async function saveOfflineRating(
   generation: string,
   input: OfflineRatingInput,
 ): Promise<"saved" | "stale"> {
   const saved = await accessReadyReplica("readwrite", (store, replica) => {
-    if (generation !== replica.generation) return "stale";
+    if (!matchesCheckpoint(replica, { generation })) return "stale";
     const { snapshot, sync, writesAllowed } = replica;
-    const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
     if (
       !writesAllowed ||
       !snapshot.studyUsage?.byCardId ||
-      !syncEpoch ||
+      !snapshot.cursor.syncEpoch ||
       sync.needsReseed ||
       sync.pending.length >= MAX_PENDING_CHANGES
     )
       return false;
-    const study = readOfflineStudy(replica, input.deckId, input.reviewedAt, input.studyEarly);
+    const study = readOfflineStudy(
+      replica,
+      input.deckId,
+      input.reviewedAt,
+      input.studyEarly,
+      input.sessionSkippedCardIds,
+    );
     if (!study?.studyCard || studyCardCheckpoint(study.studyCard) !== input.studyCardCheckpoint)
       return "stale";
     const { card, note } = study.studyCard;
@@ -481,15 +740,14 @@ export async function saveOfflineRating(
       snapshot,
       localRating,
       context,
+      { decks: source.decks, targetDeckId: input.deckId },
     );
     if (requires.some((id) => !clean.has(id) || study.skipped.has(id))) return "stale";
-    const operationId = createOperationId();
+    const checkpoint = pendingCheckpoint(snapshot.cursor);
+    if (!checkpoint) return false;
     const edit = {
       version: OFFLINE_RATING_VERSION,
-      operationId,
-      collectionId,
-      baseRevision,
-      syncEpoch,
+      ...checkpoint,
       command: {
         type: "review.offline_rate",
         payload: {
@@ -534,25 +792,21 @@ export async function saveOfflineReviewUndo(
 ): Promise<"saved" | "conflict" | "unavailable"> {
   const saved = await accessReadyReplica("readwrite", (store, replica) => {
     const { snapshot, sync, writesAllowed } = replica;
-    const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
     if (
-      generation !== replica.generation ||
+      !matchesCheckpoint(replica, { generation }) ||
       !writesAllowed ||
-      !syncEpoch ||
       !canQueueReviewUndo(sync) ||
       sync.pending.length >= MAX_PENDING_CHANGES
     )
       return false;
     const target = latestOfflineReview(snapshot, sync, deckId);
     if (!target || target.reviewId !== reviewId) return false;
-    const operationId = createOperationId();
-    if (!operationId) return false;
+    const checkpoint = pendingCheckpoint(snapshot.cursor);
+    if (!checkpoint) return false;
+    const { operationId } = checkpoint;
     const edit = {
       version: OFFLINE_REVIEW_UNDO_VERSION,
-      operationId,
-      collectionId,
-      baseRevision,
-      syncEpoch,
+      ...checkpoint,
       command: {
         type: "review.offline_undo",
         payload: { reviewId, ratingOperationId: target.operationId },
@@ -576,7 +830,7 @@ export async function saveOfflineReviewUndo(
     ) {
       const problem: PendingChangeProblem = {
         kind: "conflict",
-        revision: baseRevision,
+        revision: snapshot.cursor.revision,
         message: "This Review or its coupled effects no longer match the saved state for Undo.",
       };
       store.put({ ...sync, pending: [...sync.pending, { ...entry, problem }] }, syncKey);
@@ -598,12 +852,19 @@ function noteChangesRead(
   return changes.filter((entry) => {
     const { edit } = entry;
     if (!isSupportedPendingNoteChange(edit)) {
-      return mode === "edit" && affectsLeechTag(entry, noteId);
+      return (
+        (mode === "edit" && affectsLeechTag(entry, noteId)) ||
+        Boolean(noteId && entry.localTrash?.noteIds.includes(noteId))
+      );
     }
     return (
       edit.command.payload.id === noteId &&
       // Conversion reads fields and Cards, never Tags.
-      !(mode === "convert" && edit.version === 2 && edit.command.payload.change.kind === "tags")
+      !(
+        mode === "convert" &&
+        edit.version === OFFLINE_NOTE_CHANGE_VERSION &&
+        edit.command.payload.change.kind === "tags"
+      )
     );
   });
 }
@@ -623,6 +884,7 @@ export function noteEditorPendingKeys(sync: OfflineSyncLedger, noteId: string) {
 export async function saveOfflineNoteAuthoring(
   expected: OfflineNoteEditorCheckpoint,
   input: OfflineAuthorInput | OfflineConversionInput,
+  localAssets: ReadonlyMap<string, LocalMediaAsset> = new Map(),
 ) {
   const saved = await accessReadyReplica("readwrite", (store, replica) => {
     const { snapshot, sync, writesAllowed } = replica;
@@ -646,7 +908,6 @@ export async function saveOfflineNoteAuthoring(
             "Resolve the earlier conflict for this Note in Sync Hub before saving this edit.",
         } as const;
     }
-    const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
     const local = displayOfflineSnapshot(replica);
     const plan =
       "targetNoteTypeId" in input
@@ -654,22 +915,47 @@ export async function saveOfflineNoteAuthoring(
         : prepareOfflineNoteAuthoring(local, input);
     if (plan?.status !== "planned") return plan;
     const { payload, cardCount } = plan;
-    const operationId = createOperationId();
-    if (!syncEpoch || !operationId || !isValidOfflineNoteAuthoring(payload)) return null;
+    const checkpoint = pendingCheckpoint(snapshot.cursor);
+    const media = planMediaUploads(
+      snapshot,
+      sync,
+      payload,
+      localAssets,
+      noteMediaAssetIds(local, input.noteId),
+    );
+    if (
+      !checkpoint ||
+      !media ||
+      !isValidOfflineNoteAuthoring(payload) ||
+      sync.pending.length + media.uploads.length >= MAX_PENDING_CHANGES
+    )
+      return null;
     const edit: PendingNoteAuthoring = {
       version: OFFLINE_NOTE_AUTHOR_VERSION,
-      operationId,
-      collectionId,
-      baseRevision,
-      syncEpoch,
+      ...checkpoint,
       command: { type: "note.offline_author", payload },
     };
-    const requires = base.map(({ id }) => id);
+    const { operationId } = checkpoint;
+    const placedIn = [...payload.cards, ...payload.transitions].map(({ deckId }) => deckId);
+    if (payload.intent.kind !== "convert") placedIn.push(payload.intent.deckId);
+    const requires = [
+      ...new Set([
+        ...base.map(({ id }) => id),
+        ...deckCreationDependencies(projectableChanges(sync, true), placedIn),
+        ...media.requires,
+      ]),
+    ];
+    // The attached bytes, their uploads, and the Note change that references them commit
+    // together. If storage refuses any part, nothing is queued and the editor stays unsaved.
+    for (const { entry, blob } of media.uploads) {
+      store.pendingMedia.put(entry.edit.command.payload.id, blob);
+    }
     store.put(
       {
         ...sync,
         pending: [
           ...sync.pending,
+          ...media.uploads.map(({ entry }) => entry),
           { id: operationId, edit, requires, releasesDependents: true, authoredAt: Date.now() },
         ],
       } satisfies OfflineSyncLedger,
@@ -679,17 +965,6 @@ export async function saveOfflineNoteAuthoring(
   });
   if (saved?.status === "saved") notifyReplicaChanged();
   return saved;
-}
-
-function applyRows<T extends { readonly id: string }>(
-  rows: readonly T[],
-  changes: ReplicaRows<T>,
-): readonly T[] {
-  if (!changes.upserts.length && !changes.deletedIds.length) return rows;
-  const next = new Map(rows.map((row) => [row.id, row]));
-  for (const id of changes.deletedIds) next.delete(id);
-  for (const row of changes.upserts) next.set(row.id, row);
-  return [...next.values()];
 }
 
 export async function commitOfflinePull(
@@ -717,7 +992,7 @@ export async function commitOfflinePull(
         return exhaustive;
       }
     }
-    const { cursor, notes, cards, tags, updatedAt, studyUsage } = pull;
+    const { cursor, cards } = pull;
     const { snapshot } = replica;
     if (
       !sameCursor(pull.from, snapshot.cursor) ||
@@ -740,32 +1015,31 @@ export async function commitOfflinePull(
       );
       return "reseed-required";
     }
-    const usageChanged =
-      studyUsage &&
-      (studyUsage.studyDay !== snapshot.studyUsage?.studyDay ||
-        (studyUsage.byCardId && !snapshot.studyUsage?.byCardId));
-    if (advanced || usageChanged) {
-      store.put(
-        {
-          ...snapshot,
-          cursor,
-          studyUsage: studyUsage ?? snapshot.studyUsage,
-          collection: { ...snapshot.collection, revision: cursor.revision, updatedAt },
-          notes: applyRows(snapshot.notes, notes),
-          cards: applyRows(snapshot.cards, cards),
-          tags: applyRows(snapshot.tags, tags),
-        } satisfies CollectionSnapshot,
-        snapshotKey,
+    const refreshed = advanced || pullRefreshesBaselines(snapshot, pull);
+    let next = snapshot;
+    if (refreshed) {
+      next = applyCollectionPull(snapshot, pull);
+      store.put(next satisfies CollectionSnapshot, snapshotKey);
+    }
+    let result: "applied" | "unchanged" = refreshed ? "applied" : "unchanged";
+    const ledger = requeueCollectedUploads(
+      next,
+      receipt ? recordVerified(replica.sync, receipt) : replica.sync,
+      createOperationId,
+    );
+    if (ledger !== replica.sync) {
+      // Bytes stay until the Note changes that reference the file are verified too.
+      store.putLedger(replica.sync, ledger);
+      result = "applied";
+    }
+    if (next.mediaAssets === snapshot.mediaAssets) return result;
+    return store.downloadedMedia.read((state) => {
+      store.downloadedMedia.discardCopies(
+        state,
+        keptMediaCopies(snapshot.mediaAssets, next.mediaAssets, state.copies.keys()),
       );
-    }
-    if (receipt) {
-      const ledger = recordVerified(replica.sync, receipt);
-      if (ledger !== replica.sync) {
-        store.put(ledger, syncKey);
-        return "applied";
-      }
-    }
-    return advanced || usageChanged ? "applied" : "unchanged";
+      return result;
+    });
   });
   if (committed === "applied" || committed === "reseed-required") notifyReplicaChanged();
   return committed === "applied" || committed === "unchanged";
@@ -793,9 +1067,13 @@ export async function commitOfflineReseed(
       !Array.isArray(recovery.replayable)
     )
       return false;
-    const ledger = revalidateReseed(replica.sync, recovery, requestedOperations);
+    const ledger = requeueCollectedUploads(
+      snapshot,
+      revalidateReseed(replica.sync, recovery, requestedOperations),
+      createOperationId,
+    );
     store.put(snapshot, snapshotKey);
-    store.put(ledger, syncKey);
+    store.putLedger(replica.sync, ledger);
     store.put(
       {
         ...active,
@@ -805,27 +1083,15 @@ export async function commitOfflineReseed(
       } satisfies Replica,
       activeKey,
     );
-    // Media commands can also remove and reuse an ID without rotating history. Only keep
-    // bytes whose identity still matches the new canonical snapshot.
     return store.downloadedMedia.read((state) => {
       if (!state.copies.size) return true;
       if (snapshot.cursor.syncEpoch !== replica.snapshot.cursor.syncEpoch) {
         store.downloadedMedia.discardCopies(state);
       } else {
-        const previous = new Map(replica.snapshot.mediaAssets.map((asset) => [asset.id, asset]));
-        const keep = new Set<string>();
-        for (const asset of snapshot.mediaAssets) {
-          if (!state.copies.has(asset.id)) continue;
-          const prior = previous.get(asset.id);
-          if (
-            prior?.sha256 === asset.sha256 &&
-            prior.mimeType === asset.mimeType &&
-            prior.byteSize === asset.byteSize
-          ) {
-            keep.add(asset.id);
-          }
-        }
-        store.downloadedMedia.discardCopies(state, keep);
+        store.downloadedMedia.discardCopies(
+          state,
+          keptMediaCopies(replica.snapshot.mediaAssets, snapshot.mediaAssets, state.copies.keys()),
+        );
       }
       return true;
     });
@@ -842,7 +1108,7 @@ export async function holdOfflineChange(
   const held = await accessReadyReplica("readwrite", (store, replica) => {
     const { sync } = replica;
     if (
-      replica.generation !== generation ||
+      !matchesCheckpoint(replica, { generation }) ||
       !sync.pending.some(({ edit }) => edit.operationId === operationId)
     )
       return false;
@@ -869,7 +1135,7 @@ export async function resolveOfflineChange(
     const { sync, snapshot } = replica;
     const entry = sync.pending.find(({ id }) => id === target.id);
     if (
-      replica.generation !== expected.generation ||
+      !matchesCheckpoint(replica, { generation: expected.generation }) ||
       !entry ||
       entry.edit.operationId !== target.edit.operationId
     )
@@ -879,7 +1145,7 @@ export async function resolveOfflineChange(
       // Only rejected or unsent blocked work can be discarded here. An in-flight or
       // committed command may have a receipt that this tab hasn't downloaded yet.
       if (!entry.problem && dependencies !== null) return false;
-      store.put({ ...sync, pending: sync.pending.filter(({ id }) => id !== entry.id) }, syncKey);
+      store.putLedger(sync, { ...sync, pending: sync.pending.filter(({ id }) => id !== entry.id) });
       return true;
     }
     if (
@@ -888,10 +1154,35 @@ export async function resolveOfflineChange(
       entry.problem?.kind !== "conflict" ||
       (entry.problem.revision ?? Infinity) > snapshot.cursor.revision ||
       !sameCursor(snapshot.cursor, expected.snapshot.cursor) ||
-      dependencies === null ||
-      entry.edit.version !== 2
+      dependencies === null
     )
       return false;
+    if (entry.edit.version === OFFLINE_DECK_CHANGE_VERSION) {
+      if (choice.kind !== "apply") return false;
+      const { id, change } = entry.edit.command.payload;
+      const resolved = resolvedDeckChange(snapshot, id, change);
+      const edit = resolved && makePendingDeckChange(snapshot.cursor, id, resolved);
+      if (!edit) return false;
+      // The proposed result is unchanged, so the overlay and dependents keep using it.
+      const pending = sync.pending.map((item) =>
+        item.id === entry.id ? { ...entry, edit, problem: undefined } : item,
+      );
+      store.put({ ...sync, pending } satisfies OfflineSyncLedger, syncKey);
+      return true;
+    }
+    if (entry.edit.version === OFFLINE_STUDY_SETTINGS_VERSION) {
+      // Reapply the attempted fields over the Instance values shown in Sync Hub.
+      const change = rebaseStudySettingsChange(snapshot, entry.edit.command.payload.change);
+      const edit =
+        choice.kind === "apply" && change && makePendingStudySettings(snapshot.cursor, change);
+      if (!edit) return false;
+      const pending = sync.pending.map((item) =>
+        item.id === entry.id ? { ...entry, edit, problem: undefined } : item,
+      );
+      store.put({ ...sync, pending } satisfies OfflineSyncLedger, syncKey);
+      return true;
+    }
+    if (entry.edit.version !== OFFLINE_NOTE_CHANGE_VERSION) return false;
     const original = entry.original ?? entry.edit;
     const { id, change } = original.command.payload;
     const note = snapshot.notes.find((row) => row.id === id && row.trashedAt === null);

@@ -1,20 +1,34 @@
 import {
+  COLLECTION_PULL_VERSION,
   type CollectionPull,
   type CollectionReseed,
   type DomainCommandErrorCode,
   type DomainCommandReceipt,
   isSupportedPendingChange,
+  type MediaAsset,
+  OFFLINE_DECK_CHANGE_VERSION,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
+  OFFLINE_NOTE_AUTHOR_VERSION,
+  OFFLINE_NOTE_CHANGE_VERSION,
   OFFLINE_NOTE_EDIT_HEADER,
+  OFFLINE_NOTE_EDIT_VERSION,
+  OFFLINE_RATING_VERSION,
+  OFFLINE_REVIEW_UNDO_VERSION,
+  OFFLINE_STUDY_SETTINGS_VERSION,
   OFFLINE_SYNC_USER_HEADER,
+  OFFLINE_TRASH_VERSION,
+  type PendingMediaUpload,
   type SupportedPendingChange,
 } from "@openstudy/domain";
 import { withoutOfflineEditors } from "./editor-lock";
 import { readOfflineGrant } from "./identity";
+import { pendingVersionTraits } from "./pending-versions";
 import {
   commitOfflinePull,
   commitOfflineReseed,
   holdOfflineChange,
   type OfflineReplicaView,
+  readOfflinePendingMedia,
   readOfflineReplica,
 } from "./replica";
 import { checkOfflineSession } from "./session";
@@ -33,7 +47,11 @@ function requestOptions(): RequestInit {
 async function pull(replica: OfflineReplicaView, receipt?: DomainCommandReceipt): Promise<boolean> {
   if (replica.grant !== readOfflineGrant()) return false;
   const { collectionId, revision, syncEpoch } = replica.snapshot.cursor;
-  const query = new URLSearchParams({ collectionId, revision: String(revision) });
+  const query = new URLSearchParams({
+    collectionId,
+    revision: String(revision),
+    version: String(COLLECTION_PULL_VERSION),
+  });
   if (syncEpoch) query.set("syncEpoch", syncEpoch);
   const response = await fetch(`${syncPath}?${query}`, requestOptions());
   if (!response.ok) return false;
@@ -51,30 +69,7 @@ function uploadPayload(
   const requires = dependencyReceipts(ledger, pending);
   if (!requires) return null;
   // Verified dependency receipts determine the same immutable payload for upload and recovery.
-  switch (edit.version) {
-    case 1:
-    case 5:
-      return edit;
-    case 4:
-      return {
-        ...edit,
-        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
-      };
-    case 3:
-      return {
-        ...edit,
-        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
-      };
-    case 2:
-      return {
-        ...edit,
-        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
-      };
-    default: {
-      const exhaustive: never = edit;
-      return exhaustive;
-    }
-  }
+  return pendingVersionTraits(edit).withDependencies(edit, requires);
 }
 
 function post(replica: OfflineReplicaView, path: string, body: object): Promise<Response> {
@@ -112,6 +107,64 @@ function reseed(replica: OfflineReplicaView): Promise<boolean> {
   });
 }
 
+const uploadProblems: Partial<Record<number, string>> = {
+  400: "The Instance rejected this file. It remains on this device.",
+  409: "A different file already uses this Media Asset ID. It remains on this device.",
+  413: "This file is larger than the Instance accepts. It remains on this device.",
+  415: "The Instance does not accept this file type. It remains on this device.",
+  422: "The uploaded bytes did not match the file saved on this device. Try syncing again.",
+};
+
+/** Sends saved bytes with their immutable upload; the receipt must describe exactly that file. */
+async function uploadMedia(
+  replica: OfflineReplicaView,
+  edit: PendingMediaUpload,
+  hold: (message: string) => Promise<void>,
+): Promise<boolean> {
+  const asset = edit.command.payload;
+  const blob = (await readOfflinePendingMedia([asset.id])).get(asset.id);
+  if (!blob) {
+    if (replica.grant !== readOfflineGrant()) return false;
+    await hold("The attached file is no longer saved on this device.");
+    return true;
+  }
+  const form = new FormData();
+  form.set("change", JSON.stringify(edit));
+  form.set("file", blob, asset.originalFilename);
+  if (replica.grant !== readOfflineGrant()) return false;
+  const response = await fetch(`${syncPath}/media`, {
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(120_000),
+    method: "POST",
+    headers: { [OFFLINE_SYNC_USER_HEADER]: replica.snapshot.collection.userId },
+    body: form,
+  });
+  if (!response.ok) {
+    const problem = uploadProblems[response.status];
+    // Session, transport, and Instance failures leave the upload queued for a later retry.
+    if (!problem) return false;
+    await hold(problem);
+    return true;
+  }
+  const { receipt, mediaAsset } = (await response.json()) as {
+    receipt?: DomainCommandReceipt;
+    mediaAsset?: MediaAsset;
+  };
+  if (
+    receipt?.operationId !== edit.operationId ||
+    receipt.collectionId !== edit.collectionId ||
+    receipt.commandType !== "media_asset.create" ||
+    !Number.isSafeInteger(receipt.resultingRevision) ||
+    mediaAsset?.id !== asset.id ||
+    mediaAsset.sha256 !== asset.sha256 ||
+    mediaAsset.byteSize !== asset.byteSize ||
+    mediaAsset.mimeType !== asset.mimeType
+  )
+    return false;
+  return pull(replica, receipt);
+}
+
 async function upload(
   replica: OfflineReplicaView,
   pending: OfflinePendingChange,
@@ -136,6 +189,7 @@ async function upload(
   const payload = uploadPayload(replica.sync, pending);
   if (!payload) return true;
   if (replica.grant !== readOfflineGrant()) return false;
+  if (payload.version === OFFLINE_MEDIA_UPLOAD_VERSION) return uploadMedia(replica, payload, hold);
   const response = await post(replica, syncPath, payload);
   if (!response.ok) {
     if (![400, 403, 404, 409, 422].includes(response.status)) return false;
@@ -145,7 +199,7 @@ async function upload(
       currentRevision?: number;
     };
     if (
-      (edit.version === 4 || edit.version === 5) &&
+      (edit.version === OFFLINE_RATING_VERSION || edit.version === OFFLINE_REVIEW_UNDO_VERSION) &&
       (code === "OFFLINE_REVIEW_CONFLICT" || code === "ENTITY_ALREADY_EXISTS") &&
       currentRevision !== undefined
     ) {
@@ -157,9 +211,29 @@ async function upload(
       );
       return pull(replica);
     }
+    if (
+      code === "OFFLINE_SETTINGS_CONFLICT" &&
+      edit.version === OFFLINE_STUDY_SETTINGS_VERSION &&
+      currentRevision !== undefined
+    ) {
+      await hold(
+        `${error ?? "These settings changed on the Instance."} Your attempted settings were kept.`,
+        currentRevision,
+      );
+      return pull(replica);
+    }
+    if (
+      code === "OFFLINE_TRASH_CONFLICT" &&
+      edit.version === OFFLINE_TRASH_VERSION &&
+      currentRevision !== undefined
+    ) {
+      // Kept for resolution; a purged entity stays deleted once the pull removes it.
+      await hold(error ?? "The Instance could not apply this Trash change.", currentRevision);
+      return pull(replica);
+    }
     if (code === "OFFLINE_NOTE_CONFLICT" && currentRevision !== undefined) {
       await hold(
-        edit.version === 3
+        edit.version === OFFLINE_NOTE_AUTHOR_VERSION
           ? "The Note or its Card generation inputs changed on the Instance. The entire attempted change was kept."
           : "The Note changed on the Instance. Compare the values before resolving.",
         currentRevision,
@@ -168,9 +242,26 @@ async function upload(
       return pull(replica);
     }
     if (
+      edit.version === OFFLINE_DECK_CHANGE_VERSION &&
+      code === "OFFLINE_DECK_CONFLICT" &&
+      currentRevision !== undefined
+    ) {
+      await hold(
+        `${error ?? "This Deck changed on the Instance."} The whole Deck change was kept for resolution.`,
+        currentRevision,
+      );
+      return pull(replica);
+    }
+    if (edit.version === OFFLINE_DECK_CHANGE_VERSION && code === "ENTITY_ALREADY_EXISTS") {
+      await hold(
+        "A Deck with this ID already exists, but the Instance could not verify this change's receipt.",
+      );
+      return true;
+    }
+    if (
       code === "INVARIANT_VIOLATION" &&
       currentRevision !== undefined &&
-      edit.version === 2 &&
+      edit.version === OFFLINE_NOTE_CHANGE_VERSION &&
       edit.command.payload.resolution
     ) {
       await hold(
@@ -179,6 +270,14 @@ async function upload(
         true,
       );
       return pull(replica);
+    }
+    if (code === "OFFLINE_DEPENDENCY_UNVERIFIED" && edit.version === OFFLINE_NOTE_AUTHOR_VERSION) {
+      // Cleanup may have collected a verified upload. The pull removes it, and its saved bytes are
+      // queued again ahead of this change; anything else stays held.
+      if (!(await pull(replica))) return false;
+      const current = await readOfflineReplica(replica.snapshot.collection.userId);
+      const entry = current?.sync.pending.find(({ id }) => id === pending.id);
+      if (current && entry && dependencyReceipts(current.sync, entry) === null) return true;
     }
     if (code === "STALE_BASE_REVISION") {
       // A new boundary could have arrived between pull and upload. Recover its receipts
@@ -191,7 +290,7 @@ async function upload(
     }
     await hold(
       code === "OFFLINE_DEPENDENCY_UNVERIFIED"
-        ? "A required Pending Change has not been verified."
+        ? (error ?? "A required Pending Change has not been verified.")
         : "The Instance could not apply this Pending Change.",
     );
     return true;
@@ -204,7 +303,8 @@ async function upload(
     receipt.commandType !== payload.command.type ||
     !Number.isSafeInteger(receipt.resultingRevision) ||
     receipt.resultingRevision <= edit.baseRevision ||
-    (edit.version === 1 && receipt.resultingRevision !== edit.baseRevision + 1)
+    (edit.version === OFFLINE_NOTE_EDIT_VERSION &&
+      receipt.resultingRevision !== edit.baseRevision + 1)
   )
     return false;
   return pull(replica, receipt);

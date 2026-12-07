@@ -1,5 +1,6 @@
 import {
   type Card,
+  type Collection,
   type CollectionReseed,
   type CollectionSnapshot,
   canonicalizeTagKey,
@@ -8,16 +9,29 @@ import {
   isOfflineEditableField,
   isSupportedPendingChange,
   isSupportedPendingNoteChange,
+  type LocalTodayActivity,
   mergeOfflineNoteTags,
   type Note,
   normalizeSortField,
+  OFFLINE_DECK_CHANGE_VERSION,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
+  OFFLINE_NOTE_AUTHOR_VERSION,
+  OFFLINE_NOTE_CHANGE_VERSION,
+  OFFLINE_NOTE_EDIT_VERSION,
+  OFFLINE_RATING_VERSION,
+  OFFLINE_REVIEW_UNDO_VERSION,
+  OFFLINE_STUDY_SETTINGS_VERSION,
+  OFFLINE_TRASH_VERSION,
   type OfflineNoteChange,
+  type OfflineTrashChange,
+  type PendingMediaUpload,
   type PendingNoteChange,
   type PendingNoteEdit,
   RATING_LABELS,
   type StudyDay,
   type SupportedPendingChange,
   type SupportedPendingNoteChange,
+  type TodayReviewActivity,
 } from "@openstudy/domain";
 import {
   buryCard,
@@ -26,7 +40,9 @@ import {
   type ScheduleReviewResult,
   summarizeDailyUsageByCard,
 } from "@openstudy/scheduler";
-
+import { projectDeckChange } from "./deck-hierarchy";
+import { applyOfflineTrashChange, type OfflineTrashImpact } from "./offline-trash";
+import { pendingVersionTraits } from "./pending-versions";
 import {
   affectsLeechTag,
   captureUndoCard,
@@ -34,6 +50,7 @@ import {
   type ProjectedReviewEffect,
   restoreReviewEffect,
 } from "./review-undo";
+import { projectStudySettingsChange, studySettingsLabel } from "./study-settings";
 
 export interface PendingChangeProblem {
   readonly kind: "conflict" | "held";
@@ -48,6 +65,8 @@ export interface OfflinePendingChange {
   readonly edit: SupportedPendingChange;
   readonly localRating?: ScheduleReviewResult & { readonly noteId: string };
   readonly localUndo?: LocalUndoImpact;
+  /** Rows an offline Trash change affected when saved; later changes to them depend on it. */
+  readonly localTrash?: OfflineTrashImpact;
   readonly authoredAt?: number;
   /** Retained while a new operation attempts to resolve the conflict. */
   readonly original?: PendingNoteChange;
@@ -62,6 +81,10 @@ export interface OfflineVerifiedChange {
   readonly receipt: DomainCommandReceipt;
   readonly releasesDependents: boolean;
   readonly previousHistory?: boolean;
+  /** Today Summary inputs of a verified offline rating, so a later Undo can subtract it. */
+  readonly review?: TodayReviewActivity;
+  /** A verified upload's file, so it can be sent again if collected before its dependents. */
+  readonly mediaUpload?: PendingMediaUpload["command"]["payload"];
 }
 
 export interface OfflineSyncLedger {
@@ -113,9 +136,9 @@ export function readSyncLedger(
 export function pendingChangeLabel(edit: SupportedPendingChange): string {
   if (!isSupportedPendingChange(edit)) return "Unsupported Pending Change";
   switch (edit.version) {
-    case 1:
+    case OFFLINE_NOTE_EDIT_VERSION:
       return `Edit ${edit.command.payload.fieldName}`;
-    case 2: {
+    case OFFLINE_NOTE_CHANGE_VERSION: {
       const { change } = edit.command.payload;
       switch (change.kind) {
         case "field":
@@ -130,7 +153,7 @@ export function pendingChangeLabel(edit: SupportedPendingChange): string {
         }
       }
     }
-    case 3: {
+    case OFFLINE_NOTE_AUTHOR_VERSION: {
       const labels = {
         create: "Create Note",
         update: "Edit Note and Cards",
@@ -138,10 +161,32 @@ export function pendingChangeLabel(edit: SupportedPendingChange): string {
       } satisfies Record<typeof edit.command.payload.intent.kind, string>;
       return labels[edit.command.payload.intent.kind];
     }
-    case 4:
+    case OFFLINE_RATING_VERSION:
       return `Rate Card: ${RATING_LABELS[edit.command.payload.rating]}`;
-    case 5:
+    case OFFLINE_REVIEW_UNDO_VERSION:
       return "Undo Review";
+    case OFFLINE_TRASH_VERSION: {
+      const labels = {
+        trash_card: "Move Card to Trash",
+        trash_deck: "Move Deck to Trash",
+        restore_note: "Restore Note",
+        restore_card: "Restore Card",
+        restore_deck: "Restore Deck",
+      } satisfies Record<OfflineTrashChange["kind"], string>;
+      return labels[edit.command.payload.change.kind];
+    }
+    case OFFLINE_DECK_CHANGE_VERSION: {
+      const labels = {
+        create: "Create Deck",
+        rename: "Rename Deck",
+        move: "Move Deck",
+      } satisfies Record<typeof edit.command.payload.change.kind, string>;
+      return labels[edit.command.payload.change.kind];
+    }
+    case OFFLINE_STUDY_SETTINGS_VERSION:
+      return studySettingsLabel(edit.command.payload.change);
+    case OFFLINE_MEDIA_UPLOAD_VERSION:
+      return `Attach ${edit.command.payload.originalFilename}`;
     default: {
       const exhaustive: never = edit;
       return exhaustive;
@@ -162,6 +207,11 @@ export function dependencyReceipts(
   return operations;
 }
 
+function todayReview(rating: ScheduleReviewResult, cardId: string): TodayReviewActivity {
+  const { studyDay, kind, rating: value, durationMs, cardStateBefore } = rating;
+  return { cardId, studyDay, kind, rating: value, durationMs, cardStateBefore };
+}
+
 export function recordVerified(
   ledger: OfflineSyncLedger,
   receipt: DomainCommandReceipt,
@@ -170,12 +220,19 @@ export function recordVerified(
   if (!entry) return ledger;
   const pending = ledger.pending.filter(({ id }) => id !== entry.id);
   const stillRequired = new Set(pending.flatMap(({ requires }) => requires));
-  const verified = [
+  const { edit, localRating } = entry;
+  const verified: OfflineVerifiedChange[] = [
     {
       id: entry.id,
-      label: pendingChangeLabel(entry.edit),
+      label: pendingChangeLabel(edit),
       receipt,
       releasesDependents: entry.releasesDependents,
+      ...(edit.version === OFFLINE_RATING_VERSION && localRating
+        ? { review: todayReview(localRating, edit.command.payload.cardId) }
+        : {}),
+      ...(edit.version === OFFLINE_MEDIA_UPLOAD_VERSION
+        ? { mediaUpload: edit.command.payload }
+        : {}),
     },
     ...ledger.verified,
   ].filter(({ id }, index) => index < 50 || stillRequired.has(id));
@@ -184,11 +241,11 @@ export function recordVerified(
 
 function editedField(edit: SupportedPendingNoteChange): string | undefined {
   switch (edit.version) {
-    case 1:
+    case OFFLINE_NOTE_EDIT_VERSION:
       return edit.command.payload.fieldName;
-    case 3:
+    case OFFLINE_NOTE_AUTHOR_VERSION:
       return undefined;
-    case 2: {
+    case OFFLINE_NOTE_CHANGE_VERSION: {
       const { change } = edit.command.payload;
       switch (change.kind) {
         case "field":
@@ -207,6 +264,23 @@ function editedField(edit: SupportedPendingNoteChange): string | undefined {
       return exhaustive;
     }
   }
+}
+
+export const trashTargetLabel = {
+  trash_card: "Card",
+  trash_deck: "Deck",
+  restore_note: "Note",
+  restore_card: "Card",
+  restore_deck: "Deck",
+} as const satisfies Record<OfflineTrashChange["kind"], string>;
+
+function trashTargetExists(snapshot: CollectionSnapshot, change: OfflineTrashChange): boolean {
+  const rows = {
+    Card: snapshot.cards,
+    Deck: snapshot.decks,
+    Note: snapshot.notes,
+  }[trashTargetLabel[change.kind]];
+  return rows.some(({ id }) => id === change.id);
 }
 
 /** Verify submitted changes against the new checkpoint; leave unsent same-epoch changes for upload validation. */
@@ -242,25 +316,56 @@ export function revalidateReseed(
       // Undo may also have been saved while recovery was in flight. Leave both for normal
       // upload validation: absence from the response is not a rejection of an unsent edit.
       return entry;
-    } else if (edit.version === 4 || edit.version === 5) {
-      if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
-        message =
-          "The Instance cannot verify whether this Review change ran or can be safely replayed. It remains on this device.";
-      }
     } else {
-      const note = notes.get(edit.command.payload.id);
-      const fieldName = editedField(edit);
-      if (edit.version !== 3 && (!note || note.trashedAt !== null)) {
-        message = "This Note is no longer available. Your Pending Change remains on this device.";
-      } else if (
-        note &&
-        fieldName !== undefined &&
-        editableNoteField(snapshot, note, fieldName) === undefined
+      switch (edit.version) {
+        case OFFLINE_TRASH_VERSION: {
+          const { change } = edit.command.payload;
+          if (!trashTargetExists(snapshot, change)) {
+            // A purge is final, so this is a conflict to dismiss rather than work to retry.
+            return {
+              ...entry,
+              problem: {
+                kind: "conflict",
+                revision: snapshot.cursor.revision,
+                message: `This ${trashTargetLabel[change.kind]} was permanently deleted on the Instance.`,
+              },
+            };
+          }
+          break;
+        }
+        case OFFLINE_NOTE_EDIT_VERSION:
+        case OFFLINE_NOTE_CHANGE_VERSION:
+        case OFFLINE_NOTE_AUTHOR_VERSION: {
+          const note = notes.get(edit.command.payload.id);
+          const fieldName = editedField(edit);
+          if (edit.version !== OFFLINE_NOTE_AUTHOR_VERSION && (!note || note.trashedAt !== null)) {
+            message =
+              "This Note is no longer available. Your Pending Change remains on this device.";
+          } else if (
+            note &&
+            fieldName !== undefined &&
+            editableNoteField(snapshot, note, fieldName) === undefined
+          ) {
+            message = "This Note field is no longer compatible with your Pending Change.";
+          }
+          break;
+        }
+        case OFFLINE_RATING_VERSION:
+        case OFFLINE_REVIEW_UNDO_VERSION:
+        case OFFLINE_DECK_CHANGE_VERSION:
+        case OFFLINE_STUDY_SETTINGS_VERSION:
+        case OFFLINE_MEDIA_UPLOAD_VERSION:
+          break;
+        default: {
+          const exhaustive: never = edit;
+          return exhaustive;
+        }
+      }
+      if (
+        !message &&
+        (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch)
       ) {
-        message = "This Note field is no longer compatible with your Pending Change.";
-      } else if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
-        message =
-          "The Instance cannot verify whether this change ran or can be safely replayed. It remains on this device.";
+        message = pendingVersionTraits(edit).unverifiedMessage;
       }
     }
     return message ? { ...entry, problem: { kind: "held", message } } : entry;
@@ -299,14 +404,7 @@ export function projectableChanges(
     const compatible =
       !entry.problem && !entry.original && entry.requires.every((id) => clean.has(id));
     if (cleanOnly && !compatible) continue;
-    if (
-      (edit.version === 3 ||
-        edit.version === 4 ||
-        edit.version === 5 ||
-        (edit.version === 2 && edit.command.payload.change.kind === "trash")) &&
-      !compatible
-    )
-      continue;
+    if (!compatible && pendingVersionTraits(edit).projectsOnlyWhenClean(edit)) continue;
     projected.push(entry);
     available.add(entry.id);
     if (compatible) clean.add(entry.id);
@@ -326,12 +424,12 @@ export function projectPendingNote(note: Note, pending: readonly OfflinePendingC
       edit.command.payload.id !== note.id
     )
       continue;
-    if (edit.version === 1) {
+    if (edit.version === OFFLINE_NOTE_EDIT_VERSION) {
       const { fieldName, value } = edit.command.payload;
       local = { ...local, fields: { ...local.fields, [fieldName]: value } };
       continue;
     }
-    if (edit.version === 3) continue;
+    if (edit.version === OFFLINE_NOTE_AUTHOR_VERSION) continue;
     const { change } = edit.command.payload;
     switch (change.kind) {
       case "field":
@@ -362,13 +460,25 @@ export function projectPendingSnapshot(
 export function projectPendingReplica(
   snapshot: CollectionSnapshot,
   ledger: OfflineSyncLedger,
-  studyDay?: StudyDay,
-): { readonly snapshot: CollectionSnapshot; readonly skipped: ReadonlySet<string> } {
+  /** A function reads the locally changed Study Day settings. */
+  studyDayAt?: StudyDay | ((collection: Collection) => StudyDay),
+): {
+  readonly snapshot: CollectionSnapshot;
+  readonly skipped: ReadonlySet<string>;
+  /** Reviews this device added to, or undid from, the snapshot's Today Stats baseline. */
+  readonly todayActivity: LocalTodayActivity;
+} {
   const pending = projectableChanges(ledger);
   const skipped = new Set<string>();
-  if (!pending.length) return { snapshot, skipped };
+  if (!pending.length) return { snapshot, skipped, todayActivity: { added: [], undone: [] } };
+  // Working copies of the row kinds an overlay case may change; the projected snapshot
+  // is rebuilt from them.
   const notes = new Map(snapshot.notes.map((note) => [note.id, note]));
   const cards = new Map(snapshot.cards.map((card) => [card.id, card]));
+  const decks = new Map(snapshot.decks.map((deck) => [deck.id, deck]));
+  const deckPresets = new Map(snapshot.deckPresets.map((preset) => [preset.id, preset]));
+  const mediaAssets = new Map(snapshot.mediaAssets.map((asset) => [asset.id, asset]));
+  const settings = { collection: snapshot.collection, decks, deckPresets };
   const types = new Map(snapshot.noteTypes.map((type) => [type.id, type]));
   let position = snapshot.cards.reduce(
     (next, card) => Math.max(next, card.scheduling.newPosition + 1),
@@ -379,14 +489,23 @@ export function projectPendingReplica(
       releasesDependents ? [[id, receipt] as const] : [],
     ),
   );
-  const localReviews = new Map<string, Parameters<typeof summarizeDailyUsageByCard>[0][number]>();
+  const localReviews = new Map<
+    string,
+    ScheduleReviewResult & { readonly cardId: string; readonly undoneAt: null }
+  >();
   const undoTargets = new Set(
     pending.flatMap(({ edit }) =>
-      edit.version === 5 ? [edit.command.payload.ratingOperationId] : [],
+      edit.version === OFFLINE_REVIEW_UNDO_VERSION ? [edit.command.payload.ratingOperationId] : [],
     ),
   );
   const localEffects = new Map<string, ProjectedReviewEffect>();
   const canonicalUndos: NonNullable<DomainCommandReceipt["reviewUndo"]>[] = [];
+  const verifiedReviews = new Map(
+    ledger.verified.flatMap(({ receipt, review }) =>
+      review ? [[receipt.operationId, review] as const] : [],
+    ),
+  );
+  const undoneReviews: TodayReviewActivity[] = [];
   for (const entry of pending) {
     if (entry.requires.some((id) => skipped.has(id))) {
       skipped.add(entry.id);
@@ -394,7 +513,7 @@ export function projectPendingReplica(
     }
     const { edit, localRating } = entry;
     switch (edit.version) {
-      case 4: {
+      case OFFLINE_RATING_VERSION: {
         const { cardId, before, dayLoad } = edit.command.payload;
         const card = cards.get(cardId);
         const note = card && notes.get(card.noteId);
@@ -452,7 +571,7 @@ export function projectPendingReplica(
         localReviews.set(edit.operationId, { ...localRating, cardId, undoneAt: null });
         continue;
       }
-      case 5: {
+      case OFFLINE_REVIEW_UNDO_VERSION: {
         const { ratingOperationId, reviewId } = edit.command.payload;
         const rating = entry.requires
           .flatMap((id) => predecessors.get(id) ?? [])
@@ -468,19 +587,41 @@ export function projectPendingReplica(
           restoreReviewEffect(cards, notes, confirmed, rating?.appliedAt)
         ) {
           canonicalUndos.push(confirmed);
+          const review = verifiedReviews.get(ratingOperationId);
+          if (review) undoneReviews.push(review);
         } else {
           skipped.add(entry.id);
         }
         continue;
       }
-      case 1:
-      case 2: {
+      case OFFLINE_NOTE_EDIT_VERSION:
+      case OFFLINE_NOTE_CHANGE_VERSION: {
         const { id } = edit.command.payload;
         const note = notes.get(id);
-        if (note) notes.set(id, projectPendingNote(note, [entry]));
+        if (!note) continue;
+        const local = projectPendingNote(note, [entry]);
+        if (note.trashedAt === null && local.trashedAt !== null) {
+          // Like `note.trash`: its active Cards move to Trash with it.
+          const trashedAt = entry.authoredAt ?? local.trashedAt;
+          notes.set(id, { ...local, trashedAt, updatedAt: trashedAt });
+          for (const card of cards.values()) {
+            if (card.noteId === id && card.trashedAt === null)
+              cards.set(card.id, { ...card, trashedAt, trashReason: "note", updatedAt: trashedAt });
+          }
+        } else notes.set(id, local);
         continue;
       }
-      case 3: {
+      case OFFLINE_TRASH_VERSION: {
+        // A purged target is gone from the canonical rows: never recreate it locally.
+        const rows = { notes, cards, decks };
+        if (!applyOfflineTrashChange(rows, edit.command.payload.change, entry.authoredAt ?? 0))
+          skipped.add(entry.id);
+        continue;
+      }
+      case OFFLINE_DECK_CHANGE_VERSION:
+        if (!projectDeckChange(decks, edit, entry.authoredAt ?? 0)) skipped.add(entry.id);
+        continue;
+      case OFFLINE_NOTE_AUTHOR_VERSION: {
         const { id } = edit.command.payload;
         const note = notes.get(id);
         const {
@@ -556,6 +697,16 @@ export function projectPendingReplica(
         }
         continue;
       }
+      case OFFLINE_STUDY_SETTINGS_VERSION:
+        if (
+          !projectStudySettingsChange(settings, edit.command.payload.change, entry.authoredAt ?? 0)
+        )
+          skipped.add(entry.id);
+        continue;
+      case OFFLINE_MEDIA_UPLOAD_VERSION:
+        // The bytes stay on this device until the Instance verifies the upload. Canonical Media
+        // Asset rows (and Deck media preparation) start with that receipt and pull.
+        continue;
       default: {
         const exhaustive: never = edit;
         return exhaustive;
@@ -564,6 +715,7 @@ export function projectPendingReplica(
   }
   const baseline = snapshot.studyUsage;
   let studyUsage = baseline;
+  const studyDay = typeof studyDayAt === "function" ? studyDayAt(settings.collection) : studyDayAt;
   if (studyDay) {
     const usage = new Map(
       Object.entries(baseline?.studyDay === studyDay ? (baseline.byCardId ?? {}) : {}),
@@ -587,8 +739,21 @@ export function projectPendingReplica(
     studyUsage = { studyDay, byCardId: Object.fromEntries(usage) };
   }
   return {
-    snapshot: { ...snapshot, notes: [...notes.values()], cards: [...cards.values()], studyUsage },
+    snapshot: {
+      ...snapshot,
+      collection: settings.collection,
+      notes: [...notes.values()],
+      cards: [...cards.values()],
+      decks: [...decks.values()],
+      deckPresets: [...deckPresets.values()],
+      mediaAssets: [...mediaAssets.values()],
+      studyUsage,
+    },
     skipped,
+    todayActivity: {
+      added: [...localReviews.values()].map((review) => todayReview(review, review.cardId)),
+      undone: undoneReviews,
+    },
   };
 }
 
@@ -608,16 +773,18 @@ export function noteChangeDependencies(
     const { id, edit } = entry;
     if (!isSupportedPendingNoteChange(edit)) {
       if (
-        affectsLeechTag(entry, noteId) &&
-        (change.kind === "trash" || tagMembership.has(LEECH_TAG))
+        (affectsLeechTag(entry, noteId) &&
+          (change.kind === "trash" || tagMembership.has(LEECH_TAG))) ||
+        entry.localTrash?.noteIds.includes(noteId)
       ) {
         dependencies.add(id);
       }
       continue;
     }
     if (edit.command.payload.id !== noteId) continue;
-    if (edit.version === 3 || change.kind === "trash") dependencies.add(id);
-    else if (edit.version === 1) {
+    if (edit.version === OFFLINE_NOTE_AUTHOR_VERSION || change.kind === "trash")
+      dependencies.add(id);
+    else if (edit.version === OFFLINE_NOTE_EDIT_VERSION) {
       if (change.kind === "field" && edit.command.payload.fieldName === change.fieldName)
         dependencies.add(id);
     } else {

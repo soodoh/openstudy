@@ -8,6 +8,8 @@ import {
   type CollectionPull,
   isSupportedPendingChange,
   isValidEntityId,
+  LEGACY_COLLECTION_PULL_VERSION,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
   offlineCommandEnvelope,
 } from "@openstudy/domain";
 import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
@@ -24,6 +26,8 @@ export function getUserCollectionChanges(
   database: OpenStudyDatabase,
   userId: string,
   cursor: CollectionCursor,
+  /** Pull format the browser can apply; absent for shells older than the `version` parameter. */
+  version: number = LEGACY_COLLECTION_PULL_VERSION,
 ): CollectionQueryResult<CollectionPull> {
   if (
     !isValidEntityId(cursor.collectionId) ||
@@ -35,7 +39,7 @@ export function getUserCollectionChanges(
   const access = resolveUserCollectionId(database, userId);
   if (!access.ok) return access;
   if (cursor.collectionId !== access.collectionId) return forbidden;
-  const data = pullCollectionChanges(database, userId, cursor);
+  const data = pullCollectionChanges(database, userId, cursor, version);
   return data ? { ok: true, data } : forbidden;
 }
 
@@ -45,7 +49,8 @@ export function applyUserOfflineChange(
   input: unknown,
   now?: number,
 ): CollectionMutationResult<null> {
-  if (!isSupportedPendingChange(input)) {
+  // A Media Asset upload carries its bytes through the multipart offline upload route.
+  if (!isSupportedPendingChange(input) || input.version === OFFLINE_MEDIA_UPLOAD_VERSION) {
     return {
       ok: false,
       status: 400,

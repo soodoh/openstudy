@@ -1,5 +1,6 @@
 import {
   activeCardDeckOverride,
+  extractMediaAssetIdsFromNote,
   listCardsSync,
   reconcileNoteCards,
   sanitizeNoteFields,
@@ -15,13 +16,14 @@ import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
 import { getNoteTypeById } from "../collection-queries";
 import { type ReplicaHistoryChange, readReplicaHistory } from "../collection-sync";
 import { parseJsonSafe } from "../row-mappers";
-import { cards, commandReceipts, notes } from "../schema";
+import { cards, mediaAssets, notes } from "../schema";
 import { applyPlannedNoteTypeConversion } from "./note-type-conversion";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
   type CommandHandlerMap,
   loadActiveDeckSet,
+  requireVerifiedDependencies,
 } from "./shared";
 
 function generationConflict(): never {
@@ -153,6 +155,37 @@ function isIndependentTagChange(change: ReplicaHistoryChange, noteId: string): b
   );
 }
 
+/**
+ * A verified upload receipt is not enough: unused-media cleanup may have collected the file while
+ * this change was held. Never write a reference the Note did not already have to a missing asset.
+ */
+function requireReferencedMediaAssets(
+  { connection, collectionId }: CommandExecutionContext,
+  type: NonNullable<ReturnType<typeof getNoteTypeById>>,
+  fields: Readonly<Record<string, string>>,
+  existing: { readonly noteTypeId: string; readonly fieldsJson: string } | undefined,
+) {
+  const before = new Set<string>();
+  const previousType = existing && getNoteTypeById(connection, collectionId, existing.noteTypeId);
+  if (existing && previousType) {
+    const previous = parseJsonSafe<Record<string, string>>(existing.fieldsJson, {});
+    for (const assetId of extractMediaAssetIdsFromNote(previousType, previous)) before.add(assetId);
+  }
+  const added = [...extractMediaAssetIdsFromNote(type, fields)].filter((id) => !before.has(id));
+  if (!added.length) return;
+  const stored = connection.db
+    .select({ id: mediaAssets.id })
+    .from(mediaAssets)
+    .where(and(eq(mediaAssets.collectionId, collectionId), inArray(mediaAssets.id, added)))
+    .all();
+  if (stored.length !== added.length) {
+    throw new CommandExecutionError(
+      "OFFLINE_DEPENDENCY_UNVERIFIED",
+      "A Media Asset this Note references is no longer on the Instance.",
+    );
+  }
+}
+
 /** Apply the existing online commands, rejecting the whole transaction if their impact differs. */
 export function applyOfflineNoteAuthoring(
   ctx: CommandExecutionContext,
@@ -179,25 +212,8 @@ export function applyOfflineNoteAuthoring(
       "STALE_BASE_REVISION",
       "The offline Collection checkpoint is no longer valid.",
     );
+  requireVerifiedDependencies(ctx, dependsOn);
   const dependencies = new Set(dependsOn);
-  if (
-    dependencies.size &&
-    connection.db
-      .select({ id: commandReceipts.operationId })
-      .from(commandReceipts)
-      .where(
-        and(
-          eq(commandReceipts.collectionId, collectionId),
-          inArray(commandReceipts.operationId, dependsOn),
-        ),
-      )
-      .all().length !== dependencies.size
-  ) {
-    throw new CommandExecutionError(
-      "OFFLINE_DEPENDENCY_UNVERIFIED",
-      "A required Pending Change has not been verified.",
-    );
-  }
   if (
     history.changes.some(
       (change) =>
@@ -210,6 +226,7 @@ export function applyOfflineNoteAuthoring(
             "note.offline_change",
             "note.edit_field",
             "review.offline_rate",
+            "trash.offline_change",
           ].includes(change.commandType)
         ),
     )
@@ -224,10 +241,12 @@ export function applyOfflineNoteAuthoring(
       collectionId: notes.collectionId,
       noteTypeId: notes.noteTypeId,
       trashedAt: notes.trashedAt,
+      fieldsJson: notes.fieldsJson,
     })
     .from(notes)
     .where(eq(notes.id, id))
     .get();
+  requireReferencedMediaAssets(ctx, type, fields, existing);
   if (
     created.length &&
     connection.db

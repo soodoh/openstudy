@@ -3,7 +3,12 @@ import { eq } from "drizzle-orm";
 import { cards } from "../schema";
 import { queryFutureDue } from "./future-due";
 import { resolveStatsScope, type StatsScope } from "./scope";
-import { openStatsTestDatabase, STATS_NOW, seedStatsTestCollection } from "./stats-test-fixtures";
+import {
+  offlineCardStats,
+  openStatsTestDatabase,
+  STATS_NOW,
+  seedStatsTestCollection,
+} from "./stats-test-fixtures";
 
 type Connection = ReturnType<typeof openStatsTestDatabase>["connection"];
 
@@ -19,7 +24,18 @@ function forecast(connection: Connection, collectionId: string, scope: StatsScop
   const resolved = resolveStatsScope(connection, collectionId, scope, STATS_NOW);
   if (resolved.status !== "ready")
     throw new Error(`Expected a resolved Stats scope: ${resolved.status}`);
-  return queryFutureDue(connection, resolved);
+  const online = queryFutureDue(connection, resolved);
+  if (scope.kind !== "search") {
+    // The offline shell must forecast the same workload from its downloaded snapshot.
+    expect(offlineCardStats(connection, collectionId, scope)).toMatchObject({
+      status: "ready",
+      futureDue: {
+        ...online,
+        averageDailyReviewLoad: expect.closeTo(online.averageDailyReviewLoad, 12),
+      },
+    });
+  }
+  return online;
 }
 
 const collection = { kind: "collection" } as const;

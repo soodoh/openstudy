@@ -10,10 +10,10 @@ import {
   type OrphanConfirmationImpact,
   type SchedulingState,
 } from "@openstudy/domain";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
-import type { ReplicaChangeIds } from "../collection-sync";
-import { cards, decks, tags } from "../schema";
+import type { ReplicaChanges } from "../collection-sync";
+import { cards, commandReceipts, decks, tags } from "../schema";
 
 export interface CommandExecutionContext {
   readonly connection: OpenStudyDatabase;
@@ -28,8 +28,11 @@ export interface CommandExecutionContext {
       "reviewDue" | "reviewAdjustment" | "reviewBurial" | "reviewUndo"
     >,
   ) => void;
-  /** Omit for commands without exact replica deltas. */
-  readonly recordReplicaChanges: (changes: ReplicaChangeIds) => void;
+  /**
+   * Record every row the command changed so browser replicas can pull it; a command that
+   * never calls this forces replicas to reseed and breaks offline history checks.
+   */
+  readonly recordReplicaChanges: (changes: ReplicaChanges) => void;
 }
 
 export type CommandPayloadHandler<K extends DomainCommand["type"]> = (
@@ -50,6 +53,30 @@ export class CommandExecutionError extends Error {
     this.name = "CommandExecutionError";
     this.code = code;
     this.impact = impact;
+  }
+}
+
+/** Every Pending Change an offline command depends on must already have a receipt here. */
+export function requireVerifiedDependencies(
+  { connection, collectionId }: CommandExecutionContext,
+  dependsOn: readonly string[],
+): void {
+  if (!dependsOn.length) return;
+  const verified = connection.db
+    .select({ id: commandReceipts.operationId })
+    .from(commandReceipts)
+    .where(
+      and(
+        eq(commandReceipts.collectionId, collectionId),
+        inArray(commandReceipts.operationId, [...dependsOn]),
+      ),
+    )
+    .all();
+  if (verified.length !== new Set(dependsOn).size) {
+    throw new CommandExecutionError(
+      "OFFLINE_DEPENDENCY_UNVERIFIED",
+      "A required Pending Change has not been verified.",
+    );
   }
 }
 

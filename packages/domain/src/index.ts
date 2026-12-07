@@ -6,6 +6,7 @@ export {
 export {
   type AuthoredCard,
   type AuthoredCardTransition,
+  COLLECTION_PULL_VERSION,
   type CollectionCursor,
   type CollectionPull,
   type CollectionReseed,
@@ -15,26 +16,42 @@ export {
   isSupportedPendingChange,
   isSupportedPendingNoteChange,
   isValidNoteFieldEditPayload,
+  isValidOfflineDeckChangePayload,
+  isValidOfflineMediaUploadPayload,
   isValidOfflineNoteAuthoring,
   isValidOfflineNoteChangePayload,
+  isValidOfflineTrashPayload,
+  LEGACY_COLLECTION_PULL_VERSION,
   type LegacyPendingNoteEdit as PendingNoteEdit,
   MAX_OFFLINE_NOTE_FIELD_LENGTH,
   MAX_PENDING_CHANGES,
   mergeOfflineNoteTags,
+  OFFLINE_DECK_CHANGE_VERSION,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
   OFFLINE_NOTE_AUTHOR_VERSION,
   OFFLINE_NOTE_CHANGE_VERSION,
   OFFLINE_NOTE_EDIT_HEADER,
   OFFLINE_NOTE_EDIT_VERSION,
   OFFLINE_RATING_VERSION,
   OFFLINE_REVIEW_UNDO_VERSION,
+  OFFLINE_STUDY_SETTINGS_VERSION,
   OFFLINE_SYNC_USER_HEADER,
+  OFFLINE_TRASH_VERSION,
+  type OfflineDeckChange,
   type OfflineNoteAuthoring,
   type OfflineNoteChange,
+  type OfflineTrashChange,
   offlineCommandEnvelope,
+  type PendingChangeCheckpoint,
+  type PendingDeckChange,
+  type PendingMediaUpload,
   type PendingNoteAuthoring,
   type PendingNoteChange,
   type PendingRating,
   type PendingReviewUndo,
+  type PendingStudySettingsChange,
+  type PendingTrashChange,
+  type PendingVersion,
   type ReplicaRows,
   type SupportedPendingChange,
   type SupportedPendingNoteChange,
@@ -55,7 +72,11 @@ export {
   type OrphanedCardImpactEntry,
   type ReviewUndoCardEffect,
 } from "./commands";
-export { activeDeckTodayLimits, resolveEffectiveDailyLimits } from "./deck-daily-limits";
+export {
+  activeDeckTodayLimits,
+  mergeDeckOverrides,
+  resolveEffectiveDailyLimits,
+} from "./deck-daily-limits";
 export {
   BROWSER_CARD_COLUMN_KEYS,
   BROWSER_NOTE_COLUMN_KEYS,
@@ -225,6 +246,17 @@ export {
   type Tag,
 } from "./models";
 export {
+  mergeOfflineCollectionPreferences,
+  mergeOfflineDeckPresetSettings,
+  mergeOfflineDeckSettings,
+  type OfflineDeckPresetSettings,
+  type OfflineDeckSettings,
+  type OfflineSettingsMerge,
+  type OfflineStudySettingsChange,
+  type OfflineStudySettingsPayload,
+  sameSettingsValue,
+} from "./offline-study-settings";
+export {
   addSearchFilterChip,
   diffStudyDayCalendar,
   evaluateSearchExpr,
@@ -257,6 +289,13 @@ export {
   setExclusiveSearchFilterChip,
   toggleSearchFilterChip,
 } from "./search";
+export type { TodayStatsBaseline, TodayStatsCounters, TodaySummary } from "./today-stats";
+export {
+  type LocalTodayActivity,
+  projectTodaySummary,
+  type TodayReviewActivity,
+  type TodaySummaryProjection,
+} from "./today-stats";
 export {
   type AttemptValidationInput,
   isValidEntityId,

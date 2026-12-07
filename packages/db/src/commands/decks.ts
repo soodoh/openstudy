@@ -1,59 +1,14 @@
-import { type DeckOverrides, normalizeDeckSegment, wouldCreateDeckCycle } from "@openstudy/domain";
+import {
+  type DeckOverrides,
+  mergeDeckOverrides,
+  normalizeDeckSegment,
+  wouldCreateDeckCycle,
+} from "@openstudy/domain";
 import { and, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
 import { computeStudyDay } from "../deck-counts";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, collections, deckPresets, decks, notes } from "../schema";
 import { CommandExecutionError, type CommandHandlerMap, collectDeckSubtreeIds } from "./shared";
-
-function mergeDeckOverrides(existing: DeckOverrides, patch: DeckOverrides): DeckOverrides {
-  const legacyDated = patch.dailyLimits;
-  if (
-    legacyDated?.studyDay != null &&
-    patch.todayDailyLimits === undefined &&
-    (existing.todayDailyLimits != null ||
-      (existing.dailyLimits != null && existing.dailyLimits.studyDay == null))
-  ) {
-    // Legacy date-bearing writes must not replace permanent limits or lose to an existing dated layer.
-    const { dailyLimits: _dailyLimits, ...other } = patch;
-    patch = { ...other, todayDailyLimits: { ...legacyDated, studyDay: legacyDated.studyDay } };
-  }
-  const merged: {
-    dailyLimits?: DeckOverrides["dailyLimits"];
-    todayDailyLimits?: DeckOverrides["todayDailyLimits"];
-    desiredRetention?: DeckOverrides["desiredRetention"];
-    examDeadline?: DeckOverrides["examDeadline"];
-  } = {};
-
-  const applyField = <K extends keyof DeckOverrides>(key: K) => {
-    if (patch[key] !== undefined) {
-      if (patch[key] !== null) {
-        merged[key] = patch[key];
-      }
-    } else if (existing[key] !== undefined && existing[key] !== null) {
-      merged[key] = existing[key];
-    }
-  };
-
-  applyField("dailyLimits");
-  applyField("todayDailyLimits");
-  const dated = existing.dailyLimits;
-  if (
-    patch.dailyLimits != null &&
-    patch.dailyLimits.studyDay == null &&
-    patch.todayDailyLimits === undefined &&
-    merged.todayDailyLimits == null &&
-    dated?.studyDay != null
-  ) {
-    merged.todayDailyLimits = { ...dated, studyDay: dated.studyDay };
-  }
-  // A dated-layer edit supersedes a legacy dated override, not permanent limits.
-  if (patch.todayDailyLimits !== undefined && merged.dailyLimits?.studyDay != null)
-    delete merged.dailyLimits;
-  applyField("desiredRetention");
-  applyField("examDeadline");
-
-  return merged;
-}
 
 export const deckCommandHandlers: CommandHandlerMap<
   | "deck.create"
@@ -65,7 +20,7 @@ export const deckCommandHandlers: CommandHandlerMap<
   | "deck.trash"
   | "deck.restore"
 > = {
-  "deck.create"({ connection, collectionId, now }, payload) {
+  "deck.create"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { id, parentDeckId, name, presetId, overrides } = payload;
     const normalizedName = normalizeDeckSegment(name);
     if (!normalizedName) {
@@ -125,10 +80,11 @@ export const deckCommandHandlers: CommandHandlerMap<
         updatedAt: now,
       })
       .run();
+    recordReplicaChanges({ deckIds: [id] });
     return [id];
   },
 
-  "deck.rename"({ connection, collectionId, now }, payload) {
+  "deck.rename"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { id, name } = payload;
     const normalizedName = normalizeDeckSegment(name);
     if (!normalizedName) {
@@ -147,10 +103,11 @@ export const deckCommandHandlers: CommandHandlerMap<
       .set({ name: normalizedName, updatedAt: now })
       .where(and(eq(decks.collectionId, collectionId), eq(decks.id, id)))
       .run();
+    recordReplicaChanges({ deckIds: [id] });
     return [id];
   },
 
-  "deck.move"({ connection, collectionId, now }, payload) {
+  "deck.move"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { id, parentDeckId } = payload;
     const allDecks = connection.db
       .select({ id: decks.id, parentDeckId: decks.parentDeckId, trashedAt: decks.trashedAt })
@@ -189,10 +146,11 @@ export const deckCommandHandlers: CommandHandlerMap<
       .set({ parentDeckId, updatedAt: now })
       .where(and(eq(decks.collectionId, collectionId), eq(decks.id, id)))
       .run();
+    recordReplicaChanges({ deckIds: [id] });
     return [id];
   },
 
-  "deck.update"({ connection, collectionId, now }, payload) {
+  "deck.update"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { id, presetId, overrides } = payload;
     const target = connection.db
       .select({ id: decks.id, overridesJson: decks.overridesJson })
@@ -229,6 +187,7 @@ export const deckCommandHandlers: CommandHandlerMap<
       .set(updates)
       .where(and(eq(decks.collectionId, collectionId), eq(decks.id, id)))
       .run();
+    recordReplicaChanges({ deckIds: [id] });
     return [id];
   },
 
@@ -264,6 +223,7 @@ export const deckCommandHandlers: CommandHandlerMap<
       .set({ presetId, updatedAt: now })
       .where(and(eq(decks.collectionId, collectionId), inArray(decks.id, activeSubtreeIds)))
       .run();
+    ctx.recordReplicaChanges({ deckIds: activeSubtreeIds });
 
     return activeSubtreeIds;
   },
@@ -305,6 +265,7 @@ export const deckCommandHandlers: CommandHandlerMap<
       .all();
 
     if (buriedCards.length === 0) {
+      ctx.recordReplicaChanges({});
       return [];
     }
 
@@ -318,6 +279,7 @@ export const deckCommandHandlers: CommandHandlerMap<
       })
       .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, unburiedCardIds)))
       .run();
+    ctx.recordReplicaChanges({ cardIds: unburiedCardIds });
 
     return unburiedCardIds;
   },
@@ -377,6 +339,7 @@ export const deckCommandHandlers: CommandHandlerMap<
       )
       .all();
 
+    const trashedNoteIds: string[] = [];
     if (affectedCards.length > 0) {
       connection.db
         .update(cards)
@@ -407,7 +370,7 @@ export const deckCommandHandlers: CommandHandlerMap<
           )
           .get();
         if (!survivingSibling) {
-          connection.db
+          const trashed = connection.db
             .update(notes)
             .set({ trashedAt: now, updatedAt: now })
             .where(
@@ -417,10 +380,17 @@ export const deckCommandHandlers: CommandHandlerMap<
                 isNull(notes.trashedAt),
               ),
             )
-            .run();
+            .returning({ id: notes.id })
+            .get();
+          if (trashed) trashedNoteIds.push(trashed.id);
         }
       }
     }
+    ctx.recordReplicaChanges({
+      deckIds: subtreeIds,
+      cardIds: affectedCards.map(({ id }) => id),
+      noteIds: trashedNoteIds,
+    });
 
     return subtreeIds;
   },
@@ -481,6 +451,7 @@ export const deckCommandHandlers: CommandHandlerMap<
       .all();
 
     const restoredIds = [...subtreeIds];
+    let restoredNotes: { id: string }[] = [];
     if (restorableCards.length > 0) {
       const restorableCardIds = restorableCards.map((c) => c.id);
       connection.db
@@ -490,7 +461,7 @@ export const deckCommandHandlers: CommandHandlerMap<
         .run();
 
       const parentNoteIds = [...new Set(restorableCards.map((c) => c.noteId))];
-      connection.db
+      restoredNotes = connection.db
         .update(notes)
         .set({ trashedAt: null, updatedAt: now })
         .where(
@@ -500,10 +471,16 @@ export const deckCommandHandlers: CommandHandlerMap<
             isNotNull(notes.trashedAt),
           ),
         )
-        .run();
+        .returning({ id: notes.id })
+        .all();
 
       restoredIds.push(...restorableCardIds);
     }
+    ctx.recordReplicaChanges({
+      deckIds: subtreeIds,
+      cardIds: restorableCards.map(({ id }) => id),
+      noteIds: restoredNotes.map(({ id }) => id),
+    });
 
     return restoredIds;
   },
