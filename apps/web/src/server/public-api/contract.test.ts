@@ -683,4 +683,50 @@ describe("the Card contract", () => {
       contract.checkExchange(card({ ...CARD_BODY, filteredDeckId: "filtered-1" })).join("\n"),
     ).toContain("filteredDeckId");
   });
+
+  test("PATCH and DELETE /cards/{id} document separate scopes, If-Match, the homeDeckId-only body, and their problems", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const patchCard = document.paths["/cards/{id}"]?.patch;
+    const trashCard = document.paths["/cards/{id}"]?.delete;
+    const response = (operation: typeof patchCard, status: string) => {
+      const documented = operation?.responses[status];
+      return documented && !("$ref" in documented) ? documented : undefined;
+    };
+    const problemCodes = (operation: typeof patchCard, status: string) =>
+      Object.values(
+        response(operation, status)?.content?.["application/problem+json"]?.examples ?? {},
+      ).map((example) => (example.value as { code: string }).code);
+
+    expect(patchCard?.operationId).toBe("patchCard");
+    expect(trashCard?.operationId).toBe("trashCard");
+    expect(patchCard?.security).toEqual([{ personalAccessToken: ["cards:write"] }]);
+    expect(trashCard?.security).toEqual([{ personalAccessToken: ["cards:delete"] }]);
+    for (const operation of [patchCard, trashCard]) {
+      expect(operation?.parameters).toContainEqual(
+        expect.objectContaining({ name: "If-Match", in: "header", required: true }),
+      );
+      expect(problemCodes(operation, "428")).toEqual(["precondition_required"]);
+      expect(problemCodes(operation, "412")).toEqual(["precondition_failed"]);
+      expect(problemCodes(operation, "404")).toEqual(["not_found"]);
+    }
+    expect(patchCard?.requestBody?.content["application/json"]?.schema).toEqual({
+      $ref: "#/components/schemas/CardPatch",
+    });
+    expect(document.components.schemas.CardPatch).toMatchObject({
+      additionalProperties: false,
+      required: ["homeDeckId"],
+    });
+    expect(
+      Object.keys((document.components.schemas.CardPatch as { properties: object }).properties),
+    ).toEqual(["homeDeckId"]);
+    expect(response(patchCard, "200")?.content?.["application/json"]?.schema).toEqual({
+      $ref: "#/components/schemas/Card",
+    });
+    expect(Object.keys(response(patchCard, "200")?.headers ?? {})).toContain("ETag");
+    expect(problemCodes(patchCard, "422")).toContain("validation_failed");
+    expect(problemCodes(patchCard, "413")).toEqual(["payload_too_large"]);
+    expect(trashCard?.requestBody).toBeUndefined();
+    expect(response(trashCard, "204")?.content).toBeUndefined();
+  });
 });

@@ -340,6 +340,25 @@ test("Deck edits pull the changed Decks without a reseed", async () => {
   );
 });
 
+test("a Home Deck change pulls the moved Cards without a reseed", async () => {
+  const setupState = await setup();
+  const { cursor, cardId, defaultPresetId } = setupState;
+  run(setupState, {
+    type: "deck.create",
+    payload: { id: "deck-other", parentDeckId: null, name: "Other", presetId: defaultPresetId },
+  });
+  const created = pull(setupState, cursor).cursor;
+  run(setupState, {
+    type: "card.bulk_change_home_deck",
+    payload: { cardIds: [cardId], targetDeckId: "deck-other" },
+  });
+  const changes = pull(setupState, created);
+  expect(changes.cards.upserts).toEqual([
+    expect.objectContaining({ id: cardId, deckId: "deck-other" }),
+  ]);
+  expect(changes.notes.upserts).toEqual([]);
+});
+
 test("an offline Note change still applies and recovers across online Deck and preference edits", async () => {
   const setupState = await setup();
   const { db, cursor, noteId, defaultPresetId } = setupState;
