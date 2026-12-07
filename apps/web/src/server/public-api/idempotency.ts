@@ -5,6 +5,7 @@ import {
   canonicalStringify,
   claimApiIdempotencyKey,
   completeApiIdempotencyKey,
+  type RecordedApiResponse,
   releaseApiIdempotencyKey,
 } from "@openstudy/db";
 import type { OpenApiParameter } from "./openapi-types";
@@ -86,6 +87,12 @@ export interface IdempotentRequest<Ids> {
   readonly reserveIds: () => Ids;
   /** How long a running request holds the key before a retry may resume it. */
   readonly leaseMs?: number;
+  /**
+   * Whether a recorded success may still be replayed, e.g. that the created resource
+   * still exists. When false, the retry runs as a new request with fresh IDs. Runs in
+   * the claim's SQLite transaction, so it must be synchronous.
+   */
+  readonly isReplayCurrent?: (response: RecordedApiResponse) => boolean;
 }
 
 /**
@@ -116,6 +123,7 @@ export async function withIdempotencyKey<Ids>(
     now: context.now,
     leaseMs: spec.leaseMs ?? DEFAULT_LEASE_MS,
     reserve: () => ({ operationId: randomUUID(), ids: spec.reserveIds() }),
+    ...(spec.isReplayCurrent ? { isReplayCurrent: spec.isReplayCurrent } : {}),
   });
   if (claim.kind === "request_mismatch") throw idempotencyKeyReusedProblem();
   if (claim.kind === "in_progress") throw idempotencyKeyInProgressProblem();

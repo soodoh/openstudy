@@ -11,10 +11,19 @@ export function payloadTooLargeProblem(maxBytes: number): PublicApiProblem {
   });
 }
 
-async function readBoundedText(request: Request, maxBytes: number): Promise<string> {
+/**
+ * Reads the whole request body, counting bytes as they arrive. Throws `tooLarge()` as
+ * soon as a declared `Content-Length` or the bytes read so far exceed `maxBytes`, and
+ * cancels the rest of the body, so memory stays bounded by `maxBytes`.
+ */
+export async function readBoundedBody(
+  request: Request,
+  maxBytes: number,
+  tooLarge: () => PublicApiProblem,
+): Promise<Uint8Array> {
   const declared = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > maxBytes) throw payloadTooLargeProblem(maxBytes);
-  if (!request.body) return "";
+  if (Number.isFinite(declared) && declared > maxBytes) throw tooLarge();
+  if (!request.body) return new Uint8Array(0);
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -23,12 +32,19 @@ async function readBoundedText(request: Request, maxBytes: number): Promise<stri
     if (done) break;
     total += value.byteLength;
     if (total > maxBytes) {
-      await reader.cancel();
-      throw payloadTooLargeProblem(maxBytes);
+      // Not awaited: the 413 must not wait on the client (a tee'd body's cancel settles
+      // only once every branch is cancelled).
+      reader.cancel().catch(() => {});
+      throw tooLarge();
     }
     chunks.push(value);
   }
-  return new TextDecoder().decode(Buffer.concat(chunks));
+  return Buffer.concat(chunks);
+}
+
+async function readBoundedText(request: Request, maxBytes: number): Promise<string> {
+  const bytes = await readBoundedBody(request, maxBytes, () => payloadTooLargeProblem(maxBytes));
+  return new TextDecoder().decode(bytes);
 }
 
 /**

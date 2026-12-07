@@ -25,7 +25,8 @@ export interface PublicApiRequestOptions {
   /** Sent as `Authorization: Bearer <token>`. */
   readonly token?: string;
   readonly headers?: Record<string, string>;
-  readonly body?: string;
+  /** A string, `FormData` (multipart), or a stream for bounded-read tests. */
+  readonly body?: string | FormData | Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array>;
 }
 
 export interface PublicApiHarness {

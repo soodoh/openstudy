@@ -20,6 +20,13 @@ export interface OpenApiExample {
 export interface OpenApiMediaType {
   readonly schema: OpenApiSchema;
   readonly examples?: Readonly<Record<string, OpenApiExample>>;
+  /** Per-part details of a `multipart/form-data` body, keyed by part name. */
+  readonly encoding?: Readonly<Record<string, OpenApiEncoding>>;
+}
+
+export interface OpenApiEncoding {
+  /** The allowed `Content-Type` values of the part, comma-separated. */
+  readonly contentType?: string;
 }
 
 export interface OpenApiHeader {

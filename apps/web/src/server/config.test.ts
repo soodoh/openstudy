@@ -25,6 +25,7 @@ describe("loadInstanceConfig", () => {
     expect(config.limits).toEqual({
       maxUploadBytes: 25 * 1024 * 1024,
       maxApiBodyBytes: 2 * 1024 * 1024,
+      apiMaxUploadBytes: 50 * 1024 * 1024,
       apiRateLimitPerMin: 120,
     });
     expect(config.secrets.getBetterAuthSecret()).toBe(
@@ -72,6 +73,7 @@ describe("loadInstanceConfig", () => {
       ),
       OPENSTUDY_MAX_UPLOAD_BYTES: "10485760",
       OPENSTUDY_MAX_API_BODY_BYTES: "524288",
+      OPENSTUDY_API_MAX_UPLOAD_BYTES: "104857600",
       OPENSTUDY_API_RATE_LIMIT_PER_MIN: "60",
     });
 
@@ -91,6 +93,7 @@ describe("loadInstanceConfig", () => {
     expect(config.limits).toEqual({
       maxUploadBytes: 10_485_760,
       maxApiBodyBytes: 524_288,
+      apiMaxUploadBytes: 104_857_600,
       apiRateLimitPerMin: 60,
     });
     expect(config.secrets.getOidcClientSecret()).toBe("oidc-client-secret-token-xyz");
@@ -292,6 +295,14 @@ describe("loadInstanceConfig", () => {
         OPENSTUDY_MAX_UPLOAD_BYTES: "10mb",
       }),
     ).toThrow(InstanceConfigError);
+    for (const apiMaxUploadBytes of ["50mb", "0", "1023", "536870913"]) {
+      expect(() =>
+        loadInstanceConfig({
+          ...createValidLocalEnv(dir),
+          OPENSTUDY_API_MAX_UPLOAD_BYTES: apiMaxUploadBytes,
+        }),
+      ).toThrow(InstanceConfigError);
+    }
 
     // Relative and empty data dir
     expect(() =>
