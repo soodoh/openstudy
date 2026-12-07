@@ -55,6 +55,38 @@ export const PUBLIC_API_PROBLEMS = {
     description:
       "The path exists but does not support this method. The Allow header lists the supported methods.",
   },
+  validation_failed: {
+    status: 422,
+    title: "Validation failed",
+    description:
+      "A query parameter, header, or request body member is invalid. `errors` names each one; fix them and retry. Never discloses anything about other Collections.",
+    members: {
+      properties: {
+        errors: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["detail"],
+            properties: {
+              detail: { type: "string", description: "What is wrong with this input." },
+              parameter: {
+                type: "string",
+                description: "The query parameter or header name, when the input is one.",
+              },
+              pointer: {
+                type: "string",
+                description:
+                  "An RFC 6901 JSON Pointer into the request body, when the input is a body member.",
+              },
+            },
+          },
+        },
+      },
+      required: ["errors"],
+    },
+  },
   internal_error: {
     status: 500,
     title: "Internal error",
@@ -175,5 +207,24 @@ export function insufficientScopeProblem(missing: readonly ApiScope[]): PublicAp
 export function notFoundProblem(): PublicApiProblem {
   return new PublicApiProblem("not_found", {
     detail: "The requested resource does not exist in this Collection.",
+  });
+}
+
+/** One invalid input in a `validation_failed` problem. */
+export interface PublicApiValidationError {
+  readonly detail: string;
+  /** A query parameter or header name. */
+  readonly parameter?: string;
+  /** An RFC 6901 JSON Pointer into the request body. */
+  readonly pointer?: string;
+}
+
+/** The `422` for invalid query parameters, headers, or body members. */
+export function validationFailedProblem(
+  errors: readonly PublicApiValidationError[],
+): PublicApiProblem {
+  return new PublicApiProblem("validation_failed", {
+    detail: "The request has invalid input; see errors.",
+    extensions: { errors },
   });
 }
