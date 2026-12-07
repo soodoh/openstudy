@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Scope and gate for .github/workflows/ci.yml.
+#   pr-scope <base> <head>         prints app=<bool> and lint=<bool> for $GITHUB_OUTPUT
+#   verify <scope result> <job>... each job is Name=<needed>:<result>
+set -euo pipefail
+
+# Paths that need the app jobs. ci.yml's push trigger lists the same paths, and that list
+# decides which pushes trigger Release. ci-gate.test.ts keeps the two lists in sync.
+APP_PATHS=(
+	apps/ packages/ tooling/ package.json bun.lock bunfig.toml turbo.json biome.json
+	commitlint.config.mjs Dockerfile .dockerignore .changeset/
+	.github/workflows/ci.yml .github/workflows/release.yml
+)
+
+# Paths Biome never checks. A PR that changes only these skips lint as well.
+UNLINTED_PATHS=(.agents/ .claude/ skills-lock.json LICENSE)
+
+fail() {
+	printf 'CI gate: %s\n' "$*" >&2
+	exit 1
+}
+
+# changed <base> <head> <pathspec>... prints whether the PR diff touches the pathspecs.
+changed() {
+	local status=0
+	git diff --quiet --no-ext-diff --no-renames "$1...$2" -- "${@:3}" || status=$?
+	case "$status" in
+		0) printf 'false\n' ;;
+		1) printf 'true\n' ;;
+		*) fail 'could not determine which paths changed' ;;
+	esac
+}
+
+case ${1:-} in
+	pr-scope)
+		[[ $# -eq 3 ]] || fail 'usage: ci-gate.sh pr-scope <base> <head>'
+		excludes=()
+		for path in "${UNLINTED_PATHS[@]}"; do
+			excludes+=(":(exclude)$path")
+		done
+		app=$(changed "$2" "$3" "${APP_PATHS[@]}")
+		lint=$(changed "$2" "$3" . "${excludes[@]}")
+		printf 'app=%s\nlint=%s\n' "$app" "$lint"
+		;;
+	verify)
+		[[ $# -ge 3 ]] || fail 'usage: ci-gate.sh verify <scope result> <name>=<needed>:<result> ...'
+		[[ $2 == success ]] || fail "scope job did not succeed (got ${2:-missing})"
+		shift 2
+		for job in "$@"; do
+			name=${job%%=*}
+			state=${job#*=}
+			needed=${state%%:*}
+			result=${state#*:}
+			case "$needed" in
+				true) expected=success ;;
+				false) expected=skipped ;;
+				*) fail "scope job did not report whether $name is needed" ;;
+			esac
+			[[ $result == "$expected" ]] || fail "$name must be $expected (got ${result:-missing})"
+		done
+		printf 'CI gate: every job finished as its scope required\n'
+		;;
+	*) fail 'usage: ci-gate.sh {pr-scope|verify} ...' ;;
+esac

@@ -1,7 +1,13 @@
 name: Release
 
+# Runs after CI passes on a push to main. Pending changesets are versioned, committed as
+# `chore: release`, and pushed over SSH with the deploy key, which bypasses the ruleset. That
+# push runs CI and this workflow again, which finds nothing pending. Every run publishes the
+# container image for main's tip; a run that bumps the version also tags it with the version.
 on:
-  push:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -20,15 +26,20 @@ env:
 
 jobs:
   release:
-    name: Changesets Release & Metadata
-    if: github.ref == 'refs/heads/main'
+    name: Version, Release & Metadata
+    # Only after CI passed for a push to main, or when dispatched on main.
+    if: >-
+      github.ref == 'refs/heads/main' && (
+        github.event_name == 'workflow_dispatch' || (
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
-      pull-requests: write
     outputs:
       published: ${{ steps.meta.outputs.published }}
+      sha: ${{ steps.meta.outputs.sha }}
       short_sha: ${{ steps.meta.outputs.short_sha }}
       version: ${{ steps.meta.outputs.version }}
       created: ${{ steps.meta.outputs.created }}
@@ -36,9 +47,11 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
+          ref: main
           fetch-depth: 0
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -48,25 +61,67 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Create Release PR or Git Tag
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Check for pending changesets
         id: changesets
-        uses: changesets/action@v2
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          version-script: bun run version-packages
-          publish-script: bun run release:tag
-          commit-message: "chore(release): version packages"
-          pr-title: "chore(release): version packages"
-          create-github-releases: true
-          push-git-tags: true
+        run: |
+          bunx --bun changeset status --output="$RUNNER_TEMP/changeset-status.json"
+          echo "pending=$(jq '.releases | length > 0' "$RUNNER_TEMP/changeset-status.json")" >> "$GITHUB_OUTPUT"
+          echo "before_version=$(jq -r .version apps/web/package.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Version packages
+        if: steps.changesets.outputs.pending == 'true'
+        run: bun run version-packages
+
+      - name: Commit and push release
+        id: commit
+        if: steps.changesets.outputs.pending == 'true'
+        run: |
+          if [[ -n "$(git status --porcelain)" ]]; then
+            git add -A
+            git commit -m "chore: release"
+            git push origin HEAD:main
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No changes to commit"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Only a pushed version bump is a release; the image and GitHub Release share its version.
+      - name: Detect released version
+        id: version
+        env:
+          CHANGED: ${{ steps.commit.outputs.changed }}
+          BEFORE_VERSION: ${{ steps.changesets.outputs.before_version }}
+        run: |
+          after_version=$(jq -r .version apps/web/package.json)
+          if [[ "$CHANGED" == true && "$after_version" != "$BEFORE_VERSION" ]]; then
+            echo "version=$after_version" >> "$GITHUB_OUTPUT"
+          else
+            echo "openstudy version unchanged (${after_version}); publishing an edge image only"
+            echo "version=" >> "$GITHUB_OUTPUT"
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        if: steps.version.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TARGET_SHA: ${{ steps.version.outputs.sha }}
+        run: gh release create "v${VERSION}" --target "$TARGET_SHA" --generate-notes
 
       - name: Compute container release metadata and tags
         id: meta
         env:
           IMAGE_NAME: ${{ env.IMAGE_NAME }}
-          GITHUB_SHA: ${{ github.sha }}
-          CHANGESETS_PUBLISHED: ${{ steps.changesets.outputs.published }}
-          CHANGESETS_PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.published-packages }}
+          RELEASE_SHA: ${{ steps.version.outputs.sha }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: bun tooling/config/scripts/compute-release-metadata.ts
 
   build:
@@ -87,8 +142,10 @@ jobs:
             runner: ubuntu-24.04-arm
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout release commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.sha }}
 
       - name: Prepare platform metadata
         id: prepare
@@ -97,10 +154,10 @@ jobs:
           echo "platform_slug=${platform//\//-}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -108,7 +165,7 @@ jobs:
 
       - name: Build and push per-arch image by digest
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile
@@ -127,7 +184,7 @@ jobs:
             org.opencontainers.image.licenses=${{ env.IMAGE_LICENSES }}
             org.opencontainers.image.vendor=${{ env.IMAGE_VENDOR }}
             org.opencontainers.image.version=${{ needs.release.outputs.version }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ needs.release.outputs.sha }}
             org.opencontainers.image.created=${{ needs.release.outputs.created }}
 
       - name: Export architecture digest
@@ -138,7 +195,7 @@ jobs:
           touch "/tmp/digests/${IMAGE_DIGEST#sha256:}"
 
       - name: Upload architecture digest artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: digests-${{ steps.prepare.outputs.platform_slug }}
           path: /tmp/digests/*
@@ -156,17 +213,17 @@ jobs:
 
     steps:
       - name: Download architecture digests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: digests-*
           path: /tmp/digests
           merge-multiple: true
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -179,7 +236,7 @@ jobs:
           SHORT_SHA: ${{ needs.release.outputs.short_sha }}
           IMAGE_VERSION: ${{ needs.release.outputs.version }}
           IMAGE_CREATED: ${{ needs.release.outputs.created }}
-          GITHUB_SHA: ${{ github.sha }}
+          RELEASE_SHA: ${{ needs.release.outputs.sha }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -203,7 +260,7 @@ jobs:
             --annotation "index:org.opencontainers.image.licenses=${IMAGE_LICENSES}"
             --annotation "index:org.opencontainers.image.vendor=${IMAGE_VENDOR}"
             --annotation "index:org.opencontainers.image.version=${IMAGE_VERSION}"
-            --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}"
+            --annotation "index:org.opencontainers.image.revision=${RELEASE_SHA}"
             --annotation "index:org.opencontainers.image.created=${IMAGE_CREATED}"
           )
 

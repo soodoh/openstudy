@@ -24,6 +24,7 @@
         "$TURBO_ROOT$/Dockerfile",
         "$TURBO_ROOT$/.dockerignore",
         "$TURBO_ROOT$/.changeset/**",
+        "$TURBO_ROOT$/.github/workflows/ci.yml",
         "$TURBO_ROOT$/.github/workflows/release.yml",
         "$TURBO_ROOT$/commitlint.config.mjs",
         "$TURBO_ROOT$/package.json",

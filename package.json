@@ -26,7 +26,6 @@
     "verify:anki-desktop": "bun run --cwd packages/anki-interop verify:desktop",
     "ci:watch": "bun tooling/config/scripts/ci-watch.ts",
     "version-packages": "bunx --bun changeset version",
-    "release:tag": "bun tooling/config/scripts/release-tag.ts",
     "prepare": "if git rev-parse --git-dir >/dev/null 2>&1; then bunx --bun lefthook install; fi"
   },
   "devDependencies": {

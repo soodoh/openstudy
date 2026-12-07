@@ -2,19 +2,14 @@ import { appendFileSync } from "node:fs";
 import { computeReleaseMetadata } from "../src/release-pipeline";
 
 const image = process.env.IMAGE_NAME ?? "ghcr.io/soodoh/openstudy";
-const sha = process.env.GITHUB_SHA ?? "";
-const published = process.env.CHANGESETS_PUBLISHED === "true";
-const publishedPackagesJson = process.env.CHANGESETS_PUBLISHED_PACKAGES ?? "[]";
+const sha = process.env.RELEASE_SHA ?? process.env.GITHUB_SHA ?? "";
+const releaseVersion = process.env.RELEASE_VERSION ?? "";
 
-const metadata = computeReleaseMetadata({
-  image,
-  sha,
-  published,
-  publishedPackagesJson,
-});
+const metadata = computeReleaseMetadata({ image, sha, releaseVersion });
 
 const outputLines = [
   `published=${String(metadata.published)}`,
+  `sha=${metadata.sha}`,
   `short_sha=${metadata.shortSha}`,
   `version=${metadata.version}`,
   `created=${metadata.created}`,
