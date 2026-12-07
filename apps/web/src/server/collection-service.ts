@@ -253,10 +253,20 @@ export function checkCollectionNoteDuplicate(
   return { ok: true, data: check };
 }
 
+export interface CreateCollectionNoteOptions {
+  /**
+   * Chooses each generated Card's ID from its generation key (random by default). A caller
+   * that retries with the same Note ID and `operationId` must choose the same Card IDs so
+   * the command receipt replays instead of conflicting.
+   */
+  readonly cardId?: (generationKey: string) => string;
+}
+
 export async function createCollectionNote(
   database: OpenStudyDatabase,
   userId: string,
   input: CreateStandardNoteRequest,
+  options: CreateCollectionNoteOptions = {},
 ): Promise<CollectionMutationResult<CreateStandardNoteData>> {
   const resolved = resolveMutationCollectionId(database, userId);
   if (!resolved.ok) {
@@ -352,7 +362,7 @@ export async function createCollectionNote(
   const generatedCards: GeneratedCardSummary[] = cardSpecs.map((spec) => {
     const effectiveDeckId = activeCardDeckOverride(spec, activeDeckIds) ?? input.deckId;
     return {
-      id: randomUUID(),
+      id: options.cardId?.(spec.generationKey) ?? randomUUID(),
       generationKey: spec.generationKey,
       templateName: spec.templateName,
       deckId: effectiveDeckId,
