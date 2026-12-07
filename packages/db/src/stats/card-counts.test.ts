@@ -5,6 +5,7 @@ import { cards, cardTemplates } from "../schema";
 import { queryCardCounts } from "./card-counts";
 import { resolveStatsScope, type StatsScope } from "./scope";
 import {
+  offlineCardStats,
   openStatsTestDatabase,
   STATS_NOW,
   STATS_TODAY,
@@ -20,7 +21,15 @@ function cardCounts(
   const resolved = resolveStatsScope(connection, collectionId, scope, now);
   if (resolved.status !== "ready")
     throw new Error(`Expected a resolved Stats scope: ${resolved.status}`);
-  return queryCardCounts(connection, resolved);
+  const online = queryCardCounts(connection, resolved);
+  if (scope.kind !== "search") {
+    // The offline shell must report the same Card Counts from its downloaded snapshot.
+    expect(offlineCardStats(connection, collectionId, scope, { now })).toMatchObject({
+      status: "ready",
+      cardCounts: online,
+    });
+  }
+  return online;
 }
 
 test("Card Counts partition active Cards by suspension, burial, state, and the 21-day interval boundary", () => {
@@ -140,4 +149,29 @@ test("Card Counts deduplicate active Notes and follow Home Deck and Search scope
     totalCards: 2,
     totalNotes: 1,
   });
+});
+
+test("offline Card Counts follow only the active Deck subtree and reject a trashed Deck scope", () => {
+  using database = openStatsTestDatabase();
+  const { connection } = database;
+  const alice = seedStatsTestCollection(connection);
+  alice.addDeck("science", "Science");
+  alice.addDeck("biology", "Biology", "science");
+  alice.addDeck("botany", "Botany", "biology");
+  alice.addCard("science-card", "science");
+  alice.addCard("biology-card", "biology");
+  alice.addCard("botany-card", "botany");
+  alice.command({ type: "deck.trash", payload: { id: "biology" } });
+
+  const science = { kind: "deck", deckId: "science" } as const;
+  expect(cardCounts(connection, alice.collectionId, science)).toMatchObject({ totalCards: 1 });
+  for (const deckId of ["biology", "botany", "missing"]) {
+    const scope = { kind: "deck", deckId } as const;
+    expect(resolveStatsScope(connection, alice.collectionId, scope, STATS_NOW)).toEqual({
+      status: "deck_not_found",
+    });
+    expect(offlineCardStats(connection, alice.collectionId, scope)).toEqual({
+      status: "deck_not_found",
+    });
+  }
 });

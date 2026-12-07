@@ -148,6 +148,16 @@ export interface CardSandboxShortcutMessage {
   readonly altKey: boolean;
 }
 
+/** Inline stand-in for a Media Asset that is not downloaded on this device. */
+export const MISSING_MEDIA_PLACEHOLDER_HTML =
+  '<span class="openstudy-missing-media" data-openstudy-missing-media role="img" aria-label="Media unavailable offline">Media unavailable offline</span>';
+
+/**
+ * Offline Media Asset bytes keyed by `mediaAssetId`. The frame mints `blob:` URLs in its own
+ * opaque origin, rewrites `openstudy-media://` references, and revokes them on cleanup.
+ */
+export type CardSandboxMediaBlobs = Readonly<Record<string, Blob>>;
+
 export type CardSandboxHostMessage =
   | {
       readonly type: "renderFront";
@@ -158,6 +168,7 @@ export type CardSandboxHostMessage =
       readonly autoFocusTypeInput: boolean;
       readonly swipeEnabled?: boolean;
       readonly hasMath?: boolean;
+      readonly mediaBlobs?: CardSandboxMediaBlobs;
     }
   | {
       readonly type: "revealBack";
@@ -165,6 +176,7 @@ export type CardSandboxHostMessage =
       readonly css?: string;
       readonly hasMath?: boolean;
       readonly scrollToAnswerInternally?: boolean;
+      readonly mediaBlobs?: CardSandboxMediaBlobs;
     }
   | {
       readonly type: "updateTheme";
@@ -448,6 +460,19 @@ mjx-container[jax="SVG"][display="true"] {
 }
 mjx-container[jax="SVG"] > svg {
   color: inherit;
+}
+.openstudy-missing-media {
+  display: inline-flex;
+  align-items: center;
+  margin: 4px 3px;
+  padding: 6px 12px;
+  border-radius: var(--radius, 0.375rem);
+  border: 1px dashed var(--border, #d1d5db);
+  background-color: var(--muted, #f3f4f6);
+  color: var(--muted-foreground, inherit);
+  font-size: 0.85em;
+  line-height: 1.2;
+  vertical-align: middle;
 }
 button.openstudy-audio-replay {
   display: inline-flex;
@@ -761,6 +786,10 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   };
   var renderGeneration = 0;
   var mintedBlobUrls = [];
+  // Offline Media Asset Blobs minted in this opaque origin, keyed by mediaAssetId (ADR-0010).
+  var offlineMediaUrls = null;
+  var MEDIA_SCHEME = "openstudy-media://";
+  var MEDIA_URI_PATTERN = /openstudy-media:\\/\\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/g;
   var mathJaxState = "idle";
   var pendingMathTypeset = false;
   var mathTypesetQueue = Promise.resolve();
@@ -930,6 +959,67 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
 
   window.addEventListener("pagehide", revokeAllBlobUrls);
   window.addEventListener("unload", revokeAllBlobUrls);
+
+  function registerMediaBlobs(blobs) {
+    if (!blobs || typeof blobs !== "object") return;
+    if (!offlineMediaUrls) offlineMediaUrls = Object.create(null);
+    var ids = Object.keys(blobs);
+    for (var i = 0; i < ids.length; i += 1) {
+      var id = ids[i];
+      var blob = blobs[id];
+      if (offlineMediaUrls[id] || !(blob instanceof Blob)) continue;
+      var url = URL.createObjectURL(blob);
+      mintedBlobUrls.push(url);
+      offlineMediaUrls[id] = url;
+    }
+  }
+
+  function resolveOfflineMedia(text) {
+    if (!offlineMediaUrls || typeof text !== "string" || text.indexOf(MEDIA_SCHEME) === -1) {
+      return text;
+    }
+    return text.replace(MEDIA_URI_PATTERN, function (match, id) {
+      return offlineMediaUrls[id] || match;
+    });
+  }
+
+  function createMissingMediaPlaceholder() {
+    var holder = document.createElement("template");
+    holder.innerHTML = ${escapeJsonForInlineScript(MISSING_MEDIA_PLACEHOLDER_HTML)};
+    return holder.content.firstChild;
+  }
+
+  // Offline faces resolve downloaded Blobs before insertion and swap media elements whose
+  // Media Asset is unavailable for an inline placeholder, so nothing tries to load them.
+  function prepareOfflineHtml(html) {
+    var resolved = resolveOfflineMedia(html);
+    if (!offlineMediaUrls || typeof resolved !== "string" || resolved.indexOf(MEDIA_SCHEME) === -1) {
+      return resolved;
+    }
+    var tpl = document.createElement("template");
+    tpl.innerHTML = resolved;
+    var nodes = tpl.content.querySelectorAll("[src],[srcset],[data],[poster]");
+    for (var i = 0; i < nodes.length; i += 1) {
+      var el = nodes[i];
+      var poster = el.getAttribute("poster");
+      if (poster && poster.indexOf(MEDIA_SCHEME) !== -1) el.removeAttribute("poster");
+      var ref = el.getAttribute("src") || el.getAttribute("srcset") || el.getAttribute("data") || "";
+      if (ref.indexOf(MEDIA_SCHEME) === -1) continue;
+      var target = (el.tagName === "SOURCE" || el.tagName === "TRACK") && el.parentElement
+        ? el.parentElement
+        : el;
+      if (target.parentNode) {
+        target.parentNode.replaceChild(createMissingMediaPlaceholder(), target);
+      }
+    }
+    return tpl.innerHTML;
+  }
+
+  function offlineFace(msg) {
+    registerMediaBlobs(msg.mediaBlobs);
+    if (!offlineMediaUrls) return { html: msg.html, css: msg.css };
+    return { html: prepareOfflineHtml(msg.html), css: resolveOfflineMedia(msg.css) };
+  }
 
   function scheduleMathTypeset() {
     if (!qaEl || mathJaxState !== "ready") {
@@ -1822,7 +1912,8 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
         swipeEnabled = msg.swipeEnabled;
       }
       applyTheme(msg.resolvedTheme, msg.themeTokens);
-      renderHtml(msg.html, msg.css, Boolean(msg.hasMath), true);
+      var face = offlineFace(msg);
+      renderHtml(face.html, face.css, Boolean(msg.hasMath), true);
       syncBodySwipeClass();
       reportIoInteractionState();
       if (msg.autoFocusTypeInput) {
@@ -1836,7 +1927,8 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       activeSide = "back";
       iframeSwipe.activePointerId = null;
       iframeSwipe.pointers.clear();
-      renderHtml(msg.html, msg.css, Boolean(msg.hasMath), true);
+      var backFace = offlineFace(msg);
+      renderHtml(backFace.html, backFace.css, Boolean(msg.hasMath), true);
       syncBodySwipeClass();
       reportIoInteractionState();
       var backHeight = measureHeight();

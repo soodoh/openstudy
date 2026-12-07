@@ -34,6 +34,7 @@ import {
 import { syncOfflineCollection } from "./replica-sync";
 import { type OfflineSessionStatus, permitsOfflineSync } from "./session";
 import { OfflineAccessLocked, SignOutScreen } from "./sign-out";
+import { OfflineStats } from "./stats";
 import { OfflineStudy } from "./study";
 import {
   OfflineDeckPresets,
@@ -333,9 +334,11 @@ function readOfflineLocation(focus: boolean) {
   const focusFragment =
     fragment === "unsaved-note-change" ||
     (path === "/app/sync" && fragment.startsWith(deckMediaSectionPrefix));
+  const search = new URLSearchParams(window.location.search);
   return {
     path,
-    studyDeckId: new URLSearchParams(window.location.search).get("deckId"),
+    studyDeckId: search.get("deckId"),
+    includeSuspended: search.get("includeSuspended") === "true",
     focusTarget: focus ? (focusFragment ? fragment : "offline-page-title") : null,
   };
 }
@@ -426,6 +429,13 @@ function OfflineRoutes({
     setNavigation(readOfflineLocation(true));
   }
 
+  function navigateWithinShell(href: string) {
+    const forced = session === "expired" || requestsOfflineShell(new URL(location.href));
+    const next = new URL(forced ? offlineShellPath(href) : href, location.origin);
+    if (next.href !== location.href) window.history.pushState(null, "", next);
+    setNavigation(readOfflineLocation(false));
+  }
+
   async function removeCollection() {
     setRemoveError(null);
     try {
@@ -457,6 +467,9 @@ function OfflineRoutes({
         </a>
         <a href="/app/settings" onClick={followOfflineLink}>
           Settings
+        </a>
+        <a href="/app/stats" onClick={followOfflineLink}>
+          Stats
         </a>
         <a
           href="/app/sync"
@@ -504,6 +517,17 @@ function OfflineRoutes({
             Back to Deck
           </a>
           <OfflineStudy key={studyDeckId} replica={replica} deckId={studyDeckId} />
+        </>
+      ) : path === "/app/stats" ? (
+        <>
+          <OfflineHeading title="Stats" />
+          <OfflineStats
+            snapshot={snapshot}
+            deckId={studyDeckId ?? undefined}
+            includeSuspended={navigation.includeSuspended}
+            deckPaths={browser.deckPaths}
+            onNavigate={navigateWithinShell}
+          />
         </>
       ) : path === "/app/sync" ? (
         <>
