@@ -83,6 +83,8 @@ import {
   listPersonalAccessTokens,
   revokePersonalAccessToken,
 } from "./personal-access-tokens";
+import { createPublicApi, type PublicApi } from "./public-api";
+import { publicApiNotReadyResponse } from "./public-api/problem";
 import {
   type ActiveSessionInfo,
   type AdminListInvitationsResult,
@@ -192,6 +194,7 @@ type RuntimeState =
       readonly manifest: MigrationManifest;
       readonly authService: AuthService;
       readonly cleanupScheduler: InstanceCleanupScheduler;
+      readonly publicApi: PublicApi;
     };
 
 export interface CreateInstanceRuntimeOptions {
@@ -266,6 +269,7 @@ export function createInstanceRuntime(
           manifest,
           authService,
           cleanupScheduler,
+          publicApi: createPublicApi({ database, config }),
         };
 
         return { config, migrationsApplied };
@@ -317,6 +321,11 @@ export function createInstanceRuntime(
         });
       }
       return state.authService.handleAuthRequest(request);
+    },
+
+    async handlePublicApiRequest(request: Request): Promise<Response> {
+      if (state.status !== "ready") return publicApiNotReadyResponse();
+      return state.publicApi.handle(request);
     },
 
     async getActiveSession(headers: Headers): Promise<ActiveSessionInfo | null> {

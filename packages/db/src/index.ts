@@ -73,7 +73,11 @@ export {
 export { readCollectionReseed } from "./collection-reseed";
 export { readCollectionSnapshot } from "./collection-snapshot";
 export { pullCollectionChanges } from "./collection-sync";
-export { type ExecuteCommandOptions, executeCollectionCommand } from "./commands";
+export {
+  canonicalStringify,
+  type ExecuteCommandOptions,
+  executeCollectionCommand,
+} from "./commands";
 export {
   type ComputeDeckTreeCountsInput,
   computeDeckTreeCounts,

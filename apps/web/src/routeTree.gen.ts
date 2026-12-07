@@ -59,6 +59,7 @@ import { Route as ApiStudyRateRouteImport } from './routes/api/study/rate'
 import { Route as ApiStudyRevealRouteImport } from './routes/api/study/reveal'
 import { Route as ApiStudySessionRouteImport } from './routes/api/study/session'
 import { Route as ApiStudyUndoRouteImport } from './routes/api/study/undo'
+import { Route as ApiV1SplatRouteImport } from './routes/api/v1/$'
 import { Route as AppDecksDeckIdRouteImport } from './routes/app/decks.$deckId'
 import { Route as ApiCollectionBrowserBulkRouteImport } from './routes/api/collection/browser.bulk'
 import { Route as ApiCollectionBrowserChangeNoteTypePreviewRouteImport } from './routes/api/collection/browser.change-note-type-preview'
@@ -338,6 +339,11 @@ const ApiStudyUndoRoute = ApiStudyUndoRouteImport.update({
   path: '/api/study/undo',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiV1SplatRoute = ApiV1SplatRouteImport.update({
+  id: '/api/v1/$',
+  path: '/api/v1/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppDecksDeckIdRoute = AppDecksDeckIdRouteImport.update({
   id: '/decks/$deckId',
   path: '/decks/$deckId',
@@ -535,6 +541,7 @@ export interface FileRoutesByFullPath {
   '/api/study/reveal': typeof ApiStudyRevealRoute
   '/api/study/session': typeof ApiStudySessionRoute
   '/api/study/undo': typeof ApiStudyUndoRoute
+  '/api/v1/$': typeof ApiV1SplatRoute
   '/app/decks/$deckId': typeof AppDecksDeckIdRoute
   '/api/collection/browser/bulk': typeof ApiCollectionBrowserBulkRoute
   '/api/collection/browser/change-note-type-preview': typeof ApiCollectionBrowserChangeNoteTypePreviewRoute
@@ -611,6 +618,7 @@ export interface FileRoutesByTo {
   '/api/study/reveal': typeof ApiStudyRevealRoute
   '/api/study/session': typeof ApiStudySessionRoute
   '/api/study/undo': typeof ApiStudyUndoRoute
+  '/api/v1/$': typeof ApiV1SplatRoute
   '/app/decks/$deckId': typeof AppDecksDeckIdRoute
   '/api/collection/browser/bulk': typeof ApiCollectionBrowserBulkRoute
   '/api/collection/browser/change-note-type-preview': typeof ApiCollectionBrowserChangeNoteTypePreviewRoute
@@ -689,6 +697,7 @@ export interface FileRoutesById {
   '/api/study/reveal': typeof ApiStudyRevealRoute
   '/api/study/session': typeof ApiStudySessionRoute
   '/api/study/undo': typeof ApiStudyUndoRoute
+  '/api/v1/$': typeof ApiV1SplatRoute
   '/app/decks/$deckId': typeof AppDecksDeckIdRoute
   '/api/collection/browser/bulk': typeof ApiCollectionBrowserBulkRoute
   '/api/collection/browser/change-note-type-preview': typeof ApiCollectionBrowserChangeNoteTypePreviewRoute
@@ -768,6 +777,7 @@ export interface FileRouteTypes {
     | '/api/study/reveal'
     | '/api/study/session'
     | '/api/study/undo'
+    | '/api/v1/$'
     | '/app/decks/$deckId'
     | '/api/collection/browser/bulk'
     | '/api/collection/browser/change-note-type-preview'
@@ -844,6 +854,7 @@ export interface FileRouteTypes {
     | '/api/study/reveal'
     | '/api/study/session'
     | '/api/study/undo'
+    | '/api/v1/$'
     | '/app/decks/$deckId'
     | '/api/collection/browser/bulk'
     | '/api/collection/browser/change-note-type-preview'
@@ -921,6 +932,7 @@ export interface FileRouteTypes {
     | '/api/study/reveal'
     | '/api/study/session'
     | '/api/study/undo'
+    | '/api/v1/$'
     | '/app/decks/$deckId'
     | '/api/collection/browser/bulk'
     | '/api/collection/browser/change-note-type-preview'
@@ -983,6 +995,7 @@ export interface RootRouteChildren {
   ApiStudyRevealRoute: typeof ApiStudyRevealRoute
   ApiStudySessionRoute: typeof ApiStudySessionRoute
   ApiStudyUndoRoute: typeof ApiStudyUndoRoute
+  ApiV1SplatRoute: typeof ApiV1SplatRoute
   ApiStudyCardsCardIdInfoRoute: typeof ApiStudyCardsCardIdInfoRoute
 }
 
@@ -1336,6 +1349,13 @@ declare module '@tanstack/react-router' {
       path: '/api/study/undo'
       fullPath: '/api/study/undo'
       preLoaderRoute: typeof ApiStudyUndoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/$': {
+      id: '/api/v1/$'
+      path: '/api/v1/$'
+      fullPath: '/api/v1/$'
+      preLoaderRoute: typeof ApiV1SplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/app/decks/$deckId': {
@@ -1820,6 +1840,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiStudyRevealRoute: ApiStudyRevealRoute,
   ApiStudySessionRoute: ApiStudySessionRoute,
   ApiStudyUndoRoute: ApiStudyUndoRoute,
+  ApiV1SplatRoute: ApiV1SplatRoute,
   ApiStudyCardsCardIdInfoRoute: ApiStudyCardsCardIdInfoRoute,
 }
 export const routeTree = rootRouteImport

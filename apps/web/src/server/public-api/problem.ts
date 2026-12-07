@@ -1,0 +1,113 @@
+import type { ApiScope } from "@openstudy/domain";
+
+/**
+ * Stable machine-readable problem codes for `/api/v1` (RFC 9457). Each code has one
+ * HTTP status and title; clients branch on `code`, never on `title` or `detail`.
+ * Endpoint tickets add their codes here so the OpenAPI document can list them all.
+ */
+export const PUBLIC_API_PROBLEMS = {
+  unauthorized: { status: 401, title: "Unauthorized" },
+  insufficient_scope: { status: 403, title: "Insufficient scope" },
+  not_found: { status: 404, title: "Not found" },
+  method_not_allowed: { status: 405, title: "Method not allowed" },
+  internal_error: { status: 500, title: "Internal error" },
+  service_unavailable: { status: 503, title: "Service unavailable" },
+} as const satisfies Record<string, { readonly status: number; readonly title: string }>;
+
+export type PublicApiProblemCode = keyof typeof PUBLIC_API_PROBLEMS;
+
+export const PROBLEM_CONTENT_TYPE = "application/problem+json";
+
+/** Problem `type` URIs are stable identifiers; they are not fetched. */
+export function problemTypeUri(code: PublicApiProblemCode): string {
+  return `urn:openstudy:problem:${code}`;
+}
+
+export interface PublicApiProblemInit {
+  readonly detail: string;
+  /** Extra RFC 9457 members, e.g. `requiredScopes`. Never include credential material. */
+  readonly extensions?: Readonly<Record<string, unknown>>;
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
+/**
+ * Thrown by pipeline stages and operation handlers to end the request with a problem
+ * response. Anything else that escapes a handler becomes a generic `500`.
+ */
+export class PublicApiProblem extends Error {
+  readonly code: PublicApiProblemCode;
+  readonly detail: string;
+  readonly extensions: Readonly<Record<string, unknown>>;
+  readonly headers: Readonly<Record<string, string>>;
+
+  constructor(code: PublicApiProblemCode, init: PublicApiProblemInit) {
+    super(`${code}: ${init.detail}`);
+    this.name = "PublicApiProblem";
+    this.code = code;
+    this.detail = init.detail;
+    this.extensions = init.extensions ?? {};
+    this.headers = init.headers ?? {};
+  }
+}
+
+export function problemResponse(problem: PublicApiProblem): Response {
+  const { status, title } = PUBLIC_API_PROBLEMS[problem.code];
+  const headers = new Headers(problem.headers);
+  headers.set("content-type", PROBLEM_CONTENT_TYPE);
+  headers.set("cache-control", "no-store");
+  return new Response(
+    JSON.stringify({
+      ...problem.extensions,
+      type: problemTypeUri(problem.code),
+      title,
+      status,
+      detail: problem.detail,
+      code: problem.code,
+    }),
+    { status, headers },
+  );
+}
+
+/** Answers `/api/v1` before bootstrap finishes or after shutdown. */
+export function publicApiNotReadyResponse(): Response {
+  return problemResponse(
+    new PublicApiProblem("service_unavailable", { detail: "The Instance is not ready." }),
+  );
+}
+
+const BEARER_CHALLENGE = 'Bearer realm="openstudy"';
+
+/**
+ * One body for every credential failure (missing, malformed, unknown, expired, revoked,
+ * or a disabled User) so responses reveal nothing about which check failed.
+ */
+export function unauthorizedProblem(credentialsPresented: boolean): PublicApiProblem {
+  return new PublicApiProblem("unauthorized", {
+    detail: "A valid personal access token is required as an Authorization: Bearer credential.",
+    headers: {
+      "www-authenticate": credentialsPresented
+        ? `${BEARER_CHALLENGE}, error="invalid_token"`
+        : BEARER_CHALLENGE,
+    },
+  });
+}
+
+export function insufficientScopeProblem(missing: readonly ApiScope[]): PublicApiProblem {
+  return new PublicApiProblem("insufficient_scope", {
+    detail: `This personal access token lacks the required scope: ${missing.join(", ")}.`,
+    extensions: { requiredScopes: missing },
+    headers: {
+      "www-authenticate": `${BEARER_CHALLENGE}, error="insufficient_scope", scope="${missing.join(" ")}"`,
+    },
+  });
+}
+
+/**
+ * The single `404` for a missing ID, an ID in another Collection, a trashed resource,
+ * and anything else not exposed (e.g. a Filtered Deck ID). Never vary it by cause.
+ */
+export function notFoundProblem(): PublicApiProblem {
+  return new PublicApiProblem("not_found", {
+    detail: "The requested resource does not exist in this Collection.",
+  });
+}

@@ -8,6 +8,7 @@ import type {
   DomainCommandEnvelope,
   DomainCommandResult,
 } from "@openstudy/domain";
+import { publicApiNotReadyResponse } from "./public-api/problem";
 import type { AnkiExportResult } from "./runtime-types/anki-export";
 import type {
   AnkiImportInput,
@@ -122,6 +123,8 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
   getAuthMetadata(): AuthPublicMetadata;
   isTrustedRequestOrigin(headers: Headers): boolean;
   handleAuthRequest(request: Request): Promise<Response>;
+  /** Runs the PAT-authenticated `/api/v1` pipeline; always answers with JSON or problem+json. */
+  handlePublicApiRequest(request: Request): Promise<Response>;
   getActiveSession(headers: Headers): Promise<ActiveSessionInfo | null>;
   getOfflineGrantCookieUpdate(headers: Headers, activeUserId?: string): string | null;
   previewInvitation(token: string): InvitationPreview;
@@ -422,6 +425,7 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   getAuthMetadata: () => ({ mode: "local", passwordResetEnabled: false }),
   isTrustedRequestOrigin: () => false,
   handleAuthRequest: async () => notReadyResponse(),
+  handlePublicApiRequest: async () => publicApiNotReadyResponse(),
   getActiveSession: async () => null,
   getOfflineGrantCookieUpdate: () => null,
   previewInvitation: () => ({ valid: false, reason: "unsupported_mode" }),

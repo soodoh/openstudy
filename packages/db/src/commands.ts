@@ -53,7 +53,8 @@ const COMMANDS: CommandRegistry = {
   ...registerCommandHandlers(trashCommandHandlers, "online"),
 };
 
-function canonicalStringify(value: unknown): string {
+/** Deterministic JSON: object keys sorted, `undefined` members dropped. */
+export function canonicalStringify(value: unknown): string {
   if (value === null || typeof value !== "object") {
     return JSON.stringify(value);
   }
