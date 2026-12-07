@@ -186,8 +186,14 @@ export function setInstanceUserDisabled(
           .run(now, now, target.id);
       }
       connection.sqlite.query("DELETE FROM session WHERE user_id = ?").run(target.id);
+      // Revoke PATs permanently; re-enabling the User must not bring them back.
+      connection.sqlite
+        .query(
+          "UPDATE personal_access_token SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+        )
+        .run(now, target.id);
     } else if (target.disabled_at !== null) {
-      // Re-enabling clears disabled_at without restoring revoked sessions.
+      // Re-enabling clears disabled_at without restoring revoked sessions or PATs.
       connection.sqlite
         .query("UPDATE user SET disabled_at = NULL, updated_at = ? WHERE id = ?")
         .run(now, target.id);

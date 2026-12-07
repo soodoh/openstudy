@@ -159,6 +159,53 @@ export function listPersonalAccessTokens(
   return { ok: true, tokens: rows.map((row) => mapSummary(row, now)) };
 }
 
+// The prefix plus 32 random bytes as unpadded base64url.
+const SECRET_PATTERN = new RegExp(`^${PERSONAL_ACCESS_TOKEN_PREFIX}[A-Za-z0-9_-]{43}$`);
+
+export interface AuthenticatedPersonalAccessToken {
+  readonly tokenId: string;
+  readonly userId: string;
+  readonly scopes: readonly ApiScope[];
+}
+
+/**
+ * Verifies a presented PAT secret for one public API request and records its use.
+ * Returns null for a malformed, unknown, expired, or revoked PAT, or when the owning
+ * User is not active right now (checked live on every request, independent of revocation).
+ */
+export function authenticatePersonalAccessToken(
+  connection: OpenStudyDatabase,
+  secret: string,
+  now: number = Date.now(),
+): AuthenticatedPersonalAccessToken | null {
+  if (!SECRET_PATTERN.test(secret)) return null;
+  const row = connection.sqlite
+    .query<
+      {
+        id: string;
+        user_id: string;
+        scopes: string;
+        expires_at: number;
+        revoked_at: number | null;
+        disabled_at: number | null;
+      },
+      [string]
+    >(
+      `SELECT p.id, p.user_id, p.scopes, p.expires_at, p.revoked_at, u.disabled_at
+       FROM personal_access_token p JOIN user u ON u.id = p.user_id
+       WHERE p.secret_hash = ? LIMIT 1`,
+    )
+    .get(hashPersonalAccessTokenSecret(secret));
+  if (!row || row.revoked_at !== null || row.expires_at <= now || row.disabled_at !== null) {
+    return null;
+  }
+  // User-scoped metadata: a plain UPDATE, never a Collection command (no revision bump).
+  connection.sqlite
+    .query("UPDATE personal_access_token SET last_used_at = ? WHERE id = ?")
+    .run(now, row.id);
+  return { tokenId: row.id, userId: row.user_id, scopes: parseStoredScopes(row.scopes) };
+}
+
 /** Revokes immediately and permanently. Another User's PAT is indistinguishable from a missing one. */
 export function revokePersonalAccessToken(
   connection: OpenStudyDatabase,

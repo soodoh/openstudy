@@ -15,6 +15,13 @@ Files under `apps/web/src/routes/**` may only import from `src/server/**` via th
 
 Expose narrow handle methods from `apps/web/src/server/runtime-registry.ts`, implement them in `src/server/runtime.ts`, and consume them from routes. Enforced by `tooling/config/src/workspace-boundaries.ts` and `apps/web/scripts/check-build-output.ts` during `bun run test` and `bun run build`.
 
+## Public API (`/api/v1`)
+
+- One splat route, [`routes/api/v1/$.ts`](../apps/web/src/routes/api/v1/$.ts), forwards every method to `runtime.handlePublicApiRequest`. The dispatcher in [`server/public-api/index.ts`](../apps/web/src/server/public-api/index.ts) runs: route match (`404`, or `405` with `Allow`) → Bearer PAT (`401`) → the operation's `requiredScopes` (`403`) → Collection resolution → handler. Anything other than a thrown `PublicApiProblem` becomes a generic `500`.
+- Add endpoints as `PublicApiOperation`s in a `server/public-api/<resource>.ts` module and register them in [`operations.ts`](../apps/web/src/server/public-api/operations.ts). Do not add more `/api/v1` route files.
+- Only `Authorization: Bearer` authenticates. The dispatcher never reads cookies or calls `getActiveSession`, and Better Auth has no `bearer` plugin, so a PAT cannot reach session, admin, or PAT management routes or create a browser session. Each request checks expiry, revocation, and the live User status, then writes `last_used_at` with a plain UPDATE, not a Collection command. Disabling a User revokes their PATs.
+- Errors use RFC 9457 `application/problem+json` with a stable `code` ([`problem.ts`](../apps/web/src/server/public-api/problem.ts)). A missing, trashed, or foreign target and an ID that is not exposed (such as a Filtered Deck) share the `notFoundProblem()` body. ETags are strong: a hash of the resource's public projection (`resourceResponse`/`computeStrongEtag` in [`responses.ts`](../apps/web/src/server/public-api/responses.ts)).
+
 ## Shutdown ownership
 
 Nitro (`srvx`) owns `SIGINT` and `SIGTERM` listeners to drain in-flight HTTP requests before exiting. Attach synchronous DB cleanup to `process.once("beforeExit")` and `process.once("exit")` instead of registering `SIGINT`/`SIGTERM` handlers in `scripts/start.ts`.
