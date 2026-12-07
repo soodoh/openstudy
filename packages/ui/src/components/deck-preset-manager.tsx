@@ -45,11 +45,12 @@ export interface DeckPresetManagerProps {
     readonly config: DeckPresetConfig;
   }) => Promise<void>;
   readonly onDeletePreset: (input: { readonly presetId: string }) => Promise<void>;
-  readonly onPreviewReschedule: (input: {
+  /** Omit both reschedule callbacks where bulk rescheduling is unavailable (offline). */
+  readonly onPreviewReschedule?: (input: {
     readonly presetId: string;
     readonly mode: RescheduleMode;
   }) => Promise<DeckPresetReschedulePreviewSummary>;
-  readonly onApplyReschedule: (input: {
+  readonly onApplyReschedule?: (input: {
     readonly presetId: string;
     readonly mode: RescheduleMode;
   }) => Promise<{ readonly affectedCount: number }>;
@@ -318,6 +319,7 @@ export function DeckPresetManager({
   }, [fsrsWeightsText]);
 
   const isDisabled = busy || submitting;
+  const canReschedule = Boolean(onPreviewReschedule && onApplyReschedule);
 
   return (
     <section aria-labelledby="deck-presets-heading" className="space-y-6">
@@ -358,7 +360,7 @@ export function DeckPresetManager({
         >
           <span>{statusMessage}</span>
           <div className="flex items-center gap-2">
-            {offerRescheduleMode && selectedPreset ? (
+            {canReschedule && offerRescheduleMode && selectedPreset ? (
               <Button
                 type="button"
                 variant="outline"
@@ -445,18 +447,20 @@ export function DeckPresetManager({
                 >
                   Clone
                 </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="min-h-10"
-                  disabled={isDisabled}
-                  onClick={() => {
-                    setRescheduleDefaultMode(offerRescheduleMode ?? "memory_state");
-                    setRescheduleDialogOpen(true);
-                  }}
-                >
-                  Reschedule cards
-                </Button>
+                {canReschedule ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-10"
+                    disabled={isDisabled}
+                    onClick={() => {
+                      setRescheduleDefaultMode(offerRescheduleMode ?? "memory_state");
+                      setRescheduleDialogOpen(true);
+                    }}
+                  >
+                    Reschedule cards
+                  </Button>
+                ) : null}
                 <Button
                   type="button"
                   variant="outline"
@@ -520,7 +524,7 @@ export function DeckPresetManager({
       />
 
       {/* Opt-in Reschedule Cards dialog */}
-      {selectedPreset ? (
+      {selectedPreset && onPreviewReschedule && onApplyReschedule ? (
         <DeckPresetRescheduleDialog
           open={rescheduleDialogOpen}
           presetId={selectedPreset.id}
