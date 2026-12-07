@@ -1,6 +1,14 @@
+import { rmSync } from "node:fs";
 import type { OpenStudyDatabase } from "@openstudy/db";
 import { resolveMediaAssetFilePath } from "@openstudy/db";
 import { ALLOWED_MEDIA_MIME_TYPES, isValidMediaAssetIdentifier } from "@openstudy/domain";
+import { executePublicApiCommand } from "./commands";
+import {
+  conditionalWriteProblems,
+  ifMatchParameter,
+  requireIfMatch,
+  runConditionalWrite,
+} from "./conditional-write";
 import {
   documentJson,
   documentProblems,
@@ -18,7 +26,7 @@ import {
   pageSchema,
   readListQuery,
 } from "./pagination";
-import { notFoundProblem, validationFailedProblem } from "./problem";
+import { notFoundProblem, PublicApiProblem, validationFailedProblem } from "./problem";
 import { jsonResponse, resourceResponse } from "./responses";
 
 /**
@@ -170,6 +178,14 @@ const MEDIA_CONTENT: Readonly<Record<string, OpenApiMediaType>> = Object.fromEnt
   ]),
 );
 
+/** `409`: an active or trashed Note, or a Note Type, still references the asset. */
+export function mediaReferencedProblem(): PublicApiProblem {
+  return new PublicApiProblem("media_referenced", {
+    detail:
+      "This Media Asset is still referenced by a Note (active or in the Trash) or a Note Type, so it was not deleted.",
+  });
+}
+
 /** `GET /media` has no filters: just the shared `limit` and `cursor`. */
 const MEDIA_LIST_QUERY: ListQuerySpec<null> = {
   resource: "media",
@@ -293,6 +309,55 @@ export const mediaOperations: readonly PublicApiOperation[] = [
           "content-security-policy": "default-src 'none'; sandbox",
         },
       });
+    },
+  },
+  {
+    operationId: "deleteMediaAsset",
+    method: "DELETE",
+    path: "/media/{id}",
+    requiredScopes: ["media:delete"],
+    openapi: {
+      summary: "Delete an unreferenced Media Asset",
+      description:
+        "Deletes the Media Asset metadata and its bytes. Only an unreferenced asset can be deleted: a reference from any Note, including one in the Trash, or from a Note Type's templates or CSS returns `409 media_referenced` and nothing changes. Send `If-Match` with the asset's ETag. A missing ID and an ID in another Collection both return the same `404`.",
+      tags: ["Media"],
+      parameters: [mediaIdParameter, ifMatchParameter],
+      responses: {
+        204: { description: "The Media Asset and its bytes were deleted." },
+        ...documentProblems(
+          notFoundProblem(),
+          mediaReferencedProblem(),
+          ...conditionalWriteProblems(),
+        ),
+      },
+    },
+    handle(ctx) {
+      const ifMatch = requireIfMatch(ctx.request);
+      const id = ctx.params.id ?? "";
+      runConditionalWrite(ctx.database, {
+        ifMatch,
+        read: () => readMediaAssetProjection(ctx.database, ctx.collectionId, id),
+        write: (asset) => {
+          const result = executePublicApiCommand(ctx, {
+            type: "media_asset.delete",
+            payload: { id: asset.id },
+          });
+          if (result.ok) return;
+          // The asset was read in this transaction, so a reference is the only expected refusal.
+          if (result.code === "INVARIANT_VIOLATION") throw mediaReferencedProblem();
+          throw new Error(`media_asset.delete failed with ${result.code}.`);
+        },
+      });
+      // Remove the bytes only after the commit, so a rolled-back delete never loses them.
+      // The row is gone, so a file left behind by a failed unlink is unreachable.
+      try {
+        rmSync(resolveMediaAssetFilePath(ctx.database.paths.mediaDir, ctx.collectionId, id), {
+          force: true,
+        });
+      } catch {
+        // Ignore cleanup errors, as `deleteMediaAsset` does.
+      }
+      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
     },
   },
 ];

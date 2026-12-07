@@ -1,0 +1,1 @@
+CREATE INDEX `notes_active_collection_created_idx` ON `notes` (`collection_id`,`created_at`,`id`) WHERE "notes"."trashed_at" IS NULL;

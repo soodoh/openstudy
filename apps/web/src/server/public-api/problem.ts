@@ -67,6 +67,12 @@ export const PUBLIC_API_PROBLEMS = {
     description:
       "A request with this Idempotency-Key is still being processed. Nothing was changed by this request. Retry the same request later to receive its recorded outcome.",
   },
+  media_referenced: {
+    status: 409,
+    title: "Media Asset referenced",
+    description:
+      "The Media Asset is still referenced by a Note (active or in the Trash) or a Note Type, so it was not deleted. Nothing was changed. Remove every reference (and purge trashed Notes that use it) before deleting it. The problem never names the referencing records.",
+  },
   precondition_failed: {
     status: 412,
     title: "Precondition failed",

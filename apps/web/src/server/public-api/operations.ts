@@ -1,6 +1,10 @@
+import { cardOperations, cardSchemas } from "./cards";
+import { deckPresetOperations, deckPresetSchemas } from "./deck-presets";
 import { deckOperations, deckSchemas } from "./decks";
 import { mediaOperations, mediaSchemas } from "./media";
 import { mediaUploadOperations, mediaUploadSchemas } from "./media-upload";
+import { noteTypeOperations, noteTypeSchemas } from "./note-types";
+import { noteOperations, noteSchemas } from "./notes";
 import type { PublicApiSchemaGroup } from "./openapi";
 import type { PublicApiOperation } from "./operation";
 
@@ -13,6 +17,10 @@ export const PUBLIC_API_OPERATIONS: readonly PublicApiOperation[] = [
   ...deckOperations,
   ...mediaOperations,
   ...mediaUploadOperations,
+  ...noteTypeOperations,
+  ...deckPresetOperations,
+  ...cardOperations,
+  ...noteOperations,
 ];
 
 /**
@@ -23,4 +31,8 @@ export const PUBLIC_API_SCHEMAS: readonly PublicApiSchemaGroup[] = [
   deckSchemas,
   mediaSchemas,
   mediaUploadSchemas,
+  noteTypeSchemas,
+  deckPresetSchemas,
+  cardSchemas,
+  noteSchemas,
 ];
