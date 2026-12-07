@@ -77,7 +77,7 @@ export const PUBLIC_API_PROBLEMS = {
     status: 413,
     title: "Payload too large",
     description:
-      "The request body exceeds the Instance's JSON body limit (`OPENSTUDY_MAX_API_BODY_BYTES`, 2 MiB by default). Nothing was written.",
+      "The request body exceeds the Instance's limit: `OPENSTUDY_MAX_API_BODY_BYTES` (2 MiB by default) for JSON bodies, or `OPENSTUDY_API_MAX_UPLOAD_BYTES` (50 MiB by default) for a Media Asset upload. Nothing was written.",
   },
   validation_failed: {
     status: 422,

@@ -1,5 +1,6 @@
 import { deckOperations, deckSchemas } from "./decks";
 import { mediaOperations, mediaSchemas } from "./media";
+import { mediaUploadOperations, mediaUploadSchemas } from "./media-upload";
 import type { PublicApiSchemaGroup } from "./openapi";
 import type { PublicApiOperation } from "./operation";
 
@@ -11,10 +12,15 @@ import type { PublicApiOperation } from "./operation";
 export const PUBLIC_API_OPERATIONS: readonly PublicApiOperation[] = [
   ...deckOperations,
   ...mediaOperations,
+  ...mediaUploadOperations,
 ];
 
 /**
  * `components.schemas` groups, one per resource module. A schema name used by two
  * groups fails at startup.
  */
-export const PUBLIC_API_SCHEMAS: readonly PublicApiSchemaGroup[] = [deckSchemas, mediaSchemas];
+export const PUBLIC_API_SCHEMAS: readonly PublicApiSchemaGroup[] = [
+  deckSchemas,
+  mediaSchemas,
+  mediaUploadSchemas,
+];

@@ -28,6 +28,8 @@ export interface SmtpConfig {
 export interface OperatorLimitsConfig {
   readonly maxUploadBytes: number;
   readonly maxApiBodyBytes: number;
+  /** Per-file cap for public API (`/api/v1`) Media Asset uploads; the web cap is `maxUploadBytes`. */
+  readonly apiMaxUploadBytes: number;
   readonly apiRateLimitPerMin: number;
 }
 
@@ -72,6 +74,8 @@ const MAX_UPLOAD_BYTES = 512 * 1024 * 1024; // 512 MiB
 const DEFAULT_MAX_API_BODY_BYTES = 2 * 1024 * 1024; // 2 MiB
 const MIN_API_BODY_BYTES = 1024;
 const MAX_API_BODY_BYTES = 64 * 1024 * 1024; // 64 MiB
+
+const DEFAULT_API_MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MiB
 
 const DEFAULT_API_RATE_LIMIT_PER_MIN = 120;
 const MIN_API_RATE_LIMIT_PER_MIN = 1;
@@ -589,6 +593,14 @@ export function loadInstanceConfig(
       DEFAULT_MAX_API_BODY_BYTES,
       MIN_API_BODY_BYTES,
       MAX_API_BODY_BYTES,
+      issues,
+    ),
+    apiMaxUploadBytes: parseStrictPositiveInt(
+      "OPENSTUDY_API_MAX_UPLOAD_BYTES",
+      getTrimmedEnv(env, "OPENSTUDY_API_MAX_UPLOAD_BYTES"),
+      DEFAULT_API_MAX_UPLOAD_BYTES,
+      MIN_UPLOAD_BYTES,
+      MAX_UPLOAD_BYTES,
       issues,
     ),
     apiRateLimitPerMin: parseStrictPositiveInt(

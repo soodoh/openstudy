@@ -6,6 +6,7 @@ import {
   API_IDEMPOTENCY_KEY_TTL_MS,
   type ApiIdempotencyScope,
   abandonApiIdempotencyKey,
+  type ClaimApiIdempotencyKeyInput,
   claimApiIdempotencyKey,
   completeApiIdempotencyKey,
   migrateDatabase,
@@ -60,7 +61,10 @@ let reservations = 0;
 
 function claim(
   database: OpenStudyDatabase,
-  input: Partial<ApiIdempotencyScope> & { requestHash?: string; now?: number } = {},
+  input: Partial<ApiIdempotencyScope> &
+    Partial<
+      Pick<ClaimApiIdempotencyKeyInput<unknown>, "requestHash" | "now" | "isReplayCurrent">
+    > = {},
 ) {
   return claimApiIdempotencyKey(database, {
     ...scope,
@@ -108,6 +112,33 @@ describe("API Idempotency-Key records", () => {
 
     expect(claim(database, { now: T0 + 1_000 })).toEqual({ kind: "replay", response: RESPONSE });
     expect(claim(database, { requestHash: "request-b" })).toEqual({ kind: "request_mismatch" });
+  });
+
+  test("a recorded response that is no longer current is dropped and the request executes anew", () => {
+    const database = createTempDb();
+    const first = claim(database);
+    if (first.kind !== "execute") throw new Error("expected execute");
+    completeApiIdempotencyKey(database, {
+      ...scope,
+      operationId: first.operationId,
+      response: RESPONSE,
+    });
+    const seen: unknown[] = [];
+
+    expect(claim(database, { isReplayCurrent: (response) => seen.push(response) > 0 })).toEqual({
+      kind: "replay",
+      response: RESPONSE,
+    });
+    expect(seen).toEqual([RESPONSE]);
+    expect(claim(database, { requestHash: "request-b", isReplayCurrent: () => false })).toEqual({
+      kind: "request_mismatch",
+    });
+
+    const fresh = claim(database, { isReplayCurrent: () => false });
+    expect(fresh).toMatchObject({ kind: "execute", resumed: false });
+    if (fresh.kind !== "execute") throw new Error("expected execute");
+    expect(fresh.operationId).not.toBe(first.operationId);
+    expect(claim(database)).toEqual({ kind: "in_progress" });
   });
 
   test("keys are independent per PAT and per operation", () => {
