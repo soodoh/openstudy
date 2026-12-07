@@ -8,6 +8,7 @@ import {
   wouldCreateDeckCycle,
 } from "@openstudy/domain";
 import { createOperationId } from "../lib/operation-id";
+import { pendingStudySettings, studySettingsPlacePreset } from "./study-settings";
 import type { OfflinePendingChange } from "./sync-ledger";
 
 export type OfflineDeckInput =
@@ -51,6 +52,13 @@ function deckChangeDependencies(
     // A local Trash change can make this Deck or its new parent active, or reparent it.
     if (entry.edit.version === 6)
       return entry.localTrash?.deckIds.some((deckId) => deckId === id || deckId === parentDeckId)
+        ? [entry.id]
+        : [];
+    // A new Deck takes the Deck Preset this device created or assigned to its parent.
+    const settings = pendingStudySettings(entry);
+    if (settings)
+      return change.kind === "create" &&
+        studySettingsPlacePreset(settings, change.presetId, change.parentDeckId)
         ? [entry.id]
         : [];
     const earlier = deckChangeOf(entry)?.command.payload;

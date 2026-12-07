@@ -1,4 +1,5 @@
 import type { Card, Deck, Note, OfflineTrashChange } from "@openstudy/domain";
+import { studySettingsDeckIds } from "./study-settings";
 import type { OfflinePendingChange } from "./sync-ledger";
 
 /**
@@ -247,9 +248,9 @@ export function trashChangeDependencies(
             (change.kind === "move" && change.before !== null && decks.has(change.before))
           );
         }
+        // Settings written to a Deck are a change the Instance checks before Trash.
         case 8:
-          // Study settings never change Trash state.
-          return false;
+          return studySettingsDeckIds(edit.command.payload.change).some((id) => decks.has(id));
         default: {
           const exhaustive: never = edit;
           return exhaustive;

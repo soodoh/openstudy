@@ -247,6 +247,36 @@ export function pendingStudySettings(
     : undefined;
 }
 
+/** Decks whose rows a change writes: the Instance must have them before it can apply. */
+export function studySettingsDeckIds(change: OfflineStudySettingsChange): readonly string[] {
+  switch (change.kind) {
+    case "collection_preferences":
+    case "deck_preset_create":
+    case "deck_preset_update":
+      return [];
+    case "deck_preset_delete":
+      return change.reassignedDeckIds;
+    case "deck_settings":
+      return [change.deckId];
+    case "deck_preset_apply_to_subdecks":
+      return [change.deckId, ...Object.keys(change.before)];
+    default: {
+      const exhaustive: never = change;
+      return exhaustive;
+    }
+  }
+}
+
+/** Whether a change wrote a Deck Preset's existence or a Deck's assigned Deck Preset. */
+export function studySettingsPlacePreset(
+  change: OfflineStudySettingsChange,
+  presetId: string,
+  deckId: string | null,
+): boolean {
+  const keys = [`preset:${presetId}#`, ...(deckId === null ? [] : [`deck:${deckId}.presetId`])];
+  return settingsAccess(change).writes.some((key) => keys.some((read) => overlaps(key, read)));
+}
+
 /** The local base comes from projected changes; only those are dependencies. */
 export function planOfflineStudySettings(
   snapshot: CollectionSnapshot,
@@ -268,9 +298,21 @@ export function planOfflineStudySettings(
           ),
         )
       : new Set<string>();
+  const named = new Set(studySettingsDeckIds(change));
   const requires = ledger.pending.flatMap((entry) => {
     if (entry.problem?.kind === "held") return [];
     if (entry.localTrash?.deckIds.some((id) => subtree.has(id))) return [entry.id];
+    if (entry.edit.version === 7) {
+      const { id, change: deck } = entry.edit.command.payload;
+      // A Deck created on this device, or a subtree it created, renamed, or moved into or
+      // out of: the Instance must hold the same Decks before this change applies to them.
+      return (deck.kind === "create" && named.has(id)) ||
+        subtree.has(id) ||
+        (deck.kind !== "rename" && deck.parentDeckId !== null && subtree.has(deck.parentDeckId)) ||
+        (deck.kind === "move" && deck.before !== null && subtree.has(deck.before))
+        ? [entry.id]
+        : [];
+    }
     const previous = pendingStudySettings(entry);
     if (!previous) return [];
     return settingsAccess(previous).writes.some((key) =>

@@ -6,8 +6,11 @@ import {
   type Deck,
   type DeckPreset,
   OFFLINE_STUDY_SETTINGS_VERSION,
+  type OfflineDeckChange,
   type OfflineStudySettingsChange,
 } from "@openstudy/domain";
+import { planOfflineDeckChange } from "./deck-hierarchy";
+import { trashChangeDependencies } from "./offline-trash";
 import {
   type OfflineStudySettingsIntent,
   planOfflineStudySettings,
@@ -269,4 +272,112 @@ test("applying a Deck Preset to subdecks uploads after a subdeck moved to Trash 
 
   expect(planned?.change).toMatchObject({ before: { parent: "default" } });
   expect(planned?.requires).toEqual(["trash-child"]);
+});
+
+function deckChange(id: string, deckId: string, change: OfflineDeckChange): OfflinePendingChange {
+  return {
+    id,
+    requires: [],
+    releasesDependents: true,
+    edit: {
+      version: 7,
+      operationId: id,
+      collectionId,
+      baseRevision: 4,
+      syncEpoch: "epoch",
+      command: { type: "deck.offline_change", payload: { id: deckId, change, dependsOn: [] } },
+    },
+  };
+}
+
+test("settings and Deck hierarchy changes on the same Decks upload in order", () => {
+  const created = deckChange("create-sub", "sub", {
+    kind: "create",
+    parentDeckId: "parent",
+    name: "sub",
+    presetId: "default",
+  });
+  const movedIn = deckChange("move-other", "other", {
+    kind: "move",
+    before: null,
+    parentDeckId: "child",
+  });
+  const movedOut = deckChange("move-child", "child", {
+    kind: "move",
+    before: "parent",
+    parentDeckId: null,
+  });
+  const renamed = deckChange("rename-child", "child", {
+    kind: "rename",
+    before: "child",
+    name: "Child",
+  });
+  const elsewhere = deckChange("create-root", "root", {
+    kind: "create",
+    parentDeckId: null,
+    name: "root",
+    presetId: "default",
+  });
+
+  // The displayed subtree includes Decks created, moved, or renamed on this device.
+  let ledger: OfflineSyncLedger = { ...empty, pending: [created, movedIn, renamed, elsewhere] };
+  let local = projectPendingReplica(snapshot, ledger).snapshot;
+  const apply = { kind: "deck_preset_apply_to_subdecks", deckId: "parent", presetId: "exam" };
+  expect(
+    planOfflineStudySettings(local, ledger, apply as OfflineStudySettingsIntent, nextId)?.requires,
+  ).toEqual(["create-sub", "move-other", "rename-child"]);
+
+  // A subdeck moved out of the subtree on this device is still in it on the Instance.
+  ledger = { ...empty, pending: [movedOut] };
+  local = projectPendingReplica(snapshot, ledger).snapshot;
+  expect(
+    planOfflineStudySettings(local, ledger, apply as OfflineStudySettingsIntent, nextId)?.requires,
+  ).toEqual(["move-child"]);
+
+  // Settings for a Deck created on this device wait for its creation.
+  ledger = { ...empty, pending: [created, elsewhere] };
+  local = projectPendingReplica(snapshot, ledger).snapshot;
+  expect(
+    planOfflineStudySettings(
+      local,
+      ledger,
+      { kind: "deck_settings", deckId: "sub", overrides: { desiredRetention: 0.95 } },
+      nextId,
+    )?.requires,
+  ).toEqual(["create-sub"]);
+
+  // A new Deck waits for the local Deck Preset it inherits from its parent.
+  const presetCreated = queue(empty, {
+    kind: "deck_preset_create",
+    name: "Local",
+    config: DEFAULT_DECK_PRESET_CONFIG,
+  });
+  const presetId = (change(presetCreated.entry) as { presetId: string }).presetId;
+  const assigned = queue(presetCreated.ledger, {
+    kind: "deck_settings",
+    deckId: "parent",
+    presetId,
+  });
+  const unrelated = queue(assigned.ledger, {
+    kind: "deck_settings",
+    deckId: "other",
+    overrides: { desiredRetention: 0.95 },
+  });
+  ledger = unrelated.ledger;
+  local = projectPendingReplica(snapshot, ledger).snapshot;
+  expect(
+    planOfflineDeckChange(local, ledger.pending, {
+      kind: "create",
+      name: "Nested",
+      parentDeckId: "parent",
+    }),
+  ).toMatchObject({ status: "planned", requires: [presetCreated.entry.id, assigned.entry.id] });
+  expect(
+    planOfflineDeckChange(local, ledger.pending, { kind: "rename", deckId: "parent", name: "P" }),
+  ).toMatchObject({ status: "planned", requires: [] });
+
+  // The Instance checks settings written to a Deck before moving it to Trash.
+  expect(
+    trashChangeDependencies(ledger.pending, { deckIds: ["other"], noteIds: [], cardIds: [] }),
+  ).toEqual([unrelated.entry.id]);
 });

@@ -14,9 +14,11 @@ import {
   type DomainCommand,
   OFFLINE_RATING_VERSION,
   OFFLINE_STUDY_SETTINGS_VERSION,
+  OFFLINE_TRASH_VERSION,
   type OfflineStudySettingsChange,
   type PendingRating,
   type PendingStudySettingsChange,
+  type PendingTrashChange,
 } from "@openstudy/domain";
 import {
   buildScheduleContextForCard,
@@ -436,4 +438,42 @@ test("Study Day settings apply to later ratings without restamping earlier Revie
   expect(
     loadCardReviewHistory(db, seed.collection.id, cardId).map(({ studyDay }) => studyDay),
   ).toEqual(expect.arrayContaining(["2050-01-01", "2050-01-03"]));
+});
+
+test("moving a Deck to Trash accepts a verified settings change from this device", () => {
+  const { db, defaultPresetId, snapshot, online } = setup();
+  online({
+    type: "deck.create",
+    payload: { id: "deck-a", name: "A", parentDeckId: null, presetId: defaultPresetId },
+  });
+  const seed = snapshot();
+  if (!seed.cursor.syncEpoch) throw new Error("No sync epoch");
+  const before = deckSettings(seed, "deck-a");
+  const settings = offline(seed, {
+    kind: "deck_settings",
+    deckId: "deck-a",
+    before,
+    after: { ...before, overrides: { desiredRetention: 0.95 } },
+  });
+  expect(applyUserOfflineChange(db, "learner", settings, now)).toMatchObject({ ok: true });
+  const trash = (dependsOn: readonly string[]): PendingTrashChange => ({
+    version: OFFLINE_TRASH_VERSION,
+    operationId: crypto.randomUUID(),
+    collectionId: seed.cursor.collectionId,
+    baseRevision: seed.cursor.revision,
+    syncEpoch: seed.cursor.syncEpoch as string,
+    command: {
+      type: "trash.offline_change",
+      payload: { change: { kind: "trash_deck", id: "deck-a" }, dependsOn },
+    },
+  });
+
+  expect(applyUserOfflineChange(db, "learner", trash([]), now)).toMatchObject({
+    ok: false,
+    code: "OFFLINE_TRASH_CONFLICT",
+  });
+  expect(applyUserOfflineChange(db, "learner", trash([settings.operationId]), now)).toMatchObject({
+    ok: true,
+  });
+  expect(snapshot().decks.find(({ id }) => id === "deck-a")?.trashedAt).not.toBeNull();
 });
