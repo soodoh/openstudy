@@ -75,6 +75,11 @@ function uploadPayload(
         ...edit,
         command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
       };
+    case 6:
+      return {
+        ...edit,
+        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
+      };
     default: {
       const exhaustive: never = edit;
       return exhaustive;
@@ -160,6 +165,11 @@ async function upload(
           : (error ?? "The Instance could not replay this Review change."),
         currentRevision,
       );
+      return pull(replica);
+    }
+    if (code === "OFFLINE_TRASH_CONFLICT" && currentRevision !== undefined) {
+      // Kept for resolution; a purged entity stays deleted once the pull removes it.
+      await hold(error ?? "The Instance could not apply this Trash change.", currentRevision);
       return pull(replica);
     }
     if (code === "OFFLINE_NOTE_CONFLICT" && currentRevision !== undefined) {

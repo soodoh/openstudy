@@ -108,8 +108,9 @@ export interface TrashManagerProps {
   readonly errorMessage?: string | null;
   readonly onDismissStatus?: () => void;
   readonly onRestoreItems: (payload: TrashRestorePayload) => Promise<void> | void;
-  readonly onPurgeItems: (payload: TrashPurgePayload) => Promise<void> | void;
-  readonly onEditOrphanedNote: (item: TrashManagerOrphanedCardItem) => Promise<void> | void;
+  /** Omit where permanent purge is unavailable (it is an online Instance operation). */
+  readonly onPurgeItems?: (payload: TrashPurgePayload) => Promise<void> | void;
+  readonly onEditOrphanedNote?: (item: TrashManagerOrphanedCardItem) => Promise<void> | void;
 }
 
 type TrashDialogState =
@@ -383,9 +384,9 @@ export function TrashManager({
       setSubmittingDialog(true);
       try {
         if (dialog.emptyAll) {
-          await onPurgeItems({ emptyAll: true });
+          await onPurgeItems?.({ emptyAll: true });
         } else {
-          await onPurgeItems(buildPurgePayload(dialog.items));
+          await onPurgeItems?.(buildPurgePayload(dialog.items));
         }
         setSelectedKeys(new Set());
         setDialog({ kind: "closed" });
@@ -422,18 +423,25 @@ export function TrashManager({
             <span className="font-medium text-foreground">{retentionDays} days</span>. Historical
             Reviews and Attempts are always preserved.
           </p>
+          {onPurgeItems ? null : (
+            <p className="text-sm text-muted-foreground">
+              Permanently deleting items requires a connection to your Instance.
+            </p>
+          )}
         </div>
 
-        <Button
-          type="button"
-          variant="destructive"
-          disabled={busy || items.length === 0}
-          onClick={() => initiatePurge(items, true)}
-          className="min-h-11"
-        >
-          <TrashIcon className="h-4 w-4" />
-          <span>Empty Trash</span>
-        </Button>
+        {onPurgeItems ? (
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={busy || items.length === 0}
+            onClick={() => initiatePurge(items, true)}
+            className="min-h-11"
+          >
+            <TrashIcon className="h-4 w-4" />
+            <span>Empty Trash</span>
+          </Button>
+        ) : null}
       </div>
 
       {statusMessage ? (
@@ -526,17 +534,19 @@ export function TrashManager({
                 <span>Restore selected ({restorableSelectedItems.length})</span>
               </Button>
             ) : null}
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={busy}
-              onClick={() => initiatePurge(selectedItems, false)}
-              className="min-h-10"
-            >
-              <TrashIcon className="h-4 w-4" />
-              <span>Delete permanently ({selectedItems.length})</span>
-            </Button>
+            {onPurgeItems ? (
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={busy}
+                onClick={() => initiatePurge(selectedItems, false)}
+                className="min-h-10"
+              >
+                <TrashIcon className="h-4 w-4" />
+                <span>Delete permanently ({selectedItems.length})</span>
+              </Button>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -674,16 +684,18 @@ export function TrashManager({
 
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
                     {item.kind === "orphaned_card" ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => void onEditOrphanedNote(item)}
-                        className="min-h-10"
-                      >
-                        Edit Note to restore
-                      </Button>
+                      onEditOrphanedNote ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => void onEditOrphanedNote(item)}
+                          className="min-h-10"
+                        >
+                          Edit Note to restore
+                        </Button>
+                      ) : null
                     ) : (
                       <Button
                         type="button"
@@ -697,16 +709,18 @@ export function TrashManager({
                       </Button>
                     )}
 
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => initiatePurge([item], false)}
-                      className="min-h-10 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                    >
-                      Delete permanently
-                    </Button>
+                    {onPurgeItems ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => initiatePurge([item], false)}
+                        className="min-h-10 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        Delete permanently
+                      </Button>
+                    ) : null}
                   </div>
                 </li>
               );

@@ -17,7 +17,9 @@ import {
   OFFLINE_NOTE_EDIT_HEADER,
   OFFLINE_RATING_VERSION,
   OFFLINE_REVIEW_UNDO_VERSION,
+  OFFLINE_TRASH_VERSION,
   type OfflineNoteChange,
+  type OfflineTrashChange,
   type PendingNoteAuthoring,
   type PendingNoteChange,
 } from "@openstudy/domain";
@@ -47,6 +49,7 @@ import {
   prepareOfflineNoteAuthoring,
   prepareOfflineNoteConversion,
 } from "./note-authoring";
+import { applyOfflineTrashChange, trashChangeDependencies } from "./offline-trash";
 import { ratingDependencies } from "./rating-dependencies";
 import { applyCollectionPull, keptMediaCopies, pullRefreshesBaselines } from "./replica-pull";
 import {
@@ -430,6 +433,7 @@ export async function saveOfflineNoteChange(
         edit,
         requires: noteChangeDependencies(overlay, noteId, change),
         releasesDependents: true,
+        authoredAt: Date.now(),
       },
     ];
     // The durable command is also the local overlay, so they cannot be committed separately.
@@ -438,6 +442,72 @@ export async function saveOfflineNoteChange(
   });
   if (saved === "stale") return saved;
   if (!saved) throw new Error("Offline Note change was not saved.");
+  notifyReplicaChanged();
+  return "saved";
+}
+
+/**
+ * Saves related Trash changes (for example a multi-item restore) in one IndexedDB commit, in
+ * order. Each one depends on earlier local changes to the rows it affects.
+ */
+export async function saveOfflineTrashChanges(
+  expected: OfflineReplicaCheckpoint,
+  changes: readonly OfflineTrashChange[],
+): Promise<"saved" | "stale"> {
+  const saved = await accessReadyReplica("readwrite", (store, replica) => {
+    if (!matchesCheckpoint(replica, expected)) return "stale";
+    const { snapshot, sync, writesAllowed } = replica;
+    const { collectionId, revision: baseRevision, syncEpoch } = snapshot.cursor;
+    if (
+      !writesAllowed ||
+      !syncEpoch ||
+      sync.needsReseed ||
+      !changes.length ||
+      sync.pending.length + changes.length > MAX_PENDING_CHANGES
+    )
+      return false;
+    let ledger: OfflineSyncLedger = sync;
+    const authoredAt = Date.now();
+    for (const change of changes) {
+      const local = projectPendingReplica(snapshot, ledger).snapshot;
+      const rows = {
+        notes: new Map(local.notes.map((note) => [note.id, note])),
+        cards: new Map(local.cards.map((card) => [card.id, card])),
+        decks: new Map(local.decks.map((deck) => [deck.id, deck])),
+      };
+      const impact = applyOfflineTrashChange(rows, change, authoredAt);
+      // The local view no longer matches what the User chose, or the change would do nothing.
+      if (!impact || !(impact.deckIds.length || impact.noteIds.length || impact.cardIds.length))
+        return "stale";
+      const requires = trashChangeDependencies(projectableChanges(ledger), impact);
+      const clean = new Set(projectableChanges(ledger, true).map(({ id }) => id));
+      if (requires.some((id) => !clean.has(id))) return "stale";
+      const operationId = createOperationId();
+      const edit = {
+        version: OFFLINE_TRASH_VERSION,
+        operationId,
+        collectionId,
+        baseRevision,
+        syncEpoch,
+        command: { type: "trash.offline_change", payload: { change, dependsOn: [] } },
+      } as const;
+      if (!operationId || !isSupportedPendingChange(edit)) return false;
+      const entry: OfflinePendingChange = {
+        id: operationId,
+        edit,
+        requires,
+        releasesDependents: true,
+        localTrash: impact,
+        authoredAt,
+      };
+      ledger = { ...ledger, pending: [...ledger.pending, entry] };
+    }
+    // The durable commands are also the local overlay, so they commit together.
+    store.put(ledger satisfies OfflineSyncLedger, syncKey);
+    return true;
+  });
+  if (saved === "stale") return saved;
+  if (!saved) throw new Error("Offline Trash change was not saved.");
   notifyReplicaChanged();
   return "saved";
 }
@@ -598,7 +668,10 @@ function noteChangesRead(
   return changes.filter((entry) => {
     const { edit } = entry;
     if (!isSupportedPendingNoteChange(edit)) {
-      return mode === "edit" && affectsLeechTag(entry, noteId);
+      return (
+        (mode === "edit" && affectsLeechTag(entry, noteId)) ||
+        Boolean(noteId && entry.localTrash?.noteIds.includes(noteId))
+      );
     }
     return (
       edit.command.payload.id === noteId &&

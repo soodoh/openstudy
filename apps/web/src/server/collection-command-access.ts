@@ -36,6 +36,7 @@ const genericCommandAccess: Readonly<Record<string, boolean | undefined>> = {
   "note.bulk_find_replace": true,
   "card.trash": true,
   "card.restore": true,
+  "trash.offline_change": false,
   "trash.purge_items": true,
   "trash.empty": true,
   "card.update_scheduling": true,
