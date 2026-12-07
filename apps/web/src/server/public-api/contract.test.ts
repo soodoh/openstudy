@@ -168,6 +168,41 @@ describe("the OpenAPI document", () => {
     expect(document.paths["/openapi.json"]?.get?.security).toEqual([]);
   });
 
+  test("every authenticated operation documents the 429 rate_limited problem with Retry-After", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const rateLimited = document.components.responses.RateLimited;
+    expect(rateLimited?.headers?.["Retry-After"]).toEqual({
+      $ref: "#/components/headers/Retry-After",
+    });
+    const example = Object.values(
+      rateLimited?.content?.["application/problem+json"]?.examples ?? {},
+    )[0]?.value as { code?: string } | undefined;
+    expect(example?.code).toBe("rate_limited");
+    expect(document.components.schemas.RateLimitedProblem).toBeDefined();
+    const description = (document.components.schemas.RateLimitedProblem as { description?: string })
+      .description;
+    expect(description).toContain("OPENSTUDY_API_RATE_LIMIT_PER_MIN");
+    expect(description).toContain("OPENSTUDY_API_UPLOAD_RATE_LIMIT_PER_MIN");
+
+    const operations = Object.entries(document.paths).flatMap(([path, item]) =>
+      Object.entries(item ?? {}).map(([method, operation]) => ({ path, method, operation })),
+    );
+    expect(operations.length).toBe(PUBLIC_API_OPERATIONS.length + 1);
+    for (const { path, method, operation } of operations) {
+      const documented = operation?.responses["429"];
+      if (path === "/openapi.json") {
+        expect(documented).toBeUndefined();
+      } else {
+        expect({ path, method, documented }).toEqual({
+          path,
+          method,
+          documented: { $ref: "#/components/responses/RateLimited" },
+        });
+      }
+    }
+  });
+
   test("GET /decks/{id} documents its scope and 200, 401, 403, and 404 with examples", async () => {
     const harness = await harnesses.start();
     const document = await servedDocument(harness);
@@ -342,6 +377,50 @@ describe("recorded /api/v1 exchanges against the contract", () => {
         )
         .join("\n"),
     ).toContain("text/html");
+  });
+
+  test("a 429 must carry Retry-After and the rate_limited code", async () => {
+    const harness = await harnesses.start();
+    const contract = createOpenApiContract(await servedDocument(harness));
+    const rateLimited = {
+      type: "urn:openstudy:problem:rate_limited",
+      title: "Too many requests",
+      status: 429,
+      detail: "Too many requests for this User in the last minute. Retry after 12 seconds.",
+      code: "rate_limited",
+    };
+
+    expect(
+      contract.checkExchange(
+        exchange({
+          status: 429,
+          headers: new Headers({ ...PROBLEM_HEADERS, "retry-after": "12" }),
+          body: JSON.stringify(rateLimited),
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      contract
+        .checkExchange(
+          exchange({
+            status: 429,
+            headers: new Headers(PROBLEM_HEADERS),
+            body: JSON.stringify(rateLimited),
+          }),
+        )
+        .join("\n"),
+    ).toContain("Retry-After");
+    expect(
+      contract
+        .checkExchange(
+          exchange({
+            status: 429,
+            headers: new Headers({ ...PROBLEM_HEADERS, "retry-after": "0" }),
+            body: JSON.stringify(rateLimited),
+          }),
+        )
+        .join("\n"),
+    ).toContain("Retry-After");
   });
 
   test("a problem whose code does not match its documented status fails", async () => {
@@ -895,6 +974,70 @@ describe("the cascade confirmation contract", () => {
     for (const status of ["403", "404", "412", "428"]) expect(response(status)).toBeDefined();
     expect(document.components.schemas.ConfirmationRequiredProblem).toBeDefined();
     expect(document.components.schemas.ConfirmationInvalidProblem).toBeDefined();
+  });
+
+  test("DELETE /decks/{id} documents decks:delete, the impact-dependent 403, and the Default Deck 409 next to the preview", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const trashDeck = document.paths["/decks/{id}"]?.delete;
+    const response = (status: string) => {
+      const documented = trashDeck?.responses[status];
+      return documented && !("$ref" in documented) ? documented : undefined;
+    };
+    const parameters = Object.fromEntries(
+      (trashDeck?.parameters ?? []).map((parameter) => [parameter.name, parameter]),
+    );
+
+    expect(trashDeck?.operationId).toBe("trashDeck");
+    expect(trashDeck?.security).toEqual([{ personalAccessToken: ["decks:delete"] }]);
+    expect(trashDeck?.description).toContain("`cards:delete` when Cards move");
+    expect(trashDeck?.description).toContain("`notes:delete` when Notes move");
+    expect(parameters["OpenStudy-Confirmation"]).toMatchObject({ in: "header", required: false });
+    expect(parameters["If-Match"]).toMatchObject({ in: "header", required: false });
+    expect(response("204")?.content).toBeUndefined();
+    const forbidden = response("403")?.content?.["application/problem+json"]?.examples;
+    expect(Object.values(forbidden ?? {}).map((example) => example.value)).toContainEqual(
+      expect.objectContaining({
+        requiredScopes: ["decks:delete", "cards:delete", "notes:delete"],
+      }),
+    );
+    expect(response("409")?.content?.["application/problem+json"]?.schema).toEqual({
+      oneOf: [
+        { $ref: "#/components/schemas/ConfirmationRequiredProblem" },
+        { $ref: "#/components/schemas/ConfirmationInvalidProblem" },
+        { $ref: "#/components/schemas/DefaultDeckProtectedProblem" },
+      ],
+    });
+    for (const status of ["404", "412", "428"]) expect(response(status)).toBeDefined();
+
+    const contract = createOpenApiContract(document);
+    const deckExchange = (status: number, body: unknown): PublicApiExchange =>
+      exchange({
+        method: "DELETE",
+        path: "/decks/deck-1",
+        status,
+        headers: new Headers(PROBLEM_HEADERS),
+        body: JSON.stringify(body),
+      });
+    expect(
+      contract.checkExchange(
+        deckExchange(409, {
+          ...PREVIEW_BODY,
+          impact: { decks: ["deck-1", "deck-2"], notes: [], cards: ["card-1"] },
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      contract.checkExchange(
+        deckExchange(409, {
+          type: "urn:openstudy:problem:default_deck_protected",
+          title: "Default Deck protected",
+          status: 409,
+          detail: "This Deck is the Collection's Default Deck or contains it.",
+          code: "default_deck_protected",
+        }),
+      ),
+    ).toEqual([]);
   });
 
   test("a preview must carry its impact, token, expiry, and ETag", async () => {

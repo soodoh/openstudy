@@ -27,6 +27,7 @@ describe("loadInstanceConfig", () => {
       maxApiBodyBytes: 2 * 1024 * 1024,
       apiMaxUploadBytes: 50 * 1024 * 1024,
       apiRateLimitPerMin: 120,
+      apiUploadRateLimitPerMin: 10,
     });
     expect(config.secrets.getBetterAuthSecret()).toBe(
       "ba-super-secret-value-at-least-32-chars-long-001",
@@ -75,6 +76,7 @@ describe("loadInstanceConfig", () => {
       OPENSTUDY_MAX_API_BODY_BYTES: "524288",
       OPENSTUDY_API_MAX_UPLOAD_BYTES: "104857600",
       OPENSTUDY_API_RATE_LIMIT_PER_MIN: "60",
+      OPENSTUDY_API_UPLOAD_RATE_LIMIT_PER_MIN: "5",
     });
 
     expect(config.autoMigrate).toBe(false);
@@ -95,6 +97,7 @@ describe("loadInstanceConfig", () => {
       maxApiBodyBytes: 524_288,
       apiMaxUploadBytes: 104_857_600,
       apiRateLimitPerMin: 60,
+      apiUploadRateLimitPerMin: 5,
     });
     expect(config.secrets.getOidcClientSecret()).toBe("oidc-client-secret-token-xyz");
     expect(config.secrets.getSmtpPassword()).toBe("smtp-password-secret-xyz");
@@ -302,6 +305,16 @@ describe("loadInstanceConfig", () => {
           OPENSTUDY_API_MAX_UPLOAD_BYTES: apiMaxUploadBytes,
         }),
       ).toThrow(InstanceConfigError);
+    }
+    for (const variable of [
+      "OPENSTUDY_API_RATE_LIMIT_PER_MIN",
+      "OPENSTUDY_API_UPLOAD_RATE_LIMIT_PER_MIN",
+    ]) {
+      for (const value of ["ten", "0", "-1", "1.5", "100001"]) {
+        expect(() =>
+          loadInstanceConfig({ ...createValidLocalEnv(dir), [variable]: value }),
+        ).toThrow(InstanceConfigError);
+      }
     }
 
     // Relative and empty data dir

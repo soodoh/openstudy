@@ -101,6 +101,7 @@ export {
   type DeckCountReviewInput,
   type DeckRollupCounts,
 } from "./deck-counts";
+export { computeDeckTrashImpact, type DeckTrashImpact } from "./deck-trash-impact";
 export {
   type FilteredDeckFilterMatchPreview,
   type FilteredDeckMatchPreview,

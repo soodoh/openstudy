@@ -21,6 +21,7 @@ import {
   type PublicApiProblemCode,
   problemBody,
   problemTypeUri,
+  rateLimitedProblem,
   unauthorizedProblem,
 } from "./problem";
 import { jsonResponse } from "./responses";
@@ -166,12 +167,19 @@ const COMPONENT_HEADERS: Readonly<Record<string, OpenApiHeader>> = {
     required: true,
     schema: { type: "string", pattern: "^(GET|POST|PATCH|DELETE)(, (GET|POST|PATCH|DELETE))*$" },
   },
+  "Retry-After": {
+    description:
+      "Whole seconds to wait before retrying; a request sent after that long fits the User's rate limit again.",
+    required: true,
+    schema: { type: "string", pattern: "^[1-9][0-9]*$" },
+  },
 };
 
 /** Response headers a problem may set, mapped to their `components.headers` entry. */
 const PROBLEM_HEADER_COMPONENTS: Readonly<Record<string, string>> = {
   "www-authenticate": "WWW-Authenticate",
   allow: "Allow",
+  "retry-after": "Retry-After",
 };
 
 /**
@@ -317,6 +325,7 @@ function documentOperation(operation: PublicApiOperation): OpenApiOperation {
     responses: withCacheControl({
       401: responseRef("Unauthorized"),
       ...(scopes.length > 0 ? documentProblems(insufficientScopeProblem(scopes)) : {}),
+      429: responseRef("RateLimited"),
       500: responseRef("InternalError"),
       ...doc.responses,
     }),
@@ -335,6 +344,8 @@ const API_DESCRIPTION = `The OpenStudy public REST/JSON API for one User's Colle
 **Authentication.** Send a personal access token as \`Authorization: Bearer <token>\`. Browser session cookies never authenticate \`/api/v1\`. Each operation lists the scopes it requires; \`write\` and \`delete\` each also grant \`read\` on the same resource only.
 
 **Errors.** Every error is RFC 9457 \`application/problem+json\` with a stable \`code\`. Route resolution happens before authentication: an unknown path is \`404 not_found\` and an unsupported method on a known path is \`405 method_not_allowed\` with \`Allow\`. Scope checks (\`403\`) happen before the target is looked up. While the Instance is starting or stopping, any path may return \`503 service_unavailable\`.
+
+**Rate limits.** Requests are limited per User across all of the User's tokens. Each Instance operator configures the limits; the defaults are 120 requests per minute, of which at most 10 may be Media Asset uploads, but clients must not rely on any particular limit. A throttled request is \`429 rate_limited\` with \`Retry-After\` in seconds and is not counted.
 
 **Caching.** Every response is \`Cache-Control: no-store\`.
 
@@ -410,6 +421,7 @@ export function buildPublicApiOpenApiDocument(
             headers: { allow: "GET" },
           }),
         ),
+        RateLimited: singleProblemResponse(rateLimitedProblem(30, false)),
         InternalError: singleProblemResponse(internalErrorProblem()),
       },
     },

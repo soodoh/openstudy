@@ -115,6 +115,12 @@ export const PUBLIC_API_PROBLEMS = {
     description:
       "The Media Asset is still referenced by a Note (active or in the Trash) or a Note Type, so it was not deleted. Nothing was changed. Remove every reference (and purge trashed Notes that use it) before deleting it. The problem never names the referencing records.",
   },
+  default_deck_protected: {
+    status: 409,
+    title: "Default Deck protected",
+    description:
+      "The Deck is the Collection's Default Deck, or its subtree contains it, so it cannot be moved to Trash. Nothing was written. Move the Default Deck out of the subtree first, or trash a different Deck.",
+  },
   precondition_failed: {
     status: 412,
     title: "Precondition failed",
@@ -164,6 +170,12 @@ export const PUBLIC_API_PROBLEMS = {
     title: "Precondition required",
     description:
       "This write must be conditional: send If-Match with the strong ETag from your latest read of the resource. `If-Match: *` is not accepted. Nothing was written.",
+  },
+  rate_limited: {
+    status: 429,
+    title: "Too many requests",
+    description:
+      "The User sent too many requests in the last minute, counted across all of the User's personal access tokens over a sliding window. Each Instance operator sets its own limits; by default an Instance allows 120 requests per minute (`OPENSTUDY_API_RATE_LIMIT_PER_MIN`), of which at most 10 may be Media Asset uploads (`OPENSTUDY_API_UPLOAD_RATE_LIMIT_PER_MIN`). These defaults are not a guarantee: do not rely on any particular limit. Nothing was done and the throttled request does not count. Wait the number of seconds in Retry-After, then retry.",
   },
   internal_error: {
     status: 500,
@@ -304,5 +316,14 @@ export function validationFailedProblem(
   return new PublicApiProblem("validation_failed", {
     detail: "The request has invalid input; see errors.",
     extensions: { errors },
+  });
+}
+
+/** The `429` for a User over the public API rate limit or its Media Asset upload sublimit. */
+export function rateLimitedProblem(retryAfterSeconds: number, upload: boolean): PublicApiProblem {
+  const what = upload ? "Media Asset uploads" : "requests";
+  return new PublicApiProblem("rate_limited", {
+    detail: `Too many ${what} for this User in the last minute. Retry after ${retryAfterSeconds} seconds.`,
+    headers: { "retry-after": String(retryAfterSeconds) },
   });
 }
