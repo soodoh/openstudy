@@ -782,7 +782,11 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   var lastReportedIoPanning = false;
   var iframeSwipe = {
     activePointerId: null,
-    pointers: new Set()
+    pointers: new Set(),
+    originClientX: 0,
+    originClientY: 0,
+    originScreenX: 0,
+    originScreenY: 0
   };
   var renderGeneration = 0;
   var mintedBlobUrls = [];
@@ -858,6 +862,16 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
         panning: panning
       });
     }
+  }
+
+  // The host moves this iframe during a swipe (smooth scroll toward #answer, drag translation), so
+  // clientX/Y drift under a still pointer. Anchor the gesture at pointerdown and add screen-space
+  // movement, which the iframe's position does not affect.
+  function swipePoint(event) {
+    return {
+      x: iframeSwipe.originClientX + (event.screenX - iframeSwipe.originScreenX),
+      y: iframeSwipe.originClientY + (event.screenY - iframeSwipe.originScreenY)
+    };
   }
 
   function syncBodySwipeClass() {
@@ -1656,6 +1670,10 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
           return;
         }
         iframeSwipe.activePointerId = event.pointerId;
+        iframeSwipe.originClientX = event.clientX;
+        iframeSwipe.originClientY = event.clientY;
+        iframeSwipe.originScreenX = event.screenX;
+        iframeSwipe.originScreenY = event.screenY;
         if (document.documentElement && typeof document.documentElement.setPointerCapture === "function") {
           try {
             document.documentElement.setPointerCapture(event.pointerId);
@@ -1709,13 +1727,14 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
 
   document.addEventListener("pointermove", function (event) {
     if (iframeSwipe.activePointerId === event.pointerId && port) {
+      var movePoint = swipePoint(event);
       if (!swipeEnabled || activeSide !== "back" || ioPanZoom.scale > 1.005 || ioPanZoom.pointers.size > 0) {
         port.postMessage({
           type: "swipeGesture",
           phase: "cancel",
           pointerId: event.pointerId,
-          clientX: event.clientX,
-          clientY: event.clientY
+          clientX: movePoint.x,
+          clientY: movePoint.y
         });
         iframeSwipe.activePointerId = null;
       } else {
@@ -1723,8 +1742,8 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
           type: "swipeGesture",
           phase: "move",
           pointerId: event.pointerId,
-          clientX: event.clientX,
-          clientY: event.clientY
+          clientX: movePoint.x,
+          clientY: movePoint.y
         });
       }
     }
@@ -1754,12 +1773,13 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     iframeSwipe.pointers.delete(event.pointerId);
     if (iframeSwipe.activePointerId === event.pointerId && port) {
       var phase = event.type === "pointercancel" ? "cancel" : "end";
+      var endPoint = swipePoint(event);
       port.postMessage({
         type: "swipeGesture",
         phase: phase,
         pointerId: event.pointerId,
-        clientX: event.clientX,
-        clientY: event.clientY
+        clientX: endPoint.x,
+        clientY: endPoint.y
       });
       iframeSwipe.activePointerId = null;
     }

@@ -560,7 +560,7 @@ export function ActiveReview({
               if (!event.isPrimary || (event.pointerType === "mouse" && event.button !== 0)) {
                 return;
               }
-              handleSwipeStart({
+              const tracking = handleSwipeStart({
                 pointerId: event.pointerId,
                 x: event.clientX,
                 y: event.clientY,
@@ -569,6 +569,15 @@ export function ActiveReview({
                   stageLandmarkRef.current,
                 ),
               });
+              // Keep a swipe that starts on the host stage here even if the pointer crosses into
+              // the card iframe, which would otherwise receive the remaining moves and the release.
+              if (tracking) {
+                try {
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                } catch {
+                  // Synthetic or already-released pointers cannot be captured.
+                }
+              }
             }}
             onPointerMove={(event) => {
               handleSwipeMove({

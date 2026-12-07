@@ -99,9 +99,13 @@ test.describe("Mobile PWA study ergonomics & display preferences stories", () =>
     await page.mouse.up();
     await expect(component.getByTestId("story-rated-log")).toHaveText("none");
 
-    // Enable post-reveal swipe gestures
+    // Enable post-reveal swipe gestures. The hint is host state; wait until the card frame has
+    // also applied the toggle, or the next pointerdown inside it is not tracked as a swipe.
     await component.getByTestId("story-toggle-swipe").click();
     await expect(component.getByTestId("study-swipe-hint")).toBeVisible();
+    await expect(
+      component.frameLocator("iframe").locator("body.openstudy-swipe-ready"),
+    ).toHaveCount(1);
 
     // Drag-back cancel: drag right past threshold -> preview shows commit -> drag back -> release does NOT rate
     const swipeStartX = (stageBox?.x ?? 20) + 80;
@@ -176,6 +180,76 @@ test.describe("Mobile PWA study ergonomics & display preferences stories", () =>
     await expect(component.getByTestId("study-swipe-preview")).toHaveCount(0);
     await page.mouse.up();
     await expect(component.getByTestId("story-rated-log")).toHaveText("3,1");
+  });
+
+  test("swipes stay measured on screen while the card frame moves, and host-started swipes keep their pointer over the frame", async ({
+    mount,
+    page,
+  }) => {
+    // Reduced motion makes the host scroll and swipe drag translation apply instantly, so the
+    // frame moves under the pointer deterministically.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    const component = await mount(
+      "components/mobile-study-ergonomics/MobileActiveReviewErgonomics",
+    );
+    const frame = component.frameLocator("iframe");
+    const stage = component.getByTestId("study-card-stage-landmark");
+    const preview = component.getByTestId("study-swipe-preview");
+    const ratedLog = component.getByTestId("story-rated-log");
+
+    await component.getByTestId("story-toggle-swipe").click();
+
+    // Host scroll between pointerdown and the first move must not read as a vertical gesture.
+    await component.getByTestId("study-reveal-button").click();
+    await expect(frame.locator("body.openstudy-swipe-ready")).toHaveCount(1);
+    const box = await stage.boundingBox();
+    expect(box).not.toBeNull();
+    const startX = (box?.x ?? 16) + 280;
+    const startY = (box?.y ?? 140) + 100;
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    const scrolledBy = await page.evaluate(() => {
+      const before = window.scrollY;
+      window.scrollBy({ top: -40, behavior: "instant" });
+      return before - window.scrollY;
+    });
+    expect(scrolledBy).toBeGreaterThan(20);
+    await page.mouse.move(startX - 150, startY, { steps: 6 });
+    await expect(preview).toHaveAttribute("data-swipe-direction", "left");
+    await page.mouse.up();
+    await expect(ratedLog).toHaveText("1");
+
+    // A slow drag lets the swipe surface translate the frame between moves; a 140px drag must
+    // still cross the commit threshold.
+    await component.getByTestId("study-reveal-button").click();
+    await expect(frame.locator("body.openstudy-swipe-ready")).toHaveCount(1);
+    const dragBox = await stage.boundingBox();
+    const dragX = (dragBox?.x ?? 16) + 80;
+    const dragY = (dragBox?.y ?? 140) + 100;
+    await page.mouse.move(dragX, dragY);
+    await page.mouse.down();
+    for (let step = 1; step <= 7; step++) {
+      await page.mouse.move(dragX + step * 20, dragY);
+      await expect(preview).toBeVisible();
+    }
+    await expect(preview).toHaveAttribute("data-swipe-will-commit", "true");
+    await page.mouse.up();
+    await expect(ratedLog).toHaveText("1,3");
+
+    // A swipe that starts on the host stage keeps its pointer after crossing into the frame.
+    await component.getByTestId("study-reveal-button").click();
+    await expect(frame.locator("body.openstudy-swipe-ready")).toHaveCount(1);
+    const frameBox = await component.locator("iframe").boundingBox();
+    expect(frameBox).not.toBeNull();
+    const hostX = (frameBox?.x ?? 16) + 280;
+    const hostY = (frameBox?.y ?? 140) + (frameBox?.height ?? 220) + 4;
+    await page.mouse.move(hostX, hostY);
+    await page.mouse.down();
+    await page.mouse.move(hostX - 150, hostY - 10, { steps: 6 });
+    await expect(preview).toHaveAttribute("data-swipe-will-commit", "true");
+    await page.mouse.up();
+    await expect(ratedLog).toHaveText("1,3,1");
   });
 
   test("visualViewport keyboard resize keeps Type-in input and Submit Answer visible, and Screen Wake Lock respects lifecycle & opt-out", async ({
