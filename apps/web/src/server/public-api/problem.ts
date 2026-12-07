@@ -71,7 +71,7 @@ export const PUBLIC_API_PROBLEMS = {
     status: 422,
     title: "Validation failed",
     description:
-      "The request is well-formed HTTP but its content is invalid: malformed JSON, an unknown or read-only field, a value of the wrong type, a reference to a resource that does not exist in the caller's Collection, or a change the domain rules forbid. `errors` lists each problem with a JSON Pointer into the request body. Nothing was written.",
+      "A query parameter, header, or request body member is invalid. `errors` names each one; fix them and retry. Never discloses anything about other Collections.",
     members: {
       properties: {
         errors: {
@@ -80,14 +80,18 @@ export const PUBLIC_API_PROBLEMS = {
           items: {
             type: "object",
             additionalProperties: false,
-            required: ["pointer", "detail"],
+            required: ["detail"],
             properties: {
+              detail: { type: "string", description: "What is wrong with this input." },
+              parameter: {
+                type: "string",
+                description: "The query parameter or header name, when the input is one.",
+              },
               pointer: {
                 type: "string",
                 description:
-                  "RFC 6901 JSON Pointer to the offending member of the request body; empty for the body as a whole.",
+                  "An RFC 6901 JSON Pointer into the request body, when the input is a body member.",
               },
-              detail: { type: "string" },
             },
           },
         },
@@ -214,25 +218,6 @@ export function insufficientScopeProblem(missing: readonly ApiScope[]): PublicAp
   });
 }
 
-/** One request-content problem: an RFC 6901 pointer into the body and what is wrong there. */
-export interface PublicApiValidationError {
-  readonly pointer: string;
-  readonly detail: string;
-}
-
-/** `422 validation_failed` listing every offending body member. */
-export function validationFailedProblem(
-  errors: readonly PublicApiValidationError[],
-): PublicApiProblem {
-  return new PublicApiProblem("validation_failed", {
-    detail:
-      errors.length === 1
-        ? "The request content is invalid. See errors."
-        : `The request content has ${errors.length} problems. See errors.`,
-    extensions: { errors },
-  });
-}
-
 /**
  * The single `404` for a missing ID, an ID in another Collection, a trashed resource,
  * and anything else not exposed (e.g. a Filtered Deck ID). Never vary it by cause.
@@ -240,5 +225,24 @@ export function validationFailedProblem(
 export function notFoundProblem(): PublicApiProblem {
   return new PublicApiProblem("not_found", {
     detail: "The requested resource does not exist in this Collection.",
+  });
+}
+
+/** One invalid input in a `validation_failed` problem. */
+export interface PublicApiValidationError {
+  readonly detail: string;
+  /** A query parameter or header name. */
+  readonly parameter?: string;
+  /** An RFC 6901 JSON Pointer into the request body. */
+  readonly pointer?: string;
+}
+
+/** The `422` for invalid query parameters, headers, or body members. */
+export function validationFailedProblem(
+  errors: readonly PublicApiValidationError[],
+): PublicApiProblem {
+  return new PublicApiProblem("validation_failed", {
+    detail: "The request has invalid input; see errors.",
+    extensions: { errors },
   });
 }

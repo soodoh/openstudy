@@ -381,3 +381,93 @@ describe("recorded /api/v1 exchanges against the contract", () => {
     ).toContain("Allow");
   });
 });
+
+describe("the list pagination contract", () => {
+  test("GET /decks documents pagination and filter parameters, a DeckPage, and its 422", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const listDecks = document.paths["/decks"]?.get;
+    const parameters = Object.fromEntries(
+      (listDecks?.parameters ?? []).map((parameter) => [parameter.name, parameter]),
+    );
+    const ok = listDecks?.responses["200"];
+    const invalid = listDecks?.responses["422"];
+
+    expect(listDecks?.operationId).toBe("listDecks");
+    expect(listDecks?.["x-required-scopes"]).toEqual(["decks:read"]);
+    expect(Object.keys(parameters).sort()).toEqual(["cursor", "limit", "parent", "topLevel"]);
+    expect(parameters.limit).toMatchObject({
+      in: "query",
+      schema: { type: "integer", minimum: 1, maximum: 100, default: 50 },
+    });
+    expect(parameters.cursor).toMatchObject({ in: "query", schema: { type: "string" } });
+    expect(ok && "content" in ok ? ok.content?.["application/json"]?.schema : undefined).toEqual({
+      $ref: "#/components/schemas/DeckPage",
+    });
+    expect(ok && "headers" in ok ? Object.keys(ok.headers ?? {}) : []).not.toContain("ETag");
+    expect(
+      invalid && "content" in invalid
+        ? invalid.content?.["application/problem+json"]?.schema
+        : undefined,
+    ).toEqual({ $ref: "#/components/schemas/ValidationFailedProblem" });
+    expect(document.components.schemas.DeckPage).toMatchObject({
+      required: ["items", "nextCursor"],
+      additionalProperties: false,
+      properties: {
+        items: { type: "array", maxItems: 100, items: { $ref: "#/components/schemas/Deck" } },
+        nextCursor: { type: ["string", "null"] },
+      },
+    });
+  });
+
+  test("a recorded page must match the documented page schema", async () => {
+    const harness = await harnesses.start();
+    const contract = createOpenApiContract(await servedDocument(harness));
+    const page = (body: unknown): PublicApiExchange =>
+      exchange({
+        path: "/decks?limit=1",
+        headers: new Headers({
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+        }),
+        body: JSON.stringify(body),
+      });
+
+    expect(contract.checkExchange(page({ items: [DECK_BODY], nextCursor: "v1.abc.def" }))).toEqual(
+      [],
+    );
+    expect(contract.checkExchange(page({ items: [DECK_BODY], nextCursor: null }))).toEqual([]);
+    expect(contract.checkExchange(page({ items: [DECK_BODY] })).join("\n")).toContain("nextCursor");
+    expect(
+      contract
+        .checkExchange(page({ items: [{ ...DECK_BODY, path: "Cells" }], nextCursor: null }))
+        .join("\n"),
+    ).toContain("path");
+    expect(
+      contract.checkExchange(page({ items: [], nextCursor: null, total: 0 })).join("\n"),
+    ).toContain("total");
+  });
+
+  test("a validation_failed problem must name each invalid input", async () => {
+    const harness = await harnesses.start();
+    const contract = createOpenApiContract(await servedDocument(harness));
+    const problem = (errors: unknown): PublicApiExchange =>
+      exchange({
+        path: "/decks?limit=0",
+        status: 422,
+        headers: new Headers(PROBLEM_HEADERS),
+        body: JSON.stringify({
+          type: "urn:openstudy:problem:validation_failed",
+          title: "Validation failed",
+          status: 422,
+          detail: "The request has invalid input; see errors.",
+          code: "validation_failed",
+          errors,
+        }),
+      });
+
+    expect(contract.checkExchange(problem([{ parameter: "limit", detail: "Bad." }]))).toEqual([]);
+    expect(contract.checkExchange(problem([])).join("\n")).toContain("errors");
+    expect(contract.checkExchange(problem(undefined)).join("\n")).toContain("errors");
+  });
+});
