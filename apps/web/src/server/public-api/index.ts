@@ -3,10 +3,12 @@ import { type ApiScope, missingApiScopes } from "@openstudy/domain";
 import { resolveUserCollectionId } from "../collection-access";
 import type { InstanceConfig } from "../config";
 import { authenticatePublicApiRequest } from "./authenticate";
+import { type PublicApiSchemaGroup, withOpenApiDocument } from "./openapi";
 import type { PublicApiContext, PublicApiOperation } from "./operation";
-import { PUBLIC_API_OPERATIONS } from "./operations";
+import { PUBLIC_API_OPERATIONS, PUBLIC_API_SCHEMAS } from "./operations";
 import {
   insufficientScopeProblem,
+  internalErrorProblem,
   notFoundProblem,
   PublicApiProblem,
   problemResponse,
@@ -19,8 +21,13 @@ export const PUBLIC_API_BASE_PATH = "/api/v1";
 export interface CreatePublicApiOptions {
   readonly database: OpenStudyDatabase;
   readonly config: InstanceConfig;
-  /** Defaults to every registered operation; tests may substitute their own. */
+  /**
+   * Defaults to every registered operation; tests may substitute their own.
+   * `GET /openapi.json` is always added and documents exactly these.
+   */
   readonly operations?: readonly PublicApiOperation[];
+  /** Defaults to every registered schema group. */
+  readonly schemas?: readonly PublicApiSchemaGroup[];
   readonly now?: () => number;
   /** Receives unexpected failures. Never passed request headers or credentials. */
   readonly reportError?: (error: unknown) => void;
@@ -41,7 +48,11 @@ function requireScopes(granted: readonly ApiScope[], required: readonly ApiScope
  * Problems thrown anywhere become RFC 9457 responses; anything else is a generic `500`.
  */
 export function createPublicApi(options: CreatePublicApiOptions): PublicApi {
-  const router = createPublicApiRouter(options.operations ?? PUBLIC_API_OPERATIONS);
+  const { operations } = withOpenApiDocument(
+    options.operations ?? PUBLIC_API_OPERATIONS,
+    options.schemas ?? PUBLIC_API_SCHEMAS,
+  );
+  const router = createPublicApiRouter(operations);
   const now = options.now ?? Date.now;
   const reportError =
     options.reportError ??
@@ -60,6 +71,9 @@ export function createPublicApi(options: CreatePublicApiOptions): PublicApi {
     }
 
     const requestTime = now();
+    if (route.operation.authentication === "none") {
+      return await route.operation.handle({ request, params: route.params, now: requestTime });
+    }
     const principal = authenticatePublicApiRequest(options.database, request, requestTime);
     requireScopes(principal.scopes, route.operation.requiredScopes);
 
@@ -86,11 +100,7 @@ export function createPublicApi(options: CreatePublicApiOptions): PublicApi {
       } catch (error) {
         if (error instanceof PublicApiProblem) return problemResponse(error);
         reportError(error);
-        return problemResponse(
-          new PublicApiProblem("internal_error", {
-            detail: "The request could not be completed. Try again later.",
-          }),
-        );
+        return problemResponse(internalErrorProblem());
       }
     },
   };

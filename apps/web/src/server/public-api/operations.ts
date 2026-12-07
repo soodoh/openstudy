@@ -1,9 +1,16 @@
-import { deckOperations } from "./decks";
+import { deckOperations, deckSchemas } from "./decks";
+import type { PublicApiSchemaGroup } from "./openapi";
 import type { PublicApiOperation } from "./operation";
 
 /**
- * Every `/api/v1` operation. Add a resource by exporting its operations from a
- * `public-api/<resource>.ts` module and spreading them here; the dispatcher, the
- * OpenAPI document, and the contract test all read this list.
+ * Every `/api/v1` operation. Add a resource by exporting its operations (each with its
+ * `openapi` documentation) from a `public-api/<resource>.ts` module and spreading them
+ * here; the dispatcher, the OpenAPI document, and the contract test all read this list.
  */
 export const PUBLIC_API_OPERATIONS: readonly PublicApiOperation[] = [...deckOperations];
+
+/**
+ * `components.schemas` groups, one per resource module. A schema name used by two
+ * groups fails at startup.
+ */
+export const PUBLIC_API_SCHEMAS: readonly PublicApiSchemaGroup[] = [deckSchemas];

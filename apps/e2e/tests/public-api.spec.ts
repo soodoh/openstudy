@@ -110,4 +110,21 @@ test.describe("Public API tracer: GET /api/v1/decks/{id} (#104)", () => {
     errorGuard.assertClean();
     await context.close();
   });
+
+  test("the running app serves the OpenAPI 3.1 document without credentials (#105)", async () => {
+    const anonymous = await playwrightRequest.newContext({
+      baseURL: server.origin,
+      ignoreHTTPSErrors: true,
+    });
+    try {
+      const response = await anonymous.get("/api/v1/openapi.json");
+      expect(response.status()).toBe(200);
+      expect(response.headers()["content-type"]).toBe("application/json; charset=utf-8");
+      const document = await response.json();
+      expect(document).toMatchObject({ openapi: "3.1.0", info: { version: "1.0.0" } });
+      expect(document.paths["/decks/{id}"].get.operationId).toBe("getDeck");
+    } finally {
+      await anonymous.dispose();
+    }
+  });
 });

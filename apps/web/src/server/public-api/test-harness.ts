@@ -4,6 +4,12 @@ import type { ApiScope } from "@openstudy/domain";
 import { hashPassword } from "better-auth/crypto";
 import { createInstanceRuntime, type InstanceRuntime } from "../runtime";
 import { createTempDirTracker, createValidLocalEnv } from "../test-helpers";
+import {
+  createOpenApiContract,
+  type OpenApiContract,
+  recordPublicApiExchange,
+} from "./openapi-contract";
+import type { OpenApiDocument } from "./openapi-types";
 
 export const PUBLIC_API_TEST_ORIGIN = "https://study.example.com";
 
@@ -31,10 +37,54 @@ export interface PublicApiHarness {
     scopes: readonly ApiScope[],
     options?: { readonly expiresInDays?: number },
   ): { readonly id: string; readonly secret: string };
-  /** Calls the public API in-process; `path` is relative to `/api/v1`. */
+  /**
+   * Calls the public API in-process; `path` is relative to `/api/v1`. Rejects when the
+   * response does not match the served OpenAPI document (see `expectPublicApiContract`).
+   */
   request(path: string, options?: PublicApiRequestOptions): Promise<Response>;
   /** Signs in with a seeded password and returns the session cookie header. */
   signIn(email: string, password: string): Promise<string>;
+}
+
+const contractsByDocument = new Map<string, OpenApiContract>();
+const contractsByRuntime = new WeakMap<InstanceRuntime, Promise<OpenApiContract>>();
+
+async function loadContract(runtime: InstanceRuntime): Promise<OpenApiContract> {
+  const response = await runtime.handlePublicApiRequest(
+    new Request(`${PUBLIC_API_TEST_ORIGIN}/api/v1/openapi.json`),
+  );
+  if (response.status !== 200) throw new Error(`openapi.json returned ${response.status}`);
+  const text = await response.text();
+  let contract = contractsByDocument.get(text);
+  if (!contract) {
+    contract = createOpenApiContract(JSON.parse(text) as OpenApiDocument);
+    contractsByDocument.set(text, contract);
+  }
+  return contract;
+}
+
+/**
+ * Throws unless the response matches the operation the runtime's served OpenAPI document
+ * gives for this request. `harness.request` runs it on every exchange, so each API test
+ * is also a contract test.
+ */
+export async function expectPublicApiContract(
+  runtime: InstanceRuntime,
+  request: Request,
+  response: Response,
+): Promise<void> {
+  let contract = contractsByRuntime.get(runtime);
+  if (!contract) {
+    contract = loadContract(runtime);
+    contractsByRuntime.set(runtime, contract);
+  }
+  const exchange = await recordPublicApiExchange(request, response);
+  const violations = (await contract).checkExchange(exchange);
+  if (violations.length > 0) {
+    throw new Error(
+      `The /api/v1 response does not match the OpenAPI contract:\n- ${violations.join("\n- ")}`,
+    );
+  }
 }
 
 /** Boots isolated Instance runtimes for in-process `/api/v1` tests. Call `cleanup` in `afterEach`. */
@@ -94,16 +144,17 @@ export function createPublicApiHarnessTracker(prefix = "openstudy-public-api-tes
         if (!result.ok) throw new Error(`Could not mint PAT: ${result.error}`);
         return { id: result.token.id, secret: result.secret };
       },
-      request(path, options = {}) {
+      async request(path, options = {}) {
         const headers = new Headers(options.headers);
         if (options.token !== undefined) headers.set("authorization", `Bearer ${options.token}`);
-        return runtime.handlePublicApiRequest(
-          new Request(`${PUBLIC_API_TEST_ORIGIN}/api/v1${path}`, {
-            method: options.method ?? "GET",
-            headers,
-            body: options.body,
-          }),
-        );
+        const request = new Request(`${PUBLIC_API_TEST_ORIGIN}/api/v1${path}`, {
+          method: options.method ?? "GET",
+          headers,
+          body: options.body,
+        });
+        const response = await runtime.handlePublicApiRequest(request.clone());
+        await expectPublicApiContract(runtime, request, response);
+        return response;
       },
       async signIn(email, password) {
         const response = await runtime.handleAuthRequest(

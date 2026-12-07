@@ -1,4 +1,11 @@
 import type { OpenStudyDatabase } from "@openstudy/db";
+import {
+  documentProblems,
+  documentResource,
+  idPathParameter,
+  type PublicApiSchemaGroup,
+  schemaRef,
+} from "./openapi";
 import type { PublicApiOperation } from "./operation";
 import { notFoundProblem } from "./problem";
 import { resourceResponse } from "./responses";
@@ -58,12 +65,60 @@ export function readDeckProjection(
   return row ? toDeckProjection(row) : null;
 }
 
+const DECK_EXAMPLE: DeckProjection = {
+  id: "0f4c8f0e-6c55-4d39-9c3e-0d0f7f5b2a11",
+  name: "Cells",
+  parentDeckId: "7b1e2d3c-4a5b-4c6d-8e9f-0a1b2c3d4e5f",
+  deckPresetId: "5d6e7f80-91a2-4b3c-8d4e-5f6a7b8c9d0e",
+  isDefault: false,
+  createdAt: "2026-03-04T05:06:07.000Z",
+  updatedAt: "2026-03-04T05:06:07.000Z",
+};
+
+/** `components.schemas` for Deck operations; registered in `operations.ts`. */
+export const deckSchemas: PublicApiSchemaGroup = {
+  Deck: {
+    type: "object",
+    description:
+      "A regular Deck. Filtered Decks are not exposed. References are opaque OpenStudy IDs.",
+    additionalProperties: false,
+    required: ["id", "name", "parentDeckId", "deckPresetId", "isDefault", "createdAt", "updatedAt"],
+    properties: {
+      id: { type: "string", description: "Opaque, stable Deck ID." },
+      name: { type: "string", description: "The Deck's own name (not its full path)." },
+      parentDeckId: {
+        type: ["string", "null"],
+        description: "The parent Deck's ID, or null for a top-level Deck.",
+      },
+      deckPresetId: { type: "string", description: "The Deck Preset this Deck uses." },
+      isDefault: { type: "boolean", description: "Whether this is the Collection's Default Deck." },
+      createdAt: { type: "string", format: "date-time" },
+      updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+};
+
+const deckIdParameter = idPathParameter("id", "The Deck ID.");
+
 export const deckOperations: readonly PublicApiOperation[] = [
   {
     operationId: "getDeck",
     method: "GET",
     path: "/decks/{id}",
     requiredScopes: ["decks:read"],
+    openapi: {
+      summary: "Get a Deck",
+      tags: ["Decks"],
+      parameters: [deckIdParameter],
+      responses: {
+        ...documentResource({
+          description: "The Deck.",
+          schema: schemaRef("Deck"),
+          example: DECK_EXAMPLE,
+        }),
+        ...documentProblems(notFoundProblem()),
+      },
+    },
     handle({ database, collectionId, params }) {
       const deck = readDeckProjection(database, collectionId, params.id ?? "");
       if (!deck) throw notFoundProblem();

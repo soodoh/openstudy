@@ -356,6 +356,7 @@ describe("public API routing and failures", () => {
             method: "GET",
             path: "/explode",
             requiredScopes: ["decks:read"],
+            openapi: { summary: "Always fails", tags: ["Test"], responses: {} },
             handle() {
               throw new Error("SQLITE_CONSTRAINT: UNIQUE constraint failed: decks.secret_column");
             },
