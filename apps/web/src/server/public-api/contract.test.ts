@@ -720,3 +720,79 @@ describe("the Card contract", () => {
     ).toContain("filteredDeckId");
   });
 });
+
+describe("the cascade confirmation contract", () => {
+  const PREVIEW_BODY = {
+    type: "urn:openstudy:problem:confirmation_required",
+    title: "Confirmation required",
+    status: 409,
+    detail: "This change moves records to Trash.",
+    code: "confirmation_required",
+    impact: { decks: [], notes: ["note-1"], cards: ["card-1", "card-2"] },
+    confirmationToken: "c1.payload.signature",
+    expiresAt: "2026-03-04T05:11:07.000Z",
+    etag: '"q1w2e3r4t5y6u7i8o9p0a1s2d3f4g5h6j7k8l9z0x1c"',
+  };
+
+  test("DELETE /notes/{id} documents both delete scopes, the confirmation header, 204, and the 409 preview and token problems", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const trashNote = document.paths["/notes/{id}"]?.delete;
+    const response = (status: string) => {
+      const documented = trashNote?.responses[status];
+      return documented && !("$ref" in documented) ? documented : undefined;
+    };
+    const parameters = Object.fromEntries(
+      (trashNote?.parameters ?? []).map((parameter) => [parameter.name, parameter]),
+    );
+
+    expect(trashNote?.operationId).toBe("trashNote");
+    expect(trashNote?.security).toEqual([
+      { personalAccessToken: ["notes:delete", "cards:delete"] },
+    ]);
+    expect(parameters["OpenStudy-Confirmation"]).toMatchObject({ in: "header", required: false });
+    expect(parameters["If-Match"]).toMatchObject({ in: "header" });
+    expect(response("204")?.content).toBeUndefined();
+    expect(response("409")?.content?.["application/problem+json"]?.schema).toEqual({
+      oneOf: [
+        { $ref: "#/components/schemas/ConfirmationRequiredProblem" },
+        { $ref: "#/components/schemas/ConfirmationInvalidProblem" },
+      ],
+    });
+    for (const status of ["403", "404", "412", "428"]) expect(response(status)).toBeDefined();
+    expect(document.components.schemas.ConfirmationRequiredProblem).toBeDefined();
+    expect(document.components.schemas.ConfirmationInvalidProblem).toBeDefined();
+  });
+
+  test("a preview must carry its impact, token, expiry, and ETag", async () => {
+    const harness = await harnesses.start();
+    const contract = createOpenApiContract(await servedDocument(harness));
+    const preview = (body: unknown): PublicApiExchange =>
+      exchange({
+        method: "DELETE",
+        path: "/notes/note-1",
+        status: 409,
+        headers: new Headers(PROBLEM_HEADERS),
+        body: JSON.stringify(body),
+      });
+
+    expect(contract.checkExchange(preview(PREVIEW_BODY))).toEqual([]);
+    const { confirmationToken: _token, ...withoutToken } = PREVIEW_BODY;
+    expect(contract.checkExchange(preview(withoutToken)).join("\n")).toContain("confirmationToken");
+    expect(
+      contract
+        .checkExchange(preview({ ...PREVIEW_BODY, impact: { notes: ["note-1"], cards: [] } }))
+        .join("\n"),
+    ).toContain("decks");
+    expect(
+      contract
+        .checkExchange(
+          preview({
+            ...PREVIEW_BODY,
+            impact: { ...PREVIEW_BODY.impact, fields: { Front: "leaked" } },
+          }),
+        )
+        .join("\n"),
+    ).toContain("fields");
+  });
+});

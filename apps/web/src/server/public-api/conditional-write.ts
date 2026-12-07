@@ -46,7 +46,7 @@ export function requireIfMatch(request: Request): IfMatchCondition {
 }
 
 /** Strong comparison (RFC 9110 §8.8.3.2): a weak tag never matches. */
-function ifMatchSatisfied(condition: IfMatchCondition, currentEtag: string): boolean {
+export function ifMatchSatisfied(condition: IfMatchCondition, currentEtag: string): boolean {
   return condition.entityTags.some((tag) => !tag.startsWith("W/") && tag === currentEtag);
 }
 
