@@ -34,6 +34,7 @@ import {
 import { syncOfflineCollection } from "./replica-sync";
 import { type OfflineSessionStatus, permitsOfflineSync } from "./session";
 import { OfflineAccessLocked, SignOutScreen } from "./sign-out";
+import { OfflineStats } from "./stats";
 import { OfflineStudy } from "./study";
 import {
   OfflineSyncLedger,
@@ -447,6 +448,9 @@ function OfflineRoutes({
         <a href="/app/browser" onClick={followOfflineLink}>
           Browser
         </a>
+        <a href="/app/stats" onClick={followOfflineLink}>
+          Stats
+        </a>
         <a
           href="/app/sync"
           onClick={followOfflineLink}
@@ -493,6 +497,23 @@ function OfflineRoutes({
             Back to Deck
           </a>
           <OfflineStudy key={studyDeckId} replica={replica} deckId={studyDeckId} />
+        </>
+      ) : path === "/app/stats" ? (
+        <>
+          <OfflineHeading title="Stats" />
+          <OfflineStats
+            replica={replica}
+            deckId={studyDeckId}
+            deckPaths={browser.deckPaths}
+            onScopeChange={(scopeDeckId) => {
+              const href = scopeDeckId
+                ? `/app/stats?deckId=${encodeURIComponent(scopeDeckId)}`
+                : "/app/stats";
+              const forced = requestsOfflineShell(new URL(location.href));
+              window.history.pushState(null, "", forced ? offlineShellPath(href) : href);
+              setNavigation(readOfflineLocation(false));
+            }}
+          />
         </>
       ) : path === "/app/sync" ? (
         <>
