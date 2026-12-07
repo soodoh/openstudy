@@ -107,7 +107,7 @@ describe("@openstudy/db core Collection schema, ADR-0014 partial indexes & isola
       const cardsDeckIdx = indexes.find(
         (idx) =>
           idx.tbl_name === "cards" &&
-          normalizeSql(idx.sql).includes("(collection_id,deck_id)") &&
+          normalizeSql(idx.sql).includes("(collection_id,deck_id,created_at,id)") &&
           normalizeSql(idx.sql).includes("where") &&
           normalizeSql(idx.sql).includes("trashed_at is null"),
       );

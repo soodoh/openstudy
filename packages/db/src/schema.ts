@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 17;
+export const SUPPORTED_SCHEMA_VERSION = 18;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -477,8 +477,9 @@ export const cards = sqliteTable(
     ),
     index("cards_collection_note_idx").on(table.collectionId, table.noteId),
     // ADR-0014 partial indexes
+    // `(created_at, id)` also serves `/api/v1/cards?homeDeck=` keyset pages without a sort.
     index("cards_active_collection_deck_idx")
-      .on(table.collectionId, table.deckId)
+      .on(table.collectionId, table.deckId, table.createdAt, table.id)
       .where(sql`${table.trashedAt} IS NULL`),
     index("cards_active_collection_due_day_idx")
       .on(table.collectionId, table.dueDay)
@@ -489,6 +490,10 @@ export const cards = sqliteTable(
     index("cards_active_collection_filtered_deck_idx")
       .on(table.collectionId, table.filteredDeckId, table.filteredOrder)
       .where(sql`${table.filteredDeckId} IS NOT NULL AND ${table.trashedAt} IS NULL`),
+    // `/api/v1/cards` keyset pages: `(created_at, id)` order without sorting every Card.
+    index("cards_active_collection_created_idx")
+      .on(table.collectionId, table.createdAt, table.id)
+      .where(sql`${table.trashedAt} IS NULL`),
   ],
 );
 
