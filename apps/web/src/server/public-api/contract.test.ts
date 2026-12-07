@@ -193,6 +193,50 @@ describe("the OpenAPI document", () => {
     expect(exampleCodes("403")).toEqual(["insufficient_scope"]);
     expect(exampleCodes("404")).toEqual(["not_found"]);
   });
+
+  test("PATCH /decks/{id} documents If-Match, its body, and the shared 428 and 412 problems", async () => {
+    const harness = await harnesses.start();
+    const document = await servedDocument(harness);
+    const patchDeck = document.paths["/decks/{id}"]?.patch;
+    const response = (status: string) => {
+      const documented = patchDeck?.responses[status];
+      return documented && !("$ref" in documented) ? documented : undefined;
+    };
+    const problemSchema = (status: string) =>
+      response(status)?.content?.["application/problem+json"]?.schema;
+    const exampleCodes = (status: string) =>
+      Object.values(response(status)?.content?.["application/problem+json"]?.examples ?? {}).map(
+        (example) => (example.value as { code: string }).code,
+      );
+
+    expect(patchDeck?.operationId).toBe("patchDeck");
+    expect(patchDeck?.security).toEqual([{ personalAccessToken: ["decks:write"] }]);
+    expect(patchDeck?.parameters).toContainEqual(
+      expect.objectContaining({ name: "If-Match", in: "header", required: true }),
+    );
+    expect(patchDeck?.requestBody?.content["application/json"]?.schema).toEqual({
+      $ref: "#/components/schemas/DeckPatch",
+    });
+    expect(document.components.schemas.DeckPatch).toMatchObject({
+      additionalProperties: false,
+      properties: {
+        name: expect.any(Object),
+        parentDeckId: expect.any(Object),
+        deckPresetId: expect.any(Object),
+      },
+    });
+    expect(Object.keys(response("200")?.headers ?? {})).toContain("ETag");
+    expect(problemSchema("428")).toEqual({
+      $ref: "#/components/schemas/PreconditionRequiredProblem",
+    });
+    expect(problemSchema("412")).toEqual({
+      $ref: "#/components/schemas/PreconditionFailedProblem",
+    });
+    expect(exampleCodes("422")).toContain("validation_failed");
+    expect(exampleCodes("404")).toEqual(["not_found"]);
+    expect(exampleCodes("413")).toEqual(["payload_too_large"]);
+    expect(document.components.schemas.ValidationFailedProblem).toBeDefined();
+  });
 });
 
 describe("recorded /api/v1 exchanges against the contract", () => {
@@ -315,6 +359,7 @@ describe("recorded /api/v1 exchanges against the contract", () => {
       contract.checkExchange(
         exchange({
           method: "PUT",
+          path: "/openapi.json",
           status: 405,
           headers: new Headers({ ...PROBLEM_HEADERS, allow: "GET" }),
           body: methodNotAllowed,
@@ -326,6 +371,7 @@ describe("recorded /api/v1 exchanges against the contract", () => {
         .checkExchange(
           exchange({
             method: "PUT",
+            path: "/openapi.json",
             status: 405,
             headers: new Headers(PROBLEM_HEADERS),
             body: methodNotAllowed,
