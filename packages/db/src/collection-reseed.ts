@@ -24,6 +24,10 @@ function canReplay(
       return edit.baseRevision <= revision;
     case 3:
       return hasCompleteHistory(edit.baseRevision);
+    case 9:
+      // A new Media Asset reads no Collection state. Its ID prevents a second copy, and
+      // the upload replays its own receipt after a lost acknowledgement.
+      return true;
     case 2:
       return edit.command.payload.resolution
         ? edit.baseRevision === revision

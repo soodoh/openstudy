@@ -5,8 +5,11 @@ import {
   type DomainCommandErrorCode,
   type DomainCommandReceipt,
   isSupportedPendingChange,
+  type MediaAsset,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
   OFFLINE_NOTE_EDIT_HEADER,
   OFFLINE_SYNC_USER_HEADER,
+  type PendingMediaUpload,
   type SupportedPendingChange,
 } from "@openstudy/domain";
 import { withoutOfflineEditors } from "./editor-lock";
@@ -16,6 +19,7 @@ import {
   commitOfflineReseed,
   holdOfflineChange,
   type OfflineReplicaView,
+  readOfflinePendingMedia,
   readOfflineReplica,
 } from "./replica";
 import { checkOfflineSession } from "./session";
@@ -59,6 +63,7 @@ function uploadPayload(
   switch (edit.version) {
     case 1:
     case 5:
+    case 9:
       return edit;
     case 4:
       return {
@@ -117,6 +122,64 @@ function reseed(replica: OfflineReplicaView): Promise<boolean> {
   });
 }
 
+const uploadProblems: Partial<Record<number, string>> = {
+  400: "The Instance rejected this file. It remains on this device.",
+  409: "A different file already uses this Media Asset ID. It remains on this device.",
+  413: "This file is larger than the Instance accepts. It remains on this device.",
+  415: "The Instance does not accept this file type. It remains on this device.",
+  422: "The uploaded bytes did not match the file saved on this device. Try syncing again.",
+};
+
+/** Sends saved bytes with their immutable upload; the receipt must describe exactly that file. */
+async function uploadMedia(
+  replica: OfflineReplicaView,
+  edit: PendingMediaUpload,
+  hold: (message: string) => Promise<void>,
+): Promise<boolean> {
+  const asset = edit.command.payload;
+  const blob = (await readOfflinePendingMedia([asset.id])).get(asset.id);
+  if (!blob) {
+    if (replica.grant !== readOfflineGrant()) return false;
+    await hold("The attached file is no longer saved on this device.");
+    return true;
+  }
+  const form = new FormData();
+  form.set("change", JSON.stringify(edit));
+  form.set("file", blob, asset.originalFilename);
+  if (replica.grant !== readOfflineGrant()) return false;
+  const response = await fetch(`${syncPath}/media`, {
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(120_000),
+    method: "POST",
+    headers: { [OFFLINE_SYNC_USER_HEADER]: replica.snapshot.collection.userId },
+    body: form,
+  });
+  if (!response.ok) {
+    const problem = uploadProblems[response.status];
+    // Session, transport, and Instance failures leave the upload queued for a later retry.
+    if (!problem) return false;
+    await hold(problem);
+    return true;
+  }
+  const { receipt, mediaAsset } = (await response.json()) as {
+    receipt?: DomainCommandReceipt;
+    mediaAsset?: MediaAsset;
+  };
+  if (
+    receipt?.operationId !== edit.operationId ||
+    receipt.collectionId !== edit.collectionId ||
+    receipt.commandType !== "media_asset.create" ||
+    !Number.isSafeInteger(receipt.resultingRevision) ||
+    mediaAsset?.id !== asset.id ||
+    mediaAsset.sha256 !== asset.sha256 ||
+    mediaAsset.byteSize !== asset.byteSize ||
+    mediaAsset.mimeType !== asset.mimeType
+  )
+    return false;
+  return pull(replica, receipt);
+}
+
 async function upload(
   replica: OfflineReplicaView,
   pending: OfflinePendingChange,
@@ -141,6 +204,7 @@ async function upload(
   const payload = uploadPayload(replica.sync, pending);
   if (!payload) return true;
   if (replica.grant !== readOfflineGrant()) return false;
+  if (payload.version === OFFLINE_MEDIA_UPLOAD_VERSION) return uploadMedia(replica, payload, hold);
   const response = await post(replica, syncPath, payload);
   if (!response.ok) {
     if (![400, 403, 404, 409, 422].includes(response.status)) return false;

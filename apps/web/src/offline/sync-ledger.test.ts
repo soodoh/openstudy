@@ -1,12 +1,20 @@
 import { expect, test } from "bun:test";
-import type { DomainCommandReceipt, Note, PendingNoteChange } from "@openstudy/domain";
+import {
+  type CollectionSnapshot,
+  type DomainCommandReceipt,
+  type Note,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
+  type PendingNoteChange,
+} from "@openstudy/domain";
 import {
   dependencyReceipts,
   type OfflinePendingChange,
   type OfflineSyncLedger,
+  pendingChangeLabel,
   projectableChanges,
   projectPendingNote,
   recordVerified,
+  revalidateReseed,
 } from "./sync-ledger";
 
 const note: Note = {
@@ -161,3 +169,108 @@ test.each([
     expect(dependencyReceipts(ledger, dependent)).toEqual(receiptIds ? [...receiptIds] : null);
   },
 );
+
+const upload: OfflinePendingChange = {
+  id: "attach",
+  requires: [],
+  releasesDependents: true,
+  edit: {
+    version: OFFLINE_MEDIA_UPLOAD_VERSION,
+    operationId: "attach",
+    collectionId: note.collectionId,
+    baseRevision: 10,
+    syncEpoch: "instance",
+    command: {
+      type: "media_asset.create",
+      payload: {
+        id: "diagram",
+        originalFilename: "diagram.png",
+        mimeType: "image/png",
+        byteSize: 4,
+        sha256: "a".repeat(64),
+        isStaticTemplateAsset: false,
+      },
+    },
+  },
+};
+
+const referencesUpload: OfflinePendingChange = {
+  ...dependent,
+  requires: ["attach"],
+  edit: {
+    ...dependent.edit,
+    operationId: "edit-note",
+  } as OfflinePendingChange["edit"],
+};
+
+test("a failed upload holds only the Note changes that reference its Media Asset", () => {
+  const held: OfflinePendingChange = {
+    ...upload,
+    problem: { kind: "held", message: "The file is too large for this Instance." },
+  };
+  const ledger: OfflineSyncLedger = {
+    pending: [held, referencesUpload, queued],
+    verified: [],
+  };
+  expect(pendingChangeLabel(upload.edit)).toBe("Attach diagram.png");
+  expect(projectableChanges(ledger).map(({ id }) => id)).toEqual(["quick-edit"]);
+  expect(dependencyReceipts(ledger, referencesUpload)).toBeNull();
+  expect(dependencyReceipts(ledger, queued)).toEqual([]);
+
+  const uploaded = recordVerified(
+    { pending: [upload, referencesUpload], verified: [] },
+    {
+      operationId: "attach",
+      collectionId: note.collectionId,
+      commandType: "media_asset.create",
+      baseRevision: null,
+      resultingRevision: 11,
+      appliedAt: 2,
+      entityIds: ["diagram"],
+      replayed: true,
+    },
+  );
+  expect(dependencyReceipts(uploaded, referencesUpload)).toEqual(["attach"]);
+});
+
+test("recovery verifies a lost upload acknowledgement and holds an upload it cannot replay", () => {
+  const snapshot = {
+    collection: { id: note.collectionId },
+    cursor: { collectionId: note.collectionId, revision: 12, syncEpoch: "instance" },
+    notes: [note],
+    noteTypes: [],
+  } as unknown as CollectionSnapshot;
+  const other: OfflinePendingChange = {
+    ...upload,
+    id: "attach-other",
+    edit: { ...upload.edit, operationId: "attach-other" },
+  };
+  const recovered = revalidateReseed(
+    { pending: [upload, other, referencesUpload], verified: [], needsReseed: true },
+    {
+      snapshot,
+      sameInstanceHistory: true,
+      verified: [
+        {
+          operationId: "attach",
+          collectionId: note.collectionId,
+          commandType: "media_asset.create",
+          baseRevision: null,
+          resultingRevision: 11,
+          appliedAt: 2,
+          entityIds: ["diagram"],
+          replayed: true,
+        },
+      ],
+      replayable: [],
+    },
+    new Set(["attach", "attach-other"]),
+  );
+  expect(recovered.verified.map(({ id }) => id)).toEqual(["attach"]);
+  expect(recovered.pending.find(({ id }) => id === "attach-other")?.problem).toEqual({
+    kind: "held",
+    message:
+      "The Instance cannot verify whether this file was uploaded or can be safely uploaded again. It remains on this device.",
+  });
+  expect(dependencyReceipts(recovered, referencesUpload)).toEqual(["attach"]);
+});

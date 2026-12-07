@@ -59,6 +59,8 @@ function leechMembershipAfter(
       return before || (entry.localRating?.noteId === noteId && entry.localRating.addedLeechTag);
     case 5:
       return before && !(entry.localUndo?.noteId === noteId && entry.localUndo.addedLeechTag);
+    case 9:
+      return before;
     default: {
       const exhaustive: never = edit;
       return exhaustive;
@@ -107,6 +109,7 @@ export function ratingDependencies(
       switch (edit.version) {
         case 1:
         case 2:
+        case 9:
           return false;
         case 3:
           return (

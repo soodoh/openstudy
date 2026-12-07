@@ -94,6 +94,15 @@ function NoteContent({
 
 function AttemptedChange({ edit }: { readonly edit: SupportedPendingChange }) {
   if (!isSupportedPendingChange(edit)) return null;
+  if (edit.version === 9) {
+    const { originalFilename, mimeType, byteSize } = edit.command.payload;
+    return (
+      <p>
+        {originalFilename} · {mimeType} · {byteSize.toLocaleString()} bytes, saved on this device
+        until the Instance verifies the upload.
+      </p>
+    );
+  }
   if (edit.version === 5) return <p>Undo Review {edit.command.payload.reviewId}.</p>;
   if (edit.version === 4) {
     const { reviewedAt, studyDay } = edit.command.payload;
@@ -184,6 +193,9 @@ function InstanceValue({
   }
   if (edit.version === 5) {
     return <p>The Instance kept its current Scheduling State. Dismiss Undo to keep that state.</p>;
+  }
+  if (edit.version === 9) {
+    return <p>This file is not on the Instance.</p>;
   }
   if (!note || note.trashedAt !== null)
     return <p>This Note was deleted or is no longer available.</p>;

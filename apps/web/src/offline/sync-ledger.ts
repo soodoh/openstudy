@@ -142,6 +142,8 @@ export function pendingChangeLabel(edit: SupportedPendingChange): string {
       return `Rate Card: ${RATING_LABELS[edit.command.payload.rating]}`;
     case 5:
       return "Undo Review";
+    case 9:
+      return `Attach ${edit.command.payload.originalFilename}`;
     default: {
       const exhaustive: never = edit;
       return exhaustive;
@@ -246,6 +248,11 @@ export function revalidateReseed(
       if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
         message =
           "The Instance cannot verify whether this Review change ran or can be safely replayed. It remains on this device.";
+      }
+    } else if (edit.version === 9) {
+      if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
+        message =
+          "The Instance cannot verify whether this file was uploaded or can be safely uploaded again. It remains on this device.";
       }
     } else {
       const note = notes.get(edit.command.payload.id);
@@ -561,6 +568,10 @@ export function projectPendingReplica(
         }
         continue;
       }
+      case 9:
+        // The bytes stay on this device until the Instance verifies the upload. Canonical Media
+        // Asset rows (and Deck media preparation) start with that receipt and pull.
+        continue;
       default: {
         const exhaustive: never = edit;
         return exhaustive;

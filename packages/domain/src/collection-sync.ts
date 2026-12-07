@@ -6,6 +6,12 @@ import {
   type DomainCommandReceipt,
 } from "./commands";
 import { canonicalizeTagKey, normalizeTag } from "./hierarchy";
+import {
+  isValidMediaAssetIdentifier,
+  isValidSha256Hex,
+  normalizeMediaFilename,
+  normalizeMediaMimeType,
+} from "./media";
 import type {
   Card,
   CardTrashReason,
@@ -32,6 +38,8 @@ export const OFFLINE_NOTE_CHANGE_VERSION = 2;
 export const OFFLINE_NOTE_AUTHOR_VERSION = 3;
 export const OFFLINE_RATING_VERSION = 4;
 export const OFFLINE_REVIEW_UNDO_VERSION = 5;
+/** Version range 9, 19–21 is reserved for offline Media Asset uploads. */
+export const OFFLINE_MEDIA_UPLOAD_VERSION = 9;
 
 export interface AuthoredCard {
   readonly id: string;
@@ -115,7 +123,22 @@ export interface PendingReviewUndo extends PendingChangeCheckpoint {
   readonly command: Extract<DomainCommand, { type: "review.offline_undo" }>;
 }
 
-export type SupportedPendingChange = SupportedPendingNoteChange | PendingRating | PendingReviewUndo;
+/**
+ * A new Media Asset attached offline. The bytes are stored on the device beside the ledger and
+ * sent with this exact `media_asset.create` payload; the Instance recomputes and must match it.
+ */
+export interface PendingMediaUpload extends PendingChangeCheckpoint {
+  readonly version: typeof OFFLINE_MEDIA_UPLOAD_VERSION;
+  readonly command: Extract<DomainCommand, { type: "media_asset.create" }> & {
+    readonly payload: { readonly isStaticTemplateAsset: false };
+  };
+}
+
+export type SupportedPendingChange =
+  | SupportedPendingNoteChange
+  | PendingRating
+  | PendingReviewUndo
+  | PendingMediaUpload;
 
 const offlineEditableFields = {
   rich_text: true,
@@ -300,11 +323,9 @@ export function isValidOfflineNoteAuthoring(value: unknown): value is OfflineNot
     new Set(dependsOn).size === dependsOn.length &&
     ((hasKeys(intent, ["kind", "deckId"]) &&
       isValidEntityId(intent.deckId) &&
+      // A new Note can depend only on uploads of the Media Assets it references.
       (intent.kind === "update" ||
-        (intent.kind === "create" &&
-          cards.length > 0 &&
-          !transitions.length &&
-          !dependsOn.length))) ||
+        (intent.kind === "create" && cards.length > 0 && !transitions.length))) ||
       (hasKeys(intent, ["kind", "sourceNoteTypeId", "fieldMapping", "templateMapping"]) &&
         intent.kind === "convert" &&
         isValidEntityId(intent.sourceNoteTypeId) &&
@@ -371,7 +392,44 @@ export function isSupportedLegacyNoteEdit(value: unknown): value is LegacyPendin
   return isValidNoteFieldEditPayload(command.payload);
 }
 
+/** The payload is already normalized exactly as the Instance would publish it. */
+export function isValidOfflineMediaUploadPayload(
+  value: unknown,
+): value is PendingMediaUpload["command"]["payload"] {
+  return (
+    hasKeys(value, [
+      "id",
+      "originalFilename",
+      "mimeType",
+      "byteSize",
+      "sha256",
+      "isStaticTemplateAsset",
+    ]) &&
+    isValidMediaAssetIdentifier(value.id) &&
+    isValidEntityId(value.id) &&
+    typeof value.originalFilename === "string" &&
+    normalizeMediaFilename(value.originalFilename) === value.originalFilename &&
+    typeof value.mimeType === "string" &&
+    normalizeMediaMimeType(value.mimeType) === value.mimeType &&
+    Number.isSafeInteger(value.byteSize) &&
+    (value.byteSize as number) > 0 &&
+    isValidSha256Hex(value.sha256) &&
+    value.isStaticTemplateAsset === false
+  );
+}
+
 export function isSupportedPendingChange(value: unknown): value is SupportedPendingChange {
+  if (
+    hasKeys(value, [...checkpointKeys, "version", "command"]) &&
+    value.version === OFFLINE_MEDIA_UPLOAD_VERSION
+  ) {
+    return (
+      isValidChangeCheckpoint(value) &&
+      hasKeys(value.command, ["type", "payload"]) &&
+      value.command.type === "media_asset.create" &&
+      isValidOfflineMediaUploadPayload(value.command.payload)
+    );
+  }
   if (
     hasKeys(value, [...checkpointKeys, "version", "command"]) &&
     value.version === OFFLINE_REVIEW_UNDO_VERSION

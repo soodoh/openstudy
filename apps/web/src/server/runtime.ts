@@ -69,6 +69,7 @@ import {
   serveSignedMediaAsset,
   signCollectionMediaAssets,
   uploadCollectionMediaAsset,
+  uploadOfflineMediaAsset,
 } from "./media-service";
 import {
   createCollectionNoteType,
@@ -1175,6 +1176,18 @@ export function createInstanceRuntime(
         };
       }
       return uploadCollectionMediaAsset(state.database, state.config, userId, input);
+    },
+
+    async uploadOfflineMediaAsset(userId, change, bytes) {
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          status: 503,
+          code: "INVARIANT_VIOLATION",
+          error: "Instance not ready",
+        };
+      }
+      return uploadOfflineMediaAsset(state.database, state.config, userId, change, bytes);
     },
 
     signMediaAssets(

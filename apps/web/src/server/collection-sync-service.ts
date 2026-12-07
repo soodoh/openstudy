@@ -8,6 +8,7 @@ import {
   type CollectionPull,
   isSupportedPendingChange,
   isValidEntityId,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
   offlineCommandEnvelope,
 } from "@openstudy/domain";
 import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
@@ -47,7 +48,8 @@ export function applyUserOfflineChange(
   input: unknown,
   now?: number,
 ): CollectionMutationResult<null> {
-  if (!isSupportedPendingChange(input)) {
+  // A Media Asset upload carries its bytes through the multipart offline upload route.
+  if (!isSupportedPendingChange(input) || input.version === OFFLINE_MEDIA_UPLOAD_VERSION) {
     return {
       ok: false,
       status: 400,
