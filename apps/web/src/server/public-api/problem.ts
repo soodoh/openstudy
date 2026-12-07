@@ -121,6 +121,12 @@ export const PUBLIC_API_PROBLEMS = {
     description:
       "The Media Asset is still referenced by a Note (active or in the Trash) or a Note Type, so it was not deleted. Nothing was changed. Remove every reference (and purge trashed Notes that use it) before deleting it. The problem never names the referencing records.",
   },
+  default_deck_protected: {
+    status: 409,
+    title: "Default Deck protected",
+    description:
+      "The Deck is the Collection's Default Deck, or its subtree contains it, so it cannot be moved to Trash. Nothing was written. Move the Default Deck out of the subtree first, or trash a different Deck.",
+  },
   precondition_failed: {
     status: 412,
     title: "Precondition failed",

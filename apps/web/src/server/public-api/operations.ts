@@ -1,6 +1,7 @@
 import { cardOperations, cardSchemas } from "./cards";
 import { deckPresetOperations, deckPresetSchemas } from "./deck-presets";
 import { deckOperations, deckSchemas } from "./decks";
+import { deckTrashOperations } from "./decks-trash";
 import { mediaOperations, mediaSchemas } from "./media";
 import { mediaUploadOperations, mediaUploadSchemas } from "./media-upload";
 import { noteTypeOperations, noteTypeSchemas } from "./note-types";
@@ -17,6 +18,7 @@ import type { PublicApiOperation } from "./operation";
  */
 export const PUBLIC_API_OPERATIONS: readonly PublicApiOperation[] = [
   ...deckOperations,
+  ...deckTrashOperations,
   ...mediaOperations,
   ...mediaUploadOperations,
   ...noteTypeOperations,
