@@ -206,6 +206,37 @@ export function authenticatePersonalAccessToken(
   return { tokenId: row.id, userId: row.user_id, scopes: parseStoredScopes(row.scopes) };
 }
 
+/**
+ * The scopes of an already-authenticated PAT if it is still usable now (not revoked or
+ * expired, and its User still active), else null. Read-only and synchronous, so a write
+ * transaction can recheck the credential it is acting for (e.g. on cascade confirmation).
+ */
+export function readActivePersonalAccessTokenScopes(
+  connection: OpenStudyDatabase,
+  tokenId: string,
+  now: number = Date.now(),
+): readonly ApiScope[] | null {
+  const row = connection.sqlite
+    .query<
+      {
+        scopes: string;
+        expires_at: number;
+        revoked_at: number | null;
+        disabled_at: number | null;
+      },
+      [string]
+    >(
+      `SELECT p.scopes, p.expires_at, p.revoked_at, u.disabled_at
+       FROM personal_access_token p JOIN user u ON u.id = p.user_id
+       WHERE p.id = ? LIMIT 1`,
+    )
+    .get(tokenId);
+  if (!row || row.revoked_at !== null || row.expires_at <= now || row.disabled_at !== null) {
+    return null;
+  }
+  return parseStoredScopes(row.scopes);
+}
+
 /** Revokes immediately and permanently. Another User's PAT is indistinguishable from a missing one. */
 export function revokePersonalAccessToken(
   connection: OpenStudyDatabase,

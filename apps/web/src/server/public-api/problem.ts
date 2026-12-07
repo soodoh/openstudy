@@ -67,6 +67,48 @@ export const PUBLIC_API_PROBLEMS = {
     description:
       "A request with this Idempotency-Key is still being processed. Nothing was changed by this request. Retry the same request later to receive its recorded outcome.",
   },
+  confirmation_required: {
+    status: 409,
+    title: "Confirmation required",
+    description:
+      "This change would move the records in `impact` to Trash, so nothing was written. To confirm, repeat the same request with `If-Match` (the target's ETag, also given as `etag`) and `confirmationToken` in the `OpenStudy-Confirmation` header before `expiresAt`. The token works once, only for this personal access token, target, and change, and only while the target and `impact` are unchanged.",
+    members: {
+      properties: {
+        impact: {
+          type: "object",
+          description:
+            "The IDs of every record the confirmed change would move to Trash, by resource. Nothing outside these records is disclosed.",
+          additionalProperties: false,
+          required: ["decks", "notes", "cards"],
+          properties: {
+            decks: { type: "array", items: { type: "string" } },
+            notes: { type: "array", items: { type: "string" } },
+            cards: { type: "array", items: { type: "string" } },
+          },
+        },
+        confirmationToken: {
+          type: "string",
+          description: "Send as the `OpenStudy-Confirmation` header to confirm. Opaque.",
+        },
+        expiresAt: {
+          type: "string",
+          format: "date-time",
+          description: "The token is refused after this time.",
+        },
+        etag: {
+          type: "string",
+          description: "The target's current strong ETag; send it as `If-Match` to confirm.",
+        },
+      },
+      required: ["impact", "confirmationToken", "expiresAt", "etag"],
+    },
+  },
+  confirmation_invalid: {
+    status: 409,
+    title: "Confirmation invalid",
+    description:
+      "The `OpenStudy-Confirmation` token is malformed, expired, already used, issued to another personal access token, or issued for another target or change, or the target or its impact changed since the preview. Nothing was written. Repeat the request without the header for a fresh preview.",
+  },
   orphan_confirmation_required: {
     status: 409,
     title: "Orphan confirmation required",

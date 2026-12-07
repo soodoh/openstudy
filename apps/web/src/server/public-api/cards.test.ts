@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { createTestPngBytes } from "@openstudy/config/test-media-fixtures";
 import { type NoteType, serializeImageOcclusionPayload } from "@openstudy/domain";
 import { createPublicApiHarnessTracker, type PublicApiHarness } from "./test-harness";
 
@@ -133,6 +134,13 @@ describe("GET /api/v1/cards/{id}", () => {
     const occlusionField = io.fields.find((field) => field.kind === "image_occlusion");
     const firstTemplate = [...io.cardTemplates].sort((a, b) => a.ordinal - b.ordinal)[0];
     if (!occlusionField || !firstTemplate) throw new Error("Unexpected Image Occlusion Note Type");
+    const upload = await harness.runtime.uploadMediaAsset(alice, {
+      id: "asset-heart",
+      originalFilename: "heart.png",
+      mimeType: "image/png",
+      bytes: createTestPngBytes(8, 8),
+    });
+    if (!upload.ok) throw new Error(upload.error);
     const cards = await createNote(harness, alice, {
       id: "note-io",
       noteTypeId: io.id,

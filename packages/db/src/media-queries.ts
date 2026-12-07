@@ -7,6 +7,7 @@ import {
   isValidMediaAssetIdentifier,
   type MediaAsset,
   type NoteFieldDefinition,
+  type NoteType,
 } from "@openstudy/domain";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
@@ -55,6 +56,37 @@ export function getMediaAssetById(
     .where(and(eq(mediaAssets.collectionId, collectionId), eq(mediaAssets.id, mediaAssetId)))
     .get();
   return row ? mapMediaAssetRow(row) : null;
+}
+
+/**
+ * The Media Assets a Note's fields reference that are not stored in the Collection, for
+ * write-time reference checks. With `previous` (the Note's current Note Type and fields),
+ * only references the write adds are checked, so an edit never fails over one it keeps.
+ */
+export function findMissingNoteMediaAssetIds(
+  connection: OpenStudyDatabase,
+  collectionId: string,
+  noteType: Pick<NoteType, "fields">,
+  fields: Readonly<Record<string, string>>,
+  previous?: {
+    readonly noteType: Pick<NoteType, "fields">;
+    readonly fields: Readonly<Record<string, string>>;
+  },
+): string[] {
+  const before = new Set(
+    previous ? extractMediaAssetIdsFromNote(previous.noteType, previous.fields) : [],
+  );
+  const added = extractMediaAssetIdsFromNote(noteType, fields).filter((id) => !before.has(id));
+  if (!added.length) return [];
+  const stored = new Set(
+    connection.db
+      .select({ id: mediaAssets.id })
+      .from(mediaAssets)
+      .where(and(eq(mediaAssets.collectionId, collectionId), inArray(mediaAssets.id, added)))
+      .all()
+      .map(({ id }) => id),
+  );
+  return added.filter((id) => !stored.has(id));
 }
 
 export function getMediaAssetsByIds(

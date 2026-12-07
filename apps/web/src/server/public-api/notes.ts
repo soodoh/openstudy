@@ -1,5 +1,10 @@
-import { buildSearchableFieldMaps } from "@openstudy/card-runtime";
-import { getNoteTypeById, type OpenStudyDatabase } from "@openstudy/db";
+import { createHash, randomUUID } from "node:crypto";
+import { buildSearchableFieldMaps, sanitizeNoteFields } from "@openstudy/card-runtime";
+import {
+  findMissingNoteMediaAssetIds,
+  getNoteTypeById,
+  type OpenStudyDatabase,
+} from "@openstudy/db";
 import {
   canonicalizeTagKey,
   evaluateSearchExpr,
@@ -9,6 +14,9 @@ import {
   type SearchExpr,
   type SearchPredicate,
 } from "@openstudy/domain";
+import { createCollectionNote } from "../collection-service";
+import { readDeckProjection } from "./decks";
+import { idempotencyKeyParameter, idempotencyProblems, withIdempotencyKey } from "./idempotency";
 import {
   documentJson,
   documentProblems,
@@ -17,7 +25,7 @@ import {
   type PublicApiSchemaGroup,
   schemaRef,
 } from "./openapi";
-import type { PublicApiOperation } from "./operation";
+import type { PublicApiContext, PublicApiOperation } from "./operation";
 import {
   keysetAfter,
   type ListQuery,
@@ -26,7 +34,13 @@ import {
   pageSchema,
   readListQuery,
 } from "./pagination";
-import { notFoundProblem, validationFailedProblem } from "./problem";
+import { notFoundProblem, type PublicApiValidationError, validationFailedProblem } from "./problem";
+import {
+  memberPointer,
+  payloadTooLargeProblem,
+  readJsonObjectBody,
+  unacceptedMemberErrors,
+} from "./request-body";
 import { jsonResponse, resourceResponse } from "./responses";
 
 /**
@@ -200,6 +214,39 @@ export const noteSchemas: PublicApiSchemaGroup = {
       },
       createdAt: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  NoteCreate: {
+    type: "object",
+    description:
+      "A new Note. References resolve within the caller's Collection. Other members (such as `id` or `cardIds`) are rejected.",
+    additionalProperties: false,
+    required: ["noteTypeId", "homeDeckId", "fields"],
+    properties: {
+      noteTypeId: {
+        type: "string",
+        minLength: 1,
+        description:
+          "The Note Type to use. Standard, Cloze, and Image Occlusion Note Types are supported.",
+      },
+      homeDeckId: {
+        type: "string",
+        minLength: 1,
+        description:
+          "The initial Home Deck for the generated Cards. It must be an active regular Deck (not trashed and not a Filtered Deck). A Card whose Card Template overrides its Deck with an active Deck goes there instead, as in the web app.",
+      },
+      fields: {
+        type: "object",
+        description:
+          "Field values keyed by the Note Type's field names; omitted fields are empty. Rich Text and Cloze Text fields are sanitized exactly as in the web app. `openstudy-media://<id>` references must name Media Assets in the Collection.",
+        additionalProperties: { type: "string" },
+      },
+      tags: {
+        type: "array",
+        description:
+          "Tags to add. Hierarchical Tags use `::` between levels, and levels cannot contain spaces. Duplicates (ignoring case) are added once.",
+        items: { type: "string" },
+      },
     },
   },
 };
@@ -400,10 +447,262 @@ const listNotesOperation: PublicApiOperation = {
   },
 };
 
+interface CreateNoteInput {
+  readonly noteTypeId: string;
+  readonly homeDeckId: string;
+  readonly fields: Readonly<Record<string, string>>;
+  readonly tags: readonly string[];
+}
+
+const CREATE_NOTE_FIELDS = ["noteTypeId", "homeDeckId", "fields", "tags"] as const;
+const NOTE_READ_ONLY_FIELDS = ["id", "cardIds", "createdAt", "updatedAt"] as const;
+const MISSING_NOTE_TYPE = "No Note Type with this ID exists in this Collection.";
+const UNSUPPORTED_NOTE_TYPE = "Notes of this Note Type cannot be created yet.";
+const MISSING_HOME_DECK = "No active Deck with this ID exists in this Collection.";
+const UNKNOWN_NOTE_FIELD = "Not a field of this Note Type.";
+const MISSING_MEDIA = "References a Media Asset that is not in this Collection.";
+const TAG_RULE = "Must be a Tag name; levels are separated by `::` and contain no spaces.";
+const NO_CARDS =
+  "The fields must generate at least one Card: fill in the fields the Card Templates need, add a cloze deletion such as {{c1::answer}} to a Cloze Note, or give an Image Occlusion Note a valid payload with at least one shape.";
+
+function fieldPointer(name: string): string {
+  return `/fields${memberPointer(name)}`;
+}
+
+function requiredId(
+  body: Readonly<Record<string, unknown>>,
+  member: string,
+  errors: PublicApiValidationError[],
+): string {
+  const value = body[member];
+  if (typeof value === "string" && value.length > 0) return value;
+  errors.push({ pointer: memberPointer(member), detail: `${member} must be a non-empty string.` });
+  return "";
+}
+
+function parseCreateNoteBody(body: Readonly<Record<string, unknown>>): CreateNoteInput {
+  const errors = unacceptedMemberErrors(body, CREATE_NOTE_FIELDS, NOTE_READ_ONLY_FIELDS);
+  const noteTypeId = requiredId(body, "noteTypeId", errors);
+  const homeDeckId = requiredId(body, "homeDeckId", errors);
+
+  const fields: Record<string, string> = {};
+  const rawFields = body.fields;
+  if (typeof rawFields !== "object" || rawFields === null || Array.isArray(rawFields)) {
+    errors.push({ pointer: "/fields", detail: "fields must be an object of strings." });
+  } else {
+    for (const [name, value] of Object.entries(rawFields)) {
+      if (typeof value === "string") fields[name] = value;
+      else errors.push({ pointer: fieldPointer(name), detail: "Field values must be strings." });
+    }
+  }
+
+  const tags: string[] = [];
+  const rawTags = body.tags ?? [];
+  if (!Array.isArray(rawTags)) {
+    errors.push({ pointer: "/tags", detail: "tags must be an array of Tag names." });
+  } else {
+    rawTags.forEach((tag: unknown, index) => {
+      if (typeof tag === "string" && normalizeTag(tag) !== null) tags.push(tag);
+      else errors.push({ pointer: `/tags/${index}`, detail: TAG_RULE });
+    });
+  }
+
+  if (errors.length > 0) throw validationFailedProblem(errors);
+  return { noteTypeId, homeDeckId, fields, tags };
+}
+
+/**
+ * Resolves the Note Type, Home Deck, field names, and Media Asset references in the
+ * Collection. A missing reference and one in another Collection give the same error.
+ */
+function referenceErrors(
+  database: OpenStudyDatabase,
+  collectionId: string,
+  input: CreateNoteInput,
+): PublicApiValidationError[] {
+  const errors: PublicApiValidationError[] = [];
+  if (!readDeckProjection(database, collectionId, input.homeDeckId)) {
+    errors.push({ pointer: memberPointer("homeDeckId"), detail: MISSING_HOME_DECK });
+  }
+  const noteType = getNoteTypeById(database, collectionId, input.noteTypeId);
+  if (!noteType) {
+    errors.push({ pointer: memberPointer("noteTypeId"), detail: MISSING_NOTE_TYPE });
+    return errors;
+  }
+  if (noteType.kind === "programmable") {
+    errors.push({ pointer: memberPointer("noteTypeId"), detail: UNSUPPORTED_NOTE_TYPE });
+  }
+  const fieldNames = new Set(noteType.fields.map((field) => field.name));
+  const sanitized = sanitizeNoteFields(noteType, input.fields);
+  for (const [name, value] of Object.entries(sanitized)) {
+    if (!fieldNames.has(name)) {
+      errors.push({ pointer: fieldPointer(name), detail: UNKNOWN_NOTE_FIELD });
+    } else if (
+      findMissingNoteMediaAssetIds(database, collectionId, noteType, { [name]: value }).length
+    ) {
+      errors.push({ pointer: fieldPointer(name), detail: MISSING_MEDIA });
+    }
+  }
+  return errors;
+}
+
+/**
+ * A generated Card's ID, derived from its Note's ID and generation key so a retry that
+ * resumes a reserved Note ID chooses the same Card IDs and replays the command receipt.
+ * Formatted as an RFC 9562 version 8 UUID.
+ */
+function generatedCardId(noteId: string, generationKey: string): string {
+  const hex = createHash("sha256")
+    .update(`openstudy:card\u0000${noteId}\u0000${generationKey}`, "utf8")
+    .digest("hex");
+  const variant = ((Number.parseInt(hex.charAt(16), 16) & 0x3) | 0x8).toString(16);
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `8${hex.slice(13, 16)}`,
+    `${variant}${hex.slice(17, 20)}`,
+    hex.slice(20, 32),
+  ].join("-");
+}
+
+/**
+ * Creates the Note through the same service as the web app, which sanitizes fields and
+ * generates Cards with the shared authoring rules. References are resolved first so they
+ * are `422`s that never reveal whether an ID exists in another Collection; the domain
+ * command re-checks them when it writes.
+ */
+async function createNote(
+  context: PublicApiContext,
+  input: CreateNoteInput,
+  ids: { readonly noteId: string; readonly operationId: string },
+): Promise<NoteProjection> {
+  const { database, collectionId, principal } = context;
+  const errors = referenceErrors(database, collectionId, input);
+  if (errors.length > 0) throw validationFailedProblem(errors);
+  const result = await createCollectionNote(
+    database,
+    principal.userId,
+    {
+      id: ids.noteId,
+      operationId: ids.operationId,
+      noteTypeId: input.noteTypeId,
+      deckId: input.homeDeckId,
+      fields: input.fields,
+      tags: input.tags,
+    },
+    { cardId: (generationKey) => generatedCardId(ids.noteId, generationKey) },
+  );
+  if (!result.ok) {
+    // A reference may have changed since it was resolved; report it the same way.
+    const changed = referenceErrors(database, collectionId, input);
+    if (changed.length > 0) throw validationFailedProblem(changed);
+    // The shared authoring rules rejected the fields (domain messages are not API text).
+    if (result.code === "INVARIANT_VIOLATION") {
+      throw validationFailedProblem([{ pointer: "/fields", detail: NO_CARDS }]);
+    }
+    throw new Error(`Note create failed: ${result.code ?? result.status}`);
+  }
+  const created = readNoteProjection(database, collectionId, result.data.noteId);
+  if (!created) throw new Error("The created Note could not be read back.");
+  return created;
+}
+
+function noteLocation(noteId: string): string {
+  return `/api/v1/notes/${encodeURIComponent(noteId)}`;
+}
+
+const createNoteOperation: PublicApiOperation = {
+  operationId: "createNote",
+  method: "POST",
+  path: "/notes",
+  requiredScopes: ["notes:write"],
+  openapi: {
+    summary: "Create a Note",
+    description:
+      "Creates a Note and its generated Cards with the same authoring rules as the web app: fields are sanitized, Cards are generated from the Note Type, and input that generates no Cards is rejected. `notes:write` is enough; creating the generated Cards does not need `cards:write`.\n\nA missing Note Type or Home Deck and one in another Collection give the same `422`, as do a missing Media Asset and one in another Collection.",
+    tags: ["Notes"],
+    parameters: [idempotencyKeyParameter],
+    requestBody: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: schemaRef("NoteCreate"),
+          examples: {
+            basic: {
+              summary: "A Basic Note with Tags",
+              value: {
+                noteTypeId: NOTE_EXAMPLE.noteTypeId,
+                homeDeckId: "7f6e5d4c-3b2a-4190-8f7e-6d5c4b3a2918",
+                fields: NOTE_EXAMPLE.fields,
+                tags: NOTE_EXAMPLE.tags,
+              },
+            },
+            cloze: {
+              summary: "A Cloze Note (one Card per cloze number)",
+              value: {
+                noteTypeId: "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d",
+                homeDeckId: "7f6e5d4c-3b2a-4190-8f7e-6d5c4b3a2918",
+                fields: { Text: "{{c1::Tokyo}} is the capital of {{c2::Japan}}" },
+              },
+            },
+            media: {
+              summary: "A field that shows an uploaded Media Asset",
+              value: {
+                noteTypeId: NOTE_EXAMPLE.noteTypeId,
+                homeDeckId: "7f6e5d4c-3b2a-4190-8f7e-6d5c4b3a2918",
+                fields: {
+                  Front:
+                    'Where is Tokyo? <img src="openstudy-media://5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9">',
+                  Back: "Japan",
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      ...documentResource({
+        status: 201,
+        location: true,
+        optionalHeaders: ["Idempotent-Replayed"],
+        description:
+          "The created Note with its generated Card IDs, or the recorded response replayed for a retry with the same `Idempotency-Key`.",
+        schema: schemaRef("Note"),
+        example: NOTE_EXAMPLE,
+      }),
+      ...documentProblems(
+        payloadTooLargeProblem(2_097_152),
+        validationFailedProblem([{ pointer: "/homeDeckId", detail: MISSING_HOME_DECK }]),
+        validationFailedProblem([{ pointer: "/fields/Extra", detail: UNKNOWN_NOTE_FIELD }]),
+        validationFailedProblem([{ pointer: "/fields/Front", detail: MISSING_MEDIA }]),
+        validationFailedProblem([{ pointer: "/fields", detail: NO_CARDS }]),
+        ...idempotencyProblems(),
+      ),
+    },
+  },
+  async handle(context) {
+    const body = await readJsonObjectBody(context.request, context.config.limits.maxApiBodyBytes);
+    const input = parseCreateNoteBody(body);
+    return withIdempotencyKey(
+      context,
+      { operation: "createNote", request: body, reserveIds: () => ({ noteId: randomUUID() }) },
+      async ({ operationId, ids }) => {
+        const note = await createNote(context, input, { noteId: ids.noteId, operationId });
+        return resourceResponse(note, {
+          status: 201,
+          headers: { location: noteLocation(note.id) },
+        });
+      },
+    );
+  },
+};
+
 const noteIdParameter = idPathParameter("id", "The Note ID.");
 
 export const noteOperations: readonly PublicApiOperation[] = [
   listNotesOperation,
+  createNoteOperation,
   {
     operationId: "getNote",
     method: "GET",
