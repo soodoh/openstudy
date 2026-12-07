@@ -7,7 +7,7 @@ import {
   type Deck,
   type MediaAsset,
 } from "@openstudy/domain";
-import { applyCollectionPull, keptMediaCopies } from "./replica-pull";
+import { applyCollectionPull, keptMediaCopies, pullRefreshesBaselines } from "./replica-pull";
 
 type PullChanges = Extract<CollectionPull, { kind: "changes" }>;
 
@@ -142,4 +142,40 @@ test("downloaded copies survive only while their Media Asset identity is unchang
   const next = [asset("asset-same"), replaced, asset("asset-new")];
   const copies = ["asset-same", "asset-replaced", "asset-deleted"];
   expect([...keptMediaCopies(previous, next, copies)]).toEqual(["asset-same"]);
+});
+
+const todayStats = (currentStudyDay: string, learn: number) => ({
+  currentStudyDay,
+  collection: {
+    countsByKind: { learn, review: 0, relearn: 0, cram: 0 },
+    durationMs: learn * 1_000,
+    againCount: 0,
+    scheduledCount: learn,
+    scheduledPassCount: learn,
+    newCardsCount: learn,
+  },
+  byHomeDeck: {},
+  newCardReviewCounts: {},
+  streakBeforeToday: 0,
+  studiedYesterday: false,
+});
+
+test("a pull replaces the Today Stats baseline with the one at its checkpoint", () => {
+  const counted = { ...snapshot, todayStats: todayStats("2050-01-01", 1) };
+  const refreshed = { ...pull, todayStats: todayStats("2050-01-01", 2) };
+  expect(applyCollectionPull(counted, refreshed).todayStats).toEqual(todayStats("2050-01-01", 2));
+  // A baseline from an older checkpoint could count a now-verified Review twice.
+  expect(applyCollectionPull(counted, pull).todayStats).toBeUndefined();
+});
+
+test("an unchanged checkpoint still publishes a new Study Day or a first Today Stats baseline", () => {
+  const same = { ...pull, cursor };
+  const counted = { ...snapshot, todayStats: todayStats("2050-01-01", 1) };
+  const sameDay = { ...same, todayStats: todayStats("2050-01-01", 1) };
+  expect(pullRefreshesBaselines(counted, sameDay)).toBe(false);
+  expect(pullRefreshesBaselines(snapshot, sameDay)).toBe(true);
+  const nextDay = { ...same, todayStats: todayStats("2050-01-02", 0) };
+  expect(pullRefreshesBaselines(counted, nextDay)).toBe(true);
+  const nextUsage = { ...sameDay, studyUsage: { studyDay: "2050-01-02", byCardId: {} } };
+  expect(pullRefreshesBaselines(counted, nextUsage)).toBe(true);
 });
