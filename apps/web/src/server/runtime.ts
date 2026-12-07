@@ -79,6 +79,11 @@ import {
 } from "./note-type-service";
 import { getOfflineGrantCookieUpdate } from "./offline-grant";
 import {
+  createPersonalAccessToken,
+  listPersonalAccessTokens,
+  revokePersonalAccessToken,
+} from "./personal-access-tokens";
+import {
   type ActiveSessionInfo,
   type AdminListInvitationsResult,
   type AdminListUsersResult,
@@ -373,6 +378,21 @@ export function createInstanceRuntime(
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return state.authService.revokeInvitation(adminUserId, invitationId);
+    },
+
+    createPersonalAccessToken(userId, input) {
+      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      return createPersonalAccessToken(state.database, userId, input);
+    },
+
+    listPersonalAccessTokens(userId) {
+      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      return listPersonalAccessTokens(state.database, userId);
+    },
+
+    revokePersonalAccessToken(userId, tokenId) {
+      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      return revokePersonalAccessToken(state.database, userId, tokenId);
     },
 
     async listUsers(adminUserId: string): Promise<AdminListUsersResult> {

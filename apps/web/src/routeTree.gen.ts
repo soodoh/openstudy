@@ -16,6 +16,7 @@ import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignOutRouteImport } from './routes/sign-out'
 import { Route as ApiInvitationsRouteImport } from './routes/api/invitations'
 import { Route as ApiMediaRouteImport } from './routes/api/media'
+import { Route as ApiPersonalAccessTokensRouteImport } from './routes/api/personal-access-tokens'
 import { Route as ApiSessionRouteImport } from './routes/api/session'
 import { Route as AppIndexRouteImport } from './routes/app/index'
 import { Route as AppAdminRouteImport } from './routes/app/admin'
@@ -72,6 +73,7 @@ import { Route as ApiCollectionNotesDuplicateCheckRouteImport } from './routes/a
 import { Route as ApiCollectionSyncMediaRouteImport } from './routes/api/collection/sync.media'
 import { Route as ApiCollectionTrashPurgeRouteImport } from './routes/api/collection/trash.purge'
 import { Route as ApiCollectionTrashRestoreRouteImport } from './routes/api/collection/trash.restore'
+import { Route as ApiPersonalAccessTokensTokenIdRevokeRouteImport } from './routes/api/personal-access-tokens.$tokenId.revoke'
 import { Route as ApiAdminInvitationsInvitationIdRevokeRouteImport } from './routes/api/admin/invitations.$invitationId.revoke'
 import { Route as ApiAdminUsersUserIdRoleRouteImport } from './routes/api/admin/users.$userId.role'
 import { Route as ApiAdminUsersUserIdStatusRouteImport } from './routes/api/admin/users.$userId.status'
@@ -116,6 +118,11 @@ const ApiInvitationsRoute = ApiInvitationsRouteImport.update({
 const ApiMediaRoute = ApiMediaRouteImport.update({
   id: '/api/media',
   path: '/api/media',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPersonalAccessTokensRoute = ApiPersonalAccessTokensRouteImport.update({
+  id: '/api/personal-access-tokens',
+  path: '/api/personal-access-tokens',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSessionRoute = ApiSessionRouteImport.update({
@@ -412,6 +419,12 @@ const ApiCollectionTrashRestoreRoute =
     path: '/restore',
     getParentRoute: () => ApiCollectionTrashRoute,
   } as any)
+const ApiPersonalAccessTokensTokenIdRevokeRoute =
+  ApiPersonalAccessTokensTokenIdRevokeRouteImport.update({
+    id: '/$tokenId/revoke',
+    path: '/$tokenId/revoke',
+    getParentRoute: () => ApiPersonalAccessTokensRoute,
+  } as any)
 const ApiAdminInvitationsInvitationIdRevokeRoute =
   ApiAdminInvitationsInvitationIdRevokeRouteImport.update({
     id: '/$invitationId/revoke',
@@ -479,6 +492,7 @@ export interface FileRoutesByFullPath {
   '/sign-out': typeof SignOutRoute
   '/api/invitations': typeof ApiInvitationsRouteWithChildren
   '/api/media': typeof ApiMediaRouteWithChildren
+  '/api/personal-access-tokens': typeof ApiPersonalAccessTokensRouteWithChildren
   '/api/session': typeof ApiSessionRoute
   '/app/admin': typeof AppAdminRoute
   '/app/browser': typeof AppBrowserRoute
@@ -535,6 +549,7 @@ export interface FileRoutesByFullPath {
   '/api/collection/sync/media': typeof ApiCollectionSyncMediaRoute
   '/api/collection/trash/purge': typeof ApiCollectionTrashPurgeRoute
   '/api/collection/trash/restore': typeof ApiCollectionTrashRestoreRoute
+  '/api/personal-access-tokens/$tokenId/revoke': typeof ApiPersonalAccessTokensTokenIdRevokeRoute
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
   '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
   '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
@@ -553,6 +568,7 @@ export interface FileRoutesByTo {
   '/sign-out': typeof SignOutRoute
   '/api/invitations': typeof ApiInvitationsRouteWithChildren
   '/api/media': typeof ApiMediaRouteWithChildren
+  '/api/personal-access-tokens': typeof ApiPersonalAccessTokensRouteWithChildren
   '/api/session': typeof ApiSessionRoute
   '/app/admin': typeof AppAdminRoute
   '/app/browser': typeof AppBrowserRoute
@@ -609,6 +625,7 @@ export interface FileRoutesByTo {
   '/api/collection/sync/media': typeof ApiCollectionSyncMediaRoute
   '/api/collection/trash/purge': typeof ApiCollectionTrashPurgeRoute
   '/api/collection/trash/restore': typeof ApiCollectionTrashRestoreRoute
+  '/api/personal-access-tokens/$tokenId/revoke': typeof ApiPersonalAccessTokensTokenIdRevokeRoute
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
   '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
   '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
@@ -629,6 +646,7 @@ export interface FileRoutesById {
   '/sign-out': typeof SignOutRoute
   '/api/invitations': typeof ApiInvitationsRouteWithChildren
   '/api/media': typeof ApiMediaRouteWithChildren
+  '/api/personal-access-tokens': typeof ApiPersonalAccessTokensRouteWithChildren
   '/api/session': typeof ApiSessionRoute
   '/app/admin': typeof AppAdminRoute
   '/app/browser': typeof AppBrowserRoute
@@ -685,6 +703,7 @@ export interface FileRoutesById {
   '/api/collection/sync/media': typeof ApiCollectionSyncMediaRoute
   '/api/collection/trash/purge': typeof ApiCollectionTrashPurgeRoute
   '/api/collection/trash/restore': typeof ApiCollectionTrashRestoreRoute
+  '/api/personal-access-tokens/$tokenId/revoke': typeof ApiPersonalAccessTokensTokenIdRevokeRoute
   '/api/admin/invitations/$invitationId/revoke': typeof ApiAdminInvitationsInvitationIdRevokeRoute
   '/api/admin/users/$userId/role': typeof ApiAdminUsersUserIdRoleRoute
   '/api/admin/users/$userId/status': typeof ApiAdminUsersUserIdStatusRoute
@@ -706,6 +725,7 @@ export interface FileRouteTypes {
     | '/sign-out'
     | '/api/invitations'
     | '/api/media'
+    | '/api/personal-access-tokens'
     | '/api/session'
     | '/app/admin'
     | '/app/browser'
@@ -762,6 +782,7 @@ export interface FileRouteTypes {
     | '/api/collection/sync/media'
     | '/api/collection/trash/purge'
     | '/api/collection/trash/restore'
+    | '/api/personal-access-tokens/$tokenId/revoke'
     | '/api/admin/invitations/$invitationId/revoke'
     | '/api/admin/users/$userId/role'
     | '/api/admin/users/$userId/status'
@@ -780,6 +801,7 @@ export interface FileRouteTypes {
     | '/sign-out'
     | '/api/invitations'
     | '/api/media'
+    | '/api/personal-access-tokens'
     | '/api/session'
     | '/app/admin'
     | '/app/browser'
@@ -836,6 +858,7 @@ export interface FileRouteTypes {
     | '/api/collection/sync/media'
     | '/api/collection/trash/purge'
     | '/api/collection/trash/restore'
+    | '/api/personal-access-tokens/$tokenId/revoke'
     | '/api/admin/invitations/$invitationId/revoke'
     | '/api/admin/users/$userId/role'
     | '/api/admin/users/$userId/status'
@@ -855,6 +878,7 @@ export interface FileRouteTypes {
     | '/sign-out'
     | '/api/invitations'
     | '/api/media'
+    | '/api/personal-access-tokens'
     | '/api/session'
     | '/app/admin'
     | '/app/browser'
@@ -911,6 +935,7 @@ export interface FileRouteTypes {
     | '/api/collection/sync/media'
     | '/api/collection/trash/purge'
     | '/api/collection/trash/restore'
+    | '/api/personal-access-tokens/$tokenId/revoke'
     | '/api/admin/invitations/$invitationId/revoke'
     | '/api/admin/users/$userId/role'
     | '/api/admin/users/$userId/status'
@@ -931,6 +956,7 @@ export interface RootRouteChildren {
   SignOutRoute: typeof SignOutRoute
   ApiInvitationsRoute: typeof ApiInvitationsRouteWithChildren
   ApiMediaRoute: typeof ApiMediaRouteWithChildren
+  ApiPersonalAccessTokensRoute: typeof ApiPersonalAccessTokensRouteWithChildren
   ApiSessionRoute: typeof ApiSessionRoute
   HealthLiveRoute: typeof HealthLiveRoute
   HealthReadyRoute: typeof HealthReadyRoute
@@ -1009,6 +1035,13 @@ declare module '@tanstack/react-router' {
       path: '/api/media'
       fullPath: '/api/media'
       preLoaderRoute: typeof ApiMediaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/personal-access-tokens': {
+      id: '/api/personal-access-tokens'
+      path: '/api/personal-access-tokens'
+      fullPath: '/api/personal-access-tokens'
+      preLoaderRoute: typeof ApiPersonalAccessTokensRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/session': {
@@ -1403,6 +1436,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCollectionTrashRestoreRouteImport
       parentRoute: typeof ApiCollectionTrashRoute
     }
+    '/api/personal-access-tokens/$tokenId/revoke': {
+      id: '/api/personal-access-tokens/$tokenId/revoke'
+      path: '/$tokenId/revoke'
+      fullPath: '/api/personal-access-tokens/$tokenId/revoke'
+      preLoaderRoute: typeof ApiPersonalAccessTokensTokenIdRevokeRouteImport
+      parentRoute: typeof ApiPersonalAccessTokensRoute
+    }
     '/api/admin/invitations/$invitationId/revoke': {
       id: '/api/admin/invitations/$invitationId/revoke'
       path: '/$invitationId/revoke'
@@ -1537,6 +1577,21 @@ const ApiMediaRouteChildren: ApiMediaRouteChildren = {
 const ApiMediaRouteWithChildren = ApiMediaRoute._addFileChildren(
   ApiMediaRouteChildren,
 )
+
+interface ApiPersonalAccessTokensRouteChildren {
+  ApiPersonalAccessTokensTokenIdRevokeRoute: typeof ApiPersonalAccessTokensTokenIdRevokeRoute
+}
+
+const ApiPersonalAccessTokensRouteChildren: ApiPersonalAccessTokensRouteChildren =
+  {
+    ApiPersonalAccessTokensTokenIdRevokeRoute:
+      ApiPersonalAccessTokensTokenIdRevokeRoute,
+  }
+
+const ApiPersonalAccessTokensRouteWithChildren =
+  ApiPersonalAccessTokensRoute._addFileChildren(
+    ApiPersonalAccessTokensRouteChildren,
+  )
 
 interface ApiAdminInvitationsRouteChildren {
   ApiAdminInvitationsInvitationIdRevokeRoute: typeof ApiAdminInvitationsInvitationIdRevokeRoute
@@ -1738,6 +1793,7 @@ const rootRouteChildren: RootRouteChildren = {
   SignOutRoute: SignOutRoute,
   ApiInvitationsRoute: ApiInvitationsRouteWithChildren,
   ApiMediaRoute: ApiMediaRouteWithChildren,
+  ApiPersonalAccessTokensRoute: ApiPersonalAccessTokensRouteWithChildren,
   ApiSessionRoute: ApiSessionRoute,
   HealthLiveRoute: HealthLiveRoute,
   HealthReadyRoute: HealthReadyRoute,
