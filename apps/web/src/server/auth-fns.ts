@@ -12,6 +12,7 @@ import {
   type AuthPublicMetadata,
   getGlobalInstanceRuntime,
   type InvitationPreview,
+  type PersonalAccessTokenSummary,
   type RuntimeAuthMode,
 } from "./runtime-registry";
 
@@ -100,3 +101,19 @@ export const getInvitationPreviewFn = createServerFn({ method: "GET" })
       };
     },
   );
+
+export type PersonalAccessTokensPageData =
+  | { readonly status: "unauthenticated" }
+  | { readonly status: "ok"; readonly tokens: readonly PersonalAccessTokenSummary[] };
+
+export const getPersonalAccessTokensPageData = createServerFn({ method: "GET" }).handler(
+  async (): Promise<PersonalAccessTokensPageData> => {
+    const runtime = getGlobalInstanceRuntime();
+    const session = await runtime.getActiveSession(getRequestHeaders());
+    if (!session) return { status: "unauthenticated" };
+    setResponseHeader("cache-control", "no-store");
+    const result = runtime.listPersonalAccessTokens(session.user.id);
+    if (!result.ok) throw new Error(result.error);
+    return { status: "ok", tokens: result.tokens };
+  },
+);

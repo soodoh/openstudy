@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 16;
+export const SUPPORTED_SCHEMA_VERSION = 17;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -122,6 +122,26 @@ export const invitation = sqliteTable(
     index("invitation_email_idx").on(table.email),
     index("invitation_expires_at_idx").on(table.expiresAt),
   ],
+);
+
+// Public API personal access tokens (M8). Only a SHA-256 verifier of the
+// high-entropy secret is stored; `scopes` is a canonical JSON array of ApiScope.
+export const personalAccessToken = sqliteTable(
+  "personal_access_token",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    scopes: text("scopes").notNull(),
+    secretHash: text("secret_hash").notNull().unique(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    lastUsedAt: integer("last_used_at", { mode: "timestamp_ms" }),
+    revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [index("personal_access_token_user_id_idx").on(table.userId)],
 );
 
 // ============================================================================
@@ -787,6 +807,7 @@ export const schema = {
   account,
   verification,
   invitation,
+  personalAccessToken,
   collections,
   deckPresets,
   decks,

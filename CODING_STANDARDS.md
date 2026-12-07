@@ -30,6 +30,7 @@ Before adding a helper in a route, service, or DB query module, check and reuse 
 
 - Active-**User** & **Collection** resolution: `apps/web/src/server/collection-access.ts` (`resolveUserCollectionId`, `resolveMutationCollectionId`)
 - Command-error HTTP status, mutation failures, JSON payloads & request parsing: `apps/web/src/server/route-helpers.ts` (`mapCommandErrorToHttpStatus`, `mapCommandFailure`, `commandErrorResponse`, `parseOptionalBaseRevision`, `parseStringArray`, `readMediaUploadForm`)
+- Public API PAT scopes, verifiers & session-only gates: `@openstudy/domain` `api-scopes.ts` (`parseApiScopes`, `grantsApiScope`, `missingApiScopes`, `API_SCOPES`; the only place scope implication lives), `apps/web/src/server/personal-access-tokens.ts` (`hashPersonalAccessTokenSecret`, `PERSONAL_ACCESS_TOKEN_PREFIX`), and `route-helpers.ts` (`requireBrowserSessionApiRequest` rejects any `Authorization` header)
 - Loader HTTP `>= 400` status narrowing: `apps/web/src/lib/http-error.ts` (`getHttpErrorStatus`)
 - Client operation IDs & Note Editor API helpers: `apps/web/src/lib/operation-id.ts` (`createOperationId`), `apps/web/src/lib/note-editor-client.ts`
 - DB row hydration, JSON parsing & command helpers: `packages/db/src/row-mappers.ts`, `packages/db/src/commands/shared.ts` (`resolveSortFieldNormalized`, `nextNewCardPosition`, `loadActiveDeckSet`, `resolveFallbackActiveDeckId`, `collectDeckSubtreeIds`, `requireVerifiedDependencies`)

@@ -229,3 +229,67 @@ export async function handleCreateInvitationApiRequest(request: Request): Promis
     201,
   );
 }
+
+/**
+ * Gate for session-only routes (e.g. PAT management): a browser session is the
+ * only accepted credential, so any `Authorization` header (a PAT Bearer) is refused.
+ */
+export async function requireBrowserSessionApiRequest(
+  request: Request,
+  options?: { readonly verifyOrigin?: boolean },
+): Promise<AuthenticatedApiGateResult> {
+  if (request.headers.has("authorization")) {
+    return {
+      ok: false,
+      response: jsonNoStore(
+        {
+          error:
+            "This endpoint requires a signed-in browser session; Bearer credentials are not accepted.",
+        },
+        401,
+      ),
+    };
+  }
+  return requireAuthenticatedApiRequest(request, options);
+}
+
+export async function handleListPersonalAccessTokensRequest(request: Request): Promise<Response> {
+  const gate = await requireBrowserSessionApiRequest(request);
+  if (!gate.ok) return gate.response;
+  const result = gate.runtime.listPersonalAccessTokens(gate.session.user.id);
+  if (!result.ok) return jsonNoStore({ error: result.error }, result.status);
+  return jsonNoStore({ tokens: result.tokens }, 200);
+}
+
+export async function handleCreatePersonalAccessTokenRequest(request: Request): Promise<Response> {
+  const gate = await requireBrowserSessionApiRequest(request, { verifyOrigin: true });
+  if (!gate.ok) return gate.response;
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonNoStore({ error: "Invalid JSON payload." }, 400);
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return jsonNoStore({ error: "Invalid JSON payload." }, 400);
+  }
+  const { label, scopes, expiresInDays } = body as Record<string, unknown>;
+  const result = gate.runtime.createPersonalAccessToken(gate.session.user.id, {
+    label,
+    scopes,
+    expiresInDays,
+  });
+  if (!result.ok) return jsonNoStore({ error: result.error }, result.status);
+  return jsonNoStore({ token: result.token, secret: result.secret }, 201);
+}
+
+export async function handleRevokePersonalAccessTokenRequest(
+  request: Request,
+  tokenId: string,
+): Promise<Response> {
+  const gate = await requireBrowserSessionApiRequest(request, { verifyOrigin: true });
+  if (!gate.ok) return gate.response;
+  const result = gate.runtime.revokePersonalAccessToken(gate.session.user.id, tokenId);
+  if (!result.ok) return jsonNoStore({ error: result.error }, result.status);
+  return jsonNoStore({ token: result.token }, 200);
+}
