@@ -7,7 +7,7 @@ import {
   validateDockerfile,
   validateReleaseWorkflow,
 } from "./release-contracts";
-import { computeReleaseMetadata, runReleaseTag } from "./release-pipeline";
+import { computeReleaseMetadata } from "./release-pipeline";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const tempDirs: string[] = [];
@@ -27,14 +27,10 @@ const SHA = "abcdef1234567890abcdef1234567890abcdef12";
 
 describe("computeReleaseMetadata", () => {
   test("tags a regular push to main with edge and sha-<short> only", () => {
-    const meta = computeReleaseMetadata({
-      image: IMAGE,
-      sha: SHA,
-      published: false,
-      publishedPackagesJson: "[]",
-    });
+    const meta = computeReleaseMetadata({ image: IMAGE, sha: SHA, releaseVersion: "" });
 
     expect(meta.published).toBe(false);
+    expect(meta.sha).toBe(SHA);
     expect(meta.shortSha).toBe("abcdef1");
     expect(meta.version).toBe("edge-abcdef1");
     expect(meta.tags).toEqual([`${IMAGE}:edge`, `${IMAGE}:sha-abcdef1`]);
@@ -44,8 +40,7 @@ describe("computeReleaseMetadata", () => {
     const meta = computeReleaseMetadata({
       image: IMAGE,
       sha: SHA,
-      published: true,
-      publishedPackagesJson: JSON.stringify([{ name: "openstudy", version: "0.4.2" }]),
+      releaseVersion: "0.4.2",
     });
 
     expect(meta.published).toBe(true);
@@ -64,8 +59,7 @@ describe("computeReleaseMetadata", () => {
     const meta = computeReleaseMetadata({
       image: IMAGE,
       sha: SHA,
-      published: true,
-      publishedPackagesJson: JSON.stringify([{ name: "openstudy", version: "1.2.3" }]),
+      releaseVersion: "1.2.3",
     });
 
     expect(meta.published).toBe(true);
@@ -83,8 +77,7 @@ describe("computeReleaseMetadata", () => {
     const meta = computeReleaseMetadata({
       image: IMAGE,
       sha: SHA,
-      published: true,
-      publishedPackagesJson: JSON.stringify([{ name: "openstudy", version: "1.0.0-rc.1" }]),
+      releaseVersion: "1.0.0-rc.1",
     });
 
     expect(meta.published).toBe(true);
@@ -95,26 +88,11 @@ describe("computeReleaseMetadata", () => {
     expect(meta.tags).not.toContain(`${IMAGE}:1`);
   });
 
-  test("treats published=true without an openstudy package entry as non-release edge push", () => {
-    const meta = computeReleaseMetadata({
-      image: IMAGE,
-      sha: SHA,
-      published: true,
-      publishedPackagesJson: JSON.stringify([{ name: "@openstudy/other", version: "0.1.0" }]),
-    });
-
-    expect(meta.published).toBe(false);
-    expect(meta.version).toBe("edge-abcdef1");
-    expect(meta.tags).toEqual([`${IMAGE}:edge`, `${IMAGE}:sha-abcdef1`]);
-  });
-
   test("rejects invalid git SHAs and invalid semver versions", () => {
     expect(() =>
       computeReleaseMetadata({
         image: IMAGE,
         sha: "not-a-sha!",
-        published: false,
-        publishedPackagesJson: "[]",
       }),
     ).toThrow(/SHA/i);
 
@@ -122,8 +100,7 @@ describe("computeReleaseMetadata", () => {
       computeReleaseMetadata({
         image: IMAGE,
         sha: SHA,
-        published: true,
-        publishedPackagesJson: JSON.stringify([{ name: "openstudy", version: "0.0.0" }]),
+        releaseVersion: "0.0.0",
       }),
     ).toThrow(/0\.0\.0/);
 
@@ -131,20 +108,19 @@ describe("computeReleaseMetadata", () => {
       computeReleaseMetadata({
         image: IMAGE,
         sha: SHA,
-        published: true,
-        publishedPackagesJson: JSON.stringify([{ name: "openstudy", version: "v1.2" }]),
+        releaseVersion: "v1.2",
       }),
     ).toThrow(/semver/i);
   });
 });
 
-describe("Changesets configuration & release tagging", () => {
+describe("Changesets configuration & versioning", () => {
   test("validates repo .changeset/config.json anchors solely on openstudy with privatePackages version & tag", async () => {
     const violations = await validateChangesetsConfig(REPO_ROOT);
     expect(violations).toEqual([]);
   });
 
-  test("versions openstudy, writes apps/web/CHANGELOG.md, skips 0.0.0 placeholder, and emits openstudy@x.y.z tag without npm publish", async () => {
+  test("versions only openstudy and writes apps/web/CHANGELOG.md", async () => {
     const repoDir = await createTempDir("openstudy-changesets-test-");
     const realConfig = await readFile(join(REPO_ROOT, ".changeset", "config.json"), "utf8");
 
@@ -210,20 +186,7 @@ describe("Changesets configuration & release tagging", () => {
 
     const changesetBin = join(REPO_ROOT, "node_modules", ".bin", "changeset");
 
-    // 1. Placeholder 0.0.0 must not create a git tag.
-    const placeholderOutput = join(repoDir, "output-000.ndjson");
-    const placeholderResult = await runReleaseTag({
-      repoRoot: repoDir,
-      changesetBin,
-      outputFile: placeholderOutput,
-      env: process.env,
-    });
-    expect(placeholderResult.skippedPlaceholder).toBe(true);
-    expect(placeholderResult.exitCode).toBe(0);
-    expect(runGit(["tag", "-l"])).toBe("");
-    expect(await readFile(placeholderOutput, "utf8")).toBe("");
-
-    // 2. Add a minor changeset for openstudy and run `changeset version`.
+    // Add a minor changeset for openstudy and run `changeset version`, as the Release job does.
     await Bun.write(
       join(repoDir, ".changeset", "initial-release.md"),
       `---\n"openstudy": minor\n---\n\nAdd deployable multi-arch container image.\n`,
@@ -252,44 +215,11 @@ describe("Changesets configuration & release tagging", () => {
     const changelog = await readFile(join(repoDir, "apps/web/CHANGELOG.md"), "utf8");
     expect(changelog).toContain("## 0.1.0");
     expect(changelog).toContain("Add deployable multi-arch container image.");
-
-    runGit(["add", "."]);
-    runGit(["commit", "-m", "chore(release): version packages"]);
-
-    // 3. Run release tag -> creates openstudy@0.1.0 tag and writes CHANGESETS_OUTPUT NDJSON.
-    const releaseOutput = join(repoDir, "output-010.ndjson");
-    const tagResult = await runReleaseTag({
-      repoRoot: repoDir,
-      changesetBin,
-      outputFile: releaseOutput,
-      env: process.env,
-    });
-    expect(tagResult.skippedPlaceholder).toBe(false);
-    expect(tagResult.exitCode).toBe(0);
-    expect(runGit(["tag", "-l"]).split("\n")).toEqual(["openstudy@0.1.0"]);
-
-    const events = (await readFile(releaseOutput, "utf8"))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line) as { type: string; tag: string; packageName: string });
-    expect(events).toEqual([{ type: "git-tag", tag: "openstudy@0.1.0", packageName: "openstudy" }]);
-
-    // 4. Re-running release tag is idempotent and emits no duplicate events.
-    const repeatOutput = join(repoDir, "output-repeat.ndjson");
-    const repeatResult = await runReleaseTag({
-      repoRoot: repoDir,
-      changesetBin,
-      outputFile: repeatOutput,
-      env: process.env,
-    });
-    expect(repeatResult.exitCode).toBe(0);
-    expect(await Bun.file(repeatOutput).exists()).toBe(true);
-    expect((await readFile(repeatOutput, "utf8")).trim()).toBe("");
   });
 });
 
 describe("GHCR release workflow validation", () => {
-  test("validates .github/workflows/release.yml parses cleanly and enforces native multi-arch + Changesets v2 + manifest merge rules", async () => {
+  test("validates .github/workflows/release.yml parses cleanly and enforces direct-push versioning, native multi-arch, and manifest merge rules", async () => {
     const violations = await validateReleaseWorkflow(REPO_ROOT);
     expect(violations).toEqual([]);
   });

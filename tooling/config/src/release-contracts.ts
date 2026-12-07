@@ -35,7 +35,10 @@ interface WorkflowJob {
 interface WorkflowDocument {
   readonly name?: string;
   readonly on?: {
-    readonly push?: {
+    readonly push?: unknown;
+    readonly workflow_run?: {
+      readonly workflows?: readonly string[];
+      readonly types?: readonly string[];
       readonly branches?: readonly string[];
     };
     readonly workflow_dispatch?: unknown;
@@ -164,9 +167,16 @@ export async function validateReleaseWorkflow(repoRoot: string): Promise<string[
     return [`Invalid YAML in .github/workflows/release.yml: ${detail}`];
   }
 
-  const pushBranches = doc.on?.push?.branches ?? [];
-  if (!pushBranches.includes("main")) {
-    violations.push('release.yml must trigger on push to "main"');
+  const workflowRun = doc.on?.workflow_run;
+  if (
+    !workflowRun?.workflows?.includes("CI") ||
+    !workflowRun.types?.includes("completed") ||
+    !workflowRun.branches?.includes("main")
+  ) {
+    violations.push('release.yml must trigger on workflow_run of "CI" completed on "main"');
+  }
+  if (doc.on?.push !== undefined) {
+    violations.push("release.yml must not trigger on push; it runs after CI passes on main");
   }
 
   if (doc.concurrency?.["cancel-in-progress"] !== false) {
@@ -183,63 +193,69 @@ export async function validateReleaseWorkflow(repoRoot: string): Promise<string[
 
   const jobs = doc.jobs ?? {};
 
-  // 1. Validate release job (changesets/action@v2)
+  // 1. Validate release job (direct-push Changesets versioning + GitHub Release)
   const releaseJob = jobs.release;
   if (!releaseJob) {
     violations.push('release.yml must define a "release" job');
   } else {
-    if (doc.on?.workflow_dispatch !== undefined) {
-      const guard = releaseJob.if ?? "";
-      if (!guard.includes("github.ref == 'refs/heads/main'")) {
-        violations.push(
-          "release job must guard workflow_dispatch with if: github.ref == 'refs/heads/main'",
-        );
-      }
+    const guard = releaseJob.if ?? "";
+    if (
+      !guard.includes("github.event.workflow_run.conclusion == 'success'") ||
+      !guard.includes("github.event.workflow_run.event == 'push'")
+    ) {
+      violations.push("release job must only run after CI concluded success for a push");
+    }
+    if (
+      doc.on?.workflow_dispatch !== undefined &&
+      !guard.includes("github.ref == 'refs/heads/main'")
+    ) {
+      violations.push(
+        "release job must guard workflow_dispatch with if: github.ref == 'refs/heads/main'",
+      );
     }
     if (releaseJob.permissions?.contents !== "write") {
       violations.push('release job must request "contents: write"');
     }
-    if (releaseJob.permissions?.["pull-requests"] !== "write") {
-      violations.push('release job must request "pull-requests: write"');
-    }
 
     const steps = releaseJob.steps ?? [];
+    if (steps.some((step) => step.uses?.startsWith("changesets/action@"))) {
+      violations.push("release job must push versions directly instead of opening a release PR");
+    }
+
     const checkoutStep = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
-    if (checkoutStep?.with?.["fetch-depth"] !== 0) {
-      violations.push("release job checkout step must set fetch-depth: 0 so git tags are visible");
+    if (!String(checkoutStep?.with?.["ssh-key"] ?? "").includes("secrets.RELEASE_DEPLOY_KEY")) {
+      violations.push(
+        "release job checkout must use ssh-key: secrets.RELEASE_DEPLOY_KEY so its push bypasses the ruleset",
+      );
     }
 
-    const changesetsStep = steps.find((step) => step.uses === "changesets/action@v2");
-    if (!changesetsStep) {
-      violations.push('release job must run "changesets/action@v2"');
-    } else {
-      const inputs = changesetsStep.with ?? {};
-      for (const removed of ["publish", "version", "commit", "title"]) {
-        if (removed in inputs) {
-          violations.push(`changesets/action@v2 step uses removed v1 input "${removed}"`);
-        }
-      }
-      if (!inputs["publish-script"]) {
-        violations.push('changesets/action@v2 step must configure "publish-script"');
-      }
-      if (!inputs["version-script"]) {
-        violations.push('changesets/action@v2 step must configure "version-script"');
-      }
-      const commitMsg = String(inputs["commit-message"] ?? "");
-      const prTitle = String(inputs["pr-title"] ?? "");
-      if (!/^[a-z]+(\([a-z0-9-]+\))?:\s.+/.test(commitMsg)) {
-        violations.push(
-          `changesets/action@v2 commit-message "${commitMsg}" must follow Conventional Commits`,
-        );
-      }
-      if (!/^[a-z]+(\([a-z0-9-]+\))?:\s.+/.test(prTitle)) {
-        violations.push(
-          `changesets/action@v2 pr-title "${prTitle}" must follow Conventional Commits`,
-        );
-      }
+    const runs = steps.map((step) => step.run ?? "").join("\n");
+    if (!runs.includes("changeset status")) {
+      violations.push('release job must check pending changesets with "changeset status"');
+    }
+    if (!runs.includes("bun run version-packages")) {
+      violations.push('release job must version with "bun run version-packages"');
+    }
+    if (!runs.includes('git commit -m "chore: release"')) {
+      violations.push('release job must commit versions as "chore: release"');
+    }
+    if (!runs.includes("git push")) {
+      violations.push("release job must push the release commit");
+    }
+    if (!/gh release create "v\$\{?VERSION\}?"/.test(runs) || !runs.includes("--generate-notes")) {
+      violations.push(
+        "release job must create the GitHub Release v<version> with gh release create --generate-notes",
+      );
     }
 
-    for (const requiredOutput of ["published", "version", "tags_json", "short_sha", "created"]) {
+    for (const requiredOutput of [
+      "published",
+      "version",
+      "tags_json",
+      "sha",
+      "short_sha",
+      "created",
+    ]) {
       if (!releaseJob.outputs?.[requiredOutput]) {
         violations.push(`release job must expose output "${requiredOutput}"`);
       }
@@ -277,6 +293,10 @@ export async function validateReleaseWorkflow(repoRoot: string): Promise<string[
     }
 
     const steps = buildJob.steps ?? [];
+    const buildCheckout = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+    if (!String(buildCheckout?.with?.ref ?? "").includes("needs.release.outputs.sha")) {
+      violations.push("build job must check out needs.release.outputs.sha, the commit it tags");
+    }
     const buildPushStep = steps.find((step) => step.uses?.startsWith("docker/build-push-action@"));
     if (!buildPushStep) {
       violations.push("build job must run docker/build-push-action");
