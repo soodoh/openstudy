@@ -15,6 +15,7 @@ import { filteredDeckCommandHandlers } from "./commands/filtered-decks";
 import { mediaCommandHandlers } from "./commands/media";
 import { noteTypeCommandHandlers } from "./commands/note-types";
 import { noteCommands } from "./commands/notes";
+import { offlineDeckHandlers } from "./commands/offline-deck";
 import { offlineRatingHandlers } from "./commands/offline-rating";
 import { offlineUndoHandlers } from "./commands/offline-undo";
 import { type CommandRegistry, registerCommandHandlers } from "./commands/registry";
@@ -43,6 +44,7 @@ const COMMANDS: CommandRegistry = {
   ...noteCommands,
   ...registerCommandHandlers(offlineRatingHandlers, "offline-merge"),
   ...registerCommandHandlers(offlineUndoHandlers, "offline-merge"),
+  ...registerCommandHandlers(offlineDeckHandlers, "offline-merge"),
   ...registerCommandHandlers(studyCommandHandlers, "online"),
   ...registerCommandHandlers(trashCommandHandlers, "online"),
 };

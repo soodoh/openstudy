@@ -75,6 +75,11 @@ function uploadPayload(
         ...edit,
         command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
       };
+    case 7:
+      return {
+        ...edit,
+        command: { ...edit.command, payload: { ...edit.command.payload, dependsOn: requires } },
+      };
     default: {
       const exhaustive: never = edit;
       return exhaustive;
@@ -171,6 +176,19 @@ async function upload(
       );
       // Resolution must not offer a write against an older value than the one rejected.
       return pull(replica);
+    }
+    if (edit.version === 7 && code === "OFFLINE_DECK_CONFLICT" && currentRevision !== undefined) {
+      await hold(
+        `${error ?? "This Deck changed on the Instance."} The whole Deck change was kept for resolution.`,
+        currentRevision,
+      );
+      return pull(replica);
+    }
+    if (edit.version === 7 && code === "ENTITY_ALREADY_EXISTS") {
+      await hold(
+        "A Deck with this ID already exists, but the Instance could not verify this change's receipt.",
+      );
+      return true;
     }
     if (
       code === "INVARIANT_VIOLATION" &&

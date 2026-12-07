@@ -1,4 +1,4 @@
-import type { OfflineNoteAuthoring, OfflineNoteChange } from "./collection-sync";
+import type { OfflineDeckChange, OfflineNoteAuthoring, OfflineNoteChange } from "./collection-sync";
 import type {
   AttemptGradingResult,
   BuiltInNoteTypeKind,
@@ -112,6 +112,15 @@ export type DomainCommand =
       readonly payload: {
         readonly id: string;
         readonly parentDeckId: string | null;
+      };
+    }
+  | {
+      /** Private offline sync only: one Deck hierarchy change with explicit preconditions. */
+      readonly type: "deck.offline_change";
+      readonly payload: {
+        readonly id: string;
+        readonly change: OfflineDeckChange;
+        readonly dependsOn: readonly string[];
       };
     }
   | {
@@ -529,6 +538,7 @@ export type DomainCommandErrorCode =
   | "STALE_BASE_REVISION"
   | "OFFLINE_NOTE_CONFLICT"
   | "OFFLINE_REVIEW_CONFLICT"
+  | "OFFLINE_DECK_CONFLICT"
   | "OFFLINE_DEPENDENCY_UNVERIFIED"
   | "IDEMPOTENCY_CONFLICT"
   | "ENTITY_NOT_FOUND"

@@ -12,12 +12,15 @@ import {
   isValidOfflineNoteAuthoring,
   isValidOfflineNoteChangePayload,
   MAX_PENDING_CHANGES,
+  OFFLINE_DECK_CHANGE_VERSION,
   OFFLINE_NOTE_AUTHOR_VERSION,
   OFFLINE_NOTE_CHANGE_VERSION,
   OFFLINE_NOTE_EDIT_HEADER,
   OFFLINE_RATING_VERSION,
   OFFLINE_REVIEW_UNDO_VERSION,
+  type OfflineDeckChange,
   type OfflineNoteChange,
+  type PendingDeckChange,
   type PendingNoteAuthoring,
   type PendingNoteChange,
 } from "@openstudy/domain";
@@ -28,6 +31,13 @@ import {
   planOfflineRating,
 } from "@openstudy/scheduler";
 import { createOperationId } from "../lib/operation-id";
+import {
+  deckCreationDependencies,
+  type OfflineDeckInput,
+  type OfflineDeckPlan,
+  planOfflineDeckChange,
+  resolvedDeckChange,
+} from "./deck-hierarchy";
 import {
   isStorageQuotaError,
   notifyDownloadedMediaChanged,
@@ -442,6 +452,58 @@ export async function saveOfflineNoteChange(
   return "saved";
 }
 
+function makePendingDeckChange(
+  { collectionId, revision: baseRevision, syncEpoch }: CollectionCursor,
+  id: string,
+  change: OfflineDeckChange,
+): PendingDeckChange | null {
+  const operationId = createOperationId();
+  if (!syncEpoch || !operationId) return null;
+  const edit: PendingDeckChange = {
+    version: OFFLINE_DECK_CHANGE_VERSION,
+    operationId,
+    collectionId,
+    baseRevision,
+    syncEpoch,
+    command: { type: "deck.offline_change", payload: { id, change, dependsOn: [] } },
+  };
+  return isSupportedPendingChange(edit) ? edit : null;
+}
+
+/** One IndexedDB commit saves the whole Deck change as both its upload and local overlay. */
+export async function saveOfflineDeckChange(
+  expected: OfflineReplicaCheckpoint,
+  input: OfflineDeckInput,
+): Promise<OfflineDeckPlan | "stale"> {
+  const saved = await accessReadyReplica("readwrite", (store, replica) => {
+    if (!matchesCheckpoint(replica, expected)) return "stale" as const;
+    const { snapshot, sync, writesAllowed } = replica;
+    if (!writesAllowed || sync.needsReseed || sync.pending.length >= MAX_PENDING_CHANGES)
+      return null;
+    const plan = planOfflineDeckChange(
+      displayOfflineSnapshot(replica),
+      projectableChanges(sync, true),
+      input,
+    );
+    if (plan.status !== "planned") return plan;
+    const edit = makePendingDeckChange(snapshot.cursor, plan.id, plan.change);
+    if (!edit) return null;
+    const entry: OfflinePendingChange = {
+      id: edit.operationId,
+      edit,
+      requires: [...plan.requires],
+      releasesDependents: true,
+      authoredAt: Date.now(),
+    };
+    store.put({ ...sync, pending: [...sync.pending, entry] } satisfies OfflineSyncLedger, syncKey);
+    return plan;
+  });
+  if (saved === "stale") return saved;
+  if (!saved) throw new Error("Offline Deck change was not saved.");
+  if (saved.status === "planned") notifyReplicaChanged();
+  return saved;
+}
+
 export async function saveOfflineRating(
   generation: string,
   input: OfflineRatingInput,
@@ -481,6 +543,7 @@ export async function saveOfflineRating(
       snapshot,
       localRating,
       context,
+      { decks: source.decks, targetDeckId: input.deckId },
     );
     if (requires.some((id) => !clean.has(id) || study.skipped.has(id))) return "stale";
     const operationId = createOperationId();
@@ -664,7 +727,14 @@ export async function saveOfflineNoteAuthoring(
       syncEpoch,
       command: { type: "note.offline_author", payload },
     };
-    const requires = base.map(({ id }) => id);
+    const placedIn = [...payload.cards, ...payload.transitions].map(({ deckId }) => deckId);
+    if (payload.intent.kind !== "convert") placedIn.push(payload.intent.deckId);
+    const requires = [
+      ...new Set([
+        ...base.map(({ id }) => id),
+        ...deckCreationDependencies(projectableChanges(sync, true), placedIn),
+      ]),
+    ];
     store.put(
       {
         ...sync,
@@ -864,10 +934,23 @@ export async function resolveOfflineChange(
       entry.problem?.kind !== "conflict" ||
       (entry.problem.revision ?? Infinity) > snapshot.cursor.revision ||
       !sameCursor(snapshot.cursor, expected.snapshot.cursor) ||
-      dependencies === null ||
-      entry.edit.version !== 2
+      dependencies === null
     )
       return false;
+    if (entry.edit.version === 7) {
+      if (choice.kind !== "apply") return false;
+      const { id, change } = entry.edit.command.payload;
+      const resolved = resolvedDeckChange(snapshot, id, change);
+      const edit = resolved && makePendingDeckChange(snapshot.cursor, id, resolved);
+      if (!edit) return false;
+      // The proposed result is unchanged, so the overlay and dependents keep using it.
+      const pending = sync.pending.map((item) =>
+        item.id === entry.id ? { ...entry, edit, problem: undefined } : item,
+      );
+      store.put({ ...sync, pending } satisfies OfflineSyncLedger, syncKey);
+      return true;
+    }
+    if (entry.edit.version !== 2) return false;
     const original = entry.original ?? entry.edit;
     const { id, change } = original.command.payload;
     const note = snapshot.notes.find((row) => row.id === id && row.trashedAt === null);

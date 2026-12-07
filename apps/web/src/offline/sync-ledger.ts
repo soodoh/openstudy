@@ -27,6 +27,7 @@ import {
   summarizeDailyUsageByCard,
 } from "@openstudy/scheduler";
 
+import { projectDeckChange } from "./deck-hierarchy";
 import {
   affectsLeechTag,
   captureUndoCard,
@@ -142,6 +143,14 @@ export function pendingChangeLabel(edit: SupportedPendingChange): string {
       return `Rate Card: ${RATING_LABELS[edit.command.payload.rating]}`;
     case 5:
       return "Undo Review";
+    case 7: {
+      const labels = {
+        create: "Create Deck",
+        rename: "Rename Deck",
+        move: "Move Deck",
+      } satisfies Record<typeof edit.command.payload.change.kind, string>;
+      return labels[edit.command.payload.change.kind];
+    }
     default: {
       const exhaustive: never = edit;
       return exhaustive;
@@ -247,6 +256,11 @@ export function revalidateReseed(
         message =
           "The Instance cannot verify whether this Review change ran or can be safely replayed. It remains on this device.";
       }
+    } else if (edit.version === 7) {
+      if (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch) {
+        message =
+          "The Instance cannot verify whether this Deck change ran or can be safely replayed. It remains on this device.";
+      }
     } else {
       const note = notes.get(edit.command.payload.id);
       const fieldName = editedField(edit);
@@ -303,6 +317,8 @@ export function projectableChanges(
       (edit.version === 3 ||
         edit.version === 4 ||
         edit.version === 5 ||
+        // A Deck change shows whole or not at all, so its subtree never partially moves.
+        edit.version === 7 ||
         (edit.version === 2 && edit.command.payload.change.kind === "trash")) &&
       !compatible
     )
@@ -485,6 +501,9 @@ export function projectPendingReplica(
         if (note) notes.set(id, projectPendingNote(note, [entry]));
         continue;
       }
+      case 7:
+        if (!projectDeckChange(decks, edit, entry.authoredAt ?? 0)) skipped.add(entry.id);
+        continue;
       case 3: {
         const { id } = edit.command.payload;
         const note = notes.get(id);

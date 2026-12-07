@@ -17,6 +17,9 @@ function canReplay(
   switch (edit.version) {
     case 1:
       return edit.baseRevision === revision;
+    case 7:
+      // The Instance checks the saved Deck values in the write transaction.
+      return edit.baseRevision <= revision;
     case 4:
     case 5:
       // The Instance verifies the Review or its inverse in the write transaction.

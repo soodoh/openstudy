@@ -1,3 +1,4 @@
+import { isValidOfflineDeckChangePayload } from "../collection-sync";
 import { normalizeDeckSegment } from "../hierarchy";
 import type { DeckOverrides } from "../models";
 import {
@@ -71,6 +72,7 @@ export const deckCommandValidators: CommandValidatorMap<
   | "deck.create"
   | "deck.rename"
   | "deck.move"
+  | "deck.offline_change"
   | "deck.update"
   | "deck.apply_preset_to_subdecks"
   | "deck.unbury"
@@ -119,6 +121,12 @@ export const deckCommandValidators: CommandValidatorMap<
     }
     if (payload.parentDeckId !== null && !isValidEntityId(payload.parentDeckId)) {
       issues.push({ path: "command.payload.parentDeckId", message: "Invalid parentDeckId." });
+    }
+  },
+
+  "deck.offline_change"(payload, issues) {
+    if (!isValidOfflineDeckChangePayload(payload)) {
+      issues.push({ path: "command.payload", message: "Invalid offline Deck change." });
     }
   },
 
