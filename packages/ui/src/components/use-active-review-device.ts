@@ -213,7 +213,7 @@ export function useActiveReviewDevice({
       readonly x: number;
       readonly y: number;
       readonly isSuppressedTarget: boolean;
-    }) => {
+    }): boolean => {
       const next = startReviewSwipe({
         pointerId: input.pointerId,
         x: input.x,
@@ -224,6 +224,7 @@ export function useActiveReviewDevice({
         isSuppressedTarget: input.isSuppressedTarget,
       });
       updateSwipeState(next);
+      return next.phase === "tracking";
     },
     [swipeInteractiveAllowed, isRevealed, ioPanZoomActive, updateSwipeState],
   );

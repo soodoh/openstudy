@@ -59,6 +59,10 @@ export interface CardStageIoInteractionEvent {
   readonly panning: boolean;
 }
 
+/**
+ * Coordinates are iframe-local at `start`; later phases add the pointer's screen-space movement
+ * so deltas stay correct while the host scrolls or translates the iframe mid-gesture.
+ */
 export interface CardStageSwipeGestureEvent {
   readonly phase: "start" | "move" | "end" | "cancel";
   readonly pointerId: number;
