@@ -73,6 +73,12 @@ export const PUBLIC_API_PROBLEMS = {
     description:
       "The Note edit would stop generating some of its Cards, which would move them to Trash as Orphaned Cards. Nothing was written. Change the edit so every existing Card is still generated.",
   },
+  media_referenced: {
+    status: 409,
+    title: "Media Asset referenced",
+    description:
+      "The Media Asset is still referenced by a Note (active or in the Trash) or a Note Type, so it was not deleted. Nothing was changed. Remove every reference (and purge trashed Notes that use it) before deleting it. The problem never names the referencing records.",
+  },
   precondition_failed: {
     status: 412,
     title: "Precondition failed",
