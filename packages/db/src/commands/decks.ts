@@ -310,14 +310,16 @@ export const deckCommandHandlers: CommandHandlerMap<
         "Cannot trash a Deck subtree containing the Default Deck.",
       );
     }
-    const subtreeIds = [...impact.subtreeDeckIds];
+    const movedDeckIds = [...impact.deckIds];
 
-    // Descendants already in Trash are re-stamped with the subtree.
-    connection.db
-      .update(decks)
-      .set({ trashedAt: now, updatedAt: now })
-      .where(and(eq(decks.collectionId, collectionId), inArray(decks.id, subtreeIds)))
-      .run();
+    // ADR-0005: descendants already in Trash keep their own Trash time and retention window.
+    if (movedDeckIds.length > 0) {
+      connection.db
+        .update(decks)
+        .set({ trashedAt: now, updatedAt: now })
+        .where(and(eq(decks.collectionId, collectionId), inArray(decks.id, movedDeckIds)))
+        .run();
+    }
 
     if (impact.cardIds.length > 0) {
       connection.db
@@ -335,12 +337,12 @@ export const deckCommandHandlers: CommandHandlerMap<
         .run();
     }
     ctx.recordReplicaChanges({
-      deckIds: subtreeIds,
+      deckIds: movedDeckIds,
       cardIds: impact.cardIds,
       noteIds: impact.noteIds,
     });
 
-    return subtreeIds;
+    return movedDeckIds;
   },
 
   "deck.restore"(ctx, payload) {

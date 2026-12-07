@@ -5,9 +5,10 @@ import { cards, decks, notes } from "./schema";
 
 /** What `deck.trash` would do to a Deck's subtree right now. */
 export interface DeckTrashImpact {
-  /** Every Deck in the subtree, root first, including descendants already in Trash. */
-  readonly subtreeDeckIds: readonly string[];
-  /** The subtree's active Decks: the ones that move to Trash. */
+  /**
+   * The subtree's active Decks, root first: the ones that move to Trash. Descendants already
+   * in Trash are left as they are, keeping their own Trash time (ADR-0005).
+   */
   readonly deckIds: readonly string[];
   /** Active Cards whose Home Deck is in the subtree. */
   readonly cardIds: readonly string[];
@@ -81,7 +82,6 @@ export function computeDeckTrashImpact(
           .map((note) => note.id);
 
   return {
-    subtreeDeckIds,
     deckIds: subtreeDeckIds.filter((id) => activeDeckIds.has(id)),
     cardIds: movedCards.map((card) => card.id),
     noteIds,

@@ -1,10 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { buildSearchableFieldMaps, sanitizeNoteFields } from "@openstudy/card-runtime";
-import {
-  findMissingNoteMediaAssetIds,
-  getNoteTypeById,
-  type OpenStudyDatabase,
-} from "@openstudy/db";
+import { buildSearchableFieldMaps } from "@openstudy/card-runtime";
+import { getNoteTypeById, type OpenStudyDatabase } from "@openstudy/db";
 import {
   canonicalizeTagKey,
   evaluateSearchExpr,
@@ -15,8 +11,19 @@ import {
   type SearchPredicate,
 } from "@openstudy/domain";
 import { createCollectionNote } from "../collection-service";
-import { readDeckProjection } from "./decks";
+import { DEFAULT_MAX_API_BODY_BYTES } from "../config";
+import { MISSING_DECK, readDeckProjection } from "./decks";
 import { idempotencyKeyParameter, idempotencyProblems, withIdempotencyKey } from "./idempotency";
+import {
+  MISSING_MEDIA,
+  missingMediaErrors,
+  NOTE_READ_ONLY_FIELDS,
+  readFieldValues,
+  readTags,
+  TAG_RULE,
+  UNKNOWN_FIELD,
+  unknownFieldErrors,
+} from "./note-input";
 import {
   documentJson,
   documentProblems,
@@ -33,6 +40,7 @@ import {
   PAGINATION_PARAMETERS,
   pageSchema,
   readListQuery,
+  rowKeysetPosition,
 } from "./pagination";
 import { notFoundProblem, type PublicApiValidationError, validationFailedProblem } from "./problem";
 import {
@@ -276,12 +284,8 @@ const NOTE_LIST_QUERY: ListQuerySpec<NoteListFilters> = {
     if (noteType === "") errors.push({ parameter: "noteType", detail: "Must be a Note Type ID." });
     else if (noteType !== undefined) filters.noteType = noteType;
     if (tag !== undefined) {
-      if (normalizeTag(tag) === null) {
-        errors.push({
-          parameter: "tag",
-          detail: "Must be a Tag name; levels are separated by `::` and contain no spaces.",
-        });
-      } else filters.tag = canonicalizeTagKey(tag);
+      if (normalizeTag(tag) === null) errors.push({ parameter: "tag", detail: TAG_RULE });
+      else filters.tag = canonicalizeTagKey(tag);
     }
     return filters;
   },
@@ -419,30 +423,21 @@ const listNotesOperation: PublicApiOperation = {
       ...documentProblems(
         validationFailedProblem([
           { parameter: "limit", detail: "Must be an integer from 1 to 100." },
-          {
-            parameter: "tag",
-            detail: "Must be a Tag name; levels are separated by `::` and contain no spaces.",
-          },
+          { parameter: "tag", detail: TAG_RULE },
         ]),
       ),
     },
   },
-  handle({ database, collectionId, request, config, now }) {
-    const query = readListQuery(
-      { request, collectionId, signingKey: config.secrets.getAppSigningKey() },
-      NOTE_LIST_QUERY,
-    );
+  handle(context) {
+    const { database, collectionId, now } = context;
+    const query = readListQuery(context, NOTE_LIST_QUERY);
     const { rows, tagsByNoteId } = listNoteRows(database, collectionId, query, now);
     const pageRows = rows.slice(0, query.limit);
     const projections = new Map(
       projectNotes(database, collectionId, pageRows, tagsByNoteId).map((note) => [note.id, note]),
     );
     return jsonResponse(
-      query.page(
-        rows,
-        (row) => ({ createdAt: row.created_at, id: row.id }),
-        (row) => projections.get(row.id) as NoteProjection,
-      ),
+      query.page(rows, rowKeysetPosition, (row) => projections.get(row.id) as NoteProjection),
     );
   },
 };
@@ -455,58 +450,29 @@ interface CreateNoteInput {
 }
 
 const CREATE_NOTE_FIELDS = ["noteTypeId", "homeDeckId", "fields", "tags"] as const;
-const NOTE_READ_ONLY_FIELDS = ["id", "cardIds", "createdAt", "updatedAt"] as const;
 const MISSING_NOTE_TYPE = "No Note Type with this ID exists in this Collection.";
 const UNSUPPORTED_NOTE_TYPE = "Notes of this Note Type cannot be created yet.";
-const MISSING_HOME_DECK = "No active Deck with this ID exists in this Collection.";
-const UNKNOWN_NOTE_FIELD = "Not a field of this Note Type.";
-const MISSING_MEDIA = "References a Media Asset that is not in this Collection.";
-const TAG_RULE = "Must be a Tag name; levels are separated by `::` and contain no spaces.";
 const NO_CARDS =
   "The fields must generate at least one Card: fill in the fields the Card Templates need, add a cloze deletion such as {{c1::answer}} to a Cloze Note, or give an Image Occlusion Note a valid payload with at least one shape.";
-
-function fieldPointer(name: string): string {
-  return `/fields${memberPointer(name)}`;
-}
 
 function requiredId(
   body: Readonly<Record<string, unknown>>,
   member: string,
+  detail: string,
   errors: PublicApiValidationError[],
 ): string {
   const value = body[member];
   if (typeof value === "string" && value.length > 0) return value;
-  errors.push({ pointer: memberPointer(member), detail: `${member} must be a non-empty string.` });
+  errors.push({ pointer: memberPointer(member), detail });
   return "";
 }
 
 function parseCreateNoteBody(body: Readonly<Record<string, unknown>>): CreateNoteInput {
   const errors = unacceptedMemberErrors(body, CREATE_NOTE_FIELDS, NOTE_READ_ONLY_FIELDS);
-  const noteTypeId = requiredId(body, "noteTypeId", errors);
-  const homeDeckId = requiredId(body, "homeDeckId", errors);
-
-  const fields: Record<string, string> = {};
-  const rawFields = body.fields;
-  if (typeof rawFields !== "object" || rawFields === null || Array.isArray(rawFields)) {
-    errors.push({ pointer: "/fields", detail: "fields must be an object of strings." });
-  } else {
-    for (const [name, value] of Object.entries(rawFields)) {
-      if (typeof value === "string") fields[name] = value;
-      else errors.push({ pointer: fieldPointer(name), detail: "Field values must be strings." });
-    }
-  }
-
-  const tags: string[] = [];
-  const rawTags = body.tags ?? [];
-  if (!Array.isArray(rawTags)) {
-    errors.push({ pointer: "/tags", detail: "tags must be an array of Tag names." });
-  } else {
-    rawTags.forEach((tag: unknown, index) => {
-      if (typeof tag === "string" && normalizeTag(tag) !== null) tags.push(tag);
-      else errors.push({ pointer: `/tags/${index}`, detail: TAG_RULE });
-    });
-  }
-
+  const noteTypeId = requiredId(body, "noteTypeId", "Must be a Note Type ID.", errors);
+  const homeDeckId = requiredId(body, "homeDeckId", "Must be a Deck ID.", errors);
+  const fields = readFieldValues(body.fields, errors) ?? {};
+  const tags = readTags(body.tags ?? [], errors) ?? [];
   if (errors.length > 0) throw validationFailedProblem(errors);
   return { noteTypeId, homeDeckId, fields, tags };
 }
@@ -522,7 +488,7 @@ function referenceErrors(
 ): PublicApiValidationError[] {
   const errors: PublicApiValidationError[] = [];
   if (!readDeckProjection(database, collectionId, input.homeDeckId)) {
-    errors.push({ pointer: memberPointer("homeDeckId"), detail: MISSING_HOME_DECK });
+    errors.push({ pointer: memberPointer("homeDeckId"), detail: MISSING_DECK });
   }
   const noteType = getNoteTypeById(database, collectionId, input.noteTypeId);
   if (!noteType) {
@@ -532,18 +498,11 @@ function referenceErrors(
   if (noteType.kind === "programmable") {
     errors.push({ pointer: memberPointer("noteTypeId"), detail: UNSUPPORTED_NOTE_TYPE });
   }
-  const fieldNames = new Set(noteType.fields.map((field) => field.name));
-  const sanitized = sanitizeNoteFields(noteType, input.fields);
-  for (const [name, value] of Object.entries(sanitized)) {
-    if (!fieldNames.has(name)) {
-      errors.push({ pointer: fieldPointer(name), detail: UNKNOWN_NOTE_FIELD });
-    } else if (
-      findMissingNoteMediaAssetIds(database, collectionId, noteType, { [name]: value }).length
-    ) {
-      errors.push({ pointer: fieldPointer(name), detail: MISSING_MEDIA });
-    }
-  }
-  return errors;
+  return [
+    ...errors,
+    ...unknownFieldErrors(noteType, Object.keys(input.fields)),
+    ...missingMediaErrors(database, collectionId, noteType, input.fields),
+  ];
 }
 
 /**
@@ -672,9 +631,9 @@ const createNoteOperation: PublicApiOperation = {
         example: NOTE_EXAMPLE,
       }),
       ...documentProblems(
-        payloadTooLargeProblem(2_097_152),
-        validationFailedProblem([{ pointer: "/homeDeckId", detail: MISSING_HOME_DECK }]),
-        validationFailedProblem([{ pointer: "/fields/Extra", detail: UNKNOWN_NOTE_FIELD }]),
+        payloadTooLargeProblem(DEFAULT_MAX_API_BODY_BYTES),
+        validationFailedProblem([{ pointer: "/homeDeckId", detail: MISSING_DECK }]),
+        validationFailedProblem([{ pointer: "/fields/Extra", detail: UNKNOWN_FIELD }]),
         validationFailedProblem([{ pointer: "/fields/Front", detail: MISSING_MEDIA }]),
         validationFailedProblem([{ pointer: "/fields", detail: NO_CARDS }]),
         ...idempotencyProblems(),
@@ -698,7 +657,7 @@ const createNoteOperation: PublicApiOperation = {
   },
 };
 
-const noteIdParameter = idPathParameter("id", "The Note ID.");
+export const noteIdParameter = idPathParameter("id", "The Note ID.");
 
 export const noteOperations: readonly PublicApiOperation[] = [
   listNotesOperation,

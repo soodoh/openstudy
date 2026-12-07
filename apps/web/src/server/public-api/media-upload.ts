@@ -5,6 +5,7 @@ import {
   normalizeMediaFilename,
   normalizeMediaMimeType,
 } from "@openstudy/domain";
+import { DEFAULT_API_MAX_UPLOAD_BYTES } from "../config";
 import { idempotencyKeyParameter, idempotencyProblems, withIdempotencyKey } from "./idempotency";
 import { MEDIA_ASSET_EXAMPLE, readMediaAssetProjection } from "./media";
 import { multipartBoundary, parseMultipartFormData } from "./multipart";
@@ -163,7 +164,7 @@ function recordedMediaAssetId(body: string): string {
 }
 
 function mediaLocation(id: string): string {
-  return `/api/v1/media/${id}`;
+  return `/api/v1/media/${encodeURIComponent(id)}`;
 }
 
 /** `components.schemas` for the upload; registered in `operations.ts`. */
@@ -221,7 +222,7 @@ export const mediaUploadOperations: readonly PublicApiOperation[] = [
           example: MEDIA_ASSET_EXAMPLE,
         }),
         ...documentProblems(
-          uploadTooLargeProblem(52_428_800),
+          uploadTooLargeProblem(DEFAULT_API_MAX_UPLOAD_BYTES),
           validationFailedProblem([{ pointer: FILE_POINTER, detail: UNSUPPORTED_MIME }]),
           validationFailedProblem([{ pointer: FILE_POINTER, detail: MULTIPLE_FILES }]),
           notMultipartProblem(),

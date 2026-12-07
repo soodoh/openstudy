@@ -1,11 +1,6 @@
-import { sanitizeNoteFields } from "@openstudy/card-runtime";
-import { findMissingNoteMediaAssetIds, getNoteTypeById } from "@openstudy/db";
-import {
-  type ApiScope,
-  type NoteType,
-  normalizeTag,
-  type OrphanConfirmationImpact,
-} from "@openstudy/domain";
+import { getNoteTypeById } from "@openstudy/db";
+import type { ApiScope, OrphanConfirmationImpact } from "@openstudy/domain";
+import { DEFAULT_MAX_API_BODY_BYTES } from "../config";
 import { executePublicApiCommand } from "./commands";
 import {
   conditionalWriteProblems,
@@ -22,11 +17,20 @@ import {
   confirmationProblems,
   runCascadeConfirmation,
 } from "./confirmation";
-import { NOTE_EXAMPLE, type NoteProjection, readNoteProjection } from "./notes";
+import {
+  MISSING_MEDIA,
+  missingMediaErrors,
+  NOTE_READ_ONLY_FIELDS,
+  readFieldValues,
+  readTags,
+  TAG_RULE,
+  UNKNOWN_FIELD,
+  unknownFieldErrors,
+} from "./note-input";
+import { NOTE_EXAMPLE, type NoteProjection, noteIdParameter, readNoteProjection } from "./notes";
 import {
   documentProblems,
   documentResource,
-  idPathParameter,
   type PublicApiSchemaGroup,
   schemaRef,
 } from "./openapi";
@@ -54,57 +58,27 @@ export interface NotePatch {
 }
 
 const NOTE_PATCH_FIELDS = ["fields", "tags"] as const;
-const NOTE_READ_ONLY_FIELDS = ["id", "noteTypeId", "cardIds", "createdAt", "updatedAt"] as const;
+/** A Note never changes Note Type, so `noteTypeId` is read-only too. */
+const NOTE_PATCH_READ_ONLY_FIELDS = [...NOTE_READ_ONLY_FIELDS, "noteTypeId"] as const;
 
-const TAG_RULE = "Must be a Tag name; levels are separated by `::` and contain no spaces.";
-const UNKNOWN_FIELD = "Not a field of this Note's Note Type.";
 const INVALID_FIELDS = "These field values are not valid for this Note's Note Type.";
-const MISSING_MEDIA = "References a Media Asset that is not in this Collection.";
 
-function fieldPointer(name: string): string {
-  return `${memberPointer("fields")}${memberPointer(name)}`;
-}
-
-function parseFieldsMember(value: unknown, errors: PublicApiValidationError[]) {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    errors.push({
-      pointer: memberPointer("fields"),
-      detail: "Must be an object of field values keyed by field name.",
-    });
-    return undefined;
-  }
-  const entries = Object.entries(value);
-  if (entries.length === 0) {
+/** A patch names the fields it changes, so an empty `fields` object is refused. */
+function readPatchedFields(value: unknown, errors: PublicApiValidationError[]) {
+  const fields = readFieldValues(value, errors);
+  if (fields && Object.keys(value as object).length === 0) {
     errors.push({ pointer: memberPointer("fields"), detail: "Name at least one field." });
     return undefined;
-  }
-  const fields: Record<string, string> = {};
-  for (const [name, fieldValue] of entries) {
-    if (typeof fieldValue === "string") fields[name] = fieldValue;
-    else errors.push({ pointer: fieldPointer(name), detail: "Must be a string." });
   }
   return fields;
 }
 
-function parseTagsMember(value: unknown, errors: PublicApiValidationError[]) {
-  if (!Array.isArray(value)) {
-    errors.push({ pointer: memberPointer("tags"), detail: "Must be an array of Tag names." });
-    return undefined;
-  }
-  value.forEach((tag, index) => {
-    if (typeof tag !== "string" || normalizeTag(tag) === null) {
-      errors.push({ pointer: `${memberPointer("tags")}/${index}`, detail: TAG_RULE });
-    }
-  });
-  return value as string[];
-}
-
 /** Validates a `PATCH /notes/{id}` body (`422` naming each invalid member). */
 export function parseNotePatch(body: Readonly<Record<string, unknown>>): NotePatch {
-  const errors = unacceptedMemberErrors(body, NOTE_PATCH_FIELDS, NOTE_READ_ONLY_FIELDS);
+  const errors = unacceptedMemberErrors(body, NOTE_PATCH_FIELDS, NOTE_PATCH_READ_ONLY_FIELDS);
   const patch: { fields?: Record<string, string>; tags?: string[] } = {};
-  if (Object.hasOwn(body, "fields")) patch.fields = parseFieldsMember(body.fields, errors);
-  if (Object.hasOwn(body, "tags")) patch.tags = parseTagsMember(body.tags, errors);
+  if (Object.hasOwn(body, "fields")) patch.fields = readPatchedFields(body.fields, errors);
+  if (Object.hasOwn(body, "tags")) patch.tags = readTags(body.tags, errors);
   if (errors.length === 0 && Object.keys(patch).length === 0) {
     errors.push({
       pointer: "",
@@ -133,33 +107,6 @@ export interface NotePatchOptions {
 }
 
 /**
- * A `/fields/<name>` error for each patched field that adds a reference to a Media Asset
- * not stored in the Collection (missing and other-Collection assets are identical).
- * References the Note already has are never rechecked, matching `note.update`.
- */
-function addedMissingMediaErrors(
-  context: PublicApiContext,
-  noteType: NoteType,
-  current: NoteProjection,
-  patched: Readonly<Record<string, string>>,
-): PublicApiValidationError[] {
-  const sanitized = sanitizeNoteFields(noteType, patched);
-  const previous = { noteType, fields: current.fields };
-  return Object.keys(patched)
-    .filter(
-      (name) =>
-        findMissingNoteMediaAssetIds(
-          context.database,
-          context.collectionId,
-          noteType,
-          { [name]: sanitized[name] ?? "" },
-          previous,
-        ).length > 0,
-    )
-    .map((name) => ({ pointer: fieldPointer(name), detail: MISSING_MEDIA }));
-}
-
-/**
  * Applies a parsed patch inside the conditional-write transaction with the web app's
  * `note.update` command, so field sanitizing, Tag normalization, and Card reconciliation
  * (ADR-0005) are shared. Named fields are merged over the current values; the Note Type
@@ -177,15 +124,17 @@ export function applyNotePatch(
   let fields: Record<string, string> | undefined;
   if (patch.fields !== undefined) {
     const noteType = getNoteTypeById(context.database, context.collectionId, current.noteTypeId);
-    const names = new Set(noteType?.fields.map((field) => field.name));
-    const unknown = Object.keys(patch.fields).filter((name) => !names.has(name));
-    if (unknown.length > 0) {
-      throw validationFailedProblem(
-        unknown.map((name) => ({ pointer: fieldPointer(name), detail: UNKNOWN_FIELD })),
-      );
-    }
+    const unknown = unknownFieldErrors(noteType ?? { fields: [] }, Object.keys(patch.fields));
+    if (unknown.length > 0) throw validationFailedProblem(unknown);
     if (noteType) {
-      const missingMedia = addedMissingMediaErrors(context, noteType, current, patch.fields);
+      // References the Note already has are never rechecked, matching `note.update`.
+      const missingMedia = missingMediaErrors(
+        context.database,
+        context.collectionId,
+        noteType,
+        patch.fields,
+        { noteType, fields: current.fields },
+      );
       if (missingMedia.length > 0) throw validationFailedProblem(missingMedia);
     }
     fields = { ...current.fields, ...patch.fields };
@@ -318,11 +267,7 @@ export const notePatchOperations: readonly PublicApiOperation[] = [
         "Checks run in this order: `If-Match` present (`428`), body (`413`, `422`), Note exists (`404`), ETag current (`412`), field names, added Media Asset references, and domain rules (`422`), then for an orphaning edit `cards:delete` (`403`) and the confirmation (`409`).",
       ].join("\n\n"),
       tags: ["Notes"],
-      parameters: [
-        idPathParameter("id", "The Note ID."),
-        ifMatchParameter,
-        confirmationHeaderParameter,
-      ],
+      parameters: [noteIdParameter, ifMatchParameter, confirmationHeaderParameter],
       requestBody: {
         required: true,
         content: {
@@ -351,7 +296,7 @@ export const notePatchOperations: readonly PublicApiOperation[] = [
             cards: ["5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f"],
           }),
           ...conditionalWriteProblems(),
-          payloadTooLargeProblem(2_097_152),
+          payloadTooLargeProblem(DEFAULT_MAX_API_BODY_BYTES),
           validationFailedProblem([
             { pointer: "/noteTypeId", detail: '"noteTypeId" is read-only.' },
           ]),

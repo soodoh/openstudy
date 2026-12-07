@@ -172,6 +172,34 @@ describe("DELETE /api/v1/decks/{id}: impact preview", () => {
       cards: [kept as string],
     });
   });
+
+  test("confirming leaves Decks already in Trash untouched, so the trash applies exactly the previewed impact", async () => {
+    const f = await fixture();
+    f.createDeck("deck-biology");
+    f.createDeck("deck-old", "deck-biology");
+    setSystemTime(new Date("2026-03-01T00:00:00.000Z"));
+    expect(f.harness.runtime.trashDeck(f.userId, { deckId: "deck-old" }).ok).toBe(true);
+    setSystemTime(new Date("2026-03-02T00:00:00.000Z"));
+    const token = f.secret();
+    const { body } = await preview(f, "deck-biology", token);
+    expect(body.impact.decks).toEqual(["deck-biology"]);
+
+    const response = await confirm(f, "deck-biology", token, {
+      ifMatch: body.etag,
+      confirmation: body.confirmationToken,
+    });
+
+    expect(response.status).toBe(204);
+    const trash = f.harness.runtime.getCollectionTrash(f.userId);
+    if (!trash.ok) throw new Error(trash.error);
+    const trashedAt = Object.fromEntries(
+      trash.data.items.flatMap((item) => (item.kind === "deck" ? [[item.id, item.trashedAt]] : [])),
+    );
+    expect(trashedAt).toEqual({
+      "deck-old": Date.parse("2026-03-01T00:00:00.000Z"),
+      "deck-biology": Date.parse("2026-03-02T00:00:00.000Z"),
+    });
+  });
 });
 
 describe("DELETE /api/v1/decks/{id}: impact-dependent scopes", () => {

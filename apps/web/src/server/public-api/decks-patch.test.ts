@@ -229,6 +229,34 @@ describe("PATCH /api/v1/decks/{id}", () => {
   });
 
   test.each([
+    ["an empty parentDeckId", { parentDeckId: "" }],
+    ["a non-string parentDeckId", { parentDeckId: 7 }],
+    ["an empty deckPresetId", { deckPresetId: "" }],
+    ["a non-string deckPresetId", { deckPresetId: 7 }],
+  ])("%s is the same 422 as on create, and nothing is written", async (_label, member) => {
+    const harness = await harnesses.start();
+    const alice = await harness.seedUser();
+    createDeck(harness, alice, { id: "deck-biology", name: "Biology" });
+    const { secret } = harness.mintToken(alice, ["decks:write"]);
+    const before = await readDeck(harness, secret, "deck-biology");
+
+    const patched = await patchDeck(harness, secret, "deck-biology", member, before.etag);
+    const created = await harness.request("/decks", {
+      method: "POST",
+      token: secret,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Cells", ...member }),
+    });
+
+    expect(patched.status).toBe(422);
+    expect(created.status).toBe(422);
+    const patchErrors = ((await patched.json()) as { errors: unknown[] }).errors;
+    expect(patchErrors).toHaveLength(1);
+    expect(patchErrors).toEqual(((await created.json()) as { errors: unknown[] }).errors);
+    expect(await readDeck(harness, secret, "deck-biology")).toEqual(before);
+  });
+
+  test.each([
     ["an empty object", "{}"],
     ["malformed JSON", "{"],
     ["a JSON array", "[]"],

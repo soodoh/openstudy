@@ -219,7 +219,12 @@ describe("POST /api/v1/decks", () => {
     }
     expect(JSON.parse(parents[0]?.body ?? "{}")).toMatchObject({
       code: "validation_failed",
-      errors: [{ pointer: "/parentDeckId" }],
+      errors: [
+        {
+          pointer: "/parentDeckId",
+          detail: "No active regular Deck with this ID exists in this Collection.",
+        },
+      ],
     });
     expect(JSON.parse(presets[0]?.body ?? "{}")).toMatchObject({
       code: "validation_failed",

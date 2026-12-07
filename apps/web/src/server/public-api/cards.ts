@@ -1,13 +1,14 @@
 import { parseClozeGenerationKey } from "@openstudy/card-runtime";
 import type { OpenStudyDatabase } from "@openstudy/db";
-import { executePublicApiCommand } from "./commands";
+import { DEFAULT_MAX_API_BODY_BYTES } from "../config";
+import { runPublicApiCommand } from "./commands";
 import {
   conditionalWriteProblems,
   ifMatchParameter,
   requireIfMatch,
   runConditionalWrite,
 } from "./conditional-write";
-import { readDeckProjection } from "./decks";
+import { MISSING_DECK, readDeckProjection } from "./decks";
 import {
   documentJson,
   documentProblems,
@@ -24,6 +25,7 @@ import {
   PAGINATION_PARAMETERS,
   pageSchema,
   readListQuery,
+  rowKeysetPosition,
 } from "./pagination";
 import { notFoundProblem, validationFailedProblem } from "./problem";
 import {
@@ -32,7 +34,7 @@ import {
   readJsonObjectBody,
   unacceptedMemberErrors,
 } from "./request-body";
-import { jsonResponse, resourceResponse } from "./responses";
+import { jsonResponse, noContentResponse, resourceResponse } from "./responses";
 
 /**
  * The documented public representation of an active Card. Its generating identity is
@@ -275,15 +277,10 @@ const listCardsOperation: PublicApiOperation = {
       ),
     },
   },
-  handle({ database, collectionId, request, config }) {
-    const query = readListQuery(
-      { request, collectionId, signingKey: config.secrets.getAppSigningKey() },
-      CARD_LIST_QUERY,
-    );
-    const rows = listCardRows(database, collectionId, query);
-    return jsonResponse(
-      query.page(rows, (row) => ({ createdAt: row.created_at, id: row.id }), toCardProjection),
-    );
+  handle(context) {
+    const query = readListQuery(context, CARD_LIST_QUERY);
+    const rows = listCardRows(context.database, context.collectionId, query);
+    return jsonResponse(query.page(rows, rowKeysetPosition, toCardProjection));
   },
 };
 
@@ -302,7 +299,6 @@ const CARD_READ_ONLY_FIELDS = [
 ] as const;
 
 const HOME_DECK_RULE = "Must be a Deck ID.";
-const MISSING_HOME_DECK = "No active regular Deck with this ID exists in this Collection.";
 
 /** Validates a Card patch body; returns the requested Home Deck ID or throws `422`. */
 function parseCardPatch(body: Readonly<Record<string, unknown>>): string {
@@ -324,14 +320,13 @@ function parseCardPatch(body: Readonly<Record<string, unknown>>): string {
  */
 function changeHomeDeck(context: PublicApiContext, cardId: string, homeDeckId: string): void {
   const missing = validationFailedProblem([
-    { pointer: memberPointer("homeDeckId"), detail: MISSING_HOME_DECK },
+    { pointer: memberPointer("homeDeckId"), detail: MISSING_DECK },
   ]);
   if (!readDeckProjection(context.database, context.collectionId, homeDeckId)) throw missing;
-  const result = executePublicApiCommand(context, {
+  runPublicApiCommand(context, {
     type: "card.bulk_change_home_deck",
     payload: { cardIds: [cardId], targetDeckId: homeDeckId },
   });
-  if (!result.ok) throw new Error(`Card Home Deck change failed with ${result.code}.`);
 }
 
 export const cardOperations: readonly PublicApiOperation[] = [
@@ -391,11 +386,9 @@ export const cardOperations: readonly PublicApiOperation[] = [
         ...documentProblems(
           notFoundProblem(),
           ...conditionalWriteProblems(),
-          payloadTooLargeProblem(2_097_152),
+          payloadTooLargeProblem(DEFAULT_MAX_API_BODY_BYTES),
           validationFailedProblem([{ pointer: "/noteId", detail: '"noteId" is read-only.' }]),
-          validationFailedProblem([
-            { pointer: memberPointer("homeDeckId"), detail: MISSING_HOME_DECK },
-          ]),
+          validationFailedProblem([{ pointer: memberPointer("homeDeckId"), detail: MISSING_DECK }]),
         ),
       },
     },
@@ -440,15 +433,9 @@ export const cardOperations: readonly PublicApiOperation[] = [
       runConditionalWrite(context.database, {
         ifMatch,
         read: () => readCardProjection(context.database, context.collectionId, cardId),
-        write: () => {
-          const result = executePublicApiCommand(context, {
-            type: "card.trash",
-            payload: { id: cardId },
-          });
-          if (!result.ok) throw new Error(`Card Trash failed with ${result.code}.`);
-        },
+        write: () => runPublicApiCommand(context, { type: "card.trash", payload: { id: cardId } }),
       });
-      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+      return noContentResponse();
     },
   },
 ];

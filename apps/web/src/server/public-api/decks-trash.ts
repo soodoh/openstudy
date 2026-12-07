@@ -1,16 +1,15 @@
 import { computeDeckTrashImpact } from "@openstudy/db";
 import type { ApiScope } from "@openstudy/domain";
-import { executePublicApiCommand } from "./commands";
 import { preconditionFailedProblem, preconditionRequiredProblem } from "./conditional-write";
 import {
   type ConfirmationImpact,
   cascadeIfMatchParameter,
   confirmationHeaderParameter,
   confirmationProblems,
-  runCascadeConfirmation,
+  runCascadeTrash,
 } from "./confirmation";
-import { readDeckProjection } from "./decks";
-import { documentProblems, idPathParameter } from "./openapi";
+import { deckIdParameter, readDeckProjection } from "./decks";
+import { documentProblems } from "./openapi";
 import type { PublicApiContext, PublicApiOperation } from "./operation";
 import { insufficientScopeProblem, notFoundProblem, PublicApiProblem } from "./problem";
 
@@ -48,18 +47,14 @@ export const deckTrashOperations: readonly PublicApiOperation[] = [
     openapi: {
       summary: "Move a Deck subtree to Trash",
       description: [
-        "Moves the Deck, its descendant Decks, and every active Card whose Home Deck is in that subtree to Trash together. A Note moves to Trash only when none of its Cards stays active in another Deck; a Note with a surviving sibling Card elsewhere stays active and is not in the impact. Nothing is partially trashed. It takes two requests:",
+        "Moves the Deck, its active descendant Decks, and every active Card whose Home Deck is in that subtree to Trash together (descendant Decks and Cards already in Trash stay as they are). A Note moves to Trash only when none of its Cards stays active in another Deck; a Note with a surviving sibling Card elsewhere stays active and is not in the impact. Nothing is partially trashed. It takes two requests:",
         "1. Without `OpenStudy-Confirmation`, the response is `409 confirmation_required`: `impact` lists the Deck, Card, and Note IDs that would move, with `etag` and a `confirmationToken` that expires at `expiresAt`. Nothing is written. An empty Deck has the same two steps; its impact lists only Decks.",
         "2. Repeat the request with `If-Match: <etag>` and `OpenStudy-Confirmation: <confirmationToken>` to move exactly that impact to Trash (`204`).",
         "Scopes depend on the impact: `decks:delete` always, plus `cards:delete` when Cards move and `notes:delete` when Notes move. They are checked before the preview is shown (`403`) and again on confirmation.",
         "The token is single use and works only for the same personal access token and Deck. If the Deck or its impact changed since the preview (for example, a Card was added to the subtree), confirmation is refused (`412` for a stale `If-Match`, otherwise `409 confirmation_invalid`) and nothing is written; request a fresh preview. The Collection's Default Deck, and any Deck whose subtree contains it, cannot be trashed (`409 default_deck_protected`). A Deck in Trash or a Filtered Deck ID is `404`, the same as a missing one.",
       ].join("\n\n"),
       tags: ["Decks"],
-      parameters: [
-        idPathParameter("id", "The Deck ID."),
-        cascadeIfMatchParameter,
-        confirmationHeaderParameter,
-      ],
+      parameters: [deckIdParameter, cascadeIfMatchParameter, confirmationHeaderParameter],
       responses: {
         204: { description: "The Deck subtree and the listed Cards and Notes are in Trash." },
         ...documentProblems(
@@ -78,21 +73,13 @@ export const deckTrashOperations: readonly PublicApiOperation[] = [
     },
     handle(context) {
       const deckId = context.params.id ?? "";
-      runCascadeConfirmation(context, {
+      return runCascadeTrash(context, {
         action: "trashDeck",
         read: () => readDeckProjection(context.database, context.collectionId, deckId),
         impact: (deck) => deckTrashImpact(context, deck.id),
         requiredScopes: deckTrashScopes,
-        write: (deck, { operationId }) => {
-          const result = executePublicApiCommand(
-            context,
-            { type: "deck.trash", payload: { id: deck.id } },
-            operationId,
-          );
-          if (!result.ok) throw new Error(`deck.trash failed with ${result.code}.`);
-        },
+        command: (deck) => ({ type: "deck.trash", payload: { id: deck.id } }),
       });
-      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
     },
   },
 ];

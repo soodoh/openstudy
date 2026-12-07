@@ -946,7 +946,7 @@ describe("the cascade confirmation contract", () => {
     etag: '"q1w2e3r4t5y6u7i8o9p0a1s2d3f4g5h6j7k8l9z0x1c"',
   };
 
-  test("DELETE /notes/{id} documents both delete scopes, the confirmation header, 204, and the 409 preview and token problems", async () => {
+  test("DELETE /notes/{id} documents notes:delete, the impact-dependent 403, the confirmation header, 204, and the 409 preview and token problems", async () => {
     const harness = await harnesses.start();
     const document = await servedDocument(harness);
     const trashNote = document.paths["/notes/{id}"]?.delete;
@@ -959,12 +959,15 @@ describe("the cascade confirmation contract", () => {
     );
 
     expect(trashNote?.operationId).toBe("trashNote");
-    expect(trashNote?.security).toEqual([
-      { personalAccessToken: ["notes:delete", "cards:delete"] },
-    ]);
+    expect(trashNote?.security).toEqual([{ personalAccessToken: ["notes:delete"] }]);
+    expect(trashNote?.description).toContain("`cards:delete` when active Cards move");
     expect(parameters["OpenStudy-Confirmation"]).toMatchObject({ in: "header", required: false });
     expect(parameters["If-Match"]).toMatchObject({ in: "header" });
     expect(response("204")?.content).toBeUndefined();
+    const forbidden = response("403")?.content?.["application/problem+json"]?.examples;
+    expect(Object.values(forbidden ?? {}).map((example) => example.value)).toContainEqual(
+      expect.objectContaining({ requiredScopes: ["notes:delete", "cards:delete"] }),
+    );
     expect(response("409")?.content?.["application/problem+json"]?.schema).toEqual({
       oneOf: [
         { $ref: "#/components/schemas/ConfirmationRequiredProblem" },

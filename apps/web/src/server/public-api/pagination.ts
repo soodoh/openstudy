@@ -59,11 +59,20 @@ export interface ListQuery<Filters> {
   ): Page<Item>;
 }
 
+/** The parts of the operation context a list query reads (a `PublicApiContext` fits). */
 export interface ListQueryContext {
   readonly request: Request;
   readonly collectionId: string;
-  /** The Instance app signing key (`config.secrets.getAppSigningKey()`). */
-  readonly signingKey: string;
+  /** Cursors are signed with the Instance app signing key. */
+  readonly config: { readonly secrets: { getAppSigningKey(): string } };
+}
+
+/** The list position of a row read with `created_at` and `id` columns, for `page`. */
+export function rowKeysetPosition(row: {
+  readonly created_at: number;
+  readonly id: string;
+}): KeysetPosition {
+  return { createdAt: row.created_at, id: row.id };
 }
 
 const CURSOR_VERSION = "v1";
@@ -164,7 +173,7 @@ export function readListQuery<Filters>(
   if (errors.length > 0) throw validationFailedProblem(errors);
 
   const binding: CursorBinding = {
-    signingKey: context.signingKey,
+    signingKey: context.config.secrets.getAppSigningKey(),
     resource: spec.resource,
     collectionId: context.collectionId,
     filters,

@@ -48,6 +48,11 @@ function responseRef(name: string): OpenApiReference {
   return { $ref: `#/components/responses/${name}` };
 }
 
+/** The description sentence for a resource `/api/v1` only reads, e.g. `"Note Type"`. */
+export function readOnlyResourceNote(resource: string): string {
+  return `${resource}s are read-only in \`/api/v1\`: \`POST\`, \`PATCH\`, \`PUT\`, and \`DELETE\` on ${resource} paths return \`405 method_not_allowed\` with \`Allow: GET\`. Manage ${resource}s in the OpenStudy app.`;
+}
+
 /** Documents a `{name}` path segment as an opaque OpenStudy ID. */
 export function idPathParameter(name: string, description: string): OpenApiParameter {
   return {

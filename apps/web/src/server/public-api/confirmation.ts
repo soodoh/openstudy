@@ -1,22 +1,13 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { canonicalStringify } from "@openstudy/db";
-import { type ApiScope, missingApiScopes } from "@openstudy/domain";
+import { type ApiScope, type DomainCommand, missingApiScopes } from "@openstudy/domain";
 import { readActivePersonalAccessTokenScopes } from "../personal-access-tokens";
-import {
-  ifMatchSatisfied,
-  preconditionFailedProblem,
-  requireIfMatch,
-  runConditionalWrite,
-} from "./conditional-write";
+import { runPublicApiCommand } from "./commands";
+import { readConditionalTarget, requireIfMatch, runConditionalWrite } from "./conditional-write";
 import type { OpenApiParameter } from "./openapi-types";
 import type { PublicApiContext } from "./operation";
-import {
-  insufficientScopeProblem,
-  notFoundProblem,
-  PublicApiProblem,
-  unauthorizedProblem,
-} from "./problem";
-import { computeStrongEtag } from "./responses";
+import { insufficientScopeProblem, PublicApiProblem, unauthorizedProblem } from "./problem";
+import { computeStrongEtag, noContentResponse } from "./responses";
 
 /**
  * Cascade confirmation for `/api/v1` changes that move related records to Trash (#116
@@ -251,20 +242,8 @@ function preview<Projection>(
   const ifMatch = context.request.headers.has("if-match") ? requireIfMatch(context.request) : null;
   const problem = context.database.sqlite
     .transaction((): PublicApiProblem => {
-      const current = spec.read();
-      if (current === null) throw notFoundProblem();
-      const etag = computeStrongEtag(current);
-      if (ifMatch && !ifMatchSatisfied(ifMatch, etag)) throw preconditionFailedProblem();
-      const impact = spec.impact(current);
-      context.requireScopes(spec.requiredScopes(impact));
-      const binding = confirmationBinding(
-        context,
-        spec as CascadeConfirmationSpec<unknown, unknown>,
-        etag,
-        impact,
-      );
-      const { token, expiresAt } = issueToken(context, binding);
-      return confirmationRequiredProblem({ impact, confirmationToken: token, expiresAt, etag });
+      const current = readConditionalTarget(spec.read, ifMatch);
+      return confirmationPreviewProblem(context, spec, current, spec.impact(current));
     })
     .deferred();
   throw problem;
@@ -311,6 +290,27 @@ export function runCascadeConfirmation<Projection, Result>(
       return result;
     },
   });
+}
+
+/**
+ * A cascading `DELETE` (Note trash, Deck subtree trash): `runCascadeConfirmation` whose
+ * confirmed write runs `command(current)` with the confirmation's `operationId`, then
+ * answers `204`. Every request-caused failure must already be ruled out by `read` and
+ * `impact`, so a refused command is a `500`.
+ */
+export function runCascadeTrash<Projection>(
+  context: PublicApiContext,
+  spec: Omit<CascadeConfirmationSpec<Projection, void>, "write"> & {
+    readonly command: (current: Projection) => DomainCommand;
+  },
+): Response {
+  const { command, ...confirmation } = spec;
+  runCascadeConfirmation(context, {
+    ...confirmation,
+    write: (current, { operationId }) =>
+      runPublicApiCommand(context, command(current), operationId),
+  });
+  return noContentResponse();
 }
 
 /** The confirmation header parameter for a cascading operation's OpenAPI doc. */

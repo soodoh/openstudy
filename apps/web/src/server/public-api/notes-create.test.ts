@@ -216,24 +216,36 @@ describe("POST /api/v1/notes", () => {
     expect(noteCount(harness, alice)).toBe(0);
   });
 
+  const TAG_RULE = "Must be a Tag name; levels are separated by `::` and contain no spaces.";
   test.each([
-    ["an unknown member", { deckId: "x" }, "/deckId"],
-    ["a read-only member", { id: "note-chosen" }, "/id"],
-    ["read-only cardIds", { cardIds: [] }, "/cardIds"],
-    ["an unknown field name", { fields: { Front: "Q", Back: "A", Extra: "?" } }, "/fields/Extra"],
-    ["a non-string field value", { fields: { Front: 1 } }, "/fields/Front"],
-    ["fields that are not an object", { fields: ["Q"] }, "/fields"],
-    ["a missing noteTypeId", { noteTypeId: undefined }, "/noteTypeId"],
-    ["a missing homeDeckId", { homeDeckId: undefined }, "/homeDeckId"],
-    ["tags that are not an array", { tags: "geo" }, "/tags"],
-    ["a non-string Tag", { tags: ["geo", 7] }, "/tags/1"],
-    ["an invalid Tag", { tags: ["geo", "two words"] }, "/tags/1"],
+    ["an unknown member", { deckId: "x" }, "/deckId", expect.any(String)],
+    ["a read-only member", { id: "note-chosen" }, "/id", expect.any(String)],
+    ["read-only cardIds", { cardIds: [] }, "/cardIds", expect.any(String)],
+    [
+      "an unknown field name",
+      { fields: { Front: "Q", Back: "A", Extra: "?" } },
+      "/fields/Extra",
+      "Not a field of this Note's Note Type.",
+    ],
+    ["a non-string field value", { fields: { Front: 1 } }, "/fields/Front", "Must be a string."],
+    [
+      "fields that are not an object",
+      { fields: ["Q"] },
+      "/fields",
+      "Must be an object of field values keyed by field name.",
+    ],
+    ["a missing noteTypeId", { noteTypeId: undefined }, "/noteTypeId", "Must be a Note Type ID."],
+    ["a missing homeDeckId", { homeDeckId: undefined }, "/homeDeckId", "Must be a Deck ID."],
+    ["tags that are not an array", { tags: "geo" }, "/tags", "Must be an array of Tag names."],
+    ["a non-string Tag", { tags: ["geo", 7] }, "/tags/1", TAG_RULE],
+    ["an invalid Tag", { tags: ["geo", "two words"] }, "/tags/1", TAG_RULE],
     [
       "input that generates no Cards",
       { fields: { Front: "<script>x</script>", Back: "A" } },
       "/fields",
+      expect.any(String),
     ],
-  ])("%s is a 422 that creates nothing", async (_label, overrides, pointer) => {
+  ])("%s is a 422 that creates nothing", async (_label, overrides, pointer, detail) => {
     const harness = await harnesses.start();
     const alice = await harness.seedUser();
     const { secret } = harness.mintToken(alice, ["notes:write"]);
@@ -247,9 +259,12 @@ describe("POST /api/v1/notes", () => {
 
     expect(response.status).toBe(422);
     expect(response.headers.get("content-type")).toBe("application/problem+json");
-    const problem = (await response.json()) as { code: string; errors: { pointer: string }[] };
+    const problem = (await response.json()) as {
+      code: string;
+      errors: { pointer: string; detail: string }[];
+    };
     expect(problem.code).toBe("validation_failed");
-    expect(problem.errors.map((error) => error.pointer)).toContain(pointer);
+    expect(problem.errors).toContainEqual({ pointer, detail });
     expect(noteCount(harness, alice)).toBe(0);
   });
 
@@ -326,7 +341,12 @@ describe("POST /api/v1/notes", () => {
     });
     expect(JSON.parse(decks[0]?.body ?? "{}")).toMatchObject({
       code: "validation_failed",
-      errors: [{ pointer: "/homeDeckId" }],
+      errors: [
+        {
+          pointer: "/homeDeckId",
+          detail: "No active regular Deck with this ID exists in this Collection.",
+        },
+      ],
     });
     for (const result of [...noteTypes, ...decks]) {
       expect(result.body).not.toContain("Chemistry");
