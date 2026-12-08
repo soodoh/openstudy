@@ -17,6 +17,8 @@ import {
   type PendingTrashChange,
 } from "@openstudy/domain";
 import { projectPendingReplica } from "../offline/pending-overlay";
+import { planNoteChange, planTrashChanges } from "../offline/pending-plans";
+import { stagePendingChanges } from "../offline/pending-queue";
 import { type OfflineSyncLedger, revalidateReseed } from "../offline/sync-ledger";
 import { buildOfflineTrash } from "../offline/trash-view";
 import { createCollectionDeck, createCollectionNote } from "./collection-service";
@@ -185,22 +187,28 @@ type TrashParityChange = PendingTrashChange | PendingNoteChange;
 /** A V6 Trash change, or moving a Note to Trash, which stays a V2 Note change on the wire. */
 type PendingTrash = OfflineTrashChange | { readonly kind: "v2_note_trash"; readonly id: string };
 
-function pendingTrash(cursor: CollectionCursor, change: PendingTrash): TrashParityChange {
-  if (change.kind !== "v2_note_trash") return offlineTrash(cursor, change);
-  const { collectionId, revision: baseRevision, syncEpoch } = cursor;
-  if (!syncEpoch) throw new Error("No sync epoch");
-  operation += 1;
-  return {
-    version: 2,
-    operationId: `note-trash-op-${operation}`,
-    collectionId,
-    baseRevision,
-    syncEpoch,
-    command: {
-      type: "note.offline_change",
-      payload: { id: change.id, change: { kind: "trash" }, dependsOn: [], resolution: false },
-    },
-  } satisfies PendingNoteChange;
+/** Saves each change on the device through its planner, as the Trash screen and Note editor do. */
+function planLocally(seeded: CollectionSnapshot, changes: readonly PendingTrash[], now: number) {
+  let sync: OfflineSyncLedger = { pending: [], verified: [] };
+  for (const change of changes) {
+    const planner =
+      change.kind === "v2_note_trash"
+        ? planNoteChange(change.id, { kind: "trash" })
+        : planTrashChanges([change]);
+    const view = {
+      generation: "generation",
+      replicaId: "replica",
+      grant: "grant",
+      writesAllowed: true,
+      snapshot: seeded,
+      sync,
+    };
+    const staged = stagePendingChanges(view, { generation: view.generation }, planner, now);
+    if (staged.status !== "saved" || !staged.ledger)
+      throw new Error(`Could not save ${change.kind} offline: ${staged.status}`);
+    sync = staged.ledger;
+  }
+  return sync;
 }
 
 function withDependsOn(edit: TrashParityChange, dependsOn: readonly string[]): TrashParityChange {
@@ -323,24 +331,18 @@ test.each(parityCases)(
     await arrange?.(env);
     const seeded = snapshot();
     const NOW = Math.max(...trashRows(seeded).decks.map(({ updatedAt }) => updatedAt)) + 60_000;
-    const pending = plan(env).map((change) => pendingTrash(seeded.cursor, change));
-    const ledger: OfflineSyncLedger = {
-      pending: pending.map((edit, index) => ({
-        id: edit.operationId,
-        edit,
-        requires: pending.slice(0, index).map(({ operationId }) => operationId),
-        releasesDependents: true,
-        authoredAt: NOW,
-      })),
-      verified: [],
-    };
+    const ledger = planLocally(seeded, plan(env), NOW);
+    // In every case each change reads the rows of the changes saved before it.
+    expect(ledger.pending.map(({ requires }) => requires)).toEqual(
+      ledger.pending.map((_entry, index) => ledger.pending.slice(0, index).map(({ id }) => id)),
+    );
     const local = projectPendingReplica(seeded, ledger);
     expect(local.skipped.size).toBe(0);
-    for (const [index, edit] of pending.entries()) {
-      const dependsOn = pending.slice(0, index).map(({ operationId }) => operationId);
+    for (const { edit, requires } of ledger.pending) {
+      // A new change's dependency keys are its prerequisites' operation IDs.
       const result = applyUserOfflineChange(
         collectionOf(db, "learner"),
-        withDependsOn(edit, dependsOn),
+        withDependsOn(edit as TrashParityChange, requires),
         NOW,
       );
       if (!result.ok) throw new Error(result.error);
