@@ -27,7 +27,7 @@ export const Route = createFileRoute("/api/collection/deck-presets/$presetId/res
           return jsonNoStore({ error: 'mode must be "memory_state" or "replay_history".' }, 400);
         }
 
-        const result = gate.runtime.previewDeckPresetReschedule(gate.session.user.id, {
+        const result = gate.collection.previewDeckPresetReschedule({
           presetId,
           mode: body.mode as RescheduleMode,
           ...(body.configOverride && typeof body.configOverride === "object"

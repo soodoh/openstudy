@@ -13,7 +13,7 @@ export const Route = createFileRoute("/api/admin/invitations")({
         if (!gate.ok) {
           return gate.response;
         }
-        const result = await gate.runtime.listInvitations(gate.session.user.id);
+        const result = await gate.admin.listInvitations();
         if (!result.ok) {
           return jsonNoStore({ error: result.error }, result.status);
         }

@@ -6,7 +6,6 @@ import {
   parseOptionalBaseRevision,
   requireAuthenticatedApiRequest,
 } from "../../../server/route-helpers";
-import { mediaViewerOf } from "../../../server/runtime-registry";
 
 export const Route = createFileRoute("/api/collection/note-types")({
   server: {
@@ -17,7 +16,7 @@ export const Route = createFileRoute("/api/collection/note-types")({
           return gate.response;
         }
 
-        const result = gate.runtime.getNoteTypesOverview(mediaViewerOf(gate.session));
+        const result = gate.collection.getNoteTypesOverview();
         if (!result.ok) {
           return jsonNoStore({ error: result.error }, result.status);
         }
@@ -63,7 +62,7 @@ export const Route = createFileRoute("/api/collection/note-types")({
           return jsonNoStore({ error: "cardTemplates must be an array." }, 400);
         }
 
-        const result = gate.runtime.createNoteType(gate.session.user.id, {
+        const result = gate.collection.createNoteType({
           id: typeof body.id === "string" ? body.id : undefined,
           name: body.name,
           kind: body.kind as NoteTypeKind,
@@ -78,8 +77,8 @@ export const Route = createFileRoute("/api/collection/note-types")({
           return commandErrorResponse(result);
         }
 
-        const noteTypesOverviewRes = gate.runtime.getNoteTypesOverview(mediaViewerOf(gate.session));
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const noteTypesOverviewRes = gate.collection.getNoteTypesOverview();
+        const overviewRes = gate.collection.getCollectionOverview();
 
         return jsonNoStore(
           {

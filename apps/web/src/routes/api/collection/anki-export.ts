@@ -34,7 +34,7 @@ export const Route = createFileRoute("/api/collection/anki-export")({
             return jsonNoStore({ error: "Select at least one active Deck to export." }, 400);
           scope = { format: "apkg", deckIds };
         } else return jsonNoStore({ error: "Choose a supported Anki export format." }, 400);
-        const result = gate.runtime.prepareAnkiExport(gate.session.user.id, {
+        const result = gate.collection.prepareAnkiExport({
           scope,
           includeMedia: body.includeMedia,
           ...(body.includeScheduling !== undefined && {

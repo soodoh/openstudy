@@ -9,6 +9,7 @@ import {
   type CollectionMutationResult,
   getGlobalInstanceRuntime,
   type InstanceRuntimeHandle,
+  type SessionUserHandle,
 } from "./runtime-registry";
 
 export const API_JSON_NO_STORE_HEADERS = {
@@ -109,30 +110,37 @@ export function commandErrorResponse(failure: CommandErrorPayload): Response {
 }
 
 export type AuthenticatedApiGateResult =
-  | {
+  | ({
       readonly ok: true;
       readonly session: ActiveSessionInfo;
+      /** Instance-wide methods only; User-scoped work goes through the bound handles. */
       readonly runtime: InstanceRuntimeHandle;
-    }
+    } & SessionUserHandle)
   | { readonly ok: false; readonly response: Response };
 
+/**
+ * Admits a browser API request and binds `collection`, `account`, and `admin` to its session
+ * User. Not ready answers 503 before the origin (403) or session (401) is checked: offline sync
+ * keeps Pending Changes queued on 503, but not on 403.
+ */
 export async function requireAuthenticatedApiRequest(
   request: Request,
   options?: { readonly verifyOrigin?: boolean },
 ): Promise<AuthenticatedApiGateResult> {
   const runtime = getGlobalInstanceRuntime();
-  // Not ready is retryable: offline sync keeps Pending Changes queued on 503, but not on 403.
-  if (!runtime.isAdmittingTraffic()) {
-    return { ok: false, response: jsonNoStore({ error: "Instance not ready" }, 503) };
+  const admission = await runtime.admit(request.headers, options);
+  switch (admission.status) {
+    case "not_ready":
+      return { ok: false, response: jsonNoStore({ error: "Instance not ready" }, 503) };
+    case "cross_origin":
+      return { ok: false, response: jsonNoStore({ error: "Cross-origin request rejected." }, 403) };
+    case "unauthenticated":
+      return { ok: false, response: jsonNoStore({ error: "unauthorized" }, 401) };
+    case "admitted": {
+      const { session, collection, account, admin } = admission;
+      return { ok: true, session, runtime, collection, account, admin };
+    }
   }
-  if (options?.verifyOrigin && !runtime.isTrustedRequestOrigin(request.headers)) {
-    return { ok: false, response: jsonNoStore({ error: "Cross-origin request rejected." }, 403) };
-  }
-  const session = await runtime.getActiveSession(request.headers);
-  if (!session) {
-    return { ok: false, response: jsonNoStore({ error: "unauthorized" }, 401) };
-  }
-  return { ok: true, session, runtime };
 }
 
 export type AdminApiGateResult = AuthenticatedApiGateResult;
@@ -228,7 +236,7 @@ export async function handleCreateInvitationApiRequest(request: Request): Promis
     return jsonNoStore({ error: "email is required." }, 400);
   }
 
-  const result = await gate.runtime.createInvitation(gate.session.user.id, {
+  const result = await gate.admin.createInvitation({
     email: body.email,
     expiresInHours: typeof body.expiresInHours === "number" ? body.expiresInHours : undefined,
   });
@@ -278,7 +286,7 @@ export async function requireBrowserSessionApiRequest(
 export async function handleListPersonalAccessTokensRequest(request: Request): Promise<Response> {
   const gate = await requireBrowserSessionApiRequest(request);
   if (!gate.ok) return gate.response;
-  const result = gate.runtime.listPersonalAccessTokens(gate.session.user.id);
+  const result = gate.account.listPersonalAccessTokens();
   if (!result.ok) return jsonNoStore({ error: result.error }, result.status);
   return jsonNoStore({ tokens: result.tokens }, 200);
 }
@@ -296,7 +304,7 @@ export async function handleCreatePersonalAccessTokenRequest(request: Request): 
     return jsonNoStore({ error: "Invalid JSON payload." }, 400);
   }
   const { label, scopes, expiresInDays } = body as Record<string, unknown>;
-  const result = gate.runtime.createPersonalAccessToken(gate.session.user.id, {
+  const result = gate.account.createPersonalAccessToken({
     label,
     scopes,
     expiresInDays,
@@ -311,7 +319,7 @@ export async function handleRevokePersonalAccessTokenRequest(
 ): Promise<Response> {
   const gate = await requireBrowserSessionApiRequest(request, { verifyOrigin: true });
   if (!gate.ok) return gate.response;
-  const result = gate.runtime.revokePersonalAccessToken(gate.session.user.id, tokenId);
+  const result = gate.account.revokePersonalAccessToken(tokenId);
   if (!result.ok) return jsonNoStore({ error: result.error }, result.status);
   return jsonNoStore({ token: result.token }, 200);
 }

@@ -32,7 +32,7 @@ export const Route = createFileRoute("/api/collection/deck-presets/$presetId/res
           return jsonNoStore({ error: 'mode must be "memory_state" or "replay_history".' }, 400);
         }
 
-        const result = gate.runtime.rescheduleDeckPresetCards(gate.session.user.id, {
+        const result = gate.collection.rescheduleDeckPresetCards({
           presetId,
           mode: body.mode as RescheduleMode,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
@@ -43,7 +43,7 @@ export const Route = createFileRoute("/api/collection/deck-presets/$presetId/res
           return commandErrorResponse(result);
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             presetId,

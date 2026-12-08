@@ -32,7 +32,7 @@ const worlds = createIsolationWorlds();
 afterEach(() => worlds.cleanup());
 
 function snapshotOf(world: IsolationWorld, userId: string): CollectionSnapshot {
-  const result = world.harness.runtime.getCollectionSnapshot(userId);
+  const result = world.harness.actAs(userId).collection.getCollectionSnapshot();
   if (!result.ok) throw new Error(result.error);
   return result.data;
 }
@@ -432,8 +432,7 @@ describe("offline sync", () => {
       const outcome = (await expectIndistinguishableFromMissing(
         world,
         (target) =>
-          world.harness.runtime.applyOfflineChange(
-            world.alice.userId,
+          world.alice.handle.collection.applyOfflineChange(
             pendingChange(ctx.aliceCursor, attack(target, ctx)),
           ),
         label,
@@ -451,8 +450,7 @@ describe("offline sync", () => {
     const cursor = bobCursor(world);
 
     await expectIndistinguishableFromMissing(world, (target) =>
-      world.harness.runtime.applyOfflineChange(
-        world.alice.userId,
+      world.alice.handle.collection.applyOfflineChange(
         pendingChange(
           { ...cursor, collectionId: target.collectionId },
           trash({ kind: "trash_card", id: target.cardId }),
@@ -466,8 +464,7 @@ describe("offline sync", () => {
     const cursor = bobCursor(world);
 
     const pull = (await expectIndistinguishableFromMissing(world, (target) =>
-      world.harness.runtime.getCollectionChanges(
-        world.alice.userId,
+      world.alice.handle.collection.getCollectionChanges(
         { ...cursor, collectionId: target.collectionId, revision: 0 },
         COLLECTION_PULL_VERSION,
       ),
@@ -475,7 +472,7 @@ describe("offline sync", () => {
     expect(pull.ok).toBe(false);
 
     const reseed = (await expectIndistinguishableFromMissing(world, (target) =>
-      world.harness.runtime.reseedCollection(world.alice.userId, {
+      world.alice.handle.collection.reseedCollection({
         collectionId: target.collectionId,
         syncEpoch: cursor.syncEpoch,
         pending: [],
@@ -494,7 +491,7 @@ describe("offline sync", () => {
         trash({ kind: "trash_deck", id: target.trashedDeckId }),
         target.operationId,
       );
-      const result = world.harness.runtime.reseedCollection(world.alice.userId, {
+      const result = world.alice.handle.collection.reseedCollection({
         collectionId: ctx.alice.collectionId,
         syncEpoch: ctx.aliceCursor.syncEpoch,
         pending: [change],
@@ -512,8 +509,7 @@ describe("offline sync", () => {
     const bytes = new TextEncoder().encode("offline upload");
 
     await expectIndistinguishableFromOwn(world, (taken) =>
-      world.harness.runtime.uploadOfflineMediaAsset(
-        world.alice.viewer,
+      world.alice.handle.collection.uploadOfflineMediaAsset(
         {
           version: OFFLINE_MEDIA_UPLOAD_VERSION,
           operationId: ctx.fresh("upload"),
@@ -543,8 +539,7 @@ describe("offline sync", () => {
     const bytes = new TextEncoder().encode("offline upload");
 
     const outcome = (await expectIndistinguishableFromMissing(world, (target) =>
-      world.harness.runtime.uploadOfflineMediaAsset(
-        world.alice.viewer,
+      world.alice.handle.collection.uploadOfflineMediaAsset(
         {
           version: OFFLINE_MEDIA_UPLOAD_VERSION,
           operationId: crypto.randomUUID(),
@@ -571,11 +566,10 @@ describe("offline sync", () => {
 
   test("deleting another User's Deck Preset offline only acknowledges it as already gone", async () => {
     const world = await worlds.start();
-    const bobBefore = collectionState(world, world.bob);
+    const bobBefore = collectionState(world.bob);
     const ctx = syncContext(world);
     const attempt = (target: CollectionIds) => {
-      const result = world.harness.runtime.applyOfflineChange(
-        world.alice.userId,
+      const result = world.alice.handle.collection.applyOfflineChange(
         pendingChange(
           syncContext(world).aliceCursor,
           settings({
@@ -596,7 +590,7 @@ describe("offline sync", () => {
 
     expect(foreign).toEqual(missing);
     expect(foreign).toEqual({ ok: true, entityIds: ["<presetId>"] });
-    expect(collectionState(world, world.bob)).toEqual(bobBefore);
+    expect(collectionState(world.bob)).toEqual(bobBefore);
     const alice = snapshotOf(world, world.alice.userId);
     expect(alice.deckPresets.map((preset) => preset.id)).not.toContain(world.bob.ids.presetId);
   });

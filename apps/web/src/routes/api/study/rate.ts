@@ -6,7 +6,6 @@ import {
   parseOptionalBaseRevision,
   requireAuthenticatedApiRequest,
 } from "../../../server/route-helpers";
-import { mediaViewerOf } from "../../../server/runtime-registry";
 
 function isValidRating(value: unknown): value is ReviewRating {
   return value === 1 || value === 2 || value === 3 || value === 4;
@@ -66,7 +65,7 @@ export const Route = createFileRoute("/api/study/rate")({
           return jsonNoStore({ error: "attemptId must be a string or null." }, 400);
         }
 
-        const result = await gate.runtime.rateStudyCard(mediaViewerOf(gate.session), {
+        const result = await gate.collection.rateStudyCard({
           deckId,
           filteredDeckId,
           cardId: body.cardId.trim(),

@@ -16,7 +16,7 @@ export const Route = createFileRoute("/api/collection/deck-presets")({
           return gate.response;
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         if (!overviewRes.ok) {
           return jsonNoStore({ error: overviewRes.error }, overviewRes.status);
         }
@@ -57,7 +57,7 @@ export const Route = createFileRoute("/api/collection/deck-presets")({
           return jsonNoStore({ error: "config is required." }, 400);
         }
 
-        const result = gate.runtime.createDeckPreset(gate.session.user.id, {
+        const result = gate.collection.createDeckPreset({
           id: typeof body.id === "string" ? body.id : undefined,
           name: body.name,
           config: body.config as DeckPresetConfig,
@@ -69,7 +69,7 @@ export const Route = createFileRoute("/api/collection/deck-presets")({
           return commandErrorResponse(result);
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             presetId: result.data.presetId,

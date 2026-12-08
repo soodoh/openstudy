@@ -27,13 +27,22 @@ import type {
   CollectionMutationResult,
   CollectionQueryResult,
   DeleteMediaAssetRequest,
-  MediaViewer,
   SignedMediaUrlsData,
   UploadMediaAssetData,
   UploadMediaAssetRequest,
 } from "./runtime-registry";
 
 const MAX_BATCH_SIGN_IDS = 200;
+
+/**
+ * The signed-in browser session a signed Media Asset capability is minted for. Signing out of
+ * that session, its expiry, or disabling the User ends the capability (ADR-0010). Internal: the
+ * session-bound handles pass their admitted `SessionActor`, so no route names a viewer.
+ */
+export interface MediaViewer {
+  readonly userId: string;
+  readonly sessionId: string;
+}
 
 export type UploadMediaAssetInput = UploadMediaAssetRequest & {
   readonly expected?: { readonly byteSize: number; readonly sha256: string };

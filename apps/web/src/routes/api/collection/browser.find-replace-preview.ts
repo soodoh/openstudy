@@ -43,7 +43,7 @@ export const Route = createFileRoute("/api/collection/browser/find-replace-previ
               ? body.fieldName
               : null;
 
-        const result = gate.runtime.previewBrowserFindReplace(gate.session.user.id, {
+        const result = gate.collection.previewBrowserFindReplace({
           noteIds,
           find,
           replace,

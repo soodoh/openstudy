@@ -21,11 +21,7 @@ export const Route = createFileRoute("/api/admin/users/$userId/status")({
           return jsonNoStore({ error: "disabled boolean is required." }, 400);
         }
 
-        const result = await gate.runtime.setUserDisabled(
-          gate.session.user.id,
-          params.userId,
-          body.disabled,
-        );
+        const result = await gate.admin.setUserDisabled(params.userId, body.disabled);
         if (!result.ok) {
           return jsonNoStore({ error: result.error }, result.status);
         }

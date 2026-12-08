@@ -25,7 +25,7 @@ interface Fixture {
 async function fixture(): Promise<Fixture> {
   const harness = await harnesses.start();
   const userId = await harness.seedUser();
-  const overview = harness.runtime.getCollectionOverview(userId);
+  const overview = harness.actAs(userId).collection.getCollectionOverview();
   if (!overview.ok) throw new Error(overview.error);
   const { defaultDeckId, noteTypes } = overview.data;
   const noteTypeId = (kind: BuiltInNoteTypeKind): string => {
@@ -39,7 +39,7 @@ async function fixture(): Promise<Fixture> {
     defaultDeckId,
     noteTypeId,
     async createNote(id, front = `Front of ${id}`) {
-      const result = await harness.runtime.createStandardNote(userId, {
+      const result = await harness.actAs(userId).collection.createStandardNote({
         id,
         noteTypeId: noteTypeId("basic_reversed"),
         deckId: defaultDeckId,
@@ -117,7 +117,7 @@ describe("DELETE /api/v1/notes/{id}: impact preview", () => {
 });
 
 function trashState({ harness, userId }: Fixture, noteId: string) {
-  const detail = harness.runtime.getNoteDetail(userId, noteId);
+  const detail = harness.actAs(userId).collection.getNoteDetail(noteId);
   if (!detail.ok) throw new Error(detail.error);
   return {
     noteTrashed: detail.data.note.trashedAt !== null,
@@ -170,7 +170,9 @@ describe("DELETE /api/v1/notes/{id}: scopes and lookup", () => {
     const f = await fixture();
     const [forward, reverse] = await f.createNote("note-japan");
     for (const cardId of [forward, reverse]) {
-      expect(f.harness.runtime.trashCard(f.userId, { cardId: cardId as string }).ok).toBe(true);
+      expect(f.harness.actAs(f.userId).collection.trashCard({ cardId: cardId as string }).ok).toBe(
+        true,
+      );
     }
     const token = f.secret(["notes:delete"]);
 
@@ -193,11 +195,13 @@ describe("DELETE /api/v1/notes/{id}: scopes and lookup", () => {
     const f = await fixture();
     await f.createNote("note-japan");
     await f.createNote("note-trashed");
-    expect(f.harness.runtime.trashNote(f.userId, { noteId: "note-trashed" }).ok).toBe(true);
+    expect(f.harness.actAs(f.userId).collection.trashNote({ noteId: "note-trashed" }).ok).toBe(
+      true,
+    );
     const bob = await f.harness.seedUser();
-    const bobOverview = f.harness.runtime.getCollectionOverview(bob);
+    const bobOverview = f.harness.actAs(bob).collection.getCollectionOverview();
     if (!bobOverview.ok) throw new Error(bobOverview.error);
-    const bobNote = await f.harness.runtime.createStandardNote(bob, {
+    const bobNote = await f.harness.actAs(bob).collection.createStandardNote({
       id: "note-bob",
       noteTypeId: bobOverview.data.noteTypes.find((type) => type.builtInKind === "basic")
         ?.id as string,
@@ -247,7 +251,9 @@ describe("DELETE /api/v1/notes/{id}: confirmation", () => {
   test("Cards already in Trash are not in the impact and keep their Trash reason", async () => {
     const f = await fixture();
     const [forward, reverse] = await f.createNote("note-japan");
-    expect(f.harness.runtime.trashCard(f.userId, { cardId: reverse as string }).ok).toBe(true);
+    expect(f.harness.actAs(f.userId).collection.trashCard({ cardId: reverse as string }).ok).toBe(
+      true,
+    );
     const token = f.secret();
     const { body } = await preview(f, "note-japan", token);
     expect(body.impact).toEqual({ decks: [], notes: ["note-japan"], cards: [forward as string] });
@@ -288,7 +294,7 @@ describe("DELETE /api/v1/notes/{id}: confirmation", () => {
     const token = f.secret();
     const { body } = await preview(f, "note-japan", token, { "if-match": stale });
     expect(body.code).toBe("confirmation_required");
-    const updated = f.harness.runtime.updateNote(f.userId, {
+    const updated = f.harness.actAs(f.userId).collection.updateNote({
       noteId: "note-japan",
       fields: { Front: "Changed", Back: "Back" },
     });
@@ -393,7 +399,9 @@ describe("DELETE /api/v1/notes/{id}: rejected tokens", () => {
     const token = f.secret();
 
     const { body: beforeCardTrash } = await preview(f, "note-japan", token);
-    expect(f.harness.runtime.trashCard(f.userId, { cardId: reverse as string }).ok).toBe(true);
+    expect(f.harness.actAs(f.userId).collection.trashCard({ cardId: reverse as string }).ok).toBe(
+      true,
+    );
     await expectInvalid(
       f,
       "note-japan",
@@ -404,7 +412,7 @@ describe("DELETE /api/v1/notes/{id}: rejected tokens", () => {
     );
 
     const { body: beforeEdit } = await preview(f, "note-japan", token);
-    const updated = f.harness.runtime.updateNote(f.userId, {
+    const updated = f.harness.actAs(f.userId).collection.updateNote({
       noteId: "note-japan",
       fields: { Front: "Changed", Back: "Back" },
     });
@@ -424,7 +432,7 @@ describe("DELETE /api/v1/notes/{id}: rejected tokens", () => {
     await f.createNote("note-japan");
     const minted = f.harness.mintToken(f.userId, TRASH_SCOPES);
     const { body } = await preview(f, "note-japan", minted.secret);
-    expect(f.harness.runtime.revokePersonalAccessToken(f.userId, minted.id).ok).toBe(true);
+    expect(f.harness.actAs(f.userId).account.revokePersonalAccessToken(minted.id).ok).toBe(true);
 
     const response = await confirm(f, "note-japan", minted.secret, {
       ifMatch: body.etag,
@@ -449,7 +457,9 @@ describe("DELETE /api/v1/notes/{id}: single use", () => {
 
     expect((await confirm(f, "note-japan", token, headers)).status).toBe(404);
 
-    expect(f.harness.runtime.restoreNote(f.userId, { noteId: "note-japan" }).ok).toBe(true);
+    expect(f.harness.actAs(f.userId).collection.restoreNote({ noteId: "note-japan" }).ok).toBe(
+      true,
+    );
     expect((await readNote(f, "note-japan")).etag).toBe(body.etag);
     const replay = await confirm(f, "note-japan", token, headers);
     expect(replay.status).toBe(409);

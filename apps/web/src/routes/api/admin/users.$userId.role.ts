@@ -21,11 +21,7 @@ export const Route = createFileRoute("/api/admin/users/$userId/role")({
           return jsonNoStore({ error: 'role must be "admin" or "user".' }, 400);
         }
 
-        const result = await gate.runtime.setUserRole(
-          gate.session.user.id,
-          params.userId,
-          body.role,
-        );
+        const result = await gate.admin.setUserRole(params.userId, body.role);
         if (!result.ok) {
           return jsonNoStore({ error: result.error }, result.status);
         }

@@ -41,7 +41,7 @@ export const Route = createFileRoute("/api/collection/trash/restore")({
           return jsonNoStore({ error: "targetDeckId must be a string." }, 400);
         }
 
-        const result = gate.runtime.restoreTrashItems(gate.session.user.id, {
+        const result = gate.collection.restoreTrashItems({
           deckIds,
           noteIds,
           cardIds,
@@ -54,8 +54,8 @@ export const Route = createFileRoute("/api/collection/trash/restore")({
           return commandErrorResponse(result);
         }
 
-        const trashRes = gate.runtime.getCollectionTrash(gate.session.user.id);
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const trashRes = gate.collection.getCollectionTrash();
+        const overviewRes = gate.collection.getCollectionOverview();
 
         return jsonNoStore(
           {

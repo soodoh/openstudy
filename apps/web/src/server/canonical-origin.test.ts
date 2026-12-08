@@ -262,8 +262,9 @@ describe("Origin and CSRF checks compare against the configured origin only", ()
       );
 
       expect(response.status).toBe(403);
-      const admin = await runtime.getActiveSession(new Headers({ cookie: adminCookie }));
-      expect(await runtime.listInvitations(admin?.user.id ?? "")).toMatchObject({
+      const admission = await runtime.admit(new Headers({ cookie: adminCookie }));
+      if (admission.status !== "admitted") throw new Error(admission.status);
+      expect(await admission.admin.listInvitations()).toMatchObject({
         ok: true,
         invitations: [],
       });

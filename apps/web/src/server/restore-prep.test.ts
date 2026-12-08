@@ -12,7 +12,7 @@ import type { AuthConfig } from "./config";
 import { handleSessionApiRequest, requireAuthenticatedApiRequest } from "./route-helpers";
 import { createInstanceRuntime } from "./runtime";
 import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "./runtime-registry";
-import { createTempDirTracker, createValidLocalEnv } from "./test-helpers";
+import { asUser, createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 
 const origin = "https://study.example.com";
 const tempDirs = createTempDirTracker("openstudy-restore-prep-test-");
@@ -291,9 +291,12 @@ describe("restore-prep", () => {
 
   test("a running Instance stops admitting traffic and sign-in once restore-prep holds its volume", async () => {
     const logged = spyOn(console, "error").mockImplementation(() => undefined);
-    const { env, dataDir, runtime, adminId } = await startWithAdmin();
+    const { env, dataDir, runtime, cookie } = await startWithAdmin();
     try {
-      expect(runtime.getCollectionOverview(adminId).ok).toBe(true);
+      const admission = await runtime.admit(new Headers({ cookie }));
+      if (admission.status !== "admitted") throw new Error(admission.status);
+      const { collection } = admission;
+      expect(collection.getCollectionOverview().ok).toBe(true);
       expect((await restorePrep(dataDir)).exitCode).toBe(0);
 
       const signInAttempt = await runtime.handleAuthRequest(
@@ -304,18 +307,22 @@ describe("restore-prep", () => {
         }),
       );
       expect(signInAttempt.status).toBe(503);
-      expect(runtime.getCollectionOverview(adminId)).toMatchObject({ ok: false, status: 503 });
+      // A handle admitted before the hold answers not ready (every method: session-user-handle.test.ts).
+      expect(collection.getCollectionOverview()).toMatchObject({ ok: false, status: 503 });
+      expect(await runtime.admit(new Headers({ cookie }))).toEqual({ status: "not_ready" });
       expect((await listDecks(runtime, "any-token")).status).toBe(503);
       expect(runtime.checkReadiness().ready).toBe(false);
 
       // Lifting the hold admits traffic again only after a restart.
       expect((await restorePrep(dataDir, "--complete")).exitCode).toBe(0);
-      expect(runtime.getCollectionOverview(adminId)).toMatchObject({ ok: false, status: 503 });
+      expect(collection.getCollectionOverview()).toMatchObject({ ok: false, status: 503 });
       expect(logged).toHaveBeenCalledTimes(1);
       expect(String(logged.mock.calls[0]?.[0])).toMatch(/restore hold.*restore-prep --complete/s);
 
       runtime.bootstrap(env);
-      expect(runtime.getCollectionOverview(adminId).ok).toBe(true);
+      // restore-prep ended every browser session, so the old cookie admits no one.
+      expect(await runtime.admit(new Headers({ cookie }))).toEqual({ status: "unauthenticated" });
+      expect(collection.getCollectionOverview().ok).toBe(true);
       await signIn(runtime, ADMIN_EMAIL, ADMIN_PASSWORD);
     } finally {
       logged.mockRestore();
@@ -502,7 +509,7 @@ describe("restore-prep", () => {
       options?: Parameters<typeof createInstanceRuntime>[0],
     ) {
       const started = await startWithAdmin(extraEnv, options);
-      const invited = await started.runtime.createInvitation(started.adminId, {
+      const invited = await asUser(started.runtime, started.adminId).admin.createInvitation({
         email: "learner@example.com",
       });
       if (!invited.ok) throw new Error(invited.error);
@@ -698,7 +705,7 @@ describe("restore-prep", () => {
   test("revokes every restored PAT: it gets 401 on /api/v1 and is listed as revoked", async () => {
     const { env, dataDir, adminId, runtime: preRestore } = await startWithAdmin();
     const minted = ["Sync script", "Backup job"].map((label) => {
-      const result = preRestore.createPersonalAccessToken(adminId, {
+      const result = asUser(preRestore, adminId).account.createPersonalAccessToken({
         label,
         scopes: ["decks:read"],
       });
@@ -721,14 +728,14 @@ describe("restore-prep", () => {
       for (const { secret } of minted) {
         expect((await listDecks(restored, secret)).status).toBe(401);
       }
-      const listed = restored.listPersonalAccessTokens(adminId);
+      const listed = asUser(restored, adminId).account.listPersonalAccessTokens();
       if (!listed.ok) throw new Error(listed.error);
       expect(listed.tokens.map(({ label, status }) => [label, status]).sort()).toEqual([
         ["Backup job", "revoked"],
         ["Sync script", "revoked"],
       ]);
       // A replacement PAT created after the restore works.
-      const replacement = restored.createPersonalAccessToken(adminId, {
+      const replacement = asUser(restored, adminId).account.createPersonalAccessToken({
         label: "Replacement",
         scopes: ["decks:read"],
       });
@@ -741,7 +748,7 @@ describe("restore-prep", () => {
   test("revokes outstanding invitations so a pre-restore link no longer accepts sign-up", async () => {
     const { env, dataDir, adminId, runtime: preRestore } = await startWithAdmin();
     const invite = async (email: string) => {
-      const created = await preRestore.createInvitation(adminId, { email });
+      const created = await asUser(preRestore, adminId).admin.createInvitation({ email });
       if (!created.ok) throw new Error(created.error);
       return created.token;
     };

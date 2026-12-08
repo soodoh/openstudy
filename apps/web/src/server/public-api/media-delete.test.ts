@@ -14,7 +14,7 @@ const PNG_BYTES = new Uint8Array([
 ]);
 
 async function uploadMedia(harness: PublicApiHarness, userId: string, id: string): Promise<void> {
-  const result = await harness.runtime.uploadMediaAsset(harness.seedSession(userId), {
+  const result = await harness.actAs(userId).collection.uploadMediaAsset({
     id,
     originalFilename: "diagram.png",
     mimeType: "image/png",
@@ -24,7 +24,7 @@ async function uploadMedia(harness: PublicApiHarness, userId: string, id: string
 }
 
 function basicNoteType(harness: PublicApiHarness, userId: string) {
-  const overview = harness.runtime.getNoteTypesOverview(harness.seedSession(userId));
+  const overview = harness.actAs(userId).collection.getNoteTypesOverview();
   if (!overview.ok) throw new Error(overview.error);
   const noteType = overview.data.noteTypes.find((candidate) => candidate.builtInKind === "basic");
   const deckId = overview.data.activeDecks[0]?.id;
@@ -39,7 +39,7 @@ async function createNoteReferencing(
   mediaAssetId: string,
 ): Promise<void> {
   const { noteType, deckId } = basicNoteType(harness, userId);
-  const created = await harness.runtime.createStandardNote(userId, {
+  const created = await harness.actAs(userId).collection.createStandardNote({
     id: noteId,
     noteTypeId: noteType.id,
     deckId,
@@ -61,7 +61,7 @@ const REFERENCES = [
     "a trashed Note",
     async (harness: PublicApiHarness, userId: string, id: string) => {
       await createNoteReferencing(harness, userId, "note-secret-trashed", id);
-      const trashed = harness.runtime.trashNote(userId, { noteId: "note-secret-trashed" });
+      const trashed = harness.actAs(userId).collection.trashNote({ noteId: "note-secret-trashed" });
       if (!trashed.ok) throw new Error(trashed.error);
     },
   ],
@@ -69,7 +69,7 @@ const REFERENCES = [
     "a Note Type's CSS",
     async (harness: PublicApiHarness, userId: string, id: string) => {
       const { noteType } = basicNoteType(harness, userId);
-      const updated = harness.runtime.updateNoteType(userId, {
+      const updated = harness.actAs(userId).collection.updateNoteType({
         noteTypeId: noteType.id,
         css: `.card { background: url("openstudy-media://${id}"); }`,
       });
@@ -106,7 +106,7 @@ describe("DELETE /api/v1/media/{id}", () => {
     expect(metadata.status).toBe(404);
     const content = await harness.request("/media/media-unused/content", { token: secret });
     expect(content.status).toBe(404);
-    const collectionId = harness.runtime.getUserCollection(alice)?.id ?? "";
+    const collectionId = harness.actAs(alice).collection.getUserCollection()?.id ?? "";
     expect(existsSync(join(harness.dataDir, "media", collectionId, "media-unused"))).toBe(false);
   });
 

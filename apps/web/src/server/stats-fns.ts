@@ -41,11 +41,10 @@ export const getCollectionStatsFn = createServerFn({ method: "GET" })
     };
   })
   .handler(async ({ data }): Promise<CollectionStatsPageData> => {
-    const runtime = getGlobalInstanceRuntime();
-    const session = await runtime.getActiveSession(getRequestHeaders());
-    if (!session) return { status: "unauthenticated" };
+    const admission = await getGlobalInstanceRuntime().admit(getRequestHeaders());
+    if (admission.status !== "admitted") return { status: "unauthenticated" };
 
-    const result = runtime.getCollectionStats(session.user.id, data);
+    const result = admission.collection.getCollectionStats(data);
     if (!result.ok) {
       if (result.status === 403) {
         setResponseStatus(403);

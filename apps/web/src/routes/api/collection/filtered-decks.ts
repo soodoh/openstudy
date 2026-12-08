@@ -42,7 +42,7 @@ export const Route = createFileRoute("/api/collection/filtered-decks")({
           return jsonNoStore({ error: "reschedule boolean is required." }, 400);
         }
 
-        const result = gate.runtime.createFilteredDeck(gate.session.user.id, {
+        const result = gate.collection.createFilteredDeck({
           id: typeof body.id === "string" ? body.id : undefined,
           name: body.name,
           filters: body.filters as FilteredDeckFilter[],
@@ -60,7 +60,7 @@ export const Route = createFileRoute("/api/collection/filtered-decks")({
           return commandErrorResponse(result);
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             filteredDeckId: result.data.filteredDeckId,

@@ -36,11 +36,14 @@ export const getServerAuthState = createServerFn({ method: "GET" }).handler(
   async (): Promise<ServerAuthState> => {
     const runtime = getGlobalInstanceRuntime();
     const headers = getRequestHeaders();
-    const [metadata, session] = await Promise.all([
-      Promise.resolve(runtime.getAuthMetadata()),
-      runtime.getActiveSession(headers),
-    ]);
-    const offlineGrantUpdate = runtime.getOfflineGrantCookieUpdate(headers, session?.user.id);
+    const metadata = runtime.getAuthMetadata();
+    const admission = await runtime.admit(headers);
+    const session = admission.status === "admitted" ? admission.session : null;
+    // Only a signed-in page load issues a grant; otherwise the request's own grant is refreshed or locked.
+    const offlineGrantUpdate =
+      admission.status === "admitted"
+        ? admission.account.getOfflineGrantCookieUpdate(headers)
+        : runtime.getOfflineGrantCookieUpdate(headers);
     if (offlineGrantUpdate) appendResponseHeader("set-cookie", offlineGrantUpdate);
     setResponseHeader("cache-control", "no-store");
     return { metadata, session };
@@ -50,18 +53,18 @@ export const getServerAuthState = createServerFn({ method: "GET" }).handler(
 export const getAdminPageData = createServerFn({ method: "GET" }).handler(
   async (): Promise<AdminPageData> => {
     const runtime = getGlobalInstanceRuntime();
-    const headers = getRequestHeaders();
-    const session = await runtime.getActiveSession(headers);
-    if (!session) {
+    const admission = await runtime.admit(getRequestHeaders());
+    if (admission.status !== "admitted") {
       return { status: "unauthenticated" };
     }
+    const { session, admin } = admission;
     if (session.user.role !== "admin") {
       setResponseStatus(403);
       return { status: "forbidden" };
     }
 
     const metadata = runtime.getAuthMetadata();
-    const usersResult = await runtime.listUsers(session.user.id);
+    const usersResult = await admin.listUsers();
     if (!usersResult.ok) {
       if (usersResult.status === 403) {
         setResponseStatus(403);
@@ -72,7 +75,7 @@ export const getAdminPageData = createServerFn({ method: "GET" }).handler(
 
     let invitations: readonly AdminInvitationSummary[] = [];
     if (metadata.mode === "local") {
-      const invitationsResult = await runtime.listInvitations(session.user.id);
+      const invitationsResult = await admin.listInvitations();
       if (invitationsResult.ok) {
         invitations = invitationsResult.invitations;
       }
@@ -108,11 +111,10 @@ export type PersonalAccessTokensPageData =
 
 export const getPersonalAccessTokensPageData = createServerFn({ method: "GET" }).handler(
   async (): Promise<PersonalAccessTokensPageData> => {
-    const runtime = getGlobalInstanceRuntime();
-    const session = await runtime.getActiveSession(getRequestHeaders());
-    if (!session) return { status: "unauthenticated" };
+    const admission = await getGlobalInstanceRuntime().admit(getRequestHeaders());
+    if (admission.status !== "admitted") return { status: "unauthenticated" };
     setResponseHeader("cache-control", "no-store");
-    const result = runtime.listPersonalAccessTokens(session.user.id);
+    const result = admission.account.listPersonalAccessTokens();
     if (!result.ok) throw new Error(result.error);
     return { status: "ok", tokens: result.tokens };
   },

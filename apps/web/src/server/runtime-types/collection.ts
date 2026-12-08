@@ -581,15 +581,6 @@ export type MediaUploadByteSource =
   | ReadableStream<Uint8Array>
   | AsyncIterable<Uint8Array>;
 
-/**
- * The signed-in browser session a signed Media Asset capability is minted for. Signing out of
- * that session, its expiry, or disabling the User ends the capability (ADR-0010).
- */
-export interface MediaViewer {
-  readonly userId: string;
-  readonly sessionId: string;
-}
-
 export interface UploadMediaAssetRequest {
   readonly id?: string;
   readonly originalFilename: string;

@@ -11,7 +11,7 @@ import {
 import { InstanceConfigError } from "./config";
 import { handleLivenessProbe, handleReadinessProbe } from "./health";
 import { createInstanceRuntime, type InstanceRuntime } from "./runtime";
-import { createTempDirTracker, createValidLocalEnv, writeSecretFile } from "./test-helpers";
+import { asUser, createTempDirTracker, createValidLocalEnv, writeSecretFile } from "./test-helpers";
 
 const tempDirs = createTempDirTracker("openstudy-runtime-test-");
 const runtimes: InstanceRuntime[] = [];
@@ -37,6 +37,21 @@ describe("InstanceRuntime & health probes", () => {
     expect(readyRes.status).toBe(503);
     expect(readyRes.headers.get("cache-control")).toBe("no-store");
     expect(await readyRes.json()).toEqual({ status: "unavailable" });
+  });
+
+  test("an unready runtime answers an offline change upload like every other mutation: retryable 503", () => {
+    const runtime = createInstanceRuntime();
+    runtimes.push(runtime);
+
+    const notReady = {
+      ok: false,
+      status: 503,
+      code: "INVARIANT_VIOLATION",
+      error: "Instance not ready",
+    } as const;
+    const { collection } = asUser(runtime, "user");
+    expect(collection.applyOfflineChange({})).toEqual(notReady);
+    expect(collection.renameDeck({ deckId: "deck", name: "x" })).toEqual(notReady);
   });
 
   test("bootstrapping against a fresh local data dir runs migrations before readiness turns 200", async () => {

@@ -43,7 +43,7 @@ export const Route = createFileRoute("/api/collection/preferences")({
               })
             : undefined;
 
-        const result = gate.runtime.updateCollectionPreferences(gate.session.user.id, {
+        const result = gate.collection.updateCollectionPreferences({
           ...(typeof body.timezone === "string" ? { timezone: body.timezone } : {}),
           ...(typeof body.dayRolloverHour === "number"
             ? { dayRolloverHour: body.dayRolloverHour }
@@ -69,7 +69,7 @@ export const Route = createFileRoute("/api/collection/preferences")({
           return commandErrorResponse(result);
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             collection: result.data.collection,

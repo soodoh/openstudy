@@ -33,9 +33,9 @@ export const Route = createFileRoute("/api/collection/trash/purge")({
         const operationId = typeof body.operationId === "string" ? body.operationId : undefined;
         const baseRevision = parseOptionalBaseRevision(body.baseRevision);
 
-        let result: ReturnType<typeof gate.runtime.purgeTrashItems>;
+        let result: ReturnType<typeof gate.collection.purgeTrashItems>;
         if (body.emptyAll === true) {
-          result = gate.runtime.emptyTrash(gate.session.user.id, {
+          result = gate.collection.emptyTrash({
             operationId,
             baseRevision,
           });
@@ -47,7 +47,7 @@ export const Route = createFileRoute("/api/collection/trash/purge")({
           const cardIds = parseStringArray(body.cardIds, "cardIds");
           if (cardIds instanceof Response) return cardIds;
 
-          result = gate.runtime.purgeTrashItems(gate.session.user.id, {
+          result = gate.collection.purgeTrashItems({
             deckIds,
             noteIds,
             cardIds,
@@ -60,8 +60,8 @@ export const Route = createFileRoute("/api/collection/trash/purge")({
           return commandErrorResponse(result);
         }
 
-        const trashRes = gate.runtime.getCollectionTrash(gate.session.user.id);
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const trashRes = gate.collection.getCollectionTrash();
+        const overviewRes = gate.collection.getCollectionOverview();
 
         return jsonNoStore(
           {

@@ -33,7 +33,7 @@ interface Fixture {
 async function fixture(): Promise<Fixture> {
   const harness = await harnesses.start();
   const userId = await harness.seedUser();
-  const overview = harness.runtime.getCollectionOverview(userId);
+  const overview = harness.actAs(userId).collection.getCollectionOverview();
   if (!overview.ok) throw new Error(overview.error);
   const { defaultDeckId, noteTypes } = overview.data;
   const noteTypeId = (kind: BuiltInNoteTypeKind): string => {
@@ -47,11 +47,11 @@ async function fixture(): Promise<Fixture> {
     userId,
     defaultDeckId,
     createDeck(id, parentDeckId = null) {
-      const result = harness.runtime.createDeck(userId, { id, name: id, parentDeckId });
+      const result = harness.actAs(userId).collection.createDeck({ id, name: id, parentDeckId });
       if (!result.ok) throw new Error(result.error);
     },
     async createNote(id, deckId, kind = "basic") {
-      const result = await harness.runtime.createStandardNote(userId, {
+      const result = await harness.actAs(userId).collection.createStandardNote({
         id,
         noteTypeId: noteTypeId(kind),
         deckId,
@@ -62,7 +62,7 @@ async function fixture(): Promise<Fixture> {
       return result.data.generatedCards.map((card) => card.id);
     },
     moveCard(cardId, deckId) {
-      const moved = harness.runtime.executeBrowserBulkAction(userId, {
+      const moved = harness.actAs(userId).collection.executeBrowserBulkAction({
         action: "change_home_deck",
         mode: "cards",
         ids: [cardId],
@@ -160,9 +160,11 @@ describe("DELETE /api/v1/decks/{id}: impact preview", () => {
     f.createDeck("deck-biology");
     f.createDeck("deck-old", "deck-biology");
     await f.createNote("note-old", "deck-old");
-    expect(f.harness.runtime.trashDeck(f.userId, { deckId: "deck-old" }).ok).toBe(true);
+    expect(f.harness.actAs(f.userId).collection.trashDeck({ deckId: "deck-old" }).ok).toBe(true);
     const [kept, trashed] = await f.createNote("note-pair", "deck-biology", "basic_reversed");
-    expect(f.harness.runtime.trashCard(f.userId, { cardId: trashed as string }).ok).toBe(true);
+    expect(f.harness.actAs(f.userId).collection.trashCard({ cardId: trashed as string }).ok).toBe(
+      true,
+    );
 
     const result = await preview(f, "deck-biology", f.secret());
 
@@ -178,7 +180,7 @@ describe("DELETE /api/v1/decks/{id}: impact preview", () => {
     f.createDeck("deck-biology");
     f.createDeck("deck-old", "deck-biology");
     setSystemTime(new Date("2026-03-01T00:00:00.000Z"));
-    expect(f.harness.runtime.trashDeck(f.userId, { deckId: "deck-old" }).ok).toBe(true);
+    expect(f.harness.actAs(f.userId).collection.trashDeck({ deckId: "deck-old" }).ok).toBe(true);
     setSystemTime(new Date("2026-03-02T00:00:00.000Z"));
     const token = f.secret();
     const { body } = await preview(f, "deck-biology", token);
@@ -190,7 +192,7 @@ describe("DELETE /api/v1/decks/{id}: impact preview", () => {
     });
 
     expect(response.status).toBe(204);
-    const trash = f.harness.runtime.getCollectionTrash(f.userId);
+    const trash = f.harness.actAs(f.userId).collection.getCollectionTrash();
     if (!trash.ok) throw new Error(trash.error);
     const trashedAt = Object.fromEntries(
       trash.data.items.flatMap((item) => (item.kind === "deck" ? [[item.id, item.trashedAt]] : [])),
@@ -367,7 +369,7 @@ describe("DELETE /api/v1/decks/{id}: confirmation", () => {
     const { f } = await subtreeFixture();
     const secret = f.secret();
     const { body } = await preview(f, "deck-biology", secret);
-    const renamed = f.harness.runtime.renameDeck(f.userId, {
+    const renamed = f.harness.actAs(f.userId).collection.renameDeck({
       deckId: "deck-biology",
       name: "Life",
     });
@@ -409,7 +411,7 @@ describe("DELETE /api/v1/decks/{id}: protected and missing Decks", () => {
     expect(direct.body.code).toBe("default_deck_protected");
     expect(direct.body).not.toHaveProperty("confirmationToken");
 
-    const moved = f.harness.runtime.moveDeck(f.userId, {
+    const moved = f.harness.actAs(f.userId).collection.moveDeck({
       deckId: f.defaultDeckId,
       parentDeckId: "deck-parent",
     });
@@ -424,8 +426,10 @@ describe("DELETE /api/v1/decks/{id}: protected and missing Decks", () => {
   test("a missing, trashed, Filtered, or other User's Deck is the shared 404, for preview and confirmation alike", async () => {
     const { f } = await subtreeFixture();
     f.createDeck("deck-trashed");
-    expect(f.harness.runtime.trashDeck(f.userId, { deckId: "deck-trashed" }).ok).toBe(true);
-    const filtered = f.harness.runtime.createFilteredDeck(f.userId, {
+    expect(f.harness.actAs(f.userId).collection.trashDeck({ deckId: "deck-trashed" }).ok).toBe(
+      true,
+    );
+    const filtered = f.harness.actAs(f.userId).collection.createFilteredDeck({
       id: "filtered-cram",
       name: "Cram",
       filters: [{ search: "deck:deck-biology", limit: 10, order: "order_added" }],
@@ -433,7 +437,9 @@ describe("DELETE /api/v1/decks/{id}: protected and missing Decks", () => {
     });
     expect(filtered.ok).toBe(true);
     const bob = await f.harness.seedUser();
-    expect(f.harness.runtime.createDeck(bob, { id: "deck-bob", name: "Bob" }).ok).toBe(true);
+    expect(f.harness.actAs(bob).collection.createDeck({ id: "deck-bob", name: "Bob" }).ok).toBe(
+      true,
+    );
     const secret = f.secret();
     const { body } = await preview(f, "deck-biology", secret);
     const notFound = await (

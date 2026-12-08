@@ -60,10 +60,10 @@ function trashWith(context: PublicApiContext, noteId: string, operationId?: stri
 async function setup() {
   const harness = await harnesses.start();
   const userId = await harness.seedUser();
-  const overview = harness.runtime.getCollectionOverview(userId);
+  const overview = harness.actAs(userId).collection.getCollectionOverview();
   if (!overview.ok) throw new Error(overview.error);
   const noteTypeId = overview.data.noteTypes.find((type) => type.builtInKind === "basic")?.id;
-  const created = await harness.runtime.createStandardNote(userId, {
+  const created = await harness.actAs(userId).collection.createStandardNote({
     id: "note-japan",
     noteTypeId: noteTypeId as string,
     deckId: overview.data.defaultDeckId,
@@ -98,7 +98,7 @@ async function setup() {
       }),
     );
   const isTrashed = () => {
-    const detail = harness.runtime.getNoteDetail(userId, "note-japan");
+    const detail = harness.actAs(userId).collection.getNoteDetail("note-japan");
     if (!detail.ok) throw new Error(detail.error);
     return detail.data.note.trashedAt !== null;
   };

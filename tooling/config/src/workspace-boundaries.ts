@@ -657,122 +657,72 @@ async function checkTextDestructiveContrast(
   }
 }
 
-/** Arguments that name the User a route or server function verified from the session. */
-const SESSION_USER_ARGUMENTS = new Set(["gate.session.user.id", "session.user.id"]);
-
-/** Arguments that name the Media viewer of the session a route or server function verified. */
-const SESSION_VIEWER_ARGUMENTS = new Set(["mediaViewerOf(gate.session)", "mediaViewerOf(session)"]);
-
 /**
- * Runtime handle methods whose first parameter identifies the acting User, mapped to the
- * arguments that name that User as verified from the session: a User ID (`userId`,
- * `adminUserId`) or a Media viewer (`viewer: MediaViewer`).
+ * The `src/server` modules a route can reach: the bridges routes may import, and every module
+ * those reach through their own imports, type-only ones included. `runtime.ts` and
+ * `session-user-handle.ts` stay outside, so `InstanceRuntime.actAs`, the one binder that skips
+ * session resolution, cannot be named from route code (Collection isolation). User-scoped work
+ * reaches routes only through the handles `InstanceRuntimeHandle.admit` binds to the session User.
  */
-async function readUserScopedRuntimeMethods(
-  pkgDir: string,
-): Promise<Map<string, ReadonlySet<string>>> {
-  const registry = Bun.file(join(pkgDir, "src/server/runtime-registry.ts"));
-  if (!(await registry.exists())) return new Map();
-  const source = stripComments(await registry.text());
-  const methods = new Map<string, ReadonlySet<string>>();
-  for (const [, method, parameter] of source.matchAll(
-    /^\s+(\w+)\(\s*(userId: string|adminUserId: string|viewer: MediaViewer)\b/gm,
-  )) {
-    if (!method || !parameter) continue;
-    methods.set(
-      method,
-      parameter.startsWith("viewer") ? SESSION_VIEWER_ARGUMENTS : SESSION_USER_ARGUMENTS,
-    );
-  }
-  return methods;
+const ROUTE_REACHABLE_SERVER_MODULES = new Set([
+  "src/server/runtime-registry",
+  "src/server/route-helpers",
+  "src/server/health",
+  "src/server/auth-fns",
+  "src/server/collection-fns",
+  "src/server/stats-fns",
+  "src/server/not-ready",
+  "src/server/public-api/problem",
+  "src/server/public-api/openapi-types",
+]);
+
+function isRouteReachableServerModule(module: string): boolean {
+  return (
+    ROUTE_REACHABLE_SERVER_MODULES.has(module) || module.startsWith("src/server/runtime-types/")
+  );
 }
 
-/**
- * `InstanceRuntimeHandle` methods that take no acting User, each with why. The same-User rule
- * above finds User-scoped methods only by their first parameter, so every other method must be
- * listed here or `checkWebApp` fails: a User-scoped method with a new parameter shape cannot
- * slip past the rule unnoticed.
- */
-const NON_USER_SCOPED_RUNTIME_METHODS: Readonly<Record<string, string>> = {
-  isAdmittingTraffic: "Instance readiness; no User",
-  getAuthMetadata: "Instance authentication settings; no User",
-  isTrustedRequestOrigin: "checks request headers; no User",
-  handleAuthRequest: "Better Auth resolves its own session from the request",
-  handlePublicApiRequest: "the /api/v1 pipeline authenticates its own Bearer PAT",
-  getActiveSession: "resolves the session from the request headers",
-  getOfflineGrantCookieUpdate:
-    "reads the request's own offline grant cookie; the optional User is the resolved session User",
-  previewInvitation: "an invitation token, before any User exists",
-  redeemInvitation: "an invitation token, before any User exists",
-  allowsOfflineNoteEdits: "Instance setting; no User",
-  serveSignedMediaRequest: "the signed URL is checked against the requesting session",
-};
-
-/**
- * The `InstanceRuntimeHandle` methods that are neither User-scoped nor listed in
- * `NON_USER_SCOPED_RUNTIME_METHODS`, or `null` when the registry no longer declares the
- * interface (so the coverage check fails closed instead of passing vacuously).
- */
-function findUnclassifiedRuntimeMethods(
-  registrySource: string,
-  userScopedMethods: ReadonlyMap<string, ReadonlySet<string>>,
-): string[] | null {
-  const body = stripComments(registrySource).match(
-    /\binterface InstanceRuntimeHandle\b[^{]*\{\n([\s\S]*?)\n\}/,
-  )?.[1];
-  if (body === undefined) return null;
-  const memberIndent = body.match(/^[ \t]+/)?.[0] ?? "";
-  const unclassified: string[] = [];
-  for (const line of body.split("\n")) {
-    if (!line.startsWith(memberIndent) || /^\s/.test(line.slice(memberIndent.length))) continue;
-    const member = line.slice(memberIndent.length).match(/^(?:readonly\s+)?(\w+)\??\s*[(:<]/)?.[1];
-    if (
-      member &&
-      !userScopedMethods.has(member) &&
-      !Object.hasOwn(NON_USER_SCOPED_RUNTIME_METHODS, member)
-    ) {
-      unclassified.push(member);
-    }
-  }
-  return unclassified;
-}
-
-/** The first call argument starting at `start`, up to its top-level `,` or closing `)`. */
-function readFirstArgument(source: string, start: number): string | null {
-  let depth = 0;
-  for (let index = start; index < source.length; index++) {
-    const char = source[index];
-    if (char === "(" || char === "{" || char === "[") depth++;
-    else if (char === ")" || char === "}" || char === "]") {
-      if (depth === 0) return char === ")" ? source.slice(start, index).trim() : null;
-      depth--;
-    } else if (char === "," && depth === 0) return source.slice(start, index).trim();
-  }
-  return null;
-}
-
-/**
- * Collection isolation: a route or server function passes the runtime only the User it
- * verified from the session, never an ID read from the request.
- */
-function findForeignUserRuntimeCalls(
-  source: string,
-  methods: ReadonlyMap<string, ReadonlySet<string>>,
-): string[] {
-  const calls: string[] = [];
+/** Every module specifier a source names, including type-only imports and re-exports. */
+function scanImportSpecifiers(source: string): string[] {
   const code = stripComments(source);
-  for (const match of code.matchAll(/\.(\w+)\(/g)) {
-    const [whole, method] = match;
-    const allowed = method ? methods.get(method) : undefined;
-    if (!allowed) continue;
-    const argument = readFirstArgument(code, match.index + whole.length);
-    // Fail closed: a call this scanner cannot read might name any User.
-    if (argument === null) calls.push(`${method}(<unreadable argument>`);
-    else if (argument !== "" && !allowed.has(argument.replace(/\s+/g, ""))) {
-      calls.push(`${method}(${argument}`);
+  const specifiers: string[] = [];
+  for (const [, specifier] of code.matchAll(
+    /(?:^|[;\s])(?:import|export)\b[^;"'`]*?\bfrom\s*["']([^"']+)["']/g,
+  )) {
+    if (specifier) specifiers.push(specifier);
+  }
+  for (const [, specifier] of code.matchAll(/\bimport\s*(?:\(\s*)?["']([^"']+)["']/g)) {
+    if (specifier) specifiers.push(specifier);
+  }
+  return specifiers;
+}
+
+/** Imports from route-reachable server modules that leave the route-reachable set. */
+async function findRouteReachableServerLeaks(
+  pkgDir: string,
+): Promise<{ readonly file: string; readonly specifier: string }[]> {
+  const leaks: { file: string; specifier: string }[] = [];
+  const pending = [...ROUTE_REACHABLE_SERVER_MODULES];
+  const seen = new Set(pending);
+  while (pending.length > 0) {
+    const module = pending.pop() as string;
+    const file = Bun.file(join(pkgDir, `${module}.ts`));
+    if (!(await file.exists())) continue;
+    for (const specifier of scanImportSpecifiers(await file.text())) {
+      if (!specifier.startsWith(".")) continue;
+      const target = relative(pkgDir, resolve(dirname(join(pkgDir, module)), specifier))
+        .replaceAll("\\", "/")
+        .replace(/\.tsx?$/, "");
+      if (!target.startsWith("src/server/")) continue;
+      if (!isRouteReachableServerModule(target)) {
+        leaks.push({ file: `${module}.ts`, specifier });
+      } else if (!seen.has(target)) {
+        seen.add(target);
+        pending.push(target);
+      }
     }
   }
-  return calls;
+  return leaks;
 }
 
 async function checkWebApp(
@@ -782,26 +732,12 @@ async function checkWebApp(
   violations: BoundaryViolation[],
 ): Promise<void> {
   const packageName = pkg.name ?? relative(repoRoot, pkgDir);
-  const userScopedMethods = await readUserScopedRuntimeMethods(pkgDir);
-  const registry = Bun.file(join(pkgDir, "src/server/runtime-registry.ts"));
-  if (await registry.exists()) {
-    const registryFile = relative(repoRoot, join(pkgDir, "src/server/runtime-registry.ts"));
-    const unclassified = findUnclassifiedRuntimeMethods(await registry.text(), userScopedMethods);
-    if (unclassified === null) {
-      violations.push({
-        packageName,
-        file: registryFile,
-        reason:
-          "Runtime registry no longer declares `interface InstanceRuntimeHandle`, so the Collection isolation check cannot classify its methods",
-      });
-    }
-    for (const method of unclassified ?? []) {
-      violations.push({
-        packageName,
-        file: registryFile,
-        reason: `Runtime handle method ${method} is neither User-scoped (first parameter \`userId: string\`, \`adminUserId: string\`, or \`viewer: MediaViewer\`) nor listed in NON_USER_SCOPED_RUNTIME_METHODS with a reason (Collection isolation)`,
-      });
-    }
+  for (const { file, specifier } of await findRouteReachableServerLeaks(pkgDir)) {
+    violations.push({
+      packageName,
+      file: relative(repoRoot, join(pkgDir, file)),
+      reason: `Route-reachable server module must not import "${specifier}", even for types: routes reach only the bridge modules, runtime-registry, runtime-types, not-ready, and public-api/problem, so they cannot name InstanceRuntime.actAs or bind a User without a session (Collection isolation; docs/web-runtime.md)`,
+    });
   }
 
   const statusServerFnsByTarget = new Map<string, Set<string>>();
@@ -809,13 +745,6 @@ async function checkWebApp(
   for await (const match of serverFnsGlob.scan({ cwd: pkgDir })) {
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
-    for (const call of findForeignUserRuntimeCalls(source, userScopedMethods)) {
-      violations.push({
-        packageName,
-        file: relative(repoRoot, fullPath),
-        reason: `Server function calls runtime ${call}...) with a User other than the signed-in session User (Collection isolation)`,
-      });
-    }
     const statusFns = findStatusSettingServerFns(source);
     if (statusFns.size > 0) {
       const withoutExt = match.replace(/\.ts$/, "");
@@ -832,13 +761,6 @@ async function checkWebApp(
     }
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
-    for (const call of findForeignUserRuntimeCalls(source, userScopedMethods)) {
-      violations.push({
-        packageName,
-        file: relative(repoRoot, fullPath),
-        reason: `Web route calls runtime ${call}...) with a User other than the signed-in session User (Collection isolation)`,
-      });
-    }
     const importedStatusFns: string[] = [];
     let importsHttpErrorStatusHelper = false;
 

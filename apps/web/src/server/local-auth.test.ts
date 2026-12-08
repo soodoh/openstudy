@@ -4,7 +4,7 @@ import { openDatabase, user as userTable } from "@openstudy/db";
 import { hashPassword } from "better-auth/crypto";
 import { SESSION_ABSOLUTE_EXPIRY_SECONDS } from "./auth";
 import { createInstanceRuntime, type InstanceRuntime } from "./runtime";
-import { createTempDirTracker, createValidLocalEnv } from "./test-helpers";
+import { asUser, createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 
 const tempDirs = createTempDirTracker("openstudy-local-auth-test-");
 const runtimes: InstanceRuntime[] = [];
@@ -103,7 +103,7 @@ describe("local invite-only auth, sessions & SMTP password reset", () => {
       password: "admin-super-secret-pass",
     });
 
-    const created = await runtime.createInvitation(adminId, {
+    const created = await asUser(runtime, adminId).admin.createInvitation({
       email: "Learner@Example.com",
       expiresInHours: 24,
     });
@@ -159,7 +159,7 @@ describe("local invite-only auth, sessions & SMTP password reset", () => {
     });
 
     // Expired invitation MUST fail
-    const expiredInvite = await runtime.createInvitation(adminId, {
+    const expiredInvite = await asUser(runtime, adminId).admin.createInvitation({
       email: "expired@example.com",
       expiresInHours: 1,
     });

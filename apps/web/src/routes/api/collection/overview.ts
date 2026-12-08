@@ -9,7 +9,7 @@ export const Route = createFileRoute("/api/collection/overview")({
         if (!gate.ok) {
           return gate.response;
         }
-        const result = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const result = gate.collection.getCollectionOverview();
         if (!result.ok) {
           return jsonNoStore({ error: result.error }, result.status);
         }

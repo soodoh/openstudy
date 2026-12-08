@@ -41,7 +41,7 @@ export const Route = createFileRoute("/api/collection/decks")({
           return jsonNoStore({ error: "parentDeckId must be a string or null." }, 400);
         }
 
-        const result = gate.runtime.createDeck(gate.session.user.id, {
+        const result = gate.collection.createDeck({
           id: typeof body.id === "string" ? body.id : undefined,
           name: body.name,
           parentDeckId:
@@ -57,7 +57,7 @@ export const Route = createFileRoute("/api/collection/decks")({
           return commandErrorResponse(result);
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             deckId: result.data.deckId,

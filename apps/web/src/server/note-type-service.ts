@@ -11,14 +11,13 @@ import {
 import { DOMAIN_COMMAND_SCHEMA_VERSION } from "@openstudy/domain";
 import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
 import type { InstanceConfig } from "./config";
-import { mediaSigning, signOwnedMediaAssets } from "./media-service";
+import { type MediaViewer, mediaSigning, signOwnedMediaAssets } from "./media-service";
 import { mapCommandFailure } from "./route-helpers";
 import type {
   CollectionMutationResult,
   CollectionQueryResult,
   CreateNoteTypeRequest,
   DeleteNoteTypeRequest,
-  MediaViewer,
   NoteTypesOverviewData,
   UpdateNoteTypeRequest,
 } from "./runtime-registry";
