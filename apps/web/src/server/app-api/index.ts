@@ -1,5 +1,8 @@
 import { COLLECTION_OPERATIONS } from "./collection";
+import { DECK_PRESET_OPERATIONS } from "./deck-presets";
 import { DECK_OPERATIONS } from "./decks";
+import { FILTERED_DECK_OPERATIONS } from "./filtered-decks";
+import { NOTE_OPERATIONS } from "./notes";
 import type { AppApiMethod, AppApiOperation } from "./operation";
 import { runAppApiOperation } from "./pipeline";
 
@@ -7,7 +10,13 @@ import { runAppApiOperation } from "./pipeline";
  * Every app API operation (`/api/**` outside `/api/v1` and `/api/auth`). Each route file under
  * `src/routes/api` binds exactly `appApiHandlers(<its route ID>)`; `pipeline.test.ts` checks it.
  */
-export const APP_API_OPERATIONS = [...COLLECTION_OPERATIONS, ...DECK_OPERATIONS] as const;
+export const APP_API_OPERATIONS = [
+  ...COLLECTION_OPERATIONS,
+  ...DECK_OPERATIONS,
+  ...DECK_PRESET_OPERATIONS,
+  ...FILTERED_DECK_OPERATIONS,
+  ...NOTE_OPERATIONS,
+] as const;
 
 export type AppApiPath = (typeof APP_API_OPERATIONS)[number]["path"];
 

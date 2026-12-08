@@ -52,11 +52,13 @@ export interface AppApiRequest {
    * The JSON body, or a thrown 400 "Invalid JSON payload.". Without `object` the parsed value is
    * not checked (a `null` body fails on first member access, as a thrown handler does);
    * `object` also refuses arrays and primitives with the same message. `whenDeclared` returns
-   * `{}` unless the content type includes application/json.
+   * `{}` unless the content type includes application/json; `optional` returns `{}` for a blank
+   * body.
    */
   json(options?: {
     readonly object?: boolean;
     readonly whenDeclared?: boolean;
+    readonly optional?: boolean;
   }): Promise<Record<string, unknown>>;
   /** The JSON body as any value (an offline Pending Change), or a thrown 400. */
   jsonValue(): Promise<unknown>;
@@ -89,6 +91,14 @@ export function createAppApiRequest(
         !request.headers.get("content-type")?.includes("application/json")
       ) {
         return {};
+      }
+      if (options?.optional) {
+        try {
+          const text = await request.text();
+          return text.trim().length > 0 ? (JSON.parse(text) as Record<string, unknown>) : {};
+        } catch {
+          return reject(400, INVALID_JSON);
+        }
       }
       const body = await jsonValue();
       if (options?.object && (typeof body !== "object" || body === null || Array.isArray(body))) {
@@ -166,8 +176,11 @@ export interface AppApiOperation<P extends string = string> {
   serve(caller: AppApiCaller<AppApiGate>, request: AppApiRequest): Promise<Response>;
 }
 
-/** A view a mutation re-reads after it succeeded, returned under its own key. */
-export type AppApiView = "overview" | "trash" | { readonly noteDetail: string };
+/**
+ * A view a mutation re-reads after it succeeded, under its own key: `overview`,
+ * `noteTypesOverview` ("noteTypes"), `trash`, or `noteDetail`.
+ */
+export type AppApiView = "overview" | "noteTypes" | "trash" | { readonly noteDetail: string };
 
 type SessionGate = "session" | "admin";
 
@@ -258,6 +271,9 @@ function readViews(
     if (view === "overview") {
       const overview = caller.collection.getCollectionOverview();
       if (overview.ok) out.overview = overview.data;
+    } else if (view === "noteTypes") {
+      const noteTypes = caller.collection.getNoteTypesOverview();
+      if (noteTypes.ok) out.noteTypesOverview = noteTypes.data;
     } else if (view === "trash") {
       const trash = caller.collection.getCollectionTrash();
       if (trash.ok) out.trash = trash.data;
