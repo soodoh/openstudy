@@ -11,14 +11,7 @@ import {
   RATING_LABELS,
   type SchedulingState,
 } from "@openstudy/domain";
-import {
-  buildScheduleContextForCard,
-  buryCard,
-  scheduledReviewRecord,
-  scheduleFilteredDeckReview,
-  scheduleReview,
-  suspendCard,
-} from "@openstudy/scheduler";
+import { buryCard, suspendCard } from "@openstudy/scheduler";
 import type { CollectionContext } from "../collection-context";
 import { mapCommandFailure } from "../route-helpers";
 import type {
@@ -92,143 +85,35 @@ export async function rateStudyCard(
   input: RateStudyCardRequest,
   mediaSigning?: StudyMediaSigningContext,
 ): Promise<CollectionMutationResult<RateStudyCardData>> {
-  const now = input.now ?? Date.now();
-  const snapshot = loadCollectionStudySnapshot(ctx.database, ctx.collectionId, now);
-  if (!snapshot) {
-    return {
-      ok: false,
-      status: 404,
-      code: "COLLECTION_NOT_FOUND",
-      error: "Collection not found.",
-    };
-  }
-
-  const detail = loadCardStudyDetail(ctx.database, ctx.collectionId, input.cardId);
-  if (!detail) {
-    return {
-      ok: false,
-      status: 404,
-      code: "ENTITY_NOT_FOUND",
-      error: `Card "${input.cardId}" not found.`,
-    };
-  }
-
-  if (detail.card.trashedAt !== null) {
-    return {
-      ok: false,
-      status: 409,
-      code: "INVARIANT_VIOLATION",
-      error: "Cannot rate a trashed Card.",
-      currentRevision: snapshot.collection.revision,
-    };
-  }
-
-  if (detail.card.scheduling.suspended) {
-    return {
-      ok: false,
-      status: 409,
-      code: "INVARIANT_VIOLATION",
-      error: "Cannot rate a suspended Card.",
-      currentRevision: snapshot.collection.revision,
-    };
-  }
-
-  if (
-    detail.card.scheduling.buriedUntilDay !== null &&
-    snapshot.studyDay <= detail.card.scheduling.buriedUntilDay
-  ) {
-    return {
-      ok: false,
-      status: 409,
-      code: "INVARIANT_VIOLATION",
-      error: "Cannot rate a buried Card.",
-      currentRevision: snapshot.collection.revision,
-    };
-  }
-
-  const activeFilteredDeck = input.filteredDeckId
-    ? (snapshot.filteredDecks.find((fd) => fd.id === input.filteredDeckId) ?? null)
-    : null;
-
-  if (input.filteredDeckId) {
-    if (!activeFilteredDeck) {
-      return {
-        ok: false,
-        status: 404,
-        code: "ENTITY_NOT_FOUND",
-        error: `Filtered Deck "${input.filteredDeckId}" not found.`,
-        currentRevision: snapshot.collection.revision,
-      };
-    }
-    if (detail.card.scheduling.filteredDeckId !== activeFilteredDeck.id) {
-      return {
-        ok: false,
-        status: 409,
-        code: "INVARIANT_VIOLATION",
-        error: "Card is not currently in this Filtered Deck.",
-        currentRevision: snapshot.collection.revision,
-      };
-    }
-  } else if (detail.card.scheduling.filteredDeckId !== null) {
-    return {
-      ok: false,
-      status: 409,
-      code: "INVARIANT_VIOLATION",
-      error: "Cannot rate a Card currently in a Filtered Deck.",
-      currentRevision: snapshot.collection.revision,
-    };
-  }
-
-  const scheduleCtx = buildScheduleContextForCard(snapshot, detail.card, now);
-  const scheduled = activeFilteredDeck
-    ? scheduleFilteredDeckReview({
-        filteredDeck: activeFilteredDeck,
-        card: detail.card,
-        rating: input.rating,
-        durationMs: input.durationMs,
-        context: scheduleCtx,
-        siblings: detail.siblings,
-        noteTags: detail.note.tags,
-      })
-    : scheduleReview({
-        card: detail.card,
-        rating: input.rating,
-        durationMs: input.durationMs,
-        context: scheduleCtx,
-        siblings: detail.siblings,
-        noteTags: detail.note.tags,
-      });
-
-  const reviewId = randomUUID();
-  const baseRevision =
-    input.baseRevision !== undefined ? input.baseRevision : snapshot.collection.revision;
-
+  const now = input.now ?? ctx.now;
   const cmdRes = ctx.run(
     {
-      type: "review.record",
-      payload: scheduledReviewRecord(scheduled, {
-        id: reviewId,
-        cardId: detail.card.id,
+      type: "review.rate",
+      payload: {
+        cardId: input.cardId,
+        rating: input.rating,
+        durationMs: input.durationMs,
         attemptId: input.attemptId ?? null,
-        expectedFilteredDeckId: input.filteredDeckId ?? null,
-      }),
+        filteredDeckId: input.filteredDeckId ?? null,
+      },
     },
-    { operationId: input.operationId, baseRevision: baseRevision, now: now },
+    { operationId: input.operationId, baseRevision: input.baseRevision ?? null, now },
   );
-
   if (!cmdRes.ok) {
-    return mapCommandFailure(cmdRes);
+    const failure = mapCommandFailure(cmdRes);
+    // The Card's current state refuses the rating: a conflict with that state, not bad input.
+    return cmdRes.code === "INVARIANT_VIOLATION" ? { ...failure, status: 409 } : failure;
   }
+  const rated = cmdRes.receipt.reviewRating;
+  if (!rated) throw new Error("A review.rate receipt has no reviewRating.");
 
-  const persistedReviewId = cmdRes.receipt.entityIds[0] ?? reviewId;
+  const reviewId = cmdRes.receipt.entityIds[0];
+  if (!reviewId) throw new Error("A review.rate receipt has no Review ID.");
   const undoEntry: StudyUndoEntry = {
     id: randomUUID(),
     label: `Undo rating (${RATING_LABELS[input.rating]})`,
-    cardId: detail.card.id,
-    action: {
-      kind: "review",
-      reviewId: persistedReviewId,
-    },
+    cardId: input.cardId,
+    action: { kind: "review", reviewId },
   };
 
   const nextSessionRes = await loadNextSessionOrError(
@@ -249,16 +134,10 @@ export async function rateStudyCard(
     ok: true,
     status: cmdRes.receipt.replayed ? 200 : 201,
     data: {
-      reviewId: persistedReviewId,
-      cardId: detail.card.id,
+      reviewId,
+      cardId: input.cardId,
       rating: input.rating,
-      studyDay: scheduled.studyDay,
-      durationMs: scheduled.durationMs,
-      nextScheduling: scheduled.nextScheduling,
-      buriedSiblingIds: scheduled.buriedSiblingIds,
-      leechTriggered: scheduled.leechTriggered,
-      leechActionApplied: scheduled.leechActionApplied,
-      addedLeechTag: scheduled.addedLeechTag,
+      ...rated,
       undoEntry,
       nextSession: nextSessionRes.session,
     },

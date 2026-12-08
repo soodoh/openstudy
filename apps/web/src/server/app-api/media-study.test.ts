@@ -85,6 +85,57 @@ describe("study routes", () => {
     });
   });
 
+  test("the Instance schedules a rating: injected outcomes are ignored, and a retry replays", async () => {
+    const harness = await tracker.start();
+    const { userId, cookie } = await harness.signedInUser();
+    const collection = harness.actAs(userId).collection;
+    const overview = collection.getCollectionOverview();
+    if (!overview.ok) throw new Error(overview.error);
+    const basic = overview.data.noteTypes.find((noteType) => noteType.builtInKind === "basic");
+    if (!basic) throw new Error("Expected Basic");
+    const created = await collection.createStandardNote({
+      id: crypto.randomUUID(),
+      noteTypeId: basic.id,
+      deckId: overview.data.defaultDeckId,
+      fields: { Front: "Q", Back: "A" },
+      tags: [],
+    });
+    if (!created.ok) throw new Error(created.error);
+    const cardId = created.data.generatedCards[0]?.id;
+    const startedAt = Date.now();
+    const injected = { dueDay: "2099-01-01", dueAt: 4_070_908_800_000, lastReviewAt: 1 };
+    const json = {
+      deckId: overview.data.defaultDeckId,
+      cardId,
+      rating: 3,
+      durationMs: 1_000,
+      operationId: "op-rate-once",
+      nextScheduling: injected,
+      reviewedAt: 1,
+    };
+
+    const first = await harness.call("POST", "/api/study/rate", { cookie, json });
+    expect(first.status).toBe(201);
+    const { rate } = (await first.json()) as {
+      rate: { reviewId: string; nextScheduling: Record<string, unknown> };
+    };
+    expect(rate.nextScheduling).not.toMatchObject({ dueDay: injected.dueDay });
+    expect(rate.nextScheduling.lastReviewAt).toBeGreaterThanOrEqual(startedAt);
+    const snapshot = collection.getCollectionSnapshot();
+    if (!snapshot.ok) throw new Error(snapshot.error);
+    expect(snapshot.data.cards.find(({ id }) => id === cardId)?.scheduling).toEqual(
+      rate.nextScheduling as never,
+    );
+
+    const retry = await harness.call("POST", "/api/study/rate", { cookie, json });
+    expect(retry.status).toBe(200);
+    const replayed = (await retry.json()) as { rate: { reviewId: string } };
+    expect(replayed.rate).toMatchObject({
+      reviewId: rate.reviewId,
+      nextScheduling: rate.nextScheduling,
+    });
+  });
+
   test("the session answers the study view for the default Deck", async () => {
     const harness = await tracker.start();
     const { cookie } = await harness.signedInUser();

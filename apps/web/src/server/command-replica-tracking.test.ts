@@ -79,7 +79,7 @@ class ProbeContext {
     return operationId;
   }
 
-  /** Rates a Card the way the study screen does (`review.record`); returns the Review ID. */
+  /** Rates a Card the way the study screen does (`review.rate`); returns the Review ID. */
   async rate(cardId: string): Promise<string> {
     const result = await this.world.alice.handle.collection.rateStudyCard({
       deckId: find(this.snapshot().cards, cardId).deckId,
@@ -88,7 +88,7 @@ class ProbeContext {
       durationMs: 1_000,
     });
     if (!result.ok) throw new Error(`rate: ${result.error}`);
-    this.ran.push("review.record");
+    this.ran.push("review.rate");
     return result.data.reviewId;
   }
 
@@ -764,11 +764,32 @@ const PROBES: { readonly [T in CommandType]: readonly Probe<T>[] } = {
       },
     },
   ],
+  // Server-internal: only the rating core builds one; a manual Review stands in for it here.
   "review.record": [
     {
       run: (ctx, measure) => {
         const { cardId } = ctx.newNote();
-        return measure(() => ctx.rate(cardId));
+        const { scheduling } = find(ctx.snapshot().cards, cardId);
+        return measure(() =>
+          ctx.command({
+            type: "review.record",
+            payload: {
+              id: crypto.randomUUID(),
+              cardId,
+              attemptId: null,
+              reviewedAt: Date.now(),
+              studyDay: scheduling.lastReviewStudyDay ?? "2026-01-01",
+              kind: "manual",
+              rating: null,
+              durationMs: 0,
+              cardStateBefore: scheduling.state,
+              scheduledDaysBefore: null,
+              elapsedDays: null,
+              stateBefore: { scheduling, buriedSiblingIds: [], addedLeechTag: false },
+              nextScheduling: scheduling,
+            },
+          }),
+        );
       },
     },
   ],
@@ -776,18 +797,7 @@ const PROBES: { readonly [T in CommandType]: readonly Probe<T>[] } = {
     {
       run: (ctx, measure) => {
         const { cardId } = ctx.newNote();
-        return measure(() =>
-          ctx.command({
-            type: "review.rate",
-            payload: {
-              cardId,
-              rating: 3,
-              durationMs: 1_000,
-              attemptId: null,
-              filteredDeckId: null,
-            },
-          }),
-        );
+        return measure(() => ctx.rate(cardId));
       },
     },
   ],

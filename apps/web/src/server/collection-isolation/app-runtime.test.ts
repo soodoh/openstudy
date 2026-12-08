@@ -374,6 +374,13 @@ const COLLECTION_PROBES: Record<keyof CollectionHandle, readonly CollectionProbe
         rating: 3,
         durationMs: 1,
       }),
+    (alice, t) =>
+      alice.collection.rateStudyCard({
+        filteredDeckId: t.filteredDeckId,
+        cardId: alice.ids.cardId,
+        rating: 3,
+        durationMs: 1,
+      }),
   ],
   applyStudyCardAction: [
     (alice, t) =>
