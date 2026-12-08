@@ -9,6 +9,7 @@ import {
   type TrashAutoPurgeSummary,
   type UnusedMediaCleanupSummary,
 } from "@openstudy/db";
+import { readRestoreHold } from "./restore-prep";
 
 export const DEFAULT_CLEANUP_TICK_INTERVAL_MS = 15 * 60 * 1_000; // 15 minutes
 
@@ -33,7 +34,7 @@ export interface StartCleanupSchedulerOptions {
 /**
  * Starts the Instance-scoped background cleanup scheduler (Trash auto-purge, daily unused
  * Media Asset GC, abandoned staged Import sessions and temp uploads, and expired public API
- * `Idempotency-Key` records).
+ * `Idempotency-Key` records). It stops itself, without touching data, once a restore hold is set.
  * Always calls `.unref()` on the interval timer so process shutdown (`beforeExit`) and tests
  * are never held open, and guarantees zero DB access after `stop()` is invoked.
  */
@@ -48,6 +49,12 @@ export function startInstanceCleanupScheduler(
 
   const runTick = (now: number = Date.now()): CleanupTickSummary | null => {
     if (stopped || running) {
+      return null;
+    }
+    // restore-prep held this volume: purges and media cleanup must wait for reconciliation, and
+    // only a restart (after the hold is lifted) starts a new scheduler.
+    if (readRestoreHold(database)) {
+      stop();
       return null;
     }
     running = true;
@@ -66,6 +73,14 @@ export function startInstanceCleanupScheduler(
     }
   };
 
+  function stop(): void {
+    if (stopped) {
+      return;
+    }
+    stopped = true;
+    clearInterval(timer);
+  }
+
   const timer = setInterval(() => {
     try {
       runTick();
@@ -79,14 +94,5 @@ export function startInstanceCleanupScheduler(
     timer.unref();
   }
 
-  return {
-    runTick,
-    stop() {
-      if (stopped) {
-        return;
-      }
-      stopped = true;
-      clearInterval(timer);
-    },
-  };
+  return { runTick, stop };
 }

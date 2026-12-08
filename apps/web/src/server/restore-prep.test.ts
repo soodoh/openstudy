@@ -4,6 +4,7 @@ import { ensureUserCollectionSeeded, migrateDatabase, openDatabase, user } from 
 import type { CollectionCursor } from "@openstudy/domain";
 import { runAdminCli } from "./admin-cli";
 import { stampInstanceAuthLock } from "./auth-lock";
+import { startInstanceCleanupScheduler } from "./cleanup-scheduler";
 import { createCollectionNote, updateCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot } from "./collection-snapshot-service";
 import { getUserCollectionChanges } from "./collection-sync-service";
@@ -348,6 +349,24 @@ describe("restore-prep", () => {
     } finally {
       logged.mockRestore();
       runtime.close();
+    }
+  });
+
+  test("the cleanup scheduler stops instead of running on a held volume", async () => {
+    const env = createValidLocalEnv(tempDirs.create());
+    const dataDir = env.OPENSTUDY_DATA_DIR ?? "";
+    withVolume(dataDir, () => undefined);
+    const database = openDatabase({ dataDir });
+    const scheduler = startInstanceCleanupScheduler(database, { tickIntervalMs: 60 * 60 * 1_000 });
+    try {
+      expect(scheduler.runTick()).not.toBeNull();
+      expect((await restorePrep(dataDir)).exitCode).toBe(0);
+      expect(scheduler.runTick()).toBeNull();
+      expect((await restorePrep(dataDir, "--complete")).exitCode).toBe(0);
+      expect(scheduler.runTick()).toBeNull();
+    } finally {
+      scheduler.stop();
+      database.close();
     }
   });
 
