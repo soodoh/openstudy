@@ -2,18 +2,19 @@ import { randomUUID } from "node:crypto";
 import type { NativeReviewTransition } from "@openstudy/anki-interop";
 import { findFallbackActiveDeckId } from "@openstudy/card-runtime";
 import {
+  type ActiveDeckSet,
+  activeDeckSet,
   type DomainCommand,
   type DomainCommandErrorCode,
   type DomainCommandReceipt,
-  type NoteFieldDefinition,
-  normalizeSortField,
+  deckSubtreeIds,
   type OrphanConfirmationImpact,
   type SchedulingState,
 } from "@openstudy/domain";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
-import type { ReplicaChanges } from "../collection-sync";
-import { cards, commandReceipts, decks, tags } from "../schema";
+import type { ReplicaChanges } from "../replica-history";
+import { cards, decks, tags } from "../schema";
 
 export interface CommandExecutionContext {
   readonly connection: OpenStudyDatabase;
@@ -25,12 +26,14 @@ export interface CommandExecutionContext {
   readonly recordReviewOutcome: (
     outcome: Pick<
       DomainCommandReceipt,
-      "reviewDue" | "reviewAdjustment" | "reviewBurial" | "reviewUndo"
+      "reviewDue" | "reviewAdjustment" | "reviewBurial" | "reviewUndo" | "reviewRating"
     >,
   ) => void;
   /**
    * Record every row the command changed so browser replicas can pull it; a command that
-   * never calls this forces replicas to reseed and breaks offline history checks.
+   * never calls this forces replicas to reseed and breaks offline history checks. Whether a
+   * command calls it is declared by `replica` in the command catalog; a command declared
+   * `untracked` throws if it does.
    */
   readonly recordReplicaChanges: (changes: ReplicaChanges) => void;
 }
@@ -75,30 +78,6 @@ export function requireUnusedCardIds(
   }
 }
 
-/** Every Pending Change an offline command depends on must already have a receipt here. */
-export function requireVerifiedDependencies(
-  { connection, collectionId }: CommandExecutionContext,
-  dependsOn: readonly string[],
-): void {
-  if (!dependsOn.length) return;
-  const verified = connection.db
-    .select({ id: commandReceipts.operationId })
-    .from(commandReceipts)
-    .where(
-      and(
-        eq(commandReceipts.collectionId, collectionId),
-        inArray(commandReceipts.operationId, [...dependsOn]),
-      ),
-    )
-    .all();
-  if (verified.length !== new Set(dependsOn).size) {
-    throw new CommandExecutionError(
-      "OFFLINE_DEPENDENCY_UNVERIFIED",
-      "A required Pending Change has not been verified.",
-    );
-  }
-}
-
 export function captureReviewTransition(
   action: "rate" | "set_due" | "reschedule",
   { state, dueAt, scheduledDays, difficulty, filteredCramDueAt }: SchedulingState,
@@ -118,40 +97,11 @@ export function collectDeckSubtreeIds(
 ): string[] {
   const { connection, collectionId } = ctx;
   const allDecks = connection.db
-    .select({ id: decks.id, parentDeckId: decks.parentDeckId })
+    .select({ id: decks.id, parentDeckId: decks.parentDeckId, trashedAt: decks.trashedAt })
     .from(decks)
-    .where(
-      options?.activeOnly
-        ? and(eq(decks.collectionId, collectionId), isNull(decks.trashedAt))
-        : eq(decks.collectionId, collectionId),
-    )
+    .where(eq(decks.collectionId, collectionId))
     .all();
-
-  const childrenByParent = new Map<string, string[]>();
-  for (const deck of allDecks) {
-    if (deck.parentDeckId) {
-      const list = childrenByParent.get(deck.parentDeckId);
-      if (list) {
-        list.push(deck.id);
-      } else {
-        childrenByParent.set(deck.parentDeckId, [deck.id]);
-      }
-    }
-  }
-
-  const visited = new Set<string>([rootDeckId]);
-  const queue = [rootDeckId];
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (!current) continue;
-    for (const childId of childrenByParent.get(current) ?? []) {
-      if (!visited.has(childId)) {
-        visited.add(childId);
-        queue.push(childId);
-      }
-    }
-  }
-  return [...visited];
+  return deckSubtreeIds(allDecks, rootDeckId, options);
 }
 
 export function schedulingColumns(scheduling: SchedulingState) {
@@ -206,20 +156,6 @@ export function upsertCollectionTag(
   return { id: tagId, created: true };
 }
 
-export function resolveSortFieldNormalized(
-  definitions: readonly NoteFieldDefinition[],
-  fieldValues: Readonly<Record<string, string>>,
-): string {
-  const sortField =
-    definitions.find((field) => field.isSortField) ??
-    [...definitions].sort((a, b) => a.ordinal - b.ordinal)[0];
-  if (!sortField) {
-    return "";
-  }
-  const rawValue = fieldValues[sortField.name] ?? "";
-  return normalizeSortField(rawValue);
-}
-
 export function nextNewCardPosition(
   ctx: Pick<CommandExecutionContext, "connection" | "collectionId">,
 ): number {
@@ -232,27 +168,14 @@ export function nextNewCardPosition(
   return (row?.maxPos ?? -1) + 1;
 }
 
-export function loadActiveDeckSet(ctx: CommandExecutionContext): {
-  readonly activeIds: Set<string>;
-  readonly defaultDeckId: string | null;
-} {
-  const rows = ctx.connection.db
-    .select({ id: decks.id, isDefault: decks.isDefault })
-    .from(decks)
-    .where(and(eq(decks.collectionId, ctx.collectionId), isNull(decks.trashedAt)))
-    .all();
-  const activeIds = new Set<string>();
-  let defaultDeckId: string | null = null;
-  for (const row of rows) {
-    activeIds.add(row.id);
-    if (row.isDefault) {
-      defaultDeckId = row.id;
-    }
-  }
-  if (!defaultDeckId && rows[0]) {
-    defaultDeckId = [...activeIds].sort()[0] ?? null;
-  }
-  return { activeIds, defaultDeckId };
+export function loadActiveDeckSet(ctx: CommandExecutionContext): ActiveDeckSet {
+  return activeDeckSet(
+    ctx.connection.db
+      .select({ id: decks.id, isDefault: decks.isDefault, trashedAt: decks.trashedAt })
+      .from(decks)
+      .where(and(eq(decks.collectionId, ctx.collectionId), isNull(decks.trashedAt)))
+      .all(),
+  );
 }
 
 export function resolveFallbackActiveDeckId(
@@ -261,13 +184,14 @@ export function resolveFallbackActiveDeckId(
   activeDeckIds: ReadonlySet<string>,
   defaultDeckId: string | null,
 ): string {
-  const id = findFallbackActiveDeckId(
-    preferredDeckId,
-    siblingDeckIds,
-    activeDeckIds,
-    defaultDeckId,
+  return requireActiveHomeDeck(
+    findFallbackActiveDeckId(preferredDeckId, siblingDeckIds, activeDeckIds, defaultDeckId),
   );
-  if (id) return id;
+}
+
+/** A planned Home Deck, or the command's error when the Collection has no active Deck. */
+export function requireActiveHomeDeck(deckId: string | null): string {
+  if (deckId) return deckId;
   throw new CommandExecutionError(
     "INVARIANT_VIOLATION",
     "No active Home Deck is available in this Collection.",

@@ -13,15 +13,16 @@ import {
 import {
   applyFindReplaceToNoteFields,
   compileFindReplacePattern,
+  computeSortFieldNormalized,
   type NoteFieldDefinition,
   type NoteType,
   type NoteTypeKind,
   type OrphanedCardImpactEntry,
+  resolveSortField,
 } from "@openstudy/domain";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
 import { getNoteTypeById } from "./collection-queries";
-import { resolveSortFieldNormalized } from "./commands/shared";
 import { parseJsonSafe } from "./row-mappers";
 import { cards, notes } from "./schema";
 
@@ -276,7 +277,7 @@ export function computeBulkChangeNoteTypePlan(
     noteUpdates.push({
       noteId: note.id,
       fieldsJson: JSON.stringify(converted.fields),
-      sortFieldNormalized: resolveSortFieldNormalized(targetNoteType.fields, converted.fields),
+      sortFieldNormalized: computeSortFieldNormalized(targetNoteType.fields, converted.fields),
     });
     cardMigrations.push(...converted.cardMigrations);
     trashedCollisions.push(...converted.trashedCollisions);
@@ -520,9 +521,7 @@ export function previewBulkFindReplace(
       affectedNoteCount += 1;
     }
 
-    const sortFieldDef =
-      noteType.fields.find((f) => f.isSortField) ??
-      [...noteType.fields].sort((a, b) => a.ordinal - b.ordinal)[0];
+    const sortFieldDef = resolveSortField(noteType.fields);
     const sortFieldDisplay =
       stripHtmlToPlainText(rawFields[sortFieldDef?.name ?? ""] ?? "").trim() || "(Empty)";
 

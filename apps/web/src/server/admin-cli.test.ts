@@ -5,7 +5,7 @@ import { runAdminCli } from "./admin-cli";
 import { OIDC_PROVIDER_ID } from "./auth";
 import { type OidcTestStub, startOidcTestStub } from "./oidc-test-stub";
 import { createInstanceRuntime, type InstanceRuntime } from "./runtime";
-import { createTempDirTracker, createValidLocalEnv, writeSecretFile } from "./test-helpers";
+import { asUser, createTempDirTracker, createValidLocalEnv, writeSecretFile } from "./test-helpers";
 
 const tempDirs = createTempDirTracker("openstudy-admin-cli-test-");
 const runtimes: InstanceRuntime[] = [];
@@ -374,7 +374,9 @@ describe("disable-user / enable-user", () => {
       ),
     ).toBe(0);
     const adminId = /user_id=(\S+),/.exec(created.out.join("\n"))?.[1] ?? "";
-    const invited = await runtime.createInvitation(adminId, { email: "learner@example.com" });
+    const invited = await asUser(runtime, adminId).admin.createInvitation({
+      email: "learner@example.com",
+    });
     if (!invited.ok) throw new Error(invited.error);
     const redeemed = await runtime.redeemInvitation({
       token: invited.token,
@@ -388,7 +390,7 @@ describe("disable-user / enable-user", () => {
       .map((cookie) => cookie.split(";")[0]?.trim())
       .join("; ");
     const { user: learner } = (await redeemed.json()) as { user: { id: string } };
-    const pat = runtime.createPersonalAccessToken(learner.id, {
+    const pat = asUser(runtime, learner.id).account.createPersonalAccessToken({
       label: "Sync script",
       scopes: ["decks:read"],
     });
@@ -484,7 +486,9 @@ describe("demote-admin", () => {
       ),
     ).toBe(0);
     const adminId = /user_id=(\S+),/.exec(created.out.join("\n"))?.[1] ?? "";
-    const invited = await runtime.createInvitation(adminId, { email: "second@example.com" });
+    const invited = await asUser(runtime, adminId).admin.createInvitation({
+      email: "second@example.com",
+    });
     if (!invited.ok) throw new Error(invited.error);
     const redeemed = await runtime.redeemInvitation({
       token: invited.token,
@@ -494,7 +498,7 @@ describe("demote-admin", () => {
     });
     expect(redeemed.status).toBe(201);
     const { user: second } = (await redeemed.json()) as { user: { id: string } };
-    expect((await runtime.setUserRole(adminId, second.id, "admin")).ok).toBe(true);
+    expect((await asUser(runtime, adminId).admin.setUserRole(second.id, "admin")).ok).toBe(true);
     return { runtime, cliEnv, adminId, secondId: second.id };
   }
 
@@ -512,7 +516,10 @@ describe("demote-admin", () => {
     expect(demoted.out).toEqual([
       `[openstudy:admin] Demoted Instance Admin to User (user_id=${secondId}, email=second@example.com).`,
     ]);
-    expect(await runtime.listUsers(secondId)).toMatchObject({ ok: false, status: 403 });
+    expect(await asUser(runtime, secondId).admin.listUsers()).toMatchObject({
+      ok: false,
+      status: 403,
+    });
 
     const listed = captureIo();
     expect(await runAdminCli(["list-users"], cliEnv, listed.io)).toBe(0);
@@ -525,7 +532,7 @@ describe("demote-admin", () => {
     expect(again.out).toEqual([
       `[openstudy:admin] User is not an Instance Admin; nothing changed (user_id=${secondId}, email=second@example.com).`,
     ]);
-    expect((await runtime.listUsers(adminId)).ok).toBe(true);
+    expect((await asUser(runtime, adminId).admin.listUsers()).ok).toBe(true);
   });
 
   test("refuses to demote the last active Instance Admin or an unknown User", async () => {
@@ -539,7 +546,7 @@ describe("demote-admin", () => {
     expect(lastAdmin.err).toEqual([
       "[openstudy:admin] Error: Cannot demote the last active Instance Admin.",
     ]);
-    expect((await runtime.listUsers(adminId)).ok).toBe(true);
+    expect((await asUser(runtime, adminId).admin.listUsers()).ok).toBe(true);
 
     const unknown = captureIo();
     expect(

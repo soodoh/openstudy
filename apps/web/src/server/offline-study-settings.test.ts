@@ -30,7 +30,7 @@ import {
 import { createCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot } from "./collection-snapshot-service";
 import { applyUserOfflineChange, getUserCollectionChanges } from "./collection-sync-service";
-import { createTempDirTracker } from "./test-helpers";
+import { collectionOf, createTempDirTracker } from "./test-helpers";
 
 const origin = "https://openstudy.test";
 const dirs = createTempDirTracker("openstudy-settings-");
@@ -62,7 +62,7 @@ function setup() {
     })
     .run();
   const seeded = ensureUserCollectionSeeded(db, "learner", { timezone: "UTC", dayRolloverHour: 4 });
-  const snapshot = () => data(getUserCollectionSnapshot(db, "learner", origin));
+  const snapshot = () => data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   function online(command: DomainCommand) {
     const result = executeCollectionCommand(
       db,
@@ -120,12 +120,14 @@ test("accepts an offline Deck Preset edit once and pulls it back", () => {
     after,
   });
 
-  const first = applyUserOfflineChange(db, "learner", edit, now);
-  const retry = applyUserOfflineChange(db, "learner", edit, now + 1_000);
+  const first = applyUserOfflineChange(collectionOf(db, "learner"), edit, now);
+  const retry = applyUserOfflineChange(collectionOf(db, "learner"), edit, now + 1_000);
 
   expect(first).toMatchObject({ ok: true, receipt: { replayed: false } });
   expect(retry).toMatchObject({ ok: true, receipt: { replayed: true } });
-  const pull = data(getUserCollectionChanges(db, "learner", seed.cursor, COLLECTION_PULL_VERSION));
+  const pull = data(
+    getUserCollectionChanges(collectionOf(db, "learner"), seed.cursor, COLLECTION_PULL_VERSION),
+  );
   if (pull.kind !== "changes") throw new Error("Expected incremental changes");
   expect(pull.deckPresets.upserts).toMatchObject([
     {
@@ -163,8 +165,10 @@ test("merges independent Deck Preset fields and rejects a concurrent edit to the
     after: { ...before, config: { ...before.config, newPerDay: 3 } },
   });
 
-  expect(applyUserOfflineChange(db, "learner", independent, now)).toMatchObject({ ok: true });
-  expect(applyUserOfflineChange(db, "learner", sameField, now)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), independent, now)).toMatchObject({
+    ok: true,
+  });
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), sameField, now)).toMatchObject({
     ok: false,
     status: 409,
     code: "OFFLINE_SETTINGS_CONFLICT",
@@ -233,22 +237,26 @@ test("offline Deck Preset deletion keeps Default protection and reassignment rul
     reassignedDeckIds: [],
   });
 
-  expect(applyUserOfflineChange(db, "learner", deleteLocal, now)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), deleteLocal, now)).toMatchObject({
     ok: false,
     code: "OFFLINE_DEPENDENCY_UNVERIFIED",
   });
   for (const edit of [createPreset, assign]) {
-    expect(applyUserOfflineChange(db, "learner", edit, now)).toMatchObject({ ok: true });
+    expect(applyUserOfflineChange(collectionOf(db, "learner"), edit, now)).toMatchObject({
+      ok: true,
+    });
   }
   expect(deckSettings(snapshot(), "deck-a").presetId).toBe("local");
-  expect(applyUserOfflineChange(db, "learner", deleteLocal, now)).toMatchObject({ ok: true });
-  expect(applyUserOfflineChange(db, "learner", deleteDefault, now)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), deleteLocal, now)).toMatchObject({
+    ok: true,
+  });
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), deleteDefault, now)).toMatchObject({
     ok: false,
     code: "INVARIANT_VIOLATION",
   });
   // Another device assigned a Deck to the Preset this device deleted.
   online({ type: "deck.update", payload: { id: defaultDeckId, presetId: "shared" } });
-  expect(applyUserOfflineChange(db, "learner", deleteShared, now)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), deleteShared, now)).toMatchObject({
     ok: false,
     code: "OFFLINE_SETTINGS_CONFLICT",
   });
@@ -290,7 +298,9 @@ test("applies a Deck Preset to subdecks atomically unless the subtree changed", 
     before: { child: defaultPresetId, grandchild: defaultPresetId },
   });
 
-  expect(applyUserOfflineChange(db, "learner", applyRoot, now)).toMatchObject({ ok: true });
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), applyRoot, now)).toMatchObject({
+    ok: true,
+  });
   expect(Object.keys(subtree).map((id) => deckSettings(snapshot(), id).presetId)).toEqual([
     "exam",
     "exam",
@@ -301,7 +311,7 @@ test("applies a Deck Preset to subdecks atomically unless the subtree changed", 
     type: "deck.create",
     payload: { id: "new-child", parentDeckId: "child", name: "New", presetId: "exam" },
   });
-  expect(applyUserOfflineChange(db, "learner", applyChild, now)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), applyChild, now)).toMatchObject({
     ok: false,
     code: "OFFLINE_SETTINGS_CONFLICT",
   });
@@ -347,8 +357,10 @@ test("merges per-Deck overrides by field, including today-only limits", () => {
     },
   });
 
-  expect(applyUserOfflineChange(db, "learner", todayOnly, now)).toMatchObject({ ok: true });
-  expect(applyUserOfflineChange(db, "learner", examDeadline, now)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), todayOnly, now)).toMatchObject({
+    ok: true,
+  });
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), examDeadline, now)).toMatchObject({
     ok: false,
     code: "OFFLINE_SETTINGS_CONFLICT",
   });
@@ -403,7 +415,7 @@ test("Study Day settings apply to later ratings without restamping earlier Revie
   const basic = snapshot().noteTypes.find(({ builtInKind }) => builtInKind === "basic");
   if (!basic) throw new Error("No Basic Note Type");
   const { noteId } = data(
-    await createCollectionNote(db, "learner", {
+    await createCollectionNote(collectionOf(db, "learner"), {
       deckId: defaultDeckId,
       noteTypeId: basic.id,
       fields: { Front: "Question", Back: "Answer" },
@@ -415,7 +427,11 @@ test("Study Day settings apply to later ratings without restamping earlier Revie
   // 02:00 UTC is still the previous Study Day with a 04:00 rollover.
   const earlier = Date.UTC(2050, 0, 2, 2);
   expect(
-    applyUserOfflineChange(db, "learner", offlineRating(snapshot(), cardId, earlier), now),
+    applyUserOfflineChange(
+      collectionOf(db, "learner"),
+      offlineRating(snapshot(), cardId, earlier),
+      now,
+    ),
   ).toMatchObject({ ok: true });
 
   const seed = snapshot();
@@ -430,8 +446,12 @@ test("Study Day settings apply to later ratings without restamping earlier Revie
     preferences.operationId,
   ]);
 
-  expect(applyUserOfflineChange(db, "learner", preferences, now)).toMatchObject({ ok: true });
-  expect(applyUserOfflineChange(db, "learner", later, Date.UTC(2050, 0, 3, 2, 1))).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), preferences, now)).toMatchObject({
+    ok: true,
+  });
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), later, Date.UTC(2050, 0, 3, 2, 1)),
+  ).toMatchObject({
     ok: true,
   });
   expect(snapshot().collection).toMatchObject({ timezone: "UTC", dayRolloverHour: 0 });
@@ -455,7 +475,9 @@ test("moving a Deck to Trash accepts a verified settings change from this device
     before,
     after: { ...before, overrides: { desiredRetention: 0.95 } },
   });
-  expect(applyUserOfflineChange(db, "learner", settings, now)).toMatchObject({ ok: true });
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), settings, now)).toMatchObject({
+    ok: true,
+  });
   const trash = (dependsOn: readonly string[]): PendingTrashChange => ({
     version: OFFLINE_TRASH_VERSION,
     operationId: crypto.randomUUID(),
@@ -468,11 +490,13 @@ test("moving a Deck to Trash accepts a verified settings change from this device
     },
   });
 
-  expect(applyUserOfflineChange(db, "learner", trash([]), now)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), trash([]), now)).toMatchObject({
     ok: false,
     code: "OFFLINE_TRASH_CONFLICT",
   });
-  expect(applyUserOfflineChange(db, "learner", trash([settings.operationId]), now)).toMatchObject({
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), trash([settings.operationId]), now),
+  ).toMatchObject({
     ok: true,
   });
   expect(snapshot().decks.find(({ id }) => id === "deck-a")?.trashedAt).not.toBeNull();

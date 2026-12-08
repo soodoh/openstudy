@@ -1,11 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { handleRevokePersonalAccessTokenRequest } from "../../server/route-helpers";
+import { appApiHandlers } from "../../server/app-api";
 
 export const Route = createFileRoute("/api/personal-access-tokens/$tokenId/revoke")({
-  server: {
-    handlers: {
-      POST: ({ params, request }) =>
-        handleRevokePersonalAccessTokenRequest(request, params.tokenId),
-    },
-  },
+  server: { handlers: appApiHandlers("/api/personal-access-tokens/$tokenId/revoke") },
 });

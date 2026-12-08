@@ -12,7 +12,7 @@ const CREATED_AT = "2026-03-04T05:06:07.000Z";
 const PATCHED_AT = "2026-03-05T08:09:10.000Z";
 
 function createDeck(harness: PublicApiHarness, userId: string, id: string, name = id): void {
-  const result = harness.runtime.createDeck(userId, { id, name });
+  const result = harness.actAs(userId).collection.createDeck({ id, name });
   if (!result.ok) throw new Error(result.error);
 }
 
@@ -22,11 +22,11 @@ async function createSiblingCards(
   userId: string,
   input: { noteId: string; deckId: string },
 ): Promise<readonly [string, string]> {
-  const overview = harness.runtime.getCollectionOverview(userId);
+  const overview = harness.actAs(userId).collection.getCollectionOverview();
   if (!overview.ok) throw new Error(overview.error);
   const noteType = overview.data.noteTypes.find((nt) => nt.builtInKind === "basic_reversed");
   if (!noteType) throw new Error("No built-in basic_reversed Note Type");
-  const result = await harness.runtime.createStandardNote(userId, {
+  const result = await harness.actAs(userId).collection.createStandardNote({
     id: input.noteId,
     noteTypeId: noteType.id,
     deckId: input.deckId,
@@ -118,13 +118,13 @@ describe("PATCH /api/v1/cards/{id}", () => {
     createDeck(harness, alice, "deck-biology", "Biology");
     createDeck(harness, alice, "deck-trashed", "Old");
     createDeck(harness, bob, "deck-bob", "Chemistry");
-    const trashed = harness.runtime.trashDeck(alice, { deckId: "deck-trashed" });
+    const trashed = harness.actAs(alice).collection.trashDeck({ deckId: "deck-trashed" });
     if (!trashed.ok) throw new Error(trashed.error);
     const [cardId] = await createSiblingCards(harness, alice, {
       noteId: "note-1",
       deckId: "deck-biology",
     });
-    const filtered = harness.runtime.createFilteredDeck(alice, {
+    const filtered = harness.actAs(alice).collection.createFilteredDeck({
       id: "filtered-cram",
       name: "Cram",
       filters: [{ search: "deck:Nothing", limit: 10, order: "order_added" }],
@@ -230,7 +230,7 @@ function trashCard(
 }
 
 function noteDetail(harness: PublicApiHarness, userId: string, noteId: string) {
-  const detail = harness.runtime.getNoteDetail(userId, noteId);
+  const detail = harness.actAs(userId).collection.getNoteDetail(noteId);
   if (!detail.ok) throw new Error(detail.error);
   return detail.data;
 }
@@ -244,7 +244,7 @@ describe("DELETE /api/v1/cards/{id}", () => {
       noteId: "note-1",
       deckId: "deck-biology",
     });
-    const scheduled = harness.runtime.executeBrowserBulkAction(alice, {
+    const scheduled = harness.actAs(alice).collection.executeBrowserBulkAction({
       action: "set_due_date",
       cardIds: [cardId],
       minOffsetDays: 9,
@@ -267,11 +267,11 @@ describe("DELETE /api/v1/cards/{id}", () => {
     expect((await readCard(harness, secret, cardId)).status).toBe(404);
     expect((await readCard(harness, secret, siblingId)).status).toBe(200);
     expect(noteDetail(harness, alice, "note-1").note.trashedAt).toBeNull();
-    const trash = harness.runtime.getCollectionTrash(alice);
+    const trash = harness.actAs(alice).collection.getCollectionTrash();
     if (!trash.ok) throw new Error(trash.error);
     expect(trash.data.items.map((item) => [item.kind, item.id])).toEqual([["card", cardId]]);
 
-    const restored = harness.runtime.restoreTrashItems(alice, { cardIds: [cardId] });
+    const restored = harness.actAs(alice).collection.restoreTrashItems({ cardIds: [cardId] });
     if (!restored.ok) throw new Error(restored.error);
 
     expect(await readCard(harness, secret, cardId)).toMatchObject({
@@ -330,7 +330,7 @@ describe.each(CARD_WRITES)("$method /api/v1/cards/{id} conditions", ({ method, s
     const { harness, alice, cardId, siblingId, reader } = await cardWriteFixture();
     const { secret } = harness.mintToken(alice, [scope]);
     const stale = (await readCard(harness, reader, cardId)).etag;
-    const moved = harness.runtime.executeBrowserBulkAction(alice, {
+    const moved = harness.actAs(alice).collection.executeBrowserBulkAction({
       action: "change_home_deck",
       mode: "cards",
       ids: [cardId],
@@ -360,7 +360,7 @@ describe.each(CARD_WRITES)("$method /api/v1/cards/{id} conditions", ({ method, s
     const bobReader = harness.mintToken(bob, ["cards:read"]).secret;
     const bobCard = await readCard(harness, bobReader, bobCardId);
     const trashedEtag = (await readCard(harness, reader, siblingId)).etag;
-    const trashed = harness.runtime.trashCard(alice, { cardId: siblingId });
+    const trashed = harness.actAs(alice).collection.trashCard({ cardId: siblingId });
     if (!trashed.ok) throw new Error(trashed.error);
     const { secret } = harness.mintToken(alice, [scope]);
     const notFound = await (await harness.request("/cards/card-missing", { token: reader })).text();

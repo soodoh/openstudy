@@ -12,7 +12,7 @@ import {
   createCollectionNote,
   updateCollectionPreferences,
 } from "./collection-service";
-import { createTempDirTracker } from "./test-helpers";
+import { collectionOf, createTempDirTracker } from "./test-helpers";
 
 const tempTracker = createTempDirTracker("openstudy-web-browser-");
 const openDbs: OpenStudyDatabase[] = [];
@@ -50,7 +50,7 @@ describe("apps/web browser-service", () => {
   test("queries Cards & Notes through structured search, rejects invalid queries with diagnostics, and persists Browser column & sort preferences", async () => {
     const { db, seed, now } = setupDb();
 
-    const deckRes = createCollectionDeck(db, "user-browser-1", {
+    const deckRes = createCollectionDeck(collectionOf(db, "user-browser-1"), {
       name: "Biology",
       parentDeckId: null,
       presetId: seed.defaultPresetId,
@@ -58,7 +58,7 @@ describe("apps/web browser-service", () => {
     expect(deckRes.ok).toBe(true);
     if (!deckRes.ok) throw new Error(deckRes.error);
 
-    const noteRes = await createCollectionNote(db, "user-browser-1", {
+    const noteRes = await createCollectionNote(collectionOf(db, "user-browser-1"), {
       noteTypeId: seed.standardNoteTypeIds.basic_reversed,
       deckId: deckRes.data.deckId,
       fields: {
@@ -70,7 +70,7 @@ describe("apps/web browser-service", () => {
     expect(noteRes.ok).toBe(true);
 
     // Query Cards mode with structured query
-    const cardsResult = queryUserCollectionBrowser(db, "user-browser-1", {
+    const cardsResult = queryUserCollectionBrowser(collectionOf(db, "user-browser-1"), {
       mode: "cards",
       query: "deck:Biology tag:science mito",
       now,
@@ -82,7 +82,7 @@ describe("apps/web browser-service", () => {
     expect(cardsResult.data.chips).toHaveLength(3);
 
     // Switch to Notes mode preserving query -> 1 Note with 2 Cards
-    const notesResult = queryUserCollectionBrowser(db, "user-browser-1", {
+    const notesResult = queryUserCollectionBrowser(collectionOf(db, "user-browser-1"), {
       mode: "notes",
       query: "deck:Biology tag:science mito",
       now,
@@ -93,7 +93,7 @@ describe("apps/web browser-service", () => {
     expect(notesResult.data.notes[0]?.cardCount).toBe(2);
 
     // Reject flag: with inline diagnostic
-    const badResult = queryUserCollectionBrowser(db, "user-browser-1", {
+    const badResult = queryUserCollectionBrowser(collectionOf(db, "user-browser-1"), {
       mode: "cards",
       query: "flag:1",
       now,
@@ -104,7 +104,7 @@ describe("apps/web browser-service", () => {
     expect(badResult.data.diagnostics[0]?.code).toBe("UNSUPPORTED_FLAG_TOKEN");
 
     // Persist Browser column visibility and sort order via updateCollectionPreferences
-    const prefUpdate = updateCollectionPreferences(db, "user-browser-1", {
+    const prefUpdate = updateCollectionPreferences(collectionOf(db, "user-browser-1"), {
       uiPreferences: {
         browser: {
           cardsVisibleColumns: ["sortField", "homeDeck", "difficulty", "retrievability"],
@@ -126,7 +126,7 @@ describe("apps/web browser-service", () => {
     expect(prefUpdate.data.collection.uiPreferences.browser.cardsSortDirection).toBe("desc");
 
     // Subsequent browser query uses persisted sort defaults automatically
-    const afterPref = queryUserCollectionBrowser(db, "user-browser-1", {
+    const afterPref = queryUserCollectionBrowser(collectionOf(db, "user-browser-1"), {
       mode: "cards",
       query: "",
       now,

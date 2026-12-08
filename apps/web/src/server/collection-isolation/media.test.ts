@@ -16,8 +16,8 @@ afterEach(() => worlds.cleanup());
 /** The Application Signing Key `createValidLocalEnv` mounts for every test Instance. */
 const TEST_SIGNING_KEY = "app-signing-key-distinct-at-least-32-chars-002";
 
-function signedUrl(world: IsolationWorld, learner: SeededLearner, mediaAssetId: string): string {
-  const signed = world.harness.runtime.signMediaAssets(learner.viewer, {
+function signedUrl(learner: SeededLearner, mediaAssetId: string): string {
+  const signed = learner.handle.collection.signMediaAssets({
     mediaAssetIds: [mediaAssetId],
   });
   if (!signed.ok) throw new Error(signed.error);
@@ -52,7 +52,7 @@ describe("Media Asset delivery", () => {
     const world = await worlds.start();
 
     for (const learner of [world.alice, world.bob]) {
-      const media = await fetchMedia(world, signedUrl(world, learner, learner.ids.mediaAssetId));
+      const media = await fetchMedia(world, signedUrl(learner, learner.ids.mediaAssetId));
       expect(media.status).toBe(200);
       expect(media.bytes).toEqual(learner.mediaBytes);
     }
@@ -62,7 +62,7 @@ describe("Media Asset delivery", () => {
     const world = await worlds.start();
 
     const outcome = (await expectIndistinguishableFromMissing(world, (target) =>
-      world.harness.runtime.signMediaAssets(world.alice.viewer, {
+      world.alice.handle.collection.signMediaAssets({
         mediaAssetIds: [target.mediaAssetId, world.alice.ids.mediaAssetId],
       }),
     )) as { ok: boolean; data: { urls: Record<string, string> } };
@@ -73,7 +73,7 @@ describe("Media Asset delivery", () => {
 
   test("Alice's capability URL pointed at Bob's Media Asset is refused as for a missing one", async () => {
     const world = await worlds.start();
-    const aliceUrl = signedUrl(world, world.alice, world.alice.ids.mediaAssetId);
+    const aliceUrl = signedUrl(world.alice, world.alice.ids.mediaAssetId);
 
     const outcome = (await expectIndistinguishableFromMissing(world, (target) =>
       fetchMedia(world, withPathAsset(aliceUrl, target.mediaAssetId)),
@@ -85,7 +85,7 @@ describe("Media Asset delivery", () => {
 
   test("a capability URL claiming to be issued to Bob is refused as for a missing User", async () => {
     const world = await worlds.start();
-    const aliceUrl = signedUrl(world, world.alice, world.alice.ids.mediaAssetId);
+    const aliceUrl = signedUrl(world.alice, world.alice.ids.mediaAssetId);
     const asUser = (userId: string) => {
       const parsed = new URL(aliceUrl);
       parsed.searchParams.set("u", userId);
@@ -106,7 +106,7 @@ describe("Media Asset delivery", () => {
         origin: "https://study.example.com",
         signingKey: TEST_SIGNING_KEY,
         userId: world.alice.userId,
-        sessionId: world.alice.viewer.sessionId,
+        sessionId: world.alice.sessionId,
         mediaAssetId,
       }).url;
 
@@ -124,7 +124,7 @@ describe("Media Asset delivery", () => {
     const world = await worlds.start();
 
     const outcome = (await expectIndistinguishableFromOwn(world, (taken) =>
-      world.harness.runtime.uploadMediaAsset(world.alice.viewer, {
+      world.alice.handle.collection.uploadMediaAsset({
         id: taken.mediaAssetId,
         originalFilename: "replacement.txt",
         mimeType: "text/plain",
@@ -133,7 +133,7 @@ describe("Media Asset delivery", () => {
     )) as { ok: boolean };
 
     expect(outcome.ok).toBe(false);
-    const bob = await fetchMedia(world, signedUrl(world, world.bob, world.bob.ids.mediaAssetId));
+    const bob = await fetchMedia(world, signedUrl(world.bob, world.bob.ids.mediaAssetId));
     expect(bob.bytes).toEqual(world.bob.mediaBytes);
   });
 });

@@ -1,6 +1,18 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { OpenStudyDatabase } from "@openstudy/db";
+import { type CollectionContext, openCollectionContext } from "./collection-context";
+import type { InstanceRuntime } from "./runtime";
+import type { SessionUserHandle } from "./runtime-registry";
+
+/**
+ * Handles bound to `userId` under a placeholder browser session, for tests that mint no Media
+ * Asset capability. Use the public API harness's `actAs` when the session must exist.
+ */
+export function asUser(runtime: InstanceRuntime, userId: string): SessionUserHandle {
+  return runtime.actAs({ userId, sessionId: "test-session" });
+}
 
 export function createTempDirTracker(prefix: string) {
   const dirs: string[] = [];
@@ -61,4 +73,18 @@ export function createValidLocalEnv(
     ),
     ...overrides,
   };
+}
+
+/**
+ * Opens `userId`'s Collection context for a service test, throwing when the User is refused.
+ * `ctx.now` is fixed when it opens: open one per call in tests where time moves.
+ */
+export function collectionOf(
+  database: OpenStudyDatabase,
+  userId: string,
+  now?: number,
+): CollectionContext {
+  const opened = openCollectionContext(database, userId, now === undefined ? undefined : { now });
+  if (!opened.ok) throw new Error(`${userId}: ${opened.message}`);
+  return opened.context;
 }

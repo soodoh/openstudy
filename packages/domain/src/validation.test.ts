@@ -580,6 +580,53 @@ describe("@openstudy/domain validators", () => {
     }
   });
 
+  test("review.rate accepts a rating and refuses any outcome or answer time a client names", () => {
+    const rate = (payload: Record<string, unknown>) =>
+      validateDomainCommandEnvelope({
+        schemaVersion: 1,
+        operationId: "op-rate",
+        collectionId: "col-1",
+        command: { type: "review.rate", payload } as unknown as Parameters<
+          typeof validateDomainCommandEnvelope
+        >[0]["command"],
+      });
+    const valid = {
+      cardId: "card-1",
+      rating: 3,
+      durationMs: 1234.5,
+      attemptId: null,
+      filteredDeckId: null,
+    };
+    const paths = (payload: Record<string, unknown>) => {
+      const result = rate(payload);
+      return result.ok ? [] : result.issues.map((issue) => issue.path);
+    };
+
+    expect(rate(valid).ok).toBe(true);
+    expect(rate({ ...valid, attemptId: "attempt-1", filteredDeckId: "fd-1" }).ok).toBe(true);
+    expect(
+      paths({
+        ...valid,
+        nextScheduling: createInitialSchedulingState(0),
+        reviewedAt: 1_750_000_000_000,
+      }),
+    ).toEqual(["command.payload.nextScheduling", "command.payload.reviewedAt"]);
+    expect(
+      paths({ cardId: " ", rating: 5, durationMs: Number.NaN, attemptId: "", filteredDeckId: 7 }),
+    ).toEqual([
+      "command.payload.cardId",
+      "command.payload.rating",
+      "command.payload.durationMs",
+      "command.payload.attemptId",
+      "command.payload.filteredDeckId",
+    ]);
+    expect(paths({ ...valid, rating: 2.5 })).toEqual(["command.payload.rating"]);
+    expect(paths({ cardId: "card-1", rating: 1, durationMs: 0 })).toEqual([
+      "command.payload.attemptId",
+      "command.payload.filteredDeckId",
+    ]);
+  });
+
   test("validates cleanup preferences defaults and Trash/Orphan/NoteTypeDelete commands", () => {
     expect(DEFAULT_TRASH_RETENTION_DAYS).toBe(30);
     expect(DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED).toBe(true);

@@ -241,54 +241,46 @@ test.describe("Host-owned [sound:] Audio/TTS dock, inline <video> & Bluetooth ke
 
     // Create a custom Standard Note Type with {{tts ...}} on Front + {{FrontSide}}<hr id=answer>{{Back}} on Back
     const ttsNoteTypeId = "nt-e2e-tts";
-    const createNtRes = await context.request.post(`${server.origin}/api/collection/commands`, {
+    const createNtRes = await context.request.post(`${server.origin}/api/collection/note-types`, {
       headers: { origin: server.origin },
       data: {
-        schemaVersion: 1,
-        operationId: "op-create-tts-nt",
-        collectionId: overviewJson.overview.collection.id,
-        command: {
-          type: "note_type.create",
-          payload: {
-            id: ttsNoteTypeId,
-            name: "Basic TTS",
-            kind: "standard",
-            builtInKind: null,
-            css: ".card { font-size: 20px; }",
-            fields: [
-              {
-                id: "f-tts-front",
-                name: "Front",
-                kind: "rich_text",
-                ordinal: 0,
-                sticky: false,
-                rtl: false,
-                isSortField: true,
-              },
-              {
-                id: "f-tts-back",
-                name: "Back",
-                kind: "rich_text",
-                ordinal: 1,
-                sticky: false,
-                rtl: false,
-              },
-            ],
-            cardTemplates: [
-              {
-                id: "tpl-tts-1",
-                name: "Card 1",
-                ordinal: 0,
-                frontTemplate: "{{Front}} {{tts ja_JP voices=Apple_Kyoko speed=0.85:Front}}",
-                backTemplate: "{{FrontSide}}<hr id=answer>{{Back}}",
-                deckOverrideId: null,
-              },
-            ],
+        id: ttsNoteTypeId,
+        name: "Basic TTS",
+        kind: "standard",
+        css: ".card { font-size: 20px; }",
+        fields: [
+          {
+            id: "f-tts-front",
+            name: "Front",
+            kind: "rich_text",
+            ordinal: 0,
+            sticky: false,
+            rtl: false,
+            isSortField: true,
           },
-        },
+          {
+            id: "f-tts-back",
+            name: "Back",
+            kind: "rich_text",
+            ordinal: 1,
+            sticky: false,
+            rtl: false,
+          },
+        ],
+        cardTemplates: [
+          {
+            id: "tpl-tts-1",
+            name: "Card 1",
+            ordinal: 0,
+            frontTemplate: "{{Front}} {{tts ja_JP voices=Apple_Kyoko speed=0.85:Front}}",
+            backTemplate: "{{FrontSide}}<hr id=answer>{{Back}}",
+            deckOverrideId: null,
+          },
+        ],
+        operationId: "op-create-tts-nt",
       },
     });
-    expect(createNtRes.status()).toBe(200);
+    expect(createNtRes.status()).toBe(201);
 
     // 4. Create Note 1 (2 front WAV clips + inline video + 1 back WAV clip) and Note 2 (TTS Front + [anki:tts] Back)
     const createNote1Res = await context.request.post(`${server.origin}/api/collection/notes`, {

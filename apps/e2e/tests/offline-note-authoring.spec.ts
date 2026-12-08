@@ -127,15 +127,11 @@ test("a generation-changing edit confirms Trash and restores the same Card and S
   const { cursor } = await readSnapshot();
   expect(
     (
-      await postOfflineRequest(api, origin, "/api/collection/commands", {
-        schemaVersion: 1,
-        operationId: crypto.randomUUID(),
-        collectionId: cursor.collectionId,
+      await postOfflineRequest(api, origin, "/api/collection/browser/bulk", {
+        action: "set_card_state",
+        cardIds: [reverse.id],
+        stateAction: "suspend",
         baseRevision: cursor.revision,
-        command: {
-          type: "card.bulk_set_state",
-          payload: { cardIds: [reverse.id], action: "suspend" },
-        },
       })
     ).ok(),
   ).toBe(true);
@@ -246,16 +242,18 @@ test("incompatible two-device conversions keep the losing attempt without applyi
     await page.reload();
     await expect(newCard).toHaveAttribute("data-card-id", newCardId ?? "");
     const { cursor } = await (await other.request.get(`${origin}/api/collection/snapshot`)).json();
-    const tagEdit = await postOfflineRequest(other.request, origin, "/api/collection/commands", {
-      schemaVersion: 1,
-      operationId: crypto.randomUUID(),
-      collectionId: cursor.collectionId,
-      baseRevision: cursor.revision,
-      command: {
-        type: "note.bulk_update_tags",
-        payload: { noteIds: [noteId], addTags: ["independent::tag"] },
+    const tagEdit = await postOfflineRequest(
+      other.request,
+      origin,
+      "/api/collection/browser/bulk",
+      {
+        action: "update_tags",
+        mode: "notes",
+        ids: [noteId],
+        addTags: ["independent::tag"],
+        baseRevision: cursor.revision,
       },
-    });
+    );
     expect(tagEdit.ok()).toBe(true);
     await device.setOffline(false);
     await expect(
@@ -413,12 +411,12 @@ for (const result of ["conflicted", "converged"] as const) {
       ).json();
       expect(
         (
-          await postOfflineRequest(context.request, origin, "/api/collection/commands", {
-            schemaVersion: 1,
-            operationId: crypto.randomUUID(),
-            collectionId: cursor.collectionId,
+          await postOfflineRequest(context.request, origin, "/api/collection/browser/bulk", {
+            action: "update_tags",
+            mode: "notes",
+            ids: [noteId],
+            ...tags,
             baseRevision: cursor.revision,
-            command: { type: "note.bulk_update_tags", payload: { noteIds: [noteId], ...tags } },
           })
         ).ok(),
       ).toBe(true);

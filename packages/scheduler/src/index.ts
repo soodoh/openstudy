@@ -112,7 +112,7 @@ export {
   summarizeDailyUsageByHomeDeck,
   summarizeDailyUsageFromReviews,
 } from "./queue";
-export { buildScheduleContextForCard, scheduledReviewRecord } from "./regular-study";
+export { buildScheduleContextForCard } from "./regular-study";
 export {
   type BulkRescheduleCardChange,
   type BulkReschedulePlan,

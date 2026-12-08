@@ -6,19 +6,14 @@ import {
   type DeckOverrides,
   type DeckPreset,
   type DeckPresetConfig,
-  getDeckAncestorIds,
-  isSupportedPendingChange,
+  deckSubtreeIds,
   mergeDeckOverrides,
-  OFFLINE_DECK_CHANGE_VERSION,
-  OFFLINE_STUDY_SETTINGS_VERSION,
-  OFFLINE_TRASH_VERSION,
   type OfflineStudySettingsChange,
   sameSettingsValue,
   validateCollectionPreferences,
   validateDeckOverrides,
   validateDeckPresetConfig,
 } from "@openstudy/domain";
-import type { OfflinePendingChange, OfflineSyncLedger } from "./sync-ledger";
 
 /** What a settings screen asks for; `planOfflineStudySettings` adds the displayed base. */
 export type OfflineStudySettingsIntent =
@@ -75,19 +70,8 @@ function presetName(name: string): string {
   return trimmed;
 }
 
-function activeSubtree(decks: readonly Deck[], rootId: string): string[] {
-  const children = new Map<string, string[]>();
-  for (const deck of decks) {
-    if (deck.trashedAt !== null || deck.parentDeckId === null) continue;
-    children.set(deck.parentDeckId, [...(children.get(deck.parentDeckId) ?? []), deck.id]);
-  }
-  const subtree = [rootId];
-  for (let index = 0; index < subtree.length; index += 1) {
-    for (const child of children.get(subtree[index] as string) ?? []) {
-      if (!subtree.includes(child)) subtree.push(child);
-    }
-  }
-  return subtree;
+export function activeSubtree(decks: readonly Deck[], rootId: string): string[] {
+  return deckSubtreeIds(decks, rootId, { activeOnly: true });
 }
 
 /** Turns a settings screen request into a change against the locally displayed values. */
@@ -186,7 +170,7 @@ function changedKeys<T extends object>(before: T, after: T): (keyof T)[] {
 }
 
 /** Keys a change writes; dependents must upload after a change that wrote what they read. */
-function settingsAccess(change: OfflineStudySettingsChange): {
+export function settingsAccess(change: OfflineStudySettingsChange): {
   readonly reads: readonly string[];
   readonly writes: readonly string[];
 } {
@@ -236,19 +220,6 @@ function settingsAccess(change: OfflineStudySettingsChange): {
   }
 }
 
-function overlaps(a: string, b: string): boolean {
-  return a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
-}
-
-export function pendingStudySettings(
-  entry: OfflinePendingChange,
-): OfflineStudySettingsChange | undefined {
-  const { edit } = entry;
-  return isSupportedPendingChange(edit) && edit.version === OFFLINE_STUDY_SETTINGS_VERSION
-    ? edit.command.payload.change
-    : undefined;
-}
-
 /** Decks whose rows a change writes: the Instance must have them before it can apply. */
 export function studySettingsDeckIds(change: OfflineStudySettingsChange): readonly string[] {
   switch (change.kind) {
@@ -269,94 +240,16 @@ export function studySettingsDeckIds(change: OfflineStudySettingsChange): readon
   }
 }
 
-/** Whether a change wrote a Deck Preset's existence or a Deck's assigned Deck Preset. */
-export function studySettingsPlacePreset(
-  change: OfflineStudySettingsChange,
-  presetId: string,
-  deckId: string | null,
-): boolean {
-  const keys = [`preset:${presetId}#`, ...(deckId === null ? [] : [`deck:${deckId}.presetId`])];
-  return settingsAccess(change).writes.some((key) => keys.some((read) => overlaps(key, read)));
-}
-
 /**
- * The local base comes from projected changes, so they are the dependencies. A Deck Preset delete
- * also waits for unprojected (for example held) work that still uses the Deck Preset, because the
- * Instance may apply that work later.
+ * The change a settings screen asks for, against the locally displayed values; null when it
+ * changes nothing. Throws with the online rules' message when the input is not valid.
  */
 export function planOfflineStudySettings(
   snapshot: CollectionSnapshot,
-  ledger: OfflineSyncLedger,
   intent: OfflineStudySettingsIntent,
   newId: () => string,
-  unprojected: readonly OfflinePendingChange[] = [],
-): { readonly change: OfflineStudySettingsChange; readonly requires: string[] } | null {
-  const change = buildChange(snapshot, intent, newId);
-  if (!change) return null;
-  const presetUsers =
-    change.kind === "deck_preset_delete"
-      ? [...ledger.pending, ...unprojected].flatMap((entry) =>
-          usesDeckPreset(entry, change.presetId) ? [entry.id] : [],
-        )
-      : [];
-  const { reads, writes } = settingsAccess(change);
-  const touched = [...reads, ...writes];
-  // The displayed subtree excludes Decks trashed on this device, so it uploads after them.
-  const subtree =
-    change.kind === "deck_preset_apply_to_subdecks"
-      ? new Set(
-          activeSubtree(
-            snapshot.decks.map((deck) => ({ ...deck, trashedAt: null })),
-            change.deckId,
-          ),
-        )
-      : new Set<string>();
-  const named = new Set(studySettingsDeckIds(change));
-  const projected = ledger.pending.flatMap((entry) => {
-    if (entry.problem?.kind === "held") return [];
-    if (entry.localTrash?.deckIds.some((id) => subtree.has(id))) return [entry.id];
-    // Settings written to a Deck wait for its Trash or restore on this device.
-    if (trashesOrRestoresDeck(entry) && entry.localTrash?.deckIds.some((id) => named.has(id)))
-      return [entry.id];
-    if (entry.edit.version === OFFLINE_DECK_CHANGE_VERSION) {
-      const { id, change: deck } = entry.edit.command.payload;
-      // A Deck created on this device, or a subtree it created, renamed, or moved into or
-      // out of: the Instance must hold the same Decks before this change applies to them.
-      return (deck.kind === "create" && named.has(id)) ||
-        subtree.has(id) ||
-        (deck.kind !== "rename" && deck.parentDeckId !== null && subtree.has(deck.parentDeckId)) ||
-        (deck.kind === "move" && deck.before !== null && subtree.has(deck.before))
-        ? [entry.id]
-        : [];
-    }
-    const previous = pendingStudySettings(entry);
-    if (!previous) return [];
-    return settingsAccess(previous).writes.some((key) =>
-      touched.some((read) => overlaps(key, read)),
-    )
-      ? [entry.id]
-      : [];
-  });
-  return { change, requires: [...new Set([...projected, ...presetUsers])] };
-}
-
-function trashesOrRestoresDeck({ edit }: OfflinePendingChange): boolean {
-  if (edit.version !== OFFLINE_TRASH_VERSION) return false;
-  const { kind } = edit.command.payload.change;
-  return kind === "trash_deck" || kind === "restore_deck";
-}
-
-/** A Deck creation or settings change that names the Deck Preset (assigns, applies, or edits it). */
-function usesDeckPreset(entry: OfflinePendingChange, presetId: string): boolean {
-  const { edit } = entry;
-  if (edit.version === OFFLINE_DECK_CHANGE_VERSION) {
-    const { change } = edit.command.payload;
-    return change.kind === "create" && change.presetId === presetId;
-  }
-  const previous = pendingStudySettings(entry);
-  return Boolean(
-    previous && settingsAccess(previous).reads.some((key) => overlaps(key, `preset:${presetId}#`)),
-  );
+): OfflineStudySettingsChange | null {
+  return buildChange(snapshot, intent, newId);
 }
 
 export interface StudySettingsRows {
@@ -453,51 +346,6 @@ export function projectStudySettingsChange(
       return exhaustive;
     }
   }
-}
-
-/**
- * Settings a rating's effective rules read: Study Day settings, the Decks from the Card's
- * home Deck and the studied Deck up to their roots, and their Deck Presets.
- */
-export function studyRulesDependencies(
-  ledger: OfflineSyncLedger,
-  decks: readonly Deck[],
-  cardDeckId: string,
-  targetDeckId: string,
-): string[] {
-  const byId = new Map(decks.map((deck) => [deck.id, deck]));
-  const deckIds = new Set(
-    [cardDeckId, targetDeckId].flatMap((id) => [id, ...getDeckAncestorIds(id, byId)]),
-  );
-  const presetIds = new Set([...deckIds].flatMap((id) => byId.get(id)?.presetId ?? []));
-  return ledger.pending.flatMap((entry) => {
-    const change = pendingStudySettings(entry);
-    // Rejected or held settings are not part of the local rules.
-    if (!change || entry.problem) return [];
-    const affects = (() => {
-      switch (change.kind) {
-        case "collection_preferences":
-          return true;
-        case "deck_preset_create":
-          return false;
-        case "deck_preset_update":
-          return presetIds.has(change.presetId);
-        case "deck_preset_delete":
-          return (
-            presetIds.has(change.presetId) || change.reassignedDeckIds.some((id) => deckIds.has(id))
-          );
-        case "deck_settings":
-          return deckIds.has(change.deckId);
-        case "deck_preset_apply_to_subdecks":
-          return Object.keys(change.before).some((id) => deckIds.has(id));
-        default: {
-          const exhaustive: never = change;
-          return exhaustive;
-        }
-      }
-    })();
-    return affects ? [entry.id] : [];
-  });
 }
 
 export interface StudySettingsRow {

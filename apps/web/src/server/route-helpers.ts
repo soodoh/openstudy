@@ -4,12 +4,12 @@ import {
   OFFLINE_SYNC_USER_HEADER,
   type OrphanConfirmationImpact,
 } from "@openstudy/domain";
-import {
-  type ActiveSessionInfo,
-  type CollectionMutationResult,
-  getGlobalInstanceRuntime,
-  type InstanceRuntimeHandle,
-} from "./runtime-registry";
+import type { CollectionMutationResult } from "./runtime-registry";
+
+/**
+ * JSON responses and command-failure mapping shared by the app API (`app-api/`) and the services.
+ * Gates, request parsing and whole-request handlers live in `app-api/`.
+ */
 
 export const API_JSON_NO_STORE_HEADERS = {
   "content-type": "application/json; charset=utf-8",
@@ -21,29 +21,6 @@ export function jsonNoStore(body: unknown, status: number): Response {
     status,
     headers: API_JSON_NO_STORE_HEADERS,
   });
-}
-
-export function parseOptionalBaseRevision(value: unknown): number | null | undefined {
-  if (typeof value === "number") {
-    return value;
-  }
-  if (value === null) {
-    return null;
-  }
-  return undefined;
-}
-
-export function parseStringArray(
-  value: unknown,
-  fieldName: string,
-): string[] | Response | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
-    return jsonNoStore({ error: `${fieldName} must be an array of strings.` }, 400);
-  }
-  return value;
 }
 
 export function mapCommandErrorToHttpStatus(code: DomainCommandErrorCode): number {
@@ -108,210 +85,9 @@ export function commandErrorResponse(failure: CommandErrorPayload): Response {
   );
 }
 
-export type AuthenticatedApiGateResult =
-  | {
-      readonly ok: true;
-      readonly session: ActiveSessionInfo;
-      readonly runtime: InstanceRuntimeHandle;
-    }
-  | { readonly ok: false; readonly response: Response };
-
-export async function requireAuthenticatedApiRequest(
-  request: Request,
-  options?: { readonly verifyOrigin?: boolean },
-): Promise<AuthenticatedApiGateResult> {
-  const runtime = getGlobalInstanceRuntime();
-  // Not ready is retryable: offline sync keeps Pending Changes queued on 503, but not on 403.
-  if (!runtime.isAdmittingTraffic()) {
-    return { ok: false, response: jsonNoStore({ error: "Instance not ready" }, 503) };
-  }
-  if (options?.verifyOrigin && !runtime.isTrustedRequestOrigin(request.headers)) {
-    return { ok: false, response: jsonNoStore({ error: "Cross-origin request rejected." }, 403) };
-  }
-  const session = await runtime.getActiveSession(request.headers);
-  if (!session) {
-    return { ok: false, response: jsonNoStore({ error: "unauthorized" }, 401) };
-  }
-  return { ok: true, session, runtime };
-}
-
-export type AdminApiGateResult = AuthenticatedApiGateResult;
-
-/**
- * `GET /api/session`: the signed-in User, or 401 when signed out. A not-ready Instance answers
- * 503 so offline devices treat it as unreachable rather than as a signed-out User.
- */
-export async function handleSessionApiRequest(request: Request): Promise<Response> {
-  const runtime = getGlobalInstanceRuntime();
-  if (!runtime.isAdmittingTraffic()) return jsonNoStore({ error: "Instance not ready" }, 503);
-  const session = await runtime.getActiveSession(request.headers);
-  const headers = new Headers(API_JSON_NO_STORE_HEADERS);
-  const offlineGrantUpdate = runtime.getOfflineGrantCookieUpdate(request.headers);
-  if (offlineGrantUpdate) headers.append("set-cookie", offlineGrantUpdate);
-  return new Response(JSON.stringify(session ?? { error: "unauthorized" }), {
-    status: session ? 200 : 401,
-    headers,
-  });
-}
-
 // Check the captured owner before either private sync POST reads its ledger payload.
 export function verifyOfflineSyncUser(request: Request, activeUserId: string): Response | null {
   return request.headers.get(OFFLINE_SYNC_USER_HEADER) === activeUserId
     ? null
     : jsonNoStore({ error: "Offline sync does not match the active User." }, 412);
-}
-
-/** Reads a Media Asset upload body: multipart/form-data with a `file` field. */
-export async function readMediaUploadForm(
-  request: Request,
-): Promise<
-  | { readonly ok: true; readonly form: FormData; readonly file: File }
-  | { readonly ok: false; readonly response: Response }
-> {
-  const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
-  if (!contentType.includes("multipart/form-data")) {
-    return {
-      ok: false,
-      response: jsonNoStore(
-        { error: "Media Asset uploads must use multipart/form-data with a file field." },
-        415,
-      ),
-    };
-  }
-  let form: FormData;
-  try {
-    form = await request.formData();
-  } catch {
-    return {
-      ok: false,
-      response: jsonNoStore({ error: "Invalid multipart/form-data upload payload." }, 400),
-    };
-  }
-  const file = form.get("file");
-  if (!(file instanceof File)) {
-    return {
-      ok: false,
-      response: jsonNoStore({ error: 'A "file" upload field is required.' }, 400),
-    };
-  }
-  return { ok: true, form, file };
-}
-
-export async function requireAdminApiRequest(
-  request: Request,
-  options?: { readonly verifyOrigin?: boolean },
-): Promise<AdminApiGateResult> {
-  const gate = await requireAuthenticatedApiRequest(request, options);
-  if (!gate.ok) {
-    return gate;
-  }
-  if (gate.session.user.role !== "admin") {
-    return { ok: false, response: jsonNoStore({ error: "forbidden" }, 403) };
-  }
-  return gate;
-}
-
-export async function handleCreateInvitationApiRequest(request: Request): Promise<Response> {
-  const gate = await requireAdminApiRequest(request, { verifyOrigin: true });
-  if (!gate.ok) {
-    return gate.response;
-  }
-
-  let body: { email?: unknown; expiresInHours?: unknown };
-  try {
-    body = (await request.json()) as { email?: unknown; expiresInHours?: unknown };
-  } catch {
-    return jsonNoStore({ error: "Invalid JSON payload." }, 400);
-  }
-
-  if (typeof body.email !== "string") {
-    return jsonNoStore({ error: "email is required." }, 400);
-  }
-
-  const result = await gate.runtime.createInvitation(gate.session.user.id, {
-    email: body.email,
-    expiresInHours: typeof body.expiresInHours === "number" ? body.expiresInHours : undefined,
-  });
-
-  if (!result.ok) {
-    return jsonNoStore({ error: result.error }, result.status);
-  }
-
-  return jsonNoStore(
-    {
-      invitation: {
-        id: result.id,
-        email: result.email,
-        token: result.token,
-        invitePath: result.invitePath,
-        inviteUrl: result.inviteUrl,
-        expiresAt: result.expiresAt,
-      },
-    },
-    201,
-  );
-}
-
-/**
- * Gate for session-only routes (e.g. PAT management): a browser session is the
- * only accepted credential, so any `Authorization` header (a PAT Bearer) is refused.
- */
-export async function requireBrowserSessionApiRequest(
-  request: Request,
-  options?: { readonly verifyOrigin?: boolean },
-): Promise<AuthenticatedApiGateResult> {
-  if (request.headers.has("authorization")) {
-    return {
-      ok: false,
-      response: jsonNoStore(
-        {
-          error:
-            "This endpoint requires a signed-in browser session; Bearer credentials are not accepted.",
-        },
-        401,
-      ),
-    };
-  }
-  return requireAuthenticatedApiRequest(request, options);
-}
-
-export async function handleListPersonalAccessTokensRequest(request: Request): Promise<Response> {
-  const gate = await requireBrowserSessionApiRequest(request);
-  if (!gate.ok) return gate.response;
-  const result = gate.runtime.listPersonalAccessTokens(gate.session.user.id);
-  if (!result.ok) return jsonNoStore({ error: result.error }, result.status);
-  return jsonNoStore({ tokens: result.tokens }, 200);
-}
-
-export async function handleCreatePersonalAccessTokenRequest(request: Request): Promise<Response> {
-  const gate = await requireBrowserSessionApiRequest(request, { verifyOrigin: true });
-  if (!gate.ok) return gate.response;
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return jsonNoStore({ error: "Invalid JSON payload." }, 400);
-  }
-  if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    return jsonNoStore({ error: "Invalid JSON payload." }, 400);
-  }
-  const { label, scopes, expiresInDays } = body as Record<string, unknown>;
-  const result = gate.runtime.createPersonalAccessToken(gate.session.user.id, {
-    label,
-    scopes,
-    expiresInDays,
-  });
-  if (!result.ok) return jsonNoStore({ error: result.error }, result.status);
-  return jsonNoStore({ token: result.token, secret: result.secret }, 201);
-}
-
-export async function handleRevokePersonalAccessTokenRequest(
-  request: Request,
-  tokenId: string,
-): Promise<Response> {
-  const gate = await requireBrowserSessionApiRequest(request, { verifyOrigin: true });
-  if (!gate.ok) return gate.response;
-  const result = gate.runtime.revokePersonalAccessToken(gate.session.user.id, tokenId);
-  if (!result.ok) return jsonNoStore({ error: result.error }, result.status);
-  return jsonNoStore({ token: result.token }, 200);
 }

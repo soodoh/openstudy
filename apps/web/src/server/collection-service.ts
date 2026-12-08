@@ -1,22 +1,23 @@
 import { randomUUID } from "node:crypto";
-import { activeCardDeckOverride, cardRuntime, sanitizeNoteFields } from "@openstudy/card-runtime";
+import { planNoteCards, sanitizeNoteFields } from "@openstudy/card-runtime";
 import {
-  executeCollectionCommand,
   findDuplicateNotesBySortField,
   getCollectionByUserId,
   getCollectionOverview,
   getNoteDetailById,
   getNoteTypeById,
   listActiveDeckIds,
-  type OpenStudyDatabase,
 } from "@openstudy/db";
 import {
   type Collection,
-  DOMAIN_COMMAND_SCHEMA_VERSION,
+  type DomainCommand,
+  type DomainCommandReceipt,
+  type DomainCommandResult,
   normalizeTagList,
   parseImageOcclusionPayload,
+  resolveSortField,
 } from "@openstudy/domain";
-import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
+import type { CollectionContext } from "./collection-context";
 import { mapCommandFailure } from "./route-helpers";
 import type {
   CheckNoteDuplicateRequest,
@@ -27,25 +28,19 @@ import type {
   CreateStandardNoteData,
   CreateStandardNoteRequest,
   GeneratedCardSummary,
-  MoveDeckRequest,
   NoteDetailData,
   NoteDuplicateCheckResult,
-  RenameDeckRequest,
+  PatchDeckRequest,
   UnburyDeckRequest,
   UpdateCollectionPreferencesRequest,
   UpdateNoteRequest,
 } from "./runtime-registry";
 
 export function getUserCollectionOverview(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   now?: number,
 ): CollectionQueryResult<CollectionOverviewData> {
-  const resolved = resolveUserCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-  const overview = getCollectionOverview(database, resolved.collectionId, { now });
+  const overview = getCollectionOverview(ctx.database, ctx.collectionId, { now });
   if (!overview) {
     return { ok: false, status: 404, error: "Collection not found." };
   }
@@ -53,18 +48,12 @@ export function getUserCollectionOverview(
 }
 
 export function createCollectionDeck(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: CreateDeckRequest,
 ): CollectionMutationResult<{ readonly deckId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
   let presetId = input.presetId;
   if (!presetId) {
-    const overview = getCollectionOverview(database, resolved.collectionId);
+    const overview = getCollectionOverview(ctx.database, ctx.collectionId);
     const parentDeck = input.parentDeckId
       ? overview?.decks.find((deck) => deck.id === input.parentDeckId)
       : undefined;
@@ -72,26 +61,18 @@ export function createCollectionDeck(
   }
 
   const deckId = input.id?.trim() || randomUUID();
-  const operationId = input.operationId?.trim() || randomUUID();
 
-  const result = executeCollectionCommand(
-    database,
+  const result = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "deck.create",
-        payload: {
-          id: deckId,
-          parentDeckId: input.parentDeckId ?? null,
-          name: input.name,
-          presetId,
-        },
+      type: "deck.create",
+      payload: {
+        id: deckId,
+        parentDeckId: input.parentDeckId ?? null,
+        name: input.name,
+        presetId,
       },
     },
-    { actorUserId: userId },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
 
   if (!result.ok) {
@@ -106,114 +87,98 @@ export function createCollectionDeck(
   };
 }
 
-export function renameCollectionDeck(
-  database: OpenStudyDatabase,
-  userId: string,
-  input: RenameDeckRequest,
-): CollectionMutationResult<{ readonly deckId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
+export type DeckPatchStep = "rename" | "move" | "settings";
 
-  const operationId = input.operationId?.trim() || randomUUID();
-  const result = executeCollectionCommand(
-    database,
-    {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
+/**
+ * A Deck patch's result: the last step's receipt, or the step that failed and its domain failure.
+ * It carries no HTTP status: the app and `/api/v1` map a failed step differently.
+ */
+export type DeckPatchOutcome =
+  | { readonly ok: true; readonly receipt: DomainCommandReceipt }
+  | {
+      readonly ok: false;
+      readonly step: DeckPatchStep;
+      readonly failure: Extract<DomainCommandResult, { ok: false }>;
+    };
+
+const DECK_PATCH_OPERATION_SUFFIX: Readonly<Record<DeckPatchStep, string>> = {
+  rename: "rename",
+  move: "move",
+  settings: "update",
+};
+
+/**
+ * Renames, moves, then updates a Deck's settings (only the members present), all or nothing.
+ * With more than one step and an `operationId`, the steps use `<operationId>:rename`, `:move`,
+ * and `:update`, so a retry replays every step; a single step uses `operationId` as is. A
+ * non-null `baseRevision` checks the first step, and each later step checks the revision the
+ * previous one produced. An empty patch is the caller's error and throws.
+ */
+export function patchCollectionDeck(
+  ctx: CollectionContext,
+  input: PatchDeckRequest,
+): DeckPatchOutcome {
+  const id = input.deckId;
+  const steps: { readonly step: DeckPatchStep; readonly command: DomainCommand }[] = [];
+  if (input.name !== undefined) {
+    steps.push({
+      step: "rename",
+      command: { type: "deck.rename", payload: { id, name: input.name } },
+    });
+  }
+  if (input.parentDeckId !== undefined) {
+    steps.push({
+      step: "move",
+      command: { type: "deck.move", payload: { id, parentDeckId: input.parentDeckId } },
+    });
+  }
+  if (input.presetId !== undefined || input.overrides !== undefined) {
+    steps.push({
+      step: "settings",
       command: {
-        type: "deck.rename",
+        type: "deck.update",
         payload: {
-          id: input.deckId,
-          name: input.name,
+          id,
+          ...(input.presetId !== undefined ? { presetId: input.presetId } : {}),
+          ...(input.overrides !== undefined ? { overrides: input.overrides } : {}),
         },
       },
-    },
-    { actorUserId: userId },
-  );
-
-  if (!result.ok) {
-    return mapCommandFailure(result);
+    });
   }
+  if (steps.length === 0) throw new Error("A Deck patch needs at least one member.");
 
-  return {
-    ok: true,
-    status: 200,
-    data: { deckId: input.deckId },
-    receipt: result.receipt,
-  };
-}
-
-export function moveCollectionDeck(
-  database: OpenStudyDatabase,
-  userId: string,
-  input: MoveDeckRequest,
-): CollectionMutationResult<{ readonly deckId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
-  const operationId = input.operationId?.trim() || randomUUID();
-  const result = executeCollectionCommand(
-    database,
-    {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "deck.move",
-        payload: {
-          id: input.deckId,
-          parentDeckId: input.parentDeckId,
-        },
-      },
-    },
-    { actorUserId: userId },
-  );
-
-  if (!result.ok) {
-    return mapCommandFailure(result);
-  }
-
-  return {
-    ok: true,
-    status: 200,
-    data: { deckId: input.deckId },
-    receipt: result.receipt,
-  };
+  return ctx.atomically((): DeckPatchOutcome => {
+    let baseRevision = input.baseRevision;
+    let receipt: DomainCommandReceipt | undefined;
+    for (const { step, command } of steps) {
+      const operationId =
+        steps.length > 1 && input.operationId
+          ? `${input.operationId}:${DECK_PATCH_OPERATION_SUFFIX[step]}`
+          : input.operationId;
+      const result = ctx.run(command, { operationId, baseRevision });
+      if (!result.ok) return { ok: false, step, failure: result };
+      receipt = result.receipt;
+      if (baseRevision !== undefined && baseRevision !== null) {
+        baseRevision = result.receipt.resultingRevision;
+      }
+    }
+    if (!receipt) throw new Error("A Deck patch ran no step.");
+    return { ok: true, receipt };
+  });
 }
 
 export function unburyCollectionDeck(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: UnburyDeckRequest,
 ): CollectionMutationResult<{ readonly unburiedCardIds: readonly string[] }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
-  const operationId = input.operationId?.trim() || randomUUID();
-  const result = executeCollectionCommand(
-    database,
+  const result = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "deck.unbury",
-        payload: {
-          id: input.deckId,
-        },
+      type: "deck.unbury",
+      payload: {
+        id: input.deckId,
       },
     },
-    { actorUserId: userId, now: input.now },
+    { operationId: input.operationId, baseRevision: input.baseRevision, now: input.now },
   );
 
   if (!result.ok) {
@@ -229,23 +194,17 @@ export function unburyCollectionDeck(
 }
 
 export function checkCollectionNoteDuplicate(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: CheckNoteDuplicateRequest,
 ): CollectionQueryResult<NoteDuplicateCheckResult> {
-  const resolved = resolveUserCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
-  const noteType = getNoteTypeById(database, resolved.collectionId, input.noteTypeId);
+  const noteType = getNoteTypeById(ctx.database, ctx.collectionId, input.noteTypeId);
   if (!noteType) {
     return { ok: false, status: 404, error: `Note Type "${input.noteTypeId}" not found.` };
   }
 
   const check = findDuplicateNotesBySortField(
-    database,
-    resolved.collectionId,
+    ctx.database,
+    ctx.collectionId,
     noteType.id,
     input.sortFieldValue,
     input.excludeNoteId,
@@ -263,17 +222,11 @@ export interface CreateCollectionNoteOptions {
 }
 
 export async function createCollectionNote(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: CreateStandardNoteRequest,
   options: CreateCollectionNoteOptions = {},
 ): Promise<CollectionMutationResult<CreateStandardNoteData>> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
-  const noteType = getNoteTypeById(database, resolved.collectionId, input.noteTypeId);
+  const noteType = getNoteTypeById(ctx.database, ctx.collectionId, input.noteTypeId);
   if (!noteType) {
     return {
       ok: false,
@@ -296,7 +249,7 @@ export async function createCollectionNote(
     };
   }
 
-  const activeDeckIds = listActiveDeckIds(database, resolved.collectionId);
+  const activeDeckIds = listActiveDeckIds(ctx.database, ctx.collectionId);
   if (!activeDeckIds.has(input.deckId)) {
     return {
       ok: false,
@@ -331,7 +284,17 @@ export async function createCollectionNote(
   }
 
   // 2. Deterministically compute generated Cards via @openstudy/card-runtime
-  const cardSpecs = await cardRuntime.listCards(noteType, { fields: sanitizedFields });
+  const noteId = input.id?.trim() || randomUUID();
+  const cardPlan = planNoteCards({
+    noteId,
+    noteType,
+    fields: sanitizedFields,
+    existingCards: [],
+    noteActive: true,
+    decks: { activeIds: activeDeckIds, defaultDeckId: null },
+    preferredDeckId: input.deckId,
+  });
+  const cardSpecs = cardPlan.specs;
   if (cardSpecs.length === 0) {
     return {
       ok: false,
@@ -347,56 +310,43 @@ export async function createCollectionNote(
   }
 
   // 3. Compute advisory duplicate status BEFORE insert (non-blocking)
-  const sortFieldDef =
-    noteType.fields.find((field) => field.isSortField) ??
-    [...noteType.fields].sort((a, b) => a.ordinal - b.ordinal)[0];
+  const sortFieldDef = resolveSortField(noteType.fields);
   const sortFieldRaw = sortFieldDef ? (sanitizedFields[sortFieldDef.name] ?? "") : "";
   const duplicateWarning = findDuplicateNotesBySortField(
-    database,
-    resolved.collectionId,
+    ctx.database,
+    ctx.collectionId,
     noteType.id,
     sortFieldRaw,
   );
 
   // 4. Resolve Home Deck per generated Card (respecting optional template deckOverrideId when active)
-  const generatedCards: GeneratedCardSummary[] = cardSpecs.map((spec) => {
-    const effectiveDeckId = activeCardDeckOverride(spec, activeDeckIds) ?? input.deckId;
-    return {
-      id: options.cardId?.(spec.generationKey) ?? randomUUID(),
-      generationKey: spec.generationKey,
-      templateName: spec.templateName,
-      deckId: effectiveDeckId,
-    };
-  });
+  const generatedCards: GeneratedCardSummary[] = cardPlan.create.map(({ spec, deckId }) => ({
+    id: options.cardId?.(spec.generationKey) ?? randomUUID(),
+    generationKey: spec.generationKey,
+    templateName: spec.templateName,
+    // The preferred Deck is active, so the plan always resolves one.
+    deckId: deckId ?? input.deckId,
+  }));
 
-  const noteId = input.id?.trim() || randomUUID();
-  const operationId = input.operationId?.trim() || randomUUID();
   const normalizedTags = normalizeTagList(input.tags);
 
   // 5. Persist Note + Cards atomically through the Collection-scoped idempotent domain command seam
-  const result = executeCollectionCommand(
-    database,
+  const result = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "note.create",
-        payload: {
-          id: noteId,
-          noteTypeId: noteType.id,
-          fields: sanitizedFields,
-          tags: normalizedTags,
-          cards: generatedCards.map((card) => ({
-            id: card.id,
-            generationKey: card.generationKey,
-            deckId: card.deckId,
-          })),
-        },
+      type: "note.create",
+      payload: {
+        id: noteId,
+        noteTypeId: noteType.id,
+        fields: sanitizedFields,
+        tags: normalizedTags,
+        cards: generatedCards.map((card) => ({
+          id: card.id,
+          generationKey: card.generationKey,
+          deckId: card.deckId,
+        })),
       },
     },
-    { actorUserId: userId },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
 
   if (!result.ok) {
@@ -418,15 +368,10 @@ export async function createCollectionNote(
 }
 
 export function getUserNoteDetail(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   noteId: string,
 ): CollectionQueryResult<NoteDetailData> {
-  const resolved = resolveUserCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-  const detail = getNoteDetailById(database, resolved.collectionId, noteId);
+  const detail = getNoteDetailById(ctx.database, ctx.collectionId, noteId);
   if (!detail) {
     return { ok: false, status: 404, error: `Note "${noteId}" not found.` };
   }
@@ -434,35 +379,23 @@ export function getUserNoteDetail(
 }
 
 export function updateCollectionNote(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: UpdateNoteRequest,
 ): CollectionMutationResult<{ readonly noteId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-  const res = executeCollectionCommand(
-    database,
+  const res = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: input.operationId?.trim() || randomUUID(),
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "note.update",
-        payload: {
-          id: input.noteId,
-          ...(input.fields !== undefined ? { fields: input.fields } : {}),
-          ...(input.tags !== undefined ? { tags: input.tags } : {}),
-          ...(input.defaultDeckId !== undefined ? { defaultDeckId: input.defaultDeckId } : {}),
-          ...(input.confirmOrphanCards !== undefined
-            ? { confirmOrphanCards: input.confirmOrphanCards }
-            : {}),
-        },
+      type: "note.update",
+      payload: {
+        id: input.noteId,
+        ...(input.fields !== undefined ? { fields: input.fields } : {}),
+        ...(input.tags !== undefined ? { tags: input.tags } : {}),
+        ...(input.defaultDeckId !== undefined ? { defaultDeckId: input.defaultDeckId } : {}),
+        ...(input.confirmOrphanCards !== undefined
+          ? { confirmOrphanCards: input.confirmOrphanCards }
+          : {}),
       },
     },
-    { actorUserId: userId },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
   if (!res.ok) {
     return mapCommandFailure(res);
@@ -471,14 +404,9 @@ export function updateCollectionNote(
 }
 
 export function updateCollectionPreferences(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: UpdateCollectionPreferencesRequest,
 ): CollectionMutationResult<{ readonly collection: Collection }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
   const payload = {
     ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
     ...(input.dayRolloverHour !== undefined ? { dayRolloverHour: input.dayRolloverHour } : {}),
@@ -497,25 +425,18 @@ export function updateCollectionPreferences(
     ...(input.uiPreferences !== undefined ? { uiPreferences: input.uiPreferences } : {}),
   };
 
-  const res = executeCollectionCommand(
-    database,
+  const res = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: input.operationId?.trim() || randomUUID(),
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "collection.update_preferences",
-        payload,
-      },
+      type: "collection.update_preferences",
+      payload,
     },
-    { actorUserId: userId },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
   if (!res.ok) {
     return mapCommandFailure(res);
   }
 
-  const updated = getCollectionByUserId(database, userId);
+  const updated = getCollectionByUserId(ctx.database, ctx.userId);
   if (!updated) {
     return {
       ok: false,

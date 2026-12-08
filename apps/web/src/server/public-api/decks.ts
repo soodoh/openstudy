@@ -1,9 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { OpenStudyDatabase } from "@openstudy/db";
-import { type DomainCommand, normalizeDeckSegment } from "@openstudy/domain";
-import { createCollectionDeck } from "../collection-service";
+import { normalizeDeckSegment } from "@openstudy/domain";
+import {
+  createCollectionDeck,
+  type DeckPatchStep,
+  patchCollectionDeck,
+} from "../collection-service";
 import { DEFAULT_MAX_API_BODY_BYTES } from "../config";
-import { executePublicApiCommand, type PublicApiCommandFailure } from "./commands";
+import { isRequestFailure, type PublicApiCommandFailure } from "./commands";
 import {
   conditionalWriteProblems,
   ifMatchParameter,
@@ -206,51 +210,49 @@ function referenceErrors(
   return errors;
 }
 
+/** Which member a failed Deck patch step names, and its `422` detail. */
+const DECK_PATCH_STEP_ERRORS: Readonly<
+  Record<
+    DeckPatchStep,
+    {
+      readonly field: (typeof DECK_FIELDS)[number];
+      readonly detail: (failure: PublicApiCommandFailure) => string;
+    }
+  >
+> = {
+  rename: { field: "name", detail: () => NAME_RULE },
+  move: {
+    field: "parentDeckId",
+    detail: (failure) => (failure.code === "INVARIANT_VIOLATION" ? DECK_CYCLE : MISSING_DECK),
+  },
+  settings: { field: "deckPresetId", detail: () => MISSING_PRESET },
+};
+
 /**
- * Applies a parsed patch inside the conditional-write transaction with the same domain
- * commands as the web app (`deck.rename`, `deck.move`, `deck.update`). References resolve
- * in the caller's Collection first, so a missing, foreign, trashed, or Filtered parent and
- * an unknown Deck Preset are one `422` that discloses nothing. Any failure throws, which
- * rolls back the steps already applied.
+ * Applies a parsed patch inside the conditional-write transaction with the web app's Deck
+ * patch (`patchCollectionDeck`: rename, move, then settings, all or nothing). References
+ * resolve in the caller's Collection first, so a missing, foreign, trashed, or Filtered
+ * parent and an unknown Deck Preset are one `422` that discloses nothing. A failed step is
+ * a `422` on its member; a failure the request did not cause throws, becoming the `500`.
  */
 function applyDeckPatch(context: PublicApiContext, deckId: string, patch: DeckPatch): void {
   const errors = referenceErrors(context.database, context.collectionId, patch);
   if (errors.length > 0) throw validationFailedProblem(errors);
 
-  const steps: {
-    readonly field: (typeof DECK_FIELDS)[number];
-    readonly command: DomainCommand;
-    readonly detail: (failure: PublicApiCommandFailure) => string;
-  }[] = [];
-  if (patch.name !== undefined) {
-    steps.push({
-      field: "name",
-      command: { type: "deck.rename", payload: { id: deckId, name: patch.name } },
-      detail: () => NAME_RULE,
-    });
+  const outcome = patchCollectionDeck(context, {
+    deckId,
+    name: patch.name,
+    parentDeckId: patch.parentDeckId,
+    presetId: patch.deckPresetId,
+  });
+  if (outcome.ok) return;
+  if (!isRequestFailure(outcome.failure)) {
+    throw new Error(`Deck patch ${outcome.step} failed with ${outcome.failure.code}.`);
   }
-  if (patch.parentDeckId !== undefined) {
-    steps.push({
-      field: "parentDeckId",
-      command: { type: "deck.move", payload: { id: deckId, parentDeckId: patch.parentDeckId } },
-      detail: (failure) => (failure.code === "INVARIANT_VIOLATION" ? DECK_CYCLE : MISSING_DECK),
-    });
-  }
-  if (patch.deckPresetId !== undefined) {
-    steps.push({
-      field: "deckPresetId",
-      command: { type: "deck.update", payload: { id: deckId, presetId: patch.deckPresetId } },
-      detail: () => MISSING_PRESET,
-    });
-  }
-  for (const step of steps) {
-    const result = executePublicApiCommand(context, step.command);
-    if (!result.ok) {
-      throw validationFailedProblem([
-        { pointer: memberPointer(step.field), detail: step.detail(result) },
-      ]);
-    }
-  }
+  const { field, detail } = DECK_PATCH_STEP_ERRORS[outcome.step];
+  throw validationFailedProblem([
+    { pointer: memberPointer(field), detail: detail(outcome.failure) },
+  ]);
 }
 
 const DECK_EXAMPLE: DeckProjection = {
@@ -463,12 +465,12 @@ function createDeck(
   input: CreateDeckInput,
   ids: { readonly deckId: string; readonly operationId: string },
 ): DeckProjection {
-  const { database, collectionId, principal } = context;
+  const { database, collectionId } = context;
   return database.sqlite
     .transaction(() => {
       const errors = referenceErrors(database, collectionId, input);
       if (errors.length > 0) throw validationFailedProblem(errors);
-      const result = createCollectionDeck(database, principal.userId, {
+      const result = createCollectionDeck(context, {
         id: ids.deckId,
         operationId: ids.operationId,
         name: input.name,

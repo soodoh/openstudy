@@ -360,15 +360,13 @@ test("offline Tag additions and removals merge with an independent online bulk T
     await expect(page.getByRole("status").filter({ hasText: /Saved on device/ })).toBeVisible();
     await expect(page.getByText("device::added", { exact: true })).toBeVisible();
     const { cursor } = await (await api.get(`${origin}${snapshotPath}`)).json();
-    const online = await postOfflineRequest(api, origin, "/api/collection/commands", {
-      schemaVersion: 1,
+    const online = await postOfflineRequest(api, origin, "/api/collection/browser/bulk", {
+      action: "update_tags",
+      mode: "notes",
+      ids: [noteId],
+      addTags: ["instance::added"],
       operationId: "sync-test-online-tag",
-      collectionId: cursor.collectionId,
       baseRevision: cursor.revision,
-      command: {
-        type: "note.bulk_update_tags",
-        payload: { noteIds: [noteId], addTags: ["instance::added"] },
-      },
     });
     expect(online.status()).toBe(200);
     await context.setOffline(false);
@@ -413,12 +411,12 @@ test("edit versus delete preserves both attempts without offering to restore a d
     await expect(page.getByRole("link", { name: "Sync Hub, 2 Pending Changes" })).toBeVisible();
 
     const { cursor } = await (await api.get(`${origin}${snapshotPath}`)).json();
-    const trash = await postOfflineRequest(api, origin, "/api/collection/commands", {
-      schemaVersion: 1,
+    const trash = await postOfflineRequest(api, origin, "/api/collection/browser/bulk", {
+      action: "trash_notes",
+      mode: "notes",
+      ids: [editedOnDevice.noteId],
       operationId: "sync-test-online-trash",
-      collectionId: cursor.collectionId,
       baseRevision: cursor.revision,
-      command: { type: "note.bulk_trash", payload: { noteIds: [editedOnDevice.noteId] } },
     });
     expect(trash.status()).toBe(200);
     const purge = await postOfflineRequest(api, origin, "/api/collection/trash/purge", {
@@ -756,7 +754,7 @@ for (const action of ["edited", "trashed"] as const) {
   });
 }
 
-test("generic Collection commands cannot execute a sync-only edit even with offline writes enabled", async ({
+test("a sync-only edit runs through Pending Change upload", async ({
   browser,
   httpsServer: { origin },
   offlineAdmin,
@@ -765,7 +763,7 @@ test("generic Collection commands cannot execute a sync-only edit even with offl
   try {
     const api = context.request;
     const userId = await signInOfflineUser(api, origin, offlineAdmin);
-    const { deckId, noteId } = await addOfflineNote(api, origin, "Command Access Deck");
+    const { noteId } = await addOfflineNote(api, origin, "Command Access Deck");
     const { cursor } = await (await api.get(`${origin}${snapshotPath}`)).json();
     const edit = {
       operationId: "sync-only-note-edit",
@@ -776,15 +774,6 @@ test("generic Collection commands cannot execute a sync-only edit even with offl
         payload: { id: noteId, fieldName: "Back", value: "Verified through sync" },
       },
     };
-    const generic = (envelope: object) =>
-      postOfflineRequest(api, origin, "/api/collection/commands", {
-        schemaVersion: 1,
-        ...envelope,
-      });
-    const denied = await generic(edit);
-    expect(denied.status()).toBe(403);
-    expect(await denied.json()).toMatchObject({ code: "FORBIDDEN" });
-
     const synced = await postOfflineRequest(
       api,
       origin,
@@ -799,18 +788,6 @@ test("generic Collection commands cannot execute a sync-only edit even with offl
     );
     expect(synced.status()).toBe(200);
     expect(await synced.json()).toMatchObject({ receipt: { replayed: false } });
-
-    const allowed = await generic({
-      ...edit,
-      operationId: "generic-deck-rename",
-      baseRevision: cursor.revision + 1,
-      command: {
-        type: "deck.rename",
-        payload: { id: deckId, name: "Renamed via generic command" },
-      },
-    });
-    expect(allowed.status()).toBe(200);
-    expect(await allowed.json()).toMatchObject({ receipt: { entityIds: [deckId] } });
   } finally {
     await context.close();
   }

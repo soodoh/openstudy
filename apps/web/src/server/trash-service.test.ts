@@ -23,7 +23,7 @@ import { loadInstanceConfig } from "./config";
 import { deleteCollectionNoteType } from "./note-type-service";
 import { createInstanceRuntime, type InstanceRuntime } from "./runtime";
 import { applyStudyCardAction, getStudySession, undoStudyAction } from "./study-service";
-import { createTempDirTracker, createValidLocalEnv } from "./test-helpers";
+import { collectionOf, createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 import {
   emptyCollectionTrash,
   getUserCollectionTrash,
@@ -77,12 +77,12 @@ describe("apps/web trash-service, study trash_note & instance cleanup scheduler"
     const { database, seed } = setupDb();
 
     // Create a custom Deck and Cloze Note inside it
-    const deckRes = createCollectionDeck(database, "user-1", { name: "Biology" });
+    const deckRes = createCollectionDeck(collectionOf(database, "user-1"), { name: "Biology" });
     expect(deckRes.ok).toBe(true);
     if (!deckRes.ok) return;
     const bioDeckId = deckRes.data.deckId;
 
-    const noteRes = await createCollectionNote(database, "user-1", {
+    const noteRes = await createCollectionNote(collectionOf(database, "user-1"), {
       noteTypeId: seed.clozeNoteTypeId,
       deckId: bioDeckId,
       fields: {
@@ -96,7 +96,7 @@ describe("apps/web trash-service, study trash_note & instance cleanup scheduler"
     const noteId = noteRes.data.noteId;
 
     // 1. Update Note removing {{c2::ATP}} without confirmation -> 409 ORPHAN_CONFIRMATION_REQUIRED + impact
-    const unconfirmed = updateCollectionNote(database, "user-1", {
+    const unconfirmed = updateCollectionNote(collectionOf(database, "user-1"), {
       noteId,
       fields: { Text: "{{c1::Mitochondria}} generate ATP.", "Back Extra": "Cell biology" },
     });
@@ -108,14 +108,14 @@ describe("apps/web trash-service, study trash_note & instance cleanup scheduler"
     }
 
     // 2. Confirmed update orphans c2 -> appears in Trash as orphaned_card
-    const confirmed = updateCollectionNote(database, "user-1", {
+    const confirmed = updateCollectionNote(collectionOf(database, "user-1"), {
       noteId,
       fields: { Text: "{{c1::Mitochondria}} generate ATP.", "Back Extra": "Cell biology" },
       confirmOrphanCards: true,
     });
     expect(confirmed.ok).toBe(true);
 
-    const trashAfterOrphan = getUserCollectionTrash(database, "user-1");
+    const trashAfterOrphan = getUserCollectionTrash(collectionOf(database, "user-1"));
     expect(trashAfterOrphan.ok).toBe(true);
     if (trashAfterOrphan.ok) {
       const orphanItem = trashAfterOrphan.data.items.find((i) => i.kind === "orphaned_card");
@@ -128,34 +128,36 @@ describe("apps/web trash-service, study trash_note & instance cleanup scheduler"
     }
 
     // 3. Edit Note via getUserNoteDetail + updateCollectionNote to restore {{c2::ATP}} -> reactivates c2
-    const detail = getUserNoteDetail(database, "user-1", noteId);
+    const detail = getUserNoteDetail(collectionOf(database, "user-1"), noteId);
     expect(detail.ok).toBe(true);
-    const reactivated = updateCollectionNote(database, "user-1", {
+    const reactivated = updateCollectionNote(collectionOf(database, "user-1"), {
       noteId,
       fields: { Text: "{{c1::Mitochondria}} generate {{c2::ATP}}.", "Back Extra": "Cell biology" },
     });
     expect(reactivated.ok).toBe(true);
 
-    const trashAfterReactivate = getUserCollectionTrash(database, "user-1");
+    const trashAfterReactivate = getUserCollectionTrash(collectionOf(database, "user-1"));
     expect(trashAfterReactivate.ok && trashAfterReactivate.data.items.length).toBe(0);
 
     // 4. Trash Deck -> Note requires targetDeckId when restored without restoring Deck
-    expect(trashCollectionDeck(database, "user-1", { deckId: bioDeckId }).ok).toBe(true);
+    expect(trashCollectionDeck(collectionOf(database, "user-1"), { deckId: bioDeckId }).ok).toBe(
+      true,
+    );
 
-    const restoreMissingDeck = restoreCollectionTrashItems(database, "user-1", {
+    const restoreMissingDeck = restoreCollectionTrashItems(collectionOf(database, "user-1"), {
       noteIds: [noteId],
     });
     expect(restoreMissingDeck.ok).toBe(false);
 
-    const restoreWithDefaultDeck = restoreCollectionTrashItems(database, "user-1", {
+    const restoreWithDefaultDeck = restoreCollectionTrashItems(collectionOf(database, "user-1"), {
       noteIds: [noteId],
       targetDeckId: seed.defaultDeckId,
     });
     expect(restoreWithDefaultDeck.ok).toBe(true);
 
     // 5. Note Type delete is blocked while Note exists, even after trashing Note
-    expect(trashCollectionNote(database, "user-1", { noteId }).ok).toBe(true);
-    const delNtBlocked = deleteCollectionNoteType(database, "user-1", {
+    expect(trashCollectionNote(collectionOf(database, "user-1"), { noteId }).ok).toBe(true);
+    const delNtBlocked = deleteCollectionNoteType(collectionOf(database, "user-1"), {
       noteTypeId: seed.clozeNoteTypeId,
     });
     expect(delNtBlocked.ok).toBe(false);
@@ -164,27 +166,31 @@ describe("apps/web trash-service, study trash_note & instance cleanup scheduler"
     }
 
     // Purge Note + empty remaining trashed Deck -> now Note Type delete succeeds
-    expect(purgeCollectionTrashItems(database, "user-1", { noteIds: [noteId] }).ok).toBe(true);
-    expect(emptyCollectionTrash(database, "user-1").ok).toBe(true);
     expect(
-      deleteCollectionNoteType(database, "user-1", { noteTypeId: seed.clozeNoteTypeId }).ok,
+      purgeCollectionTrashItems(collectionOf(database, "user-1"), { noteIds: [noteId] }).ok,
+    ).toBe(true);
+    expect(emptyCollectionTrash(collectionOf(database, "user-1")).ok).toBe(true);
+    expect(
+      deleteCollectionNoteType(collectionOf(database, "user-1"), {
+        noteTypeId: seed.clozeNoteTypeId,
+      }).ok,
     ).toBe(true);
 
     // 6. Update cleanup preferences
-    const prefRes = updateCollectionPreferences(database, "user-1", {
+    const prefRes = updateCollectionPreferences(collectionOf(database, "user-1"), {
       trashRetentionDays: 14,
       unusedMediaCleanupEnabled: false,
       unusedMediaCleanupHour: 3,
       unusedMediaGraceHours: 48,
     });
     expect(prefRes.ok).toBe(true);
-    const trashWithNewRetention = getUserCollectionTrash(database, "user-1");
+    const trashWithNewRetention = getUserCollectionTrash(collectionOf(database, "user-1"));
     expect(trashWithNewRetention.ok && trashWithNewRetention.data.retentionDays).toBe(14);
   });
 
   test("supports trash_note action in Active Review and clean undo back to study queue", async () => {
     const { database, seed } = setupDb();
-    const created = await createCollectionNote(database, "user-1", {
+    const created = await createCollectionNote(collectionOf(database, "user-1"), {
       noteTypeId: seed.standardNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: { Front: "Capital of Japan", Back: "Tokyo" },
@@ -193,11 +199,13 @@ describe("apps/web trash-service, study trash_note & instance cleanup scheduler"
     expect(created.ok).toBe(true);
     if (!created.ok) return;
 
-    const sessionRes = await getStudySession(database, "user-1", { deckId: seed.defaultDeckId });
+    const sessionRes = await getStudySession(collectionOf(database, "user-1"), {
+      deckId: seed.defaultDeckId,
+    });
     expect(sessionRes.ok && sessionRes.data.status).toBe("active");
     if (!sessionRes.ok || !sessionRes.data.card) return;
 
-    const trashed = await applyStudyCardAction(database, "user-1", {
+    const trashed = await applyStudyCardAction(collectionOf(database, "user-1"), {
       deckId: seed.defaultDeckId,
       cardId: sessionRes.data.card.cardId,
       action: "trash_note",
@@ -206,11 +214,11 @@ describe("apps/web trash-service, study trash_note & instance cleanup scheduler"
     if (!trashed.ok) return;
     expect(trashed.data.nextSession.status).toBe("caught_up");
 
-    const trash = getUserCollectionTrash(database, "user-1");
+    const trash = getUserCollectionTrash(collectionOf(database, "user-1"));
     expect(trash.ok && trash.data.items.some((i) => i.kind === "note")).toBe(true);
 
     // Undo restores Note and puts Card back into Active Review
-    const undone = await undoStudyAction(database, "user-1", {
+    const undone = await undoStudyAction(collectionOf(database, "user-1"), {
       deckId: seed.defaultDeckId,
       entry: trashed.data.undoEntry,
     });

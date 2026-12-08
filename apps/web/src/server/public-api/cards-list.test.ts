@@ -20,12 +20,12 @@ interface CardPage {
 }
 
 function createDeck(harness: PublicApiHarness, userId: string, id: string): void {
-  const result = harness.runtime.createDeck(userId, { id, name: id });
+  const result = harness.actAs(userId).collection.createDeck({ id, name: id });
   if (!result.ok) throw new Error(result.error);
 }
 
 function basicReversed(harness: PublicApiHarness, userId: string): NoteType {
-  const result = harness.runtime.getCollectionOverview(userId);
+  const result = harness.actAs(userId).collection.getCollectionOverview();
   if (!result.ok) throw new Error(result.error);
   const noteType = result.data.noteTypes.find((nt) => nt.builtInKind === "basic_reversed");
   if (!noteType) throw new Error("No Basic (and reversed) Note Type");
@@ -39,7 +39,7 @@ async function createNote(
   input: { id: string; deckId: string; at?: string },
 ): Promise<string[]> {
   if (input.at) setSystemTime(new Date(input.at));
-  const result = await harness.runtime.createStandardNote(userId, {
+  const result = await harness.actAs(userId).collection.createStandardNote({
     id: input.id,
     noteTypeId: basicReversed(harness, userId).id,
     deckId: input.deckId,
@@ -52,7 +52,7 @@ async function createNote(
 }
 
 function moveCards(harness: PublicApiHarness, userId: string, ids: string[], deckId: string) {
-  const moved = harness.runtime.executeBrowserBulkAction(userId, {
+  const moved = harness.actAs(userId).collection.executeBrowserBulkAction({
     action: "change_home_deck",
     mode: "cards",
     ids,
@@ -160,7 +160,7 @@ describe("GET /api/v1/cards", () => {
     const alice = await harness.seedUser();
     createDeck(harness, alice, "deck-a");
     const cards = await createNote(harness, alice, { id: "note-1", deckId: "deck-a" });
-    const filtered = harness.runtime.createFilteredDeck(alice, {
+    const filtered = harness.actAs(alice).collection.createFilteredDeck({
       id: "filtered-cram",
       name: "Cram",
       filters: [{ search: "deck:deck-a", limit: 10, order: "order_added" }],
@@ -182,9 +182,9 @@ describe("GET /api/v1/cards", () => {
     createDeck(harness, alice, "deck-a");
     const kept = await createNote(harness, alice, { id: "note-kept", deckId: "deck-a" });
     const [trashed] = await createNote(harness, alice, { id: "note-card", deckId: "deck-a" });
-    expect(harness.runtime.trashCard(alice, { cardId: trashed as string }).ok).toBe(true);
+    expect(harness.actAs(alice).collection.trashCard({ cardId: trashed as string }).ok).toBe(true);
     await createNote(harness, alice, { id: "note-trashed", deckId: "deck-a" });
-    expect(harness.runtime.trashNote(alice, { noteId: "note-trashed" }).ok).toBe(true);
+    expect(harness.actAs(alice).collection.trashNote({ noteId: "note-trashed" }).ok).toBe(true);
     const { secret } = harness.mintToken(alice, ["cards:read"]);
 
     const page = await listCards(harness, secret);

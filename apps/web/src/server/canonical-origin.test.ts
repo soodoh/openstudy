@@ -6,9 +6,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { openDatabase, user as userTable } from "@openstudy/db";
 import { hashPassword } from "better-auth/crypto";
+import { callAppApi } from "./app-api/test-harness";
 import { OIDC_PROVIDER_ID } from "./auth";
 import { type OidcTestStub, startOidcTestStub } from "./oidc-test-stub";
-import { handleCreateInvitationApiRequest } from "./route-helpers";
 import { createInstanceRuntime, type InstanceRuntime } from "./runtime";
 import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "./runtime-registry";
 import { createTempDirTracker, createValidLocalEnv, writeSecretFile } from "./test-helpers";
@@ -122,7 +122,7 @@ describe("generated links use the configured origin", () => {
   test("an invitation link ignores a spoofed Host and forwarding headers", async () => {
     const { adminCookie } = await startLocalInstance();
 
-    const response = await handleCreateInvitationApiRequest(
+    const response = await callAppApi(
       spoofedRequest("/api/admin/invitations", {
         method: "POST",
         headers: { cookie: adminCookie, origin: ORIGIN, "content-type": "application/json" },
@@ -253,7 +253,7 @@ describe("Origin and CSRF checks compare against the configured origin only", ()
     async (_label, source) => {
       const { runtime, adminCookie } = await startLocalInstance();
 
-      const response = await handleCreateInvitationApiRequest(
+      const response = await callAppApi(
         spoofedRequest("/api/admin/invitations", {
           method: "POST",
           headers: { cookie: adminCookie, "content-type": "application/json", ...source },
@@ -262,8 +262,9 @@ describe("Origin and CSRF checks compare against the configured origin only", ()
       );
 
       expect(response.status).toBe(403);
-      const admin = await runtime.getActiveSession(new Headers({ cookie: adminCookie }));
-      expect(await runtime.listInvitations(admin?.user.id ?? "")).toMatchObject({
+      const admission = await runtime.admit(new Headers({ cookie: adminCookie }));
+      if (admission.status !== "admitted") throw new Error(admission.status);
+      expect(await admission.admin.listInvitations()).toMatchObject({
         ok: true,
         invitations: [],
       });

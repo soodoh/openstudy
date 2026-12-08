@@ -122,18 +122,6 @@ test("normal startup enables Note edits only through private offline sync", asyn
     );
     expect(response.status()).toBe(200);
     expect(await response.json()).toMatchObject({ receipt: { operationId: upload.operationId } });
-    const { collectionId, baseRevision, operationId, command } = upload;
-    expect(
-      (
-        await post(context.request, "/api/collection/commands", {
-          schemaVersion: 1,
-          collectionId,
-          baseRevision,
-          operationId,
-          command,
-        })
-      ).status(),
-    ).toBe(403);
   } finally {
     await context.close();
   }

@@ -8,7 +8,8 @@ import {
   prepareLocalMediaAsset,
   requeueCollectedUploads,
 } from "./local-media-assets";
-import type { OfflineSyncLedger } from "./sync-ledger";
+import { NO_REQUIRES } from "./pending-dependencies";
+import { type OfflineSyncLedger, pendingEntry } from "./sync-ledger";
 
 const snapshot = {
   cursor: { collectionId: "collection", revision: 7, syncEpoch: "epoch" },
@@ -46,19 +47,21 @@ test("only localAssets the saved Note still references are queued, ahead of the 
     new Set(["existing"]),
   );
   if (!queued) throw new Error("Expected a plan");
-  expect(queued.uploads.map(({ entry }) => entry.edit.command.payload.id)).toEqual(["kept"]);
-  expect(queued.uploads[0]?.entry.edit).toMatchObject({
+  expect(queued.changes.map(({ edit }) => edit.command.payload.id)).toEqual(["kept"]);
+  expect(queued.changes[0]?.edit).toMatchObject({
     version: 9,
     collectionId: "collection",
     baseRevision: 7,
     syncEpoch: "epoch",
     command: { type: "media_asset.create", payload: { originalFilename: "kept.png" } },
   });
-  expect(queued.requires).toEqual(queued.uploads.map(({ entry }) => entry.id));
+  expect(queued.changes[0]?.requires).toEqual(NO_REQUIRES);
+  expect(queued.assetIds).toEqual(["kept"]);
+  expect([...queued.bytes.keys()]).toEqual(["kept"]);
 
   // A later edit of the same Note waits for the upload that is already queued.
   const ledger: OfflineSyncLedger = {
-    pending: queued.uploads.map(({ entry }) => entry),
+    pending: queued.changes.map((change) => pendingEntry(change)),
     verified: [],
   };
   const again = planMediaUploads(
@@ -67,7 +70,7 @@ test("only localAssets the saved Note still references are queued, ahead of the 
     { noteTypeId: "basic", fields: { Front: '<img src="openstudy-media://kept">' } },
     new Map(),
   );
-  expect(again).toEqual({ requires: queued.requires, uploads: [] });
+  expect(again).toEqual({ assetIds: ["kept"], changes: [], bytes: new Map() });
 });
 
 test("a new reference to a Media Asset that is not canonical, queued, or attached is refused", () => {

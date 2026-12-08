@@ -38,7 +38,7 @@ const EXAM_CONFIG = {
 } as const;
 
 function createExamPreset(harness: PublicApiHarness, userId: string, id = "preset-exam"): void {
-  const result = harness.runtime.createDeckPreset(userId, {
+  const result = harness.actAs(userId).collection.createDeckPreset({
     id,
     name: "Exam cram",
     config: EXAM_CONFIG,
@@ -106,7 +106,7 @@ describe("GET /api/v1/deck-presets/{id}", () => {
     const first = await read();
     expect((await read()).etag).toBe(first.etag);
 
-    const updated = harness.runtime.updateDeckPreset(alice, {
+    const updated = harness.actAs(alice).collection.updateDeckPreset({
       presetId: "preset-exam",
       config: { ...EXAM_CONFIG, newPerDay: 5 },
     });
@@ -121,7 +121,9 @@ describe("GET /api/v1/deck-presets/{id}", () => {
     const alice = await harness.seedUser();
     const bob = await harness.seedUser();
     createExamPreset(harness, alice, "preset-deleted");
-    expect(harness.runtime.deleteDeckPreset(alice, { presetId: "preset-deleted" }).ok).toBe(true);
+    expect(
+      harness.actAs(alice).collection.deleteDeckPreset({ presetId: "preset-deleted" }).ok,
+    ).toBe(true);
     createExamPreset(harness, bob, "preset-bob");
     const { secret } = harness.mintToken(alice, ["deck-presets:read"]);
 

@@ -13,7 +13,7 @@ afterEach(() => {
 const CREATED_AT = "2026-03-04T05:06:07.000Z";
 
 function overview(harness: PublicApiHarness, userId: string) {
-  const result = harness.runtime.getCollectionOverview(userId);
+  const result = harness.actAs(userId).collection.getCollectionOverview();
   if (!result.ok) throw new Error(result.error);
   return result.data;
 }
@@ -29,7 +29,7 @@ function builtInNoteType(
 }
 
 function createDeck(harness: PublicApiHarness, userId: string, id: string, name = id): void {
-  const result = harness.runtime.createDeck(userId, { id, name });
+  const result = harness.actAs(userId).collection.createDeck({ id, name });
   if (!result.ok) throw new Error(result.error);
 }
 
@@ -38,7 +38,7 @@ async function createNote(
   userId: string,
   input: { id: string; noteTypeId: string; deckId: string; fields: Record<string, string> },
 ): Promise<{ id: string; generationKey: string; deckId: string }[]> {
-  const result = await harness.runtime.createStandardNote(userId, { ...input, tags: [] });
+  const result = await harness.actAs(userId).collection.createStandardNote({ ...input, tags: [] });
   if (!result.ok) throw new Error(result.error);
   return result.data.generatedCards.map((card) => ({
     id: card.id,
@@ -134,7 +134,7 @@ describe("GET /api/v1/cards/{id}", () => {
     const occlusionField = io.fields.find((field) => field.kind === "image_occlusion");
     const firstTemplate = [...io.cardTemplates].sort((a, b) => a.ordinal - b.ordinal)[0];
     if (!occlusionField || !firstTemplate) throw new Error("Unexpected Image Occlusion Note Type");
-    const upload = await harness.runtime.uploadMediaAsset(harness.seedSession(alice), {
+    const upload = await harness.actAs(alice).collection.uploadMediaAsset({
       id: "asset-heart",
       originalFilename: "heart.png",
       mimeType: "image/png",
@@ -201,7 +201,7 @@ describe("GET /api/v1/cards/{id}", () => {
     const first = await read();
     expect((await read()).etag).toBe(first.etag);
 
-    const moved = harness.runtime.executeBrowserBulkAction(alice, {
+    const moved = harness.actAs(alice).collection.executeBrowserBulkAction({
       action: "change_home_deck",
       mode: "cards",
       ids: [cardId],
@@ -221,7 +221,7 @@ describe("GET /api/v1/cards/{id}", () => {
       id: "note-1",
       deckId: "deck-biology",
     });
-    const filtered = harness.runtime.createFilteredDeck(alice, {
+    const filtered = harness.actAs(alice).collection.createFilteredDeck({
       id: "filtered-cram",
       name: "Cram",
       filters: [{ search: "deck:Biology", limit: 10, order: "order_added" }],
@@ -247,11 +247,11 @@ describe("GET /api/v1/cards/{id}", () => {
     const trashedCard = (
       await createBasicReversedNote(harness, alice, { id: "n-1", deckId: "deck-alice" })
     ).cards[0]?.id as string;
-    expect(harness.runtime.trashCard(alice, { cardId: trashedCard }).ok).toBe(true);
+    expect(harness.actAs(alice).collection.trashCard({ cardId: trashedCard }).ok).toBe(true);
     const ofTrashedNote = (
       await createBasicReversedNote(harness, alice, { id: "n-2", deckId: "deck-alice" })
     ).cards[0]?.id as string;
-    expect(harness.runtime.trashNote(alice, { noteId: "n-2" }).ok).toBe(true);
+    expect(harness.actAs(alice).collection.trashNote({ noteId: "n-2" }).ok).toBe(true);
     const cloze = builtInNoteType(harness, alice, "cloze");
     const textField = cloze.fields.find((field) => field.kind === "cloze_text")?.name as string;
     const clozeCards = await createNote(harness, alice, {
@@ -261,7 +261,7 @@ describe("GET /api/v1/cards/{id}", () => {
       fields: { [textField]: "{{c1::ATP}} and {{c2::ADP}}" },
     });
     const orphaned = clozeCards.find((card) => card.generationKey === "c2")?.id as string;
-    const orphaning = harness.runtime.updateNote(alice, {
+    const orphaning = harness.actAs(alice).collection.updateNote({
       noteId: "n-3",
       fields: { [textField]: "{{c1::ATP}} only" },
       confirmOrphanCards: true,

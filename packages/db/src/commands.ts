@@ -8,23 +8,28 @@ import {
 } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
-import { normalizeReplicaChanges, type ReplicaChangeIds } from "./collection-sync";
 import { collectionPresetCommandHandlers } from "./commands/collection-presets";
 import { deckCommandHandlers } from "./commands/decks";
 import { filteredDeckCommandHandlers } from "./commands/filtered-decks";
 import { mediaCommandHandlers } from "./commands/media";
 import { noteTypeCommandHandlers } from "./commands/note-types";
-import { noteCommands } from "./commands/notes";
+import { noteCommandHandlers } from "./commands/notes";
 import { offlineDeckHandlers } from "./commands/offline-deck";
 import { offlineRatingHandlers } from "./commands/offline-rating";
 import { offlineStudySettingsHandlers } from "./commands/offline-study-settings";
 import { offlineTrashHandlers } from "./commands/offline-trash";
 import { offlineUndoHandlers } from "./commands/offline-undo";
-import { type CommandRegistry, registerCommandHandlers } from "./commands/registry";
-import { type CommandExecutionContext, CommandExecutionError } from "./commands/shared";
+import { ratingCommandHandlers } from "./commands/rating";
+import { checkpointRulesFor, replicaRecorderFor } from "./commands/registry";
+import {
+  type CommandExecutionContext,
+  CommandExecutionError,
+  type CommandHandlerMap,
+} from "./commands/shared";
 import { studyCommandHandlers } from "./commands/study";
 import { trashCommandHandlers } from "./commands/trash";
 import { readSyncEpoch } from "./replica-epoch";
+import { normalizeReplicaChanges, type ReplicaChangeIds } from "./replica-history";
 import { collections, commandReceipts } from "./schema";
 
 export interface ExecuteCommandOptions {
@@ -37,20 +42,21 @@ export interface ExecuteCommandOptions {
   readonly importNoteCardsOnly?: boolean;
 }
 
-const COMMANDS: CommandRegistry = {
-  ...registerCommandHandlers(collectionPresetCommandHandlers, "online"),
-  ...registerCommandHandlers(deckCommandHandlers, "online"),
-  ...registerCommandHandlers(filteredDeckCommandHandlers, "online"),
-  ...registerCommandHandlers(mediaCommandHandlers, "online"),
-  ...registerCommandHandlers(noteTypeCommandHandlers, "online"),
-  ...noteCommands,
-  ...registerCommandHandlers(offlineRatingHandlers, "offline-merge"),
-  ...registerCommandHandlers(offlineUndoHandlers, "offline-merge"),
-  ...registerCommandHandlers(offlineStudySettingsHandlers, "offline-merge"),
-  ...registerCommandHandlers(offlineTrashHandlers, "offline-merge"),
-  ...registerCommandHandlers(offlineDeckHandlers, "offline-merge"),
-  ...registerCommandHandlers(studyCommandHandlers, "online"),
-  ...registerCommandHandlers(trashCommandHandlers, "online"),
+const HANDLERS: CommandHandlerMap = {
+  ...collectionPresetCommandHandlers,
+  ...deckCommandHandlers,
+  ...filteredDeckCommandHandlers,
+  ...mediaCommandHandlers,
+  ...noteTypeCommandHandlers,
+  ...noteCommandHandlers,
+  ...offlineRatingHandlers,
+  ...offlineUndoHandlers,
+  ...offlineStudySettingsHandlers,
+  ...offlineTrashHandlers,
+  ...offlineDeckHandlers,
+  ...ratingCommandHandlers,
+  ...studyCommandHandlers,
+  ...trashCommandHandlers,
 };
 
 /** Deterministic JSON: object keys sorted, `undefined` members dropped. */
@@ -70,7 +76,7 @@ export function canonicalStringify(value: unknown): string {
 }
 
 function hashCommandPayload(envelope: DomainCommandEnvelope): string {
-  const { checkpoint } = COMMANDS[envelope.command.type];
+  const checkpoint = checkpointRulesFor(envelope.command.type);
   const canonical = canonicalStringify({
     schemaVersion: envelope.schemaVersion,
     command: envelope.command,
@@ -110,7 +116,7 @@ export function lookupCollectionCommandReceipt(
 }
 
 function applyCommand(ctx: CommandExecutionContext, command: DomainCommand): string[] {
-  const handler = COMMANDS[command.type].handle as (
+  const handler = HANDLERS[command.type] as (
     context: CommandExecutionContext,
     payload: DomainCommand["payload"],
   ) => string[];
@@ -143,7 +149,7 @@ export function executeCollectionCommand(
 
   const now = options?.now ?? Date.now();
   const baseRevision = envelope.baseRevision ?? null;
-  const { checkpoint } = COMMANDS[envelope.command.type];
+  const checkpoint = checkpointRulesFor(envelope.command.type);
 
   const runTx = connection.sqlite.transaction((): DomainCommandResult => {
     const col = connection.db
@@ -206,7 +212,10 @@ export function executeCollectionCommand(
 
     // 3. Apply mutation atomically
     let reviewOutcome:
-      | Pick<DomainCommandReceipt, "reviewDue" | "reviewAdjustment" | "reviewBurial" | "reviewUndo">
+      | Pick<
+          DomainCommandReceipt,
+          "reviewDue" | "reviewAdjustment" | "reviewBurial" | "reviewUndo" | "reviewRating"
+        >
       | undefined;
     let replicaChanges: ReplicaChangeIds | undefined;
     const entityIds = applyCommand(
@@ -220,9 +229,9 @@ export function executeCollectionCommand(
         recordReviewOutcome: (outcome) => {
           reviewOutcome = outcome;
         },
-        recordReplicaChanges: (changes) => {
+        recordReplicaChanges: replicaRecorderFor(envelope.command.type, (changes) => {
           replicaChanges = normalizeReplicaChanges(changes);
-        },
+        }),
       },
       envelope.command,
     );

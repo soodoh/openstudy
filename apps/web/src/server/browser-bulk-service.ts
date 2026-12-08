@@ -1,14 +1,12 @@
-import { randomUUID } from "node:crypto";
 import {
-  executeCollectionCommand,
   listActiveCardIdsForNotes,
   listActiveNoteIdsForCards,
   type OpenStudyDatabase,
   previewBulkChangeNoteType,
   previewBulkFindReplace,
 } from "@openstudy/db";
-import { type BulkCardStateAction, DOMAIN_COMMAND_SCHEMA_VERSION } from "@openstudy/domain";
-import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
+import type { BulkCardStateAction } from "@openstudy/domain";
+import type { CollectionContext } from "./collection-context";
 import { mapCommandFailure } from "./route-helpers";
 import type {
   BrowserBulkActionData,
@@ -45,16 +43,10 @@ function resolveActiveCardIdsFromNoteIds(
 }
 
 export function previewUserBrowserChangeNoteType(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: PreviewBrowserChangeNoteTypeRequest,
 ): CollectionQueryResult<BrowserChangeNoteTypePreviewData> {
-  const resolved = resolveUserCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
-  const preview = previewBulkChangeNoteType(database, resolved.collectionId, {
+  const preview = previewBulkChangeNoteType(ctx.database, ctx.collectionId, {
     noteIds: input.noteIds,
     targetNoteTypeId: input.targetNoteTypeId,
     fieldMapping: input.fieldMapping,
@@ -69,16 +61,10 @@ export function previewUserBrowserChangeNoteType(
 }
 
 export function previewUserBrowserFindReplace(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: PreviewBrowserFindReplaceRequest,
 ): CollectionQueryResult<BrowserFindReplacePreviewData> {
-  const resolved = resolveUserCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
-  const preview = previewBulkFindReplace(database, resolved.collectionId, {
+  const preview = previewBulkFindReplace(ctx.database, ctx.collectionId, {
     noteIds: input.noteIds,
     find: input.find,
     replace: input.replace,
@@ -91,25 +77,21 @@ export function previewUserBrowserFindReplace(
 }
 
 export function executeUserBrowserBulkAction(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: BrowserBulkActionRequest,
 ): CollectionMutationResult<BrowserBulkActionData> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
-  const operationId = input.operationId?.trim() || randomUUID();
-  const baseRevision = input.baseRevision ?? null;
-  const now = input.now ?? Date.now();
+  const run = {
+    operationId: input.operationId,
+    baseRevision: input.baseRevision,
+    now: input.now,
+  } as const;
 
   switch (input.action) {
     case "change_home_deck": {
       const targetCardIds =
         input.mode === "cards"
           ? [...new Set(input.ids)]
-          : resolveActiveCardIdsFromNoteIds(database, resolved.collectionId, input.ids);
+          : resolveActiveCardIdsFromNoteIds(ctx.database, ctx.collectionId, input.ids);
 
       if (targetCardIds.length === 0) {
         return {
@@ -120,22 +102,15 @@ export function executeUserBrowserBulkAction(
         };
       }
 
-      const cmdRes = executeCollectionCommand(
-        database,
+      const cmdRes = ctx.run(
         {
-          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-          operationId,
-          collectionId: resolved.collectionId,
-          baseRevision,
-          command: {
-            type: "card.bulk_change_home_deck",
-            payload: {
-              cardIds: targetCardIds,
-              targetDeckId: input.targetDeckId,
-            },
+          type: "card.bulk_change_home_deck",
+          payload: {
+            cardIds: targetCardIds,
+            targetDeckId: input.targetDeckId,
           },
         },
-        { actorUserId: userId, now },
+        run,
       );
 
       if (!cmdRes.ok) {
@@ -145,7 +120,7 @@ export function executeUserBrowserBulkAction(
       const affectedNoteCount =
         input.mode === "notes"
           ? new Set(input.ids).size
-          : resolveActiveNoteIdsFromCardIds(database, resolved.collectionId, targetCardIds).length;
+          : resolveActiveNoteIdsFromCardIds(ctx.database, ctx.collectionId, targetCardIds).length;
 
       return {
         ok: true,
@@ -162,22 +137,15 @@ export function executeUserBrowserBulkAction(
 
     case "set_card_state": {
       const uniqueCardIds = [...new Set(input.cardIds)];
-      const cmdRes = executeCollectionCommand(
-        database,
+      const cmdRes = ctx.run(
         {
-          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-          operationId,
-          collectionId: resolved.collectionId,
-          baseRevision,
-          command: {
-            type: "card.bulk_set_state",
-            payload: {
-              cardIds: uniqueCardIds,
-              action: input.stateAction,
-            },
+          type: "card.bulk_set_state",
+          payload: {
+            cardIds: uniqueCardIds,
+            action: input.stateAction,
           },
         },
-        { actorUserId: userId, now },
+        run,
       );
 
       if (!cmdRes.ok) {
@@ -192,8 +160,8 @@ export function executeUserBrowserBulkAction(
           action: input.action,
           affectedCardCount: uniqueCardIds.length,
           affectedNoteCount: resolveActiveNoteIdsFromCardIds(
-            database,
-            resolved.collectionId,
+            ctx.database,
+            ctx.collectionId,
             uniqueCardIds,
           ).length,
           summary: `${verb} ${uniqueCardIds.length} ${uniqueCardIds.length === 1 ? "Card" : "Cards"}.`,
@@ -204,24 +172,17 @@ export function executeUserBrowserBulkAction(
 
     case "set_due_date": {
       const uniqueCardIds = [...new Set(input.cardIds)];
-      const cmdRes = executeCollectionCommand(
-        database,
+      const cmdRes = ctx.run(
         {
-          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-          operationId,
-          collectionId: resolved.collectionId,
-          baseRevision,
-          command: {
-            type: "card.set_due_date",
-            payload: {
-              cardIds: uniqueCardIds,
-              minOffsetDays: input.minOffsetDays,
-              maxOffsetDays: input.maxOffsetDays,
-              updateInterval: input.updateInterval,
-            },
+          type: "card.set_due_date",
+          payload: {
+            cardIds: uniqueCardIds,
+            minOffsetDays: input.minOffsetDays,
+            maxOffsetDays: input.maxOffsetDays,
+            updateInterval: input.updateInterval,
           },
         },
-        { actorUserId: userId, now },
+        run,
       );
 
       if (!cmdRes.ok) {
@@ -235,8 +196,8 @@ export function executeUserBrowserBulkAction(
           action: input.action,
           affectedCardCount: uniqueCardIds.length,
           affectedNoteCount: resolveActiveNoteIdsFromCardIds(
-            database,
-            resolved.collectionId,
+            ctx.database,
+            ctx.collectionId,
             uniqueCardIds,
           ).length,
           summary: `Updated due dates for ${uniqueCardIds.length} ${uniqueCardIds.length === 1 ? "Card" : "Cards"}.`,
@@ -247,23 +208,16 @@ export function executeUserBrowserBulkAction(
 
     case "reset_cards": {
       const uniqueCardIds = [...new Set(input.cardIds)];
-      const cmdRes = executeCollectionCommand(
-        database,
+      const cmdRes = ctx.run(
         {
-          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-          operationId,
-          collectionId: resolved.collectionId,
-          baseRevision,
-          command: {
-            type: "card.reset",
-            payload: {
-              cardIds: uniqueCardIds,
-              restoreNewPosition: input.restoreNewPosition,
-              resetCounts: input.resetCounts,
-            },
+          type: "card.reset",
+          payload: {
+            cardIds: uniqueCardIds,
+            restoreNewPosition: input.restoreNewPosition,
+            resetCounts: input.resetCounts,
           },
         },
-        { actorUserId: userId, now },
+        run,
       );
 
       if (!cmdRes.ok) {
@@ -277,8 +231,8 @@ export function executeUserBrowserBulkAction(
           action: input.action,
           affectedCardCount: uniqueCardIds.length,
           affectedNoteCount: resolveActiveNoteIdsFromCardIds(
-            database,
-            resolved.collectionId,
+            ctx.database,
+            ctx.collectionId,
             uniqueCardIds,
           ).length,
           summary: `Reset ${uniqueCardIds.length} ${uniqueCardIds.length === 1 ? "Card" : "Cards"} to New.`,
@@ -291,7 +245,7 @@ export function executeUserBrowserBulkAction(
       const targetNoteIds =
         input.mode === "notes"
           ? [...new Set(input.ids)]
-          : resolveActiveNoteIdsFromCardIds(database, resolved.collectionId, input.ids);
+          : resolveActiveNoteIdsFromCardIds(ctx.database, ctx.collectionId, input.ids);
 
       if (targetNoteIds.length === 0) {
         return {
@@ -302,25 +256,18 @@ export function executeUserBrowserBulkAction(
         };
       }
 
-      const cmdRes = executeCollectionCommand(
-        database,
+      const cmdRes = ctx.run(
         {
-          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-          operationId,
-          collectionId: resolved.collectionId,
-          baseRevision,
-          command: {
-            type: "note.bulk_update_tags",
-            payload: {
-              noteIds: targetNoteIds,
-              ...(input.addTags && input.addTags.length > 0 ? { addTags: input.addTags } : {}),
-              ...(input.removeTags && input.removeTags.length > 0
-                ? { removeTags: input.removeTags }
-                : {}),
-            },
+          type: "note.bulk_update_tags",
+          payload: {
+            noteIds: targetNoteIds,
+            ...(input.addTags && input.addTags.length > 0 ? { addTags: input.addTags } : {}),
+            ...(input.removeTags && input.removeTags.length > 0
+              ? { removeTags: input.removeTags }
+              : {}),
           },
         },
-        { actorUserId: userId, now },
+        run,
       );
 
       if (!cmdRes.ok) {
@@ -330,7 +277,7 @@ export function executeUserBrowserBulkAction(
       const affectedCardCount =
         input.mode === "cards"
           ? new Set(input.ids).size
-          : resolveActiveCardIdsFromNoteIds(database, resolved.collectionId, targetNoteIds).length;
+          : resolveActiveCardIdsFromNoteIds(ctx.database, ctx.collectionId, targetNoteIds).length;
 
       return {
         ok: true,
@@ -349,7 +296,7 @@ export function executeUserBrowserBulkAction(
       const targetNoteIds =
         input.mode === "notes"
           ? [...new Set(input.ids)]
-          : resolveActiveNoteIdsFromCardIds(database, resolved.collectionId, input.ids);
+          : resolveActiveNoteIdsFromCardIds(ctx.database, ctx.collectionId, input.ids);
 
       if (targetNoteIds.length === 0) {
         return {
@@ -361,24 +308,17 @@ export function executeUserBrowserBulkAction(
       }
 
       const affectedCardIdsBefore = resolveActiveCardIdsFromNoteIds(
-        database,
-        resolved.collectionId,
+        ctx.database,
+        ctx.collectionId,
         targetNoteIds,
       );
 
-      const cmdRes = executeCollectionCommand(
-        database,
+      const cmdRes = ctx.run(
         {
-          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-          operationId,
-          collectionId: resolved.collectionId,
-          baseRevision,
-          command: {
-            type: "note.bulk_trash",
-            payload: { noteIds: targetNoteIds },
-          },
+          type: "note.bulk_trash",
+          payload: { noteIds: targetNoteIds },
         },
-        { actorUserId: userId, now },
+        run,
       );
 
       if (!cmdRes.ok) {
@@ -400,25 +340,18 @@ export function executeUserBrowserBulkAction(
 
     case "change_note_type": {
       const uniqueNoteIds = [...new Set(input.noteIds)];
-      const cmdRes = executeCollectionCommand(
-        database,
+      const cmdRes = ctx.run(
         {
-          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-          operationId,
-          collectionId: resolved.collectionId,
-          baseRevision,
-          command: {
-            type: "note.bulk_change_note_type",
-            payload: {
-              noteIds: uniqueNoteIds,
-              targetNoteTypeId: input.targetNoteTypeId,
-              fieldMapping: input.fieldMapping,
-              templateMapping: input.templateMapping,
-              confirmOrphanCards: input.confirmOrphanCards,
-            },
+          type: "note.bulk_change_note_type",
+          payload: {
+            noteIds: uniqueNoteIds,
+            targetNoteTypeId: input.targetNoteTypeId,
+            fieldMapping: input.fieldMapping,
+            templateMapping: input.templateMapping,
+            confirmOrphanCards: input.confirmOrphanCards,
           },
         },
-        { actorUserId: userId, now },
+        run,
       );
 
       if (!cmdRes.ok) {
@@ -426,8 +359,8 @@ export function executeUserBrowserBulkAction(
       }
 
       const activeCardCount = resolveActiveCardIdsFromNoteIds(
-        database,
-        resolved.collectionId,
+        ctx.database,
+        ctx.collectionId,
         uniqueNoteIds,
       ).length;
 
@@ -446,27 +379,20 @@ export function executeUserBrowserBulkAction(
 
     case "find_replace": {
       const uniqueNoteIds = [...new Set(input.noteIds)];
-      const cmdRes = executeCollectionCommand(
-        database,
+      const cmdRes = ctx.run(
         {
-          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-          operationId,
-          collectionId: resolved.collectionId,
-          baseRevision,
-          command: {
-            type: "note.bulk_find_replace",
-            payload: {
-              noteIds: uniqueNoteIds,
-              find: input.find,
-              replace: input.replace,
-              fieldName: input.fieldName,
-              useRegex: input.useRegex,
-              caseSensitive: input.caseSensitive,
-              confirmOrphanCards: input.confirmOrphanCards,
-            },
+          type: "note.bulk_find_replace",
+          payload: {
+            noteIds: uniqueNoteIds,
+            find: input.find,
+            replace: input.replace,
+            fieldName: input.fieldName,
+            useRegex: input.useRegex,
+            caseSensitive: input.caseSensitive,
+            confirmOrphanCards: input.confirmOrphanCards,
           },
         },
-        { actorUserId: userId, now },
+        run,
       );
 
       if (!cmdRes.ok) {
@@ -483,8 +409,8 @@ export function executeUserBrowserBulkAction(
         data: {
           action: input.action,
           affectedCardCount: resolveActiveCardIdsFromNoteIds(
-            database,
-            resolved.collectionId,
+            ctx.database,
+            ctx.collectionId,
             uniqueNoteIds,
           ).length,
           affectedNoteCount: updatedNoteCount,

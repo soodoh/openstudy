@@ -33,7 +33,7 @@ import { readOfflineTodaySummary } from "../offline/today-summary";
 import { createCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-snapshot-service";
 import { applyUserOfflineChange, getUserCollectionChanges } from "./collection-sync-service";
-import { createTempDirTracker } from "./test-helpers";
+import { collectionOf, createTempDirTracker } from "./test-helpers";
 
 // A device's Today Summary (replica baseline + its ledger) must equal the Instance's M6 Today
 // Summary for the same Reviews at every step: queued, uploaded with a lost response, recovered
@@ -72,18 +72,18 @@ async function setup() {
     timezone: "UTC",
     dayRolloverHour: 4,
   });
-  const initial = data(getUserCollectionSnapshot(db, "learner", origin));
+  const initial = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const basic = initial.noteTypes.find(({ builtInKind }) => builtInKind === "basic");
   if (!basic) throw new Error("No Basic Note Type");
   const { noteId } = data(
-    await createCollectionNote(db, "learner", {
+    await createCollectionNote(collectionOf(db, "learner"), {
       deckId: defaultDeckId,
       noteTypeId: basic.id,
       fields: { Front: "Question", Back: "Answer" },
       tags: [],
     }),
   );
-  const snapshot = data(getUserCollectionSnapshot(db, "learner", origin));
+  const snapshot = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const card = snapshot.cards.find((row) => row.noteId === noteId);
   if (!card) throw new Error("No Card");
   const collectionId = snapshot.collection.id;
@@ -96,7 +96,7 @@ async function setup() {
   return { db, snapshot, card, noteId, deckId: defaultDeckId, online };
 }
 
-/** The same rating `saveOfflineRating` queues: its upload plus the device's scheduling result. */
+/** The same rating `planRating` queues: its upload plus the device's scheduling result. */
 function queueRating(
   snapshot: CollectionSnapshot,
   cardId: string,
@@ -200,19 +200,24 @@ test("a queued Review counts once through a lost response, receipt recovery, and
   expect(deviceToday(queued, deckId)).toEqual(oneNewCard);
 
   // The upload commits on the Instance, but the device never sees the response.
-  expect(applyUserOfflineChange(db, "learner", edit, Date.now())).toMatchObject({ ok: true });
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), edit, Date.now())).toMatchObject({
+    ok: true,
+  });
   expect(online()).toEqual(oneNewCard);
   expect(deviceToday(queued)).toEqual(online());
 
   // Even a pull published before its receipt cannot count the Review twice.
-  const pull = data(getUserCollectionChanges(db, "learner", snapshot.cursor, 2));
+  const pull = data(getUserCollectionChanges(collectionOf(db, "learner"), snapshot.cursor, 2));
   if (pull.kind !== "changes") throw new Error("Expected changes");
   const pulled = { snapshot: applyCollectionPull(snapshot, pull), sync: queued.sync };
   expect(deviceToday(pulled)).toEqual(online());
 
   // Receipt recovery publishes the new baseline and marks the rating verified together.
   const recovery = data(
-    reseedUserCollection(db, "learner", origin, { ...snapshot.cursor, pending: [edit] }),
+    reseedUserCollection(collectionOf(db, "learner"), origin, {
+      ...snapshot.cursor,
+      pending: [edit],
+    }),
   );
   const recovered = {
     snapshot: recovery.snapshot,
@@ -223,7 +228,7 @@ test("a queued Review counts once through a lost response, receipt recovery, and
   expect(deviceToday(recovered, deckId)).toEqual(online(deckId));
 
   // The ordinary path: a replayed receipt and its pull commit together.
-  const replay = applyUserOfflineChange(db, "learner", edit, Date.now());
+  const replay = applyUserOfflineChange(collectionOf(db, "learner"), edit, Date.now());
   if (!replay.ok) throw new Error(replay.error);
   expect(replay.receipt.replayed).toBe(true);
   const acknowledged = {
@@ -247,9 +252,9 @@ test("Undo removes a queued Review and subtracts a verified one until the Undo s
   };
   expect(deviceToday({ snapshot, sync: { ...empty, pending: [entry, undo] } })).toEqual(emptyToday);
 
-  const applied = applyUserOfflineChange(db, "learner", edit, Date.now());
+  const applied = applyUserOfflineChange(collectionOf(db, "learner"), edit, Date.now());
   if (!applied.ok) throw new Error(applied.error);
-  const pull = data(getUserCollectionChanges(db, "learner", snapshot.cursor, 2));
+  const pull = data(getUserCollectionChanges(collectionOf(db, "learner"), snapshot.cursor, 2));
   if (pull.kind !== "changes") throw new Error("Expected changes");
   const verified = {
     snapshot: applyCollectionPull(snapshot, pull),
@@ -261,10 +266,12 @@ test("Undo removes a queued Review and subtracts a verified one until the Undo s
   expect(deviceToday(undone)).toEqual(emptyToday);
   expect(deviceToday(undone, deckId)).toEqual(emptyToday);
 
-  const undoApplied = applyUserOfflineChange(db, "learner", undo.edit, Date.now());
+  const undoApplied = applyUserOfflineChange(collectionOf(db, "learner"), undo.edit, Date.now());
   if (!undoApplied.ok) throw new Error(undoApplied.error);
   expect(online()).toEqual(emptyToday);
-  const after = data(getUserCollectionChanges(db, "learner", verified.snapshot.cursor, 2));
+  const after = data(
+    getUserCollectionChanges(collectionOf(db, "learner"), verified.snapshot.cursor, 2),
+  );
   if (after.kind !== "changes") throw new Error("Expected changes");
   const synced = {
     snapshot: applyCollectionPull(verified.snapshot, after),
@@ -299,7 +306,9 @@ test("a conflicted rating is not counted, and a Deck drops a Card whose Note was
   expect(deviceToday(device).totalCount).toBe(1);
   expect(deviceToday(device, deckId).totalCount).toBe(0);
 
-  expect(applyUserOfflineChange(db, "learner", edit, Date.now())).toMatchObject({ ok: true });
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), edit, Date.now())).toMatchObject({
+    ok: true,
+  });
   const result = executeCollectionCommand(
     db,
     {

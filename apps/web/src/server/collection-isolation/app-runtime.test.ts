@@ -1,117 +1,92 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { InstanceRuntimeHandle } from "../runtime-registry";
+import type {
+  AccountHandle,
+  AdminHandle,
+  CollectionHandle,
+  InstanceRuntimeHandle,
+} from "../runtime-registry";
 import {
   type CollectionIds,
   createIsolationWorlds,
   expectIndistinguishableFromMissing,
-  type IsolationWorld,
-  type SeededLearner,
 } from "./fixture";
 
 const worlds = createIsolationWorlds();
 
 afterEach(() => worlds.cleanup());
 
-/** Calls one runtime handle method as Alice, naming the target's IDs. */
-type RuntimeProbe = (
-  runtime: InstanceRuntimeHandle,
-  alice: Pick<SeededLearner, "userId" | "viewer" | "ids">,
-  target: CollectionIds,
-) => unknown;
+/** Calls one method of Alice's bound Collection handle, naming the target's IDs. */
+type CollectionProbe = (alice: BoundLearner, target: CollectionIds) => unknown;
+
+/** Alice as a session route sees her: a Collection handle bound to her, and her own IDs. */
+interface BoundLearner {
+  readonly collection: CollectionHandle;
+  readonly ids: CollectionIds;
+}
 
 /**
- * Every runtime handle method the session routes and server functions call with the signed-in
- * User's ID, with each way it can name another User's data. A string explains why a method
- * has no probe here. A new handle method fails typechecking until it is classified.
+ * Every method of the session-bound Collection handle, with each way it can name another User's
+ * data. A string explains why a method has no probe here. A new method fails typechecking until
+ * it is classified. No method can name another User: the handle is bound to Alice.
  */
-const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[] | string> = {
-  checkReadiness: "Instance health; no Collection data",
-  isAdmittingTraffic: "Instance readiness; no Collection data",
-  getAuthMetadata: "Instance authentication settings; no Collection data",
-  isTrustedRequestOrigin: "request origin check; no Collection data",
-  handleAuthRequest: "Better Auth routes; no Collection data",
-  handlePublicApiRequest: "covered by public-api.test.ts",
-  getActiveSession: "resolves the caller's own session",
-  getOfflineGrantCookieUpdate: "the caller's own offline browser grant",
-  previewInvitation: "Instance administration; no Collection data",
-  redeemInvitation: "Instance administration; no Collection data",
-  createInvitation: "Instance administration; no Collection data",
-  listInvitations: "Instance administration; no Collection data",
-  revokeInvitation: "Instance administration; no Collection data",
-  listUsers: "Instance administration; no Collection data",
-  setUserRole: "Instance administration; no Collection data",
-  setUserDisabled: "Instance administration; no Collection data",
-  createPersonalAccessToken: "creates the caller's own PAT",
-  listPersonalAccessTokens: "lists the caller's own PATs",
-  revokePersonalAccessToken: "covered by personal-access-tokens.test.ts",
+const COLLECTION_PROBES: Record<keyof CollectionHandle, readonly CollectionProbe[] | string> = {
   prepareAnkiExport: "covered by anki-export.test.ts",
   stageAnkiImport:
     "reads an uploaded file; foreign Media Asset references are covered by anki-import-service.test.ts",
   confirmAnkiImport: [
-    (runtime, alice, t) => runtime.confirmAnkiImport(alice.userId, t.ankiImportSessionId, false),
-    (runtime, alice, t) => runtime.confirmAnkiImport(alice.userId, t.ankiImportSessionId, true),
+    (alice, t) => alice.collection.confirmAnkiImport(t.ankiImportSessionId, false),
+    (alice, t) => alice.collection.confirmAnkiImport(t.ankiImportSessionId, true),
   ],
-  cancelAnkiImport: [
-    (runtime, alice, t) => runtime.cancelAnkiImport(alice.userId, t.ankiImportSessionId),
-  ],
+  cancelAnkiImport: [(alice, t) => alice.collection.cancelAnkiImport(t.ankiImportSessionId)],
   getUserCollection: "returns the caller's own Collection; see the whole-Collection reads test",
   getCollectionSnapshot: "names no item; see the whole-Collection reads test",
   reseedCollection: "covered by offline-sync.test.ts",
   getCollectionChanges: "covered by offline-sync.test.ts",
-  allowsOfflineNoteEdits: "Instance setting; no Collection data",
   applyOfflineChange: "covered by offline-sync.test.ts",
   getCollectionOverview: "names no item; see the whole-Collection reads test",
   getCollectionStats: [
-    (runtime, alice, t) =>
-      runtime.getCollectionStats(alice.userId, {
+    (alice, t) =>
+      alice.collection.getCollectionStats({
         scope: { kind: "deck", deckId: t.deckId },
         historicalWindow: "1m",
       }),
-    (runtime, alice, t) =>
-      runtime.getCollectionStats(alice.userId, {
+    (alice, t) =>
+      alice.collection.getCollectionStats({
         scope: { kind: "search", query: t.searchText },
         historicalWindow: "1m",
       }),
   ],
   createDeck: [
-    (runtime, alice, t) => runtime.createDeck(alice.userId, { name: "x", parentDeckId: t.deckId }),
-    (runtime, alice, t) => runtime.createDeck(alice.userId, { name: "x", presetId: t.presetId }),
+    (alice, t) => alice.collection.createDeck({ name: "x", parentDeckId: t.deckId }),
+    (alice, t) => alice.collection.createDeck({ name: "x", presetId: t.presetId }),
   ],
-  renameDeck: [
-    (runtime, alice, t) => runtime.renameDeck(alice.userId, { deckId: t.deckId, name: "x" }),
-  ],
-  moveDeck: [
-    (runtime, alice, t) =>
-      runtime.moveDeck(alice.userId, { deckId: t.childDeckId, parentDeckId: null }),
-    (runtime, alice, t) =>
-      runtime.moveDeck(alice.userId, { deckId: alice.ids.deckId, parentDeckId: t.deckId }),
-  ],
-  updateDeckSettings: [
-    (runtime, alice, t) =>
-      runtime.updateDeckSettings(alice.userId, { deckId: t.deckId, presetId: alice.ids.presetId }),
-    (runtime, alice, t) =>
-      runtime.updateDeckSettings(alice.userId, { deckId: alice.ids.deckId, presetId: t.presetId }),
+  patchDeck: [
+    (alice, t) => alice.collection.patchDeck({ deckId: t.deckId, name: "x" }),
+    (alice, t) => alice.collection.patchDeck({ deckId: t.childDeckId, parentDeckId: null }),
+    (alice, t) => alice.collection.patchDeck({ deckId: alice.ids.deckId, parentDeckId: t.deckId }),
+    (alice, t) => alice.collection.patchDeck({ deckId: t.deckId, presetId: alice.ids.presetId }),
+    (alice, t) => alice.collection.patchDeck({ deckId: alice.ids.deckId, presetId: t.presetId }),
   ],
   applyPresetToSubdecks: [
-    (runtime, alice, t) =>
-      runtime.applyPresetToSubdecks(alice.userId, {
+    (alice, t) =>
+      alice.collection.applyPresetToSubdecks({
         deckId: t.deckId,
         presetId: alice.ids.presetId,
       }),
-    (runtime, alice, t) =>
-      runtime.applyPresetToSubdecks(alice.userId, {
+    (alice, t) =>
+      alice.collection.applyPresetToSubdecks({
         deckId: alice.ids.deckId,
         presetId: t.presetId,
       }),
   ],
-  unburyDeck: [(runtime, alice, t) => runtime.unburyDeck(alice.userId, { deckId: t.deckId })],
+  unburyDeck: [(alice, t) => alice.collection.unburyDeck({ deckId: t.deckId })],
   previewFilteredDeck: [
-    (runtime, alice, t) =>
-      runtime.previewFilteredDeck(alice.userId, {
+    (alice, t) =>
+      alice.collection.previewFilteredDeck({
         filters: [{ search: t.searchText, limit: 10, order: "order_added" }],
       }),
-    (runtime, alice, t) =>
-      runtime.previewFilteredDeck(alice.userId, {
+    (alice, t) =>
+      alice.collection.previewFilteredDeck({
         filters: [{ search: "tag:filtered", limit: 10, order: "order_added" }],
         excludeFilteredDeckId: t.filteredDeckId,
       }),
@@ -119,71 +94,63 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
   createFilteredDeck:
     "filters are search text; their scoping is probed through previewFilteredDeck, and the ID through app-commands.test.ts",
   updateFilteredDeck: [
-    (runtime, alice, t) =>
-      runtime.updateFilteredDeck(alice.userId, { filteredDeckId: t.filteredDeckId, name: "x" }),
+    (alice, t) =>
+      alice.collection.updateFilteredDeck({ filteredDeckId: t.filteredDeckId, name: "x" }),
   ],
   rebuildFilteredDeck: [
-    (runtime, alice, t) =>
-      runtime.rebuildFilteredDeck(alice.userId, { filteredDeckId: t.filteredDeckId }),
+    (alice, t) => alice.collection.rebuildFilteredDeck({ filteredDeckId: t.filteredDeckId }),
   ],
   emptyFilteredDeck: [
-    (runtime, alice, t) =>
-      runtime.emptyFilteredDeck(alice.userId, { filteredDeckId: t.filteredDeckId }),
+    (alice, t) => alice.collection.emptyFilteredDeck({ filteredDeckId: t.filteredDeckId }),
   ],
   deleteFilteredDeck: [
-    (runtime, alice, t) =>
-      runtime.deleteFilteredDeck(alice.userId, { filteredDeckId: t.filteredDeckId }),
+    (alice, t) => alice.collection.deleteFilteredDeck({ filteredDeckId: t.filteredDeckId }),
   ],
   createDeckPreset: "names only its own new ID; see app-commands.test.ts",
   updateDeckPreset: [
-    (runtime, alice, t) =>
-      runtime.updateDeckPreset(alice.userId, { presetId: t.presetId, name: "x" }),
+    (alice, t) => alice.collection.updateDeckPreset({ presetId: t.presetId, name: "x" }),
   ],
-  deleteDeckPreset: [
-    (runtime, alice, t) => runtime.deleteDeckPreset(alice.userId, { presetId: t.presetId }),
-  ],
+  deleteDeckPreset: [(alice, t) => alice.collection.deleteDeckPreset({ presetId: t.presetId })],
   previewDeckPresetReschedule: [
-    (runtime, alice, t) =>
-      runtime.previewDeckPresetReschedule(alice.userId, {
+    (alice, t) =>
+      alice.collection.previewDeckPresetReschedule({
         presetId: t.presetId,
         mode: "memory_state",
       }),
   ],
   rescheduleDeckPresetCards: [
-    (runtime, alice, t) =>
-      runtime.rescheduleDeckPresetCards(alice.userId, {
+    (alice, t) =>
+      alice.collection.rescheduleDeckPresetCards({
         presetId: t.presetId,
         mode: "memory_state",
       }),
   ],
-  trashDeck: [(runtime, alice, t) => runtime.trashDeck(alice.userId, { deckId: t.deckId })],
-  restoreDeck: [
-    (runtime, alice, t) => runtime.restoreDeck(alice.userId, { deckId: t.trashedDeckId }),
-  ],
-  getNoteDetail: [(runtime, alice, t) => runtime.getNoteDetail(alice.userId, t.noteId)],
+  trashDeck: [(alice, t) => alice.collection.trashDeck({ deckId: t.deckId })],
+  restoreDeck: [(alice, t) => alice.collection.restoreDeck({ deckId: t.trashedDeckId })],
+  getNoteDetail: [(alice, t) => alice.collection.getNoteDetail(t.noteId)],
   updateNote: [
-    (runtime, alice, t) =>
-      runtime.updateNote(alice.userId, { noteId: t.noteId, fields: { Front: "x", Back: "y" } }),
-    (runtime, alice, t) =>
-      runtime.updateNote(alice.userId, {
+    (alice, t) =>
+      alice.collection.updateNote({ noteId: t.noteId, fields: { Front: "x", Back: "y" } }),
+    (alice, t) =>
+      alice.collection.updateNote({
         noteId: alice.ids.noteId,
         fields: { Front: `<img src="openstudy-media://${t.mediaAssetId}">`, Back: "y" },
       }),
   ],
-  trashNote: [(runtime, alice, t) => runtime.trashNote(alice.userId, { noteId: t.noteId })],
+  trashNote: [(alice, t) => alice.collection.trashNote({ noteId: t.noteId })],
   restoreNote: [
-    (runtime, alice, t) => runtime.restoreNote(alice.userId, { noteId: t.trashedNoteId }),
-    (runtime, alice, t) =>
-      runtime.restoreNote(alice.userId, {
+    (alice, t) => alice.collection.restoreNote({ noteId: t.trashedNoteId }),
+    (alice, t) =>
+      alice.collection.restoreNote({
         noteId: alice.ids.trashedNoteId,
         targetDeckId: t.deckId,
       }),
   ],
-  trashCard: [(runtime, alice, t) => runtime.trashCard(alice.userId, { cardId: t.cardId })],
+  trashCard: [(alice, t) => alice.collection.trashCard({ cardId: t.cardId })],
   restoreCard: [
-    (runtime, alice, t) => runtime.restoreCard(alice.userId, { cardId: t.trashedCardId }),
-    (runtime, alice, t) =>
-      runtime.restoreCard(alice.userId, {
+    (alice, t) => alice.collection.restoreCard({ cardId: t.trashedCardId }),
+    (alice, t) =>
+      alice.collection.restoreCard({
         cardId: alice.ids.trashedCardId,
         targetDeckId: t.deckId,
       }),
@@ -191,73 +158,69 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
   getNoteTypesOverview: "names no item; see the whole-Collection reads test",
   createNoteType: "names only its own new IDs; see app-commands.test.ts",
   updateNoteType: [
-    (runtime, alice, t) =>
-      runtime.updateNoteType(alice.userId, { noteTypeId: t.customNoteTypeId, name: "x" }),
-    (runtime, alice, t) =>
-      runtime.updateNoteType(alice.userId, { noteTypeId: t.basicNoteTypeId, css: "x" }),
+    (alice, t) => alice.collection.updateNoteType({ noteTypeId: t.customNoteTypeId, name: "x" }),
+    (alice, t) => alice.collection.updateNoteType({ noteTypeId: t.basicNoteTypeId, css: "x" }),
   ],
   deleteNoteType: [
-    (runtime, alice, t) => runtime.deleteNoteType(alice.userId, { noteTypeId: t.customNoteTypeId }),
-    (runtime, alice, t) => runtime.deleteNoteType(alice.userId, { noteTypeId: t.basicNoteTypeId }),
+    (alice, t) => alice.collection.deleteNoteType({ noteTypeId: t.customNoteTypeId }),
+    (alice, t) => alice.collection.deleteNoteType({ noteTypeId: t.basicNoteTypeId }),
   ],
   getCollectionTrash: "names no item; see the whole-Collection reads test",
   queryCollectionBrowser: [
-    (runtime, alice, t) =>
-      runtime.queryCollectionBrowser(alice.userId, { mode: "cards", query: t.searchText }),
-    (runtime, alice, t) =>
-      runtime.queryCollectionBrowser(alice.userId, { mode: "notes", query: t.searchText }),
+    (alice, t) => alice.collection.queryCollectionBrowser({ mode: "cards", query: t.searchText }),
+    (alice, t) => alice.collection.queryCollectionBrowser({ mode: "notes", query: t.searchText }),
   ],
   executeBrowserBulkAction: [
-    (runtime, alice, t) =>
-      runtime.executeBrowserBulkAction(alice.userId, {
+    (alice, t) =>
+      alice.collection.executeBrowserBulkAction({
         action: "change_home_deck",
         mode: "cards",
         ids: [t.cardId],
         targetDeckId: alice.ids.deckId,
       }),
-    (runtime, alice, t) =>
-      runtime.executeBrowserBulkAction(alice.userId, {
+    (alice, t) =>
+      alice.collection.executeBrowserBulkAction({
         action: "change_home_deck",
         mode: "notes",
         ids: [alice.ids.noteId],
         targetDeckId: t.deckId,
       }),
-    (runtime, alice, t) =>
-      runtime.executeBrowserBulkAction(alice.userId, {
+    (alice, t) =>
+      alice.collection.executeBrowserBulkAction({
         action: "set_card_state",
         cardIds: [t.cardId],
         stateAction: "suspend",
       }),
-    (runtime, alice, t) =>
-      runtime.executeBrowserBulkAction(alice.userId, {
+    (alice, t) =>
+      alice.collection.executeBrowserBulkAction({
         action: "set_due_date",
         cardIds: [t.reviewedCardId],
         minOffsetDays: 1,
         maxOffsetDays: 1,
         updateInterval: false,
       }),
-    (runtime, alice, t) =>
-      runtime.executeBrowserBulkAction(alice.userId, {
+    (alice, t) =>
+      alice.collection.executeBrowserBulkAction({
         action: "reset_cards",
         cardIds: [t.reviewedCardId],
         restoreNewPosition: false,
         resetCounts: true,
       }),
-    (runtime, alice, t) =>
-      runtime.executeBrowserBulkAction(alice.userId, {
+    (alice, t) =>
+      alice.collection.executeBrowserBulkAction({
         action: "update_tags",
         mode: "notes",
         ids: [t.noteId],
         addTags: ["x"],
       }),
-    (runtime, alice, t) =>
-      runtime.executeBrowserBulkAction(alice.userId, {
+    (alice, t) =>
+      alice.collection.executeBrowserBulkAction({
         action: "trash_notes",
         mode: "cards",
         ids: [t.cardId],
       }),
-    (runtime, alice, t) =>
-      runtime.executeBrowserBulkAction(alice.userId, {
+    (alice, t) =>
+      alice.collection.executeBrowserBulkAction({
         action: "change_note_type",
         noteIds: [t.noteId],
         targetNoteTypeId: alice.ids.customNoteTypeId,
@@ -265,8 +228,8 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
         templateMapping: {},
         confirmOrphanCards: true,
       }),
-    (runtime, alice, t) =>
-      runtime.executeBrowserBulkAction(alice.userId, {
+    (alice, t) =>
+      alice.collection.executeBrowserBulkAction({
         action: "change_note_type",
         noteIds: [alice.ids.noteId],
         targetNoteTypeId: t.customNoteTypeId,
@@ -274,8 +237,8 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
         templateMapping: {},
         confirmOrphanCards: true,
       }),
-    (runtime, alice, t) =>
-      runtime.executeBrowserBulkAction(alice.userId, {
+    (alice, t) =>
+      alice.collection.executeBrowserBulkAction({
         action: "find_replace",
         noteIds: [t.noteId],
         find: t.searchText,
@@ -286,15 +249,15 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
       }),
   ],
   previewBrowserChangeNoteType: [
-    (runtime, alice, t) =>
-      runtime.previewBrowserChangeNoteType(alice.userId, {
+    (alice, t) =>
+      alice.collection.previewBrowserChangeNoteType({
         noteIds: [t.noteId],
         targetNoteTypeId: alice.ids.customNoteTypeId,
         fieldMapping: {},
         templateMapping: {},
       }),
-    (runtime, alice, t) =>
-      runtime.previewBrowserChangeNoteType(alice.userId, {
+    (alice, t) =>
+      alice.collection.previewBrowserChangeNoteType({
         noteIds: [alice.ids.noteId],
         targetNoteTypeId: t.customNoteTypeId,
         fieldMapping: {},
@@ -302,8 +265,8 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
       }),
   ],
   previewBrowserFindReplace: [
-    (runtime, alice, t) =>
-      runtime.previewBrowserFindReplace(alice.userId, {
+    (alice, t) =>
+      alice.collection.previewBrowserFindReplace({
         noteIds: [t.noteId],
         find: t.searchText,
         replace: "x",
@@ -313,84 +276,80 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
       }),
   ],
   restoreTrashItems: [
-    (runtime, alice, t) => runtime.restoreTrashItems(alice.userId, { deckIds: [t.trashedDeckId] }),
-    (runtime, alice, t) => runtime.restoreTrashItems(alice.userId, { noteIds: [t.trashedNoteId] }),
-    (runtime, alice, t) => runtime.restoreTrashItems(alice.userId, { cardIds: [t.trashedCardId] }),
-    (runtime, alice, t) =>
-      runtime.restoreTrashItems(alice.userId, {
+    (alice, t) => alice.collection.restoreTrashItems({ deckIds: [t.trashedDeckId] }),
+    (alice, t) => alice.collection.restoreTrashItems({ noteIds: [t.trashedNoteId] }),
+    (alice, t) => alice.collection.restoreTrashItems({ cardIds: [t.trashedCardId] }),
+    (alice, t) =>
+      alice.collection.restoreTrashItems({
         cardIds: [alice.ids.trashedCardId],
         targetDeckId: t.deckId,
       }),
   ],
   purgeTrashItems: [
-    (runtime, alice, t) => runtime.purgeTrashItems(alice.userId, { deckIds: [t.trashedDeckId] }),
-    (runtime, alice, t) => runtime.purgeTrashItems(alice.userId, { noteIds: [t.trashedNoteId] }),
-    (runtime, alice, t) => runtime.purgeTrashItems(alice.userId, { cardIds: [t.trashedCardId] }),
+    (alice, t) => alice.collection.purgeTrashItems({ deckIds: [t.trashedDeckId] }),
+    (alice, t) => alice.collection.purgeTrashItems({ noteIds: [t.trashedNoteId] }),
+    (alice, t) => alice.collection.purgeTrashItems({ cardIds: [t.trashedCardId] }),
   ],
   emptyTrash: "empties the caller's own Trash; names no item",
   updateCollectionPreferences: "changes the caller's own preferences; names no item",
   checkNoteDuplicate: [
-    (runtime, alice, t) =>
-      runtime.checkNoteDuplicate(alice.userId, {
+    (alice, t) =>
+      alice.collection.checkNoteDuplicate({
         noteTypeId: t.basicNoteTypeId,
         sortFieldValue: "x",
       }),
-    (runtime, alice, t) =>
-      runtime.checkNoteDuplicate(alice.userId, {
+    (alice, t) =>
+      alice.collection.checkNoteDuplicate({
         noteTypeId: alice.ids.basicNoteTypeId,
         sortFieldValue: `${t.searchText} front`,
       }),
   ],
   createStandardNote: [
-    (runtime, alice, t) =>
-      runtime.createStandardNote(alice.userId, {
+    (alice, t) =>
+      alice.collection.createStandardNote({
         noteTypeId: t.basicNoteTypeId,
         deckId: alice.ids.deckId,
         fields: { Front: "x", Back: "y" },
         tags: [],
       }),
-    (runtime, alice, t) =>
-      runtime.createStandardNote(alice.userId, {
+    (alice, t) =>
+      alice.collection.createStandardNote({
         noteTypeId: alice.ids.basicNoteTypeId,
         deckId: t.deckId,
         fields: { Front: "x", Back: "y" },
         tags: [],
       }),
-    (runtime, alice, t) =>
-      runtime.createStandardNote(alice.userId, {
+    (alice, t) =>
+      alice.collection.createStandardNote({
         noteTypeId: alice.ids.basicNoteTypeId,
         deckId: alice.ids.deckId,
         fields: { Front: `<img src="openstudy-media://${t.mediaAssetId}">`, Back: "y" },
         tags: [],
       }),
   ],
-  executeCollectionCommand: "covered by app-commands.test.ts",
   getStudySession: [
-    (runtime, alice, t) => runtime.getStudySession(alice.viewer, { deckId: t.deckId }),
-    (runtime, alice, t) =>
-      runtime.getStudySession(alice.viewer, { filteredDeckId: t.filteredDeckId }),
-    (runtime, alice, t) =>
-      runtime.getStudySession(alice.viewer, {
+    (alice, t) => alice.collection.getStudySession({ deckId: t.deckId }),
+    (alice, t) => alice.collection.getStudySession({ filteredDeckId: t.filteredDeckId }),
+    (alice, t) =>
+      alice.collection.getStudySession({
         deckId: alice.ids.deckId,
         preferredCardId: t.cardId,
       }),
-    (runtime, alice, t) =>
-      runtime.getStudySession(alice.viewer, {
+    (alice, t) =>
+      alice.collection.getStudySession({
         lastActiveTarget: { kind: "deck", deckId: t.deckId },
       }),
   ],
   revealStudyCard: [
-    (runtime, alice, t) =>
-      runtime.revealStudyCard(alice.viewer, { deckId: alice.ids.deckId, cardId: t.cardId }),
-    (runtime, alice, t) =>
-      runtime.revealStudyCard(alice.viewer, { deckId: t.deckId, cardId: t.cardId }),
-    (runtime, alice, t) =>
-      runtime.revealStudyCard(alice.viewer, {
+    (alice, t) => alice.collection.revealStudyCard({ deckId: alice.ids.deckId, cardId: t.cardId }),
+    (alice, t) => alice.collection.revealStudyCard({ deckId: t.deckId, cardId: t.cardId }),
+    (alice, t) =>
+      alice.collection.revealStudyCard({
         filteredDeckId: t.filteredDeckId,
         cardId: alice.ids.cardId,
       }),
-    (runtime, alice, t) =>
-      runtime.revealStudyCard(alice.viewer, {
+    (alice, t) =>
+      alice.collection.revealStudyCard({
         deckId: alice.ids.deckId,
         cardId: alice.ids.reviewedCardId,
         submittedAnswer: "x",
@@ -399,39 +358,46 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
       }),
   ],
   rateStudyCard: [
-    (runtime, alice, t) =>
-      runtime.rateStudyCard(alice.viewer, {
+    (alice, t) =>
+      alice.collection.rateStudyCard({
         deckId: alice.ids.deckId,
         cardId: t.cardId,
         rating: 3,
         durationMs: 1,
       }),
-    (runtime, alice, t) =>
-      runtime.rateStudyCard(alice.viewer, {
+    (alice, t) =>
+      alice.collection.rateStudyCard({
         deckId: alice.ids.deckId,
         cardId: alice.ids.cardId,
         attemptId: t.attemptId,
         rating: 3,
         durationMs: 1,
       }),
+    (alice, t) =>
+      alice.collection.rateStudyCard({
+        filteredDeckId: t.filteredDeckId,
+        cardId: alice.ids.cardId,
+        rating: 3,
+        durationMs: 1,
+      }),
   ],
   applyStudyCardAction: [
-    (runtime, alice, t) =>
-      runtime.applyStudyCardAction(alice.viewer, {
+    (alice, t) =>
+      alice.collection.applyStudyCardAction({
         deckId: alice.ids.deckId,
         cardId: t.cardId,
         action: "suspend_note",
       }),
-    (runtime, alice, t) =>
-      runtime.applyStudyCardAction(alice.viewer, {
+    (alice, t) =>
+      alice.collection.applyStudyCardAction({
         deckId: alice.ids.deckId,
         cardId: t.cardId,
         action: "trash_note",
       }),
   ],
   undoStudyAction: [
-    (runtime, alice, t) =>
-      runtime.undoStudyAction(alice.viewer, {
+    (alice, t) =>
+      alice.collection.undoStudyAction({
         deckId: alice.ids.deckId,
         entry: {
           id: "undo",
@@ -440,8 +406,8 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
           action: { kind: "review", reviewId: t.reviewId },
         },
       }),
-    (runtime, alice, t) =>
-      runtime.undoStudyAction(alice.viewer, {
+    (alice, t) =>
+      alice.collection.undoStudyAction({
         deckId: alice.ids.deckId,
         entry: {
           id: "undo",
@@ -450,9 +416,9 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
           action: { kind: "note_restore", noteId: t.trashedNoteId },
         },
       }),
-    (runtime, alice, t) => {
-      const scheduling = aliceScheduling(runtime, alice);
-      return runtime.undoStudyAction(alice.viewer, {
+    (alice, t) => {
+      const scheduling = aliceScheduling(alice);
+      return alice.collection.undoStudyAction({
         deckId: alice.ids.deckId,
         entry: {
           id: "undo",
@@ -467,37 +433,81 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
       });
     },
   ],
-  getStudyCardInfo: [
-    (runtime, alice, t) => runtime.getStudyCardInfo(alice.userId, t.reviewedCardId),
-  ],
+  getStudyCardInfo: [(alice, t) => alice.collection.getStudyCardInfo(t.reviewedCardId)],
   uploadMediaAsset: "names only its own new ID; see media.test.ts",
   uploadOfflineMediaAsset: "covered by offline-sync.test.ts",
   signMediaAssets: "covered by media.test.ts",
   deleteMediaAsset: [
-    (runtime, alice, t) => runtime.deleteMediaAsset(alice.userId, { mediaAssetId: t.mediaAssetId }),
+    (alice, t) => alice.collection.deleteMediaAsset({ mediaAssetId: t.mediaAssetId }),
   ],
+};
+
+/**
+ * The bound User's own account. Each method acts only on the bound User's tokens and grant, so
+ * none can name another User's data.
+ */
+const ACCOUNT_METHODS: Record<keyof AccountHandle, string> = {
+  createPersonalAccessToken: "creates the caller's own PAT",
+  listPersonalAccessTokens: "lists the caller's own PATs",
+  revokePersonalAccessToken: "covered by personal-access-tokens.test.ts",
+  getOfflineGrantCookieUpdate: "the bound User's own offline browser grant",
+};
+
+/** Instance administration names other Users by design; the services require an active admin. */
+const ADMIN_METHODS: Record<keyof AdminHandle, string> = {
+  createInvitation: "Instance administration; no Collection data",
+  listInvitations: "Instance administration; no Collection data",
+  revokeInvitation: "Instance administration; no Collection data",
+  listUsers: "Instance administration; no Collection data",
+  setUserRole: "Instance administration; no Collection data",
+  setUserDisabled: "Instance administration; no Collection data",
+};
+
+/** Instance-wide methods take no User, so none acts on a Collection as anyone. */
+const INSTANCE_WIDE_METHODS: Record<keyof InstanceRuntimeHandle, string> = {
+  checkReadiness: "Instance health; no Collection data",
+  admit: "binds handles to the session User; see session-user-handle.test.ts",
+  isAdmittingTraffic: "Instance readiness; no Collection data",
+  getAuthMetadata: "Instance authentication settings; no Collection data",
+  isTrustedRequestOrigin: "request origin check; no Collection data",
+  handleAuthRequest: "Better Auth routes; no Collection data",
+  handlePublicApiRequest: "covered by public-api.test.ts",
+  getActiveSession: "resolves the caller's own session",
+  getOfflineGrantCookieUpdate: "refreshes or locks the request's own offline grant; issues none",
+  previewInvitation: "Instance administration; no Collection data",
+  redeemInvitation: "Instance administration; no Collection data",
+  allowsOfflineNoteEdits: "Instance setting; no Collection data",
   serveSignedMediaRequest: "covered by media.test.ts",
 };
 
-function aliceScheduling(
-  runtime: InstanceRuntimeHandle,
-  alice: Pick<SeededLearner, "userId" | "viewer" | "ids">,
-) {
-  const snapshot = runtime.getCollectionSnapshot(alice.userId);
+function aliceScheduling(alice: BoundLearner) {
+  const snapshot = alice.collection.getCollectionSnapshot();
   if (!snapshot.ok) throw new Error(snapshot.error);
   const card = snapshot.data.cards.find((row) => row.id === alice.ids.cardId);
   if (!card) throw new Error("No Card");
   return { ...card.scheduling, suspended: true };
 }
 
-function aliceOf(world: IsolationWorld) {
-  return { userId: world.alice.userId, viewer: world.alice.viewer, ids: world.alice.ids };
-}
+/** Members of `InstanceRuntime` that are not on the route-reachable handle. */
+const IN_PROCESS_ONLY = ["actAs", "bootstrap", "runScheduledCleanupTick", "close"];
 
 describe("app server functions and session routes", () => {
+  test("classifies every member of the runtime handle and of each session-bound handle", async () => {
+    const world = await worlds.start();
+    const sorted = (keys: Iterable<string>) => [...keys].sort();
+    const runtime = Object.keys(world.harness.runtime).filter(
+      (member) => !IN_PROCESS_ONLY.includes(member),
+    );
+    expect(sorted(runtime)).toEqual(sorted(Object.keys(INSTANCE_WIDE_METHODS)));
+    const { handle } = world.alice;
+    expect(sorted(Object.keys(handle.collection))).toEqual(sorted(Object.keys(COLLECTION_PROBES)));
+    expect(sorted(Object.keys(handle.account))).toEqual(sorted(Object.keys(ACCOUNT_METHODS)));
+    expect(sorted(Object.keys(handle.admin))).toEqual(sorted(Object.keys(ADMIN_METHODS)));
+  });
+
   test("every runtime call naming another User's item answers as if it were missing and changes nothing", async () => {
     const world = await worlds.start();
-    const probes = Object.entries(RUNTIME_PROBES).flatMap(([method, entry]) =>
+    const probes = Object.entries(COLLECTION_PROBES).flatMap(([method, entry]) =>
       typeof entry === "string"
         ? []
         : entry.map((probe, index) => ({ label: `${method}#${index}`, probe })),
@@ -506,7 +516,8 @@ describe("app server functions and session routes", () => {
     for (const { label, probe } of probes) {
       await expectIndistinguishableFromMissing(
         world,
-        (target) => probe(world.harness.runtime, aliceOf(world), target),
+        (target) =>
+          probe({ collection: world.alice.handle.collection, ids: world.alice.ids }, target),
         label,
       );
     }
@@ -514,31 +525,24 @@ describe("app server functions and session routes", () => {
 
   test("whole-Collection reads return only the caller's data", async () => {
     const world = await worlds.start();
-    const runtime = world.harness.runtime;
-    const userId = world.alice.userId;
+    const collection = world.alice.handle.collection;
     // Each read, and whether it shows something identifying Alice's own Collection.
     const reads: Record<string, readonly [unknown, boolean]> = {
-      getUserCollection: [runtime.getUserCollection(userId), true],
-      getCollectionSnapshot: [runtime.getCollectionSnapshot(userId), true],
-      getCollectionOverview: [runtime.getCollectionOverview(userId), true],
-      getNoteTypesOverview: [runtime.getNoteTypesOverview(world.alice.viewer), true],
-      getCollectionTrash: [runtime.getCollectionTrash(userId), true],
-      queryCollectionBrowserCards: [
-        runtime.queryCollectionBrowser(userId, { mode: "cards" }),
-        true,
-      ],
-      queryCollectionBrowserNotes: [
-        runtime.queryCollectionBrowser(userId, { mode: "notes" }),
-        true,
-      ],
+      getUserCollection: [collection.getUserCollection(), true],
+      getCollectionSnapshot: [collection.getCollectionSnapshot(), true],
+      getCollectionOverview: [collection.getCollectionOverview(), true],
+      getNoteTypesOverview: [collection.getNoteTypesOverview(), true],
+      getCollectionTrash: [collection.getCollectionTrash(), true],
+      queryCollectionBrowserCards: [collection.queryCollectionBrowser({ mode: "cards" }), true],
+      queryCollectionBrowserNotes: [collection.queryCollectionBrowser({ mode: "notes" }), true],
       getCollectionStats: [
-        runtime.getCollectionStats(userId, {
+        collection.getCollectionStats({
           scope: { kind: "collection" },
           historicalWindow: "1m",
         }),
         false,
       ],
-      getStudySession: [await runtime.getStudySession(world.alice.viewer), true],
+      getStudySession: [await collection.getStudySession(), true],
     };
 
     for (const [read, [result, showsOwnData]] of Object.entries(reads)) {

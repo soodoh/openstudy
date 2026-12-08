@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { openDatabase } from "@openstudy/db";
+import { callAppApi } from "../app-api/test-harness";
 import { loadInstanceConfig } from "../config";
-import { handleListPersonalAccessTokensRequest, requireAdminApiRequest } from "../route-helpers";
 import { createInstanceRuntime } from "../runtime";
 import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "../runtime-registry";
-import { createTempDirTracker, createValidLocalEnv } from "../test-helpers";
+import { asUser, createTempDirTracker, createValidLocalEnv } from "../test-helpers";
 import { createPublicApi } from "./index";
 import {
   createPublicApiHarnessTracker,
@@ -37,13 +37,15 @@ const UNAUTHORIZED_BODY = {
 
 async function aliceWithDeck(harness: PublicApiHarness): Promise<string> {
   const alice = await harness.seedUser({ role: "admin" });
-  const created = harness.runtime.createDeck(alice, { id: "deck-biology", name: "Biology" });
+  const created = harness
+    .actAs(alice)
+    .collection.createDeck({ id: "deck-biology", name: "Biology" });
   expect(created.ok).toBe(true);
   return alice;
 }
 
 function lastUsedAt(harness: PublicApiHarness, userId: string, tokenId: string): string | null {
-  const listed = harness.runtime.listPersonalAccessTokens(userId);
+  const listed = harness.actAs(userId).account.listPersonalAccessTokens();
   if (!listed.ok) throw new Error(listed.error);
   const token = listed.tokens.find((candidate) => candidate.id === tokenId);
   if (!token) throw new Error("PAT not listed");
@@ -51,7 +53,7 @@ function lastUsedAt(harness: PublicApiHarness, userId: string, tokenId: string):
 }
 
 function tokenStatus(harness: PublicApiHarness, userId: string, tokenId: string): string {
-  const listed = harness.runtime.listPersonalAccessTokens(userId);
+  const listed = harness.actAs(userId).account.listPersonalAccessTokens();
   if (!listed.ok) throw new Error(listed.error);
   return listed.tokens.find((candidate) => candidate.id === tokenId)?.status ?? "missing";
 }
@@ -115,7 +117,7 @@ describe("public API authentication", () => {
     const unknown = `osp_${"A".repeat(43)}`;
     const expiring = harness.mintToken(alice, ["decks:read"], { expiresInDays: 1 });
     const revoked = harness.mintToken(alice, ["decks:read"]);
-    expect(harness.runtime.revokePersonalAccessToken(alice, revoked.id).ok).toBe(true);
+    expect(harness.actAs(alice).account.revokePersonalAccessToken(revoked.id).ok).toBe(true);
 
     await expectUnauthorized(
       await harness.request("/decks/deck-biology", { token: unknown }),
@@ -154,7 +156,7 @@ describe("public API authentication", () => {
     const harness = await harnesses.start();
     const alice = await aliceWithDeck(harness);
     const token = harness.mintToken(alice, ["decks:read"]);
-    expect(harness.runtime.revokePersonalAccessToken(alice, token.id).ok).toBe(true);
+    expect(harness.actAs(alice).account.revokePersonalAccessToken(token.id).ok).toBe(true);
 
     await harness.request("/decks/deck-biology", { token: token.secret });
 
@@ -165,20 +167,22 @@ describe("public API authentication", () => {
     const harness = await harnesses.start();
     const admin = await aliceWithDeck(harness);
     const learner = await harness.seedUser();
-    expect(harness.runtime.createDeck(learner, { id: "deck-learner", name: "Art" }).ok).toBe(true);
+    expect(
+      harness.actAs(learner).collection.createDeck({ id: "deck-learner", name: "Art" }).ok,
+    ).toBe(true);
     const token = harness.mintToken(learner, ["decks:read"]);
     expect((await harness.request("/decks/deck-learner", { token: token.secret })).status).toBe(
       200,
     );
 
-    expect((await harness.runtime.setUserDisabled(admin, learner, true)).ok).toBe(true);
+    expect((await harness.actAs(admin).admin.setUserDisabled(learner, true)).ok).toBe(true);
     await expectUnauthorized(
       await harness.request("/decks/deck-learner", { token: token.secret }),
       token.secret,
     );
     expect(tokenStatus(harness, learner, token.id)).toBe("revoked");
 
-    expect((await harness.runtime.setUserDisabled(admin, learner, false)).ok).toBe(true);
+    expect((await harness.actAs(admin).admin.setUserDisabled(learner, false)).ok).toBe(true);
     await expectUnauthorized(
       await harness.request("/decks/deck-learner", { token: token.secret }),
       token.secret,
@@ -246,9 +250,9 @@ describe("browser sessions and PATs stay separate", () => {
       email: "alice@example.com",
       password: "alice-password-123456",
     });
-    expect(harness.runtime.createDeck(alice, { id: "deck-biology", name: "Biology" }).ok).toBe(
-      true,
-    );
+    expect(
+      harness.actAs(alice).collection.createDeck({ id: "deck-biology", name: "Biology" }).ok,
+    ).toBe(true);
     const cookie = await harness.signIn("alice@example.com", "alice-password-123456");
     expect(await harness.runtime.getActiveSession(new Headers({ cookie }))).not.toBeNull();
 
@@ -267,12 +271,11 @@ describe("browser sessions and PATs stay separate", () => {
     const headers = { authorization: `Bearer ${secret}`, origin: PUBLIC_API_TEST_ORIGIN };
 
     expect(await harness.runtime.getActiveSession(new Headers(headers))).toBeNull();
-    const adminGate = await requireAdminApiRequest(
+    const adminRoute = await callAppApi(
       new Request(`${PUBLIC_API_TEST_ORIGIN}/api/admin/users`, { headers }),
     );
-    expect(adminGate.ok).toBe(false);
-    if (!adminGate.ok) expect(adminGate.response.status).toBe(401);
-    const management = await handleListPersonalAccessTokensRequest(
+    expect(adminRoute.status).toBe(401);
+    const management = await callAppApi(
       new Request(`${PUBLIC_API_TEST_ORIGIN}/api/personal-access-tokens`, { headers }),
     );
     expect(management.status).toBe(401);
@@ -342,7 +345,7 @@ describe("public API routing and failures", () => {
           "INSERT INTO user (id, name, email, email_verified, role, created_at, updated_at) VALUES (?, ?, ?, 0, 'user', ?, ?)",
         )
         .run(owner, "Owner", "owner@example.com", now, now);
-      const minted = runtime.createPersonalAccessToken(owner, {
+      const minted = asUser(runtime, owner).account.createPersonalAccessToken({
         label: "Broken",
         scopes: ["decks:read"],
       });

@@ -1,3 +1,5 @@
+import type { Deck, NoteFieldDefinition } from "./models";
+
 export const HIERARCHY_DELIMITER = "::";
 
 const WHITESPACE_PATTERN = /\s/;
@@ -255,4 +257,72 @@ export function normalizeSortField(value: string): string {
     .replaceAll("&quot;", '"')
     .replaceAll("&#39;", "'");
   return decoded.replace(COLLAPSE_WHITESPACE_PATTERN, " ").trim().toLowerCase();
+}
+
+/**
+ * The Deck and its descendants, root first in breadth-first order. Cycle-safe. The root is
+ * always included, even when it is absent from `decks`. With `activeOnly`, only Decks not in
+ * Trash are linked as children; the root itself is not checked.
+ */
+export function deckSubtreeIds(
+  decks: Iterable<Pick<Deck, "id" | "parentDeckId" | "trashedAt">>,
+  rootId: string,
+  options?: { readonly activeOnly?: boolean },
+): string[] {
+  const children = new Map<string, string[]>();
+  for (const deck of decks) {
+    if (deck.parentDeckId === null || (options?.activeOnly && deck.trashedAt !== null)) continue;
+    const list = children.get(deck.parentDeckId);
+    if (list) list.push(deck.id);
+    else children.set(deck.parentDeckId, [deck.id]);
+  }
+  const visited = new Set<string>([rootId]);
+  for (const id of visited) {
+    for (const child of children.get(id) ?? []) visited.add(child);
+  }
+  return [...visited];
+}
+
+/** The field marked as sort field, else the lowest ordinal. The order of `definitions` is irrelevant. */
+export function resolveSortField<T extends Pick<NoteFieldDefinition, "isSortField" | "ordinal">>(
+  definitions: readonly T[],
+): T | undefined {
+  return (
+    definitions.find((field) => field.isSortField) ??
+    definitions.reduce<T | undefined>(
+      (lowest, field) => (lowest === undefined || field.ordinal < lowest.ordinal ? field : lowest),
+      undefined,
+    )
+  );
+}
+
+/** The Note's normalized sort-field value; empty when the Note Type has no fields. */
+export function computeSortFieldNormalized(
+  definitions: readonly Pick<NoteFieldDefinition, "name" | "isSortField" | "ordinal">[],
+  values: Readonly<Record<string, string>>,
+): string {
+  const field = resolveSortField(definitions);
+  return field ? normalizeSortField(values[field.name] ?? "") : "";
+}
+
+export interface ActiveDeckSet {
+  readonly activeIds: ReadonlySet<string>;
+  /** The active Default Deck, else the lowest active Deck id, else null. */
+  readonly defaultDeckId: string | null;
+}
+
+/** The Decks not in Trash and the Deck that new Cards fall back to. */
+export function activeDeckSet(
+  decks: Iterable<Pick<Deck, "id" | "trashedAt" | "isDefault">>,
+): ActiveDeckSet {
+  const activeIds = new Set<string>();
+  let defaultDeckId: string | null = null;
+  let lowestId: string | null = null;
+  for (const deck of decks) {
+    if (deck.trashedAt !== null) continue;
+    activeIds.add(deck.id);
+    if (deck.isDefault) defaultDeckId = deck.id;
+    if (lowestId === null || deck.id < lowestId) lowestId = deck.id;
+  }
+  return { activeIds, defaultDeckId: defaultDeckId ?? lowestId };
 }

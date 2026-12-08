@@ -3,8 +3,8 @@ import { openDatabase, session as sessionTable, user as userTable } from "@opens
 import type { ApiScope } from "@openstudy/domain";
 import { hashPassword } from "better-auth/crypto";
 import { createInstanceRuntime, type InstanceRuntime } from "../runtime";
-import type { MediaViewer } from "../runtime-registry";
-import { createTempDirTracker, createValidLocalEnv } from "../test-helpers";
+import type { SessionUserHandle } from "../runtime-registry";
+import { asUser, createTempDirTracker, createValidLocalEnv } from "../test-helpers";
 import {
   createOpenApiContract,
   type OpenApiContract,
@@ -34,8 +34,10 @@ export interface PublicApiHarness {
   readonly runtime: InstanceRuntime;
   readonly dataDir: string;
   seedUser(options?: SeedUserOptions): Promise<string>;
-  /** Records a signed-in browser session for `userId`, as signing in would. */
-  seedSession(userId: string): MediaViewer;
+  /** The ID of a signed-in browser session recorded for `userId`, as signing in would; one per User. */
+  sessionOf(userId: string): string;
+  /** Handles bound to `userId` and its `sessionOf` browser session, as admitting its request would. */
+  actAs(userId: string): SessionUserHandle;
   mintToken(
     userId: string,
     scopes: readonly ApiScope[],
@@ -103,6 +105,32 @@ export function createPublicApiHarnessTracker(prefix = "openstudy-public-api-tes
     runtime.bootstrap(createValidLocalEnv(dir, env));
     const dataDir = join(dir, "data");
     let seeded = 0;
+    const sessions = new Map<string, string>();
+
+    function sessionOf(userId: string): string {
+      const existing = sessions.get(userId);
+      if (existing) return existing;
+      const id = crypto.randomUUID();
+      const now = Date.now();
+      const conn = openDatabase({ dataDir });
+      try {
+        conn.db
+          .insert(sessionTable)
+          .values({
+            id,
+            token: crypto.randomUUID(),
+            userId,
+            expiresAt: new Date(now + 7 * 24 * 60 * 60 * 1_000),
+            createdAt: new Date(now),
+            updatedAt: new Date(now),
+          })
+          .run();
+      } finally {
+        conn.close();
+      }
+      sessions.set(userId, id);
+      return id;
+    }
 
     return {
       runtime,
@@ -139,29 +167,13 @@ export function createPublicApiHarnessTracker(prefix = "openstudy-public-api-tes
         }
         return id;
       },
-      seedSession(userId) {
-        const id = crypto.randomUUID();
-        const now = Date.now();
-        const conn = openDatabase({ dataDir });
-        try {
-          conn.db
-            .insert(sessionTable)
-            .values({
-              id,
-              token: crypto.randomUUID(),
-              userId,
-              expiresAt: new Date(now + 7 * 24 * 60 * 60 * 1_000),
-              createdAt: new Date(now),
-              updatedAt: new Date(now),
-            })
-            .run();
-        } finally {
-          conn.close();
-        }
-        return { userId, sessionId: id };
+      sessionOf,
+      actAs(userId) {
+        return runtime.actAs({ userId, sessionId: sessionOf(userId) });
       },
       mintToken(userId, scopes, options = {}) {
-        const result = runtime.createPersonalAccessToken(userId, {
+        // PATs are not tied to a browser session, so none is recorded.
+        const result = asUser(runtime, userId).account.createPersonalAccessToken({
           label: `Test ${scopes.join(" ")}`,
           scopes,
           ...(options.expiresInDays === undefined ? {} : { expiresInDays: options.expiresInDays }),

@@ -1,11 +1,7 @@
 import { randomUUID } from "node:crypto";
-import {
-  executeCollectionCommand,
-  type OpenStudyDatabase,
-  previewDeckPresetReschedule,
-} from "@openstudy/db";
-import { DOMAIN_COMMAND_SCHEMA_VERSION, validateDeckPresetConfig } from "@openstudy/domain";
-import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
+import { previewDeckPresetReschedule } from "@openstudy/db";
+import { validateDeckPresetConfig } from "@openstudy/domain";
+import type { CollectionContext } from "./collection-context";
 import { mapCommandFailure } from "./route-helpers";
 import type {
   ApplyPresetToSubdecksRequest,
@@ -17,39 +13,24 @@ import type {
   PreviewDeckPresetRescheduleRequest,
   RescheduleDeckPresetCardsRequest,
   UpdateDeckPresetRequest,
-  UpdateDeckSettingsRequest,
 } from "./runtime-registry";
 
 export function createCollectionDeckPreset(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: CreateDeckPresetRequest,
 ): CollectionMutationResult<{ readonly presetId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
   const presetId = input.id?.trim() || randomUUID();
-  const operationId = input.operationId?.trim() || randomUUID();
 
-  const res = executeCollectionCommand(
-    database,
+  const res = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "deck_preset.create",
-        payload: {
-          id: presetId,
-          name: input.name,
-          config: input.config,
-        },
+      type: "deck_preset.create",
+      payload: {
+        id: presetId,
+        name: input.name,
+        config: input.config,
       },
     },
-    { actorUserId: userId },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
 
   if (!res.ok) {
@@ -65,33 +46,19 @@ export function createCollectionDeckPreset(
 }
 
 export function updateCollectionDeckPreset(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: UpdateDeckPresetRequest,
 ): CollectionMutationResult<{ readonly presetId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
-  const operationId = input.operationId?.trim() || randomUUID();
-  const res = executeCollectionCommand(
-    database,
+  const res = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "deck_preset.update",
-        payload: {
-          id: input.presetId,
-          ...(input.name !== undefined ? { name: input.name } : {}),
-          ...(input.config !== undefined ? { config: input.config } : {}),
-        },
+      type: "deck_preset.update",
+      payload: {
+        id: input.presetId,
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.config !== undefined ? { config: input.config } : {}),
       },
     },
-    { actorUserId: userId },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
 
   if (!res.ok) {
@@ -107,29 +74,15 @@ export function updateCollectionDeckPreset(
 }
 
 export function deleteCollectionDeckPreset(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: DeleteDeckPresetRequest,
 ): CollectionMutationResult<{ readonly presetId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
-  const operationId = input.operationId?.trim() || randomUUID();
-  const res = executeCollectionCommand(
-    database,
+  const res = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "deck_preset.delete",
-        payload: { id: input.presetId },
-      },
+      type: "deck_preset.delete",
+      payload: { id: input.presetId },
     },
-    { actorUserId: userId },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
 
   if (!res.ok) {
@@ -145,15 +98,9 @@ export function deleteCollectionDeckPreset(
 }
 
 export function previewCollectionDeckPresetReschedule(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: PreviewDeckPresetRescheduleRequest,
 ): CollectionQueryResult<DeckPresetReschedulePreviewData> {
-  const resolved = resolveUserCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
   if (input.mode !== "memory_state" && input.mode !== "replay_history") {
     return {
       ok: false,
@@ -176,7 +123,7 @@ export function previewCollectionDeckPresetReschedule(
     }
   }
 
-  const preview = previewDeckPresetReschedule(database, resolved.collectionId, {
+  const preview = previewDeckPresetReschedule(ctx.database, ctx.collectionId, {
     presetId: input.presetId,
     mode: input.mode,
     configOverride: input.configOverride,
@@ -195,32 +142,18 @@ export function previewCollectionDeckPresetReschedule(
 }
 
 export function rescheduleCollectionDeckPresetCards(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: RescheduleDeckPresetCardsRequest,
 ): CollectionMutationResult<{ readonly affectedCardIds: readonly string[] }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
-  const operationId = input.operationId?.trim() || randomUUID();
-  const res = executeCollectionCommand(
-    database,
+  const res = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "deck_preset.reschedule_cards",
-        payload: {
-          presetId: input.presetId,
-          mode: input.mode,
-        },
+      type: "deck_preset.reschedule_cards",
+      payload: {
+        presetId: input.presetId,
+        mode: input.mode,
       },
     },
-    { actorUserId: userId, now: input.now },
+    { operationId: input.operationId, baseRevision: input.baseRevision, now: input.now },
   );
 
   if (!res.ok) {
@@ -235,75 +168,19 @@ export function rescheduleCollectionDeckPresetCards(
   };
 }
 
-export function updateCollectionDeckSettings(
-  database: OpenStudyDatabase,
-  userId: string,
-  input: UpdateDeckSettingsRequest,
-): CollectionMutationResult<{ readonly deckId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
-  const operationId = input.operationId?.trim() || randomUUID();
-  const res = executeCollectionCommand(
-    database,
-    {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "deck.update",
-        payload: {
-          id: input.deckId,
-          ...(input.presetId !== undefined ? { presetId: input.presetId } : {}),
-          ...(input.overrides !== undefined ? { overrides: input.overrides } : {}),
-        },
-      },
-    },
-    { actorUserId: userId },
-  );
-
-  if (!res.ok) {
-    return mapCommandFailure(res);
-  }
-
-  return {
-    ok: true,
-    status: 200,
-    data: { deckId: input.deckId },
-    receipt: res.receipt,
-  };
-}
-
 export function applyPresetToCollectionSubdecks(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: ApplyPresetToSubdecksRequest,
 ): CollectionMutationResult<{ readonly updatedDeckIds: readonly string[] }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
-  const operationId = input.operationId?.trim() || randomUUID();
-  const res = executeCollectionCommand(
-    database,
+  const res = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "deck.apply_preset_to_subdecks",
-        payload: {
-          id: input.deckId,
-          presetId: input.presetId,
-        },
+      type: "deck.apply_preset_to_subdecks",
+      payload: {
+        id: input.deckId,
+        presetId: input.presetId,
       },
     },
-    { actorUserId: userId },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
 
   if (!res.ok) {

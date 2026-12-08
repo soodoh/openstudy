@@ -10,17 +10,12 @@ import {
   type ReviewUndoCardEffect,
 } from "@openstudy/domain";
 import { LEECH_TAG, offlineCardPrecondition } from "@openstudy/scheduler";
-import type { OfflinePendingChange, OfflineSyncLedger } from "./sync-ledger";
+import type { OfflineSyncLedger } from "./sync-ledger";
 
 export interface LocalUndoImpact {
   readonly noteId: string;
   readonly cardIds: readonly string[];
   readonly addedLeechTag: boolean;
-}
-
-export function affectsLeechTag(entry: OfflinePendingChange, noteId: string | undefined): boolean {
-  const effect = entry.localUndo ?? entry.localRating;
-  return effect !== undefined && effect.noteId === noteId && effect.addedLeechTag;
 }
 
 /** Only the last Review in this Deck made by offline study on this device is undoable. */

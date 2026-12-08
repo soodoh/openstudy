@@ -10,11 +10,7 @@ import {
   storeMediaAsset,
 } from "@openstudy/db";
 import { isSupportedPendingChange, OFFLINE_MEDIA_UPLOAD_VERSION } from "@openstudy/domain";
-import {
-  isUserActive,
-  resolveMutationCollectionId,
-  resolveUserCollectionId,
-} from "./collection-access";
+import { type CollectionContext, isUserActive } from "./collection-context";
 import type { InstanceConfig } from "./config";
 import {
   MEDIA_CAPABILITY_TTL_SECONDS,
@@ -27,13 +23,22 @@ import type {
   CollectionMutationResult,
   CollectionQueryResult,
   DeleteMediaAssetRequest,
-  MediaViewer,
   SignedMediaUrlsData,
   UploadMediaAssetData,
   UploadMediaAssetRequest,
 } from "./runtime-registry";
 
 const MAX_BATCH_SIGN_IDS = 200;
+
+/**
+ * The signed-in browser session a signed Media Asset capability is minted for. Signing out of
+ * that session, its expiry, or disabling the User ends the capability (ADR-0010). Internal: the
+ * session-bound handles pass their admitted `SessionActor`, so no route names a viewer.
+ */
+export interface MediaViewer {
+  readonly userId: string;
+  readonly sessionId: string;
+}
 
 export type UploadMediaAssetInput = UploadMediaAssetRequest & {
   readonly expected?: { readonly byteSize: number; readonly sha256: string };
@@ -59,28 +64,28 @@ function mapMediaStorageErrorStatus(error: MediaStorageError): {
   }
 }
 
+/** Storage limits an upload is checked against (`InstanceConfig.limits`). */
+export interface MediaUploadLimits {
+  readonly maxUploadBytes: number;
+}
+
+/** Signs the returned capability with `signing` (the admitted browser session). */
 export async function uploadCollectionMediaAsset(
-  database: OpenStudyDatabase,
-  config: InstanceConfig,
-  viewer: MediaViewer,
+  ctx: CollectionContext,
+  limits: MediaUploadLimits,
+  signing: MediaSigningCredentials,
   input: UploadMediaAssetInput,
 ): Promise<CollectionMutationResult<UploadMediaAssetData>> {
-  const { userId } = viewer;
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
   let stored: Awaited<ReturnType<typeof storeMediaAsset>>;
   try {
-    stored = await storeMediaAsset(database, {
+    stored = await storeMediaAsset(ctx.database, {
       id: input.id,
-      collectionId: resolved.collectionId,
-      actorUserId: userId,
+      collectionId: ctx.collectionId,
+      actorUserId: ctx.userId,
       originalFilename: input.originalFilename,
       mimeType: input.mimeType,
       bytes: input.bytes,
-      maxBytes: config.limits.maxUploadBytes,
+      maxBytes: limits.maxUploadBytes,
       isStaticTemplateAsset: input.isStaticTemplateAsset,
       operationId: input.operationId,
       baseRevision: input.baseRevision,
@@ -105,8 +110,8 @@ export async function uploadCollectionMediaAsset(
   }
 
   const signed = signMediaCapabilityUrl({
-    ...mediaSigning(config, viewer),
-    userId,
+    ...signing,
+    userId: ctx.userId,
     mediaAssetId: stored.mediaAsset.id,
     now: input.now,
   });
@@ -129,9 +134,9 @@ export async function uploadCollectionMediaAsset(
  * operation, and exact bytes; a retried upload replays its receipt instead of colliding.
  */
 export async function uploadOfflineMediaAsset(
-  database: OpenStudyDatabase,
-  config: InstanceConfig,
-  viewer: MediaViewer,
+  ctx: CollectionContext,
+  limits: MediaUploadLimits,
+  signing: MediaSigningCredentials,
   change: unknown,
   bytes: UploadMediaAssetRequest["bytes"],
   now?: number,
@@ -144,9 +149,7 @@ export async function uploadOfflineMediaAsset(
       error: "Unsupported offline Media Asset upload.",
     };
   }
-  const access = resolveMutationCollectionId(database, viewer.userId);
-  if (!access.ok) return access;
-  if (change.collectionId !== access.collectionId) {
+  if (change.collectionId !== ctx.collectionId) {
     return {
       ok: false,
       status: 403,
@@ -155,7 +158,7 @@ export async function uploadOfflineMediaAsset(
     };
   }
   const { id, originalFilename, mimeType, byteSize, sha256 } = change.command.payload;
-  return uploadCollectionMediaAsset(database, config, viewer, {
+  return uploadCollectionMediaAsset(ctx, limits, signing, {
     id,
     originalFilename,
     mimeType,
@@ -184,13 +187,11 @@ export function mediaSigning(config: InstanceConfig, viewer: MediaViewer): Media
 
 /**
  * Signs 15-minute HMAC-SHA256 capability URLs for the subset of `mediaAssetIds`
- * owned by `collectionId` (never signing assets belonging to other Collections).
+ * owned by the context's Collection (never signing assets belonging to other Collections).
  */
 export function signOwnedMediaAssets(
-  database: OpenStudyDatabase,
+  ctx: CollectionContext,
   credentials: MediaSigningCredentials,
-  userId: string,
-  collectionId: string,
   mediaAssetIds: readonly string[],
   now?: number,
 ): {
@@ -203,7 +204,7 @@ export function signOwnedMediaAssets(
     return { urls: {}, mimeTypes: {}, expiresAt: null };
   }
 
-  const owned = getMediaAssetsByIds(database, collectionId, uniqueIds);
+  const owned = getMediaAssetsByIds(ctx.database, ctx.collectionId, uniqueIds);
   const nowMs = now ?? Date.now();
   const urls: Record<string, string> = {};
   const mimeTypes: Record<string, string> = {};
@@ -217,7 +218,7 @@ export function signOwnedMediaAssets(
     const signed = signMediaCapabilityUrl({
       origin: credentials.origin,
       signingKey: credentials.signingKey,
-      userId,
+      userId: ctx.userId,
       sessionId: credentials.sessionId,
       mediaAssetId: id,
       now: nowMs,
@@ -232,17 +233,11 @@ export function signOwnedMediaAssets(
 }
 
 export function signCollectionMediaAssets(
-  database: OpenStudyDatabase,
-  config: InstanceConfig,
-  viewer: MediaViewer,
+  ctx: CollectionContext,
+  signing: MediaSigningCredentials,
   mediaAssetIds: readonly string[],
   now?: number,
 ): CollectionQueryResult<SignedMediaUrlsData> {
-  const resolved = resolveUserCollectionId(database, viewer.userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
   const uniqueIds = [...new Set(mediaAssetIds.map((id) => id.trim()).filter(Boolean))];
   if (uniqueIds.length > MAX_BATCH_SIGN_IDS) {
     return {
@@ -252,14 +247,7 @@ export function signCollectionMediaAssets(
     };
   }
 
-  const signed = signOwnedMediaAssets(
-    database,
-    mediaSigning(config, viewer),
-    viewer.userId,
-    resolved.collectionId,
-    uniqueIds,
-    now,
-  );
+  const signed = signOwnedMediaAssets(ctx, signing, uniqueIds, now);
 
   return {
     ok: true,
@@ -267,25 +255,19 @@ export function signCollectionMediaAssets(
       urls: signed.urls,
       mimeTypes: signed.mimeTypes,
       expiresAt: signed.expiresAt,
-      allowedMediaOrigin: config.origin,
+      allowedMediaOrigin: signing.origin,
     },
   };
 }
 
 export function deleteCollectionMediaAsset(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: DeleteMediaAssetRequest,
 ): CollectionMutationResult<{ readonly mediaAssetId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
-  const deleted = deleteMediaAsset(database, {
-    collectionId: resolved.collectionId,
+  const deleted = deleteMediaAsset(ctx.database, {
+    collectionId: ctx.collectionId,
     mediaAssetId: input.mediaAssetId,
-    actorUserId: userId,
+    actorUserId: ctx.userId,
     operationId: input.operationId,
     baseRevision: input.baseRevision,
   });

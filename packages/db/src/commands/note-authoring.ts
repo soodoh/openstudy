@@ -1,11 +1,9 @@
 import {
-  activeCardDeckOverride,
-  listCardsSync,
-  reconcileNoteCards,
+  planConversionCardChanges,
+  planNoteCards,
   sanitizeNoteFields,
 } from "@openstudy/card-runtime";
 import {
-  type AuthoredCard,
   type AuthoredCardTransition,
   isOfflineAuthorableNoteType,
   type OfflineNoteAuthoring,
@@ -13,8 +11,8 @@ import {
 import { and, eq, inArray } from "drizzle-orm";
 import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
 import { getNoteTypeById } from "../collection-queries";
-import { type ReplicaHistoryChange, readReplicaHistory } from "../collection-sync";
 import { findMissingNoteMediaAssetIds } from "../media-queries";
+import { openOfflineBase } from "../replica-history";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, notes } from "../schema";
 import { applyPlannedNoteTypeConversion } from "./note-type-conversion";
@@ -24,7 +22,6 @@ import {
   type CommandHandlerMap,
   loadActiveDeckSet,
   requireUnusedCardIds,
-  requireVerifiedDependencies,
 } from "./shared";
 
 function generationConflict(): never {
@@ -48,48 +45,36 @@ function loadNoteCards({ connection, collectionId }: CommandExecutionContext, no
     .all();
 }
 
-function sameCard(a: AuthoredCard, b: AuthoredCard) {
-  return a.id === b.id && a.generationKey === b.generationKey && a.deckId === b.deckId;
-}
-
-function assertCardImpact(
-  ctx: CommandExecutionContext,
-  payload: OfflineNoteAuthoring,
-  before: ReturnType<typeof loadNoteCards>,
+/**
+ * The saved Card changes must be exactly what the Instance plans from its current rows: the
+ * same new Cards (by generation key, with the same Home Deck) and the same transitions (by Card
+ * ID). Order is irrelevant, so changes saved by older browsers still compare equal.
+ */
+function requirePlannedCardChanges(
+  planned: {
+    readonly create: readonly { readonly generationKey: string; readonly deckId: string | null }[];
+    readonly transitions: readonly AuthoredCardTransition[];
+  },
+  { cards: created, transitions }: OfflineNoteAuthoring,
 ) {
-  const beforeById = new Map(before.map((card) => [card.id, card]));
-  const after = loadNoteCards(ctx, payload.id);
-  const additions = after.filter(({ id }) => !beforeById.has(id));
-  const created = new Map(payload.cards.map((card) => [card.id, card]));
+  const createdByKey = new Map(created.map((card) => [card.generationKey, card]));
+  const transitionsById = new Map(transitions.map((card) => [card.id, card]));
   if (
-    additions.length !== created.size ||
-    additions.some((card) => {
-      const intended = created.get(card.id);
-      return !intended || !sameCard(card, intended) || card.trashedAt !== null;
-    })
-  )
-    generationConflict();
-  const changed = after.filter((card) => {
-    const previous = beforeById.get(card.id);
-    return (
-      previous &&
-      (!sameCard(previous, card) ||
-        previous.trashedAt !== card.trashedAt ||
-        previous.trashReason !== card.trashReason)
-    );
-  });
-  const expected = new Map<string, AuthoredCardTransition>(
-    payload.transitions.map((card) => [card.id, card]),
-  );
-  if (
-    changed.length !== expected.size ||
-    changed.some((card) => {
-      const transition = expected.get(card.id);
+    planned.create.length !== created.length ||
+    createdByKey.size !== created.length ||
+    planned.create.some(
+      ({ generationKey, deckId }) => createdByKey.get(generationKey)?.deckId !== deckId,
+    ) ||
+    planned.transitions.length !== transitions.length ||
+    transitionsById.size !== transitions.length ||
+    planned.transitions.some((card) => {
+      const saved = transitionsById.get(card.id);
       return (
-        !transition ||
-        !sameCard(card, transition) ||
-        card.trashReason !== transition.trashReason ||
-        (card.trashedAt !== null) !== transition.trashed
+        !saved ||
+        saved.generationKey !== card.generationKey ||
+        saved.deckId !== card.deckId ||
+        saved.trashed !== card.trashed ||
+        saved.trashReason !== card.trashReason
       );
     })
   )
@@ -100,6 +85,7 @@ function applyOfflineConversion(
   ctx: CommandExecutionContext,
   payload: OfflineNoteAuthoring,
   intent: Extract<OfflineNoteAuthoring["intent"], { kind: "convert" }>,
+  before: ReturnType<typeof loadNoteCards>,
 ) {
   const { id, noteTypeId, fields, cards: created } = payload;
   const { connection, collectionId } = ctx;
@@ -126,34 +112,17 @@ function applyOfflineConversion(
     )
   )
     generationConflict();
+  requirePlannedCardChanges(
+    planConversionCardChanges(plan, before, loadActiveDeckSet(ctx)),
+    payload,
+  );
   const ids = new Map(created.map((card) => [card.generationKey, card.id]));
-  if (
-    plan.newCards.length !== ids.size ||
-    plan.newCards.some(({ generationKey }) => !ids.has(generationKey))
-  )
-    generationConflict();
   requireUnusedCardIds(connection, [...ids.values()]);
   return applyPlannedNoteTypeConversion(
     ctx,
     plan,
     true,
     (key) => ids.get(key) ?? generationConflict(),
-  );
-}
-
-// Conversion maps fields and Cards, but never writes Tags.
-function isIndependentTagChange(change: ReplicaHistoryChange, noteId: string): boolean {
-  if (change.commandType === "note.bulk_update_tags") return true;
-  // A Review can change Scheduling State and add a Tag, but not Card generation.
-  if (
-    change.cardIds.length &&
-    change.commandType !== "review.record" &&
-    change.commandType !== "review.offline_rate"
-  )
-    return false;
-  const edit = change.noteEdits?.find(({ id }) => id === noteId);
-  return Boolean(
-    edit && !edit.noteTypeChanged && !edit.fields.length && (edit.tagsOnly || edit.tagKeys.length),
   );
 }
 
@@ -183,13 +152,16 @@ function requireReferencedMediaAssets(
   }
 }
 
-/** Apply the existing online commands, rejecting the whole transaction if their impact differs. */
+/**
+ * Apply the existing online commands after checking the saved Card changes against the
+ * Instance's own plan; any difference rejects the whole change before anything is written.
+ */
 export function applyOfflineNoteAuthoring(
   ctx: CommandExecutionContext,
   payload: OfflineNoteAuthoring,
   commands: CommandHandlerMap<"note.create" | "note.update">,
 ): string[] {
-  const { connection, collectionId, baseRevision, currentRevision } = ctx;
+  const { connection, collectionId } = ctx;
   const {
     id,
     noteTypeId,
@@ -200,33 +172,11 @@ export function applyOfflineNoteAuthoring(
     intent,
     dependsOn,
   } = payload;
-  const history =
-    baseRevision === null
-      ? null
-      : readReplicaHistory(connection, collectionId, baseRevision, currentRevision);
-  if (!history)
-    throw new CommandExecutionError(
-      "STALE_BASE_REVISION",
-      "The offline Collection checkpoint is no longer valid.",
-    );
-  requireVerifiedDependencies(ctx, dependsOn);
-  const dependencies = new Set(dependsOn);
+  const base = openOfflineBase(ctx, dependsOn);
   if (
-    history.changes.some(
-      (change) =>
-        change.noteIds.includes(id) &&
-        !(intent.kind === "convert" && isIndependentTagChange(change, id)) &&
-        !(
-          dependencies.has(change.operationId) &&
-          [
-            "note.offline_author",
-            "note.offline_change",
-            "note.edit_field",
-            "review.offline_rate",
-            "trash.offline_change",
-          ].includes(change.commandType)
-        ),
-    )
+    intent.kind === "convert"
+      ? base.noteChangedBeyondTagsExternally(id)
+      : base.changedExternally("note", id)
   )
     generationConflict();
 
@@ -259,25 +209,28 @@ export function applyOfflineNoteAuthoring(
   )
     generationConflict();
   const before = intent.kind === "create" ? [] : loadNoteCards(ctx, id);
-  if (intent.kind === "convert") {
-    const ids = applyOfflineConversion(ctx, payload, intent);
-    assertCardImpact(ctx, payload, before);
-    return ids;
-  }
-  const { activeIds } = loadActiveDeckSet(ctx);
-  if (!activeIds.has(intent.deckId)) generationConflict();
-  const specs = listCardsSync(type, { fields: sanitizeNoteFields(type, fields) });
-  const needed = reconcileNoteCards(specs, before).create;
-  const byKey = new Map(created.map((card) => [card.generationKey, card]));
-  if (
-    needed.length !== created.length ||
-    needed.some(
-      (spec) =>
-        byKey.get(spec.generationKey)?.deckId !==
-        (activeCardDeckOverride(spec, activeIds) ?? intent.deckId),
-    )
-  )
-    generationConflict();
+  if (intent.kind === "convert") return applyOfflineConversion(ctx, payload, intent, before);
+  const decks = loadActiveDeckSet(ctx);
+  if (!decks.activeIds.has(intent.deckId)) generationConflict();
+  const plan = planNoteCards({
+    noteId: id,
+    noteType: type,
+    fields: sanitizeNoteFields(type, fields),
+    existingCards: before,
+    noteActive: true,
+    decks,
+    preferredDeckId: intent.deckId,
+  });
+  requirePlannedCardChanges(
+    {
+      create: plan.create.map(({ spec, deckId }) => ({
+        generationKey: spec.generationKey,
+        deckId,
+      })),
+      transitions: plan.transitions,
+    },
+    payload,
+  );
 
   if (intent.kind === "create") {
     if (existing || !created.length) generationConflict();
@@ -290,7 +243,7 @@ export function applyOfflineNoteAuthoring(
     existing.noteTypeId !== noteTypeId
   )
     generationConflict();
-  const ids = commands["note.update"](ctx, {
+  return commands["note.update"](ctx, {
     id,
     fields,
     tags,
@@ -298,6 +251,4 @@ export function applyOfflineNoteAuthoring(
     createCards: created,
     confirmOrphanCards: true,
   });
-  assertCardImpact(ctx, payload, before);
-  return ids;
 }

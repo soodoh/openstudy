@@ -17,7 +17,7 @@ interface CollectionFixture {
 }
 
 function collectionFixture(harness: PublicApiHarness, userId: string): CollectionFixture {
-  const overview = harness.runtime.getCollectionOverview(userId);
+  const overview = harness.actAs(userId).collection.getCollectionOverview();
   if (!overview.ok) throw new Error(overview.error);
   const { defaultDeckId, noteTypes } = overview.data;
   return {
@@ -41,7 +41,7 @@ async function createNote(
     tags?: string[];
   },
 ): Promise<readonly string[]> {
-  const result = await harness.runtime.createStandardNote(userId, { tags: [], ...input });
+  const result = await harness.actAs(userId).collection.createStandardNote({ tags: [], ...input });
   if (!result.ok) throw new Error(result.error);
   return result.data.generatedCards.map((card) => card.id);
 }
@@ -105,14 +105,14 @@ describe("GET /api/v1/notes/{id}", () => {
     const first = await read();
     expect((await read()).etag).toBe(first.etag);
 
-    expect(harness.runtime.trashCard(alice, { cardId: reverse as string }).ok).toBe(true);
+    expect(harness.actAs(alice).collection.trashCard({ cardId: reverse as string }).ok).toBe(true);
     const afterCardTrash = await read();
     expect(afterCardTrash.body.cardIds).toEqual([forward as string]);
     expect(afterCardTrash.etag).not.toBe(first.etag);
 
-    expect(harness.runtime.updateNote(alice, { noteId: "note-japan", tags: ["travel"] }).ok).toBe(
-      true,
-    );
+    expect(
+      harness.actAs(alice).collection.updateNote({ noteId: "note-japan", tags: ["travel"] }).ok,
+    ).toBe(true);
     const afterRetag = await read();
     expect(afterRetag.body.tags).toEqual(["travel"]);
     expect(afterRetag.etag).not.toBe(afterCardTrash.etag);
@@ -130,7 +130,7 @@ describe("GET /api/v1/notes/{id}", () => {
       deckId: aliceCollection.defaultDeckId,
       fields: { Front: "Old", Back: "Gone" },
     });
-    expect(harness.runtime.trashNote(alice, { noteId: "note-trashed" }).ok).toBe(true);
+    expect(harness.actAs(alice).collection.trashNote({ noteId: "note-trashed" }).ok).toBe(true);
     await createNote(harness, bob, {
       id: "note-bob",
       noteTypeId: bobCollection.noteTypeId("basic"),
@@ -233,7 +233,7 @@ describe("GET /api/v1/notes", () => {
       fields: { Front: "oldest", Back: "back" },
     });
     setSystemTime();
-    expect(harness.runtime.trashNote(alice, { noteId: "note-trashed" }).ok).toBe(true);
+    expect(harness.actAs(alice).collection.trashNote({ noteId: "note-trashed" }).ok).toBe(true);
     const { secret } = harness.mintToken(alice, ["notes:read"]);
 
     expect(await listAllNoteIds(harness, secret)).toEqual([
@@ -266,7 +266,7 @@ describe("GET /api/v1/notes", () => {
       deckId: collection.defaultDeckId,
       fields: { Front: "Capital of Japan", Back: "Tokyo" },
     });
-    expect(harness.runtime.trashCard(alice, { cardId: cardId as string }).ok).toBe(true);
+    expect(harness.actAs(alice).collection.trashCard({ cardId: cardId as string }).ok).toBe(true);
     const { secret } = harness.mintToken(alice, ["notes:read"]);
 
     const page = await listNotes(harness, secret, "?text=japan");
@@ -378,7 +378,7 @@ describe("GET /api/v1/notes", () => {
     const collection = collectionFixture(harness, alice);
     const kinds = ["basic", "basic_reversed", "cloze"] as const;
     const noteTypeNames = new Map<string, string>();
-    const overview = harness.runtime.getCollectionOverview(alice);
+    const overview = harness.actAs(alice).collection.getCollectionOverview();
     if (!overview.ok) throw new Error(overview.error);
     for (const noteType of overview.data.noteTypes) noteTypeNames.set(noteType.id, noteType.name);
     const texts = ["Mitochondria <i>make</i> ATP", "Cell WALL &amp; membrane", "Kyoto temples"];
@@ -402,7 +402,7 @@ describe("GET /api/v1/notes", () => {
         }
       }
     }
-    expect(harness.runtime.trashNote(alice, { noteId: "note-01" }).ok).toBe(true);
+    expect(harness.actAs(alice).collection.trashNote({ noteId: "note-01" }).ok).toBe(true);
     const { secret } = harness.mintToken(alice, ["notes:read"]);
 
     const browserNoteIds = (filters: { noteType?: string; tag?: string; text?: string }) => {
@@ -418,7 +418,9 @@ describe("GET /api/v1/notes", () => {
       ]
         .filter(Boolean)
         .join(" ");
-      const result = harness.runtime.queryCollectionBrowser(alice, { mode: "notes", query });
+      const result = harness
+        .actAs(alice)
+        .collection.queryCollectionBrowser({ mode: "notes", query });
       if (!result.ok) throw new Error(result.error);
       expect(result.data.valid).toBe(true);
       return result.data.notes.map((note) => note.noteId).sort();

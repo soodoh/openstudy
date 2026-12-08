@@ -112,12 +112,9 @@ test("a restore racing an Instance purge stays in Sync Hub without recreating th
   await signInOfflineUser(api, origin, offlineAdmin);
   const { noteId, cardId } = await addOfflineNote(api, origin, "Offline Restore Purge Race");
   const { cursor } = await canonicalTrash(api, origin);
-  const trashed = await postOfflineRequest(api, origin, "/api/collection/commands", {
-    schemaVersion: 1,
-    operationId: `trash-before-race-${noteId}`,
-    collectionId: cursor.collectionId,
-    baseRevision: cursor.revision,
-    command: { type: "note.trash", payload: { id: noteId } },
+  const trashed = await api.delete(`${origin}/api/collection/notes/${noteId}`, {
+    headers: { origin },
+    data: { operationId: `trash-before-race-${noteId}`, baseRevision: cursor.revision },
   });
   expect(trashed.status()).toBe(200);
   await page.goto(`${origin}/app/sync`);

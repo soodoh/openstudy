@@ -1,10 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
-  activeCardDeckOverride,
-  describeOrphanedCards,
   imageOcclusionNoteFieldError,
   listCardsSync,
-  reconcileNoteCards,
+  planNoteCards,
   resolveCardTemplateName,
   sanitizeNoteFields,
 } from "@openstudy/card-runtime";
@@ -13,6 +11,7 @@ import {
   type CreateCardInput,
   canonicalizeTagKey,
   compileFindReplacePattern,
+  computeSortFieldNormalized,
   createInitialSchedulingState,
   isOfflineEditableField,
   mergeOfflineNoteTags,
@@ -24,24 +23,23 @@ import {
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
 import { getNoteTypeById } from "../collection-queries";
-import { readReplicaHistory } from "../collection-sync";
 import { findMissingNoteMediaAssetIds } from "../media-queries";
 import { loadCollectionTagNamesByNoteId } from "../note-tag-queries";
+import { noteEdit, openOfflineBase } from "../replica-history";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, decks, notes, noteTags, tags } from "../schema";
+import { runTrashChange } from "../trash-rows";
 import { applyOfflineNoteAuthoring } from "./note-authoring";
 import { applyPlannedNoteTypeConversion } from "./note-type-conversion";
-import { registerCommandHandlers } from "./registry";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
   type CommandHandlerMap,
   loadActiveDeckSet,
   nextNewCardPosition,
+  requireActiveHomeDeck,
   requireUnusedCardIds,
-  requireVerifiedDependencies,
   resolveFallbackActiveDeckId,
-  resolveSortFieldNormalized,
   schedulingColumns,
   upsertCollectionTag,
 } from "./shared";
@@ -156,7 +154,7 @@ function editOfflineField(
     .update(notes)
     .set({
       fieldsJson: JSON.stringify(nextFields),
-      sortFieldNormalized: resolveSortFieldNormalized(noteType.fields, nextFields),
+      sortFieldNormalized: computeSortFieldNormalized(noteType.fields, nextFields),
       updatedAt: now,
     })
     .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
@@ -167,13 +165,13 @@ function editOfflineField(
     tagIds: [],
     noteEdits:
       resolution || current !== editedField[fieldName]
-        ? [{ id, fields: [fieldName], tagKeys: [] }]
+        ? [noteEdit.values(id, { fields: [fieldName] })]
         : [],
   });
   return [id];
 }
 
-const noteCommandHandlers: CommandHandlerMap<
+export const noteCommandHandlers: CommandHandlerMap<
   | "note.create"
   | "note.update"
   | "note.edit_field"
@@ -277,7 +275,7 @@ const noteCommandHandlers: CommandHandlerMap<
       }
     }
 
-    const sortFieldNormalized = resolveSortFieldNormalized(noteType.fields, sanitizedFields);
+    const sortFieldNormalized = computeSortFieldNormalized(noteType.fields, sanitizedFields);
     connection.db
       .insert(notes)
       .values({
@@ -324,7 +322,10 @@ const noteCommandHandlers: CommandHandlerMap<
       cardIds: createdCardIds,
       tagIds,
       noteEdits: [
-        { id, fields: Object.keys(sanitizedFields), tagKeys: changedTagKeys([], rawTags) },
+        noteEdit.values(id, {
+          fields: Object.keys(sanitizedFields),
+          tagKeys: changedTagKeys([], rawTags),
+        }),
       ],
     });
     return [id, ...createdCardIds];
@@ -387,7 +388,7 @@ const noteCommandHandlers: CommandHandlerMap<
           }
         }
         updates.fieldsJson = JSON.stringify(sanitizedFields);
-        updates.sortFieldNormalized = resolveSortFieldNormalized(
+        updates.sortFieldNormalized = computeSortFieldNormalized(
           noteType?.fields ?? [],
           sanitizedFields,
         );
@@ -400,7 +401,6 @@ const noteCommandHandlers: CommandHandlerMap<
           noteType.kind === "cloze" ||
           noteType.kind === "image_occlusion")
       ) {
-        const expectedSpecs = listCardsSync(noteType, { fields: sanitizedFields });
         const existingCards = connection.db
           .select({
             id: cards.id,
@@ -412,36 +412,33 @@ const noteCommandHandlers: CommandHandlerMap<
           .from(cards)
           .where(and(eq(cards.collectionId, collectionId), eq(cards.noteId, id)))
           .all();
-
-        const plan = reconcileNoteCards(expectedSpecs, existingCards);
+        const activeDecks = loadActiveDeckSet(ctx);
+        const plan = planNoteCards({
+          noteId: id,
+          noteType,
+          fields: sanitizedFields,
+          existingCards,
+          noteActive: existing.trashedAt === null,
+          decks: activeDecks,
+          preferredDeckId: defaultDeckId,
+        });
+        // An import that only adds Cards neither orphans nor restores.
         const toOrphan = fields === undefined ? [] : plan.orphan;
 
         if (toOrphan.length > 0 && confirmOrphanCards !== true) {
-          const affectedCards = describeOrphanedCards(id, noteType, toOrphan);
           throw new CommandExecutionError(
             "ORPHAN_CONFIRMATION_REQUIRED",
             `Saving this Note will move ${toOrphan.length} Orphaned ${toOrphan.length === 1 ? "Card" : "Cards"} to Trash. Confirm to proceed.`,
-            {
-              kind: "orphan_cards_confirmation_required",
-              affectedCards,
-              affectedCount: affectedCards.length,
-            },
+            plan.orphanConfirmation ?? undefined,
           );
         }
 
-        const { activeIds: activeDeckIds, defaultDeckId: collectionDefaultDeckId } =
-          loadActiveDeckSet(ctx);
-
-        if (defaultDeckId !== undefined && !activeDeckIds.has(defaultDeckId)) {
+        if (defaultDeckId !== undefined && !activeDecks.activeIds.has(defaultDeckId)) {
           throw new CommandExecutionError(
             "ENTITY_NOT_FOUND",
             `Active Home Deck "${defaultDeckId}" not found in Collection.`,
           );
         }
-
-        const siblingDeckIds = existingCards
-          .filter((card) => card.trashedAt === null)
-          .map((card) => card.deckId);
 
         // Apply Note field updates first
         connection.db
@@ -465,21 +462,13 @@ const noteCommandHandlers: CommandHandlerMap<
         //    (preserving FSRS Scheduling State completely intact; only when Note itself is active)
         if (existing.trashedAt === null) {
           const toReactivate = fields === undefined ? [] : plan.restore;
-          for (const card of toReactivate) {
-            const nextDeckId = activeDeckIds.has(card.deckId)
-              ? card.deckId
-              : resolveFallbackActiveDeckId(
-                  defaultDeckId,
-                  siblingDeckIds,
-                  activeDeckIds,
-                  collectionDefaultDeckId,
-                );
+          for (const { card, deckId } of toReactivate) {
             connection.db
               .update(cards)
               .set({
                 trashedAt: null,
                 trashReason: null,
-                deckId: nextDeckId,
+                deckId: requireActiveHomeDeck(deckId),
                 updatedAt: now,
               })
               .where(and(eq(cards.collectionId, collectionId), eq(cards.id, card.id)))
@@ -493,21 +482,21 @@ const noteCommandHandlers: CommandHandlerMap<
             callerCreateByKey.set(item.generationKey, item);
           }
 
-          const toCreateSpecs = plan.create.filter(
-            (spec) => !ctx.importNoteCardsOnly || callerCreateByKey.has(spec.generationKey),
+          const toCreate = plan.create.filter(
+            ({ spec }) => !ctx.importNoteCardsOnly || callerCreateByKey.has(spec.generationKey),
           );
 
-          if (toCreateSpecs.length > 0) {
+          if (toCreate.length > 0) {
             requireUnusedCardIds(
               connection,
-              toCreateSpecs.flatMap((spec) => callerCreateByKey.get(spec.generationKey)?.id ?? []),
+              toCreate.flatMap(({ spec }) => callerCreateByKey.get(spec.generationKey)?.id ?? []),
             );
             let nextPosition = nextNewCardPosition(ctx);
-            for (const spec of toCreateSpecs) {
+            for (const { spec, deckId } of toCreate) {
               const callerSpec = callerCreateByKey.get(spec.generationKey);
               let resolvedDeckId: string;
               if (callerSpec) {
-                if (!activeDeckIds.has(callerSpec.deckId)) {
+                if (!activeDecks.activeIds.has(callerSpec.deckId)) {
                   throw new CommandExecutionError(
                     "ENTITY_NOT_FOUND",
                     `Active Home Deck "${callerSpec.deckId}" not found in Collection.`,
@@ -515,14 +504,7 @@ const noteCommandHandlers: CommandHandlerMap<
                 }
                 resolvedDeckId = callerSpec.deckId;
               } else {
-                resolvedDeckId =
-                  activeCardDeckOverride(spec, activeDeckIds) ??
-                  resolveFallbackActiveDeckId(
-                    defaultDeckId,
-                    siblingDeckIds,
-                    activeDeckIds,
-                    collectionDefaultDeckId,
-                  );
+                resolvedDeckId = requireActiveHomeDeck(deckId);
               }
 
               const newCardId = callerSpec?.id ?? randomUUID();
@@ -583,7 +565,9 @@ const noteCommandHandlers: CommandHandlerMap<
       cardIds: touchedCardIds,
       tagIds,
       noteEdits:
-        changedFields.length || tagKeys.length ? [{ id, fields: changedFields, tagKeys }] : [],
+        changedFields.length || tagKeys.length
+          ? [noteEdit.values(id, { fields: changedFields, tagKeys })]
+          : [],
     });
     return [id, ...touchedCardIds];
   },
@@ -606,17 +590,7 @@ const noteCommandHandlers: CommandHandlerMap<
         "The Collection changed while resolving this Pending Change.",
       );
     }
-    const history =
-      baseRevision === null
-        ? null
-        : readReplicaHistory(connection, collectionId, baseRevision, currentRevision);
-    if (!history) {
-      throw new CommandExecutionError(
-        "STALE_BASE_REVISION",
-        "The offline Collection checkpoint is no longer valid.",
-      );
-    }
-    requireVerifiedDependencies(ctx, dependsOn);
+    const base = openOfflineBase(ctx, dependsOn);
     const target = loadActiveNote(ctx, id);
     if (!target) {
       throw new CommandExecutionError(
@@ -624,34 +598,9 @@ const noteCommandHandlers: CommandHandlerMap<
         "This Note is no longer available on the Instance.",
       );
     }
-    // Only verified offline changes to this Note can account for its local base.
-    // An ordinary Instance write is concurrent even if its receipt ID was supplied.
-    const prerequisites = new Set(dependsOn);
-    const fieldWriters = new Map<string, boolean>();
-    const tagWriters = new Map<string, boolean>();
-    let concurrentNoteChange = false;
-    let concurrentConversion = false;
-    for (const { operationId, commandType, noteIds, noteEdits } of history.changes) {
-      if (!noteIds.includes(id)) continue;
-      const external = !(
-        prerequisites.has(operationId) &&
-        (commandType === "note.offline_change" ||
-          commandType === "note.edit_field" ||
-          commandType === "note.offline_author" ||
-          commandType === "review.offline_rate" ||
-          commandType === "trash.offline_change")
-      );
-      if (external) concurrentNoteChange = true;
-      // A verified dependency accounts for a value only if it actually changed
-      // that field/Tag (or the User explicitly confirmed the current value).
-      const touch = noteEdits?.find((entry) => entry.id === id);
-      if (external && touch?.noteTypeChanged) concurrentConversion = true;
-      for (const field of touch?.fields ?? []) fieldWriters.set(field, external);
-      for (const key of touch?.tagKeys ?? []) tagWriters.set(key, external);
-    }
     switch (change.kind) {
       case "field":
-        if (concurrentConversion)
+        if (base.noteTypeChangedExternally(id))
           throw new CommandExecutionError(
             "OFFLINE_NOTE_CONFLICT",
             "The Note Type changed on the Instance.",
@@ -660,7 +609,7 @@ const noteCommandHandlers: CommandHandlerMap<
           ctx,
           target,
           change,
-          fieldWriters.get(change.fieldName),
+          base.fieldChangedExternally(id, change.fieldName),
           resolution,
         );
       case "tags": {
@@ -670,7 +619,7 @@ const noteCommandHandlers: CommandHandlerMap<
         const tagKeys = resolution
           ? [...new Set([...change.add, ...change.remove].map(canonicalizeTagKey))]
           : changedTagKeys(current, merged);
-        if (tagKeys.some((key) => tagWriters.get(key))) {
+        if (tagKeys.some((key) => base.tagChangedExternally(id, key))) {
           throw new CommandExecutionError(
             "OFFLINE_NOTE_CONFLICT",
             "These Tags changed on the Instance.",
@@ -687,12 +636,12 @@ const noteCommandHandlers: CommandHandlerMap<
           cardIds: [],
           tagIds,
           // Record intent even for a convergent no-op; only real membership transitions are writers.
-          noteEdits: [{ id, fields: [], tagKeys, tagsOnly: true }],
+          noteEdits: [noteEdit.tags(id, tagKeys)],
         });
         return [id];
       }
       case "trash": {
-        if (concurrentNoteChange) {
+        if (base.changedExternally("note", id)) {
           throw new CommandExecutionError(
             "OFFLINE_NOTE_CONFLICT",
             "This Note changed on the Instance before it could be moved to Trash.",
@@ -703,105 +652,18 @@ const noteCommandHandlers: CommandHandlerMap<
     }
   },
 
-  "note.trash"({ connection, collectionId, now, recordReplicaChanges }, payload) {
-    const { id } = payload;
-    const target = connection.db
-      .select({ id: notes.id })
-      .from(notes)
-      .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
-      .get();
-    if (!target) {
-      throw new CommandExecutionError("ENTITY_NOT_FOUND", `Note "${id}" not found.`);
-    }
-    connection.db
-      .update(notes)
-      .set({ trashedAt: now, updatedAt: now })
-      .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
-      .run();
-
-    // Only stamp currently active Cards with trashReason = "note"; preserve already-orphaned Cards
-    const trashedCards = connection.db
-      .update(cards)
-      .set({ trashedAt: now, trashReason: "note", updatedAt: now })
-      .where(
-        and(eq(cards.collectionId, collectionId), eq(cards.noteId, id), isNull(cards.trashedAt)),
-      )
-      .returning({ id: cards.id })
-      .all();
-    recordReplicaChanges({
-      noteIds: [id],
-      cardIds: trashedCards.map((card) => card.id),
-      tagIds: [],
-    });
+  "note.trash"(ctx, { id }) {
+    runTrashChange(ctx, { kind: "trash_note", id });
     return [id];
   },
 
-  "note.restore"(ctx, payload) {
-    const { connection, collectionId, now } = ctx;
-    const { id, targetDeckId } = payload;
-    const target = connection.db
-      .select({ id: notes.id })
-      .from(notes)
-      .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
-      .get();
-    if (!target) {
-      throw new CommandExecutionError("ENTITY_NOT_FOUND", `Note "${id}" not found.`);
-    }
-
-    const { activeIds: activeDeckIds } = loadActiveDeckSet(ctx);
-    if (targetDeckId !== undefined && !activeDeckIds.has(targetDeckId)) {
-      throw new CommandExecutionError(
-        "ENTITY_NOT_FOUND",
-        `Active target Home Deck "${targetDeckId}" not found in Collection.`,
-      );
-    }
-
-    const noteCards = connection.db
-      .select({
-        id: cards.id,
-        deckId: cards.deckId,
-        trashedAt: cards.trashedAt,
-        trashReason: cards.trashReason,
-      })
-      .from(cards)
-      .where(and(eq(cards.collectionId, collectionId), eq(cards.noteId, id)))
-      .all();
-
-    // Never resurrect Orphaned Cards on note.restore — they only reactivate when their trigger returns
-    const restorableCards = noteCards.filter(
-      (card) => card.trashedAt !== null && card.trashReason !== "orphan",
-    );
-
-    const cardsWithTrashedDeck = restorableCards.filter((card) => !activeDeckIds.has(card.deckId));
-    if (cardsWithTrashedDeck.length > 0 && targetDeckId === undefined) {
-      throw new CommandExecutionError(
-        "INVARIANT_VIOLATION",
-        "Original Home Deck is still in Trash. Provide an active targetDeckId or restore the Deck first.",
-      );
-    }
-
-    connection.db
-      .update(notes)
-      .set({ trashedAt: null, updatedAt: now })
-      .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
-      .run();
-
-    const restoredIds = [id];
-    for (const card of restorableCards) {
-      const nextDeckId = activeDeckIds.has(card.deckId) ? card.deckId : (targetDeckId as string);
-      connection.db
-        .update(cards)
-        .set({ trashedAt: null, trashReason: null, deckId: nextDeckId, updatedAt: now })
-        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, card.id)))
-        .run();
-      restoredIds.push(card.id);
-    }
-    ctx.recordReplicaChanges({
-      noteIds: [id],
-      cardIds: restorableCards.map((card) => card.id),
+  "note.restore"(ctx, { id, targetDeckId }) {
+    const patch = runTrashChange(ctx, {
+      kind: "restore_note",
+      id,
+      targetDeckId: targetDeckId ?? null,
     });
-
-    return restoredIds;
+    return [id, ...patch.cards.map((card) => card.id)];
   },
 
   "note.bulk_update_tags"(ctx, payload) {
@@ -889,7 +751,7 @@ const noteCommandHandlers: CommandHandlerMap<
           current,
           mergeOfflineNoteTags(current, { add: normalizedToAdd, remove: removeKeys }),
         );
-        return tagKeys.length ? [{ id, fields: [], tagKeys }] : [];
+        return tagKeys.length ? [noteEdit.values(id, { tagKeys })] : [];
       }),
     });
     return [...noteIds];
@@ -1064,7 +926,7 @@ const noteCommandHandlers: CommandHandlerMap<
       const sanitizedFields = sanitizeNoteFields(noteType, applied.nextFields);
       validateImageOcclusionNoteFields(noteType, sanitizedFields);
       const nextFieldsJson = JSON.stringify(sanitizedFields);
-      const nextSortField = resolveSortFieldNormalized(noteType.fields, sanitizedFields);
+      const nextSortField = computeSortFieldNormalized(noteType.fields, sanitizedFields);
 
       plannedNoteUpdates.push({
         noteId: noteRow.id,
@@ -1225,17 +1087,3 @@ const noteCommandHandlers: CommandHandlerMap<
     return touchedIds;
   },
 };
-
-export const noteCommands = registerCommandHandlers(noteCommandHandlers, {
-  "note.create": "online",
-  "note.update": "online",
-  "note.edit_field": "offline-exact",
-  "note.offline_change": "offline-merge",
-  "note.offline_author": "offline-merge",
-  "note.trash": "online",
-  "note.restore": "online",
-  "note.bulk_update_tags": "online",
-  "note.bulk_trash": "online",
-  "note.bulk_change_note_type": "online",
-  "note.bulk_find_replace": "online",
-});

@@ -19,7 +19,7 @@ interface CollectionFixture {
 }
 
 function collectionFixture(harness: PublicApiHarness, userId: string): CollectionFixture {
-  const overview = harness.runtime.getCollectionOverview(userId);
+  const overview = harness.actAs(userId).collection.getCollectionOverview();
   if (!overview.ok) throw new Error(overview.error);
   const { defaultDeckId, noteTypes } = overview.data;
   return {
@@ -43,13 +43,13 @@ async function createNote(
     tags?: string[];
   },
 ): Promise<readonly string[]> {
-  const result = await harness.runtime.createStandardNote(userId, { tags: [], ...input });
+  const result = await harness.actAs(userId).collection.createStandardNote({ tags: [], ...input });
   if (!result.ok) throw new Error(result.error);
   return result.data.generatedCards.map((card) => card.id);
 }
 
 async function uploadImage(harness: PublicApiHarness, userId: string, id: string): Promise<void> {
-  const result = await harness.runtime.uploadMediaAsset(harness.seedSession(userId), {
+  const result = await harness.actAs(userId).collection.uploadMediaAsset({
     id,
     originalFilename: `${id}.png`,
     mimeType: "image/png",
@@ -170,7 +170,9 @@ describe("PATCH /api/v1/notes/{id}", () => {
     const harness = await harnesses.start();
     const alice = await harness.seedUser();
     const collection = collectionFixture(harness, alice);
-    const deck = harness.runtime.createDeck(alice, { id: "deck-biology", name: "Biology" });
+    const deck = harness
+      .actAs(alice)
+      .collection.createDeck({ id: "deck-biology", name: "Biology" });
     if (!deck.ok) throw new Error(deck.error);
     const [firstCard] = await createNote(harness, alice, {
       id: "note-cell",
@@ -206,9 +208,9 @@ describe("PATCH /api/v1/notes/{id}", () => {
   test("a missing If-Match is 428, and a stale, weak, or malformed one is 412; nothing is written", async () => {
     const { harness, alice, secret, readSecret } = await basicNoteFixture(["notes:write"]);
     const stale = await readNote(harness, readSecret, "note-japan");
-    expect(harness.runtime.updateNote(alice, { noteId: "note-japan", tags: ["moved"] }).ok).toBe(
-      true,
-    );
+    expect(
+      harness.actAs(alice).collection.updateNote({ noteId: "note-japan", tags: ["moved"] }).ok,
+    ).toBe(true);
     const current = await readNote(harness, readSecret, "note-japan");
 
     for (const ifMatch of [undefined, "*", " "]) {
@@ -294,7 +296,7 @@ describe("PATCH /api/v1/notes/{id}", () => {
       deckId: collection.defaultDeckId,
       fields: { Front: "Old", Back: "Gone" },
     });
-    expect(harness.runtime.trashNote(alice, { noteId: "note-trashed" }).ok).toBe(true);
+    expect(harness.actAs(alice).collection.trashNote({ noteId: "note-trashed" }).ok).toBe(true);
     const bob = await harness.seedUser();
     const bobCollection = collectionFixture(harness, bob);
     await createNote(harness, bob, {
@@ -459,7 +461,7 @@ async function clozeNoteFixture(text = "The {{c1::mitochondrion}} makes {{c2::AT
   const { secret } = harness.mintToken(alice, [...ORPHAN_SCOPES]);
   /** Every Card of the Note, including trashed ones, by ID. */
   const cardState = (): Record<string, CardState | undefined> => {
-    const detail = harness.runtime.getNoteDetail(alice, "note-cell");
+    const detail = harness.actAs(alice).collection.getNoteDetail("note-cell");
     if (!detail.ok) throw new Error(detail.error);
     return Object.fromEntries(
       detail.data.cards.map((card) => [
@@ -604,7 +606,7 @@ describe("PATCH /api/v1/notes/{id}: edits that orphan Cards", () => {
     const edit = { fields: { Text: "The {{c1::mitochondrion}} makes ATP from glucose." } };
     const preview = await previewOrphaning(harness, secret, edit, before.etag);
     expect(preview.impact.cards).toHaveLength(2);
-    const dropC3 = harness.runtime.updateNote(alice, {
+    const dropC3 = harness.actAs(alice).collection.updateNote({
       noteId: "note-cell",
       fields: {
         Text: "The {{c1::mitochondrion}} makes {{c2::ATP}} from glucose.",

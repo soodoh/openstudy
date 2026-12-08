@@ -6,9 +6,9 @@ import {
 } from "@openstudy/domain";
 import { and, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
 import { computeStudyDay } from "../deck-counts";
-import { computeDeckTrashImpact } from "../deck-trash-impact";
 import { parseJsonSafe } from "../row-mappers";
-import { cards, collections, deckPresets, decks, notes } from "../schema";
+import { cards, collections, deckPresets, decks } from "../schema";
+import { runTrashChange } from "../trash-rows";
 import { CommandExecutionError, type CommandHandlerMap, collectDeckSubtreeIds } from "./shared";
 
 export const deckCommandHandlers: CommandHandlerMap<
@@ -285,153 +285,12 @@ export const deckCommandHandlers: CommandHandlerMap<
     return unburiedCardIds;
   },
 
-  "deck.trash"(ctx, payload) {
-    const { connection, collectionId, now } = ctx;
-    const { id } = payload;
-    const target = connection.db
-      .select({ id: decks.id, isDefault: decks.isDefault })
-      .from(decks)
-      .where(and(eq(decks.collectionId, collectionId), eq(decks.id, id)))
-      .get();
-    if (!target) {
-      throw new CommandExecutionError("ENTITY_NOT_FOUND", `Deck "${id}" not found.`);
-    }
-    if (target.isDefault) {
-      throw new CommandExecutionError(
-        "INVARIANT_VIOLATION",
-        "Cannot trash the Collection's Default Deck.",
-      );
-    }
-
-    const impact = computeDeckTrashImpact(connection, collectionId, id);
-    if (impact.containsDefaultDeck) {
-      throw new CommandExecutionError(
-        "INVARIANT_VIOLATION",
-        "Cannot trash a Deck subtree containing the Default Deck.",
-      );
-    }
-    const movedDeckIds = [...impact.deckIds];
-
-    // ADR-0005: descendants already in Trash keep their own Trash time and retention window.
-    if (movedDeckIds.length > 0) {
-      connection.db
-        .update(decks)
-        .set({ trashedAt: now, updatedAt: now })
-        .where(and(eq(decks.collectionId, collectionId), inArray(decks.id, movedDeckIds)))
-        .run();
-    }
-
-    if (impact.cardIds.length > 0) {
-      connection.db
-        .update(cards)
-        .set({ trashedAt: now, trashReason: "deck", updatedAt: now })
-        .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, [...impact.cardIds])))
-        .run();
-    }
-    // ADR-0005: Notes with a surviving sibling Card outside the subtree stay active.
-    if (impact.noteIds.length > 0) {
-      connection.db
-        .update(notes)
-        .set({ trashedAt: now, updatedAt: now })
-        .where(and(eq(notes.collectionId, collectionId), inArray(notes.id, [...impact.noteIds])))
-        .run();
-    }
-    ctx.recordReplicaChanges({
-      deckIds: movedDeckIds,
-      cardIds: impact.cardIds,
-      noteIds: impact.noteIds,
-    });
-
-    return movedDeckIds;
+  "deck.trash"(ctx, { id }) {
+    return runTrashChange(ctx, { kind: "trash_deck", id }).decks.map((deck) => deck.id);
   },
 
-  "deck.restore"(ctx, payload) {
-    const { connection, collectionId, now } = ctx;
-    const { id } = payload;
-    const target = connection.db
-      .select({ id: decks.id, parentDeckId: decks.parentDeckId })
-      .from(decks)
-      .where(and(eq(decks.collectionId, collectionId), eq(decks.id, id)))
-      .get();
-    if (!target) {
-      throw new CommandExecutionError("ENTITY_NOT_FOUND", `Deck "${id}" not found.`);
-    }
-
-    let nextParentId = target.parentDeckId;
-    if (nextParentId !== null) {
-      const parent = connection.db
-        .select({ trashedAt: decks.trashedAt })
-        .from(decks)
-        .where(and(eq(decks.collectionId, collectionId), eq(decks.id, nextParentId)))
-        .get();
-      if (!parent || parent.trashedAt !== null) {
-        nextParentId = null;
-      }
-    }
-
-    const subtreeIds = collectDeckSubtreeIds(ctx, id);
-    connection.db
-      .update(decks)
-      .set({ trashedAt: null, updatedAt: now })
-      .where(and(eq(decks.collectionId, collectionId), inArray(decks.id, subtreeIds)))
-      .run();
-
-    if (nextParentId !== target.parentDeckId) {
-      connection.db
-        .update(decks)
-        .set({ parentDeckId: nextParentId, updatedAt: now })
-        .where(and(eq(decks.collectionId, collectionId), eq(decks.id, id)))
-        .run();
-    }
-
-    // ADR-0005: restore Cards trashed because of this Deck subtree,
-    // without resurrecting already-orphaned ("orphan"), manually trashed ("manual"),
-    // or explicitly note-trashed ("note") Cards.
-    const restorableCards = connection.db
-      .select({ id: cards.id, noteId: cards.noteId })
-      .from(cards)
-      .where(
-        and(
-          eq(cards.collectionId, collectionId),
-          inArray(cards.deckId, subtreeIds),
-          isNotNull(cards.trashedAt),
-          eq(cards.trashReason, "deck"),
-        ),
-      )
-      .all();
-
-    const restoredIds = [...subtreeIds];
-    let restoredNotes: { id: string }[] = [];
-    if (restorableCards.length > 0) {
-      const restorableCardIds = restorableCards.map((c) => c.id);
-      connection.db
-        .update(cards)
-        .set({ trashedAt: null, trashReason: null, updatedAt: now })
-        .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, restorableCardIds)))
-        .run();
-
-      const parentNoteIds = [...new Set(restorableCards.map((c) => c.noteId))];
-      restoredNotes = connection.db
-        .update(notes)
-        .set({ trashedAt: null, updatedAt: now })
-        .where(
-          and(
-            eq(notes.collectionId, collectionId),
-            inArray(notes.id, parentNoteIds),
-            isNotNull(notes.trashedAt),
-          ),
-        )
-        .returning({ id: notes.id })
-        .all();
-
-      restoredIds.push(...restorableCardIds);
-    }
-    ctx.recordReplicaChanges({
-      deckIds: subtreeIds,
-      cardIds: restorableCards.map(({ id }) => id),
-      noteIds: restoredNotes.map(({ id }) => id),
-    });
-
-    return restoredIds;
+  "deck.restore"(ctx, { id }) {
+    const patch = runTrashChange(ctx, { kind: "restore_deck", id });
+    return [...patch.decks.map((deck) => deck.id), ...patch.cards.map((card) => card.id)];
   },
 };

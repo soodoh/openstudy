@@ -11,7 +11,7 @@ afterEach(() => {
 const CREATED_AT = "2026-03-04T05:06:07.000Z";
 
 function defaultPresetId(harness: PublicApiHarness, userId: string): string {
-  const overview = harness.runtime.getCollectionOverview(userId);
+  const overview = harness.actAs(userId).collection.getCollectionOverview();
   if (!overview.ok) throw new Error(overview.error);
   return overview.data.defaultPresetId;
 }
@@ -21,7 +21,7 @@ function createDeck(
   userId: string,
   input: { id: string; name: string; parentDeckId?: string | null },
 ): void {
-  const result = harness.runtime.createDeck(userId, input);
+  const result = harness.actAs(userId).collection.createDeck(input);
   if (!result.ok) throw new Error(result.error);
 }
 
@@ -72,7 +72,9 @@ describe("GET /api/v1/decks/{id}", () => {
     const first = await read();
     expect((await read()).etag).toBe(first.etag);
 
-    const renamed = harness.runtime.renameDeck(alice, { deckId: "deck-biology", name: "Botany" });
+    const renamed = harness
+      .actAs(alice)
+      .collection.patchDeck({ deckId: "deck-biology", name: "Botany" });
     expect(renamed.ok).toBe(true);
     const after = await read();
     expect(after.body).toMatchObject({ name: "Botany" });
@@ -85,9 +87,9 @@ describe("GET /api/v1/decks/{id}", () => {
     const bob = await harness.seedUser();
     createDeck(harness, alice, { id: "deck-alice", name: "Biology" });
     createDeck(harness, alice, { id: "deck-trashed", name: "Old" });
-    expect(harness.runtime.trashDeck(alice, { deckId: "deck-trashed" }).ok).toBe(true);
+    expect(harness.actAs(alice).collection.trashDeck({ deckId: "deck-trashed" }).ok).toBe(true);
     createDeck(harness, bob, { id: "deck-bob", name: "Chemistry" });
-    const filtered = harness.runtime.createFilteredDeck(alice, {
+    const filtered = harness.actAs(alice).collection.createFilteredDeck({
       id: "filtered-alice",
       name: "Cram",
       filters: [{ search: "deck:Biology", limit: 10, order: "order_added" }],

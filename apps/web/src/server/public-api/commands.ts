@@ -1,12 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { executeCollectionCommand } from "@openstudy/db";
-import {
-  DOMAIN_COMMAND_SCHEMA_VERSION,
-  type DomainCommand,
-  type DomainCommandErrorCode,
-  type DomainCommandResult,
-} from "@openstudy/domain";
-import type { PublicApiContext } from "./operation";
+import type { DomainCommand, DomainCommandErrorCode, DomainCommandResult } from "@openstudy/domain";
+import type { CollectionContext } from "../collection-context";
 
 /** Domain failures caused by the request content; the caller maps them (usually to `422`). */
 const REQUEST_FAILURE_CODES: ReadonlySet<DomainCommandErrorCode> = new Set([
@@ -19,6 +12,11 @@ const REQUEST_FAILURE_CODES: ReadonlySet<DomainCommandErrorCode> = new Set([
 
 export type PublicApiCommandFailure = Extract<DomainCommandResult, { ok: false }>;
 
+/** Whether the request content caused this domain failure (see `REQUEST_FAILURE_CODES`). */
+export function isRequestFailure(failure: PublicApiCommandFailure): boolean {
+  return REQUEST_FAILURE_CODES.has(failure.code);
+}
+
 /**
  * Runs one domain command for the PAT's User in their Collection, at the request time.
  * Inside `runConditionalWrite` it nests as a savepoint. Returns the domain failure when
@@ -27,23 +25,13 @@ export type PublicApiCommandFailure = Extract<DomainCommandResult, { ok: false }
  * ownership, idempotency) is unexpected here and throws, becoming the generic `500`.
  */
 export function executePublicApiCommand(
-  context: Pick<PublicApiContext, "database" | "collectionId" | "principal" | "now">,
+  context: CollectionContext,
   command: DomainCommand,
-  operationId: string = randomUUID(),
+  operationId?: string,
 ): { readonly ok: true } | PublicApiCommandFailure {
-  const result = executeCollectionCommand(
-    context.database,
-    {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: context.collectionId,
-      baseRevision: null,
-      command,
-    },
-    { actorUserId: context.principal.userId, now: context.now },
-  );
+  const result = context.run(command, { operationId });
   if (result.ok) return { ok: true };
-  if (REQUEST_FAILURE_CODES.has(result.code)) return result;
+  if (isRequestFailure(result)) return result;
   throw new Error(`Domain command ${command.type} failed with ${result.code}.`);
 }
 
@@ -53,7 +41,7 @@ export function executePublicApiCommand(
  * throws, becoming the generic `500`.
  */
 export function runPublicApiCommand(
-  context: Pick<PublicApiContext, "database" | "collectionId" | "principal" | "now">,
+  context: CollectionContext,
   command: DomainCommand,
   operationId?: string,
 ): void {

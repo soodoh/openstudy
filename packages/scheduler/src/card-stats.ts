@@ -1,4 +1,11 @@
-import type { Card, CardQueueState, Deck, DeckPreset, StudyDay } from "@openstudy/domain";
+import {
+  type Card,
+  type CardQueueState,
+  type Deck,
+  type DeckPreset,
+  deckSubtreeIds,
+  type StudyDay,
+} from "@openstudy/domain";
 import { MATURE_INTERVAL_DAYS } from "./maturity";
 import {
   type CardCountBucket,
@@ -54,18 +61,8 @@ function isBuriedOn({ scheduling }: Card, today: StudyDay) {
 }
 
 function activeSubtreeIds(decks: readonly Deck[], rootDeckId: string): Set<string> | null {
-  const active = decks.filter(({ trashedAt }) => trashedAt === null);
-  if (!active.some(({ id }) => id === rootDeckId)) return null;
-  const childrenByParent = new Map<string, string[]>();
-  for (const { id, parentDeckId } of active) {
-    if (parentDeckId === null) continue;
-    childrenByParent.set(parentDeckId, [...(childrenByParent.get(parentDeckId) ?? []), id]);
-  }
-  const subtree = new Set([rootDeckId]);
-  for (const id of subtree) {
-    for (const childId of childrenByParent.get(id) ?? []) subtree.add(childId);
-  }
-  return subtree;
+  if (!decks.some(({ id, trashedAt }) => id === rootDeckId && trashedAt === null)) return null;
+  return new Set(deckSubtreeIds(decks, rootDeckId, { activeOnly: true }));
 }
 
 function countCards(cards: readonly Card[], today: StudyDay): CardCounts {

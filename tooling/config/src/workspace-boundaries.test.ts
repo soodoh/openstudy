@@ -289,7 +289,7 @@ describe("checkWorkspaceBoundaries", () => {
     );
   });
 
-  test("requires web routes and server functions to act on a Collection only as the signed-in User", async () => {
+  test("lets app API route files import only the app API table, and the splat forwarders only runtime-registry", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({
         name: "openstudy-workspace",
@@ -302,25 +302,33 @@ describe("checkWorkspaceBoundaries", () => {
         private: true,
         license: "AGPL-3.0-only",
       }),
-      "apps/web/src/server/runtime-registry.ts": `export interface InstanceRuntimeHandle {\n  getActiveSession(headers: Headers): Promise<unknown>;\n  trashDeck(\n    userId: string,\n    input: unknown,\n  ): unknown;\n  setUserRole(adminUserId: string, targetUserId: string): unknown;\n}\n`,
-      "apps/web/src/server/collection-fns.ts": `export async function fn(runtime: any, data: any) {\n  const session = await runtime.getActiveSession(new Headers());\n  runtime.trashDeck(session.user.id, data);\n  return runtime.trashDeck(data.userId, data);\n}\n`,
-      "apps/web/src/routes/api/decks.ts": `export async function POST(gate: any, params: any) {\n  gate.runtime.setUserRole(gate.session.user.id, params.userId);\n  gate.runtime.trashDeck(gate.session.user.id, { deckId: params.deckId });\n  return gate.runtime.trashDeck(\n    params.userId,\n    {},\n  );\n}\n`,
+      "apps/web/src/server/app-api/index.ts": `export const appApiHandlers = () => ({});\n`,
+      "apps/web/src/server/runtime-registry.ts": `export const getGlobalInstanceRuntime = () => null;\n`,
+      "apps/web/src/server/health.ts": `export const NOT_READY = 503;\n`,
+      "apps/web/src/routes/api/collection/decks.ts": `import { appApiHandlers } from "../../../server/app-api";\nexport { appApiHandlers };\n`,
+      "apps/web/src/routes/api/v1/$.ts": `import { getGlobalInstanceRuntime } from "../../../server/runtime-registry";\nexport { getGlobalInstanceRuntime };\n`,
+      "apps/web/src/routes/api/collection/overview.ts": `import { getGlobalInstanceRuntime } from "../../../server/runtime-registry";\nexport { getGlobalInstanceRuntime };\n`,
+      "apps/web/src/routes/api/auth/$.ts": `import { appApiHandlers } from "../../../server/app-api/index";\nexport { appApiHandlers };\n`,
+      "apps/web/src/routes/health.ready.ts": `import { NOT_READY } from "../server/health";\nexport { NOT_READY };\n`,
     });
 
     const violations = await checkWorkspaceBoundaries(root);
-    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
-      {
-        file: "apps/web/src/server/collection-fns.ts",
-        reason: expect.stringContaining("trashDeck(data.userId"),
-      },
-      {
-        file: "apps/web/src/routes/api/decks.ts",
-        reason: expect.stringContaining("trashDeck(params.userId"),
-      },
-    ]);
+    expect(violations.map(({ file, reason }) => ({ file, reason: reason.split(" (")[0] }))).toEqual(
+      expect.arrayContaining([
+        {
+          file: "apps/web/src/routes/api/collection/overview.ts",
+          reason: 'App API route must not import "../../../server/runtime-registry"',
+        },
+        {
+          file: "apps/web/src/routes/api/auth/$.ts",
+          reason: 'Forwarder route must not import "../../../server/app-api/index"',
+        },
+      ]),
+    );
+    expect(violations).toHaveLength(2);
   });
 
-  test("reports a runtime call whose User argument it cannot read instead of skipping it", async () => {
+  test("keeps route-reachable server modules from importing the runtime or session binder, even for types", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({
         name: "openstudy-workspace",
@@ -333,110 +341,26 @@ describe("checkWorkspaceBoundaries", () => {
         private: true,
         license: "AGPL-3.0-only",
       }),
-      "apps/web/src/server/runtime-registry.ts": `export interface InstanceRuntimeHandle {\n  trashDeck(userId: string, input: unknown): unknown;\n}\n`,
-      "apps/web/src/server/collection-fns.ts": `export const call = (runtime: any, session: any) => runtime.trashDeck("]" + session.user.id, {});\n`,
+      "apps/web/src/server/runtime-registry.ts": `import { notReadyResponse } from "./not-ready";\nexport type * from "./runtime-types/collection";\nexport { notReadyResponse };\n`,
+      "apps/web/src/server/not-ready.ts": `export const NOT_READY = 503;\n`,
+      "apps/web/src/server/runtime-types/collection.ts": `export interface Deck {\n  readonly id: string;\n}\n`,
+      "apps/web/src/server/route-helpers.ts": `import {\n  getGlobalInstanceRuntime,\n} from "./runtime-registry";\nimport type { InstanceRuntime } from "./runtime";\nexport { getGlobalInstanceRuntime };\nexport type Leak = InstanceRuntime;\n`,
+      "apps/web/src/server/collection-fns.ts": `import { type SessionActor } from "./session-user-handle";\n// import { createInstanceRuntime } from "./runtime";\nexport type Actor = SessionActor;\n`,
+      "apps/web/src/server/stats-fns.ts": `export async function load() {\n  return import("./runtime");\n}\n`,
+      "apps/web/src/server/health.ts": `export { NOT_READY } from "./not-ready";\n`,
     });
 
     const violations = await checkWorkspaceBoundaries(root);
-    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
-      {
-        file: "apps/web/src/server/collection-fns.ts",
-        reason: expect.stringContaining("trashDeck(<unreadable argument>"),
-      },
-    ]);
-  });
-
-  test("requires runtime methods that take a Media viewer to receive the signed-in session's viewer", async () => {
-    const root = await createFixtureWorkspace({
-      "package.json": JSON.stringify({
-        name: "openstudy-workspace",
-        private: true,
-        license: "AGPL-3.0-only",
-        workspaces: ["apps/*"],
-      }),
-      "apps/web/package.json": JSON.stringify({
-        name: "openstudy",
-        private: true,
-        license: "AGPL-3.0-only",
-      }),
-      "apps/web/src/server/runtime-registry.ts": `export interface InstanceRuntimeHandle {\n  getActiveSession(headers: Headers): Promise<unknown>;\n  rateStudyCard(\n    viewer: MediaViewer,\n    input: unknown,\n  ): unknown;\n  getNoteTypesOverview(viewer: MediaViewer): unknown;\n}\n`,
-      "apps/web/src/server/collection-fns.ts": `export async function fn(runtime: any, data: any) {\n  const session = await runtime.getActiveSession(new Headers());\n  runtime.getNoteTypesOverview(mediaViewerOf(session));\n  runtime.getNoteTypesOverview({ userId: data.userId, sessionId: session.session.id });\n  return runtime.rateStudyCard(data.viewer, data);\n}\n`,
-      "apps/web/src/routes/api/study.ts": `export async function POST(gate: any, other: any) {\n  gate.runtime.rateStudyCard(mediaViewerOf(gate.session), { cardId: "c" });\n  return gate.runtime.rateStudyCard(\n    mediaViewerOf(other.session),\n    {},\n  );\n}\n`,
-    });
-
-    const violations = await checkWorkspaceBoundaries(root);
-    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
-      {
-        file: "apps/web/src/server/collection-fns.ts",
-        reason: expect.stringContaining("getNoteTypesOverview({ userId: data.userId"),
-      },
-      {
-        file: "apps/web/src/server/collection-fns.ts",
-        reason: expect.stringContaining("rateStudyCard(data.viewer"),
-      },
-      {
-        file: "apps/web/src/routes/api/study.ts",
-        reason: expect.stringContaining("rateStudyCard(mediaViewerOf(other.session)"),
-      },
-    ]);
-  });
-
-  test("requires every runtime handle method to be User-scoped or listed as non-User-scoped", async () => {
-    const root = await createFixtureWorkspace({
-      "package.json": JSON.stringify({
-        name: "openstudy-workspace",
-        private: true,
-        license: "AGPL-3.0-only",
-        workspaces: ["apps/*"],
-      }),
-      "apps/web/package.json": JSON.stringify({
-        name: "openstudy",
-        private: true,
-        license: "AGPL-3.0-only",
-      }),
-      "apps/web/src/server/runtime-registry.ts": `export interface InstanceRuntimeHandle {\n  getActiveSession(headers: Headers): Promise<unknown>;\n  trashDeck(userId: string, input: unknown): unknown;\n  getStudySession(viewer: MediaViewer): unknown;\n  trashNote(\n    ownerId: string,\n    input: unknown,\n  ): unknown;\n  exportEverything(): unknown;\n  renameDeck: (userId: string, input: unknown) => unknown;\n}\n\nexport interface UnrelatedShape {\n  describe(label: string): string;\n}\n`,
-    });
-
-    const violations = await checkWorkspaceBoundaries(root);
-    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
-      {
-        file: "apps/web/src/server/runtime-registry.ts",
-        reason: expect.stringContaining("trashNote"),
-      },
-      {
-        file: "apps/web/src/server/runtime-registry.ts",
-        reason: expect.stringContaining("exportEverything"),
-      },
-      {
-        file: "apps/web/src/server/runtime-registry.ts",
-        reason: expect.stringContaining("renameDeck"),
-      },
-    ]);
-  });
-
-  test("reports a runtime registry that no longer declares InstanceRuntimeHandle", async () => {
-    const root = await createFixtureWorkspace({
-      "package.json": JSON.stringify({
-        name: "openstudy-workspace",
-        private: true,
-        license: "AGPL-3.0-only",
-        workspaces: ["apps/*"],
-      }),
-      "apps/web/package.json": JSON.stringify({
-        name: "openstudy",
-        private: true,
-        license: "AGPL-3.0-only",
-      }),
-      "apps/web/src/server/runtime-registry.ts": `export type InstanceRuntimeHandle = {\n  trashDeck(userId: string): unknown;\n};\n`,
-    });
-
-    const violations = await checkWorkspaceBoundaries(root);
-    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
-      {
-        file: "apps/web/src/server/runtime-registry.ts",
-        reason: expect.stringContaining("InstanceRuntimeHandle"),
-      },
-    ]);
+    expect(
+      violations.map(({ file, reason }) => ({ file, specifier: reason.match(/"([^"]+)"/)?.[1] })),
+    ).toEqual(
+      expect.arrayContaining([
+        { file: "apps/web/src/server/route-helpers.ts", specifier: "./runtime" },
+        { file: "apps/web/src/server/collection-fns.ts", specifier: "./session-user-handle" },
+        { file: "apps/web/src/server/stats-fns.ts", specifier: "./runtime" },
+      ]),
+    );
+    expect(violations).toHaveLength(3);
   });
 
   test("rejects components.json with missing tailwind css or unmapped aliases", async () => {
@@ -656,6 +580,92 @@ describe("checkWorkspaceBoundaries", () => {
       {
         file: "packages/ui/src/components/field-error.tsx",
         reason: expect.stringMatching(/^Line 3: .*text-destructive-text/),
+      },
+    ]);
+  });
+
+  test("keeps dispatch over every Pending Change version in the offline kind table", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/offline/pending-kinds.ts": `switch (edit.version) {\n  case OFFLINE_RATING_VERSION:\n}\n`,
+      "apps/web/src/offline/pending-kinds/note.ts": `switch (edit.version) {}\n`,
+      "apps/web/src/offline/pending-fixtures.ts": `switch (fixture.version) {\n  case OFFLINE_TRASH_VERSION:\n}\n`,
+      "apps/web/src/offline/offline-trash.ts": `switch (edit.version) {}\n`,
+      "apps/web/src/offline/sync-ledger.test.ts": `switch (entry.edit.version) {}\n`,
+      "apps/web/src/offline/review-undo.ts": `// switch (edit.version) in a comment\nif (edit.version === OFFLINE_RATING_VERSION) {}\n`,
+      "apps/web/src/offline/sync-status.tsx": `const a = 1;\nswitch (entry.edit.version) {\n  case OFFLINE_TRASH_VERSION:\n}\n`,
+      "apps/web/src/offline/nested/replica.ts": `switch (change.version) {}\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    violations.sort((a, b) => a.file.localeCompare(b.file) || a.reason.localeCompare(b.reason));
+    expect(violations).toEqual([
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/offline/nested/replica.ts",
+        reason: expect.stringMatching(/^Line 1: .*PendingKind entry/),
+      },
+      // Dependency inference reads footprints, so no module is exempt.
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/offline/offline-trash.ts",
+        reason: expect.stringMatching(/^Line 1: Dispatches over Pending Change versions/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/offline/sync-status.tsx",
+        reason: expect.stringMatching(/^Line 2: Dispatches over Pending Change versions/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/offline/sync-status.tsx",
+        reason: expect.stringMatching(/^Line 3: .*"case OFFLINE_TRASH_VERSION"/),
+      },
+    ]);
+  });
+
+  test("keeps IndexedDB behind the replica storage adapter", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/offline/replica-store.ts": `const request = indexedDB.open("db");\nlet store: IDBObjectStore;\n`,
+      "apps/web/src/offline/replica-access.test.ts": `const db: IDBDatabase | undefined = undefined;\n`,
+      "apps/web/src/offline/memory-replica.ts": `// Mirrors IDBObjectStore semantics.\nconst records = new Map();\n`,
+      "apps/web/src/offline/replica.ts": `const ok = typeof indexedDB !== "undefined";\n`,
+      "apps/web/src/offline/nested/media.ts": `const a = 1;\nfunction f(mode: IDBTransactionMode) {}\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    violations.sort((a, b) => a.file.localeCompare(b.file) || a.reason.localeCompare(b.reason));
+    expect(violations).toEqual([
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/offline/nested/media.ts",
+        reason: expect.stringMatching(/^Line 2: Reaches IndexedDB \("IDBTransactionMode"\)/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/offline/replica.ts",
+        reason: expect.stringMatching(/^Line 1: Reaches IndexedDB \("indexedDB"\)/),
       },
     ]);
   });

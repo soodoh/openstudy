@@ -15,6 +15,7 @@ import type {
   DeckPresetConfig,
   FilteredDeckCramDelays,
   FilteredDeckFilter,
+  LeechAction,
   NoteFieldDefinition,
   NoteTypeKind,
   RescheduleMode,
@@ -446,6 +447,23 @@ export type DomainCommand =
       };
     }
   | {
+      /**
+       * An online rating. The Instance loads the Card and the Deck rules and schedules it inside
+       * the command transaction; the answer time is the command's `now`, and the handler picks
+       * the Review ID (`entityIds[0]`), so a retry with the same operation ID replays.
+       */
+      readonly type: "review.rate";
+      readonly payload: {
+        readonly cardId: string;
+        readonly rating: ReviewRating;
+        /** Raw answer time; the scheduler caps and rounds it with the Deck Preset's limit. */
+        readonly durationMs: number;
+        readonly attemptId: string | null;
+        /** The Filtered Deck the Card is studied in; null rates it in its Home Deck. */
+        readonly filteredDeckId: string | null;
+      };
+    }
+  | {
       readonly type: "review.offline_rate";
       readonly payload: {
         readonly id: string;
@@ -533,6 +551,18 @@ export interface OfflineReviewUndo {
   readonly usage: { readonly newCount: number; readonly reviewCount: number };
 }
 
+/** The outcome of an online rating, as the Instance scheduled and wrote it. */
+export interface OnlineReviewRating {
+  readonly studyDay: StudyDay;
+  /** The answer time after capping. */
+  readonly durationMs: number;
+  readonly nextScheduling: SchedulingState;
+  readonly buriedSiblingIds: readonly string[];
+  readonly leechTriggered: boolean;
+  readonly leechActionApplied: LeechAction | null;
+  readonly addedLeechTag: boolean;
+}
+
 export interface DomainCommandReceipt {
   readonly operationId: string;
   readonly collectionId: string;
@@ -546,6 +576,8 @@ export interface DomainCommandReceipt {
   readonly reviewAdjustment?: OfflineSchedulingAdjustment;
   readonly reviewBurial?: { readonly cardIds: readonly string[]; readonly untilDay: StudyDay };
   readonly reviewUndo?: OfflineReviewUndo;
+  /** What an online rating (`review.rate`) wrote; replayed unchanged with the receipt. */
+  readonly reviewRating?: OnlineReviewRating;
 }
 
 export type DomainCommandErrorCode =

@@ -3,38 +3,26 @@ import {
   extractMediaAssetIdsFromNote,
   extractMediaAssetIdsFromNoteType,
 } from "@openstudy/card-runtime";
-import {
-  executeCollectionCommand,
-  getNoteTypesOverview,
-  type OpenStudyDatabase,
-} from "@openstudy/db";
-import { DOMAIN_COMMAND_SCHEMA_VERSION } from "@openstudy/domain";
-import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
-import type { InstanceConfig } from "./config";
-import { mediaSigning, signOwnedMediaAssets } from "./media-service";
+import { getNoteTypesOverview } from "@openstudy/db";
+import type { CollectionContext } from "./collection-context";
+import { type MediaSigningCredentials, signOwnedMediaAssets } from "./media-service";
 import { mapCommandFailure } from "./route-helpers";
 import type {
   CollectionMutationResult,
   CollectionQueryResult,
   CreateNoteTypeRequest,
   DeleteNoteTypeRequest,
-  MediaViewer,
   NoteTypesOverviewData,
   UpdateNoteTypeRequest,
 } from "./runtime-registry";
 
+/** Signs the Media Asset capabilities it returns with `signing` (the admitted browser session). */
 export function getUserNoteTypesOverview(
-  database: OpenStudyDatabase,
-  config: InstanceConfig,
-  viewer: MediaViewer,
+  ctx: CollectionContext,
+  signing: MediaSigningCredentials,
   now?: number,
 ): CollectionQueryResult<NoteTypesOverviewData> {
-  const resolved = resolveUserCollectionId(database, viewer.userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
-  const overview = getNoteTypesOverview(database, resolved.collectionId);
+  const overview = getNoteTypesOverview(ctx.database, ctx.collectionId);
   if (!overview) {
     return { ok: false, status: 404, error: "Collection not found." };
   }
@@ -58,14 +46,7 @@ export function getUserNoteTypesOverview(
   }
 
   const ids = [...assetIdsToSign];
-  const signed = signOwnedMediaAssets(
-    database,
-    mediaSigning(config, viewer),
-    viewer.userId,
-    resolved.collectionId,
-    ids,
-    now,
-  );
+  const signed = signOwnedMediaAssets(ctx, signing, ids, now);
 
   return {
     ok: true,
@@ -74,45 +55,31 @@ export function getUserNoteTypesOverview(
       mediaUrls: signed.urls,
       mediaUrlsExpiresAt: signed.expiresAt,
       mediaMimeTypes: signed.mimeTypes,
-      allowedMediaOrigin: config.origin,
+      allowedMediaOrigin: signing.origin,
     },
   };
 }
 
 export function createCollectionNoteType(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: CreateNoteTypeRequest,
 ): CollectionMutationResult<{ readonly noteTypeId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
   const noteTypeId = input.id?.trim() || randomUUID();
-  const operationId = input.operationId?.trim() || randomUUID();
 
-  const res = executeCollectionCommand(
-    database,
+  const res = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "note_type.create",
-        payload: {
-          id: noteTypeId,
-          name: input.name,
-          kind: input.kind,
-          builtInKind: null,
-          css: input.css,
-          fields: input.fields,
-          cardTemplates: input.cardTemplates,
-        },
+      type: "note_type.create",
+      payload: {
+        id: noteTypeId,
+        name: input.name,
+        kind: input.kind,
+        builtInKind: null,
+        css: input.css,
+        fields: input.fields,
+        cardTemplates: input.cardTemplates,
       },
     },
-    { actorUserId: userId },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
 
   if (!res.ok) {
@@ -128,38 +95,24 @@ export function createCollectionNoteType(
 }
 
 export function updateCollectionNoteType(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: UpdateNoteTypeRequest,
 ): CollectionMutationResult<{ readonly noteTypeId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
-  const operationId = input.operationId?.trim() || randomUUID();
-  const res = executeCollectionCommand(
-    database,
+  const res = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "note_type.update",
-        payload: {
-          id: input.noteTypeId,
-          ...(input.name !== undefined ? { name: input.name } : {}),
-          ...(input.css !== undefined ? { css: input.css } : {}),
-          ...(input.fields !== undefined ? { fields: input.fields } : {}),
-          ...(input.cardTemplates !== undefined ? { cardTemplates: input.cardTemplates } : {}),
-          ...(input.confirmOrphanCards !== undefined
-            ? { confirmOrphanCards: input.confirmOrphanCards }
-            : {}),
-        },
+      type: "note_type.update",
+      payload: {
+        id: input.noteTypeId,
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.css !== undefined ? { css: input.css } : {}),
+        ...(input.fields !== undefined ? { fields: input.fields } : {}),
+        ...(input.cardTemplates !== undefined ? { cardTemplates: input.cardTemplates } : {}),
+        ...(input.confirmOrphanCards !== undefined
+          ? { confirmOrphanCards: input.confirmOrphanCards }
+          : {}),
       },
     },
-    { actorUserId: userId },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
 
   if (!res.ok) {
@@ -175,24 +128,12 @@ export function updateCollectionNoteType(
 }
 
 export function deleteCollectionNoteType(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: DeleteNoteTypeRequest,
 ): CollectionMutationResult<{ readonly noteTypeId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-  const res = executeCollectionCommand(
-    database,
-    {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: input.operationId?.trim() || randomUUID(),
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: { type: "note_type.delete", payload: { id: input.noteTypeId } },
-    },
-    { actorUserId: userId },
+  const res = ctx.run(
+    { type: "note_type.delete", payload: { id: input.noteTypeId } },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
   if (!res.ok) {
     return mapCommandFailure(res);

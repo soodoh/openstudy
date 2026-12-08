@@ -57,12 +57,12 @@ import {
 import {
   createCollectionDeck,
   getUserCollectionOverview,
+  patchCollectionDeck,
   updateCollectionNote,
 } from "./collection-service";
-import { updateCollectionDeckSettings } from "./deck-preset-service";
 import { createCollectionFilteredDeck } from "./filtered-deck-service";
 import { getStudySession, rateStudyCard } from "./study-service";
-import { createTempDirTracker } from "./test-helpers";
+import { collectionOf, createTempDirTracker } from "./test-helpers";
 import {
   getUserCollectionTrash,
   purgeCollectionTrashItems,
@@ -111,8 +111,7 @@ test("stages V1, V2, and V3 without mutating the Collection; only its User can c
     const seed = ensureUserCollectionSeeded(database, "alice");
     const staged = success(
       await stageCollectionAnkiImport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           filename: version === 2 ? "notes.colpkg" : "notes.apkg",
           mode: "additive",
@@ -136,13 +135,15 @@ test("stages V1, V2, and V3 without mutating the Collection; only its User can c
     if (!noteId) throw new Error("Preflight did not identify the created Note");
     expect(staged.report.packageVersion).toBe(version);
     expect(getNoteDetailById(database, seed.collectionId, noteId)).toBeNull();
-    expect(confirmCollectionAnkiImport(database, "bob", staged.sessionId, NOW)).toMatchObject({
+    expect(
+      confirmCollectionAnkiImport(collectionOf(database, "bob"), staged.sessionId, NOW),
+    ).toMatchObject({
       ok: false,
       status: 404,
     });
-    expect(success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW))).toEqual(
-      staged.report,
-    );
+    expect(
+      success(confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW)),
+    ).toEqual(staged.report);
     const committed = getNoteDetailById(database, seed.collectionId, noteId);
     expect(committed?.note.fields.Front).toBe(`Front V${version}`);
     expect(committed?.cards).toHaveLength(1);
@@ -150,7 +151,9 @@ test("stages V1, V2, and V3 without mutating the Collection; only its User can c
       state: "relearning",
       dueAt: 1_700_000_600_000,
     });
-    expect(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW)).toMatchObject({
+    expect(
+      confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW),
+    ).toMatchObject({
       ok: false,
       status: 404,
     });
@@ -203,21 +206,20 @@ test("uses GUID and generation identity across changed source Card IDs; keeps Sc
   const { collectionId } = ensureUserCollectionSeeded(database, "alice");
   const first = success(
     await stageCollectionAnkiImport(
-      database,
-      "alice",
+      collectionOf(database, "alice"),
       archiveInput("additive", "{{c1::Earth}} and {{c2::Mars}}", { cloze: true }),
       NOW,
     ),
   );
   const noteId = createdNoteId(first.report);
-  success(confirmCollectionAnkiImport(database, "alice", first.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), first.sessionId, NOW));
   const initial = getNoteDetailById(database, collectionId, noteId);
   const firstCard = initial?.cards.find((card) => card.generationKey === "c1");
   const secondCard = initial?.cards.find((card) => card.generationKey === "c2");
   if (!firstCard || !secondCard) throw new Error("Expected both Cloze Cards");
   expect(initial?.note.tags).toEqual(["existing"]);
   const rated = success(
-    await rateStudyCard(database, "alice", {
+    await rateStudyCard(collectionOf(database, "alice"), {
       deckId: firstCard.deckId,
       cardId: firstCard.id,
       rating: 4,
@@ -226,11 +228,10 @@ test("uses GUID and generation identity across changed source Card IDs; keeps Sc
       now: NOW + 1_000,
     }),
   );
-  success(updateCollectionNote(database, "alice", { noteId, tags: ["local"] }));
+  success(updateCollectionNote(collectionOf(database, "alice"), { noteId, tags: ["local"] }));
   const second = success(
     await stageCollectionAnkiImport(
-      database,
-      "alice",
+      collectionOf(database, "alice"),
       archiveInput("additive", "{{c1::Updated Earth}}", {
         cloze: true,
         reduced: true,
@@ -249,7 +250,9 @@ test("uses GUID and generation identity across changed source Card IDs; keeps Sc
       }),
     ]),
   );
-  success(confirmCollectionAnkiImport(database, "alice", second.sessionId, NOW + 2_000));
+  success(
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), second.sessionId, NOW + 2_000),
+  );
   const merged = getNoteDetailById(database, collectionId, noteId);
   expect(merged?.note.fields.Front).toBe("{{c1::Updated Earth}}");
   expect(merged?.note.tags).toEqual(["existing", "local"]);
@@ -271,8 +274,7 @@ test.each(["{malformed", '{"fields":{},"templates":[]}'])(
     const stage = async (guid: string, front: string) =>
       success(
         await stageCollectionAnkiImport(
-          database,
-          "alice",
+          collectionOf(database, "alice"),
           {
             filename: "binding.apkg",
             mode: "additive",
@@ -293,7 +295,7 @@ test.each(["{malformed", '{"fields":{},"templates":[]}'])(
         ),
       );
     const first = await stage("matched", "Original fields");
-    success(confirmCollectionAnkiImport(database, "alice", first.sessionId, NOW));
+    success(confirmCollectionAnkiImport(collectionOf(database, "alice"), first.sessionId, NOW));
     const noteId = createdNoteId(first.report);
     const noteTypeId = getNoteDetailById(database, collectionId, noteId)?.noteType.id;
     if (!noteTypeId) throw new Error("Expected imported Note Type");
@@ -310,13 +312,13 @@ test.each(["{malformed", '{"fields":{},"templates":[]}'])(
         reason: "Note Type schema conflicts with the matched Note",
       }),
     );
-    success(confirmCollectionAnkiImport(database, "alice", repeat.sessionId, NOW));
+    success(confirmCollectionAnkiImport(collectionOf(database, "alice"), repeat.sessionId, NOW));
     expect(getNoteDetailById(database, collectionId, noteId)?.note.fields.Front).toBe(
       "Original fields",
     );
 
     const newGuid = await stage("new-guid", "New Note fields");
-    success(confirmCollectionAnkiImport(database, "alice", newGuid.sessionId, NOW));
+    success(confirmCollectionAnkiImport(collectionOf(database, "alice"), newGuid.sessionId, NOW));
     const detail = getNoteDetailById(database, collectionId, createdNoteId(newGuid.report));
     expect(detail?.noteType.id).not.toBe(noteTypeId);
     expect(detail?.note.fields.Front).toBe("New Note fields");
@@ -330,11 +332,15 @@ test.each(["{malformed", "null"])(
     const { collectionId } = ensureUserCollectionSeeded(database, "alice");
     const stage = async (front: string) =>
       success(
-        await stageCollectionAnkiImport(database, "alice", archiveInput("additive", front), NOW),
+        await stageCollectionAnkiImport(
+          collectionOf(database, "alice"),
+          archiveInput("additive", front),
+          NOW,
+        ),
       );
     const first = await stage("Local value");
     const noteId = createdNoteId(first.report);
-    success(confirmCollectionAnkiImport(database, "alice", first.sessionId, NOW));
+    success(confirmCollectionAnkiImport(collectionOf(database, "alice"), first.sessionId, NOW));
     database.sqlite.run("UPDATE anki_note_provenance SET field_hashes_json = ? WHERE note_id = ?", [
       fieldHashesJson,
       noteId,
@@ -348,7 +354,7 @@ test.each(["{malformed", "null"])(
         reason: "Conflicting fields kept their local values",
       }),
     );
-    success(confirmCollectionAnkiImport(database, "alice", repeat.sessionId, NOW));
+    success(confirmCollectionAnkiImport(collectionOf(database, "alice"), repeat.sessionId, NOW));
     expect(getNoteDetailById(database, collectionId, noteId)?.note.fields.Front).toBe(
       "Local value",
     );
@@ -360,9 +366,15 @@ test("Skip existing does not modify its Note and copies do not repoint GUID prov
   const { collectionId } = ensureUserCollectionSeeded(database, "alice");
   const importContent = async (mode: "additive" | "skip_existing" | "copies", front: string) => {
     const staged = success(
-      await stageCollectionAnkiImport(database, "alice", archiveInput(mode, front), NOW),
+      await stageCollectionAnkiImport(
+        collectionOf(database, "alice"),
+        archiveInput(mode, front),
+        NOW,
+      ),
     );
-    return success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+    return success(
+      confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW),
+    );
   };
   const original = createdNoteId(await importContent("additive", "Original"));
   const skipped = await importContent("skip_existing", "Skipped");
@@ -381,7 +393,7 @@ test("Skip existing does not modify its Note and copies do not repoint GUID prov
   expect(getNoteDetailById(database, collectionId, copy)?.note.fields.Front).toBe("Copy");
   expect(getNoteDetailById(database, collectionId, original)?.cards[0]?.id).not.toBe(copyCard);
   success(
-    updateCollectionNote(database, "alice", {
+    updateCollectionNote(collectionOf(database, "alice"), {
       noteId: original,
       fields: { Front: "Local edit", Back: "Back" },
     }),
@@ -403,29 +415,43 @@ test("rejects changed Collection revision and Study Day, and expires and cancels
   const database = setup();
   const stage = async (now: number) =>
     success(
-      await stageCollectionAnkiImport(database, "alice", archiveInput("additive", "Front"), now),
+      await stageCollectionAnkiImport(
+        collectionOf(database, "alice"),
+        archiveInput("additive", "Front"),
+        now,
+      ),
     );
   const revision = await stage(NOW);
-  success(createCollectionDeck(database, "alice", { name: "Local change" }));
-  expect(confirmCollectionAnkiImport(database, "alice", revision.sessionId, NOW)).toMatchObject({
+  success(createCollectionDeck(collectionOf(database, "alice"), { name: "Local change" }));
+  expect(
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), revision.sessionId, NOW),
+  ).toMatchObject({
     ok: false,
     status: 409,
     error: expect.stringContaining("Refresh preflight"),
   });
   const rollover = Date.UTC(2026, 0, 8, 4);
   const day = await stage(rollover - 1);
-  expect(confirmCollectionAnkiImport(database, "alice", day.sessionId, rollover)).toMatchObject({
+  expect(
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), day.sessionId, rollover),
+  ).toMatchObject({
     ok: false,
     status: 409,
   });
   const expiry = await stage(NOW);
   cleanupExpiredAnkiImports(database, expiry.expiresAt);
   expect(
-    confirmCollectionAnkiImport(database, "alice", expiry.sessionId, expiry.expiresAt - 1),
+    confirmCollectionAnkiImport(
+      collectionOf(database, "alice"),
+      expiry.sessionId,
+      expiry.expiresAt - 1,
+    ),
   ).toMatchObject({ ok: false, status: 404 });
   const cancelled = await stage(NOW);
-  success(cancelCollectionAnkiImport(database, "alice", cancelled.sessionId));
-  expect(confirmCollectionAnkiImport(database, "alice", cancelled.sessionId, NOW)).toMatchObject({
+  success(cancelCollectionAnkiImport(collectionOf(database, "alice"), cancelled.sessionId));
+  expect(
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), cancelled.sessionId, NOW),
+  ).toMatchObject({
     ok: false,
     status: 404,
   });
@@ -434,11 +460,10 @@ test("rejects changed Collection revision and Study Day, and expires and cancels
 test("a failure after Deck, Note Type, Note and Card writes rolls back the entire Collection", async () => {
   const database = setup();
   const { collectionId } = ensureUserCollectionSeeded(database, "alice");
-  const before = success(getUserCollectionOverview(database, "alice", NOW));
+  const before = success(getUserCollectionOverview(collectionOf(database, "alice"), NOW));
   const staged = success(
     await stageCollectionAnkiImport(
-      database,
-      "alice",
+      collectionOf(database, "alice"),
       archiveInput("additive", "Front", { anotherDeck: true }),
       NOW,
     ),
@@ -447,14 +472,16 @@ test("a failure after Deck, Note Type, Note and Card writes rolls back the entir
   database.sqlite.exec(
     "CREATE TRIGGER reject_import_binding BEFORE INSERT ON anki_card_provenance BEGIN SELECT RAISE(ABORT, 'test storage failure'); END",
   );
-  expect(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW)).toMatchObject({
+  expect(
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW),
+  ).toMatchObject({
     ok: false,
     status: 500,
   });
-  expect(success(getUserCollectionOverview(database, "alice", NOW))).toEqual(before);
+  expect(success(getUserCollectionOverview(collectionOf(database, "alice"), NOW))).toEqual(before);
   expect(getNoteDetailById(database, collectionId, noteId)).toBeNull();
   database.sqlite.exec("DROP TRIGGER reject_import_binding");
-  success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW));
   expect(getNoteDetailById(database, collectionId, noteId)?.cards).toHaveLength(1);
 });
 
@@ -463,17 +490,21 @@ test("does not recreate a locally purged Card when imported Note fields are unch
   const { collectionId } = ensureUserCollectionSeeded(database, "alice");
   const stage = async () =>
     success(
-      await stageCollectionAnkiImport(database, "alice", archiveInput("additive", "Original"), NOW),
+      await stageCollectionAnkiImport(
+        collectionOf(database, "alice"),
+        archiveInput("additive", "Original"),
+        NOW,
+      ),
     );
   const original = await stage();
   const noteId = createdNoteId(original.report);
-  success(confirmCollectionAnkiImport(database, "alice", original.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), original.sessionId, NOW));
   const cardId = getNoteDetailById(database, collectionId, noteId)?.cards[0]?.id;
   if (!cardId) throw new Error("Expected an imported Card");
-  success(trashCollectionCard(database, "alice", { cardId }));
-  success(purgeCollectionTrashItems(database, "alice", { cardIds: [cardId] }));
+  success(trashCollectionCard(collectionOf(database, "alice"), { cardId }));
+  success(purgeCollectionTrashItems(collectionOf(database, "alice"), { cardIds: [cardId] }));
   const repeat = await stage();
-  success(confirmCollectionAnkiImport(database, "alice", repeat.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), repeat.sessionId, NOW));
   expect(getNoteDetailById(database, collectionId, noteId)?.cards).toEqual([]);
 });
 
@@ -581,8 +612,10 @@ test("does not recreate a Card purged before the Anki observation migration", as
   expect(getNoteDetailById(database, collectionId, noteId)?.cards).toEqual([]);
 
   migrateDatabase(database);
-  const repeat = success(await stageCollectionAnkiImport(database, "alice", input(), NOW));
-  success(confirmCollectionAnkiImport(database, "alice", repeat.sessionId, NOW));
+  const repeat = success(
+    await stageCollectionAnkiImport(collectionOf(database, "alice"), input(), NOW),
+  );
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), repeat.sessionId, NOW));
   const detail = getNoteDetailById(database, collectionId, noteId);
   expect(detail?.note.tags).toEqual(["existing"]);
   expect(detail?.cards).toEqual([]);
@@ -614,16 +647,16 @@ test("preserves deletion of a locally generated Sibling when the other Anki scop
   const database = setup();
   const { collectionId } = ensureUserCollectionSeeded(database, "alice");
   const first = success(
-    await stageCollectionAnkiImport(database, "alice", scopedSiblingArchive(0), NOW),
+    await stageCollectionAnkiImport(collectionOf(database, "alice"), scopedSiblingArchive(0), NOW),
   );
   const noteId = createdNoteId(first.report);
-  success(confirmCollectionAnkiImport(database, "alice", first.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), first.sessionId, NOW));
   const original = getNoteDetailById(database, collectionId, noteId);
   const importedCard = original?.cards[0];
   if (!original || !importedCard) throw new Error("Expected the first scoped Card");
   expect(original.cards).toHaveLength(1);
   success(
-    updateCollectionNote(database, "alice", {
+    updateCollectionNote(collectionOf(database, "alice"), {
       noteId,
       fields: { ...original.note.fields, Back: "Changed" },
     }),
@@ -632,13 +665,15 @@ test("preserves deletion of a locally generated Sibling when the other Anki scop
     ({ id }) => id !== importedCard.id,
   );
   if (!local) throw new Error("Expected a locally generated Sibling");
-  success(updateCollectionNote(database, "alice", { noteId, fields: original.note.fields }));
-  success(trashCollectionCard(database, "alice", { cardId: local.id }));
-  success(purgeCollectionTrashItems(database, "alice", { cardIds: [local.id] }));
-  const second = success(
-    await stageCollectionAnkiImport(database, "alice", scopedSiblingArchive(1), NOW),
+  success(
+    updateCollectionNote(collectionOf(database, "alice"), { noteId, fields: original.note.fields }),
   );
-  success(confirmCollectionAnkiImport(database, "alice", second.sessionId, NOW));
+  success(trashCollectionCard(collectionOf(database, "alice"), { cardId: local.id }));
+  success(purgeCollectionTrashItems(collectionOf(database, "alice"), { cardIds: [local.id] }));
+  const second = success(
+    await stageCollectionAnkiImport(collectionOf(database, "alice"), scopedSiblingArchive(1), NOW),
+  );
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), second.sessionId, NOW));
   expect(getNoteDetailById(database, collectionId, noteId)?.cards).toEqual([importedCard]);
 });
 
@@ -648,15 +683,14 @@ test("merges Tags on an unchanged Note even when a new Sibling has no mappable H
   const stage = async (ordinal: 0 | 1, options?: { danglingHome?: boolean; tags?: string }) =>
     success(
       await stageCollectionAnkiImport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         scopedSiblingArchive(ordinal, options),
         NOW,
       ),
     );
   const first = await stage(0, { tags: "original" });
   const noteId = createdNoteId(first.report);
-  success(confirmCollectionAnkiImport(database, "alice", first.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), first.sessionId, NOW));
   const original = getNoteDetailById(database, collectionId, noteId);
   expect(original?.cards).toHaveLength(1);
   const second = await stage(1, { danglingHome: true, tags: "incoming" });
@@ -667,13 +701,13 @@ test("merges Tags on an unchanged Note even when a new Sibling has no mappable H
       reason: "Source Card Home Deck could not be recovered unambiguously",
     }),
   );
-  success(confirmCollectionAnkiImport(database, "alice", second.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), second.sessionId, NOW));
   const updated = getNoteDetailById(database, collectionId, noteId);
   expect(updated?.cards).toEqual(original?.cards);
   expect(updated?.note.tags).toEqual(["incoming", "original"]);
 
   const usable = await stage(1);
-  success(confirmCollectionAnkiImport(database, "alice", usable.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), usable.sessionId, NOW));
   expect(getNoteDetailById(database, collectionId, noteId)?.cards).toHaveLength(2);
 });
 
@@ -714,10 +748,14 @@ test.each([1, 2, 3] as const)(
     if (!prior.ok) throw new Error(prior.message);
     const imageId = prior.mediaAsset.id;
     const staged = success(
-      await stageCollectionAnkiImport(database, "alice", mediaArchiveInput(version), NOW),
+      await stageCollectionAnkiImport(
+        collectionOf(database, "alice"),
+        mediaArchiveInput(version),
+        NOW,
+      ),
     );
     expect(listMediaAssets(database, collectionId).map(({ id }) => id)).toEqual([imageId]);
-    success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+    success(confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW));
     const note = getNoteDetailById(database, collectionId, createdNoteId(staged.report));
     const assets = listMediaAssets(database, collectionId);
     expect(assets).toHaveLength(4);
@@ -738,12 +776,16 @@ test.each([1, 2, 3] as const)(
       `<object data="openstudy-media://${imageId}">`,
     );
     const repeat = success(
-      await stageCollectionAnkiImport(database, "alice", mediaArchiveInput(version), NOW),
+      await stageCollectionAnkiImport(
+        collectionOf(database, "alice"),
+        mediaArchiveInput(version),
+        NOW,
+      ),
     );
     expect(repeat.report.entries).toEqual(
       expect.arrayContaining([expect.objectContaining({ reason: "No incoming changes to apply" })]),
     );
-    success(confirmCollectionAnkiImport(database, "alice", repeat.sessionId, NOW));
+    success(confirmCollectionAnkiImport(collectionOf(database, "alice"), repeat.sessionId, NOW));
     expect(listMediaAssets(database, collectionId)).toEqual(assets);
   },
 );
@@ -765,8 +807,7 @@ test("reports blocked external, missing, and dynamic references without fetching
   try {
     const staged = success(
       await stageCollectionAnkiImport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           filename: "notes.colpkg",
           mode: "additive",
@@ -800,7 +841,7 @@ test("reports blocked external, missing, and dynamic references without fetching
       ]),
     );
     expect(fetch).not.toHaveBeenCalled();
-    success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+    success(confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW));
     const note = getNoteDetailById(database, collectionId, createdNoteId(staged.report));
     expect(note?.note.fields.Front).not.toContain("external.invalid");
     expect(note?.noteType.css).not.toContain("external.invalid");
@@ -823,8 +864,7 @@ test("an .apkg whose Notes reference media missing from the archive still import
 
   const staged = success(
     await stageCollectionAnkiImport(
-      database,
-      "alice",
+      collectionOf(database, "alice"),
       {
         filename: "notes.apkg",
         mode: "additive",
@@ -842,7 +882,7 @@ test("an .apkg whose Notes reference media missing from the archive still import
       }),
     ]),
   );
-  success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW));
 
   const [present] = listMediaAssets(database, collectionId);
   expect(listMediaAssets(database, collectionId)).toHaveLength(1);
@@ -864,23 +904,27 @@ test("rolls back all promoted Media Assets and discards the preflight when a lat
   const database = setup();
   const { collectionId } = ensureUserCollectionSeeded(database, "alice");
   const { mediaDir } = database.paths;
-  const before = success(getUserCollectionOverview(database, "alice", NOW));
+  const before = success(getUserCollectionOverview(collectionOf(database, "alice"), NOW));
   const staged = success(
-    await stageCollectionAnkiImport(database, "alice", mediaArchiveInput(3), NOW),
+    await stageCollectionAnkiImport(collectionOf(database, "alice"), mediaArchiveInput(3), NOW),
   );
   expect(mediaFiles(mediaDir)).toHaveLength(4);
   expect(listMediaAssets(database, collectionId)).toEqual([]);
   database.sqlite.exec(
     "CREATE TRIGGER reject_import_binding BEFORE INSERT ON anki_card_provenance BEGIN SELECT RAISE(ABORT, 'test storage failure'); END",
   );
-  expect(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW)).toMatchObject({
+  expect(
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW),
+  ).toMatchObject({
     ok: false,
     status: 500,
   });
   expect(listMediaAssets(database, collectionId)).toEqual([]);
   expect(mediaFiles(mediaDir)).toEqual([]);
-  expect(success(getUserCollectionOverview(database, "alice", NOW))).toEqual(before);
-  expect(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW)).toMatchObject({
+  expect(success(getUserCollectionOverview(collectionOf(database, "alice"), NOW))).toEqual(before);
+  expect(
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW),
+  ).toMatchObject({
     ok: false,
     status: 404,
   });
@@ -891,17 +935,19 @@ test("clears private staged bytes on supersession, cancellation, expiry, and sta
   const { collectionId } = ensureUserCollectionSeeded(database, "alice");
   const { mediaDir } = database.paths;
   const stage = async () =>
-    success(await stageCollectionAnkiImport(database, "alice", mediaArchiveInput(1), NOW));
+    success(
+      await stageCollectionAnkiImport(collectionOf(database, "alice"), mediaArchiveInput(1), NOW),
+    );
   const initial = await stage();
   const initialFiles = mediaFiles(mediaDir);
   expect(initialFiles).toHaveLength(4);
-  success(cancelCollectionAnkiImport(database, "bob", initial.sessionId));
+  success(cancelCollectionAnkiImport(collectionOf(database, "bob"), initial.sessionId));
   expect(mediaFiles(mediaDir)).toEqual(initialFiles);
   const replacement = await stage();
   const activeFiles = mediaFiles(mediaDir);
   expect(activeFiles).toHaveLength(4);
   expect(activeFiles.some((name) => initialFiles.includes(name))).toBe(false);
-  success(cancelCollectionAnkiImport(database, "alice", replacement.sessionId));
+  success(cancelCollectionAnkiImport(collectionOf(database, "alice"), replacement.sessionId));
   expect(mediaFiles(mediaDir)).toEqual([]);
 
   const expiring = await stage();
@@ -909,13 +955,19 @@ test("clears private staged bytes on supersession, cancellation, expiry, and sta
   expect(mediaFiles(mediaDir)).toEqual([]);
   const expired = await stage();
   expect(
-    confirmCollectionAnkiImport(database, "alice", expired.sessionId, expired.expiresAt),
+    confirmCollectionAnkiImport(
+      collectionOf(database, "alice"),
+      expired.sessionId,
+      expired.expiresAt,
+    ),
   ).toMatchObject({ ok: false, status: 404 });
   expect(mediaFiles(mediaDir)).toEqual([]);
 
   const stale = await stage();
-  success(createCollectionDeck(database, "alice", { name: "Other changes" }));
-  expect(confirmCollectionAnkiImport(database, "alice", stale.sessionId, NOW)).toMatchObject({
+  success(createCollectionDeck(collectionOf(database, "alice"), { name: "Other changes" }));
+  expect(
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), stale.sessionId, NOW),
+  ).toMatchObject({
     ok: false,
     status: 409,
   });
@@ -928,8 +980,7 @@ test("commits explicit Deck Presets without editing same-name local presets and 
   const preview = async (deckPath: string, sourceName: string) =>
     success(
       await stageCollectionAnkiImport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           filename: "presets.colpkg",
           mode: "additive",
@@ -953,8 +1004,8 @@ test("commits explicit Deck Presets without editing same-name local presets and 
     );
   const commit = async (deckPath: string, sourceName = "Default") => {
     const staged = await preview(deckPath, sourceName);
-    success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
-    return success(getUserCollectionOverview(database, "alice", NOW));
+    success(confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW));
+    return success(getUserCollectionOverview(collectionOf(database, "alice"), NOW));
   };
   const first = await commit("Default::Imported");
   const original = first.presets.find(({ isDefault }) => isDefault);
@@ -1011,11 +1062,17 @@ test("preserves permanent daily limits and carries verified transient limits and
     ]).stream(),
   });
   const stage = async (suffix: string, clock = true) =>
-    success(await stageCollectionAnkiImport(database, "alice", input(suffix, clock), transfer));
+    success(
+      await stageCollectionAnkiImport(
+        collectionOf(database, "alice"),
+        input(suffix, clock),
+        transfer,
+      ),
+    );
   const stale = await stage("stale");
   expect(mediaFiles(mediaDir)).toHaveLength(1);
   expect(
-    confirmCollectionAnkiImport(database, "alice", stale.sessionId, sourceCutoff),
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), stale.sessionId, sourceCutoff),
   ).toMatchObject({ ok: false, status: 409 });
   expect(mediaFiles(mediaDir)).toEqual([]);
   expect(listMediaAssets(database, collectionId)).toEqual([]);
@@ -1028,8 +1085,9 @@ test("preserves permanent daily limits and carries verified transient limits and
       }),
     ]),
   );
-  success(confirmCollectionAnkiImport(database, "alice", active.sessionId, transfer));
-  const overview = (now: number) => success(getUserCollectionOverview(database, "alice", now));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), active.sessionId, transfer));
+  const overview = (now: number) =>
+    success(getUserCollectionOverview(collectionOf(database, "alice"), now));
   const getDeck = (now: number, path: string) =>
     overview(now).decks.find((deck) => deck.path === path);
   const deck = getDeck(transfer, "Limits active");
@@ -1045,23 +1103,23 @@ test("preserves permanent daily limits and carries verified transient limits and
     getNoteDetailById(database, collectionId, createdNoteId(active.report))?.cards[0]?.scheduling,
   ).toMatchObject({ state: "relearning", buriedUntilDay: "2026-01-08", buryKind: "manual" });
   if (!deck) throw new Error("Expected imported Deck");
-  success(
-    updateCollectionDeckSettings(database, "alice", {
+  expect(
+    patchCollectionDeck(collectionOf(database, "alice"), {
       deckId: deck.id,
       overrides: { dailyLimits: { reviewsPerDay: 10, studyDay: "2026-01-08" } },
     }),
-  );
+  ).toMatchObject({ ok: true });
   expect(getDeck(transfer, "Limits active")?.overrides).toEqual({
     dailyLimits: { newPerDay: 12, reviewsPerDay: 80 },
     todayDailyLimits: { reviewsPerDay: 10, studyDay: "2026-01-08" },
     desiredRetention: 0.95,
   });
-  success(
-    updateCollectionDeckSettings(database, "alice", {
+  expect(
+    patchCollectionDeck(collectionOf(database, "alice"), {
       deckId: deck.id,
       overrides: { todayDailyLimits: null },
     }),
-  );
+  ).toMatchObject({ ok: true });
   expect(getDeck(transfer, "Limits active")?.overrides).toEqual({
     dailyLimits: { newPerDay: 12, reviewsPerDay: 80 },
     desiredRetention: 0.95,
@@ -1079,7 +1137,9 @@ test("preserves permanent daily limits and carries verified transient limits and
       }),
     ]),
   );
-  success(confirmCollectionAnkiImport(database, "alice", unverified.sessionId, transfer));
+  success(
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), unverified.sessionId, transfer),
+  );
   expect(getDeck(transfer, "Limits unverified")?.overrides.todayDailyLimits).toBeUndefined();
   expect(
     getNoteDetailById(database, collectionId, createdNoteId(unverified.report))?.cards[0]
@@ -1093,8 +1153,7 @@ test("imports supported Filtered Deck definitions without a session and never gu
   const stage = async () =>
     success(
       await stageCollectionAnkiImport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           filename: "filtered.apkg",
           mode: "additive",
@@ -1137,8 +1196,8 @@ test("imports supported Filtered Deck definitions without a session and never gu
       }),
     ]),
   );
-  success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
-  const overview = success(getUserCollectionOverview(database, "alice", NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW));
+  const overview = success(getUserCollectionOverview(collectionOf(database, "alice"), NOW));
   expect(overview.filteredDecks).toMatchObject([
     {
       name: "Focus",
@@ -1165,9 +1224,11 @@ test("imports supported Filtered Deck definitions without a session and never gu
     scheduling: { filteredDeckId: null },
   });
   const repeated = await stage();
-  success(confirmCollectionAnkiImport(database, "alice", repeated.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), repeated.sessionId, NOW));
   expect(
-    success(getUserCollectionOverview(database, "alice", NOW)).filteredDecks.map(({ id }) => id),
+    success(getUserCollectionOverview(collectionOf(database, "alice"), NOW)).filteredDecks.map(
+      ({ id }) => id,
+    ),
   ).toEqual(overview.filteredDecks.map(({ id }) => id));
 });
 
@@ -1217,8 +1278,7 @@ test("retains attached and detached historical Reviews once, without Attempts or
   const stage = async (filename: string) =>
     success(
       await stageCollectionAnkiImport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         scheduledArchive({ detached: true, filename }),
         NOW,
       ),
@@ -1231,7 +1291,7 @@ test("retains attached and detached historical Reviews once, without Attempts or
       reason: "Detached Review requires a .colpkg archive",
     }),
   );
-  success(confirmCollectionAnkiImport(database, "alice", first.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), first.sessionId, NOW));
   const card = getNoteDetailById(database, collectionId, createdNoteId(first.report))?.cards[0];
   if (!card) throw new Error("Expected imported Card");
   expect(card.scheduling).toMatchObject({
@@ -1240,9 +1300,9 @@ test("retains attached and detached historical Reviews once, without Attempts or
     stability: 2.3065,
   });
   const next = await stage("schedule.colpkg");
-  success(confirmCollectionAnkiImport(database, "alice", next.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), next.sessionId, NOW));
   const repeated = await stage("schedule.colpkg");
-  success(confirmCollectionAnkiImport(database, "alice", repeated.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), repeated.sessionId, NOW));
   const snapshot = loadCollectionStudySnapshot(database, collectionId, NOW);
   expect(snapshot?.todayReviews).toHaveLength(2);
   expect(snapshot?.todayReviews.find((review) => review.cardId === null)).toMatchObject({
@@ -1346,8 +1406,7 @@ test.each([
     const stage = async () =>
       success(
         await stageCollectionAnkiImport(
-          database,
-          "alice",
+          collectionOf(database, "alice"),
           {
             filename: "schedule.colpkg",
             mode: "additive",
@@ -1359,7 +1418,7 @@ test.each([
       );
     const importOnce = async () => {
       const staged = await stage();
-      success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+      success(confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW));
       return staged;
     };
     const staged = await importOnce();
@@ -1421,8 +1480,7 @@ test("re-exports attached signed Anki Reviews in target FSRS encoding without de
   });
   const staged = success(
     await stageCollectionAnkiImport(
-      database,
-      "alice",
+      collectionOf(database, "alice"),
       {
         filename: "history.colpkg",
         mode: "additive",
@@ -1431,14 +1489,13 @@ test("re-exports attached signed Anki Reviews in target FSRS encoding without de
       NOW,
     ),
   );
-  success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW));
   const card = getNoteDetailById(database, collectionId, createdNoteId(staged.report))?.cards[0];
   if (!card) throw new Error("Expected imported Card");
   const exportFor = (format: "apkg" | "colpkg", includeScheduling?: boolean) =>
     success(
       prepareCollectionAnkiExport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           scope: format === "apkg" ? { format, deckIds: [card.deckId] } : { format },
           includeMedia: false,
@@ -1497,8 +1554,7 @@ test("re-exports attached signed Anki Reviews in target FSRS encoding without de
   const transfer = exportFor("colpkg");
   const roundTrip = success(
     await stageCollectionAnkiImport(
-      database,
-      "bob",
+      collectionOf(database, "bob"),
       {
         filename: "round-trip.colpkg",
         mode: "additive",
@@ -1507,7 +1563,7 @@ test("re-exports attached signed Anki Reviews in target FSRS encoding without de
       NOW,
     ),
   );
-  success(confirmCollectionAnkiImport(database, "bob", roundTrip.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "bob"), roundTrip.sessionId, NOW));
   const restored = getNoteDetailById(database, bob.collectionId, createdNoteId(roundTrip.report))
     ?.cards[0];
   if (!restored) throw new Error("Expected round-tripped Card");
@@ -1549,8 +1605,7 @@ test("imports split-Home-Deck Sibling Cards and their Schedules from sequential 
   const stage = async (actor: string, payload: Uint8Array) =>
     success(
       await stageCollectionAnkiImport(
-        database,
-        actor,
+        collectionOf(database, actor),
         {
           filename: "sibling.apkg",
           mode: "additive",
@@ -1560,7 +1615,7 @@ test("imports split-Home-Deck Sibling Cards and their Schedules from sequential 
       ),
     );
   const initial = await stage("alice", bytes);
-  success(confirmCollectionAnkiImport(database, "alice", initial.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), initial.sessionId, NOW));
   const detail = getNoteDetailById(database, alice.collectionId, createdNoteId(initial.report));
   expect(detail?.cards).toHaveLength(2);
   const selected = detail?.cards.find(({ scheduling }) => scheduling.dueAt === dueAt);
@@ -1569,8 +1624,7 @@ test("imports split-Home-Deck Sibling Cards and their Schedules from sequential 
   const exportScope = (deckId: string) =>
     success(
       prepareCollectionAnkiExport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           scope: { format: "apkg", deckIds: [deckId] },
           includeMedia: false,
@@ -1591,7 +1645,7 @@ test("imports split-Home-Deck Sibling Cards and their Schedules from sequential 
       reason: "Only Sibling Cards present in the source archive were imported",
     }),
   );
-  success(confirmCollectionAnkiImport(database, "bob", incoming.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "bob"), incoming.sessionId, NOW));
   const restoredId = createdNoteId(incoming.report);
   const restored = getNoteDetailById(database, bob.collectionId, restoredId);
   expect(restored?.note.fields).toEqual(detail?.note.fields);
@@ -1603,7 +1657,7 @@ test("imports split-Home-Deck Sibling Cards and their Schedules from sequential 
     }),
   ]);
   expect(
-    success(getUserCollectionOverview(database, "bob", NOW)).decks.find(
+    success(getUserCollectionOverview(collectionOf(database, "bob"), NOW)).decks.find(
       ({ id }) => id === restored?.cards[0]?.deckId,
     )?.path,
   ).toBe("Selected");
@@ -1614,7 +1668,7 @@ test("imports split-Home-Deck Sibling Cards and their Schedules from sequential 
   using otherWire = readAnkiArchive(otherScope.bytes);
   expect(otherWire.decoded.cards).toEqual([expect.objectContaining({ ordinal: 0 })]);
   const otherImport = await stage("bob", otherScope.bytes);
-  success(confirmCollectionAnkiImport(database, "bob", otherImport.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "bob"), otherImport.sessionId, NOW));
   const both = getNoteDetailById(database, bob.collectionId, restoredId);
   expect(both?.note.fields).toEqual(restored?.note.fields);
   expect(both?.cards).toHaveLength(2);
@@ -1625,7 +1679,7 @@ test("imports split-Home-Deck Sibling Cards and their Schedules from sequential 
   if (!other) throw new Error("Expected the newly imported Sibling Card");
   expect(other.scheduling).toMatchObject({ state: "learning", dueAt: 1_700_000_600_000 });
   expect(
-    success(getUserCollectionOverview(database, "bob", NOW)).decks.find(
+    success(getUserCollectionOverview(collectionOf(database, "bob"), NOW)).decks.find(
       ({ id }) => id === other.deckId,
     )?.path,
   ).toBe("Default::Child");
@@ -1645,17 +1699,19 @@ test("imports split-Home-Deck Sibling Cards and their Schedules from sequential 
   );
   expect(updated.ok).toBe(true);
   const incomingUpdate = await stage("bob", exportScope(selected.deckId).bytes);
-  success(confirmCollectionAnkiImport(database, "bob", incomingUpdate.sessionId, NOW));
+  success(
+    confirmCollectionAnkiImport(collectionOf(database, "bob"), incomingUpdate.sessionId, NOW),
+  );
   const restoredUpdate = getNoteDetailById(database, bob.collectionId, restoredId);
   expect(restoredUpdate?.note.fields.Back).toBe("Updated Back");
   expect(restoredUpdate?.cards).toEqual(both?.cards);
 
   const firstCard = restored?.cards[0];
   if (!firstCard) throw new Error("Expected the first imported Sibling Card");
-  success(trashCollectionCard(database, "bob", { cardId: firstCard.id }));
-  success(purgeCollectionTrashItems(database, "bob", { cardIds: [firstCard.id] }));
+  success(trashCollectionCard(collectionOf(database, "bob"), { cardId: firstCard.id }));
+  success(purgeCollectionTrashItems(collectionOf(database, "bob"), { cardIds: [firstCard.id] }));
   const repeat = await stage("bob", exportScope(selected.deckId).bytes);
-  success(confirmCollectionAnkiImport(database, "bob", repeat.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "bob"), repeat.sessionId, NOW));
   expect(getNoteDetailById(database, bob.collectionId, restoredId)?.cards).toEqual([other]);
 });
 
@@ -1663,9 +1719,9 @@ test("exports fresh native rated and cram Reviews and distinguishes Set Due Date
   const database = setup();
   const { collectionId } = ensureUserCollectionSeeded(database, "alice");
   const staged = success(
-    await stageCollectionAnkiImport(database, "alice", scheduledArchive(), NOW),
+    await stageCollectionAnkiImport(collectionOf(database, "alice"), scheduledArchive(), NOW),
   );
-  success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW));
   const card = getNoteDetailById(database, collectionId, createdNoteId(staged.report))?.cards[0];
   if (!card) throw new Error("Expected imported Card");
   function command(now: number, value: DomainCommand) {
@@ -1690,10 +1746,12 @@ test("exports fresh native rated and cram Reviews and distinguishes Set Due Date
     attemptId: null,
   } as const;
   const undone = success(
-    await rateStudyCard(database, "alice", { ...input, rating: 3, now: NOW + 10 }),
+    await rateStudyCard(collectionOf(database, "alice"), { ...input, rating: 3, now: NOW + 10 }),
   );
   command(NOW + 20, { type: "review.undo", payload: { reviewId: undone.reviewId } });
-  success(await rateStudyCard(database, "alice", { ...input, rating: 1, now: NOW + 30 }));
+  success(
+    await rateStudyCard(collectionOf(database, "alice"), { ...input, rating: 1, now: NOW + 30 }),
+  );
 
   command(NOW + 40, {
     type: "card.set_due_date",
@@ -1705,7 +1763,7 @@ test("exports fresh native rated and cram Reviews and distinguishes Set Due Date
     },
   });
   const { filteredDeckId } = success(
-    createCollectionFilteredDeck(database, "alice", {
+    createCollectionFilteredDeck(collectionOf(database, "alice"), {
       name: "Preview",
       filters: [{ search: "is:review", limit: 5, order: "random" }],
       reschedule: false,
@@ -1714,7 +1772,12 @@ test("exports fresh native rated and cram Reviews and distinguishes Set Due Date
     }),
   );
   success(
-    await rateStudyCard(database, "alice", { ...input, filteredDeckId, rating: 1, now: NOW + 60 }),
+    await rateStudyCard(collectionOf(database, "alice"), {
+      ...input,
+      filteredDeckId,
+      rating: 1,
+      now: NOW + 60,
+    }),
   );
   command(NOW + 70, {
     type: "card.reset",
@@ -1756,8 +1819,7 @@ test("exports fresh native rated and cram Reviews and distinguishes Set Due Date
   });
   const transfer = success(
     prepareCollectionAnkiExport(
-      database,
-      "alice",
+      collectionOf(database, "alice"),
       {
         scope: { format: "colpkg" },
         includeMedia: false,
@@ -1815,10 +1877,17 @@ test("merges unseen source history only with opt-in and protects divergent Revie
   const database = setup();
   const { collectionId } = ensureUserCollectionSeeded(database, "alice");
   const stage = async (options: Parameters<typeof scheduledArchive>[0]) =>
-    success(await stageCollectionAnkiImport(database, "alice", scheduledArchive(options), NOW));
+    success(
+      await stageCollectionAnkiImport(
+        collectionOf(database, "alice"),
+        scheduledArchive(options),
+        NOW,
+      ),
+    );
   const first = await stage({});
   const noteId = createdNoteId(first.report);
-  const confirm = (id: string) => success(confirmCollectionAnkiImport(database, "alice", id, NOW));
+  const confirm = (id: string) =>
+    success(confirmCollectionAnkiImport(collectionOf(database, "alice"), id, NOW));
   confirm(first.sessionId);
   const load = () => {
     const card = getNoteDetailById(database, collectionId, noteId)?.cards[0];
@@ -1826,7 +1895,9 @@ test("merges unseen source history only with opt-in and protects divergent Revie
     return card;
   };
   const before = load();
-  const localDeck = success(createCollectionDeck(database, "alice", { name: "Local Home" }));
+  const localDeck = success(
+    createCollectionDeck(collectionOf(database, "alice"), { name: "Local Home" }),
+  );
   expect(
     executeCollectionCommand(
       database,
@@ -1872,7 +1943,7 @@ test("merges unseen source history only with opt-in and protects divergent Revie
     scheduling: { dueDay: "2026-01-11", reps: 2 },
   });
   expect(loadCardReviewHistory(database, collectionId, before.id)).toHaveLength(2);
-  const rated = await rateStudyCard(database, "alice", {
+  const rated = await rateStudyCard(collectionOf(database, "alice"), {
     cardId: before.id,
     deckId: localDeck.deckId,
     studyEarly: true,
@@ -1924,8 +1995,7 @@ test("counts attached interday Reviews toward daily limits and does not bulk rep
   });
   const importPlan = success(
     await stageCollectionAnkiImport(
-      database,
-      "alice",
+      collectionOf(database, "alice"),
       {
         filename: "daily-usage.colpkg",
         mode: "additive",
@@ -1934,12 +2004,14 @@ test("counts attached interday Reviews toward daily limits and does not bulk rep
       NOW,
     ),
   );
-  success(confirmCollectionAnkiImport(database, "alice", importPlan.sessionId, NOW));
-  const overview = success(getUserCollectionOverview(database, "alice", NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), importPlan.sessionId, NOW));
+  const overview = success(getUserCollectionOverview(collectionOf(database, "alice"), NOW));
   const target = overview.decks.find(({ path }) => path === "Default::Child");
   if (!target) throw new Error("Expected imported Home Deck");
   expect(target.counts).toMatchObject({ totalCards: 2, dueCount: 1 });
-  const study = success(await getStudySession(database, "alice", { deckId: target.id, now: NOW }));
+  const study = success(
+    await getStudySession(collectionOf(database, "alice"), { deckId: target.id, now: NOW }),
+  );
   expect(study.counts).toMatchObject({ dueCount: 1 });
   const preview = (mode: "memory_state" | "replay_history") =>
     previewDeckPresetReschedule(database, collectionId, {
@@ -1959,8 +2031,7 @@ test("imports tagged native Anki IO with exact source ordinals, grouped masks an
   const stage = async (bytes: Uint8Array) =>
     success(
       await stageCollectionAnkiImport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           filename: "native.apkg",
           mode: "additive",
@@ -1976,7 +2047,7 @@ test("imports tagged native Anki IO with exact source ordinals, grouped masks an
   expect(first.report.entries.map(({ reason }) => reason)).toContain(
     "Native Anki Image Occlusion mask appearance can differ after rendering and quantization",
   );
-  success(confirmCollectionAnkiImport(database, "alice", first.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), first.sessionId, NOW));
   const imported = getNoteDetailById(database, collectionId, id);
   expect(imported?.noteType.kind).toBe("image_occlusion");
   expect(imported?.note.fields).toMatchObject({
@@ -2006,7 +2077,7 @@ test("imports tagged native Anki IO with exact source ordinals, grouped masks an
   expect(again.report.entries).toContainEqual(
     expect.objectContaining({ entity: "Note", category: "preserve" }),
   );
-  success(confirmCollectionAnkiImport(database, "alice", again.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), again.sessionId, NOW));
   expect(getNoteDetailById(database, collectionId, id)?.cards.map(({ id }) => id)).toEqual(
     imported?.cards.map(({ id }) => id),
   );
@@ -2019,8 +2090,7 @@ test.each(["additive", "replace"] as const)(
     const { collectionId } = ensureUserCollectionSeeded(database, "alice");
     const staged = success(
       await stageCollectionAnkiImport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           filename: "native.colpkg",
           mode,
@@ -2032,7 +2102,12 @@ test.each(["additive", "replace"] as const)(
       ),
     );
     success(
-      confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW, mode === "replace"),
+      confirmCollectionAnkiImport(
+        collectionOf(database, "alice"),
+        staged.sessionId,
+        NOW,
+        mode === "replace",
+      ),
     );
     const detail = getNoteDetailById(database, collectionId, createdNoteId(staged.report));
     expect(detail?.noteType).toMatchObject({
@@ -2055,8 +2130,7 @@ test("retains stock IO Enhanced as one Standard Note per source Note with privat
   const stage = async () =>
     success(
       await stageCollectionAnkiImport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           filename: "enhanced.apkg",
           mode: "additive",
@@ -2079,7 +2153,7 @@ test("retains stock IO Enhanced as one Standard Note per source Note with privat
     }),
   );
   expect(listMediaAssets(database, collectionId)).toEqual([]);
-  success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW));
   const notes = created.map(({ id }) => getNoteDetailById(database, collectionId, id));
   expect(notes.map((entry) => entry?.note.fields.Header)).toEqual(["Enhanced 1", "Enhanced 2"]);
   for (const entry of notes) {
@@ -2113,8 +2187,7 @@ test.each(["ao", "oa"] as const)(
     const stage = async (actor: string, bytes: Uint8Array) =>
       success(
         await stageCollectionAnkiImport(
-          database,
-          actor,
+          collectionOf(database, actor),
           {
             filename: "enhanced.apkg",
             mode: "additive",
@@ -2126,7 +2199,7 @@ test.each(["ao", "oa"] as const)(
     const bytes = buildImageOcclusionEnhancedFixture({ singleTarget });
     const staged = await stage("alice", bytes);
     const noteId = createdNoteId(staged.report);
-    success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+    success(confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW));
     const imported = getNoteDetailById(database, alice.collectionId, noteId);
     expect(imported?.noteType.kind).toBe("image_occlusion");
     expect(imported?.note.fields).toMatchObject({ Header: "Enhanced 1", "Back Extra": "Remarks" });
@@ -2150,15 +2223,14 @@ test.each(["ao", "oa"] as const)(
     expect(repeated.report.entries).toContainEqual(
       expect.objectContaining({ entity: "Note", category: "preserve", count: 1 }),
     );
-    success(confirmCollectionAnkiImport(database, "alice", repeated.sessionId, NOW));
+    success(confirmCollectionAnkiImport(collectionOf(database, "alice"), repeated.sessionId, NOW));
     expect(getNoteDetailById(database, alice.collectionId, noteId)?.cards).toEqual(imported?.cards);
 
     const deckId = imported?.cards[0]?.deckId;
     if (!deckId) throw new Error("Expected an imported Home Deck");
     const exported = success(
       prepareCollectionAnkiExport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           scope: { format: "apkg", deckIds: [deckId] },
           includeMedia: true,
@@ -2173,7 +2245,9 @@ test.each(["ao", "oa"] as const)(
     expect(selfImport.report.entries).not.toContainEqual(
       expect.objectContaining({ entity: "Note", category: "skip" }),
     );
-    success(confirmCollectionAnkiImport(database, "alice", selfImport.sessionId, NOW));
+    success(
+      confirmCollectionAnkiImport(collectionOf(database, "alice"), selfImport.sessionId, NOW),
+    );
     const merged = getNoteDetailById(database, alice.collectionId, noteId);
     expect(merged?.note.fields).toMatchObject({ Header: "Enhanced 1", "Back Extra": "Remarks" });
     expect(parseImageOcclusionPayload(merged?.note.fields.Occlusion ?? "")).toMatchObject({
@@ -2187,7 +2261,7 @@ test.each(["ao", "oa"] as const)(
     expect(merged?.cards).toEqual(imported?.cards);
 
     const roundTrip = await stage("bob", exported.bytes);
-    success(confirmCollectionAnkiImport(database, "bob", roundTrip.sessionId, NOW));
+    success(confirmCollectionAnkiImport(collectionOf(database, "bob"), roundTrip.sessionId, NOW));
     const roundTripped = getNoteDetailById(
       database,
       bob.collectionId,
@@ -2208,8 +2282,7 @@ test.each([
     const { collectionId } = ensureUserCollectionSeeded(database, "alice");
     const staged = success(
       await stageCollectionAnkiImport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           filename: "enhanced.apkg",
           mode: "additive",
@@ -2226,7 +2299,7 @@ test.each([
         NOW,
       ),
     );
-    success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+    success(confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW));
     const detail = getNoteDetailById(database, collectionId, createdNoteId(staged.report));
     expect(detail?.noteType.kind).toBe("standard");
     expect(detail?.noteType.css).toEndWith(suffix);
@@ -2242,8 +2315,7 @@ test("imports hide-one native Anki IO and skips a whole Note with an unsupported
   const stage = async (masks: string) =>
     success(
       await stageCollectionAnkiImport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           filename: "native.apkg",
           mode: "additive",
@@ -2263,12 +2335,12 @@ test("imports hide-one native Anki IO and skips a whole Note with an unsupported
   expect(invalid.report.entries).not.toContainEqual(
     expect.objectContaining({ category: "create", entity: "Note" }),
   );
-  success(confirmCollectionAnkiImport(database, "alice", invalid.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), invalid.sessionId, NOW));
   expect(listMediaAssets(database, collectionId)).toEqual([]);
 
   const valid = await stage(mask);
   const id = createdNoteId(valid.report);
-  success(confirmCollectionAnkiImport(database, "alice", valid.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), valid.sessionId, NOW));
   const detail = getNoteDetailById(database, collectionId, id);
   expect(JSON.parse(detail?.note.fields.Occlusion ?? "null")).toMatchObject({
     revealMode: "hide-one-guess-one",
@@ -2301,8 +2373,7 @@ test.each([
     const { collectionId } = ensureUserCollectionSeeded(database, "alice");
     const staged = success(
       await stageCollectionAnkiImport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           filename: "enhanced.apkg",
           mode: "additive",
@@ -2319,7 +2390,7 @@ test.each([
         ({ category, entity }) => category === "create" && entity === "Note",
       )?.items ?? [];
     expect(created.map(({ label }) => label)).toEqual(skipCount === 1 ? ["ioe-2"] : []);
-    success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+    success(confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW));
     expect(listMediaAssets(database, collectionId)).toHaveLength(skipCount === 1 ? 4 : 0);
   },
 );
@@ -2330,21 +2401,24 @@ test("replaces only the confirmed User's study data and rejects stale offline ta
   async function stage(userId: string, mode: "additive" | "replace", front: string) {
     return success(
       await stageCollectionAnkiImport(
-        database,
-        userId,
+        collectionOf(database, userId),
         { ...archiveInput("additive", front), filename: "notes.colpkg", mode },
         NOW,
       ),
     );
   }
   const original = await stage("alice", "additive", "Old content");
-  success(confirmCollectionAnkiImport(database, "alice", original.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), original.sessionId, NOW));
   const oldNoteId = createdNoteId(original.report);
   const old = getNoteDetailById(database, collectionId, oldNoteId);
   if (!old?.cards[0]) throw new Error("Expected original Card");
-  success(updateCollectionNote(database, "alice", { noteId: oldNoteId, tags: ["local"] }));
-  success(trashCollectionCard(database, "alice", { cardId: old.cards[0].id }));
-  expect(success(getUserCollectionTrash(database, "alice", NOW)).items).not.toHaveLength(0);
+  success(
+    updateCollectionNote(collectionOf(database, "alice"), { noteId: oldNoteId, tags: ["local"] }),
+  );
+  success(trashCollectionCard(collectionOf(database, "alice"), { cardId: old.cards[0].id }));
+  expect(
+    success(getUserCollectionTrash(collectionOf(database, "alice"), NOW)).items,
+  ).not.toHaveLength(0);
   function applyLocal(command: DomainCommand) {
     expect(
       executeCollectionCommand(
@@ -2385,36 +2459,40 @@ test("replaces only the confirmed User's study data and rejects stale offline ta
     },
   });
   const bobsImport = await stage("bob", "additive", "Bob's content");
-  success(confirmCollectionAnkiImport(database, "bob", bobsImport.sessionId, NOW));
-  const bobBefore = success(getUserCollectionOverview(database, "bob", NOW));
-  const before = success(getUserCollectionOverview(database, "alice", NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "bob"), bobsImport.sessionId, NOW));
+  const bobBefore = success(getUserCollectionOverview(collectionOf(database, "bob"), NOW));
+  const before = success(getUserCollectionOverview(collectionOf(database, "alice"), NOW));
   expect(before.upcomingExamDeadlines).toHaveLength(1);
   expect(before.filteredDecks).toHaveLength(1);
   expect(before.tags).toContain("local");
   const replacement = await stage("alice", "replace", "Replacement content");
-  expect(success(getUserCollectionOverview(database, "alice", NOW))).toEqual(before);
-  expect(confirmCollectionAnkiImport(database, "alice", replacement.sessionId, NOW)).toMatchObject({
+  expect(success(getUserCollectionOverview(collectionOf(database, "alice"), NOW))).toEqual(before);
+  expect(
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), replacement.sessionId, NOW),
+  ).toMatchObject({
     ok: false,
     status: 400,
   });
   expect(
-    confirmCollectionAnkiImport(database, "bob", replacement.sessionId, NOW, true),
+    confirmCollectionAnkiImport(collectionOf(database, "bob"), replacement.sessionId, NOW, true),
   ).toMatchObject({
     ok: false,
     status: 404,
   });
-  expect(success(getUserCollectionOverview(database, "alice", NOW))).toEqual(before);
-  success(confirmCollectionAnkiImport(database, "alice", replacement.sessionId, NOW, true));
+  expect(success(getUserCollectionOverview(collectionOf(database, "alice"), NOW))).toEqual(before);
+  success(
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), replacement.sessionId, NOW, true),
+  );
 
-  const after = success(getUserCollectionOverview(database, "alice", NOW));
+  const after = success(getUserCollectionOverview(collectionOf(database, "alice"), NOW));
   expect(after.collection).toEqual({
     ...before.collection,
     revision: expect.any(Number),
     updatedAt: NOW,
   });
   expect(after.collection.revision).toBeGreaterThan(before.collection.revision);
-  expect(success(getUserCollectionOverview(database, "bob", NOW))).toEqual(bobBefore);
-  expect(success(getUserCollectionTrash(database, "alice", NOW)).items).toEqual([]);
+  expect(success(getUserCollectionOverview(collectionOf(database, "bob"), NOW))).toEqual(bobBefore);
+  expect(success(getUserCollectionTrash(collectionOf(database, "alice"), NOW)).items).toEqual([]);
   expect(after.upcomingExamDeadlines).toEqual([]);
   expect(after.filteredDecks).toEqual([]);
   expect(after.tags).toEqual(["existing"]);
@@ -2512,8 +2590,7 @@ test("full Collection export and replacement retain unused Note Types and distin
   });
   const transfer = success(
     prepareCollectionAnkiExport(
-      database,
-      "alice",
+      collectionOf(database, "alice"),
       {
         scope: { format: "colpkg" },
         includeMedia: false,
@@ -2523,8 +2600,7 @@ test("full Collection export and replacement retain unused Note Types and distin
   );
   const replacement = success(
     await stageCollectionAnkiImport(
-      database,
-      "bob",
+      collectionOf(database, "bob"),
       {
         filename: "unused.colpkg",
         mode: "replace",
@@ -2538,8 +2614,10 @@ test("full Collection export and replacement retain unused Note Types and distin
       ({ name }) => name === "Unused Note Type",
     ),
   ).toBe(false);
-  success(confirmCollectionAnkiImport(database, "bob", replacement.sessionId, NOW, true));
-  const overview = success(getUserCollectionOverview(database, "bob", NOW));
+  success(
+    confirmCollectionAnkiImport(collectionOf(database, "bob"), replacement.sessionId, NOW, true),
+  );
+  const overview = success(getUserCollectionOverview(collectionOf(database, "bob"), NOW));
   const unusedPresets = overview.presets.filter(({ name }) => name.startsWith("Unused Preset"));
   expect(unusedPresets.map(({ name }) => name).sort()).toEqual([
     "Unused Preset A",
@@ -2597,8 +2675,7 @@ test("keeps exactly one of each built-in Note Type across two full Collection re
   for (let round = 0; round < 2; round++) {
     const transfer = success(
       prepareCollectionAnkiExport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           scope: { format: "colpkg" },
           includeMedia: false,
@@ -2609,8 +2686,7 @@ test("keeps exactly one of each built-in Note Type across two full Collection re
     );
     const staged = success(
       await stageCollectionAnkiImport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           filename: "built-ins.colpkg",
           mode: "replace",
@@ -2619,7 +2695,9 @@ test("keeps exactly one of each built-in Note Type across two full Collection re
         NOW,
       ),
     );
-    success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW, true));
+    success(
+      confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW, true),
+    );
     const types = loadTypes();
     expect(types).toHaveLength(7);
     expect(types.some(({ id }) => priorIds.has(id))).toBe(false);
@@ -2635,14 +2713,18 @@ test("retains detached lifetime Reviews without duplicating overlapping replacem
   const database = setup();
   const { collectionId } = ensureUserCollectionSeeded(database, "alice");
   const original = success(
-    await stageCollectionAnkiImport(database, "alice", scheduledArchive({ detached: true }), NOW),
+    await stageCollectionAnkiImport(
+      collectionOf(database, "alice"),
+      scheduledArchive({ detached: true }),
+      NOW,
+    ),
   );
-  success(confirmCollectionAnkiImport(database, "alice", original.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), original.sessionId, NOW));
   const originalCard = getNoteDetailById(database, collectionId, createdNoteId(original.report))
     ?.cards[0];
   if (!originalCard) throw new Error("Expected original Card");
   success(
-    await rateStudyCard(database, "alice", {
+    await rateStudyCard(collectionOf(database, "alice"), {
       cardId: originalCard.id,
       deckId: originalCard.deckId,
       rating: 4,
@@ -2657,8 +2739,7 @@ test("retains detached lifetime Reviews without duplicating overlapping replacem
   const stageReplacement = async (guid?: string) =>
     success(
       await stageCollectionAnkiImport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           ...scheduledArchive({ detached: true, later: true, guid }),
           mode: "replace",
@@ -2679,7 +2760,9 @@ test("retains detached lifetime Reviews without duplicating overlapping replacem
   const before = checkpoint("alice");
   const other = checkpoint("bob");
   const replacement = await stageReplacement();
-  expect(confirmCollectionAnkiImport(database, "alice", replacement.sessionId, NOW).ok).toBe(false);
+  expect(
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), replacement.sessionId, NOW).ok,
+  ).toBe(false);
   expect(checkpoint("alice")).toEqual(before);
   expect(replacement.report.entries).toContainEqual(
     expect.objectContaining({
@@ -2688,11 +2771,14 @@ test("retains detached lifetime Reviews without duplicating overlapping replacem
       count: 2,
     }),
   );
-  success(confirmCollectionAnkiImport(database, "alice", replacement.sessionId, NOW, true));
-  const replaced = checkpoint("alice");
-  expect(confirmCollectionAnkiImport(database, "alice", replacement.sessionId, NOW, true).ok).toBe(
-    false,
+  success(
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), replacement.sessionId, NOW, true),
   );
+  const replaced = checkpoint("alice");
+  expect(
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), replacement.sessionId, NOW, true)
+      .ok,
+  ).toBe(false);
   expect(checkpoint("alice")).toEqual(replaced);
   expect(replaced.syncEpoch).toEqual(expect.any(String));
   expect(replaced.syncEpoch).not.toBe(before.syncEpoch);
@@ -2715,7 +2801,9 @@ test("retains detached lifetime Reviews without duplicating overlapping replacem
   ]);
 
   const repeat = await stageReplacement("unrelated-note-guid");
-  success(confirmCollectionAnkiImport(database, "alice", repeat.sessionId, NOW, true));
+  success(
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), repeat.sessionId, NOW, true),
+  );
   const repeated = loadCollectionStudySnapshot(database, collectionId, NOW)?.todayReviews ?? [];
   expect(repeated).toHaveLength(4);
   expect(repeated).toEqual(
@@ -2748,8 +2836,7 @@ function archiveWithWireReview(noteId: number, event: AnkiSourceReview) {
 async function stageReviewReplacement(database: OpenStudyDatabase, bytes: Uint8Array) {
   return success(
     await stageCollectionAnkiImport(
-      database,
-      "alice",
+      collectionOf(database, "alice"),
       {
         filename: "review-history.colpkg",
         mode: "replace",
@@ -2766,14 +2853,18 @@ test.each(["active", "trashed", "purged"] as const)(
     const database = setup();
     const { collectionId } = ensureUserCollectionSeeded(database, "alice");
     const original = success(
-      await stageCollectionAnkiImport(database, "alice", scheduledArchive({ detached: true }), NOW),
+      await stageCollectionAnkiImport(
+        collectionOf(database, "alice"),
+        scheduledArchive({ detached: true }),
+        NOW,
+      ),
     );
-    success(confirmCollectionAnkiImport(database, "alice", original.sessionId, NOW));
+    success(confirmCollectionAnkiImport(collectionOf(database, "alice"), original.sessionId, NOW));
     const card = getNoteDetailById(database, collectionId, createdNoteId(original.report))
       ?.cards[0];
     if (!card) throw new Error("Expected an original Card");
     success(
-      await rateStudyCard(database, "alice", {
+      await rateStudyCard(collectionOf(database, "alice"), {
         cardId: card.id,
         deckId: card.deckId,
         rating: 4,
@@ -2792,8 +2883,7 @@ test.each(["active", "trashed", "purged"] as const)(
     const beforeExport = changes.get();
     const transfer = success(
       prepareCollectionAnkiExport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           scope: { format: "colpkg" },
           includeMedia: false,
@@ -2809,9 +2899,10 @@ test.each(["active", "trashed", "purged"] as const)(
     if (!event) throw new Error("Expected the native Review in the archive");
     const replace = (bytes: Uint8Array) => stageReviewReplacement(database, bytes);
 
-    if (origin !== "active") success(trashCollectionCard(database, "alice", { cardId: card.id }));
+    if (origin !== "active")
+      success(trashCollectionCard(collectionOf(database, "alice"), { cardId: card.id }));
     if (origin === "purged")
-      success(purgeCollectionTrashItems(database, "alice", { cardIds: [card.id] }));
+      success(purgeCollectionTrashItems(collectionOf(database, "alice"), { cardIds: [card.id] }));
     expect(retained()).toEqual(
       before.map((review) => (origin === "purged" ? { ...review, cardId: null } : review)),
     );
@@ -2835,7 +2926,9 @@ test.each(["active", "trashed", "purged"] as const)(
       expect(staged.report.entries).toContainEqual(
         expect.objectContaining({ entity: "Review", category: "preserve", count: 2 }),
       );
-      success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW, true));
+      success(
+        confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW, true),
+      );
       expect(retained()).toHaveLength(before.length);
       expect(retained()).toEqual(
         expect.arrayContaining(before.map((review) => ({ ...review, cardId: null }))),
@@ -2902,7 +2995,7 @@ async function collisionSaltedReviewExport() {
   );
   expect(created.ok).toBe(true);
   success(
-    await rateStudyCard(database, "alice", {
+    await rateStudyCard(collectionOf(database, "alice"), {
       cardId: saltedId,
       deckId: defaultDeckId,
       rating: 4,
@@ -2913,8 +3006,7 @@ async function collisionSaltedReviewExport() {
   );
   const transfer = success(
     prepareCollectionAnkiExport(
-      database,
-      "alice",
+      collectionOf(database, "alice"),
       { scope: { format: "colpkg" }, includeMedia: false, includeScheduling: true },
       NOW,
     ),
@@ -2936,9 +3028,9 @@ test.each(["active", "purged", "changed roster"] as const)(
     const replace = (bytes: Uint8Array) => stageReviewReplacement(database, bytes);
     if (origin !== "active") {
       const cardId = origin === "purged" ? saltedId : primaryId;
-      success(trashCollectionCard(database, "alice", { cardId }));
+      success(trashCollectionCard(collectionOf(database, "alice"), { cardId }));
       if (origin === "purged")
-        success(purgeCollectionTrashItems(database, "alice", { cardIds: [cardId] }));
+        success(purgeCollectionTrashItems(collectionOf(database, "alice"), { cardIds: [cardId] }));
       const staged = await replace(bytes);
       expect(staged.report.entries).toContainEqual(
         expect.objectContaining({
@@ -2971,7 +3063,9 @@ test.each(["active", "purged", "changed roster"] as const)(
         );
       }
       const staged = await replace(bytes);
-      success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW, true));
+      success(
+        confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW, true),
+      );
       expect(countLifetimeReviews(database, collectionId)).toBe(1);
       expect(staged.report.entries).toContainEqual(
         expect.objectContaining({ entity: "Review", category: "preserve", count: 1 }),
@@ -2996,8 +3090,7 @@ test("retains both same-origin Reviews when their export contains one identical 
   });
   const staged = success(
     await stageCollectionAnkiImport(
-      database,
-      "alice",
+      collectionOf(database, "alice"),
       {
         filename: "new-card.colpkg",
         mode: "additive",
@@ -3006,7 +3099,7 @@ test("retains both same-origin Reviews when their export contains one identical 
       NOW,
     ),
   );
-  success(confirmCollectionAnkiImport(database, "alice", staged.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), staged.sessionId, NOW));
   const card = getNoteDetailById(database, collectionId, createdNoteId(staged.report))?.cards[0];
   if (!card) throw new Error("Expected an original New Card");
   for (let round = 0; round < 2; round++) {
@@ -3037,8 +3130,7 @@ test("retains both same-origin Reviews when their export contains one identical 
   expect(countLifetimeReviews(database, collectionId)).toBe(2);
   const transfer = success(
     prepareCollectionAnkiExport(
-      database,
-      "alice",
+      collectionOf(database, "alice"),
       { scope: { format: "colpkg" }, includeMedia: false, includeScheduling: true },
       NOW,
     ),
@@ -3055,7 +3147,14 @@ test("retains both same-origin Reviews when their export contains one identical 
       expect.objectContaining({ entity: "Review", category: "create", count: 1 }),
     );
     const replacement = await stageReviewReplacement(database, transfer.bytes);
-    success(confirmCollectionAnkiImport(database, "alice", replacement.sessionId, NOW, true));
+    success(
+      confirmCollectionAnkiImport(
+        collectionOf(database, "alice"),
+        replacement.sessionId,
+        NOW,
+        true,
+      ),
+    );
     expect(countLifetimeReviews(database, collectionId)).toBe(2);
     expect(replacement.report.entries).toContainEqual(
       expect.objectContaining({ entity: "Review", category: "preserve", count: 1 }),
@@ -3069,9 +3168,9 @@ test("a failed or stale replacement preserves all live study data and Media Asse
   const { collectionId } = ensureUserCollectionSeeded(database, "alice");
   const { mediaDir } = database.paths;
   const original = success(
-    await stageCollectionAnkiImport(database, "alice", scheduledArchive(), NOW),
+    await stageCollectionAnkiImport(collectionOf(database, "alice"), scheduledArchive(), NOW),
   );
-  success(confirmCollectionAnkiImport(database, "alice", original.sessionId, NOW));
+  success(confirmCollectionAnkiImport(collectionOf(database, "alice"), original.sessionId, NOW));
   const originalNoteId = createdNoteId(original.report);
   const image = await storeMediaAsset(database, {
     collectionId,
@@ -3083,7 +3182,7 @@ test("a failed or stale replacement preserves all live study data and Media Asse
   if (!image.ok) throw new Error(image.message);
   const localAsset = image.mediaAsset;
   success(
-    updateCollectionNote(database, "alice", {
+    updateCollectionNote(collectionOf(database, "alice"), {
       noteId: originalNoteId,
       fields: { Front: `<img src="openstudy-media://${localAsset.id}">`, Back: "Back" },
     }),
@@ -3091,8 +3190,7 @@ test("a failed or stale replacement preserves all live study data and Media Asse
   const stageReplacement = async () =>
     success(
       await stageCollectionAnkiImport(
-        database,
-        "alice",
+        collectionOf(database, "alice"),
         {
           ...mediaArchiveInput(3),
           filename: "media.colpkg",
@@ -3102,8 +3200,8 @@ test("a failed or stale replacement preserves all live study data and Media Asse
       ),
     );
   const stale = await stageReplacement();
-  success(createCollectionDeck(database, "alice", { name: "Updated after staging" }));
-  const before = success(getUserCollectionOverview(database, "alice", NOW));
+  success(createCollectionDeck(collectionOf(database, "alice"), { name: "Updated after staging" }));
+  const before = success(getUserCollectionOverview(collectionOf(database, "alice"), NOW));
   const snapshot = loadCollectionStudySnapshot(database, collectionId, NOW);
   const offlineCheckpoint = () =>
     readCollectionSnapshot(database, {
@@ -3115,9 +3213,11 @@ test("a failed or stale replacement preserves all live study data and Media Asse
   const note = getNoteDetailById(database, collectionId, originalNoteId);
   const liveFiles = [localAsset.id];
   const confirm = (sessionId: string) =>
-    confirmCollectionAnkiImport(database, "alice", sessionId, NOW, true);
+    confirmCollectionAnkiImport(collectionOf(database, "alice"), sessionId, NOW, true);
   function expectNoMutation() {
-    expect(success(getUserCollectionOverview(database, "alice", NOW))).toEqual(before);
+    expect(success(getUserCollectionOverview(collectionOf(database, "alice"), NOW))).toEqual(
+      before,
+    );
     expect(loadCollectionStudySnapshot(database, collectionId, NOW)).toEqual(snapshot);
     expect(offlineCheckpoint()).toEqual(checkpointBefore);
     expect(getNoteDetailById(database, collectionId, originalNoteId)).toEqual(note);

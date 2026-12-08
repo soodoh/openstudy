@@ -1,16 +1,13 @@
 import {
   type CollectionSnapshot,
   type Deck,
-  getDeckAncestorIds,
   normalizeDeckSegment,
   OFFLINE_DECK_CHANGE_VERSION,
-  OFFLINE_TRASH_VERSION,
   type OfflineDeckChange,
   type PendingDeckChange,
   wouldCreateDeckCycle,
 } from "@openstudy/domain";
 import { createOperationId } from "../lib/operation-id";
-import { pendingStudySettings, studySettingsPlacePreset } from "./study-settings";
 import type { OfflinePendingChange } from "./sync-ledger";
 
 export type OfflineDeckInput =
@@ -23,7 +20,6 @@ export type OfflineDeckPlan =
       readonly status: "planned";
       readonly id: string;
       readonly change: OfflineDeckChange;
-      readonly requires: readonly string[];
     }
   | { readonly status: "invalid"; readonly message: string };
 
@@ -39,43 +35,13 @@ function activeDecks(snapshot: Pick<CollectionSnapshot, "decks">) {
   );
 }
 
-function deckChangeOf(entry: OfflinePendingChange): PendingDeckChange | undefined {
+function _deckChangeOf(entry: OfflinePendingChange): PendingDeckChange | undefined {
   return entry.edit.version === OFFLINE_DECK_CHANGE_VERSION ? entry.edit : undefined;
-}
-
-/** Only an earlier device-local result that this change reads is a dependency. */
-function deckChangeDependencies(
-  pending: readonly OfflinePendingChange[],
-  id: string,
-  change: OfflineDeckChange,
-): string[] {
-  const parentDeckId = change.kind === "rename" ? null : change.parentDeckId;
-  return pending.flatMap((entry) => {
-    // A local Trash change can make this Deck or its new parent active, or reparent it.
-    if (entry.edit.version === OFFLINE_TRASH_VERSION)
-      return entry.localTrash?.deckIds.some((deckId) => deckId === id || deckId === parentDeckId)
-        ? [entry.id]
-        : [];
-    // A new Deck takes the Deck Preset this device created or assigned to its parent.
-    const settings = pendingStudySettings(entry);
-    if (settings)
-      return change.kind === "create" &&
-        studySettingsPlacePreset(settings, change.presetId, change.parentDeckId)
-        ? [entry.id]
-        : [];
-    const earlier = deckChangeOf(entry)?.command.payload;
-    if (!earlier) return [];
-    const reads =
-      (earlier.change.kind === "create" && (earlier.id === id || earlier.id === parentDeckId)) ||
-      (earlier.id === id && earlier.change.kind === change.kind);
-    return reads ? [entry.id] : [];
-  });
 }
 
 /** Validate one Deck change against the local view with the same rules as the online commands. */
 export function planOfflineDeckChange(
   local: CollectionSnapshot,
-  pending: readonly OfflinePendingChange[],
   input: OfflineDeckInput,
 ): OfflineDeckPlan {
   const decks = activeDecks(local);
@@ -123,7 +89,7 @@ export function planOfflineDeckChange(
       return exhaustive;
     }
   }
-  return { status: "planned", id, change, requires: deckChangeDependencies(pending, id, change) };
+  return { status: "planned", id, change };
 }
 
 /**
@@ -211,51 +177,4 @@ export function resolvedDeckChange(
       return exhaustive;
     }
   }
-}
-
-/** Deck changes that place a Deck whose effective rules a rating embeds. */
-export function deckRuleDependencies(
-  pending: readonly OfflinePendingChange[],
-  visible: ReadonlySet<string>,
-  decks: readonly Deck[],
-  deckIds: readonly string[],
-): Set<string> {
-  const byId = new Map(decks.map((deck) => [deck.id, deck]));
-  const chain = new Set(deckIds.flatMap((id) => [id, ...getDeckAncestorIds(id, byId)]));
-  return new Set(
-    pending.flatMap((entry) => {
-      const payload = deckChangeOf(entry)?.command.payload;
-      if (!payload || !visible.has(entry.id) || !chain.has(payload.id)) return [];
-      const { change } = payload;
-      // Only a placement the local view shows shaped the rating's rules.
-      const placed =
-        change.kind !== "rename" && byId.get(payload.id)?.parentDeckId === change.parentDeckId;
-      return placed ? [entry.id] : [];
-    }),
-  );
-}
-
-/**
- * A Note or Card placed in a Deck created or restored from Trash on this device waits for that
- * Deck to be active on the Instance.
- */
-export function deckCreationDependencies(
-  pending: readonly OfflinePendingChange[],
-  deckIds: readonly string[],
-): string[] {
-  const placed = new Set(deckIds);
-  return pending.flatMap((entry) => {
-    const payload = deckChangeOf(entry)?.command.payload;
-    if (payload)
-      return payload.change.kind === "create" && placed.has(payload.id) ? [entry.id] : [];
-    return restoresDeck(entry) && entry.localTrash?.deckIds.some((id) => placed.has(id))
-      ? [entry.id]
-      : [];
-  });
-}
-
-function restoresDeck({ edit }: OfflinePendingChange): boolean {
-  return (
-    edit.version === OFFLINE_TRASH_VERSION && edit.command.payload.change.kind === "restore_deck"
-  );
 }

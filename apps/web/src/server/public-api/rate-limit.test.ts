@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { handleListPersonalAccessTokensRequest } from "../route-helpers";
+import { callAppApi } from "../app-api/test-harness";
 import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "../runtime-registry";
 import {
   createPublicApiHarnessTracker,
@@ -27,7 +27,7 @@ function at(ms: number): void {
 
 async function userWithDeck(harness: PublicApiHarness, deckId: string): Promise<string> {
   const userId = await harness.seedUser();
-  expect(harness.runtime.createDeck(userId, { id: deckId, name: deckId }).ok).toBe(true);
+  expect(harness.actAs(userId).collection.createDeck({ id: deckId, name: deckId }).ok).toBe(true);
   return userId;
 }
 
@@ -171,7 +171,7 @@ describe("what the limiter counts", () => {
     const harness = await harnesses.start({ OPENSTUDY_API_RATE_LIMIT_PER_MIN: "3" });
     const alice = await userWithDeck(harness, "deck-alice");
     const revoked = harness.mintToken(alice, ["decks:read"]);
-    expect(harness.runtime.revokePersonalAccessToken(alice, revoked.id).ok).toBe(true);
+    expect(harness.actAs(alice).account.revokePersonalAccessToken(revoked.id).ok).toBe(true);
     const expired = harness.mintToken(alice, ["decks:read"], { expiresInDays: 1 });
     const token = harness.mintToken(alice, ["decks:read"]).secret;
 
@@ -206,14 +206,16 @@ describe("what the limiter counts", () => {
       email: "alice@example.com",
       password: "alice-password-123456",
     });
-    expect(harness.runtime.createDeck(alice, { id: "deck-alice", name: "Alice" }).ok).toBe(true);
+    expect(harness.actAs(alice).collection.createDeck({ id: "deck-alice", name: "Alice" }).ok).toBe(
+      true,
+    );
     const token = harness.mintToken(alice, ["decks:read"]).secret;
     expect(await getDeckStatuses(harness, "deck-alice", [token], 2)).toEqual([200, 200]);
     await expectRateLimited(await harness.request("/decks/deck-alice", { token }), 60);
 
     const cookie = await harness.signIn("alice@example.com", "alice-password-123456");
     for (let index = 0; index < 5; index += 1) {
-      const response = await handleListPersonalAccessTokensRequest(
+      const response = await callAppApi(
         new Request(`${PUBLIC_API_TEST_ORIGIN}/api/personal-access-tokens`, {
           headers: { cookie },
         }),

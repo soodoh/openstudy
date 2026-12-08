@@ -13,7 +13,7 @@ function createDeck(
   userId: string,
   input: { id: string; name: string; parentDeckId?: string | null },
 ): void {
-  const result = harness.runtime.createDeck(userId, input);
+  const result = harness.actAs(userId).collection.createDeck(input);
   if (!result.ok) throw new Error(result.error);
 }
 
@@ -343,9 +343,9 @@ describe("GET /api/v1/decks", () => {
       const { alice, secret } = await seedTree(harness);
       createDeck(harness, alice, { id: "deck-old", name: "Old" });
       createDeck(harness, alice, { id: "deck-old-child", name: "Child", parentDeckId: "deck-old" });
-      expect(harness.runtime.trashDeck(alice, { deckId: "deck-old" }).ok).toBe(true);
+      expect(harness.actAs(alice).collection.trashDeck({ deckId: "deck-old" }).ok).toBe(true);
       expect(
-        harness.runtime.createFilteredDeck(alice, {
+        harness.actAs(alice).collection.createFilteredDeck({
           id: "filtered-alice",
           name: "Cram",
           filters: [{ search: "deck:Biology", limit: 10, order: "order_added" }],
@@ -380,9 +380,9 @@ describe("GET /api/v1/decks", () => {
     test("trashed and Filtered Decks are never listed", async () => {
       const harness = await harnesses.start();
       const { alice, secret } = await seedTree(harness);
-      expect(harness.runtime.trashDeck(alice, { deckId: "deck-cells" }).ok).toBe(true);
+      expect(harness.actAs(alice).collection.trashDeck({ deckId: "deck-cells" }).ok).toBe(true);
       expect(
-        harness.runtime.createFilteredDeck(alice, {
+        harness.actAs(alice).collection.createFilteredDeck({
           id: "filtered-alice",
           name: "Cram",
           filters: [{ search: "deck:Biology", limit: 10, order: "order_added" }],

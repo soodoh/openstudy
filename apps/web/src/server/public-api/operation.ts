@@ -1,5 +1,5 @@
-import type { OpenStudyDatabase } from "@openstudy/db";
 import type { ApiScope } from "@openstudy/domain";
+import type { CollectionContext } from "../collection-context";
 import type { InstanceConfig } from "../config";
 import type { PublicApiOperationDoc } from "./openapi-types";
 
@@ -12,17 +12,18 @@ export interface PublicApiPrincipal {
 
 export type PublicApiMethod = "GET" | "POST" | "PATCH" | "DELETE";
 
-/** What the pipeline hands an operation after authentication, scope checks, and Collection resolution. */
-export interface PublicApiContext {
+/**
+ * What the pipeline hands an operation after authentication, scope checks, and Collection
+ * resolution. It is the PAT User's `CollectionContext` (opened at the request time, so `now`
+ * replaces `Date.now()` and tests can pin it), the same context the app's capabilities hand
+ * the shared services; `principal.userId` is its `userId`.
+ */
+export interface PublicApiContext extends CollectionContext {
   readonly request: Request;
   /** Decoded `{name}` path parameters from the operation's path template. */
   readonly params: Readonly<Record<string, string>>;
   readonly principal: PublicApiPrincipal;
-  readonly collectionId: string;
-  readonly database: OpenStudyDatabase;
   readonly config: InstanceConfig;
-  /** Request time (epoch ms); use it instead of `Date.now()` so tests can pin it. */
-  readonly now: number;
   /**
    * Throws a `403` problem unless the PAT grants every scope. For operations whose
    * scopes depend on the request (e.g. cascades into Trash); static ones belong in

@@ -135,10 +135,11 @@ const FORBIDDEN_WEB_ROUTE_IMPORTS = new Set([
   "nodemailer",
 ]);
 const ALLOWED_WEB_ROUTE_SERVER_TARGETS = new Set([
+  "src/server/app-api",
+  "src/server/app-api/index",
+  "src/server/app-api/index.ts",
   "src/server/runtime-registry",
   "src/server/runtime-registry.ts",
-  "src/server/route-helpers",
-  "src/server/route-helpers.ts",
   "src/server/health",
   "src/server/health.ts",
   "src/server/auth-fns",
@@ -147,6 +148,24 @@ const ALLOWED_WEB_ROUTE_SERVER_TARGETS = new Set([
   "src/server/collection-fns.ts",
   "src/server/stats-fns",
   "src/server/stats-fns.ts",
+]);
+
+/** App API route files bind `appApiHandlers(<route ID>)` and import nothing else from src/server. */
+const APP_API_ROUTE_SERVER_TARGETS = new Set([
+  "src/server/app-api",
+  "src/server/app-api/index",
+  "src/server/app-api/index.ts",
+]);
+/** The two splat routes forward whole requests to the runtime instead of the app API table. */
+const FORWARDER_ROUTE_SERVER_TARGETS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  [
+    "src/routes/api/auth/$.ts",
+    new Set(["src/server/runtime-registry", "src/server/runtime-registry.ts"]),
+  ],
+  [
+    "src/routes/api/v1/$.ts",
+    new Set(["src/server/runtime-registry", "src/server/runtime-registry.ts"]),
+  ],
 ]);
 
 const FORBIDDEN_CLIENT_BUNDLE_MARKERS = [
@@ -657,122 +676,154 @@ async function checkTextDestructiveContrast(
   }
 }
 
-/** Arguments that name the User a route or server function verified from the session. */
-const SESSION_USER_ARGUMENTS = new Set(["gate.session.user.id", "session.user.id"]);
-
-/** Arguments that name the Media viewer of the session a route or server function verified. */
-const SESSION_VIEWER_ARGUMENTS = new Set(["mediaViewerOf(gate.session)", "mediaViewerOf(session)"]);
-
 /**
- * Runtime handle methods whose first parameter identifies the acting User, mapped to the
- * arguments that name that User as verified from the session: a User ID (`userId`,
- * `adminUserId`) or a Media viewer (`viewer: MediaViewer`).
+ * Device behaviour of each Pending Change version is one `PendingKind` entry in
+ * `apps/web/src/offline/pending-kinds.ts` (with its module under `pending-kinds/`). Elsewhere in
+ * `src/offline`, code calls the ledger operations instead of dispatching over every version;
+ * dependency inference reads each kind's declared footprint (`pending-dependencies.ts`).
+ * Narrowing to one version (`edit.version === OFFLINE_RATING_VERSION`) stays allowed.
  */
-async function readUserScopedRuntimeMethods(
+const PENDING_KIND_DISPATCH =
+  /\bswitch\s*\([^)]*\.version\s*\)|\bcase\s+OFFLINE_[A-Z_]+_VERSION\b/g;
+
+function isPendingKindModule(match: string): boolean {
+  return (
+    match === "src/offline/pending-kinds.ts" ||
+    match.startsWith("src/offline/pending-kinds/") ||
+    match === "src/offline/pending-fixtures.ts" ||
+    /\.test\.tsx?$/.test(match)
+  );
+}
+
+async function checkPendingKindDispatch(
+  repoRoot: string,
   pkgDir: string,
-): Promise<Map<string, ReadonlySet<string>>> {
-  const registry = Bun.file(join(pkgDir, "src/server/runtime-registry.ts"));
-  if (!(await registry.exists())) return new Map();
-  const source = stripComments(await registry.text());
-  const methods = new Map<string, ReadonlySet<string>>();
-  for (const [, method, parameter] of source.matchAll(
-    /^\s+(\w+)\(\s*(userId: string|adminUserId: string|viewer: MediaViewer)\b/gm,
-  )) {
-    if (!method || !parameter) continue;
-    methods.set(
-      method,
-      parameter.startsWith("viewer") ? SESSION_VIEWER_ARGUMENTS : SESSION_USER_ARGUMENTS,
-    );
-  }
-  return methods;
-}
-
-/**
- * `InstanceRuntimeHandle` methods that take no acting User, each with why. The same-User rule
- * above finds User-scoped methods only by their first parameter, so every other method must be
- * listed here or `checkWebApp` fails: a User-scoped method with a new parameter shape cannot
- * slip past the rule unnoticed.
- */
-const NON_USER_SCOPED_RUNTIME_METHODS: Readonly<Record<string, string>> = {
-  isAdmittingTraffic: "Instance readiness; no User",
-  getAuthMetadata: "Instance authentication settings; no User",
-  isTrustedRequestOrigin: "checks request headers; no User",
-  handleAuthRequest: "Better Auth resolves its own session from the request",
-  handlePublicApiRequest: "the /api/v1 pipeline authenticates its own Bearer PAT",
-  getActiveSession: "resolves the session from the request headers",
-  getOfflineGrantCookieUpdate:
-    "reads the request's own offline grant cookie; the optional User is the resolved session User",
-  previewInvitation: "an invitation token, before any User exists",
-  redeemInvitation: "an invitation token, before any User exists",
-  allowsOfflineNoteEdits: "Instance setting; no User",
-  serveSignedMediaRequest: "the signed URL is checked against the requesting session",
-};
-
-/**
- * The `InstanceRuntimeHandle` methods that are neither User-scoped nor listed in
- * `NON_USER_SCOPED_RUNTIME_METHODS`, or `null` when the registry no longer declares the
- * interface (so the coverage check fails closed instead of passing vacuously).
- */
-function findUnclassifiedRuntimeMethods(
-  registrySource: string,
-  userScopedMethods: ReadonlyMap<string, ReadonlySet<string>>,
-): string[] | null {
-  const body = stripComments(registrySource).match(
-    /\binterface InstanceRuntimeHandle\b[^{]*\{\n([\s\S]*?)\n\}/,
-  )?.[1];
-  if (body === undefined) return null;
-  const memberIndent = body.match(/^[ \t]+/)?.[0] ?? "";
-  const unclassified: string[] = [];
-  for (const line of body.split("\n")) {
-    if (!line.startsWith(memberIndent) || /^\s/.test(line.slice(memberIndent.length))) continue;
-    const member = line.slice(memberIndent.length).match(/^(?:readonly\s+)?(\w+)\??\s*[(:<]/)?.[1];
-    if (
-      member &&
-      !userScopedMethods.has(member) &&
-      !Object.hasOwn(NON_USER_SCOPED_RUNTIME_METHODS, member)
-    ) {
-      unclassified.push(member);
+  pkg: PackageJson,
+  violations: BoundaryViolation[],
+): Promise<void> {
+  const packageName = pkg.name ?? relative(repoRoot, pkgDir);
+  const glob = new Bun.Glob("src/offline/**/*.{ts,tsx}");
+  for await (const match of glob.scan({ cwd: pkgDir })) {
+    const path = match.replaceAll("\\", "/");
+    if (isPendingKindModule(path)) continue;
+    const fullPath = join(pkgDir, match);
+    const lines = (await Bun.file(fullPath).text()).split(/\r?\n/);
+    for (const [index, line] of lines.entries()) {
+      if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue;
+      for (const [found] of line.matchAll(PENDING_KIND_DISPATCH)) {
+        violations.push({
+          packageName,
+          file: relative(repoRoot, fullPath),
+          reason: `Line ${index + 1}: Dispatches over Pending Change versions ("${found}"); add the behaviour to the version's PendingKind entry in src/offline/pending-kinds.ts and call a ledger operation (pending-overlay, pending-upload, pending-resolution, sync-ledger) instead (CODING_STANDARDS.md)`,
+        });
+      }
     }
   }
-  return unclassified;
-}
-
-/** The first call argument starting at `start`, up to its top-level `,` or closing `)`. */
-function readFirstArgument(source: string, start: number): string | null {
-  let depth = 0;
-  for (let index = start; index < source.length; index++) {
-    const char = source[index];
-    if (char === "(" || char === "{" || char === "[") depth++;
-    else if (char === ")" || char === "}" || char === "]") {
-      if (depth === 0) return char === ")" ? source.slice(start, index).trim() : null;
-      depth--;
-    } else if (char === "," && depth === 0) return source.slice(start, index).trim();
-  }
-  return null;
 }
 
 /**
- * Collection isolation: a route or server function passes the runtime only the User it
- * verified from the session, never an ID read from the request.
+ * The replica reaches IndexedDB only through its storage adapter, `src/offline/replica-store.ts`
+ * (`ReplicaDatabase`). Everything else in `src/offline` takes a `ReplicaStore` or `ReplicaAccess`,
+ * so tests can run it on the in-memory adapter (`memory-replica.ts`).
  */
-function findForeignUserRuntimeCalls(
-  source: string,
-  methods: ReadonlyMap<string, ReadonlySet<string>>,
-): string[] {
-  const calls: string[] = [];
+const INDEXED_DB_REFERENCE = /\bindexedDB\b|\bIDB[A-Z]\w*/g;
+const REPLICA_STORAGE_ADAPTER = "src/offline/replica-store.ts";
+
+async function checkReplicaStorageSeam(
+  repoRoot: string,
+  pkgDir: string,
+  pkg: PackageJson,
+  violations: BoundaryViolation[],
+): Promise<void> {
+  const packageName = pkg.name ?? relative(repoRoot, pkgDir);
+  const glob = new Bun.Glob("src/offline/**/*.{ts,tsx}");
+  for await (const match of glob.scan({ cwd: pkgDir })) {
+    const path = match.replaceAll("\\", "/");
+    if (path === REPLICA_STORAGE_ADAPTER || /\.test\.tsx?$/.test(path)) continue;
+    const fullPath = join(pkgDir, match);
+    const lines = (await Bun.file(fullPath).text()).split(/\r?\n/);
+    for (const [index, line] of lines.entries()) {
+      if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue;
+      for (const [found] of line.matchAll(INDEXED_DB_REFERENCE)) {
+        violations.push({
+          packageName,
+          file: relative(repoRoot, fullPath),
+          reason: `Line ${index + 1}: Reaches IndexedDB ("${found}") outside the replica storage adapter; go through ReplicaDatabase / ReplicaStore in ${REPLICA_STORAGE_ADAPTER} (CODING_STANDARDS.md)`,
+        });
+      }
+    }
+  }
+}
+
+/**
+ * The `src/server` modules a route can reach: the bridges routes may import, and every module
+ * those reach through their own imports, type-only ones included. `runtime.ts` and
+ * `session-user-handle.ts` stay outside, so `InstanceRuntime.actAs`, the one binder that skips
+ * session resolution, cannot be named from route code (Collection isolation). User-scoped work
+ * reaches routes only through the handles `InstanceRuntimeHandle.admit` binds to the session User.
+ */
+const ROUTE_REACHABLE_SERVER_MODULES = new Set([
+  "src/server/app-api/index",
+  "src/server/runtime-registry",
+  "src/server/route-helpers",
+  "src/server/health",
+  "src/server/auth-fns",
+  "src/server/collection-fns",
+  "src/server/stats-fns",
+  "src/server/not-ready",
+  "src/server/public-api/problem",
+  "src/server/public-api/openapi-types",
+]);
+
+function isRouteReachableServerModule(module: string): boolean {
+  return (
+    ROUTE_REACHABLE_SERVER_MODULES.has(module) ||
+    module.startsWith("src/server/runtime-types/") ||
+    module.startsWith("src/server/app-api/")
+  );
+}
+
+/** Every module specifier a source names, including type-only imports and re-exports. */
+function scanImportSpecifiers(source: string): string[] {
   const code = stripComments(source);
-  for (const match of code.matchAll(/\.(\w+)\(/g)) {
-    const [whole, method] = match;
-    const allowed = method ? methods.get(method) : undefined;
-    if (!allowed) continue;
-    const argument = readFirstArgument(code, match.index + whole.length);
-    // Fail closed: a call this scanner cannot read might name any User.
-    if (argument === null) calls.push(`${method}(<unreadable argument>`);
-    else if (argument !== "" && !allowed.has(argument.replace(/\s+/g, ""))) {
-      calls.push(`${method}(${argument}`);
+  const specifiers: string[] = [];
+  for (const [, specifier] of code.matchAll(
+    /(?:^|[;\s])(?:import|export)\b[^;"'`]*?\bfrom\s*["']([^"']+)["']/g,
+  )) {
+    if (specifier) specifiers.push(specifier);
+  }
+  for (const [, specifier] of code.matchAll(/\bimport\s*(?:\(\s*)?["']([^"']+)["']/g)) {
+    if (specifier) specifiers.push(specifier);
+  }
+  return specifiers;
+}
+
+/** Imports from route-reachable server modules that leave the route-reachable set. */
+async function findRouteReachableServerLeaks(
+  pkgDir: string,
+): Promise<{ readonly file: string; readonly specifier: string }[]> {
+  const leaks: { file: string; specifier: string }[] = [];
+  const pending = [...ROUTE_REACHABLE_SERVER_MODULES];
+  const seen = new Set(pending);
+  while (pending.length > 0) {
+    const module = pending.pop() as string;
+    const file = Bun.file(join(pkgDir, `${module}.ts`));
+    if (!(await file.exists())) continue;
+    for (const specifier of scanImportSpecifiers(await file.text())) {
+      if (!specifier.startsWith(".")) continue;
+      const target = relative(pkgDir, resolve(dirname(join(pkgDir, module)), specifier))
+        .replaceAll("\\", "/")
+        .replace(/\.tsx?$/, "");
+      if (!target.startsWith("src/server/")) continue;
+      if (!isRouteReachableServerModule(target)) {
+        leaks.push({ file: `${module}.ts`, specifier });
+      } else if (!seen.has(target)) {
+        seen.add(target);
+        pending.push(target);
+      }
     }
   }
-  return calls;
+  return leaks;
 }
 
 async function checkWebApp(
@@ -782,26 +833,14 @@ async function checkWebApp(
   violations: BoundaryViolation[],
 ): Promise<void> {
   const packageName = pkg.name ?? relative(repoRoot, pkgDir);
-  const userScopedMethods = await readUserScopedRuntimeMethods(pkgDir);
-  const registry = Bun.file(join(pkgDir, "src/server/runtime-registry.ts"));
-  if (await registry.exists()) {
-    const registryFile = relative(repoRoot, join(pkgDir, "src/server/runtime-registry.ts"));
-    const unclassified = findUnclassifiedRuntimeMethods(await registry.text(), userScopedMethods);
-    if (unclassified === null) {
-      violations.push({
-        packageName,
-        file: registryFile,
-        reason:
-          "Runtime registry no longer declares `interface InstanceRuntimeHandle`, so the Collection isolation check cannot classify its methods",
-      });
-    }
-    for (const method of unclassified ?? []) {
-      violations.push({
-        packageName,
-        file: registryFile,
-        reason: `Runtime handle method ${method} is neither User-scoped (first parameter \`userId: string\`, \`adminUserId: string\`, or \`viewer: MediaViewer\`) nor listed in NON_USER_SCOPED_RUNTIME_METHODS with a reason (Collection isolation)`,
-      });
-    }
+  await checkPendingKindDispatch(repoRoot, pkgDir, pkg, violations);
+  await checkReplicaStorageSeam(repoRoot, pkgDir, pkg, violations);
+  for (const { file, specifier } of await findRouteReachableServerLeaks(pkgDir)) {
+    violations.push({
+      packageName,
+      file: relative(repoRoot, join(pkgDir, file)),
+      reason: `Route-reachable server module must not import "${specifier}", even for types: routes reach only the bridge modules, the app API table (app-api), runtime-registry, runtime-types, not-ready, and public-api/problem, so they cannot name InstanceRuntime.actAs or bind a User without a session (Collection isolation; docs/web-runtime.md)`,
+    });
   }
 
   const statusServerFnsByTarget = new Map<string, Set<string>>();
@@ -809,13 +848,6 @@ async function checkWebApp(
   for await (const match of serverFnsGlob.scan({ cwd: pkgDir })) {
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
-    for (const call of findForeignUserRuntimeCalls(source, userScopedMethods)) {
-      violations.push({
-        packageName,
-        file: relative(repoRoot, fullPath),
-        reason: `Server function calls runtime ${call}...) with a User other than the signed-in session User (Collection isolation)`,
-      });
-    }
     const statusFns = findStatusSettingServerFns(source);
     if (statusFns.size > 0) {
       const withoutExt = match.replace(/\.ts$/, "");
@@ -832,13 +864,6 @@ async function checkWebApp(
     }
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
-    for (const call of findForeignUserRuntimeCalls(source, userScopedMethods)) {
-      violations.push({
-        packageName,
-        file: relative(repoRoot, fullPath),
-        reason: `Web route calls runtime ${call}...) with a User other than the signed-in session User (Collection isolation)`,
-      });
-    }
     const importedStatusFns: string[] = [];
     let importsHttpErrorStatusHelper = false;
 
@@ -866,14 +891,30 @@ async function checkWebApp(
             importsHttpErrorStatusHelper = true;
           }
         }
+        const routeFile = match.replaceAll("\\", "/");
+        const apiRouteTargets = routeFile.startsWith("src/routes/api/")
+          ? (FORWARDER_ROUTE_SERVER_TARGETS.get(routeFile) ?? APP_API_ROUTE_SERVER_TARGETS)
+          : null;
         if (
+          apiRouteTargets &&
+          resolvedRel.startsWith("src/server/") &&
+          !apiRouteTargets.has(resolvedRel)
+        ) {
+          violations.push({
+            packageName,
+            file: relative(repoRoot, fullPath),
+            reason: FORWARDER_ROUTE_SERVER_TARGETS.has(routeFile)
+              ? `Forwarder route must not import "${specifier}" (it forwards to src/server/runtime-registry only)`
+              : `App API route must not import "${specifier}" (it binds appApiHandlers from src/server/app-api only; declare the operation in src/server/app-api, see docs/web-runtime.md)`,
+          });
+        } else if (
           resolvedRel.startsWith("src/server/") &&
           !ALLOWED_WEB_ROUTE_SERVER_TARGETS.has(resolvedRel)
         ) {
           violations.push({
             packageName,
             file: relative(repoRoot, fullPath),
-            reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like src/server/runtime-registry, src/server/route-helpers, src/server/health, src/server/auth-fns, src/server/collection-fns, or src/server/stats-fns may be imported from routes so Nitro stays isolated from DB/auth internals)`,
+            reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like src/server/app-api, src/server/runtime-registry, src/server/health, src/server/auth-fns, src/server/collection-fns, or src/server/stats-fns may be imported from routes so Nitro stays isolated from DB/auth internals)`,
           });
         }
 

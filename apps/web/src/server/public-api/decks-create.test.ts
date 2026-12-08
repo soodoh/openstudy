@@ -13,7 +13,7 @@ afterEach(() => {
 const CREATED_AT = "2026-03-04T05:06:07.000Z";
 
 function overview(harness: PublicApiHarness, userId: string) {
-  const result = harness.runtime.getCollectionOverview(userId);
+  const result = harness.actAs(userId).collection.getCollectionOverview();
   if (!result.ok) throw new Error(result.error);
   return result.data;
 }
@@ -23,12 +23,12 @@ function createDeckWithService(
   userId: string,
   input: { id: string; name: string; parentDeckId?: string | null; presetId?: string },
 ): void {
-  const result = harness.runtime.createDeck(userId, input);
+  const result = harness.actAs(userId).collection.createDeck(input);
   if (!result.ok) throw new Error(result.error);
 }
 
 function createPreset(harness: PublicApiHarness, userId: string, id: string): void {
-  const result = harness.runtime.createDeckPreset(userId, {
+  const result = harness.actAs(userId).collection.createDeckPreset({
     id,
     name: id,
     config: DEFAULT_DECK_PRESET_CONFIG,
@@ -182,8 +182,8 @@ describe("POST /api/v1/decks", () => {
     const bob = await harness.seedUser();
     createDeckWithService(harness, alice, { id: "deck-biology", name: "Biology" });
     createDeckWithService(harness, alice, { id: "deck-old", name: "Old" });
-    expect(harness.runtime.trashDeck(alice, { deckId: "deck-old" }).ok).toBe(true);
-    const filtered = harness.runtime.createFilteredDeck(alice, {
+    expect(harness.actAs(alice).collection.trashDeck({ deckId: "deck-old" }).ok).toBe(true);
+    const filtered = harness.actAs(alice).collection.createFilteredDeck({
       id: "filtered-alice",
       name: "Cram",
       filters: [{ search: "deck:Biology", limit: 10, order: "order_added" }],
@@ -353,7 +353,7 @@ describe("POST /api/v1/decks", () => {
       const token = harness.mintToken(alice, ["decks:write"]);
       const key = { "idempotency-key": "before-revoke" };
       expect((await postDeck(harness, token.secret, { name: "Cells" }, key)).status).toBe(201);
-      expect(harness.runtime.revokePersonalAccessToken(alice, token.id).ok).toBe(true);
+      expect(harness.actAs(alice).account.revokePersonalAccessToken(token.id).ok).toBe(true);
 
       const response = await postDeck(harness, token.secret, { name: "Cells" }, key);
 

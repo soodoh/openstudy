@@ -4,7 +4,6 @@ import type { AnkiExportScope } from "@openstudy/anki-interop/export-report";
 import {
   createIsolationWorlds,
   expectIndistinguishableFromMissing,
-  type IsolationWorld,
   labelled,
   type SeededLearner,
 } from "./fixture";
@@ -13,8 +12,8 @@ const worlds = createIsolationWorlds();
 
 afterEach(() => worlds.cleanup());
 
-function exportFor(world: IsolationWorld, learner: SeededLearner, scope: AnkiExportScope) {
-  const result = world.harness.runtime.prepareAnkiExport(learner.userId, {
+function exportFor(learner: SeededLearner, scope: AnkiExportScope) {
+  const result = learner.handle.collection.prepareAnkiExport({
     scope,
     includeMedia: true,
     includeScheduling: true,
@@ -47,7 +46,7 @@ describe("Anki export", () => {
       const outcome = (await expectIndistinguishableFromMissing(
         world,
         (target) =>
-          world.harness.runtime.prepareAnkiExport(world.alice.userId, {
+          world.alice.handle.collection.prepareAnkiExport({
             scope: { format: "apkg", deckIds: deckIds(target) },
             includeMedia: true,
           }),
@@ -60,8 +59,8 @@ describe("Anki export", () => {
   test(".colpkg and .apkg exports contain only the requesting User's data", async () => {
     const world = await worlds.start();
     const exports = {
-      colpkg: exportFor(world, world.alice, { format: "colpkg" }),
-      apkg: exportFor(world, world.alice, { format: "apkg", deckIds: [world.alice.ids.deckId] }),
+      colpkg: exportFor(world.alice, { format: "colpkg" }),
+      apkg: exportFor(world.alice, { format: "apkg", deckIds: [world.alice.ids.deckId] }),
     };
 
     for (const [format, exported] of Object.entries(exports)) {

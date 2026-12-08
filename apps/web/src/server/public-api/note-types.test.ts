@@ -17,7 +17,7 @@ function createVocabularyNoteType(
 ): string {
   // Card Template IDs are unique Instance-wide, so later copies get prefixed ones.
   const templatePrefix = options.id ? `${options.id}-` : "";
-  const result = harness.runtime.createNoteType(userId, {
+  const result = harness.actAs(userId).collection.createNoteType({
     id: options.id ?? "nt-vocabulary",
     name: "Vocabulary",
     kind: "standard",
@@ -116,7 +116,9 @@ describe("GET /api/v1/note-types/{id}", () => {
   test("a Card Template's Deck override references the Deck by ID", async () => {
     const harness = await harnesses.start();
     const alice = await harness.seedUser();
-    expect(harness.runtime.createDeck(alice, { id: "deck-vocab", name: "Vocab" }).ok).toBe(true);
+    expect(harness.actAs(alice).collection.createDeck({ id: "deck-vocab", name: "Vocab" }).ok).toBe(
+      true,
+    );
     createVocabularyNoteType(harness, alice, { id: "nt-routed", deckOverrideId: "deck-vocab" });
     const { secret } = harness.mintToken(alice, ["note-types:read"]);
 
@@ -211,7 +213,9 @@ describe("GET /api/v1/note-types", () => {
     const alice = await harness.seedUser();
     const { secret } = harness.mintToken(alice, ["note-types:read", "decks:read"]);
     for (let index = 0; index < 2; index += 1) {
-      const result = harness.runtime.createDeck(alice, { id: `deck-${index}`, name: `D${index}` });
+      const result = harness
+        .actAs(alice)
+        .collection.createDeck({ id: `deck-${index}`, name: `D${index}` });
       expect(result.ok).toBe(true);
     }
     const decks = (await (
@@ -246,7 +250,7 @@ describe("Note Type reads are scoped and Collection-bound", () => {
     const first = await read();
     expect((await read()).etag).toBe(first.etag);
 
-    const updated = harness.runtime.updateNoteType(alice, {
+    const updated = harness.actAs(alice).collection.updateNoteType({
       noteTypeId: "nt-vocabulary",
       css: ".card { color: teal; }",
     });

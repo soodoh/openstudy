@@ -3,16 +3,16 @@ import { cpSync } from "node:fs";
 import { ensureUserCollectionSeeded, migrateDatabase, openDatabase, user } from "@openstudy/db";
 import type { CollectionCursor } from "@openstudy/domain";
 import { runAdminCli } from "./admin-cli";
+import { callAppApi } from "./app-api/test-harness";
 import { stampInstanceAuthLock } from "./auth-lock";
 import { startInstanceCleanupScheduler } from "./cleanup-scheduler";
 import { createCollectionNote, updateCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot } from "./collection-snapshot-service";
 import { getUserCollectionChanges } from "./collection-sync-service";
 import type { AuthConfig } from "./config";
-import { handleSessionApiRequest, requireAuthenticatedApiRequest } from "./route-helpers";
 import { createInstanceRuntime } from "./runtime";
 import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "./runtime-registry";
-import { createTempDirTracker, createValidLocalEnv } from "./test-helpers";
+import { asUser, collectionOf, createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 
 const origin = "https://study.example.com";
 const tempDirs = createTempDirTracker("openstudy-restore-prep-test-");
@@ -133,12 +133,12 @@ async function seedLearnerVolume(dataDir: string) {
       })
       .run();
     const { defaultDeckId } = ensureUserCollectionSeeded(db, "learner", { timezone: "UTC" });
-    const basic = data(getUserCollectionSnapshot(db, "learner", origin)).noteTypes.find(
-      ({ builtInKind }) => builtInKind === "basic",
-    );
+    const basic = data(
+      getUserCollectionSnapshot(collectionOf(db, "learner"), origin),
+    ).noteTypes.find(({ builtInKind }) => builtInKind === "basic");
     if (!basic) throw new Error("No Basic Note Type");
     const { noteId } = data(
-      await createCollectionNote(db, "learner", {
+      await createCollectionNote(collectionOf(db, "learner"), {
         deckId: defaultDeckId,
         noteTypeId: basic.id,
         fields: { Front: "Question", Back: "Answer" },
@@ -154,14 +154,19 @@ async function seedLearnerVolume(dataDir: string) {
 function editNote(dataDir: string, noteId: string, back: string): CollectionCursor {
   return withVolume(dataDir, (db) => {
     data(
-      updateCollectionNote(db, "learner", { noteId, fields: { Front: "Question", Back: back } }),
+      updateCollectionNote(collectionOf(db, "learner"), {
+        noteId,
+        fields: { Front: "Question", Back: back },
+      }),
     );
-    return data(getUserCollectionSnapshot(db, "learner", origin)).cursor;
+    return data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin)).cursor;
   });
 }
 
 function pull(dataDir: string, cursor: CollectionCursor) {
-  return withVolume(dataDir, (db) => data(getUserCollectionChanges(db, "learner", cursor)));
+  return withVolume(dataDir, (db) =>
+    data(getUserCollectionChanges(collectionOf(db, "learner"), cursor)),
+  );
 }
 
 describe("restore-prep", () => {
@@ -207,7 +212,7 @@ describe("restore-prep", () => {
     expect(pull(volume, afterFirstPrep)).toEqual({ kind: "reseed-required" });
     const afterSecondPrep = withVolume(
       volume,
-      (db) => data(getUserCollectionSnapshot(db, "learner", origin)).cursor,
+      (db) => data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin)).cursor,
     );
     expect(afterSecondPrep.revision).toBe(afterFirstPrep.revision);
     expect(afterSecondPrep.syncEpoch).not.toBe(afterFirstPrep.syncEpoch);
@@ -291,9 +296,12 @@ describe("restore-prep", () => {
 
   test("a running Instance stops admitting traffic and sign-in once restore-prep holds its volume", async () => {
     const logged = spyOn(console, "error").mockImplementation(() => undefined);
-    const { env, dataDir, runtime, adminId } = await startWithAdmin();
+    const { env, dataDir, runtime, cookie } = await startWithAdmin();
     try {
-      expect(runtime.getCollectionOverview(adminId).ok).toBe(true);
+      const admission = await runtime.admit(new Headers({ cookie }));
+      if (admission.status !== "admitted") throw new Error(admission.status);
+      const { collection } = admission;
+      expect(collection.getCollectionOverview().ok).toBe(true);
       expect((await restorePrep(dataDir)).exitCode).toBe(0);
 
       const signInAttempt = await runtime.handleAuthRequest(
@@ -304,18 +312,22 @@ describe("restore-prep", () => {
         }),
       );
       expect(signInAttempt.status).toBe(503);
-      expect(runtime.getCollectionOverview(adminId)).toMatchObject({ ok: false, status: 503 });
+      // A handle admitted before the hold answers not ready (every method: session-user-handle.test.ts).
+      expect(collection.getCollectionOverview()).toMatchObject({ ok: false, status: 503 });
+      expect(await runtime.admit(new Headers({ cookie }))).toEqual({ status: "not_ready" });
       expect((await listDecks(runtime, "any-token")).status).toBe(503);
       expect(runtime.checkReadiness().ready).toBe(false);
 
       // Lifting the hold admits traffic again only after a restart.
       expect((await restorePrep(dataDir, "--complete")).exitCode).toBe(0);
-      expect(runtime.getCollectionOverview(adminId)).toMatchObject({ ok: false, status: 503 });
+      expect(collection.getCollectionOverview()).toMatchObject({ ok: false, status: 503 });
       expect(logged).toHaveBeenCalledTimes(1);
       expect(String(logged.mock.calls[0]?.[0])).toMatch(/restore hold.*restore-prep --complete/s);
 
       runtime.bootstrap(env);
-      expect(runtime.getCollectionOverview(adminId).ok).toBe(true);
+      // restore-prep ended every browser session, so the old cookie admits no one.
+      expect(await runtime.admit(new Headers({ cookie }))).toEqual({ status: "unauthenticated" });
+      expect(collection.getCollectionOverview().ok).toBe(true);
       await signIn(runtime, ADMIN_EMAIL, ADMIN_PASSWORD);
     } finally {
       logged.mockRestore();
@@ -334,18 +346,16 @@ describe("restore-prep", () => {
           headers: { cookie, origin, "content-type": "application/json" },
         });
       const sessionRequest = () => new Request(`${origin}/api/session`, { headers: { cookie } });
-      expect((await requireAuthenticatedApiRequest(syncRequest(), { verifyOrigin: true })).ok).toBe(
-        true,
-      );
-      expect((await handleSessionApiRequest(sessionRequest())).status).toBe(200);
+      // Admitted: the sync route gets past the gate to its replica owner check (412).
+      expect((await callAppApi(syncRequest())).status).toBe(412);
+      expect((await callAppApi(sessionRequest())).status).toBe(200);
 
       expect((await restorePrep(dataDir)).exitCode).toBe(0);
 
       // Offline sync keeps a Pending Change queued on 503 but gives up on 403, and treats a 401
       // from /api/session as a signed-out User.
-      const gate = await requireAuthenticatedApiRequest(syncRequest(), { verifyOrigin: true });
-      expect(gate.ok ? 200 : gate.response.status).toBe(503);
-      expect((await handleSessionApiRequest(sessionRequest())).status).toBe(503);
+      expect((await callAppApi(syncRequest())).status).toBe(503);
+      expect((await callAppApi(sessionRequest())).status).toBe(503);
     } finally {
       logged.mockRestore();
       runtime.close();
@@ -502,7 +512,7 @@ describe("restore-prep", () => {
       options?: Parameters<typeof createInstanceRuntime>[0],
     ) {
       const started = await startWithAdmin(extraEnv, options);
-      const invited = await started.runtime.createInvitation(started.adminId, {
+      const invited = await asUser(started.runtime, started.adminId).admin.createInvitation({
         email: "learner@example.com",
       });
       if (!invited.ok) throw new Error(invited.error);
@@ -698,7 +708,7 @@ describe("restore-prep", () => {
   test("revokes every restored PAT: it gets 401 on /api/v1 and is listed as revoked", async () => {
     const { env, dataDir, adminId, runtime: preRestore } = await startWithAdmin();
     const minted = ["Sync script", "Backup job"].map((label) => {
-      const result = preRestore.createPersonalAccessToken(adminId, {
+      const result = asUser(preRestore, adminId).account.createPersonalAccessToken({
         label,
         scopes: ["decks:read"],
       });
@@ -721,14 +731,14 @@ describe("restore-prep", () => {
       for (const { secret } of minted) {
         expect((await listDecks(restored, secret)).status).toBe(401);
       }
-      const listed = restored.listPersonalAccessTokens(adminId);
+      const listed = asUser(restored, adminId).account.listPersonalAccessTokens();
       if (!listed.ok) throw new Error(listed.error);
       expect(listed.tokens.map(({ label, status }) => [label, status]).sort()).toEqual([
         ["Backup job", "revoked"],
         ["Sync script", "revoked"],
       ]);
       // A replacement PAT created after the restore works.
-      const replacement = restored.createPersonalAccessToken(adminId, {
+      const replacement = asUser(restored, adminId).account.createPersonalAccessToken({
         label: "Replacement",
         scopes: ["decks:read"],
       });
@@ -741,7 +751,7 @@ describe("restore-prep", () => {
   test("revokes outstanding invitations so a pre-restore link no longer accepts sign-up", async () => {
     const { env, dataDir, adminId, runtime: preRestore } = await startWithAdmin();
     const invite = async (email: string) => {
-      const created = await preRestore.createInvitation(adminId, { email });
+      const created = await asUser(preRestore, adminId).admin.createInvitation({ email });
       if (!created.ok) throw new Error(created.error);
       return created.token;
     };
