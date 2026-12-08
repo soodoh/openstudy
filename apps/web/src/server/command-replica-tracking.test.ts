@@ -5,10 +5,13 @@ import {
   COMMAND_CATALOG,
   type CollectionSnapshot,
   type CommandType,
-  DOMAIN_COMMAND_SCHEMA_VERSION,
   type DomainCommand,
 } from "@openstudy/domain";
-import { createIsolationWorlds, type IsolationWorld } from "./collection-isolation/fixture";
+import {
+  commandsAs,
+  createIsolationWorlds,
+  type IsolationWorld,
+} from "./collection-isolation/fixture";
 import {
   authoring,
   deck,
@@ -50,14 +53,9 @@ class ProbeContext {
     return template.id;
   }
 
-  /** Runs a command through the generic Collection endpoint. */
+  /** Runs a command through a Collection context, the path every service takes. */
   command(command: DomainCommand): void {
-    const result = this.world.alice.handle.collection.executeCollectionCommand({
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: crypto.randomUUID(),
-      collectionId: this.ids.collectionId,
-      command,
-    });
+    const result = commandsAs(this.world, this.world.alice)(command);
     expect({ type: command.type, result }).toMatchObject({
       type: command.type,
       result: { ok: true },

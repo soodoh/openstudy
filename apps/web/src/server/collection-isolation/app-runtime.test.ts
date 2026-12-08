@@ -327,7 +327,6 @@ const COLLECTION_PROBES: Record<keyof CollectionHandle, readonly CollectionProbe
         tags: [],
       }),
   ],
-  executeCollectionCommand: "covered by app-commands.test.ts",
   getStudySession: [
     (alice, t) => alice.collection.getStudySession({ deckId: t.deckId }),
     (alice, t) => alice.collection.getStudySession({ filteredDeckId: t.filteredDeckId }),

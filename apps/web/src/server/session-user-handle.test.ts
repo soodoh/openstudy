@@ -31,11 +31,6 @@ type Namespace = keyof typeof TABLES;
 /** The capabilities whose not-ready answer has no HTTP status; every other one answers 503. */
 const CUSTOM_NOT_READY: Readonly<Record<string, unknown>> = {
   "collection.getUserCollection": null,
-  "collection.executeCollectionCommand": {
-    ok: false,
-    code: "INVARIANT_VIOLATION",
-    message: "Instance not ready",
-  },
   "account.getOfflineGrantCookieUpdate": null,
 };
 
@@ -154,7 +149,7 @@ describe("session-bound runtime handles", () => {
 });
 
 /** The Collection capabilities that answer for a User without opening a Collection context. */
-const OPENS_NO_COLLECTION = ["getUserCollection", "executeCollectionCommand"];
+const OPENS_NO_COLLECTION = ["getUserCollection"];
 
 describe("Collection capabilities", () => {
   test("each one opens the Collection context first, so a disabled User gets its declared refusal", async () => {

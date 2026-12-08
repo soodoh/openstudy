@@ -1,6 +1,8 @@
 import { expect, setSystemTime } from "bun:test";
 import { createTestPngBytes } from "@openstudy/config/test-media-fixtures";
-import type { CollectionSnapshot } from "@openstudy/domain";
+import { type OpenStudyDatabase, openDatabase } from "@openstudy/db";
+import type { CollectionSnapshot, DomainCommand, DomainCommandResult } from "@openstudy/domain";
+import { openCollectionContext } from "../collection-context";
 import { createPublicApiHarnessTracker, type PublicApiHarness } from "../public-api/test-harness";
 import type { SessionUserHandle } from "../runtime-registry";
 
@@ -258,7 +260,37 @@ export function createIsolationWorlds() {
       const bob = await seedLearner(harness, "bob");
       return { harness, alice, bob };
     },
-    cleanup: harnesses.cleanup,
+    cleanup() {
+      for (const database of commandDatabases.splice(0)) database.close();
+      harnesses.cleanup();
+    },
+  };
+}
+
+const commandDatabases: OpenStudyDatabase[] = [];
+const commandDatabaseOf = new WeakMap<IsolationWorld, OpenStudyDatabase>();
+
+/**
+ * Runs domain commands in the learner's Collection through a Collection context, the path every
+ * service takes (`ctx.run`, actor-checked). No ingress accepts a raw command, so this is how a
+ * test reaches a handler with a payload no service would build. Closed by `cleanup`.
+ */
+export function commandsAs(
+  world: IsolationWorld,
+  learner: SeededLearner,
+): (command: DomainCommand) => DomainCommandResult {
+  let database = commandDatabaseOf.get(world);
+  if (!database) {
+    database = openDatabase({ dataDir: world.harness.dataDir });
+    commandDatabases.push(database);
+    commandDatabaseOf.set(world, database);
+  }
+  const connection = database;
+  // A context is per call, as per request in a service: its `now` is the command's time.
+  return (command) => {
+    const opened = openCollectionContext(connection, learner.userId);
+    if (!opened.ok) throw new Error(opened.message);
+    return opened.context.run(command);
   };
 }
 

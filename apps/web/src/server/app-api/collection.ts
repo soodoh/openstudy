@@ -1,13 +1,11 @@
-import type { DomainCommandEnvelope } from "@openstudy/domain";
-import { commandErrorResponse, jsonNoStore } from "../route-helpers";
-import { customOp, mutationOp, queryOp, readOperation } from "./operation";
+import { mutationOp, queryOp, readOperation } from "./operation";
 
 type UiPreferences = {
   readonly browser?: Record<string, unknown>;
   readonly study?: Record<string, unknown>;
 };
 
-/** Whole-Collection reads and settings: overview, preferences, Anki import and export, commands. */
+/** Whole-Collection reads and settings: overview, preferences, Anki import and export. */
 export const COLLECTION_OPERATIONS = [
   queryOp({
     method: "GET",
@@ -53,17 +51,5 @@ export const COLLECTION_OPERATIONS = [
     body: (data) => ({ collection: data.collection }),
     status: 200,
     views: () => ["overview"],
-  }),
-  // The generic command endpoint (C8 removes it): the envelope is passed through unchecked.
-  customOp({
-    method: "POST",
-    path: "/api/collection/commands",
-    gate: "session",
-    parse: async (request) => (await request.jsonValue()) as DomainCommandEnvelope,
-    handle(caller, envelope) {
-      const result = caller.collection.executeCollectionCommand(envelope);
-      if (!result.ok) return commandErrorResponse(result);
-      return jsonNoStore({ receipt: result.receipt }, 200);
-    },
   }),
 ] as const;

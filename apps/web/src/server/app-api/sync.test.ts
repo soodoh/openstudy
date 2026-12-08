@@ -93,4 +93,56 @@ describe("offline sync routes", () => {
     expect(response.headers.get(OFFLINE_NOTE_EDIT_HEADER)).toBe("1");
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
+
+  test("an upload is the only raw-command ingress, and it refuses anything but a Pending Change", async () => {
+    const harness = await tracker.start();
+    const { userId, cookie } = await harness.signedInUser();
+    const collection = harness.actAs(userId).collection;
+    const before = collection.getCollectionSnapshot();
+    if (!before.ok) throw new Error(before.error);
+    const { cursor } = before.data;
+    const scheduling = before.data.cards[0]?.scheduling ?? null;
+    const reviewRecord = {
+      version: 1,
+      operationId: "sync-review-record",
+      collectionId: cursor.collectionId,
+      baseRevision: cursor.revision,
+      syncEpoch: cursor.syncEpoch,
+      dependsOn: [],
+      command: {
+        type: "review.record",
+        payload: {
+          id: "review-injected",
+          cardId: "card-x",
+          attemptId: null,
+          reviewedAt: 1,
+          studyDay: "2026-01-01",
+          kind: "review",
+          rating: 4,
+          durationMs: 0,
+          cardStateBefore: "new",
+          scheduledDaysBefore: null,
+          elapsedDays: null,
+          stateBefore: { scheduling, buriedSiblingIds: [], addedLeechTag: false },
+          nextScheduling: scheduling,
+        },
+      },
+    };
+
+    expect(
+      await answer(
+        await harness.call("POST", "/api/collection/sync", {
+          cookie,
+          headers: { [OFFLINE_SYNC_USER_HEADER]: userId },
+          json: reviewRecord,
+        }),
+      ),
+    ).toEqual({
+      status: 400,
+      body: { error: "Unsupported Pending Change.", code: "INVALID_COMMAND" },
+    });
+    const after = collection.getCollectionSnapshot();
+    if (!after.ok) throw new Error(after.error);
+    expect(after.data.cursor).toEqual(cursor);
+  });
 });

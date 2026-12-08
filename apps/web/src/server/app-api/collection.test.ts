@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { createAppApiHarnessTracker } from "./test-harness";
+import { createAppApiHarnessTracker, matchAppApiPath } from "./test-harness";
 
 const tracker = createAppApiHarnessTracker("openstudy-app-api-collection-test-");
 
@@ -79,11 +79,8 @@ describe("preferences and commands", () => {
     expect(body.collection).toMatchObject({ trashRetentionDays: 10 });
   });
 
-  test("the command endpoint answers 400 for a body that is not JSON", async () => {
-    const { harness, cookie } = await signedIn();
-    const response = await harness.call("POST", "/api/collection/commands", { cookie, body: "x" });
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: "Invalid JSON payload." });
+  test("no route accepts a raw domain command", () => {
+    expect(matchAppApiPath("/api/collection/commands")).toBeNull();
   });
 });
 
