@@ -1,3 +1,4 @@
+import { PLAYWRIGHT_TRACE_MODE } from "@openstudy/config/playwright";
 import { createTestPngBytes } from "@openstudy/config/test-media-fixtures";
 import { type Browser, expect, type Frame, type Page, type Request, test } from "@playwright/test";
 import {
@@ -299,6 +300,10 @@ async function signMediaAsset(page: Page, origin: string, mediaAssetId: string):
   if (!url) throw new Error("Media Asset was not signed");
   return url;
 }
+
+// Trace DOM snapshots run a Playwright evaluation in the page after each action, which grants
+// the host transient user activation, so the forged openLink would be honoured as a click.
+test.use({ trace: { mode: PLAYWRIGHT_TRACE_MODE, snapshots: false } });
 
 test.describe("Card sandbox zero-exfiltration & media capability revocation (#136)", () => {
   let server: ManagedHttpsOpenStudyServer;
