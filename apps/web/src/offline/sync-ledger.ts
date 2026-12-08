@@ -283,6 +283,9 @@ function trashTargetExists(snapshot: CollectionSnapshot, change: OfflineTrashCha
   return rows.some(({ id }) => id === change.id);
 }
 
+const restoredHistoryMessage =
+  "The Instance was restored from a backup, so it cannot confirm whether this change already ran or can be safely replayed. It remains on this device; make the change again if you still need it.";
+
 /** Verify submitted changes against the new checkpoint; leave unsent same-epoch changes for upload validation. */
 export function revalidateReseed(
   ledger: OfflineSyncLedger,
@@ -361,11 +364,17 @@ export function revalidateReseed(
           return exhaustive;
         }
       }
-      if (
-        !message &&
-        (!safe.has(edit.operationId) || edit.syncEpoch !== snapshot.cursor.syncEpoch)
-      ) {
-        message = pendingVersionTraits(edit).unverifiedMessage;
+      const { syncEpoch } = snapshot.cursor;
+      const current = edit.syncEpoch === syncEpoch;
+      if (!message && safe.has(edit.operationId) && syncEpoch && !current && !sameInstanceHistory) {
+        // After a restore the Instance checks this change against current values on upload,
+        // so it replays in the restored history. Its command payload is unchanged.
+        return { ...entry, edit: { ...edit, syncEpoch } };
+      }
+      if (!message && (!safe.has(edit.operationId) || !current)) {
+        message = sameInstanceHistory
+          ? pendingVersionTraits(edit).unverifiedMessage
+          : restoredHistoryMessage;
       }
     }
     return message ? { ...entry, problem: { kind: "held", message } } : entry;

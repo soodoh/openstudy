@@ -43,3 +43,18 @@ export function sharesInstanceHistory(previous: string, current: string): boolea
     previous.slice(0, generationBoundary) === current.slice(0, generationBoundary)
   );
 }
+
+/**
+ * The current history began when restore-prep gave this Collection's restored data a new marker
+ * (ADR-0012). Checkpoints from before the restore no longer identify a valid revision.
+ */
+export function restoredInstanceHistory(previous: string, current: string): boolean {
+  const formatBoundary = current.indexOf(":");
+  const generationBoundary = current.lastIndexOf(":");
+  return (
+    !sharesInstanceHistory(previous, current) &&
+    previous.indexOf(":") === formatBoundary &&
+    previous.slice(0, formatBoundary) === current.slice(0, formatBoundary) &&
+    previous.slice(previous.lastIndexOf(":")) === current.slice(generationBoundary)
+  );
+}
