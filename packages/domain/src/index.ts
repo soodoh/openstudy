@@ -82,6 +82,7 @@ export {
   isDeviceAuthoredCommand,
   type PendingCommandType,
   type ReplayRequirement,
+  type ReplicaTracking,
   replayRequirement,
   requiresOfflineBaseRevision,
 } from "./command-catalog";
