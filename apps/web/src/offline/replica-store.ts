@@ -92,6 +92,11 @@ function openReplica(): Promise<IDBDatabase> {
   });
 }
 
+/** False where this browser offers no IndexedDB, so no replica can exist. */
+export function hasReplicaStorage(): boolean {
+  return typeof indexedDB !== "undefined";
+}
+
 /** The browser adapter: the `collection` object store of the `openstudy-offline` database. */
 export const indexedDbReplicaDatabase: ReplicaDatabase = {
   async transact<T>(

@@ -629,6 +629,42 @@ describe("checkWorkspaceBoundaries", () => {
     ]);
   });
 
+  test("keeps IndexedDB behind the replica storage adapter", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/offline/replica-store.ts": `const request = indexedDB.open("db");\nlet store: IDBObjectStore;\n`,
+      "apps/web/src/offline/replica-access.test.ts": `const db: IDBDatabase | undefined = undefined;\n`,
+      "apps/web/src/offline/memory-replica.ts": `// Mirrors IDBObjectStore semantics.\nconst records = new Map();\n`,
+      "apps/web/src/offline/replica.ts": `const ok = typeof indexedDB !== "undefined";\n`,
+      "apps/web/src/offline/nested/media.ts": `const a = 1;\nfunction f(mode: IDBTransactionMode) {}\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    violations.sort((a, b) => a.file.localeCompare(b.file) || a.reason.localeCompare(b.reason));
+    expect(violations).toEqual([
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/offline/nested/media.ts",
+        reason: expect.stringMatching(/^Line 2: Reaches IndexedDB \("IDBTransactionMode"\)/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/offline/replica.ts",
+        reason: expect.stringMatching(/^Line 1: Reaches IndexedDB \("indexedDB"\)/),
+      },
+    ]);
+  });
+
   test("enforces all workspace dependency-direction and license invariants on the OpenStudy repo", async () => {
     const repoRoot = resolve(import.meta.dir, "../../..");
     const violations = await checkWorkspaceBoundaries(repoRoot);

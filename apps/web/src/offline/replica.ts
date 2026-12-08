@@ -26,7 +26,7 @@ import {
   sameCursor,
 } from "./replica-access";
 import { applyCollectionPull, keptMediaCopies, pullRefreshesBaselines } from "./replica-pull";
-import { indexedDbReplicaDatabase, replicaChannel } from "./replica-store";
+import { hasReplicaStorage, indexedDbReplicaDatabase, replicaChannel } from "./replica-store";
 import { pullNeedsReviewReceipt } from "./review-undo";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
@@ -336,7 +336,7 @@ export async function clearOfflineCollection(
   mode: "verified" | "locked" | { readonly reviewedOperationIds: ReadonlySet<string> },
 ): Promise<ClearResult> {
   const userId = offlineGrantUserId(grant);
-  if (!userId || typeof indexedDB === "undefined") return "cleared";
+  if (!userId || !hasReplicaStorage()) return "cleared";
   const result = await accessReplica(
     "readwrite",
     (store, current) => {

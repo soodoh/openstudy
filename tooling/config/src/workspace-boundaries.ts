@@ -727,6 +727,40 @@ async function checkPendingKindDispatch(
 }
 
 /**
+ * The replica reaches IndexedDB only through its storage adapter, `src/offline/replica-store.ts`
+ * (`ReplicaDatabase`). Everything else in `src/offline` takes a `ReplicaStore` or `ReplicaAccess`,
+ * so tests can run it on the in-memory adapter (`memory-replica.ts`).
+ */
+const INDEXED_DB_REFERENCE = /\bindexedDB\b|\bIDB[A-Z]\w*/g;
+const REPLICA_STORAGE_ADAPTER = "src/offline/replica-store.ts";
+
+async function checkReplicaStorageSeam(
+  repoRoot: string,
+  pkgDir: string,
+  pkg: PackageJson,
+  violations: BoundaryViolation[],
+): Promise<void> {
+  const packageName = pkg.name ?? relative(repoRoot, pkgDir);
+  const glob = new Bun.Glob("src/offline/**/*.{ts,tsx}");
+  for await (const match of glob.scan({ cwd: pkgDir })) {
+    const path = match.replaceAll("\\", "/");
+    if (path === REPLICA_STORAGE_ADAPTER || /\.test\.tsx?$/.test(path)) continue;
+    const fullPath = join(pkgDir, match);
+    const lines = (await Bun.file(fullPath).text()).split(/\r?\n/);
+    for (const [index, line] of lines.entries()) {
+      if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue;
+      for (const [found] of line.matchAll(INDEXED_DB_REFERENCE)) {
+        violations.push({
+          packageName,
+          file: relative(repoRoot, fullPath),
+          reason: `Line ${index + 1}: Reaches IndexedDB ("${found}") outside the replica storage adapter; go through ReplicaDatabase / ReplicaStore in ${REPLICA_STORAGE_ADAPTER} (CODING_STANDARDS.md)`,
+        });
+      }
+    }
+  }
+}
+
+/**
  * The `src/server` modules a route can reach: the bridges routes may import, and every module
  * those reach through their own imports, type-only ones included. `runtime.ts` and
  * `session-user-handle.ts` stay outside, so `InstanceRuntime.actAs`, the one binder that skips
@@ -805,6 +839,7 @@ async function checkWebApp(
 ): Promise<void> {
   const packageName = pkg.name ?? relative(repoRoot, pkgDir);
   await checkPendingKindDispatch(repoRoot, pkgDir, pkg, violations);
+  await checkReplicaStorageSeam(repoRoot, pkgDir, pkg, violations);
   for (const { file, specifier } of await findRouteReachableServerLeaks(pkgDir)) {
     violations.push({
       packageName,
