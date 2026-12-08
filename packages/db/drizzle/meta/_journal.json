@@ -148,6 +148,13 @@
       "when": 1796691309022,
       "tag": "0020_restore_hold",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1796691755914,
+      "tag": "0021_password_reset_required",
+      "breakpoints": true
     }
   ]
 }

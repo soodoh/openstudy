@@ -6,6 +6,7 @@ interface ReconciliationUser {
   readonly email: string;
   readonly role: string;
   readonly disabledAt: Date | null;
+  readonly passwordResetRequired: boolean;
 }
 
 /** Restored access the operator must check against what was true just before the restore. */
@@ -14,6 +15,17 @@ export interface AccessReconciliation {
   readonly oidcIssuer: string | null;
   readonly admins: readonly ReconciliationUser[];
   readonly disabledUsers: readonly ReconciliationUser[];
+  /** Local Users whose sign-in is refused until their password is reset. */
+  readonly passwordResetsRequired: readonly ReconciliationUser[];
+}
+
+export interface RestorePrepOptions {
+  /**
+   * Local mode only: Users whose restored password can't be trusted (it may have changed after the
+   * backup), by exact User ID or every User with a local password. Their sign-in is refused until
+   * the password is reset with the admin CLI or the reset email. Earlier flags stay set.
+   */
+  readonly requirePasswordReset?: readonly string[] | "all-local";
 }
 
 /** What one restore-prep run invalidated on the restored volume, and what is left to reconcile. */
@@ -63,9 +75,13 @@ function setRestoreHold(connection: OpenStudyDatabase, since: number | null): nu
  * the Instance is held out of traffic, or nothing changes. Safe to run again; every run starts
  * another sync history.
  */
-export function prepareRestoredInstance(connection: OpenStudyDatabase): RestorePrepReport {
+export function prepareRestoredInstance(
+  connection: OpenStudyDatabase,
+  options: RestorePrepOptions = {},
+): RestorePrepReport {
   return connection.sqlite.transaction(() => {
     const now = Date.now();
+    requirePasswordResets(connection, options.requirePasswordReset ?? [], now);
     rotateInstanceSyncHistory(connection);
     const browserSessionsEnded = connection.sqlite.run("DELETE FROM session").changes;
     // Revoked rather than deleted, so each owner's PAT list shows what restore took away.
@@ -96,6 +112,44 @@ export function prepareRestoredInstance(connection: OpenStudyDatabase): RestoreP
   })();
 }
 
+function requirePasswordResets(
+  connection: OpenStudyDatabase,
+  target: readonly string[] | "all-local",
+  now: number,
+): void {
+  if (target !== "all-local" && target.length === 0) return;
+  const { authMode } = readInstanceAuthLock(connection);
+  if (authMode !== "local") {
+    throw new Error(
+      authMode === "oidc"
+        ? "Required password resets are only for local sign-in; this Instance signs in with OIDC, where the IdP manages credentials."
+        : "Required password resets are only for local sign-in; this Instance has not chosen a sign-in mode yet.",
+    );
+  }
+  // COALESCE keeps the first flag time when a User is flagged again.
+  const flag =
+    "UPDATE user SET password_reset_required_at = COALESCE(password_reset_required_at, ?)";
+  if (target === "all-local") {
+    connection.sqlite
+      .query(`${flag} WHERE id IN (SELECT user_id FROM account WHERE provider_id = 'credential')`)
+      .run(now);
+    return;
+  }
+  for (const rawId of target) {
+    const userId = rawId.trim();
+    if (connection.sqlite.query(`${flag} WHERE id = ?`).run(now, userId).changes !== 1) {
+      throw new Error(`No User found with exact ID "${userId}".`);
+    }
+  }
+}
+
+/** A new password was set for the User, so restore-prep's required reset is done. */
+export function clearRequiredPasswordReset(connection: OpenStudyDatabase, userId: string): void {
+  connection.sqlite
+    .query("UPDATE user SET password_reset_required_at = NULL WHERE id = ?")
+    .run(userId);
+}
+
 /** Lifts the restore hold after the operator finished reconciliation; false if none was set. */
 export function completeRestoredInstance(connection: OpenStudyDatabase): boolean {
   return connection.sqlite.transaction(() => {
@@ -108,8 +162,17 @@ export function completeRestoredInstance(connection: OpenStudyDatabase): boolean
 function readAccessReconciliation(connection: OpenStudyDatabase): AccessReconciliation {
   const lock = readInstanceAuthLock(connection);
   const users = connection.sqlite
-    .query<{ id: string; email: string; role: string; disabled_at: number | null }, []>(
-      "SELECT id, email, role, disabled_at FROM user ORDER BY created_at ASC, id ASC",
+    .query<
+      {
+        id: string;
+        email: string;
+        role: string;
+        disabled_at: number | null;
+        password_reset_required_at: number | null;
+      },
+      []
+    >(
+      "SELECT id, email, role, disabled_at, password_reset_required_at FROM user ORDER BY created_at ASC, id ASC",
     )
     .all()
     .map(
@@ -118,6 +181,7 @@ function readAccessReconciliation(connection: OpenStudyDatabase): AccessReconcil
         email: row.email,
         role: row.role,
         disabledAt: row.disabled_at === null ? null : new Date(row.disabled_at),
+        passwordResetRequired: row.password_reset_required_at !== null,
       }),
     );
   return {
@@ -125,11 +189,12 @@ function readAccessReconciliation(connection: OpenStudyDatabase): AccessReconcil
     oidcIssuer: lock.oidcIssuer,
     admins: users.filter((user) => user.role === "admin"),
     disabledUsers: users.filter((user) => user.disabledAt !== null),
+    passwordResetsRequired: users.filter((user) => user.passwordResetRequired),
   };
 }
 
 function formatReconciliation(reconciliation: AccessReconciliation): string[] {
-  const { authMode, oidcIssuer, admins, disabledUsers } = reconciliation;
+  const { authMode, oidcIssuer, admins, disabledUsers, passwordResetsRequired } = reconciliation;
   const signInMode =
     authMode === "oidc" ? `oidc (issuer ${oidcIssuer})` : (authMode ?? "not yet chosen");
   return [
@@ -144,6 +209,12 @@ function formatReconciliation(reconciliation: AccessReconciliation): string[] {
       (user) =>
         `  user_id=${user.id} email=${user.email} role=${user.role} disabled_at=${user.disabledAt?.toISOString()}`,
     ),
+    ...(authMode === "local"
+      ? [
+          `Required password resets (${passwordResetsRequired.length}):`,
+          ...passwordResetsRequired.map((user) => `  user_id=${user.id} email=${user.email}`),
+        ]
+      : []),
     ...(authMode === "oidc"
       ? [
           "Check that your IdP still admits only the people who should reach this Instance; a restore cannot undo IdP-side changes.",

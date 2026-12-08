@@ -159,6 +159,8 @@ describe("restore-prep", () => {
     const capture = captureIo();
     await runAdminCli([], {}, capture.io);
     expect(capture.out.join("\n")).toMatch(/^ {2}restore-prep\b/m);
+    expect(capture.out.join("\n")).toMatch(/--require-password-reset <user-id>/);
+    expect(capture.out.join("\n")).toMatch(/--require-password-reset-all\b/);
   });
 
   test("a pre-restore checkpoint must reseed even after the restored Collection reaches the same revision", async () => {
@@ -396,6 +398,208 @@ describe("restore-prep", () => {
         "[openstudy:admin] Sign-in mode: oidc (issuer https://idp.example.test)",
       );
       expect(report).toMatch(/IdP still admits only/);
+    });
+  });
+
+  describe("required password resets", () => {
+    const LEARNER_PASSWORD = "learner-restored-password-001";
+
+    /** A live local Instance with the CLI-created admin and a second local User. */
+    async function startWithLearner(
+      extraEnv: Record<string, string> = {},
+      options?: Parameters<typeof createInstanceRuntime>[0],
+    ) {
+      const started = await startWithAdmin(extraEnv, options);
+      const invited = await started.runtime.createInvitation(started.adminId, {
+        email: "learner@example.com",
+      });
+      if (!invited.ok) throw new Error(invited.error);
+      const redeemed = await started.runtime.redeemInvitation({
+        token: invited.token,
+        name: "Learner",
+        password: LEARNER_PASSWORD,
+        headers: new Headers({ origin }),
+      });
+      expect(redeemed.status).toBe(201);
+      const { user: learner } = (await redeemed.json()) as { user: { id: string } };
+      started.runtime.close();
+      return { ...started, learnerId: learner.id };
+    }
+
+    test("restore-prep flags the chosen Users and lists them in the report", async () => {
+      const { dataDir, learnerId } = await startWithLearner();
+
+      const prep = await restorePrep(dataDir, "--require-password-reset", learnerId);
+      expect(prep.err).toEqual([]);
+      expect(prep.exitCode).toBe(0);
+      expect(prep.out.join("\n")).toContain(
+        [
+          "[openstudy:admin] Required password resets (1):",
+          `[openstudy:admin]   user_id=${learnerId} email=learner@example.com`,
+        ].join("\n"),
+      );
+    });
+
+    function attemptSignIn(
+      runtime: ReturnType<typeof createInstanceRuntime>,
+      email: string,
+      password: string,
+    ) {
+      return runtime.handleAuthRequest(
+        new Request(`${origin}/api/auth/sign-in/email`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin },
+          body: JSON.stringify({ email, password }),
+        }),
+      );
+    }
+
+    test("a flagged User's sign-in is refused as needing a reset; other Users sign in normally", async () => {
+      const { env, dataDir, learnerId } = await startWithLearner();
+      expect((await restorePrep(dataDir, "--require-password-reset", learnerId)).exitCode).toBe(0);
+      expect((await restorePrep(dataDir, "--complete")).exitCode).toBe(0);
+
+      const restored = createInstanceRuntime();
+      try {
+        restored.bootstrap(env);
+        const refused = await attemptSignIn(restored, "learner@example.com", LEARNER_PASSWORD);
+        expect(refused.status).toBe(403);
+        expect(refused.headers.getSetCookie().join(";")).not.toContain("session_token");
+        expect(await refused.json()).toMatchObject({
+          code: "PASSWORD_RESET_REQUIRED",
+          message: expect.stringMatching(/password reset is required/i),
+        });
+
+        // Without the right password the response is the same as for an unknown email, so the
+        // flag reveals nothing about which accounts exist.
+        const wrongPassword = await attemptSignIn(
+          restored,
+          "learner@example.com",
+          "not-it-0000001",
+        );
+        const unknownEmail = await attemptSignIn(restored, "nobody@example.com", "not-it-0000001");
+        expect(wrongPassword.status).toBe(unknownEmail.status);
+        expect(await wrongPassword.json()).toEqual(await unknownEmail.json());
+
+        await signIn(restored, ADMIN_EMAIL, ADMIN_PASSWORD);
+      } finally {
+        restored.close();
+      }
+    });
+
+    test("resetting the password with the admin CLI clears the flag", async () => {
+      const { env, dataDir, learnerId } = await startWithLearner();
+      expect((await restorePrep(dataDir, "--require-password-reset-all")).exitCode).toBe(0);
+      const reset = await runAdminCli(
+        ["reset-local-password", "--user-id", learnerId, "--password-stdin"],
+        { OPENSTUDY_DATA_DIR: dataDir },
+        { ...captureIo().io, readStdin: async () => "learner-new-password-0002\n" },
+      );
+      expect(reset).toBe(0);
+      const report = (await restorePrep(dataDir)).out.join("\n");
+      expect(report).toMatch(
+        /Required password resets \(1\):\n\[openstudy:admin\] {3}user_id=\S+ email=admin@example\.com\n/,
+      );
+      expect((await restorePrep(dataDir, "--complete")).exitCode).toBe(0);
+
+      const restored = createInstanceRuntime();
+      try {
+        restored.bootstrap(env);
+        await signIn(restored, "learner@example.com", "learner-new-password-0002");
+        // The admin, still flagged by --require-password-reset-all, stays refused.
+        expect((await attemptSignIn(restored, ADMIN_EMAIL, ADMIN_PASSWORD)).status).toBe(403);
+      } finally {
+        restored.close();
+      }
+    });
+
+    test("resetting the password through the reset email clears the flag", async () => {
+      const smtpEnv = {
+        OPENSTUDY_SMTP_HOST: "mail.example.com",
+        OPENSTUDY_SMTP_PORT: "587",
+        OPENSTUDY_SMTP_FROM: "noreply@example.com",
+      };
+      const sent: string[] = [];
+      const sendMail = async ({ text }: { text: string }) => {
+        sent.push(text);
+      };
+      const { env, dataDir, learnerId } = await startWithLearner(smtpEnv, { sendMail });
+      // Password reset is only offered to verified mailboxes.
+      withVolume(dataDir, (db) =>
+        db.sqlite.query("UPDATE user SET email_verified = 1 WHERE id = ?").run(learnerId),
+      );
+      expect((await restorePrep(dataDir, "--require-password-reset", learnerId)).exitCode).toBe(0);
+      expect((await restorePrep(dataDir, "--complete")).exitCode).toBe(0);
+
+      const restored = createInstanceRuntime({ sendMail });
+      try {
+        restored.bootstrap(env);
+        const requested = await restored.handleAuthRequest(
+          new Request(`${origin}/api/auth/request-password-reset`, {
+            method: "POST",
+            headers: { "content-type": "application/json", origin },
+            body: JSON.stringify({
+              email: "learner@example.com",
+              redirectTo: `${origin}/reset-password`,
+            }),
+          }),
+        );
+        expect(requested.status).toBe(200);
+        const resetToken = sent.at(-1)?.match(/reset-password\/([A-Za-z0-9_-]+)/)?.[1];
+        if (!resetToken) throw new Error("No reset link was sent");
+        const reset = await restored.handleAuthRequest(
+          new Request(`${origin}/api/auth/reset-password`, {
+            method: "POST",
+            headers: { "content-type": "application/json", origin },
+            body: JSON.stringify({ token: resetToken, newPassword: "learner-new-password-0003" }),
+          }),
+        );
+        expect(reset.status).toBe(200);
+        await signIn(restored, "learner@example.com", "learner-new-password-0003");
+      } finally {
+        restored.close();
+      }
+    });
+
+    test("is rejected in OIDC mode, and invalid requests change nothing", async () => {
+      const oidcVolume = tempDirs.create();
+      withVolume(oidcVolume, (db) =>
+        stampInstanceAuthLock(db, {
+          mode: "oidc",
+          issuer: "https://idp.example.test",
+          clientId: "openstudy",
+        }),
+      );
+      for (const flags of [
+        ["--require-password-reset", "someone"],
+        ["--require-password-reset-all"],
+      ]) {
+        const rejected = await restorePrep(oidcVolume, ...flags);
+        expect(rejected.exitCode).toBe(1);
+        expect(rejected.err.join("\n")).toMatch(/only for local sign-in.*OIDC/);
+      }
+
+      const { dataDir, learnerId } = await startWithLearner();
+      const invalid = [
+        ["--require-password-reset", learnerId, "--require-password-reset", "no-such-user"],
+        ["--require-password-reset", learnerId, "--require-password-reset-all"],
+        ["--complete", "--require-password-reset", learnerId],
+      ];
+      for (const flags of invalid) {
+        const rejected = await restorePrep(dataDir, ...flags);
+        expect(rejected.exitCode).toBe(1);
+        expect(rejected.out).toEqual([]);
+      }
+      expect((await restorePrep(dataDir, "--require-password-reset", "no-such-user")).err).toEqual([
+        '[openstudy:admin] Error: No User found with exact ID "no-such-user".',
+      ]);
+      // None of the rejected runs flagged anyone or set the hold.
+      expect((await restorePrep(dataDir, "--complete")).out).toEqual([
+        "[openstudy:admin] No restore hold is in place.",
+      ]);
+      expect((await restorePrep(dataDir)).out).toContain(
+        "[openstudy:admin] Required password resets (0):",
+      );
     });
   });
 
