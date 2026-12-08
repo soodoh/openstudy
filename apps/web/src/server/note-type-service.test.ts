@@ -8,6 +8,7 @@ import {
   migrateDatabase,
   type OpenStudyDatabase,
   openDatabase,
+  session,
   user,
 } from "@openstudy/db";
 import {
@@ -16,13 +17,14 @@ import {
   getUserCollectionOverview,
 } from "./collection-service";
 import { loadInstanceConfig } from "./config";
-import { uploadCollectionMediaAsset } from "./media-service";
+import { mediaSigning, uploadCollectionMediaAsset } from "./media-service";
 import {
   createCollectionNoteType,
   deleteCollectionNoteType,
   getUserNoteTypesOverview,
   updateCollectionNoteType,
 } from "./note-type-service";
+import type { MediaViewer } from "./runtime-registry";
 import { getStudySession } from "./study-service";
 import { createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 import { trashCollectionNote } from "./trash-service";
@@ -59,12 +61,25 @@ function setupDb() {
     })
     .run();
   const seed = ensureUserCollectionSeeded(database, "user-1");
-  return { config, database, seed };
+  const sessionId = crypto.randomUUID();
+  database.db
+    .insert(session)
+    .values({
+      id: sessionId,
+      token: crypto.randomUUID(),
+      userId: "user-1",
+      expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1_000),
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+  const viewer: MediaViewer = { userId: "user-1", sessionId };
+  return { config, database, seed, viewer };
 }
 
 describe("apps/web note-type-service", () => {
   test("creates, updates with orphan confirmation & deck override, deletes unreferenced built-ins without re-seeding, and blocks deleting referenced Note Types", async () => {
-    const { config, database, seed } = setupDb();
+    const { config, database, seed, viewer } = setupDb();
 
     // 1. Delete an unreferenced built-in Note Type -> must stay deleted on subsequent overview loads!
     const delBuiltIn = deleteCollectionNoteType(database, "user-1", {
@@ -167,10 +182,7 @@ describe("apps/web note-type-service", () => {
     expect(addTplRes.ok).toBe(true);
 
     // 6. Overview reflects activeNoteCount=1, activeCardCount=2, and sampleNotes
-    const overviewRes = getUserNoteTypesOverview(database, config, {
-      userId: "user-1",
-      sessionId: "test-session",
-    });
+    const overviewRes = getUserNoteTypesOverview(database, config, viewer);
     expect(overviewRes.ok).toBe(true);
     if (!overviewRes.ok) return;
     expect(overviewRes.data.usageByNoteTypeId[vocabNtId]?.activeNoteCount).toBe(1);
@@ -227,33 +239,23 @@ describe("apps/web note-type-service", () => {
   });
 
   test("signs static template Media Assets in both Note Types overview and Active Review", async () => {
-    const { config, database, seed } = setupDb();
+    const { config, database, seed, viewer } = setupDb();
 
-    const pngUpload = await uploadCollectionMediaAsset(
-      database,
-      config,
-      { userId: "user-1", sessionId: "test-session" },
-      {
-        originalFilename: "crest.png",
-        mimeType: "image/png",
-        bytes: createTestPngBytes(8, 8),
-        isStaticTemplateAsset: true,
-      },
-    );
+    const pngUpload = await uploadCollectionMediaAsset(database, config, viewer, {
+      originalFilename: "crest.png",
+      mimeType: "image/png",
+      bytes: createTestPngBytes(8, 8),
+      isStaticTemplateAsset: true,
+    });
     expect(pngUpload.ok).toBe(true);
     if (!pngUpload.ok) return;
 
-    const fontUpload = await uploadCollectionMediaAsset(
-      database,
-      config,
-      { userId: "user-1", sessionId: "test-session" },
-      {
-        originalFilename: "custom-card-font.ttf",
-        mimeType: "font/ttf",
-        bytes: createTestTrueTypeFontBytes("OpenStudyCustom"),
-        isStaticTemplateAsset: true,
-      },
-    );
+    const fontUpload = await uploadCollectionMediaAsset(database, config, viewer, {
+      originalFilename: "custom-card-font.ttf",
+      mimeType: "font/ttf",
+      bytes: createTestTrueTypeFontBytes("OpenStudyCustom"),
+      isStaticTemplateAsset: true,
+    });
     expect(fontUpload.ok).toBe(true);
     if (!fontUpload.ok) return;
 
@@ -268,10 +270,7 @@ describe("apps/web note-type-service", () => {
     expect(updateRes.ok).toBe(true);
 
     // Overview lists static template assets with signed capability URLs and MIME types
-    const overviewRes = getUserNoteTypesOverview(database, config, {
-      userId: "user-1",
-      sessionId: "test-session",
-    });
+    const overviewRes = getUserNoteTypesOverview(database, config, viewer);
     expect(overviewRes.ok).toBe(true);
     if (!overviewRes.ok) return;
     expect(overviewRes.data.staticMediaAssets.map((a) => a.id)).toContain(
@@ -298,11 +297,7 @@ describe("apps/web note-type-service", () => {
       database,
       "user-1",
       { deckId: seed.defaultDeckId },
-      {
-        origin: config.origin,
-        signingKey: config.secrets.getAppSigningKey(),
-        sessionId: "test-session",
-      },
+      mediaSigning(config, viewer),
     );
     expect(studyRes.ok).toBe(true);
     if (!studyRes.ok) return;
