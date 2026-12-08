@@ -1,14 +1,12 @@
 import {
-  activeCardDeckOverride,
-  findFallbackActiveDeckId,
   imageOcclusionNoteFieldError,
+  planConversionCardChanges,
   planNoteCards,
   planNoteTypeConversion,
   sanitizeNoteFields,
   validateNoteTypeConversionMapping,
 } from "@openstudy/card-runtime";
 import {
-  type AuthoredCardTransition,
   activeDeckSet,
   type Card,
   type CollectionSnapshot,
@@ -144,50 +142,12 @@ export function prepareOfflineNoteConversion(
     };
     return { status: "orphan_confirmation_required", impact } as const;
   }
-  const { activeIds, defaultDeckId } = activeDeckSet(snapshot.decks);
-  const cards = plan.newCards.map((spec) => ({
+  const changes = planConversionCardChanges(plan, before, activeDeckSet(snapshot.decks));
+  const cards = changes.create.map(({ generationKey, deckId }) => ({
     id: createOperationId(),
-    generationKey: spec.generationKey,
-    deckId:
-      activeCardDeckOverride(spec, activeIds) ??
-      findFallbackActiveDeckId(undefined, spec.siblingDeckIds, activeIds, defaultDeckId),
+    generationKey,
+    deckId,
   }));
-  const byId = new Map(before.map((card) => [card.id, card]));
-  const transitions: AuthoredCardTransition[] = [];
-  for (const { cardId, previousGenerationKey, nextGenerationKey } of plan.cardMigrations) {
-    const card = byId.get(cardId);
-    if (card && previousGenerationKey !== nextGenerationKey)
-      transitions.push({
-        id: cardId,
-        generationKey: nextGenerationKey,
-        deckId: card.deckId,
-        trashed: false,
-        trashReason: null,
-      });
-  }
-  for (const { cardId, nextGenerationKey } of plan.trashedCollisions) {
-    const card = byId.get(cardId);
-    if (card)
-      transitions.push({
-        id: cardId,
-        generationKey: nextGenerationKey,
-        deckId: card.deckId,
-        trashed: true,
-        trashReason: card.trashReason,
-      });
-  }
-  for (const {
-    impact: { cardId, deckId },
-    nextGenerationKey,
-  } of plan.orphanedCards) {
-    transitions.push({
-      id: cardId,
-      generationKey: nextGenerationKey,
-      deckId,
-      trashed: true,
-      trashReason: "orphan",
-    });
-  }
   const payload = {
     id: note.id,
     noteTypeId: target.id,
@@ -196,7 +156,7 @@ export function prepareOfflineNoteConversion(
     fields: plan.fields,
     tags: note.tags,
     cards,
-    transitions,
+    transitions: changes.transitions,
     dependsOn: [],
     intent: {
       kind: "convert",

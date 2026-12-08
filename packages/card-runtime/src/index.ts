@@ -58,7 +58,14 @@ export {
   rewriteMediaReferencesInHtml,
 } from "./media-references";
 export { doesStandardFrontGenerateCard, isFieldNonEmpty, parseTemplate } from "./mustache";
-export { type NoteCardPlan, type NoteCardPlanInput, planNoteCards } from "./note-card-plan";
+export {
+  type ConversionCardChanges,
+  type ConversionCardPlan,
+  type NoteCardPlan,
+  type NoteCardPlanInput,
+  planConversionCardChanges,
+  planNoteCards,
+} from "./note-card-plan";
 export {
   imageOcclusionNoteFieldError,
   type PlannedCardMigration,

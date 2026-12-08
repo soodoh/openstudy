@@ -12,7 +12,12 @@ import {
   type DomainCommand,
   type PendingNoteAuthoring,
 } from "@openstudy/domain";
-import { type OfflineAuthorInput, prepareOfflineNoteAuthoring } from "../offline/note-authoring";
+import {
+  type OfflineAuthorInput,
+  type OfflineConversionInput,
+  prepareOfflineNoteAuthoring,
+  prepareOfflineNoteConversion,
+} from "../offline/note-authoring";
 import { projectPendingReplica } from "../offline/sync-ledger";
 import { createCollectionDeck, createCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot } from "./collection-snapshot-service";
@@ -108,7 +113,9 @@ function noteRows(snapshot: CollectionSnapshot, noteId: string) {
 
 const parityCases: readonly {
   readonly name: string;
-  readonly arrange: (env: Env) => Promise<OfflineAuthorInput>;
+  readonly arrange: (
+    env: Env,
+  ) => Promise<OfflineAuthorInput | (OfflineConversionInput & { readonly convert: true })>;
   readonly check?: (rows: ReturnType<typeof noteRows>, env: Env) => void;
 }[] = [
   {
@@ -171,6 +178,37 @@ const parityCases: readonly {
         trashReason: null,
       }),
   },
+  {
+    name: "change the Note Type, orphaning a Card",
+    arrange: async ({ db, deckId, noteType }) => {
+      const reversed = noteType("basic_reversed");
+      const basic = noteType("basic");
+      const { noteId } = data(
+        await createCollectionNote(db, "learner", {
+          deckId,
+          noteTypeId: reversed.id,
+          fields: { Front: "Cell", Back: "Unit of life" },
+          tags: ["biology"],
+        }),
+      );
+      const [forward, backward] = [...reversed.cardTemplates].sort((a, b) => a.ordinal - b.ordinal);
+      const [primary] = basic.cardTemplates;
+      if (!forward || !backward || !primary) throw new Error("Missing Card Templates");
+      return {
+        convert: true,
+        noteId,
+        targetNoteTypeId: basic.id,
+        fieldMapping: { Front: "Front", Back: "Back" },
+        templateMapping: { [forward.id]: primary.id, [backward.id]: null },
+        confirmOrphanCards: true,
+      };
+    },
+    check: ({ cards }) =>
+      expect(cards.map(({ trashReason }) => trashReason ?? "active").sort()).toEqual([
+        "active",
+        "orphan",
+      ]),
+  },
 ];
 
 test.each(parityCases)(
@@ -180,7 +218,10 @@ test.each(parityCases)(
     const { db, snapshot } = env;
     const input = await arrange(env);
     const seeded = snapshot();
-    const prepared = prepareOfflineNoteAuthoring(seeded, input);
+    const prepared =
+      "convert" in input
+        ? prepareOfflineNoteConversion(seeded, input)
+        : prepareOfflineNoteAuthoring(seeded, input);
     if (prepared?.status !== "planned") throw new Error(`Not planned: ${prepared?.status}`);
     const { cursor } = seeded;
     if (!cursor.syncEpoch) throw new Error("No sync epoch");
@@ -194,9 +235,9 @@ test.each(parityCases)(
         type: "note.offline_author",
         payload: {
           ...prepared.payload,
-          cards: prepared.payload.cards.map((card) => {
-            if (!card.id) throw new Error("No Card ID");
-            return { ...card, id: card.id };
+          cards: prepared.payload.cards.map(({ id, generationKey, deckId }) => {
+            if (!id || !deckId) throw new Error("No Card ID or Home Deck");
+            return { id, generationKey, deckId };
           }),
         },
       },

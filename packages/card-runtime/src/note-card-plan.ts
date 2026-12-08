@@ -7,6 +7,12 @@ import type {
   OrphanedCardImpactEntry,
 } from "@openstudy/domain";
 import { activeCardDeckOverride, findFallbackActiveDeckId } from "./card-home-deck";
+import type {
+  PlannedCardMigration,
+  PlannedNewCardCreation,
+  PlannedOrphanedCard,
+  PlannedTrashedCardCollision,
+} from "./note-type-conversion";
 import { listCardsSync, resolveCardTemplateName } from "./runtime";
 import type { CardSpec } from "./types";
 
@@ -130,5 +136,87 @@ export function planNoteCards<T extends ExistingCard>(
     orphanConfirmation: orphan.length
       ? { kind: "orphan_cards_confirmation_required", affectedCount: orphan.length, affectedCards }
       : null,
+  };
+}
+
+/** The Card part of a `planNoteTypeConversion` result, for one Note or several. */
+export interface ConversionCardPlan {
+  readonly cardMigrations: readonly PlannedCardMigration[];
+  readonly trashedCollisions: readonly PlannedTrashedCardCollision[];
+  readonly orphanedCards: readonly PlannedOrphanedCard[];
+  readonly newCards: readonly PlannedNewCardCreation[];
+}
+
+export interface ConversionCardChanges {
+  /** One entry per planned new Card, in plan order. `deckId` is null only with no active Deck. */
+  readonly create: readonly {
+    readonly noteId: string;
+    readonly generationKey: string;
+    readonly deckId: string | null;
+  }[];
+  /** The V3 wire shape: re-keyed migrations, then trashed collisions, then orphans. */
+  readonly transitions: readonly AuthoredCardTransition[];
+}
+
+/**
+ * Note Type conversion's Card changes: each new Card's Home Deck (an active template Deck
+ * override, else an active Sibling's Deck, else the Collection's fallback Deck) and the Card
+ * transitions. `before` holds the converted Notes' existing Cards.
+ */
+export function planConversionCardChanges(
+  plan: ConversionCardPlan,
+  before: readonly ExistingCard[],
+  decks: ActiveDeckSet,
+): ConversionCardChanges {
+  const byId = new Map(before.map((card) => [card.id, card]));
+  const transitions: AuthoredCardTransition[] = [];
+  for (const { cardId, previousGenerationKey, nextGenerationKey } of plan.cardMigrations) {
+    const card = byId.get(cardId);
+    if (card && previousGenerationKey !== nextGenerationKey)
+      transitions.push({
+        id: cardId,
+        generationKey: nextGenerationKey,
+        deckId: card.deckId,
+        trashed: false,
+        trashReason: null,
+      });
+  }
+  for (const { cardId, nextGenerationKey } of plan.trashedCollisions) {
+    const card = byId.get(cardId);
+    if (card)
+      transitions.push({
+        id: cardId,
+        generationKey: nextGenerationKey,
+        deckId: card.deckId,
+        trashed: true,
+        trashReason: card.trashReason,
+      });
+  }
+  for (const {
+    impact: { cardId, deckId },
+    nextGenerationKey,
+  } of plan.orphanedCards) {
+    transitions.push({
+      id: cardId,
+      generationKey: nextGenerationKey,
+      deckId,
+      trashed: true,
+      trashReason: "orphan",
+    });
+  }
+  return {
+    create: plan.newCards.map((card) => ({
+      noteId: card.noteId,
+      generationKey: card.generationKey,
+      deckId:
+        activeCardDeckOverride(card, decks.activeIds) ??
+        findFallbackActiveDeckId(
+          undefined,
+          card.siblingDeckIds,
+          decks.activeIds,
+          decks.defaultDeckId,
+        ),
+    })),
+    transitions,
   };
 }

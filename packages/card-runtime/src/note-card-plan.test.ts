@@ -6,7 +6,7 @@ import {
   type NoteType,
   STANDARD_BUILTIN_NOTE_TYPES,
 } from "@openstudy/domain";
-import { planNoteCards } from "./index";
+import { planConversionCardChanges, planNoteCards } from "./index";
 
 function noteType(
   spec: (typeof STANDARD_BUILTIN_NOTE_TYPES)[number] | typeof CLOZE_BUILTIN_NOTE_TYPE,
@@ -178,5 +178,93 @@ describe("planNoteCards", () => {
     });
     expect(plan.create.map(({ deckId }) => deckId)).toEqual([null]);
     expect(plan.orphanConfirmation).toBeNull();
+  });
+});
+
+describe("planConversionCardChanges", () => {
+  test("re-keys migrations, keeps trashed collisions in Trash, orphans, and places new Cards", () => {
+    const before = [
+      card("moved", "old_tpl_0", "bio"),
+      card("same", "shared", "bio"),
+      card("collision", "new_tpl_1", "gone", "manual"),
+      card("orphan", "old_tpl_2", "bio"),
+    ];
+    const changes = planConversionCardChanges(
+      {
+        cardMigrations: [
+          {
+            cardId: "moved",
+            noteId: "n",
+            previousGenerationKey: "old_tpl_0",
+            nextGenerationKey: "new_tpl_0",
+          },
+          {
+            cardId: "same",
+            noteId: "n",
+            previousGenerationKey: "shared",
+            nextGenerationKey: "shared",
+          },
+        ],
+        trashedCollisions: [
+          { cardId: "collision", nextGenerationKey: "trashed:new_tpl_1:collision" },
+        ],
+        orphanedCards: [
+          {
+            impact: {
+              cardId: "orphan",
+              noteId: "n",
+              generationKey: "old_tpl_2",
+              templateName: "Card 3",
+              deckId: "bio",
+            },
+            nextGenerationKey: "old_tpl_2",
+          },
+        ],
+        newCards: [
+          {
+            noteId: "n",
+            generationKey: "new_tpl_1",
+            deckOverrideId: "override",
+            siblingDeckIds: ["gone", "bio"],
+          },
+          {
+            noteId: "n",
+            generationKey: "new_tpl_2",
+            deckOverrideId: "gone",
+            siblingDeckIds: ["gone", "bio"],
+          },
+          {
+            noteId: "n",
+            generationKey: "new_tpl_3",
+            deckOverrideId: null,
+            siblingDeckIds: ["gone"],
+          },
+        ],
+      },
+      before,
+      decks(["bio", "override", "default"], "default"),
+    );
+    expect(changes.transitions).toEqual([
+      { id: "moved", generationKey: "new_tpl_0", deckId: "bio", trashed: false, trashReason: null },
+      {
+        id: "collision",
+        generationKey: "trashed:new_tpl_1:collision",
+        deckId: "gone",
+        trashed: true,
+        trashReason: "manual",
+      },
+      {
+        id: "orphan",
+        generationKey: "old_tpl_2",
+        deckId: "bio",
+        trashed: true,
+        trashReason: "orphan",
+      },
+    ]);
+    expect(changes.create).toEqual([
+      { noteId: "n", generationKey: "new_tpl_1", deckId: "override" },
+      { noteId: "n", generationKey: "new_tpl_2", deckId: "bio" },
+      { noteId: "n", generationKey: "new_tpl_3", deckId: "default" },
+    ]);
   });
 });
