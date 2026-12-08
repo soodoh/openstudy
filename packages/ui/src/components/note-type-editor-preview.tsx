@@ -9,6 +9,7 @@ import {
   type CardTemplate,
   type NoteFieldDefinition,
   type NoteType,
+  resolveSortField,
   serializeImageOcclusionPayload,
 } from "@openstudy/domain";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -117,8 +118,7 @@ function summarizeSampleNote(
   fields: readonly NoteFieldDefinition[],
   savedFields: readonly NoteFieldDefinition[],
 ): string {
-  const sortField =
-    fields.find((f) => f.isSortField) ?? [...fields].sort((a, b) => a.ordinal - b.ordinal)[0];
+  const sortField = resolveSortField(fields);
   const savedNameById = new Map(savedFields.map((f) => [f.id, f.name]));
   const lookupName = sortField ? (savedNameById.get(sortField.id) ?? sortField.name) : "";
   const raw = (lookupName ? note.fields[lookupName] : Object.values(note.fields)[0]) ?? "";

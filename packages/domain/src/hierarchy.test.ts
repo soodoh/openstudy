@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  activeDeckSet,
   buildDeckTree,
   canonicalizeTagKey,
+  computeSortFieldNormalized,
+  deckSubtreeIds,
   formatDeckPath,
   getDeckAncestorIds,
   HIERARCHY_DELIMITER,
@@ -12,6 +15,7 @@ import {
   normalizeTagList,
   parseDeckPath,
   resolveDeckPath,
+  resolveSortField,
   splitHierarchyPath,
   wouldCreateDeckCycle,
 } from "./index";
@@ -107,5 +111,68 @@ describe("@openstudy/domain tag normalization & sort-field normalization", () =>
   test("normalizes HTML sort fields for advisory duplicate detection", () => {
     expect(normalizeSortField("  <div>Hello   <b>World</b>&nbsp;!</div> ")).toBe("hello world !");
     expect(normalizeSortField("Café &amp; Tea")).toBe("café & tea");
+  });
+});
+
+describe("Deck subtree, sort field, and active Deck set", () => {
+  const deck = (
+    id: string,
+    parentDeckId: string | null,
+    trashedAt: number | null = null,
+    isDefault = false,
+  ) => ({ id, parentDeckId, trashedAt, isDefault });
+
+  test("walks a Deck subtree root first, breadth first", () => {
+    const decks = [
+      deck("grandchild", "child-a"),
+      deck("child-a", "root"),
+      deck("child-b", "root"),
+      deck("other", null),
+    ];
+    expect(deckSubtreeIds(decks, "root")).toEqual(["root", "child-a", "child-b", "grandchild"]);
+  });
+
+  test("links only active Decks as children with activeOnly, without checking the root", () => {
+    const decks = [
+      deck("root", null, 5),
+      deck("trashed", "root", 5),
+      deck("below-trashed", "trashed"),
+      deck("active", "root"),
+    ];
+    expect(deckSubtreeIds(decks, "root", { activeOnly: true })).toEqual(["root", "active"]);
+    expect(deckSubtreeIds(decks, "root")).toEqual(["root", "trashed", "active", "below-trashed"]);
+  });
+
+  test("stops at a cycle in the data and keeps a missing root", () => {
+    expect(deckSubtreeIds([deck("a", "b"), deck("b", "a")], "a")).toEqual(["a", "b"]);
+    expect(deckSubtreeIds([deck("child", "gone")], "gone")).toEqual(["gone", "child"]);
+    expect(deckSubtreeIds([], "gone")).toEqual(["gone"]);
+  });
+
+  test("resolves the sort field by flag, else by lowest ordinal, in any order", () => {
+    const back = { name: "Back", ordinal: 1, isSortField: false };
+    const front = { name: "Front", ordinal: 0 };
+    const extra = { name: "Extra", ordinal: 2, isSortField: true };
+    expect(resolveSortField([back, front])).toBe(front);
+    expect(resolveSortField([back, front, extra])).toBe(extra);
+    expect(resolveSortField([])).toBeUndefined();
+    expect(computeSortFieldNormalized([back, front], { Front: "<b>Hello</b>", Back: "x" })).toBe(
+      "hello",
+    );
+    expect(computeSortFieldNormalized([back, front], { Back: "x" })).toBe("");
+    expect(computeSortFieldNormalized([], { Front: "x" })).toBe("");
+  });
+
+  test("falls back from a trashed Default Deck to the lowest active Deck id", () => {
+    expect(
+      activeDeckSet([deck("b", null), deck("default", null, null, true), deck("a", null)]),
+    ).toEqual({ activeIds: new Set(["b", "default", "a"]), defaultDeckId: "default" });
+    expect(
+      activeDeckSet([deck("c", null), deck("default", null, 5, true), deck("b", null)]),
+    ).toEqual({ activeIds: new Set(["c", "b"]), defaultDeckId: "b" });
+    expect(activeDeckSet([deck("a", null, 5)])).toEqual({
+      activeIds: new Set(),
+      defaultDeckId: null,
+    });
   });
 });

@@ -12,6 +12,7 @@ import {
   normalizeTag,
   normalizeTagList,
   type OrphanConfirmationImpact,
+  resolveSortField,
 } from "@openstudy/domain";
 import {
   type ComponentType,
@@ -377,10 +378,7 @@ export function NoteEditor({
     [selectedNoteType],
   );
 
-  const sortField = useMemo(
-    () => orderedFields.find((field) => field.isSortField) ?? orderedFields[0] ?? null,
-    [orderedFields],
-  );
+  const sortField = useMemo(() => resolveSortField(orderedFields) ?? null, [orderedFields]);
 
   const sortFieldValue = sortField ? (fieldValues[sortField.name] ?? "") : "";
 

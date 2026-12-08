@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { activeCardDeckOverride, cardRuntime, sanitizeNoteFields } from "@openstudy/card-runtime";
+import { planNoteCards, sanitizeNoteFields } from "@openstudy/card-runtime";
 import {
   executeCollectionCommand,
   findDuplicateNotesBySortField,
@@ -15,6 +15,7 @@ import {
   DOMAIN_COMMAND_SCHEMA_VERSION,
   normalizeTagList,
   parseImageOcclusionPayload,
+  resolveSortField,
 } from "@openstudy/domain";
 import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
 import { mapCommandFailure } from "./route-helpers";
@@ -331,7 +332,17 @@ export async function createCollectionNote(
   }
 
   // 2. Deterministically compute generated Cards via @openstudy/card-runtime
-  const cardSpecs = await cardRuntime.listCards(noteType, { fields: sanitizedFields });
+  const noteId = input.id?.trim() || randomUUID();
+  const cardPlan = planNoteCards({
+    noteId,
+    noteType,
+    fields: sanitizedFields,
+    existingCards: [],
+    noteActive: true,
+    decks: { activeIds: activeDeckIds, defaultDeckId: null },
+    preferredDeckId: input.deckId,
+  });
+  const cardSpecs = cardPlan.specs;
   if (cardSpecs.length === 0) {
     return {
       ok: false,
@@ -347,9 +358,7 @@ export async function createCollectionNote(
   }
 
   // 3. Compute advisory duplicate status BEFORE insert (non-blocking)
-  const sortFieldDef =
-    noteType.fields.find((field) => field.isSortField) ??
-    [...noteType.fields].sort((a, b) => a.ordinal - b.ordinal)[0];
+  const sortFieldDef = resolveSortField(noteType.fields);
   const sortFieldRaw = sortFieldDef ? (sanitizedFields[sortFieldDef.name] ?? "") : "";
   const duplicateWarning = findDuplicateNotesBySortField(
     database,
@@ -359,17 +368,14 @@ export async function createCollectionNote(
   );
 
   // 4. Resolve Home Deck per generated Card (respecting optional template deckOverrideId when active)
-  const generatedCards: GeneratedCardSummary[] = cardSpecs.map((spec) => {
-    const effectiveDeckId = activeCardDeckOverride(spec, activeDeckIds) ?? input.deckId;
-    return {
-      id: options.cardId?.(spec.generationKey) ?? randomUUID(),
-      generationKey: spec.generationKey,
-      templateName: spec.templateName,
-      deckId: effectiveDeckId,
-    };
-  });
+  const generatedCards: GeneratedCardSummary[] = cardPlan.create.map(({ spec, deckId }) => ({
+    id: options.cardId?.(spec.generationKey) ?? randomUUID(),
+    generationKey: spec.generationKey,
+    templateName: spec.templateName,
+    // The preferred Deck is active, so the plan always resolves one.
+    deckId: deckId ?? input.deckId,
+  }));
 
-  const noteId = input.id?.trim() || randomUUID();
   const operationId = input.operationId?.trim() || randomUUID();
   const normalizedTags = normalizeTagList(input.tags);
 

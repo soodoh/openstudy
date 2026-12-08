@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { activeCardDeckOverride } from "@openstudy/card-runtime";
+import { planConversionCardChanges } from "@openstudy/card-runtime";
 import { createInitialSchedulingState } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
 import type { BulkChangeNoteTypePlan } from "../bulk-previews";
@@ -9,7 +9,7 @@ import {
   CommandExecutionError,
   loadActiveDeckSet,
   nextNewCardPosition,
-  resolveFallbackActiveDeckId,
+  requireActiveHomeDeck,
   schedulingColumns,
 } from "./shared";
 
@@ -105,18 +105,10 @@ export function applyPlannedNoteTypeConversion(
 
   // 5. Create newly generated Cards for unmapped target templates/ordinals
   if (plan.newCards.length > 0) {
-    const { activeIds: activeDeckIds, defaultDeckId: collectionDefaultDeckId } =
-      loadActiveDeckSet(ctx);
+    const { create } = planConversionCardChanges(plan, [], loadActiveDeckSet(ctx));
     let nextPosition = nextNewCardPosition(ctx);
-    for (const item of plan.newCards) {
-      const resolvedDeckId =
-        activeCardDeckOverride(item, activeDeckIds) ??
-        resolveFallbackActiveDeckId(
-          undefined,
-          item.siblingDeckIds,
-          activeDeckIds,
-          collectionDefaultDeckId,
-        );
+    for (const item of create) {
+      const resolvedDeckId = requireActiveHomeDeck(item.deckId);
       const newCardId = createCardId(item.generationKey);
       const scheduling = createInitialSchedulingState(nextPosition);
       nextPosition += 1;

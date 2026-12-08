@@ -2,6 +2,7 @@ import { and, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import { recordPurgedAnkiCardGenerationKeys } from "../anki-import/card-observations";
 import { detachCardHistory } from "../detach-card-history";
 import { cards, cardTemplates, decks, notes } from "../schema";
+import { runTrashChange } from "../trash-rows";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
@@ -244,114 +245,13 @@ function purgeTrashedEntities(ctx: CommandExecutionContext, targets: PurgeTarget
 export const trashCommandHandlers: CommandHandlerMap<
   "card.trash" | "card.restore" | "trash.purge_items" | "trash.empty"
 > = {
-  "card.trash"({ connection, collectionId, now, recordReplicaChanges }, payload) {
-    const { id } = payload;
-    const target = connection.db
-      .select({ id: cards.id, trashedAt: cards.trashedAt })
-      .from(cards)
-      .where(and(eq(cards.collectionId, collectionId), eq(cards.id, id)))
-      .get();
-    if (!target) {
-      throw new CommandExecutionError("ENTITY_NOT_FOUND", `Card "${id}" not found.`);
-    }
-
-    if (target.trashedAt === null) {
-      connection.db
-        .update(cards)
-        .set({ trashedAt: now, trashReason: "manual", updatedAt: now })
-        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, id)))
-        .run();
-    }
-    recordReplicaChanges({ cardIds: target.trashedAt === null ? [id] : [] });
-
+  "card.trash"(ctx, { id }) {
+    runTrashChange(ctx, { kind: "trash_card", id });
     return [id];
   },
 
-  "card.restore"({ connection, collectionId, now, recordReplicaChanges }, payload) {
-    const { id, targetDeckId } = payload;
-    const target = connection.db
-      .select({
-        id: cards.id,
-        noteId: cards.noteId,
-        deckId: cards.deckId,
-        trashedAt: cards.trashedAt,
-        trashReason: cards.trashReason,
-      })
-      .from(cards)
-      .where(and(eq(cards.collectionId, collectionId), eq(cards.id, id)))
-      .get();
-    if (!target) {
-      throw new CommandExecutionError("ENTITY_NOT_FOUND", `Card "${id}" not found.`);
-    }
-
-    if (target.trashReason === "orphan") {
-      throw new CommandExecutionError(
-        "INVARIANT_VIOLATION",
-        "Orphaned Cards cannot be directly restored; edit the parent Note to restore the generating trigger.",
-      );
-    }
-
-    const originalDeck = connection.db
-      .select({ id: decks.id, trashedAt: decks.trashedAt })
-      .from(decks)
-      .where(and(eq(decks.collectionId, collectionId), eq(decks.id, target.deckId)))
-      .get();
-
-    let nextDeckId = target.deckId;
-    if (!originalDeck || originalDeck.trashedAt !== null) {
-      if (!targetDeckId) {
-        throw new CommandExecutionError(
-          "INVARIANT_VIOLATION",
-          "Original Home Deck is still in Trash. Provide an active targetDeckId or restore the Deck first.",
-        );
-      }
-      const fallbackDeck = connection.db
-        .select({ id: decks.id, trashedAt: decks.trashedAt })
-        .from(decks)
-        .where(and(eq(decks.collectionId, collectionId), eq(decks.id, targetDeckId)))
-        .get();
-      if (!fallbackDeck || fallbackDeck.trashedAt !== null) {
-        throw new CommandExecutionError(
-          "ENTITY_NOT_FOUND",
-          `Active target Home Deck "${targetDeckId}" not found in Collection.`,
-        );
-      }
-      nextDeckId = fallbackDeck.id;
-    } else if (targetDeckId !== undefined) {
-      const explicitDeck = connection.db
-        .select({ id: decks.id, trashedAt: decks.trashedAt })
-        .from(decks)
-        .where(and(eq(decks.collectionId, collectionId), eq(decks.id, targetDeckId)))
-        .get();
-      if (!explicitDeck || explicitDeck.trashedAt !== null) {
-        throw new CommandExecutionError(
-          "ENTITY_NOT_FOUND",
-          `Active target Home Deck "${targetDeckId}" not found in Collection.`,
-        );
-      }
-    }
-
-    connection.db
-      .update(cards)
-      .set({ trashedAt: null, trashReason: null, deckId: nextDeckId, updatedAt: now })
-      .where(and(eq(cards.collectionId, collectionId), eq(cards.id, id)))
-      .run();
-
-    // Ensure parent Note is active when a Card is restored
-    const restoredNote = connection.db
-      .update(notes)
-      .set({ trashedAt: null, updatedAt: now })
-      .where(
-        and(
-          eq(notes.collectionId, collectionId),
-          eq(notes.id, target.noteId),
-          isNotNull(notes.trashedAt),
-        ),
-      )
-      .returning({ id: notes.id })
-      .get();
-    recordReplicaChanges({ cardIds: [id], noteIds: restoredNote ? [restoredNote.id] : [] });
-
+  "card.restore"(ctx, { id, targetDeckId }) {
+    runTrashChange(ctx, { kind: "restore_card", id, targetDeckId: targetDeckId ?? null });
     return [id];
   },
 

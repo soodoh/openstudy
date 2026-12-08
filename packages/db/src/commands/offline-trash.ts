@@ -1,7 +1,6 @@
-import type { DomainCommand, OfflineTrashChange } from "@openstudy/domain";
-import { and, eq } from "drizzle-orm";
+import { type DomainCommand, type OfflineTrashChange, trashChangeTarget } from "@openstudy/domain";
 import { type ReplicaHistoryChange, readReplicaHistory } from "../collection-sync";
-import { cards, decks, notes } from "../schema";
+import { sqliteTrashRows } from "../trash-rows";
 import { deckCommandHandlers } from "./decks";
 import { noteCommands } from "./notes";
 import {
@@ -61,43 +60,6 @@ function touchedIds(change: ReplicaHistoryChange, entity: TrashEntity): readonly
   }
 }
 
-function loadTarget(
-  { connection, collectionId }: CommandExecutionContext,
-  entity: TrashEntity,
-  id: string,
-): { readonly trashedAt: number | null; readonly orphan: boolean } | undefined {
-  switch (entity) {
-    case "note": {
-      const note = connection.db
-        .select({ trashedAt: notes.trashedAt })
-        .from(notes)
-        .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
-        .get();
-      return note && { trashedAt: note.trashedAt, orphan: false };
-    }
-    case "card": {
-      const card = connection.db
-        .select({ trashedAt: cards.trashedAt, trashReason: cards.trashReason })
-        .from(cards)
-        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, id)))
-        .get();
-      return card && { trashedAt: card.trashedAt, orphan: card.trashReason === "orphan" };
-    }
-    case "deck": {
-      const deck = connection.db
-        .select({ trashedAt: decks.trashedAt })
-        .from(decks)
-        .where(and(eq(decks.collectionId, collectionId), eq(decks.id, id)))
-        .get();
-      return deck && { trashedAt: deck.trashedAt, orphan: false };
-    }
-    default: {
-      const exhaustive: never = entity;
-      return exhaustive;
-    }
-  }
-}
-
 /** Run the online command so its invariants and replica changes apply unchanged. */
 function applyOnline(ctx: CommandExecutionContext, change: OfflineTrashChange): string[] {
   switch (change.kind) {
@@ -140,9 +102,9 @@ export const offlineTrashHandlers: CommandHandlerMap<"trash.offline_change"> = {
     requireVerifiedDependencies(ctx, dependsOn);
     const { entity, trash } = changeTarget[change.kind];
     const label = entityLabel[entity];
-    const target = loadTarget(ctx, entity, change.id);
+    const target = trashChangeTarget(sqliteTrashRows(ctx), change);
     // A purge is final: never recreate the entity from the device's copy.
-    if (!target) conflict(`This ${label} was permanently deleted on the Instance.`);
+    if (target === "missing") conflict(`This ${label} was permanently deleted on the Instance.`);
     const prerequisites = new Set(dependsOn);
     if (
       history.changes.some(
@@ -160,7 +122,7 @@ export const offlineTrashHandlers: CommandHandlerMap<"trash.offline_change"> = {
           : `This ${label} changed on the Instance before it could be restored.`,
       );
     }
-    if (trash ? target.trashedAt !== null : target.trashedAt === null || target.orphan) {
+    if (target !== "ready") {
       conflict(
         trash
           ? `This ${label} is already in Trash on the Instance.`
