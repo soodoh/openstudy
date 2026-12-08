@@ -1,9 +1,4 @@
-import {
-  activeCardDeckOverride,
-  listCardsSync,
-  reconcileNoteCards,
-  sanitizeNoteFields,
-} from "@openstudy/card-runtime";
+import { planNoteCards, sanitizeNoteFields } from "@openstudy/card-runtime";
 import {
   type AuthoredCard,
   type AuthoredCardTransition,
@@ -264,18 +259,21 @@ export function applyOfflineNoteAuthoring(
     assertCardImpact(ctx, payload, before);
     return ids;
   }
-  const { activeIds } = loadActiveDeckSet(ctx);
-  if (!activeIds.has(intent.deckId)) generationConflict();
-  const specs = listCardsSync(type, { fields: sanitizeNoteFields(type, fields) });
-  const needed = reconcileNoteCards(specs, before).create;
+  const decks = loadActiveDeckSet(ctx);
+  if (!decks.activeIds.has(intent.deckId)) generationConflict();
+  const needed = planNoteCards({
+    noteId: id,
+    noteType: type,
+    fields: sanitizeNoteFields(type, fields),
+    existingCards: before,
+    noteActive: true,
+    decks,
+    preferredDeckId: intent.deckId,
+  }).create;
   const byKey = new Map(created.map((card) => [card.generationKey, card]));
   if (
     needed.length !== created.length ||
-    needed.some(
-      (spec) =>
-        byKey.get(spec.generationKey)?.deckId !==
-        (activeCardDeckOverride(spec, activeIds) ?? intent.deckId),
-    )
+    needed.some(({ spec, deckId }) => byKey.get(spec.generationKey)?.deckId !== deckId)
   )
     generationConflict();
 

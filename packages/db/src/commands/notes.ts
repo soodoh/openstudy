@@ -1,10 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
-  activeCardDeckOverride,
-  describeOrphanedCards,
   imageOcclusionNoteFieldError,
   listCardsSync,
-  reconcileNoteCards,
+  planNoteCards,
   resolveCardTemplateName,
   sanitizeNoteFields,
 } from "@openstudy/card-runtime";
@@ -40,6 +38,7 @@ import {
   type CommandHandlerMap,
   loadActiveDeckSet,
   nextNewCardPosition,
+  requireActiveHomeDeck,
   requireUnusedCardIds,
   requireVerifiedDependencies,
   resolveFallbackActiveDeckId,
@@ -401,7 +400,6 @@ const noteCommandHandlers: CommandHandlerMap<
           noteType.kind === "cloze" ||
           noteType.kind === "image_occlusion")
       ) {
-        const expectedSpecs = listCardsSync(noteType, { fields: sanitizedFields });
         const existingCards = connection.db
           .select({
             id: cards.id,
@@ -413,36 +411,33 @@ const noteCommandHandlers: CommandHandlerMap<
           .from(cards)
           .where(and(eq(cards.collectionId, collectionId), eq(cards.noteId, id)))
           .all();
-
-        const plan = reconcileNoteCards(expectedSpecs, existingCards);
+        const activeDecks = loadActiveDeckSet(ctx);
+        const plan = planNoteCards({
+          noteId: id,
+          noteType,
+          fields: sanitizedFields,
+          existingCards,
+          noteActive: existing.trashedAt === null,
+          decks: activeDecks,
+          preferredDeckId: defaultDeckId,
+        });
+        // An import that only adds Cards neither orphans nor restores.
         const toOrphan = fields === undefined ? [] : plan.orphan;
 
         if (toOrphan.length > 0 && confirmOrphanCards !== true) {
-          const affectedCards = describeOrphanedCards(id, noteType, toOrphan);
           throw new CommandExecutionError(
             "ORPHAN_CONFIRMATION_REQUIRED",
             `Saving this Note will move ${toOrphan.length} Orphaned ${toOrphan.length === 1 ? "Card" : "Cards"} to Trash. Confirm to proceed.`,
-            {
-              kind: "orphan_cards_confirmation_required",
-              affectedCards,
-              affectedCount: affectedCards.length,
-            },
+            plan.orphanConfirmation ?? undefined,
           );
         }
 
-        const { activeIds: activeDeckIds, defaultDeckId: collectionDefaultDeckId } =
-          loadActiveDeckSet(ctx);
-
-        if (defaultDeckId !== undefined && !activeDeckIds.has(defaultDeckId)) {
+        if (defaultDeckId !== undefined && !activeDecks.activeIds.has(defaultDeckId)) {
           throw new CommandExecutionError(
             "ENTITY_NOT_FOUND",
             `Active Home Deck "${defaultDeckId}" not found in Collection.`,
           );
         }
-
-        const siblingDeckIds = existingCards
-          .filter((card) => card.trashedAt === null)
-          .map((card) => card.deckId);
 
         // Apply Note field updates first
         connection.db
@@ -466,21 +461,13 @@ const noteCommandHandlers: CommandHandlerMap<
         //    (preserving FSRS Scheduling State completely intact; only when Note itself is active)
         if (existing.trashedAt === null) {
           const toReactivate = fields === undefined ? [] : plan.restore;
-          for (const card of toReactivate) {
-            const nextDeckId = activeDeckIds.has(card.deckId)
-              ? card.deckId
-              : resolveFallbackActiveDeckId(
-                  defaultDeckId,
-                  siblingDeckIds,
-                  activeDeckIds,
-                  collectionDefaultDeckId,
-                );
+          for (const { card, deckId } of toReactivate) {
             connection.db
               .update(cards)
               .set({
                 trashedAt: null,
                 trashReason: null,
-                deckId: nextDeckId,
+                deckId: requireActiveHomeDeck(deckId),
                 updatedAt: now,
               })
               .where(and(eq(cards.collectionId, collectionId), eq(cards.id, card.id)))
@@ -494,21 +481,21 @@ const noteCommandHandlers: CommandHandlerMap<
             callerCreateByKey.set(item.generationKey, item);
           }
 
-          const toCreateSpecs = plan.create.filter(
-            (spec) => !ctx.importNoteCardsOnly || callerCreateByKey.has(spec.generationKey),
+          const toCreate = plan.create.filter(
+            ({ spec }) => !ctx.importNoteCardsOnly || callerCreateByKey.has(spec.generationKey),
           );
 
-          if (toCreateSpecs.length > 0) {
+          if (toCreate.length > 0) {
             requireUnusedCardIds(
               connection,
-              toCreateSpecs.flatMap((spec) => callerCreateByKey.get(spec.generationKey)?.id ?? []),
+              toCreate.flatMap(({ spec }) => callerCreateByKey.get(spec.generationKey)?.id ?? []),
             );
             let nextPosition = nextNewCardPosition(ctx);
-            for (const spec of toCreateSpecs) {
+            for (const { spec, deckId } of toCreate) {
               const callerSpec = callerCreateByKey.get(spec.generationKey);
               let resolvedDeckId: string;
               if (callerSpec) {
-                if (!activeDeckIds.has(callerSpec.deckId)) {
+                if (!activeDecks.activeIds.has(callerSpec.deckId)) {
                   throw new CommandExecutionError(
                     "ENTITY_NOT_FOUND",
                     `Active Home Deck "${callerSpec.deckId}" not found in Collection.`,
@@ -516,14 +503,7 @@ const noteCommandHandlers: CommandHandlerMap<
                 }
                 resolvedDeckId = callerSpec.deckId;
               } else {
-                resolvedDeckId =
-                  activeCardDeckOverride(spec, activeDeckIds) ??
-                  resolveFallbackActiveDeckId(
-                    defaultDeckId,
-                    siblingDeckIds,
-                    activeDeckIds,
-                    collectionDefaultDeckId,
-                  );
+                resolvedDeckId = requireActiveHomeDeck(deckId);
               }
 
               const newCardId = callerSpec?.id ?? randomUUID();

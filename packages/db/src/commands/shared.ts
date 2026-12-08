@@ -206,13 +206,14 @@ export function resolveFallbackActiveDeckId(
   activeDeckIds: ReadonlySet<string>,
   defaultDeckId: string | null,
 ): string {
-  const id = findFallbackActiveDeckId(
-    preferredDeckId,
-    siblingDeckIds,
-    activeDeckIds,
-    defaultDeckId,
+  return requireActiveHomeDeck(
+    findFallbackActiveDeckId(preferredDeckId, siblingDeckIds, activeDeckIds, defaultDeckId),
   );
-  if (id) return id;
+}
+
+/** A planned Home Deck, or the command's error when the Collection has no active Deck. */
+export function requireActiveHomeDeck(deckId: string | null): string {
+  if (deckId) return deckId;
   throw new CommandExecutionError(
     "INVARIANT_VIOLATION",
     "No active Home Deck is available in this Collection.",

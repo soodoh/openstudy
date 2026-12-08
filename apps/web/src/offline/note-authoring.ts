@@ -1,11 +1,9 @@
 import {
   activeCardDeckOverride,
-  describeOrphanedCards,
   findFallbackActiveDeckId,
   imageOcclusionNoteFieldError,
-  listCardsSync,
+  planNoteCards,
   planNoteTypeConversion,
-  reconcileNoteCards,
   sanitizeNoteFields,
   validateNoteTypeConversionMapping,
 } from "@openstudy/card-runtime";
@@ -35,10 +33,9 @@ export function prepareOfflineNoteAuthoring(
   input: OfflineAuthorInput,
 ) {
   const type = snapshot.noteTypes.find(({ id }) => id === input.noteTypeId);
-  const activeIds = new Set(
-    snapshot.decks.filter((deck) => deck.trashedAt === null).map(({ id }) => id),
-  );
-  if (!type || !isOfflineAuthorableNoteType(type.kind) || !activeIds.has(input.deckId)) return null;
+  const decks = activeDeckSet(snapshot.decks);
+  if (!type || !isOfflineAuthorableNoteType(type.kind) || !decks.activeIds.has(input.deckId))
+    return null;
   const noteId = input.noteId ?? createOperationId();
   if (!noteId) return null;
   if (
@@ -51,39 +48,25 @@ export function prepareOfflineNoteAuthoring(
   const fields = sanitizeNoteFields(type, input.fields);
   const fieldError = imageOcclusionNoteFieldError(type, fields);
   if (fieldError) return { status: "invalid", message: fieldError } as const;
-  const specs = listCardsSync(type, { fields });
-  if (!input.noteId && !specs.length) return null;
   const before = snapshot.cards.filter((card) => card.noteId === noteId);
-  const plan = reconcileNoteCards(specs, before);
-  if (plan.orphan.length && !input.confirmOrphanCards) {
-    const impact: OrphanConfirmationImpact = {
-      kind: "orphan_cards_confirmation_required",
-      affectedCount: plan.orphan.length,
-      affectedCards: describeOrphanedCards(noteId, type, plan.orphan),
-    };
-    return { status: "orphan_confirmation_required", impact } as const;
+  const plan = planNoteCards({
+    noteId,
+    noteType: type,
+    fields,
+    existingCards: before,
+    noteActive: true,
+    decks,
+    preferredDeckId: input.deckId,
+  });
+  if (!input.noteId && !plan.specs.length) return null;
+  if (plan.orphanConfirmation && !input.confirmOrphanCards) {
+    return { status: "orphan_confirmation_required", impact: plan.orphanConfirmation } as const;
   }
-  const cards = plan.create.map((spec) => ({
+  const cards = plan.create.map(({ spec, deckId }) => ({
     id: createOperationId(),
     generationKey: spec.generationKey,
-    deckId: activeCardDeckOverride(spec, activeIds) ?? input.deckId,
+    deckId: deckId ?? input.deckId,
   }));
-  const transitions: AuthoredCardTransition[] = [
-    ...plan.orphan.map(({ id, generationKey, deckId }) => ({
-      id,
-      generationKey,
-      deckId,
-      trashed: true,
-      trashReason: "orphan" as const,
-    })),
-    ...plan.restore.map(({ id, generationKey, deckId }) => ({
-      id,
-      generationKey,
-      deckId: activeIds.has(deckId) ? deckId : input.deckId,
-      trashed: false,
-      trashReason: null,
-    })),
-  ];
   const payload = {
     id: noteId,
     noteTypeId: type.id,
@@ -92,7 +75,7 @@ export function prepareOfflineNoteAuthoring(
     fields,
     tags: normalizeTagList(input.tags),
     cards,
-    transitions,
+    transitions: plan.transitions,
     dependsOn: [],
     intent: { kind: input.noteId ? "update" : "create", deckId: input.deckId },
   } satisfies Omit<OfflineNoteAuthoring, "cards"> & {

@@ -58,7 +58,7 @@ export {
   rewriteMediaReferencesInHtml,
 } from "./media-references";
 export { doesStandardFrontGenerateCard, isFieldNonEmpty, parseTemplate } from "./mustache";
-export { describeOrphanedCards, reconcileNoteCards } from "./note-card-reconciliation";
+export { type NoteCardPlan, type NoteCardPlanInput, planNoteCards } from "./note-card-plan";
 export {
   imageOcclusionNoteFieldError,
   type PlannedCardMigration,
