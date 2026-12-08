@@ -464,7 +464,22 @@ Startup then checks the schema and refuses to start if it does not match the ima
 
 Never start the previous image on a volume the new release has migrated. OpenStudy refuses with `Database schema_version (N) is newer than this OpenStudy build supports (M). Refusing to start; restore a pre-upgrade backup or run a newer OpenStudy image.` (or the same message about `PRAGMA user_version`).
 
-To roll back, stop the Instance, set `OPENSTUDY_IMAGE` back to the previous pinned image, and [restore](#restore) the pre-upgrade backup into an empty volume. A rollback is a restore: run `restore-prep`, reconcile access, verify the [post-restore checklist](#after-a-restore), and expect work done on the new release to be lost.
+To roll back, stop the Instance, set `OPENSTUDY_IMAGE` back to the previous pinned image, and [restore](#restore) the pre-upgrade backup into an empty volume. A rollback is a restore: run `restore-prep`, reconcile access, verify the [post-restore checklist](#after-a-restore), and expect work done on the new release to be lost. Rolling back to 0.1.0 is different; see below.
+
+#### Rolling back to 0.1.0
+
+0.1.0 has no `restore-prep`. Restore the pre-upgrade backup into an empty volume with `OPENSTUDY_IMAGE` set to the pinned 0.1.0 image (the version and digest the backup's `.txt` file records), skip steps 3 to 5 of [Restore](#restore), and start it with `docker compose up -d` while traffic is still [restricted](#restricting-traffic-during-verification). Without restore prep, nothing restored is invalidated and nothing is held out of traffic:
+
+- Browser sessions, PATs, invitations, and password-reset links from the backup stay valid, including any that were revoked on the new release.
+- Everything done on the new release is lost: study and edits, and access changes such as new Users, disabled Users, demoted Instance Admins, changed passwords, and new PATs.
+- Sync history is not marked as restored, so a browser that synced with the new release can miss changes or have a change applied twice.
+
+The clean rollback is one made before reopening traffic, while only you have used the new release: the backup then matches what Users last saw. If Users worked on the new release, before reopening traffic:
+
+- [Rotate](#rotate) `better_auth_secret` and `app_signing_key` together, so every browser is signed out and must sign in again. Rotation does not revoke PATs.
+- In local mode, reset the password of each User whose password changed on the new release: `docker compose run --rm --no-deps openstudy bun run admin reset-local-password --user-id <exact-user-id>`.
+- Disable Users and demote Instance Admins again from the Admin page, and ask Users to delete, on the API Tokens page, any PAT they had revoked.
+- Verify the [every restore and upgrade](#every-restore-and-upgrade) checklist. The [post-restore checklist](#after-a-restore) does not apply: 0.1.0 accepts old PATs and invitation and reset links.
 
 ## Verification checklists
 
