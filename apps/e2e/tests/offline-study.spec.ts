@@ -582,21 +582,11 @@ test("holds a Leech rating that used an unaccepted full Note edit", async ({
   const snapshot = async () => (await api.get(`${origin}/api/collection/snapshot`)).json();
   const initial = await snapshot();
   const preset = initial.deckPresets.find(({ isDefault }: { isDefault: boolean }) => isDefault);
-  const run = async (command: object) => {
-    const { cursor } = await snapshot();
-    const result = await postOfflineRequest(api, origin, "/api/collection/commands", {
-      schemaVersion: 1,
-      operationId: crypto.randomUUID(),
-      collectionId: cursor.collectionId,
-      baseRevision: cursor.revision,
-      command,
-    });
-    expect(result.ok()).toBe(true);
-  };
-  await run({
-    type: "deck_preset.update",
-    payload: { id: preset.id, config: { ...preset.config, leechThreshold: 1 } },
+  const presetUpdate = await api.patch(`${origin}/api/collection/deck-presets/${preset.id}`, {
+    headers: { origin },
+    data: { config: { ...preset.config, leechThreshold: 1 } },
   });
+  expect(presetUpdate.ok()).toBe(true);
   expect(
     (
       await postOfflineRequest(api, origin, "/api/study/rate", {
@@ -607,10 +597,14 @@ test("holds a Leech rating that used an unaccepted full Note edit", async ({
       })
     ).status(),
   ).toBe(201);
-  await run({
-    type: "card.set_due_date",
-    payload: { cardIds: [cardId], minOffsetDays: 0, maxOffsetDays: 0, updateInterval: false },
+  const dueToday = await postOfflineRequest(api, origin, "/api/collection/browser/bulk", {
+    action: "set_due_date",
+    cardIds: [cardId],
+    minOffsetDays: 0,
+    maxOffsetDays: 0,
+    updateInterval: false,
   });
+  expect(dueToday.ok()).toBe(true);
   const page = await context.newPage();
   await page.goto(`${origin}/app/sync`);
   await downloadOfflineCollection(page);

@@ -191,56 +191,48 @@ test.describe("Cloze Note Type seeding, authoring, preview & Active Review E2E (
 
     // 5. Create a custom type:cloze: Note Type and study typed Cloze grading end-to-end
     const createTypedNtRes = await context.request.post(
-      `${server.origin}/api/collection/commands`,
+      `${server.origin}/api/collection/note-types`,
       {
         headers: { origin: server.origin },
         data: {
-          schemaVersion: 1,
-          operationId: "e2e-create-typed-cloze-nt",
-          collectionId: overviewJson.overview.collection.id,
-          command: {
-            type: "note_type.create",
-            payload: {
-              id: "nt-e2e-typed-cloze",
-              name: "Cloze (type in)",
-              kind: "cloze",
-              builtInKind: null,
-              css: ".card { font-size: 18px; } .cloze { font-weight: 700; color: #2563eb; }",
-              fields: [
-                {
-                  id: "f-e2e-tc-text",
-                  name: "Text",
-                  kind: "cloze_text",
-                  ordinal: 0,
-                  sticky: false,
-                  rtl: false,
-                  isSortField: true,
-                },
-                {
-                  id: "f-e2e-tc-extra",
-                  name: "Back Extra",
-                  kind: "rich_text",
-                  ordinal: 1,
-                  sticky: false,
-                  rtl: false,
-                },
-              ],
-              cardTemplates: [
-                {
-                  id: "tpl-e2e-tc",
-                  name: "Typed Cloze",
-                  ordinal: 0,
-                  frontTemplate: "{{cloze:Text}}\n{{type:ci:nc:cloze:Text}}",
-                  backTemplate: "{{cloze:Text}}<br>\n{{type:ci:nc:cloze:Text}}<br>\n{{Back Extra}}",
-                  deckOverrideId: null,
-                },
-              ],
+          id: "nt-e2e-typed-cloze",
+          name: "Cloze (type in)",
+          kind: "cloze",
+          css: ".card { font-size: 18px; } .cloze { font-weight: 700; color: #2563eb; }",
+          fields: [
+            {
+              id: "f-e2e-tc-text",
+              name: "Text",
+              kind: "cloze_text",
+              ordinal: 0,
+              sticky: false,
+              rtl: false,
+              isSortField: true,
             },
-          },
+            {
+              id: "f-e2e-tc-extra",
+              name: "Back Extra",
+              kind: "rich_text",
+              ordinal: 1,
+              sticky: false,
+              rtl: false,
+            },
+          ],
+          cardTemplates: [
+            {
+              id: "tpl-e2e-tc",
+              name: "Typed Cloze",
+              ordinal: 0,
+              frontTemplate: "{{cloze:Text}}\n{{type:ci:nc:cloze:Text}}",
+              backTemplate: "{{cloze:Text}}<br>\n{{type:ci:nc:cloze:Text}}<br>\n{{Back Extra}}",
+              deckOverrideId: null,
+            },
+          ],
+          operationId: "e2e-create-typed-cloze-nt",
         },
       },
     );
-    expect(createTypedNtRes.status()).toBe(200);
+    expect(createTypedNtRes.status()).toBe(201);
 
     // Return to Decks, reload so overview picks up the new Note Type, and author a typed Cloze Note
     await page.goto(`${server.origin}/app`);
