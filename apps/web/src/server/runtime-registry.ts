@@ -121,6 +121,8 @@ export type * from "./runtime-types/stats";
 export type * from "./runtime-types/study";
 
 export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
+  /** False while starting, after a failed start, or once a restore hold reached the Instance. */
+  isAdmittingTraffic(): boolean;
   getAuthMetadata(): AuthPublicMetadata;
   isTrustedRequestOrigin(headers: Headers): boolean;
   handleAuthRequest(request: Request): Promise<Response>;
@@ -428,6 +430,7 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   checkReadiness: () => ({ ready: false }),
   getAuthMetadata: () => ({ mode: "local", passwordResetEnabled: false }),
   isTrustedRequestOrigin: () => false,
+  isAdmittingTraffic: () => false,
   handleAuthRequest: async () => notReadyResponse(),
   handlePublicApiRequest: async () => publicApiNotReadyResponse(),
   getActiveSession: async () => null,

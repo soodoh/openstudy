@@ -4,17 +4,27 @@ import { ensureUserCollectionSeeded, migrateDatabase, openDatabase, user } from 
 import type { CollectionCursor } from "@openstudy/domain";
 import { runAdminCli } from "./admin-cli";
 import { stampInstanceAuthLock } from "./auth-lock";
+import { startInstanceCleanupScheduler } from "./cleanup-scheduler";
 import { createCollectionNote, updateCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot } from "./collection-snapshot-service";
 import { getUserCollectionChanges } from "./collection-sync-service";
 import type { AuthConfig } from "./config";
+import { handleSessionApiRequest, requireAuthenticatedApiRequest } from "./route-helpers";
 import { createInstanceRuntime } from "./runtime";
+import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "./runtime-registry";
 import { createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 
 const origin = "https://study.example.com";
 const tempDirs = createTempDirTracker("openstudy-restore-prep-test-");
 
+const GLOBAL_RUNTIME_KEY = Symbol.for("openstudy.instanceRuntime");
+const previousGlobalRuntime = (globalThis as Record<symbol, InstanceRuntimeHandle | undefined>)[
+  GLOBAL_RUNTIME_KEY
+];
+
 afterEach(() => {
+  (globalThis as Record<symbol, InstanceRuntimeHandle | undefined>)[GLOBAL_RUNTIME_KEY] =
+    previousGlobalRuntime;
   tempDirs.cleanup();
 });
 
@@ -310,6 +320,53 @@ describe("restore-prep", () => {
     } finally {
       logged.mockRestore();
       runtime.close();
+    }
+  });
+
+  test("a held Instance answers browser API and session requests as not ready, so offline sync retries later", async () => {
+    const logged = spyOn(console, "error").mockImplementation(() => undefined);
+    const { dataDir, runtime, cookie } = await startWithAdmin();
+    registerGlobalInstanceRuntime(runtime);
+    try {
+      const syncRequest = () =>
+        new Request(`${origin}/api/collection/sync`, {
+          method: "POST",
+          headers: { cookie, origin, "content-type": "application/json" },
+        });
+      const sessionRequest = () => new Request(`${origin}/api/session`, { headers: { cookie } });
+      expect((await requireAuthenticatedApiRequest(syncRequest(), { verifyOrigin: true })).ok).toBe(
+        true,
+      );
+      expect((await handleSessionApiRequest(sessionRequest())).status).toBe(200);
+
+      expect((await restorePrep(dataDir)).exitCode).toBe(0);
+
+      // Offline sync keeps a Pending Change queued on 503 but gives up on 403, and treats a 401
+      // from /api/session as a signed-out User.
+      const gate = await requireAuthenticatedApiRequest(syncRequest(), { verifyOrigin: true });
+      expect(gate.ok ? 200 : gate.response.status).toBe(503);
+      expect((await handleSessionApiRequest(sessionRequest())).status).toBe(503);
+    } finally {
+      logged.mockRestore();
+      runtime.close();
+    }
+  });
+
+  test("the cleanup scheduler stops instead of running on a held volume", async () => {
+    const env = createValidLocalEnv(tempDirs.create());
+    const dataDir = env.OPENSTUDY_DATA_DIR ?? "";
+    withVolume(dataDir, () => undefined);
+    const database = openDatabase({ dataDir });
+    const scheduler = startInstanceCleanupScheduler(database, { tickIntervalMs: 60 * 60 * 1_000 });
+    try {
+      expect(scheduler.runTick()).not.toBeNull();
+      expect((await restorePrep(dataDir)).exitCode).toBe(0);
+      expect(scheduler.runTick()).toBeNull();
+      expect((await restorePrep(dataDir, "--complete")).exitCode).toBe(0);
+      expect(scheduler.runTick()).toBeNull();
+    } finally {
+      scheduler.stop();
+      database.close();
     }
   });
 
