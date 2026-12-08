@@ -1,6 +1,6 @@
 # Coding Standards
 
-Judgement-call review rules for OpenStudy. Read during `/code-review`; mechanical checks (imports, licenses, Nitro bundle isolation, scheduler determinism, `setResponseStatus` loader narrowing, unambiguous `GLOSSARY.md` _Avoid_ compounds, `<= 1,000`-line UI component ceiling, Pending Change version dispatch outside the offline kind table, formatting) live in `biome.json` and `tooling/config/src/workspace-boundaries.ts`.
+Judgement-call review rules for OpenStudy. Read during `/code-review`; mechanical checks (imports, licenses, Nitro bundle isolation, scheduler determinism, `setResponseStatus` loader narrowing, unambiguous `GLOSSARY.md` _Avoid_ compounds, `<= 1,000`-line UI component ceiling, Pending Change version dispatch outside the offline kind table, IndexedDB outside the replica store adapter, formatting) live in `biome.json` and `tooling/config/src/workspace-boundaries.ts`.
 
 ## Command-seam invariant ownership
 
@@ -41,6 +41,7 @@ Before adding a helper in a route, service, or DB query module, check and reuse 
 - Loader HTTP `>= 400` status narrowing: `apps/web/src/lib/http-error.ts` (`getHttpErrorStatus`)
 - Client operation IDs & Note Editor API helpers: `apps/web/src/lib/operation-id.ts` (`createOperationId`), `apps/web/src/lib/note-editor-client.ts`
 - DB row hydration, JSON parsing & command helpers: `packages/db/src/row-mappers.ts`, `packages/db/src/commands/shared.ts` (`nextNewCardPosition`, `loadActiveDeckSet`, `resolveFallbackActiveDeckId`, `collectDeckSubtreeIds`)
+- Saving a Pending Change on the device: `enqueuePendingChanges(expected, plan…(…))` (`apps/web/src/offline/browser-pending-queue.ts`, planners in `pending-plans.ts`). Never write the sync ledger, build a ledger entry, or start a sync after a save in UI code; map the queue's `stale` / `invalid` / `unavailable` results to messages. A new User intent adds a planner to `pending-plans.ts`; a new Pending Change version adds its `build…` envelope builder to its module under `pending-kinds/`. IndexedDB is reached only through `apps/web/src/offline/replica-store.ts` (`ReplicaDatabase`, `ReplicaStore.putLedger` as the only ledger write); unit tests use `memory-replica.ts` with `createReplicaAccess` / `createPendingQueue`.
 - Offline checkpoints, dependencies & concurrent writers: `packages/db/src/replica-history.ts` (`openOfflineBase`, `openChangesSince`, `requireVerifiedDependencies`, `noteEdit`). Offline handlers ask OfflineBase who wrote a row, field or Tag since the checkpoint; never iterate receipts, list device-authored command types or read `noteEdits` yourself. Record Note edits only through the `noteEdit` constructors.
 - Deck tree, sort-field, and fallback-Deck rules shared by the Instance and the offline overlay: `@openstudy/domain` (`deckSubtreeIds`, `resolveSortField`, `computeSortFieldNormalized`, `activeDeckSet`)
 - Shared structured search engine & Collection search query: `@openstudy/domain` (`parseSearchQuery`, `evaluateSearchQuery`, `serializeFilterChips`) and `packages/db/src/browser-queries.ts` (`evaluateCollectionSearchCardIds`)
