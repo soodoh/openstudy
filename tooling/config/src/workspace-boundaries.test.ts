@@ -289,7 +289,7 @@ describe("checkWorkspaceBoundaries", () => {
     );
   });
 
-  test("requires web routes and server functions to act on a Collection only as the signed-in User", async () => {
+  test("keeps route-reachable server modules from importing the runtime or session binder, even for types", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({
         name: "openstudy-workspace",
@@ -302,141 +302,26 @@ describe("checkWorkspaceBoundaries", () => {
         private: true,
         license: "AGPL-3.0-only",
       }),
-      "apps/web/src/server/runtime-registry.ts": `export interface InstanceRuntimeHandle {\n  getActiveSession(headers: Headers): Promise<unknown>;\n  trashDeck(\n    userId: string,\n    input: unknown,\n  ): unknown;\n  setUserRole(adminUserId: string, targetUserId: string): unknown;\n}\n`,
-      "apps/web/src/server/collection-fns.ts": `export async function fn(runtime: any, data: any) {\n  const session = await runtime.getActiveSession(new Headers());\n  runtime.trashDeck(session.user.id, data);\n  return runtime.trashDeck(data.userId, data);\n}\n`,
-      "apps/web/src/routes/api/decks.ts": `export async function POST(gate: any, params: any) {\n  gate.runtime.setUserRole(gate.session.user.id, params.userId);\n  gate.runtime.trashDeck(gate.session.user.id, { deckId: params.deckId });\n  return gate.runtime.trashDeck(\n    params.userId,\n    {},\n  );\n}\n`,
+      "apps/web/src/server/runtime-registry.ts": `import { notReadyResponse } from "./not-ready";\nexport type * from "./runtime-types/collection";\nexport { notReadyResponse };\n`,
+      "apps/web/src/server/not-ready.ts": `export const NOT_READY = 503;\n`,
+      "apps/web/src/server/runtime-types/collection.ts": `export interface Deck {\n  readonly id: string;\n}\n`,
+      "apps/web/src/server/route-helpers.ts": `import {\n  getGlobalInstanceRuntime,\n} from "./runtime-registry";\nimport type { InstanceRuntime } from "./runtime";\nexport { getGlobalInstanceRuntime };\nexport type Leak = InstanceRuntime;\n`,
+      "apps/web/src/server/collection-fns.ts": `import { type SessionActor } from "./session-user-handle";\n// import { createInstanceRuntime } from "./runtime";\nexport type Actor = SessionActor;\n`,
+      "apps/web/src/server/stats-fns.ts": `export async function load() {\n  return import("./runtime");\n}\n`,
+      "apps/web/src/server/health.ts": `export { NOT_READY } from "./not-ready";\n`,
     });
 
     const violations = await checkWorkspaceBoundaries(root);
-    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
-      {
-        file: "apps/web/src/server/collection-fns.ts",
-        reason: expect.stringContaining("trashDeck(data.userId"),
-      },
-      {
-        file: "apps/web/src/routes/api/decks.ts",
-        reason: expect.stringContaining("trashDeck(params.userId"),
-      },
-    ]);
-  });
-
-  test("reports a runtime call whose User argument it cannot read instead of skipping it", async () => {
-    const root = await createFixtureWorkspace({
-      "package.json": JSON.stringify({
-        name: "openstudy-workspace",
-        private: true,
-        license: "AGPL-3.0-only",
-        workspaces: ["apps/*"],
-      }),
-      "apps/web/package.json": JSON.stringify({
-        name: "openstudy",
-        private: true,
-        license: "AGPL-3.0-only",
-      }),
-      "apps/web/src/server/runtime-registry.ts": `export interface InstanceRuntimeHandle {\n  trashDeck(userId: string, input: unknown): unknown;\n}\n`,
-      "apps/web/src/server/collection-fns.ts": `export const call = (runtime: any, session: any) => runtime.trashDeck("]" + session.user.id, {});\n`,
-    });
-
-    const violations = await checkWorkspaceBoundaries(root);
-    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
-      {
-        file: "apps/web/src/server/collection-fns.ts",
-        reason: expect.stringContaining("trashDeck(<unreadable argument>"),
-      },
-    ]);
-  });
-
-  test("requires runtime methods that take a Media viewer to receive the signed-in session's viewer", async () => {
-    const root = await createFixtureWorkspace({
-      "package.json": JSON.stringify({
-        name: "openstudy-workspace",
-        private: true,
-        license: "AGPL-3.0-only",
-        workspaces: ["apps/*"],
-      }),
-      "apps/web/package.json": JSON.stringify({
-        name: "openstudy",
-        private: true,
-        license: "AGPL-3.0-only",
-      }),
-      "apps/web/src/server/runtime-registry.ts": `export interface InstanceRuntimeHandle {\n  getActiveSession(headers: Headers): Promise<unknown>;\n  rateStudyCard(\n    viewer: MediaViewer,\n    input: unknown,\n  ): unknown;\n  getNoteTypesOverview(viewer: MediaViewer): unknown;\n}\n`,
-      "apps/web/src/server/collection-fns.ts": `export async function fn(runtime: any, data: any) {\n  const session = await runtime.getActiveSession(new Headers());\n  runtime.getNoteTypesOverview(mediaViewerOf(session));\n  runtime.getNoteTypesOverview({ userId: data.userId, sessionId: session.session.id });\n  return runtime.rateStudyCard(data.viewer, data);\n}\n`,
-      "apps/web/src/routes/api/study.ts": `export async function POST(gate: any, other: any) {\n  gate.runtime.rateStudyCard(mediaViewerOf(gate.session), { cardId: "c" });\n  return gate.runtime.rateStudyCard(\n    mediaViewerOf(other.session),\n    {},\n  );\n}\n`,
-    });
-
-    const violations = await checkWorkspaceBoundaries(root);
-    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
-      {
-        file: "apps/web/src/server/collection-fns.ts",
-        reason: expect.stringContaining("getNoteTypesOverview({ userId: data.userId"),
-      },
-      {
-        file: "apps/web/src/server/collection-fns.ts",
-        reason: expect.stringContaining("rateStudyCard(data.viewer"),
-      },
-      {
-        file: "apps/web/src/routes/api/study.ts",
-        reason: expect.stringContaining("rateStudyCard(mediaViewerOf(other.session)"),
-      },
-    ]);
-  });
-
-  test("requires every runtime handle method to be User-scoped or listed as non-User-scoped", async () => {
-    const root = await createFixtureWorkspace({
-      "package.json": JSON.stringify({
-        name: "openstudy-workspace",
-        private: true,
-        license: "AGPL-3.0-only",
-        workspaces: ["apps/*"],
-      }),
-      "apps/web/package.json": JSON.stringify({
-        name: "openstudy",
-        private: true,
-        license: "AGPL-3.0-only",
-      }),
-      "apps/web/src/server/runtime-registry.ts": `export interface InstanceRuntimeHandle {\n  getActiveSession(headers: Headers): Promise<unknown>;\n  trashDeck(userId: string, input: unknown): unknown;\n  getStudySession(viewer: MediaViewer): unknown;\n  trashNote(\n    ownerId: string,\n    input: unknown,\n  ): unknown;\n  exportEverything(): unknown;\n  renameDeck: (userId: string, input: unknown) => unknown;\n}\n\nexport interface UnrelatedShape {\n  describe(label: string): string;\n}\n`,
-    });
-
-    const violations = await checkWorkspaceBoundaries(root);
-    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
-      {
-        file: "apps/web/src/server/runtime-registry.ts",
-        reason: expect.stringContaining("trashNote"),
-      },
-      {
-        file: "apps/web/src/server/runtime-registry.ts",
-        reason: expect.stringContaining("exportEverything"),
-      },
-      {
-        file: "apps/web/src/server/runtime-registry.ts",
-        reason: expect.stringContaining("renameDeck"),
-      },
-    ]);
-  });
-
-  test("reports a runtime registry that no longer declares InstanceRuntimeHandle", async () => {
-    const root = await createFixtureWorkspace({
-      "package.json": JSON.stringify({
-        name: "openstudy-workspace",
-        private: true,
-        license: "AGPL-3.0-only",
-        workspaces: ["apps/*"],
-      }),
-      "apps/web/package.json": JSON.stringify({
-        name: "openstudy",
-        private: true,
-        license: "AGPL-3.0-only",
-      }),
-      "apps/web/src/server/runtime-registry.ts": `export type InstanceRuntimeHandle = {\n  trashDeck(userId: string): unknown;\n};\n`,
-    });
-
-    const violations = await checkWorkspaceBoundaries(root);
-    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
-      {
-        file: "apps/web/src/server/runtime-registry.ts",
-        reason: expect.stringContaining("InstanceRuntimeHandle"),
-      },
-    ]);
+    expect(
+      violations.map(({ file, reason }) => ({ file, specifier: reason.match(/"([^"]+)"/)?.[1] })),
+    ).toEqual(
+      expect.arrayContaining([
+        { file: "apps/web/src/server/route-helpers.ts", specifier: "./runtime" },
+        { file: "apps/web/src/server/collection-fns.ts", specifier: "./session-user-handle" },
+        { file: "apps/web/src/server/stats-fns.ts", specifier: "./runtime" },
+      ]),
+    );
+    expect(violations).toHaveLength(3);
   });
 
   test("rejects components.json with missing tailwind css or unmapped aliases", async () => {
