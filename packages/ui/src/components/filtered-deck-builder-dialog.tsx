@@ -345,7 +345,7 @@ export function FilteredDeckBuilderDialog({
           <div
             role="alert"
             data-testid={`filtered-deck-filter-${idx}-diagnostics`}
-            className="space-y-1 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            className="space-y-1 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-text"
           >
             {diagnostics.map((diag) => (
               <div
@@ -638,7 +638,7 @@ export function FilteredDeckBuilderDialog({
           {submitError ? (
             <div
               role="alert"
-              className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-text"
             >
               {submitError}
             </div>

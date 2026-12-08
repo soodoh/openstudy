@@ -11,13 +11,14 @@ import {
 import { DOMAIN_COMMAND_SCHEMA_VERSION } from "@openstudy/domain";
 import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
 import type { InstanceConfig } from "./config";
-import { signOwnedMediaAssets } from "./media-service";
+import { mediaSigning, signOwnedMediaAssets } from "./media-service";
 import { mapCommandFailure } from "./route-helpers";
 import type {
   CollectionMutationResult,
   CollectionQueryResult,
   CreateNoteTypeRequest,
   DeleteNoteTypeRequest,
+  MediaViewer,
   NoteTypesOverviewData,
   UpdateNoteTypeRequest,
 } from "./runtime-registry";
@@ -25,10 +26,10 @@ import type {
 export function getUserNoteTypesOverview(
   database: OpenStudyDatabase,
   config: InstanceConfig,
-  userId: string,
+  viewer: MediaViewer,
   now?: number,
 ): CollectionQueryResult<NoteTypesOverviewData> {
-  const resolved = resolveUserCollectionId(database, userId);
+  const resolved = resolveUserCollectionId(database, viewer.userId);
   if (!resolved.ok) {
     return resolved;
   }
@@ -59,11 +60,8 @@ export function getUserNoteTypesOverview(
   const ids = [...assetIdsToSign];
   const signed = signOwnedMediaAssets(
     database,
-    {
-      origin: config.origin,
-      signingKey: config.secrets.getAppSigningKey(),
-    },
-    userId,
+    mediaSigning(config, viewer),
+    viewer.userId,
     resolved.collectionId,
     ids,
     now,

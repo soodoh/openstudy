@@ -14,7 +14,7 @@ const PNG_BYTES = new Uint8Array([
 ]);
 
 async function uploadMedia(harness: PublicApiHarness, userId: string, id: string): Promise<void> {
-  const result = await harness.runtime.uploadMediaAsset(userId, {
+  const result = await harness.runtime.uploadMediaAsset(harness.seedSession(userId), {
     id,
     originalFilename: "diagram.png",
     mimeType: "image/png",
@@ -24,7 +24,7 @@ async function uploadMedia(harness: PublicApiHarness, userId: string, id: string
 }
 
 function basicNoteType(harness: PublicApiHarness, userId: string) {
-  const overview = harness.runtime.getNoteTypesOverview(userId);
+  const overview = harness.runtime.getNoteTypesOverview(harness.seedSession(userId));
   if (!overview.ok) throw new Error(overview.error);
   const noteType = overview.data.noteTypes.find((candidate) => candidate.builtInKind === "basic");
   const deckId = overview.data.activeDecks[0]?.id;

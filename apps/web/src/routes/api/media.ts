@@ -5,6 +5,7 @@ import {
   readMediaUploadForm,
   requireAuthenticatedApiRequest,
 } from "../../server/route-helpers";
+import { mediaViewerOf } from "../../server/runtime-registry";
 
 function parseBooleanField(raw: FormDataEntryValue | null): boolean {
   if (typeof raw !== "string") {
@@ -52,7 +53,7 @@ export const Route = createFileRoute("/api/media")({
         const idEntry = formData.get("id");
         const operationIdEntry = formData.get("operationId");
 
-        const result = await gate.runtime.uploadMediaAsset(gate.session.user.id, {
+        const result = await gate.runtime.uploadMediaAsset(mediaViewerOf(gate.session), {
           id: typeof idEntry === "string" && idEntry.trim().length > 0 ? idEntry : undefined,
           originalFilename,
           mimeType,

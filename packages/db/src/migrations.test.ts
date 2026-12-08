@@ -64,6 +64,13 @@ function createMigrationsCopyWithExtra(suffix: string, sqlBody: string): string 
   return migrationsDir;
 }
 
+/** Inserts through raw SQL: the current `user` model has columns a legacy schema lacks. */
+function insertLegacyUser(conn: ReturnType<typeof openDatabase>): void {
+  conn.sqlite.run(
+    "INSERT INTO user (id, name, email, created_at, updated_at) VALUES ('legacy-user', 'Legacy User', 'legacy@example.test', 1000, 1000)",
+  );
+}
+
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
@@ -136,16 +143,7 @@ describe("@openstudy/db migrations & schema compatibility", () => {
         "INSERT INTO instance_metadata(id, schema_version, created_at, updated_at) VALUES (1, 8, 1000, 1000)",
       );
       conn.sqlite.exec("PRAGMA user_version = 8");
-      conn.db
-        .insert(user)
-        .values({
-          id: "legacy-user",
-          name: "Legacy User",
-          email: "legacy@example.test",
-          createdAt: new Date(1000),
-          updatedAt: new Date(1000),
-        })
-        .run();
+      insertLegacyUser(conn);
       ensureUserCollectionSeeded(conn, "legacy-user", { now: 1000 });
       const prior = getCollectionByUserId(conn, "legacy-user");
       if (!prior) throw new Error("Expected legacy Collection");
@@ -198,16 +196,7 @@ describe("@openstudy/db migrations & schema compatibility", () => {
         "INSERT INTO instance_metadata (id, schema_version, created_at, updated_at) VALUES (1, 11, 1000, 1000)",
       );
       conn.sqlite.exec("PRAGMA user_version = 11");
-      conn.db
-        .insert(user)
-        .values({
-          id: "legacy-user",
-          name: "Legacy User",
-          email: "legacy@example.test",
-          createdAt: new Date(1000),
-          updatedAt: new Date(1000),
-        })
-        .run();
+      insertLegacyUser(conn);
       const { collectionId, defaultDeckId, clozeNoteTypeId } = ensureUserCollectionSeeded(
         conn,
         "legacy-user",

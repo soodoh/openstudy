@@ -21,7 +21,7 @@ async function uploadMedia(
   userId: string,
   input: { id: string; originalFilename?: string; mimeType?: string; bytes?: Uint8Array },
 ): Promise<void> {
-  const result = await harness.runtime.uploadMediaAsset(userId, {
+  const result = await harness.runtime.uploadMediaAsset(harness.seedSession(userId), {
     id: input.id,
     originalFilename: input.originalFilename ?? "diagram.png",
     mimeType: input.mimeType ?? "image/png",

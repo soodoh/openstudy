@@ -17,6 +17,7 @@ import {
   OPENSTUDY_CARD_THEME_TOKENS,
   validateExternalHref,
 } from "../lib/card-sandbox";
+import { useFrameFocused } from "../lib/frame-focus";
 import { loadMathJaxBundleBlob } from "../lib/mathjax";
 import type { ResolvedTheme } from "../lib/theme";
 import { cn } from "../lib/utils";
@@ -214,6 +215,15 @@ function readHostTheme(explicitTheme?: ResolvedTheme): {
   return { resolvedTheme, themeTokens: tokens };
 }
 
+/**
+ * A click inside the Card frame activates every ancestor document, so the host can tell a
+ * User's click from a message a Card script sent on its own. Browsers without the User
+ * Activation API fall back to their popup blocker.
+ */
+function hasTransientUserActivation(): boolean {
+  return navigator.userActivation?.isActive ?? true;
+}
+
 function clampHeight(height: number, minHeight: number, maxHeight?: number): number {
   const withMin = Math.max(minHeight, height);
   return maxHeight !== undefined ? Math.min(maxHeight, withMin) : withMin;
@@ -283,6 +293,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
     ref,
   ) {
     const iframeRef = useRef<HTMLIFrameElement | null>(null);
+    const frameFocused = useFrameFocused(iframeRef);
     const portRef = useRef<MessagePort | null>(null);
     const [portReady, setPortReady] = useState(false);
     const [contentHeight, setContentHeight] = useState<number>(minHeight);
@@ -441,6 +452,9 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         } else if (msg.type === "typeSubmit") {
           callbacks.onTypeSubmit?.(msg.value);
         } else if (msg.type === "openLink") {
+          // A Card script can post on its own port, so the host opens a link only while the
+          // User's click is still active; otherwise any template could open a tracking URL.
+          if (!hasTransientUserActivation()) return;
           const validated = validateExternalHref(msg.href);
           if (validated) {
             if (callbacks.onExternalLink) {
@@ -763,8 +777,9 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         tabIndex={-1}
       >
         <iframe
-          className="block w-full border-0 bg-transparent transition-none"
+          className="block w-full border-0 bg-transparent transition-none data-[frame-focused=true]:outline-2 data-[frame-focused=true]:-outline-offset-2 data-[frame-focused=true]:outline-ring"
           data-content-height={contentHeight}
+          data-frame-focused={frameFocused}
           data-side={side}
           onLoad={() => {
             if (nonce && !portRef.current) {

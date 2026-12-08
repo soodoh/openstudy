@@ -19,10 +19,10 @@ function formatSignInError(code: string | undefined): string | null {
   }
   switch (code) {
     case "account_not_linked":
-      return "This email address is already associated with another OpenStudy User. Contact your Instance administrator.";
+      return "This email address is already associated with another OpenStudy User. Contact your Instance Admin.";
     case "USER_DISABLED":
     case "user_disabled":
-      return "Your User access has been disabled by an Instance administrator.";
+      return "Your User access has been disabled by an Instance Admin.";
     case "state_mismatch":
     case "state_not_found":
       return "Your sign-in session expired or could not be verified. Please try again.";
@@ -90,7 +90,7 @@ function SignInPage() {
           code?: string;
         } | null;
         if (body?.code === "USER_DISABLED") {
-          setFormError("Your User access has been disabled by an Instance administrator.");
+          setFormError("Your User access has been disabled by an Instance Admin.");
         } else {
           setFormError(body?.message || "Invalid email or password.");
         }
@@ -168,7 +168,7 @@ function SignInPage() {
       {displayedError ? (
         <div
           role="alert"
-          className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+          className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive-text"
         >
           {displayedError}
         </div>

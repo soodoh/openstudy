@@ -30,7 +30,7 @@ describe("card-sandbox protocol & security helpers", () => {
     const withOrigin = buildCardSandboxCsp({
       allowedMediaOrigin: "https://study.example.org/ignored",
     });
-    expect(withOrigin).toContain("img-src blob: data: https://study.example.org;");
+    expect(withOrigin).toContain("img-src blob: data: https://study.example.org/api/media/;");
     expect(withOrigin).toContain("connect-src 'none'");
 
     // Rejects unsafe media origin strings

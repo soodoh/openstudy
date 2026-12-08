@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { readLastActiveStudyTargetFromCookieHeader } from "../../../lib/last-active-study";
 import { jsonNoStore, requireAuthenticatedApiRequest } from "../../../server/route-helpers";
+import { mediaViewerOf } from "../../../server/runtime-registry";
 
 export const Route = createFileRoute("/api/study/session")({
   server: {
@@ -29,7 +30,7 @@ export const Route = createFileRoute("/api/study/session")({
                   gate.session.user.id,
                 );
 
-        const result = await gate.runtime.getStudySession(gate.session.user.id, {
+        const result = await gate.runtime.getStudySession(mediaViewerOf(gate.session), {
           deckId: deckIdParam && deckIdParam.length > 0 ? deckIdParam : undefined,
           filteredDeckId:
             filteredDeckIdParam && filteredDeckIdParam.length > 0 ? filteredDeckIdParam : undefined,

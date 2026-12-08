@@ -59,6 +59,7 @@ import type {
   EmptyFilteredDeckRequest,
   EmptyTrashRequest,
   FilteredDeckMatchPreviewData,
+  MediaViewer,
   MoveDeckRequest,
   NoteDetailData,
   NoteDuplicateCheckResult,
@@ -120,6 +121,8 @@ export type * from "./runtime-types/stats";
 export type * from "./runtime-types/study";
 
 export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
+  /** False while starting, after a failed start, or once a restore hold reached the Instance. */
+  isAdmittingTraffic(): boolean;
   getAuthMetadata(): AuthPublicMetadata;
   isTrustedRequestOrigin(headers: Headers): boolean;
   handleAuthRequest(request: Request): Promise<Response>;
@@ -290,7 +293,10 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     userId: string,
     input: RestoreCardRequest,
   ): CollectionMutationResult<{ readonly cardId: string }>;
-  getNoteTypesOverview(userId: string, now?: number): CollectionQueryResult<NoteTypesOverviewData>;
+  getNoteTypesOverview(
+    viewer: MediaViewer,
+    now?: number,
+  ): CollectionQueryResult<NoteTypesOverviewData>;
   createNoteType(
     userId: string,
     input: CreateNoteTypeRequest,
@@ -346,23 +352,23 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
   ): Promise<CollectionMutationResult<CreateStandardNoteData>>;
   executeCollectionCommand(userId: string, envelope: DomainCommandEnvelope): DomainCommandResult;
   getStudySession(
-    userId: string,
+    viewer: MediaViewer,
     options?: GetStudySessionOptions,
   ): Promise<CollectionQueryResult<StudySessionData>>;
   revealStudyCard(
-    userId: string,
+    viewer: MediaViewer,
     input: RevealStudyCardRequest,
   ): Promise<CollectionQueryResult<RevealStudyCardData>>;
   rateStudyCard(
-    userId: string,
+    viewer: MediaViewer,
     input: RateStudyCardRequest,
   ): Promise<CollectionMutationResult<RateStudyCardData>>;
   applyStudyCardAction(
-    userId: string,
+    viewer: MediaViewer,
     input: StudyCardActionRequest,
   ): Promise<CollectionMutationResult<StudyCardActionData>>;
   undoStudyAction(
-    userId: string,
+    viewer: MediaViewer,
     input: UndoStudyActionRequest,
   ): Promise<CollectionMutationResult<UndoStudyActionData>>;
   getStudyCardInfo(
@@ -371,17 +377,17 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
     now?: number,
   ): CollectionQueryResult<StudyCardInfoData>;
   uploadMediaAsset(
-    userId: string,
+    viewer: MediaViewer,
     input: UploadMediaAssetRequest,
   ): Promise<CollectionMutationResult<UploadMediaAssetData>>;
   /** Uploads the bytes of a Media Asset attached offline under its saved Pending Change. */
   uploadOfflineMediaAsset(
-    userId: string,
+    viewer: MediaViewer,
     change: unknown,
     bytes: UploadMediaAssetRequest["bytes"],
   ): Promise<CollectionMutationResult<UploadMediaAssetData>>;
   signMediaAssets(
-    userId: string,
+    viewer: MediaViewer,
     input: SignMediaAssetsRequest,
   ): CollectionQueryResult<SignedMediaUrlsData>;
   deleteMediaAsset(
@@ -424,6 +430,7 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   checkReadiness: () => ({ ready: false }),
   getAuthMetadata: () => ({ mode: "local", passwordResetEnabled: false }),
   isTrustedRequestOrigin: () => false,
+  isAdmittingTraffic: () => false,
   handleAuthRequest: async () => notReadyResponse(),
   handlePublicApiRequest: async () => publicApiNotReadyResponse(),
   getActiveSession: async () => null,
@@ -508,6 +515,11 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   deleteMediaAsset: () => NOT_READY_MUTATION,
   serveSignedMediaRequest: async () => notReadyResponse(),
 };
+
+/** The browser session that signed Media Asset capabilities minted for this request belong to. */
+export function mediaViewerOf(session: ActiveSessionInfo): MediaViewer {
+  return { userId: session.user.id, sessionId: session.session.id };
+}
 
 export function getGlobalInstanceRuntime(): InstanceRuntimeHandle {
   const holder = globalThis as GlobalWithRuntime;

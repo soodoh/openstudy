@@ -9,6 +9,16 @@ export interface ManagedHttpsOpenStudyServer {
   readonly tlsSpkiHash: string;
   readonly dataDir: string;
   readonly adminScriptPath: string;
+  /**
+   * Stops the Instance process, runs `whileStopped` (for cold backup and restore of `dataDir`),
+   * then starts it again behind the same origin and certificate.
+   */
+  restart(whileStopped?: () => void | Promise<void>): Promise<void>;
+  /**
+   * Rewrite the body of `GET pathname` responses until cleared with `null`, for example to serve
+   * a redeployed build's Service Worker script.
+   */
+  rewriteResponseText(pathname: string, rewrite: ((body: string) => string) | null): void;
   stop(): Promise<void>;
 }
 
@@ -75,6 +85,7 @@ export async function startHttpsOpenStudyServer(options: {
   const internalBaseUrl = `http://127.0.0.1:${internalPort}`;
 
   let tlsOrigin = "";
+  const responseRewrites = new Map<string, (body: string) => string>();
   const tlsProxy = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -88,6 +99,12 @@ export async function startHttpsOpenStudyServer(options: {
       const forwardHeaders = new Headers(request.headers);
       forwardHeaders.set("x-forwarded-proto", "https");
       forwardHeaders.set("x-forwarded-host", incomingUrl.host);
+      const rewrite = request.method === "GET" ? responseRewrites.get(incomingUrl.pathname) : null;
+      if (rewrite) {
+        // A rewritten body must not be validated against the upstream representation.
+        forwardHeaders.delete("if-none-match");
+        forwardHeaders.delete("if-modified-since");
+      }
 
       const upstream = await fetch(targetUrl, {
         method: request.method,
@@ -97,11 +114,20 @@ export async function startHttpsOpenStudyServer(options: {
             ? undefined
             : await request.arrayBuffer(),
         redirect: "manual",
-      });
+      }).catch(() => null);
+      // Like a reverse proxy while the Instance restarts.
+      if (!upstream) return new Response(null, { status: 502 });
 
       const responseHeaders = new Headers();
       for (const [key, value] of upstream.headers.entries()) {
-        if (key.toLowerCase() === "set-cookie") {
+        const name = key.toLowerCase();
+        if (name === "set-cookie") {
+          continue;
+        }
+        if (
+          rewrite &&
+          ["content-length", "content-encoding", "etag", "last-modified"].includes(name)
+        ) {
           continue;
         }
         responseHeaders.append(key, value);
@@ -110,7 +136,7 @@ export async function startHttpsOpenStudyServer(options: {
         responseHeaders.append("set-cookie", cookie);
       }
 
-      return new Response(upstream.body, {
+      return new Response(rewrite ? rewrite(await upstream.text()) : upstream.body, {
         status: upstream.status,
         statusText: upstream.statusText,
         headers: responseHeaders,
@@ -151,20 +177,31 @@ export async function startHttpsOpenStudyServer(options: {
   const startEntrypoint = resolve(import.meta.dir, "../../web/scripts/start.ts");
   const adminScriptPath = resolve(import.meta.dir, "../../web/scripts/admin.ts");
 
-  const child = Bun.spawn(["bun", startEntrypoint], {
-    env,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  async function startInstance() {
+    const child = Bun.spawn(["bun", startEntrypoint], { env, stdout: "pipe", stderr: "pipe" });
+    try {
+      await waitForReady(`${internalBaseUrl}/health/ready`);
+    } catch (error) {
+      child.kill("SIGTERM");
+      const stderr = await new Response(child.stderr).text();
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\n${stderr}`);
+    }
+    return child;
+  }
+
+  let child: Awaited<ReturnType<typeof startInstance>> | undefined;
+  async function stopInstance() {
+    child?.kill("SIGTERM");
+    await child?.exited;
+    child = undefined;
+  }
 
   try {
-    await waitForReady(`${internalBaseUrl}/health/ready`);
+    child = await startInstance();
   } catch (error) {
-    child.kill("SIGTERM");
-    const stderr = await new Response(child.stderr).text();
     tlsProxy.stop(true);
     rmSync(tempRoot, { recursive: true, force: true });
-    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${stderr}`);
+    throw error;
   }
 
   return {
@@ -174,9 +211,17 @@ export async function startHttpsOpenStudyServer(options: {
       .digest("base64"),
     dataDir,
     adminScriptPath,
+    async restart(whileStopped) {
+      await stopInstance();
+      await whileStopped?.();
+      child = await startInstance();
+    },
+    rewriteResponseText(pathname, rewrite) {
+      if (rewrite) responseRewrites.set(pathname, rewrite);
+      else responseRewrites.delete(pathname);
+    },
     async stop() {
-      child.kill("SIGTERM");
-      await child.exited;
+      await stopInstance();
       tlsProxy.stop(true);
       for (const filePath of secretFiles) {
         try {

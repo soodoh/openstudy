@@ -7,6 +7,7 @@ import {
   type StudyDay,
 } from "@openstudy/domain";
 import { cn } from "../lib/utils";
+import { ScrollRegion } from "./scroll-region";
 
 export interface CardInfoReviewRow {
   readonly id: string;
@@ -151,7 +152,7 @@ export function CardSchedulingInfoPanel({
             Scheduling State
           </h3>
           {info.scheduling.suspended ? (
-            <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-xs font-medium text-destructive">
+            <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-xs font-medium text-destructive-text">
               Suspended
             </span>
           ) : null}
@@ -240,7 +241,10 @@ export function CardSchedulingInfoPanel({
             No Reviews recorded for this Card yet.
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-border">
+          <ScrollRegion
+            aria-labelledby={`${headingPrefix}-history-heading`}
+            className="rounded-xl border border-border"
+          >
             <table className="w-full border-collapse text-left text-xs">
               <thead className="border-b border-border bg-muted/50 text-muted-foreground">
                 <tr>
@@ -309,7 +313,7 @@ export function CardSchedulingInfoPanel({
                 })}
               </tbody>
             </table>
-          </div>
+          </ScrollRegion>
         )}
       </section>
     </div>

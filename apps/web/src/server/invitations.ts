@@ -83,6 +83,7 @@ export function createLocalInvitation(
   connection: OpenStudyDatabase,
   adminUserId: string,
   input: CreateInvitationInput,
+  origin: string,
 ): CreateInvitationResult {
   const email = validateEmail(input.email);
   if (!email) {
@@ -128,6 +129,7 @@ export function createLocalInvitation(
     email,
     token,
     invitePath: `/invite/${token}`,
+    inviteUrl: `${origin}/invite/${token}`,
     expiresAt: new Date(expiresAtMs).toISOString(),
   };
 }

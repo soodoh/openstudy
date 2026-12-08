@@ -3,6 +3,14 @@
  */
 export const CARD_SANDBOX_POLICY = "allow-scripts";
 
+/**
+ * Content-Security-Policy every document that hosts a Card iframe must carry (ADR-0010).
+ * The sandbox cannot stop a frame from navigating itself, so a Card script could otherwise
+ * leave through `location`, a meta refresh, or a link. The embedder's `frame-src` governs
+ * those navigations; the `srcdoc` Card document itself is never fetched, so it still loads.
+ */
+export const CARD_HOST_CSP = "frame-src 'none'";
+
 export { activeCardDeckOverride, findFallbackActiveDeckId } from "./card-home-deck";
 export {
   formatClozeGenerationKey,

@@ -2,20 +2,14 @@ import { THEME_INIT_SCRIPT, ThemeProvider } from "@openstudy/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
+import { DOCUMENT_HEAD_LINKS, DOCUMENT_HEAD_META } from "../lib/document-head";
 import { createAppQueryClient } from "../router";
 import appCss from "../styles/app.css?url";
 
 export const Route = createRootRoute({
   head: () => ({
-    meta: [
-      { charSet: "utf-8" },
-      {
-        name: "viewport",
-        content: "width=device-width, initial-scale=1, interactive-widget=resizes-content",
-      },
-      { title: "OpenStudy" },
-    ],
-    links: [{ rel: "stylesheet", href: appCss }],
+    meta: [...DOCUMENT_HEAD_META, { title: "OpenStudy" }],
+    links: [{ rel: "stylesheet", href: appCss }, ...DOCUMENT_HEAD_LINKS],
   }),
   component: RootComponent,
 });

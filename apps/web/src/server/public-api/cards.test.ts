@@ -134,7 +134,7 @@ describe("GET /api/v1/cards/{id}", () => {
     const occlusionField = io.fields.find((field) => field.kind === "image_occlusion");
     const firstTemplate = [...io.cardTemplates].sort((a, b) => a.ordinal - b.ordinal)[0];
     if (!occlusionField || !firstTemplate) throw new Error("Unexpected Image Occlusion Note Type");
-    const upload = await harness.runtime.uploadMediaAsset(alice, {
+    const upload = await harness.runtime.uploadMediaAsset(harness.seedSession(alice), {
       id: "asset-heart",
       originalFilename: "heart.png",
       mimeType: "image/png",

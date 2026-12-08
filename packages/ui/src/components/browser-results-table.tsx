@@ -131,7 +131,7 @@ function renderCardCell(card: BrowserCardRowItem, key: BrowserCardColumnKey) {
           className={cn(
             "font-mono text-xs",
             card.isDue && "font-semibold text-primary",
-            card.suspended && "text-destructive",
+            card.suspended && "text-destructive-text",
           )}
         >
           {formatDueCell(card)}
@@ -144,14 +144,14 @@ function renderCardCell(card: BrowserCardRowItem, key: BrowserCardColumnKey) {
             className={cn(
               "inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium",
               card.suspended
-                ? "bg-destructive/15 text-destructive"
+                ? "bg-destructive/15 text-destructive-text"
                 : card.isCurrentlyBuried
-                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                  ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
                   : card.state === "new"
-                    ? "bg-blue-500/15 text-blue-700 dark:text-blue-300"
+                    ? "bg-blue-500/15 text-blue-800 dark:text-blue-300"
                     : card.state === "review"
-                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                      : "bg-orange-500/15 text-orange-700 dark:text-orange-300",
+                      ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+                      : "bg-orange-500/15 text-orange-800 dark:text-orange-300",
             )}
           >
             {card.suspended

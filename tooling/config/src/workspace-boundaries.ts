@@ -626,6 +626,74 @@ async function checkCrossWorkspaceRelativeImports(
   }
 }
 
+/** Arguments that name the User a route or server function verified from the session. */
+const SESSION_USER_ARGUMENTS = new Set(["gate.session.user.id", "session.user.id"]);
+
+/** Arguments that name the Media viewer of the session a route or server function verified. */
+const SESSION_VIEWER_ARGUMENTS = new Set(["mediaViewerOf(gate.session)", "mediaViewerOf(session)"]);
+
+/**
+ * Runtime handle methods whose first parameter identifies the acting User, mapped to the
+ * arguments that name that User as verified from the session: a User ID (`userId`,
+ * `adminUserId`) or a Media viewer (`viewer: MediaViewer`).
+ */
+async function readUserScopedRuntimeMethods(
+  pkgDir: string,
+): Promise<Map<string, ReadonlySet<string>>> {
+  const registry = Bun.file(join(pkgDir, "src/server/runtime-registry.ts"));
+  if (!(await registry.exists())) return new Map();
+  const source = stripComments(await registry.text());
+  const methods = new Map<string, ReadonlySet<string>>();
+  for (const [, method, parameter] of source.matchAll(
+    /^\s+(\w+)\(\s*(userId: string|adminUserId: string|viewer: MediaViewer)\b/gm,
+  )) {
+    if (!method || !parameter) continue;
+    methods.set(
+      method,
+      parameter.startsWith("viewer") ? SESSION_VIEWER_ARGUMENTS : SESSION_USER_ARGUMENTS,
+    );
+  }
+  return methods;
+}
+
+/** The first call argument starting at `start`, up to its top-level `,` or closing `)`. */
+function readFirstArgument(source: string, start: number): string | null {
+  let depth = 0;
+  for (let index = start; index < source.length; index++) {
+    const char = source[index];
+    if (char === "(" || char === "{" || char === "[") depth++;
+    else if (char === ")" || char === "}" || char === "]") {
+      if (depth === 0) return char === ")" ? source.slice(start, index).trim() : null;
+      depth--;
+    } else if (char === "," && depth === 0) return source.slice(start, index).trim();
+  }
+  return null;
+}
+
+/**
+ * Collection isolation: a route or server function passes the runtime only the User it
+ * verified from the session, never an ID read from the request.
+ */
+function findForeignUserRuntimeCalls(
+  source: string,
+  methods: ReadonlyMap<string, ReadonlySet<string>>,
+): string[] {
+  const calls: string[] = [];
+  const code = stripComments(source);
+  for (const match of code.matchAll(/\.(\w+)\(/g)) {
+    const [whole, method] = match;
+    const allowed = method ? methods.get(method) : undefined;
+    if (!allowed) continue;
+    const argument = readFirstArgument(code, match.index + whole.length);
+    // Fail closed: a call this scanner cannot read might name any User.
+    if (argument === null) calls.push(`${method}(<unreadable argument>`);
+    else if (argument !== "" && !allowed.has(argument.replace(/\s+/g, ""))) {
+      calls.push(`${method}(${argument}`);
+    }
+  }
+  return calls;
+}
+
 async function checkWebApp(
   repoRoot: string,
   pkgDir: string,
@@ -633,12 +701,20 @@ async function checkWebApp(
   violations: BoundaryViolation[],
 ): Promise<void> {
   const packageName = pkg.name ?? relative(repoRoot, pkgDir);
+  const userScopedMethods = await readUserScopedRuntimeMethods(pkgDir);
 
   const statusServerFnsByTarget = new Map<string, Set<string>>();
   const serverFnsGlob = new Bun.Glob("src/server/*-fns.ts");
   for await (const match of serverFnsGlob.scan({ cwd: pkgDir })) {
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
+    for (const call of findForeignUserRuntimeCalls(source, userScopedMethods)) {
+      violations.push({
+        packageName,
+        file: relative(repoRoot, fullPath),
+        reason: `Server function calls runtime ${call}...) with a User other than the signed-in session User (Collection isolation)`,
+      });
+    }
     const statusFns = findStatusSettingServerFns(source);
     if (statusFns.size > 0) {
       const withoutExt = match.replace(/\.ts$/, "");
@@ -655,6 +731,13 @@ async function checkWebApp(
     }
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
+    for (const call of findForeignUserRuntimeCalls(source, userScopedMethods)) {
+      violations.push({
+        packageName,
+        file: relative(repoRoot, fullPath),
+        reason: `Web route calls runtime ${call}...) with a User other than the signed-in session User (Collection isolation)`,
+      });
+    }
     const importedStatusFns: string[] = [];
     let importsHttpErrorStatusHelper = false;
 

@@ -1,8 +1,9 @@
 import { join } from "node:path";
-import { openDatabase, user as userTable } from "@openstudy/db";
+import { openDatabase, session as sessionTable, user as userTable } from "@openstudy/db";
 import type { ApiScope } from "@openstudy/domain";
 import { hashPassword } from "better-auth/crypto";
 import { createInstanceRuntime, type InstanceRuntime } from "../runtime";
+import type { MediaViewer } from "../runtime-registry";
 import { createTempDirTracker, createValidLocalEnv } from "../test-helpers";
 import {
   createOpenApiContract,
@@ -33,6 +34,8 @@ export interface PublicApiHarness {
   readonly runtime: InstanceRuntime;
   readonly dataDir: string;
   seedUser(options?: SeedUserOptions): Promise<string>;
+  /** Records a signed-in browser session for `userId`, as signing in would. */
+  seedSession(userId: string): MediaViewer;
   mintToken(
     userId: string,
     scopes: readonly ApiScope[],
@@ -135,6 +138,27 @@ export function createPublicApiHarnessTracker(prefix = "openstudy-public-api-tes
           conn.close();
         }
         return id;
+      },
+      seedSession(userId) {
+        const id = crypto.randomUUID();
+        const now = Date.now();
+        const conn = openDatabase({ dataDir });
+        try {
+          conn.db
+            .insert(sessionTable)
+            .values({
+              id,
+              token: crypto.randomUUID(),
+              userId,
+              expiresAt: new Date(now + 7 * 24 * 60 * 60 * 1_000),
+              createdAt: new Date(now),
+              updatedAt: new Date(now),
+            })
+            .run();
+        } finally {
+          conn.close();
+        }
+        return { userId, sessionId: id };
       },
       mintToken(userId, scopes, options = {}) {
         const result = runtime.createPersonalAccessToken(userId, {

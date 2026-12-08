@@ -141,6 +141,20 @@
       "when": 1796674434194,
       "tag": "0019_active_notes_created_index",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1796691309022,
+      "tag": "0020_restore_hold",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1796691755914,
+      "tag": "0021_password_reset_required",
+      "breakpoints": true
     }
   ]
 }

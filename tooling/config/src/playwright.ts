@@ -1,4 +1,4 @@
-import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/test";
+import { defineConfig, devices, type PlaywrightTestConfig, type TraceMode } from "@playwright/test";
 
 interface PlaywrightServerOptions {
   port: number;
@@ -56,6 +56,9 @@ export function resolvePlaywrightWorkers(
 
 const isCI = Boolean(process.env.CI);
 
+/** Trace mode for every Playwright config; specs that override trace options reuse it. */
+export const PLAYWRIGHT_TRACE_MODE: TraceMode = isCI ? "retain-on-failure" : "on-first-retry";
+
 /** Story tests tagged with this also run in the Firefox and WebKit gallery projects. */
 export const CROSS_BROWSER_TAG = /@cross-browser/;
 
@@ -74,7 +77,7 @@ function createBasePlaywrightConfig(
     retries: isCI ? 2 : 0,
     reporter: isCI ? "github" : "list",
     use: {
-      trace: isCI ? "retain-on-failure" : "on-first-retry",
+      trace: PLAYWRIGHT_TRACE_MODE,
       ...overrides.use,
     },
     projects: overrides.projects,

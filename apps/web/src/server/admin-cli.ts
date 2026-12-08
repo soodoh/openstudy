@@ -9,8 +9,15 @@ import {
   verifySchemaCompatibility,
 } from "@openstudy/db";
 import { hashPassword } from "better-auth/crypto";
+import { setUserDisabledFromHost, setUserRoleFromHost } from "./admin-users";
 import { readInstanceAuthLock, stampInstanceAuthLock } from "./auth-lock";
 import { validateEmail, validatePassword } from "./invitations";
+import {
+  clearRequiredPasswordReset,
+  completeRestoredInstance,
+  formatRestorePrepReport,
+  prepareRestoredInstance,
+} from "./restore-prep";
 
 export interface AdminCliIo {
   readonly readStdin?: () => Promise<string>;
@@ -22,15 +29,26 @@ export interface AdminCliIo {
 interface ParsedArgs {
   readonly command: string | null;
   readonly flags: ReadonlyMap<string, string | boolean>;
+  /** Values of flags that may be given more than once, in argv order. */
+  readonly repeated: ReadonlyMap<string, readonly string[]>;
   readonly error?: string;
 }
 
 const VALUE_FLAGS = new Set(["--email", "--name", "--user-id", "--password-file"]);
-const BOOL_FLAGS = new Set(["--password-stdin", "--reset-password", "--help", "-h"]);
+const REPEATABLE_VALUE_FLAGS = new Set(["--require-password-reset"]);
+const BOOL_FLAGS = new Set([
+  "--password-stdin",
+  "--reset-password",
+  "--complete",
+  "--require-password-reset-all",
+  "--help",
+  "-h",
+]);
 
 function parseArgs(argv: readonly string[]): ParsedArgs {
   const command = argv[0] && !argv[0].startsWith("-") ? argv[0] : null;
   const flags = new Map<string, string | boolean>();
+  const repeated = new Map<string, string[]>();
 
   const start = command ? 1 : 0;
   for (let i = start; i < argv.length; i += 1) {
@@ -39,6 +57,7 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
       return {
         command,
         flags,
+        repeated,
         error:
           "Passing raw passwords via --password is forbidden; use --password-stdin, --password-file <path>, or an interactive TTY prompt.",
       };
@@ -49,20 +68,24 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
       continue;
     }
 
-    if (VALUE_FLAGS.has(token)) {
+    if (VALUE_FLAGS.has(token) || REPEATABLE_VALUE_FLAGS.has(token)) {
       const value = argv[i + 1];
       if (value === undefined || value.startsWith("-")) {
-        return { command, flags, error: `Missing value for flag ${token}.` };
+        return { command, flags, repeated, error: `Missing value for flag ${token}.` };
       }
-      flags.set(token, value);
+      if (REPEATABLE_VALUE_FLAGS.has(token)) {
+        repeated.set(token, [...(repeated.get(token) ?? []), value]);
+      } else {
+        flags.set(token, value);
+      }
       i += 1;
       continue;
     }
 
-    return { command, flags, error: `Unknown argument: ${token}` };
+    return { command, flags, repeated, error: `Unknown argument: ${token}` };
   }
 
-  return { command, flags };
+  return { command, flags, repeated };
 }
 
 async function defaultReadStdin(): Promise<string> {
@@ -179,6 +202,7 @@ function upsertLocalCredentialAndRevokeSessions(
       .run(randomUUID(), userId, userId, passwordHash, now, now);
   }
   connection.sqlite.query("DELETE FROM session WHERE user_id = ?").run(userId);
+  clearRequiredPasswordReset(connection, userId);
 }
 
 function openVerifiedDatabase(env: Record<string, string | undefined>): OpenStudyDatabase {
@@ -203,7 +227,15 @@ function printUsage(stdout: (line: string) => void): void {
       "  promote-oidc-admin   --user-id <exact-user-id>",
       "  recover-admin        --user-id <exact-user-id> [--reset-password] [--password-stdin | --password-file <path>]",
       "  reset-local-password --user-id <exact-user-id> [--password-stdin | --password-file <path>]",
+      "  disable-user         --user-id <exact-user-id>  Ends their sessions and revokes their PATs",
+      "  enable-user          --user-id <exact-user-id>  Revoked sessions and PATs stay revoked",
+      "  demote-admin         --user-id <exact-user-id>  Makes an Instance Admin a regular User; refuses the last active one",
       "  list-users",
+      "  restore-prep         Run on a restored volume before reopening traffic: starts a new sync history, invalidates restored",
+      "                       sessions, PATs, invitations, and reset links, and holds the Instance out of traffic until access is reconciled",
+      "    [--require-password-reset <user-id>]...  Local mode: refuse sign-in for these Users until their password is reset",
+      "    [--require-password-reset-all]           Local mode: the same for every local User",
+      "  restore-prep --complete  Lift the restore hold after reconciliation",
     ].join("\n"),
   );
 }
@@ -443,6 +475,41 @@ export async function runAdminCli(
         return 0;
       }
 
+      case "disable-user":
+      case "enable-user": {
+        const command = parsed.command;
+        const userId = parsed.flags.get("--user-id");
+        if (typeof userId !== "string" || !userId.trim()) {
+          throw new Error(`${command} requires --user-id <exact-user-id>.`);
+        }
+        const disabled = command === "disable-user";
+        const result = setUserDisabledFromHost(connection, userId.trim(), disabled);
+        if (!result.ok) throw new Error(result.error);
+        const { id, email } = result.user;
+        io.stdout(
+          disabled
+            ? `[openstudy:admin] Disabled User and ended their sessions and personal access tokens (user_id=${id}, email=${email}).`
+            : `[openstudy:admin] Enabled User; they can sign in again but need new personal access tokens (user_id=${id}, email=${email}).`,
+        );
+        return 0;
+      }
+
+      case "demote-admin": {
+        const userId = parsed.flags.get("--user-id");
+        if (typeof userId !== "string" || !userId.trim()) {
+          throw new Error("demote-admin requires --user-id <exact-user-id>.");
+        }
+        const result = setUserRoleFromHost(connection, userId.trim(), "user");
+        if (!result.ok) throw new Error(result.error);
+        const { id, email, role } = result.user;
+        io.stdout(
+          role === "admin"
+            ? `[openstudy:admin] Demoted Instance Admin to User (user_id=${id}, email=${email}).`
+            : `[openstudy:admin] User is not an Instance Admin; nothing changed (user_id=${id}, email=${email}).`,
+        );
+        return 0;
+      }
+
       case "list-users": {
         const rows = connection.sqlite
           .query<
@@ -468,6 +535,34 @@ export async function runAdminCli(
             `user_id=${row.id} email=${row.email} role=${row.role} status=${status} email_verified=${Boolean(row.email_verified)}`,
           );
         }
+        return 0;
+      }
+
+      case "restore-prep": {
+        const resetUserIds = parsed.repeated.get("--require-password-reset") ?? [];
+        const resetAll = parsed.flags.get("--require-password-reset-all") === true;
+        if (parsed.flags.get("--complete") === true) {
+          if (resetUserIds.length > 0 || resetAll) {
+            throw new Error(
+              "restore-prep --complete does not take --require-password-reset flags; run restore-prep with them first.",
+            );
+          }
+          io.stdout(
+            completeRestoredInstance(connection)
+              ? "[openstudy:admin] Restore hold lifted; the next startup admits traffic."
+              : "[openstudy:admin] No restore hold is in place.",
+          );
+          return 0;
+        }
+        if (resetUserIds.length > 0 && resetAll) {
+          throw new Error(
+            "Pass either --require-password-reset <user-id> or --require-password-reset-all, not both.",
+          );
+        }
+        const report = prepareRestoredInstance(connection, {
+          requirePasswordReset: resetAll ? "all-local" : resetUserIds,
+        });
+        for (const line of formatRestorePrepReport(report)) io.stdout(`[openstudy:admin] ${line}`);
         return 0;
       }
 

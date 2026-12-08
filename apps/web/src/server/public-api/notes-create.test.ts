@@ -35,7 +35,7 @@ function createDeck(harness: PublicApiHarness, userId: string, id: string, name:
 }
 
 async function uploadImage(harness: PublicApiHarness, userId: string, id: string): Promise<void> {
-  const result = await harness.runtime.uploadMediaAsset(userId, {
+  const result = await harness.runtime.uploadMediaAsset(harness.seedSession(userId), {
     id,
     originalFilename: `${id}.png`,
     mimeType: "image/png",

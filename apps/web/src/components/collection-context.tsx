@@ -224,7 +224,7 @@ export function CollectionProvider({
                 Loading your Collection...
               </p>
             ) : composerLoadError ? (
-              <div role="alert" className="space-y-3 py-4 text-sm text-destructive">
+              <div role="alert" className="space-y-3 py-4 text-sm text-destructive-text">
                 <p>{composerLoadError}</p>
                 <button
                   type="button"

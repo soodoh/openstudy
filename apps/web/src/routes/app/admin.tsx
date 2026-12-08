@@ -1,4 +1,4 @@
-import { Button } from "@openstudy/ui";
+import { Button, ScrollRegion } from "@openstudy/ui";
 import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { getHttpErrorStatus } from "../../lib/http-error";
@@ -29,7 +29,8 @@ export const Route = createFileRoute("/app/admin")({
 
 interface CreatedInvitationBanner {
   readonly email: string;
-  readonly invitePath: string;
+  /** Built by the Instance from its configured origin, not from this page's location. */
+  readonly inviteUrl: string;
   readonly expiresAt: string;
 }
 
@@ -282,9 +283,8 @@ function AdminDashboard({
     if (!createdInvite || typeof window === "undefined") {
       return;
     }
-    const fullUrl = `${window.location.origin}${createdInvite.invitePath}`;
     try {
-      await navigator.clipboard.writeText(fullUrl);
+      await navigator.clipboard.writeText(createdInvite.inviteUrl);
       setCopiedInvite(true);
     } catch {
       setCopiedInvite(false);
@@ -337,7 +337,10 @@ function AdminDashboard({
           </p>
         </div>
 
-        <div className="overflow-x-auto rounded-xl border border-border bg-card">
+        <ScrollRegion
+          aria-labelledby="admin-users-heading"
+          className="rounded-xl border border-border bg-card"
+        >
           <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/60 text-xs font-medium text-muted-foreground uppercase">
@@ -456,7 +459,7 @@ function AdminDashboard({
               })}
             </tbody>
           </table>
-        </div>
+        </ScrollRegion>
       </section>
 
       {/* Invitations management */}
@@ -529,11 +532,7 @@ function AdminDashboard({
                     readOnly
                     aria-label="Generated invitation link"
                     data-testid="generated-invite-url"
-                    value={
-                      typeof window !== "undefined"
-                        ? `${window.location.origin}${createdInvite.invitePath}`
-                        : createdInvite.invitePath
-                    }
+                    value={createdInvite.inviteUrl}
                     className="min-h-11 flex-1 rounded-md border border-input bg-muted px-3 py-2 font-mono text-xs text-foreground"
                   />
                   <Button
@@ -548,7 +547,10 @@ function AdminDashboard({
               </div>
             ) : null}
 
-            <div className="overflow-x-auto rounded-xl border border-border bg-card">
+            <ScrollRegion
+              aria-labelledby="admin-invitations-heading"
+              className="rounded-xl border border-border bg-card"
+            >
               {invitations.length === 0 ? (
                 <p className="p-5 text-sm text-muted-foreground">
                   No invitations have been generated yet.
@@ -601,7 +603,7 @@ function AdminDashboard({
                   </tbody>
                 </table>
               )}
-            </div>
+            </ScrollRegion>
           </div>
         )}
       </section>

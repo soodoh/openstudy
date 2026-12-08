@@ -23,6 +23,7 @@ import {
   CommandExecutionError,
   type CommandHandlerMap,
   loadActiveDeckSet,
+  requireUnusedCardIds,
   requireVerifiedDependencies,
 } from "./shared";
 
@@ -131,6 +132,7 @@ function applyOfflineConversion(
     plan.newCards.some(({ generationKey }) => !ids.has(generationKey))
   )
     generationConflict();
+  requireUnusedCardIds(connection, [...ids.values()]);
   return applyPlannedNoteTypeConversion(
     ctx,
     plan,

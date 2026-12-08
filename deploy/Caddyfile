@@ -1,0 +1,42 @@
+# OpenStudy reference reverse proxy (Caddy 2), used by compose.caddy.yaml.
+#
+# OpenStudy trusts only OPENSTUDY_ORIGIN: it never builds links from the request's Host or from
+# X-Forwarded-* / Forwarded headers. This proxy holds up the other half of that contract:
+#   - terminates TLS for the canonical host name only and redirects its HTTP to HTTPS;
+#   - refuses every other host name: no certificate on HTTPS, a closed connection on HTTP, and
+#     421 when the Host header names a different host than the TLS server name;
+#   - replaces the client's X-Forwarded-For/-Proto/-Host with values from the connection (Caddy
+#     trusts no upstream proxy unless `trusted_proxies` is set) and removes the other client
+#     forwarding headers, so nothing a client claims about its address or host reaches the app.
+# The app's port stays on the Compose network; only this proxy publishes ports.
+#
+# Inputs (environment):
+#   OPENSTUDY_ORIGIN                required  the public https:// origin; its host gets a certificate
+#                                             from a public ACME CA (ports 80 and 443 must be reachable)
+#   OPENSTUDY_CADDY_GLOBAL_OPTIONS  optional  extra Caddy global options, e.g. `email ops@example.com`
+#                                             for ACME notices, or `local_certs` for a private
+#                                             certificate authority (the smoke test uses this)
+
+{
+	servers {
+		strict_sni_host on
+	}
+	{$OPENSTUDY_CADDY_GLOBAL_OPTIONS}
+}
+
+{$OPENSTUDY_ORIGIN} {
+	reverse_proxy openstudy:3000 {
+		header_up -Forwarded
+		header_up -X-Real-IP
+		header_up -X-Forwarded-Port
+		header_up -X-Forwarded-Server
+		header_up -X-Forwarded-Prefix
+		header_up -X-Forwarded-Scheme
+		header_up -X-Forwarded-Ssl
+	}
+}
+
+# Plain HTTP for any other host name: close the connection without a response or a redirect.
+http:// {
+	abort
+}

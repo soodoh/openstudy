@@ -145,6 +145,14 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
       "https://openstudy.example/guide",
     );
 
+    // An in-Card fragment link stays inside the Card instead of navigating the frame
+    await frame.locator("a#anchor-link").click();
+    await expect(frame.locator("#anchor-target")).toBeInViewport();
+    await expect(frame.locator("#shortcut-target")).toHaveText("Shortcut and Link Test");
+    await expect(component.getByTestId("opened-link")).toHaveText(
+      "https://openstudy.example/guide",
+    );
+
     // Clicking card body and pressing "2" forwards shortcut to host
     await frame.locator("#shortcut-target").click();
     await frame.locator("#shortcut-target").press("2");
@@ -233,6 +241,28 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
 
     // Host secret DOM remains intact and unmutated
     await expect(component.getByTestId("host-secret")).toHaveText("HOST_ONLY_SECRET");
+  });
+
+  test("a Card script cannot open a link or navigate its own frame", {
+    tag: "@cross-browser",
+  }, async ({ mount, page }) => {
+    const exfilRequests: string[] = [];
+    await page.route("**/exfil-*", async (route) => {
+      exfilRequests.push(route.request().url());
+      await route.fulfill({ status: 204 });
+    });
+    const navigating = page.waitForEvent("console", {
+      predicate: (message) => message.text() === "openstudy-nav-probe:navigating",
+    });
+
+    const component = await mount("components/card-stage/HostileNavigation");
+    await navigating;
+    // A refused navigation changes nothing observable, so give the 100 ms and 300 ms
+    // attempts time to have produced a request.
+    await page.waitForTimeout(1_000);
+
+    expect(exfilRequests).toEqual([]);
+    await expect(component.getByTestId("opened-link")).toHaveText("");
   });
 
   test("renders openstudy-media:// image and custom template font via allowedMediaOrigin, blocks external third-party URLs via CSP, and refreshes signed URLs in-place without remounting", async ({

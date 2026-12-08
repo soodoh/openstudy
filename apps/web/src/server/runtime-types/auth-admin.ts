@@ -130,6 +130,8 @@ export type CreateInvitationResult =
       readonly email: string;
       readonly token: string;
       readonly invitePath: string;
+      /** Absolute invitation link on the configured canonical origin, never the request's host. */
+      readonly inviteUrl: string;
       readonly expiresAt: string;
     }
   | {

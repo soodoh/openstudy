@@ -33,6 +33,7 @@ import {
   validatePassword,
 } from "./invitations";
 import { getOfflineGrantCookieUpdate, issueOfflineGrant } from "./offline-grant";
+import { clearRequiredPasswordReset } from "./restore-prep";
 import type {
   ActiveSessionInfo,
   AdminListInvitationsResult,
@@ -247,13 +248,14 @@ interface LiveUserRow {
   readonly role: string;
   readonly email_verified: number;
   readonly disabled_at: number | null;
+  readonly password_reset_required_at: number | null;
 }
 
 function readLiveUser(connection: OpenStudyDatabase, userId: string): LiveUserRow | null {
   return (
     connection.sqlite
       .query<LiveUserRow, [string]>(
-        "SELECT id, email, name, role, email_verified, disabled_at FROM user WHERE id = ? LIMIT 1",
+        "SELECT id, email, name, role, email_verified, disabled_at, password_reset_required_at FROM user WHERE id = ? LIMIT 1",
       )
       .get(userId) ?? null
   );
@@ -512,6 +514,7 @@ export function createAuthService(
             requireEmailVerification: false,
             revokeSessionsOnPasswordReset: true,
             onPasswordReset: async ({ user: resetUser }, request) => {
+              clearRequiredPasswordReset(database, resetUser.id);
               if (request) passwordResetUsers.set(request, resetUser.id);
             },
             minPasswordLength: MIN_PASSWORD_LENGTH,
@@ -536,6 +539,12 @@ export function createAuthService(
             enabled: false,
           },
     advanced: {
+      // Trust only the configured origin (#133). Better Auth turns its Origin and callback URL
+      // checks off by itself when NODE_ENV=test or TEST is set, so pin them on; and never derive
+      // the base URL from client-controlled X-Forwarded-Host / X-Forwarded-Proto.
+      disableOriginCheck: false,
+      disableCSRFCheck: false,
+      trustedProxyHeaders: false,
       useSecureCookies: true,
       defaultCookieAttributes: {
         httpOnly: true,
@@ -554,6 +563,15 @@ export function createAuthService(
               throw new APIError("FORBIDDEN", {
                 code: "USER_DISABLED",
                 message: "This User is disabled.",
+              });
+            }
+            // Checked here, after Better Auth verified the password, so the refusal tells nothing
+            // to someone who doesn't already know it (restore-prep sets the flag, ADR-0012).
+            if (liveUser.password_reset_required_at !== null) {
+              throw new APIError("FORBIDDEN", {
+                code: "PASSWORD_RESET_REQUIRED",
+                message:
+                  "A password reset is required before you can sign in. Reset your password, or ask your Instance Admin to reset it.",
               });
             }
             return { data: sessionData };
@@ -897,7 +915,7 @@ export function createAuthService(
       if (denied) {
         return denied;
       }
-      return createLocalInvitation(database, adminUserId, input);
+      return createLocalInvitation(database, adminUserId, input, config.origin);
     },
 
     async listInvitations(adminUserId: string): Promise<AdminListInvitationsResult> {
