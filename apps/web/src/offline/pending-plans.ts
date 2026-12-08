@@ -28,6 +28,7 @@ import {
   entriesRead,
   noteChangeReads,
   noteEditorRead,
+  studySettingsReads,
   trashReads,
 } from "./pending-dependencies";
 import { buildDeckChange } from "./pending-kinds/deck-change";
@@ -104,22 +105,15 @@ export function planStudySettings(
 ): PendingPlanner<{ readonly presetId?: string }> {
   return {
     plan(view) {
-      const { snapshot, sync } = view;
-      const projected = projectableChanges(sync);
-      const shown = new Set(projected.map(({ id }) => id));
-      const settings = planOfflineStudySettings(
-        local(view),
-        { ...sync, pending: projected },
-        intent,
-        () => createOperationId() ?? "",
-        sync.pending.filter(({ id }) => !shown.has(id)),
-      );
-      if (!settings) return planned([], {});
-      const edit = buildStudySettingsChange(snapshot.cursor, settings.change);
+      const shown = local(view);
+      const change = planOfflineStudySettings(shown, intent, () => createOperationId() ?? "");
+      if (!change) return planned([], {});
+      const deps = view.dependencies(studySettingsReads(change, shown));
+      if (deps.status !== "ok") return deps;
+      const edit = buildStudySettingsChange(view.snapshot.cursor, change);
       if (!edit) return unavailable;
-      const { change } = settings;
       return planned(
-        [{ edit, requires: settings.requires }],
+        [{ edit, requires: deps.requires }],
         change.kind === "deck_preset_create" ? { presetId: change.presetId } : {},
       );
     },

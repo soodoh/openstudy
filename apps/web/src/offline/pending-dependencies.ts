@@ -1,7 +1,9 @@
 import {
+  type CollectionSnapshot,
   canonicalizeTagKey,
   type OfflineDeckChange,
   type OfflineNoteChange,
+  type OfflineStudySettingsChange,
   type TrashFootprint,
 } from "@openstudy/domain";
 import {
@@ -11,6 +13,7 @@ import {
   pendingFootprint,
   type TagWrite,
 } from "./pending-kinds";
+import { activeSubtree, settingsAccess, studySettingsDeckIds } from "./study-settings";
 import {
   type OfflinePendingChange,
   type OfflineSyncLedger,
@@ -292,6 +295,52 @@ export function deckReads(id: string, change: OfflineDeckChange): DependencyRead
               (TRASH_EFFECTS.has(effect) || effect === "created")) ||
             (deckId === id && effect === DECK_CHANGE_EFFECT[change.kind]),
         ) || writesSettings(footprint, presetKeys),
+    },
+  ];
+}
+
+/**
+ * A study settings change reads the local results its displayed base came from: earlier settings
+ * that wrote what it reads or writes, Deck hierarchy and Trash changes in the subtree it applies
+ * a Deck Preset to (the subtree as this device shows it, including Decks it moved to Trash), and
+ * the creation, Trash or restore of a Deck it writes. A Deck Preset delete also waits for work
+ * that still uses the Deck Preset, held work included, because the Instance may apply it later.
+ */
+export function studySettingsReads(
+  change: OfflineStudySettingsChange,
+  local: Pick<CollectionSnapshot, "decks">,
+): DependencyRead[] {
+  const { reads, writes } = settingsAccess(change);
+  const touched = [...reads, ...writes];
+  const subtree = new Set(
+    change.kind === "deck_preset_apply_to_subdecks"
+      ? activeSubtree(
+          local.decks.map((deck) => ({ ...deck, trashedAt: null })),
+          change.deckId,
+        )
+      : [],
+  );
+  const named = new Set(studySettingsDeckIds(change));
+  const base: DependencyRead = {
+    scope: "projected",
+    whenBlocked: WAIT,
+    reads: (footprint) =>
+      footprint.decks.some(
+        ({ deckId, effect }) =>
+          (subtree.has(deckId) && effect !== "settings") ||
+          (named.has(deckId) &&
+            (effect === "trashed" || effect === "restored" || effect === "created")),
+      ) || writesSettings(footprint, touched),
+  };
+  if (change.kind !== "deck_preset_delete") return [base];
+  const preset = `preset:${change.presetId}#`;
+  return [
+    base,
+    {
+      scope: "pending",
+      whenBlocked: WAIT,
+      reads: (footprint) =>
+        footprint.settings.reads.some((key) => settingsKeysOverlap(key, preset)),
     },
   ];
 }

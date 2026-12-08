@@ -6,7 +6,6 @@ import {
   type Deck,
   type DeckPreset,
   OFFLINE_STUDY_SETTINGS_VERSION,
-  type OfflineDeckChange,
   type OfflineStudySettingsChange,
 } from "@openstudy/domain";
 import { projectPendingReplica } from "./pending-overlay";
@@ -82,12 +81,12 @@ function queue(
   intent: OfflineStudySettingsIntent,
 ): { ledger: OfflineSyncLedger; entry: OfflinePendingChange } {
   const local = projectPendingReplica(snapshot, ledger).snapshot;
-  const planned = planOfflineStudySettings(local, ledger, intent, nextId);
+  const planned = planOfflineStudySettings(local, intent, nextId);
   if (!planned) throw new Error("Expected a change");
   const operationId = nextId();
   const entry: OfflinePendingChange = {
     id: operationId,
-    requires: planned.requires,
+    requires: [],
     releasesDependents: true,
     edit: {
       version: OFFLINE_STUDY_SETTINGS_VERSION,
@@ -97,7 +96,7 @@ function queue(
       syncEpoch: "epoch",
       command: {
         type: "study_settings.offline_change",
-        payload: { change: planned.change, dependsOn: [] },
+        payload: { change: planned, dependsOn: [] },
       },
     },
   };
@@ -161,48 +160,25 @@ test("an Instance-rejected settings change is not shown as local study rules", (
   });
 });
 
-test("reuses Default protection and orders work that reads a local result", () => {
+test("reuses Default protection and reads the subtree's Deck Presets from the local view", () => {
   expect(() =>
-    planOfflineStudySettings(
-      snapshot,
-      empty,
-      { kind: "deck_preset_delete", presetId: "default" },
-      nextId,
-    ),
+    planOfflineStudySettings(snapshot, { kind: "deck_preset_delete", presetId: "default" }, nextId),
   ).toThrow("Cannot delete the Collection's Default Deck Preset.");
 
-  let ledger = empty;
-  const created = queue(ledger, {
+  const created = queue(empty, {
     kind: "deck_preset_create",
     name: "Local",
     config: DEFAULT_DECK_PRESET_CONFIG,
   });
-  ledger = created.ledger;
   const presetId = (change(created.entry) as { presetId: string }).presetId;
-  const assigned = queue(ledger, {
+  const assigned = queue(created.ledger, {
     kind: "deck_preset_apply_to_subdecks",
     deckId: "parent",
     presetId,
   });
-  const unrelated = queue(assigned.ledger, {
-    kind: "deck_settings",
-    deckId: "other",
-    overrides: { desiredRetention: 0.95 },
-  });
-
-  expect(assigned.entry.requires).toEqual([created.entry.id]);
   expect(change(assigned.entry)).toMatchObject({
     before: { parent: "default", child: "exam" },
   });
-  expect(unrelated.entry.requires).toEqual([]);
-  expect(
-    planOfflineStudySettings(
-      projectPendingReplica(snapshot, unrelated.ledger).snapshot,
-      unrelated.ledger,
-      { kind: "deck_preset_delete", presetId },
-      nextId,
-    )?.requires,
-  ).toEqual([created.entry.id, assigned.entry.id]);
 });
 
 test("a rating depends only on settings that change its effective rules", () => {
@@ -232,189 +208,4 @@ test("a rating depends only on settings that change its effective rules", () => 
     examEdit.entry.id,
     rollover.entry.id,
   ]);
-});
-
-test("applying a Deck Preset to subdecks uploads after a subdeck moved to Trash on this device", () => {
-  const trashChild: OfflinePendingChange = {
-    id: "trash-child",
-    requires: [],
-    releasesDependents: true,
-    localTrash: { deckIds: ["child"], noteIds: [], cardIds: [] },
-    edit: {
-      version: 6,
-      operationId: "trash-child",
-      collectionId,
-      baseRevision: 4,
-      syncEpoch: "epoch",
-      command: {
-        type: "trash.offline_change",
-        payload: { change: { kind: "trash_deck", id: "child" }, dependsOn: [] },
-      },
-    },
-  };
-  const ledger: OfflineSyncLedger = { ...empty, pending: [trashChild] };
-  const local = {
-    ...snapshot,
-    decks: snapshot.decks.map((row) => (row.id === "child" ? { ...row, trashedAt: 1 } : row)),
-  };
-
-  const planned = planOfflineStudySettings(
-    local,
-    ledger,
-    { kind: "deck_preset_apply_to_subdecks", deckId: "parent", presetId: "exam" },
-    nextId,
-  );
-
-  expect(planned?.change).toMatchObject({ before: { parent: "default" } });
-  expect(planned?.requires).toEqual(["trash-child"]);
-});
-
-function deckChange(id: string, deckId: string, change: OfflineDeckChange): OfflinePendingChange {
-  return {
-    id,
-    requires: [],
-    releasesDependents: true,
-    edit: {
-      version: 7,
-      operationId: id,
-      collectionId,
-      baseRevision: 4,
-      syncEpoch: "epoch",
-      command: { type: "deck.offline_change", payload: { id: deckId, change, dependsOn: [] } },
-    },
-  };
-}
-
-test("settings and Deck hierarchy changes on the same Decks upload in order", () => {
-  const created = deckChange("create-sub", "sub", {
-    kind: "create",
-    parentDeckId: "parent",
-    name: "sub",
-    presetId: "default",
-  });
-  const movedIn = deckChange("move-other", "other", {
-    kind: "move",
-    before: null,
-    parentDeckId: "child",
-  });
-  const movedOut = deckChange("move-child", "child", {
-    kind: "move",
-    before: "parent",
-    parentDeckId: null,
-  });
-  const renamed = deckChange("rename-child", "child", {
-    kind: "rename",
-    before: "child",
-    name: "Child",
-  });
-  const elsewhere = deckChange("create-root", "root", {
-    kind: "create",
-    parentDeckId: null,
-    name: "root",
-    presetId: "default",
-  });
-
-  // The displayed subtree includes Decks created, moved, or renamed on this device.
-  let ledger: OfflineSyncLedger = { ...empty, pending: [created, movedIn, renamed, elsewhere] };
-  let local = projectPendingReplica(snapshot, ledger).snapshot;
-  const apply = { kind: "deck_preset_apply_to_subdecks", deckId: "parent", presetId: "exam" };
-  expect(
-    planOfflineStudySettings(local, ledger, apply as OfflineStudySettingsIntent, nextId)?.requires,
-  ).toEqual(["create-sub", "move-other", "rename-child"]);
-
-  // A subdeck moved out of the subtree on this device is still in it on the Instance.
-  ledger = { ...empty, pending: [movedOut] };
-  local = projectPendingReplica(snapshot, ledger).snapshot;
-  expect(
-    planOfflineStudySettings(local, ledger, apply as OfflineStudySettingsIntent, nextId)?.requires,
-  ).toEqual(["move-child"]);
-
-  // Settings for a Deck created on this device wait for its creation.
-  ledger = { ...empty, pending: [created, elsewhere] };
-  local = projectPendingReplica(snapshot, ledger).snapshot;
-  expect(
-    planOfflineStudySettings(
-      local,
-      ledger,
-      { kind: "deck_settings", deckId: "sub", overrides: { desiredRetention: 0.95 } },
-      nextId,
-    )?.requires,
-  ).toEqual(["create-sub"]);
-});
-
-function deckTrash(id: string, kind: "trash_deck" | "restore_deck", deckId: string) {
-  return {
-    id,
-    requires: [],
-    releasesDependents: true,
-    localTrash: { deckIds: [deckId], noteIds: [], cardIds: [] },
-    edit: {
-      version: 6,
-      operationId: id,
-      collectionId,
-      baseRevision: 4,
-      syncEpoch: "epoch",
-      command: {
-        type: "trash.offline_change",
-        payload: { change: { kind, id: deckId }, dependsOn: [] },
-      },
-    },
-  } satisfies OfflinePendingChange;
-}
-
-test("per-Deck settings upload after that Deck's Trash or restore on this device", () => {
-  const restored = deckTrash("restore-other", "restore_deck", "other");
-  const ledger: OfflineSyncLedger = { ...empty, pending: [restored] };
-  expect(
-    planOfflineStudySettings(
-      snapshot,
-      ledger,
-      { kind: "deck_settings", deckId: "other", overrides: { desiredRetention: 0.95 } },
-      nextId,
-    )?.requires,
-  ).toEqual(["restore-other"]);
-  expect(
-    planOfflineStudySettings(
-      snapshot,
-      ledger,
-      { kind: "deck_settings", deckId: "parent", overrides: { desiredRetention: 0.95 } },
-      nextId,
-    )?.requires,
-  ).toEqual([]);
-});
-
-test("deleting a Deck Preset waits for a held Deck creation or assignment that uses it", () => {
-  const held = { kind: "held", message: "Waiting" } as const;
-  const createdWithExam = {
-    ...deckChange("create-held", "held-deck", {
-      kind: "create",
-      parentDeckId: null,
-      name: "Held",
-      presetId: "exam",
-    }),
-    problem: held,
-  };
-  const assignedExam: OfflinePendingChange = {
-    ...queue(empty, { kind: "deck_settings", deckId: "parent", presetId: "exam" }).entry,
-    problem: held,
-  };
-  const unrelated = {
-    ...deckChange("create-other", "other-deck", {
-      kind: "create",
-      parentDeckId: null,
-      name: "Other",
-      presetId: "default",
-    }),
-    problem: held,
-  };
-  // Held work is not in the local view, but the Instance may still apply it later.
-  expect(
-    planOfflineStudySettings(
-      snapshot,
-      empty,
-      { kind: "deck_preset_delete", presetId: "exam" },
-      nextId,
-      [createdWithExam, assignedExam, unrelated],
-    )?.requires,
-  ).toEqual(["create-held", assignedExam.id]);
 });

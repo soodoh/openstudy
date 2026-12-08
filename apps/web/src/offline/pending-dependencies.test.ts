@@ -428,6 +428,26 @@ describe("chains of local changes", () => {
     ).toBe("create-held assign-held");
   });
 
+  test("applying a Deck Preset to subdecks waits for a Deck moved into the subtree", () => {
+    expect(
+      after(
+        [
+          [
+            "move-in",
+            () => planDeckChange({ kind: "move", deckId: "other", parentDeckId: "child" }),
+          ],
+          ["elsewhere", () => planDeckChange({ kind: "create", name: "Root", parentDeckId: null })],
+        ],
+        () =>
+          planStudySettings({
+            kind: "deck_preset_apply_to_subdecks",
+            deckId: "deck",
+            presetId: "second",
+          }),
+      ),
+    ).toBe("move-in");
+  });
+
   test("settings for a Deck created on this device wait for its creation", () => {
     expect(
       after(
