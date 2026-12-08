@@ -1,5 +1,5 @@
 import type { MediaAsset, OFFLINE_MEDIA_UPLOAD_VERSION } from "@openstudy/domain";
-import { held, never, unchanged } from "./shared";
+import { held, never, text, unchanged } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
 const uploadProblems: Partial<Record<number, string>> = {
@@ -23,6 +23,15 @@ export const mediaUpload: PendingKind<PendingEdit<typeof OFFLINE_MEDIA_UPLOAD_VE
     "The Instance cannot verify whether this file was uploaded or can be safely uploaded again. It remains on this device.",
   verifiedRecord: ({ edit }) => ({ mediaUpload: edit.command.payload }),
   route: "media",
+  describe({ edit }) {
+    const { originalFilename, mimeType, byteSize } = edit.command.payload;
+    return {
+      attempt: text(
+        `${originalFilename} · ${mimeType} · ${byteSize.toLocaleString()} bytes, saved on this device until the Instance verifies the upload.`,
+      ),
+    };
+  },
+  describeInstance: () => text("This file is not on the Instance."),
   rejection(_edit, { status }) {
     const problem = uploadProblems[status];
     return problem ? held(problem) : undefined;

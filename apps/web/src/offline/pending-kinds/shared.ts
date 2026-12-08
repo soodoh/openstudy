@@ -1,7 +1,11 @@
 import type { CollectionCursor, PendingChangeCheckpoint } from "@openstudy/domain";
 import { createOperationId } from "../../lib/operation-id";
 import type { PendingChangeProblem } from "../sync-ledger";
-import type { UploadOutcome } from "./types";
+import type { ChangeView, UploadOutcome } from "./types";
+
+export function text(value: string): ChangeView {
+  return { shape: "text", text: value };
+}
 
 /**
  * The envelope of a new Pending Change saved against the displayed checkpoint. Null when the

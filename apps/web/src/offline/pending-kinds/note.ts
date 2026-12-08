@@ -13,7 +13,30 @@ import { LEECH_TAG } from "@openstudy/scheduler";
 import { applyOfflineTrashChange } from "../offline-trash";
 import { affectsLeechTag } from "../review-undo";
 import type { OfflinePendingChange } from "../sync-ledger";
-import type { OverlayRows, ReseedProblem } from "./types";
+import { text } from "./shared";
+import type { ChangeView, OverlayRows, ReseedProblem } from "./types";
+
+/** A Note change's heading suffix: the Note's sort field, or its ID. */
+export function noteSubject(snapshot: CollectionSnapshot, noteId: string): string {
+  return snapshot.notes.find(({ id }) => id === noteId)?.sortFieldNormalized || noteId;
+}
+
+/** The Instance's active Note, shown by `show`; otherwise why it is unavailable. */
+export function describeNoteInstance(
+  snapshot: CollectionSnapshot,
+  noteId: string,
+  show: (note: Note, noteTypeName: string | undefined) => ChangeView,
+): ChangeView {
+  const note = snapshot.notes.find(({ id }) => id === noteId);
+  if (!note || note.trashedAt !== null)
+    return text("This Note was deleted or is no longer available.");
+  return show(note, snapshot.noteTypes.find(({ id }) => id === note.noteTypeId)?.name);
+}
+
+/** A field's current value on the Instance. */
+export function fieldValue(note: Note, fieldName: string): ChangeView {
+  return text(note.fields[fieldName] ?? "This field is no longer available.");
+}
 
 /** A Note field this device may edit offline, with its current value; undefined otherwise. */
 export function editableNoteField(

@@ -2,11 +2,15 @@ import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_DECK_PRESET_CONFIG,
   OFFLINE_DECK_CHANGE_VERSION,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
+  OFFLINE_NOTE_AUTHOR_VERSION,
   OFFLINE_NOTE_CHANGE_VERSION,
+  OFFLINE_NOTE_EDIT_VERSION,
   OFFLINE_RATING_VERSION,
   OFFLINE_REVIEW_UNDO_VERSION,
   OFFLINE_STUDY_SETTINGS_VERSION,
   OFFLINE_TRASH_VERSION,
+  type PendingVersion,
 } from "@openstudy/domain";
 import {
   checkpoint,
@@ -18,7 +22,9 @@ import {
   receiptFor,
 } from "./pending-fixtures";
 import {
+  describePendingChange,
   type OfflineResolution,
+  pendingQueueStatus,
   type ResolutionView,
   resolutionOptions,
   resolvePendingChange,
@@ -354,4 +360,124 @@ describe("offered resolutions can be written", () => {
       expect(cases).toBe(4 * 4 * 3 * 2 * 2 * 4);
     });
   }
+});
+
+describe("Sync Hub descriptions", () => {
+  const text = (value: string) => ({ shape: "text", text: value }) as const;
+  const rated = PENDING_FIXTURES[OFFLINE_RATING_VERSION].edit.command.payload;
+  const expected = {
+    [OFFLINE_NOTE_EDIT_VERSION]: {
+      title: "Edit Back · question",
+      attempt: text("Back: Legacy answer"),
+      instance: text("Instance answer"),
+    },
+    [OFFLINE_NOTE_CHANGE_VERSION]: {
+      title: "Edit Back · question",
+      attempt: text("Back: Mine"),
+      instance: text("Instance answer"),
+    },
+    [OFFLINE_NOTE_AUTHOR_VERSION]: {
+      title: "Edit Note and Cards · question",
+      attempt: {
+        shape: "note" as const,
+        noteTypeName: "Basic",
+        fields: { Front: "New question", Back: "New answer" },
+        tags: ["authored"],
+        footer: "Planned Card changes: 0 new, 0 Orphaned.",
+      },
+      instance: {
+        shape: "note" as const,
+        noteTypeName: "Basic",
+        fields: { Front: "Question", Back: "Instance answer" },
+        tags: [],
+      },
+      hint: "To try again, copy your attempted values and make a new edit using the current Note Type and Cards.",
+    },
+    [OFFLINE_RATING_VERSION]: {
+      title: "Rate Card: Good",
+      attempt: text(
+        `Answered ${new Date(rated.reviewedAt).toLocaleString()} · Study Day ${rated.studyDay}`,
+      ),
+      instance: text("This rating was not verified. Dismiss it before starting a fresh Review."),
+    },
+    [OFFLINE_REVIEW_UNDO_VERSION]: {
+      title: "Undo Review",
+      attempt: text("Undo Review review."),
+      instance: text(
+        "The Instance kept its current Scheduling State. Dismiss Undo to keep that state.",
+      ),
+    },
+    [OFFLINE_TRASH_VERSION]: {
+      title: "Move Card to Trash",
+      attempt: text("Move this Card to Trash."),
+      instance: text("This Card is active."),
+    },
+    [OFFLINE_DECK_CHANGE_VERSION]: {
+      title: "Rename Deck",
+      attempt: "Rename “Other” to “Renamed”.",
+      instance: text("Named “Other”."),
+    },
+    [OFFLINE_STUDY_SETTINGS_VERSION]: {
+      title: "Change Study Day settings",
+      attempt: {
+        shape: "study-settings" as const,
+        rows: [{ label: "dayRolloverHour", value: 5 }],
+      },
+      instance: {
+        shape: "study-settings" as const,
+        rows: [{ label: "dayRolloverHour", value: 4 }],
+      },
+    },
+    [OFFLINE_MEDIA_UPLOAD_VERSION]: {
+      title: "Attach diagram.png",
+      attempt: text(
+        "diagram.png · image/png · 4 bytes, saved on this device until the Instance verifies the upload.",
+      ),
+      instance: text("This file is not on the Instance."),
+    },
+  } satisfies Record<PendingVersion, object>;
+
+  test.each(pendingFixtures)("kind %p", (version, fixture) => {
+    const entry = inConflict(fixture);
+    const { attempt, ...description } = describePendingChange(view(entry), entry);
+    const { attempt: wanted, ...rest } = expected[version];
+    expect({ hint: undefined, ...description }).toEqual({ hint: undefined, ...rest });
+    if (typeof wanted === "string") {
+      expect(attempt?.shape === "deck" && attempt.text(new Map())).toBe(wanted);
+    } else expect(attempt).toEqual(wanted);
+  });
+
+  test("the Instance value waits for a replica at the rejecting revision", () => {
+    const entry = {
+      ...PENDING_FIXTURES[OFFLINE_TRASH_VERSION],
+      problem: conflictAt(fixtureRevision + 1),
+    };
+    expect(describePendingChange(view(entry), entry).instance).toBeNull();
+  });
+
+  test("a proposed merged edit is described beside the original", () => {
+    expect(describePendingChange(view(noteResolution), noteResolution)).toMatchObject({
+      attempt: text("Back: Mine"),
+      proposed: text("Back: Merged"),
+    });
+  });
+
+  test("Trash describes a purged target", () => {
+    const entry = inConflict(PENDING_FIXTURES[OFFLINE_TRASH_VERSION]);
+    const purged = view(entry, { snapshot: { ...fixtureSnapshot, cards: [] } });
+    expect(describePendingChange(purged, entry).instance).toEqual(
+      text("This Card was permanently deleted. It will not be recreated."),
+    );
+  });
+
+  test.each([
+    ["queued", [], []],
+    ["waiting", ["queued"], []],
+    ["prerequisite-discarded", ["gone"], []],
+  ] as const)("a change is %p", (status, requires) => {
+    const queued = PENDING_FIXTURES[OFFLINE_DECK_CHANGE_VERSION];
+    const entry = { ...PENDING_FIXTURES[OFFLINE_TRASH_VERSION], requires };
+    const ledger = { pending: [{ ...queued, id: "queued" }, entry], verified: [] };
+    expect(pendingQueueStatus(ledger, entry)).toBe(status);
+  });
 });

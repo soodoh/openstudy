@@ -5,11 +5,12 @@ import {
   OFFLINE_NOTE_CHANGE_VERSION,
   type SupportedPendingChange,
 } from "@openstudy/domain";
-import { pendingKind } from "./pending-kinds";
+import { type ChangeView, pendingKind } from "./pending-kinds";
 import {
   dependencyReceipts,
   type OfflinePendingChange,
   type OfflineSyncLedger,
+  pendingChangeLabel,
 } from "./sync-ledger";
 
 /** A Sync Hub choice for a held, blocked, or conflicting Pending Change. */
@@ -118,4 +119,61 @@ export function resolvePendingChange(
     ...ledger,
     pending: ledger.pending.map((item) => (item.id === entry.id ? next : item)),
   };
+}
+
+/** Sync Hub's view of one Pending Change. */
+export interface PendingChangeDescription {
+  /** The label, with the change's target when it names one. */
+  readonly title: string;
+  /** What this device attempted; null for a change this version cannot read. */
+  readonly attempt: ChangeView | null;
+  /** A proposed merged edit that differs from the attempt. */
+  readonly proposed?: ChangeView;
+  /** The Instance's current value; null until the replica is current for this conflict. */
+  readonly instance: ChangeView | null;
+  /** Advice shown with a conflict. */
+  readonly hint?: string;
+}
+
+/** What this device attempted, with any proposed merged edit, as sign-out and Sync Hub show it. */
+export function describeAttempt(
+  entry: OfflinePendingChange,
+): Pick<PendingChangeDescription, "attempt" | "proposed" | "hint"> {
+  const { edit } = entry;
+  if (!isSupportedPendingChange(edit)) return { attempt: null };
+  return pendingKind(edit).describe({ ...entry, edit });
+}
+
+/** Sync Hub's description of a Pending Change against the displayed replica. */
+export function describePendingChange(
+  { snapshot, ledger }: ResolutionView,
+  entry: OfflinePendingChange,
+): PendingChangeDescription {
+  const { edit } = entry;
+  const current =
+    (entry.problem?.revision ?? Infinity) <= snapshot.cursor.revision && !ledger.needsReseed;
+  if (!isSupportedPendingChange(edit))
+    return { title: pendingChangeLabel(edit), attempt: null, instance: null };
+  const kind = pendingKind(edit);
+  const subject = kind.subject?.(snapshot, edit);
+  return {
+    title: subject ? `${pendingChangeLabel(edit)} · ${subject}` : pendingChangeLabel(edit),
+    ...kind.describe({ ...entry, edit }),
+    instance: current ? kind.describeInstance(snapshot, { ...entry, edit }) : null,
+  };
+}
+
+/** Why a change without a problem has not uploaded yet. */
+export function pendingQueueStatus(
+  ledger: OfflineSyncLedger,
+  entry: OfflinePendingChange,
+): "queued" | "waiting" | "prerequisite-discarded" {
+  if (dependencyReceipts(ledger, entry) !== null) return "queued";
+  return entry.requires.some(
+    (id) =>
+      !ledger.pending.some((change) => change.id === id) &&
+      !ledger.verified.some((change) => change.id === id && change.releasesDependents),
+  )
+    ? "prerequisite-discarded"
+    : "waiting";
 }

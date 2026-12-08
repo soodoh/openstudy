@@ -9,7 +9,7 @@ import type {
   PendingVersion,
   SupportedPendingChange,
 } from "@openstudy/domain";
-import type { StudySettingsRows } from "../study-settings";
+import type { StudySettingsRow, StudySettingsRows } from "../study-settings";
 import type {
   OfflinePendingChange,
   OfflineVerifiedChange,
@@ -36,6 +36,31 @@ export type WriteChoice =
 export interface ReseedProblem {
   readonly kind: "conflict" | "held";
   readonly message: string;
+}
+
+/** Sync Hub's view of an attempted change or of the Instance's current value. */
+export type ChangeView =
+  | { readonly shape: "text"; readonly text: string }
+  | {
+      readonly shape: "note";
+      readonly noteTypeName?: string;
+      readonly fields: Readonly<Record<string, string>>;
+      readonly tags: readonly string[];
+      /** A line after the Note content. */
+      readonly footer?: string;
+    }
+  | { readonly shape: "study-settings"; readonly rows: readonly StudySettingsRow[] }
+  /** Text naming Decks by path; Sync Hub passes paths that include Decks made on this device. */
+  | { readonly shape: "deck"; text(deckPaths?: ReadonlyMap<string, string>): string };
+
+/** What Sync Hub shows of a saved change. */
+export interface ChangeDescription {
+  /** What this device attempted (the original when a resolution is proposed). */
+  readonly attempt: ChangeView;
+  /** A proposed merged edit that differs from the attempt. */
+  readonly proposed?: ChangeView;
+  /** Advice shown with a conflict. */
+  readonly hint?: string;
 }
 
 /** Working copies of the rows the local view rebuilds from; a kind's `project` changes them. */
@@ -120,6 +145,12 @@ export interface PendingKind<E extends SupportedPendingChange> {
     choice: WriteChoice,
     operationId?: string,
   ): OfflinePendingChange | null;
+  /** What Sync Hub and sign-out show of this change. */
+  describe(entry: PendingEntry<E>): ChangeDescription;
+  /** The Instance's current value of what this change touches, for a conflict. */
+  describeInstance(snapshot: CollectionSnapshot, entry: PendingEntry<E>): ChangeView;
+  /** A heading suffix naming the change's target, such as a Note's sort field. */
+  subject?(snapshot: CollectionSnapshot, edit: E): string;
   /** Extra fields of the verified ledger entry. */
   verifiedRecord?(entry: PendingEntry<E>): Pick<OfflineVerifiedChange, "review" | "mediaUpload">;
   /** The upload route: a JSON Pending Change, or a Media Asset's bytes with its change. */

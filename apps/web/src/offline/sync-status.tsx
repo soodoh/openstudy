@@ -1,37 +1,24 @@
-import {
-  type CollectionSnapshot,
-  isSupportedPendingChange,
-  isSupportedPendingNoteChange,
-  MAX_OFFLINE_NOTE_FIELD_LENGTH,
-  type Note,
-  OFFLINE_DECK_CHANGE_VERSION,
-  OFFLINE_MEDIA_UPLOAD_VERSION,
-  OFFLINE_NOTE_AUTHOR_VERSION,
-  OFFLINE_NOTE_CHANGE_VERSION,
-  OFFLINE_NOTE_EDIT_VERSION,
-  OFFLINE_RATING_VERSION,
-  OFFLINE_REVIEW_UNDO_VERSION,
-  OFFLINE_STUDY_SETTINGS_VERSION,
-  OFFLINE_TRASH_VERSION,
-  type OfflineTrashChange,
-  type SupportedPendingChange,
-  type SupportedPendingNoteChange,
-} from "@openstudy/domain";
+import { MAX_OFFLINE_NOTE_FIELD_LENGTH, type Note } from "@openstudy/domain";
 import { type ReactNode, useId, useMemo, useRef, useState } from "react";
-import { DeckChangeAttempt, DeckInstanceValue, deckPathLookup } from "./deck-change-status";
 import { offlineDecksPath } from "./navigation";
-import { trashTargetLabel } from "./pending-kinds/trash";
+import type { ChangeView } from "./pending-kinds";
+import { deckPathLookup } from "./pending-kinds/deck-change";
 import { projectPendingSnapshot } from "./pending-overlay";
-import { type OfflineResolution, resolutionOptions } from "./pending-resolution";
+import {
+  describeAttempt,
+  describePendingChange,
+  type OfflineResolution,
+  pendingQueueStatus,
+  resolutionOptions,
+} from "./pending-resolution";
 import { type OfflineReplicaView, resolveOfflineChange } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
-import { describeStudySettingsChange, instanceStudySettings } from "./study-settings";
 import {
   type SettingsNameLookup,
   StudySettingsValues,
   settingsNames,
 } from "./study-settings-values";
-import { dependencyReceipts, type OfflinePendingChange, pendingChangeLabel } from "./sync-ledger";
+import { type OfflinePendingChange, pendingChangeLabel } from "./sync-ledger";
 
 export function OfflineSyncSummary({ replica }: { readonly replica: OfflineReplicaView }) {
   const { pending, verified, needsReseed } = replica.sync;
@@ -109,136 +96,34 @@ function NoteContent({
   );
 }
 
-const trashAttempts = {
-  trash_card: "Move this Card to Trash.",
-  trash_deck: "Move this Deck, its subdecks, and their Cards to Trash.",
-  restore_note: "Restore this Note and its Cards from Trash.",
-  restore_card: "Restore this Card from Trash.",
-  restore_deck: "Restore this Deck, its subdecks, and their Cards from Trash.",
-} satisfies Record<OfflineTrashChange["kind"], string>;
-
-function TrashInstanceState({
-  change,
-  snapshot,
-}: {
-  readonly change: OfflineTrashChange;
-  readonly snapshot: CollectionSnapshot;
-}) {
-  const label = trashTargetLabel[change.kind];
-  const rows: readonly { readonly id: string; readonly trashedAt: number | null }[] = {
-    Card: snapshot.cards,
-    Deck: snapshot.decks,
-    Note: snapshot.notes,
-  }[label];
-  const row = rows.find(({ id }) => id === change.id);
-  if (!row) return <p>This {label} was permanently deleted. It will not be recreated.</p>;
-  return (
-    <p>{row.trashedAt === null ? `This ${label} is active.` : `This ${label} is in Trash.`}</p>
-  );
-}
-
-function AttemptedChange({
-  edit,
+function ChangeViewContent({
+  view,
   deckPaths,
   nameOf,
 }: {
-  readonly edit: SupportedPendingChange;
+  readonly view: ChangeView;
   readonly deckPaths?: ReadonlyMap<string, string>;
   readonly nameOf?: SettingsNameLookup;
 }) {
-  if (!isSupportedPendingChange(edit)) return null;
-  switch (edit.version) {
-    case OFFLINE_STUDY_SETTINGS_VERSION:
-      return (
-        <StudySettingsValues
-          rows={describeStudySettingsChange(edit.command.payload.change)}
-          nameOf={nameOf}
-        />
-      );
-    case OFFLINE_TRASH_VERSION:
-      return <p>{trashAttempts[edit.command.payload.change.kind]}</p>;
-    case OFFLINE_DECK_CHANGE_VERSION:
-      return <DeckChangeAttempt payload={edit.command.payload} deckPaths={deckPaths} />;
-    case OFFLINE_MEDIA_UPLOAD_VERSION: {
-      const { originalFilename, mimeType, byteSize } = edit.command.payload;
-      return (
-        <p>
-          {originalFilename} · {mimeType} · {byteSize.toLocaleString()} bytes, saved on this device
-          until the Instance verifies the upload.
-        </p>
-      );
-    }
-    case OFFLINE_REVIEW_UNDO_VERSION:
-      return <p>Undo Review {edit.command.payload.reviewId}.</p>;
-    case OFFLINE_RATING_VERSION: {
-      const { reviewedAt, studyDay } = edit.command.payload;
-      return (
-        <p>
-          Answered {new Date(reviewedAt).toLocaleString()} · Study Day {studyDay}
-        </p>
-      );
-    }
-    case OFFLINE_NOTE_EDIT_VERSION:
-      return (
-        <p>
-          {edit.command.payload.fieldName}: {edit.command.payload.value}
-        </p>
-      );
-    case OFFLINE_NOTE_AUTHOR_VERSION: {
-      const { fields, tags, noteTypeName, cards, transitions } = edit.command.payload;
-      const orphans = transitions.filter(
-        ({ trashed, trashReason }) => trashed && trashReason === "orphan",
-      ).length;
+  switch (view.shape) {
+    case "text":
+      return <p>{view.text}</p>;
+    case "note":
       return (
         <>
-          <NoteContent fields={fields} tags={tags} noteTypeName={noteTypeName} />
-          <p>
-            Planned Card changes: {cards.length} new, {orphans} Orphaned.
-          </p>
+          <NoteContent fields={view.fields} tags={view.tags} noteTypeName={view.noteTypeName} />
+          {view.footer ? <p>{view.footer}</p> : null}
         </>
       );
-    }
-    case OFFLINE_NOTE_CHANGE_VERSION: {
-      const { change } = edit.command.payload;
-      switch (change.kind) {
-        case "field":
-          return (
-            <p>
-              {change.fieldName}: {change.value}
-            </p>
-          );
-        case "tags":
-          return (
-            <p>
-              Add: {change.add.join(", ") || "None"} · Remove: {change.remove.join(", ") || "None"}
-            </p>
-          );
-        case "trash":
-          return <p>Move this Note and its Cards to Trash.</p>;
-        default: {
-          const exhaustive: never = change;
-          return exhaustive;
-        }
-      }
-    }
+    case "study-settings":
+      return <StudySettingsValues rows={view.rows} nameOf={nameOf} />;
+    case "deck":
+      return <p>{view.text(deckPaths)}</p>;
     default: {
-      const exhaustive: never = edit;
+      const exhaustive: never = view;
       return exhaustive;
     }
   }
-}
-
-function hasProposedMerge({ edit, original }: OfflinePendingChange): boolean {
-  if (
-    !isSupportedPendingNoteChange(edit) ||
-    edit.version !== OFFLINE_NOTE_CHANGE_VERSION ||
-    !isSupportedPendingNoteChange(original) ||
-    original.version !== OFFLINE_NOTE_CHANGE_VERSION
-  )
-    return false;
-  const before = original.command.payload.change;
-  const after = edit.command.payload.change;
-  return before.kind === "field" && after.kind === "field" && before.value !== after.value;
 }
 
 export function PendingChangeAttempt({
@@ -250,101 +135,18 @@ export function PendingChangeAttempt({
   readonly deckPaths?: ReadonlyMap<string, string>;
   readonly nameOf?: SettingsNameLookup;
 }) {
+  const { attempt, proposed } = describeAttempt(entry);
   return (
     <>
-      <AttemptedChange edit={entry.original ?? entry.edit} deckPaths={deckPaths} nameOf={nameOf} />
-      {hasProposedMerge(entry) ? (
+      {attempt ? <ChangeViewContent view={attempt} deckPaths={deckPaths} nameOf={nameOf} /> : null}
+      {proposed ? (
         <>
           <h5 className="font-medium">Proposed merged edit</h5>
-          <AttemptedChange edit={entry.edit} />
+          <ChangeViewContent view={proposed} />
         </>
       ) : null}
     </>
   );
-}
-
-function InstanceValue({
-  entry,
-  note,
-  noteTypeName,
-  snapshot,
-}: {
-  readonly entry: OfflinePendingChange;
-  readonly note?: Note;
-  readonly noteTypeName?: string;
-  readonly snapshot: CollectionSnapshot;
-}) {
-  const { edit } = entry;
-  switch (edit.version) {
-    case OFFLINE_STUDY_SETTINGS_VERSION: {
-      const rows = instanceStudySettings(snapshot, edit.command.payload.change);
-      return rows ? (
-        <StudySettingsValues rows={rows} nameOf={settingsNames(snapshot)} />
-      ) : (
-        <p>This Deck or Deck Preset is no longer available.</p>
-      );
-    }
-    case OFFLINE_TRASH_VERSION:
-      return <TrashInstanceState change={edit.command.payload.change} snapshot={snapshot} />;
-    case OFFLINE_DECK_CHANGE_VERSION:
-      return <DeckInstanceValue payload={edit.command.payload} canonical={snapshot} />;
-    case OFFLINE_RATING_VERSION:
-      return <p>This rating was not verified. Dismiss it before starting a fresh Review.</p>;
-    case OFFLINE_REVIEW_UNDO_VERSION:
-      return (
-        <p>The Instance kept its current Scheduling State. Dismiss Undo to keep that state.</p>
-      );
-    case OFFLINE_MEDIA_UPLOAD_VERSION:
-      return <p>This file is not on the Instance.</p>;
-    case OFFLINE_NOTE_EDIT_VERSION:
-    case OFFLINE_NOTE_CHANGE_VERSION:
-    case OFFLINE_NOTE_AUTHOR_VERSION:
-      return <InstanceNoteValue edit={edit} note={note} noteTypeName={noteTypeName} />;
-    default: {
-      const exhaustive: never = edit;
-      return exhaustive;
-    }
-  }
-}
-
-function InstanceNoteValue({
-  edit,
-  note,
-  noteTypeName,
-}: {
-  readonly edit: SupportedPendingNoteChange;
-  readonly note?: Note;
-  readonly noteTypeName?: string;
-}) {
-  if (!note || note.trashedAt !== null)
-    return <p>This Note was deleted or is no longer available.</p>;
-  switch (edit.version) {
-    case OFFLINE_NOTE_AUTHOR_VERSION:
-      return <NoteContent fields={note.fields} tags={note.tags} noteTypeName={noteTypeName} />;
-    case OFFLINE_NOTE_EDIT_VERSION:
-      return (
-        <p>{note.fields[edit.command.payload.fieldName] ?? "This field is no longer available."}</p>
-      );
-    case OFFLINE_NOTE_CHANGE_VERSION: {
-      const { change } = edit.command.payload;
-      switch (change.kind) {
-        case "field":
-          return <p>{note.fields[change.fieldName] ?? "This field is no longer available."}</p>;
-        case "tags":
-          return <p>{note.tags.join(", ") || "No Tags"}</p>;
-        case "trash":
-          return <NoteContent fields={note.fields} tags={note.tags} />;
-        default: {
-          const exhaustive: never = change;
-          return exhaustive;
-        }
-      }
-    }
-    default: {
-      const exhaustive: never = edit;
-      return exhaustive;
-    }
-  }
 }
 
 function ChangeActions({
@@ -426,6 +228,12 @@ function ChangeActions({
   );
 }
 
+const queueMessages = {
+  queued: "Queued on device.",
+  waiting: "Waiting for a required Pending Change to be verified.",
+  "prerequisite-discarded": "The required result was not applied. This change will not replay.",
+} satisfies Record<ReturnType<typeof pendingQueueStatus>, string>;
+
 export function OfflineSyncLedger({
   replica,
   online,
@@ -433,8 +241,10 @@ export function OfflineSyncLedger({
   readonly replica: OfflineReplicaView;
   readonly online: boolean;
 }) {
-  const { sync, snapshot } = replica;
+  const { sync, snapshot, writesAllowed } = replica;
   const { pending, verified } = sync;
+  const view = { snapshot, ledger: sync, writesAllowed };
+  const nameOf = settingsNames(snapshot);
   const conflicts = pending.filter(({ problem }) => problem?.kind === "conflict");
   const other = pending.filter(({ problem }) => problem?.kind !== "conflict");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -482,51 +292,25 @@ export function OfflineSyncLedger({
         {conflicts.length ? (
           <ul className="space-y-2">
             {conflicts.map((entry) => {
-              const edit = entry.edit;
-              const noteId = isSupportedPendingNoteChange(edit)
-                ? edit.command.payload.id
-                : undefined;
-              const note = snapshot.notes.find(({ id }) => id === noteId);
-              const current =
-                (entry.problem?.revision ?? Infinity) <= snapshot.cursor.revision &&
-                !sync.needsReseed;
+              const { title, instance, hint } = describePendingChange(view, entry);
               return (
                 <li
                   key={entry.id}
                   className="space-y-2 rounded-lg border border-border p-3 whitespace-pre-wrap break-words"
                 >
-                  <h4 className="font-medium">
-                    {pendingChangeLabel(entry.edit)}
-                    {noteId ? ` · ${note?.sortFieldNormalized || noteId}` : null}
-                  </h4>
+                  <h4 className="font-medium">{title}</h4>
                   <p role={entry.problem?.rejectedResolution ? "alert" : undefined}>
                     {entry.problem?.message}
                   </p>
                   <h5 className="font-medium">Your change</h5>
-                  <PendingChangeAttempt
-                    entry={entry}
-                    deckPaths={deckPaths}
-                    nameOf={settingsNames(snapshot)}
-                  />
+                  <PendingChangeAttempt entry={entry} deckPaths={deckPaths} nameOf={nameOf} />
                   <h5 className="font-medium">On the Instance</h5>
-                  {current ? (
-                    <InstanceValue
-                      entry={entry}
-                      snapshot={snapshot}
-                      note={note}
-                      noteTypeName={
-                        snapshot.noteTypes.find(({ id }) => id === note?.noteTypeId)?.name
-                      }
-                    />
+                  {instance ? (
+                    <ChangeViewContent view={instance} nameOf={nameOf} />
                   ) : (
                     <p>Reconnect and sync to see the current Instance value.</p>
                   )}
-                  {entry.edit.version === OFFLINE_NOTE_AUTHOR_VERSION ? (
-                    <p>
-                      To try again, copy your attempted values and make a new edit using the current
-                      Note Type and Cards.
-                    </p>
-                  ) : null}
+                  {hint ? <p>{hint}</p> : null}
                   <ChangeActions
                     replica={replica}
                     entry={entry}
@@ -548,34 +332,16 @@ export function OfflineSyncLedger({
         {other.length ? (
           <ul className="space-y-2">
             {other.map((entry) => {
-              const blocked = dependencyReceipts(sync, entry) === null;
-              const prerequisiteDiscarded =
-                blocked &&
-                entry.requires.some(
-                  (id) =>
-                    !pending.some((change) => change.id === id) &&
-                    !verified.some((change) => change.id === id && change.releasesDependents),
-                );
+              const status = pendingQueueStatus(sync, entry);
               return (
                 <li
                   key={entry.id}
                   className="rounded-lg border border-border p-3 whitespace-pre-wrap break-words"
                 >
                   <h4 className="font-medium">{pendingChangeLabel(entry.edit)}</h4>
-                  <p>
-                    {entry.problem?.message ??
-                      (prerequisiteDiscarded
-                        ? "The required result was not applied. This change will not replay."
-                        : blocked
-                          ? "Waiting for a required Pending Change to be verified."
-                          : "Queued on device.")}
-                  </p>
-                  <PendingChangeAttempt
-                    entry={entry}
-                    deckPaths={deckPaths}
-                    nameOf={settingsNames(snapshot)}
-                  />
-                  {entry.problem || blocked ? (
+                  <p>{entry.problem?.message ?? queueMessages[status]}</p>
+                  <PendingChangeAttempt entry={entry} deckPaths={deckPaths} nameOf={nameOf} />
+                  {entry.problem || status !== "queued" ? (
                     <ChangeActions
                       replica={replica}
                       entry={entry}

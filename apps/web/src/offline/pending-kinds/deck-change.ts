@@ -1,13 +1,16 @@
 import {
   type CollectionCursor,
+  type CollectionSnapshot,
+  type Deck,
   isSupportedPendingChange,
   OFFLINE_DECK_CHANGE_VERSION,
   type OfflineDeckChange,
   type PendingDeckChange,
+  resolveDeckPath,
 } from "@openstudy/domain";
 import { projectDeckChange, resolvedDeckChange } from "../deck-hierarchy";
-import { always, conflict, held, pendingCheckpoint, sendDependencies } from "./shared";
-import type { PendingEdit, PendingKind } from "./types";
+import { always, conflict, held, pendingCheckpoint, sendDependencies, text } from "./shared";
+import type { ChangeView, PendingEdit, PendingKind } from "./types";
 
 const labels = {
   create: "Create Deck",
@@ -32,6 +35,54 @@ export function buildDeckChange(
   return isSupportedPendingChange(edit) ? edit : null;
 }
 
+type DeckChangePayload = PendingDeckChange["command"]["payload"];
+
+/** Every Deck's path, by ID. */
+export function deckPathLookup(decks: readonly Deck[]): ReadonlyMap<string, string> {
+  const byId = new Map(decks.map((deck) => [deck.id, deck]));
+  return new Map(decks.map(({ id }) => [id, resolveDeckPath(id, byId)]));
+}
+
+function place(parentDeckId: string | null, deckPaths?: ReadonlyMap<string, string>): string {
+  if (parentDeckId === null) return "the top level";
+  return deckPaths?.get(parentDeckId) ?? "another Deck";
+}
+
+function attempted({ id, change }: DeckChangePayload, deckPaths?: ReadonlyMap<string, string>) {
+  switch (change.kind) {
+    case "create":
+      return `Create “${change.name}” under ${place(change.parentDeckId, deckPaths)}.`;
+    case "rename":
+      return `Rename “${change.before}” to “${change.name}”.`;
+    case "move":
+      return `Move ${deckPaths?.get(id) ?? "this Deck"} from ${place(change.before, deckPaths)} to ${place(change.parentDeckId, deckPaths)}, with its subdecks.`;
+    default: {
+      const exhaustive: never = change;
+      return exhaustive;
+    }
+  }
+}
+
+function instanceValue(
+  { id, change }: DeckChangePayload,
+  canonical: Pick<CollectionSnapshot, "decks">,
+): ChangeView {
+  const deckPaths = deckPathLookup(canonical.decks);
+  const active = (deckId: string | null) =>
+    deckId === null ||
+    canonical.decks.some((deck) => deck.id === deckId && deck.trashedAt === null);
+  if (change.kind === "create") {
+    return active(change.parentDeckId)
+      ? text(`Parent Deck: ${place(change.parentDeckId, deckPaths)}.`)
+      : text("The parent Deck was deleted or moved to Trash.");
+  }
+  const deck = canonical.decks.find((row) => row.id === id && row.trashedAt === null);
+  if (!deck) return text("This Deck was deleted or moved to Trash.");
+  return change.kind === "rename"
+    ? text(`Named “${deck.name}”.`)
+    : text(`Currently at “${deckPaths.get(id)}”.`);
+}
+
 /** V7: create, rename, or move a Deck. */
 export const deckChange: PendingKind<PendingEdit<typeof OFFLINE_DECK_CHANGE_VERSION>> = {
   label: (edit) => labels[edit.command.payload.change.kind],
@@ -43,6 +94,10 @@ export const deckChange: PendingKind<PendingEdit<typeof OFFLINE_DECK_CHANGE_VERS
   unverifiedMessage:
     "The Instance cannot verify whether this Deck change ran or can be safely replayed. It remains on this device.",
   route: "change",
+  describe: ({ edit }) => ({
+    attempt: { shape: "deck", text: (deckPaths) => attempted(edit.command.payload, deckPaths) },
+  }),
+  describeInstance: (snapshot, { edit }) => instanceValue(edit.command.payload, snapshot),
   rewrite(snapshot, entry, choice, operationId) {
     if (choice.kind !== "apply") return null;
     const { id, change } = entry.edit.command.payload;

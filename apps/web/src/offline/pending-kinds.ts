@@ -23,7 +23,7 @@ import type { PendingEdit, PendingKind } from "./pending-kinds/types";
 import { undo } from "./pending-kinds/undo";
 
 export { pendingCheckpoint } from "./pending-kinds/shared";
-export type { PendingEdit, PendingEntry, PendingKind } from "./pending-kinds/types";
+export type { ChangeView, PendingEdit, PendingEntry, PendingKind } from "./pending-kinds/types";
 
 /**
  * Every Pending Change version the device can save, upload, or resolve, keyed by the domain's

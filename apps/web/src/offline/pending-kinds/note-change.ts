@@ -5,9 +5,16 @@ import {
   type OfflineNoteChange,
   type PendingNoteChange,
 } from "@openstudy/domain";
-import { editableNoteField, projectNoteEntry, recheckNote } from "./note";
-import { conflict, pendingCheckpoint, sendDependencies, unverifiedChange } from "./shared";
-import type { PendingEdit, PendingKind } from "./types";
+import {
+  describeNoteInstance,
+  editableNoteField,
+  fieldValue,
+  noteSubject,
+  projectNoteEntry,
+  recheckNote,
+} from "./note";
+import { conflict, pendingCheckpoint, sendDependencies, text, unverifiedChange } from "./shared";
+import type { ChangeView, PendingEdit, PendingKind } from "./types";
 
 /** A new Note change saved against `cursor`; null when it cannot be saved. */
 export function buildNoteChange(
@@ -25,6 +32,23 @@ export function buildNoteChange(
     ...checkpoint,
     command: { type: "note.offline_change", payload },
   };
+}
+
+function attempted(change: OfflineNoteChange): ChangeView {
+  switch (change.kind) {
+    case "field":
+      return text(`${change.fieldName}: ${change.value}`);
+    case "tags":
+      return text(
+        `Add: ${change.add.join(", ") || "None"} · Remove: ${change.remove.join(", ") || "None"}`,
+      );
+    case "trash":
+      return text("Move this Note and its Cards to Trash.");
+    default: {
+      const exhaustive: never = change;
+      return exhaustive;
+    }
+  }
 }
 
 /** V2: a Note field, Tag, or move-to-Trash change. */
@@ -54,6 +78,36 @@ export const noteChange: PendingKind<PendingEdit<typeof OFFLINE_NOTE_CHANGE_VERS
   },
   unverifiedMessage: unverifiedChange,
   route: "change",
+  describe({ edit, original }) {
+    const before = (original ?? edit).command.payload.change;
+    const after = edit.command.payload.change;
+    return {
+      attempt: attempted(before),
+      ...(original &&
+      before.kind === "field" &&
+      after.kind === "field" &&
+      before.value !== after.value
+        ? { proposed: attempted(after) }
+        : {}),
+    };
+  },
+  describeInstance: (snapshot, { edit }) =>
+    describeNoteInstance(snapshot, edit.command.payload.id, (note) => {
+      const { change } = edit.command.payload;
+      switch (change.kind) {
+        case "field":
+          return fieldValue(note, change.fieldName);
+        case "tags":
+          return text(note.tags.join(", ") || "No Tags");
+        case "trash":
+          return { shape: "note", fields: note.fields, tags: note.tags };
+        default: {
+          const exhaustive: never = change;
+          return exhaustive;
+        }
+      }
+    }),
+  subject: (snapshot, edit) => noteSubject(snapshot, edit.command.payload.id),
   rewrite(snapshot, entry, choice, operationId) {
     const original = entry.original ?? entry.edit;
     const { id, change } = original.command.payload;

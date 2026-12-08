@@ -1,6 +1,6 @@
 import type { OFFLINE_REVIEW_UNDO_VERSION } from "@openstudy/domain";
 import { reviewRejection } from "./review-rejection";
-import { always, unchanged, unverifiedReview } from "./shared";
+import { always, text, unchanged, unverifiedReview } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
 /** V5: Undo of the last offline Review in a Deck. */
@@ -24,5 +24,8 @@ export const undo: PendingKind<PendingEdit<typeof OFFLINE_REVIEW_UNDO_VERSION>> 
   unverifiedMessage: unverifiedReview,
   dismissLabel: "Dismiss Undo",
   route: "change",
+  describe: ({ edit }) => ({ attempt: text(`Undo Review ${edit.command.payload.reviewId}.`) }),
+  describeInstance: () =>
+    text("The Instance kept its current Scheduling State. Dismiss Undo to keep that state."),
   rejection: (_edit, rejection) => reviewRejection(rejection),
 };

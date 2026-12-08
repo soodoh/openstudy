@@ -13,7 +13,7 @@ import {
 } from "@openstudy/scheduler";
 import { captureUndoCard } from "../review-undo";
 import { reviewRejection } from "./review-rejection";
-import { always, sendDependencies, unverifiedReview } from "./shared";
+import { always, sendDependencies, text, unverifiedReview } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
 /** The Today Summary inputs of a rating, so a later Undo can subtract it. */
@@ -85,5 +85,13 @@ export const rating: PendingKind<PendingEdit<typeof OFFLINE_RATING_VERSION>> = {
   verifiedRecord: ({ edit, localRating }) =>
     localRating ? { review: todayReview(localRating, edit.command.payload.cardId) } : {},
   route: "change",
+  describe({ edit }) {
+    const { reviewedAt, studyDay } = edit.command.payload;
+    return {
+      attempt: text(`Answered ${new Date(reviewedAt).toLocaleString()} · Study Day ${studyDay}`),
+    };
+  },
+  describeInstance: () =>
+    text("This rating was not verified. Dismiss it before starting a fresh Review."),
   rejection: (_edit, rejection) => reviewRejection(rejection),
 };

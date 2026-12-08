@@ -1,5 +1,6 @@
 import type { OFFLINE_NOTE_AUTHOR_VERSION } from "@openstudy/domain";
 import { projectNoteAuthoring } from "../note-authoring";
+import { describeNoteInstance, noteSubject } from "./note";
 import { always, conflict, sendDependencies, unverifiedChange } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
@@ -27,6 +28,30 @@ export const noteAuthor: PendingKind<NoteAuthoring> = {
       : "skipped",
   unverifiedMessage: unverifiedChange,
   route: "change",
+  describe({ edit }) {
+    const { fields, tags, noteTypeName, cards, transitions } = edit.command.payload;
+    const orphans = transitions.filter(
+      ({ trashed, trashReason }) => trashed && trashReason === "orphan",
+    ).length;
+    return {
+      attempt: {
+        shape: "note",
+        fields,
+        tags,
+        noteTypeName,
+        footer: `Planned Card changes: ${cards.length} new, ${orphans} Orphaned.`,
+      },
+      hint: "To try again, copy your attempted values and make a new edit using the current Note Type and Cards.",
+    };
+  },
+  describeInstance: (snapshot, { edit }) =>
+    describeNoteInstance(snapshot, edit.command.payload.id, (note, noteTypeName) => ({
+      shape: "note",
+      fields: note.fields,
+      tags: note.tags,
+      noteTypeName,
+    })),
+  subject: (snapshot, edit) => noteSubject(snapshot, edit.command.payload.id),
   rejection(_edit, { code, currentRevision }) {
     if (code === "OFFLINE_NOTE_CONFLICT" && currentRevision !== undefined)
       return conflict(

@@ -4,7 +4,7 @@ import type {
   OfflineTrashChange,
 } from "@openstudy/domain";
 import { applyOfflineTrashChange } from "../offline-trash";
-import { always, conflict, sendDependencies, unverifiedChange } from "./shared";
+import { always, conflict, sendDependencies, text, unverifiedChange } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
 const labels = {
@@ -15,8 +15,16 @@ const labels = {
   restore_deck: "Restore Deck",
 } satisfies Record<OfflineTrashChange["kind"], string>;
 
+const attempts = {
+  trash_card: "Move this Card to Trash.",
+  trash_deck: "Move this Deck, its subdecks, and their Cards to Trash.",
+  restore_note: "Restore this Note and its Cards from Trash.",
+  restore_card: "Restore this Card from Trash.",
+  restore_deck: "Restore this Deck, its subdecks, and their Cards from Trash.",
+} satisfies Record<OfflineTrashChange["kind"], string>;
+
 /** The row kind a Trash change targets. */
-export const trashTargetLabel = {
+const trashTargetLabel = {
   trash_card: "Card",
   trash_deck: "Deck",
   restore_note: "Note",
@@ -24,13 +32,13 @@ export const trashTargetLabel = {
   restore_deck: "Deck",
 } as const satisfies Record<OfflineTrashChange["kind"], string>;
 
-function trashTargetExists(snapshot: CollectionSnapshot, change: OfflineTrashChange): boolean {
-  const rows = {
+function trashTarget(snapshot: CollectionSnapshot, change: OfflineTrashChange) {
+  const rows: readonly { readonly id: string; readonly trashedAt: number | null }[] = {
     Card: snapshot.cards,
     Deck: snapshot.decks,
     Note: snapshot.notes,
   }[trashTargetLabel[change.kind]];
-  return rows.some(({ id }) => id === change.id);
+  return rows.find(({ id }) => id === change.id);
 }
 
 /** V6: move a Card or Deck to Trash, or restore a Note, Card, or Deck. */
@@ -48,12 +56,20 @@ export const trash: PendingKind<PendingEdit<typeof OFFLINE_TRASH_VERSION>> = {
   recheck(snapshot, edit) {
     const { change } = edit.command.payload;
     // A purge is final, so this is a conflict to dismiss rather than work to retry.
-    return trashTargetExists(snapshot, change)
+    return trashTarget(snapshot, change)
       ? undefined
       : {
           kind: "conflict",
           message: `This ${trashTargetLabel[change.kind]} was permanently deleted on the Instance.`,
         };
+  },
+  describe: ({ edit }) => ({ attempt: text(attempts[edit.command.payload.change.kind]) }),
+  describeInstance(snapshot, { edit }) {
+    const { change } = edit.command.payload;
+    const label = trashTargetLabel[change.kind];
+    const row = trashTarget(snapshot, change);
+    if (!row) return text(`This ${label} was permanently deleted. It will not be recreated.`);
+    return text(row.trashedAt === null ? `This ${label} is active.` : `This ${label} is in Trash.`);
   },
   rejection: (_edit, { code, error, currentRevision }) =>
     // Kept for resolution; a purged entity stays deleted once the pull removes it.

@@ -6,11 +6,13 @@ import {
   type PendingStudySettingsChange,
 } from "@openstudy/domain";
 import {
+  describeStudySettingsChange,
+  instanceStudySettings,
   projectStudySettingsChange,
   rebaseStudySettingsChange,
   studySettingsLabel,
 } from "../study-settings";
-import { always, conflict, pendingCheckpoint, sendDependencies } from "./shared";
+import { always, conflict, pendingCheckpoint, sendDependencies, text } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
 /** A new settings change saved against `cursor`; null when it cannot be saved. */
@@ -42,6 +44,18 @@ export const settings: PendingKind<PendingEdit<typeof OFFLINE_STUDY_SETTINGS_VER
   unverifiedMessage:
     "The Instance cannot verify whether this settings change ran or can be safely replayed. It remains on this device.",
   route: "change",
+  describe: ({ edit }) => ({
+    attempt: {
+      shape: "study-settings",
+      rows: describeStudySettingsChange(edit.command.payload.change),
+    },
+  }),
+  describeInstance(snapshot, { edit }) {
+    const rows = instanceStudySettings(snapshot, edit.command.payload.change);
+    return rows
+      ? { shape: "study-settings", rows }
+      : text("This Deck or Deck Preset is no longer available.");
+  },
   rewrite(snapshot, entry, choice, operationId) {
     // Reapply the attempted fields over the Instance values shown in Sync Hub.
     const change = rebaseStudySettingsChange(snapshot, entry.edit.command.payload.change);
