@@ -140,8 +140,6 @@ const ALLOWED_WEB_ROUTE_SERVER_TARGETS = new Set([
   "src/server/app-api/index.ts",
   "src/server/runtime-registry",
   "src/server/runtime-registry.ts",
-  "src/server/route-helpers",
-  "src/server/route-helpers.ts",
   "src/server/health",
   "src/server/health.ts",
   "src/server/auth-fns",
@@ -150,6 +148,24 @@ const ALLOWED_WEB_ROUTE_SERVER_TARGETS = new Set([
   "src/server/collection-fns.ts",
   "src/server/stats-fns",
   "src/server/stats-fns.ts",
+]);
+
+/** App API route files bind `appApiHandlers(<route ID>)` and import nothing else from src/server. */
+const APP_API_ROUTE_SERVER_TARGETS = new Set([
+  "src/server/app-api",
+  "src/server/app-api/index",
+  "src/server/app-api/index.ts",
+]);
+/** The two splat routes forward whole requests to the runtime instead of the app API table. */
+const FORWARDER_ROUTE_SERVER_TARGETS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  [
+    "src/routes/api/auth/$.ts",
+    new Set(["src/server/runtime-registry", "src/server/runtime-registry.ts"]),
+  ],
+  [
+    "src/routes/api/v1/$.ts",
+    new Set(["src/server/runtime-registry", "src/server/runtime-registry.ts"]),
+  ],
 ]);
 
 const FORBIDDEN_CLIENT_BUNDLE_MARKERS = [
@@ -794,14 +810,30 @@ async function checkWebApp(
             importsHttpErrorStatusHelper = true;
           }
         }
+        const routeFile = match.replaceAll("\\", "/");
+        const apiRouteTargets = routeFile.startsWith("src/routes/api/")
+          ? (FORWARDER_ROUTE_SERVER_TARGETS.get(routeFile) ?? APP_API_ROUTE_SERVER_TARGETS)
+          : null;
         if (
+          apiRouteTargets &&
+          resolvedRel.startsWith("src/server/") &&
+          !apiRouteTargets.has(resolvedRel)
+        ) {
+          violations.push({
+            packageName,
+            file: relative(repoRoot, fullPath),
+            reason: FORWARDER_ROUTE_SERVER_TARGETS.has(routeFile)
+              ? `Forwarder route must not import "${specifier}" (it forwards to src/server/runtime-registry only)`
+              : `App API route must not import "${specifier}" (it binds appApiHandlers from src/server/app-api only; declare the operation in src/server/app-api, see docs/web-runtime.md)`,
+          });
+        } else if (
           resolvedRel.startsWith("src/server/") &&
           !ALLOWED_WEB_ROUTE_SERVER_TARGETS.has(resolvedRel)
         ) {
           violations.push({
             packageName,
             file: relative(repoRoot, fullPath),
-            reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like src/server/app-api, src/server/runtime-registry, src/server/route-helpers, src/server/health, src/server/auth-fns, src/server/collection-fns, or src/server/stats-fns may be imported from routes so Nitro stays isolated from DB/auth internals)`,
+            reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like src/server/app-api, src/server/runtime-registry, src/server/health, src/server/auth-fns, src/server/collection-fns, or src/server/stats-fns may be imported from routes so Nitro stays isolated from DB/auth internals)`,
           });
         }
 

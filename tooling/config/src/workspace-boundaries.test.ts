@@ -289,6 +289,45 @@ describe("checkWorkspaceBoundaries", () => {
     );
   });
 
+  test("lets app API route files import only the app API table, and the splat forwarders only runtime-registry", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/server/app-api/index.ts": `export const appApiHandlers = () => ({});\n`,
+      "apps/web/src/server/runtime-registry.ts": `export const getGlobalInstanceRuntime = () => null;\n`,
+      "apps/web/src/server/health.ts": `export const NOT_READY = 503;\n`,
+      "apps/web/src/routes/api/collection/decks.ts": `import { appApiHandlers } from "../../../server/app-api";\nexport { appApiHandlers };\n`,
+      "apps/web/src/routes/api/v1/$.ts": `import { getGlobalInstanceRuntime } from "../../../server/runtime-registry";\nexport { getGlobalInstanceRuntime };\n`,
+      "apps/web/src/routes/api/collection/overview.ts": `import { getGlobalInstanceRuntime } from "../../../server/runtime-registry";\nexport { getGlobalInstanceRuntime };\n`,
+      "apps/web/src/routes/api/auth/$.ts": `import { appApiHandlers } from "../../../server/app-api/index";\nexport { appApiHandlers };\n`,
+      "apps/web/src/routes/health.ready.ts": `import { NOT_READY } from "../server/health";\nexport { NOT_READY };\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map(({ file, reason }) => ({ file, reason: reason.split(" (")[0] }))).toEqual(
+      expect.arrayContaining([
+        {
+          file: "apps/web/src/routes/api/collection/overview.ts",
+          reason: 'App API route must not import "../../../server/runtime-registry"',
+        },
+        {
+          file: "apps/web/src/routes/api/auth/$.ts",
+          reason: 'Forwarder route must not import "../../../server/app-api/index"',
+        },
+      ]),
+    );
+    expect(violations).toHaveLength(2);
+  });
+
   test("keeps route-reachable server modules from importing the runtime or session binder, even for types", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({
