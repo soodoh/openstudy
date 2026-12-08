@@ -153,4 +153,22 @@ describe("reference Caddy proxy", () => {
     // The canonical origin passes the Origin check and fails only on the credentials.
     expect((await signIn(SMOKE_ORIGIN)).status).toBe(401);
   });
+
+  test("the PWA manifest and service worker keep relative URLs whatever the forwarding headers say", async () => {
+    const { deployment, proxy } = await deployBehindProxy();
+    await proxy.waitFor("/health/ready", deployment);
+    const spoofed = {
+      "x-forwarded-host": SPOOFED_HOST,
+      forwarded: `host=${SPOOFED_HOST};proto=http`,
+    };
+
+    const manifest = await proxy.request("/manifest.webmanifest", { headers: spoofed });
+    expect(manifest.status).toBe(200);
+    expect(JSON.parse(manifest.body)).toMatchObject({ id: "/app", start_url: "/app", scope: "/" });
+    expect(manifest.body).not.toContain(SPOOFED_HOST);
+
+    const worker = await proxy.request("/service-worker.js", { headers: spoofed });
+    expect(worker.status).toBe(200);
+    expect(worker.body).not.toContain(SPOOFED_HOST);
+  });
 });
