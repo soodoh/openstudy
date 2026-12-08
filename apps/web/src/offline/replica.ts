@@ -718,6 +718,7 @@ export async function saveOfflineRating(
       localRating: { ...localRating, noteId: note.id },
       requires,
       releasesDependents: true,
+      authoredAt: Date.now(),
     };
     // One IndexedDB commit publishes both the rating's local effects and its immutable upload.
     store.put({ ...sync, pending: [...sync.pending, entry] } satisfies OfflineSyncLedger, syncKey);
@@ -763,6 +764,7 @@ export async function saveOfflineReviewUndo(
       requires: [target.id],
       releasesDependents: true,
       localUndo: target.impact,
+      authoredAt: Date.now(),
     };
     const next: OfflineSyncLedger = { ...sync, pending: [...sync.pending, entry] };
     // With an unverified rating, the Instance may already have applied it. Keep
@@ -889,6 +891,7 @@ export async function saveOfflineNoteAuthoring(
         ...media.requires,
       ]),
     ];
+    const authoredAt = Date.now();
     // The attached bytes, their uploads, and the Note change that references them commit
     // together. If storage refuses any part, nothing is queued and the editor stays unsaved.
     for (const { entry, blob } of media.uploads) {
@@ -899,8 +902,8 @@ export async function saveOfflineNoteAuthoring(
         ...sync,
         pending: [
           ...sync.pending,
-          ...media.uploads.map(({ entry }) => entry),
-          { id: operationId, edit, requires, releasesDependents: true, authoredAt: Date.now() },
+          ...media.uploads.map(({ entry }) => ({ ...entry, authoredAt })),
+          { id: operationId, edit, requires, releasesDependents: true, authoredAt },
         ],
       } satisfies OfflineSyncLedger,
       syncKey,
