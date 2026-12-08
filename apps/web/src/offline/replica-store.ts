@@ -169,8 +169,6 @@ function pendingMediaStore(records: ReplicaRecords, userId: string) {
   };
 }
 
-type ReplicaKey = (typeof replicaKeys)[number];
-
 /** One User's slot: the active record, the snapshot, the sync ledger, and media bytes. */
 export function replicaStore(records: ReplicaRecords, userId: string) {
   const downloadedMedia: ReplicaDownloadedMediaStore = replicaDownloadedMediaStore(records, userId);
@@ -187,10 +185,11 @@ export function replicaStore(records: ReplicaRecords, userId: string) {
       records.get([userId, syncKey], (value) =>
         then(readSyncLedger(value as OfflineSyncLedger | undefined)),
       ),
-    put: (value: unknown, key: ReplicaKey) => records.put([userId, key], value),
+    putActive: (active: Replica) => records.put([userId, activeKey], active),
+    putSnapshot: (snapshot: CollectionSnapshot) => records.put([userId, snapshotKey], snapshot),
     /**
-     * Publishes a ledger and drops the bytes of uploads that left the queue once no pending
-     * change still depends on them.
+     * The only ledger write. Publishes `next` and drops the bytes of uploads that left the queue
+     * once no pending change still depends on them.
      */
     putLedger(previous: OfflineSyncLedger, next: OfflineSyncLedger) {
       const kept = heldMediaAssetIds(next);
