@@ -209,8 +209,8 @@ function printUsage(stdout: (line: string) => void): void {
       "  recover-admin        --user-id <exact-user-id> [--reset-password] [--password-stdin | --password-file <path>]",
       "  reset-local-password --user-id <exact-user-id> [--password-stdin | --password-file <path>]",
       "  list-users",
-      "  restore-prep         Run on a restored volume before reopening traffic: starts a new sync history, ends all browser sessions,",
-      "                       and holds the Instance out of traffic until access is reconciled",
+      "  restore-prep         Run on a restored volume before reopening traffic: starts a new sync history, invalidates restored",
+      "                       sessions, PATs, invitations, and reset links, and holds the Instance out of traffic until access is reconciled",
       "  restore-prep --complete  Lift the restore hold after reconciliation",
     ].join("\n"),
   );
