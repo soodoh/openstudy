@@ -11,14 +11,16 @@ import {
   storeMediaAsset,
   user,
 } from "@openstudy/db";
+import { DEFAULT_DECK_PRESET_CONFIG } from "@openstudy/domain";
 import {
   checkCollectionNoteDuplicate,
   createCollectionDeck,
   createCollectionNote,
   getUserCollectionOverview,
-  moveCollectionDeck,
-  renameCollectionDeck,
+  patchCollectionDeck,
 } from "./collection-service";
+import { createCollectionDeckPreset } from "./deck-preset-service";
+import { collectionOf } from "./test-helpers";
 
 const tempDirs: string[] = [];
 const openDbs: OpenStudyDatabase[] = [];
@@ -44,7 +46,7 @@ function setupDb() {
   return db;
 }
 
-function insertUser(db: OpenStudyDatabase, id: string, email: string, disabled = false) {
+function insertUser(db: OpenStudyDatabase, id: string, email: string) {
   const now = new Date();
   db.db
     .insert(user)
@@ -54,7 +56,7 @@ function insertUser(db: OpenStudyDatabase, id: string, email: string, disabled =
       email,
       emailVerified: true,
       role: "user",
-      disabledAt: disabled ? now : null,
+      disabledAt: null,
       createdAt: now,
       updatedAt: now,
     })
@@ -67,7 +69,7 @@ describe("collection-service", () => {
     const db = setupDb();
     insertUser(db, "u1", "u1@example.com");
 
-    const parentRes = createCollectionDeck(db, "u1", {
+    const parentRes = createCollectionDeck(collectionOf(db, "u1"), {
       id: "deck-languages",
       name: "Languages",
       parentDeckId: null,
@@ -78,7 +80,7 @@ describe("collection-service", () => {
     expect(parentRes.receipt.replayed).toBe(false);
 
     // Replaying exact same operationId returns replayed receipt without duplicating
-    const replayRes = createCollectionDeck(db, "u1", {
+    const replayRes = createCollectionDeck(collectionOf(db, "u1"), {
       id: "deck-languages",
       name: "Languages",
       parentDeckId: null,
@@ -89,14 +91,14 @@ describe("collection-service", () => {
     expect(replayRes.receipt.replayed).toBe(true);
 
     // Create child and grandchild decks
-    const childRes = createCollectionDeck(db, "u1", {
+    const childRes = createCollectionDeck(collectionOf(db, "u1"), {
       id: "deck-japanese",
       name: "Japanese",
       parentDeckId: "deck-languages",
     });
     expect(childRes.ok).toBe(true);
 
-    const grandRes = createCollectionDeck(db, "u1", {
+    const grandRes = createCollectionDeck(collectionOf(db, "u1"), {
       id: "deck-vocab",
       name: "Vocab",
       parentDeckId: "deck-japanese",
@@ -104,30 +106,31 @@ describe("collection-service", () => {
     expect(grandRes.ok).toBe(true);
 
     // Reject moving ancestor under its own descendant (cycle)
-    const cycleRes = moveCollectionDeck(db, "u1", {
+    const cycleRes = patchCollectionDeck(collectionOf(db, "u1"), {
       deckId: "deck-languages",
       parentDeckId: "deck-vocab",
     });
-    expect(cycleRes.ok).toBe(false);
-    if (cycleRes.ok) throw new Error("expected cycle rejection");
-    expect(cycleRes.code).toBe("INVARIANT_VIOLATION");
-    expect(cycleRes.status).toBe(422);
+    expect(cycleRes).toMatchObject({
+      ok: false,
+      step: "move",
+      failure: { code: "INVARIANT_VIOLATION" },
+    });
 
     // Rename deck
-    const renameRes = renameCollectionDeck(db, "u1", {
+    const renameRes = patchCollectionDeck(collectionOf(db, "u1"), {
       deckId: "deck-vocab",
       name: "Core Vocabulary",
     });
     expect(renameRes.ok).toBe(true);
 
     // Move grandchild to top level
-    const moveRes = moveCollectionDeck(db, "u1", {
+    const moveRes = patchCollectionDeck(collectionOf(db, "u1"), {
       deckId: "deck-vocab",
       parentDeckId: null,
     });
     expect(moveRes.ok).toBe(true);
 
-    const overview = getUserCollectionOverview(db, "u1");
+    const overview = getUserCollectionOverview(collectionOf(db, "u1"));
     expect(overview.ok).toBe(true);
     if (!overview.ok) throw new Error(overview.error);
     const vocab = overview.data.decks.find((d) => d.id === "deck-vocab");
@@ -139,7 +142,7 @@ describe("collection-service", () => {
     const db = setupDb();
     const seeded = insertUser(db, "u1", "u1@example.com");
 
-    const deckRes = createCollectionDeck(db, "u1", {
+    const deckRes = createCollectionDeck(collectionOf(db, "u1"), {
       id: "deck-study",
       name: "Study Deck",
       parentDeckId: null,
@@ -147,7 +150,7 @@ describe("collection-service", () => {
     expect(deckRes.ok).toBe(true);
 
     // 1. Basic -> 1 card, sanitizes disallowed HTML (<script>, onerror, <iframe>)
-    const basicRes = await createCollectionNote(db, "u1", {
+    const basicRes = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seeded.standardNoteTypeIds.basic,
       deckId: "deck-study",
       fields: {
@@ -166,7 +169,7 @@ describe("collection-service", () => {
     expect(basicRes.data.duplicateWarning.isDuplicate).toBe(false);
 
     // Duplicate check detects normalized sort field match
-    const dupCheck = checkCollectionNoteDuplicate(db, "u1", {
+    const dupCheck = checkCollectionNoteDuplicate(collectionOf(db, "u1"), {
       noteTypeId: seeded.standardNoteTypeIds.basic,
       sortFieldValue: "  capital of japan ",
     });
@@ -176,7 +179,7 @@ describe("collection-service", () => {
     expect(dupCheck.data.matchingCount).toBe(1);
 
     // Advisory duplicate warning MUST NOT block saving a second Note with the same Front
-    const duplicateSave = await createCollectionNote(db, "u1", {
+    const duplicateSave = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seeded.standardNoteTypeIds.basic,
       deckId: "deck-study",
       fields: { Front: "Capital of Japan", Back: "Tokyo (duplicate note)" },
@@ -188,7 +191,7 @@ describe("collection-service", () => {
     expect(duplicateSave.data.generatedCards).toHaveLength(1);
 
     // 2. Basic (and reversed card) -> 2 cards
-    const reversedRes = await createCollectionNote(db, "u1", {
+    const reversedRes = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seeded.standardNoteTypeIds.basic_reversed,
       deckId: "deck-study",
       fields: { Front: "犬", Back: "dog" },
@@ -199,7 +202,7 @@ describe("collection-service", () => {
     expect(reversedRes.data.generatedCards).toHaveLength(2);
 
     // 3. Basic (optional reversed card) -> 1 card without Add Reverse, 2 cards with Add Reverse
-    const optOneRes = await createCollectionNote(db, "u1", {
+    const optOneRes = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seeded.standardNoteTypeIds.basic_optional_reversed,
       deckId: "deck-study",
       fields: { Front: "猫", Back: "cat", "Add Reverse": "" },
@@ -209,7 +212,7 @@ describe("collection-service", () => {
     if (!optOneRes.ok) throw new Error(optOneRes.error);
     expect(optOneRes.data.generatedCards).toHaveLength(1);
 
-    const optTwoRes = await createCollectionNote(db, "u1", {
+    const optTwoRes = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seeded.standardNoteTypeIds.basic_optional_reversed,
       deckId: "deck-study",
       fields: { Front: "鳥", Back: "bird", "Add Reverse": "y" },
@@ -220,7 +223,7 @@ describe("collection-service", () => {
     expect(optTwoRes.data.generatedCards).toHaveLength(2);
 
     // 4. Basic (type in the answer) -> 1 card
-    const typeInRes = await createCollectionNote(db, "u1", {
+    const typeInRes = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seeded.standardNoteTypeIds.basic_type_in,
       deckId: "deck-study",
       fields: { Front: "Capital of France", Back: "Paris" },
@@ -231,7 +234,7 @@ describe("collection-service", () => {
     expect(typeInRes.data.generatedCards).toHaveLength(1);
 
     // 5. Zero-Card creation MUST be blocked (empty Front or script-only Front that sanitizes to empty)
-    const zeroCardRes = await createCollectionNote(db, "u1", {
+    const zeroCardRes = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seeded.standardNoteTypeIds.basic,
       deckId: "deck-study",
       fields: { Front: "<script>alert(1)</script>", Back: "Answer only" },
@@ -243,7 +246,7 @@ describe("collection-service", () => {
     expect(zeroCardRes.status).toBe(422);
 
     // Verify rolled-up counts reflect all 8 created cards (1+1+2+1+2+1 = 8)
-    const overview = getUserCollectionOverview(db, "u1");
+    const overview = getUserCollectionOverview(collectionOf(db, "u1"));
     expect(overview.ok).toBe(true);
     if (!overview.ok) throw new Error(overview.error);
     const studyDeck = overview.data.decks.find((d) => d.id === "deck-study");
@@ -252,21 +255,13 @@ describe("collection-service", () => {
     expect(overview.data.tags).toEqual(["capitals", "geography::asia", "languages::japanese"]);
   });
 
-  it("enforces active User and strict Collection isolation across Users", async () => {
+  it("enforces strict Collection isolation across Users", async () => {
     const db = setupDb();
     const seedA = insertUser(db, "user-a", "a@example.com");
     insertUser(db, "user-b", "b@example.com");
-    insertUser(db, "user-disabled", "disabled@example.com", true);
-
-    // Disabled user rejected with GLOSSARY.md terminology
-    const disabledOverview = getUserCollectionOverview(db, "user-disabled");
-    expect(disabledOverview.ok).toBe(false);
-    if (disabledOverview.ok) throw new Error("expected forbidden");
-    expect(disabledOverview.status).toBe(403);
-    expect(disabledOverview.error).toBe("Active User required.");
 
     // User B cannot create a Note targeting User A's Deck or Note Type
-    const crossUserNote = await createCollectionNote(db, "user-b", {
+    const crossUserNote = await createCollectionNote(collectionOf(db, "user-b"), {
       noteTypeId: seedA.standardNoteTypeIds.basic,
       deckId: seedA.defaultDeckId,
       fields: { Front: "Sneaky", Back: "Note" },
@@ -285,7 +280,7 @@ describe("collection-service", () => {
     db.sqlite.query("DELETE FROM note_types WHERE id = ?").run(seeded.clozeNoteTypeId);
     db.sqlite.query("DELETE FROM note_types WHERE id = ?").run(seeded.imageOcclusionNoteTypeId);
 
-    const overviewBefore = getUserCollectionOverview(db, "u-m2");
+    const overviewBefore = getUserCollectionOverview(collectionOf(db, "u-m2"));
     expect(overviewBefore.ok).toBe(true);
     if (!overviewBefore.ok) throw new Error(overviewBefore.error);
     expect(overviewBefore.data.noteTypes).toHaveLength(6);
@@ -307,7 +302,7 @@ describe("collection-service", () => {
     expect(baseImage.ok).toBe(true);
 
     // Zero-cloze Note creation is rejected (422)
-    const zeroCloze = await createCollectionNote(db, "u-m2", {
+    const zeroCloze = await createCollectionNote(collectionOf(db, "u-m2"), {
       noteTypeId: clozeNt.id,
       deckId: seeded.defaultDeckId,
       fields: { Text: "No clozes here", "Back Extra": "" },
@@ -319,7 +314,7 @@ describe("collection-service", () => {
     expect(zeroCloze.code).toBe("INVARIANT_VIOLATION");
 
     // Multi-ordinal nested Cloze Note creates one Card per active ordinal with stable generation keys
-    const clozeRes = await createCollectionNote(db, "u-m2", {
+    const clozeRes = await createCollectionNote(collectionOf(db, "u-m2"), {
       noteTypeId: clozeNt.id,
       deckId: seeded.defaultDeckId,
       fields: {
@@ -339,7 +334,7 @@ describe("collection-service", () => {
     ]);
 
     // Image Occlusion zero-shapes and malformed coordinates are rejected (422)
-    const zeroIo = await createCollectionNote(db, "u-m2", {
+    const zeroIo = await createCollectionNote(collectionOf(db, "u-m2"), {
       noteTypeId: ioNt.id,
       deckId: seeded.defaultDeckId,
       fields: {
@@ -360,7 +355,7 @@ describe("collection-service", () => {
       expect(zeroIo.code).toBe("INVARIANT_VIOLATION");
     }
 
-    const badIo = await createCollectionNote(db, "u-m2", {
+    const badIo = await createCollectionNote(collectionOf(db, "u-m2"), {
       noteTypeId: ioNt.id,
       deckId: seeded.defaultDeckId,
       fields: {
@@ -383,7 +378,7 @@ describe("collection-service", () => {
     }
 
     // Valid Image Occlusion Note with 3 shapes across 2 Occlusion Groups creates 2 Cards
-    const ioRes = await createCollectionNote(db, "u-m2", {
+    const ioRes = await createCollectionNote(collectionOf(db, "u-m2"), {
       noteTypeId: ioNt.id,
       deckId: seeded.defaultDeckId,
       fields: {
@@ -425,5 +420,174 @@ describe("collection-service", () => {
     if (!ioRes.ok) throw new Error(ioRes.error);
     expect(ioRes.data.sanitizedFields.Header).not.toContain("<script");
     expect(ioRes.data.generatedCards.map((c) => c.generationKey)).toEqual(["grp-1", "grp-2"]);
+  });
+});
+
+describe("patchCollectionDeck", () => {
+  function setupDecks() {
+    const db = setupDb();
+    const seeded = insertUser(db, "u1", "u1@example.com");
+    for (const [id, name, parentDeckId] of [
+      ["deck-a", "A", null],
+      ["deck-b", "B", null],
+      ["deck-a-child", "Child", "deck-a"],
+    ] as const) {
+      const created = createCollectionDeck(collectionOf(db, "u1"), { id, name, parentDeckId });
+      if (!created.ok) throw new Error(created.error);
+    }
+    const preset = createCollectionDeckPreset(collectionOf(db, "u1"), {
+      id: "preset-2",
+      name: "Second",
+      config: DEFAULT_DECK_PRESET_CONFIG,
+    });
+    if (!preset.ok) throw new Error(preset.error);
+    return { db, seeded };
+  }
+
+  function deckRow(db: OpenStudyDatabase, id: string) {
+    return db.sqlite
+      .query<{ name: string; parent_deck_id: string | null; preset_id: string }, [string]>(
+        "SELECT name, parent_deck_id, preset_id FROM decks WHERE id = ?",
+      )
+      .get(id);
+  }
+
+  function receiptTypes(db: OpenStudyDatabase, operationIdPrefix: string) {
+    return db.sqlite
+      .query<{ operation_id: string; command_type: string }, [string]>(
+        "SELECT operation_id, command_type FROM command_receipts WHERE operation_id LIKE ? ORDER BY applied_at, rowid",
+      )
+      .all(`${operationIdPrefix}%`);
+  }
+
+  it("renames, moves, then updates settings, suffixing each step's operation ID", () => {
+    const { db } = setupDecks();
+    const outcome = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-b",
+      name: "Biology",
+      parentDeckId: "deck-a",
+      presetId: "preset-2",
+      operationId: "op-patch",
+    });
+    if (!outcome.ok) throw new Error(outcome.failure.message);
+    expect(outcome.receipt).toMatchObject({
+      operationId: "op-patch:update",
+      commandType: "deck.update",
+    });
+    expect(receiptTypes(db, "op-patch")).toEqual([
+      { operation_id: "op-patch:rename", command_type: "deck.rename" },
+      { operation_id: "op-patch:move", command_type: "deck.move" },
+      { operation_id: "op-patch:update", command_type: "deck.update" },
+    ]);
+    expect(deckRow(db, "deck-b")).toEqual({
+      name: "Biology",
+      parent_deck_id: "deck-a",
+      preset_id: "preset-2",
+    });
+
+    // A full retry replays every step.
+    const retry = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-b",
+      name: "Biology",
+      parentDeckId: "deck-a",
+      presetId: "preset-2",
+      operationId: "op-patch",
+    });
+    expect(retry).toMatchObject({
+      ok: true,
+      receipt: { operationId: "op-patch:update", replayed: true },
+    });
+    expect(receiptTypes(db, "op-patch")).toHaveLength(3);
+  });
+
+  it("uses a single step's operation ID unchanged, and a fresh one per step without it", () => {
+    const { db } = setupDecks();
+    const single = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-b",
+      name: "Botany",
+      operationId: "op-single",
+    });
+    expect(single).toMatchObject({ ok: true, receipt: { operationId: "op-single" } });
+
+    const unnamed = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-b",
+      name: "Zoology",
+      parentDeckId: null,
+    });
+    if (!unnamed.ok) throw new Error(unnamed.failure.message);
+    expect(unnamed.receipt.operationId).not.toContain(":");
+  });
+
+  it("chains a base revision through the steps", () => {
+    const { db } = setupDecks();
+    const revision = collectionOf(db, "u1");
+    const current = db.sqlite
+      .query<{ revision: number }, [string]>("SELECT revision FROM collections WHERE id = ?")
+      .get(revision.collectionId)?.revision;
+    if (current === undefined) throw new Error("no Collection");
+    const outcome = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-b",
+      name: "Biology",
+      parentDeckId: "deck-a",
+      baseRevision: current,
+    });
+    expect(outcome).toMatchObject({
+      ok: true,
+      receipt: { baseRevision: current + 1, resultingRevision: current + 2 },
+    });
+
+    const stale = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-b",
+      name: "Again",
+      baseRevision: current,
+    });
+    expect(stale).toMatchObject({
+      ok: false,
+      step: "rename",
+      failure: { code: "STALE_BASE_REVISION" },
+    });
+  });
+
+  it("names the failing step: a cycle fails at move, an unknown Deck Preset at settings", () => {
+    const { db } = setupDecks();
+    expect(
+      patchCollectionDeck(collectionOf(db, "u1"), {
+        deckId: "deck-a",
+        parentDeckId: "deck-a-child",
+      }),
+    ).toMatchObject({ ok: false, step: "move", failure: { code: "INVARIANT_VIOLATION" } });
+    expect(
+      patchCollectionDeck(collectionOf(db, "u1"), { deckId: "deck-a", presetId: "no-such-preset" }),
+    ).toMatchObject({ ok: false, step: "settings" });
+    expect(
+      patchCollectionDeck(collectionOf(db, "u1"), { deckId: "deck-a", name: "" }),
+    ).toMatchObject({ ok: false, step: "rename", failure: { code: "INVALID_COMMAND" } });
+  });
+
+  it("writes nothing when a later step fails, so the same operation ID can be retried", () => {
+    const { db } = setupDecks();
+    const failed = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-a",
+      name: "Renamed",
+      parentDeckId: "deck-a-child",
+      operationId: "op-cycle",
+    });
+    expect(failed).toMatchObject({ ok: false, step: "move" });
+    expect(deckRow(db, "deck-a")).toMatchObject({ name: "A", parent_deck_id: null });
+    expect(receiptTypes(db, "op-cycle")).toEqual([]);
+
+    const retried = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-a",
+      name: "Renamed",
+      parentDeckId: "deck-b",
+      operationId: "op-cycle",
+    });
+    expect(retried).toMatchObject({ ok: true, receipt: { operationId: "op-cycle:move" } });
+    expect(deckRow(db, "deck-a")).toMatchObject({ name: "Renamed", parent_deck_id: "deck-b" });
+  });
+
+  it("refuses an empty patch", () => {
+    const { db } = setupDecks();
+    expect(() => patchCollectionDeck(collectionOf(db, "u1"), { deckId: "deck-a" })).toThrow();
   });
 });

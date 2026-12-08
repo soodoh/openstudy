@@ -74,7 +74,7 @@ describe("GET /api/v1/decks/{id}", () => {
 
     const renamed = harness
       .actAs(alice)
-      .collection.renameDeck({ deckId: "deck-biology", name: "Botany" });
+      .collection.patchDeck({ deckId: "deck-biology", name: "Botany" });
     expect(renamed.ok).toBe(true);
     const after = await read();
     expect(after.body).toMatchObject({ name: "Botany" });

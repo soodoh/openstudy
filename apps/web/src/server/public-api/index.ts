@@ -1,6 +1,6 @@
 import type { OpenStudyDatabase } from "@openstudy/db";
 import { type ApiScope, missingApiScopes } from "@openstudy/domain";
-import { resolveUserCollectionId } from "../collection-access";
+import { openCollectionContext } from "../collection-context";
 import type { InstanceConfig } from "../config";
 import { authenticatePublicApiRequest } from "./authenticate";
 import { UPLOAD_MEDIA_ASSET_OPERATION_ID } from "./media-upload";
@@ -91,17 +91,15 @@ export function createPublicApi(options: CreatePublicApiOptions): PublicApi {
     );
     requireScopes(principal.scopes, route.operation.requiredScopes);
 
-    const collection = resolveUserCollectionId(options.database, principal.userId);
-    if (!collection.ok) throw unauthorizedProblem(true);
+    const opened = openCollectionContext(options.database, principal.userId, { now: requestTime });
+    if (!opened.ok) throw unauthorizedProblem(true);
 
     const context: PublicApiContext = {
+      ...opened.context,
       request,
       params: route.params,
       principal,
-      collectionId: collection.collectionId,
-      database: options.database,
       config: options.config,
-      now: requestTime,
       requireScopes: (scopes) => requireScopes(principal.scopes, scopes),
     };
     return await route.operation.handle(context);

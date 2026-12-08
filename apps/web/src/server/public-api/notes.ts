@@ -535,12 +535,11 @@ async function createNote(
   input: CreateNoteInput,
   ids: { readonly noteId: string; readonly operationId: string },
 ): Promise<NoteProjection> {
-  const { database, collectionId, principal } = context;
+  const { database, collectionId } = context;
   const errors = referenceErrors(database, collectionId, input);
   if (errors.length > 0) throw validationFailedProblem(errors);
   const result = await createCollectionNote(
-    database,
-    principal.userId,
+    context,
     {
       id: ids.noteId,
       operationId: ids.operationId,

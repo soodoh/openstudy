@@ -7,7 +7,7 @@ import {
   offlineRevocationCookie,
   readBrowserGrant,
 } from "../offline/identity";
-import { readUserAccessStatus } from "./collection-access";
+import { readUserAccessStatus } from "./collection-context";
 
 function signature(key: string, payload: string): string {
   return createHmac("sha256", key)

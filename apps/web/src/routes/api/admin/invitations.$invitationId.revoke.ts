@@ -1,21 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { jsonNoStore, requireAdminApiRequest } from "../../../server/route-helpers";
+import { appApiHandlers } from "../../../server/app-api";
 
 export const Route = createFileRoute("/api/admin/invitations/$invitationId/revoke")({
-  server: {
-    handlers: {
-      POST: async ({ params, request }) => {
-        const gate = await requireAdminApiRequest(request, { verifyOrigin: true });
-        if (!gate.ok) {
-          return gate.response;
-        }
-
-        const result = await gate.admin.revokeInvitation(params.invitationId);
-        if (!result.ok) {
-          return jsonNoStore({ error: result.error }, result.status);
-        }
-        return jsonNoStore({ invitation: result.invitation }, 200);
-      },
-    },
-  },
+  server: { handlers: appApiHandlers("/api/admin/invitations/$invitationId/revoke") },
 });

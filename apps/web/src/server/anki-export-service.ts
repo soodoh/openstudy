@@ -8,28 +8,22 @@ import {
   type AnkiExportOptions,
   includesAnkiExportScheduling,
 } from "@openstudy/anki-interop/export-report";
-import {
-  getAnkiExportCollection,
-  type OpenStudyDatabase,
-  resolveMediaAssetFilePath,
-} from "@openstudy/db";
-import { resolveUserCollectionId } from "./collection-access";
+import { getAnkiExportCollection, resolveMediaAssetFilePath } from "@openstudy/db";
+import type { CollectionContext } from "./collection-context";
 import type { AnkiExportResult } from "./runtime-types/anki-export";
 
 const MAX_MEDIA_BYTES = 64 * 1024 * 1024;
 class AnkiExportSizeError extends Error {}
 
 export function prepareCollectionAnkiExport(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   options: AnkiExportOptions,
-  now = Date.now(),
+  now = ctx.now,
 ): AnkiExportResult {
-  const access = resolveUserCollectionId(database, userId);
-  if (!access.ok) return access;
+  const { database, collectionId } = ctx;
   const snapshot = getAnkiExportCollection(
     database,
-    access.collectionId,
+    collectionId,
     now,
     includesAnkiExportScheduling(options),
   );
@@ -37,11 +31,7 @@ export function prepareCollectionAnkiExport(
   let mediaBytes = 0;
   try {
     const result = createAnkiExport(snapshot, options, (asset, includeBytes) => {
-      const path = resolveMediaAssetFilePath(
-        database.paths.mediaDir,
-        access.collectionId,
-        asset.id,
-      );
+      const path = resolveMediaAssetFilePath(database.paths.mediaDir, collectionId, asset.id);
       const stat = statSync(path, { throwIfNoEntry: false });
       if (!stat?.isFile() || !stat.size || stat.size !== asset.byteSize) return null;
       if (!includeBytes) return new Uint8Array(0);

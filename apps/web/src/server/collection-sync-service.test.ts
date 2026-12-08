@@ -36,7 +36,7 @@ import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-sn
 import { applyUserOfflineChange, getUserCollectionChanges } from "./collection-sync-service";
 import pendingRatingV4Legacy from "./fixtures/pending-rating-v4-legacy.json";
 import { rateStudyCard, revealStudyCard } from "./study-service";
-import { createTempDirTracker } from "./test-helpers";
+import { collectionOf, createTempDirTracker } from "./test-helpers";
 
 const origin = "https://openstudy.test";
 const dirs = createTempDirTracker("openstudy-sync-");
@@ -76,11 +76,11 @@ async function setup() {
     timezone: "UTC",
     dayRolloverHour: 4,
   });
-  const initial = data(getUserCollectionSnapshot(db, "learner", origin));
+  const initial = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const basic = initial.noteTypes.find(({ builtInKind }) => builtInKind === "basic");
   if (!basic) throw new Error("No Basic Note Type");
   const { noteId } = data(
-    await createCollectionNote(db, "learner", {
+    await createCollectionNote(collectionOf(db, "learner"), {
       deckId: defaultDeckId,
       noteTypeId: basic.id,
       fields: { Front: "Question", Back: "Answer" },
@@ -93,7 +93,7 @@ async function setup() {
     noteId,
     defaultDeckId,
     defaultPresetId,
-    cursor: data(getUserCollectionSnapshot(db, "learner", origin)).cursor,
+    cursor: data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin)).cursor,
   };
 }
 
@@ -160,12 +160,16 @@ function writeCommand(
 
 test("replays a pre-rollover answer exactly once on its original Study Day", async () => {
   const { db, noteId } = await setup();
-  const before = data(getUserCollectionSnapshot(db, "learner", origin));
+  const before = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const card = before.cards.find((card) => card.noteId === noteId);
   if (!card) throw new Error("No Card");
   const edit = offlineRating(before, card.id);
-  const first = applyUserOfflineChange(db, "learner", edit, afterRollover);
-  const retry = applyUserOfflineChange(db, "learner", edit, afterRollover + 86_400_000);
+  const first = applyUserOfflineChange(collectionOf(db, "learner"), edit, afterRollover);
+  const retry = applyUserOfflineChange(
+    collectionOf(db, "learner"),
+    edit,
+    afterRollover + 86_400_000,
+  );
   expect(first).toMatchObject({
     ok: true,
     receipt: { replayed: false, reviewDue: { dueAt: answerTime + 60_000, dueDay: null } },
@@ -175,7 +179,7 @@ test("replays a pre-rollover answer exactly once on its original Study Day", asy
   expect(loadCardReviewHistory(db, before.collection.id, card.id)).toMatchObject([
     { id: edit.command.payload.id, reviewedAt: answerTime, studyDay: "2050-01-01", rating: 1 },
   ]);
-  expect(data(getUserCollectionChanges(db, "learner", before.cursor))).toMatchObject({
+  expect(data(getUserCollectionChanges(collectionOf(db, "learner"), before.cursor))).toMatchObject({
     kind: "changes",
     cards: {
       upserts: [
@@ -201,35 +205,39 @@ function offlineUndo(rating: PendingRating, baseRevision = rating.baseRevision) 
 
 test("orders a queued Undo after its exact Review and retries both without duplicating it", async () => {
   const { db, noteId } = await setup();
-  const before = data(getUserCollectionSnapshot(db, "learner", origin));
+  const before = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const card = before.cards.find((row) => row.noteId === noteId);
   if (!card) throw new Error("No Card");
   const rating = offlineRating(before, card.id);
   const undo = offlineUndo(rating);
-  expect(applyUserOfflineChange(db, "learner", undo, afterRollover)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), undo, afterRollover)).toMatchObject({
     ok: false,
     code: "OFFLINE_DEPENDENCY_UNVERIFIED",
   });
-  expect(applyUserOfflineChange(db, "learner", rating, afterRollover)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), rating, afterRollover)).toMatchObject({
     ok: true,
     receipt: { replayed: false },
   });
-  expect(applyUserOfflineChange(db, "learner", rating, afterRollover)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), rating, afterRollover)).toMatchObject({
     ok: true,
     receipt: { replayed: true },
   });
-  expect(applyUserOfflineChange(db, "learner", undo, afterRollover + 1)).toMatchObject({
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), undo, afterRollover + 1),
+  ).toMatchObject({
     ok: true,
     receipt: { replayed: false },
   });
-  expect(applyUserOfflineChange(db, "learner", undo, afterRollover + 2)).toMatchObject({
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), undo, afterRollover + 2),
+  ).toMatchObject({
     ok: true,
     receipt: { replayed: true },
   });
   expect(loadCardReviewHistory(db, before.collection.id, card.id)).toMatchObject([
     { id: rating.command.payload.id, undoneAt: afterRollover + 1 },
   ]);
-  expect(data(getUserCollectionChanges(db, "learner", before.cursor))).toMatchObject({
+  expect(data(getUserCollectionChanges(collectionOf(db, "learner"), before.cursor))).toMatchObject({
     kind: "changes",
     cards: { upserts: [{ id: card.id, scheduling: card.scheduling }] },
   });
@@ -237,7 +245,7 @@ test("orders a queued Undo after its exact Review and retries both without dupli
 
 test("snapshots, pulls, and recovery carry today's Review baseline at their checkpoint, counting a replayed rating once", async () => {
   const { db, noteId } = await setup();
-  const before = data(getUserCollectionSnapshot(db, "learner", origin));
+  const before = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const card = before.cards.find((row) => row.noteId === noteId);
   if (!card) throw new Error("No Card");
   const reviewedAt = Date.now();
@@ -252,11 +260,15 @@ test("snapshots, pulls, and recovery carry today's Review baseline at their chec
 
   // The first upload commits but its response is lost; the retry replays the same receipt.
   const rating = offlineRating(before, card.id, 4, reviewedAt);
-  expect(applyUserOfflineChange(db, "learner", rating, reviewedAt + 1)).toMatchObject({ ok: true });
-  expect(applyUserOfflineChange(db, "learner", rating, reviewedAt + 2)).toMatchObject({
-    ok: true,
-    receipt: { replayed: true },
-  });
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), rating, reviewedAt + 1)).toMatchObject(
+    { ok: true },
+  );
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), rating, reviewedAt + 2)).toMatchObject(
+    {
+      ok: true,
+      receipt: { replayed: true },
+    },
+  );
   const counted = {
     currentStudyDay: today,
     collection: {
@@ -270,23 +282,30 @@ test("snapshots, pulls, and recovery carry today's Review baseline at their chec
     byHomeDeck: { [card.deckId]: { countsByKind: { ...zero, learn: 1 }, newCardsCount: 1 } },
     newCardReviewCounts: { [card.id]: 1 },
   };
-  expect(data(getUserCollectionChanges(db, "learner", before.cursor, 2))).toMatchObject({
+  expect(
+    data(getUserCollectionChanges(collectionOf(db, "learner"), before.cursor, 2)),
+  ).toMatchObject({
     kind: "changes",
     todayStats: counted,
   });
   const recovered = data(
-    reseedUserCollection(db, "learner", origin, { ...before.cursor, pending: [rating] }),
+    reseedUserCollection(collectionOf(db, "learner"), origin, {
+      ...before.cursor,
+      pending: [rating],
+    }),
   );
   expect(recovered.verified).toMatchObject([{ operationId: rating.operationId }]);
   expect(recovered.snapshot.todayStats).toMatchObject(counted);
-  expect(data(getUserCollectionSnapshot(db, "learner", origin)).todayStats).toMatchObject(counted);
+  expect(
+    data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin)).todayStats,
+  ).toMatchObject(counted);
 });
 
 test.each([false, true])(
   "Undo a suspension and leech Tag without undoing newer Tag work (leech touched: %s)",
   async (retagged) => {
     const { db, defaultPresetId, defaultDeckId, noteId, cursor } = await setup();
-    const snapshot = () => data(getUserCollectionSnapshot(db, "learner", origin));
+    const snapshot = () => data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
     const initial = snapshot();
     const card = initial.cards.find((row) => row.noteId === noteId);
     const preset = initial.deckPresets.find(({ id }) => id === defaultPresetId);
@@ -297,7 +316,7 @@ test.each([false, true])(
     });
     expect(
       (
-        await rateStudyCard(db, "learner", {
+        await rateStudyCard(collectionOf(db, "learner"), {
           deckId: defaultDeckId,
           cardId: card.id,
           now: answerTime,
@@ -309,17 +328,19 @@ test.each([false, true])(
     const lapseTime = Date.UTC(2050, 0, 20);
     const before = snapshot();
     const rating = offlineRating(before, card.id, 1, lapseTime);
-    expect(applyUserOfflineChange(db, "learner", rating, lapseTime + 1).ok).toBe(true);
+    expect(applyUserOfflineChange(collectionOf(db, "learner"), rating, lapseTime + 1).ok).toBe(
+      true,
+    );
     const rated = snapshot();
     expect(rated.cards.find(({ id }) => id === card.id)?.scheduling.suspended).toBe(true);
     expect(rated.notes.find(({ id }) => id === noteId)?.tags).toEqual(["leech"]);
     for (const tags of retagged
       ? [["independent"], ["independent", "leech"]]
       : [["independent", "leech"]]) {
-      data(updateCollectionNote(db, "learner", { noteId, tags }));
+      data(updateCollectionNote(collectionOf(db, "learner"), { noteId, tags }));
     }
     const undo = offlineUndo(rating, rated.cursor.revision);
-    const result = applyUserOfflineChange(db, "learner", undo, lapseTime + 2);
+    const result = applyUserOfflineChange(collectionOf(db, "learner"), undo, lapseTime + 2);
     const after = snapshot();
     if (retagged) {
       expect(result).toMatchObject({ ok: false, code: "OFFLINE_REVIEW_CONFLICT" });
@@ -341,7 +362,7 @@ test.each([false, true])(
 
 test("replays and recovers an older rating without a load witness", async () => {
   const { db, noteId } = await setup();
-  const before = data(getUserCollectionSnapshot(db, "learner", origin));
+  const before = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const card = before.cards.find((row) => row.noteId === noteId);
   const { collectionId, revision: baseRevision, syncEpoch } = before.cursor;
   if (!card || !syncEpoch) throw new Error("Offline Card checkpoint missing");
@@ -364,22 +385,28 @@ test("replays and recovers an older rating without a load witness", async () => 
       },
     },
   };
-  const first = applyUserOfflineChange(db, "learner", legacy, afterRollover);
+  const first = applyUserOfflineChange(collectionOf(db, "learner"), legacy, afterRollover);
   if (!first.ok) throw new Error(first.error);
   expect(first.receipt.replayed).toBe(false);
-  expect(applyUserOfflineChange(db, "learner", legacy, afterRollover + 86_400_000)).toEqual({
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), legacy, afterRollover + 86_400_000),
+  ).toEqual({
     ...first,
     receipt: { ...first.receipt, replayed: true },
   });
   expect(
-    data(reseedUserCollection(db, "learner", origin, { ...before.cursor, pending: [legacy] }))
-      .verified,
+    data(
+      reseedUserCollection(collectionOf(db, "learner"), origin, {
+        ...before.cursor,
+        pending: [legacy],
+      }),
+    ).verified,
   ).toEqual([{ ...first.receipt, replayed: true }]);
 });
 
 test("replays a dependent Review at its earlier device due date even after a verified Sibling burial", async () => {
   const { db, defaultDeckId, defaultPresetId, cursor } = await setup();
-  const snapshot = () => data(getUserCollectionSnapshot(db, "learner", origin));
+  const snapshot = () => data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const seed = snapshot();
   const preset = seed.deckPresets.find(({ id }) => id === defaultPresetId);
   const reversed = seed.noteTypes.find(({ builtInKind }) => builtInKind === "basic_reversed");
@@ -391,7 +418,7 @@ test("replays a dependent Review at its earlier device due date even after a ver
   });
   const add = async (Front: string, noteTypeId: string) =>
     data(
-      await createCollectionNote(db, "learner", {
+      await createCollectionNote(collectionOf(db, "learner"), {
         deckId: defaultDeckId,
         noteTypeId,
         fields: { Front, Back: "Answer" },
@@ -483,7 +510,7 @@ test("replays a dependent Review at its earlier device due date even after a ver
   });
   expect(
     (
-      await rateStudyCard(db, "learner", {
+      await rateStudyCard(collectionOf(db, "learner"), {
         deckId: defaultDeckId,
         cardId: independent.id,
         now: answerTime,
@@ -493,20 +520,25 @@ test("replays a dependent Review at its earlier device due date even after a ver
     ).ok,
   ).toBe(true);
   const instanceDue = data(
-    await revealStudyCard(db, "learner", { cardId: a.id, deckId: defaultDeckId, now: answerTime }),
+    await revealStudyCard(collectionOf(db, "learner"), {
+      cardId: a.id,
+      deckId: defaultDeckId,
+      now: answerTime,
+    }),
   ).ratingPreviews[4].dueDay;
   if (!instanceDue) throw new Error("Missing Instance due day");
   expect(instanceDue > deviceDue).toBe(true);
   // Both devices independently introduced one Card against the same limit of one.
-  expect(applyUserOfflineChange(db, "learner", first, afterRollover)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), first, afterRollover)).toMatchObject({
     ok: true,
     receipt: { reviewDue: { dueAt: null, dueDay: instanceDue } },
   });
-  expect(applyUserOfflineChange(db, "learner", bury, siblingTime + 1)).toMatchObject({ ok: true });
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), bury, siblingTime + 1)).toMatchObject({
+    ok: true,
+  });
   const follow = (dependsOn: string[]) =>
     applyUserOfflineChange(
-      db,
-      "learner",
+      collectionOf(db, "learner"),
       {
         ...rawNext,
         command: { ...rawNext.command, payload: { ...rawNext.command.payload, dependsOn } },
@@ -525,13 +557,13 @@ test("replays a dependent Review at its earlier device due date even after a ver
 
 test("replays cross-Deck sibling burial with the Review and canonical delta", async () => {
   const { db, defaultDeckId, defaultPresetId, cursor } = await setup();
-  const snapshot = () => data(getUserCollectionSnapshot(db, "learner", origin));
+  const snapshot = () => data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const reversed = snapshot().noteTypes.find(({ builtInKind }) => builtInKind === "basic_reversed");
   if (!reversed) throw new Error("No reversible Note Type");
   const {
     generatedCards: [card, sibling],
   } = data(
-    await createCollectionNote(db, "learner", {
+    await createCollectionNote(collectionOf(db, "learner"), {
       deckId: defaultDeckId,
       noteTypeId: reversed.id,
       fields: { Front: "One side", Back: "The other side" },
@@ -554,7 +586,7 @@ test("replays cross-Deck sibling burial with the Review and canonical delta", as
   });
   const base = snapshot();
   const edit = offlineRating(base, card.id);
-  expect(applyUserOfflineChange(db, "learner", edit, afterRollover)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), edit, afterRollover)).toMatchObject({
     ok: false,
     code: "OFFLINE_REVIEW_CONFLICT",
   });
@@ -566,10 +598,12 @@ test("replays cross-Deck sibling burial with the Review and canonical delta", as
       payload: { ...edit.command.payload, buriedSiblingIds: [sibling.id] },
     },
   };
-  expect(applyUserOfflineChange(db, "learner", withBurial, afterRollover)).toMatchObject({
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), withBurial, afterRollover),
+  ).toMatchObject({
     ok: true,
   });
-  expect(data(getUserCollectionChanges(db, "learner", base.cursor))).toMatchObject({
+  expect(data(getUserCollectionChanges(collectionOf(db, "learner"), base.cursor))).toMatchObject({
     kind: "changes",
     cards: {
       upserts: expect.arrayContaining([
@@ -588,7 +622,7 @@ test("replays cross-Deck sibling burial with the Review and canonical delta", as
 
 test("invalid times and changed effective rules hold the rating without a Review or receipt", async () => {
   const { db, noteId, defaultPresetId, cursor } = await setup();
-  const before = data(getUserCollectionSnapshot(db, "learner", origin));
+  const before = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const card = before.cards.find((card) => card.noteId === noteId);
   const preset = before.deckPresets.find(({ id }) => id === defaultPresetId);
   if (!card || !preset) throw new Error("Missing study fixture");
@@ -596,8 +630,7 @@ test("invalid times and changed effective rules hold the rating without a Review
   for (const timing of [{ reviewedAt: afterRollover + 86_400_000 }, { studyDay: "2050-01-02" }]) {
     expect(
       applyUserOfflineChange(
-        db,
-        "learner",
+        collectionOf(db, "learner"),
         { ...edit, command: { ...edit.command, payload: { ...edit.command.payload, ...timing } } },
         afterRollover,
       ),
@@ -607,7 +640,7 @@ test("invalid times and changed effective rules hold the rating without a Review
     type: "deck_preset.update",
     payload: { id: preset.id, config: { ...preset.config, learningStepsMinutes: [2, 12] } },
   });
-  const held = applyUserOfflineChange(db, "learner", edit, afterRollover);
+  const held = applyUserOfflineChange(collectionOf(db, "learner"), edit, afterRollover);
   expect(held).toMatchObject({
     ok: false,
     code: "OFFLINE_REVIEW_CONFLICT",
@@ -615,7 +648,10 @@ test("invalid times and changed effective rules hold the rating without a Review
   });
   expect(loadCardReviewHistory(db, cursor.collectionId, card.id)).toEqual([]);
   const recovery = data(
-    reseedUserCollection(db, "learner", origin, { ...before.cursor, pending: [edit] }),
+    reseedUserCollection(collectionOf(db, "learner"), origin, {
+      ...before.cursor,
+      pending: [edit],
+    }),
   );
   expect(recovery.verified).toEqual([]);
 });
@@ -642,7 +678,7 @@ function pending(cursor: CollectionCursor, id: string, operationId: string): Pen
 
 test("a stale Card impact rolls back the entire offline Note edit", async () => {
   const { db, noteId } = await setup();
-  const before = data(getUserCollectionSnapshot(db, "learner", origin));
+  const before = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const { cursor } = before;
   const type = before.noteTypes.find(({ builtInKind }) => builtInKind === "basic");
   const card = before.cards.find((row) => row.noteId === noteId);
@@ -677,11 +713,11 @@ test("a stale Card impact rolls back the entire offline Note edit", async () => 
       },
     },
   };
-  expect(applyUserOfflineChange(db, "learner", edit)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), edit)).toMatchObject({
     ok: false,
     code: "OFFLINE_NOTE_CONFLICT",
   });
-  expect(data(getUserCollectionSnapshot(db, "learner", origin))).toEqual(before);
+  expect(data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin))).toEqual(before);
 });
 
 test.each([
@@ -693,7 +729,7 @@ test.each([
   "conversion preserves canonical Tags when the independent Tag edit is $tagEdit",
   async ({ tagEdit, tags }) => {
     const { db, noteId, cursor } = await setup();
-    const snapshot = () => data(getUserCollectionSnapshot(db, "learner", origin));
+    const snapshot = () => data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
     const before = snapshot();
     const note = before.notes.find(({ id }) => id === noteId);
     const card = before.cards.find((row) => row.noteId === noteId);
@@ -704,7 +740,7 @@ test.each([
 
     const offlineTag = pending(cursor, noteId, "tag-add");
     const applyTag = () =>
-      applyUserOfflineChange(db, "learner", {
+      applyUserOfflineChange(collectionOf(db, "learner"), {
         ...offlineTag,
         command: {
           ...offlineTag.command,
@@ -775,7 +811,7 @@ test.each([
         },
       },
     };
-    expect(applyUserOfflineChange(db, "learner", convert).ok).toBe(true);
+    expect(applyUserOfflineChange(collectionOf(db, "learner"), convert).ok).toBe(true);
     if (tagEdit === "queued") expect(applyTag().ok).toBe(true);
     const after = snapshot();
     expect(after.notes).toMatchObject([{ id: noteId, noteTypeId: target.id, tags }]);
@@ -798,7 +834,7 @@ test("offline commands require the history marker at the Collection command boun
   const executeWithoutMarker = () =>
     executeCollectionCommand(db, envelope, { actorUserId: "learner" });
   expect(executeWithoutMarker()).toMatchObject({ ok: false, code: "STALE_BASE_REVISION" });
-  expect(applyUserOfflineChange(db, "learner", edit).ok).toBe(true);
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), edit).ok).toBe(true);
   expect(executeWithoutMarker()).toMatchObject({ ok: false, code: "STALE_BASE_REVISION" });
 });
 
@@ -806,21 +842,21 @@ test("expired cursors reseed at a fresh checkpoint, verifying retained receipts 
   const { db, noteId, cursor } = await setup();
   const accepted = pending(cursor, noteId, "Accepted edit");
   const queued = pending(cursor, noteId, "Queued edit");
-  const applied = applyUserOfflineChange(db, "learner", accepted);
+  const applied = applyUserOfflineChange(collectionOf(db, "learner"), accepted);
   if (!applied.ok) throw new Error(applied.error);
   for (let number = 1; number <= 500; number++) {
     data(
-      updateCollectionNote(db, "learner", {
+      updateCollectionNote(collectionOf(db, "learner"), {
         noteId,
         fields: { Front: "Accepted edit", Back: `Answer ${number}` },
       }),
     );
   }
-  expect(data(getUserCollectionChanges(db, "learner", cursor))).toEqual({
+  expect(data(getUserCollectionChanges(collectionOf(db, "learner"), cursor))).toEqual({
     kind: "reseed-required",
   });
   const recover = (pending: readonly PendingNoteChange[]) =>
-    data(reseedUserCollection(db, "learner", origin, { ...cursor, pending }));
+    data(reseedUserCollection(collectionOf(db, "learner"), origin, { ...cursor, pending }));
   expect(recover([accepted, queued])).toMatchObject({
     sameInstanceHistory: true,
     verified: [{ ...applied.receipt, replayed: true }],
@@ -852,31 +888,34 @@ test("expired cursors reseed at a fresh checkpoint, verifying retained receipts 
 test("an Instance restart preserves history, but a restored history rejects the same numeric revision and verifies only surviving receipts", async () => {
   const { db, dataDir, noteId } = await setup();
   db.sqlite.run("UPDATE instance_sync_history SET marker = 'backup:old' WHERE id = 1");
-  const cursor = data(getUserCollectionSnapshot(db, "learner", origin)).cursor;
+  const cursor = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin)).cursor;
   const accepted = pending(cursor, noteId, "Before restore");
-  expect(applyUserOfflineChange(db, "learner", accepted).ok).toBe(true);
-  const before = data(getUserCollectionSnapshot(db, "learner", origin)).cursor;
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), accepted).ok).toBe(true);
+  const before = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin)).cursor;
   db.close();
   const reopened = open(dataDir);
   migrateDatabase(reopened);
-  expect(data(getUserCollectionChanges(reopened, "learner", before))).toMatchObject({
+  expect(data(getUserCollectionChanges(collectionOf(reopened, "learner"), before))).toMatchObject({
     kind: "changes",
     cursor: before,
   });
   // Restore prep sets a distinct marker even if receipts survived.
   rotateInstanceSyncHistory(reopened);
   const queued = pending(before, noteId, "Queued in the old history");
-  expect(data(getUserCollectionChanges(reopened, "learner", before))).toEqual({
+  expect(data(getUserCollectionChanges(collectionOf(reopened, "learner"), before))).toEqual({
     kind: "reseed-required",
   });
   for (const edit of [accepted, queued]) {
-    expect(applyUserOfflineChange(reopened, "learner", edit)).toMatchObject({
+    expect(applyUserOfflineChange(collectionOf(reopened, "learner"), edit)).toMatchObject({
       ok: false,
       status: 409,
     });
   }
   const recovered = data(
-    reseedUserCollection(reopened, "learner", origin, { ...before, pending: [accepted, queued] }),
+    reseedUserCollection(collectionOf(reopened, "learner"), origin, {
+      ...before,
+      pending: [accepted, queued],
+    }),
   );
   // A surviving receipt proves the change is in the restored data. A Note edit needs the
   // history since its checkpoint, which the restore broke, so it is not replayable.
@@ -891,33 +930,35 @@ test("an Instance restart preserves history, but a restored history rejects the 
 
 test("after a cold restore, a lost Review replays exactly once and a surviving one is not repeated", async () => {
   const { db, dataDir, noteId, defaultDeckId } = await setup();
-  const basic = data(getUserCollectionSnapshot(db, "learner", origin)).noteTypes.find(
+  const basic = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin)).noteTypes.find(
     ({ builtInKind }) => builtInKind === "basic",
   );
   if (!basic) throw new Error("No Basic Note Type");
   data(
-    await createCollectionNote(db, "learner", {
+    await createCollectionNote(collectionOf(db, "learner"), {
       deckId: defaultDeckId,
       noteTypeId: basic.id,
       fields: { Front: "Second question", Back: "Second answer" },
       tags: [],
     }),
   );
-  const seeded = data(getUserCollectionSnapshot(db, "learner", origin));
+  const seeded = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const [first, second] = seeded.cards;
   if (!first || !second) throw new Error("Cards missing");
   const beforeBackup = offlineRating(seeded, first.id);
   const afterBackup = offlineRating(seeded, second.id);
   const edit = pending(seeded.cursor, noteId, "Saved before the restore");
-  const accepted = applyUserOfflineChange(db, "learner", beforeBackup, afterRollover);
+  const accepted = applyUserOfflineChange(collectionOf(db, "learner"), beforeBackup, afterRollover);
   if (!accepted.ok) throw new Error(accepted.error);
   db.close();
   const backup = dirs.create();
   cpSync(dataDir, backup, { recursive: true });
 
   const live = open(dataDir);
-  expect(applyUserOfflineChange(live, "learner", afterBackup, afterRollover).ok).toBe(true);
-  const lost = data(getUserCollectionSnapshot(live, "learner", origin));
+  expect(applyUserOfflineChange(collectionOf(live, "learner"), afterBackup, afterRollover).ok).toBe(
+    true,
+  );
+  const lost = data(getUserCollectionSnapshot(collectionOf(live, "learner"), origin));
   // Saved against a checkpoint the restored Instance never reached.
   const pastRestore = { ...offlineRating(lost, first.id), operationId: "past-restore" };
 
@@ -925,7 +966,7 @@ test("after a cold restore, a lost Review replays exactly once and a surviving o
   migrateDatabase(restored);
   rotateInstanceSyncHistory(restored);
   const recovered = data(
-    reseedUserCollection(restored, "learner", origin, {
+    reseedUserCollection(collectionOf(restored, "learner"), origin, {
       ...seeded.cursor,
       pending: [beforeBackup, afterBackup, edit, pastRestore],
     }),
@@ -939,11 +980,15 @@ test("after a cold restore, a lost Review replays exactly once and a surviving o
   if (!syncEpoch) throw new Error("No restored history");
   // The device replays the lost Review in the restored history.
   const replay = { ...afterBackup, syncEpoch };
-  expect(applyUserOfflineChange(restored, "learner", replay, afterRollover)).toMatchObject({
+  expect(
+    applyUserOfflineChange(collectionOf(restored, "learner"), replay, afterRollover),
+  ).toMatchObject({
     ok: true,
     receipt: { replayed: false },
   });
-  expect(applyUserOfflineChange(restored, "learner", replay, afterRollover)).toMatchObject({
+  expect(
+    applyUserOfflineChange(collectionOf(restored, "learner"), replay, afterRollover),
+  ).toMatchObject({
     ok: true,
     receipt: { replayed: true },
   });

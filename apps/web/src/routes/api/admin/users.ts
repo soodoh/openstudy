@@ -1,20 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { jsonNoStore, requireAdminApiRequest } from "../../../server/route-helpers";
+import { appApiHandlers } from "../../../server/app-api";
 
 export const Route = createFileRoute("/api/admin/users")({
-  server: {
-    handlers: {
-      GET: async ({ request }) => {
-        const gate = await requireAdminApiRequest(request);
-        if (!gate.ok) {
-          return gate.response;
-        }
-        const result = await gate.admin.listUsers();
-        if (!result.ok) {
-          return jsonNoStore({ error: result.error }, result.status);
-        }
-        return jsonNoStore({ users: result.users }, 200);
-      },
-    },
-  },
+  server: { handlers: appApiHandlers("/api/admin/users") },
 });

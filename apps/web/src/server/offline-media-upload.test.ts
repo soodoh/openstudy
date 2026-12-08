@@ -21,8 +21,8 @@ import {
 import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-snapshot-service";
 import { applyUserOfflineChange, getUserCollectionChanges } from "./collection-sync-service";
 import { loadInstanceConfig } from "./config";
-import { uploadOfflineMediaAsset } from "./media-service";
-import { createTempDirTracker, createValidLocalEnv } from "./test-helpers";
+import { mediaSigning, uploadOfflineMediaAsset } from "./media-service";
+import { collectionOf, createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 
 const LEARNER = { userId: "learner", sessionId: "learner-session" };
 
@@ -56,7 +56,7 @@ function setup() {
     })
     .run();
   ensureUserCollectionSeeded(database, "learner");
-  const snapshot = getUserCollectionSnapshot(database, "learner", origin);
+  const snapshot = getUserCollectionSnapshot(collectionOf(database, "learner"), origin);
   if (!snapshot.ok) throw new Error(snapshot.error);
   return { config, database, cursor: snapshot.data.cursor };
 }
@@ -93,7 +93,13 @@ test("an offline upload publishes the declared Media Asset once and replays a lo
   const { config, database, cursor } = setup();
   const change = pendingUpload(cursor);
 
-  const first = await uploadOfflineMediaAsset(database, config, LEARNER, change, bytes);
+  const first = await uploadOfflineMediaAsset(
+    collectionOf(database, LEARNER.userId),
+    config.limits,
+    mediaSigning(config, LEARNER),
+    change,
+    bytes,
+  );
   expect(first).toMatchObject({
     ok: true,
     status: 201,
@@ -106,7 +112,13 @@ test("an offline upload publishes the declared Media Asset once and replays a lo
   });
 
   // The acknowledgement was lost: the device retries the same immutable upload.
-  const retry = await uploadOfflineMediaAsset(database, config, LEARNER, change, bytes);
+  const retry = await uploadOfflineMediaAsset(
+    collectionOf(database, LEARNER.userId),
+    config.limits,
+    mediaSigning(config, LEARNER),
+    change,
+    bytes,
+  );
   expect(retry).toMatchObject({
     ok: true,
     status: 200,
@@ -114,7 +126,11 @@ test("an offline upload publishes the declared Media Asset once and replays a lo
     data: { mediaAsset: { id: "offline-asset" } },
   });
 
-  const pull = getUserCollectionChanges(database, "learner", cursor, COLLECTION_PULL_VERSION);
+  const pull = getUserCollectionChanges(
+    collectionOf(database, "learner"),
+    cursor,
+    COLLECTION_PULL_VERSION,
+  );
   if (!pull.ok || pull.data.kind !== "changes") throw new Error("Expected incremental pull");
   expect(pull.data.mediaAssets.upserts.map(({ id }) => id)).toEqual(["offline-asset"]);
   expect(pull.data.cursor.revision).toBe(cursor.revision + 1);
@@ -129,14 +145,15 @@ test("an offline upload publishes the declared Media Asset once and replays a lo
 test("snapshots and recovery tell the offline editor the Instance's maximum upload size", () => {
   const { config, database, cursor } = setup();
   const limit = config.limits.maxUploadBytes;
-  expect(getUserCollectionSnapshot(database, "learner", origin, limit)).toMatchObject({
-    ok: true,
-    data: { mediaUploadLimitBytes: 2048 },
-  });
+  expect(getUserCollectionSnapshot(collectionOf(database, "learner"), origin, limit)).toMatchObject(
+    {
+      ok: true,
+      data: { mediaUploadLimitBytes: 2048 },
+    },
+  );
   expect(
     reseedUserCollection(
-      database,
-      "learner",
+      collectionOf(database, "learner"),
       origin,
       { collectionId: cursor.collectionId, syncEpoch: cursor.syncEpoch, pending: [] },
       limit,
@@ -149,10 +166,20 @@ test("bytes that differ from the attached file are rejected without publishing a
   const change = pendingUpload(cursor);
   const corrupted = new TextEncoder().encode("offline media bytez");
 
-  expect(await uploadOfflineMediaAsset(database, config, LEARNER, change, corrupted)).toMatchObject(
-    { ok: false, status: 422 },
+  expect(
+    await uploadOfflineMediaAsset(
+      collectionOf(database, LEARNER.userId),
+      config.limits,
+      mediaSigning(config, LEARNER),
+      change,
+      corrupted,
+    ),
+  ).toMatchObject({ ok: false, status: 422 });
+  const pull = getUserCollectionChanges(
+    collectionOf(database, "learner"),
+    cursor,
+    COLLECTION_PULL_VERSION,
   );
-  const pull = getUserCollectionChanges(database, "learner", cursor, COLLECTION_PULL_VERSION);
   if (!pull.ok || pull.data.kind !== "changes") throw new Error("Expected incremental pull");
   expect(pull.data.cursor.revision).toBe(cursor.revision);
   expect(
@@ -162,7 +189,15 @@ test("bytes that differ from the attached file are rejected without publishing a
   ).toBe(false);
 
   // The intact file can still be uploaded under the same operation.
-  expect(await uploadOfflineMediaAsset(database, config, LEARNER, change, bytes)).toMatchObject({
+  expect(
+    await uploadOfflineMediaAsset(
+      collectionOf(database, LEARNER.userId),
+      config.limits,
+      mediaSigning(config, LEARNER),
+      change,
+      bytes,
+    ),
+  ).toMatchObject({
     ok: true,
     status: 201,
   });
@@ -173,7 +208,7 @@ function noteReferencingUpload(
   cursor: CollectionCursor,
   dependsOn: readonly string[],
 ): PendingNoteAuthoring {
-  const snapshot = getUserCollectionSnapshot(database, "learner", origin);
+  const snapshot = getUserCollectionSnapshot(collectionOf(database, "learner"), origin);
   if (!snapshot.ok || !cursor.syncEpoch) throw new Error("Missing snapshot");
   const type = snapshot.data.noteTypes.find(({ builtInKind }) => builtInKind === "basic");
   const deck = snapshot.data.decks.find(({ isDefault }) => isDefault);
@@ -209,23 +244,29 @@ test("a new Note referencing the new Media Asset is accepted only after the uplo
 
   expect(
     applyUserOfflineChange(
-      database,
-      "learner",
+      collectionOf(database, "learner"),
       noteReferencingUpload(database, cursor, [upload.operationId]),
     ),
   ).toMatchObject({ ok: false, code: "OFFLINE_DEPENDENCY_UNVERIFIED" });
 
-  expect(await uploadOfflineMediaAsset(database, config, LEARNER, upload, bytes)).toMatchObject({
+  expect(
+    await uploadOfflineMediaAsset(
+      collectionOf(database, LEARNER.userId),
+      config.limits,
+      mediaSigning(config, LEARNER),
+      upload,
+      bytes,
+    ),
+  ).toMatchObject({
     ok: true,
   });
   expect(
     applyUserOfflineChange(
-      database,
-      "learner",
+      collectionOf(database, "learner"),
       noteReferencingUpload(database, cursor, [upload.operationId]),
     ),
   ).toMatchObject({ ok: true });
-  const snapshot = getUserCollectionSnapshot(database, "learner", origin);
+  const snapshot = getUserCollectionSnapshot(collectionOf(database, "learner"), origin);
   if (!snapshot.ok) throw new Error(snapshot.error);
   expect(snapshot.data.notes.find(({ id }) => id === "note-with-media")?.fields.Front).toBe(
     '<img src="openstudy-media://offline-asset">',
@@ -235,7 +276,15 @@ test("a new Note referencing the new Media Asset is accepted only after the uplo
 test("a Note change held past unused-media cleanup is refused until its collected upload is sent again", async () => {
   const { config, database, cursor } = setup();
   const upload = pendingUpload(cursor);
-  expect(await uploadOfflineMediaAsset(database, config, LEARNER, upload, bytes)).toMatchObject({
+  expect(
+    await uploadOfflineMediaAsset(
+      collectionOf(database, LEARNER.userId),
+      config.limits,
+      mediaSigning(config, LEARNER),
+      upload,
+      bytes,
+    ),
+  ).toMatchObject({
     ok: true,
   });
   // The dependent Note change was held for longer than the upload grace window.
@@ -249,29 +298,35 @@ test("a Note change held past unused-media cleanup is refused until its collecte
   // The verified receipt alone must not release a Note that would reference a missing file.
   expect(
     applyUserOfflineChange(
-      database,
-      "learner",
+      collectionOf(database, "learner"),
       noteReferencingUpload(database, cursor, [upload.operationId]),
     ),
   ).toMatchObject({ ok: false, code: "OFFLINE_DEPENDENCY_UNVERIFIED" });
-  let snapshot = getUserCollectionSnapshot(database, "learner", origin);
+  let snapshot = getUserCollectionSnapshot(collectionOf(database, "learner"), origin);
   if (!snapshot.ok) throw new Error(snapshot.error);
   expect(snapshot.data.notes.some(({ id }) => id === "note-with-media")).toBe(false);
 
   // The device still has the bytes and uploads them again under a new operation.
   const again = pendingUpload(cursor, bytes, "attach-again");
-  expect(await uploadOfflineMediaAsset(database, config, LEARNER, again, bytes)).toMatchObject({
+  expect(
+    await uploadOfflineMediaAsset(
+      collectionOf(database, LEARNER.userId),
+      config.limits,
+      mediaSigning(config, LEARNER),
+      again,
+      bytes,
+    ),
+  ).toMatchObject({
     ok: true,
     status: 201,
   });
   expect(
     applyUserOfflineChange(
-      database,
-      "learner",
+      collectionOf(database, "learner"),
       noteReferencingUpload(database, cursor, [again.operationId]),
     ),
   ).toMatchObject({ ok: true });
-  snapshot = getUserCollectionSnapshot(database, "learner", origin);
+  snapshot = getUserCollectionSnapshot(collectionOf(database, "learner"), origin);
   if (!snapshot.ok) throw new Error(snapshot.error);
   expect(snapshot.data.mediaAssets.map(({ id }) => id)).toContain("offline-asset");
 });
@@ -280,7 +335,7 @@ test("recovery replays an unsent upload and verifies one whose acknowledgement w
   const { config, database, cursor } = setup();
   const upload = pendingUpload(cursor);
   const recover = () => {
-    const result = reseedUserCollection(database, "learner", origin, {
+    const result = reseedUserCollection(collectionOf(database, "learner"), origin, {
       collectionId: cursor.collectionId,
       syncEpoch: cursor.syncEpoch,
       pending: [upload],
@@ -290,7 +345,13 @@ test("recovery replays an unsent upload and verifies one whose acknowledgement w
   };
 
   expect(recover()).toMatchObject({ verified: [], replayable: ["attach-operation"] });
-  await uploadOfflineMediaAsset(database, config, LEARNER, upload, bytes);
+  await uploadOfflineMediaAsset(
+    collectionOf(database, LEARNER.userId),
+    config.limits,
+    mediaSigning(config, LEARNER),
+    upload,
+    bytes,
+  );
   const recovered = recover();
   expect(recovered.replayable).toEqual([]);
   expect(recovered.verified).toMatchObject([
@@ -301,7 +362,9 @@ test("recovery replays an unsent upload and verifies one whose acknowledgement w
 
 test("the JSON sync endpoint cannot publish an upload without its bytes", () => {
   const { database, cursor } = setup();
-  expect(applyUserOfflineChange(database, "learner", pendingUpload(cursor))).toMatchObject({
+  expect(
+    applyUserOfflineChange(collectionOf(database, "learner"), pendingUpload(cursor)),
+  ).toMatchObject({
     ok: false,
     status: 400,
     code: "INVALID_COMMAND",

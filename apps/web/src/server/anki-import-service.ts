@@ -1,11 +1,6 @@
 import { AnkiArchiveError, isAnkiArchiveFilename, readAnkiArchive } from "@openstudy/anki-interop";
-import {
-  cancelAnkiImport,
-  confirmAnkiImport,
-  type OpenStudyDatabase,
-  stageAnkiImport,
-} from "@openstudy/db";
-import { resolveUserCollectionId } from "./collection-access";
+import { cancelAnkiImport, confirmAnkiImport, stageAnkiImport } from "@openstudy/db";
+import { type CollectionContext, openCollectionContext } from "./collection-context";
 import type {
   AnkiImportInput,
   AnkiImportPreflightResult,
@@ -20,8 +15,7 @@ const UPLOAD_TOO_LARGE = {
 } as const;
 
 export async function stageCollectionAnkiImport(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: AnkiImportInput,
   now?: number,
 ): Promise<AnkiImportPreflightResult> {
@@ -30,8 +24,6 @@ export async function stageCollectionAnkiImport(
   const archiveKind = input.filename.toLowerCase().endsWith(".colpkg") ? "colpkg" : "apkg";
   if (input.mode === "replace" && archiveKind !== "colpkg")
     return { ok: false, status: 400, error: "Collection replacement requires a .colpkg archive." };
-  const access = resolveUserCollectionId(database, userId);
-  if (!access.ok) return access;
   const reader = input.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -59,9 +51,11 @@ export async function stageCollectionAnkiImport(
         maxTotalExpandedBytes: 128 * 1024 * 1024,
       },
     });
-    const current = resolveUserCollectionId(database, userId);
-    if (!current.ok) return current;
-    return stageAnkiImport(database, current.collectionId, archive, input.mode, now ?? Date.now(), {
+    // Reading the upload awaited: resolve again, so a User disabled meanwhile is refused.
+    const current = openCollectionContext(ctx.database, ctx.userId);
+    if (!current.ok) return { ok: false, status: 403, error: current.message };
+    const { database, collectionId } = current.context;
+    return stageAnkiImport(database, collectionId, archive, input.mode, now ?? Date.now(), {
       overwriteScheduling: input.overwriteScheduling,
       archiveKind,
     });
@@ -80,20 +74,17 @@ export async function stageCollectionAnkiImport(
 }
 
 export function confirmCollectionAnkiImport(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   sessionId: string,
-  now = Date.now(),
+  now = ctx.now,
   confirmReplacement = false,
 ): AnkiImportReportResult {
-  const access = resolveUserCollectionId(database, userId);
-  if (!access.ok) return access;
   try {
     return confirmAnkiImport(
-      database,
-      access.collectionId,
+      ctx.database,
+      ctx.collectionId,
       sessionId,
-      userId,
+      ctx.userId,
       now,
       confirmReplacement,
     );
@@ -107,13 +98,7 @@ export function confirmCollectionAnkiImport(
   }
 }
 
-export function cancelCollectionAnkiImport(
-  database: OpenStudyDatabase,
-  userId: string,
-  sessionId: string,
-) {
-  const access = resolveUserCollectionId(database, userId);
-  if (!access.ok) return access;
-  cancelAnkiImport(database, access.collectionId, sessionId);
+export function cancelCollectionAnkiImport(ctx: CollectionContext, sessionId: string) {
+  cancelAnkiImport(ctx.database, ctx.collectionId, sessionId);
   return { ok: true, data: null } as const;
 }

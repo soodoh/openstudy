@@ -60,15 +60,14 @@ import type {
   EmptyFilteredDeckRequest,
   EmptyTrashRequest,
   FilteredDeckMatchPreviewData,
-  MoveDeckRequest,
   NoteDetailData,
   NoteDuplicateCheckResult,
   NoteTypesOverviewData,
+  PatchDeckRequest,
   PreviewDeckPresetRescheduleRequest,
   PreviewFilteredDeckRequest,
   PurgeTrashItemsRequest,
   RebuildFilteredDeckRequest,
-  RenameDeckRequest,
   RescheduleDeckPresetCardsRequest,
   RestoreCardRequest,
   RestoreDeckRequest,
@@ -83,7 +82,6 @@ import type {
   UnburyDeckRequest,
   UpdateCollectionPreferencesRequest,
   UpdateDeckPresetRequest,
-  UpdateDeckSettingsRequest,
   UpdateFilteredDeckRequest,
   UpdateNoteRequest,
   UpdateNoteTypeRequest,
@@ -140,11 +138,8 @@ export interface CollectionHandle {
   getCollectionOverview(now?: number): CollectionQueryResult<CollectionOverviewData>;
   getCollectionStats(request: CollectionStatsRequest): CollectionQueryResult<CollectionStatsData>;
   createDeck(input: CreateDeckRequest): CollectionMutationResult<{ readonly deckId: string }>;
-  renameDeck(input: RenameDeckRequest): CollectionMutationResult<{ readonly deckId: string }>;
-  moveDeck(input: MoveDeckRequest): CollectionMutationResult<{ readonly deckId: string }>;
-  updateDeckSettings(
-    input: UpdateDeckSettingsRequest,
-  ): CollectionMutationResult<{ readonly deckId: string }>;
+  /** Renames, moves, then updates settings, all or nothing; answers the last step's receipt. */
+  patchDeck(input: PatchDeckRequest): CollectionMutationResult<{ readonly deckId: string }>;
   applyPresetToSubdecks(
     input: ApplyPresetToSubdecksRequest,
   ): CollectionMutationResult<{ readonly updatedDeckIds: readonly string[] }>;

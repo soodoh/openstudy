@@ -1,11 +1,6 @@
 import { randomUUID } from "node:crypto";
-import {
-  executeCollectionCommand,
-  getCollectionTrash,
-  type OpenStudyDatabase,
-} from "@openstudy/db";
-import { DOMAIN_COMMAND_SCHEMA_VERSION } from "@openstudy/domain";
-import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
+import { getCollectionTrash } from "@openstudy/db";
+import type { CollectionContext } from "./collection-context";
 import { mapCommandFailure } from "./route-helpers";
 import type {
   CollectionMutationResult,
@@ -23,15 +18,10 @@ import type {
 } from "./runtime-registry";
 
 export function getUserCollectionTrash(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   now?: number,
 ): CollectionQueryResult<TrashOverviewData> {
-  const resolved = resolveUserCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-  const trash = getCollectionTrash(database, resolved.collectionId, { now });
+  const trash = getCollectionTrash(ctx.database, ctx.collectionId, { now });
   if (!trash) {
     return { ok: false, status: 404, error: "Collection not found." };
   }
@@ -39,24 +29,12 @@ export function getUserCollectionTrash(
 }
 
 export function trashCollectionDeck(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: TrashDeckRequest,
 ): CollectionMutationResult<{ readonly deckId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-  const res = executeCollectionCommand(
-    database,
-    {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: input.operationId?.trim() || randomUUID(),
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: { type: "deck.trash", payload: { id: input.deckId } },
-    },
-    { actorUserId: userId },
+  const res = ctx.run(
+    { type: "deck.trash", payload: { id: input.deckId } },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
   if (!res.ok) {
     return mapCommandFailure(res);
@@ -65,24 +43,12 @@ export function trashCollectionDeck(
 }
 
 export function restoreCollectionDeck(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: RestoreDeckRequest,
 ): CollectionMutationResult<{ readonly deckId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-  const res = executeCollectionCommand(
-    database,
-    {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: input.operationId?.trim() || randomUUID(),
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: { type: "deck.restore", payload: { id: input.deckId } },
-    },
-    { actorUserId: userId },
+  const res = ctx.run(
+    { type: "deck.restore", payload: { id: input.deckId } },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
   if (!res.ok) {
     return mapCommandFailure(res);
@@ -91,24 +57,12 @@ export function restoreCollectionDeck(
 }
 
 export function trashCollectionNote(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: TrashNoteRequest,
 ): CollectionMutationResult<{ readonly noteId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-  const res = executeCollectionCommand(
-    database,
-    {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: input.operationId?.trim() || randomUUID(),
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: { type: "note.trash", payload: { id: input.noteId } },
-    },
-    { actorUserId: userId },
+  const res = ctx.run(
+    { type: "note.trash", payload: { id: input.noteId } },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
   if (!res.ok) {
     return mapCommandFailure(res);
@@ -117,30 +71,18 @@ export function trashCollectionNote(
 }
 
 export function restoreCollectionNote(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: RestoreNoteRequest,
 ): CollectionMutationResult<{ readonly noteId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-  const res = executeCollectionCommand(
-    database,
+  const res = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: input.operationId?.trim() || randomUUID(),
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "note.restore",
-        payload: {
-          id: input.noteId,
-          ...(input.targetDeckId !== undefined ? { targetDeckId: input.targetDeckId } : {}),
-        },
+      type: "note.restore",
+      payload: {
+        id: input.noteId,
+        ...(input.targetDeckId !== undefined ? { targetDeckId: input.targetDeckId } : {}),
       },
     },
-    { actorUserId: userId },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
   if (!res.ok) {
     return mapCommandFailure(res);
@@ -149,24 +91,12 @@ export function restoreCollectionNote(
 }
 
 export function trashCollectionCard(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: TrashCardRequest,
 ): CollectionMutationResult<{ readonly cardId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-  const res = executeCollectionCommand(
-    database,
-    {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: input.operationId?.trim() || randomUUID(),
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: { type: "card.trash", payload: { id: input.cardId } },
-    },
-    { actorUserId: userId },
+  const res = ctx.run(
+    { type: "card.trash", payload: { id: input.cardId } },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
   if (!res.ok) {
     return mapCommandFailure(res);
@@ -175,30 +105,18 @@ export function trashCollectionCard(
 }
 
 export function restoreCollectionCard(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: RestoreCardRequest,
 ): CollectionMutationResult<{ readonly cardId: string }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-  const res = executeCollectionCommand(
-    database,
+  const res = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: input.operationId?.trim() || randomUUID(),
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "card.restore",
-        payload: {
-          id: input.cardId,
-          ...(input.targetDeckId !== undefined ? { targetDeckId: input.targetDeckId } : {}),
-        },
+      type: "card.restore",
+      payload: {
+        id: input.cardId,
+        ...(input.targetDeckId !== undefined ? { targetDeckId: input.targetDeckId } : {}),
       },
     },
-    { actorUserId: userId },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
   if (!res.ok) {
     return mapCommandFailure(res);
@@ -212,15 +130,9 @@ export function restoreCollectionCard(
  * selected automatically restore cleanly into their original Deck.
  */
 export function restoreCollectionTrashItems(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: RestoreTrashItemsRequest,
 ): CollectionMutationResult<{ readonly restoredIds: readonly string[] }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
   const deckIds = [...new Set(input.deckIds ?? [])];
   const noteIds = [...new Set(input.noteIds ?? [])];
   const cardIds = [...new Set(input.cardIds ?? [])];
@@ -245,7 +157,7 @@ export function restoreCollectionTrashItems(
   const restoredIds: string[] = [];
 
   for (const [i, deckId] of deckIds.entries()) {
-    const res = restoreCollectionDeck(database, userId, {
+    const res = restoreCollectionDeck(ctx, {
       deckId,
       operationId: `${baseOpId}:deck:${i}:${deckId}`,
       baseRevision: nextBaseRevision,
@@ -261,7 +173,7 @@ export function restoreCollectionTrashItems(
   }
 
   for (const [i, noteId] of noteIds.entries()) {
-    const res = restoreCollectionNote(database, userId, {
+    const res = restoreCollectionNote(ctx, {
       noteId,
       targetDeckId: input.targetDeckId,
       operationId: `${baseOpId}:note:${i}:${noteId}`,
@@ -278,7 +190,7 @@ export function restoreCollectionTrashItems(
   }
 
   for (const [i, cardId] of cardIds.entries()) {
-    const res = restoreCollectionCard(database, userId, {
+    const res = restoreCollectionCard(ctx, {
       cardId,
       targetDeckId: input.targetDeckId,
       operationId: `${baseOpId}:card:${i}:${cardId}`,
@@ -312,31 +224,19 @@ export function restoreCollectionTrashItems(
 }
 
 export function purgeCollectionTrashItems(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: PurgeTrashItemsRequest,
 ): CollectionMutationResult<{ readonly purgedIds: readonly string[] }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-  const res = executeCollectionCommand(
-    database,
+  const res = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: input.operationId?.trim() || randomUUID(),
-      collectionId: resolved.collectionId,
-      baseRevision: input.baseRevision ?? null,
-      command: {
-        type: "trash.purge_items",
-        payload: {
-          ...(input.deckIds !== undefined ? { deckIds: input.deckIds } : {}),
-          ...(input.noteIds !== undefined ? { noteIds: input.noteIds } : {}),
-          ...(input.cardIds !== undefined ? { cardIds: input.cardIds } : {}),
-        },
+      type: "trash.purge_items",
+      payload: {
+        ...(input.deckIds !== undefined ? { deckIds: input.deckIds } : {}),
+        ...(input.noteIds !== undefined ? { noteIds: input.noteIds } : {}),
+        ...(input.cardIds !== undefined ? { cardIds: input.cardIds } : {}),
       },
     },
-    { actorUserId: userId },
+    { operationId: input.operationId, baseRevision: input.baseRevision },
   );
   if (!res.ok) {
     return mapCommandFailure(res);
@@ -350,24 +250,12 @@ export function purgeCollectionTrashItems(
 }
 
 export function emptyCollectionTrash(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input?: EmptyTrashRequest,
 ): CollectionMutationResult<{ readonly purgedIds: readonly string[] }> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-  const res = executeCollectionCommand(
-    database,
-    {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: input?.operationId?.trim() || randomUUID(),
-      collectionId: resolved.collectionId,
-      baseRevision: input?.baseRevision ?? null,
-      command: { type: "trash.empty", payload: {} },
-    },
-    { actorUserId: userId },
+  const res = ctx.run(
+    { type: "trash.empty", payload: {} },
+    { operationId: input?.operationId, baseRevision: input?.baseRevision },
   );
   if (!res.ok) {
     return mapCommandFailure(res);

@@ -3,31 +3,24 @@ import {
   loadCardReviewHistory,
   loadCardStudyDetail,
   loadCollectionStudySnapshot,
-  type OpenStudyDatabase,
 } from "@openstudy/db";
 import { resolveDeckPath } from "@openstudy/domain";
 import { computeRetrievability, resolveEffectiveDeckConfig } from "@openstudy/scheduler";
-import { resolveUserCollectionId } from "../collection-access";
+import type { CollectionContext } from "../collection-context";
 import type { CollectionQueryResult, StudyCardInfoData } from "../runtime-registry";
 
 export function getStudyCardInfo(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   cardId: string,
   now?: number,
 ): CollectionQueryResult<StudyCardInfoData> {
-  const resolved = resolveUserCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
   const effectiveNow = now ?? Date.now();
-  const snapshot = loadCollectionStudySnapshot(database, resolved.collectionId, effectiveNow);
+  const snapshot = loadCollectionStudySnapshot(ctx.database, ctx.collectionId, effectiveNow);
   if (!snapshot) {
     return { ok: false, status: 404, error: "Collection not found." };
   }
 
-  const detail = loadCardStudyDetail(database, resolved.collectionId, cardId);
+  const detail = loadCardStudyDetail(ctx.database, ctx.collectionId, cardId);
   if (!detail) {
     return { ok: false, status: 404, error: `Card "${cardId}" not found.` };
   }
@@ -48,7 +41,7 @@ export function getStudyCardInfo(
 
   const templateName = resolveCardTemplateName(detail.noteType, detail.card.generationKey);
 
-  const history = loadCardReviewHistory(database, resolved.collectionId, cardId);
+  const history = loadCardReviewHistory(ctx.database, ctx.collectionId, cardId);
 
   return {
     ok: true,

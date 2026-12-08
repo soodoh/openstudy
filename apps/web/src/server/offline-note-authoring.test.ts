@@ -22,7 +22,7 @@ import { projectPendingReplica } from "../offline/pending-overlay";
 import { createCollectionDeck, createCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot } from "./collection-snapshot-service";
 import { applyUserOfflineChange } from "./collection-sync-service";
-import { createTempDirTracker } from "./test-helpers";
+import { collectionOf, createTempDirTracker } from "./test-helpers";
 import { trashCollectionDeck } from "./trash-service";
 
 const origin = "https://openstudy.test";
@@ -57,13 +57,13 @@ function setup() {
     timezone: "UTC",
     dayRolloverHour: 4,
   });
-  const snapshot = () => data(getUserCollectionSnapshot(db, "learner", origin));
+  const snapshot = () => data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const noteType = (kind: string) => {
     const type = snapshot().noteTypes.find(({ builtInKind }) => builtInKind === kind);
     if (!type) throw new Error(`No ${kind} Note Type`);
     return type;
   };
-  const { deckId } = data(createCollectionDeck(db, "learner", { name: "Biology" }));
+  const { deckId } = data(createCollectionDeck(collectionOf(db, "learner"), { name: "Biology" }));
   let operation = 0;
   const command = (body: DomainCommand) => {
     operation += 1;
@@ -77,7 +77,7 @@ function setup() {
   };
   const createCloze = async (homeDeckId: string) =>
     data(
-      await createCollectionNote(db, "learner", {
+      await createCollectionNote(collectionOf(db, "learner"), {
         deckId: homeDeckId,
         noteTypeId: noteType("cloze").id,
         fields: { Text: "{{c1::Mitosis}} splits {{c2::one cell}}", "Back Extra": "" },
@@ -142,7 +142,9 @@ const parityCases: readonly {
   {
     name: "bring a cloze back while its Home Deck is in Trash",
     arrange: async ({ db, defaultDeckId, deckId, snapshot, noteType, command, createCloze }) => {
-      const { deckId: chemistry } = data(createCollectionDeck(db, "learner", { name: "Chem" }));
+      const { deckId: chemistry } = data(
+        createCollectionDeck(collectionOf(db, "learner"), { name: "Chem" }),
+      );
       const noteId = await createCloze(chemistry);
       const first = snapshot().cards.find(
         (card) => card.noteId === noteId && card.generationKey === "c1",
@@ -160,7 +162,7 @@ const parityCases: readonly {
           confirmOrphanCards: true,
         },
       });
-      data(trashCollectionDeck(db, "learner", { deckId: chemistry }));
+      data(trashCollectionDeck(collectionOf(db, "learner"), { deckId: chemistry }));
       return {
         noteId,
         noteTypeId: noteType("cloze").id,
@@ -184,7 +186,7 @@ const parityCases: readonly {
       const reversed = noteType("basic_reversed");
       const basic = noteType("basic");
       const { noteId } = data(
-        await createCollectionNote(db, "learner", {
+        await createCollectionNote(collectionOf(db, "learner"), {
           deckId,
           noteTypeId: reversed.id,
           fields: { Front: "Cell", Back: "Unit of life" },
@@ -250,7 +252,7 @@ test.each(parityCases)(
       verified: [],
     });
     expect(local.skipped.size).toBe(0);
-    const result = applyUserOfflineChange(db, "learner", edit, NOW);
+    const result = applyUserOfflineChange(collectionOf(db, "learner"), edit, NOW);
     if (!result.ok) throw new Error(result.error);
     const noteId = edit.command.payload.id;
     expect(noteRows(local.snapshot, noteId)).toEqual(noteRows(snapshot(), noteId));

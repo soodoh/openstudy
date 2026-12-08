@@ -128,7 +128,7 @@ describe("PATCH /api/v1/decks/{id}", () => {
     const { secret } = harness.mintToken(alice, ["decks:write"]);
     const stale = await readDeck(harness, secret, "deck-biology");
     expect(
-      harness.actAs(alice).collection.renameDeck({ deckId: "deck-biology", name: "Botany" }).ok,
+      harness.actAs(alice).collection.patchDeck({ deckId: "deck-biology", name: "Botany" }).ok,
     ).toBe(true);
     const current = await readDeck(harness, secret, "deck-biology");
 

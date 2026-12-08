@@ -3,7 +3,6 @@ import {
   type CollectionStudySnapshot,
   loadCardStudyDetail,
   loadCollectionStudySnapshot,
-  type OpenStudyDatabase,
 } from "@openstudy/db";
 import {
   buildDeckTree,
@@ -19,7 +18,7 @@ import {
   resolveEffectiveDeckConfig,
   summarizeDailyUsageFromReviews,
 } from "@openstudy/scheduler";
-import { resolveUserCollectionId } from "../collection-access";
+import type { CollectionContext } from "../collection-context";
 import type {
   CollectionQueryResult,
   GetStudySessionOptions,
@@ -173,18 +172,13 @@ function resolveStudyTarget(
 }
 
 export async function getStudySession(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   options?: GetStudySessionOptions,
   mediaSigning?: StudyMediaSigningContext,
 ): Promise<CollectionQueryResult<StudySessionData>> {
-  const resolved = resolveUserCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
+  const { database } = ctx;
   const now = options?.now ?? Date.now();
-  const snapshot = loadCollectionStudySnapshot(database, resolved.collectionId, now);
+  const snapshot = loadCollectionStudySnapshot(ctx.database, ctx.collectionId, now);
   if (!snapshot) {
     return { ok: false, status: 404, error: "Collection not found." };
   }
@@ -385,7 +379,7 @@ export async function getStudySession(
     };
   }
 
-  const detail = loadCardStudyDetail(database, resolved.collectionId, chosenCardId);
+  const detail = loadCardStudyDetail(ctx.database, ctx.collectionId, chosenCardId);
   if (!detail) {
     return { ok: false, status: 404, error: `Card "${chosenCardId}" could not be loaded.` };
   }
@@ -405,7 +399,7 @@ export async function getStudySession(
   const seed = `${detail.card.id}:${detail.card.scheduling.reps}`;
   const mediaMimeTypes = loadMediaMimeTypesForNote(
     database,
-    resolved.collectionId,
+    ctx.collectionId,
     detail.noteType,
     detail.note,
   );
@@ -422,9 +416,7 @@ export async function getStudySession(
   });
 
   const frontMedia = signAndRewriteCardFaceMedia({
-    database,
-    collectionId: resolved.collectionId,
-    userId,
+    ctx,
     html: prepared.front.html,
     css: prepared.front.css,
     audio: prepared.front.audio,

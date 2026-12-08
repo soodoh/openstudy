@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { openDatabase } from "@openstudy/db";
+import { callAppApi } from "../app-api/test-harness";
 import { loadInstanceConfig } from "../config";
-import { handleListPersonalAccessTokensRequest, requireAdminApiRequest } from "../route-helpers";
 import { createInstanceRuntime } from "../runtime";
 import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "../runtime-registry";
 import { asUser, createTempDirTracker, createValidLocalEnv } from "../test-helpers";
@@ -271,12 +271,11 @@ describe("browser sessions and PATs stay separate", () => {
     const headers = { authorization: `Bearer ${secret}`, origin: PUBLIC_API_TEST_ORIGIN };
 
     expect(await harness.runtime.getActiveSession(new Headers(headers))).toBeNull();
-    const adminGate = await requireAdminApiRequest(
+    const adminRoute = await callAppApi(
       new Request(`${PUBLIC_API_TEST_ORIGIN}/api/admin/users`, { headers }),
     );
-    expect(adminGate.ok).toBe(false);
-    if (!adminGate.ok) expect(adminGate.response.status).toBe(401);
-    const management = await handleListPersonalAccessTokensRequest(
+    expect(adminRoute.status).toBe(401);
+    const management = await callAppApi(
       new Request(`${PUBLIC_API_TEST_ORIGIN}/api/personal-access-tokens`, { headers }),
     );
     expect(management.status).toBe(401);

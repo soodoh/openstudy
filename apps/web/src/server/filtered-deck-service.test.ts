@@ -24,6 +24,7 @@ import {
   updateCollectionFilteredDeck,
 } from "./filtered-deck-service";
 import { getStudySession, rateStudyCard, revealStudyCard, undoStudyAction } from "./study-service";
+import { collectionOf } from "./test-helpers";
 
 const tempDirs: string[] = [];
 const BASE_NOW = Date.UTC(2026, 6, 10, 12, 0, 0); // 2026-07-10T12:00:00Z
@@ -88,13 +89,13 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
   test("creates, previews, studies in Reschedule mode with Home Deck preset + Sibling burial + return + Undo, then rebuilds/empties/deletes", async () => {
     const { db, userId, collectionId, basicReversedNoteTypeId } = setupTestEnv();
     try {
-      const deckRes = createCollectionDeck(db, userId, { name: "Biology" });
+      const deckRes = createCollectionDeck(collectionOf(db, userId), { name: "Biology" });
       expect(deckRes.ok).toBe(true);
       if (!deckRes.ok) throw new Error("Expected Deck");
       const bioDeckId = deckRes.data.deckId;
 
       // Add a 2-card Basic Reversed note in Biology -> Card 1 & Card 2 (Siblings)
-      const noteRes = await createCollectionNote(db, userId, {
+      const noteRes = await createCollectionNote(collectionOf(db, userId), {
         noteTypeId: basicReversedNoteTypeId,
         deckId: bioDeckId,
         fields: { Front: "ATP", Back: "Adenosine triphosphate" },
@@ -107,7 +108,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
       if (!card1Id || !card2Id) throw new Error("Expected 2 sibling Cards");
 
       // Preview matches both cards (limit 1 selects 1)
-      const preview = previewCollectionFilteredDeck(db, userId, {
+      const preview = previewCollectionFilteredDeck(collectionOf(db, userId), {
         filters: [{ search: "deck:Biology", limit: 1, order: "order_added" }],
         now: BASE_NOW,
       });
@@ -116,7 +117,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
       expect(preview.data.totalSelectedCount).toBe(1);
 
       // Create Reschedule Filtered Deck pulling only Card 1 (Card 2 stays in Home Deck as eligible Sibling!)
-      const fdRes = createCollectionFilteredDeck(db, userId, {
+      const fdRes = createCollectionFilteredDeck(collectionOf(db, userId), {
         name: "Bio Focus",
         filters: [{ search: "deck:Biology", limit: 1, order: "order_added" }],
         reschedule: true,
@@ -127,7 +128,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
       const fdId = fdRes.data.filteredDeckId;
 
       // Smart Study tab resume prioritizes last active Filtered Deck
-      const resumed = await getStudySession(db, userId, {
+      const resumed = await getStudySession(collectionOf(db, userId), {
         lastActiveTarget: { kind: "filtered_deck", filteredDeckId: fdId },
         now: BASE_NOW,
       });
@@ -139,7 +140,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
       expect(resumed.data.card?.cardId).toBe(card1Id);
 
       // Reveal & rate Easy (4) -> graduates immediately, returns Card 1 to Home Deck, buries Sibling Card 2!
-      const revRes = await revealStudyCard(db, userId, {
+      const revRes = await revealStudyCard(collectionOf(db, userId), {
         filteredDeckId: fdId,
         cardId: card1Id,
         now: BASE_NOW + 1000,
@@ -148,7 +149,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
       if (!revRes.ok) throw new Error("Expected reveal");
       expect(revRes.data.ratingPreviews[4].intervalKind).toBe("interday");
 
-      const rateRes = await rateStudyCard(db, userId, {
+      const rateRes = await rateStudyCard(collectionOf(db, userId), {
         filteredDeckId: fdId,
         cardId: card1Id,
         rating: 4,
@@ -163,7 +164,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
       expect(rateRes.data.nextSession.status).toBe("caught_up");
 
       // Undo restores Card 1 back into the Filtered Deck and unburies Sibling Card 2!
-      const undoRes = await undoStudyAction(db, userId, {
+      const undoRes = await undoStudyAction(collectionOf(db, userId), {
         filteredDeckId: fdId,
         entry: rateRes.data.undoEntry,
         now: BASE_NOW + 3000,
@@ -177,7 +178,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
       expect(sibAfterUndo?.scheduling.buriedUntilDay).toBeNull();
 
       // Update, Rebuild, Empty, Delete lifecycle
-      const updRes = updateCollectionFilteredDeck(db, userId, {
+      const updRes = updateCollectionFilteredDeck(collectionOf(db, userId), {
         filteredDeckId: fdId,
         name: "Bio Focus Renamed",
         rebuildNow: true,
@@ -185,7 +186,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
       });
       expect(updRes.ok).toBe(true);
 
-      const emptyRes = emptyCollectionFilteredDeck(db, userId, {
+      const emptyRes = emptyCollectionFilteredDeck(collectionOf(db, userId), {
         filteredDeckId: fdId,
         now: BASE_NOW + 5000,
       });
@@ -194,7 +195,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
         expect(emptyRes.data.returnedCount).toBe(1);
       }
 
-      const rebRes = rebuildCollectionFilteredDeck(db, userId, {
+      const rebRes = rebuildCollectionFilteredDeck(collectionOf(db, userId), {
         filteredDeckId: fdId,
         now: BASE_NOW + 6000,
       });
@@ -203,7 +204,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
         expect(rebRes.data.pulledCount).toBe(1);
       }
 
-      const delRes = deleteCollectionFilteredDeck(db, userId, {
+      const delRes = deleteCollectionFilteredDeck(collectionOf(db, userId), {
         filteredDeckId: fdId,
         now: BASE_NOW + 7000,
       });
@@ -219,7 +220,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
   test("studies in Cram mode with configured delays, Easy Exit, kind='cram' Review, zero FSRS/Sibling mutation, and Undo", async () => {
     const { db, userId, collectionId, defaultDeckId, basicNoteTypeId } = setupTestEnv();
     try {
-      const noteRes = await createCollectionNote(db, userId, {
+      const noteRes = await createCollectionNote(collectionOf(db, userId), {
         noteTypeId: basicNoteTypeId,
         deckId: defaultDeckId,
         fields: { Front: "Mitochondria", Back: "Powerhouse" },
@@ -261,7 +262,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
         ).ok,
       ).toBe(true);
 
-      const fdRes = createCollectionFilteredDeck(db, userId, {
+      const fdRes = createCollectionFilteredDeck(collectionOf(db, userId), {
         name: "Quick Cram",
         filters: [{ search: "tag:cram-tag", limit: 20, order: "order_due" }],
         reschedule: false,
@@ -272,7 +273,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
       if (!fdRes.ok) throw new Error("Expected Cram Filtered Deck");
       const fdId = fdRes.data.filteredDeckId;
 
-      const revRes = await revealStudyCard(db, userId, {
+      const revRes = await revealStudyCard(collectionOf(db, userId), {
         filteredDeckId: fdId,
         cardId,
         now: BASE_NOW + 1000,
@@ -286,7 +287,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
       expect(revRes.data.ratingPreviews[4].intervalKind).toBe("exit");
 
       // Rate Again (1) -> repeats in 3m, logs kind='cram', leaves FSRS/lapses/dueDay untouched
-      const againRes = await rateStudyCard(db, userId, {
+      const againRes = await rateStudyCard(collectionOf(db, userId), {
         filteredDeckId: fdId,
         cardId,
         rating: 1,
@@ -303,7 +304,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
       expect(againRes.data.nextSession.status).toBe("waiting_learning");
 
       // Rate Easy (4) after 3m -> exits back to Home Deck
-      const easyRes = await rateStudyCard(db, userId, {
+      const easyRes = await rateStudyCard(collectionOf(db, userId), {
         filteredDeckId: fdId,
         cardId,
         rating: 4,
@@ -321,7 +322,7 @@ describe("apps/web Filtered Deck service & Active Review execution", () => {
       expect(history.every((r) => r.kind === "cram")).toBe(true);
 
       // Undo Easy Exit puts Card back in Cram Filtered Deck
-      const undoEasy = await undoStudyAction(db, userId, {
+      const undoEasy = await undoStudyAction(collectionOf(db, userId), {
         filteredDeckId: fdId,
         entry: easyRes.data.undoEntry,
         now: BASE_NOW + 2000 + 3 * 60_000 + 1000,

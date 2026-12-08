@@ -1,8 +1,4 @@
-import {
-  executeCollectionCommand,
-  type OpenStudyDatabase,
-  pullCollectionChanges,
-} from "@openstudy/db";
+import { executeCollectionCommand, pullCollectionChanges } from "@openstudy/db";
 import {
   type CollectionCursor,
   type CollectionPull,
@@ -12,7 +8,7 @@ import {
   OFFLINE_MEDIA_UPLOAD_VERSION,
   offlineCommandEnvelope,
 } from "@openstudy/domain";
-import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
+import type { CollectionContext } from "./collection-context";
 import { mapCommandFailure } from "./route-helpers";
 import type { CollectionMutationResult, CollectionQueryResult } from "./runtime-registry";
 
@@ -23,8 +19,7 @@ const forbidden = {
 } as const;
 
 export function getUserCollectionChanges(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   cursor: CollectionCursor,
   /** Pull format the browser can apply; absent for shells older than the `version` parameter. */
   version: number = LEGACY_COLLECTION_PULL_VERSION,
@@ -36,18 +31,19 @@ export function getUserCollectionChanges(
   ) {
     return { ok: false, status: 400, error: "A valid Collection checkpoint is required." };
   }
-  const access = resolveUserCollectionId(database, userId);
-  if (!access.ok) return access;
-  if (cursor.collectionId !== access.collectionId) return forbidden;
-  const data = pullCollectionChanges(database, userId, cursor, version);
+  if (cursor.collectionId !== ctx.collectionId) return forbidden;
+  const data = pullCollectionChanges(ctx.database, ctx.userId, cursor, version);
   return data ? { ok: true, data } : forbidden;
 }
 
+/**
+ * Replays one uploaded Pending Change. The one service that does not use `ctx.run`: it runs the
+ * device's own immutable envelope (operation ID, checkpoint, sync epoch) as the context's User.
+ */
 export function applyUserOfflineChange(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: unknown,
-  now?: number,
+  now: number = ctx.now,
 ): CollectionMutationResult<null> {
   // A Media Asset upload carries its bytes through the multipart offline upload route.
   if (!isSupportedPendingChange(input) || input.version === OFFLINE_MEDIA_UPLOAD_VERSION) {
@@ -58,11 +54,9 @@ export function applyUserOfflineChange(
       error: "Unsupported Pending Change.",
     };
   }
-  const access = resolveMutationCollectionId(database, userId);
-  if (!access.ok) return access;
-  if (input.collectionId !== access.collectionId) return { ...forbidden, code: "FORBIDDEN" };
-  const result = executeCollectionCommand(database, offlineCommandEnvelope(input), {
-    actorUserId: userId,
+  if (input.collectionId !== ctx.collectionId) return { ...forbidden, code: "FORBIDDEN" };
+  const result = executeCollectionCommand(ctx.database, offlineCommandEnvelope(input), {
+    actorUserId: ctx.userId,
     offlineSyncEpoch: input.syncEpoch,
     now,
   });

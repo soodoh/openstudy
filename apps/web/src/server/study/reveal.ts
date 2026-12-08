@@ -1,16 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { cardRuntime } from "@openstudy/card-runtime";
-import {
-  executeCollectionCommand,
-  loadCardStudyDetail,
-  loadCollectionStudySnapshot,
-  type OpenStudyDatabase,
-} from "@openstudy/db";
-import {
-  DOMAIN_COMMAND_SCHEMA_VERSION,
-  type ReviewRating,
-  resolveDeckPath,
-} from "@openstudy/domain";
+import { loadCardStudyDetail, loadCollectionStudySnapshot } from "@openstudy/db";
+import { type ReviewRating, resolveDeckPath } from "@openstudy/domain";
 import {
   buildScheduleContextForCard,
   type FilteredDeckRatingPreview,
@@ -19,7 +10,7 @@ import {
   type RatingPreview,
 } from "@openstudy/scheduler";
 import { formatRatingIntervalLabel } from "../../lib/study-interval";
-import { resolveUserCollectionId } from "../collection-access";
+import type { CollectionContext } from "../collection-context";
 import { mapCommandErrorToHttpStatus } from "../route-helpers";
 import type {
   CollectionQueryResult,
@@ -60,18 +51,13 @@ function toStudyRatingPreviews(
 }
 
 export async function revealStudyCard(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: RevealStudyCardRequest,
   mediaSigning?: StudyMediaSigningContext,
 ): Promise<CollectionQueryResult<RevealStudyCardData>> {
-  const resolved = resolveUserCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
+  const { database } = ctx;
   const now = input.now ?? Date.now();
-  const snapshot = loadCollectionStudySnapshot(database, resolved.collectionId, now);
+  const snapshot = loadCollectionStudySnapshot(ctx.database, ctx.collectionId, now);
   if (!snapshot) {
     return { ok: false, status: 404, error: "Collection not found." };
   }
@@ -93,7 +79,7 @@ export async function revealStudyCard(
     return { ok: false, status: 404, error: `Deck "${input.deckId ?? ""}" not found.` };
   }
 
-  const detail = loadCardStudyDetail(database, resolved.collectionId, input.cardId);
+  const detail = loadCardStudyDetail(ctx.database, ctx.collectionId, input.cardId);
   if (!detail || detail.card.trashedAt !== null) {
     return { ok: false, status: 404, error: `Active Card "${input.cardId}" not found.` };
   }
@@ -106,7 +92,7 @@ export async function revealStudyCard(
 
   const mediaMimeTypes = loadMediaMimeTypesForNote(
     database,
-    resolved.collectionId,
+    ctx.collectionId,
     detail.noteType,
     detail.note,
   );
@@ -140,27 +126,20 @@ export async function revealStudyCard(
 
     if (!input.refreshOnly) {
       const attemptId = randomUUID();
-      const operationId = input.operationId?.trim() || randomUUID();
 
-      const attemptCmd = executeCollectionCommand(
-        database,
+      const attemptCmd = ctx.run(
         {
-          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-          operationId,
-          collectionId: resolved.collectionId,
-          command: {
-            type: "attempt.create",
-            payload: {
-              id: attemptId,
-              cardId: detail.card.id,
-              seed: graded.seed,
-              submittedAnswer: graded.submittedAnswer,
-              gradingResult: graded.gradingResult,
-              createdAt: now,
-            },
+          type: "attempt.create",
+          payload: {
+            id: attemptId,
+            cardId: detail.card.id,
+            seed: graded.seed,
+            submittedAnswer: graded.submittedAnswer,
+            gradingResult: graded.gradingResult,
+            createdAt: now,
           },
         },
-        { actorUserId: userId, now },
+        { operationId: input.operationId, now: now },
       );
 
       if (!attemptCmd.ok) {
@@ -175,9 +154,7 @@ export async function revealStudyCard(
     }
 
     const backMedia = signAndRewriteCardFaceMedia({
-      database,
-      collectionId: resolved.collectionId,
-      userId,
+      ctx,
       html: graded.backHtml,
       css: prepared.back.css,
       audio: prepared.back.audio,
@@ -206,9 +183,7 @@ export async function revealStudyCard(
   }
 
   const backMedia = signAndRewriteCardFaceMedia({
-    database,
-    collectionId: resolved.collectionId,
-    userId,
+    ctx,
     html: prepared.back.html,
     css: prepared.back.css,
     audio: prepared.back.audio,

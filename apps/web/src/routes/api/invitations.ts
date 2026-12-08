@@ -1,10 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { handleCreateInvitationApiRequest } from "../../server/route-helpers";
+import { appApiHandlers } from "../../server/app-api";
 
 export const Route = createFileRoute("/api/invitations")({
-  server: {
-    handlers: {
-      POST: ({ request }) => handleCreateInvitationApiRequest(request),
-    },
-  },
+  server: { handlers: appApiHandlers("/api/invitations") },
 });

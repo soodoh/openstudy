@@ -1,10 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { handleSessionApiRequest } from "../../server/route-helpers";
+import { appApiHandlers } from "../../server/app-api";
 
 export const Route = createFileRoute("/api/session")({
-  server: {
-    handlers: {
-      GET: ({ request }) => handleSessionApiRequest(request),
-    },
-  },
+  server: { handlers: appApiHandlers("/api/session") },
 });

@@ -135,10 +135,11 @@ const FORBIDDEN_WEB_ROUTE_IMPORTS = new Set([
   "nodemailer",
 ]);
 const ALLOWED_WEB_ROUTE_SERVER_TARGETS = new Set([
+  "src/server/app-api",
+  "src/server/app-api/index",
+  "src/server/app-api/index.ts",
   "src/server/runtime-registry",
   "src/server/runtime-registry.ts",
-  "src/server/route-helpers",
-  "src/server/route-helpers.ts",
   "src/server/health",
   "src/server/health.ts",
   "src/server/auth-fns",
@@ -147,6 +148,24 @@ const ALLOWED_WEB_ROUTE_SERVER_TARGETS = new Set([
   "src/server/collection-fns.ts",
   "src/server/stats-fns",
   "src/server/stats-fns.ts",
+]);
+
+/** App API route files bind `appApiHandlers(<route ID>)` and import nothing else from src/server. */
+const APP_API_ROUTE_SERVER_TARGETS = new Set([
+  "src/server/app-api",
+  "src/server/app-api/index",
+  "src/server/app-api/index.ts",
+]);
+/** The two splat routes forward whole requests to the runtime instead of the app API table. */
+const FORWARDER_ROUTE_SERVER_TARGETS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  [
+    "src/routes/api/auth/$.ts",
+    new Set(["src/server/runtime-registry", "src/server/runtime-registry.ts"]),
+  ],
+  [
+    "src/routes/api/v1/$.ts",
+    new Set(["src/server/runtime-registry", "src/server/runtime-registry.ts"]),
+  ],
 ]);
 
 const FORBIDDEN_CLIENT_BUNDLE_MARKERS = [
@@ -715,6 +734,7 @@ async function checkPendingKindDispatch(
  * reaches routes only through the handles `InstanceRuntimeHandle.admit` binds to the session User.
  */
 const ROUTE_REACHABLE_SERVER_MODULES = new Set([
+  "src/server/app-api/index",
   "src/server/runtime-registry",
   "src/server/route-helpers",
   "src/server/health",
@@ -728,7 +748,9 @@ const ROUTE_REACHABLE_SERVER_MODULES = new Set([
 
 function isRouteReachableServerModule(module: string): boolean {
   return (
-    ROUTE_REACHABLE_SERVER_MODULES.has(module) || module.startsWith("src/server/runtime-types/")
+    ROUTE_REACHABLE_SERVER_MODULES.has(module) ||
+    module.startsWith("src/server/runtime-types/") ||
+    module.startsWith("src/server/app-api/")
   );
 }
 
@@ -787,7 +809,7 @@ async function checkWebApp(
     violations.push({
       packageName,
       file: relative(repoRoot, join(pkgDir, file)),
-      reason: `Route-reachable server module must not import "${specifier}", even for types: routes reach only the bridge modules, runtime-registry, runtime-types, not-ready, and public-api/problem, so they cannot name InstanceRuntime.actAs or bind a User without a session (Collection isolation; docs/web-runtime.md)`,
+      reason: `Route-reachable server module must not import "${specifier}", even for types: routes reach only the bridge modules, the app API table (app-api), runtime-registry, runtime-types, not-ready, and public-api/problem, so they cannot name InstanceRuntime.actAs or bind a User without a session (Collection isolation; docs/web-runtime.md)`,
     });
   }
 
@@ -839,14 +861,30 @@ async function checkWebApp(
             importsHttpErrorStatusHelper = true;
           }
         }
+        const routeFile = match.replaceAll("\\", "/");
+        const apiRouteTargets = routeFile.startsWith("src/routes/api/")
+          ? (FORWARDER_ROUTE_SERVER_TARGETS.get(routeFile) ?? APP_API_ROUTE_SERVER_TARGETS)
+          : null;
         if (
+          apiRouteTargets &&
+          resolvedRel.startsWith("src/server/") &&
+          !apiRouteTargets.has(resolvedRel)
+        ) {
+          violations.push({
+            packageName,
+            file: relative(repoRoot, fullPath),
+            reason: FORWARDER_ROUTE_SERVER_TARGETS.has(routeFile)
+              ? `Forwarder route must not import "${specifier}" (it forwards to src/server/runtime-registry only)`
+              : `App API route must not import "${specifier}" (it binds appApiHandlers from src/server/app-api only; declare the operation in src/server/app-api, see docs/web-runtime.md)`,
+          });
+        } else if (
           resolvedRel.startsWith("src/server/") &&
           !ALLOWED_WEB_ROUTE_SERVER_TARGETS.has(resolvedRel)
         ) {
           violations.push({
             packageName,
             file: relative(repoRoot, fullPath),
-            reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like src/server/runtime-registry, src/server/route-helpers, src/server/health, src/server/auth-fns, src/server/collection-fns, or src/server/stats-fns may be imported from routes so Nitro stays isolated from DB/auth internals)`,
+            reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like src/server/app-api, src/server/runtime-registry, src/server/health, src/server/auth-fns, src/server/collection-fns, or src/server/stats-fns may be imported from routes so Nitro stays isolated from DB/auth internals)`,
           });
         }
 

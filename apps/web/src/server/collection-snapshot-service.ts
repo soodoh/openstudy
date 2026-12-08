@@ -1,8 +1,4 @@
-import {
-  type OpenStudyDatabase,
-  readCollectionReseed,
-  readCollectionSnapshot,
-} from "@openstudy/db";
+import { readCollectionReseed, readCollectionSnapshot } from "@openstudy/db";
 import {
   type CollectionReseed,
   type CollectionSnapshot,
@@ -10,20 +6,17 @@ import {
   isValidEntityId,
   MAX_PENDING_CHANGES,
 } from "@openstudy/domain";
-import { resolveUserCollectionId } from "./collection-access";
+import type { CollectionContext } from "./collection-context";
 import type { CollectionQueryResult } from "./runtime-registry";
 
 export function getUserCollectionSnapshot(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   instanceOrigin: string,
   mediaUploadLimitBytes?: number,
 ): CollectionQueryResult<CollectionSnapshot> {
-  const access = resolveUserCollectionId(database, userId);
-  if (!access.ok) return access;
-  const snapshot = readCollectionSnapshot(database, {
-    collectionId: access.collectionId,
-    userId,
+  const snapshot = readCollectionSnapshot(ctx.database, {
+    collectionId: ctx.collectionId,
+    userId: ctx.userId,
     instanceOrigin,
   });
   return snapshot
@@ -40,8 +33,7 @@ function withInstanceLimits(
 }
 
 export function reseedUserCollection(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   instanceOrigin: string,
   input: unknown,
   mediaUploadLimitBytes?: number,
@@ -64,13 +56,11 @@ export function reseedUserCollection(
     pending.length > MAX_PENDING_CHANGES
   )
     return invalid;
-  const access = resolveUserCollectionId(database, userId);
-  if (!access.ok) return access;
-  if (collectionId !== access.collectionId)
+  if (collectionId !== ctx.collectionId)
     return { ok: false, status: 403, error: "You do not have access to this Collection." };
   const data = readCollectionReseed(
-    database,
-    { userId, collectionId, instanceOrigin },
+    ctx.database,
+    { userId: ctx.userId, collectionId, instanceOrigin },
     syncEpoch,
     pending.filter(isSupportedPendingChange),
   );

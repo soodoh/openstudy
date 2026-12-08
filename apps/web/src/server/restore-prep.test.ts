@@ -3,16 +3,16 @@ import { cpSync } from "node:fs";
 import { ensureUserCollectionSeeded, migrateDatabase, openDatabase, user } from "@openstudy/db";
 import type { CollectionCursor } from "@openstudy/domain";
 import { runAdminCli } from "./admin-cli";
+import { callAppApi } from "./app-api/test-harness";
 import { stampInstanceAuthLock } from "./auth-lock";
 import { startInstanceCleanupScheduler } from "./cleanup-scheduler";
 import { createCollectionNote, updateCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot } from "./collection-snapshot-service";
 import { getUserCollectionChanges } from "./collection-sync-service";
 import type { AuthConfig } from "./config";
-import { handleSessionApiRequest, requireAuthenticatedApiRequest } from "./route-helpers";
 import { createInstanceRuntime } from "./runtime";
 import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "./runtime-registry";
-import { asUser, createTempDirTracker, createValidLocalEnv } from "./test-helpers";
+import { asUser, collectionOf, createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 
 const origin = "https://study.example.com";
 const tempDirs = createTempDirTracker("openstudy-restore-prep-test-");
@@ -133,12 +133,12 @@ async function seedLearnerVolume(dataDir: string) {
       })
       .run();
     const { defaultDeckId } = ensureUserCollectionSeeded(db, "learner", { timezone: "UTC" });
-    const basic = data(getUserCollectionSnapshot(db, "learner", origin)).noteTypes.find(
-      ({ builtInKind }) => builtInKind === "basic",
-    );
+    const basic = data(
+      getUserCollectionSnapshot(collectionOf(db, "learner"), origin),
+    ).noteTypes.find(({ builtInKind }) => builtInKind === "basic");
     if (!basic) throw new Error("No Basic Note Type");
     const { noteId } = data(
-      await createCollectionNote(db, "learner", {
+      await createCollectionNote(collectionOf(db, "learner"), {
         deckId: defaultDeckId,
         noteTypeId: basic.id,
         fields: { Front: "Question", Back: "Answer" },
@@ -154,14 +154,19 @@ async function seedLearnerVolume(dataDir: string) {
 function editNote(dataDir: string, noteId: string, back: string): CollectionCursor {
   return withVolume(dataDir, (db) => {
     data(
-      updateCollectionNote(db, "learner", { noteId, fields: { Front: "Question", Back: back } }),
+      updateCollectionNote(collectionOf(db, "learner"), {
+        noteId,
+        fields: { Front: "Question", Back: back },
+      }),
     );
-    return data(getUserCollectionSnapshot(db, "learner", origin)).cursor;
+    return data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin)).cursor;
   });
 }
 
 function pull(dataDir: string, cursor: CollectionCursor) {
-  return withVolume(dataDir, (db) => data(getUserCollectionChanges(db, "learner", cursor)));
+  return withVolume(dataDir, (db) =>
+    data(getUserCollectionChanges(collectionOf(db, "learner"), cursor)),
+  );
 }
 
 describe("restore-prep", () => {
@@ -207,7 +212,7 @@ describe("restore-prep", () => {
     expect(pull(volume, afterFirstPrep)).toEqual({ kind: "reseed-required" });
     const afterSecondPrep = withVolume(
       volume,
-      (db) => data(getUserCollectionSnapshot(db, "learner", origin)).cursor,
+      (db) => data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin)).cursor,
     );
     expect(afterSecondPrep.revision).toBe(afterFirstPrep.revision);
     expect(afterSecondPrep.syncEpoch).not.toBe(afterFirstPrep.syncEpoch);
@@ -341,18 +346,16 @@ describe("restore-prep", () => {
           headers: { cookie, origin, "content-type": "application/json" },
         });
       const sessionRequest = () => new Request(`${origin}/api/session`, { headers: { cookie } });
-      expect((await requireAuthenticatedApiRequest(syncRequest(), { verifyOrigin: true })).ok).toBe(
-        true,
-      );
-      expect((await handleSessionApiRequest(sessionRequest())).status).toBe(200);
+      // Admitted: the sync route gets past the gate to its replica owner check (412).
+      expect((await callAppApi(syncRequest())).status).toBe(412);
+      expect((await callAppApi(sessionRequest())).status).toBe(200);
 
       expect((await restorePrep(dataDir)).exitCode).toBe(0);
 
       // Offline sync keeps a Pending Change queued on 503 but gives up on 403, and treats a 401
       // from /api/session as a signed-out User.
-      const gate = await requireAuthenticatedApiRequest(syncRequest(), { verifyOrigin: true });
-      expect(gate.ok ? 200 : gate.response.status).toBe(503);
-      expect((await handleSessionApiRequest(sessionRequest())).status).toBe(503);
+      expect((await callAppApi(syncRequest())).status).toBe(503);
+      expect((await callAppApi(sessionRequest())).status).toBe(503);
     } finally {
       logged.mockRestore();
       runtime.close();
