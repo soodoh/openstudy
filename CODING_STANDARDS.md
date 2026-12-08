@@ -1,6 +1,6 @@
 # Coding Standards
 
-Judgement-call review rules for OpenStudy. Read during `/code-review`; mechanical checks (imports, licenses, Nitro bundle isolation, scheduler determinism, `setResponseStatus` loader narrowing, unambiguous `GLOSSARY.md` _Avoid_ compounds, `<= 1,000`-line UI component ceiling, formatting) live in `biome.json` and `tooling/config/src/workspace-boundaries.ts`.
+Judgement-call review rules for OpenStudy. Read during `/code-review`; mechanical checks (imports, licenses, Nitro bundle isolation, scheduler determinism, `setResponseStatus` loader narrowing, unambiguous `GLOSSARY.md` _Avoid_ compounds, `<= 1,000`-line UI component ceiling, Pending Change version dispatch outside the offline kind table, formatting) live in `biome.json` and `tooling/config/src/workspace-boundaries.ts`.
 
 ## Command-seam invariant ownership
 
@@ -25,6 +25,8 @@ Use the canonical terms in `GLOSSARY.md` across types, function/component names,
 ## Exhaustive domain-union dispatch
 
 When dispatching on a closed domain union (`NoteTypeKind`, `NoteFieldKind`, `CardState`, search filter predicates, bulk-action kinds), use an exhaustive `Record<Union, ...>` map or `switch` with a `never` guard instead of partial `if (kind === "a" || kind === "b")` checks so `turbo run typecheck` catches cross-ticket gaps when a new variant is added.
+
+The device behaviour of a Pending Change version is one `PendingKind` entry in `apps/web/src/offline/pending-kinds.ts` (its module lives under `pending-kinds/`). Callers use the ledger operations (`pending-overlay`, `pending-upload`, `pending-resolution`, `sync-ledger`); code elsewhere in `apps/web/src/offline` must not `switch` on `edit.version` or list `case OFFLINE_*_VERSION`. Narrowing to one version is fine. `bun run test` enforces this (`checkPendingKindDispatch` in `tooling/config/src/workspace-boundaries.ts`).
 
 ## Shared-seam reuse
 
