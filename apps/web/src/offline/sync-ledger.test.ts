@@ -274,3 +274,28 @@ test("recovery verifies a lost upload acknowledgement and holds an upload it can
   });
   expect(dependencyReceipts(recovered, referencesUpload)).toEqual(["attach"]);
 });
+
+test("after a cold restore, recovery moves replayable work into the restored history and explains held work", () => {
+  const snapshot = {
+    collection: { id: note.collectionId },
+    cursor: { collectionId: note.collectionId, revision: 12, syncEpoch: "restored" },
+    notes: [note],
+    noteTypes: [{ id: note.noteTypeId, fields: [{ name: "Back", kind: "rich_text" }] }],
+  } as unknown as CollectionSnapshot;
+  const recovered = revalidateReseed(
+    { pending: [upload, queued], verified: [], needsReseed: true },
+    { snapshot, sameInstanceHistory: false, verified: [], replayable: ["attach"] },
+    new Set(["attach", "quick-edit"]),
+  );
+  expect(recovered.pending).toEqual([
+    { ...upload, edit: { ...upload.edit, syncEpoch: "restored" } },
+    {
+      ...queued,
+      problem: {
+        kind: "held",
+        message:
+          "The Instance was restored from a backup, so it cannot confirm whether this change already ran or can be safely replayed. It remains on this device; make the change again if you still need it.",
+      },
+    },
+  ]);
+});
