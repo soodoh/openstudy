@@ -1,5 +1,6 @@
 import { type OpenStudyDatabase, rotateInstanceSyncHistory } from "@openstudy/db";
 import { readInstanceAuthLock } from "./auth-lock";
+import type { RuntimeAuthMode } from "./runtime-registry";
 
 interface ReconciliationUser {
   readonly id: string;
@@ -11,7 +12,7 @@ interface ReconciliationUser {
 
 /** Restored access the operator must check against what was true just before the restore. */
 export interface AccessReconciliation {
-  readonly authMode: "local" | "oidc" | null;
+  readonly authMode: RuntimeAuthMode | null;
   readonly oidcIssuer: string | null;
   readonly admins: readonly ReconciliationUser[];
   readonly disabledUsers: readonly ReconciliationUser[];
@@ -234,6 +235,6 @@ export function formatRestorePrepReport(report: RestorePrepReport): string[] {
     "The Instance is now held out of traffic: startup and readiness fail until the hold is lifted.",
     "Reconcile access against the state just before the restore:",
     ...formatReconciliation(report.reconciliation),
-    'Fix differences with list-users, promote-oidc-admin, recover-admin, disable-user, enable-user, and reset-local-password, then run "restore-prep --complete" to lift the hold.',
+    'Fix differences with list-users, promote-oidc-admin, recover-admin, demote-admin, disable-user, enable-user, and reset-local-password, then run "restore-prep --complete" to lift the hold.',
   ];
 }

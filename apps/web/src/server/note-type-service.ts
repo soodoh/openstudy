@@ -11,7 +11,7 @@ import {
 import { DOMAIN_COMMAND_SCHEMA_VERSION } from "@openstudy/domain";
 import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
 import type { InstanceConfig } from "./config";
-import { signOwnedMediaAssets } from "./media-service";
+import { mediaSigning, signOwnedMediaAssets } from "./media-service";
 import { mapCommandFailure } from "./route-helpers";
 import type {
   CollectionMutationResult,
@@ -60,11 +60,7 @@ export function getUserNoteTypesOverview(
   const ids = [...assetIdsToSign];
   const signed = signOwnedMediaAssets(
     database,
-    {
-      origin: config.origin,
-      signingKey: config.secrets.getAppSigningKey(),
-      sessionId: viewer.sessionId,
-    },
+    mediaSigning(config, viewer),
     viewer.userId,
     resolved.collectionId,
     ids,

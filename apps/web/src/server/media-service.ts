@@ -105,10 +105,8 @@ export async function uploadCollectionMediaAsset(
   }
 
   const signed = signMediaCapabilityUrl({
-    origin: config.origin,
-    signingKey: config.secrets.getAppSigningKey(),
+    ...mediaSigning(config, viewer),
     userId,
-    sessionId: viewer.sessionId,
     mediaAssetId: stored.mediaAsset.id,
     now: input.now,
   });
@@ -173,6 +171,15 @@ export interface MediaSigningCredentials {
   readonly signingKey: string;
   /** Browser session the capabilities belong to (see `MediaViewer`). */
   readonly sessionId: string;
+}
+
+/** Capabilities minted while answering a request belong to the viewer's browser session. */
+export function mediaSigning(config: InstanceConfig, viewer: MediaViewer): MediaSigningCredentials {
+  return {
+    origin: config.origin,
+    signingKey: config.secrets.getAppSigningKey(),
+    sessionId: viewer.sessionId,
+  };
 }
 
 /**
@@ -247,11 +254,7 @@ export function signCollectionMediaAssets(
 
   const signed = signOwnedMediaAssets(
     database,
-    {
-      origin: config.origin,
-      signingKey: config.secrets.getAppSigningKey(),
-      sessionId: viewer.sessionId,
-    },
+    mediaSigning(config, viewer),
     viewer.userId,
     resolved.collectionId,
     uniqueIds,

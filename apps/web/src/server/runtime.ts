@@ -66,7 +66,7 @@ import {
 } from "./filtered-deck-service";
 import {
   deleteCollectionMediaAsset,
-  type MediaSigningCredentials,
+  mediaSigning,
   serveSignedMediaAsset,
   signCollectionMediaAssets,
   uploadCollectionMediaAsset,
@@ -188,8 +188,12 @@ import {
   trashCollectionNote,
 } from "./trash-service";
 
+type ReadyRuntimeState = Extract<RuntimeState, { readonly status: "ready" }>;
+
 type RuntimeState =
   | { readonly status: "starting" | "failed" | "closed" }
+  /** restore-prep held the volume while it served; nothing is admitted until the next startup. */
+  | { readonly status: "held"; readonly database: OpenStudyDatabase }
   | {
       readonly status: "ready";
       readonly config: InstanceConfig;
@@ -225,31 +229,38 @@ const NOT_READY_HEADERS = {
   "cache-control": "no-store",
 } as const;
 
-/** Capabilities minted while answering a request belong to the viewer's browser session. */
-function mediaSigning(config: InstanceConfig, viewer: MediaViewer): MediaSigningCredentials {
-  return {
-    origin: config.origin,
-    signingKey: config.secrets.getAppSigningKey(),
-    sessionId: viewer.sessionId,
-  };
-}
-
 export function createInstanceRuntime(
   runtimeOptions?: CreateInstanceRuntimeOptions,
 ): InstanceRuntime {
   let state: RuntimeState = { status: "starting" };
-  // Logged once per runtime so readiness polling does not flood the logs.
-  let restoreHoldLogged = false;
+
+  /**
+   * Whether the Instance is ready and still admits traffic. restore-prep run against the live
+   * volume puts it in a restore hold; from then on it refuses every request (sign-in included)
+   * until the next startup. Costs one primary-key read per check.
+   */
+  function admitsTraffic(current: RuntimeState): current is ReadyRuntimeState {
+    if (current.status !== "ready") return false;
+    const since = readRestoreHold(current.database);
+    if (!since) return true;
+    current.cleanupScheduler.stop();
+    // In-flight requests may still hold the database; bootstrap or close releases it.
+    state = { status: "held", database: current.database };
+    console.error(`[openstudy] Not ready: ${new RestoreHoldError(since).message}`);
+    return false;
+  }
+
+  function releaseState(): void {
+    if (state.status === "ready") state.cleanupScheduler.stop();
+    if (state.status === "ready" || state.status === "held") state.database.close();
+  }
 
   return {
     bootstrap(
       env: Record<string, string | undefined> = process.env,
       options?: BootstrapOptions,
     ): BootstrapResult {
-      if (state.status === "ready") {
-        state.cleanupScheduler.stop();
-        state.database.close();
-      }
+      releaseState();
       state = { status: "starting" };
 
       let database: OpenStudyDatabase | null = null;
@@ -298,7 +309,7 @@ export function createInstanceRuntime(
     },
 
     runScheduledCleanupTick(now?: number): CleanupTickSummary | null {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return null;
       }
       return state.cleanupScheduler.runTick(now);
@@ -312,33 +323,25 @@ export function createInstanceRuntime(
         manifest: state.manifest,
       });
       if (!dbHealth.ok) return { ready: false };
-      const restoreHold = readRestoreHold(state.database);
-      if (restoreHold) {
-        if (!restoreHoldLogged) {
-          restoreHoldLogged = true;
-          console.error(`[openstudy] Not ready: ${new RestoreHoldError(restoreHold).message}`);
-        }
-        return { ready: false };
-      }
-      return { ready: true };
+      return { ready: admitsTraffic(state) };
     },
 
     getAuthMetadata(): AuthPublicMetadata {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { mode: "local", passwordResetEnabled: false };
       }
       return state.authService.getAuthMetadata();
     },
 
     isTrustedRequestOrigin(headers: Headers): boolean {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return false;
       }
       return state.authService.isTrustedRequestOrigin(headers);
     },
 
     async handleAuthRequest(request: Request): Promise<Response> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return new Response(JSON.stringify({ error: "Instance not ready" }), {
           status: 503,
           headers: NOT_READY_HEADERS,
@@ -348,19 +351,19 @@ export function createInstanceRuntime(
     },
 
     async handlePublicApiRequest(request: Request): Promise<Response> {
-      if (state.status !== "ready") return publicApiNotReadyResponse();
+      if (!admitsTraffic(state)) return publicApiNotReadyResponse();
       return state.publicApi.handle(request);
     },
 
     async getActiveSession(headers: Headers): Promise<ActiveSessionInfo | null> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return null;
       }
       return state.authService.getActiveSession(headers);
     },
 
     getOfflineGrantCookieUpdate(headers, activeUserId) {
-      if (state.status !== "ready") return null;
+      if (!admitsTraffic(state)) return null;
       return getOfflineGrantCookieUpdate(
         state.database,
         state.config.secrets.getAppSigningKey(),
@@ -370,14 +373,14 @@ export function createInstanceRuntime(
     },
 
     previewInvitation(token: string): InvitationPreview {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { valid: false, reason: "unsupported_mode" };
       }
       return state.authService.previewInvitation(token);
     },
 
     async redeemInvitation(input: RedeemInvitationInput): Promise<Response> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return new Response(JSON.stringify({ error: "Instance not ready" }), {
           status: 503,
           headers: NOT_READY_HEADERS,
@@ -390,14 +393,14 @@ export function createInstanceRuntime(
       adminUserId: string,
       input: CreateInvitationInput,
     ): Promise<CreateInvitationResult> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return state.authService.createInvitation(adminUserId, input);
     },
 
     async listInvitations(adminUserId: string): Promise<AdminListInvitationsResult> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return state.authService.listInvitations(adminUserId);
@@ -407,29 +410,29 @@ export function createInstanceRuntime(
       adminUserId: string,
       invitationId: string,
     ): Promise<AdminRevokeInvitationResult> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return state.authService.revokeInvitation(adminUserId, invitationId);
     },
 
     createPersonalAccessToken(userId, input) {
-      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      if (!admitsTraffic(state)) return { ok: false, status: 503, error: "Instance not ready" };
       return createPersonalAccessToken(state.database, userId, input);
     },
 
     listPersonalAccessTokens(userId) {
-      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      if (!admitsTraffic(state)) return { ok: false, status: 503, error: "Instance not ready" };
       return listPersonalAccessTokens(state.database, userId);
     },
 
     revokePersonalAccessToken(userId, tokenId) {
-      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      if (!admitsTraffic(state)) return { ok: false, status: 503, error: "Instance not ready" };
       return revokePersonalAccessToken(state.database, userId, tokenId);
     },
 
     async listUsers(adminUserId: string): Promise<AdminListUsersResult> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return listInstanceUsers(state.database, adminUserId, state.config.auth.mode);
@@ -440,7 +443,7 @@ export function createInstanceRuntime(
       targetUserId: string,
       role: RuntimeUserRole,
     ): Promise<AdminMutateUserResult> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return setInstanceUserRole(
@@ -457,7 +460,7 @@ export function createInstanceRuntime(
       targetUserId: string,
       disabled: boolean,
     ): Promise<AdminMutateUserResult> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return setInstanceUserDisabled(
@@ -470,17 +473,17 @@ export function createInstanceRuntime(
     },
 
     prepareAnkiExport(userId, options) {
-      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      if (!admitsTraffic(state)) return { ok: false, status: 503, error: "Instance not ready" };
       return prepareCollectionAnkiExport(state.database, userId, options);
     },
 
     async stageAnkiImport(userId, input) {
-      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      if (!admitsTraffic(state)) return { ok: false, status: 503, error: "Instance not ready" };
       return stageCollectionAnkiImport(state.database, userId, input);
     },
 
     confirmAnkiImport(userId, sessionId, confirmReplacement) {
-      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      if (!admitsTraffic(state)) return { ok: false, status: 503, error: "Instance not ready" };
       return confirmCollectionAnkiImport(
         state.database,
         userId,
@@ -491,19 +494,19 @@ export function createInstanceRuntime(
     },
 
     cancelAnkiImport(userId, sessionId) {
-      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      if (!admitsTraffic(state)) return { ok: false, status: 503, error: "Instance not ready" };
       return cancelCollectionAnkiImport(state.database, userId, sessionId);
     },
 
     getUserCollection(userId: string): Collection | null {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return null;
       }
       return getCollectionByUserId(state.database, userId);
     },
 
     getCollectionSnapshot(userId) {
-      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      if (!admitsTraffic(state)) return { ok: false, status: 503, error: "Instance not ready" };
       return getUserCollectionSnapshot(
         state.database,
         userId,
@@ -512,7 +515,7 @@ export function createInstanceRuntime(
       );
     },
     reseedCollection(userId, input) {
-      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      if (!admitsTraffic(state)) return { ok: false, status: 503, error: "Instance not ready" };
       return reseedUserCollection(
         state.database,
         userId,
@@ -522,14 +525,14 @@ export function createInstanceRuntime(
       );
     },
     getCollectionChanges(userId, cursor, version) {
-      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      if (!admitsTraffic(state)) return { ok: false, status: 503, error: "Instance not ready" };
       return getUserCollectionChanges(state.database, userId, cursor, version);
     },
     allowsOfflineNoteEdits() {
-      return state.status === "ready";
+      return admitsTraffic(state);
     },
     applyOfflineChange(userId, input) {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, code: "FORBIDDEN", error: "Instance not ready" };
       }
       return applyUserOfflineChange(state.database, userId, input);
@@ -539,14 +542,14 @@ export function createInstanceRuntime(
       userId: string,
       now?: number,
     ): CollectionQueryResult<CollectionOverviewData> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return getUserCollectionOverview(state.database, userId, now);
     },
 
     getCollectionStats(userId, request) {
-      if (state.status !== "ready") return { ok: false, status: 503, error: "Instance not ready" };
+      if (!admitsTraffic(state)) return { ok: false, status: 503, error: "Instance not ready" };
       return getUserCollectionStats(state.database, userId, request);
     },
 
@@ -554,7 +557,7 @@ export function createInstanceRuntime(
       userId: string,
       input: CreateDeckRequest,
     ): CollectionMutationResult<{ readonly deckId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -569,7 +572,7 @@ export function createInstanceRuntime(
       userId: string,
       input: RenameDeckRequest,
     ): CollectionMutationResult<{ readonly deckId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -584,7 +587,7 @@ export function createInstanceRuntime(
       userId: string,
       input: MoveDeckRequest,
     ): CollectionMutationResult<{ readonly deckId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -599,7 +602,7 @@ export function createInstanceRuntime(
       userId: string,
       input: UpdateDeckSettingsRequest,
     ): CollectionMutationResult<{ readonly deckId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -614,7 +617,7 @@ export function createInstanceRuntime(
       userId: string,
       input: ApplyPresetToSubdecksRequest,
     ): CollectionMutationResult<{ readonly updatedDeckIds: readonly string[] }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -629,7 +632,7 @@ export function createInstanceRuntime(
       userId: string,
       input: UnburyDeckRequest,
     ): CollectionMutationResult<{ readonly unburiedCardIds: readonly string[] }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -644,7 +647,7 @@ export function createInstanceRuntime(
       userId: string,
       input: CreateDeckPresetRequest,
     ): CollectionMutationResult<{ readonly presetId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -659,7 +662,7 @@ export function createInstanceRuntime(
       userId: string,
       input: UpdateDeckPresetRequest,
     ): CollectionMutationResult<{ readonly presetId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -674,7 +677,7 @@ export function createInstanceRuntime(
       userId: string,
       input: DeleteDeckPresetRequest,
     ): CollectionMutationResult<{ readonly presetId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -689,7 +692,7 @@ export function createInstanceRuntime(
       userId: string,
       input: PreviewDeckPresetRescheduleRequest,
     ): CollectionQueryResult<DeckPresetReschedulePreviewData> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return previewCollectionDeckPresetReschedule(state.database, userId, input);
@@ -699,7 +702,7 @@ export function createInstanceRuntime(
       userId: string,
       input: RescheduleDeckPresetCardsRequest,
     ): CollectionMutationResult<{ readonly affectedCardIds: readonly string[] }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -714,7 +717,7 @@ export function createInstanceRuntime(
       userId: string,
       input: TrashDeckRequest,
     ): CollectionMutationResult<{ readonly deckId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -729,7 +732,7 @@ export function createInstanceRuntime(
       userId: string,
       input: RestoreDeckRequest,
     ): CollectionMutationResult<{ readonly deckId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -744,7 +747,7 @@ export function createInstanceRuntime(
       userId: string,
       input: PreviewFilteredDeckRequest,
     ): CollectionQueryResult<FilteredDeckMatchPreviewData> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return previewCollectionFilteredDeck(state.database, userId, input);
@@ -757,7 +760,7 @@ export function createInstanceRuntime(
       readonly filteredDeckId: string;
       readonly pulledCount: number;
     }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -775,7 +778,7 @@ export function createInstanceRuntime(
       readonly filteredDeckId: string;
       readonly pulledCount: number;
     }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -793,7 +796,7 @@ export function createInstanceRuntime(
       readonly filteredDeckId: string;
       readonly pulledCount: number;
     }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -811,7 +814,7 @@ export function createInstanceRuntime(
       readonly filteredDeckId: string;
       readonly returnedCount: number;
     }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -829,7 +832,7 @@ export function createInstanceRuntime(
       readonly filteredDeckId: string;
       readonly returnedCount: number;
     }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -841,7 +844,7 @@ export function createInstanceRuntime(
     },
 
     getNoteDetail(userId: string, noteId: string): CollectionQueryResult<NoteDetailData> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return getUserNoteDetail(state.database, userId, noteId);
@@ -851,7 +854,7 @@ export function createInstanceRuntime(
       userId: string,
       input: UpdateNoteRequest,
     ): CollectionMutationResult<{ readonly noteId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -866,7 +869,7 @@ export function createInstanceRuntime(
       userId: string,
       input: TrashNoteRequest,
     ): CollectionMutationResult<{ readonly noteId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -881,7 +884,7 @@ export function createInstanceRuntime(
       userId: string,
       input: RestoreNoteRequest,
     ): CollectionMutationResult<{ readonly noteId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -896,7 +899,7 @@ export function createInstanceRuntime(
       userId: string,
       input: TrashCardRequest,
     ): CollectionMutationResult<{ readonly cardId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -911,7 +914,7 @@ export function createInstanceRuntime(
       userId: string,
       input: RestoreCardRequest,
     ): CollectionMutationResult<{ readonly cardId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -926,7 +929,7 @@ export function createInstanceRuntime(
       viewer: MediaViewer,
       now?: number,
     ): CollectionQueryResult<NoteTypesOverviewData> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return getUserNoteTypesOverview(state.database, state.config, viewer, now);
@@ -936,7 +939,7 @@ export function createInstanceRuntime(
       userId: string,
       input: CreateNoteTypeRequest,
     ): CollectionMutationResult<{ readonly noteTypeId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -951,7 +954,7 @@ export function createInstanceRuntime(
       userId: string,
       input: UpdateNoteTypeRequest,
     ): CollectionMutationResult<{ readonly noteTypeId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -966,7 +969,7 @@ export function createInstanceRuntime(
       userId: string,
       input: DeleteNoteTypeRequest,
     ): CollectionMutationResult<{ readonly noteTypeId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -978,7 +981,7 @@ export function createInstanceRuntime(
     },
 
     getCollectionTrash(userId: string, now?: number): CollectionQueryResult<TrashOverviewData> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return getUserCollectionTrash(state.database, userId, now);
@@ -988,7 +991,7 @@ export function createInstanceRuntime(
       userId: string,
       input?: QueryCollectionBrowserRequest,
     ): CollectionQueryResult<CollectionBrowserData> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return queryUserCollectionBrowser(state.database, userId, input);
@@ -998,7 +1001,7 @@ export function createInstanceRuntime(
       userId: string,
       input: Parameters<typeof executeUserBrowserBulkAction>[2],
     ) {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false as const,
           status: 503,
@@ -1013,7 +1016,7 @@ export function createInstanceRuntime(
       userId: string,
       input: Parameters<typeof previewUserBrowserChangeNoteType>[2],
     ) {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false as const, status: 503, error: "Instance not ready" };
       }
       return previewUserBrowserChangeNoteType(state.database, userId, input);
@@ -1023,7 +1026,7 @@ export function createInstanceRuntime(
       userId: string,
       input: Parameters<typeof previewUserBrowserFindReplace>[2],
     ) {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false as const, status: 503, error: "Instance not ready" };
       }
       return previewUserBrowserFindReplace(state.database, userId, input);
@@ -1033,7 +1036,7 @@ export function createInstanceRuntime(
       userId: string,
       input: RestoreTrashItemsRequest,
     ): CollectionMutationResult<{ readonly restoredIds: readonly string[] }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -1048,7 +1051,7 @@ export function createInstanceRuntime(
       userId: string,
       input: PurgeTrashItemsRequest,
     ): CollectionMutationResult<{ readonly purgedIds: readonly string[] }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -1063,7 +1066,7 @@ export function createInstanceRuntime(
       userId: string,
       input?: EmptyTrashRequest,
     ): CollectionMutationResult<{ readonly purgedIds: readonly string[] }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -1078,7 +1081,7 @@ export function createInstanceRuntime(
       userId: string,
       input: UpdateCollectionPreferencesRequest,
     ): CollectionMutationResult<{ readonly collection: Collection }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -1093,7 +1096,7 @@ export function createInstanceRuntime(
       userId: string,
       input: CheckNoteDuplicateRequest,
     ): CollectionQueryResult<NoteDuplicateCheckResult> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return checkCollectionNoteDuplicate(state.database, userId, input);
@@ -1103,7 +1106,7 @@ export function createInstanceRuntime(
       userId: string,
       input: CreateStandardNoteRequest,
     ): Promise<CollectionMutationResult<CreateStandardNoteData>> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -1115,7 +1118,7 @@ export function createInstanceRuntime(
     },
 
     executeCollectionCommand(userId: string, envelope: DomainCommandEnvelope): DomainCommandResult {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           code: "INVARIANT_VIOLATION",
@@ -1140,7 +1143,7 @@ export function createInstanceRuntime(
       viewer: MediaViewer,
       options?: GetStudySessionOptions,
     ): Promise<CollectionQueryResult<StudySessionData>> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return getStudySession(
@@ -1155,7 +1158,7 @@ export function createInstanceRuntime(
       viewer: MediaViewer,
       input: RevealStudyCardRequest,
     ): Promise<CollectionQueryResult<RevealStudyCardData>> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return revealStudyCard(
@@ -1170,7 +1173,7 @@ export function createInstanceRuntime(
       viewer: MediaViewer,
       input: RateStudyCardRequest,
     ): Promise<CollectionMutationResult<RateStudyCardData>> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -1190,7 +1193,7 @@ export function createInstanceRuntime(
       viewer: MediaViewer,
       input: StudyCardActionRequest,
     ): Promise<CollectionMutationResult<StudyCardActionData>> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -1210,7 +1213,7 @@ export function createInstanceRuntime(
       viewer: MediaViewer,
       input: UndoStudyActionRequest,
     ): Promise<CollectionMutationResult<UndoStudyActionData>> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -1231,7 +1234,7 @@ export function createInstanceRuntime(
       cardId: string,
       now?: number,
     ): CollectionQueryResult<StudyCardInfoData> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return getStudyCardInfo(state.database, userId, cardId, now);
@@ -1241,7 +1244,7 @@ export function createInstanceRuntime(
       viewer: MediaViewer,
       input: UploadMediaAssetRequest,
     ): Promise<CollectionMutationResult<UploadMediaAssetData>> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -1253,7 +1256,7 @@ export function createInstanceRuntime(
     },
 
     async uploadOfflineMediaAsset(viewer, change, bytes) {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -1268,7 +1271,7 @@ export function createInstanceRuntime(
       viewer: MediaViewer,
       input: SignMediaAssetsRequest,
     ): CollectionQueryResult<SignedMediaUrlsData> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
       return signCollectionMediaAssets(
@@ -1284,7 +1287,7 @@ export function createInstanceRuntime(
       userId: string,
       input: DeleteMediaAssetRequest,
     ): CollectionMutationResult<{ readonly mediaAssetId: string }> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return {
           ok: false,
           status: 503,
@@ -1296,7 +1299,7 @@ export function createInstanceRuntime(
     },
 
     async serveSignedMediaRequest(mediaAssetId: string, request: Request): Promise<Response> {
-      if (state.status !== "ready") {
+      if (!admitsTraffic(state)) {
         return new Response(JSON.stringify({ error: "Instance not ready" }), {
           status: 503,
           headers: NOT_READY_HEADERS,
@@ -1306,10 +1309,7 @@ export function createInstanceRuntime(
     },
 
     close(): void {
-      if (state.status === "ready") {
-        state.cleanupScheduler.stop();
-        state.database.close();
-      }
+      releaseState();
       state = { status: "closed" };
     },
   };

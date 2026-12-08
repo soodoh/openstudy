@@ -467,3 +467,89 @@ describe("disable-user / enable-user", () => {
     }
   });
 });
+
+describe("demote-admin", () => {
+  async function startWithTwoAdmins() {
+    const env = createValidLocalEnv(tempDirs.create());
+    const cliEnv = { OPENSTUDY_DATA_DIR: env.OPENSTUDY_DATA_DIR ?? "" };
+    const runtime = createInstanceRuntime();
+    runtimes.push(runtime);
+    runtime.bootstrap(env);
+    const created = captureIo("admin-password-0001\n");
+    expect(
+      await runAdminCli(
+        ["create-local-admin", "--email", "admin@example.com", "--password-stdin"],
+        cliEnv,
+        created.io,
+      ),
+    ).toBe(0);
+    const adminId = /user_id=(\S+),/.exec(created.out.join("\n"))?.[1] ?? "";
+    const invited = await runtime.createInvitation(adminId, { email: "second@example.com" });
+    if (!invited.ok) throw new Error(invited.error);
+    const redeemed = await runtime.redeemInvitation({
+      token: invited.token,
+      name: "Second",
+      password: "second-password-0001",
+      headers: new Headers({ origin: "https://study.example.com" }),
+    });
+    expect(redeemed.status).toBe(201);
+    const { user: second } = (await redeemed.json()) as { user: { id: string } };
+    expect((await runtime.setUserRole(adminId, second.id, "admin")).ok).toBe(true);
+    return { runtime, cliEnv, adminId, secondId: second.id };
+  }
+
+  test("is listed in the CLI usage", async () => {
+    const capture = captureIo();
+    await runAdminCli([], {}, capture.io);
+    expect(capture.out.join("\n")).toMatch(/^ {2}demote-admin +--user-id <exact-user-id>/m);
+  });
+
+  test("makes an Instance Admin a regular User who keeps their access", async () => {
+    const { runtime, cliEnv, adminId, secondId } = await startWithTwoAdmins();
+
+    const demoted = captureIo();
+    expect(await runAdminCli(["demote-admin", "--user-id", secondId], cliEnv, demoted.io)).toBe(0);
+    expect(demoted.out).toEqual([
+      `[openstudy:admin] Demoted Instance Admin to User (user_id=${secondId}, email=second@example.com).`,
+    ]);
+    expect(await runtime.listUsers(secondId)).toMatchObject({ ok: false, status: 403 });
+
+    const listed = captureIo();
+    expect(await runAdminCli(["list-users"], cliEnv, listed.io)).toBe(0);
+    expect(listed.out.join("\n")).toContain(
+      `user_id=${secondId} email=second@example.com role=user status=active`,
+    );
+
+    const again = captureIo();
+    expect(await runAdminCli(["demote-admin", "--user-id", secondId], cliEnv, again.io)).toBe(0);
+    expect(again.out).toEqual([
+      `[openstudy:admin] User is not an Instance Admin; nothing changed (user_id=${secondId}, email=second@example.com).`,
+    ]);
+    expect((await runtime.listUsers(adminId)).ok).toBe(true);
+  });
+
+  test("refuses to demote the last active Instance Admin or an unknown User", async () => {
+    const { runtime, cliEnv, adminId, secondId } = await startWithTwoAdmins();
+    expect(await runAdminCli(["disable-user", "--user-id", secondId], cliEnv, captureIo().io)).toBe(
+      0,
+    );
+
+    const lastAdmin = captureIo();
+    expect(await runAdminCli(["demote-admin", "--user-id", adminId], cliEnv, lastAdmin.io)).toBe(1);
+    expect(lastAdmin.err).toEqual([
+      "[openstudy:admin] Error: Cannot demote the last active Instance Admin.",
+    ]);
+    expect((await runtime.listUsers(adminId)).ok).toBe(true);
+
+    const unknown = captureIo();
+    expect(
+      await runAdminCli(["demote-admin", "--user-id", "no-such-user"], cliEnv, unknown.io),
+    ).toBe(1);
+    expect(unknown.err).toEqual([
+      '[openstudy:admin] Error: No User found with exact ID "no-such-user".',
+    ]);
+    const missing = captureIo();
+    expect(await runAdminCli(["demote-admin"], cliEnv, missing.io)).toBe(1);
+    expect(missing.err.join("\n")).toContain("demote-admin requires --user-id <exact-user-id>.");
+  });
+});

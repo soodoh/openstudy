@@ -320,6 +320,41 @@ describe("checkWorkspaceBoundaries", () => {
     ]);
   });
 
+  test("requires runtime methods that take a Media viewer to receive the signed-in session's viewer", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/server/runtime-registry.ts": `export interface InstanceRuntimeHandle {\n  getActiveSession(headers: Headers): Promise<unknown>;\n  rateStudyCard(\n    viewer: MediaViewer,\n    input: unknown,\n  ): unknown;\n  getNoteTypesOverview(viewer: MediaViewer): unknown;\n}\n`,
+      "apps/web/src/server/collection-fns.ts": `export async function fn(runtime: any, data: any) {\n  const session = await runtime.getActiveSession(new Headers());\n  runtime.getNoteTypesOverview(mediaViewerOf(session));\n  runtime.getNoteTypesOverview({ userId: data.userId, sessionId: session.session.id });\n  return runtime.rateStudyCard(data.viewer, data);\n}\n`,
+      "apps/web/src/routes/api/study.ts": `export async function POST(gate: any, other: any) {\n  gate.runtime.rateStudyCard(mediaViewerOf(gate.session), { cardId: "c" });\n  return gate.runtime.rateStudyCard(\n    mediaViewerOf(other.session),\n    {},\n  );\n}\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
+      {
+        file: "apps/web/src/server/collection-fns.ts",
+        reason: expect.stringContaining("getNoteTypesOverview({ userId: data.userId"),
+      },
+      {
+        file: "apps/web/src/server/collection-fns.ts",
+        reason: expect.stringContaining("rateStudyCard(data.viewer"),
+      },
+      {
+        file: "apps/web/src/routes/api/study.ts",
+        reason: expect.stringContaining("rateStudyCard(mediaViewerOf(other.session)"),
+      },
+    ]);
+  });
+
   test("rejects components.json with missing tailwind css or unmapped aliases", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({
