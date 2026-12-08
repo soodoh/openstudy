@@ -12,6 +12,7 @@ import {
   type ReplicaDownloadedMediaStore,
 } from "./downloaded-media-store";
 import { readOfflineGrant } from "./identity";
+import { projectPendingReplica } from "./pending-overlay";
 import {
   accessOfflineDownloadedMedia,
   type OfflineReplicaOwner,
@@ -19,7 +20,6 @@ import {
   readOfflineReplica,
 } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
-import { projectPendingReplica } from "./sync-ledger";
 
 const signBatchSize = 100;
 const replicaChanged = "The offline Collection changed. Try again.";

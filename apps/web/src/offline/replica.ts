@@ -10,24 +10,16 @@ import {
   isSupportedPendingNoteChange,
   isValidEntityId,
   isValidOfflineNoteAuthoring,
-  isValidOfflineNoteChangePayload,
   MAX_PENDING_CHANGES,
-  OFFLINE_DECK_CHANGE_VERSION,
   OFFLINE_NOTE_AUTHOR_VERSION,
   OFFLINE_NOTE_CHANGE_VERSION,
   OFFLINE_NOTE_EDIT_HEADER,
   OFFLINE_RATING_VERSION,
   OFFLINE_REVIEW_UNDO_VERSION,
-  OFFLINE_STUDY_SETTINGS_VERSION,
   OFFLINE_TRASH_VERSION,
-  type OfflineDeckChange,
   type OfflineNoteChange,
-  type OfflineStudySettingsChange,
   type OfflineTrashChange,
-  type PendingDeckChange,
   type PendingNoteAuthoring,
-  type PendingNoteChange,
-  type PendingStudySettingsChange,
 } from "@openstudy/domain";
 import {
   buildScheduleContextForCard,
@@ -41,7 +33,6 @@ import {
   type OfflineDeckInput,
   type OfflineDeckPlan,
   planOfflineDeckChange,
-  resolvedDeckChange,
 } from "./deck-hierarchy";
 import {
   isStorageQuotaError,
@@ -70,7 +61,13 @@ import {
   prepareOfflineNoteConversion,
 } from "./note-authoring";
 import { applyOfflineTrashChange, trashChangeDependencies } from "./offline-trash";
-import { pendingCheckpoint } from "./pending-versions";
+import { pendingCheckpoint } from "./pending-kinds";
+import { buildDeckChange } from "./pending-kinds/deck-change";
+import { editableNoteField, noteChangeDependencies } from "./pending-kinds/note";
+import { buildNoteChange } from "./pending-kinds/note-change";
+import { buildStudySettingsChange } from "./pending-kinds/settings";
+import { projectPendingReplica, projectPendingSnapshot } from "./pending-overlay";
+import { type OfflineResolution, resolvePendingChange } from "./pending-resolution";
 import { ratingDependencies } from "./rating-dependencies";
 import { applyCollectionPull, keptMediaCopies, pullRefreshesBaselines } from "./replica-pull";
 import {
@@ -81,11 +78,7 @@ import {
 } from "./review-undo";
 import { OfflineSetupError } from "./setup-error";
 import { prepareOfflineShell } from "./shell-client";
-import {
-  type OfflineStudySettingsIntent,
-  planOfflineStudySettings,
-  rebaseStudySettingsChange,
-} from "./study-settings";
+import { type OfflineStudySettingsIntent, planOfflineStudySettings } from "./study-settings";
 import {
   type OfflineRatingInput,
   ratingContext,
@@ -94,14 +87,10 @@ import {
 } from "./study-state";
 import {
   dependencyReceipts,
-  editableNoteField,
-  noteChangeDependencies,
   type OfflinePendingChange,
   type OfflineSyncLedger,
   type PendingChangeProblem,
   projectableChanges,
-  projectPendingReplica,
-  projectPendingSnapshot,
   readSyncLedger,
   recordVerified,
   revalidateReseed,
@@ -463,22 +452,6 @@ function matchesCheckpoint(
   );
 }
 
-function makePendingNoteChange(
-  cursor: CollectionCursor,
-  id: string,
-  change: OfflineNoteChange,
-  resolution: boolean,
-): PendingNoteChange | null {
-  const checkpoint = pendingCheckpoint(cursor);
-  const payload = { id, change, resolution, dependsOn: [] };
-  if (!checkpoint || !isValidOfflineNoteChangePayload(payload)) return null;
-  return {
-    version: OFFLINE_NOTE_CHANGE_VERSION,
-    ...checkpoint,
-    command: { type: "note.offline_change", payload },
-  };
-}
-
 export async function saveOfflineNoteChange(
   expected: OfflineReplicaCheckpoint,
   noteId: string,
@@ -505,7 +478,7 @@ export async function saveOfflineNoteChange(
       )
         return "stale";
     }
-    const edit = makePendingNoteChange(snapshot.cursor, noteId, change, false);
+    const edit = buildNoteChange(snapshot.cursor, noteId, change, false);
     if (!edit) return false;
     const pending = [
       ...sync.pending,
@@ -525,20 +498,6 @@ export async function saveOfflineNoteChange(
   if (!saved) throw new Error("Offline Note change was not saved.");
   notifyReplicaChanged();
   return "saved";
-}
-
-function makePendingStudySettings(
-  cursor: CollectionCursor,
-  change: OfflineStudySettingsChange,
-): PendingStudySettingsChange | null {
-  const checkpoint = pendingCheckpoint(cursor);
-  if (!checkpoint) return null;
-  const edit = {
-    version: OFFLINE_STUDY_SETTINGS_VERSION,
-    ...checkpoint,
-    command: { type: "study_settings.offline_change", payload: { change, dependsOn: [] } },
-  } as const;
-  return isSupportedPendingChange(edit) ? edit : null;
 }
 
 /** Saves a Deck Preset or study-settings change; the record is also its local overlay. */
@@ -565,7 +524,7 @@ export async function saveOfflineStudySettings(
       sync.pending.filter(({ id }) => !shown.has(id)),
     );
     if (!planned) return {};
-    const edit = makePendingStudySettings(snapshot.cursor, planned.change);
+    const edit = buildStudySettingsChange(snapshot.cursor, planned.change);
     if (!edit) return null;
     const entry: OfflinePendingChange = {
       id: edit.operationId,
@@ -647,21 +606,6 @@ export async function saveOfflineTrashChanges(
   return "saved";
 }
 
-function makePendingDeckChange(
-  cursor: CollectionCursor,
-  id: string,
-  change: OfflineDeckChange,
-): PendingDeckChange | null {
-  const checkpoint = pendingCheckpoint(cursor);
-  if (!checkpoint) return null;
-  const edit: PendingDeckChange = {
-    version: OFFLINE_DECK_CHANGE_VERSION,
-    ...checkpoint,
-    command: { type: "deck.offline_change", payload: { id, change, dependsOn: [] } },
-  };
-  return isSupportedPendingChange(edit) ? edit : null;
-}
-
 /** One IndexedDB commit saves the whole Deck change as both its upload and local overlay. */
 export async function saveOfflineDeckChange(
   expected: OfflineReplicaCheckpoint,
@@ -678,7 +622,7 @@ export async function saveOfflineDeckChange(
       input,
     );
     if (plan.status !== "planned") return plan;
-    const edit = makePendingDeckChange(snapshot.cursor, plan.id, plan.change);
+    const edit = buildDeckChange(snapshot.cursor, plan.id, plan.change);
     if (!edit) return null;
     const entry: OfflinePendingChange = {
       id: edit.operationId,
@@ -1121,98 +1065,33 @@ export async function holdOfflineChange(
   if (held) notifyReplicaChanged();
 }
 
-export type OfflineResolution =
-  | { readonly kind: "keep" }
-  | { readonly kind: "apply" }
-  | { readonly kind: "merge"; readonly value: string };
-
 export async function resolveOfflineChange(
   expected: OfflineReplicaView,
   target: OfflinePendingChange,
   choice: OfflineResolution,
 ): Promise<boolean> {
   const saved = await accessReadyReplica("readwrite", (store, replica) => {
-    const { sync, snapshot } = replica;
+    const { sync, snapshot, writesAllowed } = replica;
     const entry = sync.pending.find(({ id }) => id === target.id);
     if (
       !matchesCheckpoint(replica, { generation: expected.generation }) ||
       !entry ||
-      entry.edit.operationId !== target.edit.operationId
+      entry.edit.operationId !== target.edit.operationId ||
+      // A write uses the exact Collection revision Sync Hub displayed.
+      (choice.kind !== "keep" && !sameCursor(snapshot.cursor, expected.snapshot.cursor))
     )
       return false;
-    const dependencies = dependencyReceipts(sync, entry);
-    if (choice.kind === "keep") {
-      // Only rejected or unsent blocked work can be discarded here. An in-flight or
-      // committed command may have a receipt that this tab hasn't downloaded yet.
-      if (!entry.problem && dependencies !== null) return false;
-      store.putLedger(sync, { ...sync, pending: sync.pending.filter(({ id }) => id !== entry.id) });
-      return true;
-    }
-    if (
-      !replica.writesAllowed ||
-      sync.needsReseed ||
-      entry.problem?.kind !== "conflict" ||
-      (entry.problem.revision ?? Infinity) > snapshot.cursor.revision ||
-      !sameCursor(snapshot.cursor, expected.snapshot.cursor) ||
-      dependencies === null
-    )
-      return false;
-    if (entry.edit.version === OFFLINE_DECK_CHANGE_VERSION) {
-      if (choice.kind !== "apply") return false;
-      const { id, change } = entry.edit.command.payload;
-      const resolved = resolvedDeckChange(snapshot, id, change);
-      const edit = resolved && makePendingDeckChange(snapshot.cursor, id, resolved);
-      if (!edit) return false;
-      // The proposed result is unchanged, so the overlay and dependents keep using it.
-      const pending = sync.pending.map((item) =>
-        item.id === entry.id ? { ...entry, edit, problem: undefined } : item,
-      );
-      store.put({ ...sync, pending } satisfies OfflineSyncLedger, syncKey);
-      return true;
-    }
-    if (entry.edit.version === OFFLINE_STUDY_SETTINGS_VERSION) {
-      // Reapply the attempted fields over the Instance values shown in Sync Hub.
-      const change = rebaseStudySettingsChange(snapshot, entry.edit.command.payload.change);
-      const edit =
-        choice.kind === "apply" && change && makePendingStudySettings(snapshot.cursor, change);
-      if (!edit) return false;
-      const pending = sync.pending.map((item) =>
-        item.id === entry.id ? { ...entry, edit, problem: undefined } : item,
-      );
-      store.put({ ...sync, pending } satisfies OfflineSyncLedger, syncKey);
-      return true;
-    }
-    if (entry.edit.version !== OFFLINE_NOTE_CHANGE_VERSION) return false;
-    const original = entry.original ?? entry.edit;
-    const { id, change } = original.command.payload;
-    const note = snapshot.notes.find((row) => row.id === id && row.trashedAt === null);
-    if (!note) return false;
-    let next = change;
-    if (change.kind === "field") {
-      const before = editableNoteField(snapshot, note, change.fieldName);
-      if (before === undefined) return false;
-      next = { ...change, before, value: choice.kind === "merge" ? choice.value : change.value };
-    } else if (choice.kind === "merge") return false;
-    const edit = makePendingNoteChange(snapshot.cursor, id, next, true);
-    if (!edit) return false;
-    const pending = sync.pending.map((item) =>
-      item.id === entry.id
-        ? {
-            ...entry,
-            original,
-            edit,
-            problem: undefined,
-            releasesDependents:
-              choice.kind === "apply" || (change.kind === "field" && choice.value === change.value),
-          }
-        : item,
-    );
-    store.put({ ...sync, pending } satisfies OfflineSyncLedger, syncKey);
+    const next = resolvePendingChange({ snapshot, ledger: sync, writesAllowed }, entry, choice);
+    if (!next) return false;
+    if (choice.kind === "keep") store.putLedger(sync, next);
+    else store.put(next satisfies OfflineSyncLedger, syncKey);
     return true;
   });
   if (saved) notifyReplicaChanged();
   return saved === true;
 }
+
+export type { OfflineResolution } from "./pending-resolution";
 
 // Called only with an active session confirmed by the Instance. A new grant for
 // the same User can recover sealed work; a different User never opens this slot.

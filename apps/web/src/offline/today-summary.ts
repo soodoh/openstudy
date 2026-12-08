@@ -7,7 +7,8 @@ import {
   type TodaySummary,
 } from "@openstudy/domain";
 import { getStudyDay } from "@openstudy/scheduler";
-import { type OfflineSyncLedger, projectPendingReplica } from "./sync-ledger";
+import { projectPendingReplica } from "./pending-overlay";
+import type { OfflineSyncLedger } from "./sync-ledger";
 
 export type OfflineTodaySummary =
   | {

@@ -545,6 +545,51 @@ describe("checkWorkspaceBoundaries", () => {
     ]);
   });
 
+  test("keeps dispatch over every Pending Change version in the offline kind table", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/offline/pending-kinds.ts": `switch (edit.version) {\n  case OFFLINE_RATING_VERSION:\n}\n`,
+      "apps/web/src/offline/pending-kinds/note.ts": `switch (edit.version) {}\n`,
+      "apps/web/src/offline/pending-fixtures.ts": `switch (fixture.version) {\n  case OFFLINE_TRASH_VERSION:\n}\n`,
+      "apps/web/src/offline/rating-dependencies.ts": `switch (edit.version) {}\n`,
+      "apps/web/src/offline/offline-trash.ts": `switch (edit.version) {}\n`,
+      "apps/web/src/offline/sync-ledger.test.ts": `switch (entry.edit.version) {}\n`,
+      "apps/web/src/offline/review-undo.ts": `// switch (edit.version) in a comment\nif (edit.version === OFFLINE_RATING_VERSION) {}\n`,
+      "apps/web/src/offline/sync-status.tsx": `const a = 1;\nswitch (entry.edit.version) {\n  case OFFLINE_TRASH_VERSION:\n}\n`,
+      "apps/web/src/offline/nested/replica.ts": `switch (change.version) {}\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    violations.sort((a, b) => a.file.localeCompare(b.file) || a.reason.localeCompare(b.reason));
+    expect(violations).toEqual([
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/offline/nested/replica.ts",
+        reason: expect.stringMatching(/^Line 1: .*PendingKind entry/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/offline/sync-status.tsx",
+        reason: expect.stringMatching(/^Line 2: Dispatches over Pending Change versions/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/offline/sync-status.tsx",
+        reason: expect.stringMatching(/^Line 3: .*"case OFFLINE_TRASH_VERSION"/),
+      },
+    ]);
+  });
+
   test("enforces all workspace dependency-direction and license invariants on the OpenStudy repo", async () => {
     const repoRoot = resolve(import.meta.dir, "../../..");
     const violations = await checkWorkspaceBoundaries(repoRoot);

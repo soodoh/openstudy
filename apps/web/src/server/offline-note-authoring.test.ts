@@ -18,7 +18,7 @@ import {
   prepareOfflineNoteAuthoring,
   prepareOfflineNoteConversion,
 } from "../offline/note-authoring";
-import { projectPendingReplica } from "../offline/sync-ledger";
+import { projectPendingReplica } from "../offline/pending-overlay";
 import { createCollectionDeck, createCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot } from "./collection-snapshot-service";
 import { applyUserOfflineChange } from "./collection-sync-service";
