@@ -367,7 +367,7 @@ test.each([
   "a Note change that depends on an offline leech rating and its Undo is not concurrent with them ($change.kind)",
   async ({ change, tags, trashed }) => {
     const { db, defaultPresetId, defaultDeckId, noteId, cursor } = await setup();
-    const snapshot = () => data(getUserCollectionSnapshot(db, "learner", origin));
+    const snapshot = () => data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
     const initial = snapshot();
     const card = initial.cards.find((row) => row.noteId === noteId);
     const preset = initial.deckPresets.find(({ id }) => id === defaultPresetId);
@@ -378,7 +378,7 @@ test.each([
     });
     expect(
       (
-        await rateStudyCard(db, "learner", {
+        await rateStudyCard(collectionOf(db, "learner"), {
           deckId: defaultDeckId,
           cardId: card.id,
           now: answerTime,
@@ -411,11 +411,15 @@ test.each([
       },
     };
 
-    expect(applyUserOfflineChange(db, "learner", rating, lapseTime + 1).ok).toBe(true);
+    expect(applyUserOfflineChange(collectionOf(db, "learner"), rating, lapseTime + 1).ok).toBe(
+      true,
+    );
     expect(snapshot().notes.find(({ id }) => id === noteId)?.tags).toEqual(["leech"]);
-    expect(applyUserOfflineChange(db, "learner", undo, lapseTime + 2).ok).toBe(true);
+    expect(applyUserOfflineChange(collectionOf(db, "learner"), undo, lapseTime + 2).ok).toBe(true);
     expect(snapshot().notes.find(({ id }) => id === noteId)?.tags).toEqual([]);
-    expect(applyUserOfflineChange(db, "learner", noteChange, lapseTime + 3)).toMatchObject({
+    expect(
+      applyUserOfflineChange(collectionOf(db, "learner"), noteChange, lapseTime + 3),
+    ).toMatchObject({
       ok: true,
     });
 
