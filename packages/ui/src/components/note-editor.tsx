@@ -905,7 +905,7 @@ export function NoteEditor({
                         title="Keep field value across consecutive additions"
                         onClick={() => toggleSticky(field.name)}
                         className={cn(
-                          "inline-flex min-h-8 items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          "inline-flex min-h-8 pointer-coarse:min-h-11 items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           isSticky
                             ? "border-primary/40 bg-primary/10 text-primary"
                             : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-accent-foreground",

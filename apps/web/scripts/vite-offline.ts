@@ -24,7 +24,7 @@ export function openStudyOfflineVitePlugin(): Plugin {
       const styles = [...(entry.viteMetadata?.importedCss ?? [])]
         .map((file) => `<link rel="stylesheet" href="/${file}">`)
         .join("");
-      const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OpenStudy offline</title>${styles}</head><body class="min-h-screen bg-background text-foreground antialiased"><div id="offline-root"></div><script type="module" src="/${entry.fileName}"></script></body></html>`;
+      const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content"><meta name="theme-color" content="#1c2430"><title>OpenStudy offline</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icons/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">${styles}</head><body class="min-h-screen bg-background text-foreground antialiased"><div id="offline-root"></div><script type="module" src="/${entry.fileName}"></script></body></html>`;
       const chunks = Object.keys(bundle).filter(
         (file) => file.startsWith("assets/") && !file.endsWith(".map"),
       );

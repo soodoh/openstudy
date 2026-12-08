@@ -133,6 +133,8 @@ function HeatmapDays({ heatmap }: { readonly heatmap: CalendarHeatmap }) {
               aria-label="Study Days (use the arrow keys to navigate)"
               className="col-start-2 row-start-2 grid auto-cols-[1rem] grid-flow-col grid-rows-[repeat(7,1rem)] gap-1"
             >
+              {/* Day cells keep the 1rem grid on touch screens (opting out of the 44px
+                  touch-target floor); the year's days fit only as a dense grid. */}
               {days.map(({ studyDay, level }, index) => (
                 <button
                   key={studyDay}
@@ -141,7 +143,7 @@ function HeatmapDays({ heatmap }: { readonly heatmap: CalendarHeatmap }) {
                   aria-pressed={index === selectedIndex}
                   aria-describedby={tooltipDay && anchor?.index === index ? tooltipId : undefined}
                   tabIndex={index === selectedIndex ? 0 : -1}
-                  className={`size-4 rounded-sm outline-offset-1 aria-pressed:outline aria-pressed:outline-foreground focus-visible:outline-2 ${activityColors[level]}`}
+                  className={`size-4 min-h-0 min-w-0 rounded-sm outline-offset-1 aria-pressed:outline aria-pressed:outline-foreground focus-visible:outline-2 ${activityColors[level]}`}
                   style={{
                     gridRow: ((index + rowOffset) % 7) + 1,
                     gridColumn: Math.floor((index + rowOffset) / 7) + 1,

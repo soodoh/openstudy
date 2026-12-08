@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>OpenStudy</title>
+  <rect width="512" height="512" fill="#1c2430"/>
+  <rect x="150" y="146" width="236" height="168" rx="22" fill="#8a96a8" transform="rotate(-8 268 230)"/>
+  <rect x="126" y="186" width="260" height="184" rx="24" fill="#fcfcfc"/>
+  <path d="M196 280l40 40 82-84" fill="none" stroke="#1c2430" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
