@@ -235,19 +235,26 @@ export function createInstanceRuntime(
   let state: RuntimeState = { status: "starting" };
 
   /**
-   * Whether the Instance is ready and still admits traffic. restore-prep run against the live
-   * volume puts it in a restore hold; from then on it refuses every request (sign-in included)
-   * until the next startup. Costs one primary-key read per check.
+   * Restore hold detection: once restore-prep holds the volume this Instance serves, move to
+   * `held` (stop the cleanup scheduler, log once) and report it. Costs one primary-key read.
    */
-  function admitsTraffic(current: RuntimeState): current is ReadyRuntimeState {
-    if (current.status !== "ready") return false;
+  function enterRestoreHoldIfSet(current: ReadyRuntimeState): boolean {
     const since = readRestoreHold(current.database);
-    if (!since) return true;
+    if (!since) return false;
     current.cleanupScheduler.stop();
     // In-flight requests may still hold the database; bootstrap or close releases it.
     state = { status: "held", database: current.database };
     console.error(`[openstudy] Not ready: ${new RestoreHoldError(since).message}`);
-    return false;
+    return true;
+  }
+
+  /**
+   * The gate every handle method passes: ready, and not held since startup. It runs hold
+   * detection itself because requests reach the runtime through ~80 handle methods with no
+   * shared entry point, so each gate is where a hold must be noticed.
+   */
+  function admitsTraffic(current: RuntimeState): current is ReadyRuntimeState {
+    return current.status === "ready" && !enterRestoreHoldIfSet(current);
   }
 
   function releaseState(): void {
