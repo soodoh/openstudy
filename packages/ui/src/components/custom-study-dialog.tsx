@@ -674,7 +674,7 @@ export function CustomStudyDialog({
                                     "rounded px-1 font-mono",
                                     exc
                                       ? "bg-destructive text-destructive-foreground"
-                                      : "text-muted-foreground hover:text-destructive",
+                                      : "text-muted-foreground hover:text-destructive-text",
                                   )}
                                 >
                                   -
@@ -768,7 +768,7 @@ export function CustomStudyDialog({
           {error ? (
             <div
               role="alert"
-              className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-text"
             >
               {error}
             </div>

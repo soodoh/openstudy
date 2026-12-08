@@ -195,7 +195,7 @@ export function FilteredDecksSection({
                       aria-label={`Delete ${fd.name}`}
                       data-testid={`filtered-deck-delete-${fd.id}`}
                       onClick={() => setConfirmDeleteDeck(fd)}
-                      className="min-h-10 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      className="min-h-10 text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
                     >
                       <TrashIcon className="h-3.5 w-3.5" />
                       <span className="sr-only sm:not-sr-only">Delete</span>

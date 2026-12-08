@@ -150,7 +150,7 @@ export function AnkiExport({ decks, initialDeckId, onPrepare }: AnkiExportProps)
         </Button>
       </form>
       {error && (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-destructive-text">
           {error}
         </p>
       )}

@@ -294,14 +294,14 @@ export function BrowserFindReplaceDialog({
                 Enter a search term above to preview matches across the selected Notes.
               </p>
             ) : previewError ? (
-              <p role="alert" className="text-xs font-medium text-destructive">
+              <p role="alert" className="text-xs font-medium text-destructive-text">
                 {previewError}
               </p>
             ) : preview && !preview.ok ? (
               <p
                 role="alert"
                 data-testid="find-replace-regex-error"
-                className="text-xs font-medium text-destructive"
+                className="text-xs font-medium text-destructive-text"
               >
                 {preview.error}
               </p>
@@ -324,7 +324,7 @@ export function BrowserFindReplaceDialog({
                       </span>
                     </div>
                     <div className="mt-1.5 space-y-1 font-mono text-[11px]">
-                      <div className="truncate rounded bg-destructive/10 px-2 py-0.5 text-destructive">
+                      <div className="truncate rounded bg-destructive/10 px-2 py-0.5 text-destructive-text">
                         - {sample.before}
                       </div>
                       <div className="truncate rounded bg-emerald-500/10 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">
@@ -369,7 +369,7 @@ export function BrowserFindReplaceDialog({
           </div>
 
           {error ? (
-            <p role="alert" className="text-xs font-medium text-destructive">
+            <p role="alert" className="text-xs font-medium text-destructive-text">
               {error}
             </p>
           ) : null}

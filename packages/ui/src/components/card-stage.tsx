@@ -17,6 +17,7 @@ import {
   OPENSTUDY_CARD_THEME_TOKENS,
   validateExternalHref,
 } from "../lib/card-sandbox";
+import { useFrameFocused } from "../lib/focus-trap";
 import { loadMathJaxBundleBlob } from "../lib/mathjax";
 import type { ResolvedTheme } from "../lib/theme";
 import { cn } from "../lib/utils";
@@ -283,6 +284,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
     ref,
   ) {
     const iframeRef = useRef<HTMLIFrameElement | null>(null);
+    const frameFocused = useFrameFocused(iframeRef);
     const portRef = useRef<MessagePort | null>(null);
     const [portReady, setPortReady] = useState(false);
     const [contentHeight, setContentHeight] = useState<number>(minHeight);
@@ -763,8 +765,9 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         tabIndex={-1}
       >
         <iframe
-          className="block w-full border-0 bg-transparent transition-none"
+          className="block w-full border-0 bg-transparent transition-none data-[frame-focused=true]:outline-2 data-[frame-focused=true]:-outline-offset-2 data-[frame-focused=true]:outline-ring"
           data-content-height={contentHeight}
+          data-frame-focused={frameFocused}
           data-side={side}
           onLoad={() => {
             if (nonce && !portRef.current) {

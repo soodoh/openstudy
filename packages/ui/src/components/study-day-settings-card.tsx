@@ -190,7 +190,7 @@ export function StudyDaySettingsCard({
           <div
             role="alert"
             data-testid="study-day-settings-error"
-            className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive"
+            className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive-text"
           >
             {displayedError}
           </div>
