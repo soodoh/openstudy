@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { cpSync } from "node:fs";
 import {
   ensureUserCollectionSeeded,
   executeCollectionCommand,
@@ -848,7 +849,7 @@ test("expired cursors reseed at a fresh checkpoint, verifying retained receipts 
   });
 });
 
-test("an Instance restart preserves history, but a restored history rejects the same numeric revision and its old receipts", async () => {
+test("an Instance restart preserves history, but a restored history rejects the same numeric revision and verifies only surviving receipts", async () => {
   const { db, dataDir, noteId } = await setup();
   db.sqlite.run("UPDATE instance_sync_history SET marker = 'backup:old' WHERE id = 1");
   const cursor = data(getUserCollectionSnapshot(db, "learner", origin)).cursor;
@@ -877,11 +878,77 @@ test("an Instance restart preserves history, but a restored history rejects the 
   const recovered = data(
     reseedUserCollection(reopened, "learner", origin, { ...before, pending: [accepted, queued] }),
   );
+  // A surviving receipt proves the change is in the restored data. A Note edit needs the
+  // history since its checkpoint, which the restore broke, so it is not replayable.
   expect(recovered).toMatchObject({
     sameInstanceHistory: false,
-    verified: [],
+    verified: [{ operationId: accepted.operationId, replayed: true }],
     replayable: [],
     snapshot: { cursor: { revision: before.revision } },
   });
   expect(recovered.snapshot.cursor.syncEpoch).not.toBe(before.syncEpoch);
+});
+
+test("after a cold restore, a lost Review replays exactly once and a surviving one is not repeated", async () => {
+  const { db, dataDir, noteId, defaultDeckId } = await setup();
+  const basic = data(getUserCollectionSnapshot(db, "learner", origin)).noteTypes.find(
+    ({ builtInKind }) => builtInKind === "basic",
+  );
+  if (!basic) throw new Error("No Basic Note Type");
+  data(
+    await createCollectionNote(db, "learner", {
+      deckId: defaultDeckId,
+      noteTypeId: basic.id,
+      fields: { Front: "Second question", Back: "Second answer" },
+      tags: [],
+    }),
+  );
+  const seeded = data(getUserCollectionSnapshot(db, "learner", origin));
+  const [first, second] = seeded.cards;
+  if (!first || !second) throw new Error("Cards missing");
+  const beforeBackup = offlineRating(seeded, first.id);
+  const afterBackup = offlineRating(seeded, second.id);
+  const edit = pending(seeded.cursor, noteId, "Saved before the restore");
+  const accepted = applyUserOfflineChange(db, "learner", beforeBackup, afterRollover);
+  if (!accepted.ok) throw new Error(accepted.error);
+  db.close();
+  const backup = dirs.create();
+  cpSync(dataDir, backup, { recursive: true });
+
+  const live = open(dataDir);
+  expect(applyUserOfflineChange(live, "learner", afterBackup, afterRollover).ok).toBe(true);
+  const lost = data(getUserCollectionSnapshot(live, "learner", origin));
+  // Saved against a checkpoint the restored Instance never reached.
+  const pastRestore = { ...offlineRating(lost, first.id), operationId: "past-restore" };
+
+  const restored = open(backup);
+  migrateDatabase(restored);
+  rotateInstanceSyncHistory(restored);
+  const recovered = data(
+    reseedUserCollection(restored, "learner", origin, {
+      ...seeded.cursor,
+      pending: [beforeBackup, afterBackup, edit, pastRestore],
+    }),
+  );
+  expect(recovered).toMatchObject({
+    sameInstanceHistory: false,
+    verified: [{ ...accepted.receipt, replayed: true }],
+    replayable: [afterBackup.operationId],
+  });
+  const syncEpoch = recovered.snapshot.cursor.syncEpoch;
+  if (!syncEpoch) throw new Error("No restored history");
+  // The device replays the lost Review in the restored history.
+  const replay = { ...afterBackup, syncEpoch };
+  expect(applyUserOfflineChange(restored, "learner", replay, afterRollover)).toMatchObject({
+    ok: true,
+    receipt: { replayed: false },
+  });
+  expect(applyUserOfflineChange(restored, "learner", replay, afterRollover)).toMatchObject({
+    ok: true,
+    receipt: { replayed: true },
+  });
+  const reviews = (cardId: string) =>
+    loadCardReviewHistory(restored, seeded.collection.id, cardId).map(({ id }) => id);
+  expect(reviews(first.id)).toEqual([beforeBackup.command.payload.id]);
+  expect(reviews(second.id)).toEqual([afterBackup.command.payload.id]);
 });
