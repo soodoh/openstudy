@@ -20,6 +20,7 @@ on:
       - "Dockerfile"
       - ".dockerignore"
       - ".changeset/**"
+      - "deploy/**"
       - ".github/workflows/ci.yml"
       - ".github/workflows/release.yml"
   workflow_dispatch:
@@ -39,6 +40,7 @@ jobs:
     outputs:
       app: ${{ steps.scope.outputs.app }}
       lint: ${{ steps.scope.outputs.lint }}
+      container: ${{ steps.scope.outputs.container }}
 
     steps:
       - name: Checkout PR history
@@ -58,7 +60,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             bash tooling/config/scripts/ci-gate.sh pr-scope "$PR_BASE" "$PR_HEAD" >> "$GITHUB_OUTPUT"
           else
-            printf 'app=true\nlint=true\n' >> "$GITHUB_OUTPUT"
+            printf 'app=true\nlint=true\ncontainer=true\n' >> "$GITHUB_OUTPUT"
           fi
           cat "$GITHUB_OUTPUT"
 
@@ -234,9 +236,45 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  container:
+    name: Container contract smoke
+    needs: scope
+    if: needs.scope.outputs.container == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # Builds the release Dockerfile for the runner's platform into the local image store.
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          push: false
+          tags: openstudy:ci-smoke
+          cache-from: type=gha,scope=container-smoke
+          cache-to: type=gha,mode=max,scope=container-smoke
+
+      # Runs the image through deploy/compose.yaml: probes, UID/GID, and fail-closed startup.
+      - name: Container contract smoke test
+        env:
+          OPENSTUDY_SMOKE_IMAGE: openstudy:ci-smoke
+        run: bun run smoke:container
+
   gate:
     name: CI gate
-    needs: [scope, lint, check, browser, cross-browser]
+    needs: [scope, lint, check, browser, cross-browser, container]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -258,9 +296,12 @@ jobs:
           CHECK: ${{ needs.check.result }}
           BROWSER: ${{ needs.browser.result }}
           CROSS_BROWSER: ${{ needs.cross-browser.result }}
+          CONTAINER_NEEDED: ${{ needs.scope.outputs.container }}
+          CONTAINER: ${{ needs.container.result }}
         run: |
           bash tooling/config/scripts/ci-gate.sh verify "$SCOPE" \
             "Lint=$LINT_NEEDED:$LINT" \
             "Checks=$APP:$CHECK" \
             "Browser=$APP:$BROWSER" \
-            "Cross-browser=$APP:$CROSS_BROWSER"
+            "Cross-browser=$APP:$CROSS_BROWSER" \
+            "Container=$CONTAINER_NEEDED:$CONTAINER"

@@ -380,7 +380,11 @@ function AppShellInner({
             <button
               type="button"
               data-testid="shell-command-palette-trigger"
-              aria-label={`Open Command Palette (${commandPaletteShortcutLabel})`}
+              aria-label={
+                collapsed
+                  ? `Open Command Palette (${commandPaletteShortcutLabel})`
+                  : `Command Palette: Search ${commandPaletteShortcutLabel}`
+              }
               title={`Command Palette (${commandPaletteShortcutLabel})`}
               onClick={() => setPaletteOpen(true)}
               className={cn(
@@ -554,7 +558,7 @@ function AppShellInner({
             <button
               ref={userMenuTriggerRef}
               type="button"
-              aria-label={`User menu for ${user.name}${userSessionExpired ? " · session expired" : ""}`}
+              aria-label={`User menu for ${user.name} · ${userSessionExpired ? "session expired" : user.email}`}
               aria-haspopup="menu"
               aria-expanded={userMenuOpen}
               aria-controls={userMenuOpen ? userMenuId : undefined}
@@ -564,15 +568,19 @@ function AppShellInner({
                 collapsed && "justify-center px-0",
               )}
             >
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground">
-                {getInitials(user.name, user.email)}
-              </span>
+              {/* Decorative avatar: the initials render as CSS generated content so they are not
+                  part of the button's visible text label (WCAG 2.5.3 Label in Name). */}
+              <span
+                aria-hidden="true"
+                data-initials={getInitials(user.name, user.email)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground before:content-[attr(data-initials)]"
+              />
               {!collapsed ? (
                 <>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium leading-tight">
                       {user.name}
-                    </span>
+                    </span>{" "}
                     <span className="block truncate text-xs text-muted-foreground">
                       {userSessionExpired ? "Session expired" : user.email}
                     </span>

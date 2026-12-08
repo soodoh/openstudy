@@ -20,6 +20,20 @@ export function readSyncEpoch(connection: OpenStudyDatabase, collectionId: strin
   return `${historyVersion}:${row.marker}:${row.generation ?? "initial"}`;
 }
 
+/**
+ * Cold-restore preparation (ADR-0012): start a new Instance sync history so checkpoints and
+ * receipts from before the restore can never match a revision the restored database reuses.
+ */
+export function rotateInstanceSyncHistory(connection: OpenStudyDatabase): string {
+  const marker = crypto.randomUUID().replaceAll("-", "");
+  connection.db
+    .insert(instanceSyncHistory)
+    .values({ id: 1, marker })
+    .onConflictDoUpdate({ target: instanceSyncHistory.id, set: { marker } })
+    .run();
+  return marker;
+}
+
 /** A replacement changes the generation but retains receipts from this Instance history. */
 export function sharesInstanceHistory(previous: string, current: string): boolean {
   // The generation is assigned by this module's schema and Replace (never contains a colon).

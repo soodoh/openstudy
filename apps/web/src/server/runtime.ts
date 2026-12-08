@@ -85,6 +85,7 @@ import {
 } from "./personal-access-tokens";
 import { createPublicApi, type PublicApi } from "./public-api";
 import { publicApiNotReadyResponse } from "./public-api/problem";
+import { assertNoRestoreHold, RestoreHoldError, readRestoreHold } from "./restore-prep";
 import {
   type ActiveSessionInfo,
   type AdminListInvitationsResult,
@@ -226,6 +227,8 @@ export function createInstanceRuntime(
   runtimeOptions?: CreateInstanceRuntimeOptions,
 ): InstanceRuntime {
   let state: RuntimeState = { status: "starting" };
+  // Logged once per runtime so readiness polling does not flood the logs.
+  let restoreHoldLogged = false;
 
   return {
     bootstrap(
@@ -253,6 +256,7 @@ export function createInstanceRuntime(
         }
 
         enforceAndRecordInstanceAuthLock(database, config.auth);
+        assertNoRestoreHold(database);
 
         const authService = createAuthService(database, config, {
           sendMail: runtimeOptions?.sendMail,
@@ -296,7 +300,16 @@ export function createInstanceRuntime(
       const dbHealth = checkDatabaseReadiness(state.database, {
         manifest: state.manifest,
       });
-      return { ready: dbHealth.ok };
+      if (!dbHealth.ok) return { ready: false };
+      const restoreHold = readRestoreHold(state.database);
+      if (restoreHold) {
+        if (!restoreHoldLogged) {
+          restoreHoldLogged = true;
+          console.error(`[openstudy] Not ready: ${new RestoreHoldError(restoreHold).message}`);
+        }
+        return { ready: false };
+      }
+      return { ready: true };
     },
 
     getAuthMetadata(): AuthPublicMetadata {

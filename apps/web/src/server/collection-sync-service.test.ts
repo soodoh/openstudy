@@ -5,6 +5,7 @@ import {
   loadCardReviewHistory,
   migrateDatabase,
   openDatabase,
+  rotateInstanceSyncHistory,
   user,
 } from "@openstudy/db";
 import {
@@ -861,8 +862,8 @@ test("an Instance restart preserves history, but a restored history rejects the 
     kind: "changes",
     cursor: before,
   });
-  // The future restore-prep command must set a distinct marker even if receipts survived.
-  reopened.sqlite.run("UPDATE instance_sync_history SET marker = 'backup' WHERE id = 1");
+  // Restore prep sets a distinct marker even if receipts survived.
+  rotateInstanceSyncHistory(reopened);
   const queued = pending(before, noteId, "Queued in the old history");
   expect(data(getUserCollectionChanges(reopened, "learner", before))).toEqual({
     kind: "reseed-required",
