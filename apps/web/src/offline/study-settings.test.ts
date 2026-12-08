@@ -11,16 +11,13 @@ import {
 } from "@openstudy/domain";
 import { planOfflineDeckChange } from "./deck-hierarchy";
 import { trashChangeDependencies } from "./offline-trash";
+import { projectPendingReplica } from "./pending-overlay";
 import {
   type OfflineStudySettingsIntent,
   planOfflineStudySettings,
   studyRulesDependencies,
 } from "./study-settings";
-import {
-  type OfflinePendingChange,
-  type OfflineSyncLedger,
-  projectPendingReplica,
-} from "./sync-ledger";
+import type { OfflinePendingChange, OfflineSyncLedger } from "./sync-ledger";
 
 const collectionId = "collection";
 

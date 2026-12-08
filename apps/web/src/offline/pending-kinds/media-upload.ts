@@ -16,6 +16,9 @@ export const mediaUpload: PendingKind<PendingEdit<typeof OFFLINE_MEDIA_UPLOAD_VE
   // It changes no projected rows; the bytes stay on the device until verification.
   projectsOnlyWhenClean: never,
   withDependencies: unchanged,
+  // The bytes stay on this device until the Instance verifies the upload. Canonical Media
+  // Asset rows (and Deck media preparation) start with that receipt and pull.
+  project: () => "applied",
   unverifiedMessage:
     "The Instance cannot verify whether this file was uploaded or can be safely uploaded again. It remains on this device.",
   verifiedRecord: ({ edit }) => ({ mediaUpload: edit.command.payload }),

@@ -16,11 +16,8 @@ import {
   resolvedDeckChange,
 } from "./deck-hierarchy";
 import { trashChangeDependencies } from "./offline-trash";
-import {
-  type OfflinePendingChange,
-  type OfflineSyncLedger,
-  projectPendingSnapshot,
-} from "./sync-ledger";
+import { projectPendingSnapshot } from "./pending-overlay";
+import type { OfflinePendingChange, OfflineSyncLedger } from "./sync-ledger";
 
 const collectionId = "collection";
 const base = { collectionId, createdAt: 1, updatedAt: 1 };

@@ -16,11 +16,8 @@ import {
   type PendingNoteChange,
   type PendingTrashChange,
 } from "@openstudy/domain";
-import {
-  type OfflineSyncLedger,
-  projectPendingReplica,
-  revalidateReseed,
-} from "../offline/sync-ledger";
+import { projectPendingReplica } from "../offline/pending-overlay";
+import { type OfflineSyncLedger, revalidateReseed } from "../offline/sync-ledger";
 import { buildOfflineTrash } from "../offline/trash-view";
 import { createCollectionDeck, createCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-snapshot-service";

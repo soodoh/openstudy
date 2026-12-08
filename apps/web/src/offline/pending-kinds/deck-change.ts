@@ -1,4 +1,5 @@
 import type { OFFLINE_DECK_CHANGE_VERSION, OfflineDeckChange } from "@openstudy/domain";
+import { projectDeckChange } from "../deck-hierarchy";
 import { always, conflict, held, sendDependencies } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
@@ -14,6 +15,8 @@ export const deckChange: PendingKind<PendingEdit<typeof OFFLINE_DECK_CHANGE_VERS
   // A Deck change shows whole or not at all, so its subtree never partially moves.
   projectsOnlyWhenClean: always,
   withDependencies: sendDependencies,
+  project: ({ decks }, { edit, authoredAt }) =>
+    projectDeckChange(decks, edit, authoredAt ?? 0) ? "applied" : "skipped",
   unverifiedMessage:
     "The Instance cannot verify whether this Deck change ran or can be safely replayed. It remains on this device.",
   route: "change",

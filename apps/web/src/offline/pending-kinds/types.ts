@@ -1,14 +1,20 @@
 import type {
+  Card,
+  Deck,
   DomainCommandErrorCode,
   DomainCommandReceipt,
+  Note,
+  NoteType,
   PendingVersion,
   SupportedPendingChange,
 } from "@openstudy/domain";
+import type { StudySettingsRows } from "../study-settings";
 import type {
   OfflinePendingChange,
   OfflineVerifiedChange,
   PendingChangeProblem,
 } from "../sync-ledger";
+import type { ReviewOverlay } from "./review-overlay";
 
 /** The saved command of one Pending Change version. */
 export type PendingEdit<V extends PendingVersion = PendingVersion> = Extract<
@@ -19,6 +25,27 @@ export type PendingEdit<V extends PendingVersion = PendingVersion> = Extract<
 /** A ledger entry whose command is of one known version. */
 export type PendingEntry<E extends SupportedPendingChange = SupportedPendingChange> =
   OfflinePendingChange & { readonly edit: E };
+
+/** Working copies of the rows the local view rebuilds from; a kind's `project` changes them. */
+export interface OverlayRows {
+  readonly notes: Map<string, Note>;
+  readonly cards: Map<string, Card>;
+  readonly decks: Map<string, Deck>;
+  /** Collection, Deck, and Deck Preset settings; shares `decks`. */
+  readonly settings: StudySettingsRows;
+}
+
+/** What the overlay knows beyond the rows while it projects one change. */
+export interface OverlayContext {
+  readonly collectionId: string;
+  readonly types: ReadonlyMap<string, NoteType>;
+  /** The next new-Card position after every Card in the replica and earlier overlays. */
+  nextPosition(): number;
+  /** Verified receipts of this entry's prerequisites that release dependents. */
+  prerequisites(entry: OfflinePendingChange): readonly DomainCommandReceipt[];
+  /** Ratings and Undo shown so far, for Today Summary and study usage. */
+  readonly reviews: ReviewOverlay;
+}
 
 /** An error answer to an upload. The media route reads no body, so it has only a status. */
 export interface UploadRejection {
@@ -59,6 +86,11 @@ export interface PendingKind<E extends SupportedPendingChange> {
   readonly unverifiedMessage: string;
   /** The Sync Hub action that drops a rejected change without writing, when not "Keep Instance". */
   readonly dismissLabel?: string;
+  /**
+   * Applies this change to the working rows. "skipped" when the local view can no longer show
+   * it, so its dependents are skipped too; never throws.
+   */
+  project(rows: OverlayRows, entry: PendingEntry<E>, ctx: OverlayContext): "applied" | "skipped";
   /** Extra fields of the verified ledger entry. */
   verifiedRecord?(entry: PendingEntry<E>): Pick<OfflineVerifiedChange, "review" | "mediaUpload">;
   /** The upload route: a JSON Pending Change, or a Media Asset's bytes with its change. */

@@ -6,15 +6,26 @@ import {
   OFFLINE_MEDIA_UPLOAD_VERSION,
   type PendingNoteChange,
 } from "@openstudy/domain";
+import { projectPendingReplica } from "./pending-overlay";
 import {
   dependencyReceipts,
   type OfflinePendingChange,
   type OfflineSyncLedger,
   projectableChanges,
-  projectPendingNote,
   recordVerified,
   revalidateReseed,
 } from "./sync-ledger";
+
+const replica = {
+  collection: { id: "collection" },
+  cursor: { collectionId: "collection", revision: 10, syncEpoch: "instance" },
+  notes: [],
+  noteTypes: [],
+  cards: [],
+  decks: [],
+  deckPresets: [],
+  mediaAssets: [],
+} as unknown as CollectionSnapshot;
 
 const note: Note = {
   id: "note",
@@ -129,8 +140,8 @@ test.each([
   "a full edit distinguishes visible work from a clean base when the quick edit is $name",
   ({ previous, clean }) => {
     const ledger: OfflineSyncLedger = { pending: [previous, dependent], verified: [] };
-    const visible = projectableChanges(ledger);
-    expect(projectPendingNote(note, visible).fields.Back).toBe("Device answer");
+    const { notes } = projectPendingReplica({ ...replica, notes: [note] }, ledger).snapshot;
+    expect(notes.find(({ id }) => id === note.id)?.fields.Back).toBe("Device answer");
     expect(projectableChanges(ledger, true).map(({ id }) => id)).toEqual([...clean]);
     expect(dependencyReceipts(ledger, dependent)).toBeNull();
   },

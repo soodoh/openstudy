@@ -1,5 +1,5 @@
 import type { OFFLINE_STUDY_SETTINGS_VERSION } from "@openstudy/domain";
-import { studySettingsLabel } from "../study-settings";
+import { projectStudySettingsChange, studySettingsLabel } from "../study-settings";
 import { always, conflict, sendDependencies } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
@@ -9,6 +9,10 @@ export const settings: PendingKind<PendingEdit<typeof OFFLINE_STUDY_SETTINGS_VER
   // Rejected settings must not keep shaping local study rules.
   projectsOnlyWhenClean: always,
   withDependencies: sendDependencies,
+  project: ({ settings }, { edit, authoredAt }) =>
+    projectStudySettingsChange(settings, edit.command.payload.change, authoredAt ?? 0)
+      ? "applied"
+      : "skipped",
   unverifiedMessage:
     "The Instance cannot verify whether this settings change ran or can be safely replayed. It remains on this device.",
   route: "change",

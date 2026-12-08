@@ -1,4 +1,5 @@
 import type { OFFLINE_TRASH_VERSION, OfflineTrashChange } from "@openstudy/domain";
+import { applyOfflineTrashChange } from "../offline-trash";
 import { always, conflict, sendDependencies, unverifiedChange } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
@@ -15,6 +16,11 @@ export const trash: PendingKind<PendingEdit<typeof OFFLINE_TRASH_VERSION>> = {
   label: (edit) => labels[edit.command.payload.change.kind],
   projectsOnlyWhenClean: always,
   withDependencies: sendDependencies,
+  // A purged target is gone from the canonical rows: never recreate it locally.
+  project: (rows, { edit, authoredAt }) =>
+    applyOfflineTrashChange(rows, edit.command.payload.change, authoredAt ?? 0)
+      ? "applied"
+      : "skipped",
   unverifiedMessage: unverifiedChange,
   route: "change",
   rejection: (_edit, { code, error, currentRevision }) =>

@@ -1,15 +1,8 @@
 import {
-  type Collection,
   type CollectionReseed,
   type CollectionSnapshot,
-  canonicalizeTagKey,
   type DomainCommandReceipt,
-  isOfflineEditableField,
   isSupportedPendingChange,
-  isSupportedPendingNoteChange,
-  type LocalTodayActivity,
-  mergeOfflineNoteTags,
-  type Note,
   OFFLINE_DECK_CHANGE_VERSION,
   OFFLINE_MEDIA_UPLOAD_VERSION,
   OFFLINE_NOTE_AUTHOR_VERSION,
@@ -19,36 +12,19 @@ import {
   OFFLINE_REVIEW_UNDO_VERSION,
   OFFLINE_STUDY_SETTINGS_VERSION,
   OFFLINE_TRASH_VERSION,
-  type OfflineNoteChange,
   type OfflineTrashChange,
   type PendingMediaUpload,
   type PendingNoteChange,
   type PendingNoteEdit,
-  type StudyDay,
   type SupportedPendingChange,
   type SupportedPendingNoteChange,
   type TodayReviewActivity,
 } from "@openstudy/domain";
-import {
-  buryCard,
-  LEECH_TAG,
-  matchOfflineCardState,
-  type ScheduleReviewResult,
-  summarizeDailyUsageByCard,
-} from "@openstudy/scheduler";
-import { projectDeckChange } from "./deck-hierarchy";
-import { projectNoteAuthoring } from "./note-authoring";
-import { applyOfflineTrashChange, type OfflineTrashImpact } from "./offline-trash";
+import type { ScheduleReviewResult } from "@openstudy/scheduler";
+import type { OfflineTrashImpact } from "./offline-trash";
 import { pendingKind } from "./pending-kinds";
-import { todayReview } from "./pending-kinds/rating";
-import {
-  affectsLeechTag,
-  captureUndoCard,
-  type LocalUndoImpact,
-  type ProjectedReviewEffect,
-  restoreReviewEffect,
-} from "./review-undo";
-import { projectStudySettingsChange } from "./study-settings";
+import { editableNoteField } from "./pending-kinds/note";
+import type { LocalUndoImpact } from "./review-undo";
 
 export interface PendingChangeProblem {
   readonly kind: "conflict" | "held";
@@ -316,19 +292,6 @@ export function revalidateReseed(
   return { ...updated, pending, needsReseed: false, awaitingReviewReceipt: undefined };
 }
 
-export function editableNoteField(
-  snapshot: CollectionSnapshot,
-  note: Note,
-  fieldName: string,
-): string | undefined {
-  const field = snapshot.noteTypes
-    .find(({ id }) => id === note.noteTypeId)
-    ?.fields.find(({ name }) => name === fieldName);
-  return field && isOfflineEditableField(field.kind) && Object.hasOwn(note.fields, fieldName)
-    ? note.fields[fieldName]
-    : undefined;
-}
-
 /** A discarded/replaced dependency cannot keep its old result in the local view. */
 export function projectableChanges(
   ledger: OfflineSyncLedger,
@@ -353,329 +316,4 @@ export function projectableChanges(
     if (compatible) clean.add(entry.id);
   }
   return projected;
-}
-
-export function projectPendingNote(note: Note, pending: readonly OfflinePendingChange[]): Note {
-  let local = note;
-  for (const entry of pending) {
-    // Proposed resolutions live in Sync Hub until verified. New local work
-    // must not depend on a rejected or still-unverified proposal.
-    const edit = entry.original ?? entry.edit;
-    if (
-      local.trashedAt !== null ||
-      !isSupportedPendingNoteChange(edit) ||
-      edit.command.payload.id !== note.id
-    )
-      continue;
-    if (edit.version === OFFLINE_NOTE_EDIT_VERSION) {
-      const { fieldName, value } = edit.command.payload;
-      local = { ...local, fields: { ...local.fields, [fieldName]: value } };
-      continue;
-    }
-    if (edit.version === OFFLINE_NOTE_AUTHOR_VERSION) continue;
-    const { change } = edit.command.payload;
-    switch (change.kind) {
-      case "field":
-        local = { ...local, fields: { ...local.fields, [change.fieldName]: change.value } };
-        break;
-      case "tags":
-        local = { ...local, tags: mergeOfflineNoteTags(local.tags, change) };
-        break;
-      case "trash":
-        local = { ...local, trashedAt: 0 };
-        break;
-      default: {
-        const exhaustive: never = change;
-        return exhaustive;
-      }
-    }
-  }
-  return local;
-}
-
-export function projectPendingSnapshot(
-  snapshot: CollectionSnapshot,
-  ledger: OfflineSyncLedger,
-): CollectionSnapshot {
-  return projectPendingReplica(snapshot, ledger).snapshot;
-}
-
-export function projectPendingReplica(
-  snapshot: CollectionSnapshot,
-  ledger: OfflineSyncLedger,
-  /** A function reads the locally changed Study Day settings. */
-  studyDayAt?: StudyDay | ((collection: Collection) => StudyDay),
-): {
-  readonly snapshot: CollectionSnapshot;
-  readonly skipped: ReadonlySet<string>;
-  /** Reviews this device added to, or undid from, the snapshot's Today Stats baseline. */
-  readonly todayActivity: LocalTodayActivity;
-} {
-  const pending = projectableChanges(ledger);
-  const skipped = new Set<string>();
-  if (!pending.length) return { snapshot, skipped, todayActivity: { added: [], undone: [] } };
-  // Working copies of the row kinds an overlay case may change; the projected snapshot
-  // is rebuilt from them.
-  const notes = new Map(snapshot.notes.map((note) => [note.id, note]));
-  const cards = new Map(snapshot.cards.map((card) => [card.id, card]));
-  const decks = new Map(snapshot.decks.map((deck) => [deck.id, deck]));
-  const deckPresets = new Map(snapshot.deckPresets.map((preset) => [preset.id, preset]));
-  const mediaAssets = new Map(snapshot.mediaAssets.map((asset) => [asset.id, asset]));
-  const settings = { collection: snapshot.collection, decks, deckPresets };
-  const types = new Map(snapshot.noteTypes.map((type) => [type.id, type]));
-  let position = snapshot.cards.reduce(
-    (next, card) => Math.max(next, card.scheduling.newPosition + 1),
-    0,
-  );
-  const predecessors = new Map(
-    ledger.verified.flatMap(({ id, receipt, releasesDependents }) =>
-      releasesDependents ? [[id, receipt] as const] : [],
-    ),
-  );
-  const localReviews = new Map<
-    string,
-    ScheduleReviewResult & { readonly cardId: string; readonly undoneAt: null }
-  >();
-  const undoTargets = new Set(
-    pending.flatMap(({ edit }) =>
-      edit.version === OFFLINE_REVIEW_UNDO_VERSION ? [edit.command.payload.ratingOperationId] : [],
-    ),
-  );
-  const localEffects = new Map<string, ProjectedReviewEffect>();
-  const canonicalUndos: NonNullable<DomainCommandReceipt["reviewUndo"]>[] = [];
-  const verifiedReviews = new Map(
-    ledger.verified.flatMap(({ receipt, review }) =>
-      review ? [[receipt.operationId, review] as const] : [],
-    ),
-  );
-  const undoneReviews: TodayReviewActivity[] = [];
-  for (const entry of pending) {
-    if (entry.requires.some((id) => skipped.has(id))) {
-      skipped.add(entry.id);
-      continue;
-    }
-    const { edit, localRating } = entry;
-    switch (edit.version) {
-      case OFFLINE_RATING_VERSION: {
-        const { cardId, before, dayLoad } = edit.command.payload;
-        const card = cards.get(cardId);
-        const note = card && notes.get(card.noteId);
-        // A canonical pull may arrive before a receipt. Never overlay stale state or count twice.
-        if (
-          !localRating ||
-          !card ||
-          card.trashedAt !== null ||
-          !note ||
-          note.trashedAt !== null ||
-          !matchOfflineCardState(
-            card,
-            before,
-            entry.requires.flatMap((id) => predecessors.get(id) ?? []),
-            dayLoad === undefined,
-          )
-        ) {
-          skipped.add(entry.id);
-          continue;
-        }
-        const rated = { ...card, scheduling: localRating.nextScheduling };
-        const inverse = undoTargets.has(edit.operationId)
-          ? [captureUndoCard(card, rated)]
-          : undefined;
-        cards.set(cardId, rated);
-        const untilDay = localRating.buriedUntilDay;
-        if (untilDay)
-          for (const id of localRating.buriedSiblingIds) {
-            const sibling = cards.get(id);
-            if (
-              sibling?.noteId === card.noteId &&
-              sibling.trashedAt === null &&
-              !sibling.scheduling.suspended &&
-              (sibling.scheduling.buriedUntilDay ?? "") < untilDay
-            ) {
-              const buried = {
-                ...sibling,
-                scheduling: buryCard(sibling.scheduling, untilDay, "sibling"),
-              };
-              cards.set(id, buried);
-              if (inverse) inverse.push(captureUndoCard(sibling, buried));
-            }
-          }
-        const addedLeechTag =
-          localRating.addedLeechTag &&
-          !note.tags.some((tag) => canonicalizeTagKey(tag) === LEECH_TAG);
-        if (addedLeechTag) {
-          notes.set(note.id, {
-            ...note,
-            tags: mergeOfflineNoteTags(note.tags, { add: [LEECH_TAG], remove: [] }),
-          });
-        }
-        if (inverse)
-          localEffects.set(edit.operationId, { cards: inverse, noteId: note.id, addedLeechTag });
-        localReviews.set(edit.operationId, { ...localRating, cardId, undoneAt: null });
-        continue;
-      }
-      case OFFLINE_REVIEW_UNDO_VERSION: {
-        const { ratingOperationId, reviewId } = edit.command.payload;
-        const rating = entry.requires
-          .flatMap((id) => predecessors.get(id) ?? [])
-          .find(({ operationId }) => operationId === ratingOperationId);
-        const confirmed = rating?.reviewUndo;
-        const local = localEffects.get(ratingOperationId);
-        if (local && restoreReviewEffect(cards, notes, local)) {
-          localReviews.delete(ratingOperationId);
-          localEffects.delete(ratingOperationId);
-        } else if (
-          confirmed?.reviewId === reviewId &&
-          confirmed.syncEpoch === edit.syncEpoch &&
-          restoreReviewEffect(cards, notes, confirmed, rating?.appliedAt)
-        ) {
-          canonicalUndos.push(confirmed);
-          const review = verifiedReviews.get(ratingOperationId);
-          if (review) undoneReviews.push(review);
-        } else {
-          skipped.add(entry.id);
-        }
-        continue;
-      }
-      case OFFLINE_NOTE_EDIT_VERSION:
-      case OFFLINE_NOTE_CHANGE_VERSION: {
-        const { id } = edit.command.payload;
-        const note = notes.get(id);
-        if (!note) continue;
-        const local = projectPendingNote(note, [entry]);
-        if (note.trashedAt === null && local.trashedAt !== null) {
-          // Like `note.trash`: its active Cards move to Trash with it.
-          notes.set(id, { ...local, trashedAt: null });
-          applyOfflineTrashChange(
-            { notes, cards, decks },
-            { kind: "trash_note", id },
-            entry.authoredAt ?? local.trashedAt,
-          );
-        } else notes.set(id, local);
-        continue;
-      }
-      case OFFLINE_TRASH_VERSION: {
-        // A purged target is gone from the canonical rows: never recreate it locally.
-        const rows = { notes, cards, decks };
-        if (!applyOfflineTrashChange(rows, edit.command.payload.change, entry.authoredAt ?? 0))
-          skipped.add(entry.id);
-        continue;
-      }
-      case OFFLINE_DECK_CHANGE_VERSION:
-        if (!projectDeckChange(decks, edit, entry.authoredAt ?? 0)) skipped.add(entry.id);
-        continue;
-      case OFFLINE_NOTE_AUTHOR_VERSION:
-        if (
-          !projectNoteAuthoring({ notes, cards }, edit.command.payload, {
-            types,
-            collectionId: snapshot.collection.id,
-            now: entry.authoredAt ?? 0,
-            nextPosition: () => position++,
-          })
-        )
-          skipped.add(entry.id);
-        continue;
-      case OFFLINE_STUDY_SETTINGS_VERSION:
-        if (
-          !projectStudySettingsChange(settings, edit.command.payload.change, entry.authoredAt ?? 0)
-        )
-          skipped.add(entry.id);
-        continue;
-      case OFFLINE_MEDIA_UPLOAD_VERSION:
-        // The bytes stay on this device until the Instance verifies the upload. Canonical Media
-        // Asset rows (and Deck media preparation) start with that receipt and pull.
-        continue;
-      default: {
-        const exhaustive: never = edit;
-        return exhaustive;
-      }
-    }
-  }
-  const baseline = snapshot.studyUsage;
-  let studyUsage = baseline;
-  const studyDay = typeof studyDayAt === "function" ? studyDayAt(settings.collection) : studyDayAt;
-  if (studyDay) {
-    const usage = new Map(
-      Object.entries(baseline?.studyDay === studyDay ? (baseline.byCardId ?? {}) : {}),
-    );
-    for (const undo of canonicalUndos) {
-      if (undo.studyDay !== studyDay) continue;
-      const current = usage.get(undo.cardId);
-      if (!current) continue;
-      usage.set(undo.cardId, {
-        newCount: Math.max(0, current.newCount - undo.usage.newCount),
-        reviewCount: Math.max(0, current.reviewCount - undo.usage.reviewCount),
-      });
-    }
-    for (const [id, counts] of summarizeDailyUsageByCard([...localReviews.values()], studyDay)) {
-      const current = usage.get(id);
-      usage.set(id, {
-        newCount: counts.newCount + (current?.newCount ?? 0),
-        reviewCount: counts.reviewCount + (current?.reviewCount ?? 0),
-      });
-    }
-    studyUsage = { studyDay, byCardId: Object.fromEntries(usage) };
-  }
-  return {
-    snapshot: {
-      ...snapshot,
-      collection: settings.collection,
-      notes: [...notes.values()],
-      cards: [...cards.values()],
-      decks: [...decks.values()],
-      deckPresets: [...deckPresets.values()],
-      mediaAssets: [...mediaAssets.values()],
-      studyUsage,
-    },
-    skipped,
-    todayActivity: {
-      added: [...localReviews.values()].map((review) => todayReview(review, review.cardId)),
-      undone: undoneReviews,
-    },
-  };
-}
-
-function tagKeys(change: Extract<OfflineNoteChange, { kind: "tags" }>): string[] {
-  return [...change.add, ...change.remove].map(canonicalizeTagKey);
-}
-
-/** Only a change that read a previous device-local result depends on it. */
-export function noteChangeDependencies(
-  pending: readonly OfflinePendingChange[],
-  noteId: string,
-  change: OfflineNoteChange,
-): string[] {
-  const tagMembership = new Set(change.kind === "tags" ? tagKeys(change) : []);
-  const dependencies = new Set<string>();
-  for (const entry of pending) {
-    const { id, edit } = entry;
-    if (!isSupportedPendingNoteChange(edit)) {
-      if (
-        (affectsLeechTag(entry, noteId) &&
-          (change.kind === "trash" || tagMembership.has(LEECH_TAG))) ||
-        entry.localTrash?.noteIds.includes(noteId)
-      ) {
-        dependencies.add(id);
-      }
-      continue;
-    }
-    if (edit.command.payload.id !== noteId) continue;
-    if (edit.version === OFFLINE_NOTE_AUTHOR_VERSION || change.kind === "trash")
-      dependencies.add(id);
-    else if (edit.version === OFFLINE_NOTE_EDIT_VERSION) {
-      if (change.kind === "field" && edit.command.payload.fieldName === change.fieldName)
-        dependencies.add(id);
-    } else {
-      const previous = edit.command.payload.change;
-      if (
-        change.kind === "field" &&
-        previous.kind === "field" &&
-        previous.fieldName === change.fieldName
-      )
-        dependencies.add(id);
-      if (previous.kind === "tags" && tagKeys(previous).some((key) => tagMembership.has(key)))
-        dependencies.add(id);
-    }
-  }
-  return [...dependencies];
 }

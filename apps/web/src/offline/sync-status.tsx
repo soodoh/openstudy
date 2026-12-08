@@ -22,6 +22,8 @@ import { DeckChangeAttempt, DeckInstanceValue, deckPathLookup } from "./deck-cha
 import { resolvedDeckChange } from "./deck-hierarchy";
 import { offlineDecksPath } from "./navigation";
 import { pendingKind } from "./pending-kinds";
+import { editableNoteField } from "./pending-kinds/note";
+import { projectPendingSnapshot } from "./pending-overlay";
 import { type OfflineReplicaView, type OfflineResolution, resolveOfflineChange } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 import { describeStudySettingsChange, instanceStudySettings } from "./study-settings";
@@ -32,10 +34,8 @@ import {
 } from "./study-settings-values";
 import {
   dependencyReceipts,
-  editableNoteField,
   type OfflinePendingChange,
   pendingChangeLabel,
-  projectPendingSnapshot,
   trashTargetLabel,
 } from "./sync-ledger";
 

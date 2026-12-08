@@ -8,6 +8,19 @@ export const undo: PendingKind<PendingEdit<typeof OFFLINE_REVIEW_UNDO_VERSION>> 
   label: () => "Undo Review",
   projectsOnlyWhenClean: always,
   withDependencies: unchanged,
+  project({ cards, notes }, entry, ctx) {
+    const { ratingOperationId, reviewId } = entry.edit.command.payload;
+    const rating = ctx
+      .prerequisites(entry)
+      .find(({ operationId }) => operationId === ratingOperationId);
+    const confirmed = rating?.reviewUndo;
+    if (ctx.reviews.undoShownRating(ratingOperationId, cards, notes)) return "applied";
+    return confirmed?.reviewId === reviewId &&
+      confirmed.syncEpoch === entry.edit.syncEpoch &&
+      ctx.reviews.undoVerifiedRating(ratingOperationId, confirmed, rating?.appliedAt, cards, notes)
+      ? "applied"
+      : "skipped";
+  },
   unverifiedMessage: unverifiedReview,
   dismissLabel: "Dismiss Undo",
   route: "change",

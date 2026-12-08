@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  type CollectionSnapshot,
   isSupportedPendingChange,
   OFFLINE_DECK_CHANGE_VERSION,
   OFFLINE_MEDIA_UPLOAD_VERSION,
@@ -15,10 +16,20 @@ import {
   type SupportedPendingChange,
 } from "@openstudy/domain";
 import legacyRating from "../server/fixtures/pending-rating-v4-legacy.json";
-import { checkpoint, PENDING_FIXTURES, pendingFixtures, receiptFor } from "./pending-fixtures";
+import {
+  card,
+  checkpoint,
+  fixtureSnapshot,
+  note,
+  PENDING_FIXTURES,
+  pendingFixtures,
+  receiptFor,
+} from "./pending-fixtures";
+import { projectPendingReplica } from "./pending-overlay";
 import { uploadPayload } from "./pending-upload";
 import {
   type OfflinePendingChange,
+  type OfflineSyncLedger,
   pendingChangeLabel,
   readSyncLedger,
   recordVerified,
@@ -51,6 +62,62 @@ const SENDS_DEPENDENCIES = {
   [OFFLINE_STUDY_SETTINGS_VERSION]: true,
   [OFFLINE_MEDIA_UPLOAD_VERSION]: false,
 } satisfies Record<PendingVersion, boolean>;
+
+/** What each kind shows once projected over the fixture replica. */
+const SHOWS = {
+  [OFFLINE_NOTE_EDIT_VERSION]: (local) => noteOf(local)?.fields.Back === "Legacy answer",
+  [OFFLINE_NOTE_CHANGE_VERSION]: (local) => noteOf(local)?.fields.Back === "Mine",
+  [OFFLINE_NOTE_AUTHOR_VERSION]: (local) => noteOf(local)?.tags.includes("authored") === true,
+  [OFFLINE_RATING_VERSION]: (local) => cardOf(local)?.scheduling.reps === 1,
+  // The rating it requires is shown and then undone.
+  [OFFLINE_REVIEW_UNDO_VERSION]: (local) => cardOf(local)?.scheduling.reps === 0,
+  [OFFLINE_TRASH_VERSION]: (local) => cardOf(local)?.trashedAt === 5,
+  [OFFLINE_DECK_CHANGE_VERSION]: (local) =>
+    local.decks.find(({ id }) => id === "other")?.name === "Renamed",
+  [OFFLINE_STUDY_SETTINGS_VERSION]: (local) => local.collection.dayRolloverHour === 5,
+  // The bytes stay on the device until the upload is verified.
+  [OFFLINE_MEDIA_UPLOAD_VERSION]: (local) => local.mediaAssets.length === 0,
+} satisfies Record<PendingVersion, (local: CollectionSnapshot) => boolean>;
+
+/** A replica in which the kind's target is gone, or undefined when the kind never skips. */
+const GONE: Record<PendingVersion, CollectionSnapshot | undefined> = {
+  // A missing Note leaves nothing to apply, but dependents still show.
+  [OFFLINE_NOTE_EDIT_VERSION]: undefined,
+  [OFFLINE_NOTE_CHANGE_VERSION]: undefined,
+  [OFFLINE_NOTE_AUTHOR_VERSION]: {
+    ...fixtureSnapshot,
+    noteTypes: fixtureSnapshot.noteTypes.map((type) => ({ ...type, updatedAt: 2 })),
+  },
+  [OFFLINE_RATING_VERSION]: {
+    ...fixtureSnapshot,
+    cards: [{ ...card, trashedAt: 3 }],
+  },
+  [OFFLINE_REVIEW_UNDO_VERSION]: { ...fixtureSnapshot, cards: [{ ...card, trashedAt: 3 }] },
+  [OFFLINE_TRASH_VERSION]: { ...fixtureSnapshot, cards: [] },
+  [OFFLINE_DECK_CHANGE_VERSION]: {
+    ...fixtureSnapshot,
+    decks: fixtureSnapshot.decks.filter(({ id }) => id !== "other"),
+  },
+  [OFFLINE_STUDY_SETTINGS_VERSION]: undefined,
+  [OFFLINE_MEDIA_UPLOAD_VERSION]: undefined,
+};
+
+function noteOf(local: CollectionSnapshot) {
+  return local.notes.find(({ id }) => id === note.id);
+}
+
+function cardOf(local: CollectionSnapshot) {
+  return local.cards.find(({ id }) => id === card.id);
+}
+
+/** The fixture with the fixtures it requires saved before it. */
+function ledgerWith(
+  entry: OfflinePendingChange,
+  ...after: OfflinePendingChange[]
+): OfflineSyncLedger {
+  const before = Object.values(PENDING_FIXTURES).filter(({ id }) => entry.requires.includes(id));
+  return { pending: [...before, entry, ...after], verified: [] };
+}
 
 function verifiedPrerequisites(entry: OfflinePendingChange, operationIds: readonly string[]) {
   return {
@@ -93,6 +160,20 @@ describe.each(pendingFixtures)("Pending Change kind %p", (version, entry) => {
       ...entry.edit,
       command: { ...command, payload: { ...command.payload, dependsOn: operationIds } },
     } as SupportedPendingChange);
+  });
+
+  test("project: applied over the replica", () => {
+    const projected = projectPendingReplica(fixtureSnapshot, ledgerWith(entry));
+    expect([...projected.skipped]).toEqual([]);
+    expect(SHOWS[version](projected.snapshot)).toBe(true);
+  });
+
+  test("project: skipped with its dependents when its target is gone", () => {
+    const dependent = { ...PENDING_FIXTURES[OFFLINE_MEDIA_UPLOAD_VERSION], requires: [entry.id] };
+    const gone = GONE[version];
+    const projected = projectPendingReplica(gone ?? fixtureSnapshot, ledgerWith(entry, dependent));
+    expect(projected.skipped.has(entry.id)).toBe(gone !== undefined);
+    expect(projected.skipped.has(dependent.id)).toBe(gone !== undefined);
   });
 
   test("receipt: the verified entry keeps the label and the kind's extras", () => {

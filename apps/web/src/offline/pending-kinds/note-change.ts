@@ -1,4 +1,5 @@
 import type { OFFLINE_NOTE_CHANGE_VERSION } from "@openstudy/domain";
+import { projectNoteEntry } from "./note";
 import { conflict, sendDependencies, unverifiedChange } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
@@ -22,6 +23,7 @@ export const noteChange: PendingKind<PendingEdit<typeof OFFLINE_NOTE_CHANGE_VERS
   // A field or Tag edit merges independently; moving the Note to Trash hides it entirely.
   projectsOnlyWhenClean: (edit) => edit.command.payload.change.kind === "trash",
   withDependencies: sendDependencies,
+  project: projectNoteEntry,
   unverifiedMessage: unverifiedChange,
   route: "change",
   rejection: (edit, { code, currentRevision }) =>

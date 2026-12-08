@@ -1,4 +1,5 @@
 import type { OFFLINE_NOTE_AUTHOR_VERSION } from "@openstudy/domain";
+import { projectNoteAuthoring } from "../note-authoring";
 import { always, conflict, sendDependencies, unverifiedChange } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
@@ -15,6 +16,15 @@ export const noteAuthor: PendingKind<NoteAuthoring> = {
   label: (edit) => labels[edit.command.payload.intent.kind],
   projectsOnlyWhenClean: always,
   withDependencies: sendDependencies,
+  project: (rows, { edit, authoredAt }, ctx) =>
+    projectNoteAuthoring(rows, edit.command.payload, {
+      types: ctx.types,
+      collectionId: ctx.collectionId,
+      now: authoredAt ?? 0,
+      nextPosition: ctx.nextPosition,
+    })
+      ? "applied"
+      : "skipped",
   unverifiedMessage: unverifiedChange,
   route: "change",
   rejection(_edit, { code, currentRevision }) {

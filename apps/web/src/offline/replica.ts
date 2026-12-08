@@ -71,6 +71,8 @@ import {
 } from "./note-authoring";
 import { applyOfflineTrashChange, trashChangeDependencies } from "./offline-trash";
 import { pendingCheckpoint } from "./pending-kinds";
+import { editableNoteField, noteChangeDependencies } from "./pending-kinds/note";
+import { projectPendingReplica, projectPendingSnapshot } from "./pending-overlay";
 import { ratingDependencies } from "./rating-dependencies";
 import { applyCollectionPull, keptMediaCopies, pullRefreshesBaselines } from "./replica-pull";
 import {
@@ -94,14 +96,10 @@ import {
 } from "./study-state";
 import {
   dependencyReceipts,
-  editableNoteField,
-  noteChangeDependencies,
   type OfflinePendingChange,
   type OfflineSyncLedger,
   type PendingChangeProblem,
   projectableChanges,
-  projectPendingReplica,
-  projectPendingSnapshot,
   readSyncLedger,
   recordVerified,
   revalidateReseed,
