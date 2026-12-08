@@ -1,7 +1,26 @@
-import type { DomainCommand, ReviewKind, StudyDay } from "@openstudy/domain";
+import type {
+  Card,
+  DomainCommand,
+  Note,
+  ReviewKind,
+  ReviewRating,
+  StudyDay,
+} from "@openstudy/domain";
+import {
+  buildScheduleContextForCard,
+  type ScheduleFilteredDeckReviewResult,
+  type ScheduleReviewResult,
+  scheduleFilteredDeckReview,
+  scheduleReview,
+} from "@openstudy/scheduler";
 import { and, eq, inArray } from "drizzle-orm";
 import { noteEdit } from "../replica-history";
 import { attempts, cards, filteredDecks, noteTags, reviews } from "../schema";
+import {
+  type CollectionStudySnapshot,
+  loadCardStudyDetail,
+  loadCollectionStudySnapshot,
+} from "../study-queries";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
@@ -12,6 +31,132 @@ import {
 } from "./shared";
 
 type ReviewRecord = Extract<DomainCommand, { type: "review.record" }>["payload"];
+
+/** The Card being rated and the Collection state the rating is scheduled against. */
+export interface RatingSubject {
+  /** The answer time: the Study Day, Deck rules and day load resolve at this instant. */
+  readonly reviewedAt: number;
+  readonly snapshot: CollectionStudySnapshot;
+  readonly card: Card;
+  readonly note: Note;
+  readonly siblings: readonly Card[];
+}
+
+/**
+ * Loads a rating's subject inside the command transaction, at the answer time. Returns null
+ * when the Card, its Note or the Collection does not exist. Never throws. A trashed Card or
+ * Note is still loaded: the caller decides how to refuse it.
+ */
+export function loadRatingSubject(
+  ctx: CommandExecutionContext,
+  cardId: string,
+  reviewedAt: number,
+): RatingSubject | null {
+  const snapshot = loadCollectionStudySnapshot(ctx.connection, ctx.collectionId, reviewedAt);
+  const detail = loadCardStudyDetail(ctx.connection, ctx.collectionId, cardId);
+  if (!snapshot || !detail) return null;
+  return { reviewedAt, snapshot, card: detail.card, note: detail.note, siblings: detail.siblings };
+}
+
+export interface RatingInput {
+  readonly reviewId: string;
+  readonly rating: ReviewRating;
+  /** Raw answer time; the scheduler caps and rounds it with the Deck Preset's limit. */
+  readonly durationMs: number;
+  readonly attemptId: string | null;
+  /** The Filtered Deck the Card is studied in; null rates it in its Home Deck. */
+  readonly filteredDeckId: string | null;
+}
+
+export type ScheduledRating = ScheduleReviewResult | ScheduleFilteredDeckReviewResult;
+
+export interface RatedCard {
+  readonly reviewId: string;
+  /** `[reviewId, cardId]`. */
+  readonly entityIds: string[];
+  readonly scheduled: ScheduledRating;
+}
+
+/**
+ * Schedules and writes one rating in the current command transaction: the Review row, the
+ * Scheduling State, sibling burial, the leech Tag and replica changes.
+ *
+ * Order: trashed Card → target Filtered Deck → schedule → `beforeWrite` → `recordReview`.
+ * Throws `CommandExecutionError`:
+ * - `INVARIANT_VIOLATION` "Cannot rate a trashed Card."
+ * - `ENTITY_NOT_FOUND` when the target Filtered Deck does not exist.
+ * - anything `recordReview` throws: suspended, buried, Filtered Deck membership, cram or
+ *   reschedule mode, Attempt, duplicate Review ID.
+ * - anything `beforeWrite` throws; nothing is written before it returns.
+ */
+export function rateCard(
+  ctx: CommandExecutionContext,
+  subject: RatingSubject,
+  input: RatingInput,
+  options?: { readonly beforeWrite?: (scheduled: ScheduledRating) => void },
+): RatedCard {
+  const { snapshot, card, note, siblings, reviewedAt } = subject;
+  if (card.trashedAt !== null) {
+    throw new CommandExecutionError("INVARIANT_VIOLATION", "Cannot rate a trashed Card.");
+  }
+  const target =
+    input.filteredDeckId === null
+      ? null
+      : (snapshot.filteredDecks.find(({ id }) => id === input.filteredDeckId) ?? null);
+  if (input.filteredDeckId !== null && !target) {
+    throw new CommandExecutionError(
+      "ENTITY_NOT_FOUND",
+      `Filtered Deck "${input.filteredDeckId}" not found.`,
+    );
+  }
+  const scheduleInput = {
+    card,
+    rating: input.rating,
+    durationMs: input.durationMs,
+    context: buildScheduleContextForCard(snapshot, card, reviewedAt),
+    siblings,
+    noteTags: note.tags,
+  };
+  const scheduled: ScheduledRating = target
+    ? scheduleFilteredDeckReview({ ...scheduleInput, filteredDeck: target })
+    : scheduleReview(scheduleInput);
+  options?.beforeWrite?.(scheduled);
+  const entityIds = recordReview(
+    ctx,
+    scheduledReviewRecord(scheduled, {
+      id: input.reviewId,
+      cardId: card.id,
+      attemptId: input.attemptId,
+      expectedFilteredDeckId: input.filteredDeckId,
+    }),
+  );
+  return { reviewId: input.reviewId, entityIds, scheduled };
+}
+
+function scheduledReviewRecord(
+  scheduled: ScheduledRating,
+  ids: Pick<ReviewRecord, "id" | "cardId" | "attemptId" | "expectedFilteredDeckId">,
+): ReviewRecord {
+  return {
+    ...ids,
+    reviewedAt: scheduled.reviewedAt,
+    studyDay: scheduled.studyDay,
+    kind: scheduled.kind,
+    rating: scheduled.rating,
+    durationMs: scheduled.durationMs,
+    cardStateBefore: scheduled.cardStateBefore,
+    scheduledDaysBefore: scheduled.scheduledDaysBefore,
+    elapsedDays: scheduled.elapsedDays,
+    stateBefore: scheduled.stateBefore,
+    nextScheduling: scheduled.nextScheduling,
+    ...(scheduled.buriedSiblingIds.length && scheduled.buriedUntilDay
+      ? {
+          burySiblings: { cardIds: scheduled.buriedSiblingIds, untilDay: scheduled.buriedUntilDay },
+        }
+      : {}),
+    addLeechTagToNote: scheduled.addedLeechTag,
+  };
+}
 
 interface RateableCardRow {
   readonly suspended: boolean;
