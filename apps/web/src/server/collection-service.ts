@@ -15,6 +15,7 @@ import {
   DOMAIN_COMMAND_SCHEMA_VERSION,
   normalizeTagList,
   parseImageOcclusionPayload,
+  resolveSortField,
 } from "@openstudy/domain";
 import { resolveMutationCollectionId, resolveUserCollectionId } from "./collection-access";
 import { mapCommandFailure } from "./route-helpers";
@@ -347,9 +348,7 @@ export async function createCollectionNote(
   }
 
   // 3. Compute advisory duplicate status BEFORE insert (non-blocking)
-  const sortFieldDef =
-    noteType.fields.find((field) => field.isSortField) ??
-    [...noteType.fields].sort((a, b) => a.ordinal - b.ordinal)[0];
+  const sortFieldDef = resolveSortField(noteType.fields);
   const sortFieldRaw = sortFieldDef ? (sanitizedFields[sortFieldDef.name] ?? "") : "";
   const duplicateWarning = findDuplicateNotesBySortField(
     database,

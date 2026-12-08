@@ -4,6 +4,7 @@ import {
   type CollectionReseed,
   type CollectionSnapshot,
   canonicalizeTagKey,
+  computeSortFieldNormalized,
   createInitialSchedulingState,
   type DomainCommandReceipt,
   isOfflineEditableField,
@@ -12,7 +13,6 @@ import {
   type LocalTodayActivity,
   mergeOfflineNoteTags,
   type Note,
-  normalizeSortField,
   OFFLINE_DECK_CHANGE_VERSION,
   OFFLINE_MEDIA_UPLOAD_VERSION,
   OFFLINE_NOTE_AUTHOR_VERSION,
@@ -665,7 +665,6 @@ export function projectPendingReplica(
           skipped.add(entry.id);
           continue;
         }
-        const sortField = type.fields.find((field) => field.isSortField) ?? type.fields[0];
         const now = entry.authoredAt ?? 0;
         const collectionId = snapshot.collection.id;
         notes.set(id, {
@@ -674,7 +673,7 @@ export function projectPendingReplica(
           fields,
           tags: intent.kind === "convert" && note ? note.tags : tags,
           noteTypeId,
-          sortFieldNormalized: normalizeSortField(sortField ? (fields[sortField.name] ?? "") : ""),
+          sortFieldNormalized: computeSortFieldNormalized(type.fields, fields),
           trashedAt: null,
           createdAt: note?.createdAt ?? now,
           updatedAt: now,

@@ -149,10 +149,14 @@ export {
   type FindReplaceFieldChange,
 } from "./find-replace";
 export {
+  type ActiveDeckSet,
+  activeDeckSet,
   buildDeckTree,
   canonicalizeTagKey,
+  computeSortFieldNormalized,
   type DeckTreeInput,
   type DeckTreeNode,
+  deckSubtreeIds,
   formatDeckPath,
   getDeckAncestorIds,
   HIERARCHY_DELIMITER,
@@ -163,6 +167,7 @@ export {
   normalizeTagList,
   parseDeckPath,
   resolveDeckPath,
+  resolveSortField,
   splitHierarchyPath,
   wouldCreateDeckCycle,
 } from "./hierarchy";

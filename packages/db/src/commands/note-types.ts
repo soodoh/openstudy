@@ -6,6 +6,7 @@ import {
 } from "@openstudy/card-runtime";
 import {
   type CardTemplateInput,
+  computeSortFieldNormalized,
   createInitialSchedulingState,
   type NoteFieldDefinition,
   type NoteType,
@@ -22,7 +23,6 @@ import {
   loadActiveDeckSet,
   nextNewCardPosition,
   resolveFallbackActiveDeckId,
-  resolveSortFieldNormalized,
   schedulingColumns,
 } from "./shared";
 
@@ -282,7 +282,7 @@ export const noteTypeCommandHandlers: CommandHandlerMap<
 
       if (fieldsChanged) {
         const nextFieldsJson = JSON.stringify(effectiveFields);
-        const nextSortField = resolveSortFieldNormalized(updatedNoteType.fields, effectiveFields);
+        const nextSortField = computeSortFieldNormalized(updatedNoteType.fields, effectiveFields);
         if (
           nextFieldsJson !== noteRow.fieldsJson ||
           nextSortField !== noteRow.sortFieldNormalized

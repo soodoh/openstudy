@@ -1,6 +1,7 @@
 import {
   type Card,
   type Deck,
+  deckSubtreeIds,
   type Note,
   OFFLINE_DECK_CHANGE_VERSION,
   OFFLINE_MEDIA_UPLOAD_VERSION,
@@ -34,21 +35,6 @@ export interface OfflineTrashRows {
 
 function isActiveDeck(rows: OfflineTrashRows, id: string | null): id is string {
   return id !== null && rows.decks.get(id)?.trashedAt === null;
-}
-
-function deckSubtreeIds(rows: OfflineTrashRows, rootId: string): string[] {
-  const children = new Map<string, string[]>();
-  for (const deck of rows.decks.values()) {
-    if (!deck.parentDeckId) continue;
-    children.set(deck.parentDeckId, [...(children.get(deck.parentDeckId) ?? []), deck.id]);
-  }
-  const ids: string[] = [];
-  const queue = [rootId];
-  for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
-    ids.push(id);
-    queue.push(...(children.get(id) ?? []));
-  }
-  return ids;
 }
 
 class Writer {
@@ -167,7 +153,7 @@ function stage(write: Writer, change: OfflineTrashChange): boolean {
       const deck = rows.decks.get(change.id);
       if (!deck) return false;
       if (deck.trashedAt !== null) return true;
-      const subtree = deckSubtreeIds(rows, deck.id);
+      const subtree = deckSubtreeIds(rows.decks.values(), deck.id);
       if (subtree.some((id) => rows.decks.get(id)?.isDefault)) return false;
       for (const id of subtree) {
         const row = rows.decks.get(id);
@@ -194,7 +180,7 @@ function stage(write: Writer, change: OfflineTrashChange): boolean {
       const deck = rows.decks.get(change.id);
       if (!deck) return false;
       if (deck.trashedAt === null) return true;
-      const subtree = deckSubtreeIds(rows, deck.id);
+      const subtree = deckSubtreeIds(rows.decks.values(), deck.id);
       for (const id of subtree) {
         const row = rows.decks.get(id);
         if (row) write.deck(row, { trashedAt: null });

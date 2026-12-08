@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 import type { NativeReviewTransition } from "@openstudy/anki-interop";
 import { findFallbackActiveDeckId } from "@openstudy/card-runtime";
 import {
+  type ActiveDeckSet,
+  activeDeckSet,
   type DomainCommand,
   type DomainCommandErrorCode,
   type DomainCommandReceipt,
-  type NoteFieldDefinition,
-  normalizeSortField,
+  deckSubtreeIds,
   type OrphanConfirmationImpact,
   type SchedulingState,
 } from "@openstudy/domain";
@@ -118,40 +119,11 @@ export function collectDeckSubtreeIds(
 ): string[] {
   const { connection, collectionId } = ctx;
   const allDecks = connection.db
-    .select({ id: decks.id, parentDeckId: decks.parentDeckId })
+    .select({ id: decks.id, parentDeckId: decks.parentDeckId, trashedAt: decks.trashedAt })
     .from(decks)
-    .where(
-      options?.activeOnly
-        ? and(eq(decks.collectionId, collectionId), isNull(decks.trashedAt))
-        : eq(decks.collectionId, collectionId),
-    )
+    .where(eq(decks.collectionId, collectionId))
     .all();
-
-  const childrenByParent = new Map<string, string[]>();
-  for (const deck of allDecks) {
-    if (deck.parentDeckId) {
-      const list = childrenByParent.get(deck.parentDeckId);
-      if (list) {
-        list.push(deck.id);
-      } else {
-        childrenByParent.set(deck.parentDeckId, [deck.id]);
-      }
-    }
-  }
-
-  const visited = new Set<string>([rootDeckId]);
-  const queue = [rootDeckId];
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (!current) continue;
-    for (const childId of childrenByParent.get(current) ?? []) {
-      if (!visited.has(childId)) {
-        visited.add(childId);
-        queue.push(childId);
-      }
-    }
-  }
-  return [...visited];
+  return deckSubtreeIds(allDecks, rootDeckId, options);
 }
 
 export function schedulingColumns(scheduling: SchedulingState) {
@@ -206,20 +178,6 @@ export function upsertCollectionTag(
   return { id: tagId, created: true };
 }
 
-export function resolveSortFieldNormalized(
-  definitions: readonly NoteFieldDefinition[],
-  fieldValues: Readonly<Record<string, string>>,
-): string {
-  const sortField =
-    definitions.find((field) => field.isSortField) ??
-    [...definitions].sort((a, b) => a.ordinal - b.ordinal)[0];
-  if (!sortField) {
-    return "";
-  }
-  const rawValue = fieldValues[sortField.name] ?? "";
-  return normalizeSortField(rawValue);
-}
-
 export function nextNewCardPosition(
   ctx: Pick<CommandExecutionContext, "connection" | "collectionId">,
 ): number {
@@ -232,27 +190,14 @@ export function nextNewCardPosition(
   return (row?.maxPos ?? -1) + 1;
 }
 
-export function loadActiveDeckSet(ctx: CommandExecutionContext): {
-  readonly activeIds: Set<string>;
-  readonly defaultDeckId: string | null;
-} {
-  const rows = ctx.connection.db
-    .select({ id: decks.id, isDefault: decks.isDefault })
-    .from(decks)
-    .where(and(eq(decks.collectionId, ctx.collectionId), isNull(decks.trashedAt)))
-    .all();
-  const activeIds = new Set<string>();
-  let defaultDeckId: string | null = null;
-  for (const row of rows) {
-    activeIds.add(row.id);
-    if (row.isDefault) {
-      defaultDeckId = row.id;
-    }
-  }
-  if (!defaultDeckId && rows[0]) {
-    defaultDeckId = [...activeIds].sort()[0] ?? null;
-  }
-  return { activeIds, defaultDeckId };
+export function loadActiveDeckSet(ctx: CommandExecutionContext): ActiveDeckSet {
+  return activeDeckSet(
+    ctx.connection.db
+      .select({ id: decks.id, isDefault: decks.isDefault, trashedAt: decks.trashedAt })
+      .from(decks)
+      .where(and(eq(decks.collectionId, ctx.collectionId), isNull(decks.trashedAt)))
+      .all(),
+  );
 }
 
 export function resolveFallbackActiveDeckId(

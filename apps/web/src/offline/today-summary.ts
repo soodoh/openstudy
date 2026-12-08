@@ -1,6 +1,7 @@
 import {
   type CollectionSnapshot,
   type Deck,
+  deckSubtreeIds,
   projectTodaySummary,
   type StudyDay,
   type TodaySummary,
@@ -20,21 +21,8 @@ export type OfflineTodaySummary =
 
 /** The active Deck and its active descendants, like the online Deck Stats scope. */
 function activeSubtree(decks: readonly Deck[], rootId: string): Set<string> | null {
-  const active = decks.filter(({ trashedAt }) => trashedAt === null);
-  if (!active.some(({ id }) => id === rootId)) return null;
-  const children = new Map<string, string[]>();
-  for (const { id, parentDeckId } of active) {
-    if (parentDeckId === null) continue;
-    children.set(parentDeckId, [...(children.get(parentDeckId) ?? []), id]);
-  }
-  const subtree = new Set<string>();
-  const queue = [rootId];
-  for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
-    if (subtree.has(id)) continue;
-    subtree.add(id);
-    queue.push(...(children.get(id) ?? []));
-  }
-  return subtree;
+  if (!decks.some(({ id, trashedAt }) => id === rootId && trashedAt === null)) return null;
+  return new Set(deckSubtreeIds(decks, rootId, { activeOnly: true }));
 }
 
 /**

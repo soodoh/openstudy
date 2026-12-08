@@ -11,6 +11,7 @@ import {
 } from "@openstudy/card-runtime";
 import {
   type AuthoredCardTransition,
+  activeDeckSet,
   type CollectionSnapshot,
   isOfflineAuthorableNoteType,
   normalizeTagList,
@@ -155,10 +156,7 @@ export function prepareOfflineNoteConversion(
     };
     return { status: "orphan_confirmation_required", impact } as const;
   }
-  const activeDecks = snapshot.decks.filter((deck) => deck.trashedAt === null);
-  const activeIds = new Set(activeDecks.map(({ id }) => id));
-  const defaultDeckId =
-    activeDecks.find(({ isDefault }) => isDefault)?.id ?? [...activeIds].sort()[0] ?? null;
+  const { activeIds, defaultDeckId } = activeDeckSet(snapshot.decks);
   const cards = plan.newCards.map((spec) => ({
     id: createOperationId(),
     generationKey: spec.generationKey,

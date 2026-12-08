@@ -13,6 +13,7 @@ import {
   type CreateCardInput,
   canonicalizeTagKey,
   compileFindReplacePattern,
+  computeSortFieldNormalized,
   createInitialSchedulingState,
   isOfflineEditableField,
   mergeOfflineNoteTags,
@@ -41,7 +42,6 @@ import {
   requireUnusedCardIds,
   requireVerifiedDependencies,
   resolveFallbackActiveDeckId,
-  resolveSortFieldNormalized,
   schedulingColumns,
   upsertCollectionTag,
 } from "./shared";
@@ -156,7 +156,7 @@ function editOfflineField(
     .update(notes)
     .set({
       fieldsJson: JSON.stringify(nextFields),
-      sortFieldNormalized: resolveSortFieldNormalized(noteType.fields, nextFields),
+      sortFieldNormalized: computeSortFieldNormalized(noteType.fields, nextFields),
       updatedAt: now,
     })
     .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
@@ -277,7 +277,7 @@ const noteCommandHandlers: CommandHandlerMap<
       }
     }
 
-    const sortFieldNormalized = resolveSortFieldNormalized(noteType.fields, sanitizedFields);
+    const sortFieldNormalized = computeSortFieldNormalized(noteType.fields, sanitizedFields);
     connection.db
       .insert(notes)
       .values({
@@ -387,7 +387,7 @@ const noteCommandHandlers: CommandHandlerMap<
           }
         }
         updates.fieldsJson = JSON.stringify(sanitizedFields);
-        updates.sortFieldNormalized = resolveSortFieldNormalized(
+        updates.sortFieldNormalized = computeSortFieldNormalized(
           noteType?.fields ?? [],
           sanitizedFields,
         );
@@ -1064,7 +1064,7 @@ const noteCommandHandlers: CommandHandlerMap<
       const sanitizedFields = sanitizeNoteFields(noteType, applied.nextFields);
       validateImageOcclusionNoteFields(noteType, sanitizedFields);
       const nextFieldsJson = JSON.stringify(sanitizedFields);
-      const nextSortField = resolveSortFieldNormalized(noteType.fields, sanitizedFields);
+      const nextSortField = computeSortFieldNormalized(noteType.fields, sanitizedFields);
 
       plannedNoteUpdates.push({
         noteId: noteRow.id,

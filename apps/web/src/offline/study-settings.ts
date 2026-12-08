@@ -6,6 +6,7 @@ import {
   type DeckOverrides,
   type DeckPreset,
   type DeckPresetConfig,
+  deckSubtreeIds,
   getDeckAncestorIds,
   isSupportedPendingChange,
   mergeDeckOverrides,
@@ -76,18 +77,7 @@ function presetName(name: string): string {
 }
 
 function activeSubtree(decks: readonly Deck[], rootId: string): string[] {
-  const children = new Map<string, string[]>();
-  for (const deck of decks) {
-    if (deck.trashedAt !== null || deck.parentDeckId === null) continue;
-    children.set(deck.parentDeckId, [...(children.get(deck.parentDeckId) ?? []), deck.id]);
-  }
-  const subtree = [rootId];
-  for (let index = 0; index < subtree.length; index += 1) {
-    for (const child of children.get(subtree[index] as string) ?? []) {
-      if (!subtree.includes(child)) subtree.push(child);
-    }
-  }
-  return subtree;
+  return deckSubtreeIds(decks, rootId, { activeOnly: true });
 }
 
 /** Turns a settings screen request into a change against the locally displayed values. */
