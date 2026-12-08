@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Scope and gate for .github/workflows/ci.yml.
-#   pr-scope <base> <head>         prints app=<bool> and lint=<bool> for $GITHUB_OUTPUT
+#   pr-scope <base> <head>         prints app=<bool>, lint=<bool> and container=<bool> for $GITHUB_OUTPUT
 #   verify <scope result> <job>... each job is Name=<needed>:<result>
 set -euo pipefail
 
@@ -8,8 +8,16 @@ set -euo pipefail
 # decides which pushes trigger Release. ci-gate.test.ts keeps the two lists in sync.
 APP_PATHS=(
 	apps/ packages/ tooling/ package.json bun.lock bunfig.toml turbo.json biome.json
-	commitlint.config.mjs Dockerfile .dockerignore .changeset/
+	commitlint.config.mjs Dockerfile .dockerignore .changeset/ deploy/
 	.github/workflows/ci.yml .github/workflows/release.yml
+)
+
+# Paths that need the container contract smoke test: everything the image is built from (the
+# server runs its startup path from apps/web and packages/ source), the reference Compose file,
+# and the smoke harness.
+CONTAINER_PATHS=(
+	Dockerfile .dockerignore deploy/ package.json bun.lock turbo.json apps/web/ packages/
+	tooling/config/src/container-smoke/ tooling/config/scripts/ci-gate.sh .github/workflows/ci.yml
 )
 
 # Paths Biome never checks. A PR that changes only these skips lint as well.
@@ -40,7 +48,8 @@ case ${1:-} in
 		done
 		app=$(changed "$2" "$3" "${APP_PATHS[@]}")
 		lint=$(changed "$2" "$3" . "${excludes[@]}")
-		printf 'app=%s\nlint=%s\n' "$app" "$lint"
+		container=$(changed "$2" "$3" "${CONTAINER_PATHS[@]}")
+		printf 'app=%s\nlint=%s\ncontainer=%s\n' "$app" "$lint" "$container"
 		;;
 	verify)
 		[[ $# -ge 3 ]] || fail 'usage: ci-gate.sh verify <scope result> <name>=<needed>:<result> ...'
