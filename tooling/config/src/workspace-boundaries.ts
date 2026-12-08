@@ -656,6 +656,56 @@ async function readUserScopedRuntimeMethods(
   return methods;
 }
 
+/**
+ * `InstanceRuntimeHandle` methods that take no acting User, each with why. The same-User rule
+ * above finds User-scoped methods only by their first parameter, so every other method must be
+ * listed here or `checkWebApp` fails: a User-scoped method with a new parameter shape cannot
+ * slip past the rule unnoticed.
+ */
+const NON_USER_SCOPED_RUNTIME_METHODS: Readonly<Record<string, string>> = {
+  isAdmittingTraffic: "Instance readiness; no User",
+  getAuthMetadata: "Instance authentication settings; no User",
+  isTrustedRequestOrigin: "checks request headers; no User",
+  handleAuthRequest: "Better Auth resolves its own session from the request",
+  handlePublicApiRequest: "the /api/v1 pipeline authenticates its own Bearer PAT",
+  getActiveSession: "resolves the session from the request headers",
+  getOfflineGrantCookieUpdate:
+    "reads the request's own offline grant cookie; the optional User is the resolved session User",
+  previewInvitation: "an invitation token, before any User exists",
+  redeemInvitation: "an invitation token, before any User exists",
+  allowsOfflineNoteEdits: "Instance setting; no User",
+  serveSignedMediaRequest: "the signed URL is checked against the requesting session",
+};
+
+/**
+ * The `InstanceRuntimeHandle` methods that are neither User-scoped nor listed in
+ * `NON_USER_SCOPED_RUNTIME_METHODS`, or `null` when the registry no longer declares the
+ * interface (so the coverage check fails closed instead of passing vacuously).
+ */
+function findUnclassifiedRuntimeMethods(
+  registrySource: string,
+  userScopedMethods: ReadonlyMap<string, ReadonlySet<string>>,
+): string[] | null {
+  const body = stripComments(registrySource).match(
+    /\binterface InstanceRuntimeHandle\b[^{]*\{\n([\s\S]*?)\n\}/,
+  )?.[1];
+  if (body === undefined) return null;
+  const memberIndent = body.match(/^[ \t]+/)?.[0] ?? "";
+  const unclassified: string[] = [];
+  for (const line of body.split("\n")) {
+    if (!line.startsWith(memberIndent) || /^\s/.test(line.slice(memberIndent.length))) continue;
+    const member = line.slice(memberIndent.length).match(/^(?:readonly\s+)?(\w+)\??\s*[(:<]/)?.[1];
+    if (
+      member &&
+      !userScopedMethods.has(member) &&
+      !Object.hasOwn(NON_USER_SCOPED_RUNTIME_METHODS, member)
+    ) {
+      unclassified.push(member);
+    }
+  }
+  return unclassified;
+}
+
 /** The first call argument starting at `start`, up to its top-level `,` or closing `)`. */
 function readFirstArgument(source: string, start: number): string | null {
   let depth = 0;
@@ -702,6 +752,26 @@ async function checkWebApp(
 ): Promise<void> {
   const packageName = pkg.name ?? relative(repoRoot, pkgDir);
   const userScopedMethods = await readUserScopedRuntimeMethods(pkgDir);
+  const registry = Bun.file(join(pkgDir, "src/server/runtime-registry.ts"));
+  if (await registry.exists()) {
+    const registryFile = relative(repoRoot, join(pkgDir, "src/server/runtime-registry.ts"));
+    const unclassified = findUnclassifiedRuntimeMethods(await registry.text(), userScopedMethods);
+    if (unclassified === null) {
+      violations.push({
+        packageName,
+        file: registryFile,
+        reason:
+          "Runtime registry no longer declares `interface InstanceRuntimeHandle`, so the Collection isolation check cannot classify its methods",
+      });
+    }
+    for (const method of unclassified ?? []) {
+      violations.push({
+        packageName,
+        file: registryFile,
+        reason: `Runtime handle method ${method} is neither User-scoped (first parameter \`userId: string\`, \`adminUserId: string\`, or \`viewer: MediaViewer\`) nor listed in NON_USER_SCOPED_RUNTIME_METHODS with a reason (Collection isolation)`,
+      });
+    }
+  }
 
   const statusServerFnsByTarget = new Map<string, Set<string>>();
   const serverFnsGlob = new Bun.Glob("src/server/*-fns.ts");

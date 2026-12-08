@@ -381,6 +381,64 @@ describe("checkWorkspaceBoundaries", () => {
     ]);
   });
 
+  test("requires every runtime handle method to be User-scoped or listed as non-User-scoped", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/server/runtime-registry.ts": `export interface InstanceRuntimeHandle {\n  getActiveSession(headers: Headers): Promise<unknown>;\n  trashDeck(userId: string, input: unknown): unknown;\n  getStudySession(viewer: MediaViewer): unknown;\n  trashNote(\n    ownerId: string,\n    input: unknown,\n  ): unknown;\n  exportEverything(): unknown;\n  renameDeck: (userId: string, input: unknown) => unknown;\n}\n\nexport interface UnrelatedShape {\n  describe(label: string): string;\n}\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
+      {
+        file: "apps/web/src/server/runtime-registry.ts",
+        reason: expect.stringContaining("trashNote"),
+      },
+      {
+        file: "apps/web/src/server/runtime-registry.ts",
+        reason: expect.stringContaining("exportEverything"),
+      },
+      {
+        file: "apps/web/src/server/runtime-registry.ts",
+        reason: expect.stringContaining("renameDeck"),
+      },
+    ]);
+  });
+
+  test("reports a runtime registry that no longer declares InstanceRuntimeHandle", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/server/runtime-registry.ts": `export type InstanceRuntimeHandle = {\n  trashDeck(userId: string): unknown;\n};\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
+      {
+        file: "apps/web/src/server/runtime-registry.ts",
+        reason: expect.stringContaining("InstanceRuntimeHandle"),
+      },
+    ]);
+  });
+
   test("rejects components.json with missing tailwind css or unmapped aliases", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({
