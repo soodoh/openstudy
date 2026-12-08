@@ -66,7 +66,7 @@ import {
 } from "./filtered-deck-service";
 import {
   deleteCollectionMediaAsset,
-  type MediaSigningCredentials,
+  mediaSigning,
   serveSignedMediaAsset,
   signCollectionMediaAssets,
   uploadCollectionMediaAsset,
@@ -228,15 +228,6 @@ const NOT_READY_HEADERS = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
 } as const;
-
-/** Capabilities minted while answering a request belong to the viewer's browser session. */
-function mediaSigning(config: InstanceConfig, viewer: MediaViewer): MediaSigningCredentials {
-  return {
-    origin: config.origin,
-    signingKey: config.secrets.getAppSigningKey(),
-    sessionId: viewer.sessionId,
-  };
-}
 
 export function createInstanceRuntime(
   runtimeOptions?: CreateInstanceRuntimeOptions,
