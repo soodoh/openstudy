@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  DEFAULT_DECK_PRESET_CONFIG,
   OFFLINE_DECK_CHANGE_VERSION,
   OFFLINE_NOTE_CHANGE_VERSION,
   OFFLINE_RATING_VERSION,
@@ -11,14 +12,39 @@ import {
   checkpoint,
   fixtureRevision,
   fixtureSnapshot,
+  noteResolution,
   PENDING_FIXTURES,
   pendingFixtures,
+  receiptFor,
 } from "./pending-fixtures";
-import { type ResolutionView, resolutionOptions, resolvePendingChange } from "./pending-resolution";
+import {
+  type OfflineResolution,
+  type ResolutionView,
+  resolutionOptions,
+  resolvePendingChange,
+} from "./pending-resolution";
 import type { OfflinePendingChange } from "./sync-ledger";
 
 const conflictAt = (revision = fixtureRevision) =>
   ({ kind: "conflict", revision, message: "Changed on the Instance." }) as const;
+
+const tagsChange: OfflinePendingChange = {
+  ...PENDING_FIXTURES[OFFLINE_NOTE_CHANGE_VERSION],
+  id: "tags",
+  edit: {
+    ...PENDING_FIXTURES[OFFLINE_NOTE_CHANGE_VERSION].edit,
+    ...checkpoint("tags"),
+    command: {
+      type: "note.offline_change",
+      payload: {
+        id: "note",
+        resolution: false,
+        dependsOn: [],
+        change: { kind: "tags", add: ["device"], remove: [] },
+      },
+    },
+  },
+};
 
 function inConflict(entry: OfflinePendingChange): OfflinePendingChange {
   return { ...entry, requires: [], problem: conflictAt() };
@@ -187,4 +213,145 @@ describe("dismissing", () => {
       "Discard this change",
     );
   });
+});
+
+const presetCreate = {
+  ...PENDING_FIXTURES[OFFLINE_STUDY_SETTINGS_VERSION],
+  id: "create-preset",
+  edit: {
+    ...PENDING_FIXTURES[OFFLINE_STUDY_SETTINGS_VERSION].edit,
+    ...checkpoint("create-preset"),
+    command: {
+      type: "study_settings.offline_change",
+      payload: {
+        change: {
+          kind: "deck_preset_create",
+          presetId: "exam",
+          after: { name: "Exam", config: DEFAULT_DECK_PRESET_CONFIG },
+        },
+        dependsOn: [],
+      },
+    },
+  },
+} as const satisfies OfflinePendingChange;
+
+describe("offered resolutions can be written", () => {
+  test("a rejected Deck Preset creation offers no Apply mine", () => {
+    const entry = inConflict(presetCreate);
+    const options = resolutionOptions({ ...view(entry), online: true }, entry);
+    expect(options).toMatchObject({ dismiss: "Keep Instance", apply: false, merge: false });
+  });
+
+  test("a conflict whose prerequisite no longer releases dependents offers no Apply mine", () => {
+    const entry = { ...inConflict(PENDING_FIXTURES[OFFLINE_NOTE_CHANGE_VERSION]), requires: ["p"] };
+    const ledger = {
+      pending: [entry],
+      verified: [
+        {
+          id: "p",
+          label: "Prerequisite",
+          receipt: receiptFor(PENDING_FIXTURES[OFFLINE_TRASH_VERSION].edit),
+          releasesDependents: false,
+          previousHistory: true,
+        },
+      ],
+    };
+    const options = resolutionOptions({ ...view(entry, { ledger }), online: true }, entry);
+    expect(options).toMatchObject({ dismiss: "Keep Instance", apply: false, merge: false });
+  });
+
+  const problems = {
+    "a current conflict": conflictAt(),
+    "a conflict ahead of the replica": conflictAt(fixtureRevision + 1),
+    "a held change": { kind: "held", message: "Held." },
+    "no problem": undefined,
+  } as const;
+  const snapshots = {
+    "its target present": fixtureSnapshot,
+    "its target gone": {
+      ...fixtureSnapshot,
+      notes: [],
+      cards: [],
+      decks: fixtureSnapshot.decks.filter(({ id }) => id !== "other"),
+    },
+    "its field no longer editable": {
+      ...fixtureSnapshot,
+      noteTypes: fixtureSnapshot.noteTypes.map((type) => ({
+        ...type,
+        fields: type.fields.map((field) => ({ ...field, kind: "cloze_text" as const })),
+      })),
+    },
+    "a changed Instance value": {
+      ...fixtureSnapshot,
+      notes: fixtureSnapshot.notes.map((note) => ({
+        ...note,
+        fields: { ...note.fields, Back: "Newer answer" },
+      })),
+      decks: fixtureSnapshot.decks.map((deck) => ({ ...deck, name: `${deck.name} 2` })),
+      collection: { ...fixtureSnapshot.collection, timezone: "Europe/Paris" },
+    },
+  } as const;
+  const prerequisites = { none: undefined, releasing: true, "not releasing": false } as const;
+  const kinds = [
+    ...pendingFixtures.map(([version, entry]) => [String(version), entry] as const),
+    ["V2 resolution", noteResolution] as const,
+    ["V2 tags", tagsChange] as const,
+    ["Deck Preset creation", presetCreate] as const,
+  ];
+
+  for (const [kind, fixture] of kinds) {
+    test(`kind ${kind}: a choice is offered exactly when it can be written`, () => {
+      let cases = 0;
+      for (const [problemName, problem] of Object.entries(problems))
+        for (const [snapshotName, snapshot] of Object.entries(snapshots))
+          for (const [prerequisiteName, releases] of Object.entries(prerequisites))
+            for (const writesAllowed of [true, false])
+              for (const needsReseed of [false, true]) {
+                const entry: OfflinePendingChange = {
+                  ...fixture,
+                  problem,
+                  requires: releases === undefined ? [] : ["p"],
+                };
+                const resolution = {
+                  snapshot,
+                  writesAllowed,
+                  ledger: {
+                    pending: [entry],
+                    needsReseed,
+                    verified:
+                      releases === undefined
+                        ? []
+                        : [
+                            {
+                              id: "p",
+                              label: "Prerequisite",
+                              receipt: receiptFor(PENDING_FIXTURES[OFFLINE_TRASH_VERSION].edit),
+                              releasesDependents: releases,
+                            },
+                          ],
+                  },
+                };
+                const options = resolutionOptions({ ...resolution, online: true }, entry);
+                const offered: [OfflineResolution, boolean][] = [
+                  [{ kind: "keep" }, options.dismiss !== null],
+                  [{ kind: "apply" }, options.apply],
+                  [{ kind: "merge", value: options.mergeDraft ?? "Mine" }, options.merge],
+                  [{ kind: "merge", value: "An edited merge" }, options.merge],
+                ];
+                for (const [choice, isOffered] of offered) {
+                  const where = `${problemName}, ${snapshotName}, prerequisite ${prerequisiteName}, writes ${writesAllowed}, reseed ${needsReseed}: ${choice.kind}`;
+                  expect({
+                    where,
+                    written: resolvePendingChange(resolution, entry, choice) !== null,
+                  }).toEqual({
+                    where,
+                    written: isOffered,
+                  });
+                  cases += 1;
+                }
+                expect(options.merge).toBe(options.merge && options.apply);
+              }
+      expect(cases).toBe(4 * 4 * 3 * 2 * 2 * 4);
+    });
+  }
 });

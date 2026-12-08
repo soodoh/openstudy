@@ -2,20 +2,10 @@ import {
   type CollectionSnapshot,
   isSupportedPendingChange,
   isSupportedPendingNoteChange,
-  OFFLINE_DECK_CHANGE_VERSION,
-  OFFLINE_MEDIA_UPLOAD_VERSION,
-  OFFLINE_NOTE_AUTHOR_VERSION,
   OFFLINE_NOTE_CHANGE_VERSION,
-  OFFLINE_NOTE_EDIT_VERSION,
-  OFFLINE_RATING_VERSION,
-  OFFLINE_REVIEW_UNDO_VERSION,
-  OFFLINE_STUDY_SETTINGS_VERSION,
-  OFFLINE_TRASH_VERSION,
   type SupportedPendingChange,
 } from "@openstudy/domain";
-import { resolvedDeckChange } from "./deck-hierarchy";
 import { pendingKind } from "./pending-kinds";
-import { editableNoteField } from "./pending-kinds/note";
 import {
   dependencyReceipts,
   type OfflinePendingChange,
@@ -66,39 +56,6 @@ function canWrite(
   );
 }
 
-/** Whether "Apply mine" can rewrite this rejected change against the current Instance value. */
-function canApplyMine(snapshot: CollectionSnapshot, edit: SupportedPendingChange): boolean {
-  switch (edit.version) {
-    case OFFLINE_DECK_CHANGE_VERSION: {
-      const { id, change } = edit.command.payload;
-      return resolvedDeckChange(snapshot, id, change) !== null;
-    }
-    case OFFLINE_STUDY_SETTINGS_VERSION:
-      return true;
-    case OFFLINE_NOTE_CHANGE_VERSION: {
-      const { id, change } = edit.command.payload;
-      const note = snapshot.notes.find((row) => row.id === id);
-      return Boolean(
-        note &&
-          note.trashedAt === null &&
-          (change.kind !== "field" ||
-            editableNoteField(snapshot, note, change.fieldName) !== undefined),
-      );
-    }
-    case OFFLINE_NOTE_EDIT_VERSION:
-    case OFFLINE_NOTE_AUTHOR_VERSION:
-    case OFFLINE_RATING_VERSION:
-    case OFFLINE_REVIEW_UNDO_VERSION:
-    case OFFLINE_TRASH_VERSION:
-    case OFFLINE_MEDIA_UPLOAD_VERSION:
-      return false;
-    default: {
-      const exhaustive: never = edit;
-      return exhaustive;
-    }
-  }
-}
-
 /** The field a merged edit would change: a V2 field change only. */
 function mergeField(edit: SupportedPendingChange) {
   return isSupportedPendingNoteChange(edit) &&
@@ -108,23 +65,26 @@ function mergeField(edit: SupportedPendingChange) {
     : null;
 }
 
-/** The choices Sync Hub offers for this entry; writes only while online. */
+/**
+ * The choices Sync Hub offers for this entry; writes only while online. A write is offered
+ * exactly when `resolvePendingChange` would save it, so Sync Hub never shows a button that
+ * cannot write.
+ */
 export function resolutionOptions(
   view: ResolutionView & { readonly online: boolean },
   entry: OfflinePendingChange,
 ): ResolutionOptions {
   const { edit } = entry;
-  const supported = isSupportedPendingChange(edit);
-  const apply =
-    view.online && canWrite(view, entry) && supported && canApplyMine(view.snapshot, edit);
   const field = mergeField(edit);
+  const writes = (choice: OfflineResolution) =>
+    view.online && resolvePendingChange(view, entry, choice) !== null;
   return {
     dismiss: canDismiss(view.ledger, entry)
-      ? (supported && pendingKind(edit).dismissLabel) ||
+      ? (isSupportedPendingChange(edit) && pendingKind(edit).dismissLabel) ||
         (entry.problem?.kind === "conflict" ? "Keep Instance" : "Discard this change")
       : null,
-    apply,
-    merge: apply && field !== null,
+    apply: writes({ kind: "apply" }),
+    merge: field !== null && writes({ kind: "merge", value: field.value }),
     mergeDraft: field?.value ?? null,
   };
 }
