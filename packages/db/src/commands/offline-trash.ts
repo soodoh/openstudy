@@ -3,7 +3,7 @@ import {
   type OfflineTrashChange,
   trashChangeTarget,
 } from "@openstudy/domain";
-import { type ReplicaHistoryChange, readReplicaHistory } from "../collection-sync";
+import { type ReplicaHistoryChange, readReplicaHistory } from "../replica-history";
 import { sqliteTrashRows } from "../trash-rows";
 import { deckCommandHandlers } from "./decks";
 import { noteCommandHandlers } from "./notes";

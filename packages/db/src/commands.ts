@@ -8,7 +8,6 @@ import {
 } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
-import { normalizeReplicaChanges, type ReplicaChangeIds } from "./collection-sync";
 import { collectionPresetCommandHandlers } from "./commands/collection-presets";
 import { deckCommandHandlers } from "./commands/decks";
 import { filteredDeckCommandHandlers } from "./commands/filtered-decks";
@@ -29,6 +28,7 @@ import {
 import { studyCommandHandlers } from "./commands/study";
 import { trashCommandHandlers } from "./commands/trash";
 import { readSyncEpoch } from "./replica-epoch";
+import { normalizeReplicaChanges, type ReplicaChangeIds } from "./replica-history";
 import { collections, commandReceipts } from "./schema";
 
 export interface ExecuteCommandOptions {

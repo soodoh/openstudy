@@ -12,8 +12,8 @@ import {
 import { and, eq, inArray } from "drizzle-orm";
 import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
 import { getNoteTypeById } from "../collection-queries";
-import { type ReplicaHistoryChange, readReplicaHistory } from "../collection-sync";
 import { findMissingNoteMediaAssetIds } from "../media-queries";
+import { type ReplicaHistoryChange, readReplicaHistory } from "../replica-history";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, notes } from "../schema";
 import { applyPlannedNoteTypeConversion } from "./note-type-conversion";

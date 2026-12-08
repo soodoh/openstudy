@@ -1,8 +1,8 @@
 import { canonicalizeTagKey, type DomainCommandReceipt } from "@openstudy/domain";
 import { LEECH_TAG, offlineCardPrecondition } from "@openstudy/scheduler";
 import { and, eq, isNull } from "drizzle-orm";
-import { readReplicaHistory } from "../collection-sync";
 import { readSyncEpoch } from "../replica-epoch";
+import { readReplicaHistory } from "../replica-history";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, commandReceipts, noteTags, reviews, tags } from "../schema";
 import { loadCardStudyDetail } from "../study-queries";

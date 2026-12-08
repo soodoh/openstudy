@@ -13,7 +13,7 @@ import {
 } from "@openstudy/domain";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
-import type { ReplicaChanges } from "../collection-sync";
+import type { ReplicaChanges } from "../replica-history";
 import { cards, commandReceipts, decks, tags } from "../schema";
 
 export interface CommandExecutionContext {

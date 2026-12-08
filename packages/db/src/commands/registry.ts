@@ -1,5 +1,5 @@
 import { COMMAND_CATALOG, type CommandCheckpoint, type CommandType } from "@openstudy/domain";
-import type { ReplicaChanges } from "../collection-sync";
+import type { ReplicaChanges } from "../replica-history";
 
 export type CheckpointRules = {
   readonly requireOfflineEpoch: boolean;
