@@ -626,6 +626,37 @@ async function checkCrossWorkspaceRelativeImports(
   }
 }
 
+/**
+ * The bare `text-destructive` Tailwind class, with or without a variant or opacity modifier
+ * (`text-destructive-*` tokens pass). It fails WCAG AA contrast in dark mode (#137, #138).
+ */
+const BARE_TEXT_DESTRUCTIVE = /(?<![\w-])text-destructive(?![\w-])/g;
+
+async function checkTextDestructiveContrast(
+  repoRoot: string,
+  pkgDir: string,
+  pkg: PackageJson,
+  violations: BoundaryViolation[],
+): Promise<void> {
+  const packageName = pkg.name ?? relative(repoRoot, pkgDir);
+  const glob = new Bun.Glob("**/*.{ts,tsx}");
+
+  for await (const match of glob.scan({ cwd: pkgDir })) {
+    if (match.split(/[\\/]/).includes("node_modules")) continue;
+    const fullPath = join(pkgDir, match);
+    const lines = (await Bun.file(fullPath).text()).split(/\r?\n/);
+    for (const [index, line] of lines.entries()) {
+      for (const _ of line.matchAll(BARE_TEXT_DESTRUCTIVE)) {
+        violations.push({
+          packageName,
+          file: relative(repoRoot, fullPath),
+          reason: `Line ${index + 1}: Uses the bare Tailwind class text-destructive, which fails WCAG AA contrast in dark mode (use text-destructive-text instead; #137, #138)`,
+        });
+      }
+    }
+  }
+}
+
 /** Arguments that name the User a route or server function verified from the session. */
 const SESSION_USER_ARGUMENTS = new Set(["gate.session.user.id", "session.user.id"]);
 
@@ -962,6 +993,9 @@ export async function checkWorkspaceBoundaries(repoRoot: string): Promise<Bounda
       const pkgDir = join(fullPkgPath, "..");
       await checkShadcnConfig(repoRoot, pkgDir, pkg, violations);
       await checkCrossWorkspaceRelativeImports(repoRoot, pkgDir, pkg, violations);
+      if (match.startsWith("apps/") || match.startsWith("packages/")) {
+        await checkTextDestructiveContrast(repoRoot, pkgDir, pkg, violations);
+      }
 
       if (pkg.name && PURE_ISOMORPHIC_PACKAGES.has(pkg.name)) {
         await checkPurePackage(repoRoot, pkgDir, pkg, match, violations);

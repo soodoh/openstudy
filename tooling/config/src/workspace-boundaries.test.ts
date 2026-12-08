@@ -609,6 +609,57 @@ describe("checkWorkspaceBoundaries", () => {
     expect(violations[0]?.reason).toContain("1000-line cohesion ceiling");
   });
 
+  test("rejects the bare text-destructive class in apps and packages TypeScript sources", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*", "packages/*", "tooling/*"],
+      }),
+      "packages/ui/package.json": JSON.stringify({
+        name: "@openstudy/ui",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "packages/ui/src/components/field-error.tsx": `export const a = "text-sm text-destructive";\nexport const b = "text-destructive-text text-destructive-foreground bg-destructive";\nexport const c = cn("hover:text-destructive", "text-destructive/80");\n`,
+      "packages/ui/src/styles.css": `.error { @apply text-destructive; }\n`,
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/routes/reset.tsx": `export const ok = <p className="text-destructive-text">x</p>;\n`,
+      "apps/web/scripts/banner.ts": `export const cls = \`text-destructive \${"font-medium"}\`;\n`,
+      "tooling/demo/package.json": JSON.stringify({
+        name: "@openstudy/demo",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "tooling/demo/src/index.ts": `export const cls = "text-destructive";\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
+      {
+        file: "apps/web/scripts/banner.ts",
+        reason: expect.stringMatching(/^Line 1: .*text-destructive-text/),
+      },
+      {
+        file: "packages/ui/src/components/field-error.tsx",
+        reason: expect.stringMatching(/^Line 1: .*text-destructive-text/),
+      },
+      {
+        file: "packages/ui/src/components/field-error.tsx",
+        reason: expect.stringMatching(/^Line 3: .*text-destructive-text/),
+      },
+      {
+        file: "packages/ui/src/components/field-error.tsx",
+        reason: expect.stringMatching(/^Line 3: .*text-destructive-text/),
+      },
+    ]);
+  });
+
   test("enforces all workspace dependency-direction and license invariants on the OpenStudy repo", async () => {
     const repoRoot = resolve(import.meta.dir, "../../..");
     const violations = await checkWorkspaceBoundaries(repoRoot);
