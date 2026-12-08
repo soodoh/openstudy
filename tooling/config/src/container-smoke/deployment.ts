@@ -7,13 +7,16 @@
 // and secret values never appear in a command line.
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 export const REPO_ROOT = resolve(import.meta.dir, "../../../..");
 export const REFERENCE_COMPOSE_FILE = join(REPO_ROOT, "deploy/compose.yaml");
+export const REFERENCE_PROXY_COMPOSE_FILE = join(REPO_ROOT, "deploy/compose.caddy.yaml");
+export const REFERENCE_CADDYFILE = join(REPO_ROOT, "deploy/Caddyfile");
 export const SERVICE = "openstudy";
+export const PROXY_SERVICE = "caddy";
 export const CONTAINER_PORT = 3000;
 export const RUNTIME_UID = 1000;
 export const RUNTIME_GID = 1000;
@@ -22,7 +25,7 @@ export const RUNTIME_GID = 1000;
 export const SECRET_NAMES = ["better_auth_secret", "app_signing_key"] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 
-const SMOKE_ORIGIN = "https://openstudy.smoke.invalid";
+export const SMOKE_ORIGIN = "https://openstudy.smoke.invalid";
 const STAGE_ROOT = process.env.OPENSTUDY_SMOKE_STAGE_ROOT ?? "/tmp/openstudy-smoke";
 
 export interface CommandResult {
@@ -55,13 +58,18 @@ export interface DeploymentOptions {
   readonly override?: (stagePath: string) => string;
   /** Extra Compose interpolation variables (the reference file's `${...}` inputs). */
   readonly env?: Readonly<Record<string, string>>;
+  /**
+   * Adds the reference Caddy proxy (`deploy/compose.caddy.yaml` with `deploy/Caddyfile`), using a
+   * local certificate authority and loopback-only random host ports.
+   */
+  readonly proxy?: boolean;
 }
 
 export function generateSecret(): string {
   return randomBytes(48).toString("base64url");
 }
 
-async function runCommand(
+export async function runCommand(
   cmd: readonly string[],
   options: {
     readonly env?: Record<string, string | undefined>;
@@ -92,11 +100,19 @@ async function mustRun(cmd: readonly string[], options?: Parameters<typeof runCo
   return result;
 }
 
+let smokeImage: Promise<string> | undefined;
+
 /**
  * Returns the image under test: `OPENSTUDY_SMOKE_IMAGE` when set (CI builds it with a layer
- * cache), otherwise a fresh `docker build` of this checkout tagged per worktree.
+ * cache), otherwise a fresh `docker build` of this checkout tagged per worktree. Built once per
+ * test process, however many suites ask for it.
  */
-export async function ensureSmokeImage(): Promise<string> {
+export function ensureSmokeImage(): Promise<string> {
+  smokeImage ??= resolveSmokeImage();
+  return smokeImage;
+}
+
+async function resolveSmokeImage(): Promise<string> {
   const provided = process.env.OPENSTUDY_SMOKE_IMAGE;
   if (provided) {
     await mustRun(["docker", "image", "inspect", "--format", "{{.Id}}", provided]);
@@ -146,6 +162,21 @@ export class Deployment {
     const stagePath = `${STAGE_ROOT}/${project}`;
     const clientDir = await mkdtemp(join(tmpdir(), `${project}-`));
     const composeFiles = [REFERENCE_COMPOSE_FILE];
+    if (options.proxy) {
+      const proxyOverridePath = join(clientDir, "compose.proxy-smoke.yaml");
+      // Random loopback host ports instead of the reference 80/443, so lanes never collide.
+      await writeFile(
+        proxyOverridePath,
+        [
+          "services:",
+          `  ${PROXY_SERVICE}:`,
+          "    ports: !override",
+          '      - "127.0.0.1::80"',
+          '      - "127.0.0.1::443"',
+        ].join("\n"),
+      );
+      composeFiles.push(REFERENCE_PROXY_COMPOSE_FILE, proxyOverridePath);
+    }
     if (options.override) {
       const overridePath = join(clientDir, "compose.override.yaml");
       await writeFile(overridePath, options.override(stagePath));
@@ -175,6 +206,12 @@ export class Deployment {
         OPENSTUDY_ORIGIN: SMOKE_ORIGIN,
         OPENSTUDY_HTTP_PORT: "0",
         OPENSTUDY_SECRETS_DIR: `${stagePath}/secrets`,
+        ...(options.proxy
+          ? {
+              OPENSTUDY_CADDYFILE: `${stagePath}/Caddyfile`,
+              OPENSTUDY_CADDY_GLOBAL_OPTIONS: "local_certs",
+            }
+          : {}),
         ...options.env,
       },
       secretValues: Object.fromEntries(
@@ -189,6 +226,14 @@ export class Deployment {
     }
     for (const [path, dir] of Object.entries(options.directories ?? {})) {
       await deployment.#stage(path, dir);
+    }
+    if (options.proxy) {
+      await deployment.stageFile("Caddyfile", {
+        content: await readFile(REFERENCE_CADDYFILE, "utf8"),
+        uid: 0,
+        gid: 0,
+        mode: "0444",
+      });
     }
     return deployment;
   }
@@ -275,13 +320,25 @@ export class Deployment {
     });
   }
 
-  async baseUrl(): Promise<string> {
-    const result = await this.compose(["port", SERVICE, String(CONTAINER_PORT)]);
+  /** `host:port` on the Docker host where a service's container port is published. */
+  async publishedAddress(service: string, containerPort: number): Promise<string> {
+    const result = await this.compose(["port", service, String(containerPort)]);
     const hostPort = result.stdout.trim().split("\n")[0];
     if (result.exitCode !== 0 || !hostPort) {
       throw new Error(`Could not resolve the published port:\n${result.stderr}`);
     }
-    return `http://${hostPort}`;
+    return hostPort;
+  }
+
+  async baseUrl(): Promise<string> {
+    return `http://${await this.publishedAddress(SERVICE, CONTAINER_PORT)}`;
+  }
+
+  /** Writes a file next to the client-side Compose files (removed by `down()`). */
+  async writeClientFile(name: string, content: string): Promise<string> {
+    const path = join(this.#clientDir, name);
+    await writeFile(path, content);
+    return path;
   }
 
   /** Polls a probe path until it answers 200, failing with the service logs after the deadline. */
@@ -306,16 +363,16 @@ export class Deployment {
     );
   }
 
-  async exec(command: readonly string[]): Promise<string> {
-    const result = await this.compose(["exec", "--no-TTY", SERVICE, ...command]);
+  async exec(command: readonly string[], service: string = SERVICE): Promise<string> {
+    const result = await this.compose(["exec", "--no-TTY", service, ...command]);
     if (result.exitCode !== 0) {
       throw new Error(`exec ${command.join(" ")} failed:\n${result.stderr}`);
     }
     return result.stdout;
   }
 
-  async logs(): Promise<string> {
-    const result = await this.compose(["logs", "--no-color", "--no-log-prefix", SERVICE]);
+  async logs(service: string = SERVICE): Promise<string> {
+    const result = await this.compose(["logs", "--no-color", "--no-log-prefix", service]);
     return `${result.stdout}${result.stderr}`;
   }
 

@@ -24,7 +24,7 @@
     "verify": "bun run lint && bun run typecheck && bun run test && bun run build && bun run test:browser && bun run e2e",
     "verify:linux-interop": "bash tooling/config/scripts/verify-linux-interop.sh",
     "verify:anki-desktop": "bun run --cwd packages/anki-interop verify:desktop",
-    "smoke:container": "bun test --timeout=900000 ./tooling/config/src/container-smoke/container-contract.smoke.ts",
+    "smoke:container": "bun test --timeout=900000 ./tooling/config/src/container-smoke/container-contract.smoke.ts ./tooling/config/src/container-smoke/reverse-proxy.smoke.ts",
     "ci:watch": "bun tooling/config/scripts/ci-watch.ts",
     "version-packages": "bunx --bun changeset version",
     "prepare": "if git rev-parse --git-dir >/dev/null 2>&1; then bunx --bun lefthook install; fi"
