@@ -11,6 +11,7 @@ import {
 import { hashPassword } from "better-auth/crypto";
 import { readInstanceAuthLock, stampInstanceAuthLock } from "./auth-lock";
 import { validateEmail, validatePassword } from "./invitations";
+import { formatRestorePrepReport, prepareRestoredInstance } from "./restore-prep";
 
 export interface AdminCliIo {
   readonly readStdin?: () => Promise<string>;
@@ -204,6 +205,7 @@ function printUsage(stdout: (line: string) => void): void {
       "  recover-admin        --user-id <exact-user-id> [--reset-password] [--password-stdin | --password-file <path>]",
       "  reset-local-password --user-id <exact-user-id> [--password-stdin | --password-file <path>]",
       "  list-users",
+      "  restore-prep         Run on a restored volume before reopening traffic: starts a new sync history and ends all browser sessions",
     ].join("\n"),
   );
 }
@@ -468,6 +470,12 @@ export async function runAdminCli(
             `user_id=${row.id} email=${row.email} role=${row.role} status=${status} email_verified=${Boolean(row.email_verified)}`,
           );
         }
+        return 0;
+      }
+
+      case "restore-prep": {
+        const report = prepareRestoredInstance(connection);
+        for (const line of formatRestorePrepReport(report)) io.stdout(`[openstudy:admin] ${line}`);
         return 0;
       }
 
