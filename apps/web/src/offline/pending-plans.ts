@@ -22,8 +22,8 @@ import {
   prepareOfflineNoteAuthoring,
   prepareOfflineNoteConversion,
 } from "./note-authoring";
-import { applyOfflineTrashChange, trashChangeDependencies } from "./offline-trash";
-import { entriesRead, noteChangeReads, noteEditorRead } from "./pending-dependencies";
+import { applyOfflineTrashChange } from "./offline-trash";
+import { entriesRead, noteChangeReads, noteEditorRead, trashReads } from "./pending-dependencies";
 import { buildDeckChange } from "./pending-kinds/deck-change";
 import { editableNoteField } from "./pending-kinds/note";
 import { buildNoteAuthoring } from "./pending-kinds/note-author";
@@ -142,12 +142,12 @@ export function planTrashChanges(changes: readonly OfflineTrashChange[]): Pendin
         // The local view no longer matches what the User chose, or the change would do nothing.
         if (!impact || !(impact.deckIds.length || impact.noteIds.length || impact.cardIds.length))
           return stale;
-        const requires = trashChangeDependencies(projectableChanges(ledger), impact);
-        const clean = new Set(projectableChanges(ledger, true).map(({ id }) => id));
-        if (requires.some((id) => !clean.has(id))) return stale;
+        // Each change also reads the earlier ones saved with it.
+        const deps = view.dependencies(trashReads(impact), { after: saved });
+        if (deps.status !== "ok") return deps;
         const edit = buildTrashChange(snapshot.cursor, change);
         if (!edit) return unavailable;
-        saved.push({ edit, requires, localTrash: impact });
+        saved.push({ edit, requires: deps.requires, localTrash: impact });
       }
       return planned(saved, undefined);
     },

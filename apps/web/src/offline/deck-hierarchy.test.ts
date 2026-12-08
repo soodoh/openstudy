@@ -15,7 +15,6 @@ import {
   planOfflineDeckChange,
   resolvedDeckChange,
 } from "./deck-hierarchy";
-import { trashChangeDependencies } from "./offline-trash";
 import { projectPendingSnapshot } from "./pending-overlay";
 import type { OfflinePendingChange, OfflineSyncLedger } from "./sync-ledger";
 
@@ -343,22 +342,6 @@ test("Deck hierarchy and Trash changes on the same Decks wait for each other", (
       name: "Inbox",
     }),
   ).toMatchObject({ status: "planned", requires: [] });
-
-  // Trashing Romance reads its creation and the move that placed French inside it.
-  expect(
-    trashChangeDependencies(nested.pending, {
-      deckIds: ["deck-romance", "deck-french"],
-      noteIds: [],
-      cardIds: [],
-    }),
-  ).toEqual(["create-romance", "move-french"]);
-  expect(
-    trashChangeDependencies(nested.pending, {
-      deckIds: ["deck-default"],
-      noteIds: [],
-      cardIds: [],
-    }),
-  ).toEqual([]);
 });
 
 test("a Note placed in a Deck restored from Trash on this device waits for that restore", () => {

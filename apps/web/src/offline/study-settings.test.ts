@@ -10,7 +10,6 @@ import {
   type OfflineStudySettingsChange,
 } from "@openstudy/domain";
 import { planOfflineDeckChange } from "./deck-hierarchy";
-import { trashChangeDependencies } from "./offline-trash";
 import { projectPendingReplica } from "./pending-overlay";
 import {
   type OfflineStudySettingsIntent,
@@ -372,11 +371,6 @@ test("settings and Deck hierarchy changes on the same Decks upload in order", ()
   expect(
     planOfflineDeckChange(local, ledger.pending, { kind: "rename", deckId: "parent", name: "P" }),
   ).toMatchObject({ status: "planned", requires: [] });
-
-  // The Instance checks settings written to a Deck before moving it to Trash.
-  expect(
-    trashChangeDependencies(ledger.pending, { deckIds: ["other"], noteIds: [], cardIds: [] }),
-  ).toEqual([unrelated.entry.id]);
 });
 
 function deckTrash(id: string, kind: "trash_deck" | "restore_deck", deckId: string) {

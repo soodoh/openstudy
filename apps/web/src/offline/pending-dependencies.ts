@@ -1,4 +1,4 @@
-import { canonicalizeTagKey, type OfflineNoteChange } from "@openstudy/domain";
+import { canonicalizeTagKey, type OfflineNoteChange, type TrashFootprint } from "@openstudy/domain";
 import {
   type NoteWrite,
   type PendingFootprint,
@@ -51,6 +51,7 @@ export type Dependencies =
   | { readonly status: "invalid"; readonly message: string };
 
 const WAIT: WhenBlocked = { kind: "wait" };
+const STALE: WhenBlocked = { kind: "stale" };
 const strictness = { wait: 0, invalid: 1, stale: 2 } as const;
 
 function stricter(a: WhenBlocked, b: WhenBlocked): WhenBlocked {
@@ -213,4 +214,24 @@ export function noteEditorRead(
           (mode === "edit" && write.tags),
       ),
   };
+}
+
+/**
+ * A Trash change reads every earlier local change to the rows it affects (`impact`): its Decks,
+ * Notes and Cards. Undo restores a Card's scheduling, which Trash does not read.
+ */
+export function trashReads({ deckIds, noteIds, cardIds }: TrashFootprint): DependencyRead[] {
+  const decks = new Set(deckIds);
+  const notes = new Set(noteIds);
+  const cards = new Set(cardIds);
+  return [
+    {
+      scope: "projected",
+      whenBlocked: STALE,
+      reads: (footprint) =>
+        footprint.notes.some(({ noteId }) => notes.has(noteId)) ||
+        footprint.cards.some(({ cardId, effect }) => effect !== "undone" && cards.has(cardId)) ||
+        footprint.decks.some(({ deckId }) => decks.has(deckId)),
+    },
+  ];
 }
