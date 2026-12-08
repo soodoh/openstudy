@@ -1,3 +1,5 @@
+import { ANKI_OPERATIONS } from "./anki";
+import { BROWSER_OPERATIONS } from "./browser";
 import { COLLECTION_OPERATIONS } from "./collection";
 import { DECK_PRESET_OPERATIONS } from "./deck-presets";
 import { DECK_OPERATIONS } from "./decks";
@@ -5,6 +7,7 @@ import { FILTERED_DECK_OPERATIONS } from "./filtered-decks";
 import { NOTE_OPERATIONS } from "./notes";
 import type { AppApiMethod, AppApiOperation } from "./operation";
 import { runAppApiOperation } from "./pipeline";
+import { TRASH_OPERATIONS } from "./trash";
 
 /**
  * Every app API operation (`/api/**` outside `/api/v1` and `/api/auth`). Each route file under
@@ -12,10 +15,13 @@ import { runAppApiOperation } from "./pipeline";
  */
 export const APP_API_OPERATIONS = [
   ...COLLECTION_OPERATIONS,
+  ...ANKI_OPERATIONS,
+  ...BROWSER_OPERATIONS,
   ...DECK_OPERATIONS,
   ...DECK_PRESET_OPERATIONS,
   ...FILTERED_DECK_OPERATIONS,
   ...NOTE_OPERATIONS,
+  ...TRASH_OPERATIONS,
 ] as const;
 
 export type AppApiPath = (typeof APP_API_OPERATIONS)[number]["path"];
