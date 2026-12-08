@@ -11,14 +11,17 @@ import {
   storeMediaAsset,
   user,
 } from "@openstudy/db";
+import { DEFAULT_DECK_PRESET_CONFIG } from "@openstudy/domain";
 import {
   checkCollectionNoteDuplicate,
   createCollectionDeck,
   createCollectionNote,
   getUserCollectionOverview,
   moveCollectionDeck,
+  patchCollectionDeck,
   renameCollectionDeck,
 } from "./collection-service";
+import { createCollectionDeckPreset } from "./deck-preset-service";
 import { collectionOf } from "./test-helpers";
 
 const tempDirs: string[] = [];
@@ -418,5 +421,174 @@ describe("collection-service", () => {
     if (!ioRes.ok) throw new Error(ioRes.error);
     expect(ioRes.data.sanitizedFields.Header).not.toContain("<script");
     expect(ioRes.data.generatedCards.map((c) => c.generationKey)).toEqual(["grp-1", "grp-2"]);
+  });
+});
+
+describe("patchCollectionDeck", () => {
+  function setupDecks() {
+    const db = setupDb();
+    const seeded = insertUser(db, "u1", "u1@example.com");
+    for (const [id, name, parentDeckId] of [
+      ["deck-a", "A", null],
+      ["deck-b", "B", null],
+      ["deck-a-child", "Child", "deck-a"],
+    ] as const) {
+      const created = createCollectionDeck(collectionOf(db, "u1"), { id, name, parentDeckId });
+      if (!created.ok) throw new Error(created.error);
+    }
+    const preset = createCollectionDeckPreset(collectionOf(db, "u1"), {
+      id: "preset-2",
+      name: "Second",
+      config: DEFAULT_DECK_PRESET_CONFIG,
+    });
+    if (!preset.ok) throw new Error(preset.error);
+    return { db, seeded };
+  }
+
+  function deckRow(db: OpenStudyDatabase, id: string) {
+    return db.sqlite
+      .query<{ name: string; parent_deck_id: string | null; preset_id: string }, [string]>(
+        "SELECT name, parent_deck_id, preset_id FROM decks WHERE id = ?",
+      )
+      .get(id);
+  }
+
+  function receiptTypes(db: OpenStudyDatabase, operationIdPrefix: string) {
+    return db.sqlite
+      .query<{ operation_id: string; command_type: string }, [string]>(
+        "SELECT operation_id, command_type FROM command_receipts WHERE operation_id LIKE ? ORDER BY applied_at, rowid",
+      )
+      .all(`${operationIdPrefix}%`);
+  }
+
+  it("renames, moves, then updates settings, suffixing each step's operation ID", () => {
+    const { db } = setupDecks();
+    const outcome = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-b",
+      name: "Biology",
+      parentDeckId: "deck-a",
+      presetId: "preset-2",
+      operationId: "op-patch",
+    });
+    if (!outcome.ok) throw new Error(outcome.failure.message);
+    expect(outcome.receipt).toMatchObject({
+      operationId: "op-patch:update",
+      commandType: "deck.update",
+    });
+    expect(receiptTypes(db, "op-patch")).toEqual([
+      { operation_id: "op-patch:rename", command_type: "deck.rename" },
+      { operation_id: "op-patch:move", command_type: "deck.move" },
+      { operation_id: "op-patch:update", command_type: "deck.update" },
+    ]);
+    expect(deckRow(db, "deck-b")).toEqual({
+      name: "Biology",
+      parent_deck_id: "deck-a",
+      preset_id: "preset-2",
+    });
+
+    // A full retry replays every step.
+    const retry = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-b",
+      name: "Biology",
+      parentDeckId: "deck-a",
+      presetId: "preset-2",
+      operationId: "op-patch",
+    });
+    expect(retry).toMatchObject({
+      ok: true,
+      receipt: { operationId: "op-patch:update", replayed: true },
+    });
+    expect(receiptTypes(db, "op-patch")).toHaveLength(3);
+  });
+
+  it("uses a single step's operation ID unchanged, and a fresh one per step without it", () => {
+    const { db } = setupDecks();
+    const single = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-b",
+      name: "Botany",
+      operationId: "op-single",
+    });
+    expect(single).toMatchObject({ ok: true, receipt: { operationId: "op-single" } });
+
+    const unnamed = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-b",
+      name: "Zoology",
+      parentDeckId: null,
+    });
+    if (!unnamed.ok) throw new Error(unnamed.failure.message);
+    expect(unnamed.receipt.operationId).not.toContain(":");
+  });
+
+  it("chains a base revision through the steps", () => {
+    const { db } = setupDecks();
+    const revision = collectionOf(db, "u1");
+    const current = db.sqlite
+      .query<{ revision: number }, [string]>("SELECT revision FROM collections WHERE id = ?")
+      .get(revision.collectionId)?.revision;
+    if (current === undefined) throw new Error("no Collection");
+    const outcome = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-b",
+      name: "Biology",
+      parentDeckId: "deck-a",
+      baseRevision: current,
+    });
+    expect(outcome).toMatchObject({
+      ok: true,
+      receipt: { baseRevision: current + 1, resultingRevision: current + 2 },
+    });
+
+    const stale = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-b",
+      name: "Again",
+      baseRevision: current,
+    });
+    expect(stale).toMatchObject({
+      ok: false,
+      step: "rename",
+      failure: { code: "STALE_BASE_REVISION" },
+    });
+  });
+
+  it("names the failing step: a cycle fails at move, an unknown Deck Preset at settings", () => {
+    const { db } = setupDecks();
+    expect(
+      patchCollectionDeck(collectionOf(db, "u1"), {
+        deckId: "deck-a",
+        parentDeckId: "deck-a-child",
+      }),
+    ).toMatchObject({ ok: false, step: "move", failure: { code: "INVARIANT_VIOLATION" } });
+    expect(
+      patchCollectionDeck(collectionOf(db, "u1"), { deckId: "deck-a", presetId: "no-such-preset" }),
+    ).toMatchObject({ ok: false, step: "settings" });
+    expect(
+      patchCollectionDeck(collectionOf(db, "u1"), { deckId: "deck-a", name: "" }),
+    ).toMatchObject({ ok: false, step: "rename", failure: { code: "INVALID_COMMAND" } });
+  });
+
+  it("writes nothing when a later step fails, so the same operation ID can be retried", () => {
+    const { db } = setupDecks();
+    const failed = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-a",
+      name: "Renamed",
+      parentDeckId: "deck-a-child",
+      operationId: "op-cycle",
+    });
+    expect(failed).toMatchObject({ ok: false, step: "move" });
+    expect(deckRow(db, "deck-a")).toMatchObject({ name: "A", parent_deck_id: null });
+    expect(receiptTypes(db, "op-cycle")).toEqual([]);
+
+    const retried = patchCollectionDeck(collectionOf(db, "u1"), {
+      deckId: "deck-a",
+      name: "Renamed",
+      parentDeckId: "deck-b",
+      operationId: "op-cycle",
+    });
+    expect(retried).toMatchObject({ ok: true, receipt: { operationId: "op-cycle:move" } });
+    expect(deckRow(db, "deck-a")).toMatchObject({ name: "Renamed", parent_deck_id: "deck-b" });
+  });
+
+  it("refuses an empty patch", () => {
+    const { db } = setupDecks();
+    expect(() => patchCollectionDeck(collectionOf(db, "u1"), { deckId: "deck-a" })).toThrow();
   });
 });

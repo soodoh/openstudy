@@ -10,6 +10,9 @@ import {
 } from "@openstudy/db";
 import {
   type Collection,
+  type DomainCommand,
+  type DomainCommandReceipt,
+  type DomainCommandResult,
   normalizeTagList,
   parseImageOcclusionPayload,
   resolveSortField,
@@ -28,6 +31,7 @@ import type {
   MoveDeckRequest,
   NoteDetailData,
   NoteDuplicateCheckResult,
+  PatchDeckRequest,
   RenameDeckRequest,
   UnburyDeckRequest,
   UpdateCollectionPreferencesRequest,
@@ -137,6 +141,86 @@ export function moveCollectionDeck(
     data: { deckId: input.deckId },
     receipt: result.receipt,
   };
+}
+
+export type DeckPatchStep = "rename" | "move" | "settings";
+
+/**
+ * A Deck patch's result: the last step's receipt, or the step that failed and its domain failure.
+ * It carries no HTTP status: the app and `/api/v1` map a failed step differently.
+ */
+export type DeckPatchOutcome =
+  | { readonly ok: true; readonly receipt: DomainCommandReceipt }
+  | {
+      readonly ok: false;
+      readonly step: DeckPatchStep;
+      readonly failure: Extract<DomainCommandResult, { ok: false }>;
+    };
+
+const DECK_PATCH_OPERATION_SUFFIX: Readonly<Record<DeckPatchStep, string>> = {
+  rename: "rename",
+  move: "move",
+  settings: "update",
+};
+
+/**
+ * Renames, moves, then updates a Deck's settings (only the members present), all or nothing.
+ * With more than one step and an `operationId`, the steps use `<operationId>:rename`, `:move`,
+ * and `:update`, so a retry replays every step; a single step uses `operationId` as is. A
+ * non-null `baseRevision` checks the first step, and each later step checks the revision the
+ * previous one produced. An empty patch is the caller's error and throws.
+ */
+export function patchCollectionDeck(
+  ctx: CollectionContext,
+  input: PatchDeckRequest,
+): DeckPatchOutcome {
+  const id = input.deckId;
+  const steps: { readonly step: DeckPatchStep; readonly command: DomainCommand }[] = [];
+  if (input.name !== undefined) {
+    steps.push({
+      step: "rename",
+      command: { type: "deck.rename", payload: { id, name: input.name } },
+    });
+  }
+  if (input.parentDeckId !== undefined) {
+    steps.push({
+      step: "move",
+      command: { type: "deck.move", payload: { id, parentDeckId: input.parentDeckId } },
+    });
+  }
+  if (input.presetId !== undefined || input.overrides !== undefined) {
+    steps.push({
+      step: "settings",
+      command: {
+        type: "deck.update",
+        payload: {
+          id,
+          ...(input.presetId !== undefined ? { presetId: input.presetId } : {}),
+          ...(input.overrides !== undefined ? { overrides: input.overrides } : {}),
+        },
+      },
+    });
+  }
+  if (steps.length === 0) throw new Error("A Deck patch needs at least one member.");
+
+  return ctx.atomically((): DeckPatchOutcome => {
+    let baseRevision = input.baseRevision;
+    let receipt: DomainCommandReceipt | undefined;
+    for (const { step, command } of steps) {
+      const operationId =
+        steps.length > 1 && input.operationId
+          ? `${input.operationId}:${DECK_PATCH_OPERATION_SUFFIX[step]}`
+          : input.operationId;
+      const result = ctx.run(command, { operationId, baseRevision });
+      if (!result.ok) return { ok: false, step, failure: result };
+      receipt = result.receipt;
+      if (baseRevision !== undefined && baseRevision !== null) {
+        baseRevision = result.receipt.resultingRevision;
+      }
+    }
+    if (!receipt) throw new Error("A Deck patch ran no step.");
+    return { ok: true, receipt };
+  });
 }
 
 export function unburyCollectionDeck(

@@ -27,6 +27,7 @@ import {
   getUserCollectionOverview,
   getUserNoteDetail,
   moveCollectionDeck,
+  patchCollectionDeck,
   renameCollectionDeck,
   unburyCollectionDeck,
   updateCollectionNote,
@@ -72,6 +73,7 @@ import {
   listPersonalAccessTokens,
   revokePersonalAccessToken,
 } from "./personal-access-tokens";
+import { mapCommandFailure } from "./route-helpers";
 import type {
   AccountHandle,
   AdminHandle,
@@ -269,6 +271,12 @@ export const COLLECTION_CAPABILITIES: CapabilityTable<CollectionHandle> = {
   createDeck: collectionMutation((collection, _ctx, input) =>
     createCollectionDeck(collection, input),
   ),
+  patchDeck: collectionMutation((collection, _ctx, input) => {
+    const outcome = patchCollectionDeck(collection, input);
+    return outcome.ok
+      ? { ok: true, status: 200, data: { deckId: input.deckId }, receipt: outcome.receipt }
+      : mapCommandFailure(outcome.failure);
+  }),
   renameDeck: collectionMutation((collection, _ctx, input) =>
     renameCollectionDeck(collection, input),
   ),

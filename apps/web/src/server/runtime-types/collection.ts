@@ -198,6 +198,18 @@ export interface MoveDeckRequest {
   readonly baseRevision?: number | null;
 }
 
+/** Changes any of a Deck's name, parent, Deck Preset, and overrides, all or nothing. */
+export interface PatchDeckRequest {
+  readonly deckId: string;
+  readonly name?: string;
+  /** Present (a string or null) moves the Deck; absent keeps its parent. */
+  readonly parentDeckId?: string | null;
+  readonly presetId?: string;
+  readonly overrides?: DeckOverrides;
+  readonly operationId?: string;
+  readonly baseRevision?: number | null;
+}
+
 export interface UpdateDeckSettingsRequest {
   readonly deckId: string;
   readonly presetId?: string;

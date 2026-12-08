@@ -60,6 +60,12 @@ const COLLECTION_PROBES: Record<keyof CollectionHandle, readonly CollectionProbe
     (alice, t) => alice.collection.createDeck({ name: "x", parentDeckId: t.deckId }),
     (alice, t) => alice.collection.createDeck({ name: "x", presetId: t.presetId }),
   ],
+  patchDeck: [
+    (alice, t) => alice.collection.patchDeck({ deckId: t.deckId, name: "x" }),
+    (alice, t) => alice.collection.patchDeck({ deckId: t.childDeckId, parentDeckId: null }),
+    (alice, t) => alice.collection.patchDeck({ deckId: alice.ids.deckId, parentDeckId: t.deckId }),
+    (alice, t) => alice.collection.patchDeck({ deckId: alice.ids.deckId, presetId: t.presetId }),
+  ],
   renameDeck: [(alice, t) => alice.collection.renameDeck({ deckId: t.deckId, name: "x" })],
   moveDeck: [
     (alice, t) => alice.collection.moveDeck({ deckId: t.childDeckId, parentDeckId: null }),

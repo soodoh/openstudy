@@ -12,6 +12,11 @@ const REQUEST_FAILURE_CODES: ReadonlySet<DomainCommandErrorCode> = new Set([
 
 export type PublicApiCommandFailure = Extract<DomainCommandResult, { ok: false }>;
 
+/** Whether the request content caused this domain failure (see `REQUEST_FAILURE_CODES`). */
+export function isRequestFailure(failure: PublicApiCommandFailure): boolean {
+  return REQUEST_FAILURE_CODES.has(failure.code);
+}
+
 /**
  * Runs one domain command for the PAT's User in their Collection, at the request time.
  * Inside `runConditionalWrite` it nests as a savepoint. Returns the domain failure when
@@ -26,7 +31,7 @@ export function executePublicApiCommand(
 ): { readonly ok: true } | PublicApiCommandFailure {
   const result = context.run(command, { operationId });
   if (result.ok) return { ok: true };
-  if (REQUEST_FAILURE_CODES.has(result.code)) return result;
+  if (isRequestFailure(result)) return result;
   throw new Error(`Domain command ${command.type} failed with ${result.code}.`);
 }
 
