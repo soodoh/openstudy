@@ -96,7 +96,7 @@ async function setup() {
   return { db, snapshot, card, noteId, deckId: defaultDeckId, online };
 }
 
-/** The same rating `saveOfflineRating` queues: its upload plus the device's scheduling result. */
+/** The same rating `planRating` queues: its upload plus the device's scheduling result. */
 function queueRating(
   snapshot: CollectionSnapshot,
   cardId: string,
