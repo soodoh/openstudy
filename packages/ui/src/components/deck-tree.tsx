@@ -577,7 +577,7 @@ export function DeckTree({
       {errorMessage ? (
         <div
           role="alert"
-          className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+          className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive-text"
         >
           {errorMessage}
         </div>
@@ -691,12 +691,15 @@ export function DeckTree({
                     <span className="inline-block h-11 w-11 shrink-0" aria-hidden="true" />
                   )}
 
+                  {/* The accessible name comes from the visible content (Deck name, Default badge,
+                      Exam Deadline countdown) plus a screen-reader-only verb, so it always contains
+                      the visible label (WCAG 2.5.3 Label in Name). */}
                   <button
                     type="button"
-                    aria-label={`Study ${deck.name}`}
                     onClick={() => onSelectDeck?.(deck.id)}
                     className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left font-medium text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
+                    <span className="sr-only">Study </span>
                     <span className="truncate">{deck.name}</span>
                     {deck.isDefault ? (
                       <span className="hidden rounded bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-secondary-foreground sm:inline">
@@ -749,7 +752,9 @@ export function DeckTree({
                     title="Learning cards"
                     className={cn(
                       "w-11 font-semibold",
-                      deck.counts.learnCount > 0 ? "text-destructive" : "text-muted-foreground/60",
+                      deck.counts.learnCount > 0
+                        ? "text-destructive-text"
+                        : "text-muted-foreground/60",
                     )}
                   >
                     {deck.counts.learnCount}
@@ -896,7 +901,7 @@ export function DeckTree({
                             type="button"
                             role="menuitem"
                             onClick={() => openTrashDialog(deck)}
-                            className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm text-destructive-text hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <TrashIcon className="h-3.5 w-3.5" />
                             <span>Delete to Trash</span>
@@ -1080,7 +1085,7 @@ export function DeckTree({
               {modalError ? (
                 <div
                   role="alert"
-                  className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                  className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
                 >
                   {modalError}
                 </div>
