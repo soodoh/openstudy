@@ -31,7 +31,7 @@ export const Route = createFileRoute("/api/collection/decks/$deckId/apply-preset
           return jsonNoStore({ error: "presetId is required." }, 400);
         }
 
-        const result = gate.runtime.applyPresetToSubdecks(gate.session.user.id, {
+        const result = gate.collection.applyPresetToSubdecks({
           deckId,
           presetId: body.presetId,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
@@ -42,7 +42,7 @@ export const Route = createFileRoute("/api/collection/decks/$deckId/apply-preset
           return commandErrorResponse(result);
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             deckId,

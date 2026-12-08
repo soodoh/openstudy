@@ -15,7 +15,7 @@ export const Route = createFileRoute("/api/study/cards/$cardId/info")({
           return jsonNoStore({ error: "cardId is required." }, 400);
         }
 
-        const result = gate.runtime.getStudyCardInfo(gate.session.user.id, cardId);
+        const result = gate.collection.getStudyCardInfo(cardId);
         if (!result.ok) {
           return jsonNoStore({ error: result.error }, result.status);
         }

@@ -11,12 +11,8 @@ async function updateSession(request: Request, confirm: boolean): Promise<Respon
   if (!sessionId || !SESSION_ID.test(sessionId))
     return jsonNoStore({ error: "An Import session ID is required." }, 400);
   const result = confirm
-    ? gate.runtime.confirmAnkiImport(
-        gate.session.user.id,
-        sessionId,
-        params.get("confirmReplacement") === "true",
-      )
-    : gate.runtime.cancelAnkiImport(gate.session.user.id, sessionId);
+    ? gate.collection.confirmAnkiImport(sessionId, params.get("confirmReplacement") === "true")
+    : gate.collection.cancelAnkiImport(sessionId);
   return result.ok
     ? jsonNoStore(result.data, 200)
     : jsonNoStore({ error: result.error }, result.status);
@@ -53,7 +49,7 @@ export const Route = createFileRoute("/api/collection/anki-import")({
         if (!request.body || !filename || filename.length > 512) {
           return jsonNoStore({ error: "An Anki archive upload is required." }, 400);
         }
-        const result = await gate.runtime.stageAnkiImport(gate.session.user.id, {
+        const result = await gate.collection.stageAnkiImport({
           filename,
           mode,
           overwriteScheduling: overwriteScheduling === "true",

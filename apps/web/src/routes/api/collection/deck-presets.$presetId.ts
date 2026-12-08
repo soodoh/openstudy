@@ -45,7 +45,7 @@ export const Route = createFileRoute("/api/collection/deck-presets/$presetId")({
           return jsonNoStore({ error: "config must be an object." }, 400);
         }
 
-        const result = gate.runtime.updateDeckPreset(gate.session.user.id, {
+        const result = gate.collection.updateDeckPreset({
           presetId,
           ...(hasName ? { name: body.name as string } : {}),
           ...(hasConfig ? { config: body.config as DeckPresetConfig } : {}),
@@ -57,7 +57,7 @@ export const Route = createFileRoute("/api/collection/deck-presets/$presetId")({
           return commandErrorResponse(result);
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             presetId: result.data.presetId,
@@ -88,7 +88,7 @@ export const Route = createFileRoute("/api/collection/deck-presets/$presetId")({
           }
         }
 
-        const result = gate.runtime.deleteDeckPreset(gate.session.user.id, {
+        const result = gate.collection.deleteDeckPreset({
           presetId,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
           baseRevision: parseOptionalBaseRevision(body.baseRevision),
@@ -98,7 +98,7 @@ export const Route = createFileRoute("/api/collection/deck-presets/$presetId")({
           return commandErrorResponse(result);
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             presetId: result.data.presetId,

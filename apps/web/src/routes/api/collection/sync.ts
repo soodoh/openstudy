@@ -16,8 +16,7 @@ export const Route = createFileRoute("/api/collection/sync")({
         const params = new URL(request.url).searchParams;
         const revision = params.get("revision");
         const version = params.get("version");
-        const result = gate.runtime.getCollectionChanges(
-          gate.session.user.id,
+        const result = gate.collection.getCollectionChanges(
           {
             collectionId: params.get("collectionId") ?? "",
             revision: revision && /^\d+$/.test(revision) ? Number(revision) : Number.NaN,
@@ -40,7 +39,7 @@ export const Route = createFileRoute("/api/collection/sync")({
         } catch {
           return jsonNoStore({ error: "Invalid JSON payload." }, 400);
         }
-        const result = gate.runtime.applyOfflineChange(gate.session.user.id, body);
+        const result = gate.collection.applyOfflineChange(body);
         return result.ok
           ? jsonNoStore({ receipt: result.receipt }, 200)
           : commandErrorResponse(result);

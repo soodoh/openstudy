@@ -284,12 +284,12 @@ export const Route = createFileRoute("/api/collection/browser/bulk")({
             return jsonNoStore({ error: `Unsupported Browser bulk action "${action}".` }, 400);
         }
 
-        const result = gate.runtime.executeBrowserBulkAction(gate.session.user.id, parsedRequest);
+        const result = gate.collection.executeBrowserBulkAction(parsedRequest);
         if (!result.ok) {
           return commandErrorResponse(result);
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             result: result.data,

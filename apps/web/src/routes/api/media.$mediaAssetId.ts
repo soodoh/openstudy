@@ -47,7 +47,7 @@ export const Route = createFileRoute("/api/media/$mediaAssetId")({
         const baseRevision =
           baseRevisionRaw && /^\d+$/.test(baseRevisionRaw) ? Number(baseRevisionRaw) : undefined;
 
-        const result = gate.runtime.deleteMediaAsset(gate.session.user.id, {
+        const result = gate.collection.deleteMediaAsset({
           mediaAssetId,
           operationId,
           baseRevision,

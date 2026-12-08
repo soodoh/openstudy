@@ -9,7 +9,7 @@ export const Route = createFileRoute("/api/admin/users")({
         if (!gate.ok) {
           return gate.response;
         }
-        const result = await gate.runtime.listUsers(gate.session.user.id);
+        const result = await gate.admin.listUsers();
         if (!result.ok) {
           return jsonNoStore({ error: result.error }, result.status);
         }

@@ -6,7 +6,6 @@ import {
   requireAuthenticatedApiRequest,
 } from "../../../server/route-helpers";
 import type { StudyUndoEntry } from "../../../server/runtime-registry";
-import { mediaViewerOf } from "../../../server/runtime-registry";
 
 function isStudyUndoEntry(value: unknown): value is StudyUndoEntry {
   if (!value || typeof value !== "object") {
@@ -73,7 +72,7 @@ export const Route = createFileRoute("/api/study/undo")({
           return jsonNoStore({ error: "Valid undo entry is required." }, 400);
         }
 
-        const result = await gate.runtime.undoStudyAction(mediaViewerOf(gate.session), {
+        const result = await gate.collection.undoStudyAction({
           deckId,
           filteredDeckId,
           entry: body.entry,

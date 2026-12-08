@@ -10,10 +10,7 @@ export const Route = createFileRoute("/api/admin/invitations/$invitationId/revok
           return gate.response;
         }
 
-        const result = await gate.runtime.revokeInvitation(
-          gate.session.user.id,
-          params.invitationId,
-        );
+        const result = await gate.admin.revokeInvitation(params.invitationId);
         if (!result.ok) {
           return jsonNoStore({ error: result.error }, result.status);
         }

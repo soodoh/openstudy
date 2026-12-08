@@ -21,7 +21,7 @@ export const Route = createFileRoute("/api/collection/snapshot")({
         const gate = await requireAuthenticatedApiRequest(request, { verifyOrigin: true });
         if (!gate.ok) return gate.response;
         return snapshotResponse(
-          gate.runtime.getCollectionSnapshot(gate.session.user.id),
+          gate.collection.getCollectionSnapshot(),
           gate.runtime.allowsOfflineNoteEdits(),
         );
       },
@@ -37,7 +37,7 @@ export const Route = createFileRoute("/api/collection/snapshot")({
           return jsonNoStore({ error: "Invalid JSON payload." }, 400);
         }
         return snapshotResponse(
-          gate.runtime.reseedCollection(gate.session.user.id, input),
+          gate.collection.reseedCollection(input),
           gate.runtime.allowsOfflineNoteEdits(),
         );
       },

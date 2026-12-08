@@ -25,7 +25,7 @@ export const Route = createFileRoute("/api/collection/filtered-decks/preview")({
           return jsonNoStore({ error: "1 or 2 search filters are required." }, 400);
         }
 
-        const result = gate.runtime.previewFilteredDeck(gate.session.user.id, {
+        const result = gate.collection.previewFilteredDeck({
           filters: body.filters as FilteredDeckFilter[],
           excludeFilteredDeckId:
             typeof body.excludeFilteredDeckId === "string" &&

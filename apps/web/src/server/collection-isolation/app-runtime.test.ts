@@ -444,7 +444,7 @@ const COLLECTION_PROBES: Record<keyof CollectionHandle, readonly CollectionProbe
  * The bound User's own account. Each method acts only on the bound User's tokens and grant, so
  * none can name another User's data.
  */
-const _ACCOUNT_METHODS: Record<keyof AccountHandle, string> = {
+const ACCOUNT_METHODS: Record<keyof AccountHandle, string> = {
   createPersonalAccessToken: "creates the caller's own PAT",
   listPersonalAccessTokens: "lists the caller's own PATs",
   revokePersonalAccessToken: "covered by personal-access-tokens.test.ts",
@@ -452,7 +452,7 @@ const _ACCOUNT_METHODS: Record<keyof AccountHandle, string> = {
 };
 
 /** Instance administration names other Users by design; the services require an active admin. */
-const _ADMIN_METHODS: Record<keyof AdminHandle, string> = {
+const ADMIN_METHODS: Record<keyof AdminHandle, string> = {
   createInvitation: "Instance administration; no Collection data",
   listInvitations: "Instance administration; no Collection data",
   revokeInvitation: "Instance administration; no Collection data",
@@ -462,13 +462,7 @@ const _ADMIN_METHODS: Record<keyof AdminHandle, string> = {
 };
 
 /** Instance-wide methods take no User, so none acts on a Collection as anyone. */
-const _INSTANCE_WIDE_METHODS: Record<
-  Exclude<
-    keyof InstanceRuntimeHandle,
-    keyof CollectionHandle | keyof AccountHandle | keyof AdminHandle
-  >,
-  string
-> = {
+const INSTANCE_WIDE_METHODS: Record<keyof InstanceRuntimeHandle, string> = {
   checkReadiness: "Instance health; no Collection data",
   admit: "binds handles to the session User; see session-user-handle.test.ts",
   isAdmittingTraffic: "Instance readiness; no Collection data",
@@ -477,6 +471,7 @@ const _INSTANCE_WIDE_METHODS: Record<
   handleAuthRequest: "Better Auth routes; no Collection data",
   handlePublicApiRequest: "covered by public-api.test.ts",
   getActiveSession: "resolves the caller's own session",
+  getOfflineGrantCookieUpdate: "refreshes or locks the request's own offline grant; issues none",
   previewInvitation: "Instance administration; no Collection data",
   redeemInvitation: "Instance administration; no Collection data",
   allowsOfflineNoteEdits: "Instance setting; no Collection data",
@@ -491,7 +486,23 @@ function aliceScheduling(alice: BoundLearner) {
   return { ...card.scheduling, suspended: true };
 }
 
+/** Members of `InstanceRuntime` that are not on the route-reachable handle. */
+const IN_PROCESS_ONLY = ["actAs", "bootstrap", "runScheduledCleanupTick", "close"];
+
 describe("app server functions and session routes", () => {
+  test("classifies every member of the runtime handle and of each session-bound handle", async () => {
+    const world = await worlds.start();
+    const sorted = (keys: Iterable<string>) => [...keys].sort();
+    const runtime = Object.keys(world.harness.runtime).filter(
+      (member) => !IN_PROCESS_ONLY.includes(member),
+    );
+    expect(sorted(runtime)).toEqual(sorted(Object.keys(INSTANCE_WIDE_METHODS)));
+    const { handle } = world.alice;
+    expect(sorted(Object.keys(handle.collection))).toEqual(sorted(Object.keys(COLLECTION_PROBES)));
+    expect(sorted(Object.keys(handle.account))).toEqual(sorted(Object.keys(ACCOUNT_METHODS)));
+    expect(sorted(Object.keys(handle.admin))).toEqual(sorted(Object.keys(ADMIN_METHODS)));
+  });
+
   test("every runtime call naming another User's item answers as if it were missing and changes nothing", async () => {
     const world = await worlds.start();
     const probes = Object.entries(COLLECTION_PROBES).flatMap(([method, entry]) =>

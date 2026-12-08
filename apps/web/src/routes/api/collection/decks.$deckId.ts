@@ -57,7 +57,7 @@ export const Route = createFileRoute("/api/collection/decks/$deckId")({
           if (typeof body.name !== "string") {
             return jsonNoStore({ error: "name must be a string." }, 400);
           }
-          const renameRes = gate.runtime.renameDeck(gate.session.user.id, {
+          const renameRes = gate.collection.renameDeck({
             deckId,
             name: body.name,
             operationId: stepCount > 1 && operationId ? `${operationId}:rename` : operationId,
@@ -76,7 +76,7 @@ export const Route = createFileRoute("/api/collection/decks/$deckId")({
           if (body.parentDeckId !== null && typeof body.parentDeckId !== "string") {
             return jsonNoStore({ error: "parentDeckId must be a string or null." }, 400);
           }
-          const moveRes = gate.runtime.moveDeck(gate.session.user.id, {
+          const moveRes = gate.collection.moveDeck({
             deckId,
             parentDeckId: body.parentDeckId,
             operationId: stepCount > 1 && operationId ? `${operationId}:move` : operationId,
@@ -98,7 +98,7 @@ export const Route = createFileRoute("/api/collection/decks/$deckId")({
           if (hasOverrides && (!body.overrides || typeof body.overrides !== "object")) {
             return jsonNoStore({ error: "overrides must be an object." }, 400);
           }
-          const updateRes = gate.runtime.updateDeckSettings(gate.session.user.id, {
+          const updateRes = gate.collection.updateDeckSettings({
             deckId,
             ...(hasPreset ? { presetId: body.presetId as string } : {}),
             ...(hasOverrides ? { overrides: body.overrides as DeckOverrides } : {}),
@@ -111,7 +111,7 @@ export const Route = createFileRoute("/api/collection/decks/$deckId")({
           lastReceipt = updateRes.receipt;
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             deckId,
@@ -142,7 +142,7 @@ export const Route = createFileRoute("/api/collection/decks/$deckId")({
           }
         }
 
-        const result = gate.runtime.trashDeck(gate.session.user.id, {
+        const result = gate.collection.trashDeck({
           deckId,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
           baseRevision: parseOptionalBaseRevision(body.baseRevision),
@@ -152,7 +152,7 @@ export const Route = createFileRoute("/api/collection/decks/$deckId")({
           return commandErrorResponse(result);
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             deckId,

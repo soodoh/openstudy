@@ -17,14 +17,13 @@ import {
   getUserCollectionOverview,
 } from "./collection-service";
 import { loadInstanceConfig } from "./config";
-import { mediaSigning, uploadCollectionMediaAsset } from "./media-service";
+import { type MediaViewer, mediaSigning, uploadCollectionMediaAsset } from "./media-service";
 import {
   createCollectionNoteType,
   deleteCollectionNoteType,
   getUserNoteTypesOverview,
   updateCollectionNoteType,
 } from "./note-type-service";
-import type { MediaViewer } from "./runtime-registry";
 import { getStudySession } from "./study-service";
 import { createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 import { trashCollectionNote } from "./trash-service";

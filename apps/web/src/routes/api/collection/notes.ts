@@ -53,7 +53,7 @@ export const Route = createFileRoute("/api/collection/notes")({
         if (parsedTags instanceof Response) return parsedTags;
         const tags = parsedTags ?? [];
 
-        const result = await gate.runtime.createStandardNote(gate.session.user.id, {
+        const result = await gate.collection.createStandardNote({
           id: typeof body.id === "string" ? body.id : undefined,
           noteTypeId: body.noteTypeId,
           deckId: body.deckId,
@@ -67,7 +67,7 @@ export const Route = createFileRoute("/api/collection/notes")({
           return commandErrorResponse(result);
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             note: result.data,

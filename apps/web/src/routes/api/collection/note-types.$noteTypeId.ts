@@ -6,7 +6,6 @@ import {
   parseOptionalBaseRevision,
   requireAuthenticatedApiRequest,
 } from "../../../server/route-helpers";
-import { mediaViewerOf } from "../../../server/runtime-registry";
 
 export const Route = createFileRoute("/api/collection/note-types/$noteTypeId")({
   server: {
@@ -44,7 +43,7 @@ export const Route = createFileRoute("/api/collection/note-types/$noteTypeId")({
           return jsonNoStore({ error: "cardTemplates must be an array." }, 400);
         }
 
-        const result = gate.runtime.updateNoteType(gate.session.user.id, {
+        const result = gate.collection.updateNoteType({
           noteTypeId,
           name: typeof body.name === "string" ? body.name : undefined,
           css: typeof body.css === "string" ? body.css : undefined,
@@ -59,8 +58,8 @@ export const Route = createFileRoute("/api/collection/note-types/$noteTypeId")({
           return commandErrorResponse(result);
         }
 
-        const noteTypesOverviewRes = gate.runtime.getNoteTypesOverview(mediaViewerOf(gate.session));
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const noteTypesOverviewRes = gate.collection.getNoteTypesOverview();
+        const overviewRes = gate.collection.getCollectionOverview();
 
         return jsonNoStore(
           {
@@ -93,7 +92,7 @@ export const Route = createFileRoute("/api/collection/note-types/$noteTypeId")({
           }
         }
 
-        const result = gate.runtime.deleteNoteType(gate.session.user.id, {
+        const result = gate.collection.deleteNoteType({
           noteTypeId,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
           baseRevision: parseOptionalBaseRevision(body.baseRevision),
@@ -103,8 +102,8 @@ export const Route = createFileRoute("/api/collection/note-types/$noteTypeId")({
           return commandErrorResponse(result);
         }
 
-        const noteTypesOverviewRes = gate.runtime.getNoteTypesOverview(mediaViewerOf(gate.session));
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const noteTypesOverviewRes = gate.collection.getNoteTypesOverview();
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             noteTypeId,

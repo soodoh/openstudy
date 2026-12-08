@@ -22,7 +22,7 @@ export const Route = createFileRoute("/api/collection/commands")({
           return jsonNoStore({ error: "Invalid JSON payload." }, 400);
         }
 
-        const result = gate.runtime.executeCollectionCommand(gate.session.user.id, envelope);
+        const result = gate.collection.executeCollectionCommand(envelope);
         if (!result.ok) {
           return commandErrorResponse(result);
         }

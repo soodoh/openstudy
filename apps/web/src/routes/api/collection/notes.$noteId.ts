@@ -21,7 +21,7 @@ export const Route = createFileRoute("/api/collection/notes/$noteId")({
           return jsonNoStore({ error: "noteId is required." }, 400);
         }
 
-        const result = gate.runtime.getNoteDetail(gate.session.user.id, noteId);
+        const result = gate.collection.getNoteDetail(noteId);
         if (!result.ok) {
           return jsonNoStore({ error: result.error }, result.status);
         }
@@ -71,7 +71,7 @@ export const Route = createFileRoute("/api/collection/notes/$noteId")({
         const tags = parseStringArray(body.tags, "tags");
         if (tags instanceof Response) return tags;
 
-        const result = gate.runtime.updateNote(gate.session.user.id, {
+        const result = gate.collection.updateNote({
           noteId,
           fields,
           tags,
@@ -85,9 +85,9 @@ export const Route = createFileRoute("/api/collection/notes/$noteId")({
           return commandErrorResponse(result);
         }
 
-        const detailRes = gate.runtime.getNoteDetail(gate.session.user.id, noteId);
-        const trashRes = gate.runtime.getCollectionTrash(gate.session.user.id);
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const detailRes = gate.collection.getNoteDetail(noteId);
+        const trashRes = gate.collection.getCollectionTrash();
+        const overviewRes = gate.collection.getCollectionOverview();
 
         return jsonNoStore(
           {
@@ -121,7 +121,7 @@ export const Route = createFileRoute("/api/collection/notes/$noteId")({
           }
         }
 
-        const result = gate.runtime.trashNote(gate.session.user.id, {
+        const result = gate.collection.trashNote({
           noteId,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
           baseRevision: parseOptionalBaseRevision(body.baseRevision),
@@ -131,7 +131,7 @@ export const Route = createFileRoute("/api/collection/notes/$noteId")({
           return commandErrorResponse(result);
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             noteId,

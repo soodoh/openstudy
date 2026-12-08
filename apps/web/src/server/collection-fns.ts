@@ -5,7 +5,6 @@ import {
   type CollectionBrowserData,
   type CollectionOverviewData,
   getGlobalInstanceRuntime,
-  mediaViewerOf,
   type NoteTypesOverviewData,
   type QueryCollectionBrowserRequest,
   type StudyLastActiveTarget,
@@ -19,13 +18,12 @@ export type CollectionOverviewPageData =
 
 export const getCollectionOverviewFn = createServerFn({ method: "GET" }).handler(
   async (): Promise<CollectionOverviewPageData> => {
-    const runtime = getGlobalInstanceRuntime();
     const headers = getRequestHeaders();
-    const session = await runtime.getActiveSession(headers);
-    if (!session) {
+    const admission = await getGlobalInstanceRuntime().admit(headers);
+    if (admission.status !== "admitted") {
       return { status: "unauthenticated" };
     }
-    const result = runtime.getCollectionOverview(session.user.id);
+    const result = admission.collection.getCollectionOverview();
     if (!result.ok) {
       if (result.status === 403) {
         setResponseStatus(403);
@@ -69,19 +67,21 @@ export const getStudySessionFn = createServerFn({ method: "GET" })
     }),
   )
   .handler(async ({ data }): Promise<StudySessionPageData> => {
-    const runtime = getGlobalInstanceRuntime();
     const headers = getRequestHeaders();
-    const session = await runtime.getActiveSession(headers);
-    if (!session) {
+    const admission = await getGlobalInstanceRuntime().admit(headers);
+    if (admission.status !== "admitted") {
       return { status: "unauthenticated" };
     }
     const lastActiveTarget: StudyLastActiveTarget | null = data.lastFilteredDeckId
       ? { kind: "filtered_deck", filteredDeckId: data.lastFilteredDeckId }
       : data.lastDeckId
         ? { kind: "deck", deckId: data.lastDeckId }
-        : readLastActiveStudyTargetFromCookieHeader(headers.get("cookie"), session.user.id);
+        : readLastActiveStudyTargetFromCookieHeader(
+            headers.get("cookie"),
+            admission.session.user.id,
+          );
 
-    const result = await runtime.getStudySession(mediaViewerOf(session), {
+    const result = await admission.collection.getStudySession({
       deckId: data.deckId,
       filteredDeckId: data.filteredDeckId,
       lastActiveTarget,
@@ -107,13 +107,12 @@ export type CollectionTrashPageData =
 
 export const getCollectionTrashFn = createServerFn({ method: "GET" }).handler(
   async (): Promise<CollectionTrashPageData> => {
-    const runtime = getGlobalInstanceRuntime();
     const headers = getRequestHeaders();
-    const session = await runtime.getActiveSession(headers);
-    if (!session) {
+    const admission = await getGlobalInstanceRuntime().admit(headers);
+    if (admission.status !== "admitted") {
       return { status: "unauthenticated" };
     }
-    const result = runtime.getCollectionTrash(session.user.id);
+    const result = admission.collection.getCollectionTrash();
     if (!result.ok) {
       if (result.status === 403) {
         setResponseStatus(403);
@@ -131,13 +130,12 @@ export type NoteTypesOverviewPageData =
 
 export const getNoteTypesOverviewFn = createServerFn({ method: "GET" }).handler(
   async (): Promise<NoteTypesOverviewPageData> => {
-    const runtime = getGlobalInstanceRuntime();
     const headers = getRequestHeaders();
-    const session = await runtime.getActiveSession(headers);
-    if (!session) {
+    const admission = await getGlobalInstanceRuntime().admit(headers);
+    if (admission.status !== "admitted") {
       return { status: "unauthenticated" };
     }
-    const result = runtime.getNoteTypesOverview(mediaViewerOf(session));
+    const result = admission.collection.getNoteTypesOverview();
     if (!result.ok) {
       if (result.status === 403) {
         setResponseStatus(403);
@@ -164,13 +162,12 @@ export const getCollectionBrowserFn = createServerFn({ method: "GET" })
         : undefined,
   }))
   .handler(async ({ data }): Promise<CollectionBrowserPageData> => {
-    const runtime = getGlobalInstanceRuntime();
     const headers = getRequestHeaders();
-    const session = await runtime.getActiveSession(headers);
-    if (!session) {
+    const admission = await getGlobalInstanceRuntime().admit(headers);
+    if (admission.status !== "admitted") {
       return { status: "unauthenticated" };
     }
-    const result = runtime.queryCollectionBrowser(session.user.id, data);
+    const result = admission.collection.queryCollectionBrowser(data);
     if (!result.ok) {
       if (result.status === 403) {
         setResponseStatus(403);

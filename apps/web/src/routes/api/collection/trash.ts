@@ -10,7 +10,7 @@ export const Route = createFileRoute("/api/collection/trash")({
           return gate.response;
         }
 
-        const result = gate.runtime.getCollectionTrash(gate.session.user.id);
+        const result = gate.collection.getCollectionTrash();
         if (!result.ok) {
           return jsonNoStore({ error: result.error }, result.status);
         }

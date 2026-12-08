@@ -5,7 +5,6 @@ import {
   requireAuthenticatedApiRequest,
   verifyOfflineSyncUser,
 } from "../../server/route-helpers";
-import { mediaViewerOf } from "../../server/runtime-registry";
 
 export const Route = createFileRoute("/api/media/sign")({
   server: {
@@ -35,7 +34,7 @@ export const Route = createFileRoute("/api/media/sign")({
           return jsonNoStore({ error: "mediaAssetIds must be an array of strings." }, 400);
         }
 
-        const result = gate.runtime.signMediaAssets(mediaViewerOf(gate.session), {
+        const result = gate.collection.signMediaAssets({
           mediaAssetIds: body.mediaAssetIds,
         });
 

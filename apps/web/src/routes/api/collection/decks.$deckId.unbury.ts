@@ -29,7 +29,7 @@ export const Route = createFileRoute("/api/collection/decks/$deckId/unbury")({
           }
         }
 
-        const result = gate.runtime.unburyDeck(gate.session.user.id, {
+        const result = gate.collection.unburyDeck({
           deckId,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
           baseRevision: parseOptionalBaseRevision(body.baseRevision),
@@ -39,7 +39,7 @@ export const Route = createFileRoute("/api/collection/decks/$deckId/unbury")({
           return commandErrorResponse(result);
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             deckId,

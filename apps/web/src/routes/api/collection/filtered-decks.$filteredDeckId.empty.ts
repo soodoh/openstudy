@@ -25,7 +25,7 @@ export const Route = createFileRoute("/api/collection/filtered-decks/$filteredDe
           return jsonNoStore({ error: "Invalid JSON payload." }, 400);
         }
 
-        const result = gate.runtime.emptyFilteredDeck(gate.session.user.id, {
+        const result = gate.collection.emptyFilteredDeck({
           filteredDeckId: params.filteredDeckId,
           operationId: typeof body.operationId === "string" ? body.operationId : undefined,
           baseRevision: parseOptionalBaseRevision(body.baseRevision),
@@ -35,7 +35,7 @@ export const Route = createFileRoute("/api/collection/filtered-decks/$filteredDe
           return commandErrorResponse(result);
         }
 
-        const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
+        const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             filteredDeckId: result.data.filteredDeckId,

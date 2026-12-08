@@ -62,7 +62,7 @@ export const Route = createFileRoute("/api/collection/browser/change-note-type-p
           );
         }
 
-        const result = gate.runtime.previewBrowserChangeNoteType(gate.session.user.id, {
+        const result = gate.collection.previewBrowserChangeNoteType({
           noteIds,
           targetNoteTypeId,
           fieldMapping,

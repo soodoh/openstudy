@@ -20,7 +20,7 @@ export const Route = createFileRoute("/api/collection/browser")({
         const sortDirection =
           sortDirParam === "asc" || sortDirParam === "desc" ? sortDirParam : undefined;
 
-        const result = gate.runtime.queryCollectionBrowser(gate.session.user.id, {
+        const result = gate.collection.queryCollectionBrowser({
           mode,
           query,
           sortBy: (sortByParam ?? undefined) as
