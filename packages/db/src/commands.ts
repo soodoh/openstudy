@@ -20,7 +20,7 @@ import { offlineRatingHandlers } from "./commands/offline-rating";
 import { offlineStudySettingsHandlers } from "./commands/offline-study-settings";
 import { offlineTrashHandlers } from "./commands/offline-trash";
 import { offlineUndoHandlers } from "./commands/offline-undo";
-import { checkpointRulesFor } from "./commands/registry";
+import { checkpointRulesFor, replicaRecorderFor } from "./commands/registry";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
@@ -224,9 +224,9 @@ export function executeCollectionCommand(
         recordReviewOutcome: (outcome) => {
           reviewOutcome = outcome;
         },
-        recordReplicaChanges: (changes) => {
+        recordReplicaChanges: replicaRecorderFor(envelope.command.type, (changes) => {
           replicaChanges = normalizeReplicaChanges(changes);
-        },
+        }),
       },
       envelope.command,
     );

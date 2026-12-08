@@ -30,7 +30,9 @@ export interface CommandExecutionContext {
   ) => void;
   /**
    * Record every row the command changed so browser replicas can pull it; a command that
-   * never calls this forces replicas to reseed and breaks offline history checks.
+   * never calls this forces replicas to reseed and breaks offline history checks. Whether a
+   * command calls it is declared by `replica` in the command catalog; a command declared
+   * `untracked` throws if it does.
    */
   readonly recordReplicaChanges: (changes: ReplicaChanges) => void;
 }
