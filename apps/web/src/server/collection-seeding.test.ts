@@ -7,7 +7,7 @@ import { runAdminCli } from "./admin-cli";
 import { OIDC_PROVIDER_ID } from "./auth";
 import { type OidcTestStub, startOidcTestStub } from "./oidc-test-stub";
 import { createInstanceRuntime, type InstanceRuntime } from "./runtime";
-import { createTempDirTracker, createValidLocalEnv, writeSecretFile } from "./test-helpers";
+import { asUser, createTempDirTracker, createValidLocalEnv, writeSecretFile } from "./test-helpers";
 
 const tempDirs = createTempDirTracker("openstudy-col-seed-web-");
 const runtimes: InstanceRuntime[] = [];
@@ -187,7 +187,7 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     const adminSeed = assertSeededCollection(dataDir, adminId);
 
     // 2. Invite & redeem a second User -> must seed an isolated Collection
-    const invite = await runtime.createInvitation(adminId, {
+    const invite = await asUser(runtime, adminId).admin.createInvitation({
       email: "learner@example.com",
       expiresInHours: 24,
     });
@@ -215,10 +215,10 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     }
 
     // 3. Runtime handle exposes narrow Collection & idempotent command boundary with strict User ownership
-    const adminCollection = runtime.getUserCollection(adminId);
+    const adminCollection = asUser(runtime, adminId).collection.getUserCollection();
     expect(adminCollection?.id).toBe(adminSeed.collectionId);
 
-    const cmdResult = runtime.executeCollectionCommand(learnerId, {
+    const cmdResult = asUser(runtime, learnerId).collection.executeCollectionCommand({
       schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
       operationId: "op-learner-deck",
       collectionId: learnerSeed.collectionId,
@@ -236,7 +236,7 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     expect(cmdResult.ok).toBe(true);
 
     // Learner cannot execute commands against Admin's Collection
-    const crossUserCmd = runtime.executeCollectionCommand(learnerId, {
+    const crossUserCmd = asUser(runtime, learnerId).collection.executeCollectionCommand({
       schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
       operationId: "op-cross-attack",
       collectionId: adminSeed.collectionId,
@@ -408,7 +408,7 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     if (!adminSession) throw new Error("Expected admin session");
 
     // 1. Valid IANA timezone -> persisted on newly seeded Collection
-    const inviteTokyo = await runtime.createInvitation(adminSession.user.id, {
+    const inviteTokyo = await asUser(runtime, adminSession.user.id).admin.createInvitation({
       email: "tokyo@example.com",
       expiresInHours: 24,
     });
@@ -424,10 +424,12 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     });
     expect(redeemTokyo.status).toBe(201);
     const tokyoBody = (await redeemTokyo.json()) as { user: { id: string } };
-    expect(runtime.getUserCollection(tokyoBody.user.id)?.timezone).toBe("Asia/Tokyo");
+    expect(asUser(runtime, tokyoBody.user.id).collection.getUserCollection()?.timezone).toBe(
+      "Asia/Tokyo",
+    );
 
     // 2. Invalid timezone -> falls back cleanly to "UTC"
-    const inviteInvalid = await runtime.createInvitation(adminSession.user.id, {
+    const inviteInvalid = await asUser(runtime, adminSession.user.id).admin.createInvitation({
       email: "invalid-tz@example.com",
       expiresInHours: 24,
     });
@@ -443,10 +445,12 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     });
     expect(redeemInvalid.status).toBe(201);
     const invalidBody = (await redeemInvalid.json()) as { user: { id: string } };
-    expect(runtime.getUserCollection(invalidBody.user.id)?.timezone).toBe("UTC");
+    expect(asUser(runtime, invalidBody.user.id).collection.getUserCollection()?.timezone).toBe(
+      "UTC",
+    );
 
     // 3. Omitted timezone -> falls back cleanly to "UTC"
-    const inviteOmitted = await runtime.createInvitation(adminSession.user.id, {
+    const inviteOmitted = await asUser(runtime, adminSession.user.id).admin.createInvitation({
       email: "omitted-tz@example.com",
       expiresInHours: 24,
     });
@@ -461,6 +465,8 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     });
     expect(redeemOmitted.status).toBe(201);
     const omittedBody = (await redeemOmitted.json()) as { user: { id: string } };
-    expect(runtime.getUserCollection(omittedBody.user.id)?.timezone).toBe("UTC");
+    expect(asUser(runtime, omittedBody.user.id).collection.getUserCollection()?.timezone).toBe(
+      "UTC",
+    );
   });
 });

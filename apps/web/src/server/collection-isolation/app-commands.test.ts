@@ -467,7 +467,7 @@ function reviewRecord(
 }
 
 function aliceContext(world: IsolationWorld): AliceContext {
-  const snapshot = world.harness.runtime.getCollectionSnapshot(world.alice.userId);
+  const snapshot = world.alice.handle.collection.getCollectionSnapshot();
   if (!snapshot.ok) throw new Error(snapshot.error);
   const data: CollectionSnapshot = snapshot.data;
   const card = data.cards.find((row) => row.id === world.alice.ids.cardId);
@@ -497,8 +497,7 @@ describe("generic Collection commands", () => {
     const world = await worlds.start();
 
     const outcome = await expectIndistinguishableFromMissing(world, (target) =>
-      world.harness.runtime.executeCollectionCommand(
-        world.alice.userId,
+      world.alice.handle.collection.executeCollectionCommand(
         envelope(target.collectionId, {
           type: "deck.rename",
           payload: { id: target.deckId, name: "Renamed" },
@@ -522,8 +521,7 @@ describe("generic Collection commands", () => {
       const outcome = (await expectIndistinguishableFromMissing(
         world,
         (target) =>
-          world.harness.runtime.executeCollectionCommand(
-            world.alice.userId,
+          world.alice.handle.collection.executeCollectionCommand(
             envelope(world.alice.ids.collectionId, attack(target, alice)),
           ),
         label,
@@ -545,8 +543,7 @@ describe("generic Collection commands", () => {
       const outcome = (await expectIndistinguishableFromOwn(
         world,
         (taken) =>
-          world.harness.runtime.executeCollectionCommand(
-            world.alice.userId,
+          world.alice.handle.collection.executeCollectionCommand(
             envelope(world.alice.ids.collectionId, attack(taken, alice)),
           ),
         label,
@@ -565,7 +562,7 @@ describe("generic Collection commands", () => {
     expect(syncOnly.length).toBeGreaterThan(0);
 
     for (const [type] of syncOnly) {
-      const result = world.harness.runtime.executeCollectionCommand(world.alice.userId, {
+      const result = world.alice.handle.collection.executeCollectionCommand({
         ...envelope(world.alice.ids.collectionId, { type, payload: {} } as never),
       });
       expect({ type, result }).toMatchObject({ type, result: { ok: false, code: "FORBIDDEN" } });

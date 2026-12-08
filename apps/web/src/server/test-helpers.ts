@@ -1,6 +1,16 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { InstanceRuntime } from "./runtime";
+import type { SessionUserHandle } from "./runtime-registry";
+
+/**
+ * Handles bound to `userId` under a placeholder browser session, for tests that mint no Media
+ * Asset capability. Use the public API harness's `actAs` when the session must exist.
+ */
+export function asUser(runtime: InstanceRuntime, userId: string): SessionUserHandle {
+  return runtime.actAs({ userId, sessionId: "test-session" });
+}
 
 export function createTempDirTracker(prefix: string) {
   const dirs: string[] = [];

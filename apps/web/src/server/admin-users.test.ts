@@ -5,7 +5,7 @@ import { hashPassword } from "better-auth/crypto";
 import { formatOidcSubjectKey, OIDC_PROVIDER_ID } from "./auth";
 import { type OidcTestStub, startOidcTestStub } from "./oidc-test-stub";
 import { createInstanceRuntime, type InstanceRuntime } from "./runtime";
-import { createTempDirTracker, createValidLocalEnv, writeSecretFile } from "./test-helpers";
+import { asUser, createTempDirTracker, createValidLocalEnv, writeSecretFile } from "./test-helpers";
 
 const tempDirs = createTempDirTracker("openstudy-admin-users-test-");
 const runtimes: InstanceRuntime[] = [];
@@ -190,13 +190,13 @@ describe("Instance Admin user & invitation management", () => {
       role: "user",
     });
 
-    const denied = await runtime.listUsers(learnerId);
+    const denied = await asUser(runtime, learnerId).admin.listUsers();
     expect(denied.ok).toBe(false);
     if (!denied.ok) {
       expect(denied.status).toBe(403);
     }
 
-    const listed = await runtime.listUsers(adminId);
+    const listed = await asUser(runtime, adminId).admin.listUsers();
     expect(listed.ok).toBe(true);
     if (!listed.ok) {
       throw new Error("Expected Admin listUsers to succeed");
@@ -238,21 +238,21 @@ describe("Instance Admin user & invitation management", () => {
     });
 
     // Non-admin cannot promote or demote
-    const nonAdminPromote = await runtime.setUserRole(learnerId, learnerId, "admin");
+    const nonAdminPromote = await asUser(runtime, learnerId).admin.setUserRole(learnerId, "admin");
     expect(nonAdminPromote.ok).toBe(false);
     if (!nonAdminPromote.ok) {
       expect(nonAdminPromote.status).toBe(403);
     }
 
     // Sole active Admin CANNOT demote or disable themselves
-    const blockedDemote = await runtime.setUserRole(adminId, adminId, "user");
+    const blockedDemote = await asUser(runtime, adminId).admin.setUserRole(adminId, "user");
     expect(blockedDemote.ok).toBe(false);
     if (!blockedDemote.ok) {
       expect(blockedDemote.status).toBe(409);
       expect(blockedDemote.error).toContain("last active");
     }
 
-    const blockedDisable = await runtime.setUserDisabled(adminId, adminId, true);
+    const blockedDisable = await asUser(runtime, adminId).admin.setUserDisabled(adminId, true);
     expect(blockedDisable.ok).toBe(false);
     if (!blockedDisable.ok) {
       expect(blockedDisable.status).toBe(409);
@@ -260,21 +260,24 @@ describe("Instance Admin user & invitation management", () => {
     }
 
     // Promote Learner to Admin -> now 2 active Admins exist
-    const promoted = await runtime.setUserRole(adminId, learnerId, "admin");
+    const promoted = await asUser(runtime, adminId).admin.setUserRole(learnerId, "admin");
     expect(promoted.ok).toBe(true);
     if (promoted.ok) {
       expect(promoted.user.role).toBe("admin");
     }
 
     // Now original Admin CAN be demoted cleanly
-    const demoted = await runtime.setUserRole(learnerId, adminId, "user");
+    const demoted = await asUser(runtime, learnerId).admin.setUserRole(adminId, "user");
     expect(demoted.ok).toBe(true);
     if (demoted.ok) {
       expect(demoted.user.role).toBe("user");
     }
 
     // And the newly promoted Admin is now the sole active Admin and cannot be demoted
-    const blockedSecondDemote = await runtime.setUserRole(learnerId, learnerId, "user");
+    const blockedSecondDemote = await asUser(runtime, learnerId).admin.setUserRole(
+      learnerId,
+      "user",
+    );
     expect(blockedSecondDemote.ok).toBe(false);
     if (!blockedSecondDemote.ok) {
       expect(blockedSecondDemote.status).toBe(409);
@@ -301,7 +304,7 @@ describe("Instance Admin user & invitation management", () => {
       role: "user",
     });
 
-    const created = await runtime.createInvitation(adminId, {
+    const created = await asUser(runtime, adminId).admin.createInvitation({
       email: "newcomer@example.com",
       expiresInHours: 48,
     });
@@ -311,20 +314,20 @@ describe("Instance Admin user & invitation management", () => {
     }
 
     // Non-admin cannot list or revoke invitations
-    const deniedList = await runtime.listInvitations(learnerId);
+    const deniedList = await asUser(runtime, learnerId).admin.listInvitations();
     expect(deniedList.ok).toBe(false);
     if (!deniedList.ok) {
       expect(deniedList.status).toBe(403);
     }
 
-    const deniedRevoke = await runtime.revokeInvitation(learnerId, created.id);
+    const deniedRevoke = await asUser(runtime, learnerId).admin.revokeInvitation(created.id);
     expect(deniedRevoke.ok).toBe(false);
     if (!deniedRevoke.ok) {
       expect(deniedRevoke.status).toBe(403);
     }
 
     // Admin sees pending invitation without raw token exposure
-    const listedBefore = await runtime.listInvitations(adminId);
+    const listedBefore = await asUser(runtime, adminId).admin.listInvitations();
     expect(listedBefore.ok).toBe(true);
     if (!listedBefore.ok) {
       throw new Error("Expected listInvitations to succeed");
@@ -334,7 +337,7 @@ describe("Instance Admin user & invitation management", () => {
     expect(listedBefore.invitations[0]?.email).toBe("newcomer@example.com");
 
     // Admin revokes the invitation
-    const revoked = await runtime.revokeInvitation(adminId, created.id);
+    const revoked = await asUser(runtime, adminId).admin.revokeInvitation(created.id);
     expect(revoked.ok).toBe(true);
     if (revoked.ok) {
       expect(revoked.invitation.status).toBe("revoked");
@@ -387,7 +390,7 @@ describe("Instance Admin user & invitation management", () => {
     expect(activeBefore?.user.id).toBe(learnerId);
 
     // Admin disables Learner
-    const disabled = await runtime.setUserDisabled(adminId, learnerId, true);
+    const disabled = await asUser(runtime, adminId).admin.setUserDisabled(learnerId, true);
     expect(disabled.ok).toBe(true);
     if (disabled.ok) {
       expect(disabled.user.status).toBe("disabled");
@@ -424,7 +427,7 @@ describe("Instance Admin user & invitation management", () => {
     }
 
     // Re-enabling does NOT restore previously revoked session
-    const reenabled = await runtime.setUserDisabled(adminId, learnerId, false);
+    const reenabled = await asUser(runtime, adminId).admin.setUserDisabled(learnerId, false);
     expect(reenabled.ok).toBe(true);
     if (reenabled.ok) {
       expect(reenabled.user.status).toBe("active");
@@ -496,14 +499,14 @@ describe("Instance Admin user & invitation management", () => {
     const learnerId = learnerSession?.user.id ?? "";
 
     // Invitations endpoints return 404 in OIDC mode
-    const oidcInvites = await runtime.listInvitations(adminId);
+    const oidcInvites = await asUser(runtime, adminId).admin.listInvitations();
     expect(oidcInvites.ok).toBe(false);
     if (!oidcInvites.ok) {
       expect(oidcInvites.status).toBe(404);
     }
 
     // 3. Admin disables OIDC Learner
-    const disabled = await runtime.setUserDisabled(adminId, learnerId, true);
+    const disabled = await asUser(runtime, adminId).admin.setUserDisabled(learnerId, true);
     expect(disabled.ok).toBe(true);
 
     // Active OIDC session is immediately rejected
@@ -535,7 +538,7 @@ describe("Instance Admin user & invitation management", () => {
     }
 
     // 4. Re-enable Learner -> old session remains dead, fresh OIDC sign-in restores same User ID
-    const reenabled = await runtime.setUserDisabled(adminId, learnerId, false);
+    const reenabled = await asUser(runtime, adminId).admin.setUserDisabled(learnerId, false);
     expect(reenabled.ok).toBe(true);
 
     expect(

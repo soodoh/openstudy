@@ -150,7 +150,7 @@ interface Tokens {
 
 function mintTokens(world: IsolationWorld): Tokens {
   const mint = (userId: string) => {
-    const result = world.harness.runtime.createPersonalAccessToken(userId, {
+    const result = world.harness.actAs(userId).account.createPersonalAccessToken({
       label: "Every scope",
       scopes: API_SCOPES,
     });
@@ -239,7 +239,7 @@ describe("/api/v1 with a PAT", () => {
   test("another User's list cursor is refused exactly as a forged one", async () => {
     const world = await worlds.start();
     const tokens = mintTokens(world);
-    const upload = await world.harness.runtime.uploadMediaAsset(world.bob.viewer, {
+    const upload = await world.bob.handle.collection.uploadMediaAsset({
       originalFilename: "second.png",
       mimeType: "image/png",
       bytes: createTestPngBytes(),

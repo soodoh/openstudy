@@ -2,7 +2,7 @@ import { expect, setSystemTime } from "bun:test";
 import { createTestPngBytes } from "@openstudy/config/test-media-fixtures";
 import type { CollectionSnapshot } from "@openstudy/domain";
 import { createPublicApiHarnessTracker, type PublicApiHarness } from "../public-api/test-harness";
-import type { MediaViewer } from "../runtime-registry";
+import type { SessionUserHandle } from "../runtime-registry";
 
 /**
  * The IDs a User's Collection exposes to an attacker who learned them. Every entry is
@@ -39,8 +39,10 @@ export interface CollectionIds {
 
 export interface SeededLearner {
   readonly userId: string;
-  /** A signed-in browser session, for the runtime methods that mint Media Asset capabilities. */
-  readonly viewer: MediaViewer;
+  /** The signed-in browser session `handle` signs Media Asset capabilities for. */
+  readonly sessionId: string;
+  /** Runtime handles bound to this User and session, as admitting their request would. */
+  readonly handle: SessionUserHandle;
   readonly ids: CollectionIds;
   readonly mediaBytes: Uint8Array<ArrayBuffer>;
 }
@@ -58,10 +60,9 @@ function unwrap<T>(result: { ok: true; data: T } | { ok: false; error: string },
 
 async function seedLearner(harness: PublicApiHarness, name: string): Promise<SeededLearner> {
   const userId = await harness.seedUser({ email: `${name}@example.com` });
-  const viewer = harness.seedSession(userId);
-  const runtime = harness.runtime;
+  const handle = harness.actAs(userId);
   const marker = `${name}marker`;
-  const overview = unwrap(runtime.getCollectionOverview(userId), "overview");
+  const overview = unwrap(handle.collection.getCollectionOverview(), "overview");
   const basic = overview.noteTypes.find((noteType) => noteType.builtInKind === "basic");
   const typeIn = overview.noteTypes.find((noteType) => noteType.builtInKind === "basic_type_in");
   const defaultPreset = overview.presets.find((preset) => preset.id === overview.defaultPresetId);
@@ -69,7 +70,7 @@ async function seedLearner(harness: PublicApiHarness, name: string): Promise<See
   const basicNoteTypeId = basic.id;
 
   const { presetId } = unwrap(
-    runtime.createDeckPreset(userId, {
+    handle.collection.createDeckPreset({
       id: crypto.randomUUID(),
       name: `${marker} preset`,
       config: defaultPreset.config,
@@ -77,11 +78,11 @@ async function seedLearner(harness: PublicApiHarness, name: string): Promise<See
     "preset",
   );
   const { deckId } = unwrap(
-    runtime.createDeck(userId, { id: crypto.randomUUID(), name: `${marker} deck`, presetId }),
+    handle.collection.createDeck({ id: crypto.randomUUID(), name: `${marker} deck`, presetId }),
     "deck",
   );
   const { deckId: childDeckId } = unwrap(
-    runtime.createDeck(userId, {
+    handle.collection.createDeck({
       id: crypto.randomUUID(),
       name: `${marker} child`,
       parentDeckId: deckId,
@@ -89,14 +90,14 @@ async function seedLearner(harness: PublicApiHarness, name: string): Promise<See
     "child deck",
   );
   const { deckId: trashedDeckId } = unwrap(
-    runtime.createDeck(userId, { id: crypto.randomUUID(), name: `${marker} trashed` }),
+    handle.collection.createDeck({ id: crypto.randomUUID(), name: `${marker} trashed` }),
     "trashed deck",
   );
   const operationId = crypto.randomUUID();
-  unwrap(runtime.trashDeck(userId, { deckId: trashedDeckId, operationId }), "trash deck");
+  unwrap(handle.collection.trashDeck({ deckId: trashedDeckId, operationId }), "trash deck");
 
   const { noteTypeId: customNoteTypeId } = unwrap(
-    runtime.createNoteType(userId, {
+    handle.collection.createNoteType({
       id: crypto.randomUUID(),
       name: `${marker} vocabulary`,
       kind: "standard",
@@ -135,7 +136,7 @@ async function seedLearner(harness: PublicApiHarness, name: string): Promise<See
   );
 
   const mediaBytes = new Uint8Array(createTestPngBytes());
-  const upload = await runtime.uploadMediaAsset(viewer, {
+  const upload = await handle.collection.uploadMediaAsset({
     id: crypto.randomUUID(),
     originalFilename: `${marker}.png`,
     mimeType: "image/png",
@@ -149,7 +150,7 @@ async function seedLearner(harness: PublicApiHarness, name: string): Promise<See
     tags: readonly string[],
     noteTypeId = basicNoteTypeId,
   ) {
-    const created = await runtime.createStandardNote(userId, {
+    const created = await handle.collection.createStandardNote({
       id: crypto.randomUUID(),
       noteTypeId,
       deckId: deck,
@@ -166,7 +167,7 @@ async function seedLearner(harness: PublicApiHarness, name: string): Promise<See
     `${marker}-tag`,
   ]);
   const reviewed = await note(`${marker} reviewed`, deckId, [], typeIn.id);
-  const reveal = await runtime.revealStudyCard(viewer, {
+  const reveal = await handle.collection.revealStudyCard({
     deckId,
     cardId: reviewed.cardId,
     seed: "seed",
@@ -174,7 +175,7 @@ async function seedLearner(harness: PublicApiHarness, name: string): Promise<See
   });
   const attemptId = unwrap(reveal, "reveal").attemptId;
   if (!attemptId) throw new Error("No Attempt recorded");
-  const rated = await runtime.rateStudyCard(viewer, {
+  const rated = await handle.collection.rateStudyCard({
     deckId,
     cardId: reviewed.cardId,
     attemptId,
@@ -184,13 +185,13 @@ async function seedLearner(harness: PublicApiHarness, name: string): Promise<See
   const reviewId = unwrap(rated, "rate").reviewId;
 
   const trashedNote = await note(`${marker} trashed note`, deckId, []);
-  unwrap(runtime.trashNote(userId, { noteId: trashedNote.noteId }), "trash note");
+  unwrap(handle.collection.trashNote({ noteId: trashedNote.noteId }), "trash note");
   const trashedCard = await note(`${marker} trashed card`, deckId, []);
-  unwrap(runtime.trashCard(userId, { cardId: trashedCard.cardId }), "trash card");
+  unwrap(handle.collection.trashCard({ cardId: trashedCard.cardId }), "trash card");
 
   await note(`${marker} filtered`, childDeckId, ["filtered"]);
   const { filteredDeckId } = unwrap(
-    runtime.createFilteredDeck(userId, {
+    handle.collection.createFilteredDeck({
       id: crypto.randomUUID(),
       name: `${marker} cram`,
       filters: [{ search: "tag:filtered", limit: 10, order: "order_added" }],
@@ -200,24 +201,25 @@ async function seedLearner(harness: PublicApiHarness, name: string): Promise<See
   );
 
   const exported = unwrap(
-    runtime.prepareAnkiExport(userId, {
+    handle.collection.prepareAnkiExport({
       scope: { format: "apkg", deckIds: [deckId] },
       includeMedia: false,
     }),
     "export",
   );
-  const staged = await runtime.stageAnkiImport(userId, {
+  const staged = await handle.collection.stageAnkiImport({
     filename: `${marker}.apkg`,
     mode: "copies",
     body: new Blob([new Uint8Array(exported.bytes)]).stream(),
   });
   const ankiImportSessionId = unwrap(staged, "stage import").sessionId;
 
-  const collection = runtime.getUserCollection(userId);
+  const collection = handle.collection.getUserCollection();
   if (!collection) throw new Error("No Collection");
   return {
     userId,
-    viewer,
+    sessionId: harness.sessionOf(userId),
+    handle,
     mediaBytes,
     ids: {
       searchText: marker,
@@ -277,10 +279,10 @@ export function ghostIds(ids: CollectionIds): CollectionIds {
 }
 
 /** Everything a User can observe about their Collection, including its revision. */
-export function collectionState(world: IsolationWorld, learner: SeededLearner): unknown {
-  const snapshot = world.harness.runtime.getCollectionSnapshot(learner.userId);
+export function collectionState(learner: SeededLearner): unknown {
+  const snapshot = learner.handle.collection.getCollectionSnapshot();
   if (!snapshot.ok) throw new Error(snapshot.error);
-  const info = world.harness.runtime.getStudyCardInfo(learner.userId, learner.ids.reviewedCardId);
+  const info = learner.handle.collection.getStudyCardInfo(learner.ids.reviewedCardId);
   if (!info.ok) throw new Error(info.error);
   const { instanceOrigin: _origin, ...rest } = snapshot.data as CollectionSnapshot;
   return { ...rest, reviewedCard: info.data };
@@ -330,8 +332,8 @@ export async function expectIndistinguishableFromMissing(
   probe: IsolationProbe,
   label = "probe",
 ): Promise<unknown> {
-  const aliceBefore = collectionState(world, world.alice);
-  const bobBefore = collectionState(world, world.bob);
+  const aliceBefore = collectionState(world.alice);
+  const bobBefore = collectionState(world.bob);
   const ghosts = ghostIds(world.bob.ids);
   const [foreign, missing] = await atOneInstant([
     async () => redactIds(await probe(world.bob.ids), world.bob.ids),
@@ -339,8 +341,8 @@ export async function expectIndistinguishableFromMissing(
   ]);
   labelled(label, () => {
     expect(foreign).toEqual(missing);
-    expect(collectionState(world, world.bob)).toEqual(bobBefore);
-    expect(collectionState(world, world.alice)).toEqual(aliceBefore);
+    expect(collectionState(world.bob)).toEqual(bobBefore);
+    expect(collectionState(world.alice)).toEqual(aliceBefore);
   });
   return foreign;
 }
@@ -355,16 +357,16 @@ export async function expectIndistinguishableFromOwn(
   probe: IsolationProbe,
   label = "probe",
 ): Promise<unknown> {
-  const aliceBefore = collectionState(world, world.alice);
-  const bobBefore = collectionState(world, world.bob);
+  const aliceBefore = collectionState(world.alice);
+  const bobBefore = collectionState(world.bob);
   const [foreign, own] = await atOneInstant([
     async () => redactIds(await probe(world.bob.ids), world.bob.ids),
     async () => redactIds(await probe(world.alice.ids), world.alice.ids),
   ]);
   labelled(label, () => {
     expect(foreign).toEqual(own);
-    expect(collectionState(world, world.bob)).toEqual(bobBefore);
-    expect(collectionState(world, world.alice)).toEqual(aliceBefore);
+    expect(collectionState(world.bob)).toEqual(bobBefore);
+    expect(collectionState(world.alice)).toEqual(aliceBefore);
   });
   return foreign;
 }

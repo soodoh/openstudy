@@ -11,7 +11,7 @@ import {
 import { InstanceConfigError } from "./config";
 import { handleLivenessProbe, handleReadinessProbe } from "./health";
 import { createInstanceRuntime, type InstanceRuntime } from "./runtime";
-import { createTempDirTracker, createValidLocalEnv, writeSecretFile } from "./test-helpers";
+import { asUser, createTempDirTracker, createValidLocalEnv, writeSecretFile } from "./test-helpers";
 
 const tempDirs = createTempDirTracker("openstudy-runtime-test-");
 const runtimes: InstanceRuntime[] = [];
@@ -49,8 +49,9 @@ describe("InstanceRuntime & health probes", () => {
       code: "INVARIANT_VIOLATION",
       error: "Instance not ready",
     } as const;
-    expect(runtime.applyOfflineChange("user", {})).toEqual(notReady);
-    expect(runtime.renameDeck("user", { deckId: "deck", name: "x" })).toEqual(notReady);
+    const { collection } = asUser(runtime, "user");
+    expect(collection.applyOfflineChange({})).toEqual(notReady);
+    expect(collection.renameDeck({ deckId: "deck", name: "x" })).toEqual(notReady);
   });
 
   test("bootstrapping against a fresh local data dir runs migrations before readiness turns 200", async () => {

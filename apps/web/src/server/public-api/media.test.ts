@@ -21,7 +21,7 @@ async function uploadMedia(
   userId: string,
   input: { id: string; originalFilename?: string; mimeType?: string; bytes?: Uint8Array },
 ): Promise<void> {
-  const result = await harness.runtime.uploadMediaAsset(harness.seedSession(userId), {
+  const result = await harness.actAs(userId).collection.uploadMediaAsset({
     id: input.id,
     originalFilename: input.originalFilename ?? "diagram.png",
     mimeType: input.mimeType ?? "image/png",
@@ -134,8 +134,8 @@ describe("GET /api/v1/media", () => {
     const harness = await harnesses.start();
     const alice = await harness.seedUser();
     for (const id of ["media-a", "media-b"]) await uploadMedia(harness, alice, { id });
-    harness.runtime.createDeck(alice, { id: "deck-a", name: "A" });
-    harness.runtime.createDeck(alice, { id: "deck-b", name: "B" });
+    harness.actAs(alice).collection.createDeck({ id: "deck-a", name: "A" });
+    harness.actAs(alice).collection.createDeck({ id: "deck-b", name: "B" });
     const { secret } = harness.mintToken(alice, ["media:read", "decks:read"]);
     const deckPage = (await (
       await harness.request("/decks?limit=1", { token: secret })

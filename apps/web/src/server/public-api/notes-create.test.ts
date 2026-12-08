@@ -16,7 +16,7 @@ afterEach(() => {
 const CREATED_AT = "2026-03-04T05:06:07.000Z";
 
 function overview(harness: PublicApiHarness, userId: string) {
-  const result = harness.runtime.getCollectionOverview(userId);
+  const result = harness.actAs(userId).collection.getCollectionOverview();
   if (!result.ok) throw new Error(result.error);
   return result.data;
 }
@@ -30,12 +30,12 @@ function noteTypeId(harness: PublicApiHarness, userId: string, kind: BuiltInNote
 }
 
 function createDeck(harness: PublicApiHarness, userId: string, id: string, name: string): void {
-  const result = harness.runtime.createDeck(userId, { id, name, parentDeckId: null });
+  const result = harness.actAs(userId).collection.createDeck({ id, name, parentDeckId: null });
   if (!result.ok) throw new Error(result.error);
 }
 
 async function uploadImage(harness: PublicApiHarness, userId: string, id: string): Promise<void> {
-  const result = await harness.runtime.uploadMediaAsset(harness.seedSession(userId), {
+  const result = await harness.actAs(userId).collection.uploadMediaAsset({
     id,
     originalFilename: `${id}.png`,
     mimeType: "image/png",
@@ -46,7 +46,9 @@ async function uploadImage(harness: PublicApiHarness, userId: string, id: string
 
 /** Active Notes in the User's Collection, as the web app's overview counts them. */
 function noteCount(harness: PublicApiHarness, userId: string): number {
-  const result = harness.runtime.queryCollectionBrowser(userId, { mode: "notes", query: "" });
+  const result = harness
+    .actAs(userId)
+    .collection.queryCollectionBrowser({ mode: "notes", query: "" });
   if (!result.ok) throw new Error(result.error);
   return result.data.totalActiveNotes;
 }
@@ -111,7 +113,7 @@ describe("POST /api/v1/notes", () => {
     expect(read.status).toBe(200);
     expect(await read.json()).toEqual(body);
     expect(read.headers.get("etag")).toBe(etag);
-    const detail = harness.runtime.getNoteDetail(alice, body.id);
+    const detail = harness.actAs(alice).collection.getNoteDetail(body.id);
     if (!detail.ok) throw new Error(detail.error);
     expect(detail.data.cards.map((card) => card.deckId)).toEqual(["deck-geo", "deck-geo"]);
   });
@@ -125,7 +127,7 @@ describe("POST /api/v1/notes", () => {
       Front: '<b>Hello</b><script>alert("x")</script><a href="javascript:evil()">link</a>',
       Back: '<div onclick="steal()">World</div><img src="x.png" onerror="boom()">',
     };
-    const web = await harness.runtime.createStandardNote(alice, {
+    const web = await harness.actAs(alice).collection.createStandardNote({
       noteTypeId: basic,
       deckId: defaultDeckId,
       fields,
@@ -292,9 +294,9 @@ describe("POST /api/v1/notes", () => {
     const alice = await harness.seedUser();
     const bob = await harness.seedUser();
     createDeck(harness, alice, "deck-old", "Old");
-    expect(harness.runtime.trashDeck(alice, { deckId: "deck-old" }).ok).toBe(true);
+    expect(harness.actAs(alice).collection.trashDeck({ deckId: "deck-old" }).ok).toBe(true);
     createDeck(harness, alice, "deck-bio", "Biology");
-    const filtered = harness.runtime.createFilteredDeck(alice, {
+    const filtered = harness.actAs(alice).collection.createFilteredDeck({
       id: "filtered-alice",
       name: "Cram",
       filters: [{ search: "deck:Biology", limit: 10, order: "order_added" }],
