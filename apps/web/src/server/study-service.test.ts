@@ -30,6 +30,7 @@ import {
   revealStudyCard,
   undoStudyAction,
 } from "./study-service";
+import { collectionOf } from "./test-helpers";
 
 const tempDirs: string[] = [];
 const openDbs: OpenStudyDatabase[] = [];
@@ -74,7 +75,7 @@ describe("study-service", () => {
     const seed = insertUser(db, "u1", "u1@example.com");
 
     // Empty Default Deck -> caught_up
-    const emptySession = await getStudySession(db, "u1", {
+    const emptySession = await getStudySession(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       now: BASE_NOW,
     });
@@ -90,7 +91,7 @@ describe("study-service", () => {
     });
 
     // Add a Type-in Note whose expected answer MUST NOT leak in front payload
-    const typeNote = await createCollectionNote(db, "u1", {
+    const typeNote = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seed.standardNoteTypeIds.basic_type_in,
       deckId: seed.defaultDeckId,
       fields: { Front: "Capital of France", Back: "SECRET_PARIS_ANSWER" },
@@ -98,12 +99,12 @@ describe("study-service", () => {
     });
     expect(typeNote.ok).toBe(true);
 
-    const overview = getUserCollectionOverview(db, "u1", BASE_NOW);
+    const overview = getUserCollectionOverview(collectionOf(db, "u1"), BASE_NOW);
     expect(overview.ok).toBe(true);
     if (!overview.ok) throw new Error(overview.error);
     const defaultDeckOverview = overview.data.decks.find((d) => d.id === seed.defaultDeckId);
 
-    const activeSession = await getStudySession(db, "u1", {
+    const activeSession = await getStudySession(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       now: BASE_NOW,
     });
@@ -126,7 +127,7 @@ describe("study-service", () => {
     const db = setupDb();
     const seed = insertUser(db, "u1", "u1@example.com");
 
-    const typeNote = await createCollectionNote(db, "u1", {
+    const typeNote = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seed.standardNoteTypeIds.basic_type_in,
       deckId: seed.defaultDeckId,
       fields: { Front: "Capital of France", Back: "Paris" },
@@ -136,7 +137,7 @@ describe("study-service", () => {
     if (!typeNote.ok) throw new Error(typeNote.error);
     const cardId = typeNote.data.generatedCards[0]?.id ?? "";
 
-    const session = await getStudySession(db, "u1", {
+    const session = await getStudySession(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       now: BASE_NOW,
     });
@@ -144,7 +145,7 @@ describe("study-service", () => {
     if (!session.ok || !session.data.card) throw new Error("Expected active card");
 
     // Submit a slightly misspelled Type-in answer ("Parix")
-    const revealRes = await revealStudyCard(db, "u1", {
+    const revealRes = await revealStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId,
       seed: session.data.card.seed,
@@ -175,7 +176,7 @@ describe("study-service", () => {
     expect(easyPreview.intervalKind).toBe("interday");
     expect(easyPreview.intervalDays).toBeGreaterThanOrEqual(1);
 
-    const rateRes = await rateStudyCard(db, "u1", {
+    const rateRes = await rateStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId,
       rating: 4,
@@ -213,7 +214,7 @@ describe("study-service", () => {
     const db = setupDb();
     const seed = insertUser(db, "u1", "u1@example.com");
 
-    const secondDeck = createCollectionDeck(db, "u1", {
+    const secondDeck = createCollectionDeck(collectionOf(db, "u1"), {
       id: "deck-second",
       name: "Second Deck",
       parentDeckId: null,
@@ -221,7 +222,7 @@ describe("study-service", () => {
     expect(secondDeck.ok).toBe(true);
 
     // Create Basic (and reversed card) Note -> 2 sibling cards
-    const noteRes = await createCollectionNote(db, "u1", {
+    const noteRes = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seed.standardNoteTypeIds.basic_reversed,
       deckId: seed.defaultDeckId,
       fields: { Front: "犬", Back: "dog" },
@@ -249,7 +250,7 @@ describe("study-service", () => {
     expect(moveCardRes.ok).toBe(true);
 
     // Rate card1 Easy (4) -> should bury sibling card2 across decks
-    const rate1 = await rateStudyCard(db, "u1", {
+    const rate1 = await rateStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId: card1.id,
       rating: 4,
@@ -265,7 +266,7 @@ describe("study-service", () => {
     expect(sibAfterRate?.scheduling.buryKind).toBe("sibling");
 
     // Second deck now reports 0 due because its sibling is buried today
-    const secondSessionWhileBuried = await getStudySession(db, "u1", {
+    const secondSessionWhileBuried = await getStudySession(collectionOf(db, "u1"), {
       deckId: "deck-second",
       now: BASE_NOW + 1_000,
     });
@@ -274,7 +275,7 @@ describe("study-service", () => {
     expect(secondSessionWhileBuried.data.status).toBe("caught_up");
 
     // Undo the rating -> soft-retracts review.undoneAt, restores card1, unburies card2!
-    const undoRes = await undoStudyAction(db, "u1", {
+    const undoRes = await undoStudyAction(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       entry: rate1.data.undoEntry,
       now: BASE_NOW + 2_000,
@@ -299,7 +300,7 @@ describe("study-service", () => {
     expect(unburiedSib?.scheduling.buryKind).toBeNull();
 
     // Re-rate card1 cleanly and inspect Card Info -> includes both active and undone review rows
-    const rate2 = await rateStudyCard(db, "u1", {
+    const rate2 = await rateStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId: card1.id,
       rating: 3,
@@ -308,7 +309,7 @@ describe("study-service", () => {
     });
     expect(rate2.ok).toBe(true);
 
-    const infoRes = getStudyCardInfo(db, "u1", card1.id, BASE_NOW + 3_000);
+    const infoRes = getStudyCardInfo(collectionOf(db, "u1"), card1.id, BASE_NOW + 3_000);
     expect(infoRes.ok).toBe(true);
     if (!infoRes.ok) throw new Error(infoRes.error);
     expect(infoRes.data.homeDeckPath).toBe("Default");
@@ -324,7 +325,7 @@ describe("study-service", () => {
     const db = setupDb();
     const seed = insertUser(db, "u1", "u1@example.com");
 
-    const noteRes = await createCollectionNote(db, "u1", {
+    const noteRes = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seed.standardNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: { Front: "Hard vocab", Back: "Meaning" },
@@ -361,7 +362,7 @@ describe("study-service", () => {
     expect(prep.ok).toBe(true);
 
     // Rate Again (1) -> lapses hits 8 -> Leech triggered, leech tag added, Card auto-suspended!
-    const lapseRes = await rateStudyCard(db, "u1", {
+    const lapseRes = await rateStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId,
       rating: 1,
@@ -376,14 +377,14 @@ describe("study-service", () => {
     expect(lapseRes.data.addedLeechTag).toBe(true);
     expect(lapseRes.data.nextScheduling.suspended).toBe(true);
 
-    const infoAfterLeech = getStudyCardInfo(db, "u1", cardId, BASE_NOW);
+    const infoAfterLeech = getStudyCardInfo(collectionOf(db, "u1"), cardId, BASE_NOW);
     expect(infoAfterLeech.ok).toBe(true);
     if (!infoAfterLeech.ok) throw new Error(infoAfterLeech.error);
     expect(infoAfterLeech.data.tags).toContain("leech");
     expect(infoAfterLeech.data.scheduling.suspended).toBe(true);
 
     // Undo restores Card (unsuspended, lapses = 7) and removes newly-added leech tag
-    const undoLeech = await undoStudyAction(db, "u1", {
+    const undoLeech = await undoStudyAction(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       entry: lapseRes.data.undoEntry,
       now: BASE_NOW + 1_000,
@@ -393,7 +394,7 @@ describe("study-service", () => {
     expect(undoLeech.data.nextSession.status).toBe("active");
     expect(undoLeech.data.nextSession.card?.cardId).toBe(cardId);
 
-    const infoAfterUndo = getStudyCardInfo(db, "u1", cardId, BASE_NOW + 1_000);
+    const infoAfterUndo = getStudyCardInfo(collectionOf(db, "u1"), cardId, BASE_NOW + 1_000);
     expect(infoAfterUndo.ok).toBe(true);
     if (!infoAfterUndo.ok) throw new Error(infoAfterUndo.error);
     expect(infoAfterUndo.data.tags).not.toContain("leech");
@@ -405,7 +406,7 @@ describe("study-service", () => {
     const db = setupDb();
     const seed = insertUser(db, "u1", "u1@example.com");
 
-    const reversed = await createCollectionNote(db, "u1", {
+    const reversed = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seed.standardNoteTypeIds.basic_reversed,
       deckId: seed.defaultDeckId,
       fields: { Front: "水", Back: "water" },
@@ -417,7 +418,7 @@ describe("study-service", () => {
     if (!c1 || !c2) throw new Error("Expected 2 cards");
 
     // Bury Note -> buries BOTH c1 and c2 atomically
-    const buryNoteRes = await applyStudyCardAction(db, "u1", {
+    const buryNoteRes = await applyStudyCardAction(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId: c1.id,
       action: "bury_note",
@@ -429,7 +430,7 @@ describe("study-service", () => {
     expect(buryNoteRes.data.nextSession.status).toBe("caught_up");
 
     // Undo Bury Note -> restores both cards cleanly
-    const undoBury = await undoStudyAction(db, "u1", {
+    const undoBury = await undoStudyAction(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       entry: buryNoteRes.data.undoEntry,
       now: BASE_NOW + 1_000,
@@ -440,7 +441,7 @@ describe("study-service", () => {
     expect(undoBury.data.nextSession.counts.newCount).toBe(2);
 
     // Suspend Card -> suspends only c1
-    const suspendCardRes = await applyStudyCardAction(db, "u1", {
+    const suspendCardRes = await applyStudyCardAction(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId: c1.id,
       action: "suspend_card",
@@ -473,7 +474,7 @@ describe("study-service", () => {
     expect(makeWaiting.ok).toBe(true);
 
     // Normal session shows waiting_learning screen with exact dueAt
-    const waitingSession = await getStudySession(db, "u1", {
+    const waitingSession = await getStudySession(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       now: BASE_NOW + 3_000,
     });
@@ -485,7 +486,7 @@ describe("study-service", () => {
     expect(waitingSession.data.card).toBeNull();
 
     // Study early admits c2 immediately
-    const earlySession = await getStudySession(db, "u1", {
+    const earlySession = await getStudySession(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       studyEarly: true,
       now: BASE_NOW + 3_000,
@@ -498,7 +499,7 @@ describe("study-service", () => {
 
     // Cross-User isolation: u2 cannot access u1's deck or card info
     insertUser(db, "u2", "u2@example.com");
-    const u2DeckRes = await getStudySession(db, "u2", {
+    const u2DeckRes = await getStudySession(collectionOf(db, "u2"), {
       deckId: seed.defaultDeckId,
       now: BASE_NOW,
     });
@@ -507,7 +508,7 @@ describe("study-service", () => {
       expect(u2DeckRes.status).toBe(404);
     }
 
-    const u2InfoRes = getStudyCardInfo(db, "u2", c1.id, BASE_NOW);
+    const u2InfoRes = getStudyCardInfo(collectionOf(db, "u2"), c1.id, BASE_NOW);
     expect(u2InfoRes.ok).toBe(false);
     if (!u2InfoRes.ok) {
       expect(u2InfoRes.status).toBe(404);
@@ -518,7 +519,7 @@ describe("study-service", () => {
     const db = setupDb();
     const seed = insertUser(db, "u1", "u1@example.com");
 
-    const noteRes = await createCollectionNote(db, "u1", {
+    const noteRes = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seed.standardNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: { Front: "Question 1", Back: "Answer 1" },
@@ -529,7 +530,7 @@ describe("study-service", () => {
     const cardId = noteRes.data.generatedCards[0]?.id ?? "";
 
     // 1. Stale baseRevision on rateStudyCard -> 409 STALE_BASE_REVISION with currentRevision
-    const staleRate = await rateStudyCard(db, "u1", {
+    const staleRate = await rateStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId,
       rating: 3,
@@ -544,7 +545,7 @@ describe("study-service", () => {
     expect(staleRate.currentRevision).toBe(1);
 
     // 2. Stale baseRevision on applyStudyCardAction -> 409 STALE_BASE_REVISION with currentRevision
-    const staleAction = await applyStudyCardAction(db, "u1", {
+    const staleAction = await applyStudyCardAction(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId,
       action: "bury_card",
@@ -558,7 +559,7 @@ describe("study-service", () => {
     expect(staleAction.currentRevision).toBe(1);
 
     // 3. Buried Card cannot be rated on the buried Study Day
-    const buryRes = await applyStudyCardAction(db, "u1", {
+    const buryRes = await applyStudyCardAction(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId,
       action: "bury_card",
@@ -567,7 +568,7 @@ describe("study-service", () => {
     expect(buryRes.ok).toBe(true);
     if (!buryRes.ok) throw new Error(buryRes.error);
 
-    const rateBuried = await rateStudyCard(db, "u1", {
+    const rateBuried = await rateStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId,
       rating: 3,
@@ -580,7 +581,7 @@ describe("study-service", () => {
     expect(rateBuried.error.toLowerCase()).toContain("buried");
 
     // 4. Stale baseRevision on undoStudyAction -> 409 STALE_BASE_REVISION with currentRevision
-    const staleUndo = await undoStudyAction(db, "u1", {
+    const staleUndo = await undoStudyAction(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       entry: buryRes.data.undoEntry,
       baseRevision: 0,
@@ -593,7 +594,7 @@ describe("study-service", () => {
     expect(staleUndo.currentRevision).toBe(2);
 
     // Restore from bury via valid undo
-    const validUndo = await undoStudyAction(db, "u1", {
+    const validUndo = await undoStudyAction(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       entry: buryRes.data.undoEntry,
       now: BASE_NOW + 1_000,
@@ -601,7 +602,7 @@ describe("study-service", () => {
     expect(validUndo.ok).toBe(true);
 
     // 5. Suspended Card cannot be rated
-    const suspendRes = await applyStudyCardAction(db, "u1", {
+    const suspendRes = await applyStudyCardAction(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId,
       action: "suspend_card",
@@ -610,7 +611,7 @@ describe("study-service", () => {
     expect(suspendRes.ok).toBe(true);
     if (!suspendRes.ok) throw new Error(suspendRes.error);
 
-    const rateSuspended = await rateStudyCard(db, "u1", {
+    const rateSuspended = await rateStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId,
       rating: 3,
@@ -623,7 +624,7 @@ describe("study-service", () => {
     expect(rateSuspended.error.toLowerCase()).toContain("suspended");
 
     // Unsuspend via undo, then test Filtered Deck guard
-    const undoSuspend = await undoStudyAction(db, "u1", {
+    const undoSuspend = await undoStudyAction(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       entry: suspendRes.data.undoEntry,
       now: BASE_NOW + 3_000,
@@ -649,7 +650,7 @@ describe("study-service", () => {
     });
     expect(putInFiltered.ok).toBe(true);
 
-    const rateFiltered = await rateStudyCard(db, "u1", {
+    const rateFiltered = await rateStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId,
       rating: 3,
@@ -689,7 +690,7 @@ describe("study-service", () => {
       }).ok,
     ).toBe(true);
 
-    const rateTrashed = await rateStudyCard(db, "u1", {
+    const rateTrashed = await rateStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId,
       rating: 3,
@@ -765,7 +766,7 @@ describe("study-service", () => {
     );
     expect(updateNt.ok).toBe(true);
 
-    const noteRes = await createCollectionNote(db, "u1", {
+    const noteRes = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seed.standardNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: {
@@ -793,8 +794,7 @@ describe("study-service", () => {
     };
 
     const sessionRes = await getStudySession(
-      db,
-      "u1",
+      collectionOf(db, "u1"),
       { deckId: seed.defaultDeckId, now: BASE_NOW },
       mediaSigning,
     );
@@ -818,8 +818,7 @@ describe("study-service", () => {
     expect(sessionRes.data.card.mediaUrlsExpiresAt).toBe(BASE_NOW + 15 * 60 * 1_000);
 
     const revealRes = await revealStudyCard(
-      db,
-      "u1",
+      collectionOf(db, "u1"),
       {
         deckId: seed.defaultDeckId,
         cardId: sessionRes.data.card.cardId,
@@ -847,7 +846,7 @@ describe("study-service", () => {
     const seed = insertUser(db, "u1", "u1@example.com");
 
     // 1. Standard built-in Cloze Note with 2 ordinals
-    const clozeNoteRes = await createCollectionNote(db, "u1", {
+    const clozeNoteRes = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seed.clozeNoteTypeId,
       deckId: seed.defaultDeckId,
       fields: {
@@ -859,7 +858,7 @@ describe("study-service", () => {
     expect(clozeNoteRes.ok).toBe(true);
     if (!clozeNoteRes.ok) return;
 
-    const session1 = await getStudySession(db, "u1", {
+    const session1 = await getStudySession(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       now: BASE_NOW,
     });
@@ -872,13 +871,13 @@ describe("study-service", () => {
     expect(session1.data.card.frontHtml).not.toContain("Tokyo");
     expect(session1.data.card.frontHtml).toContain("Japan");
 
-    const info1 = getStudyCardInfo(db, "u1", session1.data.card.cardId, BASE_NOW);
+    const info1 = getStudyCardInfo(collectionOf(db, "u1"), session1.data.card.cardId, BASE_NOW);
     expect(info1.ok).toBe(true);
     if (!info1.ok) return;
     expect(info1.data.noteTypeName).toBe("Cloze");
     expect(info1.data.templateName).toBe("Cloze 1");
 
-    const reveal1 = await revealStudyCard(db, "u1", {
+    const reveal1 = await revealStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId: session1.data.card.cardId,
       seed: session1.data.card.seed,
@@ -889,7 +888,7 @@ describe("study-service", () => {
     expect(reveal1.data.backHtml).toContain("Tokyo");
     expect(reveal1.data.backHtml).toContain("East Asia");
 
-    const rate1 = await rateStudyCard(db, "u1", {
+    const rate1 = await rateStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId: session1.data.card.cardId,
       rating: 4,
@@ -942,7 +941,7 @@ describe("study-service", () => {
     );
     expect(createTypedNt.ok).toBe(true);
 
-    const typedNote = await createCollectionNote(db, "u1", {
+    const typedNote = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: typedClozeNtId,
       deckId: seed.defaultDeckId,
       fields: { Text: "Drink {{c1::Café::beverage}}" },
@@ -951,7 +950,7 @@ describe("study-service", () => {
     expect(typedNote.ok).toBe(true);
     if (!typedNote.ok) return;
 
-    const session2 = await getStudySession(db, "u1", {
+    const session2 = await getStudySession(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       now: BASE_NOW + 10_000,
     });
@@ -961,7 +960,7 @@ describe("study-service", () => {
     expect(session2.data.card.frontHtml).toContain("data-openstudy-type-input");
     expect(session2.data.card.frontHtml).not.toContain("Café");
 
-    const revealTyped = await revealStudyCard(db, "u1", {
+    const revealTyped = await revealStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId: session2.data.card.cardId,
       seed: session2.data.card.seed,
@@ -1008,7 +1007,7 @@ describe("study-service", () => {
     });
     expect(vidFront.ok && audFront.ok && vidBack.ok).toBe(true);
 
-    const noteRes = await createCollectionNote(db, "u1", {
+    const noteRes = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seed.standardNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: {
@@ -1027,8 +1026,7 @@ describe("study-service", () => {
     };
 
     const sessionRes = await getStudySession(
-      db,
-      "u1",
+      collectionOf(db, "u1"),
       { deckId: seed.defaultDeckId, now: BASE_NOW },
       mediaSigning,
     );
@@ -1059,8 +1057,7 @@ describe("study-service", () => {
     ]);
 
     const revealRes = await revealStudyCard(
-      db,
-      "u1",
+      collectionOf(db, "u1"),
       {
         deckId: seed.defaultDeckId,
         cardId: frontCard.cardId,
@@ -1084,7 +1081,7 @@ describe("study-service", () => {
     const db = setupDb();
     const seed = insertUser(db, "u1", "u1@example.com");
 
-    const created = await createCollectionNote(db, "u1", {
+    const created = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seed.standardNoteTypeIds.basic_type_in,
       deckId: seed.defaultDeckId,
       fields: { Front: "Capital of France", Back: "Paris" },
@@ -1094,7 +1091,7 @@ describe("study-service", () => {
     if (!created.ok) throw new Error(created.error);
     const cardId = created.data.generatedCards[0]?.id ?? "";
 
-    const firstReveal = await revealStudyCard(db, "u1", {
+    const firstReveal = await revealStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId,
       submittedAnswer: "Paris",
@@ -1120,7 +1117,7 @@ describe("study-service", () => {
     });
     expect(editRes.ok).toBe(true);
 
-    const refreshed = await revealStudyCard(db, "u1", {
+    const refreshed = await revealStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId,
       submittedAnswer: "Paris",

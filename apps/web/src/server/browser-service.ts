@@ -1,4 +1,4 @@
-import { type OpenStudyDatabase, queryCollectionBrowser } from "@openstudy/db";
+import { queryCollectionBrowser } from "@openstudy/db";
 import {
   BROWSER_CARD_COLUMN_KEYS,
   BROWSER_NOTE_COLUMN_KEYS,
@@ -7,7 +7,7 @@ import {
   type BrowserNoteColumnKey,
   type BrowserSortDirection,
 } from "@openstudy/domain";
-import { resolveUserCollectionId } from "./collection-access";
+import type { CollectionContext } from "./collection-context";
 import type {
   CollectionBrowserData,
   CollectionQueryResult,
@@ -42,20 +42,14 @@ export function normalizeBrowserSortBy(
 }
 
 export function queryUserCollectionBrowser(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input?: QueryCollectionBrowserRequest,
 ): CollectionQueryResult<CollectionBrowserData> {
-  const resolved = resolveUserCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
   const mode = normalizeBrowserMode(input?.mode);
   const sortBy = normalizeBrowserSortBy(mode, input?.sortBy);
   const sortDirection = normalizeBrowserSortDirection(input?.sortDirection);
 
-  const result = queryCollectionBrowser(database, resolved.collectionId, {
+  const result = queryCollectionBrowser(ctx.database, ctx.collectionId, {
     mode,
     query: typeof input?.query === "string" ? input.query : "",
     sortBy,

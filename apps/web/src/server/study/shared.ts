@@ -6,6 +6,7 @@ import {
 } from "@openstudy/card-runtime";
 import { getMediaAssetsByIds, type OpenStudyDatabase } from "@openstudy/db";
 import type { Note, NoteType } from "@openstudy/domain";
+import type { CollectionContext } from "../collection-context";
 import { type MediaSigningCredentials, signOwnedMediaAssets } from "../media-service";
 
 export type StudyMediaSigningContext = MediaSigningCredentials;
@@ -50,9 +51,7 @@ export interface RewrittenFaceMedia {
  * and rewrites `openstudy-media://<id>` in rendered card HTML, CSS, and audio cues.
  */
 export function signAndRewriteCardFaceMedia(input: {
-  readonly database: OpenStudyDatabase;
-  readonly collectionId: string;
-  readonly userId: string;
+  readonly ctx: CollectionContext;
   readonly html: string;
   readonly css: string;
   readonly audio: readonly AudioCue[];
@@ -60,8 +59,7 @@ export function signAndRewriteCardFaceMedia(input: {
   readonly mediaSigning?: StudyMediaSigningContext;
   readonly now: number;
 }): RewrittenFaceMedia {
-  const { database, collectionId, userId, html, css, audio, mediaAssetIds, mediaSigning, now } =
-    input;
+  const { ctx, html, css, audio, mediaAssetIds, mediaSigning, now } = input;
   if (!mediaSigning || mediaAssetIds.length === 0) {
     return {
       html,
@@ -73,14 +71,7 @@ export function signAndRewriteCardFaceMedia(input: {
     };
   }
 
-  const signed = signOwnedMediaAssets(
-    database,
-    mediaSigning,
-    userId,
-    collectionId,
-    mediaAssetIds,
-    now,
-  );
+  const signed = signOwnedMediaAssets(ctx, mediaSigning, mediaAssetIds, now);
   const resolver = (id: string) => signed.urls[id] ?? null;
 
   return {

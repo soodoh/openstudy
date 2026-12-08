@@ -12,7 +12,7 @@ import type { AuthConfig } from "./config";
 import { handleSessionApiRequest, requireAuthenticatedApiRequest } from "./route-helpers";
 import { createInstanceRuntime } from "./runtime";
 import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "./runtime-registry";
-import { asUser, createTempDirTracker, createValidLocalEnv } from "./test-helpers";
+import { asUser, collectionOf, createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 
 const origin = "https://study.example.com";
 const tempDirs = createTempDirTracker("openstudy-restore-prep-test-");
@@ -133,12 +133,12 @@ async function seedLearnerVolume(dataDir: string) {
       })
       .run();
     const { defaultDeckId } = ensureUserCollectionSeeded(db, "learner", { timezone: "UTC" });
-    const basic = data(getUserCollectionSnapshot(db, "learner", origin)).noteTypes.find(
-      ({ builtInKind }) => builtInKind === "basic",
-    );
+    const basic = data(
+      getUserCollectionSnapshot(collectionOf(db, "learner"), origin),
+    ).noteTypes.find(({ builtInKind }) => builtInKind === "basic");
     if (!basic) throw new Error("No Basic Note Type");
     const { noteId } = data(
-      await createCollectionNote(db, "learner", {
+      await createCollectionNote(collectionOf(db, "learner"), {
         deckId: defaultDeckId,
         noteTypeId: basic.id,
         fields: { Front: "Question", Back: "Answer" },
@@ -154,14 +154,19 @@ async function seedLearnerVolume(dataDir: string) {
 function editNote(dataDir: string, noteId: string, back: string): CollectionCursor {
   return withVolume(dataDir, (db) => {
     data(
-      updateCollectionNote(db, "learner", { noteId, fields: { Front: "Question", Back: back } }),
+      updateCollectionNote(collectionOf(db, "learner"), {
+        noteId,
+        fields: { Front: "Question", Back: back },
+      }),
     );
-    return data(getUserCollectionSnapshot(db, "learner", origin)).cursor;
+    return data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin)).cursor;
   });
 }
 
 function pull(dataDir: string, cursor: CollectionCursor) {
-  return withVolume(dataDir, (db) => data(getUserCollectionChanges(db, "learner", cursor)));
+  return withVolume(dataDir, (db) =>
+    data(getUserCollectionChanges(collectionOf(db, "learner"), cursor)),
+  );
 }
 
 describe("restore-prep", () => {
@@ -207,7 +212,7 @@ describe("restore-prep", () => {
     expect(pull(volume, afterFirstPrep)).toEqual({ kind: "reseed-required" });
     const afterSecondPrep = withVolume(
       volume,
-      (db) => data(getUserCollectionSnapshot(db, "learner", origin)).cursor,
+      (db) => data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin)).cursor,
     );
     expect(afterSecondPrep.revision).toBe(afterFirstPrep.revision);
     expect(afterSecondPrep.syncEpoch).not.toBe(afterFirstPrep.syncEpoch);

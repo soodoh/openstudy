@@ -17,7 +17,7 @@ import {
 } from "@openstudy/domain";
 import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-snapshot-service";
 import { applyUserOfflineChange, getUserCollectionChanges } from "./collection-sync-service";
-import { createTempDirTracker } from "./test-helpers";
+import { collectionOf, createTempDirTracker } from "./test-helpers";
 
 const origin = "https://openstudy.test";
 const dirs = createTempDirTracker("openstudy-offline-deck-");
@@ -51,7 +51,7 @@ function setup() {
     timezone: "UTC",
     dayRolloverHour: 4,
   });
-  const snapshot = () => data(getUserCollectionSnapshot(db, "learner", origin));
+  const snapshot = () => data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   return { db, defaultDeckId, defaultPresetId, snapshot, cursor: snapshot().cursor };
 }
 
@@ -112,10 +112,12 @@ test("nested offline Decks keep their device IDs and pull back as canonical Deck
     ["create-languages"],
   );
 
-  expect(applyUserOfflineChange(env.db, "learner", parent).ok).toBe(true);
-  expect(applyUserOfflineChange(env.db, "learner", child).ok).toBe(true);
+  expect(applyUserOfflineChange(collectionOf(env.db, "learner"), parent).ok).toBe(true);
+  expect(applyUserOfflineChange(collectionOf(env.db, "learner"), child).ok).toBe(true);
 
-  const pull = data(getUserCollectionChanges(env.db, "learner", cursor, COLLECTION_PULL_VERSION));
+  const pull = data(
+    getUserCollectionChanges(collectionOf(env.db, "learner"), cursor, COLLECTION_PULL_VERSION),
+  );
   if (pull.kind !== "changes") throw new Error("Expected incremental changes");
   expect(
     pull.decks.upserts.map(({ id, name, parentDeckId, presetId }) => ({
@@ -157,7 +159,7 @@ test("a parent change from another device is a conflict until the device applies
     before: null,
     parentDeckId: "deck-a",
   });
-  expect(applyUserOfflineChange(env.db, "learner", move)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(env.db, "learner"), move)).toMatchObject({
     ok: false,
     status: 409,
     code: "OFFLINE_DECK_CONFLICT",
@@ -170,7 +172,7 @@ test("a parent change from another device is a conflict until the device applies
     before: "deck-b",
     parentDeckId: "deck-a",
   });
-  expect(applyUserOfflineChange(env.db, "learner", resolved).ok).toBe(true);
+  expect(applyUserOfflineChange(collectionOf(env.db, "learner"), resolved).ok).toBe(true);
   const decks = deckRows(env);
   expect(decks.get("deck-c")?.parentDeckId).toBe("deck-a");
   // The subtree moves with its root in the same command.
@@ -190,7 +192,7 @@ test("a move that would now create a cycle on the Instance is a conflict, not a 
     before: null,
     parentDeckId: "deck-b",
   });
-  expect(applyUserOfflineChange(env.db, "learner", move)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(env.db, "learner"), move)).toMatchObject({
     ok: false,
     code: "OFFLINE_DECK_CONFLICT",
   });
@@ -209,7 +211,7 @@ test("a rename merges with an unrelated move but conflicts with a rename on anot
     before: "A",
     name: "Alpha",
   });
-  expect(applyUserOfflineChange(env.db, "learner", rename).ok).toBe(true);
+  expect(applyUserOfflineChange(collectionOf(env.db, "learner"), rename).ok).toBe(true);
   expect(deckRows(env).get("deck-a")).toMatchObject({ name: "Alpha", parentDeckId: "deck-b" });
 
   online(env, { type: "deck.rename", payload: { id: "deck-b", name: "Beta" } });
@@ -218,7 +220,7 @@ test("a rename merges with an unrelated move but conflicts with a rename on anot
     before: "B",
     name: "Bravo",
   });
-  expect(applyUserOfflineChange(env.db, "learner", stale)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(env.db, "learner"), stale)).toMatchObject({
     ok: false,
     code: "OFFLINE_DECK_CONFLICT",
   });
@@ -237,7 +239,7 @@ test("a subdeck under a parent trashed on another device conflicts, and dependen
     name: "Child",
     presetId: env.defaultPresetId,
   });
-  expect(applyUserOfflineChange(env.db, "learner", child)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(env.db, "learner"), child)).toMatchObject({
     ok: false,
     code: "OFFLINE_DECK_CONFLICT",
   });
@@ -254,7 +256,7 @@ test("a subdeck under a parent trashed on another device conflicts, and dependen
     },
     ["create-child"],
   );
-  expect(applyUserOfflineChange(env.db, "learner", grandchild)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(env.db, "learner"), grandchild)).toMatchObject({
     ok: false,
     code: "OFFLINE_DEPENDENCY_UNVERIFIED",
   });
@@ -296,12 +298,12 @@ test("a Note created offline in an offline-created Deck replays after the Deck's
       },
     },
   };
-  expect(applyUserOfflineChange(env.db, "learner", note)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(env.db, "learner"), note)).toMatchObject({
     ok: false,
     code: "OFFLINE_DEPENDENCY_UNVERIFIED",
   });
-  expect(applyUserOfflineChange(env.db, "learner", create).ok).toBe(true);
-  expect(applyUserOfflineChange(env.db, "learner", note).ok).toBe(true);
+  expect(applyUserOfflineChange(collectionOf(env.db, "learner"), create).ok).toBe(true);
+  expect(applyUserOfflineChange(collectionOf(env.db, "learner"), note).ok).toBe(true);
   expect(env.snapshot().cards.find(({ id }) => id === "card-new")?.deckId).toBe("deck-new");
 });
 
@@ -313,8 +315,8 @@ test("a lost acknowledgement replays the receipt, and recovery verifies it inste
     name: "X",
     presetId: env.defaultPresetId,
   });
-  const first = applyUserOfflineChange(env.db, "learner", create);
-  const retry = applyUserOfflineChange(env.db, "learner", create);
+  const first = applyUserOfflineChange(collectionOf(env.db, "learner"), create);
+  const retry = applyUserOfflineChange(collectionOf(env.db, "learner"), create);
   if (!first.ok || !retry.ok) throw new Error("Expected receipts");
   expect(retry.receipt).toMatchObject({ operationId: "create-x", replayed: true });
   expect(env.snapshot().decks.filter(({ id }) => id === "deck-x")).toHaveLength(1);
@@ -325,7 +327,7 @@ test("a lost acknowledgement replays the receipt, and recovery verifies it inste
     name: "Xylophone",
   });
   const recovery = data(
-    reseedUserCollection(env.db, "learner", origin, {
+    reseedUserCollection(collectionOf(env.db, "learner"), origin, {
       collectionId: env.cursor.collectionId,
       syncEpoch: env.cursor.syncEpoch,
       pending: [create, unsent],

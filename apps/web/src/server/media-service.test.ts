@@ -21,11 +21,12 @@ import {
 } from "./media-capability";
 import {
   deleteCollectionMediaAsset,
+  mediaSigning,
   serveSignedMediaAsset,
   signCollectionMediaAssets,
   uploadCollectionMediaAsset,
 } from "./media-service";
-import { createTempDirTracker, createValidLocalEnv } from "./test-helpers";
+import { collectionOf, createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 
 const tempTracker = createTempDirTracker("openstudy-web-media-");
 const openDbs: OpenStudyDatabase[] = [];
@@ -192,9 +193,9 @@ describe("media-service upload, capability delivery, Range support, revocation &
     createSession(database, "session-b", "user-b", baseNow);
 
     const uploaded = await uploadCollectionMediaAsset(
-      database,
-      config,
-      { userId: "user-a", sessionId: "session-a" },
+      collectionOf(database, "user-a"),
+      config.limits,
+      mediaSigning(config, { userId: "user-a", sessionId: "session-a" }),
       {
         originalFilename: "sample.png",
         mimeType: "image/png",
@@ -293,9 +294,8 @@ describe("media-service upload, capability delivery, Range support, revocation &
 
     // 6. Batch signing for User A includes signed URLs + authoritative mimeTypes; User B gets empty maps
     const signForA = signCollectionMediaAssets(
-      database,
-      config,
-      { userId: "user-a", sessionId: "session-a" },
+      collectionOf(database, "user-a"),
+      mediaSigning(config, { userId: "user-a", sessionId: "session-a" }),
       [assetId],
       baseNow,
     );
@@ -306,9 +306,8 @@ describe("media-service upload, capability delivery, Range support, revocation &
     }
 
     const signForB = signCollectionMediaAssets(
-      database,
-      config,
-      { userId: "user-b", sessionId: "session-b" },
+      collectionOf(database, "user-b"),
+      mediaSigning(config, { userId: "user-b", sessionId: "session-b" }),
       [assetId],
       baseNow,
     );
@@ -359,7 +358,9 @@ describe("media-service upload, capability delivery, Range support, revocation &
     );
     expect(noteCmd.ok).toBe(true);
 
-    const refusedDelete = deleteCollectionMediaAsset(database, "user-a", { mediaAssetId: assetId });
+    const refusedDelete = deleteCollectionMediaAsset(collectionOf(database, "user-a"), {
+      mediaAssetId: assetId,
+    });
     expect(refusedDelete.ok).toBe(false);
     if (!refusedDelete.ok) {
       expect(refusedDelete.status).toBe(422);
@@ -367,9 +368,9 @@ describe("media-service upload, capability delivery, Range support, revocation &
 
     // Oversized upload rejected with 413
     const oversized = await uploadCollectionMediaAsset(
-      database,
-      config,
-      { userId: "user-a", sessionId: "session-a" },
+      collectionOf(database, "user-a"),
+      config.limits,
+      mediaSigning(config, { userId: "user-a", sessionId: "session-a" }),
       {
         originalFilename: "huge.png",
         mimeType: "image/png",
@@ -383,9 +384,9 @@ describe("media-service upload, capability delivery, Range support, revocation &
 
     // Unsupported MIME rejected with 415
     const badMime = await uploadCollectionMediaAsset(
-      database,
-      config,
-      { userId: "user-a", sessionId: "session-a" },
+      collectionOf(database, "user-a"),
+      config.limits,
+      mediaSigning(config, { userId: "user-a", sessionId: "session-a" }),
       {
         originalFilename: "evil.html",
         mimeType: "text/html",
@@ -399,9 +400,9 @@ describe("media-service upload, capability delivery, Range support, revocation &
 
     // Unreferenced upload deletes cleanly
     const unusedUpload = await uploadCollectionMediaAsset(
-      database,
-      config,
-      { userId: "user-a", sessionId: "session-a" },
+      collectionOf(database, "user-a"),
+      config.limits,
+      mediaSigning(config, { userId: "user-a", sessionId: "session-a" }),
       {
         originalFilename: "temp.png",
         mimeType: "image/png",
@@ -419,7 +420,9 @@ describe("media-service upload, capability delivery, Range support, revocation &
     );
     expect(existsSync(diskPath)).toBe(true);
 
-    const deleted = deleteCollectionMediaAsset(database, "user-a", { mediaAssetId: unusedId });
+    const deleted = deleteCollectionMediaAsset(collectionOf(database, "user-a"), {
+      mediaAssetId: unusedId,
+    });
     expect(deleted.ok).toBe(true);
     expect(existsSync(diskPath)).toBe(false);
   });
@@ -434,15 +437,25 @@ describe("signed Media Asset capability revocation (#136)", () => {
     createSession(database, "session-a", "user-a", baseNow);
     createSession(database, "session-a-other-device", "user-a", baseNow);
     const viewer = { userId: "user-a", sessionId: "session-a" };
-    const uploaded = await uploadCollectionMediaAsset(database, config, viewer, {
-      originalFilename: "diagram.png",
-      mimeType: "image/png",
-      bytes: new TextEncoder().encode("PNG-BYTES"),
-      now: baseNow,
-    });
+    const uploaded = await uploadCollectionMediaAsset(
+      collectionOf(database, viewer.userId),
+      config.limits,
+      mediaSigning(config, viewer),
+      {
+        originalFilename: "diagram.png",
+        mimeType: "image/png",
+        bytes: new TextEncoder().encode("PNG-BYTES"),
+        now: baseNow,
+      },
+    );
     if (!uploaded.ok) throw new Error(uploaded.error);
     const assetId = uploaded.data.mediaAsset.id;
-    const signed = signCollectionMediaAssets(database, config, viewer, [assetId], baseNow);
+    const signed = signCollectionMediaAssets(
+      collectionOf(database, viewer.userId),
+      mediaSigning(config, viewer),
+      [assetId],
+      baseNow,
+    );
     if (!signed.ok) throw new Error(signed.error);
     const url = signed.data.urls[assetId];
     if (!url) throw new Error("Media Asset was not signed");
@@ -465,9 +478,8 @@ describe("signed Media Asset capability revocation (#136)", () => {
   test("signing out ends the capabilities minted for that browser session only", async () => {
     const { config, database, assetId, url, fetchAt } = await setupSignedAsset();
     const otherDevice = signCollectionMediaAssets(
-      database,
-      config,
-      { userId: "user-a", sessionId: "session-a-other-device" },
+      collectionOf(database, "user-a"),
+      mediaSigning(config, { userId: "user-a", sessionId: "session-a-other-device" }),
       [assetId],
       baseNow,
     );
@@ -525,9 +537,9 @@ describe("signed Media Asset capability revocation (#136)", () => {
 
     // The signature also covers the Media Asset it was minted for.
     const other = await uploadCollectionMediaAsset(
-      database,
-      config,
-      { userId: "user-a", sessionId: "session-a" },
+      collectionOf(database, "user-a"),
+      config.limits,
+      mediaSigning(config, { userId: "user-a", sessionId: "session-a" }),
       {
         originalFilename: "other.png",
         mimeType: "image/png",

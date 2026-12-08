@@ -1,15 +1,13 @@
 import { randomUUID } from "node:crypto";
 import {
-  executeCollectionCommand,
   getCollectionByUserId,
   loadCardStudyDetail,
   loadCollectionStudySnapshot,
   loadReviewById,
-  type OpenStudyDatabase,
 } from "@openstudy/db";
 import {
   type Card,
-  DOMAIN_COMMAND_SCHEMA_VERSION,
+  type DomainCommandResult,
   RATING_LABELS,
   type SchedulingState,
 } from "@openstudy/domain";
@@ -21,7 +19,7 @@ import {
   scheduleReview,
   suspendCard,
 } from "@openstudy/scheduler";
-import { resolveMutationCollectionId } from "../collection-access";
+import type { CollectionContext } from "../collection-context";
 import { mapCommandFailure } from "../route-helpers";
 import type {
   CollectionMutationResult,
@@ -49,8 +47,7 @@ const ACTION_UNDO_LABELS: Readonly<Record<StudyCardActionKind, string>> = {
 };
 
 async function loadNextSessionOrError(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   options: {
     readonly deckId?: string;
     readonly filteredDeckId?: string;
@@ -69,8 +66,7 @@ async function loadNextSessionOrError(
     }
 > {
   const nextSessionRes = await getStudySession(
-    database,
-    userId,
+    ctx,
     {
       deckId: options.filteredDeckId ? undefined : options.deckId,
       filteredDeckId: options.filteredDeckId,
@@ -92,18 +88,12 @@ async function loadNextSessionOrError(
 }
 
 export async function rateStudyCard(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: RateStudyCardRequest,
   mediaSigning?: StudyMediaSigningContext,
 ): Promise<CollectionMutationResult<RateStudyCardData>> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
   const now = input.now ?? Date.now();
-  const snapshot = loadCollectionStudySnapshot(database, resolved.collectionId, now);
+  const snapshot = loadCollectionStudySnapshot(ctx.database, ctx.collectionId, now);
   if (!snapshot) {
     return {
       ok: false,
@@ -113,7 +103,7 @@ export async function rateStudyCard(
     };
   }
 
-  const detail = loadCardStudyDetail(database, resolved.collectionId, input.cardId);
+  const detail = loadCardStudyDetail(ctx.database, ctx.collectionId, input.cardId);
   if (!detail) {
     return {
       ok: false,
@@ -210,28 +200,20 @@ export async function rateStudyCard(
       });
 
   const reviewId = randomUUID();
-  const operationId = input.operationId?.trim() || randomUUID();
   const baseRevision =
     input.baseRevision !== undefined ? input.baseRevision : snapshot.collection.revision;
 
-  const cmdRes = executeCollectionCommand(
-    database,
+  const cmdRes = ctx.run(
     {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId,
-      collectionId: resolved.collectionId,
-      baseRevision,
-      command: {
-        type: "review.record",
-        payload: scheduledReviewRecord(scheduled, {
-          id: reviewId,
-          cardId: detail.card.id,
-          attemptId: input.attemptId ?? null,
-          expectedFilteredDeckId: input.filteredDeckId ?? null,
-        }),
-      },
+      type: "review.record",
+      payload: scheduledReviewRecord(scheduled, {
+        id: reviewId,
+        cardId: detail.card.id,
+        attemptId: input.attemptId ?? null,
+        expectedFilteredDeckId: input.filteredDeckId ?? null,
+      }),
     },
-    { actorUserId: userId, now },
+    { operationId: input.operationId, baseRevision: baseRevision, now: now },
   );
 
   if (!cmdRes.ok) {
@@ -250,8 +232,7 @@ export async function rateStudyCard(
   };
 
   const nextSessionRes = await loadNextSessionOrError(
-    database,
-    userId,
+    ctx,
     {
       deckId: input.deckId,
       filteredDeckId: input.filteredDeckId,
@@ -286,18 +267,12 @@ export async function rateStudyCard(
 }
 
 export async function applyStudyCardAction(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: StudyCardActionRequest,
   mediaSigning?: StudyMediaSigningContext,
 ): Promise<CollectionMutationResult<StudyCardActionData>> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
   const now = input.now ?? Date.now();
-  const snapshot = loadCollectionStudySnapshot(database, resolved.collectionId, now);
+  const snapshot = loadCollectionStudySnapshot(ctx.database, ctx.collectionId, now);
   if (!snapshot) {
     return {
       ok: false,
@@ -307,7 +282,7 @@ export async function applyStudyCardAction(
     };
   }
 
-  const detail = loadCardStudyDetail(database, resolved.collectionId, input.cardId);
+  const detail = loadCardStudyDetail(ctx.database, ctx.collectionId, input.cardId);
   if (!detail || detail.card.trashedAt !== null) {
     return {
       ok: false,
@@ -321,7 +296,7 @@ export async function applyStudyCardAction(
   const baseRevision =
     input.baseRevision !== undefined ? input.baseRevision : snapshot.collection.revision;
 
-  let cmdRes: ReturnType<typeof executeCollectionCommand>;
+  let cmdRes: DomainCommandResult;
   let affectedCardIds: readonly string[];
   let undoEntry: StudyUndoEntry;
 
@@ -345,25 +320,18 @@ export async function applyStudyCardAction(
       }
 
       const reviewId = randomUUID();
-      cmdRes = executeCollectionCommand(
-        database,
+      cmdRes = ctx.run(
         {
-          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-          operationId,
-          collectionId: resolved.collectionId,
-          baseRevision,
-          command: {
-            type: "card.set_due_date",
-            payload: {
-              cardIds: [detail.card.id],
-              minOffsetDays: spec.minOffsetDays,
-              maxOffsetDays: spec.maxOffsetDays,
-              updateInterval: Boolean(spec.updateInterval),
-              reviewIds: [reviewId],
-            },
+          type: "card.set_due_date",
+          payload: {
+            cardIds: [detail.card.id],
+            minOffsetDays: spec.minOffsetDays,
+            maxOffsetDays: spec.maxOffsetDays,
+            updateInterval: Boolean(spec.updateInterval),
+            reviewIds: [reviewId],
           },
         },
-        { actorUserId: userId, now },
+        { operationId: operationId, baseRevision: baseRevision, now: now },
       );
       if (!cmdRes.ok) {
         return mapCommandFailure(cmdRes);
@@ -388,24 +356,17 @@ export async function applyStudyCardAction(
       const resetCounts = input.resetCard?.resetCounts ?? false;
       const reviewId = randomUUID();
 
-      cmdRes = executeCollectionCommand(
-        database,
+      cmdRes = ctx.run(
         {
-          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-          operationId,
-          collectionId: resolved.collectionId,
-          baseRevision,
-          command: {
-            type: "card.reset",
-            payload: {
-              cardIds: [detail.card.id],
-              restoreNewPosition,
-              resetCounts,
-              reviewIds: [reviewId],
-            },
+          type: "card.reset",
+          payload: {
+            cardIds: [detail.card.id],
+            restoreNewPosition,
+            resetCounts,
+            reviewIds: [reviewId],
           },
         },
-        { actorUserId: userId, now },
+        { operationId: operationId, baseRevision: baseRevision, now: now },
       );
       if (!cmdRes.ok) {
         return mapCommandFailure(cmdRes);
@@ -430,19 +391,12 @@ export async function applyStudyCardAction(
         .filter((c) => c.trashedAt === null)
         .map((c) => c.id);
 
-      cmdRes = executeCollectionCommand(
-        database,
+      cmdRes = ctx.run(
         {
-          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-          operationId,
-          collectionId: resolved.collectionId,
-          baseRevision,
-          command: {
-            type: "note.trash",
-            payload: { id: detail.note.id },
-          },
+          type: "note.trash",
+          payload: { id: detail.note.id },
         },
-        { actorUserId: userId, now },
+        { operationId: operationId, baseRevision: baseRevision, now: now },
       );
       if (!cmdRes.ok) {
         return mapCommandFailure(cmdRes);
@@ -495,19 +449,12 @@ export async function applyStudyCardAction(
         });
       }
 
-      cmdRes = executeCollectionCommand(
-        database,
+      cmdRes = ctx.run(
         {
-          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-          operationId,
-          collectionId: resolved.collectionId,
-          baseRevision,
-          command: {
-            type: "card.batch_update_scheduling",
-            payload: { updates },
-          },
+          type: "card.batch_update_scheduling",
+          payload: { updates },
         },
-        { actorUserId: userId, now },
+        { operationId: operationId, baseRevision: baseRevision, now: now },
       );
       if (!cmdRes.ok) {
         return mapCommandFailure(cmdRes);
@@ -534,8 +481,7 @@ export async function applyStudyCardAction(
   }
 
   const nextSessionRes = await loadNextSessionOrError(
-    database,
-    userId,
+    ctx,
     {
       deckId: input.deckId,
       filteredDeckId: input.filteredDeckId,
@@ -562,16 +508,11 @@ export async function applyStudyCardAction(
 }
 
 export async function undoStudyAction(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   input: UndoStudyActionRequest,
   mediaSigning?: StudyMediaSigningContext,
 ): Promise<CollectionMutationResult<UndoStudyActionData>> {
-  const resolved = resolveMutationCollectionId(database, userId);
-  if (!resolved.ok) {
-    return resolved;
-  }
-
+  const { database, userId } = ctx;
   const now = input.now ?? Date.now();
   const collection = getCollectionByUserId(database, userId);
   if (!collection) {
@@ -586,10 +527,10 @@ export async function undoStudyAction(
   const operationId = input.operationId?.trim() || randomUUID();
   const baseRevision = input.baseRevision !== undefined ? input.baseRevision : collection.revision;
   let restoredCardId: string | null = input.entry.cardId || null;
-  let cmdRes: ReturnType<typeof executeCollectionCommand>;
+  let cmdRes: DomainCommandResult;
 
   if (input.entry.action.kind === "review") {
-    const reviewRow = loadReviewById(database, resolved.collectionId, input.entry.action.reviewId);
+    const reviewRow = loadReviewById(ctx.database, ctx.collectionId, input.entry.action.reviewId);
     if (!reviewRow) {
       return {
         ok: false,
@@ -599,37 +540,23 @@ export async function undoStudyAction(
       };
     }
     restoredCardId = reviewRow.cardId ?? restoredCardId;
-    cmdRes = executeCollectionCommand(
-      database,
+    cmdRes = ctx.run(
       {
-        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-        operationId,
-        collectionId: resolved.collectionId,
-        baseRevision,
-        command: {
-          type: "review.undo",
-          payload: {
-            reviewId: input.entry.action.reviewId,
-            undoneAt: now,
-          },
+        type: "review.undo",
+        payload: {
+          reviewId: input.entry.action.reviewId,
+          undoneAt: now,
         },
       },
-      { actorUserId: userId, now },
+      { operationId: operationId, baseRevision: baseRevision, now: now },
     );
   } else if (input.entry.action.kind === "note_restore") {
-    cmdRes = executeCollectionCommand(
-      database,
+    cmdRes = ctx.run(
       {
-        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-        operationId,
-        collectionId: resolved.collectionId,
-        baseRevision,
-        command: {
-          type: "note.restore",
-          payload: { id: input.entry.action.noteId },
-        },
+        type: "note.restore",
+        payload: { id: input.entry.action.noteId },
       },
-      { actorUserId: userId, now },
+      { operationId: operationId, baseRevision: baseRevision, now: now },
     );
   } else {
     if (input.entry.action.snapshots.length === 0) {
@@ -640,24 +567,17 @@ export async function undoStudyAction(
         error: "Undo entry contains no Card snapshots to restore.",
       };
     }
-    cmdRes = executeCollectionCommand(
-      database,
+    cmdRes = ctx.run(
       {
-        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-        operationId,
-        collectionId: resolved.collectionId,
-        baseRevision,
-        command: {
-          type: "card.batch_update_scheduling",
-          payload: {
-            updates: input.entry.action.snapshots.map((snapshot) => ({
-              id: snapshot.cardId,
-              scheduling: snapshot.previousScheduling,
-            })),
-          },
+        type: "card.batch_update_scheduling",
+        payload: {
+          updates: input.entry.action.snapshots.map((snapshot) => ({
+            id: snapshot.cardId,
+            scheduling: snapshot.previousScheduling,
+          })),
         },
       },
-      { actorUserId: userId, now },
+      { operationId: operationId, baseRevision: baseRevision, now: now },
     );
   }
 
@@ -666,8 +586,7 @@ export async function undoStudyAction(
   }
 
   const nextSessionRes = await loadNextSessionOrError(
-    database,
-    userId,
+    ctx,
     {
       deckId: input.deckId,
       filteredDeckId: input.filteredDeckId,

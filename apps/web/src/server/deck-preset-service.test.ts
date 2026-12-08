@@ -27,6 +27,7 @@ import {
   updateCollectionDeckSettings,
 } from "./deck-preset-service";
 import { rateStudyCard } from "./study-service";
+import { collectionOf } from "./test-helpers";
 
 const tempDirs: string[] = [];
 const openDbs: OpenStudyDatabase[] = [];
@@ -76,7 +77,7 @@ describe("deck-preset-service", () => {
     const seed = insertUser(db, "u1", "u1@example.com");
 
     // 1. Create custom Deck Preset with Easy Days and ascending_intervals
-    const created = createCollectionDeckPreset(db, "u1", {
+    const created = createCollectionDeckPreset(collectionOf(db, "u1"), {
       name: "Exam Intensive",
       config: {
         ...DEFAULT_DECK_PRESET_CONFIG,
@@ -90,7 +91,7 @@ describe("deck-preset-service", () => {
     const customPresetId = created.data.presetId;
 
     // 2. Create parent Deck on custom preset, then create child Deck WITHOUT presetId -> inherits parent's presetId!
-    const parentDeck = createCollectionDeck(db, "u1", {
+    const parentDeck = createCollectionDeck(collectionOf(db, "u1"), {
       id: "d-parent",
       name: "Medicine",
       parentDeckId: null,
@@ -98,21 +99,21 @@ describe("deck-preset-service", () => {
     });
     expect(parentDeck.ok).toBe(true);
 
-    const childDeck = createCollectionDeck(db, "u1", {
+    const childDeck = createCollectionDeck(collectionOf(db, "u1"), {
       id: "d-child",
       name: "Cardiology",
       parentDeckId: "d-parent",
     });
     expect(childDeck.ok).toBe(true);
 
-    const overviewAfterCreate = getUserCollectionOverview(db, "u1");
+    const overviewAfterCreate = getUserCollectionOverview(collectionOf(db, "u1"));
     expect(overviewAfterCreate.ok).toBe(true);
     if (!overviewAfterCreate.ok) throw new Error(overviewAfterCreate.error);
     const childRow = overviewAfterCreate.data.decks.find((d) => d.id === "d-child");
     expect(childRow?.presetId).toBe(customPresetId);
 
     // 3. Update per-Deck overrides (today-only limits + desiredRetention)
-    const updateDeckRes = updateCollectionDeckSettings(db, "u1", {
+    const updateDeckRes = updateCollectionDeckSettings(collectionOf(db, "u1"), {
       deckId: "d-child",
       presetId: seed.defaultPresetId,
       overrides: {
@@ -123,7 +124,7 @@ describe("deck-preset-service", () => {
     expect(updateDeckRes.ok).toBe(true);
 
     // 4. Apply customPresetId to d-parent subtree -> d-child switches back to customPresetId
-    const applySubtree = applyPresetToCollectionSubdecks(db, "u1", {
+    const applySubtree = applyPresetToCollectionSubdecks(collectionOf(db, "u1"), {
       deckId: "d-parent",
       presetId: customPresetId,
     });
@@ -132,17 +133,21 @@ describe("deck-preset-service", () => {
     expect(new Set(applySubtree.data.updatedDeckIds)).toEqual(new Set(["d-parent", "d-child"]));
 
     // 5. Block deleting Default preset
-    const delDefault = deleteCollectionDeckPreset(db, "u1", { presetId: seed.defaultPresetId });
+    const delDefault = deleteCollectionDeckPreset(collectionOf(db, "u1"), {
+      presetId: seed.defaultPresetId,
+    });
     expect(delDefault.ok).toBe(false);
     if (!delDefault.ok) {
       expect(delDefault.code).toBe("INVARIANT_VIOLATION");
     }
 
     // 6. Delete non-default preset -> reassigns d-parent & d-child to Default preset
-    const delCustom = deleteCollectionDeckPreset(db, "u1", { presetId: customPresetId });
+    const delCustom = deleteCollectionDeckPreset(collectionOf(db, "u1"), {
+      presetId: customPresetId,
+    });
     expect(delCustom.ok).toBe(true);
 
-    const finalOverview = getUserCollectionOverview(db, "u1");
+    const finalOverview = getUserCollectionOverview(collectionOf(db, "u1"));
     expect(finalOverview.ok).toBe(true);
     if (!finalOverview.ok) throw new Error(finalOverview.error);
     expect(finalOverview.data.decks.find((d) => d.id === "d-parent")?.presetId).toBe(
@@ -163,7 +168,7 @@ describe("deck-preset-service", () => {
     const reviewTime = Date.UTC(2026, 5, 10, 12, 0, 0); // 2026-06-10 12:00 UTC
 
     // Create a note and graduate its card to review via Easy rating
-    const noteRes = await createCollectionNote(db, "u1", {
+    const noteRes = await createCollectionNote(collectionOf(db, "u1"), {
       noteTypeId: seed.builtInNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: { Front: "Capital of Japan", Back: "Tokyo" },
@@ -174,7 +179,7 @@ describe("deck-preset-service", () => {
     const cardId = noteRes.data.generatedCards[0]?.id;
     if (!cardId) throw new Error("Card missing");
 
-    const rated = await rateStudyCard(db, "u1", {
+    const rated = await rateStudyCard(collectionOf(db, "u1"), {
       deckId: seed.defaultDeckId,
       cardId,
       rating: 4, // Easy -> graduates to review with multi-day interval
@@ -187,7 +192,7 @@ describe("deck-preset-service", () => {
     expect(originalDueDay).not.toBeNull();
 
     // Update Default preset to max interval 1 & retention 0.99 (extreme so card MUST move)
-    const updatedPreset = updateCollectionDeckPreset(db, "u1", {
+    const updatedPreset = updateCollectionDeckPreset(collectionOf(db, "u1"), {
       presetId: seed.defaultPresetId,
       config: {
         ...DEFAULT_DECK_PRESET_CONFIG,
@@ -202,7 +207,7 @@ describe("deck-preset-service", () => {
     expect(historyBefore.filter((r) => r.kind === "rescheduled")).toHaveLength(0);
 
     // Preview reschedule
-    const previewRes = previewCollectionDeckPresetReschedule(db, "u1", {
+    const previewRes = previewCollectionDeckPresetReschedule(collectionOf(db, "u1"), {
       presetId: seed.defaultPresetId,
       mode: "memory_state",
       now: reviewTime,
@@ -212,7 +217,7 @@ describe("deck-preset-service", () => {
     expect(previewRes.data.affectedCount).toBe(1);
 
     // Apply reschedule
-    const applyRes = rescheduleCollectionDeckPresetCards(db, "u1", {
+    const applyRes = rescheduleCollectionDeckPresetCards(collectionOf(db, "u1"), {
       presetId: seed.defaultPresetId,
       mode: "memory_state",
       now: reviewTime,
@@ -225,15 +230,14 @@ describe("deck-preset-service", () => {
     expect(historyAfter.filter((r) => r.kind === "rescheduled")).toHaveLength(1);
 
     // Updating Study Day timezone & dayRolloverHour immediately changes overview.studyDay
-    const prefRes = updateCollectionPreferences(db, "u1", {
+    const prefRes = updateCollectionPreferences(collectionOf(db, "u1"), {
       timezone: "America/Los_Angeles",
       dayRolloverHour: 6,
     });
     expect(prefRes.ok).toBe(true);
     // 2026-06-15 12:00 UTC = 2026-06-15 05:00 PDT -> BEFORE 06:00 rollover => Study Day 2026-06-14!
     const overviewBeforeRollover = getUserCollectionOverview(
-      db,
-      "u1",
+      collectionOf(db, "u1"),
       Date.UTC(2026, 5, 15, 12, 0, 0),
     );
     expect(overviewBeforeRollover.ok).toBe(true);
@@ -242,8 +246,7 @@ describe("deck-preset-service", () => {
     }
     // 2026-06-15 14:00 UTC = 2026-06-15 07:00 PDT -> AFTER 06:00 rollover => Study Day 2026-06-15!
     const overviewAfterRollover = getUserCollectionOverview(
-      db,
-      "u1",
+      collectionOf(db, "u1"),
       Date.UTC(2026, 5, 15, 14, 0, 0),
     );
     expect(overviewAfterRollover.ok).toBe(true);

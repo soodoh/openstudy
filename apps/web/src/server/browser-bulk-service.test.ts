@@ -15,7 +15,7 @@ import {
 import { queryUserCollectionBrowser } from "./browser-service";
 import { createCollectionDeck, createCollectionNote } from "./collection-service";
 import { applyStudyCardAction, rateStudyCard, undoStudyAction } from "./study/actions";
-import { createTempDirTracker } from "./test-helpers";
+import { collectionOf, createTempDirTracker } from "./test-helpers";
 
 const tempTracker = createTempDirTracker("openstudy-web-bulk-");
 const openDbs: OpenStudyDatabase[] = [];
@@ -52,7 +52,7 @@ function setupDb() {
 describe("apps/web manual study actions & browser-bulk-service (#55)", () => {
   test("Active Review set_due_date and reset_card log manual Reviews and undo via soft-retraction", async () => {
     const { db, seed, now } = setupDb();
-    const noteRes = await createCollectionNote(db, "user-bulk-1", {
+    const noteRes = await createCollectionNote(collectionOf(db, "user-bulk-1"), {
       noteTypeId: seed.builtInNoteTypeIds.basic,
       deckId: seed.defaultDeckId,
       fields: { Front: "Enzyme", Back: "Biological catalyst" },
@@ -64,7 +64,7 @@ describe("apps/web manual study actions & browser-bulk-service (#55)", () => {
     expect(cardId).not.toBe("");
 
     // Rate card once so it has historical Review + FSRS state
-    const rated = await rateStudyCard(db, "user-bulk-1", {
+    const rated = await rateStudyCard(collectionOf(db, "user-bulk-1"), {
       deckId: seed.defaultDeckId,
       cardId,
       rating: 4, // Easy -> graduates to review
@@ -76,7 +76,7 @@ describe("apps/web manual study actions & browser-bulk-service (#55)", () => {
     const originalDueDay = rated.data.nextScheduling.dueDay;
 
     // 1. Apply Active Review Set Due Date (offset 6, updateInterval: true)
-    const setDue = await applyStudyCardAction(db, "user-bulk-1", {
+    const setDue = await applyStudyCardAction(collectionOf(db, "user-bulk-1"), {
       deckId: seed.defaultDeckId,
       cardId,
       action: "set_due_date",
@@ -88,7 +88,7 @@ describe("apps/web manual study actions & browser-bulk-service (#55)", () => {
     expect(setDue.data.undoEntry.action.kind).toBe("review");
 
     // Undo Set Due Date -> soft-retracts manual Review & restores previous dueDay
-    const undoneSetDue = await undoStudyAction(db, "user-bulk-1", {
+    const undoneSetDue = await undoStudyAction(collectionOf(db, "user-bulk-1"), {
       deckId: seed.defaultDeckId,
       entry: setDue.data.undoEntry,
       now: now + 6000,
@@ -97,7 +97,7 @@ describe("apps/web manual study actions & browser-bulk-service (#55)", () => {
     const history1 = loadCardReviewHistory(db, seed.collectionId, cardId);
     expect(history1.some((r) => r.kind === "manual" && r.undoneAt === now + 6000)).toBe(true);
 
-    const browserAfterUndoDue = queryUserCollectionBrowser(db, "user-bulk-1", {
+    const browserAfterUndoDue = queryUserCollectionBrowser(collectionOf(db, "user-bulk-1"), {
       mode: "cards",
       query: "",
       now: now + 6000,
@@ -108,7 +108,7 @@ describe("apps/web manual study actions & browser-bulk-service (#55)", () => {
     }
 
     // 2. Apply Active Review Reset Card (resetCounts: true)
-    const resetRes = await applyStudyCardAction(db, "user-bulk-1", {
+    const resetRes = await applyStudyCardAction(collectionOf(db, "user-bulk-1"), {
       deckId: seed.defaultDeckId,
       cardId,
       action: "reset_card",
@@ -119,7 +119,7 @@ describe("apps/web manual study actions & browser-bulk-service (#55)", () => {
     if (!resetRes.ok) throw new Error(resetRes.error);
     expect(resetRes.data.undoEntry.action.kind).toBe("review");
 
-    const browserAfterReset = queryUserCollectionBrowser(db, "user-bulk-1", {
+    const browserAfterReset = queryUserCollectionBrowser(collectionOf(db, "user-bulk-1"), {
       mode: "cards",
       query: "",
       now: now + 7000,
@@ -131,14 +131,14 @@ describe("apps/web manual study actions & browser-bulk-service (#55)", () => {
     }
 
     // Undo Reset Card -> restores review state & reps while preserving all historical Reviews
-    const undoneReset = await undoStudyAction(db, "user-bulk-1", {
+    const undoneReset = await undoStudyAction(collectionOf(db, "user-bulk-1"), {
       deckId: seed.defaultDeckId,
       entry: resetRes.data.undoEntry,
       now: now + 8000,
     });
     expect(undoneReset.ok).toBe(true);
 
-    const browserAfterUndoReset = queryUserCollectionBrowser(db, "user-bulk-1", {
+    const browserAfterUndoReset = queryUserCollectionBrowser(collectionOf(db, "user-bulk-1"), {
       mode: "cards",
       query: "",
       now: now + 8000,
@@ -153,7 +153,7 @@ describe("apps/web manual study actions & browser-bulk-service (#55)", () => {
   test("executes Cards-mode and Notes-mode Browser bulk actions end-to-end including previews", async () => {
     const { db, seed, now } = setupDb();
 
-    const targetDeck = createCollectionDeck(db, "user-bulk-1", {
+    const targetDeck = createCollectionDeck(collectionOf(db, "user-bulk-1"), {
       name: "Moved Deck",
       parentDeckId: null,
       presetId: seed.defaultPresetId,
@@ -161,7 +161,7 @@ describe("apps/web manual study actions & browser-bulk-service (#55)", () => {
     expect(targetDeck.ok).toBe(true);
     if (!targetDeck.ok) throw new Error(targetDeck.error);
 
-    const noteRes = await createCollectionNote(db, "user-bulk-1", {
+    const noteRes = await createCollectionNote(collectionOf(db, "user-bulk-1"), {
       noteTypeId: seed.builtInNoteTypeIds.basic_reversed,
       deckId: seed.defaultDeckId,
       fields: { Front: "Alpha term", Back: "Alpha meaning" },
@@ -174,7 +174,7 @@ describe("apps/web manual study actions & browser-bulk-service (#55)", () => {
     expect(cardIds.length).toBe(2);
 
     // Cards-mode: Update tags (resolves cardIds -> unique noteIds)
-    const tagRes = executeUserBrowserBulkAction(db, "user-bulk-1", {
+    const tagRes = executeUserBrowserBulkAction(collectionOf(db, "user-bulk-1"), {
       action: "update_tags",
       mode: "cards",
       ids: cardIds,
@@ -188,7 +188,7 @@ describe("apps/web manual study actions & browser-bulk-service (#55)", () => {
     }
 
     // Notes-mode: Change Home Deck (resolves noteIds -> active cardIds)
-    const moveRes = executeUserBrowserBulkAction(db, "user-bulk-1", {
+    const moveRes = executeUserBrowserBulkAction(collectionOf(db, "user-bulk-1"), {
       action: "change_home_deck",
       mode: "notes",
       ids: [noteId],
@@ -201,7 +201,7 @@ describe("apps/web manual study actions & browser-bulk-service (#55)", () => {
     }
 
     // Notes-mode: Find & Replace preview + execute
-    const frPreview = previewUserBrowserFindReplace(db, "user-bulk-1", {
+    const frPreview = previewUserBrowserFindReplace(collectionOf(db, "user-bulk-1"), {
       noteIds: [noteId],
       find: "Alpha",
       replace: "Omega",
@@ -214,7 +214,7 @@ describe("apps/web manual study actions & browser-bulk-service (#55)", () => {
       expect(frPreview.data.totalMatchCount).toBe(2);
     }
 
-    const frExec = executeUserBrowserBulkAction(db, "user-bulk-1", {
+    const frExec = executeUserBrowserBulkAction(collectionOf(db, "user-bulk-1"), {
       action: "find_replace",
       noteIds: [noteId],
       find: "Alpha",
@@ -227,7 +227,7 @@ describe("apps/web manual study actions & browser-bulk-service (#55)", () => {
     expect(frExec.ok).toBe(true);
 
     // Notes-mode: Change Note Type preview (Basic Reversed -> Basic orphans 1 Card)
-    const ntPreview = previewUserBrowserChangeNoteType(db, "user-bulk-1", {
+    const ntPreview = previewUserBrowserChangeNoteType(collectionOf(db, "user-bulk-1"), {
       noteIds: [noteId],
       targetNoteTypeId: seed.builtInNoteTypeIds.basic,
       fieldMapping: { Front: "Front", Back: "Back" },

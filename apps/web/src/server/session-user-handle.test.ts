@@ -153,6 +153,43 @@ describe("session-bound runtime handles", () => {
   });
 });
 
+/** The Collection capabilities that answer for a User without opening a Collection context. */
+const OPENS_NO_COLLECTION = ["getUserCollection", "executeCollectionCommand"];
+
+describe("Collection capabilities", () => {
+  test("each one opens the Collection context first, so a disabled User gets its declared refusal", async () => {
+    const harness = await harnesses.start();
+    const userId = await harness.seedUser({ email: "disabled@example.com" });
+    const connection = openDatabase({ dataDir: harness.dataDir });
+    try {
+      connection.sqlite
+        .query("UPDATE user SET disabled_at = ? WHERE id = ?")
+        .run(Date.now(), userId);
+    } finally {
+      connection.close();
+    }
+    const handle = harness.runtime.actAs({ userId, sessionId: "session" })
+      .collection as unknown as Record<string, () => unknown>;
+
+    const withoutRefusal: string[] = [];
+    for (const [method, capability] of Object.entries(COLLECTION_CAPABILITIES)) {
+      const { refused } = capability as { readonly refused?: unknown };
+      if (refused === undefined) {
+        withoutRefusal.push(method);
+        continue;
+      }
+      expect(refused, method).toMatchObject({
+        ok: false,
+        status: 403,
+        error: "Active User required.",
+      });
+      // No arguments: the binder answers before `run` reads any input.
+      expect(await handle[method]?.(), method).toEqual(refused);
+    }
+    expect(withoutRefusal.sort()).toEqual([...OPENS_NO_COLLECTION].sort());
+  });
+});
+
 describe("InstanceRuntimeHandle.admit", () => {
   const FOREIGN_ORIGIN = "https://evil.example.com";
 

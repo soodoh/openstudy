@@ -1,5 +1,4 @@
 import {
-  type OpenStudyDatabase,
   queryAnswerButtons,
   queryCalendarHeatmap,
   queryCardCounts,
@@ -11,7 +10,7 @@ import {
   resolveHistoricalStatsWindow,
   resolveStatsScope,
 } from "@openstudy/db";
-import { resolveUserCollectionId } from "./collection-access";
+import type { CollectionContext } from "./collection-context";
 import type {
   CollectionQueryResult,
   CollectionStatsData,
@@ -19,15 +18,12 @@ import type {
 } from "./runtime-registry";
 
 export function getUserCollectionStats(
-  database: OpenStudyDatabase,
-  userId: string,
+  ctx: CollectionContext,
   { scope, heatmapYear, historicalWindow, includeSuspended = false }: CollectionStatsRequest,
   now?: number,
 ): CollectionQueryResult<CollectionStatsData> {
-  const collection = resolveUserCollectionId(database, userId);
-  if (!collection.ok) return collection;
-
-  const resolved = resolveStatsScope(database, collection.collectionId, scope, now);
+  const { database } = ctx;
+  const resolved = resolveStatsScope(database, ctx.collectionId, scope, now);
   switch (resolved.status) {
     case "collection_not_found":
       return { ok: false, status: 404, error: "Collection not found." };

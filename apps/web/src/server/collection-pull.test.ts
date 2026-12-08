@@ -18,7 +18,7 @@ import {
 import { createCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-snapshot-service";
 import { applyUserOfflineChange, getUserCollectionChanges } from "./collection-sync-service";
-import { createTempDirTracker } from "./test-helpers";
+import { collectionOf, createTempDirTracker } from "./test-helpers";
 
 const origin = "https://openstudy.test";
 const dirs = createTempDirTracker("openstudy-pull-");
@@ -52,18 +52,18 @@ async function setup() {
     timezone: "UTC",
     dayRolloverHour: 4,
   });
-  const initial = data(getUserCollectionSnapshot(db, "learner", origin));
+  const initial = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const basic = initial.noteTypes.find(({ builtInKind }) => builtInKind === "basic");
   if (!basic) throw new Error("No Basic Note Type");
   const { noteId } = data(
-    await createCollectionNote(db, "learner", {
+    await createCollectionNote(collectionOf(db, "learner"), {
       deckId: defaultDeckId,
       noteTypeId: basic.id,
       fields: { Front: "Question", Back: "Answer" },
       tags: [],
     }),
   );
-  const snapshot = data(getUserCollectionSnapshot(db, "learner", origin));
+  const snapshot = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const cardId = snapshot.cards.find((card) => card.noteId === noteId)?.id;
   if (!cardId) throw new Error("No Card");
   return { db, noteId, cardId, defaultDeckId, defaultPresetId, cursor: snapshot.cursor };
@@ -86,7 +86,7 @@ function run({ db, cursor }: Setup, command: DomainCommand) {
 }
 
 function pull({ db }: Setup, from: CollectionCursor, version = COLLECTION_PULL_VERSION) {
-  const changes = data(getUserCollectionChanges(db, "learner", from, version));
+  const changes = data(getUserCollectionChanges(collectionOf(db, "learner"), from, version));
   if (changes.kind !== "changes") throw new Error("Pull required a reseed");
   return changes;
 }
@@ -183,7 +183,9 @@ test("an older shell that cannot apply Deck rows reseeds instead of skipping the
   const { db, cursor, noteId } = setupState;
   run(setupState, { type: "note.trash", payload: { id: noteId } });
   // Notes, Cards, and Tags still pull in the original format.
-  expect(data(getUserCollectionChanges(db, "learner", cursor))).toMatchObject({ kind: "changes" });
+  expect(data(getUserCollectionChanges(collectionOf(db, "learner"), cursor))).toMatchObject({
+    kind: "changes",
+  });
   run(setupState, {
     type: "deck.create",
     payload: {
@@ -193,7 +195,7 @@ test("an older shell that cannot apply Deck rows reseeds instead of skipping the
       presetId: setupState.defaultPresetId,
     },
   });
-  expect(data(getUserCollectionChanges(db, "learner", cursor))).toEqual({
+  expect(data(getUserCollectionChanges(collectionOf(db, "learner"), cursor))).toEqual({
     kind: "reseed-required",
   });
   expect(pull(setupState, cursor).notes.upserts).toEqual([
@@ -213,12 +215,12 @@ test("Deck Trash and restore pull the subtree with its Cards and Notes", async (
       payload: { id, parentDeckId, name: id, presetId: defaultPresetId },
     });
   }
-  const basic = data(getUserCollectionSnapshot(db, "learner", origin)).noteTypes.find(
+  const basic = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin)).noteTypes.find(
     ({ builtInKind }) => builtInKind === "basic",
   );
   if (!basic) throw new Error("No Basic Note Type");
   const { noteId } = data(
-    await createCollectionNote(db, "learner", {
+    await createCollectionNote(collectionOf(db, "learner"), {
       deckId: "deck-b",
       noteTypeId: basic.id,
       fields: { Front: "Nested", Back: "Answer" },
@@ -385,7 +387,8 @@ test("an offline Note change still applies and recovers across online Deck and p
     },
   };
   expect(
-    data(reseedUserCollection(db, "learner", origin, { ...cursor, pending: [edit] })).replayable,
+    data(reseedUserCollection(collectionOf(db, "learner"), origin, { ...cursor, pending: [edit] }))
+      .replayable,
   ).toEqual([edit.operationId]);
-  expect(applyUserOfflineChange(db, "learner", edit)).toMatchObject({ ok: true });
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), edit)).toMatchObject({ ok: true });
 });

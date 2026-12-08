@@ -463,12 +463,12 @@ function createDeck(
   input: CreateDeckInput,
   ids: { readonly deckId: string; readonly operationId: string },
 ): DeckProjection {
-  const { database, collectionId, principal } = context;
+  const { database, collectionId } = context;
   return database.sqlite
     .transaction(() => {
       const errors = referenceErrors(database, collectionId, input);
       if (errors.length > 0) throw validationFailedProblem(errors);
-      const result = createCollectionDeck(database, principal.userId, {
+      const result = createCollectionDeck(context, {
         id: ids.deckId,
         operationId: ids.operationId,
         name: input.name,

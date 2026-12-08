@@ -25,7 +25,7 @@ import { buildOfflineTrash } from "../offline/trash-view";
 import { createCollectionDeck, createCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-snapshot-service";
 import { applyUserOfflineChange, getUserCollectionChanges } from "./collection-sync-service";
-import { createTempDirTracker } from "./test-helpers";
+import { collectionOf, createTempDirTracker } from "./test-helpers";
 import {
   purgeCollectionTrashItems,
   restoreCollectionCard,
@@ -66,19 +66,19 @@ async function setup() {
     timezone: "UTC",
     dayRolloverHour: 4,
   });
-  const initial = data(getUserCollectionSnapshot(db, "learner", origin));
+  const initial = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const basic = initial.noteTypes.find(({ builtInKind }) => builtInKind === "basic");
   if (!basic) throw new Error("No Basic Note Type");
-  const { deckId } = data(createCollectionDeck(db, "learner", { name: "Biology" }));
+  const { deckId } = data(createCollectionDeck(collectionOf(db, "learner"), { name: "Biology" }));
   const { noteId } = data(
-    await createCollectionNote(db, "learner", {
+    await createCollectionNote(collectionOf(db, "learner"), {
       deckId,
       noteTypeId: basic.id,
       fields: { Front: "Cell", Back: "Unit of life" },
       tags: ["zoology", "Anatomy"],
     }),
   );
-  const snapshot = () => data(getUserCollectionSnapshot(db, "learner", origin));
+  const snapshot = () => data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const cardId = snapshot().cards.find((card) => card.noteId === noteId)?.id;
   if (!cardId) throw new Error("No Card");
   return { db, defaultDeckId, deckId, noteId, cardId, snapshot };
@@ -125,27 +125,29 @@ test("an offline Deck delete and restore replay once and pull as canonical rows"
   // Restore was authored offline after the delete, from the same checkpoint.
   const restore = offlineTrash(seeded, { kind: "restore_deck", id: deckId }, [trash.operationId]);
 
-  const trashed = applyUserOfflineChange(db, "learner", trash);
+  const trashed = applyUserOfflineChange(collectionOf(db, "learner"), trash);
   expect(trashed.ok).toBe(true);
   expect(trashedState(snapshot(), { deckId, noteId, cardId })).toEqual({
     deck: true,
     note: true,
     card: "deck",
   });
-  const pull = data(getUserCollectionChanges(db, "learner", seeded, COLLECTION_PULL_VERSION));
+  const pull = data(
+    getUserCollectionChanges(collectionOf(db, "learner"), seeded, COLLECTION_PULL_VERSION),
+  );
   if (pull.kind !== "changes") throw new Error("Expected canonical changes");
   expect(pull.decks.upserts.map(({ id }) => id)).toEqual([deckId]);
   expect(pull.cards.upserts.map(({ id }) => id)).toEqual([cardId]);
   expect(pull.notes.upserts.map(({ id }) => id)).toEqual([noteId]);
 
-  expect(applyUserOfflineChange(db, "learner", restore).ok).toBe(true);
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), restore).ok).toBe(true);
   expect(trashedState(snapshot(), { deckId, noteId, cardId })).toEqual({
     deck: false,
     note: false,
     card: null,
   });
   const revision = snapshot().cursor.revision;
-  const retried = applyUserOfflineChange(db, "learner", trash);
+  const retried = applyUserOfflineChange(collectionOf(db, "learner"), trash);
   expect(retried.ok && retried.receipt?.replayed).toBe(true);
   expect(snapshot().cursor.revision).toBe(revision);
 });
@@ -154,12 +156,12 @@ async function hierarchySetup() {
   const base = await setup();
   const { db, defaultDeckId, deckId, snapshot } = base;
   const { deckId: childId } = data(
-    createCollectionDeck(db, "learner", { name: "Cells", parentDeckId: deckId }),
+    createCollectionDeck(collectionOf(db, "learner"), { name: "Cells", parentDeckId: deckId }),
   );
   const reversed = snapshot().noteTypes.find(({ builtInKind }) => builtInKind === "basic_reversed");
   if (!reversed) throw new Error("No reversed Note Type");
   const { noteId: splitNoteId } = data(
-    await createCollectionNote(db, "learner", {
+    await createCollectionNote(collectionOf(db, "learner"), {
       deckId: childId,
       noteTypeId: reversed.id,
       fields: { Front: "Mitosis", Back: "Division" },
@@ -243,12 +245,13 @@ const parityCases: readonly {
   {
     name: "delete a parent Deck whose child is already in Trash",
     arrange: ({ db, childId }) =>
-      void data(trashCollectionDeck(db, "learner", { deckId: childId })),
+      void data(trashCollectionDeck(collectionOf(db, "learner"), { deckId: childId })),
     pending: ({ deckId }) => [{ kind: "trash_deck", id: deckId }],
   },
   {
     name: "restore a child Deck to the root while its parent stays in Trash",
-    arrange: ({ db, deckId }) => void data(trashCollectionDeck(db, "learner", { deckId })),
+    arrange: ({ db, deckId }) =>
+      void data(trashCollectionDeck(collectionOf(db, "learner"), { deckId })),
     pending: ({ childId }) => [{ kind: "restore_deck", id: childId }],
   },
   {
@@ -258,29 +261,31 @@ const parityCases: readonly {
       const basic = snapshot().noteTypes.find(({ builtInKind }) => builtInKind === "basic");
       if (!basic) throw new Error("No Basic Note Type");
       const { noteId } = data(
-        await createCollectionNote(db, "learner", {
+        await createCollectionNote(collectionOf(db, "learner"), {
           deckId: childId,
           noteTypeId: basic.id,
           fields: { Front: "Ribosome", Back: "Protein factory" },
           tags: [],
         }),
       );
-      data(trashCollectionNote(db, "learner", { noteId }));
-      data(trashCollectionCard(db, "learner", { cardId }));
-      data(trashCollectionDeck(db, "learner", { deckId }));
+      data(trashCollectionNote(collectionOf(db, "learner"), { noteId }));
+      data(trashCollectionCard(collectionOf(db, "learner"), { cardId }));
+      data(trashCollectionDeck(collectionOf(db, "learner"), { deckId }));
     },
     pending: ({ deckId }) => [{ kind: "restore_deck", id: deckId }],
   },
   {
     name: "restore a Note into a chosen Home Deck",
-    arrange: ({ db, deckId }) => void data(trashCollectionDeck(db, "learner", { deckId })),
+    arrange: ({ db, deckId }) =>
+      void data(trashCollectionDeck(collectionOf(db, "learner"), { deckId })),
     pending: ({ noteId, defaultDeckId }) => [
       { kind: "restore_note", id: noteId, targetDeckId: defaultDeckId },
     ],
   },
   {
     name: "restore a Card into a chosen Home Deck while its own is in Trash",
-    arrange: ({ db, deckId }) => void data(trashCollectionDeck(db, "learner", { deckId })),
+    arrange: ({ db, deckId }) =>
+      void data(trashCollectionDeck(collectionOf(db, "learner"), { deckId })),
     pending: ({ cardId, defaultDeckId }) => [
       { kind: "restore_card", id: cardId, targetDeckId: defaultDeckId },
     ],
@@ -288,9 +293,11 @@ const parityCases: readonly {
   {
     name: "delete and restore a Card, reactivating its Note",
     arrange: ({ db, deckId, noteId, cardId, defaultDeckId }) => {
-      data(trashCollectionDeck(db, "learner", { deckId }));
-      data(restoreCollectionCard(db, "learner", { cardId, targetDeckId: defaultDeckId }));
-      data(trashCollectionNote(db, "learner", { noteId }));
+      data(trashCollectionDeck(collectionOf(db, "learner"), { deckId }));
+      data(
+        restoreCollectionCard(collectionOf(db, "learner"), { cardId, targetDeckId: defaultDeckId }),
+      );
+      data(trashCollectionNote(collectionOf(db, "learner"), { noteId }));
     },
     pending: ({ cardId }) => [
       { kind: "restore_card", id: cardId, targetDeckId: null },
@@ -334,7 +341,11 @@ test.each(parityCases)(
     expect(local.skipped.size).toBe(0);
     for (const [index, edit] of pending.entries()) {
       const dependsOn = pending.slice(0, index).map(({ operationId }) => operationId);
-      const result = applyUserOfflineChange(db, "learner", withDependsOn(edit, dependsOn), NOW);
+      const result = applyUserOfflineChange(
+        collectionOf(db, "learner"),
+        withDependsOn(edit, dependsOn),
+        NOW,
+      );
       if (!result.ok) throw new Error(result.error);
     }
     expect(trashRows(local.snapshot)).toEqual(trashRows(snapshot()));
@@ -345,14 +356,14 @@ test.each(parityCases)(
 test("the offline Trash lists the same items and Home Deck choices as the Instance", async () => {
   const { db, deckId, childId, splitNoteId, snapshot } = await hierarchySetup();
   // A split Note's Card in a trashed child Deck, an Orphaned Sibling, and a trashed parent Deck.
-  data(trashCollectionDeck(db, "learner", { deckId: childId }));
+  data(trashCollectionDeck(collectionOf(db, "learner"), { deckId: childId }));
   const survivor = snapshot().cards.find(
     (card) => card.noteId === splitNoteId && card.trashedAt === null,
   );
   if (!survivor) throw new Error("No surviving Sibling");
-  data(trashCollectionCard(db, "learner", { cardId: survivor.id }));
+  data(trashCollectionCard(collectionOf(db, "learner"), { cardId: survivor.id }));
   db.sqlite.run("update cards set trash_reason = 'orphan' where id = ?", [survivor.id]);
-  data(trashCollectionDeck(db, "learner", { deckId }));
+  data(trashCollectionDeck(collectionOf(db, "learner"), { deckId }));
   const now = Date.now() + 3 * 86_400_000;
   const canonical = getCollectionTrash(db, snapshot().collection.id, { now });
   if (!canonical) throw new Error("No Trash");
@@ -370,14 +381,14 @@ test("the offline Trash lists the same items and Home Deck choices as the Instan
 
 test("the local overlay never recreates an entity that a pull removed", async () => {
   const { db, noteId, cardId, snapshot } = await setup();
-  data(trashCollectionNote(db, "learner", { noteId }));
+  data(trashCollectionNote(collectionOf(db, "learner"), { noteId }));
   const seeded = snapshot();
   const restore = offlineTrash(seeded.cursor, {
     kind: "restore_note",
     id: noteId,
     targetDeckId: null,
   });
-  data(purgeCollectionTrashItems(db, "learner", { noteIds: [noteId] }));
+  data(purgeCollectionTrashItems(collectionOf(db, "learner"), { noteIds: [noteId] }));
   const ledger: OfflineSyncLedger = {
     pending: [{ id: restore.operationId, edit: restore, requires: [], releasesDependents: true }],
     verified: [],
@@ -391,12 +402,12 @@ test("the local overlay never recreates an entity that a pull removed", async ()
 
 test("a restore racing an Instance purge is kept for resolution without recreating the Note", async () => {
   const { db, deckId, noteId, cardId, snapshot } = await setup();
-  data(trashCollectionNote(db, "learner", { noteId }));
+  data(trashCollectionNote(collectionOf(db, "learner"), { noteId }));
   const seeded = snapshot().cursor;
   const restore = offlineTrash(seeded, { kind: "restore_note", id: noteId, targetDeckId: null });
-  data(purgeCollectionTrashItems(db, "learner", { noteIds: [noteId] }));
+  data(purgeCollectionTrashItems(collectionOf(db, "learner"), { noteIds: [noteId] }));
 
-  const result = applyUserOfflineChange(db, "learner", restore);
+  const result = applyUserOfflineChange(collectionOf(db, "learner"), restore);
   expect(result).toMatchObject({
     ok: false,
     status: 409,
@@ -409,7 +420,9 @@ test("a restore racing an Instance purge is kept for resolution without recreati
   expect(find(after.cards, cardId)).toBeUndefined();
   expect(after.cursor.revision).toBe(seeded.revision + 1);
   // The device still learns about the purge from an ordinary pull.
-  const pull = data(getUserCollectionChanges(db, "learner", seeded, COLLECTION_PULL_VERSION));
+  const pull = data(
+    getUserCollectionChanges(collectionOf(db, "learner"), seeded, COLLECTION_PULL_VERSION),
+  );
   if (pull.kind !== "changes") throw new Error("Expected canonical changes");
   expect(pull.notes.deletedIds).toEqual([noteId]);
   expect(pull.cards.deletedIds).toEqual([cardId]);
@@ -421,11 +434,11 @@ test("an incompatible edit on another device rejects the whole attempted change"
   const seeded = snapshot().cursor;
   const trash = offlineTrash(seeded, { kind: "trash_card", id: cardId });
   // Another device moved the Card to Trash and restored it in the meantime.
-  data(trashCollectionCard(db, "learner", { cardId }));
-  data(restoreCollectionCard(db, "learner", { cardId }));
+  data(trashCollectionCard(collectionOf(db, "learner"), { cardId }));
+  data(restoreCollectionCard(collectionOf(db, "learner"), { cardId }));
   const revision = snapshot().cursor.revision;
 
-  expect(applyUserOfflineChange(db, "learner", trash)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), trash)).toMatchObject({
     ok: false,
     code: "OFFLINE_TRASH_CONFLICT",
     error: "This Card changed on the Instance before it could be moved to Trash.",
@@ -436,8 +449,10 @@ test("an incompatible edit on another device rejects the whole attempted change"
 
 test("a restore into a chosen Home Deck rolls back when that Deck was deleted on the Instance", async () => {
   const { db, defaultDeckId, deckId, noteId, cardId, snapshot } = await setup();
-  data(trashCollectionDeck(db, "learner", { deckId }));
-  const { deckId: chosen } = data(createCollectionDeck(db, "learner", { name: "Chosen" }));
+  data(trashCollectionDeck(collectionOf(db, "learner"), { deckId }));
+  const { deckId: chosen } = data(
+    createCollectionDeck(collectionOf(db, "learner"), { name: "Chosen" }),
+  );
   const seeded = snapshot().cursor;
   const intoChosen = offlineTrash(seeded, {
     kind: "restore_note",
@@ -449,17 +464,17 @@ test("a restore into a chosen Home Deck rolls back when that Deck was deleted on
     id: noteId,
     targetDeckId: defaultDeckId,
   });
-  data(trashCollectionDeck(db, "learner", { deckId: chosen }));
+  data(trashCollectionDeck(collectionOf(db, "learner"), { deckId: chosen }));
   const revision = snapshot().cursor.revision;
 
-  expect(applyUserOfflineChange(db, "learner", intoChosen)).toMatchObject({
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), intoChosen)).toMatchObject({
     ok: false,
     code: "OFFLINE_TRASH_CONFLICT",
   });
   expect(snapshot().cursor.revision).toBe(revision);
   expect(find(snapshot().notes, noteId)?.trashedAt).not.toBeNull();
 
-  expect(applyUserOfflineChange(db, "learner", intoDefault).ok).toBe(true);
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), intoDefault).ok).toBe(true);
   const restored = snapshot();
   expect(find(restored.notes, noteId)?.trashedAt).toBeNull();
   expect(find(restored.cards, cardId)).toMatchObject({ trashedAt: null, deckId: defaultDeckId });
@@ -473,9 +488,9 @@ test("recovery verifies an accepted offline delete and replays an unsent restore
   const restore = offlineTrash(seeded, { kind: "restore_card", id: cardId, targetDeckId: null }, [
     trash.operationId,
   ]);
-  expect(applyUserOfflineChange(db, "learner", trash).ok).toBe(true);
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), trash).ok).toBe(true);
   const recovery = data(
-    reseedUserCollection(db, "learner", origin, {
+    reseedUserCollection(collectionOf(db, "learner"), origin, {
       collectionId: seeded.collectionId,
       syncEpoch: seeded.syncEpoch,
       pending: [trash, restore],
@@ -488,15 +503,17 @@ test("recovery verifies an accepted offline delete and replays an unsent restore
 
 test("after a Deck purge forces a refresh, a pending Deck restore needs resolution instead of a retry", async () => {
   const { db, deckId, snapshot } = await setup();
-  data(trashCollectionDeck(db, "learner", { deckId }));
+  data(trashCollectionDeck(collectionOf(db, "learner"), { deckId }));
   const seeded = snapshot().cursor;
   const restore = offlineTrash(seeded, { kind: "restore_deck", id: deckId });
-  data(purgeCollectionTrashItems(db, "learner", { deckIds: [deckId] }));
-  expect(data(getUserCollectionChanges(db, "learner", seeded, COLLECTION_PULL_VERSION))).toEqual({
+  data(purgeCollectionTrashItems(collectionOf(db, "learner"), { deckIds: [deckId] }));
+  expect(
+    data(getUserCollectionChanges(collectionOf(db, "learner"), seeded, COLLECTION_PULL_VERSION)),
+  ).toEqual({
     kind: "reseed-required",
   });
   const recovery = data(
-    reseedUserCollection(db, "learner", origin, {
+    reseedUserCollection(collectionOf(db, "learner"), origin, {
       collectionId: seeded.collectionId,
       syncEpoch: seeded.syncEpoch,
       pending: [restore],
