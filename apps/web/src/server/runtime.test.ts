@@ -39,6 +39,20 @@ describe("InstanceRuntime & health probes", () => {
     expect(await readyRes.json()).toEqual({ status: "unavailable" });
   });
 
+  test("an unready runtime answers an offline change upload like every other mutation: retryable 503", () => {
+    const runtime = createInstanceRuntime();
+    runtimes.push(runtime);
+
+    const notReady = {
+      ok: false,
+      status: 503,
+      code: "INVARIANT_VIOLATION",
+      error: "Instance not ready",
+    } as const;
+    expect(runtime.applyOfflineChange("user", {})).toEqual(notReady);
+    expect(runtime.renameDeck("user", { deckId: "deck", name: "x" })).toEqual(notReady);
+  });
+
   test("bootstrapping against a fresh local data dir runs migrations before readiness turns 200", async () => {
     const dir = tempDirs.create();
     const env = createValidLocalEnv(dir);

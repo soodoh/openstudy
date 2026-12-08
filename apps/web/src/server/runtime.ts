@@ -544,7 +544,7 @@ export function createInstanceRuntime(
     },
     applyOfflineChange(userId, input) {
       if (!admitsTraffic(state)) {
-        return { ok: false, status: 503, code: "FORBIDDEN", error: "Instance not ready" };
+        return { ok: false, status: 503, code: "INVARIANT_VIOLATION", error: "Instance not ready" };
       }
       return applyUserOfflineChange(state.database, userId, input);
     },
