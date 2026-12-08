@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 21;
+export const SUPPORTED_SCHEMA_VERSION = 22;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -44,6 +44,12 @@ export const user = sqliteTable("user", {
     .notNull()
     .default("user"),
   disabledAt: integer("disabled_at", { mode: "timestamp_ms" }),
+  /**
+   * Set by host-only restore-prep (ADR-0012) when the restored local password can't be trusted;
+   * sign-in is refused until the password is reset. Not a Better Auth field, so it never leaves the
+   * server through auth responses.
+   */
+  passwordResetRequiredAt: integer("password_reset_required_at", { mode: "timestamp_ms" }),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
