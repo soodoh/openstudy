@@ -267,7 +267,7 @@ export function BrowserInspector({
           ) : noteError ? (
             <div
               role="alert"
-              className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+              className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive-text"
             >
               {noteError}
             </div>
@@ -354,11 +354,11 @@ export function BrowserInspector({
                               Orphaned (Trash)
                             </span>
                           ) : isTrashed ? (
-                            <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[11px] font-medium text-destructive">
+                            <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[11px] font-medium text-destructive-text">
                               Trashed
                             </span>
                           ) : card.scheduling.suspended ? (
-                            <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[11px] font-medium text-destructive">
+                            <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[11px] font-medium text-destructive-text">
                               Suspended
                             </span>
                           ) : (
@@ -425,7 +425,7 @@ export function BrowserInspector({
             ) : cardInfoError ? (
               <div
                 role="alert"
-                className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+                className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive-text"
               >
                 {cardInfoError}
               </div>

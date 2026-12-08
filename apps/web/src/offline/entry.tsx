@@ -351,7 +351,7 @@ function Notes({
           ) : null}
         </>
       ) : (
-        <ul className="text-destructive" role="alert">
+        <ul className="text-destructive-text" role="alert">
           {[...new Set(result.diagnostics)].map((message) => (
             <li key={message}>{message}</li>
           ))}

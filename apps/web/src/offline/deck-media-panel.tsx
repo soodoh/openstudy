@@ -130,7 +130,7 @@ export function DeckMediaPanel({
         <p className="text-sm">Refresh the offline Collection before preparing a Deck.</p>
       ) : null}
       {error ? (
-        <p role="status" className="text-sm text-destructive">
+        <p role="status" className="text-sm text-destructive-text">
           {error}
         </p>
       ) : null}

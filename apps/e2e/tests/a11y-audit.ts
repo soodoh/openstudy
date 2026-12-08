@@ -38,6 +38,11 @@ function truncate(html: string, max = 240): string {
  * and fails with one readable line per violating node.
  */
 export async function expectNoA11yViolations(page: Page, options: A11yAuditOptions): Promise<void> {
+  // A state change just before the scan (e.g. clicking a tab) can leave a color transition in
+  // flight; axe would then sample interpolated colors. Let running transitions settle first.
+  await page.evaluate(async () => {
+    await Promise.allSettled(document.getAnimations().map((animation) => animation.finished));
+  });
   let builder = new AxeBuilder({ page }).withTags([...WCAG_21_AA_TAGS]);
   for (const selector of options.include ?? []) {
     builder = builder.include(selector);

@@ -1348,7 +1348,7 @@ function ActiveStudyPage() {
             Loading Note...
           </div>
         ) : editNoteError ? (
-          <div role="alert" className="space-y-3 py-4 text-sm text-destructive">
+          <div role="alert" className="space-y-3 py-4 text-sm text-destructive-text">
             <p>{editNoteError}</p>
             <button
               type="button"

@@ -168,7 +168,7 @@ export function SetDueDateDialog({
             <p
               role="alert"
               data-testid="set-due-date-validation-error"
-              className="text-xs font-medium text-destructive"
+              className="text-xs font-medium text-destructive-text"
             >
               {parsed.error}
             </p>
@@ -207,7 +207,7 @@ export function SetDueDateDialog({
           )}
 
           {error ? (
-            <p role="alert" className="text-xs font-medium text-destructive">
+            <p role="alert" className="text-xs font-medium text-destructive-text">
               {error}
             </p>
           ) : null}

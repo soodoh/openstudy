@@ -288,7 +288,7 @@ export function ExamDeadlineDialog({
             <div
               role="alert"
               data-testid="exam-deadline-dialog-error"
-              className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+              className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
             >
               {errorMessage}
             </div>
@@ -302,7 +302,7 @@ export function ExamDeadlineDialog({
                   variant="outline"
                   disabled={submitting}
                   onClick={() => void handleClear()}
-                  className="min-h-11 text-destructive hover:text-destructive"
+                  className="min-h-11 text-destructive-text hover:text-destructive-text"
                 >
                   {inherited ? "Revert to inherited" : "Remove Exam Deadline"}
                 </Button>

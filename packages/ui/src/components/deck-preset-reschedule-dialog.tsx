@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useModalFocusTrap } from "../lib/focus-trap";
 import { Button } from "./button";
 import { XIcon } from "./icons";
+import { ScrollRegion } from "./scroll-region";
 
 export interface DeckPresetRescheduleSampleRow {
   readonly cardId: string;
@@ -294,7 +295,10 @@ export function DeckPresetRescheduleDialog({
                     Sample due-date impact ({preview.sampleChanges.length} of{" "}
                     {preview.affectedCount})
                   </h3>
-                  <div className="overflow-x-auto rounded-lg border border-border">
+                  <ScrollRegion
+                    aria-label="Sample due-date impact"
+                    className="rounded-lg border border-border"
+                  >
                     <table className="w-full text-left text-xs">
                       <thead className="border-b border-border bg-muted/40 text-muted-foreground">
                         <tr>
@@ -327,7 +331,7 @@ export function DeckPresetRescheduleDialog({
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </ScrollRegion>
                 </div>
               )}
             </div>
@@ -336,7 +340,7 @@ export function DeckPresetRescheduleDialog({
           {error ? (
             <div
               role="alert"
-              className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive"
+              className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive-text"
             >
               {error}
             </div>

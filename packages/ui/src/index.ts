@@ -220,6 +220,7 @@ export {
   RichTextFieldEditor,
   type RichTextFieldEditorProps,
 } from "./components/rich-text-field-editor";
+export { ScrollRegion, type ScrollRegionProps } from "./components/scroll-region";
 export {
   SetDueDateDialog,
   type SetDueDateDialogProps,
