@@ -37,7 +37,7 @@ function ResetPasswordPage() {
           <p className="text-sm text-muted-foreground">
             {metadata.mode === "oidc"
               ? "Passwords are managed by your OpenID Connect identity provider."
-              : "SMTP email password reset is not configured on this Instance. Ask your Instance administrator for CLI recovery."}
+              : "SMTP email password reset is not configured on this Instance. Ask your Instance Admin for CLI recovery."}
           </p>
         </div>
         <Link to="/sign-in" className="text-sm underline">

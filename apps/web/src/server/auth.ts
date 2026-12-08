@@ -571,7 +571,7 @@ export function createAuthService(
               throw new APIError("FORBIDDEN", {
                 code: "PASSWORD_RESET_REQUIRED",
                 message:
-                  "A password reset is required before you can sign in. Reset your password, or ask your Instance administrator to reset it.",
+                  "A password reset is required before you can sign in. Reset your password, or ask your Instance Admin to reset it.",
               });
             }
             return { data: sessionData };

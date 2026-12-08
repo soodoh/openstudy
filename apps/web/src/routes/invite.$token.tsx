@@ -12,11 +12,11 @@ export const Route = createFileRoute("/invite/$token")({
 function formatInvalidReason(reason: InvitationInvalidReason): string {
   switch (reason) {
     case "expired":
-      return "This invitation has expired. Ask an Instance administrator for a new invitation.";
+      return "This invitation has expired. Ask an Instance Admin for a new invitation.";
     case "used":
       return "This invitation has already been redeemed.";
     case "revoked":
-      return "This invitation has been revoked by an Instance administrator.";
+      return "This invitation has been revoked by an Instance Admin.";
     case "unsupported_mode":
       return "Invitations are only available on local-mode OpenStudy Instances.";
     default:
