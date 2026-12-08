@@ -266,7 +266,8 @@ jobs:
           cache-from: type=gha,scope=container-smoke
           cache-to: type=gha,mode=max,scope=container-smoke
 
-      # Runs the image through deploy/compose.yaml: probes, UID/GID, and fail-closed startup.
+      # Runs the image through deploy/compose.yaml (probes, UID/GID, fail-closed startup) and
+      # behind the reference Caddy proxy (deploy/compose.caddy.yaml + deploy/Caddyfile).
       - name: Container contract smoke test
         env:
           OPENSTUDY_SMOKE_IMAGE: openstudy:ci-smoke

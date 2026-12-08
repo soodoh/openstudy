@@ -12,7 +12,10 @@
 #        openssl rand -base64 48 | tr -d '\n' > secrets/app_signing_key
 #        sudo chown 1000:1000 secrets/* && sudo chmod 0400 secrets/*
 #   3. Put a TLS-terminating reverse proxy in front: OpenStudy only serves plain HTTP and
-#      requires the public https:// origin.
+#      requires the public https:// origin. compose.caddy.yaml adds the reference Caddy proxy
+#      (`docker compose -f compose.yaml -f compose.caddy.yaml up -d`) and unpublishes the port
+#      below. Any other proxy must serve only that origin's host name and overwrite or remove
+#      the client's X-Forwarded-* and Forwarded headers; OpenStudy never trusts them.
 #
 # Inputs (Compose interpolation; none of them are secret):
 #   OPENSTUDY_ORIGIN        required  public https:// origin, e.g. https://study.example.com

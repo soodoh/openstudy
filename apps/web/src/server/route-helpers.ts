@@ -223,6 +223,7 @@ export async function handleCreateInvitationApiRequest(request: Request): Promis
         email: result.email,
         token: result.token,
         invitePath: result.invitePath,
+        inviteUrl: result.inviteUrl,
         expiresAt: result.expiresAt,
       },
     },

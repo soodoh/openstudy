@@ -1,0 +1,40 @@
+# Reference reverse proxy for deploy/compose.yaml: Caddy terminates TLS for OPENSTUDY_ORIGIN and
+# is the only published service. See Caddyfile for what it accepts and which headers it rewrites.
+# The container contract smoke test runs this file with the same Caddyfile.
+#
+#   docker compose -f compose.yaml -f compose.caddy.yaml up -d
+#
+# Point the origin's DNS name at this host and open ports 80 and 443 (443/udp for HTTP/3) before
+# the first start, so Caddy can obtain the certificate. Keep the caddy-data volume: it holds the
+# certificates and the ACME account.
+#
+# Inputs (Compose interpolation, in addition to compose.yaml's):
+#   OPENSTUDY_CADDY_IMAGE           optional  Caddy image (default caddy:2.11)
+#   OPENSTUDY_CADDYFILE             optional  path of the Caddyfile (default ./Caddyfile)
+#   OPENSTUDY_CADDY_GLOBAL_OPTIONS  optional  extra Caddy global options, e.g. `email ops@example.com`
+
+services:
+  openstudy:
+    # Reachable only by the proxy over the Compose network.
+    ports: !reset []
+
+  caddy:
+    image: ${OPENSTUDY_CADDY_IMAGE:-caddy:2.11}
+    restart: unless-stopped
+    depends_on:
+      - openstudy
+    environment:
+      OPENSTUDY_ORIGIN: ${OPENSTUDY_ORIGIN:?set OPENSTUDY_ORIGIN to the public https:// origin}
+      OPENSTUDY_CADDY_GLOBAL_OPTIONS: ${OPENSTUDY_CADDY_GLOBAL_OPTIONS:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ${OPENSTUDY_CADDYFILE:-./Caddyfile}:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:
