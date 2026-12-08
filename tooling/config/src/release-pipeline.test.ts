@@ -159,7 +159,7 @@ describe("Changesets configuration & versioning", () => {
     expect(meta.published).toBe(true);
     expect(meta.version).toBe("0.2.0");
     const versionTags = meta.tags.filter(
-      (tag) => tag !== `${IMAGE}:edge` && tag !== `${IMAGE}:sha-abcdef1`,
+      (tag) => tag !== `${IMAGE}:edge` && tag !== `${IMAGE}:sha-${SHA.slice(0, 7)}`,
     );
     expect(versionTags).toEqual([`${IMAGE}:0.2.0`, `${IMAGE}:0.2`, `${IMAGE}:latest`]);
   });

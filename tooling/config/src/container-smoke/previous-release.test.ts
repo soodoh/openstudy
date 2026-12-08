@@ -13,6 +13,8 @@ describe("the upgrade test's previous release", () => {
     );
   });
 
+  // #142 pins the upgrade test to 0.1.0. When the next release ships and the pin moves to it,
+  // update this expected tag (and the test name) with the pin.
   test("is the 0.1.0 baseline", () => {
     expect(PREVIOUS_RELEASE.repository).toBe("ghcr.io/soodoh/openstudy");
     expect(PREVIOUS_RELEASE.tag).toBe("0.1.0");
