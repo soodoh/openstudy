@@ -1,5 +1,5 @@
 import type { OFFLINE_NOTE_AUTHOR_VERSION } from "@openstudy/domain";
-import { always, sendDependencies, unverifiedChange } from "./shared";
+import { always, conflict, sendDependencies, unverifiedChange } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
 type NoteAuthoring = PendingEdit<typeof OFFLINE_NOTE_AUTHOR_VERSION>;
@@ -17,4 +17,15 @@ export const noteAuthor: PendingKind<NoteAuthoring> = {
   withDependencies: sendDependencies,
   unverifiedMessage: unverifiedChange,
   route: "change",
+  rejection(_edit, { code, currentRevision }) {
+    if (code === "OFFLINE_NOTE_CONFLICT" && currentRevision !== undefined)
+      return conflict(
+        "The Note or its Card generation inputs changed on the Instance. The entire attempted change was kept.",
+        currentRevision,
+      );
+    // Cleanup may have collected a verified upload. The pull removes it, and its saved bytes are
+    // queued again ahead of this change; anything else stays held.
+    if (code === "OFFLINE_DEPENDENCY_UNVERIFIED") return { kind: "pull-then-recheck" };
+    return undefined;
+  },
 };

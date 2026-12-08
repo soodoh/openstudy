@@ -1,5 +1,5 @@
 import type { OFFLINE_TRASH_VERSION, OfflineTrashChange } from "@openstudy/domain";
-import { always, sendDependencies, unverifiedChange } from "./shared";
+import { always, conflict, sendDependencies, unverifiedChange } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
 const labels = {
@@ -17,4 +17,9 @@ export const trash: PendingKind<PendingEdit<typeof OFFLINE_TRASH_VERSION>> = {
   withDependencies: sendDependencies,
   unverifiedMessage: unverifiedChange,
   route: "change",
+  rejection: (_edit, { code, error, currentRevision }) =>
+    // Kept for resolution; a purged entity stays deleted once the pull removes it.
+    code === "OFFLINE_TRASH_CONFLICT" && currentRevision !== undefined
+      ? conflict(error ?? "The Instance could not apply this Trash change.", currentRevision)
+      : undefined,
 };

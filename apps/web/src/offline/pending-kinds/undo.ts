@@ -1,4 +1,5 @@
 import type { OFFLINE_REVIEW_UNDO_VERSION } from "@openstudy/domain";
+import { reviewRejection } from "./review-rejection";
 import { always, unchanged, unverifiedReview } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
@@ -10,4 +11,5 @@ export const undo: PendingKind<PendingEdit<typeof OFFLINE_REVIEW_UNDO_VERSION>> 
   unverifiedMessage: unverifiedReview,
   dismissLabel: "Dismiss Undo",
   route: "change",
+  rejection: (_edit, rejection) => reviewRejection(rejection),
 };

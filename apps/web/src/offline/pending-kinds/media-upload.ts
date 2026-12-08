@@ -1,6 +1,14 @@
-import type { OFFLINE_MEDIA_UPLOAD_VERSION } from "@openstudy/domain";
-import { never, unchanged } from "./shared";
+import type { MediaAsset, OFFLINE_MEDIA_UPLOAD_VERSION } from "@openstudy/domain";
+import { held, never, unchanged } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
+
+const uploadProblems: Partial<Record<number, string>> = {
+  400: "The Instance rejected this file. It remains on this device.",
+  409: "A different file already uses this Media Asset ID. It remains on this device.",
+  413: "This file is larger than the Instance accepts. It remains on this device.",
+  415: "The Instance does not accept this file type. It remains on this device.",
+  422: "The uploaded bytes did not match the file saved on this device. Try syncing again.",
+};
 
 /** V9: a Media Asset attached on this device, uploaded with its saved bytes. */
 export const mediaUpload: PendingKind<PendingEdit<typeof OFFLINE_MEDIA_UPLOAD_VERSION>> = {
@@ -12,4 +20,19 @@ export const mediaUpload: PendingKind<PendingEdit<typeof OFFLINE_MEDIA_UPLOAD_VE
     "The Instance cannot verify whether this file was uploaded or can be safely uploaded again. It remains on this device.",
   verifiedRecord: ({ edit }) => ({ mediaUpload: edit.command.payload }),
   route: "media",
+  rejection(_edit, { status }) {
+    const problem = uploadProblems[status];
+    return problem ? held(problem) : undefined;
+  },
+  // The receipt must describe exactly the file saved on this device.
+  acceptsReceipt(edit, _receipt, answer) {
+    const asset = edit.command.payload;
+    const { mediaAsset } = answer as { readonly mediaAsset?: MediaAsset };
+    return (
+      mediaAsset?.id === asset.id &&
+      mediaAsset.sha256 === asset.sha256 &&
+      mediaAsset.byteSize === asset.byteSize &&
+      mediaAsset.mimeType === asset.mimeType
+    );
+  },
 };

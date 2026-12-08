@@ -1,22 +1,13 @@
 import {
   type CollectionCursor,
-  type DomainCommandErrorCode,
   type DomainCommandReceipt,
   isSupportedPendingChange,
-  type MediaAsset,
-  OFFLINE_DECK_CHANGE_VERSION,
   OFFLINE_MEDIA_UPLOAD_VERSION,
-  OFFLINE_NOTE_AUTHOR_VERSION,
-  OFFLINE_NOTE_CHANGE_VERSION,
-  OFFLINE_NOTE_EDIT_VERSION,
-  OFFLINE_RATING_VERSION,
-  OFFLINE_REVIEW_UNDO_VERSION,
-  OFFLINE_STUDY_SETTINGS_VERSION,
-  OFFLINE_TRASH_VERSION,
-  type PendingMediaUpload,
   type SupportedPendingChange,
 } from "@openstudy/domain";
-import { pendingKind } from "./pending-kinds";
+import { type PendingKind, pendingKind } from "./pending-kinds";
+import { conflict, held, heldProblem } from "./pending-kinds/shared";
+import type { UploadOutcome, UploadRejection } from "./pending-kinds/types";
 import {
   dependencyReceipts,
   type OfflinePendingChange,
@@ -56,52 +47,84 @@ export function uploadPayload(
   return pendingKind(edit).withDependencies(edit, requires);
 }
 
-const uploadProblems: Partial<Record<number, string>> = {
-  400: "The Instance rejected this file. It remains on this device.",
-  409: "A different file already uses this Media Asset ID. It remains on this device.",
-  413: "This file is larger than the Instance accepts. It remains on this device.",
-  415: "The Instance does not accept this file type. It remains on this device.",
-  422: "The uploaded bytes did not match the file saved on this device. Try syncing again.",
-};
+interface UploadRoute {
+  /** Statuses that hold the change in Sync Hub; any other error status retries later. */
+  readonly holds: ReadonlySet<number>;
+  /** Whether a hold answer carries a domain error to read. */
+  readonly readsRejection: boolean;
+  /** Whether the receipt must match the saved checkpoint (an upload reads none). */
+  readonly checksBaseRevision: boolean;
+}
 
-/** Sends saved bytes with their immutable upload; the receipt must describe exactly that file. */
-async function uploadMedia(
+/**
+ * The upload status contract (docs/web-runtime.md). Session, transport, and Instance failures
+ * (`503` while not ready or restoring) leave the change queued for a later retry.
+ */
+const routes = {
+  change: {
+    holds: new Set([400, 403, 404, 409, 422]),
+    readsRejection: true,
+    checksBaseRevision: true,
+  },
+  media: {
+    holds: new Set([400, 409, 413, 415, 422]),
+    readsRejection: false,
+    checksBaseRevision: false,
+  },
+} as const satisfies Record<PendingKind<SupportedPendingChange>["route"], UploadRoute>;
+
+/** The rules every kind shares, after its own. */
+function sharedRejection({ code, error, currentRevision }: UploadRejection): UploadOutcome {
+  if (code === "OFFLINE_NOTE_CONFLICT" && currentRevision !== undefined)
+    // Resolution must not offer a write against an older value than the one rejected.
+    return conflict(
+      "The Note changed on the Instance. Compare the values before resolving.",
+      currentRevision,
+    );
+  if (code === "STALE_BASE_REVISION") {
+    // A new boundary could have arrived between pull and upload. Recover its receipts
+    // before concluding this was a stale edit rather than an already-accepted retry.
+    return {
+      kind: "pull-then-hold",
+      problem: heldProblem(
+        "The saved checkpoint is no longer valid. This Pending Change remains on this device.",
+      ),
+    };
+  }
+  return held(
+    code === "OFFLINE_DEPENDENCY_UNVERIFIED"
+      ? (error ?? "A required Pending Change has not been verified.")
+      : "The Instance could not apply this Pending Change.",
+  );
+}
+
+async function settle(
+  outcome: UploadOutcome,
+  rejection: UploadRejection,
+  entry: OfflinePendingChange,
   port: UploadPort,
-  edit: PendingMediaUpload,
-  hold: (message: string) => Promise<void>,
 ): Promise<boolean> {
-  const asset = edit.command.payload;
-  const blob = await port.pendingMedia(asset.id);
-  if (!blob) {
-    if (!port.grantCurrent()) return false;
-    await hold("The attached file is no longer saved on this device.");
-    return true;
+  const hold = (problem: PendingChangeProblem) => port.hold(entry.edit.operationId, problem);
+  switch (outcome.kind) {
+    case "hold":
+      await hold(outcome.problem);
+      return true;
+    case "conflict":
+      await hold(outcome.problem);
+      return port.pull();
+    case "pull-then-hold":
+      if (!(await port.pull())) return false;
+      await hold(outcome.problem);
+      return true;
+    case "pull-then-recheck":
+      if (!(await port.pull())) return false;
+      if (await port.stillBlocked(entry.id)) return true;
+      return settle(sharedRejection(rejection), rejection, entry, port);
+    default: {
+      const exhaustive: never = outcome;
+      return exhaustive;
+    }
   }
-  if (!port.grantCurrent()) return false;
-  const response = await port.transport.postMedia(port.userId, edit, blob);
-  if (!response.ok) {
-    const problem = uploadProblems[response.status];
-    // Session, transport, and Instance failures leave the upload queued for a later retry.
-    if (!problem) return false;
-    await hold(problem);
-    return true;
-  }
-  const { receipt, mediaAsset } = (await response.json()) as {
-    receipt?: DomainCommandReceipt;
-    mediaAsset?: MediaAsset;
-  };
-  if (
-    receipt?.operationId !== edit.operationId ||
-    receipt.collectionId !== edit.collectionId ||
-    receipt.commandType !== "media_asset.create" ||
-    !Number.isSafeInteger(receipt.resultingRevision) ||
-    mediaAsset?.id !== asset.id ||
-    mediaAsset.sha256 !== asset.sha256 ||
-    mediaAsset.byteSize !== asset.byteSize ||
-    mediaAsset.mimeType !== asset.mimeType
-  )
-    return false;
-  return port.pull(receipt);
 }
 
 /**
@@ -116,139 +139,65 @@ export async function uploadPendingChange(
   port: UploadPort,
 ): Promise<boolean> {
   const { edit } = pending;
-  const hold = (message: string, revision?: number, rejectedResolution = false) =>
-    port.hold(edit.operationId, {
-      kind: revision === undefined ? "held" : "conflict",
-      message,
-      revision,
-      rejectedResolution,
-    });
   const { collectionId, syncEpoch } = port.cursor;
   if (
     !isSupportedPendingChange(edit) ||
     edit.collectionId !== collectionId ||
     edit.syncEpoch !== syncEpoch
   ) {
-    await hold("This Pending Change cannot be replayed by this version of OpenStudy.");
+    await port.hold(
+      edit.operationId,
+      heldProblem("This Pending Change cannot be replayed by this version of OpenStudy."),
+    );
     return true;
   }
   const payload = uploadPayload(ledger, pending);
   if (!payload) return true;
   if (!port.grantCurrent()) return false;
-  if (payload.version === OFFLINE_MEDIA_UPLOAD_VERSION) return uploadMedia(port, payload, hold);
-  const response = await port.transport.postChange(port.userId, payload);
-  if (!response.ok) {
-    if (![400, 403, 404, 409, 422].includes(response.status)) return false;
-    const { code, currentRevision, error } = (await response.json()) as {
-      code?: DomainCommandErrorCode;
-      error?: string;
-      currentRevision?: number;
-    };
-    if (
-      (edit.version === OFFLINE_RATING_VERSION || edit.version === OFFLINE_REVIEW_UNDO_VERSION) &&
-      (code === "OFFLINE_REVIEW_CONFLICT" || code === "ENTITY_ALREADY_EXISTS") &&
-      currentRevision !== undefined
-    ) {
-      await hold(
-        code === "ENTITY_ALREADY_EXISTS"
-          ? "A Review with this ID already exists, but the Instance could not verify its receipt."
-          : (error ?? "The Instance could not replay this Review change."),
-        currentRevision,
-      );
-      return port.pull();
-    }
-    if (
-      code === "OFFLINE_SETTINGS_CONFLICT" &&
-      edit.version === OFFLINE_STUDY_SETTINGS_VERSION &&
-      currentRevision !== undefined
-    ) {
-      await hold(
-        `${error ?? "These settings changed on the Instance."} Your attempted settings were kept.`,
-        currentRevision,
-      );
-      return port.pull();
-    }
-    if (
-      code === "OFFLINE_TRASH_CONFLICT" &&
-      edit.version === OFFLINE_TRASH_VERSION &&
-      currentRevision !== undefined
-    ) {
-      // Kept for resolution; a purged entity stays deleted once the pull removes it.
-      await hold(error ?? "The Instance could not apply this Trash change.", currentRevision);
-      return port.pull();
-    }
-    if (code === "OFFLINE_NOTE_CONFLICT" && currentRevision !== undefined) {
-      await hold(
-        edit.version === OFFLINE_NOTE_AUTHOR_VERSION
-          ? "The Note or its Card generation inputs changed on the Instance. The entire attempted change was kept."
-          : "The Note changed on the Instance. Compare the values before resolving.",
-        currentRevision,
-      );
-      // Resolution must not offer a write against an older value than the one rejected.
-      return port.pull();
-    }
-    if (
-      edit.version === OFFLINE_DECK_CHANGE_VERSION &&
-      code === "OFFLINE_DECK_CONFLICT" &&
-      currentRevision !== undefined
-    ) {
-      await hold(
-        `${error ?? "This Deck changed on the Instance."} The whole Deck change was kept for resolution.`,
-        currentRevision,
-      );
-      return port.pull();
-    }
-    if (edit.version === OFFLINE_DECK_CHANGE_VERSION && code === "ENTITY_ALREADY_EXISTS") {
-      await hold(
-        "A Deck with this ID already exists, but the Instance could not verify this change's receipt.",
+  const kind = pendingKind(payload);
+  const route = routes[kind.route];
+  let response: Response;
+  if (payload.version === OFFLINE_MEDIA_UPLOAD_VERSION) {
+    const blob = await port.pendingMedia(payload.command.payload.id);
+    if (!blob) {
+      if (!port.grantCurrent()) return false;
+      await port.hold(
+        edit.operationId,
+        heldProblem("The attached file is no longer saved on this device."),
       );
       return true;
     }
-    if (
-      code === "INVARIANT_VIOLATION" &&
-      currentRevision !== undefined &&
-      edit.version === OFFLINE_NOTE_CHANGE_VERSION &&
-      edit.command.payload.resolution
-    ) {
-      await hold(
-        "This resolution is not valid. Try a different merged edit or keep the Instance value.",
-        currentRevision,
-        true,
-      );
-      return port.pull();
-    }
-    if (code === "OFFLINE_DEPENDENCY_UNVERIFIED" && edit.version === OFFLINE_NOTE_AUTHOR_VERSION) {
-      // Cleanup may have collected a verified upload. The pull removes it, and its saved bytes are
-      // queued again ahead of this change; anything else stays held.
-      if (!(await port.pull())) return false;
-      if (await port.stillBlocked(pending.id)) return true;
-    }
-    if (code === "STALE_BASE_REVISION") {
-      // A new boundary could have arrived between pull and upload. Recover its receipts
-      // before concluding this was a stale edit rather than an already-accepted retry.
-      if (!(await port.pull())) return false;
-      await hold(
-        "The saved checkpoint is no longer valid. This Pending Change remains on this device.",
-      );
-      return true;
-    }
-    await hold(
-      code === "OFFLINE_DEPENDENCY_UNVERIFIED"
-        ? (error ?? "A required Pending Change has not been verified.")
-        : "The Instance could not apply this Pending Change.",
-    );
-    return true;
+    if (!port.grantCurrent()) return false;
+    response = await port.transport.postMedia(port.userId, payload, blob);
+  } else {
+    response = await port.transport.postChange(port.userId, payload);
   }
-  const { receipt } = (await response.json()) as { receipt?: DomainCommandReceipt };
+  if (!response.ok) {
+    if (!route.holds.has(response.status)) return false;
+    const { status } = response;
+    let rejection: UploadRejection = { status };
+    if (route.readsRejection) {
+      // An answer without a body object rejects, like any unreadable answer.
+      const { code, error, currentRevision } = (await response.json()) as Omit<
+        UploadRejection,
+        "status"
+      >;
+      rejection = { status, code, error, currentRevision };
+    }
+    const outcome = kind.rejection?.(payload, rejection) ?? sharedRejection(rejection);
+    return settle(outcome, rejection, pending, port);
+  }
+  const answer = (await response.json()) as { readonly receipt?: DomainCommandReceipt };
+  const { receipt } = answer;
   if (
     receipt?.operationId !== edit.operationId ||
     receipt.collectionId !== edit.collectionId ||
-    receipt.baseRevision !== edit.baseRevision ||
     receipt.commandType !== payload.command.type ||
     !Number.isSafeInteger(receipt.resultingRevision) ||
-    receipt.resultingRevision <= edit.baseRevision ||
-    (edit.version === OFFLINE_NOTE_EDIT_VERSION &&
-      receipt.resultingRevision !== edit.baseRevision + 1)
+    (route.checksBaseRevision &&
+      (receipt.baseRevision !== edit.baseRevision ||
+        receipt.resultingRevision <= edit.baseRevision)) ||
+    kind.acceptsReceipt?.(payload, receipt, answer) === false
   )
     return false;
   return port.pull(receipt);

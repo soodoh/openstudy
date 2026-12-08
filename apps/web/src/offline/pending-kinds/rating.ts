@@ -4,6 +4,7 @@ import {
   type TodayReviewActivity,
 } from "@openstudy/domain";
 import type { ScheduleReviewResult } from "@openstudy/scheduler";
+import { reviewRejection } from "./review-rejection";
 import { always, sendDependencies, unverifiedReview } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
@@ -23,4 +24,5 @@ export const rating: PendingKind<PendingEdit<typeof OFFLINE_RATING_VERSION>> = {
   verifiedRecord: ({ edit, localRating }) =>
     localRating ? { review: todayReview(localRating, edit.command.payload.cardId) } : {},
   route: "change",
+  rejection: (_edit, rejection) => reviewRejection(rejection),
 };

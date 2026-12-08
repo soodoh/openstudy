@@ -1,5 +1,14 @@
-import type { PendingVersion, SupportedPendingChange } from "@openstudy/domain";
-import type { OfflinePendingChange, OfflineVerifiedChange } from "../sync-ledger";
+import type {
+  DomainCommandErrorCode,
+  DomainCommandReceipt,
+  PendingVersion,
+  SupportedPendingChange,
+} from "@openstudy/domain";
+import type {
+  OfflinePendingChange,
+  OfflineVerifiedChange,
+  PendingChangeProblem,
+} from "../sync-ledger";
 
 /** The saved command of one Pending Change version. */
 export type PendingEdit<V extends PendingVersion = PendingVersion> = Extract<
@@ -10,6 +19,25 @@ export type PendingEdit<V extends PendingVersion = PendingVersion> = Extract<
 /** A ledger entry whose command is of one known version. */
 export type PendingEntry<E extends SupportedPendingChange = SupportedPendingChange> =
   OfflinePendingChange & { readonly edit: E };
+
+/** An error answer to an upload. The media route reads no body, so it has only a status. */
+export interface UploadRejection {
+  readonly status: number;
+  readonly code?: DomainCommandErrorCode;
+  readonly error?: string;
+  readonly currentRevision?: number;
+}
+
+/** What a rejected upload does next. */
+export type UploadOutcome =
+  /** Hold in Sync Hub and continue the pass. */
+  | { readonly kind: "hold"; readonly problem: PendingChangeProblem }
+  /** Hold for resolution, then pull so Sync Hub compares against the value that rejected it. */
+  | { readonly kind: "conflict"; readonly problem: PendingChangeProblem }
+  /** Pull first to recover receipts of a new boundary, then hold. */
+  | { readonly kind: "pull-then-hold"; readonly problem: PendingChangeProblem }
+  /** Pull, then stay queued if a prerequisite is waiting again; otherwise the shared rules apply. */
+  | { readonly kind: "pull-then-recheck" };
 
 /**
  * What the device knows about one Pending Change version: its label, how it shapes the local
@@ -35,4 +63,8 @@ export interface PendingKind<E extends SupportedPendingChange> {
   verifiedRecord?(entry: PendingEntry<E>): Pick<OfflineVerifiedChange, "review" | "mediaUpload">;
   /** The upload route: a JSON Pending Change, or a Media Asset's bytes with its change. */
   readonly route: "change" | "media";
+  /** This kind's answer to a hold status, tried before the shared rules; undefined falls through. */
+  rejection?(edit: E, rejection: UploadRejection): UploadOutcome | undefined;
+  /** A check of the accepted answer beyond the shared receipt match. */
+  acceptsReceipt?(edit: E, receipt: DomainCommandReceipt, answer: object): boolean;
 }

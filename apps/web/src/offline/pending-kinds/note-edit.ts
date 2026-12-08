@@ -9,4 +9,6 @@ export const noteEdit: PendingKind<PendingEdit<typeof OFFLINE_NOTE_EDIT_VERSION>
   withDependencies: unchanged,
   unverifiedMessage: unverifiedChange,
   route: "change",
+  // A V1 edit applies exactly one revision.
+  acceptsReceipt: (edit, receipt) => receipt.resultingRevision === edit.baseRevision + 1,
 };

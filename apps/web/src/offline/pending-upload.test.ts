@@ -512,13 +512,13 @@ test("a change sends its verified prerequisites' operation IDs", async () => {
   ]);
 });
 
-test("an unreadable answer rejects", async () => {
+test.each(["not json", "null"])("an unreadable answer (%p) rejects", async (body) => {
   const entry = PENDING_FIXTURES[OFFLINE_NOTE_CHANGE_VERSION];
   const effects: Effect[] = [];
   const port: UploadPort = {
     transport: {
       pull: () => Promise.reject(new Error("unused")),
-      postChange: async () => new Response("not json", { status: 409 }),
+      postChange: async () => new Response(body, { status: 409 }),
       postMedia: () => Promise.reject(new Error("unused")),
       postSnapshot: () => Promise.reject(new Error("unused")),
     },
