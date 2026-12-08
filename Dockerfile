@@ -55,6 +55,9 @@ COPY --from=builder /app/apps/web/scripts/start.ts ./apps/web/scripts/start.ts
 COPY --from=builder /app/apps/web/scripts/db-migrate.ts ./apps/web/scripts/db-migrate.ts
 COPY --from=builder /app/apps/web/scripts/admin.ts ./apps/web/scripts/admin.ts
 COPY --from=builder /app/apps/web/src/server ./apps/web/src/server
+# Startup runs src/server from source, and it imports shared modules from these directories.
+COPY --from=builder /app/apps/web/src/lib ./apps/web/src/lib
+COPY --from=builder /app/apps/web/src/offline ./apps/web/src/offline
 
 COPY --from=builder /app/packages/db/drizzle ./packages/db/drizzle
 COPY --from=builder /app/packages/db/src ./packages/db/src
