@@ -1,3 +1,5 @@
+import type { ReplicaRecords } from "./replica-store";
+
 export const MIB = 1024 ** 2;
 export const DEFAULT_DOWNLOADED_MEDIA_BUDGET = 250 * MIB;
 export const downloadedMediaChannel = "openstudy-downloaded-media";
@@ -53,41 +55,34 @@ export function isStorageQuotaError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "QuotaExceededError";
 }
 
-export function replicaDownloadedMediaStore(store: IDBObjectStore, userId: string) {
+/** The downloaded-media records of one User's slot. */
+export function replicaDownloadedMediaStore(records: ReplicaRecords, userId: string) {
   const stateKey = [userId, "downloaded-media"];
-  const copiesRange = () => IDBKeyRange.bound(stateKey, [...stateKey, []], true, true);
   function copyKey(id: string) {
     return [...stateKey, id];
   }
   return {
     read<T>(withState: (state: DownloadedMediaState) => T): Promise<T> {
-      return new Promise<T>((resolve, reject) => {
-        const request = store.get(stateKey);
-        request.onsuccess = () => {
-          try {
-            resolve(withState((request.result as DownloadedMediaState | undefined) ?? empty));
-          } catch (error) {
-            store.transaction.abort();
-            reject(error);
-          }
-        };
+      // A throw from `withState` aborts the transaction with that error.
+      return new Promise<T>((resolve) => {
+        records.get(stateKey, (value) =>
+          resolve(withState((value as DownloadedMediaState | undefined) ?? empty)),
+        );
       });
     },
-    save: (state: DownloadedMediaState) => store.put(state, stateKey),
-    storeCopy: (id: string, blob: Blob) => store.put(blob, copyKey(id)),
+    save: (state: DownloadedMediaState) => records.put(stateKey, state),
+    storeCopy: (id: string, blob: Blob) => records.put(copyKey(id), blob),
     /** Reads the downloaded copies that exist; absent ids are simply left out. */
     readCopies(ids: readonly string[]): Promise<ReadonlyMap<string, Blob>> {
       const copies = new Map<string, Blob>();
       return Promise.all(
         ids.map(
           (id) =>
-            new Promise<void>((resolve, reject) => {
-              const request = store.get(copyKey(id));
-              request.onsuccess = () => {
-                if (request.result instanceof Blob) copies.set(id, request.result);
+            new Promise<void>((resolve) => {
+              records.get(copyKey(id), (value) => {
+                if (value instanceof Blob) copies.set(id, value);
                 resolve();
-              };
-              request.onerror = () => reject(request.error);
+              });
             }),
         ),
       ).then(() => copies);
@@ -98,18 +93,18 @@ export function replicaDownloadedMediaStore(store: IDBObjectStore, userId: strin
       if (keep) {
         for (const [id, size] of state.copies) {
           if (keep.has(id)) copies.set(id, size);
-          else store.delete(copyKey(id));
+          else records.delete(copyKey(id));
         }
       } else {
-        store.delete(copiesRange());
+        records.deleteUnder(stateKey);
       }
       if (copies.size === state.copies.size) return false;
-      store.put({ ...state, copies } satisfies DownloadedMediaState, stateKey);
+      records.put(stateKey, { ...state, copies } satisfies DownloadedMediaState);
       return true;
     },
     clear() {
-      store.delete(copiesRange());
-      store.delete(stateKey);
+      records.deleteUnder(stateKey);
+      records.delete(stateKey);
     },
   };
 }

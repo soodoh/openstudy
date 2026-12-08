@@ -38,7 +38,6 @@ import {
   isStorageQuotaError,
   notifyDownloadedMediaChanged,
   type ReplicaDownloadedMediaStore,
-  replicaDownloadedMediaStore,
 } from "./downloaded-media-store";
 import { withoutOfflineEditors } from "./editor-lock";
 import {
@@ -71,6 +70,15 @@ import { type OfflineResolution, resolvePendingChange } from "./pending-resoluti
 import { ratingDependencies } from "./rating-dependencies";
 import { applyCollectionPull, keptMediaCopies, pullRefreshesBaselines } from "./replica-pull";
 import {
+  indexedDbReplicaDatabase,
+  type ReadyReplica,
+  type Replica,
+  type ReplicaMode,
+  type ReplicaStore,
+  replicaChannel,
+  replicaStore,
+} from "./replica-store";
+import {
   affectsLeechTag,
   canQueueReviewUndo,
   latestOfflineReview,
@@ -91,61 +99,9 @@ import {
   type OfflineSyncLedger,
   type PendingChangeProblem,
   projectableChanges,
-  readSyncLedger,
   recordVerified,
   revalidateReseed,
 } from "./sync-ledger";
-
-const databaseName = "openstudy-offline";
-const storeName = "collection";
-const activeKey = "active";
-const snapshotKey = "snapshot";
-const syncKey = "pending-note-edit";
-const replicaKeys = [activeKey, snapshotKey, syncKey] as const;
-type ReplicaKey = (typeof replicaKeys)[number];
-
-/**
- * Bytes of Media Assets attached offline, keyed by asset ID. They live outside the downloaded
- * media range, so reclaiming disposable copies never touches them.
- */
-function pendingMediaStore(store: IDBObjectStore, userId: string) {
-  const prefix = [userId, "pending-media"];
-  return {
-    put: (assetId: string, blob: Blob) => store.put(blob, [...prefix, assetId]),
-    get: (assetId: string) => store.get([...prefix, assetId]),
-    delete: (assetId: string) => store.delete([...prefix, assetId]),
-    clear: () => store.delete(IDBKeyRange.bound(prefix, [...prefix, []], true, true)),
-  };
-}
-
-function replicaStore(store: IDBObjectStore, userId: string) {
-  const downloadedMedia = replicaDownloadedMediaStore(store, userId);
-  const pendingMedia = pendingMediaStore(store, userId);
-  return {
-    downloadedMedia,
-    pendingMedia,
-    transaction: store.transaction,
-    get: (key: ReplicaKey) => store.get([userId, key]),
-    put: (value: unknown, key: ReplicaKey) => store.put(value, [userId, key]),
-    /**
-     * Publishes a ledger and drops the bytes of uploads that left the queue once no pending
-     * change still depends on them.
-     */
-    putLedger(previous: OfflineSyncLedger, next: OfflineSyncLedger) {
-      const kept = heldMediaAssetIds(next);
-      for (const assetId of heldMediaAssetIds(previous)) {
-        if (!kept.has(assetId)) pendingMedia.delete(assetId);
-      }
-      store.put(next, [userId, syncKey]);
-    },
-    clear: () => {
-      for (const key of replicaKeys) store.delete([userId, key]);
-      downloadedMedia.clear();
-      pendingMedia.clear();
-    },
-  };
-}
-type ReplicaStore = ReturnType<typeof replicaStore>;
 
 export interface OfflineReplicaCheckpoint {
   readonly generation: string;
@@ -166,86 +122,37 @@ export interface OfflineReplicaView {
   readonly sync: OfflineSyncLedger;
 }
 
-type Replica = { readonly generation: string; readonly userId: string } & (
-  | { readonly state: "seeding" }
-  | {
-      readonly state: "ready";
-      readonly grant: string;
-      readonly writesAllowed?: boolean;
-      readonly replicaId?: string;
-    }
-);
-
-function openReplica(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(databaseName, 2);
-    request.onupgradeneeded = ({ oldVersion }) => {
-      if (oldVersion === 0) {
-        request.result.createObjectStore(storeName);
-        return;
-      }
-      const store = request.transaction?.objectStore(storeName);
-      if (!store) return;
-      const owner = store.get(activeKey);
-      owner.onsuccess = () => {
-        const previous = owner.result as Replica | undefined;
-        for (const key of replicaKeys) {
-          const legacy = store.get(key);
-          legacy.onsuccess = () => {
-            if (previous && legacy.result !== undefined) {
-              store.put(legacy.result, [previous.userId, key]);
-            }
-            store.delete(key);
-          };
-        }
-      };
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function accessReplica<T>(
-  mode: IDBTransactionMode,
+function accessReplica<T>(
+  mode: ReplicaMode,
   operation: (store: ReplicaStore, current: Replica | undefined) => T,
   userId = readOfflineIdentity().userId,
 ): Promise<Awaited<T> | null> {
-  if (!userId) return null;
-  const db = await openReplica();
-  try {
-    return await new Promise<Awaited<T>>((resolve, reject) => {
-      const transaction = db.transaction(storeName, mode);
-      const store = replicaStore(transaction.objectStore(storeName), userId);
-      let result: Promise<Awaited<T>>;
-      const request = store.get(activeKey);
-      request.onsuccess = () => {
+  if (!userId) return Promise.resolve(null);
+  return indexedDbReplicaDatabase.transact(mode, (records) => {
+    const store = replicaStore(records, userId);
+    return new Promise<Awaited<T>>((resolve, reject) => {
+      store.getActive((active) => {
         try {
-          result = Promise.resolve(operation(store, request.result as Replica | undefined));
-          void result.catch(reject);
+          resolve(operation(store, active) as Awaited<T>);
         } catch (error) {
-          transaction.abort();
           reject(error);
+          throw error;
         }
-      };
-      transaction.oncomplete = () => resolve(result);
-      transaction.onabort = () =>
-        reject(transaction.error ?? new Error("Offline transaction aborted."));
+      });
     });
-  } finally {
-    db.close();
-  }
+  });
 }
 
 export function notifyReplicaChanged(): void {
   if (typeof BroadcastChannel === "undefined") return;
-  const channel = new BroadcastChannel(databaseName);
+  const channel = new BroadcastChannel(replicaChannel);
   channel.postMessage("changed");
   channel.close();
 }
 
 export function subscribeToReplicaChanges(onChange: (grantChanged: boolean) => void): () => void {
   const channel =
-    typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(databaseName);
+    typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(replicaChannel);
   function accessKey() {
     const { grant, locked, signedOut } = readOfflineIdentity();
     return `${grant}:${locked}:${signedOut}`;
@@ -299,11 +206,11 @@ export async function hasOfflineCollection(userId: string): Promise<boolean> {
 type ReadyReplicaOperation<T> = (
   store: ReplicaStore,
   replica: OfflineReplicaView,
-  active: Extract<Replica, { state: "ready" }>,
+  active: ReadyReplica,
 ) => T;
 
 async function accessReadyReplica<T>(
-  mode: IDBTransactionMode,
+  mode: ReplicaMode,
   operate: ReadyReplicaOperation<T>,
 ): Promise<T | null> {
   let owner: OfflineReplicaOwner | undefined;
@@ -330,19 +237,19 @@ async function accessReadyReplica<T>(
   }
 }
 
-async function accessReadyReplicaOnce<T>(
-  mode: IDBTransactionMode,
+function accessReadyReplicaOnce<T>(
+  mode: ReplicaMode,
   operate: ReadyReplicaOperation<T>,
 ): Promise<T | null> {
-  let operationError: unknown;
   return accessReplica(mode, (store, current) => {
     if (current?.state !== "ready" || current.grant !== readOfflineGrant()) return null;
     return new Promise<T | null>((resolve) => {
+      let snapshot: CollectionSnapshot | undefined;
       // IndexedDB delivers these results in request order within the same transaction.
-      const snapshotRequest = store.get(snapshotKey);
-      const syncRequest = store.get(syncKey);
-      syncRequest.onsuccess = () => {
-        const snapshot = snapshotRequest.result as CollectionSnapshot | undefined;
+      store.getSnapshot((saved) => {
+        snapshot = saved;
+      });
+      store.getLedger((sync) => {
         if (
           snapshot?.version !== COLLECTION_SNAPSHOT_VERSION ||
           snapshot.instanceOrigin !== location.origin ||
@@ -352,31 +259,24 @@ async function accessReadyReplicaOnce<T>(
           resolve(null);
           return;
         }
-        try {
-          resolve(
-            operate(
-              store,
-              {
-                generation: current.generation,
-                replicaId: current.replicaId ?? current.generation,
-                grant: current.grant,
-                writesAllowed: current.writesAllowed === true && Boolean(navigator.locks),
-                snapshot,
-                sync: readSyncLedger(syncRequest.result),
-              },
-              current,
-            ),
-          );
-        } catch (error) {
-          operationError = error;
-          store.transaction.abort();
-          resolve(null);
-        }
-      };
+        // A throw aborts the transaction and rejects with that error.
+        resolve(
+          operate(
+            store,
+            {
+              generation: current.generation,
+              replicaId: current.replicaId ?? current.generation,
+              grant: current.grant,
+              writesAllowed: current.writesAllowed === true && Boolean(navigator.locks),
+              snapshot,
+              sync,
+            },
+            current,
+          ),
+        );
+      });
     });
-  }).catch((error) => {
-    throw operationError ?? error;
-  });
+  }) as Promise<T | null>;
 }
 
 export type OfflineReplicaOwner = Pick<OfflineReplicaView, "generation" | "grant">;
@@ -384,7 +284,7 @@ export type OfflineReplicaOwner = Pick<OfflineReplicaView, "generation" | "grant
 /** Media uses the same grant and generation gate without reading the structured snapshot per file. */
 export function accessOfflineDownloadedMedia<T>(
   owner: OfflineReplicaOwner,
-  mode: IDBTransactionMode,
+  mode: ReplicaMode,
   operate: (store: ReplicaDownloadedMediaStore) => T,
 ): Promise<Awaited<T> | null> {
   return accessReplica(mode, (store, active) => {
@@ -417,11 +317,10 @@ export async function readOfflinePendingMedia(
       if (!wanted.length) resolve(blobs);
       let remaining = wanted.length;
       for (const id of wanted) {
-        const request = store.pendingMedia.get(id);
-        request.onsuccess = () => {
-          if (request.result instanceof Blob) blobs.set(id, request.result);
+        store.pendingMedia.get(id, (blob) => {
+          if (blob) blobs.set(id, blob);
           if (--remaining === 0) resolve(blobs);
-        };
+        });
       }
     });
   });
@@ -491,7 +390,7 @@ export async function saveOfflineNoteChange(
       },
     ];
     // The durable command is also the local overlay, so they cannot be committed separately.
-    store.put({ ...sync, pending } satisfies OfflineSyncLedger, syncKey);
+    store.put({ ...sync, pending } satisfies OfflineSyncLedger, "pending-note-edit");
     return true;
   });
   if (saved === "stale") return saved;
@@ -533,7 +432,10 @@ export async function saveOfflineStudySettings(
       releasesDependents: true,
       authoredAt: Date.now(),
     };
-    store.put({ ...sync, pending: [...sync.pending, entry] } satisfies OfflineSyncLedger, syncKey);
+    store.put(
+      { ...sync, pending: [...sync.pending, entry] } satisfies OfflineSyncLedger,
+      "pending-note-edit",
+    );
     return planned.change.kind === "deck_preset_create"
       ? { presetId: planned.change.presetId }
       : {};
@@ -597,7 +499,7 @@ export async function saveOfflineTrashChanges(
       ledger = { ...ledger, pending: [...ledger.pending, entry] };
     }
     // The durable commands are also the local overlay, so they commit together.
-    store.put(ledger satisfies OfflineSyncLedger, syncKey);
+    store.put(ledger satisfies OfflineSyncLedger, "pending-note-edit");
     return true;
   });
   if (saved === "stale") return saved;
@@ -631,7 +533,10 @@ export async function saveOfflineDeckChange(
       releasesDependents: true,
       authoredAt: Date.now(),
     };
-    store.put({ ...sync, pending: [...sync.pending, entry] } satisfies OfflineSyncLedger, syncKey);
+    store.put(
+      { ...sync, pending: [...sync.pending, entry] } satisfies OfflineSyncLedger,
+      "pending-note-edit",
+    );
     return plan;
   });
   if (saved === "stale") return saved;
@@ -721,7 +626,10 @@ export async function saveOfflineRating(
       authoredAt: Date.now(),
     };
     // One IndexedDB commit publishes both the rating's local effects and its immutable upload.
-    store.put({ ...sync, pending: [...sync.pending, entry] } satisfies OfflineSyncLedger, syncKey);
+    store.put(
+      { ...sync, pending: [...sync.pending, entry] } satisfies OfflineSyncLedger,
+      "pending-note-edit",
+    );
     return true;
   });
   if (saved === "stale") return saved;
@@ -779,11 +687,14 @@ export async function saveOfflineReviewUndo(
         revision: snapshot.cursor.revision,
         message: "This Review or its coupled effects no longer match the saved state for Undo.",
       };
-      store.put({ ...sync, pending: [...sync.pending, { ...entry, problem }] }, syncKey);
+      store.put(
+        { ...sync, pending: [...sync.pending, { ...entry, problem }] },
+        "pending-note-edit",
+      );
       return "conflict" as const;
     }
     // The inverse and its upload are one durable overlay, including across a reload.
-    store.put(next, syncKey);
+    store.put(next, "pending-note-edit");
     return "saved" as const;
   });
   if (saved) notifyReplicaChanged();
@@ -906,7 +817,7 @@ export async function saveOfflineNoteAuthoring(
           { id: operationId, edit, requires, releasesDependents: true, authoredAt },
         ],
       } satisfies OfflineSyncLedger,
-      syncKey,
+      "pending-note-edit",
     );
     return { status: "saved", noteId: payload.id, cardCount } as const;
   });
@@ -930,7 +841,10 @@ export async function commitOfflinePull(
       return "ignored";
     switch (pull.kind) {
       case "reseed-required":
-        store.put({ ...replica.sync, needsReseed: true } satisfies OfflineSyncLedger, syncKey);
+        store.put(
+          { ...replica.sync, needsReseed: true } satisfies OfflineSyncLedger,
+          "pending-note-edit",
+        );
         return "reseed-required";
       case "changes":
         break;
@@ -958,7 +872,7 @@ export async function commitOfflinePull(
           needsReseed: true,
           awaitingReviewReceipt: true,
         } satisfies OfflineSyncLedger,
-        syncKey,
+        "pending-note-edit",
       );
       return "reseed-required";
     }
@@ -966,7 +880,7 @@ export async function commitOfflinePull(
     let next = snapshot;
     if (refreshed) {
       next = applyCollectionPull(snapshot, pull);
-      store.put(next satisfies CollectionSnapshot, snapshotKey);
+      store.put(next satisfies CollectionSnapshot, "snapshot");
     }
     let result: "applied" | "unchanged" = refreshed ? "applied" : "unchanged";
     const ledger = requeueCollectedUploads(
@@ -1019,7 +933,7 @@ export async function commitOfflineReseed(
       revalidateReseed(replica.sync, recovery, requestedOperations),
       createOperationId,
     );
-    store.put(snapshot, snapshotKey);
+    store.put(snapshot, "snapshot");
     store.putLedger(replica.sync, ledger);
     store.put(
       {
@@ -1028,7 +942,7 @@ export async function commitOfflineReseed(
         replicaId: replica.replicaId,
         writesAllowed,
       } satisfies Replica,
-      activeKey,
+      "active",
     );
     return store.downloadedMedia.read((state) => {
       if (!state.copies.size) return true;
@@ -1062,7 +976,7 @@ export async function holdOfflineChange(
     const pending = sync.pending.map((entry) =>
       entry.edit.operationId === operationId ? { ...entry, problem } : entry,
     );
-    store.put({ ...sync, pending } satisfies OfflineSyncLedger, syncKey);
+    store.put({ ...sync, pending } satisfies OfflineSyncLedger, "pending-note-edit");
     return true;
   });
   if (held) notifyReplicaChanged();
@@ -1087,7 +1001,7 @@ export async function resolveOfflineChange(
     const next = resolvePendingChange({ snapshot, ledger: sync, writesAllowed }, entry, choice);
     if (!next) return false;
     if (choice.kind === "keep") store.putLedger(sync, next);
-    else store.put(next satisfies OfflineSyncLedger, syncKey);
+    else store.put(next satisfies OfflineSyncLedger, "pending-note-edit");
     return true;
   });
   if (saved) notifyReplicaChanged();
@@ -1107,20 +1021,19 @@ export async function recoverOfflineCollection({
     (store, current) => {
       if (current?.state !== "ready" || current.grant === grant) return false;
       return new Promise<boolean>((resolve) => {
-        const ledger = store.get(syncKey);
-        ledger.onsuccess = () => {
+        store.getLedger((ledger) => {
           if (
             grant !== readOfflineGrant() ||
             offlineGrantUserId(grant) !== userId ||
-            !readSyncLedger(ledger.result).pending.length
+            !ledger.pending.length
           ) {
             resolve(false);
             return;
           }
           // A new generation invalidates requests and editors from the sealed grant.
-          store.put({ ...current, generation: crypto.randomUUID(), grant }, activeKey);
+          store.put({ ...current, generation: crypto.randomUUID(), grant }, "active");
           resolve(true);
-        };
+        });
       });
     },
     userId,
@@ -1153,13 +1066,11 @@ export async function clearOfflineCollection(
         return "cleared" satisfies ClearResult;
       }
       return new Promise<ClearResult>((resolve) => {
-        const ledger = store.get(syncKey);
-        ledger.onsuccess = () => {
+        store.getLedger(({ pending }) => {
           if (!canClear()) {
             resolve("access-changed");
             return;
           }
-          const { pending } = readSyncLedger(ledger.result);
           if (pending.length) {
             if (current?.state !== "ready" || current.grant !== grant) {
               resolve("sealed");
@@ -1175,7 +1086,7 @@ export async function clearOfflineCollection(
           }
           store.clear();
           resolve("cleared");
-        };
+        });
       });
     },
     userId,
@@ -1241,16 +1152,15 @@ async function seedReplica(userId: string): Promise<void> {
       const grant = readOfflineGrant();
       if (!grant || offlineGrantUserId(grant) !== userId) throw new OfflineSetupError("identity");
       return new Promise<string | null>((resolve) => {
-        const existing = store.get(syncKey);
-        existing.onsuccess = () => {
-          if (readSyncLedger(existing.result).pending.length || grant !== readOfflineGrant()) {
+        store.getLedger((existing) => {
+          if (existing.pending.length || grant !== readOfflineGrant()) {
             resolve(null);
             return;
           }
           store.clear();
-          store.put({ state: "seeding", generation, userId } satisfies Replica, activeKey);
+          store.put({ state: "seeding", generation, userId } satisfies Replica, "active");
           resolve(grant);
-        };
+        });
       });
     });
     if (!initialGrant) throw new OfflineSetupError("identity");
@@ -1264,7 +1174,7 @@ async function seedReplica(userId: string): Promise<void> {
     const committed = await accessReplica("readwrite", (store, current) => {
       if (current?.generation !== generation) return false;
       if (readOfflineGrant() !== initialGrant) return false;
-      store.put(snapshot, snapshotKey);
+      store.put(snapshot, "snapshot");
       store.put(
         {
           state: "ready",
@@ -1273,7 +1183,7 @@ async function seedReplica(userId: string): Promise<void> {
           grant: initialGrant,
           writesAllowed,
         } satisfies Replica,
-        activeKey,
+        "active",
       );
       return true;
     });
