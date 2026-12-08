@@ -19,7 +19,6 @@ import type { OfflineAuthorInput, OfflineConversionInput } from "./note-authorin
 import { previewOfflineNoteConversion } from "./note-authoring";
 import { type OfflineNoteEditorCheckpoint, planNoteAuthoring } from "./pending-plans";
 import { readOfflinePendingMedia } from "./replica";
-import { syncOfflineCollection } from "./replica-sync";
 import { useOfflineEditorLock } from "./use-offline-editor-lock";
 
 export function OfflineNoteAuthorEditor({
@@ -71,11 +70,6 @@ export function OfflineNoteAuthorEditor({
     [snapshot, noteId],
   );
 
-  function finish() {
-    onClose();
-    if (navigator.onLine) void syncOfflineCollection(undefined, { afterCurrent: true });
-  }
-
   // Attached files stay in memory until the Note is saved; then the bytes, their uploads,
   // and the Note change are committed together.
   const localAssets = useRef(new Map<string, LocalMediaAsset>());
@@ -122,7 +116,7 @@ export function OfflineNoteAuthorEditor({
       throw new Error(message);
     }
     const { result } = saved;
-    if (result.status === "saved") finish();
+    if (result.status === "saved") onClose();
     return result;
   }
 

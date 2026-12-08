@@ -8,7 +8,6 @@ import { useEffect, useId, useRef, useState } from "react";
 import { enqueuePendingChanges } from "./browser-pending-queue";
 import { planNoteChange } from "./pending-plans";
 import type { OfflineReplicaCheckpoint } from "./replica";
-import { syncOfflineCollection } from "./replica-sync";
 import { useOfflineEditorLock } from "./use-offline-editor-lock";
 
 type Selection =
@@ -97,7 +96,6 @@ export function OfflineNoteChangeEditor({
         );
       } else if (result.status === "saved") {
         onClose();
-        if (navigator.onLine) void syncOfflineCollection(undefined, { afterCurrent: true });
       } else {
         onUnsaved("The Note and Pending Change were not saved. Try again.");
       }

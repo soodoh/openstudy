@@ -13,7 +13,6 @@ import {
   resolutionOptions,
 } from "./pending-resolution";
 import type { OfflineReplicaView } from "./replica";
-import { syncOfflineCollection } from "./replica-sync";
 import {
   type SettingsNameLookup,
   StudySettingsValues,
@@ -270,8 +269,6 @@ export function OfflineSyncLedger({
       }
       // The acted-on control may disappear. Give keyboard users a stable restart point.
       heading.current?.focus();
-      if (online && choice.kind !== "keep")
-        await syncOfflineCollection(snapshot.collection.userId, { afterCurrent: true });
     } catch {
       setError(true);
     }

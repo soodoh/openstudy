@@ -13,7 +13,6 @@ import { enqueuePendingChanges } from "./browser-pending-queue";
 import { loadOfflineCardMedia, markUnavailableAudio, type OfflineCardMedia } from "./card-media";
 import { planRating, planReviewUndo } from "./pending-plans";
 import type { OfflineReplicaView } from "./replica";
-import { syncOfflineCollection } from "./replica-sync";
 import { canQueueReviewUndo, latestOfflineReview } from "./review-undo";
 import {
   type OfflineStudyCard,
@@ -165,8 +164,6 @@ function OfflineCard({
       if (result.status !== "saved") throw new Error("Rating not saved.");
       saved = true;
       onRefresh();
-      if (navigator.onLine)
-        void syncOfflineCollection(replica.snapshot.collection.userId, { afterCurrent: true });
     } catch {
       setError("Rating not saved on this device. Try again or check for room in Sync Hub.");
     } finally {
@@ -269,8 +266,6 @@ export function OfflineStudy({
         setUndoMessage(
           "Undo needs resolution in Sync Hub. Your current Scheduling State was kept.",
         );
-      } else if (navigator.onLine) {
-        void syncOfflineCollection(replica.snapshot.collection.userId, { afterCurrent: true });
       }
     } catch {
       setUndoMessage(notSaved);

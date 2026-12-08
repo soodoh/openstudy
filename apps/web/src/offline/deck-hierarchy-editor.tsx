@@ -4,7 +4,6 @@ import { enqueuePendingChanges } from "./browser-pending-queue";
 import type { OfflineDeckInput } from "./deck-hierarchy";
 import { planDeckChange } from "./pending-plans";
 import type { OfflineReplicaView } from "./replica";
-import { syncOfflineCollection } from "./replica-sync";
 
 const topLevel = "";
 
@@ -123,7 +122,6 @@ export function OfflineDeckHierarchyEditor({
         setMessage({ kind: "saved", text: "Deck change saved on this device." });
         if (input.kind === "create") setCreateName("");
         if (input.kind === "rename") setRenameName("");
-        if (navigator.onLine) void syncOfflineCollection(undefined, { afterCurrent: true });
       }
     } catch {
       setMessage({ kind: "error", text: "The Deck change was not saved. Try again." });

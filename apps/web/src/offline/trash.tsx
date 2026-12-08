@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 import { enqueuePendingChanges } from "./browser-pending-queue";
 import { planTrashChanges } from "./pending-plans";
 import type { OfflineReplicaView } from "./replica";
-import { syncOfflineCollection } from "./replica-sync";
 import { buildOfflineTrash } from "./trash-view";
 
 /** Decks restore first, so selected Notes and Cards can return to their selected Home Decks. */
@@ -37,7 +36,6 @@ export async function enqueueOfflineTrashAction(
   } catch {
     return notSaved;
   }
-  if (navigator.onLine) void syncOfflineCollection(undefined, { afterCurrent: true });
   return null;
 }
 
