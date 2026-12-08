@@ -10,8 +10,13 @@ import {
 import {
   type AuthoredCardTransition,
   activeDeckSet,
+  type Card,
   type CollectionSnapshot,
+  computeSortFieldNormalized,
+  createInitialSchedulingState,
   isOfflineAuthorableNoteType,
+  type Note,
+  type NoteType,
   normalizeTagList,
   type OfflineNoteAuthoring,
   type OrphanConfirmationImpact,
@@ -207,4 +212,92 @@ export function prepareOfflineNoteConversion(
     payload,
     cardCount: plan.cardMigrations.length + cards.length,
   } as const;
+}
+
+/**
+ * Replays a saved Note authoring change on the local rows. It applies the recorded payload and
+ * does not re-plan: the Instance re-plans and verifies. Returns false when the change cannot
+ * apply to the current rows, so the overlay skips it; an already-applied create or conversion
+ * (the canonical delta can arrive before the receipt) is a no-op.
+ */
+export function projectNoteAuthoring(
+  rows: { readonly notes: Map<string, Note>; readonly cards: Map<string, Card> },
+  payload: OfflineNoteAuthoring,
+  ctx: {
+    readonly types: ReadonlyMap<string, NoteType>;
+    readonly collectionId: string;
+    readonly now: number;
+    readonly nextPosition: () => number;
+  },
+): boolean {
+  const { notes, cards } = rows;
+  const {
+    id,
+    fields,
+    tags,
+    noteTypeId,
+    noteTypeUpdatedAt,
+    cards: created,
+    transitions,
+    intent,
+  } = payload;
+  const { now, collectionId } = ctx;
+  const note = notes.get(id);
+  const type = ctx.types.get(noteTypeId);
+  const sourceId = intent.kind === "convert" ? intent.sourceNoteTypeId : noteTypeId;
+  // The canonical delta can arrive before the receipt. Don't create another copy.
+  if (
+    note?.noteTypeId === noteTypeId &&
+    note.trashedAt === null &&
+    intent.kind !== "update" &&
+    (intent.kind === "create" || sourceId !== note.noteTypeId) &&
+    created.every((card) => cards.get(card.id)?.noteId === id)
+  )
+    return true;
+  if (
+    !type ||
+    type.updatedAt !== noteTypeUpdatedAt ||
+    (intent.kind === "create"
+      ? note
+      : !note || note.trashedAt !== null || note.noteTypeId !== sourceId) ||
+    transitions.some((card) => cards.get(card.id)?.noteId !== id) ||
+    created.some((card) => cards.has(card.id) && cards.get(card.id)?.noteId !== id)
+  )
+    return false;
+  notes.set(id, {
+    id,
+    collectionId,
+    fields,
+    tags: intent.kind === "convert" && note ? note.tags : tags,
+    noteTypeId,
+    sortFieldNormalized: computeSortFieldNormalized(type.fields, fields),
+    trashedAt: null,
+    createdAt: note?.createdAt ?? now,
+    updatedAt: now,
+  });
+  for (const transition of transitions) {
+    const card = cards.get(transition.id);
+    if (!card || card.noteId !== id) continue;
+    const { trashed, ...shape } = transition;
+    cards.set(card.id, {
+      ...card,
+      ...shape,
+      trashedAt: trashed ? (card.trashedAt ?? now) : null,
+      updatedAt: now,
+    });
+  }
+  for (const card of created) {
+    if (cards.has(card.id)) continue;
+    cards.set(card.id, {
+      ...card,
+      collectionId,
+      noteId: id,
+      scheduling: createInitialSchedulingState(ctx.nextPosition()),
+      trashedAt: null,
+      trashReason: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+  return true;
 }

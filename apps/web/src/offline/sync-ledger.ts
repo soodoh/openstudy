@@ -1,11 +1,8 @@
 import {
-  type Card,
   type Collection,
   type CollectionReseed,
   type CollectionSnapshot,
   canonicalizeTagKey,
-  computeSortFieldNormalized,
-  createInitialSchedulingState,
   type DomainCommandReceipt,
   isOfflineEditableField,
   isSupportedPendingChange,
@@ -41,6 +38,7 @@ import {
   summarizeDailyUsageByCard,
 } from "@openstudy/scheduler";
 import { projectDeckChange } from "./deck-hierarchy";
+import { projectNoteAuthoring } from "./note-authoring";
 import { applyOfflineTrashChange, type OfflineTrashImpact } from "./offline-trash";
 import { pendingVersionTraits } from "./pending-versions";
 import {
@@ -630,81 +628,17 @@ export function projectPendingReplica(
       case OFFLINE_DECK_CHANGE_VERSION:
         if (!projectDeckChange(decks, edit, entry.authoredAt ?? 0)) skipped.add(entry.id);
         continue;
-      case OFFLINE_NOTE_AUTHOR_VERSION: {
-        const { id } = edit.command.payload;
-        const note = notes.get(id);
-        const {
-          fields,
-          tags,
-          noteTypeId,
-          noteTypeUpdatedAt,
-          cards: created,
-          transitions,
-          intent,
-        } = edit.command.payload;
-        const type = types.get(noteTypeId);
-        const sourceId = intent.kind === "convert" ? intent.sourceNoteTypeId : noteTypeId;
-        // The canonical delta can arrive before the receipt. Don't create another copy.
+      case OFFLINE_NOTE_AUTHOR_VERSION:
         if (
-          note?.noteTypeId === noteTypeId &&
-          note.trashedAt === null &&
-          intent.kind !== "update" &&
-          (intent.kind === "create" || sourceId !== note.noteTypeId) &&
-          created.every((card) => cards.get(card.id)?.noteId === id)
+          !projectNoteAuthoring({ notes, cards }, edit.command.payload, {
+            types,
+            collectionId: snapshot.collection.id,
+            now: entry.authoredAt ?? 0,
+            nextPosition: () => position++,
+          })
         )
-          continue;
-        if (
-          !type ||
-          type.updatedAt !== noteTypeUpdatedAt ||
-          (intent.kind === "create"
-            ? note
-            : !note || note.trashedAt !== null || note.noteTypeId !== sourceId) ||
-          transitions.some((card) => cards.get(card.id)?.noteId !== id) ||
-          created.some((card) => cards.has(card.id) && cards.get(card.id)?.noteId !== id)
-        ) {
           skipped.add(entry.id);
-          continue;
-        }
-        const now = entry.authoredAt ?? 0;
-        const collectionId = snapshot.collection.id;
-        notes.set(id, {
-          id,
-          collectionId,
-          fields,
-          tags: intent.kind === "convert" && note ? note.tags : tags,
-          noteTypeId,
-          sortFieldNormalized: computeSortFieldNormalized(type.fields, fields),
-          trashedAt: null,
-          createdAt: note?.createdAt ?? now,
-          updatedAt: now,
-        });
-        for (const transition of transitions) {
-          const card = cards.get(transition.id);
-          if (!card || card.noteId !== id) continue;
-          const { trashed, ...shape } = transition;
-          cards.set(card.id, {
-            ...card,
-            ...shape,
-            trashedAt: trashed ? (card.trashedAt ?? now) : null,
-            updatedAt: now,
-          });
-        }
-        for (const card of created) {
-          if (cards.has(card.id)) continue;
-          const row: Card = {
-            ...card,
-            collectionId,
-            noteId: id,
-            scheduling: createInitialSchedulingState(position++),
-            trashedAt: null,
-            trashReason: null,
-            createdAt: now,
-            updatedAt: now,
-          };
-          cards.set(card.id, row);
-        }
         continue;
-      }
       case OFFLINE_STUDY_SETTINGS_VERSION:
         if (
           !projectStudySettingsChange(settings, edit.command.payload.change, entry.authoredAt ?? 0)
