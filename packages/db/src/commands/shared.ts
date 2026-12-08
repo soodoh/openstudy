@@ -56,6 +56,25 @@ export class CommandExecutionError extends Error {
   }
 }
 
+/**
+ * Card IDs are unique across the Instance. A caller-chosen ID already in use, in this or any
+ * other Collection, fails the command with the same answer.
+ */
+export function requireUnusedCardIds(
+  connection: OpenStudyDatabase,
+  cardIds: readonly string[],
+): void {
+  if (cardIds.length === 0) return;
+  const taken = connection.db
+    .select({ id: cards.id })
+    .from(cards)
+    .where(inArray(cards.id, [...cardIds]))
+    .get();
+  if (taken) {
+    throw new CommandExecutionError("ENTITY_ALREADY_EXISTS", `Card "${taken.id}" already exists.`);
+  }
+}
+
 /** Every Pending Change an offline command depends on must already have a receipt here. */
 export function requireVerifiedDependencies(
   { connection, collectionId }: CommandExecutionContext,

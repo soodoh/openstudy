@@ -156,19 +156,21 @@ export function executeCollectionCommand(
       .where(eq(collections.id, envelope.collectionId))
       .get();
 
+    // An actor gets one answer for every Collection that is not theirs, so it cannot tell
+    // another User's Collection from one that does not exist.
+    if (options?.actorUserId !== undefined && col?.userId !== options.actorUserId) {
+      return {
+        ok: false,
+        code: "FORBIDDEN",
+        message: "You do not have access to this Collection.",
+      };
+    }
+
     if (!col) {
       return {
         ok: false,
         code: "COLLECTION_NOT_FOUND",
         message: `Collection "${envelope.collectionId}" not found.`,
-      };
-    }
-
-    if (options?.actorUserId !== undefined && col.userId !== options.actorUserId) {
-      return {
-        ok: false,
-        code: "FORBIDDEN",
-        message: "You do not have access to this Collection.",
       };
     }
 

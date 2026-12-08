@@ -289,6 +289,37 @@ describe("checkWorkspaceBoundaries", () => {
     );
   });
 
+  test("requires web routes and server functions to act on a Collection only as the signed-in User", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/server/runtime-registry.ts": `export interface InstanceRuntimeHandle {\n  getActiveSession(headers: Headers): Promise<unknown>;\n  trashDeck(\n    userId: string,\n    input: unknown,\n  ): unknown;\n  setUserRole(adminUserId: string, targetUserId: string): unknown;\n}\n`,
+      "apps/web/src/server/collection-fns.ts": `export async function fn(runtime: any, data: any) {\n  const session = await runtime.getActiveSession(new Headers());\n  runtime.trashDeck(session.user.id, data);\n  return runtime.trashDeck(data.userId, data);\n}\n`,
+      "apps/web/src/routes/api/decks.ts": `export async function POST(gate: any, params: any) {\n  gate.runtime.setUserRole(gate.session.user.id, params.userId);\n  gate.runtime.trashDeck(gate.session.user.id, { deckId: params.deckId });\n  return gate.runtime.trashDeck(\n    params.userId,\n    {},\n  );\n}\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
+      {
+        file: "apps/web/src/server/collection-fns.ts",
+        reason: expect.stringContaining("trashDeck(data.userId"),
+      },
+      {
+        file: "apps/web/src/routes/api/decks.ts",
+        reason: expect.stringContaining("trashDeck(params.userId"),
+      },
+    ]);
+  });
+
   test("rejects components.json with missing tailwind css or unmapped aliases", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({
