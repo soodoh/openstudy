@@ -611,12 +611,12 @@ export function projectPendingReplica(
         const local = projectPendingNote(note, [entry]);
         if (note.trashedAt === null && local.trashedAt !== null) {
           // Like `note.trash`: its active Cards move to Trash with it.
-          const trashedAt = entry.authoredAt ?? local.trashedAt;
-          notes.set(id, { ...local, trashedAt, updatedAt: trashedAt });
-          for (const card of cards.values()) {
-            if (card.noteId === id && card.trashedAt === null)
-              cards.set(card.id, { ...card, trashedAt, trashReason: "note", updatedAt: trashedAt });
-          }
+          notes.set(id, { ...local, trashedAt: null });
+          applyOfflineTrashChange(
+            { notes, cards, decks },
+            { kind: "trash_note", id },
+            entry.authoredAt ?? local.trashedAt,
+          );
         } else notes.set(id, local);
         continue;
       }

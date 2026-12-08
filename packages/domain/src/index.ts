@@ -316,6 +316,26 @@ export {
   type TodaySummaryProjection,
 } from "./today-stats";
 export {
+  applyTrashPatchToMaps,
+  planTrashChange,
+  type TrashCardRow,
+  type TrashCardWrite,
+  type TrashChange,
+  type TrashDeckRow,
+  type TrashDeckWrite,
+  type TrashFootprint,
+  type TrashNoteRow,
+  type TrashNoteWrite,
+  type TrashPatch,
+  type TrashPlan,
+  type TrashRefusal,
+  type TrashRefusalReason,
+  type TrashRowSource,
+  type TrashTargetState,
+  trashChangeTarget,
+  trashRowsFromMaps,
+} from "./trash-plan";
+export {
   type AttemptValidationInput,
   isValidEntityId,
   isValidIanaTimezone,
