@@ -71,6 +71,22 @@ export {
   type SupportedPendingNoteChange,
 } from "./collection-sync";
 export {
+  COMMAND_CATALOG,
+  type CommandCatalog,
+  type CommandCheckpoint,
+  type CommandClassification,
+  type CommandTransport,
+  type CommandType,
+  classifyCommand,
+  type GenericCommandType,
+  isDeviceAuthoredCommand,
+  type PendingCommandType,
+  type ReplayRequirement,
+  type ReplicaTracking,
+  replayRequirement,
+  requiresOfflineBaseRevision,
+} from "./command-catalog";
+export {
   type BulkCardStateAction,
   type CardTemplateInput,
   type CreateCardInput,

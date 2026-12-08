@@ -2,19 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   COLLECTION_PULL_VERSION,
-  type CollectionCursor,
   type CollectionSnapshot,
-  type DomainCommand,
   OFFLINE_MEDIA_UPLOAD_VERSION,
-  type SupportedPendingChange,
 } from "@openstudy/domain";
-import {
-  buildScheduleContextForCard,
-  getStudyDay,
-  offlineCardPrecondition,
-  offlineStudyRules,
-  planOfflineRating,
-} from "@openstudy/scheduler";
 import {
   type CollectionIds,
   collectionState,
@@ -26,27 +16,30 @@ import {
   labelled,
   redactIds,
 } from "./fixture";
+import {
+  authoring,
+  deck,
+  deckSettings,
+  find,
+  type OfflineCommand,
+  pendingChange,
+  presetSettings,
+  rating,
+  type SyncCursor,
+  settings,
+  snapshotOf,
+  syncCursorOf,
+  trash,
+} from "./offline-commands";
 
 const worlds = createIsolationWorlds();
 
 afterEach(() => worlds.cleanup());
 
-function snapshotOf(world: IsolationWorld, userId: string): CollectionSnapshot {
-  const result = world.harness.actAs(userId).collection.getCollectionSnapshot();
-  if (!result.ok) throw new Error(result.error);
-  return result.data;
-}
-
-function find<T extends { readonly id: string }>(rows: readonly T[], id: string): T {
-  const row = rows.find((candidate) => candidate.id === id);
-  if (!row) throw new Error(`No row ${id}`);
-  return row;
-}
-
 /** What Alice's device holds, plus Bob's real values to use as preconditions. */
 interface SyncContext {
   readonly alice: CollectionIds;
-  readonly aliceCursor: CollectionCursor & { readonly syncEpoch: string };
+  readonly aliceCursor: SyncCursor;
   readonly aliceBasicTemplateId: string;
   readonly aliceSnapshot: CollectionSnapshot;
   readonly bob: CollectionSnapshot;
@@ -55,10 +48,7 @@ interface SyncContext {
   readonly fresh: (name: string) => string;
 }
 
-type SyncAttack = (
-  target: CollectionIds,
-  ctx: SyncContext,
-) => { readonly command: DomainCommand; readonly version: SupportedPendingChange["version"] };
+type SyncAttack = (target: CollectionIds, ctx: SyncContext) => OfflineCommand;
 
 /** Rewrites a value built from Bob's real IDs so it names the target's IDs instead. */
 function retarget<T>(value: T, from: CollectionIds, to: CollectionIds): T {
@@ -73,7 +63,7 @@ function retarget<T>(value: T, from: CollectionIds, to: CollectionIds): T {
  * Every Pending Change version, with each way it can name another User's data. Preconditions
  * carry Bob's real values, so only Collection scoping can stop the change.
  */
-const SYNC_ATTACKS: Record<SupportedPendingChange["version"], readonly SyncAttack[]> = {
+const SYNC_ATTACKS: Record<OfflineCommand["version"], readonly SyncAttack[]> = {
   1: [
     (t) => ({
       version: 1,
@@ -126,7 +116,7 @@ const SYNC_ATTACKS: Record<SupportedPendingChange["version"], readonly SyncAttac
       version: 3,
       command: {
         type: "note.offline_author",
-        payload: authoring(ctx, {
+        payload: authoring(ctx.aliceSnapshot, ctx.alice.basicNoteTypeId, {
           id: ctx.fresh("note"),
           noteTypeId: ctx.alice.basicNoteTypeId,
           fields: { Front: "x", Back: "y" },
@@ -141,7 +131,7 @@ const SYNC_ATTACKS: Record<SupportedPendingChange["version"], readonly SyncAttac
       version: 3,
       command: {
         type: "note.offline_author",
-        payload: authoring(ctx, {
+        payload: authoring(ctx.aliceSnapshot, ctx.alice.basicNoteTypeId, {
           id: ctx.fresh("note"),
           noteTypeId: ctx.alice.basicNoteTypeId,
           fields: { Front: `<img src="openstudy-media://${t.mediaAssetId}">`, Back: "y" },
@@ -161,7 +151,7 @@ const SYNC_ATTACKS: Record<SupportedPendingChange["version"], readonly SyncAttac
       command: {
         type: "note.offline_author",
         payload: retarget(
-          authoring(ctx, {
+          authoring(ctx.aliceSnapshot, ctx.alice.basicNoteTypeId, {
             id: ctx.bobIds.noteId,
             noteTypeId: ctx.bobIds.basicNoteTypeId,
             fields: { Front: "x", Back: "y" },
@@ -178,7 +168,7 @@ const SYNC_ATTACKS: Record<SupportedPendingChange["version"], readonly SyncAttac
       version: 3,
       command: {
         type: "note.offline_author",
-        payload: authoring(ctx, {
+        payload: authoring(ctx.aliceSnapshot, ctx.alice.basicNoteTypeId, {
           id: t.noteId,
           noteTypeId: ctx.alice.customNoteTypeId,
           fields: { Term: "x", Definition: "y" },
@@ -196,7 +186,11 @@ const SYNC_ATTACKS: Record<SupportedPendingChange["version"], readonly SyncAttac
   4: [
     (t, ctx) => ({
       version: 4,
-      command: retarget(rating(ctx), ctx.bobIds, t),
+      command: retarget(
+        rating(ctx.bob, ctx.bobIds.reviewedCardId, ctx.fresh("review")),
+        ctx.bobIds,
+        t,
+      ),
     }),
   ],
   5: [
@@ -282,110 +276,14 @@ const SYNC_ATTACKS: Record<SupportedPendingChange["version"], readonly SyncAttac
   9: [],
 };
 
-function deckSettings(snapshot: CollectionSnapshot, id: string) {
-  const row = find(snapshot.decks, id);
-  return { presetId: row.presetId, overrides: row.overrides };
-}
-
-function presetSettings(snapshot: CollectionSnapshot, id: string) {
-  const row = find(snapshot.deckPresets, id);
-  return { name: row.name, config: row.config };
-}
-
-function trash(
-  change: Extract<DomainCommand, { type: "trash.offline_change" }>["payload"]["change"],
-) {
-  return {
-    version: 6,
-    command: { type: "trash.offline_change", payload: { change, dependsOn: [] } },
-  } as const;
-}
-
-function deck(
-  id: string,
-  change: Extract<DomainCommand, { type: "deck.offline_change" }>["payload"]["change"],
-) {
-  return {
-    version: 7,
-    command: { type: "deck.offline_change", payload: { id, change, dependsOn: [] } },
-  } as const;
-}
-
-function settings(
-  change: Extract<DomainCommand, { type: "study_settings.offline_change" }>["payload"]["change"],
-) {
-  return {
-    version: 8,
-    command: { type: "study_settings.offline_change", payload: { change, dependsOn: [] } },
-  } as const;
-}
-
-function authoring(
-  ctx: SyncContext,
-  input: {
-    id: string;
-    noteTypeId: string;
-    fields: Record<string, string>;
-    cards: { id: string; generationKey: string; deckId: string }[];
-    intent: Extract<DomainCommand, { type: "note.offline_author" }>["payload"]["intent"];
-    noteType?: { readonly name: string; readonly updatedAt: number };
-  },
-): Extract<DomainCommand, { type: "note.offline_author" }>["payload"] {
-  const noteType =
-    input.noteType ??
-    ctx.aliceSnapshot.noteTypes.find((row) => row.id === input.noteTypeId) ??
-    find(ctx.aliceSnapshot.noteTypes, ctx.alice.basicNoteTypeId);
-  return {
-    id: input.id,
-    noteTypeId: input.noteTypeId,
-    noteTypeName: noteType.name,
-    noteTypeUpdatedAt: noteType.updatedAt,
-    fields: input.fields,
-    tags: [],
-    cards: input.cards,
-    transitions: [],
-    dependsOn: [],
-    intent: input.intent,
-  };
-}
-
-/** An offline rating of Bob's reviewed Card, built exactly as Bob's own device would. */
-function rating(ctx: SyncContext): DomainCommand {
-  const card = find(ctx.bob.cards, ctx.bobIds.reviewedCardId);
-  const reviewedAt = Date.now();
-  const studyDay = getStudyDay(reviewedAt, ctx.bob.collection);
-  const source = { ...ctx.bob, presets: ctx.bob.deckPresets, studyDay };
-  const context = buildScheduleContextForCard(source, card, reviewedAt);
-  return {
-    type: "review.offline_rate",
-    payload: {
-      id: ctx.fresh("review"),
-      cardId: card.id,
-      targetDeckId: card.deckId,
-      reviewedAt,
-      studyDay,
-      rating: 3,
-      durationMs: 900,
-      studyEarly: true,
-      before: offlineCardPrecondition(card),
-      rules: offlineStudyRules(source, card, card.deckId, context),
-      buriedSiblingIds: [],
-      dayLoad: planOfflineRating({ card, rating: 3, durationMs: 900, context }).dayLoad,
-      dependsOn: [],
-    },
-  };
-}
-
 function syncContext(world: IsolationWorld): SyncContext {
   const alice = snapshotOf(world, world.alice.userId);
-  const { syncEpoch } = alice.cursor;
-  if (!syncEpoch) throw new Error("No sync epoch");
   const template = find(alice.noteTypes, world.alice.ids.basicNoteTypeId).cardTemplates[0];
   if (!template) throw new Error("No Card Template");
   const freshIds = new Map<string, string>();
   return {
     alice: world.alice.ids,
-    aliceCursor: { ...alice.cursor, syncEpoch },
+    aliceCursor: syncCursorOf(alice),
     aliceSnapshot: alice,
     aliceBasicTemplateId: template.id,
     bob: snapshotOf(world, world.bob.userId),
@@ -398,26 +296,8 @@ function syncContext(world: IsolationWorld): SyncContext {
   };
 }
 
-function pendingChange(
-  cursor: CollectionCursor & { readonly syncEpoch: string },
-  attack: ReturnType<SyncAttack>,
-  operationId: string = crypto.randomUUID(),
-): SupportedPendingChange {
-  return {
-    version: attack.version,
-    operationId,
-    collectionId: cursor.collectionId,
-    baseRevision: cursor.revision,
-    syncEpoch: cursor.syncEpoch,
-    ...(attack.version === 1 ? { dependsOn: [] } : {}),
-    command: attack.command,
-  } as SupportedPendingChange;
-}
-
 function bobCursor(world: IsolationWorld) {
-  const { cursor } = snapshotOf(world, world.bob.userId);
-  if (!cursor.syncEpoch) throw new Error("No sync epoch");
-  return { ...cursor, syncEpoch: cursor.syncEpoch };
+  return syncCursorOf(snapshotOf(world, world.bob.userId));
 }
 
 describe("offline sync", () => {

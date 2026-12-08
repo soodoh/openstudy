@@ -1,8 +1,12 @@
-import { type DomainCommand, type OfflineTrashChange, trashChangeTarget } from "@openstudy/domain";
+import {
+  isDeviceAuthoredCommand,
+  type OfflineTrashChange,
+  trashChangeTarget,
+} from "@openstudy/domain";
 import { type ReplicaHistoryChange, readReplicaHistory } from "../collection-sync";
 import { sqliteTrashRows } from "../trash-rows";
 import { deckCommandHandlers } from "./decks";
-import { noteCommands } from "./notes";
+import { noteCommandHandlers } from "./notes";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
@@ -28,18 +32,6 @@ const entityLabel = { note: "Note", card: "Card", deck: "Deck" } satisfies Recor
   TrashEntity,
   string
 >;
-
-/** Device-authored commands that a verified `dependsOn` receipt can account for. */
-const offlineCommandTypes = new Set<DomainCommand["type"]>([
-  "note.edit_field",
-  "note.offline_change",
-  "note.offline_author",
-  "review.offline_rate",
-  "review.offline_undo",
-  "trash.offline_change",
-  "deck.offline_change",
-  "study_settings.offline_change",
-]);
 
 function conflict(message: string): never {
   throw new CommandExecutionError("OFFLINE_TRASH_CONFLICT", message);
@@ -71,7 +63,7 @@ function applyOnline(ctx: CommandExecutionContext, change: OfflineTrashChange): 
         ...(change.targetDeckId ? { targetDeckId: change.targetDeckId } : {}),
       });
     case "restore_note":
-      return noteCommands["note.restore"].handle(ctx, {
+      return noteCommandHandlers["note.restore"](ctx, {
         id: change.id,
         ...(change.targetDeckId ? { targetDeckId: change.targetDeckId } : {}),
       });
@@ -110,10 +102,7 @@ export const offlineTrashHandlers: CommandHandlerMap<"trash.offline_change"> = {
       history.changes.some(
         (entry) =>
           touchedIds(entry, entity).includes(change.id) &&
-          !(
-            prerequisites.has(entry.operationId) &&
-            offlineCommandTypes.has(entry.commandType as DomainCommand["type"])
-          ),
+          !(prerequisites.has(entry.operationId) && isDeviceAuthoredCommand(entry.commandType)),
       )
     ) {
       conflict(
