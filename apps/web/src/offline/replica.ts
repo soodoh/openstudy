@@ -1,6 +1,5 @@
 import {
   COLLECTION_SNAPSHOT_VERSION,
-  type CollectionCursor,
   type CollectionPull,
   type CollectionReseed,
   type CollectionSnapshot,
@@ -34,11 +33,7 @@ import {
   type OfflineDeckPlan,
   planOfflineDeckChange,
 } from "./deck-hierarchy";
-import {
-  isStorageQuotaError,
-  notifyDownloadedMediaChanged,
-  type ReplicaDownloadedMediaStore,
-} from "./downloaded-media-store";
+import { notifyDownloadedMediaChanged } from "./downloaded-media-store";
 import { withoutOfflineEditors } from "./editor-lock";
 import {
   type OfflineGrantOwner,
@@ -68,16 +63,16 @@ import { buildStudySettingsChange } from "./pending-kinds/settings";
 import { projectPendingReplica, projectPendingSnapshot } from "./pending-overlay";
 import { type OfflineResolution, resolvePendingChange } from "./pending-resolution";
 import { ratingDependencies } from "./rating-dependencies";
-import { applyCollectionPull, keptMediaCopies, pullRefreshesBaselines } from "./replica-pull";
 import {
-  indexedDbReplicaDatabase,
-  type ReadyReplica,
-  type Replica,
-  type ReplicaMode,
-  type ReplicaStore,
-  replicaChannel,
-  replicaStore,
-} from "./replica-store";
+  createReplicaAccess,
+  matchesCheckpoint,
+  type OfflineReplicaCheckpoint,
+  type OfflineReplicaView,
+  type ReplicaHost,
+  sameCursor,
+} from "./replica-access";
+import { applyCollectionPull, keptMediaCopies, pullRefreshesBaselines } from "./replica-pull";
+import { indexedDbReplicaDatabase, replicaChannel } from "./replica-store";
 import {
   affectsLeechTag,
   canQueueReviewUndo,
@@ -103,45 +98,30 @@ import {
   revalidateReseed,
 } from "./sync-ledger";
 
-export interface OfflineReplicaCheckpoint {
-  readonly generation: string;
-  readonly cursor: CollectionCursor;
-}
-
 export interface OfflineNoteEditorCheckpoint extends OfflineReplicaCheckpoint {
   readonly notePendingKeys?: ReturnType<typeof noteEditorPendingKeys>;
 }
 
-export interface OfflineReplicaView {
-  readonly generation: string;
-  /** Survives a refresh, but never opt-out or a fresh download. */
-  readonly replicaId: string;
-  readonly grant: string;
-  readonly writesAllowed: boolean;
-  readonly snapshot: CollectionSnapshot;
-  readonly sync: OfflineSyncLedger;
-}
+export type {
+  OfflineReplicaCheckpoint,
+  OfflineReplicaOwner,
+  OfflineReplicaView,
+} from "./replica-access";
 
-function accessReplica<T>(
-  mode: ReplicaMode,
-  operation: (store: ReplicaStore, current: Replica | undefined) => T,
-  userId = readOfflineIdentity().userId,
-): Promise<Awaited<T> | null> {
-  if (!userId) return Promise.resolve(null);
-  return indexedDbReplicaDatabase.transact(mode, (records) => {
-    const store = replicaStore(records, userId);
-    return new Promise<Awaited<T>>((resolve, reject) => {
-      store.getActive((active) => {
-        try {
-          resolve(operation(store, active) as Awaited<T>);
-        } catch (error) {
-          reject(error);
-          throw error;
-        }
-      });
-    });
-  });
-}
+const browserReplicaHost: ReplicaHost = {
+  database: indexedDbReplicaDatabase,
+  cookies: () => document.cookie,
+  origin: () => location.origin,
+  canLock: () => Boolean(navigator.locks),
+  notifyReplica: () => notifyReplicaChanged(),
+  notifyDownloadedMedia: () => notifyDownloadedMediaChanged(),
+};
+
+/** The replica gates over the browser; every host member reads the DOM only when called. */
+export const replicaAccess = createReplicaAccess(browserReplicaHost);
+
+const accessReplica = replicaAccess.slot;
+const accessReadyReplica = replicaAccess.ready;
 
 export function notifyReplicaChanged(): void {
   if (typeof BroadcastChannel === "undefined") return;
@@ -203,101 +183,8 @@ export async function hasOfflineCollection(userId: string): Promise<boolean> {
   return Boolean(await readOfflineReplica(userId));
 }
 
-type ReadyReplicaOperation<T> = (
-  store: ReplicaStore,
-  replica: OfflineReplicaView,
-  active: ReadyReplica,
-) => T;
-
-async function accessReadyReplica<T>(
-  mode: ReplicaMode,
-  operate: ReadyReplicaOperation<T>,
-): Promise<T | null> {
-  let owner: OfflineReplicaOwner | undefined;
-  try {
-    return await accessReadyReplicaOnce(mode, (store, replica, active) => {
-      owner = active;
-      return operate(store, replica, active);
-    });
-  } catch (error) {
-    if (mode !== "readwrite" || !owner || !isStorageQuotaError(error)) throw error;
-    // Only disposable downloads can be reclaimed. Retry the original write once, against
-    // the same replica, so a storage failure never applies an edit after opt-out or sign-out.
-    const reclaimed = await accessOfflineDownloadedMedia(owner, "readwrite", (store) =>
-      store.read((state) => store.discardCopies(state)),
-    );
-    if (!reclaimed) throw error;
-    notifyDownloadedMediaChanged();
-    const { generation, grant } = owner;
-    return accessReadyReplicaOnce(mode, (store, replica, active) =>
-      active.generation === generation && active.grant === grant
-        ? operate(store, replica, active)
-        : null,
-    );
-  }
-}
-
-function accessReadyReplicaOnce<T>(
-  mode: ReplicaMode,
-  operate: ReadyReplicaOperation<T>,
-): Promise<T | null> {
-  return accessReplica(mode, (store, current) => {
-    if (current?.state !== "ready" || current.grant !== readOfflineGrant()) return null;
-    return new Promise<T | null>((resolve) => {
-      let snapshot: CollectionSnapshot | undefined;
-      // IndexedDB delivers these results in request order within the same transaction.
-      store.getSnapshot((saved) => {
-        snapshot = saved;
-      });
-      store.getLedger((sync) => {
-        if (
-          snapshot?.version !== COLLECTION_SNAPSHOT_VERSION ||
-          snapshot.instanceOrigin !== location.origin ||
-          snapshot.collection.userId !== current.userId ||
-          current.grant !== readOfflineGrant()
-        ) {
-          resolve(null);
-          return;
-        }
-        // A throw aborts the transaction and rejects with that error.
-        resolve(
-          operate(
-            store,
-            {
-              generation: current.generation,
-              replicaId: current.replicaId ?? current.generation,
-              grant: current.grant,
-              writesAllowed: current.writesAllowed === true && Boolean(navigator.locks),
-              snapshot,
-              sync,
-            },
-            current,
-          ),
-        );
-      });
-    });
-  }) as Promise<T | null>;
-}
-
-export type OfflineReplicaOwner = Pick<OfflineReplicaView, "generation" | "grant">;
-
 /** Media uses the same grant and generation gate without reading the structured snapshot per file. */
-export function accessOfflineDownloadedMedia<T>(
-  owner: OfflineReplicaOwner,
-  mode: ReplicaMode,
-  operate: (store: ReplicaDownloadedMediaStore) => T,
-): Promise<Awaited<T> | null> {
-  return accessReplica(mode, (store, active) => {
-    if (
-      active?.state !== "ready" ||
-      active.generation !== owner.generation ||
-      active.grant !== owner.grant ||
-      active.grant !== readOfflineGrant()
-    )
-      return null;
-    return operate(store.downloadedMedia);
-  });
-}
+export const accessOfflineDownloadedMedia = replicaAccess.downloadedMedia;
 
 export function readOfflineReplica(userId?: string): Promise<OfflineReplicaView | null> {
   return accessReadyReplica("readonly", (_store, replica) =>
@@ -329,26 +216,6 @@ export async function readOfflinePendingMedia(
 
 export function displayOfflineSnapshot({ snapshot, sync }: OfflineReplicaView): CollectionSnapshot {
   return projectPendingSnapshot(snapshot, sync);
-}
-
-function sameCursor(a: CollectionCursor, b: CollectionCursor) {
-  return (
-    a.collectionId === b.collectionId && a.revision === b.revision && a.syncEpoch === b.syncEpoch
-  );
-}
-
-/**
- * Rejects a write planned against another replica. Writes that rebuild their plan from the current
- * replica inside the transaction (ratings, Undo, settings, Sync Hub) pin only its generation.
- */
-function matchesCheckpoint(
-  current: OfflineReplicaView,
-  expected: Pick<OfflineReplicaCheckpoint, "generation"> & Partial<OfflineReplicaCheckpoint>,
-) {
-  return (
-    current.generation === expected.generation &&
-    (!expected.cursor || sameCursor(current.snapshot.cursor, expected.cursor))
-  );
 }
 
 export async function saveOfflineNoteChange(
