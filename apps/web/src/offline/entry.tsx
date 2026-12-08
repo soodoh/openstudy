@@ -351,7 +351,7 @@ function Notes({
           ) : null}
         </>
       ) : (
-        <ul className="text-destructive" role="alert">
+        <ul className="text-destructive-text" role="alert">
           {[...new Set(result.diagnostics)].map((message) => (
             <li key={message}>{message}</li>
           ))}
@@ -489,7 +489,10 @@ function OfflineRoutes({
       <p role="status" className="text-muted-foreground">
         {replica.writesAllowed ? "Offline Collection" : "Offline · Read-only copy"}
       </p>
-      <nav aria-label="Offline navigation" className="flex gap-4 [&_a]:underline">
+      <nav
+        aria-label="Offline navigation"
+        className="flex flex-wrap items-center gap-x-4 [&_a]:inline-flex [&_a]:min-h-11 [&_a]:min-w-11 [&_a]:items-center [&_a]:underline"
+      >
         <a href="/app" onClick={followOfflineLink}>
           Decks
         </a>

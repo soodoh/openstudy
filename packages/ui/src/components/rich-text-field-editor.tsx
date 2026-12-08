@@ -33,7 +33,16 @@ import {
   SoundCueHighlightExtension,
 } from "../lib/tiptap-extensions";
 import { cn } from "../lib/utils";
-import { CodeIcon, LinkIcon, ListIcon, ListOrderedIcon, PaperclipIcon, TableIcon } from "./icons";
+import {
+  CodeIcon,
+  LinkIcon,
+  ListIcon,
+  ListOrderedIcon,
+  PaperclipIcon,
+  SubscriptIcon,
+  SuperscriptIcon,
+  TableIcon,
+} from "./icons";
 
 export interface NoteEditorUploadedMedia {
   readonly mediaAssetId: string;
@@ -88,7 +97,7 @@ function extractFilesFromTransfer(dataTransfer: DataTransfer | null): File[] {
 }
 
 const TOOLBAR_BTN_CLASS =
-  "inline-flex h-7 min-w-7 items-center justify-center rounded px-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
+  "inline-flex h-7 min-w-7 pointer-coarse:min-w-11 items-center justify-center rounded px-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
 
 export function RichTextFieldEditor({
   id,
@@ -654,9 +663,7 @@ export function RichTextFieldEditor({
               : "text-foreground hover:bg-accent",
           )}
         >
-          <span>
-            X<sup>2</sup>
-          </span>
+          <SuperscriptIcon className="h-3.5 w-3.5" />
         </button>
 
         <button
@@ -673,9 +680,7 @@ export function RichTextFieldEditor({
               : "text-foreground hover:bg-accent",
           )}
         >
-          <span>
-            X<sub>2</sub>
-          </span>
+          <SubscriptIcon className="h-3.5 w-3.5" />
         </button>
 
         <span className="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />
@@ -815,7 +820,7 @@ export function RichTextFieldEditor({
           onClick={() => insertMathJax("inline")}
           className={cn(TOOLBAR_BTN_CLASS, "font-mono text-[11px] text-foreground hover:bg-accent")}
         >
-          \(x\)
+          \(…\)
         </button>
         <button
           type="button"
@@ -825,7 +830,7 @@ export function RichTextFieldEditor({
           onClick={() => insertMathJax("display")}
           className={cn(TOOLBAR_BTN_CLASS, "font-mono text-[11px] text-foreground hover:bg-accent")}
         >
-          \[x\]
+          \[…\]
         </button>
 
         {/* Cloze controls (for cloze_text fields) */}
@@ -835,7 +840,7 @@ export function RichTextFieldEditor({
             <button
               type="button"
               title={`Wrap in next Cloze deletion c${nextClozeOrdinal} (Cmd/Ctrl+Shift+C)`}
-              aria-label={`Cloze next ordinal (${fieldName})`}
+              aria-label={`Cloze next ordinal (${fieldName}): c${nextClozeOrdinal}`}
               disabled={disabled}
               onClick={() => triggerCloze("next")}
               className={cn(
@@ -848,7 +853,7 @@ export function RichTextFieldEditor({
             <button
               type="button"
               title={`Wrap in same Cloze ordinal c${sameClozeOrdinal} (Cmd/Ctrl+Shift+Alt+C)`}
-              aria-label={`Cloze same ordinal (${fieldName})`}
+              aria-label={`Cloze same ordinal (${fieldName}): c${sameClozeOrdinal}`}
               disabled={disabled}
               onClick={() => triggerCloze("same")}
               className={cn(
@@ -924,7 +929,7 @@ export function RichTextFieldEditor({
             Remove
           </button>
           {linkError ? (
-            <p role="alert" className="w-full text-[11px] text-destructive">
+            <p role="alert" className="w-full text-[11px] text-destructive-text">
               {linkError}
             </p>
           ) : null}
@@ -973,7 +978,7 @@ export function RichTextFieldEditor({
       {uploadError ? (
         <div
           role="alert"
-          className="flex items-center justify-between gap-2 border-t border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
+          className="flex items-center justify-between gap-2 border-t border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive-text"
         >
           <span>{uploadError}</span>
           <button

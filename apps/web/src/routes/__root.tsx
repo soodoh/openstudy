@@ -14,9 +14,15 @@ export const Route = createRootRoute({
         name: "viewport",
         content: "width=device-width, initial-scale=1, interactive-widget=resizes-content",
       },
+      { name: "theme-color", content: "#1c2430" },
       { title: "OpenStudy" },
     ],
-    links: [{ rel: "stylesheet", href: appCss }],
+    links: [
+      { rel: "stylesheet", href: appCss },
+      { rel: "manifest", href: "/manifest.webmanifest" },
+      { rel: "icon", href: "/icons/icon.svg", type: "image/svg+xml" },
+      { rel: "apple-touch-icon", href: "/icons/apple-touch-icon.png" },
+    ],
   }),
   component: RootComponent,
 });

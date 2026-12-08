@@ -40,7 +40,6 @@ import {
   readCollectionSnapshot,
   resolveStatsScope,
   storeMediaAsset,
-  user,
 } from "@openstudy/db";
 import {
   DEFAULT_DECK_PRESET_CONFIG,
@@ -84,16 +83,10 @@ function setup(migrationsFolder?: string) {
   connections.push(database);
   migrateDatabase(database, { migrationsFolder });
   for (const id of ["alice", "bob"]) {
-    database.db
-      .insert(user)
-      .values({
-        id,
-        name: id,
-        email: `${id}@test.invalid`,
-        createdAt: new Date(NOW),
-        updatedAt: new Date(NOW),
-      })
-      .run();
+    // Raw SQL: a legacy `migrationsFolder` lacks columns the current `user` model has.
+    database.sqlite
+      .query("INSERT INTO user (id, name, email, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+      .run(id, id, `${id}@test.invalid`, NOW, NOW);
     ensureUserCollectionSeeded(database, id);
   }
   return database;

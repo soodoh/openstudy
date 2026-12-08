@@ -388,7 +388,7 @@ export function DeckPresetManager({
         <div
           role="alert"
           data-testid="deck-presets-error"
-          className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+          className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive-text"
         >
           {errorMessage}
         </div>
@@ -464,7 +464,7 @@ export function DeckPresetManager({
                 <Button
                   type="button"
                   variant="outline"
-                  className="min-h-10 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  className="min-h-10 text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
                   disabled={isDisabled || selectedPreset.isDefault}
                   title={
                     selectedPreset.isDefault

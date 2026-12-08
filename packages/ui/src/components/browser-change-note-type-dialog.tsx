@@ -294,7 +294,7 @@ export function BrowserChangeNoteTypeDialog({
             <div
               role="alert"
               data-testid="change-note-type-mixed-error"
-              className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive"
+              className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive-text"
             >
               All selected Notes must share the same source Note Type before changing Note Type.
               Select Notes from a single Note Type and try again.
@@ -441,11 +441,11 @@ export function BrowserChangeNoteTypeDialog({
                     </div>
 
                     {previewError ? (
-                      <p role="alert" className="text-xs text-destructive">
+                      <p role="alert" className="text-xs text-destructive-text">
                         {previewError}
                       </p>
                     ) : preview && !preview.compatible ? (
-                      <p role="alert" className="text-xs text-destructive">
+                      <p role="alert" className="text-xs text-destructive-text">
                         {preview.reason}
                       </p>
                     ) : preview?.compatible ? (
@@ -466,7 +466,7 @@ export function BrowserChangeNoteTypeDialog({
                           <div className="rounded-lg border border-border bg-muted/30 p-2">
                             <div
                               data-testid="change-note-type-orphan-count"
-                              className="font-mono text-base font-semibold text-destructive"
+                              className="font-mono text-base font-semibold text-destructive-text"
                             >
                               {preview.orphanedCardCount}
                             </div>
@@ -530,7 +530,7 @@ export function BrowserChangeNoteTypeDialog({
           )}
 
           {error ? (
-            <p role="alert" className="text-xs font-medium text-destructive">
+            <p role="alert" className="text-xs font-medium text-destructive-text">
               {error}
             </p>
           ) : null}

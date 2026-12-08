@@ -124,6 +124,31 @@
     background-color: var(--background);
     color: var(--foreground);
   }
+
+  /*
+   * Touch-target floor: on touch screens every control is at least 44x44 CSS px (2.75rem).
+   * `:where()` keeps zero specificity so a component's own `min-h-*`/`min-w-*` still wins.
+   * Checkboxes and radios are sized through their labels instead.
+   */
+  @media (pointer: coarse) {
+    :where(
+      button,
+      select,
+      summary,
+      textarea,
+      [role="button"],
+      [role="tab"],
+      [role="switch"],
+      [role="menuitem"],
+      input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"])
+    ) {
+      min-height: 2.75rem;
+    }
+
+    :where(button, [role="button"], [role="tab"], [role="switch"], [role="menuitem"]) {
+      min-width: 2.75rem;
+    }
+  }
 }
 
 /* TipTap WYSIWYG Note Editor styles */

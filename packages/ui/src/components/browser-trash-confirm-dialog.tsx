@@ -115,7 +115,7 @@ export function BrowserTrashConfirmDialog({
         ) : null}
 
         {error ? (
-          <p role="alert" className="mt-3 text-xs font-medium text-destructive">
+          <p role="alert" className="mt-3 text-xs font-medium text-destructive-text">
             {error}
           </p>
         ) : null}

@@ -16,16 +16,27 @@ import type { OpenStudyDatabase } from "./client";
 import { readCollectionSnapshot } from "./collection-snapshot";
 import { readReplicaHistory } from "./collection-sync";
 import { lookupCollectionCommandReceipt } from "./commands";
-import { sharesInstanceHistory } from "./replica-epoch";
+import { restoredInstanceHistory, sharesInstanceHistory } from "./replica-epoch";
+
+interface ReplayHistory {
+  /** The checkpoint names the current revision of the current history. */
+  readonly isCurrent: (baseRevision: number) => boolean;
+  /** Every change from the checkpoint to the current revision is recorded. */
+  readonly isComplete: (baseRevision: number) => boolean;
+}
+
+// A restore rewinds revisions, so an earlier checkpoint is neither current nor continuous. Only
+// changes the Instance checks against current values in the write transaction remain replayable.
+const restoredHistory: ReplayHistory = { isCurrent: () => false, isComplete: () => false };
 
 function canReplay(
   edit: SupportedPendingChange,
   revision: number,
-  hasCompleteHistory: (baseRevision: number) => boolean,
+  { isCurrent, isComplete: hasCompleteHistory }: ReplayHistory,
 ): boolean {
   switch (edit.version) {
     case OFFLINE_NOTE_EDIT_VERSION:
-      return edit.baseRevision === revision;
+      return isCurrent(edit.baseRevision);
     case OFFLINE_DECK_CHANGE_VERSION:
       // The Instance checks the saved Deck values in the write transaction.
       return edit.baseRevision <= revision;
@@ -44,7 +55,7 @@ function canReplay(
       return true;
     case OFFLINE_NOTE_CHANGE_VERSION:
       return edit.command.payload.resolution
-        ? edit.baseRevision === revision
+        ? isCurrent(edit.baseRevision)
         : hasCompleteHistory(edit.baseRevision);
     default: {
       const exhaustive: never = edit;
@@ -77,9 +88,14 @@ export function readCollectionReseed(
       }
       return complete;
     }
+    const currentHistory: ReplayHistory = {
+      isCurrent: (baseRevision) => baseRevision === revision,
+      isComplete: hasCompleteHistory,
+    };
     for (const edit of pending) {
-      if (edit.collectionId !== collectionId || !sharesInstanceHistory(edit.syncEpoch, epoch))
-        continue;
+      if (edit.collectionId !== collectionId) continue;
+      // Operation IDs are never reused, so a receipt with the same payload proves the change is
+      // in this data, even when a restore started a new history after it.
       const existing = lookupCollectionCommandReceipt(
         connection,
         offlineCommandEnvelope(edit),
@@ -89,8 +105,13 @@ export function readCollectionReseed(
         if (existing.ok) verified.push(existing.receipt);
         continue;
       }
-      if (edit.syncEpoch === epoch && canReplay(edit, revision, hasCompleteHistory))
-        replayable.push(edit.operationId);
+      const history =
+        edit.syncEpoch === epoch
+          ? currentHistory
+          : restoredInstanceHistory(edit.syncEpoch, epoch)
+            ? restoredHistory
+            : undefined;
+      if (history && canReplay(edit, revision, history)) replayable.push(edit.operationId);
     }
     return {
       snapshot,

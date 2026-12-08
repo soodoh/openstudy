@@ -89,7 +89,7 @@ export function ActiveReviewHeader({
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
-            aria-label="Exit study"
+            aria-label="Exit study to Decks"
             onClick={onExit}
             className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
@@ -143,7 +143,7 @@ export function ActiveReviewHeader({
                 title="Learning cards remaining"
                 className={cn(
                   "font-semibold",
-                  counts.learnCount > 0 ? "text-destructive" : "text-muted-foreground/60",
+                  counts.learnCount > 0 ? "text-destructive-text" : "text-muted-foreground/60",
                 )}
               >
                 {counts.learnCount}
@@ -366,7 +366,7 @@ export function ActiveReviewHeader({
                       onCloseMenu();
                       onCardAction("trash_note");
                     }}
-                    className="flex min-h-11 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex min-h-11 w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-sm text-destructive-text hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <span className="inline-flex items-center gap-2">
                       <TrashIcon className="h-3.5 w-3.5" />

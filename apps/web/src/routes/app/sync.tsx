@@ -111,7 +111,7 @@ function SyncHub() {
                 : "Not available offline"}
         </p>
         {error ? (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="text-sm text-destructive-text">
             {error}
           </p>
         ) : null}

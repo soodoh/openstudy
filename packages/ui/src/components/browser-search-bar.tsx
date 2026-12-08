@@ -134,7 +134,7 @@ export function BrowserSearchBar({
           id="browser-search-diagnostics"
           role="alert"
           data-testid="browser-search-diagnostics"
-          className="space-y-1.5 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          className="space-y-1.5 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-text"
         >
           {highlightedSegments.length > 0 ? (
             <div
@@ -145,7 +145,7 @@ export function BrowserSearchBar({
                 seg.isError ? (
                   <mark
                     key={seg.key}
-                    className="rounded bg-destructive/20 px-0.5 text-destructive underline decoration-destructive decoration-wavy"
+                    className="rounded bg-destructive/20 px-0.5 text-destructive-text underline decoration-destructive decoration-wavy"
                   >
                     {seg.text}
                   </mark>
@@ -187,7 +187,7 @@ export function BrowserSearchBar({
               className={cn(
                 "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
                 chip.negated
-                  ? "border-destructive/30 bg-destructive/10 text-destructive"
+                  ? "border-destructive/30 bg-destructive/10 text-destructive-text"
                   : "border-primary/25 bg-primary/10 text-primary",
               )}
             >

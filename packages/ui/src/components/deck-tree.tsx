@@ -179,6 +179,9 @@ export function DeckTree({
     },
   });
 
+  // A flat tree needs no expand/collapse column; on phones that width goes to Deck names.
+  const hasNestedDecks = decks.some((deck) => deck.hasChildren);
+
   const visibleDecks = useMemo(() => {
     const trimmedFilter = searchQuery.trim().toLowerCase();
     const result: DeckTreeItem[] = [];
@@ -577,7 +580,7 @@ export function DeckTree({
       {errorMessage ? (
         <div
           role="alert"
-          className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+          className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive-text"
         >
           {errorMessage}
         </div>
@@ -635,12 +638,12 @@ export function DeckTree({
       </div>
 
       <div className="rounded-xl border border-border bg-card text-card-foreground shadow-xs">
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-border px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 border-b border-border px-3 py-2.5 text-[11px] font-semibold uppercase text-muted-foreground sm:gap-3 sm:px-4 sm:text-xs sm:tracking-wide">
           <span>Deck</span>
-          <div className="grid grid-cols-3 gap-2 text-right sm:gap-4" aria-hidden="true">
-            <span className="w-11">New</span>
-            <span className="w-11">Learn</span>
-            <span className="w-11">Due</span>
+          <div className="grid grid-cols-3 gap-1 text-right sm:gap-4" aria-hidden="true">
+            <span className="w-9 sm:w-11">New</span>
+            <span className="w-9 sm:w-11">Learn</span>
+            <span className="w-9 sm:w-11">Due</span>
           </div>
           <span className="w-11 text-right">
             <span className="sr-only">Actions</span>
@@ -664,7 +667,7 @@ export function DeckTree({
                 data-focused={isFocused ? "true" : "false"}
                 data-selected={isSelected ? "true" : "false"}
                 className={cn(
-                  "relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-4 py-1.5 transition-colors hover:bg-accent/40",
+                  "relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 px-3 py-1.5 transition-colors sm:gap-3 sm:px-4 hover:bg-accent/40",
                   isSelected && "bg-primary/10",
                   isFocused && "ring-2 ring-inset ring-ring/70",
                 )}
@@ -687,16 +690,19 @@ export function DeckTree({
                         <ChevronDownIcon className="h-4 w-4" />
                       )}
                     </button>
-                  ) : (
+                  ) : hasNestedDecks ? (
                     <span className="inline-block h-11 w-11 shrink-0" aria-hidden="true" />
-                  )}
+                  ) : null}
 
+                  {/* The accessible name comes from the visible content (Deck name, Default badge,
+                      Exam Deadline countdown) plus a screen-reader-only verb, so it always contains
+                      the visible label (WCAG 2.5.3 Label in Name). */}
                   <button
                     type="button"
-                    aria-label={`Study ${deck.name}`}
                     onClick={() => onSelectDeck?.(deck.id)}
                     className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left font-medium text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
+                    <span className="sr-only">Study </span>
                     <span className="truncate">{deck.name}</span>
                     {deck.isDefault ? (
                       <span className="hidden rounded bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-secondary-foreground sm:inline">
@@ -729,7 +735,7 @@ export function DeckTree({
                   {renderDeckStatus?.(deck)}
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 text-right font-mono text-sm tabular-nums sm:gap-4">
+                <div className="grid grid-cols-3 gap-1 text-right font-mono text-sm tabular-nums sm:gap-4">
                   <span className="sr-only">
                     {deck.name} counts: {deck.counts.newCount} new, {deck.counts.learnCount} learn,{" "}
                     {deck.counts.dueCount} due
@@ -738,7 +744,7 @@ export function DeckTree({
                     data-testid="deck-count-new"
                     title="New cards"
                     className={cn(
-                      "w-11 font-semibold",
+                      "w-9 font-semibold sm:w-11",
                       deck.counts.newCount > 0 ? "text-primary" : "text-muted-foreground/60",
                     )}
                   >
@@ -748,8 +754,10 @@ export function DeckTree({
                     data-testid="deck-count-learn"
                     title="Learning cards"
                     className={cn(
-                      "w-11 font-semibold",
-                      deck.counts.learnCount > 0 ? "text-destructive" : "text-muted-foreground/60",
+                      "w-9 font-semibold sm:w-11",
+                      deck.counts.learnCount > 0
+                        ? "text-destructive-text"
+                        : "text-muted-foreground/60",
                     )}
                   >
                     {deck.counts.learnCount}
@@ -758,7 +766,7 @@ export function DeckTree({
                     data-testid="deck-count-due"
                     title="Due review cards"
                     className={cn(
-                      "w-11 font-semibold",
+                      "w-9 font-semibold sm:w-11",
                       deck.counts.dueCount > 0
                         ? "text-emerald-600 dark:text-emerald-400"
                         : "text-muted-foreground/60",
@@ -896,7 +904,7 @@ export function DeckTree({
                             type="button"
                             role="menuitem"
                             onClick={() => openTrashDialog(deck)}
-                            className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm text-destructive-text hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <TrashIcon className="h-3.5 w-3.5" />
                             <span>Delete to Trash</span>
@@ -1080,7 +1088,7 @@ export function DeckTree({
               {modalError ? (
                 <div
                   role="alert"
-                  className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                  className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
                 >
                   {modalError}
                 </div>

@@ -205,7 +205,7 @@ export function CleanupSettingsCard({
           <div
             role="alert"
             data-testid="cleanup-settings-error"
-            className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive"
+            className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive-text"
           >
             {displayedError}
           </div>

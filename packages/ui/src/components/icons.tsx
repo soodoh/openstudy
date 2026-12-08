@@ -315,6 +315,26 @@ export function EditIcon(props: IconProps) {
   );
 }
 
+export function SuperscriptIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="m3 8 9 11" />
+      <path d="m12 8-9 11" />
+      <path d="M15.5 3H20v3.5h-4.5V10H20" />
+    </BaseIcon>
+  );
+}
+
+export function SubscriptIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="m3 5 9 11" />
+      <path d="m12 5-9 11" />
+      <path d="M15.5 14H20v3.5h-4.5V21H20" />
+    </BaseIcon>
+  );
+}
+
 export function CodeIcon(props: IconProps) {
   return (
     <BaseIcon {...props}>
