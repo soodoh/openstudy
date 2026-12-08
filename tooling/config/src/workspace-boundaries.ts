@@ -679,17 +679,12 @@ async function checkTextDestructiveContrast(
 /**
  * Device behaviour of each Pending Change version is one `PendingKind` entry in
  * `apps/web/src/offline/pending-kinds.ts` (with its module under `pending-kinds/`). Elsewhere in
- * `src/offline`, code calls the ledger operations instead of dispatching over every version.
+ * `src/offline`, code calls the ledger operations instead of dispatching over every version;
+ * dependency inference reads each kind's declared footprint (`pending-dependencies.ts`).
  * Narrowing to one version (`edit.version === OFFLINE_RATING_VERSION`) stays allowed.
  */
 const PENDING_KIND_DISPATCH =
   /\bswitch\s*\([^)]*\.version\s*\)|\bcase\s+OFFLINE_[A-Z_]+_VERSION\b/g;
-
-/** Offline modules that still dispatch over every version, with the reason. */
-const PENDING_KIND_DISPATCH_ALLOWLIST: Readonly<Record<string, string>> = {
-  "src/offline/rating-dependencies.ts": "dependency inference: footprint redesign pending",
-  "src/offline/offline-trash.ts": "dependency inference: footprint redesign pending",
-};
 
 function isPendingKindModule(match: string): boolean {
   return (
@@ -710,7 +705,7 @@ async function checkPendingKindDispatch(
   const glob = new Bun.Glob("src/offline/**/*.{ts,tsx}");
   for await (const match of glob.scan({ cwd: pkgDir })) {
     const path = match.replaceAll("\\", "/");
-    if (isPendingKindModule(path) || Object.hasOwn(PENDING_KIND_DISPATCH_ALLOWLIST, path)) continue;
+    if (isPendingKindModule(path)) continue;
     const fullPath = join(pkgDir, match);
     const lines = (await Bun.file(fullPath).text()).split(/\r?\n/);
     for (const [index, line] of lines.entries()) {

@@ -600,7 +600,6 @@ describe("checkWorkspaceBoundaries", () => {
       "apps/web/src/offline/pending-kinds.ts": `switch (edit.version) {\n  case OFFLINE_RATING_VERSION:\n}\n`,
       "apps/web/src/offline/pending-kinds/note.ts": `switch (edit.version) {}\n`,
       "apps/web/src/offline/pending-fixtures.ts": `switch (fixture.version) {\n  case OFFLINE_TRASH_VERSION:\n}\n`,
-      "apps/web/src/offline/rating-dependencies.ts": `switch (edit.version) {}\n`,
       "apps/web/src/offline/offline-trash.ts": `switch (edit.version) {}\n`,
       "apps/web/src/offline/sync-ledger.test.ts": `switch (entry.edit.version) {}\n`,
       "apps/web/src/offline/review-undo.ts": `// switch (edit.version) in a comment\nif (edit.version === OFFLINE_RATING_VERSION) {}\n`,
@@ -615,6 +614,12 @@ describe("checkWorkspaceBoundaries", () => {
         packageName: "openstudy",
         file: "apps/web/src/offline/nested/replica.ts",
         reason: expect.stringMatching(/^Line 1: .*PendingKind entry/),
+      },
+      // Dependency inference reads footprints, so no module is exempt.
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/offline/offline-trash.ts",
+        reason: expect.stringMatching(/^Line 1: Dispatches over Pending Change versions/),
       },
       {
         packageName: "openstudy",
