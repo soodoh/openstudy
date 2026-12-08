@@ -170,7 +170,10 @@ export function requiresOfflineBaseRevision(type: unknown): boolean {
   return classifyCommand(type)?.transport === "offline-only";
 }
 
-/** Commands only a device's offline ledger authors. */
+/**
+ * Commands only a device's offline ledger authors. A verified dependency of one of these may
+ * account for an offline change's base; any other receipt after the checkpoint is concurrent.
+ */
 export function isDeviceAuthoredCommand(type: unknown): boolean {
   return classifyCommand(type)?.transport === "offline-only";
 }

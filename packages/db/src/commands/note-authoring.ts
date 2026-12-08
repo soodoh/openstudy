@@ -5,6 +5,7 @@ import {
 } from "@openstudy/card-runtime";
 import {
   type AuthoredCardTransition,
+  isDeviceAuthoredCommand,
   isOfflineAuthorableNoteType,
   type OfflineNoteAuthoring,
 } from "@openstudy/domain";
@@ -205,16 +206,7 @@ export function applyOfflineNoteAuthoring(
       (change) =>
         change.noteIds.includes(id) &&
         !(intent.kind === "convert" && isIndependentTagChange(change, id)) &&
-        !(
-          dependencies.has(change.operationId) &&
-          [
-            "note.offline_author",
-            "note.offline_change",
-            "note.edit_field",
-            "review.offline_rate",
-            "trash.offline_change",
-          ].includes(change.commandType)
-        ),
+        !(dependencies.has(change.operationId) && isDeviceAuthoredCommand(change.commandType)),
     )
   )
     generationConflict();

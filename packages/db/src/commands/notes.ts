@@ -13,6 +13,7 @@ import {
   compileFindReplacePattern,
   computeSortFieldNormalized,
   createInitialSchedulingState,
+  isDeviceAuthoredCommand,
   isOfflineEditableField,
   mergeOfflineNoteTags,
   type NoteType,
@@ -613,14 +614,7 @@ export const noteCommandHandlers: CommandHandlerMap<
     let concurrentConversion = false;
     for (const { operationId, commandType, noteIds, noteEdits } of history.changes) {
       if (!noteIds.includes(id)) continue;
-      const external = !(
-        prerequisites.has(operationId) &&
-        (commandType === "note.offline_change" ||
-          commandType === "note.edit_field" ||
-          commandType === "note.offline_author" ||
-          commandType === "review.offline_rate" ||
-          commandType === "trash.offline_change")
-      );
+      const external = !(prerequisites.has(operationId) && isDeviceAuthoredCommand(commandType));
       if (external) concurrentNoteChange = true;
       // A verified dependency accounts for a value only if it actually changed
       // that field/Tag (or the User explicitly confirmed the current value).
