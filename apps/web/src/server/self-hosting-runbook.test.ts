@@ -68,3 +68,43 @@ describe("operator self-hosting runbook", () => {
     expect([...paths].filter((path) => !existsSync(resolve(docsDir, path)))).toEqual([]);
   });
 });
+
+// The root README quickstart and the landing page point operators at the runbook; their
+// commands must not drift from it.
+describe("public entry points to the runbook", () => {
+  const RUNBOOK_URL = "https://github.com/soodoh/openstudy/blob/main/docs/self-hosting.md";
+
+  function readRepoFile(path: string): string {
+    return readFileSync(resolve(REPO_ROOT, path), "utf8");
+  }
+
+  test("README quickstart commands appear verbatim in the runbook", () => {
+    // Compare trimmed lines: the README nests its code blocks in a numbered list.
+    const runbookLines = new Set(
+      readRunbook()
+        .split("\n")
+        .map((line) => line.trim()),
+    );
+    const quickstartLines = [...readRepoFile("README.md").matchAll(/```sh\n([\s\S]*?)```/g)]
+      .flatMap((match) => (match[1] as string).split("\n"))
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+    expect(quickstartLines.length).toBeGreaterThan(0);
+    expect(quickstartLines.filter((line) => !runbookLines.has(line))).toEqual([]);
+  });
+
+  test("README links the runbook, the license, and the changelog by repository path", () => {
+    const readme = readRepoFile("README.md");
+    for (const path of ["docs/self-hosting.md", "LICENSE", "apps/web/CHANGELOG.md"]) {
+      expect(readme).toContain(`](${path})`);
+    }
+    expect(readRepoFile("LICENSE")).toStartWith("GNU AFFERO GENERAL PUBLIC LICENSE");
+  });
+
+  test("the landing documentation link targets the runbook on GitHub", () => {
+    expect(readRepoFile("apps/landing/src/app.tsx")).toContain(`href="${RUNBOOK_URL}"`);
+    expect(existsSync(resolve(REPO_ROOT, RUNBOOK_URL.split("/blob/main/")[1] as string))).toBe(
+      true,
+    );
+  });
+});
