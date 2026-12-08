@@ -139,14 +139,8 @@ type Run<A extends unknown[], R> = (ctx: CapabilityContext, ...args: A) => R;
 function query<A extends unknown[], R>(run: Run<A, R>) {
   return { async: false as const, notReady: NOT_READY_QUERY, run };
 }
-function _mutation<A extends unknown[], R>(run: Run<A, R>) {
-  return { async: false as const, notReady: NOT_READY_MUTATION, run };
-}
 function queryAsync<A extends unknown[], R>(run: Run<A, Promise<R>>) {
   return { async: true as const, notReady: NOT_READY_QUERY, run };
-}
-function _mutationAsync<A extends unknown[], R>(run: Run<A, Promise<R>>) {
-  return { async: true as const, notReady: NOT_READY_MUTATION, run };
 }
 /** A synchronous capability whose result has no `503` shape. */
 function custom<A extends unknown[], R, N extends Awaited<R>>(notReady: N, run: Run<A, R>) {
