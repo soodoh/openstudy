@@ -15,8 +15,8 @@ import { readSyncEpoch } from "../replica-epoch";
 import { requireVerifiedDependencies } from "../replica-history";
 import { commandReceipts } from "../schema";
 import { loadCardStudyDetail, loadCollectionStudySnapshot } from "../study-queries";
+import { recordReview } from "./rating";
 import { CommandExecutionError, type CommandHandlerMap } from "./shared";
-import { studyCommandHandlers } from "./study";
 
 const clockToleranceMs = 5 * 60_000;
 
@@ -134,7 +134,7 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
         "Sibling Cards changed on the Instance; the rating's burial effects cannot be applied.",
       );
     }
-    const ids = studyCommandHandlers["review.record"](
+    const ids = recordReview(
       ctx,
       scheduledReviewRecord(scheduled, {
         id: payload.id,

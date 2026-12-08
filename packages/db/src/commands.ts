@@ -19,6 +19,7 @@ import { offlineRatingHandlers } from "./commands/offline-rating";
 import { offlineStudySettingsHandlers } from "./commands/offline-study-settings";
 import { offlineTrashHandlers } from "./commands/offline-trash";
 import { offlineUndoHandlers } from "./commands/offline-undo";
+import { ratingCommandHandlers } from "./commands/rating";
 import { checkpointRulesFor, replicaRecorderFor } from "./commands/registry";
 import {
   type CommandExecutionContext,
@@ -53,6 +54,7 @@ const HANDLERS: CommandHandlerMap = {
   ...offlineStudySettingsHandlers,
   ...offlineTrashHandlers,
   ...offlineDeckHandlers,
+  ...ratingCommandHandlers,
   ...studyCommandHandlers,
   ...trashCommandHandlers,
 };
