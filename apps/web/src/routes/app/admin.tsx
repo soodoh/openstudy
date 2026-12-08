@@ -29,7 +29,8 @@ export const Route = createFileRoute("/app/admin")({
 
 interface CreatedInvitationBanner {
   readonly email: string;
-  readonly invitePath: string;
+  /** Built by the Instance from its configured origin, not from this page's location. */
+  readonly inviteUrl: string;
   readonly expiresAt: string;
 }
 
@@ -282,9 +283,8 @@ function AdminDashboard({
     if (!createdInvite || typeof window === "undefined") {
       return;
     }
-    const fullUrl = `${window.location.origin}${createdInvite.invitePath}`;
     try {
-      await navigator.clipboard.writeText(fullUrl);
+      await navigator.clipboard.writeText(createdInvite.inviteUrl);
       setCopiedInvite(true);
     } catch {
       setCopiedInvite(false);
@@ -529,11 +529,7 @@ function AdminDashboard({
                     readOnly
                     aria-label="Generated invitation link"
                     data-testid="generated-invite-url"
-                    value={
-                      typeof window !== "undefined"
-                        ? `${window.location.origin}${createdInvite.invitePath}`
-                        : createdInvite.invitePath
-                    }
+                    value={createdInvite.inviteUrl}
                     className="min-h-11 flex-1 rounded-md border border-input bg-muted px-3 py-2 font-mono text-xs text-foreground"
                   />
                   <Button

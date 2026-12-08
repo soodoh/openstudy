@@ -539,6 +539,12 @@ export function createAuthService(
             enabled: false,
           },
     advanced: {
+      // Trust only the configured origin (#133). Better Auth turns its Origin and callback URL
+      // checks off by itself when NODE_ENV=test or TEST is set, so pin them on; and never derive
+      // the base URL from client-controlled X-Forwarded-Host / X-Forwarded-Proto.
+      disableOriginCheck: false,
+      disableCSRFCheck: false,
+      trustedProxyHeaders: false,
       useSecureCookies: true,
       defaultCookieAttributes: {
         httpOnly: true,
@@ -909,7 +915,7 @@ export function createAuthService(
       if (denied) {
         return denied;
       }
-      return createLocalInvitation(database, adminUserId, input);
+      return createLocalInvitation(database, adminUserId, input, config.origin);
     },
 
     async listInvitations(adminUserId: string): Promise<AdminListInvitationsResult> {
