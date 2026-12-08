@@ -34,7 +34,7 @@ Expose narrow handle methods from `apps/web/src/server/runtime-registry.ts`, imp
 
 ## Collection isolation
 
-[`server/collection-isolation/`](../apps/web/src/server/collection-isolation/) seeds two Users and checks every entry point: runtime handle methods, Collection commands, Pending Change versions, `/api/v1` operations, Media Asset capability URLs, and Anki export. Naming the other User's item must answer exactly as a missing item, with IDs redacted, and leave both Collections unchanged. Reusing an Instance-unique ID that another User owns must answer exactly as reusing your own. Each matrix is keyed by the full list of methods, command types, versions, or operations, so typechecking or the coverage test fails until a new one is probed or given a reason. `workspace-boundaries.ts` rejects a route or server function that passes the runtime any User other than `session.user.id`.
+[`server/collection-isolation/`](../apps/web/src/server/collection-isolation/) seeds two Users and checks every entry point: runtime handle methods, Collection commands, Pending Change versions, `/api/v1` operations, Media Asset capability URLs, and Anki export. Naming the other User's item must answer exactly as a missing item, with IDs redacted, and leave both Collections unchanged. Reusing an Instance-unique ID that another User owns must answer exactly as reusing your own. Each matrix is keyed by the full list of methods, command types, versions, or operations, so typechecking or the coverage test fails until a new one is probed or given a reason. `workspace-boundaries.ts` rejects a route or server function that passes the runtime any User other than `session.user.id`, or any Media viewer other than `mediaViewerOf(session)`.
 
 ## Shutdown ownership
 

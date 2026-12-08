@@ -629,28 +629,64 @@ async function checkCrossWorkspaceRelativeImports(
 /** Arguments that name the User a route or server function verified from the session. */
 const SESSION_USER_ARGUMENTS = new Set(["gate.session.user.id", "session.user.id"]);
 
-/** Runtime handle methods whose first parameter is the acting User's ID. */
-async function readUserScopedRuntimeMethods(pkgDir: string): Promise<Set<string>> {
+/** Arguments that name the Media viewer of the session a route or server function verified. */
+const SESSION_VIEWER_ARGUMENTS = new Set(["mediaViewerOf(gate.session)", "mediaViewerOf(session)"]);
+
+/**
+ * Runtime handle methods whose first parameter identifies the acting User, mapped to the
+ * arguments that name that User as verified from the session: a User ID (`userId`,
+ * `adminUserId`) or a Media viewer (`viewer: MediaViewer`).
+ */
+async function readUserScopedRuntimeMethods(
+  pkgDir: string,
+): Promise<Map<string, ReadonlySet<string>>> {
   const registry = Bun.file(join(pkgDir, "src/server/runtime-registry.ts"));
-  if (!(await registry.exists())) return new Set();
+  if (!(await registry.exists())) return new Map();
   const source = stripComments(await registry.text());
-  return new Set(
-    [...source.matchAll(/^\s+(\w+)\(\s*(?:userId|adminUserId): string/gm)].flatMap(([, method]) =>
-      method ? [method] : [],
-    ),
-  );
+  const methods = new Map<string, ReadonlySet<string>>();
+  for (const [, method, parameter] of source.matchAll(
+    /^\s+(\w+)\(\s*(userId: string|adminUserId: string|viewer: MediaViewer)\b/gm,
+  )) {
+    if (!method || !parameter) continue;
+    methods.set(
+      method,
+      parameter.startsWith("viewer") ? SESSION_VIEWER_ARGUMENTS : SESSION_USER_ARGUMENTS,
+    );
+  }
+  return methods;
+}
+
+/** The first call argument starting at `start`, up to its top-level `,` or closing `)`. */
+function readFirstArgument(source: string, start: number): string | null {
+  let depth = 0;
+  for (let index = start; index < source.length; index++) {
+    const char = source[index];
+    if (char === "(" || char === "{" || char === "[") depth++;
+    else if (char === ")" || char === "}" || char === "]") {
+      if (depth === 0) return char === ")" ? source.slice(start, index).trim() : null;
+      depth--;
+    } else if (char === "," && depth === 0) return source.slice(start, index).trim();
+  }
+  return null;
 }
 
 /**
  * Collection isolation: a route or server function passes the runtime only the User it
  * verified from the session, never an ID read from the request.
  */
-function findForeignUserRuntimeCalls(source: string, methods: ReadonlySet<string>): string[] {
+function findForeignUserRuntimeCalls(
+  source: string,
+  methods: ReadonlyMap<string, ReadonlySet<string>>,
+): string[] {
   const calls: string[] = [];
-  for (const match of stripComments(source).matchAll(/\.(\w+)\(\s*([^,()]+?)\s*[,)]/g)) {
-    const [, method, argument] = match;
-    if (!method || !argument || !methods.has(method)) continue;
-    if (!SESSION_USER_ARGUMENTS.has(argument)) calls.push(`${method}(${argument}`);
+  const code = stripComments(source);
+  for (const match of code.matchAll(/\.(\w+)\(/g)) {
+    const [whole, method] = match;
+    const allowed = method ? methods.get(method) : undefined;
+    if (!allowed) continue;
+    const argument = readFirstArgument(code, match.index + whole.length);
+    if (argument === null || argument === "") continue;
+    if (!allowed.has(argument.replace(/\s+/g, ""))) calls.push(`${method}(${argument}`);
   }
   return calls;
 }
