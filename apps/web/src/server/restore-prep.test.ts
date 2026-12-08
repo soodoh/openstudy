@@ -279,6 +279,40 @@ describe("restore-prep", () => {
     }
   });
 
+  test("a running Instance stops admitting traffic and sign-in once restore-prep holds its volume", async () => {
+    const logged = spyOn(console, "error").mockImplementation(() => undefined);
+    const { env, dataDir, runtime, adminId } = await startWithAdmin();
+    try {
+      expect(runtime.getCollectionOverview(adminId).ok).toBe(true);
+      expect((await restorePrep(dataDir)).exitCode).toBe(0);
+
+      const signInAttempt = await runtime.handleAuthRequest(
+        new Request(`${origin}/api/auth/sign-in/email`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin },
+          body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
+        }),
+      );
+      expect(signInAttempt.status).toBe(503);
+      expect(runtime.getCollectionOverview(adminId)).toMatchObject({ ok: false, status: 503 });
+      expect((await listDecks(runtime, "any-token")).status).toBe(503);
+      expect(runtime.checkReadiness().ready).toBe(false);
+
+      // Lifting the hold admits traffic again only after a restart.
+      expect((await restorePrep(dataDir, "--complete")).exitCode).toBe(0);
+      expect(runtime.getCollectionOverview(adminId)).toMatchObject({ ok: false, status: 503 });
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(String(logged.mock.calls[0]?.[0])).toMatch(/restore hold.*restore-prep --complete/s);
+
+      runtime.bootstrap(env);
+      expect(runtime.getCollectionOverview(adminId).ok).toBe(true);
+      await signIn(runtime, ADMIN_EMAIL, ADMIN_PASSWORD);
+    } finally {
+      logged.mockRestore();
+      runtime.close();
+    }
+  });
+
   test("the admin CLI reconciles access during the hold, and the reconciled access works after --complete", async () => {
     const env = createValidLocalEnv(tempDirs.create());
     const dataDir = env.OPENSTUDY_DATA_DIR ?? "";

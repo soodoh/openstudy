@@ -267,7 +267,7 @@ The admin CLI runs inside the container image and works directly on the data vol
 docker compose run --rm --no-deps openstudy bun run admin --help
 ```
 
-While the Instance is running, use `docker compose exec openstudy bun run admin <command>`. While it is stopped or in a restore hold, use `docker compose run --rm --no-deps openstudy bun run admin <command>`, which starts a one-off container on the same volume without the proxy or any published port.
+While the Instance is running, use `docker compose exec openstudy bun run admin <command>`. While it is stopped or in a restore hold, use `docker compose run --rm --no-deps openstudy bun run admin <command>`, which starts a one-off container on the same volume without the proxy or any published port. Run `restore-prep` only that way, on a stopped Instance before `docker compose up`, never with `exec`.
 
 Commands that set a password prompt for it on a terminal. To pipe it instead, add `-T` and `--password-stdin`:
 
@@ -286,7 +286,7 @@ printf '%s\n' "$NEW_PASSWORD" | docker compose exec -T openstudy bun run admin r
 | `bun run admin reset-local-password --user-id <exact-user-id>`             | Sets a local password and ends that User's browser sessions.                                              |
 | `bun run admin disable-user --user-id <exact-user-id>`                     | Disables a User, ends their sessions, and revokes their PATs. Refuses the last active Instance Admin.     |
 | `bun run admin enable-user --user-id <exact-user-id>`                      | Enables a User. Their revoked sessions and PATs stay revoked.                                             |
-| `bun run admin restore-prep`                                               | Prepares a restored volume; see [Restore](#restore).                                                      |
+| `bun run admin restore-prep`                                               | Prepares a restored volume before it serves traffic; see [Restore](#restore).                             |
 
 ## Cold backup
 
@@ -346,6 +346,8 @@ docker compose run --rm --no-deps -T --entrypoint tar caddy -xf - -C /data < cad
 ```
 
 ### 3. Run restore prep
+
+Run restore prep with the Instance stopped, in a one-off container, before `docker compose up`. If it reaches a volume that a running Instance is serving, that Instance stops admitting traffic and refuses sign-in until it is restarted after the hold is lifted.
 
 In local mode, decide now whose passwords to distrust. A User whose password changed after the snapshot would otherwise sign in with the old one. If you cannot tell, require resets for everyone:
 
