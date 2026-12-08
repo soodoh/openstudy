@@ -42,7 +42,10 @@ function isCallerActiveAdmin(connection: OpenStudyDatabase, adminUserId: string)
   return row !== null && row.role === "admin" && row.disabled_at === null;
 }
 
-function isLastActiveAdmin(connection: OpenStudyDatabase, target: AdminUserRow): boolean {
+function isLastActiveAdmin(
+  connection: OpenStudyDatabase,
+  target: Pick<AdminUserRow, "role" | "disabled_at">,
+): boolean {
   if (target.role !== "admin" || target.disabled_at !== null) {
     return false;
   }
@@ -167,37 +170,51 @@ export function setInstanceUserDisabled(
   disabled: boolean,
   authMode: RuntimeAuthMode,
 ): AdminMutateUserResult {
-  return runAdminUserMutation(connection, adminUserId, targetUserId, authMode, (target) => {
-    const now = Date.now();
-    if (disabled) {
-      if (isLastActiveAdmin(connection, target)) {
-        return {
-          ok: false,
-          status: 409,
-          error: "Cannot disable the last active Instance Admin.",
-        };
-      }
+  return runAdminUserMutation(connection, adminUserId, targetUserId, authMode, (target) =>
+    applyUserDisabled(connection, target, disabled),
+  );
+}
 
-      // Disable the User and immediately revoke all active browser sessions while
-      // retaining the User row, Collection, and identity binding (`account` rows).
-      if (target.disabled_at === null) {
-        connection.sqlite
-          .query("UPDATE user SET disabled_at = ?, updated_at = ? WHERE id = ?")
-          .run(now, now, target.id);
-      }
-      connection.sqlite.query("DELETE FROM session WHERE user_id = ?").run(target.id);
-      // Revoke PATs permanently; re-enabling the User must not bring them back.
-      connection.sqlite
-        .query(
-          "UPDATE personal_access_token SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
-        )
-        .run(now, target.id);
-    } else if (target.disabled_at !== null) {
-      // Re-enabling clears disabled_at without restoring revoked sessions or PATs.
-      connection.sqlite
-        .query("UPDATE user SET disabled_at = NULL, updated_at = ? WHERE id = ?")
-        .run(now, target.id);
+type UserDisabledTarget = Pick<AdminUserRow, "id" | "role" | "disabled_at">;
+
+/**
+ * Disables or re-enables a User inside the caller's transaction; the one path for the web UI and
+ * the host-only admin CLI. Returns a rejection, or null once applied.
+ */
+function applyUserDisabled(
+  connection: OpenStudyDatabase,
+  target: UserDisabledTarget,
+  disabled: boolean,
+): { readonly ok: false; readonly status: number; readonly error: string } | null {
+  const now = Date.now();
+  if (disabled) {
+    if (isLastActiveAdmin(connection, target)) {
+      return {
+        ok: false,
+        status: 409,
+        error: "Cannot disable the last active Instance Admin.",
+      };
     }
-    return null;
-  });
+
+    // Disable the User and immediately revoke all active browser sessions while
+    // retaining the User row, Collection, and identity binding (`account` rows).
+    if (target.disabled_at === null) {
+      connection.sqlite
+        .query("UPDATE user SET disabled_at = ?, updated_at = ? WHERE id = ?")
+        .run(now, now, target.id);
+    }
+    connection.sqlite.query("DELETE FROM session WHERE user_id = ?").run(target.id);
+    // Revoke PATs permanently; re-enabling the User must not bring them back.
+    connection.sqlite
+      .query(
+        "UPDATE personal_access_token SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+      )
+      .run(now, target.id);
+  } else if (target.disabled_at !== null) {
+    // Re-enabling clears disabled_at without restoring revoked sessions or PATs.
+    connection.sqlite
+      .query("UPDATE user SET disabled_at = NULL, updated_at = ? WHERE id = ?")
+      .run(now, target.id);
+  }
+  return null;
 }
