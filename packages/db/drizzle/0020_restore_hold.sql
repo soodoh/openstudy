@@ -1,0 +1,1 @@
+ALTER TABLE `instance_metadata` ADD `restore_hold_since` integer;

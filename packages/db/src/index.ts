@@ -158,6 +158,7 @@ export {
   type PreviewDeckPresetRescheduleInput,
   previewDeckPresetReschedule,
 } from "./preset-queries";
+export { rotateInstanceSyncHistory } from "./replica-epoch";
 export {
   account,
   accountRelations,
