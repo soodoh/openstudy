@@ -205,7 +205,7 @@ function printUsage(stdout: (line: string) => void): void {
       "  recover-admin        --user-id <exact-user-id> [--reset-password] [--password-stdin | --password-file <path>]",
       "  reset-local-password --user-id <exact-user-id> [--password-stdin | --password-file <path>]",
       "  list-users",
-      "  restore-prep         Run on a restored volume before reopening traffic: starts a new sync history and ends all browser sessions",
+      "  restore-prep         Run on a restored volume before reopening traffic: starts a new sync history and invalidates restored sessions, PATs, invitations, and reset links",
     ].join("\n"),
   );
 }
