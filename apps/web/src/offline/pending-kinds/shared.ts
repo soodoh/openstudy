@@ -1,5 +1,18 @@
+import type { CollectionCursor, PendingChangeCheckpoint } from "@openstudy/domain";
+import { createOperationId } from "../../lib/operation-id";
 import type { PendingChangeProblem } from "../sync-ledger";
 import type { UploadOutcome } from "./types";
+
+/**
+ * The envelope of a new Pending Change saved against the displayed checkpoint. Null when the
+ * replica predates sync epochs or the browser can't create an operation ID.
+ */
+export function pendingCheckpoint(
+  { collectionId, revision: baseRevision, syncEpoch }: CollectionCursor,
+  operationId: string | undefined = createOperationId(),
+): PendingChangeCheckpoint | null {
+  return operationId && syncEpoch ? { operationId, collectionId, baseRevision, syncEpoch } : null;
+}
 
 export const always = () => true;
 export const never = () => false;

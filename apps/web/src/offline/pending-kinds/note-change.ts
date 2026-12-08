@@ -1,7 +1,31 @@
-import type { OFFLINE_NOTE_CHANGE_VERSION } from "@openstudy/domain";
-import { projectNoteEntry, recheckNote } from "./note";
-import { conflict, sendDependencies, unverifiedChange } from "./shared";
+import {
+  type CollectionCursor,
+  isValidOfflineNoteChangePayload,
+  OFFLINE_NOTE_CHANGE_VERSION,
+  type OfflineNoteChange,
+  type PendingNoteChange,
+} from "@openstudy/domain";
+import { editableNoteField, projectNoteEntry, recheckNote } from "./note";
+import { conflict, pendingCheckpoint, sendDependencies, unverifiedChange } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
+
+/** A new Note change saved against `cursor`; null when it cannot be saved. */
+export function buildNoteChange(
+  cursor: CollectionCursor,
+  id: string,
+  change: OfflineNoteChange,
+  resolution: boolean,
+  operationId?: string,
+): PendingNoteChange | null {
+  const checkpoint = pendingCheckpoint(cursor, operationId);
+  const payload = { id, change, resolution, dependsOn: [] };
+  if (!checkpoint || !isValidOfflineNoteChangePayload(payload)) return null;
+  return {
+    version: OFFLINE_NOTE_CHANGE_VERSION,
+    ...checkpoint,
+    command: { type: "note.offline_change", payload },
+  };
+}
 
 /** V2: a Note field, Tag, or move-to-Trash change. */
 export const noteChange: PendingKind<PendingEdit<typeof OFFLINE_NOTE_CHANGE_VERSION>> = {
@@ -30,6 +54,29 @@ export const noteChange: PendingKind<PendingEdit<typeof OFFLINE_NOTE_CHANGE_VERS
   },
   unverifiedMessage: unverifiedChange,
   route: "change",
+  rewrite(snapshot, entry, choice, operationId) {
+    const original = entry.original ?? entry.edit;
+    const { id, change } = original.command.payload;
+    const note = snapshot.notes.find((row) => row.id === id && row.trashedAt === null);
+    if (!note) return null;
+    let next = change;
+    if (change.kind === "field") {
+      const before = editableNoteField(snapshot, note, change.fieldName);
+      if (before === undefined) return null;
+      next = { ...change, before, value: choice.kind === "merge" ? choice.value : change.value };
+    } else if (choice.kind === "merge") return null;
+    const edit = buildNoteChange(snapshot.cursor, id, next, true, operationId);
+    if (!edit) return null;
+    return {
+      ...entry,
+      original,
+      edit,
+      problem: undefined,
+      // Only a resolution that keeps the attempted value releases dependent work.
+      releasesDependents:
+        choice.kind === "apply" || (change.kind === "field" && choice.value === change.value),
+    };
+  },
   rejection: (edit, { code, currentRevision }) =>
     code === "INVARIANT_VIOLATION" &&
     currentRevision !== undefined &&

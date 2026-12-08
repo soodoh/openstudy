@@ -1,7 +1,33 @@
-import type { OFFLINE_STUDY_SETTINGS_VERSION } from "@openstudy/domain";
-import { projectStudySettingsChange, studySettingsLabel } from "../study-settings";
-import { always, conflict, sendDependencies } from "./shared";
+import {
+  type CollectionCursor,
+  isSupportedPendingChange,
+  OFFLINE_STUDY_SETTINGS_VERSION,
+  type OfflineStudySettingsChange,
+  type PendingStudySettingsChange,
+} from "@openstudy/domain";
+import {
+  projectStudySettingsChange,
+  rebaseStudySettingsChange,
+  studySettingsLabel,
+} from "../study-settings";
+import { always, conflict, pendingCheckpoint, sendDependencies } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
+
+/** A new settings change saved against `cursor`; null when it cannot be saved. */
+export function buildStudySettingsChange(
+  cursor: CollectionCursor,
+  change: OfflineStudySettingsChange,
+  operationId?: string,
+): PendingStudySettingsChange | null {
+  const checkpoint = pendingCheckpoint(cursor, operationId);
+  if (!checkpoint) return null;
+  const edit = {
+    version: OFFLINE_STUDY_SETTINGS_VERSION,
+    ...checkpoint,
+    command: { type: "study_settings.offline_change", payload: { change, dependsOn: [] } },
+  } as const;
+  return isSupportedPendingChange(edit) ? edit : null;
+}
 
 /** V8: Collection preferences, a Deck Preset, or a Deck's study settings. */
 export const settings: PendingKind<PendingEdit<typeof OFFLINE_STUDY_SETTINGS_VERSION>> = {
@@ -16,6 +42,15 @@ export const settings: PendingKind<PendingEdit<typeof OFFLINE_STUDY_SETTINGS_VER
   unverifiedMessage:
     "The Instance cannot verify whether this settings change ran or can be safely replayed. It remains on this device.",
   route: "change",
+  rewrite(snapshot, entry, choice, operationId) {
+    // Reapply the attempted fields over the Instance values shown in Sync Hub.
+    const change = rebaseStudySettingsChange(snapshot, entry.edit.command.payload.change);
+    const edit =
+      choice.kind === "apply" &&
+      change &&
+      buildStudySettingsChange(snapshot.cursor, change, operationId);
+    return edit ? { ...entry, edit, problem: undefined } : null;
+  },
   rejection: (_edit, { code, error, currentRevision }) =>
     code === "OFFLINE_SETTINGS_CONFLICT" && currentRevision !== undefined
       ? conflict(

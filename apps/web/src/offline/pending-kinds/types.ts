@@ -27,6 +27,11 @@ export type PendingEdit<V extends PendingVersion = PendingVersion> = Extract<
 export type PendingEntry<E extends SupportedPendingChange = SupportedPendingChange> =
   OfflinePendingChange & { readonly edit: E };
 
+/** A Sync Hub choice that writes a new operation. */
+export type WriteChoice =
+  | { readonly kind: "apply" }
+  | { readonly kind: "merge"; readonly value: string };
+
 /** Why a change cannot replay after a reseed. */
 export interface ReseedProblem {
   readonly kind: "conflict" | "held";
@@ -104,6 +109,17 @@ export interface PendingKind<E extends SupportedPendingChange> {
    * to the shared replay rules.
    */
   recheck?(snapshot: CollectionSnapshot, edit: E): ReseedProblem | undefined;
+  /**
+   * "Apply mine" (or a merged edit) rewritten against the current Instance value as a new
+   * operation, keeping the entry's dependency key. Null when it cannot be written. The shared
+   * write guard (a current conflict on a writable replica) is checked first.
+   */
+  rewrite?(
+    snapshot: CollectionSnapshot,
+    entry: PendingEntry<E>,
+    choice: WriteChoice,
+    operationId?: string,
+  ): OfflinePendingChange | null;
   /** Extra fields of the verified ledger entry. */
   verifiedRecord?(entry: PendingEntry<E>): Pick<OfflineVerifiedChange, "review" | "mediaUpload">;
   /** The upload route: a JSON Pending Change, or a Media Asset's bytes with its change. */

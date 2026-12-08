@@ -1,5 +1,4 @@
 import {
-  type CollectionCursor,
   OFFLINE_DECK_CHANGE_VERSION,
   OFFLINE_MEDIA_UPLOAD_VERSION,
   OFFLINE_NOTE_AUTHOR_VERSION,
@@ -9,11 +8,9 @@ import {
   OFFLINE_REVIEW_UNDO_VERSION,
   OFFLINE_STUDY_SETTINGS_VERSION,
   OFFLINE_TRASH_VERSION,
-  type PendingChangeCheckpoint,
   type PendingVersion,
   type SupportedPendingChange,
 } from "@openstudy/domain";
-import { createOperationId } from "../lib/operation-id";
 import { deckChange } from "./pending-kinds/deck-change";
 import { mediaUpload } from "./pending-kinds/media-upload";
 import { noteAuthor } from "./pending-kinds/note-author";
@@ -25,6 +22,7 @@ import { trash } from "./pending-kinds/trash";
 import type { PendingEdit, PendingKind } from "./pending-kinds/types";
 import { undo } from "./pending-kinds/undo";
 
+export { pendingCheckpoint } from "./pending-kinds/shared";
 export type { PendingEdit, PendingEntry, PendingKind } from "./pending-kinds/types";
 
 /**
@@ -47,15 +45,4 @@ const PENDING_KINDS = {
 /** The entry of a supported change's own version. Callers check `isSupportedPendingChange` first. */
 export function pendingKind<E extends SupportedPendingChange>(edit: E): PendingKind<E> {
   return PENDING_KINDS[edit.version] as unknown as PendingKind<E>;
-}
-
-/**
- * The envelope of a new Pending Change saved against the displayed checkpoint. Null when the
- * replica predates sync epochs or the browser can't create an operation ID.
- */
-export function pendingCheckpoint(
-  { collectionId, revision: baseRevision, syncEpoch }: CollectionCursor,
-  operationId: string | undefined = createOperationId(),
-): PendingChangeCheckpoint | null {
-  return operationId && syncEpoch ? { operationId, collectionId, baseRevision, syncEpoch } : null;
 }

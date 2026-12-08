@@ -19,13 +19,11 @@ import {
 } from "@openstudy/domain";
 import { type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { DeckChangeAttempt, DeckInstanceValue, deckPathLookup } from "./deck-change-status";
-import { resolvedDeckChange } from "./deck-hierarchy";
 import { offlineDecksPath } from "./navigation";
-import { pendingKind } from "./pending-kinds";
-import { editableNoteField } from "./pending-kinds/note";
 import { trashTargetLabel } from "./pending-kinds/trash";
 import { projectPendingSnapshot } from "./pending-overlay";
-import { type OfflineReplicaView, type OfflineResolution, resolveOfflineChange } from "./replica";
+import { type OfflineResolution, resolutionOptions } from "./pending-resolution";
+import { type OfflineReplicaView, resolveOfflineChange } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 import { describeStudySettingsChange, instanceStudySettings } from "./study-settings";
 import {
@@ -349,70 +347,22 @@ function InstanceNoteValue({
   }
 }
 
-/** Whether "Apply mine" can rewrite this rejected change against the current Instance value. */
-function canApplyMine(
-  snapshot: CollectionSnapshot,
-  edit: SupportedPendingChange,
-  note: Note | undefined,
-  fieldName: string | undefined,
-): boolean {
-  switch (edit.version) {
-    case OFFLINE_DECK_CHANGE_VERSION: {
-      const { id, change } = edit.command.payload;
-      return resolvedDeckChange(snapshot, id, change) !== null;
-    }
-    case OFFLINE_STUDY_SETTINGS_VERSION:
-      return true;
-    case OFFLINE_NOTE_CHANGE_VERSION:
-      return Boolean(
-        note &&
-          note.trashedAt === null &&
-          (fieldName === undefined || editableNoteField(snapshot, note, fieldName) !== undefined),
-      );
-    case OFFLINE_NOTE_EDIT_VERSION:
-    case OFFLINE_NOTE_AUTHOR_VERSION:
-    case OFFLINE_RATING_VERSION:
-    case OFFLINE_REVIEW_UNDO_VERSION:
-    case OFFLINE_TRASH_VERSION:
-    case OFFLINE_MEDIA_UPLOAD_VERSION:
-      return false;
-    default: {
-      const exhaustive: never = edit;
-      return exhaustive;
-    }
-  }
-}
-
 function ChangeActions({
   replica,
   entry,
-  note,
   online,
   onResolve,
 }: {
   readonly replica: OfflineReplicaView;
   readonly entry: OfflinePendingChange;
-  readonly note?: Note;
   readonly online: boolean;
   readonly onResolve: (entry: OfflinePendingChange, choice: OfflineResolution) => Promise<void>;
 }) {
-  const field =
-    isSupportedPendingNoteChange(entry.edit) &&
-    entry.edit.version === OFFLINE_NOTE_CHANGE_VERSION &&
-    entry.edit.command.payload.change.kind === "field"
-      ? entry.edit.command.payload.change
-      : null;
-  const [merged, setMerged] = useState(field?.value ?? "");
+  const { snapshot, sync, writesAllowed } = replica;
+  const options = resolutionOptions({ snapshot, ledger: sync, writesAllowed, online }, entry);
+  const [merged, setMerged] = useState(options.mergeDraft ?? "");
   const [busy, setBusy] = useState(false);
   const input = useId();
-  const { edit } = entry;
-  const canWrite =
-    online &&
-    replica.writesAllowed &&
-    !replica.sync.needsReseed &&
-    entry.problem?.kind === "conflict" &&
-    (entry.problem.revision ?? Infinity) <= replica.snapshot.cursor.revision &&
-    canApplyMine(replica.snapshot, edit, note, field?.fieldName);
 
   async function choose(choice: OfflineResolution) {
     setBusy(true);
@@ -426,16 +376,17 @@ function ChangeActions({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-3">
-        <button
-          type="button"
-          className="min-h-11 underline"
-          disabled={busy}
-          onClick={() => void choose({ kind: "keep" })}
-        >
-          {(isSupportedPendingChange(entry.edit) && pendingKind(entry.edit).dismissLabel) ||
-            (entry.problem?.kind === "conflict" ? "Keep Instance" : "Discard this change")}
-        </button>
-        {canWrite ? (
+        {options.dismiss ? (
+          <button
+            type="button"
+            className="min-h-11 underline"
+            disabled={busy}
+            onClick={() => void choose({ kind: "keep" })}
+          >
+            {options.dismiss}
+          </button>
+        ) : null}
+        {options.apply ? (
           <button
             type="button"
             className="min-h-11 underline"
@@ -447,7 +398,7 @@ function ChangeActions({
           </button>
         ) : null}
       </div>
-      {canWrite && field ? (
+      {options.merge ? (
         <form
           data-sync-online-action
           className="space-y-1"
@@ -579,7 +530,6 @@ export function OfflineSyncLedger({
                   <ChangeActions
                     replica={replica}
                     entry={entry}
-                    note={note}
                     online={online}
                     onResolve={resolve}
                   />

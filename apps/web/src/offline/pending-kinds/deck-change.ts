@@ -1,6 +1,12 @@
-import type { OFFLINE_DECK_CHANGE_VERSION, OfflineDeckChange } from "@openstudy/domain";
-import { projectDeckChange } from "../deck-hierarchy";
-import { always, conflict, held, sendDependencies } from "./shared";
+import {
+  type CollectionCursor,
+  isSupportedPendingChange,
+  OFFLINE_DECK_CHANGE_VERSION,
+  type OfflineDeckChange,
+  type PendingDeckChange,
+} from "@openstudy/domain";
+import { projectDeckChange, resolvedDeckChange } from "../deck-hierarchy";
+import { always, conflict, held, pendingCheckpoint, sendDependencies } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
 const labels = {
@@ -8,6 +14,23 @@ const labels = {
   rename: "Rename Deck",
   move: "Move Deck",
 } satisfies Record<OfflineDeckChange["kind"], string>;
+
+/** A new Deck change saved against `cursor`; null when it cannot be saved. */
+export function buildDeckChange(
+  cursor: CollectionCursor,
+  id: string,
+  change: OfflineDeckChange,
+  operationId?: string,
+): PendingDeckChange | null {
+  const checkpoint = pendingCheckpoint(cursor, operationId);
+  if (!checkpoint) return null;
+  const edit: PendingDeckChange = {
+    version: OFFLINE_DECK_CHANGE_VERSION,
+    ...checkpoint,
+    command: { type: "deck.offline_change", payload: { id, change, dependsOn: [] } },
+  };
+  return isSupportedPendingChange(edit) ? edit : null;
+}
 
 /** V7: create, rename, or move a Deck. */
 export const deckChange: PendingKind<PendingEdit<typeof OFFLINE_DECK_CHANGE_VERSION>> = {
@@ -20,6 +43,14 @@ export const deckChange: PendingKind<PendingEdit<typeof OFFLINE_DECK_CHANGE_VERS
   unverifiedMessage:
     "The Instance cannot verify whether this Deck change ran or can be safely replayed. It remains on this device.",
   route: "change",
+  rewrite(snapshot, entry, choice, operationId) {
+    if (choice.kind !== "apply") return null;
+    const { id, change } = entry.edit.command.payload;
+    const resolved = resolvedDeckChange(snapshot, id, change);
+    const edit = resolved && buildDeckChange(snapshot.cursor, id, resolved, operationId);
+    // The proposed result is unchanged, so the overlay and dependents keep using it.
+    return edit ? { ...entry, edit, problem: undefined } : null;
+  },
   rejection(_edit, { code, error, currentRevision }) {
     if (code === "OFFLINE_DECK_CONFLICT" && currentRevision !== undefined)
       return conflict(
