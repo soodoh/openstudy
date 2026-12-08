@@ -14,6 +14,11 @@ export interface ManagedHttpsOpenStudyServer {
    * then starts it again behind the same origin and certificate.
    */
   restart(whileStopped?: () => void | Promise<void>): Promise<void>;
+  /**
+   * Rewrite the body of `GET pathname` responses until cleared with `null`, for example to serve
+   * a redeployed build's Service Worker script.
+   */
+  rewriteResponseText(pathname: string, rewrite: ((body: string) => string) | null): void;
   stop(): Promise<void>;
 }
 
@@ -80,6 +85,7 @@ export async function startHttpsOpenStudyServer(options: {
   const internalBaseUrl = `http://127.0.0.1:${internalPort}`;
 
   let tlsOrigin = "";
+  const responseRewrites = new Map<string, (body: string) => string>();
   const tlsProxy = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -93,6 +99,12 @@ export async function startHttpsOpenStudyServer(options: {
       const forwardHeaders = new Headers(request.headers);
       forwardHeaders.set("x-forwarded-proto", "https");
       forwardHeaders.set("x-forwarded-host", incomingUrl.host);
+      const rewrite = request.method === "GET" ? responseRewrites.get(incomingUrl.pathname) : null;
+      if (rewrite) {
+        // A rewritten body must not be validated against the upstream representation.
+        forwardHeaders.delete("if-none-match");
+        forwardHeaders.delete("if-modified-since");
+      }
 
       const upstream = await fetch(targetUrl, {
         method: request.method,
@@ -108,7 +120,14 @@ export async function startHttpsOpenStudyServer(options: {
 
       const responseHeaders = new Headers();
       for (const [key, value] of upstream.headers.entries()) {
-        if (key.toLowerCase() === "set-cookie") {
+        const name = key.toLowerCase();
+        if (name === "set-cookie") {
+          continue;
+        }
+        if (
+          rewrite &&
+          ["content-length", "content-encoding", "etag", "last-modified"].includes(name)
+        ) {
           continue;
         }
         responseHeaders.append(key, value);
@@ -117,7 +136,7 @@ export async function startHttpsOpenStudyServer(options: {
         responseHeaders.append("set-cookie", cookie);
       }
 
-      return new Response(upstream.body, {
+      return new Response(rewrite ? rewrite(await upstream.text()) : upstream.body, {
         status: upstream.status,
         statusText: upstream.statusText,
         headers: responseHeaders,
@@ -196,6 +215,10 @@ export async function startHttpsOpenStudyServer(options: {
       await stopInstance();
       await whileStopped?.();
       child = await startInstance();
+    },
+    rewriteResponseText(pathname, rewrite) {
+      if (rewrite) responseRewrites.set(pathname, rewrite);
+      else responseRewrites.delete(pathname);
     },
     async stop() {
       await stopInstance();

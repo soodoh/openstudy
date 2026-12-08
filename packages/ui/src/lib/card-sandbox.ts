@@ -1,7 +1,7 @@
-import { CARD_SANDBOX_POLICY, escapeHtmlAttribute } from "@openstudy/card-runtime";
+import { CARD_HOST_CSP, CARD_SANDBOX_POLICY, escapeHtmlAttribute } from "@openstudy/card-runtime";
 import type { ResolvedTheme } from "./theme";
 
-export { CARD_SANDBOX_POLICY };
+export { CARD_HOST_CSP, CARD_SANDBOX_POLICY };
 
 export const OPENSTUDY_CARD_THEME_TOKENS = [
   "--background",
@@ -73,11 +73,15 @@ export const DEFAULT_DARK_CARD_THEME_TOKENS: CardSandboxThemeTokens = Object.fre
 
 export interface BuildCardSandboxCspOptions {
   /**
-   * Optional same-instance origin (e.g. `https://study.example.org`) permitted
-   * for signed capability media URLs in `img-src`, `media-src`, and `font-src`.
+   * Optional same-instance origin (e.g. `https://study.example.org`) whose signed capability
+   * media route (`/api/media/`) is permitted in `img-src`, `media-src`, and `font-src`.
+   * No other path of the Instance is reachable from the Card.
    */
   readonly allowedMediaOrigin?: string | null;
 }
+
+/** Path prefix of the Instance's signed Media Asset capability route (ADR-0010). */
+const CARD_MEDIA_CAPABILITY_PATH = "/api/media/";
 
 function normalizeAllowedOrigin(raw: string | null | undefined): string | null {
   if (!raw) {
@@ -99,7 +103,9 @@ function normalizeAllowedOrigin(raw: string | null | undefined): string | null {
  */
 export function buildCardSandboxCsp(options: BuildCardSandboxCspOptions = {}): string {
   const origin = normalizeAllowedOrigin(options.allowedMediaOrigin);
-  const mediaSources = origin ? `blob: data: ${origin}` : "blob: data:";
+  const mediaSources = origin
+    ? `blob: data: ${origin}${CARD_MEDIA_CAPABILITY_PATH}`
+    : "blob: data:";
 
   return `${[
     "default-src 'none'",
@@ -1600,10 +1606,17 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     var link = target.closest("a[href]");
     if (link) {
       var href = link.getAttribute("href") || "";
+      // Every link is handled here: a srcdoc document resolves "#id" against the host page's
+      // URL, so following it would navigate the Card frame away (and the host CSP blocks that).
+      event.preventDefault();
+      // Only a real click opens a link; a Card script cannot open one by calling click().
+      if (!event.isTrusted) return;
       if (href.startsWith("#")) {
+        var anchorId = decodeURIComponent(href.slice(1));
+        var anchorTarget = anchorId ? document.getElementById(anchorId) : null;
+        if (anchorTarget) anchorTarget.scrollIntoView();
         return;
       }
-      event.preventDefault();
       if (port) {
         port.postMessage({ type: "openLink", href: href });
       }

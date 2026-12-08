@@ -6,6 +6,7 @@ import {
   parseOptionalBaseRevision,
   requireAuthenticatedApiRequest,
 } from "../../../server/route-helpers";
+import { mediaViewerOf } from "../../../server/runtime-registry";
 
 export const Route = createFileRoute("/api/collection/note-types/$noteTypeId")({
   server: {
@@ -58,7 +59,7 @@ export const Route = createFileRoute("/api/collection/note-types/$noteTypeId")({
           return commandErrorResponse(result);
         }
 
-        const noteTypesOverviewRes = gate.runtime.getNoteTypesOverview(gate.session.user.id);
+        const noteTypesOverviewRes = gate.runtime.getNoteTypesOverview(mediaViewerOf(gate.session));
         const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
 
         return jsonNoStore(
@@ -102,7 +103,7 @@ export const Route = createFileRoute("/api/collection/note-types/$noteTypeId")({
           return commandErrorResponse(result);
         }
 
-        const noteTypesOverviewRes = gate.runtime.getNoteTypesOverview(gate.session.user.id);
+        const noteTypesOverviewRes = gate.runtime.getNoteTypesOverview(mediaViewerOf(gate.session));
         const overviewRes = gate.runtime.getCollectionOverview(gate.session.user.id);
         return jsonNoStore(
           {

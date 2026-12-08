@@ -220,6 +220,7 @@ export {
   RichTextFieldEditor,
   type RichTextFieldEditorProps,
 } from "./components/rich-text-field-editor";
+export { ScrollRegion, type ScrollRegionProps } from "./components/scroll-region";
 export {
   SetDueDateDialog,
   type SetDueDateDialogProps,
@@ -299,6 +300,7 @@ export {
   type BuildCardSandboxSrcdocOptions,
   buildCardSandboxCsp,
   buildCardSandboxSrcdoc,
+  CARD_HOST_CSP,
   CARD_SANDBOX_POLICY,
   type CardSandboxFrameMessage,
   type CardSandboxHostMessage,

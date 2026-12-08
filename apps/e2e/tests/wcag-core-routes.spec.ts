@@ -1,32 +1,13 @@
-import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { expectNoA11yViolations } from "./a11y-audit";
+import { newAuditContext, THEMES, VIEWPORTS, type Viewport } from "./a11y-fixtures";
 
 const EMAIL = "a11y-learner@openstudy.test";
 const PASSWORD = "e2e-wcag-core-routes-password-001";
-
-const THEMES = ["light", "dark"] as const;
-const VIEWPORTS = {
-  desktop: { viewport: { width: 1280, height: 900 } },
-  mobile: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
-} as const;
-
-async function newAuditContext(
-  browser: Browser,
-  theme: (typeof THEMES)[number],
-  viewport: keyof typeof VIEWPORTS,
-): Promise<BrowserContext> {
-  // The default theme preference is "system", so colorScheme drives the resolved theme.
-  return browser.newContext({
-    ignoreHTTPSErrors: true,
-    colorScheme: theme,
-    reducedMotion: "reduce",
-    ...VIEWPORTS[viewport],
-  });
-}
 
 async function signIn(page: Page, origin: string): Promise<void> {
   await page.goto(`${origin}/sign-in`);
@@ -109,7 +90,7 @@ test.describe("WCAG 2.1 AA automated audit of core study routes (#137)", () => {
   });
 
   for (const theme of THEMES) {
-    for (const viewport of Object.keys(VIEWPORTS) as Array<keyof typeof VIEWPORTS>) {
+    for (const viewport of Object.keys(VIEWPORTS) as Viewport[]) {
       test(`sign-in, Decks, active study and Note editor pass in ${theme} theme at ${viewport} viewport`, async ({
         browser,
       }) => {

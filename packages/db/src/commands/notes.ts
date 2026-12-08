@@ -38,6 +38,7 @@ import {
   type CommandHandlerMap,
   loadActiveDeckSet,
   nextNewCardPosition,
+  requireUnusedCardIds,
   requireVerifiedDependencies,
   resolveFallbackActiveDeckId,
   resolveSortFieldNormalized,
@@ -196,6 +197,10 @@ const noteCommandHandlers: CommandHandlerMap<
     if (existing) {
       throw new CommandExecutionError("ENTITY_ALREADY_EXISTS", `Note "${id}" already exists.`);
     }
+    requireUnusedCardIds(
+      connection,
+      cardsInput.map((card) => card.id),
+    );
     const noteType = getNoteTypeById(connection, collectionId, noteTypeId);
     if (!noteType) {
       throw new CommandExecutionError(
@@ -493,6 +498,10 @@ const noteCommandHandlers: CommandHandlerMap<
           );
 
           if (toCreateSpecs.length > 0) {
+            requireUnusedCardIds(
+              connection,
+              toCreateSpecs.flatMap((spec) => callerCreateByKey.get(spec.generationKey)?.id ?? []),
+            );
             let nextPosition = nextNewCardPosition(ctx);
             for (const spec of toCreateSpecs) {
               const callerSpec = callerCreateByKey.get(spec.generationKey);

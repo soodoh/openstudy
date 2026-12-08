@@ -5,6 +5,7 @@ import {
   type CollectionBrowserData,
   type CollectionOverviewData,
   getGlobalInstanceRuntime,
+  mediaViewerOf,
   type NoteTypesOverviewData,
   type QueryCollectionBrowserRequest,
   type StudyLastActiveTarget,
@@ -80,7 +81,7 @@ export const getStudySessionFn = createServerFn({ method: "GET" })
         ? { kind: "deck", deckId: data.lastDeckId }
         : readLastActiveStudyTargetFromCookieHeader(headers.get("cookie"), session.user.id);
 
-    const result = await runtime.getStudySession(session.user.id, {
+    const result = await runtime.getStudySession(mediaViewerOf(session), {
       deckId: data.deckId,
       filteredDeckId: data.filteredDeckId,
       lastActiveTarget,
@@ -136,7 +137,7 @@ export const getNoteTypesOverviewFn = createServerFn({ method: "GET" }).handler(
     if (!session) {
       return { status: "unauthenticated" };
     }
-    const result = runtime.getNoteTypesOverview(session.user.id);
+    const result = runtime.getNoteTypesOverview(mediaViewerOf(session));
     if (!result.ok) {
       if (result.status === 403) {
         setResponseStatus(403);

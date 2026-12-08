@@ -994,7 +994,7 @@ export function ImageOcclusionFieldEditor({
       {uploadError ? (
         <div
           role="alert"
-          className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-text"
         >
           {uploadError}
         </div>
@@ -1145,7 +1145,7 @@ export function ImageOcclusionFieldEditor({
                 disabled={disabled || selectedIds.length === 0}
                 data-testid="io-delete-selected-button"
                 onClick={handleDeleteSelected}
-                className="inline-flex min-h-9 items-center gap-1 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1 font-medium text-destructive hover:bg-destructive/20 disabled:opacity-40"
+                className="inline-flex min-h-9 items-center gap-1 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1 font-medium text-destructive-text hover:bg-destructive/20 disabled:opacity-40"
               >
                 <TrashIcon className="h-3.5 w-3.5" />
                 <span>Delete</span>
@@ -1666,7 +1666,7 @@ export function ImageOcclusionFieldEditor({
                           aria-label={`Remove Occlusion Group ${idx + 1}`}
                           data-testid={`io-remove-group-${idx + 1}`}
                           onClick={() => handleDeleteGroup(group.groupId)}
-                          className="ml-0.5 rounded-full px-1 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+                          className="ml-0.5 rounded-full px-1 text-muted-foreground hover:bg-destructive/15 hover:text-destructive-text"
                         >
                           &times;
                         </button>

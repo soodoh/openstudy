@@ -97,7 +97,7 @@ function extractFilesFromTransfer(dataTransfer: DataTransfer | null): File[] {
 }
 
 const TOOLBAR_BTN_CLASS =
-  "inline-flex h-7 min-w-7 items-center justify-center rounded px-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
+  "inline-flex h-7 min-w-7 pointer-coarse:min-w-11 items-center justify-center rounded px-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
 
 export function RichTextFieldEditor({
   id,
@@ -840,7 +840,7 @@ export function RichTextFieldEditor({
             <button
               type="button"
               title={`Wrap in next Cloze deletion c${nextClozeOrdinal} (Cmd/Ctrl+Shift+C)`}
-              aria-label={`Cloze next ordinal (${fieldName})`}
+              aria-label={`Cloze next ordinal (${fieldName}): c${nextClozeOrdinal}`}
               disabled={disabled}
               onClick={() => triggerCloze("next")}
               className={cn(
@@ -853,7 +853,7 @@ export function RichTextFieldEditor({
             <button
               type="button"
               title={`Wrap in same Cloze ordinal c${sameClozeOrdinal} (Cmd/Ctrl+Shift+Alt+C)`}
-              aria-label={`Cloze same ordinal (${fieldName})`}
+              aria-label={`Cloze same ordinal (${fieldName}): c${sameClozeOrdinal}`}
               disabled={disabled}
               onClick={() => triggerCloze("same")}
               className={cn(
@@ -929,7 +929,7 @@ export function RichTextFieldEditor({
             Remove
           </button>
           {linkError ? (
-            <p role="alert" className="w-full text-[11px] text-destructive">
+            <p role="alert" className="w-full text-[11px] text-destructive-text">
               {linkError}
             </p>
           ) : null}
@@ -978,7 +978,7 @@ export function RichTextFieldEditor({
       {uploadError ? (
         <div
           role="alert"
-          className="flex items-center justify-between gap-2 border-t border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
+          className="flex items-center justify-between gap-2 border-t border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive-text"
         >
           <span>{uploadError}</span>
           <button

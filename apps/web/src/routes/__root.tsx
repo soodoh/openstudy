@@ -1,4 +1,4 @@
-import { THEME_INIT_SCRIPT, ThemeProvider } from "@openstudy/ui";
+import { CARD_HOST_CSP, THEME_INIT_SCRIPT, ThemeProvider } from "@openstudy/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
@@ -9,13 +9,20 @@ export const Route = createRootRoute({
   head: () => ({
     meta: [
       { charSet: "utf-8" },
+      { httpEquiv: "Content-Security-Policy", content: CARD_HOST_CSP },
       {
         name: "viewport",
         content: "width=device-width, initial-scale=1, interactive-widget=resizes-content",
       },
+      { name: "theme-color", content: "#1c2430" },
       { title: "OpenStudy" },
     ],
-    links: [{ rel: "stylesheet", href: appCss }],
+    links: [
+      { rel: "stylesheet", href: appCss },
+      { rel: "manifest", href: "/manifest.webmanifest" },
+      { rel: "icon", href: "/icons/icon.svg", type: "image/svg+xml" },
+      { rel: "apple-touch-icon", href: "/icons/apple-touch-icon.png" },
+    ],
   }),
   component: RootComponent,
 });

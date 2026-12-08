@@ -524,7 +524,7 @@ export function CollectionBrowser({
         <div
           role="alert"
           data-testid="browser-error-banner"
-          className="border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-xs text-destructive"
+          className="border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-xs text-destructive-text"
         >
           {error}
         </div>
@@ -540,7 +540,7 @@ export function CollectionBrowser({
           className={cn(
             "flex items-center justify-between gap-3 border-b px-4 py-2 text-xs font-medium",
             toast.tone === "error"
-              ? "border-destructive/40 bg-destructive/10 text-destructive"
+              ? "border-destructive/40 bg-destructive/10 text-destructive-text"
               : "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200",
           )}
         >

@@ -184,7 +184,7 @@ export function AnkiImport({ onStage, onConfirm, onCancel }: AnkiImportProps) {
       </div>
       {!online && <p role="status">Import requires a connection to the Instance.</p>}
       {error && (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-destructive-text">
           {error}
         </p>
       )}
