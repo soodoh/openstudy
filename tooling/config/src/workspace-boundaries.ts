@@ -626,6 +626,35 @@ async function checkCrossWorkspaceRelativeImports(
   }
 }
 
+/** Arguments that name the User a route or server function verified from the session. */
+const SESSION_USER_ARGUMENTS = new Set(["gate.session.user.id", "session.user.id"]);
+
+/** Runtime handle methods whose first parameter is the acting User's ID. */
+async function readUserScopedRuntimeMethods(pkgDir: string): Promise<Set<string>> {
+  const registry = Bun.file(join(pkgDir, "src/server/runtime-registry.ts"));
+  if (!(await registry.exists())) return new Set();
+  const source = stripComments(await registry.text());
+  return new Set(
+    [...source.matchAll(/^\s+(\w+)\(\s*(?:userId|adminUserId): string/gm)].flatMap(([, method]) =>
+      method ? [method] : [],
+    ),
+  );
+}
+
+/**
+ * Collection isolation: a route or server function passes the runtime only the User it
+ * verified from the session, never an ID read from the request.
+ */
+function findForeignUserRuntimeCalls(source: string, methods: ReadonlySet<string>): string[] {
+  const calls: string[] = [];
+  for (const match of stripComments(source).matchAll(/\.(\w+)\(\s*([^,()]+?)\s*[,)]/g)) {
+    const [, method, argument] = match;
+    if (!method || !argument || !methods.has(method)) continue;
+    if (!SESSION_USER_ARGUMENTS.has(argument)) calls.push(`${method}(${argument}`);
+  }
+  return calls;
+}
+
 async function checkWebApp(
   repoRoot: string,
   pkgDir: string,
@@ -633,12 +662,20 @@ async function checkWebApp(
   violations: BoundaryViolation[],
 ): Promise<void> {
   const packageName = pkg.name ?? relative(repoRoot, pkgDir);
+  const userScopedMethods = await readUserScopedRuntimeMethods(pkgDir);
 
   const statusServerFnsByTarget = new Map<string, Set<string>>();
   const serverFnsGlob = new Bun.Glob("src/server/*-fns.ts");
   for await (const match of serverFnsGlob.scan({ cwd: pkgDir })) {
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
+    for (const call of findForeignUserRuntimeCalls(source, userScopedMethods)) {
+      violations.push({
+        packageName,
+        file: relative(repoRoot, fullPath),
+        reason: `Server function calls runtime ${call}...) with a User other than the signed-in session User (Collection isolation)`,
+      });
+    }
     const statusFns = findStatusSettingServerFns(source);
     if (statusFns.size > 0) {
       const withoutExt = match.replace(/\.ts$/, "");
@@ -655,6 +692,13 @@ async function checkWebApp(
     }
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
+    for (const call of findForeignUserRuntimeCalls(source, userScopedMethods)) {
+      violations.push({
+        packageName,
+        file: relative(repoRoot, fullPath),
+        reason: `Web route calls runtime ${call}...) with a User other than the signed-in session User (Collection isolation)`,
+      });
+    }
     const importedStatusFns: string[] = [];
     let importsHttpErrorStatusHelper = false;
 
