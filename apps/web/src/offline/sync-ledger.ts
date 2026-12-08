@@ -24,7 +24,6 @@ import {
   type PendingMediaUpload,
   type PendingNoteChange,
   type PendingNoteEdit,
-  RATING_LABELS,
   type StudyDay,
   type SupportedPendingChange,
   type SupportedPendingNoteChange,
@@ -40,7 +39,8 @@ import {
 import { projectDeckChange } from "./deck-hierarchy";
 import { projectNoteAuthoring } from "./note-authoring";
 import { applyOfflineTrashChange, type OfflineTrashImpact } from "./offline-trash";
-import { pendingVersionTraits } from "./pending-versions";
+import { pendingKind } from "./pending-kinds";
+import { todayReview } from "./pending-kinds/rating";
 import {
   affectsLeechTag,
   captureUndoCard,
@@ -48,7 +48,7 @@ import {
   type ProjectedReviewEffect,
   restoreReviewEffect,
 } from "./review-undo";
-import { projectStudySettingsChange, studySettingsLabel } from "./study-settings";
+import { projectStudySettingsChange } from "./study-settings";
 
 export interface PendingChangeProblem {
   readonly kind: "conflict" | "held";
@@ -133,63 +133,7 @@ export function readSyncLedger(
 
 export function pendingChangeLabel(edit: SupportedPendingChange): string {
   if (!isSupportedPendingChange(edit)) return "Unsupported Pending Change";
-  switch (edit.version) {
-    case OFFLINE_NOTE_EDIT_VERSION:
-      return `Edit ${edit.command.payload.fieldName}`;
-    case OFFLINE_NOTE_CHANGE_VERSION: {
-      const { change } = edit.command.payload;
-      switch (change.kind) {
-        case "field":
-          return `Edit ${change.fieldName}`;
-        case "tags":
-          return "Edit Tags";
-        case "trash":
-          return "Move Note to Trash";
-        default: {
-          const exhaustive: never = change;
-          return exhaustive;
-        }
-      }
-    }
-    case OFFLINE_NOTE_AUTHOR_VERSION: {
-      const labels = {
-        create: "Create Note",
-        update: "Edit Note and Cards",
-        convert: "Change Note Type",
-      } satisfies Record<typeof edit.command.payload.intent.kind, string>;
-      return labels[edit.command.payload.intent.kind];
-    }
-    case OFFLINE_RATING_VERSION:
-      return `Rate Card: ${RATING_LABELS[edit.command.payload.rating]}`;
-    case OFFLINE_REVIEW_UNDO_VERSION:
-      return "Undo Review";
-    case OFFLINE_TRASH_VERSION: {
-      const labels = {
-        trash_card: "Move Card to Trash",
-        trash_deck: "Move Deck to Trash",
-        restore_note: "Restore Note",
-        restore_card: "Restore Card",
-        restore_deck: "Restore Deck",
-      } satisfies Record<OfflineTrashChange["kind"], string>;
-      return labels[edit.command.payload.change.kind];
-    }
-    case OFFLINE_DECK_CHANGE_VERSION: {
-      const labels = {
-        create: "Create Deck",
-        rename: "Rename Deck",
-        move: "Move Deck",
-      } satisfies Record<typeof edit.command.payload.change.kind, string>;
-      return labels[edit.command.payload.change.kind];
-    }
-    case OFFLINE_STUDY_SETTINGS_VERSION:
-      return studySettingsLabel(edit.command.payload.change);
-    case OFFLINE_MEDIA_UPLOAD_VERSION:
-      return `Attach ${edit.command.payload.originalFilename}`;
-    default: {
-      const exhaustive: never = edit;
-      return exhaustive;
-    }
-  }
+  return pendingKind(edit).label(edit);
 }
 
 export function dependencyReceipts(
@@ -205,11 +149,6 @@ export function dependencyReceipts(
   return operations;
 }
 
-function todayReview(rating: ScheduleReviewResult, cardId: string): TodayReviewActivity {
-  const { studyDay, kind, rating: value, durationMs, cardStateBefore } = rating;
-  return { cardId, studyDay, kind, rating: value, durationMs, cardStateBefore };
-}
-
 export function recordVerified(
   ledger: OfflineSyncLedger,
   receipt: DomainCommandReceipt,
@@ -218,18 +157,15 @@ export function recordVerified(
   if (!entry) return ledger;
   const pending = ledger.pending.filter(({ id }) => id !== entry.id);
   const stillRequired = new Set(pending.flatMap(({ requires }) => requires));
-  const { edit, localRating } = entry;
+  const { edit } = entry;
   const verified: OfflineVerifiedChange[] = [
     {
       id: entry.id,
       label: pendingChangeLabel(edit),
       receipt,
       releasesDependents: entry.releasesDependents,
-      ...(edit.version === OFFLINE_RATING_VERSION && localRating
-        ? { review: todayReview(localRating, edit.command.payload.cardId) }
-        : {}),
-      ...(edit.version === OFFLINE_MEDIA_UPLOAD_VERSION
-        ? { mediaUpload: edit.command.payload }
+      ...(isSupportedPendingChange(edit)
+        ? pendingKind(edit).verifiedRecord?.({ ...entry, edit })
         : {}),
     },
     ...ledger.verified,
@@ -371,7 +307,7 @@ export function revalidateReseed(
       }
       if (!message && (!safe.has(edit.operationId) || !current)) {
         message = sameInstanceHistory
-          ? pendingVersionTraits(edit).unverifiedMessage
+          ? pendingKind(edit).unverifiedMessage
           : restoredHistoryMessage;
       }
     }
@@ -411,7 +347,7 @@ export function projectableChanges(
     const compatible =
       !entry.problem && !entry.original && entry.requires.every((id) => clean.has(id));
     if (cleanOnly && !compatible) continue;
-    if (!compatible && pendingVersionTraits(edit).projectsOnlyWhenClean(edit)) continue;
+    if (!compatible && pendingKind(edit).projectsOnlyWhenClean(edit)) continue;
     projected.push(entry);
     available.add(entry.id);
     if (compatible) clean.add(entry.id);

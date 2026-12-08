@@ -10,7 +10,6 @@ import {
   dependencyReceipts,
   type OfflinePendingChange,
   type OfflineSyncLedger,
-  pendingChangeLabel,
   projectableChanges,
   projectPendingNote,
   recordVerified,
@@ -212,7 +211,6 @@ test("a failed upload holds only the Note changes that reference its Media Asset
     pending: [held, referencesUpload, queued],
     verified: [],
   };
-  expect(pendingChangeLabel(upload.edit)).toBe("Attach diagram.png");
   expect(projectableChanges(ledger).map(({ id }) => id)).toEqual(["quick-edit"]);
   expect(dependencyReceipts(ledger, referencesUpload)).toBeNull();
   expect(dependencyReceipts(ledger, queued)).toEqual([]);

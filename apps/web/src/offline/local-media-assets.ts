@@ -9,7 +9,7 @@ import {
   type PendingMediaUpload,
 } from "@openstudy/domain";
 import { createOperationId } from "../lib/operation-id";
-import { pendingCheckpoint } from "./pending-versions";
+import { pendingCheckpoint } from "./pending-kinds";
 import type { OfflinePendingChange, OfflineSyncLedger } from "./sync-ledger";
 
 /** A file attached in the offline Note Editor, kept in memory until its Note is saved. */

@@ -21,7 +21,7 @@ import { type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { DeckChangeAttempt, DeckInstanceValue, deckPathLookup } from "./deck-change-status";
 import { resolvedDeckChange } from "./deck-hierarchy";
 import { offlineDecksPath } from "./navigation";
-import { pendingVersionTraits } from "./pending-versions";
+import { pendingKind } from "./pending-kinds";
 import { type OfflineReplicaView, type OfflineResolution, resolveOfflineChange } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 import { describeStudySettingsChange, instanceStudySettings } from "./study-settings";
@@ -436,7 +436,7 @@ function ChangeActions({
           disabled={busy}
           onClick={() => void choose({ kind: "keep" })}
         >
-          {pendingVersionTraits(entry.edit).dismissLabel ??
+          {(isSupportedPendingChange(entry.edit) && pendingKind(entry.edit).dismissLabel) ||
             (entry.problem?.kind === "conflict" ? "Keep Instance" : "Discard this change")}
         </button>
         {canWrite ? (

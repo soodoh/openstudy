@@ -70,7 +70,7 @@ import {
   prepareOfflineNoteConversion,
 } from "./note-authoring";
 import { applyOfflineTrashChange, trashChangeDependencies } from "./offline-trash";
-import { pendingCheckpoint } from "./pending-versions";
+import { pendingCheckpoint } from "./pending-kinds";
 import { ratingDependencies } from "./rating-dependencies";
 import { applyCollectionPull, keptMediaCopies, pullRefreshesBaselines } from "./replica-pull";
 import {

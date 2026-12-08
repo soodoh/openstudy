@@ -16,7 +16,7 @@ import {
   type PendingMediaUpload,
   type SupportedPendingChange,
 } from "@openstudy/domain";
-import { pendingVersionTraits } from "./pending-versions";
+import { pendingKind } from "./pending-kinds";
 import {
   dependencyReceipts,
   type OfflinePendingChange,
@@ -53,7 +53,7 @@ export function uploadPayload(
   const requires = dependencyReceipts(ledger, pending);
   if (!requires) return null;
   // Verified dependency receipts determine the same immutable payload for upload and recovery.
-  return pendingVersionTraits(edit).withDependencies(edit, requires);
+  return pendingKind(edit).withDependencies(edit, requires);
 }
 
 const uploadProblems: Partial<Record<number, string>> = {
