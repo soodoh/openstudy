@@ -1,15 +1,7 @@
 import {
   type CollectionReseed,
-  OFFLINE_DECK_CHANGE_VERSION,
-  OFFLINE_MEDIA_UPLOAD_VERSION,
-  OFFLINE_NOTE_AUTHOR_VERSION,
-  OFFLINE_NOTE_CHANGE_VERSION,
-  OFFLINE_NOTE_EDIT_VERSION,
-  OFFLINE_RATING_VERSION,
-  OFFLINE_REVIEW_UNDO_VERSION,
-  OFFLINE_STUDY_SETTINGS_VERSION,
-  OFFLINE_TRASH_VERSION,
   offlineCommandEnvelope,
+  replayRequirement,
   type SupportedPendingChange,
 } from "@openstudy/domain";
 import type { OpenStudyDatabase } from "./client";
@@ -34,31 +26,18 @@ function canReplay(
   revision: number,
   { isCurrent, isComplete: hasCompleteHistory }: ReplayHistory,
 ): boolean {
-  switch (edit.version) {
-    case OFFLINE_NOTE_EDIT_VERSION:
+  const requirement = replayRequirement(edit.command);
+  switch (requirement) {
+    case "current-revision":
       return isCurrent(edit.baseRevision);
-    case OFFLINE_DECK_CHANGE_VERSION:
-      // The Instance checks the saved Deck values in the write transaction.
+    case "checkpoint-not-ahead":
       return edit.baseRevision <= revision;
-    case OFFLINE_RATING_VERSION:
-    case OFFLINE_REVIEW_UNDO_VERSION:
-      // The Instance verifies the Review or its inverse in the write transaction.
-      // A retained Review ID prevents duplication if the rating receipt is missing.
-      return edit.baseRevision <= revision;
-    case OFFLINE_NOTE_AUTHOR_VERSION:
-    case OFFLINE_STUDY_SETTINGS_VERSION:
-    case OFFLINE_TRASH_VERSION:
+    case "complete-history":
       return hasCompleteHistory(edit.baseRevision);
-    case OFFLINE_MEDIA_UPLOAD_VERSION:
-      // A new Media Asset reads no Collection state. Its ID prevents a second copy, and
-      // the upload replays its own receipt after a lost acknowledgement.
+    case "always":
       return true;
-    case OFFLINE_NOTE_CHANGE_VERSION:
-      return edit.command.payload.resolution
-        ? isCurrent(edit.baseRevision)
-        : hasCompleteHistory(edit.baseRevision);
     default: {
-      const exhaustive: never = edit;
+      const exhaustive: never = requirement;
       return exhaustive;
     }
   }
