@@ -685,8 +685,11 @@ function findForeignUserRuntimeCalls(
     const allowed = method ? methods.get(method) : undefined;
     if (!allowed) continue;
     const argument = readFirstArgument(code, match.index + whole.length);
-    if (argument === null || argument === "") continue;
-    if (!allowed.has(argument.replace(/\s+/g, ""))) calls.push(`${method}(${argument}`);
+    // Fail closed: a call this scanner cannot read might name any User.
+    if (argument === null) calls.push(`${method}(<unreadable argument>`);
+    else if (argument !== "" && !allowed.has(argument.replace(/\s+/g, ""))) {
+      calls.push(`${method}(${argument}`);
+    }
   }
   return calls;
 }

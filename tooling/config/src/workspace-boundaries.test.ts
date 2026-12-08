@@ -320,6 +320,32 @@ describe("checkWorkspaceBoundaries", () => {
     ]);
   });
 
+  test("reports a runtime call whose User argument it cannot read instead of skipping it", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/server/runtime-registry.ts": `export interface InstanceRuntimeHandle {\n  trashDeck(userId: string, input: unknown): unknown;\n}\n`,
+      "apps/web/src/server/collection-fns.ts": `export const call = (runtime: any, session: any) => runtime.trashDeck("]" + session.user.id, {});\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map(({ file, reason }) => ({ file, reason }))).toEqual([
+      {
+        file: "apps/web/src/server/collection-fns.ts",
+        reason: expect.stringContaining("trashDeck(<unreadable argument>"),
+      },
+    ]);
+  });
+
   test("requires runtime methods that take a Media viewer to receive the signed-in session's viewer", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({
