@@ -1,3 +1,5 @@
+import { ACCOUNT_OPERATIONS } from "./account";
+import { ADMIN_OPERATIONS } from "./admin";
 import { ANKI_OPERATIONS } from "./anki";
 import { BROWSER_OPERATIONS } from "./browser";
 import { COLLECTION_OPERATIONS } from "./collection";
@@ -17,6 +19,8 @@ import { TRASH_OPERATIONS } from "./trash";
  * `src/routes/api` binds exactly `appApiHandlers(<its route ID>)`; `pipeline.test.ts` checks it.
  */
 export const APP_API_OPERATIONS = [
+  ...ACCOUNT_OPERATIONS,
+  ...ADMIN_OPERATIONS,
   ...COLLECTION_OPERATIONS,
   ...ANKI_OPERATIONS,
   ...BROWSER_OPERATIONS,

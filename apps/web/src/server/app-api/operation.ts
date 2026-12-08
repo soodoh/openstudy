@@ -1,4 +1,4 @@
-import { commandErrorResponse, jsonNoStore, parseOptionalBaseRevision } from "../route-helpers";
+import { commandErrorResponse, jsonNoStore } from "../route-helpers";
 import type {
   ActiveSessionInfo,
   CollectionMutationResult,
@@ -115,6 +115,12 @@ export function createAppApiRequest(
   };
 }
 
+function parseOptionalBaseRevision(value: unknown): number | null | undefined {
+  if (typeof value === "number") return value;
+  if (value === null) return null;
+  return undefined;
+}
+
 /** A mutation body's optional `operationId` (a string) and `baseRevision` (a number or null). */
 export function readOperation(body: Readonly<Record<string, unknown>>): {
   readonly operationId?: string;
@@ -159,7 +165,7 @@ interface AppApiOperationBase<P extends string, G extends AppApiGate, I> {
   /** The TanStack route ID, e.g. "/api/collection/decks/$deckId". */
   readonly path: P;
   readonly gate: G;
-  /** Defaults to true for every method except GET, HEAD and OPTIONS. */
+  /** Defaults to true for every method except GET, HEAD and OPTIONS; always false for `none`. */
   readonly verifyOrigin?: boolean;
   /** Runs after the gate and before `parse` reads the body (the offline sync owner check, 412). */
   readonly guard?: (caller: AppApiCaller<G>, request: Request) => Response | null;
@@ -188,8 +194,10 @@ function erase<P extends string, G extends AppApiGate, I>(
   op: AppApiOperationBase<P, G, I>,
   respond: (caller: AppApiCaller<G>, input: I) => Response | Promise<Response>,
 ): AppApiOperation<P> {
+  // A `none` operation admits no one, so it has no origin to verify.
   const verifyOrigin =
-    op.verifyOrigin ?? !(op.method === "GET" || op.method === "HEAD" || op.method === "OPTIONS");
+    op.gate !== "none" &&
+    (op.verifyOrigin ?? !(op.method === "GET" || op.method === "HEAD" || op.method === "OPTIONS"));
   const guard = op.guard as AppApiOperation["guard"];
   return Object.freeze({
     method: op.method,

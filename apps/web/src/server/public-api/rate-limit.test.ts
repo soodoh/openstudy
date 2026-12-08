@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { handleListPersonalAccessTokensRequest } from "../route-helpers";
+import { callAppApi } from "../app-api/test-harness";
 import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "../runtime-registry";
 import {
   createPublicApiHarnessTracker,
@@ -215,7 +215,7 @@ describe("what the limiter counts", () => {
 
     const cookie = await harness.signIn("alice@example.com", "alice-password-123456");
     for (let index = 0; index < 5; index += 1) {
-      const response = await handleListPersonalAccessTokensRequest(
+      const response = await callAppApi(
         new Request(`${PUBLIC_API_TEST_ORIGIN}/api/personal-access-tokens`, {
           headers: { cookie },
         }),

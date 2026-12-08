@@ -3,11 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openDatabase, user as userTable } from "@openstudy/db";
 import { hashPassword } from "better-auth/crypto";
-import {
-  handleCreatePersonalAccessTokenRequest,
-  handleListPersonalAccessTokensRequest,
-  handleRevokePersonalAccessTokenRequest,
-} from "./route-helpers";
+import { callAppApi } from "./app-api/test-harness";
 import { createInstanceRuntime, type InstanceRuntime } from "./runtime";
 import {
   type InstanceRuntimeHandle,
@@ -118,8 +114,12 @@ function listRequest(cookie: string, extraHeaders: Record<string, string> = {}):
   });
 }
 
-function revokeRequest(cookie: string, extraHeaders: Record<string, string> = {}): Request {
-  return new Request(`${ORIGIN}/api/personal-access-tokens/token/revoke`, {
+function revokeRequest(
+  cookie: string,
+  tokenId: string,
+  extraHeaders: Record<string, string> = {},
+): Request {
+  return new Request(`${ORIGIN}/api/personal-access-tokens/${tokenId}/revoke`, {
     method: "POST",
     headers: { cookie, origin: ORIGIN, ...extraHeaders },
   });
@@ -131,13 +131,13 @@ interface CreatedToken {
 }
 
 async function createToken(cookie: string, body: unknown): Promise<CreatedToken> {
-  const response = await handleCreatePersonalAccessTokenRequest(createRequest(cookie, body));
+  const response = await callAppApi(createRequest(cookie, body));
   expect(response.status).toBe(201);
   return (await response.json()) as CreatedToken;
 }
 
 async function listTokens(cookie: string): Promise<PersonalAccessTokenSummary[]> {
-  const response = await handleListPersonalAccessTokensRequest(listRequest(cookie));
+  const response = await callAppApi(listRequest(cookie));
   expect(response.status).toBe(200);
   return ((await response.json()) as { tokens: PersonalAccessTokenSummary[] }).tokens;
 }
@@ -215,7 +215,7 @@ describe("PAT management", () => {
       ],
     ];
     for (const [body, error] of cases) {
-      const response = await handleCreatePersonalAccessTokenRequest(createRequest(alice, body));
+      const response = await callAppApi(createRequest(alice, body));
       expect(response.status).toBe(422);
       expect(await response.json()).toEqual({ error });
     }
@@ -247,10 +247,7 @@ describe("PAT management", () => {
     const kept = await createToken(alice, { label: "Kept", scopes: ["cards:write"] });
     await createToken(bob, { label: "Bob's", scopes: ["media:read"] });
 
-    const revokeResponse = await handleRevokePersonalAccessTokenRequest(
-      revokeRequest(alice),
-      revoked.token.id,
-    );
+    const revokeResponse = await callAppApi(revokeRequest(alice, revoked.token.id));
     expect(revokeResponse.status).toBe(200);
 
     setSystemTime(new Date(start + 2 * DAY_MS));
@@ -281,26 +278,20 @@ describe("PAT management", () => {
     const created = await createToken(alice, { label: "CI", scopes: ["decks:write"] });
 
     for (const tokenId of [created.token.id, "missing-token-id"]) {
-      const response = await handleRevokePersonalAccessTokenRequest(revokeRequest(bob), tokenId);
+      const response = await callAppApi(revokeRequest(bob, tokenId));
       expect(response.status).toBe(404);
       expect(await response.json()).toEqual({ error: "Personal access token not found." });
     }
     expect((await listTokens(alice))[0]?.status).toBe("active");
 
-    const revoked = await handleRevokePersonalAccessTokenRequest(
-      revokeRequest(alice),
-      created.token.id,
-    );
+    const revoked = await callAppApi(revokeRequest(alice, created.token.id));
     expect(revoked.status).toBe(200);
     const { token } = (await revoked.json()) as { token: PersonalAccessTokenSummary };
     expect(token.status).toBe("revoked");
     expect(token.revokedAt).not.toBeNull();
 
     // Revoking again keeps the original revocation; nothing can un-revoke it.
-    const again = await handleRevokePersonalAccessTokenRequest(
-      revokeRequest(alice),
-      created.token.id,
-    );
+    const again = await callAppApi(revokeRequest(alice, created.token.id));
     expect(((await again.json()) as { token: PersonalAccessTokenSummary }).token.revokedAt).toBe(
       token.revokedAt,
     );
@@ -313,24 +304,15 @@ describe("PAT management", () => {
     const bearer = { authorization: `Bearer ${secret}` };
 
     const attempts = [
-      () => handleListPersonalAccessTokensRequest(listRequest("", bearer)),
-      () => handleListPersonalAccessTokensRequest(listRequest(alice, bearer)),
-      () =>
-        handleCreatePersonalAccessTokenRequest(
-          createRequest("", { label: "Minted", scopes: ["decks:read"] }, bearer),
-        ),
-      () =>
-        handleCreatePersonalAccessTokenRequest(
-          createRequest(alice, { label: "Minted", scopes: ["decks:read"] }, bearer),
-        ),
-      () => handleRevokePersonalAccessTokenRequest(revokeRequest("", bearer), token.id),
-      () => handleRevokePersonalAccessTokenRequest(revokeRequest(alice, bearer), token.id),
-      () => handleListPersonalAccessTokensRequest(listRequest("")),
-      () =>
-        handleCreatePersonalAccessTokenRequest(
-          createRequest("", { label: "Anon", scopes: ["decks:read"] }),
-        ),
-      () => handleRevokePersonalAccessTokenRequest(revokeRequest(""), token.id),
+      () => callAppApi(listRequest("", bearer)),
+      () => callAppApi(listRequest(alice, bearer)),
+      () => callAppApi(createRequest("", { label: "Minted", scopes: ["decks:read"] }, bearer)),
+      () => callAppApi(createRequest(alice, { label: "Minted", scopes: ["decks:read"] }, bearer)),
+      () => callAppApi(revokeRequest("", token.id, bearer)),
+      () => callAppApi(revokeRequest(alice, token.id, bearer)),
+      () => callAppApi(listRequest("")),
+      () => callAppApi(createRequest("", { label: "Anon", scopes: ["decks:read"] })),
+      () => callAppApi(revokeRequest("", token.id)),
     ];
     for (const attempt of attempts) {
       const response = await attempt();
@@ -338,7 +320,7 @@ describe("PAT management", () => {
       expect(await response.text()).not.toContain(secret);
     }
 
-    const crossOrigin = await handleCreatePersonalAccessTokenRequest(
+    const crossOrigin = await callAppApi(
       createRequest(
         alice,
         { label: "CSRF", scopes: ["decks:read"] },

@@ -10,7 +10,6 @@ import { createCollectionNote, updateCollectionNote } from "./collection-service
 import { getUserCollectionSnapshot } from "./collection-snapshot-service";
 import { getUserCollectionChanges } from "./collection-sync-service";
 import type { AuthConfig } from "./config";
-import { handleSessionApiRequest } from "./route-helpers";
 import { createInstanceRuntime } from "./runtime";
 import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "./runtime-registry";
 import { asUser, collectionOf, createTempDirTracker, createValidLocalEnv } from "./test-helpers";
@@ -349,14 +348,14 @@ describe("restore-prep", () => {
       const sessionRequest = () => new Request(`${origin}/api/session`, { headers: { cookie } });
       // Admitted: the sync route gets past the gate to its replica owner check (412).
       expect((await callAppApi(syncRequest())).status).toBe(412);
-      expect((await handleSessionApiRequest(sessionRequest())).status).toBe(200);
+      expect((await callAppApi(sessionRequest())).status).toBe(200);
 
       expect((await restorePrep(dataDir)).exitCode).toBe(0);
 
       // Offline sync keeps a Pending Change queued on 503 but gives up on 403, and treats a 401
       // from /api/session as a signed-out User.
       expect((await callAppApi(syncRequest())).status).toBe(503);
-      expect((await handleSessionApiRequest(sessionRequest())).status).toBe(503);
+      expect((await callAppApi(sessionRequest())).status).toBe(503);
     } finally {
       logged.mockRestore();
       runtime.close();

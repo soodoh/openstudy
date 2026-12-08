@@ -55,6 +55,37 @@ describe("app API gates", () => {
     expect(response.status).toBe(200);
   });
 
+  test("the admin gate answers 403 to a signed-in learner and admits an admin", async () => {
+    const harness = await tracker.start();
+    const learner = await harness.signedInUser();
+    expect(await answer(await harness.call("GET", "/api/admin/users", learner))).toEqual({
+      status: 403,
+      body: { error: "forbidden" },
+    });
+    const admin = await harness.signedInUser({ role: "admin" });
+    expect((await harness.call("GET", "/api/admin/users", admin)).status).toBe(200);
+  });
+
+  test("the browser-session gate refuses a Bearer credential with 401, even when not ready", async () => {
+    const harness = await tracker.start();
+    const { cookie } = await harness.signedInUser();
+    const bearer = { cookie, headers: { authorization: "Bearer os_pat_anything" } };
+    const refused = {
+      status: 401,
+      body: {
+        error:
+          "This endpoint requires a signed-in browser session; Bearer credentials are not accepted.",
+      },
+    };
+    expect(await answer(await harness.call("GET", "/api/personal-access-tokens", bearer))).toEqual(
+      refused,
+    );
+    tracker.registerUnreadyRuntime();
+    expect(await answer(await harness.call("GET", "/api/personal-access-tokens", bearer))).toEqual(
+      refused,
+    );
+  });
+
   test("a request without a session answers 401", async () => {
     const harness = await tracker.start();
     expect(await answer(await harness.call("GET", "/api/collection/overview"))).toEqual({
@@ -128,6 +159,9 @@ describe("app API request handling", () => {
 
 /** Operations that run without an admitted session: Instance-wide probes and signed media. */
 const UNGATED_OPERATIONS: readonly string[] = [
+  "GET /api/session",
+  "GET /api/invitations/$token",
+  "POST /api/invitations/$token",
   "GET /api/media/$mediaAssetId",
   "HEAD /api/media/$mediaAssetId",
   "OPTIONS /api/media/$mediaAssetId",
@@ -158,20 +192,6 @@ describe("the app API table", () => {
 const ROUTES_DIR = resolve(import.meta.dir, "../../routes/api");
 /** Splat forwarders to runtime-registry, not table operations. */
 const FORWARDER_ROUTES = ["auth/$.ts", "v1/$.ts"];
-/** Route files not yet served from the table; empty once every route is migrated. */
-const UNMIGRATED_ROUTES = new Set([
-  "admin/invitations.$invitationId.revoke.ts",
-  "admin/invitations.ts",
-  "admin/users.$userId.role.ts",
-  "admin/users.$userId.status.ts",
-  "admin/users.ts",
-  "invitations.$token.ts",
-  "invitations.ts",
-  "personal-access-tokens.$tokenId.revoke.ts",
-  "personal-access-tokens.ts",
-  "session.ts",
-]);
-
 function expectedRouteFile(file: string, path: string): string {
   const depth = file.split("/").length + 1;
   return `import { createFileRoute } from "@tanstack/react-router";
@@ -191,7 +211,7 @@ describe("app API route files", () => {
     }
     const servedPaths = new Set<string>();
     for (const file of files.sort()) {
-      if (FORWARDER_ROUTES.includes(file) || UNMIGRATED_ROUTES.has(file)) continue;
+      if (FORWARDER_ROUTES.includes(file)) continue;
       const source = await Bun.file(join(ROUTES_DIR, file)).text();
       const path = source.match(/createFileRoute\("([^"]+)"\)/)?.[1];
       expect(path, file).toBeDefined();
@@ -201,9 +221,5 @@ describe("app API route files", () => {
     }
     const tablePaths = [...new Set(OPERATIONS.map((op) => op.path))].sort();
     expect(tablePaths).toEqual([...servedPaths].sort());
-    expect(
-      [...UNMIGRATED_ROUTES].filter((file) => !files.includes(file)),
-      "stale UNMIGRATED_ROUTES entries",
-    ).toEqual([]);
   });
 });
