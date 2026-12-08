@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type {
   Card,
   DomainCommand,
@@ -378,6 +379,32 @@ export function recordReview(ctx: CommandExecutionContext, record: ReviewRecord)
   return [id, cardId];
 }
 
-export const ratingCommandHandlers: CommandHandlerMap<"review.record"> = {
+export const ratingCommandHandlers: CommandHandlerMap<"review.record" | "review.rate"> = {
   "review.record": recordReview,
+
+  "review.rate"(ctx, payload) {
+    const subject = loadRatingSubject(ctx, payload.cardId, ctx.now);
+    if (!subject) {
+      throw new CommandExecutionError("ENTITY_NOT_FOUND", `Card "${payload.cardId}" not found.`);
+    }
+    const { entityIds, scheduled } = rateCard(ctx, subject, {
+      reviewId: randomUUID(),
+      rating: payload.rating,
+      durationMs: payload.durationMs,
+      attemptId: payload.attemptId,
+      filteredDeckId: payload.filteredDeckId,
+    });
+    ctx.recordReviewOutcome({
+      reviewRating: {
+        studyDay: scheduled.studyDay,
+        durationMs: scheduled.durationMs,
+        nextScheduling: scheduled.nextScheduling,
+        buriedSiblingIds: scheduled.buriedSiblingIds,
+        leechTriggered: scheduled.leechTriggered,
+        leechActionApplied: scheduled.leechActionApplied,
+        addedLeechTag: scheduled.addedLeechTag,
+      },
+    });
+    return entityIds;
+  },
 };

@@ -212,7 +212,10 @@ export function executeCollectionCommand(
 
     // 3. Apply mutation atomically
     let reviewOutcome:
-      | Pick<DomainCommandReceipt, "reviewDue" | "reviewAdjustment" | "reviewBurial" | "reviewUndo">
+      | Pick<
+          DomainCommandReceipt,
+          "reviewDue" | "reviewAdjustment" | "reviewBurial" | "reviewUndo" | "reviewRating"
+        >
       | undefined;
     let replicaChanges: ReplicaChangeIds | undefined;
     const entityIds = applyCommand(

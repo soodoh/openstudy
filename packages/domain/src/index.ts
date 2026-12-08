@@ -98,6 +98,7 @@ export {
   type DomainCommandResult,
   type OfflineReviewUndo,
   type OfflineSchedulingAdjustment,
+  type OnlineReviewRating,
   type OrphanConfirmationImpact,
   type OrphanedCardImpactEntry,
   type ReviewUndoCardEffect,

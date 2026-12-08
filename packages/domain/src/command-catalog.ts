@@ -141,6 +141,7 @@ export const COMMAND_CATALOG = {
 
   "attempt.create": onlineUntracked,
   "review.record": online,
+  "review.rate": online,
   "review.undo": onlineUntracked,
   // The Instance verifies the Review or its inverse in the write transaction. A retained Review
   // ID prevents duplication if the rating receipt is missing.

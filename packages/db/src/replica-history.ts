@@ -308,6 +308,7 @@ interface ScannedChange {
 /** Commands that can change Scheduling State and add a Tag, but not Card generation. */
 const schedulingOnlyCommands = [
   "review.record",
+  "review.rate",
   "review.offline_rate",
 ] as const satisfies readonly CommandType[];
 

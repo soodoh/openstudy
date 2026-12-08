@@ -772,6 +772,25 @@ const PROBES: { readonly [T in CommandType]: readonly Probe<T>[] } = {
       },
     },
   ],
+  "review.rate": [
+    {
+      run: (ctx, measure) => {
+        const { cardId } = ctx.newNote();
+        return measure(() =>
+          ctx.command({
+            type: "review.rate",
+            payload: {
+              cardId,
+              rating: 3,
+              durationMs: 1_000,
+              attemptId: null,
+              filteredDeckId: null,
+            },
+          }),
+        );
+      },
+    },
+  ],
   "review.undo": [
     {
       run: async (ctx, measure) => {

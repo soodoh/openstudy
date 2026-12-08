@@ -290,6 +290,11 @@ const COMMAND_ATTACKS: Record<GenericCommandType, readonly CommandAttack[]> = {
     (t, a) => reviewRecord(a, { attemptId: t.attemptId }),
     (t, a) => reviewRecord(a, { expectedFilteredDeckId: t.filteredDeckId }),
   ],
+  "review.rate": [
+    (t) => reviewRate({ cardId: t.reviewedCardId }),
+    (t, a) => reviewRate({ cardId: a.ids.cardId, attemptId: t.attemptId }),
+    (t, a) => reviewRate({ cardId: a.ids.cardId, filteredDeckId: t.filteredDeckId }),
+  ],
   "review.undo": [(t) => ({ type: "review.undo", payload: { reviewId: t.reviewId } })],
   // Names only its own new ID; see ID_COLLISIONS.
   "media_asset.create": [],
@@ -450,6 +455,16 @@ function reviewRecord(
       nextScheduling: a.scheduling,
       ...overrides,
     },
+  };
+}
+
+function reviewRate(
+  payload: Pick<Extract<DomainCommand, { type: "review.rate" }>["payload"], "cardId"> &
+    Partial<Extract<DomainCommand, { type: "review.rate" }>["payload"]>,
+): DomainCommand {
+  return {
+    type: "review.rate",
+    payload: { rating: 3, durationMs: 1_000, attemptId: null, filteredDeckId: null, ...payload },
   };
 }
 
