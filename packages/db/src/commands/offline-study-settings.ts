@@ -7,6 +7,7 @@ import {
   sameSettingsValue,
 } from "@openstudy/domain";
 import { and, eq, inArray } from "drizzle-orm";
+import { requireVerifiedDependencies } from "../replica-history";
 import { mapCollectionRow, mapDeckPresetRow, mapDeckRow } from "../row-mappers";
 import { collections, deckPresets, decks } from "../schema";
 import { collectionPresetCommandHandlers } from "./collection-presets";
@@ -16,7 +17,6 @@ import {
   CommandExecutionError,
   type CommandHandlerMap,
   collectDeckSubtreeIds,
-  requireVerifiedDependencies,
 } from "./shared";
 
 function conflict(message: string): never {

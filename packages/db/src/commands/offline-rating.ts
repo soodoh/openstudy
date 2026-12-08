@@ -1,4 +1,3 @@
-import type { DomainCommandReceipt } from "@openstudy/domain";
 import {
   buildScheduleContextForCard,
   buildStudyQueue,
@@ -11,9 +10,9 @@ import {
   scheduleReview,
   summarizeDailyUsageByCard,
 } from "@openstudy/scheduler";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { readSyncEpoch } from "../replica-epoch";
-import { parseJsonSafe } from "../row-mappers";
+import { requireVerifiedDependencies } from "../replica-history";
 import { commandReceipts } from "../schema";
 import { loadCardStudyDetail, loadCollectionStudySnapshot } from "../study-queries";
 import { CommandExecutionError, type CommandHandlerMap } from "./shared";
@@ -57,29 +56,7 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
     ) {
       conflict("The answer time is outside the plausible range for this device.");
     }
-    const required = [...new Set(dependsOn)];
-    const receipts = required.length
-      ? connection.db
-          .select({
-            type: commandReceipts.commandType,
-            appliedAt: commandReceipts.appliedAt,
-            result: commandReceipts.resultJson,
-          })
-          .from(commandReceipts)
-          .where(
-            and(
-              eq(commandReceipts.collectionId, collectionId),
-              inArray(commandReceipts.operationId, required),
-            ),
-          )
-          .all()
-      : [];
-    if (receipts.length !== required.length) {
-      throw new CommandExecutionError(
-        "OFFLINE_DEPENDENCY_UNVERIFIED",
-        "A required Pending Change has not been verified.",
-      );
-    }
+    const dependencies = requireVerifiedDependencies(ctx, dependsOn);
 
     // Resolve the Study Day, overrides and deadlines at answer time, not upload time.
     const snapshot = loadCollectionStudySnapshot(connection, collectionId, reviewedAt);
@@ -88,9 +65,7 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
       conflict("This Card is no longer available for study.");
     }
     const { card, note, siblings } = detail;
-    const confirmed = receipts.map(({ result }) =>
-      parseJsonSafe<DomainCommandReceipt | null>(result, null),
-    );
+    const confirmed = dependencies.map(({ receipt }) => receipt);
     const deviceCard = matchOfflineCardState(
       card,
       payload.before,
@@ -100,11 +75,11 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
     if (!deviceCard) {
       conflict("The Card's Scheduling State changed on the Instance.");
     }
-    const createdOffline = receipts.some(
-      ({ type, appliedAt, result }) =>
-        type === "note.offline_author" &&
+    const createdOffline = dependencies.some(
+      ({ commandType, appliedAt, receipt }) =>
+        commandType === "note.offline_author" &&
         appliedAt === card.createdAt &&
-        parseJsonSafe<DomainCommandReceipt | null>(result, null)?.entityIds.includes(cardId),
+        receipt?.entityIds.includes(cardId),
     );
     if (
       reviewedAt < snapshot.collection.createdAt - clockToleranceMs ||

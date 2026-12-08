@@ -1,12 +1,9 @@
 import { wouldCreateDeckCycle } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
+import { requireVerifiedDependencies } from "../replica-history";
 import { deckPresets, decks } from "../schema";
 import { deckCommandHandlers } from "./decks";
-import {
-  CommandExecutionError,
-  type CommandHandlerMap,
-  requireVerifiedDependencies,
-} from "./shared";
+import { CommandExecutionError, type CommandHandlerMap } from "./shared";
 
 function conflict(message: string): never {
   throw new CommandExecutionError("OFFLINE_DECK_CONFLICT", message);

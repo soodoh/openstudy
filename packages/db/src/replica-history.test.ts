@@ -1,0 +1,453 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { COMMAND_CATALOG, type CommandType, isDeviceAuthoredCommand } from "@openstudy/domain";
+import { eq, sql } from "drizzle-orm";
+import { openDatabase } from "./client";
+import { migrateDatabase } from "./migrations";
+import {
+  openChangesSince,
+  openOfflineBase,
+  type ReplicaChanges,
+  readReplicaHistory,
+  requireVerifiedDependencies,
+} from "./replica-history";
+import { collections, commandReceipts, user } from "./schema";
+import { ensureUserCollectionSeeded } from "./seeding";
+
+const dirs: string[] = [];
+const connections: ReturnType<typeof openDatabase>[] = [];
+
+afterEach(() => {
+  for (const connection of connections.splice(0)) connection.close();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const NOTE = "note-1";
+
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), "openstudy-replica-history-"));
+  dirs.push(dir);
+  const connection = openDatabase({ dataDir: dir });
+  connections.push(connection);
+  migrateDatabase(connection);
+  connection.db
+    .insert(user)
+    .values({
+      id: "learner",
+      name: "Learner",
+      email: "learner@example.test",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .run();
+  const { collectionId } = ensureUserCollectionSeeded(connection, "learner");
+  const revision = () =>
+    connection.db
+      .select({ revision: collections.revision })
+      .from(collections)
+      .where(eq(collections.id, collectionId))
+      .get()?.revision ?? 0;
+  const checkpoint = revision();
+  /** Advance the Collection with no receipt, as an untracked write does. */
+  const gap = () =>
+    connection.db
+      .update(collections)
+      .set({ revision: sql`${collections.revision} + 1` })
+      .where(eq(collections.id, collectionId))
+      .run();
+  /** Record one receipt at the next revision. `changes` may be raw JSON for legacy shapes. */
+  const receipt = (
+    operationId: string,
+    commandType: CommandType,
+    changes: ReplicaChanges | string | null,
+    result = JSON.stringify({ entityIds: [] }),
+  ) => {
+    gap();
+    connection.db
+      .insert(commandReceipts)
+      .values({
+        collectionId,
+        operationId,
+        commandType,
+        resultingRevision: revision(),
+        payloadHash: operationId,
+        resultJson: result,
+        replicaChangesJson:
+          changes === null || typeof changes === "string"
+            ? changes
+            : JSON.stringify({ noteIds: [], cardIds: [], tagIds: [], ...changes }),
+        appliedAt: 1_000 + revision(),
+      })
+      .run();
+  };
+  const ctx = (baseRevision: number | null = checkpoint) => ({
+    connection,
+    collectionId,
+    baseRevision,
+    currentRevision: revision(),
+  });
+  return { connection, collectionId, checkpoint, revision, gap, receipt, ctx };
+}
+
+type Fixture = ReturnType<typeof setup>;
+
+function errorCode(run: () => unknown): string | undefined {
+  try {
+    run();
+  } catch (error) {
+    return (error as { code?: string }).code;
+  }
+  return undefined;
+}
+
+const fieldEdit = (fields: string[]): ReplicaChanges => ({
+  noteIds: [NOTE],
+  noteEdits: [{ id: NOTE, fields, tagKeys: [] }],
+});
+const tagEdit = (tagKeys: string[]): ReplicaChanges => ({
+  noteIds: [NOTE],
+  noteEdits: [{ id: NOTE, fields: [], tagKeys, tagsOnly: true }],
+});
+
+describe("openOfflineBase checkpoint", () => {
+  test("a missing base, a gap, an unreadable receipt, a base ahead and a long history are stale", () => {
+    const cases: ((fixture: Fixture) => ReturnType<Fixture["ctx"]>)[] = [
+      ({ ctx }) => ctx(null),
+      ({ ctx, gap }) => {
+        gap();
+        return ctx();
+      },
+      ({ ctx, receipt }) => {
+        receipt("bad-json", "note.update", "not json");
+        return ctx();
+      },
+      ({ ctx, receipt }) => {
+        receipt("null-json", "note.update", null);
+        return ctx();
+      },
+      ({ ctx, receipt }) => {
+        receipt("bad-shape", "note.update", JSON.stringify({ noteIds: [NOTE] }));
+        return ctx();
+      },
+      ({ ctx, checkpoint }) => ctx(checkpoint + 1),
+      ({ ctx, receipt }) => {
+        for (let index = 0; index < 501; index++) receipt(`op-${index}`, "deck.update", {});
+        return ctx();
+      },
+    ];
+    for (const build of cases) {
+      const fixture = setup();
+      expect(errorCode(() => openOfflineBase(build(fixture), []))).toBe("STALE_BASE_REVISION");
+    }
+  });
+
+  test("more than 2000 changed rows is stale", () => {
+    const { receipt, ctx } = setup();
+    receipt("large", "note.bulk_trash", {
+      noteIds: Array.from({ length: 2001 }, (_, index) => `note-${index}`),
+    });
+    expect(errorCode(() => openOfflineBase(ctx(), []))).toBe("STALE_BASE_REVISION");
+  });
+
+  test("a stale base is reported before an unverified dependency", () => {
+    const { gap, ctx } = setup();
+    gap();
+    expect(errorCode(() => openOfflineBase(ctx(), ["never-uploaded"]))).toBe("STALE_BASE_REVISION");
+  });
+
+  test("an unverified dependency is rejected", () => {
+    const { receipt, ctx } = setup();
+    receipt("verified", "note.offline_change", fieldEdit(["Front"]));
+    expect(errorCode(() => openOfflineBase(ctx(), ["verified", "never-uploaded"]))).toBe(
+      "OFFLINE_DEPENDENCY_UNVERIFIED",
+    );
+  });
+});
+
+describe("requireVerifiedDependencies", () => {
+  test("returns each verified receipt once, with its result parsed", () => {
+    const { receipt, ctx } = setup();
+    receipt("author", "note.offline_author", {}, JSON.stringify({ entityIds: ["card-1"] }));
+    receipt("broken", "review.offline_rate", {}, "not json");
+    const dependencies = requireVerifiedDependencies(ctx(), ["author", "broken", "author"]);
+    expect(
+      [...dependencies].sort((left, right) => left.operationId.localeCompare(right.operationId)),
+    ).toEqual([
+      {
+        operationId: "author",
+        commandType: "note.offline_author",
+        appliedAt: expect.any(Number),
+        receipt: expect.objectContaining({ entityIds: ["card-1"] }),
+      },
+      {
+        operationId: "broken",
+        commandType: "review.offline_rate",
+        appliedAt: expect.any(Number),
+        receipt: null,
+      },
+    ]);
+  });
+
+  test("no dependencies need no receipts", () => {
+    const { ctx } = setup();
+    expect(requireVerifiedDependencies(ctx(), [])).toEqual([]);
+  });
+
+  test("a missing receipt is unverified", () => {
+    const { ctx } = setup();
+    expect(errorCode(() => requireVerifiedDependencies(ctx(), ["missing"]))).toBe(
+      "OFFLINE_DEPENDENCY_UNVERIFIED",
+    );
+  });
+});
+
+describe("OfflineBase: who else wrote this since the checkpoint", () => {
+  test("queued: nothing since the checkpoint", () => {
+    const { ctx } = setup();
+    const base = openOfflineBase(ctx(), []);
+    expect(base.changedExternally("note", NOTE)).toBe(false);
+    expect(base.changedExternally("card", "card-1")).toBe(false);
+    expect(base.changedExternally("deck", "deck-1")).toBe(false);
+    expect(base.noteChangedBeyondTagsExternally(NOTE)).toBe(false);
+    expect(base.noteTypeChangedExternally(NOTE)).toBe(false);
+    expect(base.fieldChangedExternally(NOTE, "Front")).toBe(false);
+    expect(base.tagChangedExternally(NOTE, "leech")).toBe(false);
+  });
+
+  test("applied: a verified device-authored dependency accounts for the row, field and Tag", () => {
+    const { receipt, ctx } = setup();
+    receipt("field", "note.offline_change", fieldEdit(["Front"]));
+    receipt("tag", "note.offline_change", tagEdit(["study"]));
+    receipt("card", "trash.offline_change", { cardIds: ["card-1"], deckIds: ["deck-1"] });
+    const base = openOfflineBase(ctx(), ["field", "tag", "card"]);
+    expect(base.changedExternally("note", NOTE)).toBe(false);
+    expect(base.changedExternally("card", "card-1")).toBe(false);
+    expect(base.changedExternally("deck", "deck-1")).toBe(false);
+    expect(base.noteChangedBeyondTagsExternally(NOTE)).toBe(false);
+    expect(base.fieldChangedExternally(NOTE, "Front")).toBe(false);
+    expect(base.tagChangedExternally(NOTE, "study")).toBe(false);
+  });
+
+  test("an online command is external even when the device names it as a dependency", () => {
+    const { receipt, ctx } = setup();
+    receipt("online", "note.update", fieldEdit(["Front"]));
+    const base = openOfflineBase(ctx(), ["online"]);
+    expect(base.changedExternally("note", NOTE)).toBe(true);
+    expect(base.fieldChangedExternally(NOTE, "Front")).toBe(true);
+  });
+
+  test("a device-authored receipt that is not a dependency is external", () => {
+    const { receipt, ctx } = setup();
+    receipt("other-device", "note.offline_change", tagEdit(["study"]));
+    const base = openOfflineBase(ctx(), []);
+    expect(base.changedExternally("note", NOTE)).toBe(true);
+    expect(base.tagChangedExternally(NOTE, "study")).toBe(true);
+  });
+
+  test("converged: a later accounted writer clears an earlier external one", () => {
+    const { receipt, ctx } = setup();
+    receipt("online-field", "note.update", fieldEdit(["Front"]));
+    receipt("online-tag", "note.bulk_update_tags", tagEdit(["study"]));
+    receipt("device-field", "note.offline_change", fieldEdit(["Front"]));
+    receipt("device-tag", "note.offline_change", tagEdit(["study"]));
+    const base = openOfflineBase(ctx(), ["device-field", "device-tag"]);
+    expect(base.fieldChangedExternally(NOTE, "Front")).toBe(false);
+    expect(base.tagChangedExternally(NOTE, "study")).toBe(false);
+    // The Note row itself was still written by someone else.
+    expect(base.changedExternally("note", NOTE)).toBe(true);
+  });
+
+  test("an external writer after an accounted one wins", () => {
+    const { receipt, ctx } = setup();
+    receipt("device-field", "note.offline_change", fieldEdit(["Front"]));
+    receipt("device-tag", "note.offline_change", tagEdit(["study"]));
+    receipt("online-field", "note.update", fieldEdit(["Front"]));
+    receipt("online-tag", "note.bulk_update_tags", tagEdit(["study"]));
+    const base = openOfflineBase(ctx(), ["device-field", "device-tag"]);
+    expect(base.fieldChangedExternally(NOTE, "Front")).toBe(true);
+    expect(base.tagChangedExternally(NOTE, "study")).toBe(true);
+  });
+
+  test("conflicting: an external write to another field or Tag leaves this one unchanged", () => {
+    const { receipt, ctx } = setup();
+    receipt("online", "note.update", {
+      noteIds: [NOTE],
+      noteEdits: [{ id: NOTE, fields: ["Back"], tagKeys: ["other"] }],
+    });
+    const base = openOfflineBase(ctx(), []);
+    expect(base.fieldChangedExternally(NOTE, "Front")).toBe(false);
+    expect(base.fieldChangedExternally(NOTE, "Back")).toBe(true);
+    expect(base.tagChangedExternally(NOTE, "study")).toBe(false);
+    expect(base.tagChangedExternally(NOTE, "other")).toBe(true);
+  });
+
+  test("Note questions only consider receipts that recorded the Note", () => {
+    const { receipt, ctx } = setup();
+    receipt("elsewhere", "note.update", {
+      noteIds: ["note-2"],
+      noteEdits: [{ id: NOTE, fields: ["Front"], tagKeys: ["study"], noteTypeChanged: true }],
+    });
+    const base = openOfflineBase(ctx(), []);
+    expect(base.changedExternally("note", NOTE)).toBe(false);
+    expect(base.noteTypeChangedExternally(NOTE)).toBe(false);
+    expect(base.fieldChangedExternally(NOTE, "Front")).toBe(false);
+    expect(base.tagChangedExternally(NOTE, "study")).toBe(false);
+  });
+
+  test("a Note Type change counts only when an external receipt converted the Note", () => {
+    const conversion = (changed: boolean): ReplicaChanges => ({
+      noteIds: [NOTE],
+      cardIds: ["card-1"],
+      noteEdits: [{ id: NOTE, fields: [], tagKeys: [], noteTypeChanged: changed }],
+    });
+    const { receipt, ctx } = setup();
+    receipt("same-type", "note.bulk_change_note_type", conversion(false));
+    expect(openOfflineBase(ctx(), []).noteTypeChangedExternally(NOTE)).toBe(false);
+    receipt("device", "note.offline_author", conversion(true));
+    expect(openOfflineBase(ctx(), ["device"]).noteTypeChangedExternally(NOTE)).toBe(false);
+    receipt("online", "note.bulk_change_note_type", conversion(true));
+    expect(openOfflineBase(ctx(), ["device"]).noteTypeChangedExternally(NOTE)).toBe(true);
+  });
+
+  test.each([
+    { commandType: "note.bulk_update_tags", changes: { noteIds: [NOTE] }, beyond: false },
+    {
+      commandType: "review.record",
+      changes: { ...tagEdit(["leech"]), cardIds: ["card-1"] },
+      beyond: false,
+    },
+    {
+      commandType: "review.offline_rate",
+      changes: { ...tagEdit(["leech"]), cardIds: ["card-1"] },
+      beyond: false,
+    },
+    {
+      commandType: "note.update",
+      changes: { ...tagEdit(["study"]), cardIds: ["card-1"] },
+      beyond: true,
+    },
+    {
+      commandType: "review.offline_undo",
+      changes: { ...tagEdit(["leech"]), cardIds: ["card-1"] },
+      beyond: true,
+    },
+    {
+      commandType: "note.bulk_change_note_type",
+      changes: {
+        noteIds: [NOTE],
+        noteEdits: [{ id: NOTE, fields: [], tagKeys: [], noteTypeChanged: true }],
+      },
+      beyond: true,
+    },
+    { commandType: "note.update", changes: fieldEdit(["Front"]), beyond: true },
+    { commandType: "note.offline_change", changes: tagEdit(["study"]), beyond: false },
+  ] as const satisfies readonly {
+    commandType: CommandType;
+    changes: ReplicaChanges;
+    beyond: boolean;
+  }[])(
+    "an external $commandType changes the Note beyond its Tags: $beyond",
+    ({ commandType, changes, beyond }) => {
+      const { receipt, ctx } = setup();
+      receipt("external", commandType, changes);
+      expect(openOfflineBase(ctx(), []).noteChangedBeyondTagsExternally(NOTE)).toBe(beyond);
+    },
+  );
+
+  test("every device-authored command can account for the base as a verified dependency", () => {
+    const deviceAuthored = (Object.keys(COMMAND_CATALOG) as CommandType[]).filter(
+      isDeviceAuthoredCommand,
+    );
+    expect(deviceAuthored).toContain("review.offline_undo");
+    for (const commandType of deviceAuthored) {
+      const { receipt, ctx } = setup();
+      receipt("dependency", commandType, {
+        ...fieldEdit(["Front"]),
+        cardIds: ["card-1"],
+        deckIds: ["deck-1"],
+      });
+      const base = openOfflineBase(ctx(), ["dependency"]);
+      expect([
+        commandType,
+        base.changedExternally("note", NOTE),
+        base.changedExternally("card", "card-1"),
+        base.changedExternally("deck", "deck-1"),
+        base.noteChangedBeyondTagsExternally(NOTE),
+        base.fieldChangedExternally(NOTE, "Front"),
+      ]).toEqual([commandType, false, false, false, false, false]);
+    }
+  });
+});
+
+describe("openChangesSince", () => {
+  test("every receipt after the revision is external", () => {
+    const { receipt, ctx, revision } = setup();
+    receipt("rating", "review.offline_rate", { ...tagEdit(["leech"]), cardIds: ["card-1"] });
+    const since = revision();
+    receipt("device", "note.offline_change", tagEdit(["study"]));
+    receipt("card", "trash.offline_change", { cardIds: ["card-2"] });
+    const changes = openChangesSince(ctx(), since);
+    expect(changes?.changedExternally("card", "card-1")).toBe(false);
+    expect(changes?.changedExternally("card", "card-2")).toBe(true);
+    expect(changes?.tagChangedExternally(NOTE, "study")).toBe(true);
+  });
+
+  test("a gap is null", () => {
+    const { gap, ctx, revision } = setup();
+    const since = revision();
+    gap();
+    expect(openChangesSince(ctx(), since)).toBeNull();
+  });
+
+  test("a Tag may have changed when a receipt recorded it or did not say what it changed", () => {
+    const cases = [
+      { changes: { noteIds: [NOTE] }, leech: true },
+      { changes: tagEdit(["study"]), leech: false },
+      { changes: tagEdit(["leech"]), leech: true },
+      {
+        changes: {
+          noteIds: [NOTE],
+          noteEdits: [{ id: "note-2", fields: [], tagKeys: ["leech"] }],
+        },
+        leech: true,
+      },
+      { changes: { noteIds: ["note-2"] }, leech: false },
+    ] as const;
+    for (const { changes, leech } of cases) {
+      const { receipt, ctx, revision } = setup();
+      const since = revision();
+      receipt("external", "note.update", changes);
+      expect([
+        changes,
+        openChangesSince(ctx(), since)?.tagMayHaveChangedExternally(NOTE, "leech"),
+      ]).toEqual([changes, leech]);
+    }
+  });
+});
+
+describe("readReplicaHistory", () => {
+  test("returns the union of rows changed after the revision", () => {
+    const { receipt, connection, collectionId, checkpoint, revision } = setup();
+    receipt("one", "note.update", { ...fieldEdit(["Front"]), cardIds: ["card-1"] });
+    receipt("two", "deck.update", { deckIds: ["deck-1"], cardIds: ["card-1"], collection: true });
+    expect(readReplicaHistory(connection, collectionId, checkpoint, revision())).toEqual({
+      touched: {
+        noteIds: [NOTE],
+        cardIds: ["card-1"],
+        tagIds: [],
+        deckIds: ["deck-1"],
+        deckPresetIds: [],
+        mediaAssetIds: [],
+        collection: true,
+      },
+    });
+  });
+
+  test("is null for a gap", () => {
+    const { gap, connection, collectionId, checkpoint, revision } = setup();
+    gap();
+    expect(readReplicaHistory(connection, collectionId, checkpoint, revision())).toBeNull();
+  });
+});

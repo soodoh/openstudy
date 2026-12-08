@@ -1,5 +1,12 @@
-import { and, asc, eq, gt } from "drizzle-orm";
+import {
+  type CommandType,
+  type DomainCommandReceipt,
+  isDeviceAuthoredCommand,
+} from "@openstudy/domain";
+import { and, asc, eq, gt, inArray } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
+// Runtime import of the error class only; shared.ts imports this module's types alone.
+import { type CommandExecutionContext, CommandExecutionError } from "./commands/shared";
 import { parseJsonSafe } from "./row-mappers";
 import { commandReceipts } from "./schema";
 
@@ -88,23 +95,24 @@ function parseReplicaChanges(json: string | null): ReplicaChangeIds | null {
   return normalizeReplicaChanges(value as ReplicaChanges);
 }
 
-export interface ReplicaHistoryChange extends ReplicaChangeIds {
+/** One receipt after a revision, in ascending revision order. */
+interface HistoryChange extends ReplicaChangeIds {
   readonly operationId: string;
   readonly commandType: string;
 }
 
-interface ReplicaHistory {
-  readonly changes: readonly ReplicaHistoryChange[];
+interface History {
+  readonly changes: readonly HistoryChange[];
   readonly touched: ReplicaChangeIds;
 }
 
 /** Caller pins the current revision and these receipts in the same SQLite transaction. */
-export function readReplicaHistory(
+function readHistory(
   connection: OpenStudyDatabase,
   collectionId: string,
   revision: number,
   currentRevision: number,
-): ReplicaHistory | null {
+): History | null {
   const distance = currentRevision - revision;
   if (distance < 0 || distance > maxRevisions) return null;
   if (distance === 0) return { changes: [], touched: noChanges };
@@ -126,7 +134,7 @@ export function readReplicaHistory(
     .limit(maxRevisions + 1)
     .all();
   if (changes.length !== distance) return null;
-  const history: ReplicaHistoryChange[] = [];
+  const history: HistoryChange[] = [];
   const touched = Object.fromEntries(rowKinds.map((kind) => [kind, new Set<string>()])) as Record<
     (typeof rowKinds)[number],
     Set<string>
@@ -158,4 +166,216 @@ export function readReplicaHistory(
       collection,
     },
   };
+}
+
+/**
+ * Every row changed after `revision`, for pulls and reseed replay. Null when the receipt stream
+ * has a gap, spans more than 500 revisions or 2000 rows, or holds an unreadable receipt.
+ * Caller pins the current revision and these receipts in the same SQLite transaction.
+ */
+export function readReplicaHistory(
+  connection: OpenStudyDatabase,
+  collectionId: string,
+  revision: number,
+  currentRevision: number,
+): { readonly touched: ReplicaChangeIds } | null {
+  const history = readHistory(connection, collectionId, revision, currentRevision);
+  return history && { touched: history.touched };
+}
+
+export interface VerifiedDependency {
+  readonly operationId: string;
+  readonly commandType: string;
+  readonly appliedAt: number;
+  /** Null when the stored result does not parse. */
+  readonly receipt: DomainCommandReceipt | null;
+}
+
+/**
+ * Every Pending Change an offline command depends on must already have a receipt in this
+ * Collection, or OFFLINE_DEPENDENCY_UNVERIFIED. Returns each receipt once.
+ */
+export function requireVerifiedDependencies(
+  { connection, collectionId }: Pick<CommandExecutionContext, "connection" | "collectionId">,
+  dependsOn: readonly string[],
+): readonly VerifiedDependency[] {
+  const required = [...new Set(dependsOn)];
+  if (!required.length) return [];
+  const verified = connection.db
+    .select({
+      operationId: commandReceipts.operationId,
+      commandType: commandReceipts.commandType,
+      appliedAt: commandReceipts.appliedAt,
+      result: commandReceipts.resultJson,
+    })
+    .from(commandReceipts)
+    .where(
+      and(
+        eq(commandReceipts.collectionId, collectionId),
+        inArray(commandReceipts.operationId, required),
+      ),
+    )
+    .all();
+  if (verified.length !== required.length) {
+    throw new CommandExecutionError(
+      "OFFLINE_DEPENDENCY_UNVERIFIED",
+      "A required Pending Change has not been verified.",
+    );
+  }
+  return verified.map(({ result, ...dependency }) => ({
+    ...dependency,
+    receipt: parseJsonSafe<DomainCommandReceipt | null>(result, null),
+  }));
+}
+
+export type OfflineBaseEntity = "note" | "card" | "deck";
+
+export type OfflineBaseContext = Pick<
+  CommandExecutionContext,
+  "connection" | "collectionId" | "baseRevision" | "currentRevision"
+>;
+
+/**
+ * What changed since a device checkpoint, seen from that device's saved base. A receipt after the
+ * checkpoint is accounted for only when it is a verified dependency and a device-authored command;
+ * every other receipt is external, including an online command whose operation ID was supplied.
+ * Note questions consider only receipts that recorded the Note.
+ */
+export interface OfflineBase {
+  /** An external receipt recorded this row. */
+  changedExternally(entity: OfflineBaseEntity, id: string): boolean;
+  /**
+   * An external receipt recorded this Note other than as an independent Tag change. A Note Type
+   * conversion maps fields and Cards but never writes Tags, so it may ignore those.
+   */
+  noteChangedBeyondTagsExternally(noteId: string): boolean;
+  /** An external receipt converted this Note's Note Type. */
+  noteTypeChangedExternally(noteId: string): boolean;
+  /**
+   * The last receipt that recorded a transition of this field (or an explicit resolution of it)
+   * was external. A receipt that left the field unchanged neither accounts for it nor conflicts.
+   */
+  fieldChangedExternally(noteId: string, field: string): boolean;
+  /** The last receipt that recorded a transition of this Tag membership was external. */
+  tagChangedExternally(noteId: string, tagKey: string): boolean;
+  /** An external receipt recorded this Tag, or recorded the Note without saying what changed. */
+  tagMayHaveChangedExternally(noteId: string, tagKey: string): boolean;
+}
+
+interface ScannedChange {
+  readonly change: HistoryChange;
+  readonly external: boolean;
+}
+
+/** Commands that can change Scheduling State and add a Tag, but not Card generation. */
+const schedulingOnlyCommands = [
+  "review.record",
+  "review.offline_rate",
+] as const satisfies readonly CommandType[];
+
+function noteEditFor(change: HistoryChange, noteId: string) {
+  return change.noteEdits?.find(({ id }) => id === noteId);
+}
+
+/**
+ * A list rather than a `tagsOnly` rule: receipts recorded before `tagsOnly` existed must keep
+ * reading the same way.
+ */
+function isIndependentTagChange(change: HistoryChange, noteId: string): boolean {
+  if (change.commandType === "note.bulk_update_tags") return true;
+  if (
+    change.cardIds.length &&
+    !(schedulingOnlyCommands as readonly string[]).includes(change.commandType)
+  )
+    return false;
+  const edit = noteEditFor(change, noteId);
+  return Boolean(
+    edit && !edit.noteTypeChanged && !edit.fields.length && (edit.tagsOnly || edit.tagKeys.length),
+  );
+}
+
+const entityIds = {
+  note: (change) => change.noteIds,
+  card: (change) => change.cardIds,
+  deck: (change) => change.deckIds,
+} as const satisfies Record<OfflineBaseEntity, (change: HistoryChange) => readonly string[]>;
+
+function offlineBase(scanned: readonly ScannedChange[]): OfflineBase {
+  const externalNoteChanges = (noteId: string) =>
+    scanned.filter(({ change, external }) => external && change.noteIds.includes(noteId));
+  // Receipts are in ascending revision order, so a later accounted writer clears an earlier one.
+  const lastWriterIsExternal = (
+    noteId: string,
+    written: (edit: NonNullable<ReturnType<typeof noteEditFor>>) => readonly string[],
+    key: string,
+  ) => {
+    let lastExternal = false;
+    for (const { change, external } of scanned) {
+      if (!change.noteIds.includes(noteId)) continue;
+      const edit = noteEditFor(change, noteId);
+      if (edit && written(edit).includes(key)) lastExternal = external;
+    }
+    return lastExternal;
+  };
+  return {
+    changedExternally: (entity, id) =>
+      scanned.some(({ change, external }) => external && entityIds[entity](change).includes(id)),
+    noteChangedBeyondTagsExternally: (noteId) =>
+      externalNoteChanges(noteId).some(({ change }) => !isIndependentTagChange(change, noteId)),
+    noteTypeChangedExternally: (noteId) =>
+      externalNoteChanges(noteId).some(({ change }) =>
+        Boolean(noteEditFor(change, noteId)?.noteTypeChanged),
+      ),
+    fieldChangedExternally: (noteId, field) =>
+      lastWriterIsExternal(noteId, ({ fields }) => fields, field),
+    tagChangedExternally: (noteId, tagKey) =>
+      lastWriterIsExternal(noteId, ({ tagKeys }) => tagKeys, tagKey),
+    tagMayHaveChangedExternally: (noteId, tagKey) =>
+      externalNoteChanges(noteId).some(
+        ({ change }) =>
+          !change.noteEdits?.some(({ id }) => id === noteId) ||
+          change.noteEdits.some(({ id, tagKeys }) => id === noteId && tagKeys.includes(tagKey)),
+      ),
+  };
+}
+
+function staleBase(): never {
+  throw new CommandExecutionError(
+    "STALE_BASE_REVISION",
+    "The offline Collection checkpoint is no longer valid.",
+  );
+}
+
+/**
+ * The device's base at `ctx.baseRevision`. Throws STALE_BASE_REVISION when there is no base or the
+ * history from it is incomplete or too large, then OFFLINE_DEPENDENCY_UNVERIFIED. Read-only: runs
+ * inside the caller's command transaction, which pins the revision and the receipts.
+ */
+export function openOfflineBase(
+  ctx: OfflineBaseContext,
+  dependsOn: readonly string[],
+): OfflineBase {
+  const { connection, collectionId, baseRevision, currentRevision } = ctx;
+  const history =
+    baseRevision === null
+      ? null
+      : readHistory(connection, collectionId, baseRevision, currentRevision);
+  if (!history) staleBase();
+  requireVerifiedDependencies(ctx, dependsOn);
+  const verified = new Set(dependsOn);
+  return offlineBase(
+    history.changes.map((change) => ({
+      change,
+      external: !(verified.has(change.operationId) && isDeviceAuthoredCommand(change.commandType)),
+    })),
+  );
+}
+
+/**
+ * Everything recorded after an earlier `revision`, with no dependencies: every receipt is
+ * external. Null when the history is incomplete or too large; the caller picks its error.
+ */
+export function openChangesSince(ctx: OfflineBaseContext, revision: number): OfflineBase | null {
+  const history = readHistory(ctx.connection, ctx.collectionId, revision, ctx.currentRevision);
+  return history && offlineBase(history.changes.map((change) => ({ change, external: true })));
 }

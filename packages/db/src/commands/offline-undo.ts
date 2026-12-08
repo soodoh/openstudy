@@ -2,7 +2,7 @@ import { canonicalizeTagKey, type DomainCommandReceipt } from "@openstudy/domain
 import { LEECH_TAG, offlineCardPrecondition } from "@openstudy/scheduler";
 import { and, eq, isNull } from "drizzle-orm";
 import { readSyncEpoch } from "../replica-epoch";
-import { readReplicaHistory } from "../replica-history";
+import { openChangesSince } from "../replica-history";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, commandReceipts, noteTags, reviews, tags } from "../schema";
 import { loadCardStudyDetail } from "../study-queries";
@@ -47,24 +47,11 @@ export const offlineUndoHandlers: CommandHandlerMap<"review.offline_undo"> = {
     const affected = new Set(effect.cards.map(({ id }) => id));
     // Exact current values are not enough: another device may have changed a Card
     // and then returned it to the same state. An untracked revision is not proof of safety.
-    const history = readReplicaHistory(
-      connection,
-      collectionId,
-      rating.resultingRevision,
-      currentRevision,
-    );
+    const since = openChangesSince(ctx, rating.resultingRevision);
     if (
-      !history ||
-      history.changes.some(
-        (change) =>
-          change.cardIds.some((id) => affected.has(id)) ||
-          (effect.addedLeechTag &&
-            change.noteIds.includes(effect.noteId) &&
-            (!change.noteEdits?.some(({ id }) => id === effect.noteId) ||
-              change.noteEdits.some(
-                ({ id, tagKeys }) => id === effect.noteId && tagKeys.includes(LEECH_TAG),
-              ))),
-      )
+      !since ||
+      [...affected].some((id) => since.changedExternally("card", id)) ||
+      (effect.addedLeechTag && since.tagMayHaveChangedExternally(effect.noteId, LEECH_TAG))
     ) {
       conflict(
         "The Instance cannot safely Undo this Review because newer work may have changed its Cards or leech Tag.",
