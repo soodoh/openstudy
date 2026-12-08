@@ -1,0 +1,55 @@
+# OpenStudy reference Compose deployment.
+#
+# One non-root container (UID/GID 1000:1000), one named local data volume at /data, and the
+# per-Instance secrets as read-only Compose secret files. CI runs this exact file in the
+# container contract smoke test (tooling/config/src/container-smoke/).
+#
+# Before `docker compose up -d`:
+#   1. Set OPENSTUDY_ORIGIN (and any other inputs below) in a `.env` file next to this file.
+#   2. Create the secret files, readable by UID 1000 and by nobody else:
+#        mkdir -p secrets
+#        openssl rand -base64 48 | tr -d '\n' > secrets/better_auth_secret
+#        openssl rand -base64 48 | tr -d '\n' > secrets/app_signing_key
+#        sudo chown 1000:1000 secrets/* && sudo chmod 0400 secrets/*
+#   3. Put a TLS-terminating reverse proxy in front: OpenStudy only serves plain HTTP and
+#      requires the public https:// origin.
+#
+# Inputs (Compose interpolation; none of them are secret):
+#   OPENSTUDY_ORIGIN        required  public https:// origin, e.g. https://study.example.com
+#   OPENSTUDY_AUTH_MODE     optional  local (default) or oidc
+#   OPENSTUDY_IMAGE         optional  image reference (default ghcr.io/soodoh/openstudy:latest)
+#   OPENSTUDY_HTTP_PORT     optional  loopback host port for the proxy (default 3000)
+#   OPENSTUDY_SECRETS_DIR   optional  directory holding the secret files (default ./secrets)
+
+name: openstudy
+
+services:
+  openstudy:
+    image: ${OPENSTUDY_IMAGE:-ghcr.io/soodoh/openstudy:latest}
+    restart: unless-stopped
+    # The image already runs as 1000:1000; never override `user`.
+    environment:
+      OPENSTUDY_ORIGIN: ${OPENSTUDY_ORIGIN:?set OPENSTUDY_ORIGIN to the public https:// origin}
+      OPENSTUDY_AUTH_MODE: ${OPENSTUDY_AUTH_MODE:-local}
+      OPENSTUDY_BETTER_AUTH_SECRET_FILE: /run/secrets/better_auth_secret
+      OPENSTUDY_APP_SIGNING_KEY_FILE: /run/secrets/app_signing_key
+      # OIDC (OPENSTUDY_AUTH_MODE=oidc): add OPENSTUDY_OIDC_ISSUER, OPENSTUDY_OIDC_CLIENT_ID,
+      # and OPENSTUDY_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret with a matching
+      # secret below. SMTP: OPENSTUDY_SMTP_* and OPENSTUDY_SMTP_PASSWORD_FILE likewise.
+    secrets:
+      - better_auth_secret
+      - app_signing_key
+    volumes:
+      - openstudy-data:/data
+    ports:
+      # Loopback only: publish through the reverse proxy, not directly.
+      - "127.0.0.1:${OPENSTUDY_HTTP_PORT:-3000}:3000"
+
+volumes:
+  openstudy-data:
+
+secrets:
+  better_auth_secret:
+    file: ${OPENSTUDY_SECRETS_DIR:-./secrets}/better_auth_secret
+  app_signing_key:
+    file: ${OPENSTUDY_SECRETS_DIR:-./secrets}/app_signing_key
