@@ -326,6 +326,10 @@ export function createInstanceRuntime(
       return { ready: admitsTraffic(state) };
     },
 
+    isAdmittingTraffic(): boolean {
+      return admitsTraffic(state);
+    },
+
     getAuthMetadata(): AuthPublicMetadata {
       if (!admitsTraffic(state)) {
         return { mode: "local", passwordResetEnabled: false };

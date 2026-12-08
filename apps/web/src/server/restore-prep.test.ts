@@ -8,13 +8,22 @@ import { createCollectionNote, updateCollectionNote } from "./collection-service
 import { getUserCollectionSnapshot } from "./collection-snapshot-service";
 import { getUserCollectionChanges } from "./collection-sync-service";
 import type { AuthConfig } from "./config";
+import { handleSessionApiRequest, requireAuthenticatedApiRequest } from "./route-helpers";
 import { createInstanceRuntime } from "./runtime";
+import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "./runtime-registry";
 import { createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 
 const origin = "https://study.example.com";
 const tempDirs = createTempDirTracker("openstudy-restore-prep-test-");
 
+const GLOBAL_RUNTIME_KEY = Symbol.for("openstudy.instanceRuntime");
+const previousGlobalRuntime = (globalThis as Record<symbol, InstanceRuntimeHandle | undefined>)[
+  GLOBAL_RUNTIME_KEY
+];
+
 afterEach(() => {
+  (globalThis as Record<symbol, InstanceRuntimeHandle | undefined>)[GLOBAL_RUNTIME_KEY] =
+    previousGlobalRuntime;
   tempDirs.cleanup();
 });
 
@@ -307,6 +316,35 @@ describe("restore-prep", () => {
       runtime.bootstrap(env);
       expect(runtime.getCollectionOverview(adminId).ok).toBe(true);
       await signIn(runtime, ADMIN_EMAIL, ADMIN_PASSWORD);
+    } finally {
+      logged.mockRestore();
+      runtime.close();
+    }
+  });
+
+  test("a held Instance answers browser API and session requests as not ready, so offline sync retries later", async () => {
+    const logged = spyOn(console, "error").mockImplementation(() => undefined);
+    const { dataDir, runtime, cookie } = await startWithAdmin();
+    registerGlobalInstanceRuntime(runtime);
+    try {
+      const syncRequest = () =>
+        new Request(`${origin}/api/collection/sync`, {
+          method: "POST",
+          headers: { cookie, origin, "content-type": "application/json" },
+        });
+      const sessionRequest = () => new Request(`${origin}/api/session`, { headers: { cookie } });
+      expect((await requireAuthenticatedApiRequest(syncRequest(), { verifyOrigin: true })).ok).toBe(
+        true,
+      );
+      expect((await handleSessionApiRequest(sessionRequest())).status).toBe(200);
+
+      expect((await restorePrep(dataDir)).exitCode).toBe(0);
+
+      // Offline sync keeps a Pending Change queued on 503 but gives up on 403, and treats a 401
+      // from /api/session as a signed-out User.
+      const gate = await requireAuthenticatedApiRequest(syncRequest(), { verifyOrigin: true });
+      expect(gate.ok ? 200 : gate.response.status).toBe(503);
+      expect((await handleSessionApiRequest(sessionRequest())).status).toBe(503);
     } finally {
       logged.mockRestore();
       runtime.close();

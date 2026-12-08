@@ -121,6 +121,10 @@ export async function requireAuthenticatedApiRequest(
   options?: { readonly verifyOrigin?: boolean },
 ): Promise<AuthenticatedApiGateResult> {
   const runtime = getGlobalInstanceRuntime();
+  // Not ready is retryable: offline sync keeps Pending Changes queued on 503, but not on 403.
+  if (!runtime.isAdmittingTraffic()) {
+    return { ok: false, response: jsonNoStore({ error: "Instance not ready" }, 503) };
+  }
   if (options?.verifyOrigin && !runtime.isTrustedRequestOrigin(request.headers)) {
     return { ok: false, response: jsonNoStore({ error: "Cross-origin request rejected." }, 403) };
   }
@@ -132,6 +136,23 @@ export async function requireAuthenticatedApiRequest(
 }
 
 export type AdminApiGateResult = AuthenticatedApiGateResult;
+
+/**
+ * `GET /api/session`: the signed-in User, or 401 when signed out. A not-ready Instance answers
+ * 503 so offline devices treat it as unreachable rather than as a signed-out User.
+ */
+export async function handleSessionApiRequest(request: Request): Promise<Response> {
+  const runtime = getGlobalInstanceRuntime();
+  if (!runtime.isAdmittingTraffic()) return jsonNoStore({ error: "Instance not ready" }, 503);
+  const session = await runtime.getActiveSession(request.headers);
+  const headers = new Headers(API_JSON_NO_STORE_HEADERS);
+  const offlineGrantUpdate = runtime.getOfflineGrantCookieUpdate(request.headers);
+  if (offlineGrantUpdate) headers.append("set-cookie", offlineGrantUpdate);
+  return new Response(JSON.stringify(session ?? { error: "unauthorized" }), {
+    status: session ? 200 : 401,
+    headers,
+  });
+}
 
 // Check the captured owner before either private sync POST reads its ledger payload.
 export function verifyOfflineSyncUser(request: Request, activeUserId: string): Response | null {
