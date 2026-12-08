@@ -1,11 +1,37 @@
-import type {
-  CollectionSnapshot,
+import {
+  type CollectionCursor,
+  type CollectionSnapshot,
+  isSupportedPendingChange,
   OFFLINE_TRASH_VERSION,
-  OfflineTrashChange,
+  type OfflineTrashChange,
+  type PendingTrashChange,
 } from "@openstudy/domain";
 import { applyOfflineTrashChange } from "../offline-trash";
-import { always, conflict, sendDependencies, text, unverifiedChange } from "./shared";
+import {
+  always,
+  conflict,
+  pendingCheckpoint,
+  sendDependencies,
+  text,
+  unverifiedChange,
+} from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
+
+/** A new Trash change saved against `cursor`; null when it cannot be saved. */
+export function buildTrashChange(
+  cursor: CollectionCursor,
+  change: OfflineTrashChange,
+  operationId?: string,
+): PendingTrashChange | null {
+  const checkpoint = pendingCheckpoint(cursor, operationId);
+  if (!checkpoint) return null;
+  const edit: PendingTrashChange = {
+    version: OFFLINE_TRASH_VERSION,
+    ...checkpoint,
+    command: { type: "trash.offline_change", payload: { change, dependsOn: [] } },
+  };
+  return isSupportedPendingChange(edit) ? edit : null;
+}
 
 const labels = {
   trash_card: "Move Card to Trash",

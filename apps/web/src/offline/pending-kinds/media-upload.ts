@@ -1,6 +1,28 @@
-import type { MediaAsset, OFFLINE_MEDIA_UPLOAD_VERSION } from "@openstudy/domain";
-import { held, never, text, unchanged } from "./shared";
+import {
+  type CollectionCursor,
+  isSupportedPendingChange,
+  type MediaAsset,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
+  type PendingMediaUpload,
+} from "@openstudy/domain";
+import { held, never, pendingCheckpoint, text, unchanged } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
+
+/** A new upload of a Media Asset's saved bytes, against `cursor`; null when it cannot be saved. */
+export function buildMediaUpload(
+  cursor: CollectionCursor,
+  payload: PendingMediaUpload["command"]["payload"],
+  operationId?: string,
+): PendingMediaUpload | null {
+  const checkpoint = pendingCheckpoint(cursor, operationId);
+  if (!checkpoint) return null;
+  const edit: PendingMediaUpload = {
+    version: OFFLINE_MEDIA_UPLOAD_VERSION,
+    ...checkpoint,
+    command: { type: "media_asset.create", payload },
+  };
+  return isSupportedPendingChange(edit) ? edit : null;
+}
 
 const uploadProblems: Partial<Record<number, string>> = {
   400: "The Instance rejected this file. It remains on this device.",

@@ -1,7 +1,28 @@
-import type { OFFLINE_REVIEW_UNDO_VERSION } from "@openstudy/domain";
+import {
+  type CollectionCursor,
+  isSupportedPendingChange,
+  OFFLINE_REVIEW_UNDO_VERSION,
+  type PendingReviewUndo,
+} from "@openstudy/domain";
 import { reviewRejection } from "./review-rejection";
-import { always, text, unchanged, unverifiedReview } from "./shared";
+import { always, pendingCheckpoint, text, unchanged, unverifiedReview } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
+
+/** A new Undo of a rating saved against `cursor`; null when it cannot be saved. */
+export function buildReviewUndo(
+  cursor: CollectionCursor,
+  payload: PendingReviewUndo["command"]["payload"],
+  operationId?: string,
+): PendingReviewUndo | null {
+  const checkpoint = pendingCheckpoint(cursor, operationId);
+  if (!checkpoint) return null;
+  const edit: PendingReviewUndo = {
+    version: OFFLINE_REVIEW_UNDO_VERSION,
+    ...checkpoint,
+    command: { type: "review.offline_undo", payload },
+  };
+  return isSupportedPendingChange(edit) ? edit : null;
+}
 
 /** V5: Undo of the last offline Review in a Deck. */
 export const undo: PendingKind<PendingEdit<typeof OFFLINE_REVIEW_UNDO_VERSION>> = {

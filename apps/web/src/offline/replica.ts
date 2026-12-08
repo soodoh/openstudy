@@ -5,20 +5,13 @@ import {
   type CollectionSnapshot,
   canonicalizeTagKey,
   type DomainCommandReceipt,
-  isSupportedPendingChange,
   isSupportedPendingNoteChange,
   isValidEntityId,
-  isValidOfflineNoteAuthoring,
   MAX_PENDING_CHANGES,
-  OFFLINE_NOTE_AUTHOR_VERSION,
   OFFLINE_NOTE_CHANGE_VERSION,
   OFFLINE_NOTE_EDIT_HEADER,
-  OFFLINE_RATING_VERSION,
-  OFFLINE_REVIEW_UNDO_VERSION,
-  OFFLINE_TRASH_VERSION,
   type OfflineNoteChange,
   type OfflineTrashChange,
-  type PendingNoteAuthoring,
 } from "@openstudy/domain";
 import {
   buildScheduleContextForCard,
@@ -55,11 +48,14 @@ import {
   prepareOfflineNoteConversion,
 } from "./note-authoring";
 import { applyOfflineTrashChange, trashChangeDependencies } from "./offline-trash";
-import { pendingCheckpoint } from "./pending-kinds";
 import { buildDeckChange } from "./pending-kinds/deck-change";
 import { editableNoteField, noteChangeDependencies } from "./pending-kinds/note";
+import { buildNoteAuthoring } from "./pending-kinds/note-author";
 import { buildNoteChange } from "./pending-kinds/note-change";
+import { buildRating } from "./pending-kinds/rating";
 import { buildStudySettingsChange } from "./pending-kinds/settings";
+import { buildTrashChange } from "./pending-kinds/trash";
+import { buildReviewUndo } from "./pending-kinds/undo";
 import { projectPendingReplica, projectPendingSnapshot } from "./pending-overlay";
 import { type OfflineResolution, resolvePendingChange } from "./pending-resolution";
 import { ratingDependencies } from "./rating-dependencies";
@@ -344,14 +340,8 @@ export async function saveOfflineTrashChanges(
       const requires = trashChangeDependencies(projectableChanges(ledger), impact);
       const clean = new Set(projectableChanges(ledger, true).map(({ id }) => id));
       if (requires.some((id) => !clean.has(id))) return "stale";
-      const checkpoint = pendingCheckpoint(snapshot.cursor);
-      if (!checkpoint) return false;
-      const edit = {
-        version: OFFLINE_TRASH_VERSION,
-        ...checkpoint,
-        command: { type: "trash.offline_change", payload: { change, dependsOn: [] } },
-      } as const;
-      if (!isSupportedPendingChange(edit)) return false;
+      const edit = buildTrashChange(snapshot.cursor, change);
+      if (!edit) return false;
       const entry: OfflinePendingChange = {
         id: edit.operationId,
         edit,
@@ -453,31 +443,25 @@ export async function saveOfflineRating(
       { decks: source.decks, targetDeckId: input.deckId },
     );
     if (requires.some((id) => !clean.has(id) || study.skipped.has(id))) return "stale";
-    const checkpoint = pendingCheckpoint(snapshot.cursor);
-    if (!checkpoint) return false;
-    const edit = {
-      version: OFFLINE_RATING_VERSION,
-      ...checkpoint,
-      command: {
-        type: "review.offline_rate",
-        payload: {
-          id: createOperationId(),
-          cardId: card.id,
-          targetDeckId: input.deckId,
-          reviewedAt: input.reviewedAt,
-          studyDay: localRating.studyDay,
-          rating: input.rating,
-          durationMs: localRating.durationMs,
-          studyEarly: input.studyEarly,
-          before: offlineCardPrecondition(card),
-          rules: offlineStudyRules(source, card, input.deckId, context),
-          buriedSiblingIds: localRating.buriedSiblingIds,
-          dayLoad,
-          dependsOn: [],
-        },
-      },
-    } as const;
-    if (!isSupportedPendingChange(edit)) return false;
+    const reviewId = createOperationId();
+    const edit =
+      reviewId &&
+      buildRating(snapshot.cursor, {
+        id: reviewId,
+        cardId: card.id,
+        targetDeckId: input.deckId,
+        reviewedAt: input.reviewedAt,
+        studyDay: localRating.studyDay,
+        rating: input.rating,
+        durationMs: localRating.durationMs,
+        studyEarly: input.studyEarly,
+        before: offlineCardPrecondition(card),
+        rules: offlineStudyRules(source, card, input.deckId, context),
+        buriedSiblingIds: localRating.buriedSiblingIds,
+        dayLoad,
+        dependsOn: [],
+      });
+    if (!edit) return false;
     const entry = {
       id: edit.operationId,
       edit,
@@ -512,18 +496,12 @@ export async function saveOfflineReviewUndo(
       return false;
     const target = latestOfflineReview(snapshot, sync, deckId);
     if (!target || target.reviewId !== reviewId) return false;
-    const checkpoint = pendingCheckpoint(snapshot.cursor);
-    if (!checkpoint) return false;
-    const { operationId } = checkpoint;
-    const edit = {
-      version: OFFLINE_REVIEW_UNDO_VERSION,
-      ...checkpoint,
-      command: {
-        type: "review.offline_undo",
-        payload: { reviewId, ratingOperationId: target.operationId },
-      },
-    } as const;
-    if (!isSupportedPendingChange(edit)) return false;
+    const edit = buildReviewUndo(snapshot.cursor, {
+      reviewId,
+      ratingOperationId: target.operationId,
+    });
+    if (!edit) return false;
+    const { operationId } = edit;
     const entry: OfflinePendingChange = {
       id: operationId,
       edit,
@@ -627,7 +605,7 @@ export async function saveOfflineNoteAuthoring(
         : prepareOfflineNoteAuthoring(local, input);
     if (plan?.status !== "planned") return plan;
     const { payload, cardCount } = plan;
-    const checkpoint = pendingCheckpoint(snapshot.cursor);
+    const edit = buildNoteAuthoring(snapshot.cursor, payload);
     const media = planMediaUploads(
       snapshot,
       sync,
@@ -635,21 +613,12 @@ export async function saveOfflineNoteAuthoring(
       localAssets,
       noteMediaAssetIds(local, input.noteId),
     );
-    if (
-      !checkpoint ||
-      !media ||
-      !isValidOfflineNoteAuthoring(payload) ||
-      sync.pending.length + media.uploads.length >= MAX_PENDING_CHANGES
-    )
+    if (!edit || !media || sync.pending.length + media.uploads.length >= MAX_PENDING_CHANGES)
       return null;
-    const edit: PendingNoteAuthoring = {
-      version: OFFLINE_NOTE_AUTHOR_VERSION,
-      ...checkpoint,
-      command: { type: "note.offline_author", payload },
-    };
-    const { operationId } = checkpoint;
-    const placedIn = [...payload.cards, ...payload.transitions].map(({ deckId }) => deckId);
-    if (payload.intent.kind !== "convert") placedIn.push(payload.intent.deckId);
+    const { operationId, command } = edit;
+    const { cards, transitions, intent } = command.payload;
+    const placedIn = [...cards, ...transitions].map(({ deckId }) => deckId);
+    if (intent.kind !== "convert") placedIn.push(intent.deckId);
     const requires = [
       ...new Set([
         ...base.map(({ id }) => id),

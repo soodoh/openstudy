@@ -1,7 +1,10 @@
 import {
+  type CollectionCursor,
   canonicalizeTagKey,
+  isSupportedPendingChange,
   mergeOfflineNoteTags,
-  type OFFLINE_RATING_VERSION,
+  OFFLINE_RATING_VERSION,
+  type PendingRating,
   RATING_LABELS,
   type TodayReviewActivity,
 } from "@openstudy/domain";
@@ -13,8 +16,24 @@ import {
 } from "@openstudy/scheduler";
 import { captureUndoCard } from "../review-undo";
 import { reviewRejection } from "./review-rejection";
-import { always, sendDependencies, text, unverifiedReview } from "./shared";
+import { always, pendingCheckpoint, sendDependencies, text, unverifiedReview } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
+
+/** A new rating saved against `cursor`; null when it cannot be saved. */
+export function buildRating(
+  cursor: CollectionCursor,
+  payload: PendingRating["command"]["payload"],
+  operationId?: string,
+): PendingRating | null {
+  const checkpoint = pendingCheckpoint(cursor, operationId);
+  if (!checkpoint) return null;
+  const edit: PendingRating = {
+    version: OFFLINE_RATING_VERSION,
+    ...checkpoint,
+    command: { type: "review.offline_rate", payload },
+  };
+  return isSupportedPendingChange(edit) ? edit : null;
+}
 
 /** The Today Summary inputs of a rating, so a later Undo can subtract it. */
 export function todayReview(rating: ScheduleReviewResult, cardId: string): TodayReviewActivity {
