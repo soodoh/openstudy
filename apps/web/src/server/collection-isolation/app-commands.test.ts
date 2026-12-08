@@ -5,7 +5,7 @@ import {
   type DeckPresetConfig,
   DOMAIN_COMMAND_SCHEMA_VERSION,
   type DomainCommand,
-  type GenericCommandType,
+  type OnlineCommandType,
   type SchedulingState,
 } from "@openstudy/domain";
 import {
@@ -47,7 +47,7 @@ type CommandAttack = (target: CollectionIds, alice: AliceContext) => DomainComma
  * type fails typechecking here until its cross-Collection references are listed. Offline
  * commands are probed through sync in `offline-sync.test.ts`.
  */
-const COMMAND_ATTACKS: Record<GenericCommandType, readonly CommandAttack[]> = {
+const COMMAND_ATTACKS: Record<OnlineCommandType, readonly CommandAttack[]> = {
   // Collection preferences name no item.
   "collection.update_preferences": [],
   // Names only its own new ID; see ID_COLLISIONS.

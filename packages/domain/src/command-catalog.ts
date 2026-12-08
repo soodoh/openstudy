@@ -14,14 +14,6 @@ export type PendingCommandType = SupportedPendingChange["command"]["type"];
 export type CommandCheckpoint = "online" | "offline-exact" | "offline-merge";
 
 /**
- * Who may author the command:
- * - `generic`: any authenticated client, through the generic Collection endpoint.
- * - `internal`: server code only, never the generic endpoint.
- * - `offline-only`: a device's offline ledger, through Pending Change upload.
- */
-export type CommandTransport = "generic" | "internal" | "offline-only";
-
-/**
  * Whether a successful run records its changed rows for incremental replica pulls
  * (`recordReplicaChanges`):
  * - `tracked`: every successful run records them.
@@ -41,34 +33,27 @@ export type ReplayRequirement =
   /** The command reads no Collection state. */
   | "always";
 
-type Ingress =
-  | { readonly checkpoint: "online"; readonly transport: "generic" | "internal" }
-  | {
-      readonly checkpoint: "offline-exact" | "offline-merge";
-      readonly transport: "offline-only";
-    };
-
 type Replay<T extends CommandType> = T extends PendingCommandType
   ? { readonly replay: ReplayRequirement | ((payload: PayloadOf<T>) => ReplayRequirement) }
   : { readonly replay?: never };
 
 export type CommandClassification<T extends CommandType = CommandType> = T extends CommandType
-  ? Ingress & { readonly replica: ReplicaTracking } & Replay<T>
+  ? { readonly checkpoint: CommandCheckpoint; readonly replica: ReplicaTracking } & Replay<T>
   : never;
 
 export type CommandCatalog = { readonly [T in CommandType]: CommandClassification<T> };
 
-const online = { checkpoint: "online", transport: "generic", replica: "tracked" } as const;
+const online = { checkpoint: "online", replica: "tracked" } as const;
 const onlineUntracked = { ...online, replica: "untracked" } as const;
-const offlineMerge = {
-  checkpoint: "offline-merge",
-  transport: "offline-only",
-  replica: "tracked",
-} as const;
+const offlineMerge = { checkpoint: "offline-merge", replica: "tracked" } as const;
 
 /**
  * The one place each domain command is classified. Checkpoint enforcement, envelope validation,
- * generic endpoint access, reseed replay and the device-authored set all derive from it.
+ * reseed replay and the device-authored set all derive from it.
+ *
+ * No ingress accepts a raw command except Pending Change upload, which accepts only a
+ * `SupportedPendingChange`. Every other command, `review.record` included, runs only from server
+ * code through a Collection context; an online rating is `review.rate`.
  *
  * `untracked` and `partial` entries are not a recorded decision: replicas at an earlier
  * checkpoint reseed after them. Changing a `replica` value here is a behaviour change, and the
@@ -113,7 +98,6 @@ export const COMMAND_CATALOG = {
   "note.bulk_find_replace": onlineUntracked,
   "note.edit_field": {
     checkpoint: "offline-exact",
-    transport: "offline-only",
     replica: "tracked",
     replay: "current-revision",
   },
@@ -155,10 +139,15 @@ export const COMMAND_CATALOG = {
   "media_asset.delete": online,
 } as const satisfies CommandCatalog;
 
-/** Commands any authenticated client may submit through the generic Collection endpoint. */
-export type GenericCommandType = {
-  [T in CommandType]: (typeof COMMAND_CATALOG)[T]["transport"] extends "generic" ? T : never;
+/** Commands with the `online` checkpoint: server code runs them through a Collection context. */
+export type OnlineCommandType = {
+  [T in CommandType]: (typeof COMMAND_CATALOG)[T]["checkpoint"] extends "online" ? T : never;
 }[CommandType];
+
+function hasOfflineCheckpoint(type: unknown): boolean {
+  const checkpoint = classifyCommand(type)?.checkpoint;
+  return checkpoint === "offline-exact" || checkpoint === "offline-merge";
+}
 
 /** Untrusted input: returns undefined for anything that is not a known command type. */
 export function classifyCommand(type: unknown): CommandClassification | undefined {
@@ -168,7 +157,7 @@ export function classifyCommand(type: unknown): CommandClassification | undefine
 
 /** Envelope rule: an offline checkpoint needs the base revision the device saved against. */
 export function requiresOfflineBaseRevision(type: unknown): boolean {
-  return classifyCommand(type)?.transport === "offline-only";
+  return hasOfflineCheckpoint(type);
 }
 
 /**
@@ -176,7 +165,7 @@ export function requiresOfflineBaseRevision(type: unknown): boolean {
  * account for an offline change's base; any other receipt after the checkpoint is concurrent.
  */
 export function isDeviceAuthoredCommand(type: unknown): boolean {
-  return classifyCommand(type)?.transport === "offline-only";
+  return hasOfflineCheckpoint(type);
 }
 
 /** What a validated Pending Change's command needs to be replayed after a reseed. */
