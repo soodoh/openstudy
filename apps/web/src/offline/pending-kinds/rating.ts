@@ -16,7 +16,14 @@ import {
 } from "@openstudy/scheduler";
 import { captureUndoCard } from "../review-undo";
 import { reviewRejection } from "./review-rejection";
-import { always, pendingCheckpoint, sendDependencies, text, unverifiedReview } from "./shared";
+import {
+  always,
+  footprint,
+  pendingCheckpoint,
+  sendDependencies,
+  text,
+  unverifiedReview,
+} from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
 /** A new rating saved against `cursor`; null when it cannot be saved. */
@@ -98,6 +105,25 @@ export const rating: PendingKind<PendingEdit<typeof OFFLINE_RATING_VERSION>> = {
       inverse && { cards: inverse, noteId: note.id, addedLeechTag },
     );
     return "applied";
+  },
+  footprint({ edit, localRating }) {
+    const { cardId } = edit.command.payload;
+    const cards = [{ cardId, effect: "scheduled" } as const];
+    // A rating saved before its local result was recorded wrote only its Card, as far as this
+    // device knows.
+    if (!localRating) return footprint({ cards });
+    const { noteId, addedLeechTag } = localRating;
+    return footprint({
+      cards,
+      notes: [
+        {
+          noteId,
+          reviewed: true,
+          ...(addedLeechTag ? { tags: { add: [LEECH_TAG], remove: [] } } : {}),
+        },
+      ],
+      rating: { cardId, local: localRating },
+    });
   },
   unverifiedMessage: unverifiedReview,
   dismissLabel: "Dismiss rating",

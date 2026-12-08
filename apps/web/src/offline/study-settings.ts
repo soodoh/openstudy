@@ -176,7 +176,7 @@ function changedKeys<T extends object>(before: T, after: T): (keyof T)[] {
 }
 
 /** Keys a change writes; dependents must upload after a change that wrote what they read. */
-function settingsAccess(change: OfflineStudySettingsChange): {
+export function settingsAccess(change: OfflineStudySettingsChange): {
   readonly reads: readonly string[];
   readonly writes: readonly string[];
 } {

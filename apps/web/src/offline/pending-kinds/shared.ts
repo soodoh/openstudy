@@ -1,7 +1,7 @@
 import type { CollectionCursor, PendingChangeCheckpoint } from "@openstudy/domain";
 import { createOperationId } from "../../lib/operation-id";
 import type { PendingChangeProblem } from "../sync-ledger";
-import type { ChangeView, UploadOutcome } from "./types";
+import type { ChangeView, PendingFootprint, UploadOutcome } from "./types";
 
 export function text(value: string): ChangeView {
   return { shape: "text", text: value };
@@ -54,4 +54,9 @@ export function conflict(
     kind: "conflict",
     problem: { kind: "conflict", message, revision, rejectedResolution },
   };
+}
+
+/** A footprint with the given parts; the rest wrote nothing. */
+export function footprint(parts: Partial<PendingFootprint> = {}): PendingFootprint {
+  return { notes: [], cards: [], decks: [], settings: { reads: [], writes: [] }, ...parts };
 }

@@ -1,5 +1,6 @@
 import {
   type CollectionCursor,
+  canonicalizeTagKey,
   isSupportedPendingChange,
   isValidOfflineNoteAuthoring,
   OFFLINE_NOTE_AUTHOR_VERSION,
@@ -7,7 +8,14 @@ import {
 } from "@openstudy/domain";
 import { projectNoteAuthoring } from "../note-authoring";
 import { describeNoteInstance, noteSubject } from "./note";
-import { always, conflict, pendingCheckpoint, sendDependencies, unverifiedChange } from "./shared";
+import {
+  always,
+  conflict,
+  footprint,
+  pendingCheckpoint,
+  sendDependencies,
+  unverifiedChange,
+} from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
 /**
@@ -53,6 +61,23 @@ export const noteAuthor: PendingKind<NoteAuthoring> = {
       : "skipped",
   unverifiedMessage: unverifiedChange,
   route: "change",
+  footprint({ edit }) {
+    const { id, tags, intent, cards, transitions } = edit.command.payload;
+    return footprint({
+      notes: [
+        {
+          noteId: id,
+          authored: true,
+          // Creating or editing sets the Tags; changing the Note Type keeps them.
+          ...(intent.kind === "convert" ? {} : { tags: { set: tags.map(canonicalizeTagKey) } }),
+        },
+      ],
+      authoredCards: {
+        created: cards.map((card) => card.id),
+        transitioned: transitions.map((transition) => transition.id),
+      },
+    });
+  },
   describe({ edit }) {
     const { fields, tags, noteTypeName, cards, transitions } = edit.command.payload;
     const orphans = transitions.filter(

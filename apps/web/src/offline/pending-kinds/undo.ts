@@ -4,8 +4,9 @@ import {
   OFFLINE_REVIEW_UNDO_VERSION,
   type PendingReviewUndo,
 } from "@openstudy/domain";
+import { LEECH_TAG } from "@openstudy/scheduler";
 import { reviewRejection } from "./review-rejection";
-import { always, pendingCheckpoint, text, unchanged, unverifiedReview } from "./shared";
+import { always, footprint, pendingCheckpoint, text, unchanged, unverifiedReview } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
 /** A new Undo of a rating saved against `cursor`; null when it cannot be saved. */
@@ -41,6 +42,20 @@ export const undo: PendingKind<PendingEdit<typeof OFFLINE_REVIEW_UNDO_VERSION>> 
       ctx.reviews.undoVerifiedRating(ratingOperationId, confirmed, rating?.appliedAt, cards, notes)
       ? "applied"
       : "skipped";
+  },
+  footprint({ localUndo }) {
+    if (!localUndo) return footprint();
+    const { noteId, cardIds, addedLeechTag } = localUndo;
+    return footprint({
+      notes: [
+        {
+          noteId,
+          reviewed: true,
+          ...(addedLeechTag ? { tags: { add: [], remove: [LEECH_TAG] } } : {}),
+        },
+      ],
+      cards: cardIds.map((cardId) => ({ cardId, effect: "undone" })),
+    });
   },
   unverifiedMessage: unverifiedReview,
   dismissLabel: "Dismiss Undo",

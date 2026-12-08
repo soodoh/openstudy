@@ -1,4 +1,5 @@
 import {
+  isSupportedPendingChange,
   OFFLINE_DECK_CHANGE_VERSION,
   OFFLINE_MEDIA_UPLOAD_VERSION,
   OFFLINE_NOTE_AUTHOR_VERSION,
@@ -18,12 +19,24 @@ import { noteChange } from "./pending-kinds/note-change";
 import { noteEdit } from "./pending-kinds/note-edit";
 import { rating } from "./pending-kinds/rating";
 import { settings } from "./pending-kinds/settings";
+import { footprint } from "./pending-kinds/shared";
 import { trash } from "./pending-kinds/trash";
-import type { PendingEdit, PendingKind } from "./pending-kinds/types";
+import type { PendingEdit, PendingFootprint, PendingKind } from "./pending-kinds/types";
 import { undo } from "./pending-kinds/undo";
+import type { OfflinePendingChange } from "./sync-ledger";
 
 export { pendingCheckpoint } from "./pending-kinds/shared";
-export type { ChangeView, PendingEdit, PendingEntry, PendingKind } from "./pending-kinds/types";
+export type {
+  CardWrite,
+  ChangeView,
+  DeckWrite,
+  NoteWrite,
+  PendingEdit,
+  PendingEntry,
+  PendingFootprint,
+  PendingKind,
+  TagWrite,
+} from "./pending-kinds/types";
 
 /**
  * Every Pending Change version the device can save, upload, or resolve, keyed by the domain's
@@ -45,4 +58,14 @@ const PENDING_KINDS = {
 /** The entry of a supported change's own version. Callers check `isSupportedPendingChange` first. */
 export function pendingKind<E extends SupportedPendingChange>(edit: E): PendingKind<E> {
   return PENDING_KINDS[edit.version] as unknown as PendingKind<E>;
+}
+
+const NO_FOOTPRINT = footprint();
+
+/** What a saved change wrote on this device; a change this version cannot read wrote nothing it can name. */
+export function pendingFootprint(entry: OfflinePendingChange): PendingFootprint {
+  const { edit } = entry;
+  return isSupportedPendingChange(edit)
+    ? pendingKind(edit).footprint({ ...entry, edit })
+    : NO_FOOTPRINT;
 }

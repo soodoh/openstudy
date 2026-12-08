@@ -5,7 +5,7 @@ import {
   OFFLINE_MEDIA_UPLOAD_VERSION,
   type PendingMediaUpload,
 } from "@openstudy/domain";
-import { held, never, pendingCheckpoint, text, unchanged } from "./shared";
+import { footprint, held, never, pendingCheckpoint, text, unchanged } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
 /** A new upload of a Media Asset's saved bytes, against `cursor`; null when it cannot be saved. */
@@ -43,6 +43,7 @@ export const mediaUpload: PendingKind<PendingEdit<typeof OFFLINE_MEDIA_UPLOAD_VE
   project: () => "applied",
   unverifiedMessage:
     "The Instance cannot verify whether this file was uploaded or can be safely uploaded again. It remains on this device.",
+  footprint: ({ edit }) => footprint({ mediaAssetId: edit.command.payload.id }),
   verifiedRecord: ({ edit }) => ({ mediaUpload: edit.command.payload }),
   route: "media",
   describe({ edit }) {
