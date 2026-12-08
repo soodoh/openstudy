@@ -17,7 +17,7 @@ import {
   OPENSTUDY_CARD_THEME_TOKENS,
   validateExternalHref,
 } from "../lib/card-sandbox";
-import { useFrameFocused } from "../lib/focus-trap";
+import { useFrameFocused } from "../lib/frame-focus";
 import { loadMathJaxBundleBlob } from "../lib/mathjax";
 import type { ResolvedTheme } from "../lib/theme";
 import { cn } from "../lib/utils";
