@@ -33,7 +33,8 @@ const RATING_BUTTONS: readonly RatingButtonConfig[] = [
     rating: 1,
     label: "Again",
     keyHint: "1",
-    toneClass: "border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/20",
+    toneClass:
+      "border-destructive/40 bg-destructive/10 text-destructive-text hover:bg-destructive/20",
   },
   {
     rating: 2,
@@ -84,7 +85,7 @@ export function ActiveReviewToastBanner({
       data-toast-tone={toast.tone}
       className={cn(
         "flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm shadow-xs",
-        toast.tone === "error" && "border-destructive/40 bg-destructive/10 text-destructive",
+        toast.tone === "error" && "border-destructive/40 bg-destructive/10 text-destructive-text",
         toast.tone === "warning" &&
           "border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200",
         toast.tone === "info" && "border-border bg-card text-card-foreground",
@@ -293,7 +294,7 @@ export function ActiveReviewSwipeOverlay({
         swipeState.direction === "left"
           ? swipeState.willCommit
             ? "border-destructive bg-destructive/95 text-destructive-foreground"
-            : "border-destructive/50 bg-card/95 text-destructive"
+            : "border-destructive/50 bg-card/95 text-destructive-text"
           : swipeState.willCommit
             ? "border-emerald-600 bg-emerald-600 text-white"
             : "border-emerald-600/50 bg-card/95 text-emerald-700 dark:text-emerald-300",
@@ -405,14 +406,14 @@ export function ActiveReviewDock({
                   >
                     <span className="flex items-center gap-1.5 text-sm font-semibold">
                       <span>{btn.label}</span>
-                      <kbd className="hidden rounded border border-current/25 px-1 font-mono text-[10px] opacity-75 sm:inline">
+                      <kbd className="hidden rounded border border-current/25 px-1 font-mono text-[10px] sm:inline">
                         {btn.keyHint}
                       </kbd>
                     </span>
                     {showNextIntervals ? (
                       <span
                         data-testid={`rate-interval-${btn.rating}`}
-                        className="mt-0.5 font-mono text-xs opacity-85"
+                        className="mt-0.5 font-mono text-xs"
                       >
                         {preview.label}
                       </span>

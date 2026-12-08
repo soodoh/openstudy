@@ -12,6 +12,7 @@
     "openstudy": "workspace:*"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@openstudy/anki-interop": "workspace:*",
     "@openstudy/config": "workspace:*",
     "@playwright/test": "1.65.2",
