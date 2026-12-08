@@ -11,7 +11,11 @@ import {
 import { hashPassword } from "better-auth/crypto";
 import { readInstanceAuthLock, stampInstanceAuthLock } from "./auth-lock";
 import { validateEmail, validatePassword } from "./invitations";
-import { formatRestorePrepReport, prepareRestoredInstance } from "./restore-prep";
+import {
+  completeRestoredInstance,
+  formatRestorePrepReport,
+  prepareRestoredInstance,
+} from "./restore-prep";
 
 export interface AdminCliIo {
   readonly readStdin?: () => Promise<string>;
@@ -27,7 +31,7 @@ interface ParsedArgs {
 }
 
 const VALUE_FLAGS = new Set(["--email", "--name", "--user-id", "--password-file"]);
-const BOOL_FLAGS = new Set(["--password-stdin", "--reset-password", "--help", "-h"]);
+const BOOL_FLAGS = new Set(["--password-stdin", "--reset-password", "--complete", "--help", "-h"]);
 
 function parseArgs(argv: readonly string[]): ParsedArgs {
   const command = argv[0] && !argv[0].startsWith("-") ? argv[0] : null;
@@ -205,7 +209,9 @@ function printUsage(stdout: (line: string) => void): void {
       "  recover-admin        --user-id <exact-user-id> [--reset-password] [--password-stdin | --password-file <path>]",
       "  reset-local-password --user-id <exact-user-id> [--password-stdin | --password-file <path>]",
       "  list-users",
-      "  restore-prep         Run on a restored volume before reopening traffic: starts a new sync history and ends all browser sessions",
+      "  restore-prep         Run on a restored volume before reopening traffic: starts a new sync history, ends all browser sessions,",
+      "                       and holds the Instance out of traffic until access is reconciled",
+      "  restore-prep --complete  Lift the restore hold after reconciliation",
     ].join("\n"),
   );
 }
@@ -474,6 +480,14 @@ export async function runAdminCli(
       }
 
       case "restore-prep": {
+        if (parsed.flags.get("--complete") === true) {
+          io.stdout(
+            completeRestoredInstance(connection)
+              ? "[openstudy:admin] Restore hold lifted; the next startup admits traffic."
+              : "[openstudy:admin] No restore hold is in place.",
+          );
+          return 0;
+        }
         const report = prepareRestoredInstance(connection);
         for (const line of formatRestorePrepReport(report)) io.stdout(`[openstudy:admin] ${line}`);
         return 0;

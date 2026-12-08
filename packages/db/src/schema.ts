@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 20;
+export const SUPPORTED_SCHEMA_VERSION = 21;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -26,6 +26,8 @@ export const instanceMetadata = sqliteTable(
     authMode: text("auth_mode", { enum: ["local", "oidc"] }),
     oidcIssuer: text("oidc_issuer"),
     oidcClientId: text("oidc_client_id"),
+    /** Set by host-only restore-prep (ADR-0012); startup refuses traffic until it is lifted. */
+    restoreHoldSince: integer("restore_hold_since", { mode: "timestamp_ms" }),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
   },
