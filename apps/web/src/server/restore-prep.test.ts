@@ -1,11 +1,13 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { cpSync } from "node:fs";
 import { ensureUserCollectionSeeded, migrateDatabase, openDatabase, user } from "@openstudy/db";
 import type { CollectionCursor } from "@openstudy/domain";
 import { runAdminCli } from "./admin-cli";
+import { stampInstanceAuthLock } from "./auth-lock";
 import { createCollectionNote, updateCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot } from "./collection-snapshot-service";
 import { getUserCollectionChanges } from "./collection-sync-service";
+import type { AuthConfig } from "./config";
 import { createInstanceRuntime } from "./runtime";
 import { createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 
@@ -85,9 +87,13 @@ function listDecks(runtime: ReturnType<typeof createInstanceRuntime>, secret: st
   );
 }
 
-async function restorePrep(dataDir: string) {
+async function restorePrep(dataDir: string, ...flags: string[]) {
   const capture = captureIo();
-  const exitCode = await runAdminCli(["restore-prep"], { OPENSTUDY_DATA_DIR: dataDir }, capture.io);
+  const exitCode = await runAdminCli(
+    ["restore-prep", ...flags],
+    { OPENSTUDY_DATA_DIR: dataDir },
+    capture.io,
+  );
   return { exitCode, ...capture };
 }
 
@@ -203,6 +209,7 @@ describe("restore-prep", () => {
     const prep = await restorePrep(dataDir);
     expect(prep.exitCode).toBe(0);
     expect(prep.out.join("\n")).toContain("Ended 2 browser sessions");
+    expect((await restorePrep(dataDir, "--complete")).exitCode).toBe(0);
 
     const restored = createInstanceRuntime();
     try {
@@ -223,6 +230,175 @@ describe("restore-prep", () => {
     }
   });
 
+  test("holds the restored Instance out of traffic across restarts until --complete", async () => {
+    const env = createValidLocalEnv(tempDirs.create());
+    const dataDir = env.OPENSTUDY_DATA_DIR ?? "";
+    withVolume(dataDir, () => undefined);
+
+    const prep = await restorePrep(dataDir);
+    expect(prep.exitCode).toBe(0);
+
+    for (let restart = 0; restart < 2; restart += 1) {
+      const held = createInstanceRuntime();
+      expect(() => held.bootstrap(env)).toThrow(/restore hold.*restore-prep --complete/s);
+      expect(held.checkReadiness().ready).toBe(false);
+      held.close();
+    }
+
+    const complete = await restorePrep(dataDir, "--complete");
+    expect(complete.exitCode).toBe(0);
+    expect(complete.out.join("\n")).toContain("Restore hold lifted");
+
+    const reopened = createInstanceRuntime();
+    try {
+      reopened.bootstrap(env);
+      expect(reopened.checkReadiness().ready).toBe(true);
+    } finally {
+      reopened.close();
+    }
+  });
+
+  test("a running Instance stops being ready once restore-prep holds its volume", async () => {
+    const env = createValidLocalEnv(tempDirs.create());
+    const running = createInstanceRuntime();
+    const logged = spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      running.bootstrap(env);
+      expect(running.checkReadiness().ready).toBe(true);
+
+      expect((await restorePrep(env.OPENSTUDY_DATA_DIR ?? "")).exitCode).toBe(0);
+      expect(running.checkReadiness().ready).toBe(false);
+      expect(running.checkReadiness().ready).toBe(false);
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(String(logged.mock.calls[0]?.[0])).toMatch(/restore hold.*restore-prep --complete/s);
+    } finally {
+      logged.mockRestore();
+      running.close();
+    }
+  });
+
+  test("the admin CLI reconciles access during the hold, and the reconciled access works after --complete", async () => {
+    const env = createValidLocalEnv(tempDirs.create());
+    const dataDir = env.OPENSTUDY_DATA_DIR ?? "";
+    const cliEnv = { OPENSTUDY_DATA_DIR: dataDir };
+    const preRestore = createInstanceRuntime();
+    preRestore.bootstrap(env);
+    preRestore.close();
+    const withPassword = (password: string) => ({
+      ...captureIo().io,
+      readStdin: async () => `${password}\n`,
+    });
+    expect(
+      await runAdminCli(
+        ["create-local-admin", "--email", "admin@example.com", "--password-stdin"],
+        cliEnv,
+        withPassword("restored-password-001"),
+      ),
+    ).toBe(0);
+    expect((await restorePrep(dataDir)).exitCode).toBe(0);
+
+    const listed = captureIo();
+    expect(await runAdminCli(["list-users"], cliEnv, listed.io)).toBe(0);
+    const adminId = /user_id=(\S+) email=admin@example\.com role=admin/.exec(
+      listed.out.join("\n"),
+    )?.[1];
+    if (!adminId) throw new Error(`Admin not listed: ${listed.out.join("\n")}`);
+    expect(
+      await runAdminCli(
+        ["recover-admin", "--user-id", adminId, "--reset-password", "--password-stdin"],
+        cliEnv,
+        withPassword("reconciled-password-002"),
+      ),
+    ).toBe(0);
+    expect(
+      await runAdminCli(
+        ["reset-local-password", "--user-id", adminId, "--password-stdin"],
+        cliEnv,
+        withPassword("reconciled-password-003"),
+      ),
+    ).toBe(0);
+
+    expect(() => createInstanceRuntime().bootstrap(env)).toThrow(/restore hold/);
+    expect((await restorePrep(dataDir, "--complete")).exitCode).toBe(0);
+
+    const reopened = createInstanceRuntime();
+    try {
+      reopened.bootstrap(env);
+      const cookie = await signIn(reopened, "admin@example.com", "reconciled-password-003");
+      expect((await reopened.getActiveSession(new Headers({ cookie })))?.user.email).toBe(
+        "admin@example.com",
+      );
+    } finally {
+      reopened.close();
+    }
+  });
+
+  describe("reconciliation report", () => {
+    function seedUsers(dataDir: string, auth: AuthConfig) {
+      withVolume(dataDir, (db) => {
+        stampInstanceAuthLock(db, auth);
+        const at = (ms: number) => new Date(Date.UTC(2026, 0, 1) + ms);
+        const users = [
+          { id: "owner", role: "admin", disabledAt: null },
+          { id: "learner", role: "user", disabledAt: null },
+          { id: "former-admin", role: "admin", disabledAt: at(60_000) },
+          { id: "leaver", role: "user", disabledAt: at(120_000) },
+        ] as const;
+        users.forEach(({ id, role, disabledAt }, index) => {
+          db.db
+            .insert(user)
+            .values({
+              id,
+              name: id,
+              email: `${id}@example.test`,
+              role,
+              disabledAt,
+              createdAt: at(index),
+              updatedAt: at(index),
+            })
+            .run();
+        });
+      });
+    }
+
+    test("lists Instance Admins, disabled Users, and the local sign-in mode", async () => {
+      const volume = tempDirs.create();
+      seedUsers(volume, { mode: "local" });
+
+      const prep = await restorePrep(volume);
+      expect(prep.exitCode).toBe(0);
+      const report = prep.out.join("\n");
+      expect(report).toContain(
+        [
+          "[openstudy:admin] Sign-in mode: local",
+          "[openstudy:admin] Instance Admins (2):",
+          "[openstudy:admin]   user_id=owner email=owner@example.test status=active",
+          "[openstudy:admin]   user_id=former-admin email=former-admin@example.test status=disabled",
+          "[openstudy:admin] Disabled Users (2):",
+          "[openstudy:admin]   user_id=former-admin email=former-admin@example.test role=admin disabled_at=2026-01-01T00:01:00.000Z",
+          "[openstudy:admin]   user_id=leaver email=leaver@example.test role=user disabled_at=2026-01-01T00:02:00.000Z",
+        ].join("\n"),
+      );
+      expect(report).toContain('"restore-prep --complete"');
+      expect(report).not.toContain("IdP");
+    });
+
+    test("reminds the operator to check IdP admission only in OIDC mode", async () => {
+      const volume = tempDirs.create();
+      seedUsers(volume, {
+        mode: "oidc",
+        issuer: "https://idp.example.test",
+        clientId: "openstudy",
+      });
+
+      const report = (await restorePrep(volume)).out.join("\n");
+      expect(report).toContain(
+        "[openstudy:admin] Sign-in mode: oidc (issuer https://idp.example.test)",
+      );
+      expect(report).toMatch(/IdP still admits only/);
+    });
+  });
+
   test("revokes every restored PAT: it gets 401 on /api/v1 and is listed as revoked", async () => {
     const { env, dataDir, adminId, runtime: preRestore } = await startWithAdmin();
     const minted = ["Sync script", "Backup job"].map((label) => {
@@ -241,6 +417,7 @@ describe("restore-prep", () => {
     const prep = await restorePrep(dataDir);
     expect(prep.exitCode).toBe(0);
     expect(prep.out.join("\n")).toContain("Revoked 2 personal access tokens");
+    expect((await restorePrep(dataDir, "--complete")).exitCode).toBe(0);
 
     const restored = createInstanceRuntime();
     try {
@@ -286,6 +463,7 @@ describe("restore-prep", () => {
     const prep = await restorePrep(dataDir);
     expect(prep.exitCode).toBe(0);
     expect(prep.out.join("\n")).toContain("Revoked 2 outstanding invitations");
+    expect((await restorePrep(dataDir, "--complete")).exitCode).toBe(0);
 
     const restored = createInstanceRuntime();
     try {
@@ -336,6 +514,7 @@ describe("restore-prep", () => {
     const prep = await restorePrep(dataDir);
     expect(prep.exitCode).toBe(0);
     expect(prep.out.join("\n")).toContain("Invalidated 1 password-reset links");
+    expect((await restorePrep(dataDir, "--complete")).exitCode).toBe(0);
 
     const restored = createInstanceRuntime({ sendMail });
     try {

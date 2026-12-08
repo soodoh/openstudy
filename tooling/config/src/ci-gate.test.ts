@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -30,6 +31,20 @@ describe("ci-gate.sh path list", () => {
     const appPaths = /APP_PATHS=\(([^)]*)\)/.exec(script)?.[1]?.trim().split(/\s+/) ?? [];
 
     expect(appPaths.toSorted()).toEqual(pushPaths.toSorted());
+  });
+
+  test("names only existing container paths, each of which also needs the app jobs", async () => {
+    const script = await Bun.file(SCRIPT).text();
+    const listed = (name: string) =>
+      new RegExp(`${name}=\\(([^)]*)\\)`).exec(script)?.[1]?.trim().split(/\s+/) ?? [];
+    const appPaths = listed("APP_PATHS");
+    const containerPaths = listed("CONTAINER_PATHS");
+
+    expect(containerPaths.length).toBeGreaterThan(0);
+    for (const path of containerPaths) {
+      expect(existsSync(join(REPO_ROOT, path))).toBe(true);
+      expect(appPaths.some((appPath) => path === appPath || path.startsWith(appPath))).toBe(true);
+    }
   });
 });
 
@@ -74,15 +89,39 @@ describe("ci-gate.sh pr-scope", () => {
   });
 
   test.each([
-    ["app code", ["apps/web/src/index.ts"], "app=true\nlint=true\n"],
-    ["a changeset", [".changeset/brave-owls.md"], "app=true\nlint=true\n"],
-    ["the release workflow", [".github/workflows/release.yml"], "app=true\nlint=true\n"],
-    ["docs only", ["docs/adr/0099-example.md", "AGENTS.md"], "app=false\nlint=true\n"],
-    ["the PR title workflow", [".github/workflows/pr-title.yml"], "app=false\nlint=true\n"],
+    ["server code", ["apps/web/src/server/auth.ts"], "app=true\nlint=true\ncontainer=true\n"],
+    ["E2E tests", ["apps/e2e/tests/study.spec.ts"], "app=true\nlint=true\ncontainer=false\n"],
+    ["a changeset", [".changeset/brave-owls.md"], "app=true\nlint=true\ncontainer=false\n"],
+    [
+      "the release workflow",
+      [".github/workflows/release.yml"],
+      "app=true\nlint=true\ncontainer=false\n",
+    ],
+    ["the Dockerfile", ["Dockerfile"], "app=true\nlint=true\ncontainer=true\n"],
+    [
+      "the reference Compose file",
+      ["deploy/compose.yaml"],
+      "app=true\nlint=true\ncontainer=true\n",
+    ],
+    [
+      "a migration",
+      ["packages/db/drizzle/0099_example.sql"],
+      "app=true\nlint=true\ncontainer=true\n",
+    ],
+    [
+      "docs only",
+      ["docs/adr/0099-example.md", "AGENTS.md"],
+      "app=false\nlint=true\ncontainer=false\n",
+    ],
+    [
+      "the PR title workflow",
+      [".github/workflows/pr-title.yml"],
+      "app=false\nlint=true\ncontainer=false\n",
+    ],
     [
       "vendored skills only",
       [".agents/skills/x/SKILL.md", "skills-lock.json"],
-      "app=false\nlint=false\n",
+      "app=false\nlint=false\ncontainer=false\n",
     ],
   ])("scopes a PR that changes %s", async (_label, files, expected) => {
     const head = await commitOnBranch(`case-${files[0]?.replaceAll(/\W/g, "-")}`, files);
