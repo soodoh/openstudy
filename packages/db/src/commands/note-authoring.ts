@@ -11,8 +11,8 @@ import {
 import { and, eq, inArray } from "drizzle-orm";
 import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
 import { getNoteTypeById } from "../collection-queries";
-import { type ReplicaHistoryChange, readReplicaHistory } from "../collection-sync";
 import { findMissingNoteMediaAssetIds } from "../media-queries";
+import { openOfflineBase } from "../replica-history";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, notes } from "../schema";
 import { applyPlannedNoteTypeConversion } from "./note-type-conversion";
@@ -22,7 +22,6 @@ import {
   type CommandHandlerMap,
   loadActiveDeckSet,
   requireUnusedCardIds,
-  requireVerifiedDependencies,
 } from "./shared";
 
 function generationConflict(): never {
@@ -127,22 +126,6 @@ function applyOfflineConversion(
   );
 }
 
-// Conversion maps fields and Cards, but never writes Tags.
-function isIndependentTagChange(change: ReplicaHistoryChange, noteId: string): boolean {
-  if (change.commandType === "note.bulk_update_tags") return true;
-  // A Review can change Scheduling State and add a Tag, but not Card generation.
-  if (
-    change.cardIds.length &&
-    change.commandType !== "review.record" &&
-    change.commandType !== "review.offline_rate"
-  )
-    return false;
-  const edit = change.noteEdits?.find(({ id }) => id === noteId);
-  return Boolean(
-    edit && !edit.noteTypeChanged && !edit.fields.length && (edit.tagsOnly || edit.tagKeys.length),
-  );
-}
-
 /**
  * A verified upload receipt is not enough: unused-media cleanup may have collected the file while
  * this change was held. Never write a reference the Note did not already have to a missing asset.
@@ -178,7 +161,7 @@ export function applyOfflineNoteAuthoring(
   payload: OfflineNoteAuthoring,
   commands: CommandHandlerMap<"note.create" | "note.update">,
 ): string[] {
-  const { connection, collectionId, baseRevision, currentRevision } = ctx;
+  const { connection, collectionId } = ctx;
   const {
     id,
     noteTypeId,
@@ -189,33 +172,11 @@ export function applyOfflineNoteAuthoring(
     intent,
     dependsOn,
   } = payload;
-  const history =
-    baseRevision === null
-      ? null
-      : readReplicaHistory(connection, collectionId, baseRevision, currentRevision);
-  if (!history)
-    throw new CommandExecutionError(
-      "STALE_BASE_REVISION",
-      "The offline Collection checkpoint is no longer valid.",
-    );
-  requireVerifiedDependencies(ctx, dependsOn);
-  const dependencies = new Set(dependsOn);
+  const base = openOfflineBase(ctx, dependsOn);
   if (
-    history.changes.some(
-      (change) =>
-        change.noteIds.includes(id) &&
-        !(intent.kind === "convert" && isIndependentTagChange(change, id)) &&
-        !(
-          dependencies.has(change.operationId) &&
-          [
-            "note.offline_author",
-            "note.offline_change",
-            "note.edit_field",
-            "review.offline_rate",
-            "trash.offline_change",
-          ].includes(change.commandType)
-        ),
-    )
+    intent.kind === "convert"
+      ? base.noteChangedBeyondTagsExternally(id)
+      : base.changedExternally("note", id)
   )
     generationConflict();
 

@@ -10,6 +10,7 @@ import {
 } from "@openstudy/scheduler";
 import { and, eq, inArray } from "drizzle-orm";
 import { computeStudyDay } from "../deck-counts";
+import { noteEdit } from "../replica-history";
 import { mapCardRow } from "../row-mappers";
 import {
   attempts,
@@ -647,9 +648,7 @@ export const studyCommandHandlers: CommandHandlerMap<
       noteIds: addedTagId ? [card.noteId] : [],
       cardIds: [cardId, ...buried.map(({ id }) => id)],
       tagIds: addedTagId ? [addedTagId] : [],
-      ...(addedTagId
-        ? { noteEdits: [{ id: card.noteId, fields: [], tagKeys: ["leech"], tagsOnly: true }] }
-        : {}),
+      ...(addedTagId ? { noteEdits: [noteEdit.tags(card.noteId, ["leech"])] } : {}),
     });
     return [id, cardId];
   },

@@ -360,6 +360,72 @@ test.each([false, true])(
   },
 );
 
+test.each([
+  { change: { kind: "trash" }, tags: [], trashed: true },
+  { change: { kind: "tags", add: ["leech"], remove: [] }, tags: ["leech"], trashed: false },
+] as const)(
+  "a Note change that depends on an offline leech rating and its Undo is not concurrent with them ($change.kind)",
+  async ({ change, tags, trashed }) => {
+    const { db, defaultPresetId, defaultDeckId, noteId, cursor } = await setup();
+    const snapshot = () => data(getUserCollectionSnapshot(db, "learner", origin));
+    const initial = snapshot();
+    const card = initial.cards.find((row) => row.noteId === noteId);
+    const preset = initial.deckPresets.find(({ id }) => id === defaultPresetId);
+    if (!card || !preset) throw new Error("Missing initial Card or preset");
+    writeCommand(db, cursor.collectionId, {
+      type: "deck_preset.update",
+      payload: { id: preset.id, config: { ...preset.config, leechThreshold: 1 } },
+    });
+    expect(
+      (
+        await rateStudyCard(db, "learner", {
+          deckId: defaultDeckId,
+          cardId: card.id,
+          now: answerTime,
+          durationMs: 100,
+          rating: 4,
+        })
+      ).ok,
+    ).toBe(true);
+    const lapseTime = Date.UTC(2050, 0, 20);
+    // The device saves all three against one checkpoint: rate into a Leech, Undo, then edit.
+    const before = snapshot();
+    const { syncEpoch } = before.cursor;
+    if (!syncEpoch) throw new Error("No sync history");
+    const rating = offlineRating(before, card.id, 1, lapseTime);
+    const undo = offlineUndo(rating);
+    const noteChange: PendingNoteChange = {
+      version: 2,
+      operationId: `note-${change.kind}`,
+      collectionId: before.cursor.collectionId,
+      syncEpoch,
+      baseRevision: before.cursor.revision,
+      command: {
+        type: "note.offline_change",
+        payload: {
+          id: noteId,
+          change,
+          dependsOn: [rating.operationId, undo.operationId],
+          resolution: false,
+        },
+      },
+    };
+
+    expect(applyUserOfflineChange(db, "learner", rating, lapseTime + 1).ok).toBe(true);
+    expect(snapshot().notes.find(({ id }) => id === noteId)?.tags).toEqual(["leech"]);
+    expect(applyUserOfflineChange(db, "learner", undo, lapseTime + 2).ok).toBe(true);
+    expect(snapshot().notes.find(({ id }) => id === noteId)?.tags).toEqual([]);
+    expect(applyUserOfflineChange(db, "learner", noteChange, lapseTime + 3)).toMatchObject({
+      ok: true,
+    });
+
+    const after = snapshot();
+    const note = after.notes.find(({ id }) => id === noteId);
+    expect(note?.tags).toEqual(tags);
+    expect(note?.trashedAt !== null).toBe(trashed);
+  },
+);
+
 test("replays and recovers an older rating without a load witness", async () => {
   const { db, noteId } = await setup();
   const before = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));

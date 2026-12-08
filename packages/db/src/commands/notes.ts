@@ -23,9 +23,9 @@ import {
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
 import { getNoteTypeById } from "../collection-queries";
-import { readReplicaHistory } from "../collection-sync";
 import { findMissingNoteMediaAssetIds } from "../media-queries";
 import { loadCollectionTagNamesByNoteId } from "../note-tag-queries";
+import { noteEdit, openOfflineBase } from "../replica-history";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, decks, notes, noteTags, tags } from "../schema";
 import { runTrashChange } from "../trash-rows";
@@ -39,7 +39,6 @@ import {
   nextNewCardPosition,
   requireActiveHomeDeck,
   requireUnusedCardIds,
-  requireVerifiedDependencies,
   resolveFallbackActiveDeckId,
   schedulingColumns,
   upsertCollectionTag,
@@ -166,7 +165,7 @@ function editOfflineField(
     tagIds: [],
     noteEdits:
       resolution || current !== editedField[fieldName]
-        ? [{ id, fields: [fieldName], tagKeys: [] }]
+        ? [noteEdit.values(id, { fields: [fieldName] })]
         : [],
   });
   return [id];
@@ -323,7 +322,10 @@ export const noteCommandHandlers: CommandHandlerMap<
       cardIds: createdCardIds,
       tagIds,
       noteEdits: [
-        { id, fields: Object.keys(sanitizedFields), tagKeys: changedTagKeys([], rawTags) },
+        noteEdit.values(id, {
+          fields: Object.keys(sanitizedFields),
+          tagKeys: changedTagKeys([], rawTags),
+        }),
       ],
     });
     return [id, ...createdCardIds];
@@ -563,7 +565,9 @@ export const noteCommandHandlers: CommandHandlerMap<
       cardIds: touchedCardIds,
       tagIds,
       noteEdits:
-        changedFields.length || tagKeys.length ? [{ id, fields: changedFields, tagKeys }] : [],
+        changedFields.length || tagKeys.length
+          ? [noteEdit.values(id, { fields: changedFields, tagKeys })]
+          : [],
     });
     return [id, ...touchedCardIds];
   },
@@ -586,17 +590,7 @@ export const noteCommandHandlers: CommandHandlerMap<
         "The Collection changed while resolving this Pending Change.",
       );
     }
-    const history =
-      baseRevision === null
-        ? null
-        : readReplicaHistory(connection, collectionId, baseRevision, currentRevision);
-    if (!history) {
-      throw new CommandExecutionError(
-        "STALE_BASE_REVISION",
-        "The offline Collection checkpoint is no longer valid.",
-      );
-    }
-    requireVerifiedDependencies(ctx, dependsOn);
+    const base = openOfflineBase(ctx, dependsOn);
     const target = loadActiveNote(ctx, id);
     if (!target) {
       throw new CommandExecutionError(
@@ -604,34 +598,9 @@ export const noteCommandHandlers: CommandHandlerMap<
         "This Note is no longer available on the Instance.",
       );
     }
-    // Only verified offline changes to this Note can account for its local base.
-    // An ordinary Instance write is concurrent even if its receipt ID was supplied.
-    const prerequisites = new Set(dependsOn);
-    const fieldWriters = new Map<string, boolean>();
-    const tagWriters = new Map<string, boolean>();
-    let concurrentNoteChange = false;
-    let concurrentConversion = false;
-    for (const { operationId, commandType, noteIds, noteEdits } of history.changes) {
-      if (!noteIds.includes(id)) continue;
-      const external = !(
-        prerequisites.has(operationId) &&
-        (commandType === "note.offline_change" ||
-          commandType === "note.edit_field" ||
-          commandType === "note.offline_author" ||
-          commandType === "review.offline_rate" ||
-          commandType === "trash.offline_change")
-      );
-      if (external) concurrentNoteChange = true;
-      // A verified dependency accounts for a value only if it actually changed
-      // that field/Tag (or the User explicitly confirmed the current value).
-      const touch = noteEdits?.find((entry) => entry.id === id);
-      if (external && touch?.noteTypeChanged) concurrentConversion = true;
-      for (const field of touch?.fields ?? []) fieldWriters.set(field, external);
-      for (const key of touch?.tagKeys ?? []) tagWriters.set(key, external);
-    }
     switch (change.kind) {
       case "field":
-        if (concurrentConversion)
+        if (base.noteTypeChangedExternally(id))
           throw new CommandExecutionError(
             "OFFLINE_NOTE_CONFLICT",
             "The Note Type changed on the Instance.",
@@ -640,7 +609,7 @@ export const noteCommandHandlers: CommandHandlerMap<
           ctx,
           target,
           change,
-          fieldWriters.get(change.fieldName),
+          base.fieldChangedExternally(id, change.fieldName),
           resolution,
         );
       case "tags": {
@@ -650,7 +619,7 @@ export const noteCommandHandlers: CommandHandlerMap<
         const tagKeys = resolution
           ? [...new Set([...change.add, ...change.remove].map(canonicalizeTagKey))]
           : changedTagKeys(current, merged);
-        if (tagKeys.some((key) => tagWriters.get(key))) {
+        if (tagKeys.some((key) => base.tagChangedExternally(id, key))) {
           throw new CommandExecutionError(
             "OFFLINE_NOTE_CONFLICT",
             "These Tags changed on the Instance.",
@@ -667,12 +636,12 @@ export const noteCommandHandlers: CommandHandlerMap<
           cardIds: [],
           tagIds,
           // Record intent even for a convergent no-op; only real membership transitions are writers.
-          noteEdits: [{ id, fields: [], tagKeys, tagsOnly: true }],
+          noteEdits: [noteEdit.tags(id, tagKeys)],
         });
         return [id];
       }
       case "trash": {
-        if (concurrentNoteChange) {
+        if (base.changedExternally("note", id)) {
           throw new CommandExecutionError(
             "OFFLINE_NOTE_CONFLICT",
             "This Note changed on the Instance before it could be moved to Trash.",
@@ -782,7 +751,7 @@ export const noteCommandHandlers: CommandHandlerMap<
           current,
           mergeOfflineNoteTags(current, { add: normalizedToAdd, remove: removeKeys }),
         );
-        return tagKeys.length ? [{ id, fields: [], tagKeys }] : [];
+        return tagKeys.length ? [noteEdit.values(id, { tagKeys })] : [];
       }),
     });
     return [...noteIds];

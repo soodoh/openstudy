@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ReplicaChanges } from "../collection-sync";
+import type { ReplicaChanges } from "../replica-history";
 import { replicaRecorderFor } from "./registry";
 
 describe("replicaRecorderFor", () => {

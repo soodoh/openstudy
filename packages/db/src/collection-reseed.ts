@@ -6,9 +6,9 @@ import {
 } from "@openstudy/domain";
 import type { OpenStudyDatabase } from "./client";
 import { readCollectionSnapshot } from "./collection-snapshot";
-import { readReplicaHistory } from "./collection-sync";
 import { lookupCollectionCommandReceipt } from "./commands";
 import { restoredInstanceHistory, sharesInstanceHistory } from "./replica-epoch";
+import { readReplicaHistory } from "./replica-history";
 
 interface ReplayHistory {
   /** The checkpoint names the current revision of the current history. */
