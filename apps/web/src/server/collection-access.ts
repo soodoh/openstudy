@@ -4,25 +4,12 @@ import {
   hasMissingBuiltInNoteTypes,
   type OpenStudyDatabase,
 } from "@openstudy/db";
+import { isUserActive } from "./collection-context";
 import type { CollectionMutationResult } from "./runtime-registry";
 
+export { isUserActive, readUserAccessStatus } from "./collection-context";
+
 export type CollectionMutationFailure = Extract<CollectionMutationResult<never>, { ok: false }>;
-
-export function readUserAccessStatus(
-  database: OpenStudyDatabase,
-  userId: string,
-): "missing" | "active" | "disabled" {
-  const row = database.sqlite
-    .query<{ disabled_at: number | null }, [string]>(
-      "SELECT disabled_at FROM user WHERE id = ? LIMIT 1",
-    )
-    .get(userId);
-  return !row ? "missing" : row.disabled_at === null ? "active" : "disabled";
-}
-
-export function isUserActive(database: OpenStudyDatabase, userId: string): boolean {
-  return readUserAccessStatus(database, userId) === "active";
-}
 
 export function resolveUserCollectionId(
   database: OpenStudyDatabase,
