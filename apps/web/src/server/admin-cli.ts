@@ -9,7 +9,7 @@ import {
   verifySchemaCompatibility,
 } from "@openstudy/db";
 import { hashPassword } from "better-auth/crypto";
-import { setUserDisabledFromHost } from "./admin-users";
+import { setUserDisabledFromHost, setUserRoleFromHost } from "./admin-users";
 import { readInstanceAuthLock, stampInstanceAuthLock } from "./auth-lock";
 import { validateEmail, validatePassword } from "./invitations";
 import {
@@ -229,6 +229,7 @@ function printUsage(stdout: (line: string) => void): void {
       "  reset-local-password --user-id <exact-user-id> [--password-stdin | --password-file <path>]",
       "  disable-user         --user-id <exact-user-id>  Ends their sessions and revokes their PATs",
       "  enable-user          --user-id <exact-user-id>  Revoked sessions and PATs stay revoked",
+      "  demote-admin         --user-id <exact-user-id>  Makes an Instance Admin a regular User; refuses the last active one",
       "  list-users",
       "  restore-prep         Run on a restored volume before reopening traffic: starts a new sync history, invalidates restored",
       "                       sessions, PATs, invitations, and reset links, and holds the Instance out of traffic until access is reconciled",
@@ -489,6 +490,22 @@ export async function runAdminCli(
           disabled
             ? `[openstudy:admin] Disabled User and ended their sessions and personal access tokens (user_id=${id}, email=${email}).`
             : `[openstudy:admin] Enabled User; they can sign in again but need new personal access tokens (user_id=${id}, email=${email}).`,
+        );
+        return 0;
+      }
+
+      case "demote-admin": {
+        const userId = parsed.flags.get("--user-id");
+        if (typeof userId !== "string" || !userId.trim()) {
+          throw new Error("demote-admin requires --user-id <exact-user-id>.");
+        }
+        const result = setUserRoleFromHost(connection, userId.trim(), "user");
+        if (!result.ok) throw new Error(result.error);
+        const { id, email, role } = result.user;
+        io.stdout(
+          role === "admin"
+            ? `[openstudy:admin] Demoted Instance Admin to User (user_id=${id}, email=${email}).`
+            : `[openstudy:admin] User is not an Instance Admin; nothing changed (user_id=${id}, email=${email}).`,
         );
         return 0;
       }

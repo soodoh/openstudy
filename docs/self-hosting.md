@@ -286,6 +286,7 @@ printf '%s\n' "$NEW_PASSWORD" | docker compose exec -T openstudy bun run admin r
 | `bun run admin reset-local-password --user-id <exact-user-id>`             | Sets a local password and ends that User's browser sessions.                                              |
 | `bun run admin disable-user --user-id <exact-user-id>`                     | Disables a User, ends their sessions, and revokes their PATs. Refuses the last active Instance Admin.     |
 | `bun run admin enable-user --user-id <exact-user-id>`                      | Enables a User. Their revoked sessions and PATs stay revoked.                                             |
+| `bun run admin demote-admin --user-id <exact-user-id>`                     | Makes an Instance Admin a regular User. Refuses the last active Instance Admin.                           |
 | `bun run admin restore-prep`                                               | Prepares a restored volume before it serves traffic; see [Restore](#restore).                             |
 
 ## Cold backup
@@ -385,7 +386,7 @@ It prints what it did and the access state to reconcile:
 [openstudy:admin] Disabled Users (0):
 [openstudy:admin] Required password resets (4):
 [openstudy:admin]   user_id=... email=...
-[openstudy:admin] Fix differences with list-users, promote-oidc-admin, recover-admin, disable-user, enable-user, and reset-local-password, then run "restore-prep --complete" to lift the hold.
+[openstudy:admin] Fix differences with list-users, promote-oidc-admin, recover-admin, demote-admin, disable-user, enable-user, and reset-local-password, then run "restore-prep --complete" to lift the hold.
 ```
 
 Running `restore-prep` again is safe: it starts another sync history, keeps the hold, and adds any new password-reset flags.
@@ -394,15 +395,15 @@ Running `restore-prep` again is safe: it starts another sync history, keeps the 
 
 Compare the report and `list-users` with what you know changed between the snapshot and the restore. Fix each difference with `docker compose run --rm --no-deps openstudy bun run admin ...`:
 
-| Changed after the snapshot                    | Command                                                                                                                                          |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A User was disabled                           | `bun run admin disable-user --user-id <exact-user-id>`                                                                                           |
-| A User was re-enabled                         | `bun run admin enable-user --user-id <exact-user-id>`                                                                                            |
-| A User became an Instance Admin               | `bun run admin promote-oidc-admin --user-id <exact-user-id>` (OIDC) or `bun run admin recover-admin --user-id <exact-user-id>` (local)           |
-| An Instance Admin was demoted                 | `bun run admin disable-user --user-id <exact-user-id>` now; after the hold is lifted, change their role on the Admin page and enable them there. |
-| A password changed, or you are unsure (local) | `bun run admin restore-prep --require-password-reset <user-id>`                                                                                  |
-| A User or invitation was created              | Gone from the restored data: invite them again after reopening.                                                                                  |
-| IdP access changed (OIDC)                     | Check at the IdP that it admits only the people who should reach this Instance; a restore cannot undo IdP-side changes.                          |
+| Changed after the snapshot                    | Command                                                                                                                                                                                                                            |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A User was disabled                           | `bun run admin disable-user --user-id <exact-user-id>`                                                                                                                                                                             |
+| A User was re-enabled                         | `bun run admin enable-user --user-id <exact-user-id>`                                                                                                                                                                              |
+| A User became an Instance Admin               | `bun run admin promote-oidc-admin --user-id <exact-user-id>` (OIDC) or `bun run admin recover-admin --user-id <exact-user-id>` (local; it also re-enables the User, so run `disable-user` afterwards if they should stay disabled) |
+| An Instance Admin was demoted                 | `bun run admin demote-admin --user-id <exact-user-id>`                                                                                                                                                                             |
+| A password changed, or you are unsure (local) | `bun run admin restore-prep --require-password-reset <user-id>`                                                                                                                                                                    |
+| A User or invitation was created              | Gone from the restored data: invite them again after reopening.                                                                                                                                                                    |
+| IdP access changed (OIDC)                     | Check at the IdP that it admits only the people who should reach this Instance; a restore cannot undo IdP-side changes.                                                                                                            |
 
 A flagged User signs in again after either an emailed reset link (needs SMTP and a verified email address) or an operator reset:
 

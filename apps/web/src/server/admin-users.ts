@@ -76,9 +76,7 @@ function runAdminUserMutation(
   adminUserId: string,
   targetUserId: string,
   authMode: RuntimeAuthMode,
-  mutate: (
-    target: AdminUserRow,
-  ) => { readonly ok: false; readonly status: number; readonly error: string } | null,
+  mutate: (target: AdminUserRow) => AdminUserRejection | null,
 ): AdminMutateUserResult {
   const trimmedTargetId = targetUserId.trim();
   if (!trimmedTargetId) {
@@ -145,22 +143,36 @@ export function setInstanceUserRole(
     return { ok: false, status: 400, error: 'Role must be "admin" or "user".' };
   }
 
-  return runAdminUserMutation(connection, adminUserId, targetUserId, authMode, (target) => {
-    if (role === "user" && isLastActiveAdmin(connection, target)) {
-      return {
-        ok: false,
-        status: 409,
-        error: "Cannot demote the last active Instance Admin.",
-      };
-    }
+  return runAdminUserMutation(connection, adminUserId, targetUserId, authMode, (target) =>
+    applyUserRole(connection, target, role),
+  );
+}
 
-    if (target.role !== role) {
-      connection.sqlite
-        .query("UPDATE user SET role = ?, updated_at = ? WHERE id = ?")
-        .run(role, Date.now(), target.id);
-    }
-    return null;
-  });
+type AdminUserRejection = { readonly ok: false; readonly status: number; readonly error: string };
+
+/**
+ * Changes a User's role inside the caller's transaction; the one path for the web UI and the
+ * host-only admin CLI. Returns a rejection, or null once applied.
+ */
+function applyUserRole(
+  connection: OpenStudyDatabase,
+  target: Pick<AdminUserRow, "id" | "role" | "disabled_at">,
+  role: RuntimeUserRole,
+): AdminUserRejection | null {
+  if (role === "user" && isLastActiveAdmin(connection, target)) {
+    return {
+      ok: false,
+      status: 409,
+      error: "Cannot demote the last active Instance Admin.",
+    };
+  }
+
+  if (target.role !== role) {
+    connection.sqlite
+      .query("UPDATE user SET role = ?, updated_at = ? WHERE id = ?")
+      .run(role, Date.now(), target.id);
+  }
+  return null;
 }
 
 export function setInstanceUserDisabled(
@@ -175,26 +187,52 @@ export function setInstanceUserDisabled(
   );
 }
 
-export type HostSetUserDisabledResult =
-  | { readonly ok: true; readonly user: { readonly id: string; readonly email: string } }
+export type HostUserMutationResult =
+  | {
+      readonly ok: true;
+      readonly user: { readonly id: string; readonly email: string; readonly role: string };
+    }
   | { readonly ok: false; readonly error: string };
 
 /**
- * Host-only admin CLI entry: disables or re-enables a User by exact ID with no Instance Admin
- * caller, through the same path as the web UI (so it works while a restore hold blocks the web UI).
+ * Host-only admin CLI entry: applies a web UI User mutation by exact User ID with no Instance
+ * Admin caller (so it works while a restore hold blocks the web UI). The result carries the
+ * User's role from before the mutation.
  */
+function runHostUserMutation(
+  connection: OpenStudyDatabase,
+  userId: string,
+  apply: (target: AdminUserRow) => AdminUserRejection | null,
+): HostUserMutationResult {
+  return connection.sqlite.transaction((): HostUserMutationResult => {
+    const target = readAdminUserRow(connection, userId);
+    if (!target) return { ok: false, error: `No User found with exact ID "${userId}".` };
+    const rejection = apply(target);
+    if (rejection) return { ok: false, error: rejection.error };
+    return { ok: true, user: { id: target.id, email: target.email, role: target.role } };
+  })();
+}
+
+/** Host-only admin CLI: disables or re-enables a User through the web UI's path. */
 export function setUserDisabledFromHost(
   connection: OpenStudyDatabase,
   userId: string,
   disabled: boolean,
-): HostSetUserDisabledResult {
-  return connection.sqlite.transaction((): HostSetUserDisabledResult => {
-    const target = readAdminUserRow(connection, userId);
-    if (!target) return { ok: false, error: `No User found with exact ID "${userId}".` };
-    const rejection = applyUserDisabled(connection, target, disabled);
-    if (rejection) return { ok: false, error: rejection.error };
-    return { ok: true, user: { id: target.id, email: target.email } };
-  })();
+): HostUserMutationResult {
+  return runHostUserMutation(connection, userId, (target) =>
+    applyUserDisabled(connection, target, disabled),
+  );
+}
+
+/** Host-only admin CLI: changes a User's role through the web UI's path. */
+export function setUserRoleFromHost(
+  connection: OpenStudyDatabase,
+  userId: string,
+  role: RuntimeUserRole,
+): HostUserMutationResult {
+  return runHostUserMutation(connection, userId, (target) =>
+    applyUserRole(connection, target, role),
+  );
 }
 
 type UserDisabledTarget = Pick<AdminUserRow, "id" | "role" | "disabled_at">;
@@ -207,7 +245,7 @@ function applyUserDisabled(
   connection: OpenStudyDatabase,
   target: UserDisabledTarget,
   disabled: boolean,
-): { readonly ok: false; readonly status: number; readonly error: string } | null {
+): AdminUserRejection | null {
   const now = Date.now();
   if (disabled) {
     if (isLastActiveAdmin(connection, target)) {
