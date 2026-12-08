@@ -1,11 +1,21 @@
 import {
+  type Card,
   type CollectionSnapshot,
   canonicalizeTagKey,
+  type Deck,
+  getDeckAncestorIds,
+  isSupportedPendingChange,
   type OfflineDeckChange,
   type OfflineNoteChange,
   type OfflineStudySettingsChange,
   type TrashFootprint,
 } from "@openstudy/domain";
+import {
+  LEECH_TAG,
+  type ScheduleContext,
+  type ScheduleReviewResult,
+  selectEligibleSiblingsToBury,
+} from "@openstudy/scheduler";
 import {
   type DeckWrite,
   type NoteWrite,
@@ -341,6 +351,176 @@ export function studySettingsReads(
       whenBlocked: WAIT,
       reads: (footprint) =>
         footprint.settings.reads.some((key) => settingsKeysOverlap(key, preset)),
+    },
+  ];
+}
+
+export interface RatingReadInput {
+  /** The ledger the rating is saved to. */
+  readonly ledger: OfflineSyncLedger;
+  /** The rated Card as the local view showed it. */
+  readonly card: Card;
+  /** Its Note's Cards in the local view, itself included. */
+  readonly siblings: readonly Card[];
+  /** The canonical rows, before any local change. */
+  readonly canonical: Pick<CollectionSnapshot, "cards" | "notes">;
+  /** The rating's local result. */
+  readonly scheduled: ScheduleReviewResult;
+  readonly context: ScheduleContext;
+  /** The active Decks of the local view. */
+  readonly decks: readonly Deck[];
+  readonly targetDeckId: string;
+}
+
+function hasLeech(tags: readonly string[]): boolean {
+  return tags.some((tag) => canonicalizeTagKey(tag) === LEECH_TAG);
+}
+
+/** Whether a Note has the leech Tag after `tags` were written to it. */
+function leechAfter(tags: TagWrite, before: boolean): boolean {
+  if ("set" in tags) return tags.set.includes(LEECH_TAG);
+  return tags.add.includes(LEECH_TAG) || (before && !tags.remove.includes(LEECH_TAG));
+}
+
+/**
+ * A rating reads local Card state and its coupled effects, not unrelated edits to its Note:
+ * - any earlier local rating of this Card, an Undo of this Card or a Sibling, and a Trash change
+ *   to the Note, the Card or a Sibling (it could only be studied because of it);
+ * - in the local view: the changes that flipped the leech Tag when it triggers leech, a Note
+ *   authoring change that created or moved this Card or one whose burial it decides, an earlier
+ *   Sibling rating whose burial it reads, settings that shape its effective rules (Study Day
+ *   settings, and the Decks from the Card's Home Deck and the studied Deck to their roots with
+ *   their Deck Presets), and a Deck change that placed one of those Decks where it shows.
+ * A read change that is not clean, or that the overlay skipped, makes it stale. So does a change
+ * this version cannot read.
+ */
+export function ratingReads({
+  ledger,
+  card,
+  siblings,
+  canonical,
+  scheduled,
+  context,
+  decks,
+  targetDeckId,
+}: RatingReadInput): DependencyRead[] {
+  const { noteId } = card;
+  const siblingsById = new Map(siblings.map((sibling) => [sibling.id, sibling]));
+  const studied = (cardId: string) => cardId === card.id || siblingsById.has(cardId);
+  const onNote = (footprint: PendingFootprint) => noteWrites(footprint, noteId);
+
+  const flipsLeech = new Set<string>();
+  if (scheduled.leechTriggered) {
+    let leech = hasLeech(canonical.notes.find(({ id }) => id === noteId)?.tags ?? []);
+    for (const entry of projectableChanges(ledger)) {
+      const next = onNote(pendingFootprint(entry)).reduce(
+        (before, { tags }) => (tags ? leechAfter(tags, before) : before),
+        leech,
+      );
+      if (next !== leech) flipsLeech.add(entry.id);
+      leech = next;
+    }
+  }
+
+  const buried = new Set(scheduled.buriedSiblingIds);
+  const canonicalById = new Map(canonical.cards.map((row) => [row.id, row]));
+  const eligible = (sibling: Card) =>
+    selectEligibleSiblingsToBury({
+      reviewedCardId: card.id,
+      noteId,
+      siblings: [sibling],
+      preset: context.preset,
+      currentStudyDay: scheduled.studyDay,
+    }).length > 0;
+  /** Whether Note authoring created or moved this Card, or a Card whose burial this rating decides. */
+  const authored = ({ authoredCards }: PendingFootprint) =>
+    Boolean(
+      authoredCards &&
+        (authoredCards.created.some((id) => id === card.id || buried.has(id)) ||
+          authoredCards.transitioned.some((id) => {
+            if (id === card.id) return true;
+            const previous = canonicalById.get(id);
+            return previous !== undefined && eligible(previous) !== buried.has(id);
+          })),
+    );
+  /** Whether an earlier Sibling rating's burial is part of what this rating saw. */
+  const readsBurial = ({ rating }: PendingFootprint) => {
+    if (!rating || rating.local.noteId !== noteId) return false;
+    const { local } = rating;
+    if (
+      local.buriedSiblingIds.includes(card.id) &&
+      card.scheduling.buryKind === "sibling" &&
+      card.scheduling.buriedUntilDay === local.buriedUntilDay
+    )
+      return true;
+    const ratedSibling = siblingsById.get(rating.cardId);
+    if (
+      ratedSibling &&
+      eligible({ ...ratedSibling, scheduling: local.stateBefore.scheduling }) !==
+        buried.has(ratedSibling.id)
+    )
+      return true;
+    return local.buriedSiblingIds.some((id) => {
+      const sibling = siblingsById.get(id);
+      return (
+        sibling !== undefined &&
+        sibling.scheduling.buriedUntilDay === local.buriedUntilDay &&
+        sibling.scheduling.buryKind === "sibling" &&
+        !buried.has(id) &&
+        eligible({
+          ...sibling,
+          scheduling: { ...sibling.scheduling, buriedUntilDay: null, buryKind: null },
+        })
+      );
+    });
+  };
+
+  const byId = new Map(decks.map((deck) => [deck.id, deck]));
+  const chain = new Set(
+    [card.deckId, targetDeckId].flatMap((id) => [id, ...getDeckAncestorIds(id, byId)]),
+  );
+  const ruleKeys = [
+    "collection",
+    ...[...chain].map((id) => `deck:${id}`),
+    ...[...chain].flatMap((id) => {
+      const presetId = byId.get(id)?.presetId;
+      return presetId ? [`preset:${presetId}`] : [];
+    }),
+  ];
+  /** Only a placement the local view shows shaped the rating's rules. */
+  const placesRuleDeck = ({ decks: written }: PendingFootprint) =>
+    written.some(
+      ({ deckId, effect, parentDeckId }) =>
+        (effect === "created" || effect === "moved") &&
+        chain.has(deckId) &&
+        byId.get(deckId)?.parentDeckId === parentDeckId,
+    );
+
+  return [
+    {
+      scope: "pending",
+      whenBlocked: STALE,
+      reads: (footprint, { edit }) =>
+        !isSupportedPendingChange(edit) ||
+        footprint.cards.some(
+          ({ cardId, effect }) =>
+            (effect === "scheduled" && cardId === card.id) ||
+            (effect === "trash" && studied(cardId)),
+        ) ||
+        onNote(footprint).some(({ rows }) => rows) ||
+        (onNote(footprint).some(({ reviewed }) => reviewed) &&
+          footprint.cards.some(({ cardId, effect }) => effect === "undone" && studied(cardId))),
+    },
+    {
+      scope: "projected",
+      whenBlocked: STALE,
+      reads: (footprint, { id, problem }) =>
+        flipsLeech.has(id) ||
+        (onNote(footprint).some((write) => write.authored) && authored(footprint)) ||
+        readsBurial(footprint) ||
+        // Rejected settings are not part of the local rules.
+        (!problem && writesSettings(footprint, ruleKeys)) ||
+        placesRuleDeck(footprint),
     },
   ];
 }

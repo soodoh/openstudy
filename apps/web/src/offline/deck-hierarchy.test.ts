@@ -11,7 +11,6 @@ import {
 } from "@openstudy/domain";
 import {
   deckCreationDependencies,
-  deckRuleDependencies,
   planOfflineDeckChange,
   resolvedDeckChange,
 } from "./deck-hierarchy";
@@ -237,35 +236,6 @@ test("planning applies the online naming, preset, and hierarchy rules to the loc
     status: "planned",
     change: { kind: "rename", before: "Romance", name: "Romance languages" },
   });
-});
-
-test("a rating depends on queued Deck changes that place its Home Deck or study target, not on renames", () => {
-  const local = projectPendingSnapshot(snapshot, nested);
-  const visible = new Set(nested.pending.map(({ id }) => id));
-  expect([
-    ...deckRuleDependencies(nested.pending, visible, local.decks, ["deck-french", "deck-french"]),
-  ]).toEqual(["create-languages", "create-romance", "move-french"]);
-  expect([
-    ...deckRuleDependencies(nested.pending, visible, local.decks, ["deck-verbs", "deck-default"]),
-  ]).toEqual([]);
-});
-
-test("a rating doesn't wait for a Deck move the local view couldn't apply", () => {
-  const pulled = {
-    ...snapshot,
-    decks: [deck("deck-default"), deck("deck-french"), deck("deck-verbs", "deck-french")],
-  };
-  const cyclic = ledger(
-    pending("move-french", "deck-french", {
-      kind: "move",
-      before: null,
-      parentDeckId: "deck-verbs",
-    }),
-  );
-  const local = projectPendingSnapshot(pulled, cyclic);
-  expect([
-    ...deckRuleDependencies(cyclic.pending, new Set(["move-french"]), local.decks, ["deck-french"]),
-  ]).toEqual([]);
 });
 
 test("a Note placed in an offline-created Deck waits for that Deck's creation", () => {

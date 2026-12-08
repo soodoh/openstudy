@@ -7,17 +7,13 @@ import {
   type DeckPreset,
   type DeckPresetConfig,
   deckSubtreeIds,
-  getDeckAncestorIds,
-  isSupportedPendingChange,
   mergeDeckOverrides,
-  OFFLINE_STUDY_SETTINGS_VERSION,
   type OfflineStudySettingsChange,
   sameSettingsValue,
   validateCollectionPreferences,
   validateDeckOverrides,
   validateDeckPresetConfig,
 } from "@openstudy/domain";
-import type { OfflinePendingChange, OfflineSyncLedger } from "./sync-ledger";
 
 /** What a settings screen asks for; `planOfflineStudySettings` adds the displayed base. */
 export type OfflineStudySettingsIntent =
@@ -224,15 +220,6 @@ export function settingsAccess(change: OfflineStudySettingsChange): {
   }
 }
 
-export function pendingStudySettings(
-  entry: OfflinePendingChange,
-): OfflineStudySettingsChange | undefined {
-  const { edit } = entry;
-  return isSupportedPendingChange(edit) && edit.version === OFFLINE_STUDY_SETTINGS_VERSION
-    ? edit.command.payload.change
-    : undefined;
-}
-
 /** Decks whose rows a change writes: the Instance must have them before it can apply. */
 export function studySettingsDeckIds(change: OfflineStudySettingsChange): readonly string[] {
   switch (change.kind) {
@@ -359,51 +346,6 @@ export function projectStudySettingsChange(
       return exhaustive;
     }
   }
-}
-
-/**
- * Settings a rating's effective rules read: Study Day settings, the Decks from the Card's
- * home Deck and the studied Deck up to their roots, and their Deck Presets.
- */
-export function studyRulesDependencies(
-  ledger: OfflineSyncLedger,
-  decks: readonly Deck[],
-  cardDeckId: string,
-  targetDeckId: string,
-): string[] {
-  const byId = new Map(decks.map((deck) => [deck.id, deck]));
-  const deckIds = new Set(
-    [cardDeckId, targetDeckId].flatMap((id) => [id, ...getDeckAncestorIds(id, byId)]),
-  );
-  const presetIds = new Set([...deckIds].flatMap((id) => byId.get(id)?.presetId ?? []));
-  return ledger.pending.flatMap((entry) => {
-    const change = pendingStudySettings(entry);
-    // Rejected or held settings are not part of the local rules.
-    if (!change || entry.problem) return [];
-    const affects = (() => {
-      switch (change.kind) {
-        case "collection_preferences":
-          return true;
-        case "deck_preset_create":
-          return false;
-        case "deck_preset_update":
-          return presetIds.has(change.presetId);
-        case "deck_preset_delete":
-          return (
-            presetIds.has(change.presetId) || change.reassignedDeckIds.some((id) => deckIds.has(id))
-          );
-        case "deck_settings":
-          return deckIds.has(change.deckId);
-        case "deck_preset_apply_to_subdecks":
-          return Object.keys(change.before).some((id) => deckIds.has(id));
-        default: {
-          const exhaustive: never = change;
-          return exhaustive;
-        }
-      }
-    })();
-    return affects ? [entry.id] : [];
-  });
 }
 
 export interface StudySettingsRow {

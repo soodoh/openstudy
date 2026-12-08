@@ -9,11 +9,7 @@ import {
   type OfflineStudySettingsChange,
 } from "@openstudy/domain";
 import { projectPendingReplica } from "./pending-overlay";
-import {
-  type OfflineStudySettingsIntent,
-  planOfflineStudySettings,
-  studyRulesDependencies,
-} from "./study-settings";
+import { type OfflineStudySettingsIntent, planOfflineStudySettings } from "./study-settings";
 import type { OfflinePendingChange, OfflineSyncLedger } from "./sync-ledger";
 
 const collectionId = "collection";
@@ -179,33 +175,4 @@ test("reuses Default protection and reads the subtree's Deck Presets from the lo
   expect(change(assigned.entry)).toMatchObject({
     before: { parent: "default", child: "exam" },
   });
-});
-
-test("a rating depends only on settings that change its effective rules", () => {
-  let ledger = empty;
-  const examEdit = queue(ledger, {
-    kind: "deck_preset_update",
-    presetId: "exam",
-    name: "exam",
-    config: {
-      ...DEFAULT_DECK_PRESET_CONFIG,
-      easyDays: { ...DEFAULT_DECK_PRESET_CONFIG.easyDays, sun: 0 },
-    },
-  });
-  const otherDeck = queue(examEdit.ledger, {
-    kind: "deck_settings",
-    deckId: "other",
-    overrides: { desiredRetention: 0.95 },
-  });
-  const rollover = queue(otherDeck.ledger, {
-    kind: "collection_preferences",
-    after: { timezone: "UTC", dayRolloverHour: 2 },
-  });
-  ledger = rollover.ledger;
-
-  const local = projectPendingReplica(snapshot, ledger).snapshot;
-  expect(studyRulesDependencies(ledger, local.decks, "child", "parent")).toEqual([
-    examEdit.entry.id,
-    rollover.entry.id,
-  ]);
 });

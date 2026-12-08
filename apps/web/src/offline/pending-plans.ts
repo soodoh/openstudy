@@ -28,6 +28,7 @@ import {
   entriesRead,
   noteChangeReads,
   noteEditorRead,
+  ratingReads,
   studySettingsReads,
   trashReads,
 } from "./pending-dependencies";
@@ -41,7 +42,6 @@ import { buildTrashChange } from "./pending-kinds/trash";
 import { buildReviewUndo } from "./pending-kinds/undo";
 import { projectPendingReplica, projectPendingSnapshot } from "./pending-overlay";
 import type { PendingPlan, PendingPlanner, PlanningView } from "./pending-queue";
-import { ratingDependencies } from "./rating-dependencies";
 import type { OfflineReplicaCheckpoint } from "./replica-access";
 import { latestOfflineReview } from "./review-undo";
 import { type OfflineStudySettingsIntent, planOfflineStudySettings } from "./study-settings";
@@ -196,17 +196,20 @@ export function planRating(input: OfflineRatingInput): PendingPlanner<void> {
         siblings,
         noteTags: note.tags,
       });
-      const clean = new Set(projectableChanges(sync, true).map(({ id }) => id));
-      const requires = ratingDependencies(
-        sync,
-        study.studyCard,
-        siblings,
-        snapshot,
-        localRating,
-        context,
-        { decks: source.decks, targetDeckId: input.deckId },
+      const deps = view.dependencies(
+        ratingReads({
+          ledger: sync,
+          card,
+          siblings,
+          canonical: snapshot,
+          scheduled: localRating,
+          context,
+          decks: source.decks,
+          targetDeckId: input.deckId,
+        }),
+        { skipped: study.skipped },
       );
-      if (requires.some((id) => !clean.has(id) || study.skipped.has(id))) return stale;
+      if (deps.status !== "ok") return deps;
       const reviewId = createOperationId();
       const edit =
         reviewId &&
@@ -227,7 +230,10 @@ export function planRating(input: OfflineRatingInput): PendingPlanner<void> {
         });
       if (!edit) return unavailable;
       const localRatingWithNote = { ...localRating, noteId: note.id };
-      return planned([{ edit, requires, localRating: localRatingWithNote }], undefined);
+      return planned(
+        [{ edit, requires: deps.requires, localRating: localRatingWithNote }],
+        undefined,
+      );
     },
   };
 }

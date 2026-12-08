@@ -1,7 +1,6 @@
 import {
   type CollectionSnapshot,
   type Deck,
-  getDeckAncestorIds,
   normalizeDeckSegment,
   OFFLINE_DECK_CHANGE_VERSION,
   OFFLINE_TRASH_VERSION,
@@ -179,28 +178,6 @@ export function resolvedDeckChange(
       return exhaustive;
     }
   }
-}
-
-/** Deck changes that place a Deck whose effective rules a rating embeds. */
-export function deckRuleDependencies(
-  pending: readonly OfflinePendingChange[],
-  visible: ReadonlySet<string>,
-  decks: readonly Deck[],
-  deckIds: readonly string[],
-): Set<string> {
-  const byId = new Map(decks.map((deck) => [deck.id, deck]));
-  const chain = new Set(deckIds.flatMap((id) => [id, ...getDeckAncestorIds(id, byId)]));
-  return new Set(
-    pending.flatMap((entry) => {
-      const payload = deckChangeOf(entry)?.command.payload;
-      if (!payload || !visible.has(entry.id) || !chain.has(payload.id)) return [];
-      const { change } = payload;
-      // Only a placement the local view shows shaped the rating's rules.
-      const placed =
-        change.kind !== "rename" && byId.get(payload.id)?.parentDeckId === change.parentDeckId;
-      return placed ? [entry.id] : [];
-    }),
-  );
 }
 
 /**
