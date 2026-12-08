@@ -339,3 +339,131 @@ describe("host-only admin CLI", () => {
     expect(listCapture.out.join("\n")).toContain("locked@example.com");
   });
 });
+
+describe("disable-user / enable-user", () => {
+  const origin = "https://study.example.com";
+
+  function signInRequest(runtime: InstanceRuntime, email: string, password: string) {
+    return runtime.handleAuthRequest(
+      new Request(`${origin}/api/auth/sign-in/email`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin },
+        body: JSON.stringify({ email, password }),
+      }),
+    );
+  }
+
+  function listDecks(runtime: InstanceRuntime, secret: string) {
+    return runtime.handlePublicApiRequest(
+      new Request(`${origin}/api/v1/decks`, { headers: { authorization: `Bearer ${secret}` } }),
+    );
+  }
+
+  async function startWithLearner() {
+    const env = createValidLocalEnv(tempDirs.create());
+    const cliEnv = { OPENSTUDY_DATA_DIR: env.OPENSTUDY_DATA_DIR ?? "" };
+    const runtime = createInstanceRuntime();
+    runtimes.push(runtime);
+    runtime.bootstrap(env);
+    const created = captureIo("admin-password-0001\n");
+    expect(
+      await runAdminCli(
+        ["create-local-admin", "--email", "admin@example.com", "--password-stdin"],
+        cliEnv,
+        created.io,
+      ),
+    ).toBe(0);
+    const adminId = /user_id=(\S+),/.exec(created.out.join("\n"))?.[1] ?? "";
+    const invited = await runtime.createInvitation(adminId, { email: "learner@example.com" });
+    if (!invited.ok) throw new Error(invited.error);
+    const redeemed = await runtime.redeemInvitation({
+      token: invited.token,
+      name: "Learner",
+      password: "learner-password-0001",
+      headers: new Headers({ origin }),
+    });
+    expect(redeemed.status).toBe(201);
+    const learnerCookie = redeemed.headers
+      .getSetCookie()
+      .map((cookie) => cookie.split(";")[0]?.trim())
+      .join("; ");
+    const { user: learner } = (await redeemed.json()) as { user: { id: string } };
+    const pat = runtime.createPersonalAccessToken(learner.id, {
+      label: "Sync script",
+      scopes: ["decks:read"],
+    });
+    if (!pat.ok) throw new Error(pat.error);
+    expect((await listDecks(runtime, pat.secret)).status).toBe(200);
+    return {
+      runtime,
+      cliEnv,
+      adminId,
+      learnerId: learner.id,
+      learnerCookie,
+      patSecret: pat.secret,
+    };
+  }
+
+  test("are listed in the CLI usage", async () => {
+    const capture = captureIo();
+    await runAdminCli([], {}, capture.io);
+    expect(capture.out.join("\n")).toMatch(/^ {2}disable-user +--user-id <exact-user-id>/m);
+    expect(capture.out.join("\n")).toMatch(/^ {2}enable-user +--user-id <exact-user-id>/m);
+  });
+
+  test("disabling ends the User's sessions and stops their PATs; enabling lets them sign in again without reviving either", async () => {
+    const { runtime, cliEnv, learnerId, learnerCookie, patSecret } = await startWithLearner();
+
+    const disabled = captureIo();
+    expect(await runAdminCli(["disable-user", "--user-id", learnerId], cliEnv, disabled.io)).toBe(
+      0,
+    );
+    expect(disabled.out).toEqual([
+      `[openstudy:admin] Disabled User and ended their sessions and personal access tokens (user_id=${learnerId}, email=learner@example.com).`,
+    ]);
+    expect(await runtime.getActiveSession(new Headers({ cookie: learnerCookie }))).toBeNull();
+    expect((await listDecks(runtime, patSecret)).status).toBe(401);
+    const refused = await signInRequest(runtime, "learner@example.com", "learner-password-0001");
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ code: "USER_DISABLED" });
+
+    const listed = captureIo();
+    expect(await runAdminCli(["list-users"], cliEnv, listed.io)).toBe(0);
+    expect(listed.out.join("\n")).toContain(
+      `user_id=${learnerId} email=learner@example.com role=user status=disabled`,
+    );
+
+    const enabled = captureIo();
+    expect(await runAdminCli(["enable-user", "--user-id", learnerId], cliEnv, enabled.io)).toBe(0);
+    expect(enabled.out).toEqual([
+      `[openstudy:admin] Enabled User; they can sign in again but need new personal access tokens (user_id=${learnerId}, email=learner@example.com).`,
+    ]);
+    expect(
+      (await signInRequest(runtime, "learner@example.com", "learner-password-0001")).status,
+    ).toBe(200);
+    expect(await runtime.getActiveSession(new Headers({ cookie: learnerCookie }))).toBeNull();
+    expect((await listDecks(runtime, patSecret)).status).toBe(401);
+  });
+
+  test("refuses to disable the last active Instance Admin or an unknown User", async () => {
+    const { runtime, cliEnv, adminId } = await startWithLearner();
+
+    const lastAdmin = captureIo();
+    expect(await runAdminCli(["disable-user", "--user-id", adminId], cliEnv, lastAdmin.io)).toBe(1);
+    expect(lastAdmin.err.join("\n")).toContain("Cannot disable the last active Instance Admin.");
+    expect((await signInRequest(runtime, "admin@example.com", "admin-password-0001")).status).toBe(
+      200,
+    );
+
+    for (const command of ["disable-user", "enable-user"]) {
+      const unknown = captureIo();
+      expect(await runAdminCli([command, "--user-id", "no-such-user"], cliEnv, unknown.io)).toBe(1);
+      expect(unknown.err).toEqual([
+        '[openstudy:admin] Error: No User found with exact ID "no-such-user".',
+      ]);
+      const missing = captureIo();
+      expect(await runAdminCli([command], cliEnv, missing.io)).toBe(1);
+      expect(missing.err.join("\n")).toContain(`${command} requires --user-id <exact-user-id>.`);
+    }
+  });
+});

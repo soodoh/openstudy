@@ -382,6 +382,7 @@ describe("restore-prep", () => {
         ].join("\n"),
       );
       expect(report).toContain('"restore-prep --complete"');
+      expect(report).toMatch(/Fix differences with .*disable-user, enable-user/);
       expect(report).not.toContain("IdP");
     });
 

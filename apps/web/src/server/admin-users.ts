@@ -175,6 +175,28 @@ export function setInstanceUserDisabled(
   );
 }
 
+export type HostSetUserDisabledResult =
+  | { readonly ok: true; readonly user: { readonly id: string; readonly email: string } }
+  | { readonly ok: false; readonly error: string };
+
+/**
+ * Host-only admin CLI entry: disables or re-enables a User by exact ID with no Instance Admin
+ * caller, through the same path as the web UI (so it works while a restore hold blocks the web UI).
+ */
+export function setUserDisabledFromHost(
+  connection: OpenStudyDatabase,
+  userId: string,
+  disabled: boolean,
+): HostSetUserDisabledResult {
+  return connection.sqlite.transaction((): HostSetUserDisabledResult => {
+    const target = readAdminUserRow(connection, userId);
+    if (!target) return { ok: false, error: `No User found with exact ID "${userId}".` };
+    const rejection = applyUserDisabled(connection, target, disabled);
+    if (rejection) return { ok: false, error: rejection.error };
+    return { ok: true, user: { id: target.id, email: target.email } };
+  })();
+}
+
 type UserDisabledTarget = Pick<AdminUserRow, "id" | "role" | "disabled_at">;
 
 /**

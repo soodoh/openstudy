@@ -9,6 +9,7 @@ import {
   verifySchemaCompatibility,
 } from "@openstudy/db";
 import { hashPassword } from "better-auth/crypto";
+import { setUserDisabledFromHost } from "./admin-users";
 import { readInstanceAuthLock, stampInstanceAuthLock } from "./auth-lock";
 import { validateEmail, validatePassword } from "./invitations";
 import {
@@ -226,6 +227,8 @@ function printUsage(stdout: (line: string) => void): void {
       "  promote-oidc-admin   --user-id <exact-user-id>",
       "  recover-admin        --user-id <exact-user-id> [--reset-password] [--password-stdin | --password-file <path>]",
       "  reset-local-password --user-id <exact-user-id> [--password-stdin | --password-file <path>]",
+      "  disable-user         --user-id <exact-user-id>  Ends their sessions and revokes their PATs",
+      "  enable-user          --user-id <exact-user-id>  Revoked sessions and PATs stay revoked",
       "  list-users",
       "  restore-prep         Run on a restored volume before reopening traffic: starts a new sync history, invalidates restored",
       "                       sessions, PATs, invitations, and reset links, and holds the Instance out of traffic until access is reconciled",
@@ -467,6 +470,25 @@ export async function runAdminCli(
 
         io.stdout(
           `[openstudy:admin] Reset local password and revoked active sessions (user_id=${target.id}, email=${target.email}).`,
+        );
+        return 0;
+      }
+
+      case "disable-user":
+      case "enable-user": {
+        const command = parsed.command;
+        const userId = parsed.flags.get("--user-id");
+        if (typeof userId !== "string" || !userId.trim()) {
+          throw new Error(`${command} requires --user-id <exact-user-id>.`);
+        }
+        const disabled = command === "disable-user";
+        const result = setUserDisabledFromHost(connection, userId.trim(), disabled);
+        if (!result.ok) throw new Error(result.error);
+        const { id, email } = result.user;
+        io.stdout(
+          disabled
+            ? `[openstudy:admin] Disabled User and ended their sessions and personal access tokens (user_id=${id}, email=${email}).`
+            : `[openstudy:admin] Enabled User; they can sign in again but need new personal access tokens (user_id=${id}, email=${email}).`,
         );
         return 0;
       }
