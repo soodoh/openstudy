@@ -15,7 +15,6 @@ import {
   OFFLINE_RATING_VERSION,
   OFFLINE_REVIEW_UNDO_VERSION,
   OFFLINE_STUDY_SETTINGS_VERSION,
-  OFFLINE_SYNC_USER_HEADER,
   OFFLINE_TRASH_VERSION,
   type PendingMediaUpload,
   type SupportedPendingChange,
@@ -37,14 +36,13 @@ import {
   type OfflinePendingChange,
   type OfflineSyncLedger,
 } from "./sync-ledger";
+import { fetchSyncTransport, type SyncTransport } from "./sync-transport";
 
-const syncPath = "/api/collection/sync";
-
-function requestOptions(): RequestInit {
-  return { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15_000) };
-}
-
-async function pull(replica: OfflineReplicaView, receipt?: DomainCommandReceipt): Promise<boolean> {
+async function pull(
+  transport: SyncTransport,
+  replica: OfflineReplicaView,
+  receipt?: DomainCommandReceipt,
+): Promise<boolean> {
   if (replica.grant !== readOfflineGrant()) return false;
   const { collectionId, revision, syncEpoch } = replica.snapshot.cursor;
   const query = new URLSearchParams({
@@ -53,7 +51,7 @@ async function pull(replica: OfflineReplicaView, receipt?: DomainCommandReceipt)
     version: String(COLLECTION_PULL_VERSION),
   });
   if (syncEpoch) query.set("syncEpoch", syncEpoch);
-  const response = await fetch(`${syncPath}?${query}`, requestOptions());
+  const response = await transport.pull(query);
   if (!response.ok) return false;
   const changes = (await response.json()) as CollectionPull | null;
   if (!changes || typeof changes !== "object") return false;
@@ -72,26 +70,14 @@ function uploadPayload(
   return pendingVersionTraits(edit).withDependencies(edit, requires);
 }
 
-function post(replica: OfflineReplicaView, path: string, body: object): Promise<Response> {
-  return fetch(path, {
-    ...requestOptions(),
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      [OFFLINE_SYNC_USER_HEADER]: replica.snapshot.collection.userId,
-    },
-    body: JSON.stringify(body),
-  });
-}
-
-function reseed(replica: OfflineReplicaView): Promise<boolean> {
+function reseed(transport: SyncTransport, replica: OfflineReplicaView): Promise<boolean> {
   return withoutOfflineEditors(async () => {
     if (replica.grant !== readOfflineGrant()) return false;
     const { collectionId, syncEpoch } = replica.snapshot.cursor;
     const pending = replica.sync.pending.flatMap(
       (entry) => uploadPayload(replica.sync, entry) ?? [],
     );
-    const response = await post(replica, "/api/collection/snapshot", {
+    const response = await transport.postSnapshot(replica.snapshot.collection.userId, {
       collectionId,
       syncEpoch,
       pending,
@@ -117,6 +103,7 @@ const uploadProblems: Partial<Record<number, string>> = {
 
 /** Sends saved bytes with their immutable upload; the receipt must describe exactly that file. */
 async function uploadMedia(
+  transport: SyncTransport,
   replica: OfflineReplicaView,
   edit: PendingMediaUpload,
   hold: (message: string) => Promise<void>,
@@ -128,18 +115,8 @@ async function uploadMedia(
     await hold("The attached file is no longer saved on this device.");
     return true;
   }
-  const form = new FormData();
-  form.set("change", JSON.stringify(edit));
-  form.set("file", blob, asset.originalFilename);
   if (replica.grant !== readOfflineGrant()) return false;
-  const response = await fetch(`${syncPath}/media`, {
-    cache: "no-store",
-    redirect: "error",
-    signal: AbortSignal.timeout(120_000),
-    method: "POST",
-    headers: { [OFFLINE_SYNC_USER_HEADER]: replica.snapshot.collection.userId },
-    body: form,
-  });
+  const response = await transport.postMedia(replica.snapshot.collection.userId, edit, blob);
   if (!response.ok) {
     const problem = uploadProblems[response.status];
     // Session, transport, and Instance failures leave the upload queued for a later retry.
@@ -162,10 +139,11 @@ async function uploadMedia(
     mediaAsset.mimeType !== asset.mimeType
   )
     return false;
-  return pull(replica, receipt);
+  return pull(transport, replica, receipt);
 }
 
 async function upload(
+  transport: SyncTransport,
   replica: OfflineReplicaView,
   pending: OfflinePendingChange,
 ): Promise<boolean> {
@@ -189,8 +167,9 @@ async function upload(
   const payload = uploadPayload(replica.sync, pending);
   if (!payload) return true;
   if (replica.grant !== readOfflineGrant()) return false;
-  if (payload.version === OFFLINE_MEDIA_UPLOAD_VERSION) return uploadMedia(replica, payload, hold);
-  const response = await post(replica, syncPath, payload);
+  if (payload.version === OFFLINE_MEDIA_UPLOAD_VERSION)
+    return uploadMedia(transport, replica, payload, hold);
+  const response = await transport.postChange(replica.snapshot.collection.userId, payload);
   if (!response.ok) {
     if (![400, 403, 404, 409, 422].includes(response.status)) return false;
     const { code, currentRevision, error } = (await response.json()) as {
@@ -209,7 +188,7 @@ async function upload(
           : (error ?? "The Instance could not replay this Review change."),
         currentRevision,
       );
-      return pull(replica);
+      return pull(transport, replica);
     }
     if (
       code === "OFFLINE_SETTINGS_CONFLICT" &&
@@ -220,7 +199,7 @@ async function upload(
         `${error ?? "These settings changed on the Instance."} Your attempted settings were kept.`,
         currentRevision,
       );
-      return pull(replica);
+      return pull(transport, replica);
     }
     if (
       code === "OFFLINE_TRASH_CONFLICT" &&
@@ -229,7 +208,7 @@ async function upload(
     ) {
       // Kept for resolution; a purged entity stays deleted once the pull removes it.
       await hold(error ?? "The Instance could not apply this Trash change.", currentRevision);
-      return pull(replica);
+      return pull(transport, replica);
     }
     if (code === "OFFLINE_NOTE_CONFLICT" && currentRevision !== undefined) {
       await hold(
@@ -239,7 +218,7 @@ async function upload(
         currentRevision,
       );
       // Resolution must not offer a write against an older value than the one rejected.
-      return pull(replica);
+      return pull(transport, replica);
     }
     if (
       edit.version === OFFLINE_DECK_CHANGE_VERSION &&
@@ -250,7 +229,7 @@ async function upload(
         `${error ?? "This Deck changed on the Instance."} The whole Deck change was kept for resolution.`,
         currentRevision,
       );
-      return pull(replica);
+      return pull(transport, replica);
     }
     if (edit.version === OFFLINE_DECK_CHANGE_VERSION && code === "ENTITY_ALREADY_EXISTS") {
       await hold(
@@ -269,12 +248,12 @@ async function upload(
         currentRevision,
         true,
       );
-      return pull(replica);
+      return pull(transport, replica);
     }
     if (code === "OFFLINE_DEPENDENCY_UNVERIFIED" && edit.version === OFFLINE_NOTE_AUTHOR_VERSION) {
       // Cleanup may have collected a verified upload. The pull removes it, and its saved bytes are
       // queued again ahead of this change; anything else stays held.
-      if (!(await pull(replica))) return false;
+      if (!(await pull(transport, replica))) return false;
       const current = await readOfflineReplica(replica.snapshot.collection.userId);
       const entry = current?.sync.pending.find(({ id }) => id === pending.id);
       if (current && entry && dependencyReceipts(current.sync, entry) === null) return true;
@@ -282,7 +261,7 @@ async function upload(
     if (code === "STALE_BASE_REVISION") {
       // A new boundary could have arrived between pull and upload. Recover its receipts
       // before concluding this was a stale edit rather than an already-accepted retry.
-      if (!(await pull(replica))) return false;
+      if (!(await pull(transport, replica))) return false;
       await hold(
         "The saved checkpoint is no longer valid. This Pending Change remains on this device.",
       );
@@ -307,12 +286,16 @@ async function upload(
       receipt.resultingRevision !== edit.baseRevision + 1)
   )
     return false;
-  return pull(replica, receipt);
+  return pull(transport, replica, receipt);
 }
 
-async function exchange(initial: OfflineReplicaView, userId: string): Promise<boolean> {
+async function exchange(
+  transport: SyncTransport,
+  initial: OfflineReplicaView,
+  userId: string,
+): Promise<boolean> {
   // Read-only replicas also pull. Never upload through a known gap.
-  if (!(await pull(initial))) return false;
+  if (!(await pull(transport, initial))) return false;
   if (!initial.writesAllowed) return true;
   const attempted = new Set<string>();
   for (;;) {
@@ -327,27 +310,31 @@ async function exchange(initial: OfflineReplicaView, userId: string): Promise<bo
     );
     if (!next) return true;
     attempted.add(next.edit.operationId);
-    if (!(await upload(current, next))) return false;
+    if (!(await upload(transport, current, next))) return false;
   }
 }
 
-async function sync(grant: string, expectedUserId?: string): Promise<boolean> {
+async function sync(
+  grant: string,
+  expectedUserId: string | undefined,
+  transport: SyncTransport,
+): Promise<boolean> {
   const initial = await readOfflineReplica(expectedUserId);
   if (!initial || initial.grant !== grant) return false;
   const userId = initial.snapshot.collection.userId;
   if ((await checkOfflineSession({ grant, userId })) !== "active") return false;
-  const exchanged = !initial.sync.needsReseed && (await exchange(initial, userId));
+  const exchanged = !initial.sync.needsReseed && (await exchange(transport, initial, userId));
   const stale = await readOfflineReplica(userId);
   if (stale?.generation !== initial.generation) return false;
   if (!stale.sync.needsReseed) return exchanged;
-  if (!(await reseed(stale))) return false;
+  if (!(await reseed(transport, stale))) return false;
   // At most one reseed per sync attempt. If the Instance changes again, leave it retryable.
   const refreshed = await readOfflineReplica(userId);
   return Boolean(
     refreshed &&
       refreshed.grant === grant &&
       !refreshed.sync.needsReseed &&
-      (await exchange(refreshed, userId)),
+      (await exchange(transport, refreshed, userId)),
   );
 }
 
@@ -369,7 +356,7 @@ export async function syncOfflineCollection(
   if (grant !== readOfflineGrant()) return false;
   activeSync ??= {
     grant,
-    pass: withOfflineSyncLock(() => sync(grant, userId))
+    pass: withOfflineSyncLock(() => sync(grant, userId, fetchSyncTransport))
       .catch(() => false) // Transport or storage failures leave work queued.
       .finally(() => {
         activeSync = undefined;
