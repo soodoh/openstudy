@@ -21,7 +21,12 @@ import {
   WRITERS,
   type Writer,
 } from "./dependency-fixtures";
-import { type DependencyRead, dependenciesFor, entriesRead } from "./pending-dependencies";
+import {
+  type DependencyRead,
+  entriesRead,
+  NO_REQUIRES,
+  dependenciesFor as resolve,
+} from "./pending-dependencies";
 import { PENDING_FIXTURES } from "./pending-fixtures";
 import { projectPendingSnapshot } from "./pending-overlay";
 import {
@@ -696,6 +701,8 @@ describe("chains of local changes", () => {
 });
 
 describe("dependenciesFor", () => {
+  // Compared as plain values: `requires` is branded only at compile time.
+  const dependenciesFor = (...args: Parameters<typeof resolve>): unknown => resolve(...args);
   const { edit } = PENDING_FIXTURES[OFFLINE_NOTE_CHANGE_VERSION];
   const conflict = { kind: "conflict", message: "Rejected" } as const;
   function entry(id: string, extra: Partial<OfflinePendingChange> = {}): OfflinePendingChange {
@@ -783,7 +790,7 @@ describe("dependenciesFor", () => {
     const view = replicaView(ledger);
     const staged = stage(view, {
       plan(planning) {
-        const first = { edit: { ...edit, operationId: "first" }, requires: [] };
+        const first = { edit: { ...edit, operationId: "first" }, requires: NO_REQUIRES };
         const deps = planning.dependencies([all("clean")], { after: [first] });
         if (deps.status !== "ok") return deps;
         return {

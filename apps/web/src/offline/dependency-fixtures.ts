@@ -17,6 +17,7 @@ import {
 } from "@openstudy/domain";
 import { getStudyDay, LEECH_TAG } from "@openstudy/scheduler";
 import type { LocalMediaAsset } from "./local-media-assets";
+import { NO_REQUIRES } from "./pending-dependencies";
 import { basic, checkpoint, collectionId, fixtureSnapshot } from "./pending-fixtures";
 import { buildMediaUpload } from "./pending-kinds/media-upload";
 import { projectPendingSnapshot } from "./pending-overlay";
@@ -253,7 +254,7 @@ const trashOf = (change: OfflineTrashChange) => saveOn(() => planTrashChanges([c
  * earlier entries are what it needed (Undo's rating).
  */
 export const WRITERS = {
-  "v1-back": () => append(empty, { edit: legacyEdit, requires: [] }),
+  "v1-back": () => append(empty, { edit: legacyEdit, requires: NO_REQUIRES }),
   "v2-back": saveOn((view) =>
     planNoteChange("note", {
       kind: "field",
@@ -362,13 +363,13 @@ export const WRITERS = {
       isStaticTemplateAsset: false,
     });
     if (!edit) throw new Error("Expected an upload");
-    return append(empty, { edit, requires: [] });
+    return append(empty, { edit, requires: NO_REQUIRES });
   },
   /** Saved by a newer version of OpenStudy: this version cannot read it. */
   unsupported: () =>
     append(empty, {
       edit: { ...legacyEdit, operationId: "unsupported", version: 99 } as never,
-      requires: [],
+      requires: NO_REQUIRES,
     }),
 } satisfies Record<string, () => OfflineSyncLedger>;
 

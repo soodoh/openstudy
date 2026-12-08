@@ -8,6 +8,7 @@ import {
   prepareLocalMediaAsset,
   requeueCollectedUploads,
 } from "./local-media-assets";
+import { NO_REQUIRES } from "./pending-dependencies";
 import { type OfflineSyncLedger, pendingEntry } from "./sync-ledger";
 
 const snapshot = {
@@ -54,7 +55,7 @@ test("only localAssets the saved Note still references are queued, ahead of the 
     syncEpoch: "epoch",
     command: { type: "media_asset.create", payload: { originalFilename: "kept.png" } },
   });
-  expect(queued.changes[0]?.requires).toEqual([]);
+  expect(queued.changes[0]?.requires).toEqual(NO_REQUIRES);
   expect(queued.assetIds).toEqual(["kept"]);
   expect([...queued.bytes.keys()]).toEqual(["kept"]);
 

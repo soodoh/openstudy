@@ -64,8 +64,19 @@ export type DependencyRead =
   /** Exactly these ledger IDs, pending or verified (Review Undo's rating). Never blocks. */
   | { readonly named: readonly string[] };
 
+declare const inferred: unique symbol;
+
+/**
+ * A new change's `requires`, as only `dependenciesFor` infers them: a planner cannot hand-build
+ * the order a change uploads in. Compile-time only; it is saved as a plain array.
+ */
+export type InferredRequires = readonly string[] & { readonly [inferred]: true };
+
+/** A change that read no earlier local change (a new Media Asset upload). */
+export const NO_REQUIRES = Object.freeze([]) as unknown as InferredRequires;
+
 export type Dependencies =
-  | { readonly status: "ok"; readonly requires: readonly string[] }
+  | { readonly status: "ok"; readonly requires: InferredRequires }
   | { readonly status: "stale" }
   | { readonly status: "invalid"; readonly message: string };
 
@@ -160,7 +171,7 @@ export function dependenciesFor(
   }
   const requires = ledger.pending.flatMap(({ id }) => (policies.has(id) ? [id] : []));
   for (const id of named) if (!requires.includes(id)) requires.push(id);
-  return { status: "ok", requires };
+  return { status: "ok", requires: requires as readonly string[] as InferredRequires };
 }
 
 function tagKeys(tags: TagWrite | undefined): readonly string[] {

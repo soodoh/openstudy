@@ -10,6 +10,7 @@ import {
 } from "@openstudy/domain";
 import type { ScheduleReviewResult } from "@openstudy/scheduler";
 import type { OfflineTrashImpact } from "./offline-trash";
+import type { InferredRequires } from "./pending-dependencies";
 import { pendingKind } from "./pending-kinds";
 import type { LocalUndoImpact } from "./review-undo";
 
@@ -36,11 +37,14 @@ export interface OfflinePendingChange {
   readonly releasesDependents: boolean;
 }
 
-/** A Pending Change a planner asks to save; the queue gives it its ID and bookkeeping. */
+/**
+ * A Pending Change a planner asks to save; the queue gives it its ID and bookkeeping. Its
+ * `requires` come from `view.dependencies` (`pending-dependencies.ts`).
+ */
 export type PlannedChange = Pick<
   OfflinePendingChange,
-  "edit" | "requires" | "localRating" | "localUndo" | "localTrash" | "problem"
->;
+  "edit" | "localRating" | "localUndo" | "localTrash" | "problem"
+> & { readonly requires: InferredRequires };
 
 /**
  * The ledger entry of a new Pending Change: its dependency key is its operation ID, it releases

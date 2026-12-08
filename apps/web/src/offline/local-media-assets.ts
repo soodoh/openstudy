@@ -9,6 +9,7 @@ import {
   type PendingMediaUpload,
 } from "@openstudy/domain";
 import { createOperationId } from "../lib/operation-id";
+import { NO_REQUIRES } from "./pending-dependencies";
 import { buildMediaUpload } from "./pending-kinds/media-upload";
 import {
   type OfflinePendingChange,
@@ -120,7 +121,7 @@ export function planMediaUploads(
       isStaticTemplateAsset: false,
     });
     if (!edit) return null;
-    changes.push({ edit, requires: [] });
+    changes.push({ edit, requires: NO_REQUIRES });
     bytes.set(localAsset.id, localAsset.blob);
     assetIds.push(assetId);
   }
@@ -169,7 +170,7 @@ export function requeueCollectedUploads(
     const edit = buildMediaUpload(snapshot.cursor, mediaUpload, newOperationId());
     if (!edit) continue;
     const { operationId } = edit;
-    const upload: QueuedMediaUpload = { ...pendingEntry({ edit, requires: [] }), edit };
+    const upload: QueuedMediaUpload = { ...pendingEntry({ edit, requires: NO_REQUIRES }), edit };
     const rewired = pending.map((entry) =>
       entry.requires.includes(id)
         ? {
