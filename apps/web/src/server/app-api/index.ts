@@ -4,9 +4,12 @@ import { COLLECTION_OPERATIONS } from "./collection";
 import { DECK_PRESET_OPERATIONS } from "./deck-presets";
 import { DECK_OPERATIONS } from "./decks";
 import { FILTERED_DECK_OPERATIONS } from "./filtered-decks";
+import { MEDIA_OPERATIONS } from "./media";
 import { NOTE_OPERATIONS } from "./notes";
 import type { AppApiMethod, AppApiOperation } from "./operation";
 import { runAppApiOperation } from "./pipeline";
+import { STUDY_OPERATIONS } from "./study";
+import { SYNC_OPERATIONS } from "./sync";
 import { TRASH_OPERATIONS } from "./trash";
 
 /**
@@ -20,7 +23,10 @@ export const APP_API_OPERATIONS = [
   ...DECK_OPERATIONS,
   ...DECK_PRESET_OPERATIONS,
   ...FILTERED_DECK_OPERATIONS,
+  ...MEDIA_OPERATIONS,
   ...NOTE_OPERATIONS,
+  ...STUDY_OPERATIONS,
+  ...SYNC_OPERATIONS,
   ...TRASH_OPERATIONS,
 ] as const;
 

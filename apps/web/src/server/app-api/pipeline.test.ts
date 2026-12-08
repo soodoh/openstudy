@@ -127,7 +127,11 @@ describe("app API request handling", () => {
 });
 
 /** Operations that run without an admitted session: Instance-wide probes and signed media. */
-const UNGATED_OPERATIONS: readonly string[] = [];
+const UNGATED_OPERATIONS: readonly string[] = [
+  "GET /api/media/$mediaAssetId",
+  "HEAD /api/media/$mediaAssetId",
+  "OPTIONS /api/media/$mediaAssetId",
+];
 
 describe("the app API table", () => {
   test("lists each method and path once", () => {
@@ -161,23 +165,11 @@ const UNMIGRATED_ROUTES = new Set([
   "admin/users.$userId.role.ts",
   "admin/users.$userId.status.ts",
   "admin/users.ts",
-  "collection/snapshot.ts",
-  "collection/sync.media.ts",
-  "collection/sync.ts",
   "invitations.$token.ts",
   "invitations.ts",
-  "media.$mediaAssetId.ts",
-  "media.sign.ts",
-  "media.ts",
   "personal-access-tokens.$tokenId.revoke.ts",
   "personal-access-tokens.ts",
   "session.ts",
-  "study/action.ts",
-  "study/cards.$cardId.info.ts",
-  "study/rate.ts",
-  "study/reveal.ts",
-  "study/session.ts",
-  "study/undo.ts",
 ]);
 
 function expectedRouteFile(file: string, path: string): string {

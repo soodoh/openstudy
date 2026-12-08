@@ -1,46 +1,6 @@
-import { OFFLINE_NOTE_EDIT_HEADER } from "@openstudy/domain";
 import { createFileRoute } from "@tanstack/react-router";
-import {
-  jsonNoStore,
-  requireAuthenticatedApiRequest,
-  verifyOfflineSyncUser,
-} from "../../../server/route-helpers";
-import type { CollectionQueryResult } from "../../../server/runtime-registry";
-
-function snapshotResponse<T>(result: CollectionQueryResult<T>, allowsEdits: boolean): Response {
-  if (!result.ok) return jsonNoStore({ error: result.error }, result.status);
-  const response = jsonNoStore(result.data, 200);
-  if (allowsEdits) response.headers.set(OFFLINE_NOTE_EDIT_HEADER, "1");
-  return response;
-}
+import { appApiHandlers } from "../../../server/app-api";
 
 export const Route = createFileRoute("/api/collection/snapshot")({
-  server: {
-    handlers: {
-      GET: async ({ request }) => {
-        const gate = await requireAuthenticatedApiRequest(request, { verifyOrigin: true });
-        if (!gate.ok) return gate.response;
-        return snapshotResponse(
-          gate.collection.getCollectionSnapshot(),
-          gate.runtime.allowsOfflineNoteEdits(),
-        );
-      },
-      POST: async ({ request }) => {
-        const gate = await requireAuthenticatedApiRequest(request, { verifyOrigin: true });
-        if (!gate.ok) return gate.response;
-        const mismatch = verifyOfflineSyncUser(request, gate.session.user.id);
-        if (mismatch) return mismatch;
-        let input: unknown;
-        try {
-          input = await request.json();
-        } catch {
-          return jsonNoStore({ error: "Invalid JSON payload." }, 400);
-        }
-        return snapshotResponse(
-          gate.collection.reseedCollection(input),
-          gate.runtime.allowsOfflineNoteEdits(),
-        );
-      },
-    },
-  },
+  server: { handlers: appApiHandlers("/api/collection/snapshot") },
 });

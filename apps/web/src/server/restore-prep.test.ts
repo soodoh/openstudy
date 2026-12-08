@@ -3,13 +3,14 @@ import { cpSync } from "node:fs";
 import { ensureUserCollectionSeeded, migrateDatabase, openDatabase, user } from "@openstudy/db";
 import type { CollectionCursor } from "@openstudy/domain";
 import { runAdminCli } from "./admin-cli";
+import { callAppApi } from "./app-api/test-harness";
 import { stampInstanceAuthLock } from "./auth-lock";
 import { startInstanceCleanupScheduler } from "./cleanup-scheduler";
 import { createCollectionNote, updateCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot } from "./collection-snapshot-service";
 import { getUserCollectionChanges } from "./collection-sync-service";
 import type { AuthConfig } from "./config";
-import { handleSessionApiRequest, requireAuthenticatedApiRequest } from "./route-helpers";
+import { handleSessionApiRequest } from "./route-helpers";
 import { createInstanceRuntime } from "./runtime";
 import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "./runtime-registry";
 import { asUser, collectionOf, createTempDirTracker, createValidLocalEnv } from "./test-helpers";
@@ -346,17 +347,15 @@ describe("restore-prep", () => {
           headers: { cookie, origin, "content-type": "application/json" },
         });
       const sessionRequest = () => new Request(`${origin}/api/session`, { headers: { cookie } });
-      expect((await requireAuthenticatedApiRequest(syncRequest(), { verifyOrigin: true })).ok).toBe(
-        true,
-      );
+      // Admitted: the sync route gets past the gate to its replica owner check (412).
+      expect((await callAppApi(syncRequest())).status).toBe(412);
       expect((await handleSessionApiRequest(sessionRequest())).status).toBe(200);
 
       expect((await restorePrep(dataDir)).exitCode).toBe(0);
 
       // Offline sync keeps a Pending Change queued on 503 but gives up on 403, and treats a 401
       // from /api/session as a signed-out User.
-      const gate = await requireAuthenticatedApiRequest(syncRequest(), { verifyOrigin: true });
-      expect(gate.ok ? 200 : gate.response.status).toBe(503);
+      expect((await callAppApi(syncRequest())).status).toBe(503);
       expect((await handleSessionApiRequest(sessionRequest())).status).toBe(503);
     } finally {
       logged.mockRestore();
