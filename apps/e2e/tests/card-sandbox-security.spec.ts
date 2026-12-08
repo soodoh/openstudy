@@ -1,4 +1,5 @@
-import { expect, type Frame, type Page, type Request, test } from "@playwright/test";
+import { createTestPngBytes } from "@openstudy/config/test-media-fixtures";
+import { type Browser, expect, type Frame, type Page, type Request, test } from "@playwright/test";
 import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
@@ -9,6 +10,8 @@ import {
  * Media Asset capabilities must stop working when they should.
  */
 
+const ADMIN_EMAIL = "sandbox-admin@openstudy.test";
+const ADMIN_PASSWORD = "e2e-sandbox-admin-password-001";
 const EXFIL_ORIGIN = "https://exfil.invalid";
 const FIELD_SECRET = "FIELD-SECRET-4242";
 const HOST_COOKIE = "host_readable_secret";
@@ -276,11 +279,33 @@ async function readBasicNoteType(page: Page, origin: string): Promise<BasicNoteT
   };
 }
 
+async function fetchCapability(browser: Browser, url: string): Promise<number> {
+  // A cookie-free context, as the opaque Card iframe is: only the capability authorizes it.
+  const anonymous = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    return (await anonymous.request.get(url)).status();
+  } finally {
+    await anonymous.close();
+  }
+}
+
+async function signMediaAsset(page: Page, origin: string, mediaAssetId: string): Promise<string> {
+  const res = await page.request.post(`${origin}/api/media/sign`, {
+    headers: { origin },
+    data: { mediaAssetIds: [mediaAssetId] },
+  });
+  expect(res.status()).toBe(200);
+  const url = ((await res.json()) as { urls: Record<string, string> }).urls[mediaAssetId];
+  if (!url) throw new Error("Media Asset was not signed");
+  return url;
+}
+
 test.describe("Card sandbox zero-exfiltration & media capability revocation (#136)", () => {
   let server: ManagedHttpsOpenStudyServer;
 
   test.beforeAll(async () => {
     server = await startHttpsOpenStudyServer({ mode: "local" });
+    createLocalAdmin(server, ADMIN_EMAIL, ADMIN_PASSWORD);
   });
 
   test.afterAll(async () => {
@@ -290,13 +315,9 @@ test.describe("Card sandbox zero-exfiltration & media capability revocation (#13
   test("a hostile Note Type template reaches neither the network nor the app, and cannot read app cookies, storage, or the parent DOM", async ({
     browser,
   }) => {
-    const email = "sandbox-author@openstudy.test";
-    const password = "e2e-sandbox-author-password-001";
-    createLocalAdmin(server, email, password);
-
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
     const page = await context.newPage();
-    await signIn(page, server.origin, email, password);
+    await signIn(page, server.origin, ADMIN_EMAIL, ADMIN_PASSWORD);
     const basic = await readBasicNoteType(page, server.origin);
 
     const updateRes = await page.request.post(`${server.origin}/api/collection/commands`, {
@@ -433,5 +454,87 @@ test.describe("Card sandbox zero-exfiltration & media capability revocation (#13
     expect(popups).toEqual([]);
 
     await context.close();
+  });
+
+  test("signed Media Asset capabilities stop working after sign-out and User disable, and reject tampering", async ({
+    browser,
+  }) => {
+    const learnerPassword = "e2e-capability-learner-password-002";
+    const adminContext = await browser.newContext({ ignoreHTTPSErrors: true });
+    const adminPage = await adminContext.newPage();
+    await signIn(adminPage, server.origin, ADMIN_EMAIL, ADMIN_PASSWORD);
+
+    const inviteRes = await adminPage.request.post(`${server.origin}/api/admin/invitations`, {
+      headers: { origin: server.origin },
+      data: { email: "capability-learner@openstudy.test", expiresInHours: 24 },
+    });
+    expect(inviteRes.status()).toBe(201);
+    const { invitation } = (await inviteRes.json()) as { invitation: { invitePath: string } };
+
+    // Two browser sessions for the same User: a laptop and a phone.
+    const laptop = await browser.newContext({ ignoreHTTPSErrors: true });
+    const laptopPage = await laptop.newPage();
+    await laptopPage.goto(`${server.origin}${invitation.invitePath}`);
+    await laptopPage.getByLabel("Display name").fill("Capability Learner");
+    await laptopPage.getByLabel("Password (minimum 12 characters)").fill(learnerPassword);
+    await laptopPage.getByLabel("Confirm password").fill(learnerPassword);
+    await laptopPage.getByRole("button", { name: "Set password & sign in" }).click();
+    await expect(laptopPage).toHaveURL(`${server.origin}/app`);
+    const phone = await browser.newContext({ ignoreHTTPSErrors: true });
+    const phonePage = await phone.newPage();
+    await signIn(phonePage, server.origin, "capability-learner@openstudy.test", learnerPassword);
+
+    const uploadRes = await laptopPage.request.post(`${server.origin}/api/media`, {
+      headers: { origin: server.origin },
+      multipart: {
+        file: { name: "diagram.png", mimeType: "image/png", buffer: createTestPngBytes(4, 4) },
+      },
+    });
+    expect(uploadRes.status()).toBe(201);
+    const uploaded = (await uploadRes.json()) as { mediaAsset: { id: string }; url: string };
+    const laptopUrl = await signMediaAsset(laptopPage, server.origin, uploaded.mediaAsset.id);
+    const phoneUrl = await signMediaAsset(phonePage, server.origin, uploaded.mediaAsset.id);
+    expect(await fetchCapability(browser, uploaded.url)).toBe(200);
+    expect(await fetchCapability(browser, laptopUrl)).toBe(200);
+    expect(await fetchCapability(browser, phoneUrl)).toBe(200);
+
+    // A tampered signature, or a capability moved to another session or User, is rejected.
+    const tampered = (url: string, param: string, value: string) => {
+      const next = new URL(url);
+      next.searchParams.set(param, value);
+      return next.toString();
+    };
+    const laptopSig = new URL(laptopUrl).searchParams.get("sig") ?? "";
+    const phoneSession = new URL(phoneUrl).searchParams.get("s") ?? "";
+    const flippedSig = `${laptopSig.slice(0, -1)}${laptopSig.endsWith("A") ? "B" : "A"}`;
+    expect(await fetchCapability(browser, tampered(laptopUrl, "sig", flippedSig))).toBe(403);
+    expect(await fetchCapability(browser, tampered(laptopUrl, "s", phoneSession))).toBe(403);
+    const exp = Number(new URL(laptopUrl).searchParams.get("exp"));
+    expect(await fetchCapability(browser, tampered(laptopUrl, "exp", String(exp + 3600)))).toBe(
+      403,
+    );
+
+    // Signing out on the laptop ends the laptop's capabilities, not the phone's.
+    await laptopPage.goto(`${server.origin}/sign-out`);
+    await expect(laptopPage).toHaveURL(`${server.origin}/sign-in`);
+    expect(await fetchCapability(browser, laptopUrl)).toBe(403);
+    expect(await fetchCapability(browser, uploaded.url)).toBe(403);
+    expect(await fetchCapability(browser, phoneUrl)).toBe(200);
+
+    // Disabling the User ends every remaining capability immediately.
+    const usersRes = await adminPage.request.get(`${server.origin}/api/admin/users`);
+    const { users } = (await usersRes.json()) as { users: Array<{ id: string; email: string }> };
+    const learner = users.find((u) => u.email === "capability-learner@openstudy.test");
+    const disableRes = await adminPage.request.patch(
+      `${server.origin}/api/admin/users/${learner?.id}/status`,
+      { headers: { origin: server.origin }, data: { disabled: true } },
+    );
+    expect(disableRes.status()).toBe(200);
+    expect(await fetchCapability(browser, phoneUrl)).toBe(403);
+
+    // Expiry is proven against a controlled clock in media-service.test.ts.
+    await phone.close();
+    await laptop.close();
+    await adminContext.close();
   });
 });

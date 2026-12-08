@@ -789,6 +789,7 @@ describe("study-service", () => {
     const mediaSigning = {
       origin: "https://study.example.com",
       signingKey: "study-test-signing-key-at-least-32-chars-0001",
+      sessionId: "study-test-session",
     };
 
     const sessionRes = await getStudySession(
@@ -1022,6 +1023,7 @@ describe("study-service", () => {
     const mediaSigning = {
       origin: "https://study.example.com",
       signingKey: "study-test-signing-key-at-least-32-chars-0001",
+      sessionId: "study-test-session",
     };
 
     const sessionRes = await getStudySession(

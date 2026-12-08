@@ -6,6 +6,7 @@ import {
   requireAuthenticatedApiRequest,
 } from "../../../server/route-helpers";
 import type { StudyCardActionKind } from "../../../server/runtime-registry";
+import { mediaViewerOf } from "../../../server/runtime-registry";
 
 const VALID_ACTIONS = new Set<StudyCardActionKind>([
   "bury_card",
@@ -120,7 +121,7 @@ export const Route = createFileRoute("/api/study/action")({
           };
         }
 
-        const result = await gate.runtime.applyStudyCardAction(gate.session.user.id, {
+        const result = await gate.runtime.applyStudyCardAction(mediaViewerOf(gate.session), {
           deckId,
           filteredDeckId,
           cardId: body.cardId.trim(),

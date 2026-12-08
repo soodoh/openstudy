@@ -27,6 +27,7 @@ import type {
   CollectionMutationResult,
   CollectionQueryResult,
   DeleteMediaAssetRequest,
+  MediaViewer,
   SignedMediaUrlsData,
   UploadMediaAssetData,
   UploadMediaAssetRequest,
@@ -61,9 +62,10 @@ function mapMediaStorageErrorStatus(error: MediaStorageError): {
 export async function uploadCollectionMediaAsset(
   database: OpenStudyDatabase,
   config: InstanceConfig,
-  userId: string,
+  viewer: MediaViewer,
   input: UploadMediaAssetInput,
 ): Promise<CollectionMutationResult<UploadMediaAssetData>> {
+  const { userId } = viewer;
   const resolved = resolveMutationCollectionId(database, userId);
   if (!resolved.ok) {
     return resolved;
@@ -106,6 +108,7 @@ export async function uploadCollectionMediaAsset(
     origin: config.origin,
     signingKey: config.secrets.getAppSigningKey(),
     userId,
+    sessionId: viewer.sessionId,
     mediaAssetId: stored.mediaAsset.id,
     now: input.now,
   });
@@ -130,7 +133,7 @@ export async function uploadCollectionMediaAsset(
 export async function uploadOfflineMediaAsset(
   database: OpenStudyDatabase,
   config: InstanceConfig,
-  userId: string,
+  viewer: MediaViewer,
   change: unknown,
   bytes: UploadMediaAssetRequest["bytes"],
   now?: number,
@@ -143,7 +146,7 @@ export async function uploadOfflineMediaAsset(
       error: "Unsupported offline Media Asset upload.",
     };
   }
-  const access = resolveMutationCollectionId(database, userId);
+  const access = resolveMutationCollectionId(database, viewer.userId);
   if (!access.ok) return access;
   if (change.collectionId !== access.collectionId) {
     return {
@@ -154,7 +157,7 @@ export async function uploadOfflineMediaAsset(
     };
   }
   const { id, originalFilename, mimeType, byteSize, sha256 } = change.command.payload;
-  return uploadCollectionMediaAsset(database, config, userId, {
+  return uploadCollectionMediaAsset(database, config, viewer, {
     id,
     originalFilename,
     mimeType,
@@ -168,6 +171,8 @@ export async function uploadOfflineMediaAsset(
 export interface MediaSigningCredentials {
   readonly origin: string;
   readonly signingKey: string;
+  /** Browser session the capabilities belong to (see `MediaViewer`). */
+  readonly sessionId: string;
 }
 
 /**
@@ -206,6 +211,7 @@ export function signOwnedMediaAssets(
       origin: credentials.origin,
       signingKey: credentials.signingKey,
       userId,
+      sessionId: credentials.sessionId,
       mediaAssetId: id,
       now: nowMs,
       ttlSeconds: MEDIA_CAPABILITY_TTL_SECONDS,
@@ -221,11 +227,11 @@ export function signOwnedMediaAssets(
 export function signCollectionMediaAssets(
   database: OpenStudyDatabase,
   config: InstanceConfig,
-  userId: string,
+  viewer: MediaViewer,
   mediaAssetIds: readonly string[],
   now?: number,
 ): CollectionQueryResult<SignedMediaUrlsData> {
-  const resolved = resolveUserCollectionId(database, userId);
+  const resolved = resolveUserCollectionId(database, viewer.userId);
   if (!resolved.ok) {
     return resolved;
   }
@@ -244,8 +250,9 @@ export function signCollectionMediaAssets(
     {
       origin: config.origin,
       signingKey: config.secrets.getAppSigningKey(),
+      sessionId: viewer.sessionId,
     },
-    userId,
+    viewer.userId,
     resolved.collectionId,
     uniqueIds,
     now,
@@ -292,10 +299,24 @@ export function deleteCollectionMediaAsset(
   };
 }
 
+function isSessionLive(
+  database: OpenStudyDatabase,
+  sessionId: string,
+  userId: string,
+  now: number,
+): boolean {
+  const row = database.sqlite
+    .query<{ user_id: string; expires_at: number }, [string]>(
+      "SELECT user_id, expires_at FROM session WHERE id = ? LIMIT 1",
+    )
+    .get(sessionId);
+  return row !== null && row.user_id === userId && row.expires_at > now;
+}
+
 /**
  * Streams a Media Asset via a verified 15-minute HMAC-SHA256 capability URL scoped to
- * `(userId, mediaAssetId, exp)`, checking live active-User status in SQLite on every fetch
- * and supporting HTTP Range requests (ADR-0010).
+ * `(userId, sessionId, mediaAssetId, exp)`, checking the live active User and browser session in
+ * SQLite on every fetch and supporting HTTP Range requests (ADR-0010).
  */
 export async function serveSignedMediaAsset(
   database: OpenStudyDatabase,
@@ -339,9 +360,13 @@ export async function serveSignedMediaAsset(
     return jsonNoStore({ error: "Invalid or expired Media Asset capability URL." }, 403);
   }
 
-  // Live active-User check in SQLite on EVERY fetch (immediate revocation on disable).
+  // Live active-User and browser-session checks in SQLite on EVERY fetch, so disabling the
+  // User or signing out of the session revokes the capability immediately.
   if (!isUserActive(database, verified.userId)) {
     return jsonNoStore({ error: "Active User required." }, 403);
+  }
+  if (!isSessionLive(database, verified.sessionId, verified.userId, now ?? Date.now())) {
+    return jsonNoStore({ error: "Signed-in session required." }, 403);
   }
 
   const collection = getCollectionByUserId(database, verified.userId);

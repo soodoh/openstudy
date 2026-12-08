@@ -167,7 +167,10 @@ describe("apps/web note-type-service", () => {
     expect(addTplRes.ok).toBe(true);
 
     // 6. Overview reflects activeNoteCount=1, activeCardCount=2, and sampleNotes
-    const overviewRes = getUserNoteTypesOverview(database, config, "user-1");
+    const overviewRes = getUserNoteTypesOverview(database, config, {
+      userId: "user-1",
+      sessionId: "test-session",
+    });
     expect(overviewRes.ok).toBe(true);
     if (!overviewRes.ok) return;
     expect(overviewRes.data.usageByNoteTypeId[vocabNtId]?.activeNoteCount).toBe(1);
@@ -226,21 +229,31 @@ describe("apps/web note-type-service", () => {
   test("signs static template Media Assets in both Note Types overview and Active Review", async () => {
     const { config, database, seed } = setupDb();
 
-    const pngUpload = await uploadCollectionMediaAsset(database, config, "user-1", {
-      originalFilename: "crest.png",
-      mimeType: "image/png",
-      bytes: createTestPngBytes(8, 8),
-      isStaticTemplateAsset: true,
-    });
+    const pngUpload = await uploadCollectionMediaAsset(
+      database,
+      config,
+      { userId: "user-1", sessionId: "test-session" },
+      {
+        originalFilename: "crest.png",
+        mimeType: "image/png",
+        bytes: createTestPngBytes(8, 8),
+        isStaticTemplateAsset: true,
+      },
+    );
     expect(pngUpload.ok).toBe(true);
     if (!pngUpload.ok) return;
 
-    const fontUpload = await uploadCollectionMediaAsset(database, config, "user-1", {
-      originalFilename: "custom-card-font.ttf",
-      mimeType: "font/ttf",
-      bytes: createTestTrueTypeFontBytes("OpenStudyCustom"),
-      isStaticTemplateAsset: true,
-    });
+    const fontUpload = await uploadCollectionMediaAsset(
+      database,
+      config,
+      { userId: "user-1", sessionId: "test-session" },
+      {
+        originalFilename: "custom-card-font.ttf",
+        mimeType: "font/ttf",
+        bytes: createTestTrueTypeFontBytes("OpenStudyCustom"),
+        isStaticTemplateAsset: true,
+      },
+    );
     expect(fontUpload.ok).toBe(true);
     if (!fontUpload.ok) return;
 
@@ -255,7 +268,10 @@ describe("apps/web note-type-service", () => {
     expect(updateRes.ok).toBe(true);
 
     // Overview lists static template assets with signed capability URLs and MIME types
-    const overviewRes = getUserNoteTypesOverview(database, config, "user-1");
+    const overviewRes = getUserNoteTypesOverview(database, config, {
+      userId: "user-1",
+      sessionId: "test-session",
+    });
     expect(overviewRes.ok).toBe(true);
     if (!overviewRes.ok) return;
     expect(overviewRes.data.staticMediaAssets.map((a) => a.id)).toContain(
@@ -285,6 +301,7 @@ describe("apps/web note-type-service", () => {
       {
         origin: config.origin,
         signingKey: config.secrets.getAppSigningKey(),
+        sessionId: "test-session",
       },
     );
     expect(studyRes.ok).toBe(true);

@@ -6,6 +6,7 @@ import {
   requireAuthenticatedApiRequest,
   verifyOfflineSyncUser,
 } from "../../../server/route-helpers";
+import { mediaViewerOf } from "../../../server/runtime-registry";
 
 /** Uploads one offline Media Asset Pending Change (`change` JSON) with its bytes (`file`). */
 export const Route = createFileRoute("/api/collection/sync/media")({
@@ -26,7 +27,7 @@ export const Route = createFileRoute("/api/collection/sync/media")({
           return jsonNoStore({ error: "Invalid offline Media Asset upload." }, 400);
         }
         const result = await gate.runtime.uploadOfflineMediaAsset(
-          gate.session.user.id,
+          mediaViewerOf(gate.session),
           change,
           upload.file.stream(),
         );

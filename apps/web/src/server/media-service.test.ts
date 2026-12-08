@@ -8,6 +8,7 @@ import {
   type OpenStudyDatabase,
   openDatabase,
   resolveMediaAssetFilePath,
+  session,
   user,
 } from "@openstudy/db";
 import { DOMAIN_COMMAND_SCHEMA_VERSION } from "@openstudy/domain";
@@ -64,6 +65,21 @@ function createSeededUser(database: OpenStudyDatabase, id: string, email: string
   return ensureUserCollectionSeeded(database, id);
 }
 
+/** A signed-in browser session, valid for a week from `createdAt`. */
+function createSession(database: OpenStudyDatabase, id: string, userId: string, createdAt: number) {
+  database.db
+    .insert(session)
+    .values({
+      id,
+      token: `token-${id}`,
+      userId,
+      expiresAt: new Date(createdAt + 7 * 24 * 60 * 60 * 1_000),
+      createdAt: new Date(createdAt),
+      updatedAt: new Date(createdAt),
+    })
+    .run();
+}
+
 describe("media-capability signing, verification & byte range parsing", () => {
   const signingKey = "test-signing-key-with-at-least-32-chars-abcdef";
   const origin = "https://study.example.com";
@@ -74,6 +90,7 @@ describe("media-capability signing, verification & byte range parsing", () => {
       origin,
       signingKey,
       userId: "user-1",
+      sessionId: "session-1",
       mediaAssetId: "asset-abc",
       now: baseNow,
     });
@@ -90,6 +107,7 @@ describe("media-capability signing, verification & byte range parsing", () => {
     expect(valid).toEqual({
       ok: true,
       userId: "user-1",
+      sessionId: "session-1",
       mediaAssetId: "asset-abc",
       exp: Math.floor(baseNow / 1000) + MEDIA_CAPABILITY_TTL_SECONDS,
     });
@@ -170,13 +188,20 @@ describe("media-service upload, capability delivery, Range support, revocation &
 
     const bytes = new TextEncoder().encode("0123456789ABCDEF");
     const baseNow = Date.UTC(2026, 6, 1, 14, 0, 0);
+    createSession(database, "session-a", "user-a", baseNow);
+    createSession(database, "session-b", "user-b", baseNow);
 
-    const uploaded = await uploadCollectionMediaAsset(database, config, "user-a", {
-      originalFilename: "sample.png",
-      mimeType: "image/png",
-      bytes,
-      now: baseNow,
-    });
+    const uploaded = await uploadCollectionMediaAsset(
+      database,
+      config,
+      { userId: "user-a", sessionId: "session-a" },
+      {
+        originalFilename: "sample.png",
+        mimeType: "image/png",
+        bytes,
+        now: baseNow,
+      },
+    );
     expect(uploaded.ok).toBe(true);
     if (!uploaded.ok) {
       return;
@@ -253,6 +278,7 @@ describe("media-service upload, capability delivery, Range support, revocation &
       origin: config.origin,
       signingKey: config.secrets.getAppSigningKey(),
       userId: "user-b",
+      sessionId: "session-b",
       mediaAssetId: assetId,
       now: baseNow,
     });
@@ -266,14 +292,26 @@ describe("media-service upload, capability delivery, Range support, revocation &
     expect(crossRes.status).toBe(403);
 
     // 6. Batch signing for User A includes signed URLs + authoritative mimeTypes; User B gets empty maps
-    const signForA = signCollectionMediaAssets(database, config, "user-a", [assetId], baseNow);
+    const signForA = signCollectionMediaAssets(
+      database,
+      config,
+      { userId: "user-a", sessionId: "session-a" },
+      [assetId],
+      baseNow,
+    );
     expect(signForA.ok).toBe(true);
     if (signForA.ok) {
       expect(signForA.data.urls[assetId]).toContain(`/api/media/${assetId}?`);
       expect(signForA.data.mimeTypes[assetId]).toBe("image/png");
     }
 
-    const signForB = signCollectionMediaAssets(database, config, "user-b", [assetId], baseNow);
+    const signForB = signCollectionMediaAssets(
+      database,
+      config,
+      { userId: "user-b", sessionId: "session-b" },
+      [assetId],
+      baseNow,
+    );
     expect(signForB.ok).toBe(true);
     if (signForB.ok) {
       expect(signForB.data.urls).toEqual({});
@@ -328,33 +366,48 @@ describe("media-service upload, capability delivery, Range support, revocation &
     }
 
     // Oversized upload rejected with 413
-    const oversized = await uploadCollectionMediaAsset(database, config, "user-a", {
-      originalFilename: "huge.png",
-      mimeType: "image/png",
-      bytes: new Uint8Array(4096),
-    });
+    const oversized = await uploadCollectionMediaAsset(
+      database,
+      config,
+      { userId: "user-a", sessionId: "session-a" },
+      {
+        originalFilename: "huge.png",
+        mimeType: "image/png",
+        bytes: new Uint8Array(4096),
+      },
+    );
     expect(oversized.ok).toBe(false);
     if (!oversized.ok) {
       expect(oversized.status).toBe(413);
     }
 
     // Unsupported MIME rejected with 415
-    const badMime = await uploadCollectionMediaAsset(database, config, "user-a", {
-      originalFilename: "evil.html",
-      mimeType: "text/html",
-      bytes: new Uint8Array([60, 104, 116, 109, 108, 62]),
-    });
+    const badMime = await uploadCollectionMediaAsset(
+      database,
+      config,
+      { userId: "user-a", sessionId: "session-a" },
+      {
+        originalFilename: "evil.html",
+        mimeType: "text/html",
+        bytes: new Uint8Array([60, 104, 116, 109, 108, 62]),
+      },
+    );
     expect(badMime.ok).toBe(false);
     if (!badMime.ok) {
       expect(badMime.status).toBe(415);
     }
 
     // Unreferenced upload deletes cleanly
-    const unusedUpload = await uploadCollectionMediaAsset(database, config, "user-a", {
-      originalFilename: "temp.png",
-      mimeType: "image/png",
-      bytes: new Uint8Array([1, 2, 3]),
-    });
+    const unusedUpload = await uploadCollectionMediaAsset(
+      database,
+      config,
+      { userId: "user-a", sessionId: "session-a" },
+      {
+        originalFilename: "temp.png",
+        mimeType: "image/png",
+        bytes: new Uint8Array([1, 2, 3]),
+      },
+    );
     expect(unusedUpload.ok).toBe(true);
     if (!unusedUpload.ok) return;
 
@@ -369,5 +422,129 @@ describe("media-service upload, capability delivery, Range support, revocation &
     const deleted = deleteCollectionMediaAsset(database, "user-a", { mediaAssetId: unusedId });
     expect(deleted.ok).toBe(true);
     expect(existsSync(diskPath)).toBe(false);
+  });
+});
+
+describe("signed Media Asset capability revocation (#136)", () => {
+  const baseNow = Date.UTC(2026, 6, 1, 16, 0, 0);
+
+  async function setupSignedAsset() {
+    const { config, database } = setupEnvAndDb();
+    createSeededUser(database, "user-a", "a@example.com");
+    createSession(database, "session-a", "user-a", baseNow);
+    createSession(database, "session-a-other-device", "user-a", baseNow);
+    const viewer = { userId: "user-a", sessionId: "session-a" };
+    const uploaded = await uploadCollectionMediaAsset(database, config, viewer, {
+      originalFilename: "diagram.png",
+      mimeType: "image/png",
+      bytes: new TextEncoder().encode("PNG-BYTES"),
+      now: baseNow,
+    });
+    if (!uploaded.ok) throw new Error(uploaded.error);
+    const assetId = uploaded.data.mediaAsset.id;
+    const signed = signCollectionMediaAssets(database, config, viewer, [assetId], baseNow);
+    if (!signed.ok) throw new Error(signed.error);
+    const url = signed.data.urls[assetId];
+    if (!url) throw new Error("Media Asset was not signed");
+    const fetchAt = (requestUrl: string, now: number) =>
+      serveSignedMediaAsset(database, config, assetId, new Request(requestUrl), now);
+    return { config, database, assetId, url, fetchAt };
+  }
+
+  test("a capability works until it expires and is refused from its expiry onward", async () => {
+    const { url, fetchAt } = await setupSignedAsset();
+    const expiresAt = baseNow + MEDIA_CAPABILITY_TTL_SECONDS * 1_000;
+
+    expect((await fetchAt(url, expiresAt - 1_000)).status).toBe(200);
+    const expired = await fetchAt(url, expiresAt);
+    expect(expired.status).toBe(403);
+    expect(expired.headers.get("cache-control")).toBe("no-store");
+    expect((await fetchAt(url, expiresAt + 60_000)).status).toBe(403);
+  });
+
+  test("signing out ends the capabilities minted for that browser session only", async () => {
+    const { config, database, assetId, url, fetchAt } = await setupSignedAsset();
+    const otherDevice = signCollectionMediaAssets(
+      database,
+      config,
+      { userId: "user-a", sessionId: "session-a-other-device" },
+      [assetId],
+      baseNow,
+    );
+    if (!otherDevice.ok) throw new Error(otherDevice.error);
+    const otherDeviceUrl = otherDevice.data.urls[assetId] ?? "";
+
+    database.sqlite.query("DELETE FROM session WHERE id = ?").run("session-a");
+
+    expect((await fetchAt(url, baseNow + 1_000)).status).toBe(403);
+    expect((await fetchAt(otherDeviceUrl, baseNow + 1_000)).status).toBe(200);
+  });
+
+  test("an expired browser session ends its capabilities", async () => {
+    const { database, url, fetchAt } = await setupSignedAsset();
+    database.sqlite
+      .query("UPDATE session SET expires_at = ? WHERE id = ?")
+      .run(baseNow + 1_000, "session-a");
+
+    expect((await fetchAt(url, baseNow + 500)).status).toBe(200);
+    expect((await fetchAt(url, baseNow + 1_000)).status).toBe(403);
+  });
+
+  test("disabling the User ends every capability immediately", async () => {
+    const { database, url, fetchAt } = await setupSignedAsset();
+    database.sqlite.query("UPDATE user SET disabled_at = ? WHERE id = ?").run(baseNow, "user-a");
+
+    expect((await fetchAt(url, baseNow + 1_000)).status).toBe(403);
+  });
+
+  test("a capability with any tampered component is refused", async () => {
+    const { config, database, assetId, url, fetchAt } = await setupSignedAsset();
+    createSeededUser(database, "user-b", "b@example.com");
+    createSession(database, "session-b", "user-b", baseNow);
+    expect((await fetchAt(url, baseNow + 1_000)).status).toBe(200);
+
+    const tampered = (param: string, value: string) => {
+      const next = new URL(url);
+      next.searchParams.set(param, value);
+      return next.toString();
+    };
+    const signature = new URL(url).searchParams.get("sig") ?? "";
+    const flipped = `${signature.slice(0, -1)}${signature.endsWith("A") ? "B" : "A"}`;
+    const laterExp = String(Math.floor(baseNow / 1_000) + 24 * 60 * 60);
+
+    for (const tamperedUrl of [
+      tampered("sig", flipped),
+      tampered("sig", ""),
+      tampered("u", "user-b"),
+      tampered("s", "session-b"),
+      tampered("s", "session-a-other-device"),
+      tampered("exp", laterExp),
+    ]) {
+      expect((await fetchAt(tamperedUrl, baseNow + 1_000)).status).toBe(403);
+    }
+
+    // The signature also covers the Media Asset it was minted for.
+    const other = await uploadCollectionMediaAsset(
+      database,
+      config,
+      { userId: "user-a", sessionId: "session-a" },
+      {
+        originalFilename: "other.png",
+        mimeType: "image/png",
+        bytes: new TextEncoder().encode("OTHER"),
+        now: baseNow,
+      },
+    );
+    if (!other.ok) throw new Error(other.error);
+    const otherId = other.data.mediaAsset.id;
+    const swapped = url.replace(`/api/media/${assetId}?`, `/api/media/${otherId}?`);
+    const swappedRes = await serveSignedMediaAsset(
+      database,
+      config,
+      otherId,
+      new Request(swapped),
+      baseNow + 1_000,
+    );
+    expect(swappedRes.status).toBe(403);
   });
 });
