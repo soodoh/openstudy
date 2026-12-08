@@ -33,7 +33,16 @@ import {
   SoundCueHighlightExtension,
 } from "../lib/tiptap-extensions";
 import { cn } from "../lib/utils";
-import { CodeIcon, LinkIcon, ListIcon, ListOrderedIcon, PaperclipIcon, TableIcon } from "./icons";
+import {
+  CodeIcon,
+  LinkIcon,
+  ListIcon,
+  ListOrderedIcon,
+  PaperclipIcon,
+  SubscriptIcon,
+  SuperscriptIcon,
+  TableIcon,
+} from "./icons";
 
 export interface NoteEditorUploadedMedia {
   readonly mediaAssetId: string;
@@ -654,9 +663,7 @@ export function RichTextFieldEditor({
               : "text-foreground hover:bg-accent",
           )}
         >
-          <span>
-            X<sup>2</sup>
-          </span>
+          <SuperscriptIcon className="h-3.5 w-3.5" />
         </button>
 
         <button
@@ -673,9 +680,7 @@ export function RichTextFieldEditor({
               : "text-foreground hover:bg-accent",
           )}
         >
-          <span>
-            X<sub>2</sub>
-          </span>
+          <SubscriptIcon className="h-3.5 w-3.5" />
         </button>
 
         <span className="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />
@@ -815,7 +820,7 @@ export function RichTextFieldEditor({
           onClick={() => insertMathJax("inline")}
           className={cn(TOOLBAR_BTN_CLASS, "font-mono text-[11px] text-foreground hover:bg-accent")}
         >
-          \(x\)
+          \(…\)
         </button>
         <button
           type="button"
@@ -825,7 +830,7 @@ export function RichTextFieldEditor({
           onClick={() => insertMathJax("display")}
           className={cn(TOOLBAR_BTN_CLASS, "font-mono text-[11px] text-foreground hover:bg-accent")}
         >
-          \[x\]
+          \[…\]
         </button>
 
         {/* Cloze controls (for cloze_text fields) */}

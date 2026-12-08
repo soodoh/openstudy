@@ -37,6 +37,7 @@
         "apps/web/src/server/runtime.ts",
         "packages/db/src/migrate-cli.ts",
         "tooling/config/src/playwright.ts",
+        "tooling/config/src/container-smoke/**",
         "**/scripts/**",
         "**/*.test.ts",
         "**/*.test.tsx",

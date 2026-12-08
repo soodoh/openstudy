@@ -12,3 +12,6 @@ blob-report
 .env
 .env.*
 !.env.example
+
+# Operator secret files for deploy/compose.yaml
+deploy/secrets/
