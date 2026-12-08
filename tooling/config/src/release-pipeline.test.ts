@@ -121,83 +121,11 @@ describe("Changesets configuration & versioning", () => {
   });
 
   test("versions only openstudy and writes apps/web/CHANGELOG.md", async () => {
-    const repoDir = await createTempDir("openstudy-changesets-test-");
-    const realConfig = await readFile(join(REPO_ROOT, ".changeset", "config.json"), "utf8");
-
-    const files: Record<string, string> = {
-      "package.json": JSON.stringify({
-        name: "openstudy-workspace",
-        private: true,
-        packageManager: "bun@1.4.5",
-        workspaces: ["apps/*", "packages/*", "tooling/*"],
-      }),
-      "bun.lock": "{}\n",
-      ".changeset/config.json": realConfig,
-      "apps/web/package.json": JSON.stringify({
-        name: "openstudy",
-        version: "0.0.0",
-        private: true,
-      }),
-      "apps/landing/package.json": JSON.stringify({
-        name: "@openstudy/landing",
-        version: "0.0.0",
-        private: true,
-      }),
-      "apps/e2e/package.json": JSON.stringify({
-        name: "@openstudy/e2e",
-        version: "0.0.0",
-        private: true,
-      }),
-      "tooling/config/package.json": JSON.stringify({
-        name: "@openstudy/config",
-        version: "0.0.0",
-        private: true,
-      }),
-      "packages/domain/package.json": JSON.stringify({
-        name: "@openstudy/domain",
-        version: "0.0.0",
-        private: true,
-      }),
-    };
-
-    for (const [relPath, content] of Object.entries(files)) {
-      const fullPath = join(repoDir, relPath);
-      await mkdir(join(fullPath, ".."), { recursive: true });
-      await Bun.write(fullPath, content);
-    }
-
-    const runGit = (args: string[]) => {
-      const proc = Bun.spawnSync(["git", ...args], {
-        cwd: repoDir,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      if (proc.exitCode !== 0) {
-        throw new Error(`git ${args.join(" ")} failed: ${proc.stderr.toString()}`);
-      }
-      return proc.stdout.toString().trim();
-    };
-
-    runGit(["init", "-b", "main"]);
-    runGit(["config", "user.name", "OpenStudy Test"]);
-    runGit(["config", "user.email", "test@openstudy.invalid"]);
-    runGit(["add", "."]);
-    runGit(["commit", "-m", "chore: initial fixture"]);
-
-    const changesetBin = join(REPO_ROOT, "node_modules", ".bin", "changeset");
-
     // Add a minor changeset for openstudy and run `changeset version`, as the Release job does.
-    await Bun.write(
-      join(repoDir, ".changeset", "initial-release.md"),
-      `---\n"openstudy": minor\n---\n\nAdd deployable multi-arch container image.\n`,
-    );
-
-    const versionProc = Bun.spawnSync([process.execPath, changesetBin, "version"], {
-      cwd: repoDir,
-      stdout: "pipe",
-      stderr: "pipe",
+    const repoDir = await versionWorkspaceFixture({
+      webVersion: "0.0.0",
+      changeset: `---\n"openstudy": minor\n---\n\nAdd deployable multi-arch container image.\n`,
     });
-    expect(versionProc.exitCode).toBe(0);
 
     const webPkg = JSON.parse(await readFile(join(repoDir, "apps/web/package.json"), "utf8")) as {
       version: string;
@@ -216,7 +144,112 @@ describe("Changesets configuration & versioning", () => {
     expect(changelog).toContain("## 0.1.0");
     expect(changelog).toContain("Add deployable multi-arch container image.");
   });
+
+  test("releases a minor changeset on the 0.1.0 baseline as 0.2.0, tagged 0.2.0, 0.2, and latest", async () => {
+    const repoDir = await versionWorkspaceFixture({
+      webVersion: "0.1.0",
+      changeset: `---\n"openstudy": minor\n---\n\nNext 0.x minor release.\n`,
+    });
+    const { version } = JSON.parse(
+      await readFile(join(repoDir, "apps/web/package.json"), "utf8"),
+    ) as { version: string };
+
+    const meta = computeReleaseMetadata({ image: IMAGE, sha: SHA, releaseVersion: version });
+
+    expect(meta.published).toBe(true);
+    expect(meta.version).toBe("0.2.0");
+    const versionTags = meta.tags.filter(
+      (tag) => tag !== `${IMAGE}:edge` && tag !== `${IMAGE}:sha-abcdef1`,
+    );
+    expect(versionTags).toEqual([`${IMAGE}:0.2.0`, `${IMAGE}:0.2`, `${IMAGE}:latest`]);
+  });
 });
+
+/** A throwaway git workspace shaped like this repo, with `changeset version` already run on it. */
+async function versionWorkspaceFixture({
+  webVersion,
+  changeset,
+}: {
+  readonly webVersion: string;
+  readonly changeset: string;
+}): Promise<string> {
+  const repoDir = await createTempDir("openstudy-changesets-test-");
+  const realConfig = await readFile(join(REPO_ROOT, ".changeset", "config.json"), "utf8");
+
+  const files: Record<string, string> = {
+    "package.json": JSON.stringify({
+      name: "openstudy-workspace",
+      private: true,
+      packageManager: "bun@1.4.5",
+      workspaces: ["apps/*", "packages/*", "tooling/*"],
+    }),
+    "bun.lock": "{}\n",
+    ".changeset/config.json": realConfig,
+    "apps/web/package.json": JSON.stringify({
+      name: "openstudy",
+      version: webVersion,
+      private: true,
+    }),
+    "apps/landing/package.json": JSON.stringify({
+      name: "@openstudy/landing",
+      version: "0.0.0",
+      private: true,
+    }),
+    "apps/e2e/package.json": JSON.stringify({
+      name: "@openstudy/e2e",
+      version: "0.0.0",
+      private: true,
+    }),
+    "tooling/config/package.json": JSON.stringify({
+      name: "@openstudy/config",
+      version: "0.0.0",
+      private: true,
+    }),
+    "packages/domain/package.json": JSON.stringify({
+      name: "@openstudy/domain",
+      version: "0.0.0",
+      private: true,
+    }),
+  };
+
+  for (const [relPath, content] of Object.entries(files)) {
+    const fullPath = join(repoDir, relPath);
+    await mkdir(join(fullPath, ".."), { recursive: true });
+    await Bun.write(fullPath, content);
+  }
+
+  const runGit = (args: string[]) => {
+    const proc = Bun.spawnSync(["git", ...args], {
+      cwd: repoDir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (proc.exitCode !== 0) {
+      throw new Error(`git ${args.join(" ")} failed: ${proc.stderr.toString()}`);
+    }
+    return proc.stdout.toString().trim();
+  };
+
+  runGit(["init", "-b", "main"]);
+  runGit(["config", "user.name", "OpenStudy Test"]);
+  runGit(["config", "user.email", "test@openstudy.invalid"]);
+  runGit(["add", "."]);
+  runGit(["commit", "-m", "chore: initial fixture"]);
+
+  const changesetBin = join(REPO_ROOT, "node_modules", ".bin", "changeset");
+
+  await Bun.write(join(repoDir, ".changeset", "release.md"), changeset);
+
+  const versionProc = Bun.spawnSync([process.execPath, changesetBin, "version"], {
+    cwd: repoDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (versionProc.exitCode !== 0) {
+    throw new Error(`changeset version failed: ${versionProc.stderr.toString()}`);
+  }
+  return repoDir;
+}
 
 describe("GHCR release workflow validation", () => {
   test("validates .github/workflows/release.yml parses cleanly and enforces direct-push versioning, native multi-arch, and manifest merge rules", async () => {
