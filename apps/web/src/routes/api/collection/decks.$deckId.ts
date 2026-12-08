@@ -45,77 +45,38 @@ export const Route = createFileRoute("/api/collection/decks/$deckId")({
             400,
           );
         }
-
-        const baseRevision = parseOptionalBaseRevision(body.baseRevision);
-        const operationId = typeof body.operationId === "string" ? body.operationId : undefined;
-        const stepCount = Number(hasName) + Number(hasParent) + Number(hasPreset || hasOverrides);
-
-        let lastReceipt: unknown = null;
-        let nextBaseRevision = baseRevision;
-
-        if (hasName) {
-          if (typeof body.name !== "string") {
-            return jsonNoStore({ error: "name must be a string." }, 400);
-          }
-          const renameRes = gate.collection.renameDeck({
-            deckId,
-            name: body.name,
-            operationId: stepCount > 1 && operationId ? `${operationId}:rename` : operationId,
-            baseRevision: nextBaseRevision,
-          });
-          if (!renameRes.ok) {
-            return commandErrorResponse(renameRes);
-          }
-          lastReceipt = renameRes.receipt;
-          if (nextBaseRevision !== undefined && nextBaseRevision !== null) {
-            nextBaseRevision = renameRes.receipt.resultingRevision;
-          }
+        // Every member is checked before anything is written: the patch is all or nothing.
+        if (hasName && typeof body.name !== "string") {
+          return jsonNoStore({ error: "name must be a string." }, 400);
+        }
+        if (hasParent && body.parentDeckId !== null && typeof body.parentDeckId !== "string") {
+          return jsonNoStore({ error: "parentDeckId must be a string or null." }, 400);
+        }
+        if (hasPreset && typeof body.presetId !== "string") {
+          return jsonNoStore({ error: "presetId must be a string." }, 400);
+        }
+        if (hasOverrides && (!body.overrides || typeof body.overrides !== "object")) {
+          return jsonNoStore({ error: "overrides must be an object." }, 400);
         }
 
-        if (hasParent) {
-          if (body.parentDeckId !== null && typeof body.parentDeckId !== "string") {
-            return jsonNoStore({ error: "parentDeckId must be a string or null." }, 400);
-          }
-          const moveRes = gate.collection.moveDeck({
-            deckId,
-            parentDeckId: body.parentDeckId,
-            operationId: stepCount > 1 && operationId ? `${operationId}:move` : operationId,
-            baseRevision: nextBaseRevision,
-          });
-          if (!moveRes.ok) {
-            return commandErrorResponse(moveRes);
-          }
-          lastReceipt = moveRes.receipt;
-          if (nextBaseRevision !== undefined && nextBaseRevision !== null) {
-            nextBaseRevision = moveRes.receipt.resultingRevision;
-          }
-        }
-
-        if (hasPreset || hasOverrides) {
-          if (hasPreset && typeof body.presetId !== "string") {
-            return jsonNoStore({ error: "presetId must be a string." }, 400);
-          }
-          if (hasOverrides && (!body.overrides || typeof body.overrides !== "object")) {
-            return jsonNoStore({ error: "overrides must be an object." }, 400);
-          }
-          const updateRes = gate.collection.updateDeckSettings({
-            deckId,
-            ...(hasPreset ? { presetId: body.presetId as string } : {}),
-            ...(hasOverrides ? { overrides: body.overrides as DeckOverrides } : {}),
-            operationId: stepCount > 1 && operationId ? `${operationId}:update` : operationId,
-            baseRevision: nextBaseRevision,
-          });
-          if (!updateRes.ok) {
-            return commandErrorResponse(updateRes);
-          }
-          lastReceipt = updateRes.receipt;
+        const result = gate.collection.patchDeck({
+          deckId,
+          ...(hasName ? { name: body.name as string } : {}),
+          ...(hasParent ? { parentDeckId: body.parentDeckId as string | null } : {}),
+          ...(hasPreset ? { presetId: body.presetId as string } : {}),
+          ...(hasOverrides ? { overrides: body.overrides as DeckOverrides } : {}),
+          operationId: typeof body.operationId === "string" ? body.operationId : undefined,
+          baseRevision: parseOptionalBaseRevision(body.baseRevision),
+        });
+        if (!result.ok) {
+          return commandErrorResponse(result);
         }
 
         const overviewRes = gate.collection.getCollectionOverview();
         return jsonNoStore(
           {
             deckId,
-            receipt: lastReceipt,
+            receipt: result.receipt,
             ...(overviewRes.ok ? { overview: overviewRes.data } : {}),
           },
           200,

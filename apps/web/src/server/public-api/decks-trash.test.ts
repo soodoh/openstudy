@@ -369,7 +369,7 @@ describe("DELETE /api/v1/decks/{id}: confirmation", () => {
     const { f } = await subtreeFixture();
     const secret = f.secret();
     const { body } = await preview(f, "deck-biology", secret);
-    const renamed = f.harness.actAs(f.userId).collection.renameDeck({
+    const renamed = f.harness.actAs(f.userId).collection.patchDeck({
       deckId: "deck-biology",
       name: "Life",
     });
@@ -411,7 +411,7 @@ describe("DELETE /api/v1/decks/{id}: protected and missing Decks", () => {
     expect(direct.body.code).toBe("default_deck_protected");
     expect(direct.body).not.toHaveProperty("confirmationToken");
 
-    const moved = f.harness.actAs(f.userId).collection.moveDeck({
+    const moved = f.harness.actAs(f.userId).collection.patchDeck({
       deckId: f.defaultDeckId,
       parentDeckId: "deck-parent",
     });

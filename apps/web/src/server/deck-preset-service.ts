@@ -13,7 +13,6 @@ import type {
   PreviewDeckPresetRescheduleRequest,
   RescheduleDeckPresetCardsRequest,
   UpdateDeckPresetRequest,
-  UpdateDeckSettingsRequest,
 } from "./runtime-registry";
 
 export function createCollectionDeckPreset(
@@ -165,34 +164,6 @@ export function rescheduleCollectionDeckPresetCards(
     ok: true,
     status: 200,
     data: { affectedCardIds: res.receipt.entityIds },
-    receipt: res.receipt,
-  };
-}
-
-export function updateCollectionDeckSettings(
-  ctx: CollectionContext,
-  input: UpdateDeckSettingsRequest,
-): CollectionMutationResult<{ readonly deckId: string }> {
-  const res = ctx.run(
-    {
-      type: "deck.update",
-      payload: {
-        id: input.deckId,
-        ...(input.presetId !== undefined ? { presetId: input.presetId } : {}),
-        ...(input.overrides !== undefined ? { overrides: input.overrides } : {}),
-      },
-    },
-    { operationId: input.operationId, baseRevision: input.baseRevision },
-  );
-
-  if (!res.ok) {
-    return mapCommandFailure(res);
-  }
-
-  return {
-    ok: true,
-    status: 200,
-    data: { deckId: input.deckId },
     receipt: res.receipt,
   };
 }

@@ -26,9 +26,7 @@ import {
   createCollectionNote,
   getUserCollectionOverview,
   getUserNoteDetail,
-  moveCollectionDeck,
   patchCollectionDeck,
-  renameCollectionDeck,
   unburyCollectionDeck,
   updateCollectionNote,
   updateCollectionPreferences,
@@ -43,7 +41,6 @@ import {
   previewCollectionDeckPresetReschedule,
   rescheduleCollectionDeckPresetCards,
   updateCollectionDeckPreset,
-  updateCollectionDeckSettings,
 } from "./deck-preset-service";
 import {
   createCollectionFilteredDeck,
@@ -277,13 +274,6 @@ export const COLLECTION_CAPABILITIES: CapabilityTable<CollectionHandle> = {
       ? { ok: true, status: 200, data: { deckId: input.deckId }, receipt: outcome.receipt }
       : mapCommandFailure(outcome.failure);
   }),
-  renameDeck: collectionMutation((collection, _ctx, input) =>
-    renameCollectionDeck(collection, input),
-  ),
-  moveDeck: collectionMutation((collection, _ctx, input) => moveCollectionDeck(collection, input)),
-  updateDeckSettings: collectionMutation((collection, _ctx, input) =>
-    updateCollectionDeckSettings(collection, input),
-  ),
   applyPresetToSubdecks: collectionMutation((collection, _ctx, input) =>
     applyPresetToCollectionSubdecks(collection, input),
   ),

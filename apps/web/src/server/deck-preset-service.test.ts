@@ -15,6 +15,7 @@ import {
   createCollectionDeck,
   createCollectionNote,
   getUserCollectionOverview,
+  patchCollectionDeck,
   updateCollectionPreferences,
 } from "./collection-service";
 import {
@@ -24,7 +25,6 @@ import {
   previewCollectionDeckPresetReschedule,
   rescheduleCollectionDeckPresetCards,
   updateCollectionDeckPreset,
-  updateCollectionDeckSettings,
 } from "./deck-preset-service";
 import { rateStudyCard } from "./study-service";
 import { collectionOf } from "./test-helpers";
@@ -113,7 +113,7 @@ describe("deck-preset-service", () => {
     expect(childRow?.presetId).toBe(customPresetId);
 
     // 3. Update per-Deck overrides (today-only limits + desiredRetention)
-    const updateDeckRes = updateCollectionDeckSettings(collectionOf(db, "u1"), {
+    const updateDeckRes = patchCollectionDeck(collectionOf(db, "u1"), {
       deckId: "d-child",
       presetId: seed.defaultPresetId,
       overrides: {

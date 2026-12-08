@@ -190,6 +190,49 @@ describe("Collection capabilities", () => {
   });
 });
 
+describe("CollectionHandle.patchDeck", () => {
+  test("a patch whose move fails keeps the old name, and its operation ID stays usable", async () => {
+    const harness = await harnesses.start();
+    const userId = await harness.seedUser();
+    const { collection } = harness.actAs(userId);
+    for (const [id, name, parentDeckId] of [
+      ["deck-a", "A", null],
+      ["deck-b", "B", null],
+      ["deck-a-child", "Child", "deck-a"],
+    ] as const) {
+      expect(collection.createDeck({ id, name, parentDeckId }).ok).toBe(true);
+    }
+    const nameOf = (deckId: string) => {
+      const overview = collection.getCollectionOverview();
+      if (!overview.ok) throw new Error(overview.error);
+      return overview.data.decks.find((deck) => deck.id === deckId);
+    };
+
+    const failed = collection.patchDeck({
+      deckId: "deck-a",
+      name: "Renamed",
+      parentDeckId: "deck-a-child",
+      operationId: "op-patch",
+    });
+    expect(failed).toMatchObject({ ok: false, status: 422, code: "INVARIANT_VIOLATION" });
+    expect(nameOf("deck-a")).toMatchObject({ name: "A", parentDeckId: null });
+
+    const retried = collection.patchDeck({
+      deckId: "deck-a",
+      name: "Renamed",
+      parentDeckId: "deck-b",
+      operationId: "op-patch",
+    });
+    expect(retried).toMatchObject({
+      ok: true,
+      status: 200,
+      data: { deckId: "deck-a" },
+      receipt: { operationId: "op-patch:move", replayed: false },
+    });
+    expect(nameOf("deck-a")).toMatchObject({ name: "Renamed", parentDeckId: "deck-b" });
+  });
+});
+
 describe("InstanceRuntimeHandle.admit", () => {
   const FOREIGN_ORIGIN = "https://evil.example.com";
 

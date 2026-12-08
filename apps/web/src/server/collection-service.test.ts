@@ -17,9 +17,7 @@ import {
   createCollectionDeck,
   createCollectionNote,
   getUserCollectionOverview,
-  moveCollectionDeck,
   patchCollectionDeck,
-  renameCollectionDeck,
 } from "./collection-service";
 import { createCollectionDeckPreset } from "./deck-preset-service";
 import { collectionOf } from "./test-helpers";
@@ -108,24 +106,25 @@ describe("collection-service", () => {
     expect(grandRes.ok).toBe(true);
 
     // Reject moving ancestor under its own descendant (cycle)
-    const cycleRes = moveCollectionDeck(collectionOf(db, "u1"), {
+    const cycleRes = patchCollectionDeck(collectionOf(db, "u1"), {
       deckId: "deck-languages",
       parentDeckId: "deck-vocab",
     });
-    expect(cycleRes.ok).toBe(false);
-    if (cycleRes.ok) throw new Error("expected cycle rejection");
-    expect(cycleRes.code).toBe("INVARIANT_VIOLATION");
-    expect(cycleRes.status).toBe(422);
+    expect(cycleRes).toMatchObject({
+      ok: false,
+      step: "move",
+      failure: { code: "INVARIANT_VIOLATION" },
+    });
 
     // Rename deck
-    const renameRes = renameCollectionDeck(collectionOf(db, "u1"), {
+    const renameRes = patchCollectionDeck(collectionOf(db, "u1"), {
       deckId: "deck-vocab",
       name: "Core Vocabulary",
     });
     expect(renameRes.ok).toBe(true);
 
     // Move grandchild to top level
-    const moveRes = moveCollectionDeck(collectionOf(db, "u1"), {
+    const moveRes = patchCollectionDeck(collectionOf(db, "u1"), {
       deckId: "deck-vocab",
       parentDeckId: null,
     });

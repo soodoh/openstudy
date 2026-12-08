@@ -18,9 +18,9 @@ import {
   createCollectionDeck,
   createCollectionNote,
   getUserCollectionOverview,
+  patchCollectionDeck,
   unburyCollectionDeck,
 } from "./collection-service";
-import { updateCollectionDeckSettings } from "./deck-preset-service";
 import { applyStudyCardAction, getStudySession, rateStudyCard } from "./study-service";
 import { collectionOf } from "./test-helpers";
 
@@ -104,7 +104,7 @@ describe("Exam Deadlines service, subtree Unbury & smart mobile Study tab entry 
 
     // Set today-only limits + desiredRetention on Biology, then set Exam Deadline on Biology -> both MUST coexist!
     expect(
-      updateCollectionDeckSettings(collectionOf(db, "u1"), {
+      patchCollectionDeck(collectionOf(db, "u1"), {
         deckId: "d-bio",
         overrides: {
           dailyLimits: { newPerDay: 25, studyDay: "2026-06-01" },
@@ -115,7 +115,7 @@ describe("Exam Deadlines service, subtree Unbury & smart mobile Study tab entry 
     ).toBe(true);
 
     expect(
-      updateCollectionDeckSettings(collectionOf(db, "u1"), {
+      patchCollectionDeck(collectionOf(db, "u1"), {
         deckId: "d-bio",
         overrides: {
           examDeadline: { targetDate: "2026-06-15", leadTimeDays: 2 },

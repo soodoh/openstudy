@@ -57,9 +57,9 @@ import {
 import {
   createCollectionDeck,
   getUserCollectionOverview,
+  patchCollectionDeck,
   updateCollectionNote,
 } from "./collection-service";
-import { updateCollectionDeckSettings } from "./deck-preset-service";
 import { createCollectionFilteredDeck } from "./filtered-deck-service";
 import { getStudySession, rateStudyCard } from "./study-service";
 import { collectionOf, createTempDirTracker } from "./test-helpers";
@@ -1103,23 +1103,23 @@ test("preserves permanent daily limits and carries verified transient limits and
     getNoteDetailById(database, collectionId, createdNoteId(active.report))?.cards[0]?.scheduling,
   ).toMatchObject({ state: "relearning", buriedUntilDay: "2026-01-08", buryKind: "manual" });
   if (!deck) throw new Error("Expected imported Deck");
-  success(
-    updateCollectionDeckSettings(collectionOf(database, "alice"), {
+  expect(
+    patchCollectionDeck(collectionOf(database, "alice"), {
       deckId: deck.id,
       overrides: { dailyLimits: { reviewsPerDay: 10, studyDay: "2026-01-08" } },
     }),
-  );
+  ).toMatchObject({ ok: true });
   expect(getDeck(transfer, "Limits active")?.overrides).toEqual({
     dailyLimits: { newPerDay: 12, reviewsPerDay: 80 },
     todayDailyLimits: { reviewsPerDay: 10, studyDay: "2026-01-08" },
     desiredRetention: 0.95,
   });
-  success(
-    updateCollectionDeckSettings(collectionOf(database, "alice"), {
+  expect(
+    patchCollectionDeck(collectionOf(database, "alice"), {
       deckId: deck.id,
       overrides: { todayDailyLimits: null },
     }),
-  );
+  ).toMatchObject({ ok: true });
   expect(getDeck(transfer, "Limits active")?.overrides).toEqual({
     dailyLimits: { newPerDay: 12, reviewsPerDay: 80 },
     desiredRetention: 0.95,

@@ -28,11 +28,9 @@ import type {
   CreateStandardNoteData,
   CreateStandardNoteRequest,
   GeneratedCardSummary,
-  MoveDeckRequest,
   NoteDetailData,
   NoteDuplicateCheckResult,
   PatchDeckRequest,
-  RenameDeckRequest,
   UnburyDeckRequest,
   UpdateCollectionPreferencesRequest,
   UpdateNoteRequest,
@@ -85,60 +83,6 @@ export function createCollectionDeck(
     ok: true,
     status: result.receipt.replayed ? 200 : 201,
     data: { deckId: result.receipt.entityIds[0] ?? deckId },
-    receipt: result.receipt,
-  };
-}
-
-export function renameCollectionDeck(
-  ctx: CollectionContext,
-  input: RenameDeckRequest,
-): CollectionMutationResult<{ readonly deckId: string }> {
-  const result = ctx.run(
-    {
-      type: "deck.rename",
-      payload: {
-        id: input.deckId,
-        name: input.name,
-      },
-    },
-    { operationId: input.operationId, baseRevision: input.baseRevision },
-  );
-
-  if (!result.ok) {
-    return mapCommandFailure(result);
-  }
-
-  return {
-    ok: true,
-    status: 200,
-    data: { deckId: input.deckId },
-    receipt: result.receipt,
-  };
-}
-
-export function moveCollectionDeck(
-  ctx: CollectionContext,
-  input: MoveDeckRequest,
-): CollectionMutationResult<{ readonly deckId: string }> {
-  const result = ctx.run(
-    {
-      type: "deck.move",
-      payload: {
-        id: input.deckId,
-        parentDeckId: input.parentDeckId,
-      },
-    },
-    { operationId: input.operationId, baseRevision: input.baseRevision },
-  );
-
-  if (!result.ok) {
-    return mapCommandFailure(result);
-  }
-
-  return {
-    ok: true,
-    status: 200,
-    data: { deckId: input.deckId },
     receipt: result.receipt,
   };
 }

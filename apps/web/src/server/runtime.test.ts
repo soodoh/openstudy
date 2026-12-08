@@ -51,7 +51,7 @@ describe("InstanceRuntime & health probes", () => {
     } as const;
     const { collection } = asUser(runtime, "user");
     expect(collection.applyOfflineChange({})).toEqual(notReady);
-    expect(collection.renameDeck({ deckId: "deck", name: "x" })).toEqual(notReady);
+    expect(collection.patchDeck({ deckId: "deck", name: "x" })).toEqual(notReady);
   });
 
   test("bootstrapping against a fresh local data dir runs migrations before readiness turns 200", async () => {
