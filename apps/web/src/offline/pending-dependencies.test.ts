@@ -2,7 +2,7 @@
 // (`stagePendingChanges`), the same entry point `enqueue` uses. The matrix is a characterization:
 // a refactor of dependency inference must leave it unchanged.
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_DECK_PRESET_CONFIG } from "@openstudy/domain";
+import { DEFAULT_DECK_PRESET_CONFIG, OFFLINE_NOTE_CHANGE_VERSION } from "@openstudy/domain";
 import { LEECH_TAG } from "@openstudy/scheduler";
 import {
   dependencySnapshot,
@@ -17,9 +17,12 @@ import {
   replicaView,
   reversed,
   save,
+  stage,
   WRITERS,
   type Writer,
 } from "./dependency-fixtures";
+import { type DependencyRead, dependenciesFor, entriesRead } from "./pending-dependencies";
+import { PENDING_FIXTURES } from "./pending-fixtures";
 import { projectPendingSnapshot } from "./pending-overlay";
 import {
   planDeckChange,
@@ -645,5 +648,110 @@ describe("chains of local changes", () => {
     );
     // The upload step saved an upload and a Note; only the upload is read.
     expect(sorted(result)).toBe("create new upload");
+  });
+});
+
+describe("dependenciesFor", () => {
+  const { edit } = PENDING_FIXTURES[OFFLINE_NOTE_CHANGE_VERSION];
+  const conflict = { kind: "conflict", message: "Rejected" } as const;
+  function entry(id: string, extra: Partial<OfflinePendingChange> = {}): OfflinePendingChange {
+    return {
+      id,
+      edit: { ...edit, operationId: id },
+      requires: [],
+      releasesDependents: true,
+      ...extra,
+    };
+  }
+  // A clean change, a conflict, a held change, a proposed resolution, and one behind the held one.
+  const ledger: OfflineSyncLedger = {
+    pending: [
+      entry("clean"),
+      entry("conflict", { problem: conflict }),
+      entry("held", { problem: held }),
+      entry("proposed", { original: edit }),
+      entry("behind", { requires: ["held"] }),
+    ],
+    verified: [],
+  };
+  const all = (
+    scope: "clean" | "pending" | "projected",
+    whenBlocked: Extract<DependencyRead, { scope: string }>["whenBlocked"] = { kind: "wait" },
+    ids?: readonly string[],
+  ): DependencyRead => ({
+    scope,
+    whenBlocked,
+    reads: (_footprint, { id }) => !ids || ids.includes(id),
+  });
+  const stale = { kind: "stale" } as const;
+  const invalid = { kind: "invalid", message: "Resolve it first." } as const;
+
+  test("a read sees the entries of its scope", () => {
+    expect(entriesRead(ledger, all("pending")).map(({ id }) => id)).toEqual([
+      "clean",
+      "conflict",
+      "held",
+      "proposed",
+      "behind",
+    ]);
+    expect(dependenciesFor(ledger, [all("projected")])).toEqual({
+      status: "ok",
+      requires: ["clean", "conflict", "proposed"],
+    });
+    expect(dependenciesFor(ledger, [all("clean")])).toEqual({ status: "ok", requires: ["clean"] });
+  });
+
+  test("a read entry that is not clean blocks by the read's policy, the strictest winning", () => {
+    expect(dependenciesFor(ledger, [all("projected", stale)])).toEqual({ status: "stale" });
+    expect(dependenciesFor(ledger, [all("projected", invalid)])).toEqual({
+      status: "invalid",
+      message: "Resolve it first.",
+    });
+    expect(dependenciesFor(ledger, [all("projected", stale, ["clean"])])).toEqual({
+      status: "ok",
+      requires: ["clean"],
+    });
+    expect(
+      dependenciesFor(ledger, [all("projected", stale, ["clean"]), all("projected", invalid)]),
+    ).toEqual({ status: "invalid", message: "Resolve it first." });
+    expect(
+      dependenciesFor(ledger, [all("pending", invalid, ["held"]), all("pending", stale, ["held"])]),
+    ).toEqual({ status: "stale" });
+  });
+
+  test("an entry the overlay skipped is blocked", () => {
+    expect(dependenciesFor(ledger, [all("clean", stale)], { skipped: new Set(["clean"]) })).toEqual(
+      { status: "stale" },
+    );
+  });
+
+  test("requires lists each entry once, in ledger order, then named IDs", () => {
+    expect(
+      dependenciesFor(ledger, [
+        all("pending", undefined, ["proposed"]),
+        all("projected", undefined, ["clean", "proposed"]),
+        { named: ["verified-rating", "clean"] },
+      ]),
+    ).toEqual({ status: "ok", requires: ["clean", "proposed", "verified-rating"] });
+  });
+
+  test("a planner reads earlier changes of its own plan", () => {
+    const view = replicaView(ledger);
+    const staged = stage(view, {
+      plan(planning) {
+        const first = { edit: { ...edit, operationId: "first" }, requires: [] };
+        const deps = planning.dependencies([all("clean")], { after: [first] });
+        if (deps.status !== "ok") return deps;
+        return {
+          status: "planned",
+          changes: [first, { edit: { ...edit, operationId: "second" }, requires: deps.requires }],
+          result: undefined,
+        };
+      },
+    });
+    expect(staged.status === "saved" && staged.ledger?.pending.at(-1)?.requires).toEqual([
+      "clean",
+      "first",
+    ]);
   });
 });

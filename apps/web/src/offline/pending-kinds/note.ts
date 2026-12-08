@@ -1,17 +1,13 @@
 import {
   type CollectionSnapshot,
-  canonicalizeTagKey,
   isOfflineEditableField,
   isSupportedPendingNoteChange,
   mergeOfflineNoteTags,
   type Note,
   OFFLINE_NOTE_AUTHOR_VERSION,
   OFFLINE_NOTE_EDIT_VERSION,
-  type OfflineNoteChange,
 } from "@openstudy/domain";
-import { LEECH_TAG } from "@openstudy/scheduler";
 import { applyOfflineTrashChange } from "../offline-trash";
-import { affectsLeechTag } from "../review-undo";
 import type { OfflinePendingChange } from "../sync-ledger";
 import { text } from "./shared";
 import type { ChangeView, OverlayRows, ReseedProblem } from "./types";
@@ -117,49 +113,4 @@ export function projectNoteEntry(rows: OverlayRows, entry: OfflinePendingChange)
     applyOfflineTrashChange(rows, { kind: "trash_note", id }, entry.authoredAt ?? local.trashedAt);
   } else notes.set(id, local);
   return "applied";
-}
-
-function tagKeys(change: Extract<OfflineNoteChange, { kind: "tags" }>): string[] {
-  return [...change.add, ...change.remove].map(canonicalizeTagKey);
-}
-
-/** Only a change that read a previous device-local result depends on it. */
-export function noteChangeDependencies(
-  pending: readonly OfflinePendingChange[],
-  noteId: string,
-  change: OfflineNoteChange,
-): string[] {
-  const tagMembership = new Set(change.kind === "tags" ? tagKeys(change) : []);
-  const dependencies = new Set<string>();
-  for (const entry of pending) {
-    const { id, edit } = entry;
-    if (!isSupportedPendingNoteChange(edit)) {
-      if (
-        (affectsLeechTag(entry, noteId) &&
-          (change.kind === "trash" || tagMembership.has(LEECH_TAG))) ||
-        entry.localTrash?.noteIds.includes(noteId)
-      ) {
-        dependencies.add(id);
-      }
-      continue;
-    }
-    if (edit.command.payload.id !== noteId) continue;
-    if (edit.version === OFFLINE_NOTE_AUTHOR_VERSION || change.kind === "trash")
-      dependencies.add(id);
-    else if (edit.version === OFFLINE_NOTE_EDIT_VERSION) {
-      if (change.kind === "field" && edit.command.payload.fieldName === change.fieldName)
-        dependencies.add(id);
-    } else {
-      const previous = edit.command.payload.change;
-      if (
-        change.kind === "field" &&
-        previous.kind === "field" &&
-        previous.fieldName === change.fieldName
-      )
-        dependencies.add(id);
-      if (previous.kind === "tags" && tagKeys(previous).some((key) => tagMembership.has(key)))
-        dependencies.add(id);
-    }
-  }
-  return [...dependencies];
 }

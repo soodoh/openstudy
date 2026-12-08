@@ -1,7 +1,5 @@
 import {
   canonicalizeTagKey,
-  isSupportedPendingNoteChange,
-  OFFLINE_NOTE_CHANGE_VERSION,
   type OfflineNoteChange,
   type OfflineTrashChange,
 } from "@openstudy/domain";
@@ -25,8 +23,9 @@ import {
   prepareOfflineNoteConversion,
 } from "./note-authoring";
 import { applyOfflineTrashChange, trashChangeDependencies } from "./offline-trash";
+import { entriesRead, noteChangeReads, noteEditorRead } from "./pending-dependencies";
 import { buildDeckChange } from "./pending-kinds/deck-change";
-import { editableNoteField, noteChangeDependencies } from "./pending-kinds/note";
+import { editableNoteField } from "./pending-kinds/note";
 import { buildNoteAuthoring } from "./pending-kinds/note-author";
 import { buildNoteChange } from "./pending-kinds/note-change";
 import { buildRating } from "./pending-kinds/rating";
@@ -37,7 +36,7 @@ import { projectPendingReplica, projectPendingSnapshot } from "./pending-overlay
 import type { PendingPlan, PendingPlanner, PlanningView } from "./pending-queue";
 import { ratingDependencies } from "./rating-dependencies";
 import type { OfflineReplicaCheckpoint } from "./replica-access";
-import { affectsLeechTag, latestOfflineReview } from "./review-undo";
+import { latestOfflineReview } from "./review-undo";
 import { type OfflineStudySettingsIntent, planOfflineStudySettings } from "./study-settings";
 import {
   type OfflineRatingInput,
@@ -47,7 +46,6 @@ import {
 } from "./study-state";
 import {
   dependencyReceipts,
-  type OfflinePendingChange,
   type OfflineSyncLedger,
   type PlannedChange,
   projectableChanges,
@@ -69,7 +67,7 @@ const local = ({ snapshot, sync }: PlanningView) => projectPendingSnapshot(snaps
 export function planNoteChange(noteId: string, change: OfflineNoteChange): PendingPlanner<void> {
   return {
     plan(view) {
-      const { snapshot, sync } = view;
+      const { snapshot } = view;
       const note = local(view).notes.find(({ id }) => id === noteId);
       if (!note || note.trashedAt !== null) return stale;
       if (
@@ -87,8 +85,9 @@ export function planNoteChange(noteId: string, change: OfflineNoteChange): Pendi
       }
       const edit = buildNoteChange(snapshot.cursor, noteId, change, false);
       if (!edit) return unavailable;
-      const requires = noteChangeDependencies(projectableChanges(sync), noteId, change);
-      return planned([{ edit, requires }], undefined);
+      const deps = view.dependencies(noteChangeReads(noteId, change));
+      if (deps.status !== "ok") return deps;
+      return planned([{ edit, requires: deps.requires }], undefined);
     },
   };
 }
@@ -274,38 +273,13 @@ export function planReviewUndo(
   };
 }
 
-function noteChangesRead(
-  changes: readonly OfflinePendingChange[],
-  noteId: string | undefined,
-  mode: "convert" | "edit",
-) {
-  return changes.filter((entry) => {
-    const { edit } = entry;
-    if (!isSupportedPendingNoteChange(edit)) {
-      return (
-        (mode === "edit" && affectsLeechTag(entry, noteId)) ||
-        Boolean(noteId && entry.localTrash?.noteIds.includes(noteId))
-      );
-    }
-    return (
-      edit.command.payload.id === noteId &&
-      // Conversion reads fields and Cards, never Tags.
-      !(
-        mode === "convert" &&
-        edit.version === OFFLINE_NOTE_CHANGE_VERSION &&
-        edit.command.payload.change.kind === "tags"
-      )
-    );
-  });
-}
-
 export type NotePendingKeys = ReturnType<typeof noteEditorPendingKeys>;
 
 /** Detect changes in another tab even when the canonical cursor hasn't moved. */
 export function noteEditorPendingKeys(sync: OfflineSyncLedger, noteId: string) {
   const key = (mode: "convert" | "edit") =>
     JSON.stringify(
-      noteChangesRead(sync.pending, noteId, mode).map(({ edit, problem }) => [
+      entriesRead(sync, noteEditorRead(noteId, mode, "pending")).map(({ edit, problem }) => [
         edit.operationId,
         problem?.kind,
       ]),
@@ -343,16 +317,8 @@ export function planNoteAuthoring(
         noteEditorPendingKeys(sync, input.noteId)[mode] !== notePendingKeys?.[mode]
       )
         return stale;
-      const base = noteChangesRead(projectableChanges(sync), input.noteId, mode);
-      if (base.length) {
-        const ready = new Set(projectableChanges(sync, true).map(({ id }) => id));
-        if (base.some(({ id }) => !ready.has(id)))
-          return {
-            status: "invalid",
-            message:
-              "Resolve the earlier conflict for this Note in Sync Hub before saving this edit.",
-          };
-      }
+      const base = view.dependencies([noteEditorRead(input.noteId, mode)]);
+      if (base.status !== "ok") return base;
       const shown = local(view);
       const prepared =
         "targetNoteTypeId" in input
@@ -376,7 +342,7 @@ export function planNoteAuthoring(
       if (intent.kind !== "convert") placedIn.push(intent.deckId);
       const requires = [
         ...new Set([
-          ...base.map(({ id }) => id),
+          ...base.requires,
           ...deckCreationDependencies(projectableChanges(sync, true), placedIn),
           ...media.requires,
         ]),

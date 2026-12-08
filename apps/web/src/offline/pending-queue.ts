@@ -1,5 +1,6 @@
 import { isSupportedPendingChange, MAX_PENDING_CHANGES } from "@openstudy/domain";
 import { pendingMediaUploadAssetId } from "./local-media-assets";
+import { type Dependencies, type DependencyRead, dependenciesFor } from "./pending-dependencies";
 import { type OfflineResolution, resolvePendingChange } from "./pending-resolution";
 import {
   matchesCheckpoint,
@@ -21,6 +22,17 @@ export interface PlanningView extends OfflineReplicaView {
   readonly now: number;
   /** The ledger this write would save with these changes appended (Undo's check, Trash chains). */
   withChanges(changes: readonly PlannedChange[]): OfflineSyncLedger;
+  /**
+   * The earlier entries a new change read (`pending-dependencies.ts`), over the ledger with this
+   * plan's `after` changes appended, so a change can read an earlier change of the same plan.
+   */
+  dependencies(
+    reads: readonly DependencyRead[],
+    options?: {
+      readonly after?: readonly PlannedChange[];
+      readonly skipped?: ReadonlySet<string>;
+    },
+  ): Dependencies;
 }
 
 export type PendingPlan<R> =
@@ -96,7 +108,13 @@ export function stagePendingChanges<R>(
     ...sync,
     pending: [...sync.pending, ...changes.map((change) => pendingEntry(change, now))],
   });
-  const plan = planner.plan({ ...view, now, withChanges });
+  const plan = planner.plan({
+    ...view,
+    now,
+    withChanges,
+    dependencies: (reads, { after = [], skipped } = {}) =>
+      dependenciesFor(withChanges(after), reads, { skipped }),
+  });
   if (plan.status !== "planned") return plan;
   if (
     sync.pending.length + plan.changes.length > MAX_PENDING_CHANGES ||
