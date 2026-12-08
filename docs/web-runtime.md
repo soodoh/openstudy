@@ -32,6 +32,10 @@ Expose narrow handle methods from `apps/web/src/server/runtime-registry.ts`, imp
 - Changes that move related records to Trash (Note trash, orphaning Note edits, Deck subtree trash) go through `runCascadeConfirmation` in [`confirmation.ts`](../apps/web/src/server/public-api/confirmation.ts) (`runCascadeTrash` for a cascading `DELETE`). It answers `409 confirmation_required` with the impact and a single-use `OpenStudy-Confirmation` token bound to the PAT, target, change, ETag, and impact; the confirmed command must run with `ConfirmedWrite.operationId`. Deck trash impact comes only from `computeDeckTrashImpact` (`packages/db`).
 - Shared readers and validators: Note `fields`/`tags` input and Media Asset reference checks in [`note-input.ts`](../apps/web/src/server/public-api/note-input.ts); `readMediaAssetProjection` in `media.ts` is the only `/api/v1` Media Asset read; `runPublicApiCommand` (in `commands.ts`) when every request-caused failure was already ruled out; `readConditionalTarget` for the `404`/`412` check inside a transaction you already own.
 
+## Collection isolation
+
+[`server/collection-isolation/`](../apps/web/src/server/collection-isolation/) seeds two Users and checks every entry point: runtime handle methods, Collection commands, Pending Change versions, `/api/v1` operations, Media Asset capability URLs, and Anki export. Naming the other User's item must answer exactly as a missing item, with IDs redacted, and leave both Collections unchanged. Reusing an Instance-unique ID that another User owns must answer exactly as reusing your own. Each matrix is keyed by the full list of methods, command types, versions, or operations, so typechecking or the coverage test fails until a new one is probed or given a reason. `workspace-boundaries.ts` rejects a route or server function that passes the runtime any User other than `session.user.id`.
+
 ## Shutdown ownership
 
 Nitro (`srvx`) owns `SIGINT` and `SIGTERM` listeners to drain in-flight HTTP requests before exiting. Attach synchronous DB cleanup to `process.once("beforeExit")` and `process.once("exit")` instead of registering `SIGINT`/`SIGTERM` handlers in `scripts/start.ts`.
