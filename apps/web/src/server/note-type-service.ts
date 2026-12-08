@@ -18,6 +18,7 @@ import type {
   CollectionQueryResult,
   CreateNoteTypeRequest,
   DeleteNoteTypeRequest,
+  MediaViewer,
   NoteTypesOverviewData,
   UpdateNoteTypeRequest,
 } from "./runtime-registry";
@@ -25,10 +26,10 @@ import type {
 export function getUserNoteTypesOverview(
   database: OpenStudyDatabase,
   config: InstanceConfig,
-  userId: string,
+  viewer: MediaViewer,
   now?: number,
 ): CollectionQueryResult<NoteTypesOverviewData> {
-  const resolved = resolveUserCollectionId(database, userId);
+  const resolved = resolveUserCollectionId(database, viewer.userId);
   if (!resolved.ok) {
     return resolved;
   }
@@ -62,8 +63,9 @@ export function getUserNoteTypesOverview(
     {
       origin: config.origin,
       signingKey: config.secrets.getAppSigningKey(),
+      sessionId: viewer.sessionId,
     },
-    userId,
+    viewer.userId,
     resolved.collectionId,
     ids,
     now,

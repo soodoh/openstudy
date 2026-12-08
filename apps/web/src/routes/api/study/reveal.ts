@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { jsonNoStore, requireAuthenticatedApiRequest } from "../../../server/route-helpers";
+import { mediaViewerOf } from "../../../server/runtime-registry";
 
 export const Route = createFileRoute("/api/study/reveal")({
   server: {
@@ -44,7 +45,7 @@ export const Route = createFileRoute("/api/study/reveal")({
           return jsonNoStore({ error: "submittedAnswer must be a string." }, 400);
         }
 
-        const result = await gate.runtime.revealStudyCard(gate.session.user.id, {
+        const result = await gate.runtime.revealStudyCard(mediaViewerOf(gate.session), {
           deckId,
           filteredDeckId,
           cardId: body.cardId.trim(),

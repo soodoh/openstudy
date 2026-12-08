@@ -66,6 +66,7 @@ import {
 } from "./filtered-deck-service";
 import {
   deleteCollectionMediaAsset,
+  type MediaSigningCredentials,
   serveSignedMediaAsset,
   signCollectionMediaAssets,
   uploadCollectionMediaAsset,
@@ -118,6 +119,7 @@ import {
   type GetStudySessionOptions,
   type InstanceRuntimeHandle,
   type InvitationPreview,
+  type MediaViewer,
   type MoveDeckRequest,
   type NoteDetailData,
   type NoteDuplicateCheckResult,
@@ -222,6 +224,15 @@ const NOT_READY_HEADERS = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
 } as const;
+
+/** Capabilities minted while answering a request belong to the viewer's browser session. */
+function mediaSigning(config: InstanceConfig, viewer: MediaViewer): MediaSigningCredentials {
+  return {
+    origin: config.origin,
+    signingKey: config.secrets.getAppSigningKey(),
+    sessionId: viewer.sessionId,
+  };
+}
 
 export function createInstanceRuntime(
   runtimeOptions?: CreateInstanceRuntimeOptions,
@@ -912,13 +923,13 @@ export function createInstanceRuntime(
     },
 
     getNoteTypesOverview(
-      userId: string,
+      viewer: MediaViewer,
       now?: number,
     ): CollectionQueryResult<NoteTypesOverviewData> {
       if (state.status !== "ready") {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
-      return getUserNoteTypesOverview(state.database, state.config, userId, now);
+      return getUserNoteTypesOverview(state.database, state.config, viewer, now);
     },
 
     createNoteType(
@@ -1126,33 +1137,37 @@ export function createInstanceRuntime(
     },
 
     async getStudySession(
-      userId: string,
+      viewer: MediaViewer,
       options?: GetStudySessionOptions,
     ): Promise<CollectionQueryResult<StudySessionData>> {
       if (state.status !== "ready") {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
-      return getStudySession(state.database, userId, options, {
-        origin: state.config.origin,
-        signingKey: state.config.secrets.getAppSigningKey(),
-      });
+      return getStudySession(
+        state.database,
+        viewer.userId,
+        options,
+        mediaSigning(state.config, viewer),
+      );
     },
 
     async revealStudyCard(
-      userId: string,
+      viewer: MediaViewer,
       input: RevealStudyCardRequest,
     ): Promise<CollectionQueryResult<RevealStudyCardData>> {
       if (state.status !== "ready") {
         return { ok: false, status: 503, error: "Instance not ready" };
       }
-      return revealStudyCard(state.database, userId, input, {
-        origin: state.config.origin,
-        signingKey: state.config.secrets.getAppSigningKey(),
-      });
+      return revealStudyCard(
+        state.database,
+        viewer.userId,
+        input,
+        mediaSigning(state.config, viewer),
+      );
     },
 
     async rateStudyCard(
-      userId: string,
+      viewer: MediaViewer,
       input: RateStudyCardRequest,
     ): Promise<CollectionMutationResult<RateStudyCardData>> {
       if (state.status !== "ready") {
@@ -1163,14 +1178,16 @@ export function createInstanceRuntime(
           error: "Instance not ready",
         };
       }
-      return rateStudyCard(state.database, userId, input, {
-        origin: state.config.origin,
-        signingKey: state.config.secrets.getAppSigningKey(),
-      });
+      return rateStudyCard(
+        state.database,
+        viewer.userId,
+        input,
+        mediaSigning(state.config, viewer),
+      );
     },
 
     async applyStudyCardAction(
-      userId: string,
+      viewer: MediaViewer,
       input: StudyCardActionRequest,
     ): Promise<CollectionMutationResult<StudyCardActionData>> {
       if (state.status !== "ready") {
@@ -1181,14 +1198,16 @@ export function createInstanceRuntime(
           error: "Instance not ready",
         };
       }
-      return applyStudyCardAction(state.database, userId, input, {
-        origin: state.config.origin,
-        signingKey: state.config.secrets.getAppSigningKey(),
-      });
+      return applyStudyCardAction(
+        state.database,
+        viewer.userId,
+        input,
+        mediaSigning(state.config, viewer),
+      );
     },
 
     async undoStudyAction(
-      userId: string,
+      viewer: MediaViewer,
       input: UndoStudyActionRequest,
     ): Promise<CollectionMutationResult<UndoStudyActionData>> {
       if (state.status !== "ready") {
@@ -1199,10 +1218,12 @@ export function createInstanceRuntime(
           error: "Instance not ready",
         };
       }
-      return undoStudyAction(state.database, userId, input, {
-        origin: state.config.origin,
-        signingKey: state.config.secrets.getAppSigningKey(),
-      });
+      return undoStudyAction(
+        state.database,
+        viewer.userId,
+        input,
+        mediaSigning(state.config, viewer),
+      );
     },
 
     getStudyCardInfo(
@@ -1217,7 +1238,7 @@ export function createInstanceRuntime(
     },
 
     async uploadMediaAsset(
-      userId: string,
+      viewer: MediaViewer,
       input: UploadMediaAssetRequest,
     ): Promise<CollectionMutationResult<UploadMediaAssetData>> {
       if (state.status !== "ready") {
@@ -1228,10 +1249,10 @@ export function createInstanceRuntime(
           error: "Instance not ready",
         };
       }
-      return uploadCollectionMediaAsset(state.database, state.config, userId, input);
+      return uploadCollectionMediaAsset(state.database, state.config, viewer, input);
     },
 
-    async uploadOfflineMediaAsset(userId, change, bytes) {
+    async uploadOfflineMediaAsset(viewer, change, bytes) {
       if (state.status !== "ready") {
         return {
           ok: false,
@@ -1240,11 +1261,11 @@ export function createInstanceRuntime(
           error: "Instance not ready",
         };
       }
-      return uploadOfflineMediaAsset(state.database, state.config, userId, change, bytes);
+      return uploadOfflineMediaAsset(state.database, state.config, viewer, change, bytes);
     },
 
     signMediaAssets(
-      userId: string,
+      viewer: MediaViewer,
       input: SignMediaAssetsRequest,
     ): CollectionQueryResult<SignedMediaUrlsData> {
       if (state.status !== "ready") {
@@ -1253,7 +1274,7 @@ export function createInstanceRuntime(
       return signCollectionMediaAssets(
         state.database,
         state.config,
-        userId,
+        viewer,
         input.mediaAssetIds,
         input.now,
       );

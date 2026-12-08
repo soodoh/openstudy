@@ -17,7 +17,7 @@ afterEach(() => worlds.cleanup());
 const TEST_SIGNING_KEY = "app-signing-key-distinct-at-least-32-chars-002";
 
 function signedUrl(world: IsolationWorld, learner: SeededLearner, mediaAssetId: string): string {
-  const signed = world.harness.runtime.signMediaAssets(learner.userId, {
+  const signed = world.harness.runtime.signMediaAssets(learner.viewer, {
     mediaAssetIds: [mediaAssetId],
   });
   if (!signed.ok) throw new Error(signed.error);
@@ -62,7 +62,7 @@ describe("Media Asset delivery", () => {
     const world = await worlds.start();
 
     const outcome = (await expectIndistinguishableFromMissing(world, (target) =>
-      world.harness.runtime.signMediaAssets(world.alice.userId, {
+      world.harness.runtime.signMediaAssets(world.alice.viewer, {
         mediaAssetIds: [target.mediaAssetId, world.alice.ids.mediaAssetId],
       }),
     )) as { ok: boolean; data: { urls: Record<string, string> } };
@@ -106,6 +106,7 @@ describe("Media Asset delivery", () => {
         origin: "https://study.example.com",
         signingKey: TEST_SIGNING_KEY,
         userId: world.alice.userId,
+        sessionId: world.alice.viewer.sessionId,
         mediaAssetId,
       }).url;
 
@@ -123,7 +124,7 @@ describe("Media Asset delivery", () => {
     const world = await worlds.start();
 
     const outcome = (await expectIndistinguishableFromOwn(world, (taken) =>
-      world.harness.runtime.uploadMediaAsset(world.alice.userId, {
+      world.harness.runtime.uploadMediaAsset(world.alice.viewer, {
         id: taken.mediaAssetId,
         originalFilename: "replacement.txt",
         mimeType: "text/plain",

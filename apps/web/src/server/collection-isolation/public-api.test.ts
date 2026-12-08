@@ -239,7 +239,7 @@ describe("/api/v1 with a PAT", () => {
   test("another User's list cursor is refused exactly as a forged one", async () => {
     const world = await worlds.start();
     const tokens = mintTokens(world);
-    const upload = await world.harness.runtime.uploadMediaAsset(world.bob.userId, {
+    const upload = await world.harness.runtime.uploadMediaAsset(world.bob.viewer, {
       originalFilename: "second.png",
       mimeType: "image/png",
       bytes: createTestPngBytes(),

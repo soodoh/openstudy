@@ -300,6 +300,7 @@ export {
   type BuildCardSandboxSrcdocOptions,
   buildCardSandboxCsp,
   buildCardSandboxSrcdoc,
+  CARD_HOST_CSP,
   CARD_SANDBOX_POLICY,
   type CardSandboxFrameMessage,
   type CardSandboxHostMessage,

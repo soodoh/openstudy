@@ -3,12 +3,14 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 export const MEDIA_CAPABILITY_TTL_SECONDS = 15 * 60;
 export const MEDIA_CAPABILITY_TTL_MS = MEDIA_CAPABILITY_TTL_SECONDS * 1_000;
 
-const CAPABILITY_DOMAIN_PREFIX = "openstudy:media-cap:v1";
+const CAPABILITY_DOMAIN_PREFIX = "openstudy:media-cap:v2";
 
 export interface SignMediaCapabilityInput {
   readonly origin: string;
   readonly signingKey: string;
   readonly userId: string;
+  /** Browser session the capability belongs to; signing out of it ends the capability. */
+  readonly sessionId: string;
   readonly mediaAssetId: string;
   readonly now?: number;
   readonly ttlSeconds?: number;
@@ -23,10 +25,11 @@ export interface SignedMediaCapability {
 function computeCapabilitySignature(
   signingKey: string,
   userId: string,
+  sessionId: string,
   mediaAssetId: string,
   exp: number,
 ): string {
-  const payload = `${CAPABILITY_DOMAIN_PREFIX}\n${userId}\n${mediaAssetId}\n${exp}`;
+  const payload = `${CAPABILITY_DOMAIN_PREFIX}\n${userId}\n${sessionId}\n${mediaAssetId}\n${exp}`;
   return createHmac("sha256", signingKey).update(payload, "utf8").digest("base64url");
 }
 
@@ -40,17 +43,24 @@ function constantTimeEquals(a: string, b: string): boolean {
 }
 
 /**
- * Mints a 15-minute HMAC-SHA256 signed capability URL scoped to `(userId, mediaAssetId, exp)`
- * using the Instance application signing key (ADR-0010).
+ * Mints a 15-minute HMAC-SHA256 signed capability URL scoped to
+ * `(userId, sessionId, mediaAssetId, exp)` using the Instance application signing key (ADR-0010).
  */
 export function signMediaCapabilityUrl(input: SignMediaCapabilityInput): SignedMediaCapability {
   const nowMs = input.now ?? Date.now();
   const ttlSeconds = input.ttlSeconds ?? MEDIA_CAPABILITY_TTL_SECONDS;
   const exp = Math.floor(nowMs / 1_000) + ttlSeconds;
-  const sig = computeCapabilitySignature(input.signingKey, input.userId, input.mediaAssetId, exp);
+  const sig = computeCapabilitySignature(
+    input.signingKey,
+    input.userId,
+    input.sessionId,
+    input.mediaAssetId,
+    exp,
+  );
   const baseOrigin = input.origin.replace(/\/+$/, "");
   const params = new URLSearchParams({
     u: input.userId,
+    s: input.sessionId,
     exp: String(exp),
     sig,
   });
@@ -73,6 +83,7 @@ export type VerifyMediaCapabilityResult =
   | {
       readonly ok: true;
       readonly userId: string;
+      readonly sessionId: string;
       readonly mediaAssetId: string;
       readonly exp: number;
     }
@@ -85,10 +96,11 @@ export function verifyMediaCapabilityRequest(
   input: VerifyMediaCapabilityInput,
 ): VerifyMediaCapabilityResult {
   const userId = input.url.searchParams.get("u")?.trim() ?? "";
+  const sessionId = input.url.searchParams.get("s")?.trim() ?? "";
   const expRaw = input.url.searchParams.get("exp")?.trim() ?? "";
   const sig = input.url.searchParams.get("sig")?.trim() ?? "";
 
-  if (!userId || !expRaw || !sig) {
+  if (!userId || !sessionId || !expRaw || !sig) {
     return { ok: false, reason: "missing_params" };
   }
 
@@ -101,7 +113,13 @@ export function verifyMediaCapabilityRequest(
     return { ok: false, reason: "invalid_signature" };
   }
 
-  const expectedSig = computeCapabilitySignature(input.signingKey, userId, input.mediaAssetId, exp);
+  const expectedSig = computeCapabilitySignature(
+    input.signingKey,
+    userId,
+    sessionId,
+    input.mediaAssetId,
+    exp,
+  );
   if (!constantTimeEquals(sig, expectedSig)) {
     return { ok: false, reason: "invalid_signature" };
   }
@@ -114,6 +132,7 @@ export function verifyMediaCapabilityRequest(
   return {
     ok: true,
     userId,
+    sessionId,
     mediaAssetId: input.mediaAssetId,
     exp,
   };

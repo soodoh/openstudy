@@ -21,12 +21,15 @@ async function uploadMedia(
   userId: string,
   input: { id: string; originalFilename?: string; mimeType?: string; bytes?: Uint8Array },
 ): Promise<void> {
-  const result = await harness.runtime.uploadMediaAsset(userId, {
-    id: input.id,
-    originalFilename: input.originalFilename ?? "diagram.png",
-    mimeType: input.mimeType ?? "image/png",
-    bytes: input.bytes ?? PNG_BYTES,
-  });
+  const result = await harness.runtime.uploadMediaAsset(
+    { userId, sessionId: "test-session" },
+    {
+      id: input.id,
+      originalFilename: input.originalFilename ?? "diagram.png",
+      mimeType: input.mimeType ?? "image/png",
+      bytes: input.bytes ?? PNG_BYTES,
+    },
+  );
   if (!result.ok) throw new Error(result.error);
 }
 

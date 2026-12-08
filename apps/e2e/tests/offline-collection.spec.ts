@@ -278,6 +278,11 @@ test("a trusted browser can cold-open Decks and search its Notes without Deck pr
   const response = await cold.goto(`${server.origin}/app`);
   expect(response?.fromServiceWorker()).toBe(true);
   await expect(cold.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
+  // The offline shell hosts Card iframes too, so it carries the Card host CSP (ADR-0010).
+  await expect(cold.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute(
+    "content",
+    "frame-src 'none'",
+  );
   await cold.getByRole("link", { name: "Cold Reload Deck", exact: true }).click();
   await expect(cold).toHaveURL(`${server.origin}/app/decks/${deckId}`);
   await expect(cold.getByRole("heading", { name: "Cold Reload Deck" })).toBeVisible();

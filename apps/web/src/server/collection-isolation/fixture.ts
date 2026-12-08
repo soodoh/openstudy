@@ -2,6 +2,7 @@ import { expect, setSystemTime } from "bun:test";
 import { createTestPngBytes } from "@openstudy/config/test-media-fixtures";
 import type { CollectionSnapshot } from "@openstudy/domain";
 import { createPublicApiHarnessTracker, type PublicApiHarness } from "../public-api/test-harness";
+import type { MediaViewer } from "../runtime-registry";
 
 /**
  * The IDs a User's Collection exposes to an attacker who learned them. Every entry is
@@ -38,6 +39,8 @@ export interface CollectionIds {
 
 export interface SeededLearner {
   readonly userId: string;
+  /** A signed-in browser session, for the runtime methods that mint Media Asset capabilities. */
+  readonly viewer: MediaViewer;
   readonly ids: CollectionIds;
   readonly mediaBytes: Uint8Array<ArrayBuffer>;
 }
@@ -55,6 +58,7 @@ function unwrap<T>(result: { ok: true; data: T } | { ok: false; error: string },
 
 async function seedLearner(harness: PublicApiHarness, name: string): Promise<SeededLearner> {
   const userId = await harness.seedUser({ email: `${name}@example.com` });
+  const viewer = harness.seedSession(userId);
   const runtime = harness.runtime;
   const marker = `${name}marker`;
   const overview = unwrap(runtime.getCollectionOverview(userId), "overview");
@@ -131,7 +135,7 @@ async function seedLearner(harness: PublicApiHarness, name: string): Promise<See
   );
 
   const mediaBytes = new Uint8Array(createTestPngBytes());
-  const upload = await runtime.uploadMediaAsset(userId, {
+  const upload = await runtime.uploadMediaAsset(viewer, {
     id: crypto.randomUUID(),
     originalFilename: `${marker}.png`,
     mimeType: "image/png",
@@ -162,7 +166,7 @@ async function seedLearner(harness: PublicApiHarness, name: string): Promise<See
     `${marker}-tag`,
   ]);
   const reviewed = await note(`${marker} reviewed`, deckId, [], typeIn.id);
-  const reveal = await runtime.revealStudyCard(userId, {
+  const reveal = await runtime.revealStudyCard(viewer, {
     deckId,
     cardId: reviewed.cardId,
     seed: "seed",
@@ -170,7 +174,7 @@ async function seedLearner(harness: PublicApiHarness, name: string): Promise<See
   });
   const attemptId = unwrap(reveal, "reveal").attemptId;
   if (!attemptId) throw new Error("No Attempt recorded");
-  const rated = await runtime.rateStudyCard(userId, {
+  const rated = await runtime.rateStudyCard(viewer, {
     deckId,
     cardId: reviewed.cardId,
     attemptId,
@@ -213,6 +217,7 @@ async function seedLearner(harness: PublicApiHarness, name: string): Promise<See
   if (!collection) throw new Error("No Collection");
   return {
     userId,
+    viewer,
     mediaBytes,
     ids: {
       searchText: marker,

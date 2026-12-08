@@ -513,7 +513,7 @@ describe("offline sync", () => {
 
     await expectIndistinguishableFromOwn(world, (taken) =>
       world.harness.runtime.uploadOfflineMediaAsset(
-        world.alice.userId,
+        world.alice.viewer,
         {
           version: OFFLINE_MEDIA_UPLOAD_VERSION,
           operationId: ctx.fresh("upload"),
@@ -544,7 +544,7 @@ describe("offline sync", () => {
 
     const outcome = (await expectIndistinguishableFromMissing(world, (target) =>
       world.harness.runtime.uploadOfflineMediaAsset(
-        world.alice.userId,
+        world.alice.viewer,
         {
           version: OFFLINE_MEDIA_UPLOAD_VERSION,
           operationId: crypto.randomUUID(),

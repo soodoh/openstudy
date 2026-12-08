@@ -24,6 +24,8 @@ import { loadInstanceConfig } from "./config";
 import { uploadOfflineMediaAsset } from "./media-service";
 import { createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 
+const LEARNER = { userId: "learner", sessionId: "learner-session" };
+
 const origin = "https://openstudy.test";
 const tempTracker = createTempDirTracker("openstudy-offline-media-");
 const openDbs: OpenStudyDatabase[] = [];
@@ -91,7 +93,7 @@ test("an offline upload publishes the declared Media Asset once and replays a lo
   const { config, database, cursor } = setup();
   const change = pendingUpload(cursor);
 
-  const first = await uploadOfflineMediaAsset(database, config, "learner", change, bytes);
+  const first = await uploadOfflineMediaAsset(database, config, LEARNER, change, bytes);
   expect(first).toMatchObject({
     ok: true,
     status: 201,
@@ -104,7 +106,7 @@ test("an offline upload publishes the declared Media Asset once and replays a lo
   });
 
   // The acknowledgement was lost: the device retries the same immutable upload.
-  const retry = await uploadOfflineMediaAsset(database, config, "learner", change, bytes);
+  const retry = await uploadOfflineMediaAsset(database, config, LEARNER, change, bytes);
   expect(retry).toMatchObject({
     ok: true,
     status: 200,
@@ -147,9 +149,9 @@ test("bytes that differ from the attached file are rejected without publishing a
   const change = pendingUpload(cursor);
   const corrupted = new TextEncoder().encode("offline media bytez");
 
-  expect(
-    await uploadOfflineMediaAsset(database, config, "learner", change, corrupted),
-  ).toMatchObject({ ok: false, status: 422 });
+  expect(await uploadOfflineMediaAsset(database, config, LEARNER, change, corrupted)).toMatchObject(
+    { ok: false, status: 422 },
+  );
   const pull = getUserCollectionChanges(database, "learner", cursor, COLLECTION_PULL_VERSION);
   if (!pull.ok || pull.data.kind !== "changes") throw new Error("Expected incremental pull");
   expect(pull.data.cursor.revision).toBe(cursor.revision);
@@ -160,7 +162,7 @@ test("bytes that differ from the attached file are rejected without publishing a
   ).toBe(false);
 
   // The intact file can still be uploaded under the same operation.
-  expect(await uploadOfflineMediaAsset(database, config, "learner", change, bytes)).toMatchObject({
+  expect(await uploadOfflineMediaAsset(database, config, LEARNER, change, bytes)).toMatchObject({
     ok: true,
     status: 201,
   });
@@ -213,7 +215,7 @@ test("a new Note referencing the new Media Asset is accepted only after the uplo
     ),
   ).toMatchObject({ ok: false, code: "OFFLINE_DEPENDENCY_UNVERIFIED" });
 
-  expect(await uploadOfflineMediaAsset(database, config, "learner", upload, bytes)).toMatchObject({
+  expect(await uploadOfflineMediaAsset(database, config, LEARNER, upload, bytes)).toMatchObject({
     ok: true,
   });
   expect(
@@ -233,7 +235,7 @@ test("a new Note referencing the new Media Asset is accepted only after the uplo
 test("a Note change held past unused-media cleanup is refused until its collected upload is sent again", async () => {
   const { config, database, cursor } = setup();
   const upload = pendingUpload(cursor);
-  expect(await uploadOfflineMediaAsset(database, config, "learner", upload, bytes)).toMatchObject({
+  expect(await uploadOfflineMediaAsset(database, config, LEARNER, upload, bytes)).toMatchObject({
     ok: true,
   });
   // The dependent Note change was held for longer than the upload grace window.
@@ -258,7 +260,7 @@ test("a Note change held past unused-media cleanup is refused until its collecte
 
   // The device still has the bytes and uploads them again under a new operation.
   const again = pendingUpload(cursor, bytes, "attach-again");
-  expect(await uploadOfflineMediaAsset(database, config, "learner", again, bytes)).toMatchObject({
+  expect(await uploadOfflineMediaAsset(database, config, LEARNER, again, bytes)).toMatchObject({
     ok: true,
     status: 201,
   });
@@ -288,7 +290,7 @@ test("recovery replays an unsent upload and verifies one whose acknowledgement w
   };
 
   expect(recover()).toMatchObject({ verified: [], replayable: ["attach-operation"] });
-  await uploadOfflineMediaAsset(database, config, "learner", upload, bytes);
+  await uploadOfflineMediaAsset(database, config, LEARNER, upload, bytes);
   const recovered = recover();
   expect(recovered.replayable).toEqual([]);
   expect(recovered.verified).toMatchObject([

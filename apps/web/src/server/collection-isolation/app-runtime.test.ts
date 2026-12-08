@@ -5,6 +5,7 @@ import {
   createIsolationWorlds,
   expectIndistinguishableFromMissing,
   type IsolationWorld,
+  type SeededLearner,
 } from "./fixture";
 
 const worlds = createIsolationWorlds();
@@ -14,7 +15,7 @@ afterEach(() => worlds.cleanup());
 /** Calls one runtime handle method as Alice, naming the target's IDs. */
 type RuntimeProbe = (
   runtime: InstanceRuntimeHandle,
-  alice: { readonly userId: string; readonly ids: CollectionIds },
+  alice: Pick<SeededLearner, "userId" | "viewer" | "ids">,
   target: CollectionIds,
 ) => unknown;
 
@@ -364,31 +365,31 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
   ],
   executeCollectionCommand: "covered by app-commands.test.ts",
   getStudySession: [
-    (runtime, alice, t) => runtime.getStudySession(alice.userId, { deckId: t.deckId }),
+    (runtime, alice, t) => runtime.getStudySession(alice.viewer, { deckId: t.deckId }),
     (runtime, alice, t) =>
-      runtime.getStudySession(alice.userId, { filteredDeckId: t.filteredDeckId }),
+      runtime.getStudySession(alice.viewer, { filteredDeckId: t.filteredDeckId }),
     (runtime, alice, t) =>
-      runtime.getStudySession(alice.userId, {
+      runtime.getStudySession(alice.viewer, {
         deckId: alice.ids.deckId,
         preferredCardId: t.cardId,
       }),
     (runtime, alice, t) =>
-      runtime.getStudySession(alice.userId, {
+      runtime.getStudySession(alice.viewer, {
         lastActiveTarget: { kind: "deck", deckId: t.deckId },
       }),
   ],
   revealStudyCard: [
     (runtime, alice, t) =>
-      runtime.revealStudyCard(alice.userId, { deckId: alice.ids.deckId, cardId: t.cardId }),
+      runtime.revealStudyCard(alice.viewer, { deckId: alice.ids.deckId, cardId: t.cardId }),
     (runtime, alice, t) =>
-      runtime.revealStudyCard(alice.userId, { deckId: t.deckId, cardId: t.cardId }),
+      runtime.revealStudyCard(alice.viewer, { deckId: t.deckId, cardId: t.cardId }),
     (runtime, alice, t) =>
-      runtime.revealStudyCard(alice.userId, {
+      runtime.revealStudyCard(alice.viewer, {
         filteredDeckId: t.filteredDeckId,
         cardId: alice.ids.cardId,
       }),
     (runtime, alice, t) =>
-      runtime.revealStudyCard(alice.userId, {
+      runtime.revealStudyCard(alice.viewer, {
         deckId: alice.ids.deckId,
         cardId: alice.ids.reviewedCardId,
         submittedAnswer: "x",
@@ -398,14 +399,14 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
   ],
   rateStudyCard: [
     (runtime, alice, t) =>
-      runtime.rateStudyCard(alice.userId, {
+      runtime.rateStudyCard(alice.viewer, {
         deckId: alice.ids.deckId,
         cardId: t.cardId,
         rating: 3,
         durationMs: 1,
       }),
     (runtime, alice, t) =>
-      runtime.rateStudyCard(alice.userId, {
+      runtime.rateStudyCard(alice.viewer, {
         deckId: alice.ids.deckId,
         cardId: alice.ids.cardId,
         attemptId: t.attemptId,
@@ -415,13 +416,13 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
   ],
   applyStudyCardAction: [
     (runtime, alice, t) =>
-      runtime.applyStudyCardAction(alice.userId, {
+      runtime.applyStudyCardAction(alice.viewer, {
         deckId: alice.ids.deckId,
         cardId: t.cardId,
         action: "suspend_note",
       }),
     (runtime, alice, t) =>
-      runtime.applyStudyCardAction(alice.userId, {
+      runtime.applyStudyCardAction(alice.viewer, {
         deckId: alice.ids.deckId,
         cardId: t.cardId,
         action: "trash_note",
@@ -429,7 +430,7 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
   ],
   undoStudyAction: [
     (runtime, alice, t) =>
-      runtime.undoStudyAction(alice.userId, {
+      runtime.undoStudyAction(alice.viewer, {
         deckId: alice.ids.deckId,
         entry: {
           id: "undo",
@@ -439,7 +440,7 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
         },
       }),
     (runtime, alice, t) =>
-      runtime.undoStudyAction(alice.userId, {
+      runtime.undoStudyAction(alice.viewer, {
         deckId: alice.ids.deckId,
         entry: {
           id: "undo",
@@ -450,7 +451,7 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
       }),
     (runtime, alice, t) => {
       const scheduling = aliceScheduling(runtime, alice);
-      return runtime.undoStudyAction(alice.userId, {
+      return runtime.undoStudyAction(alice.viewer, {
         deckId: alice.ids.deckId,
         entry: {
           id: "undo",
@@ -479,7 +480,7 @@ const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[
 
 function aliceScheduling(
   runtime: InstanceRuntimeHandle,
-  alice: { readonly userId: string; readonly ids: CollectionIds },
+  alice: Pick<SeededLearner, "userId" | "viewer" | "ids">,
 ) {
   const snapshot = runtime.getCollectionSnapshot(alice.userId);
   if (!snapshot.ok) throw new Error(snapshot.error);
@@ -489,7 +490,7 @@ function aliceScheduling(
 }
 
 function aliceOf(world: IsolationWorld) {
-  return { userId: world.alice.userId, ids: world.alice.ids };
+  return { userId: world.alice.userId, viewer: world.alice.viewer, ids: world.alice.ids };
 }
 
 describe("app server functions and session routes", () => {
@@ -519,7 +520,7 @@ describe("app server functions and session routes", () => {
       getUserCollection: [runtime.getUserCollection(userId), true],
       getCollectionSnapshot: [runtime.getCollectionSnapshot(userId), true],
       getCollectionOverview: [runtime.getCollectionOverview(userId), true],
-      getNoteTypesOverview: [runtime.getNoteTypesOverview(userId), true],
+      getNoteTypesOverview: [runtime.getNoteTypesOverview(world.alice.viewer), true],
       getCollectionTrash: [runtime.getCollectionTrash(userId), true],
       queryCollectionBrowserCards: [
         runtime.queryCollectionBrowser(userId, { mode: "cards" }),
@@ -536,7 +537,7 @@ describe("app server functions and session routes", () => {
         }),
         false,
       ],
-      getStudySession: [await runtime.getStudySession(userId), true],
+      getStudySession: [await runtime.getStudySession(world.alice.viewer), true],
     };
 
     for (const [read, [result, showsOwnData]] of Object.entries(reads)) {
