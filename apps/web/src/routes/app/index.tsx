@@ -589,9 +589,11 @@ function DecksIndexPage() {
               to="/app/sync"
               hash={deckMediaSectionId(deck.id)}
               aria-label={`${deck.name}: ${deckMediaCount(status)}`}
-              className="shrink-0 whitespace-nowrap rounded bg-secondary px-1.5 py-1 text-xs text-secondary-foreground underline"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center text-xs underline"
             >
-              {deckMediaBadge(status)}
+              <span className="whitespace-nowrap rounded bg-secondary px-1.5 py-1 text-secondary-foreground">
+                {deckMediaBadge(status)}
+              </span>
             </Link>
           );
         }}

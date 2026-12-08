@@ -88,7 +88,7 @@ function extractFilesFromTransfer(dataTransfer: DataTransfer | null): File[] {
 }
 
 const TOOLBAR_BTN_CLASS =
-  "inline-flex h-7 min-w-7 items-center justify-center rounded px-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
+  "inline-flex h-7 min-w-7 pointer-coarse:min-w-11 items-center justify-center rounded px-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
 
 export function RichTextFieldEditor({
   id,
