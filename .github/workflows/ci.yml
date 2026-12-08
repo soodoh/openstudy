@@ -273,9 +273,45 @@ jobs:
           OPENSTUDY_SMOKE_IMAGE: openstudy:ci-smoke
         run: bun run smoke:container
 
+  upgrade:
+    name: Adjacent-release upgrade
+    needs: scope
+    if: needs.scope.outputs.container == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # Same build as the container job; reads its layer cache without writing to it.
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          push: false
+          tags: openstudy:ci-upgrade
+          cache-from: type=gha,scope=container-smoke
+
+      # Starts the previous release pinned in tooling/config/src/container-smoke/previous-release.ts,
+      # upgrades its volume to this build, then checks the previous image refuses the volume.
+      - name: Adjacent-release upgrade test
+        env:
+          OPENSTUDY_SMOKE_IMAGE: openstudy:ci-upgrade
+        run: bun run smoke:upgrade
+
   gate:
     name: CI gate
-    needs: [scope, lint, check, browser, cross-browser, container]
+    needs: [scope, lint, check, browser, cross-browser, container, upgrade]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -299,10 +335,12 @@ jobs:
           CROSS_BROWSER: ${{ needs.cross-browser.result }}
           CONTAINER_NEEDED: ${{ needs.scope.outputs.container }}
           CONTAINER: ${{ needs.container.result }}
+          UPGRADE: ${{ needs.upgrade.result }}
         run: |
           bash tooling/config/scripts/ci-gate.sh verify "$SCOPE" \
             "Lint=$LINT_NEEDED:$LINT" \
             "Checks=$APP:$CHECK" \
             "Browser=$APP:$BROWSER" \
             "Cross-browser=$APP:$CROSS_BROWSER" \
-            "Container=$CONTAINER_NEEDED:$CONTAINER"
+            "Container=$CONTAINER_NEEDED:$CONTAINER" \
+            "Upgrade=$CONTAINER_NEEDED:$UPGRADE"

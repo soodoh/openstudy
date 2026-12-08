@@ -295,28 +295,54 @@ export class Deployment {
     return { owner, entries };
   }
 
-  compose(args: readonly string[], options?: { timeoutMs?: number }): Promise<CommandResult> {
+  /**
+   * Runs `docker compose` for this project. `image` swaps the service's image for this call only
+   * (the project, its volume, and its secrets stay), which is how an upgrade test moves one data
+   * volume between releases.
+   */
+  compose(
+    args: readonly string[],
+    options?: { timeoutMs?: number; image?: string; stdin?: string },
+  ): Promise<CommandResult> {
     const files = this.#composeFiles.flatMap((file) => ["--file", file]);
     return runCommand(["docker", "compose", "--project-name", this.project, ...files, ...args], {
-      env: this.#env,
+      env: options?.image ? { ...this.#env, OPENSTUDY_IMAGE: options.image } : this.#env,
       timeoutMs: options?.timeoutMs,
+      stdin: options?.stdin,
     });
   }
 
-  async up(): Promise<void> {
-    const result = await this.compose(["up", "--detach", "--quiet-pull"]);
+  /** Starts (or recreates, when `image` differs from the running one) the project's services. */
+  async up(options?: { image?: string }): Promise<void> {
+    const result = await this.compose(["up", "--detach", "--quiet-pull"], options);
     if (result.exitCode !== 0) {
       throw new Error(`compose up failed:\n${result.stderr}`);
     }
+  }
+
+  /** Stops the service with SIGTERM and returns the container's exit code; the volume stays. */
+  async stop(): Promise<number> {
+    const stopped = await this.compose(["stop", "--timeout", "30", SERVICE]);
+    if (stopped.exitCode !== 0) {
+      throw new Error(`compose stop failed:\n${stopped.stderr}`);
+    }
+    const ids = await this.compose(["ps", "--all", "--quiet", SERVICE]);
+    const id = ids.stdout.trim().split("\n")[0];
+    if (ids.exitCode !== 0 || !id) {
+      throw new Error(`Could not find the stopped container:\n${ids.stderr}`);
+    }
+    const state = await mustRun(["docker", "inspect", "--format", "{{.State.ExitCode}}", id]);
+    return Number(state.stdout.trim());
   }
 
   /**
    * Runs the service once in the foreground (no restart policy) and returns its exit code and
    * output: the way to observe a startup that must fail closed.
    */
-  run(extraArgs: readonly string[] = []): Promise<CommandResult> {
+  run(extraArgs: readonly string[] = [], options?: { image?: string }): Promise<CommandResult> {
     return this.compose(["run", "--rm", "--no-TTY", ...extraArgs, SERVICE], {
       timeoutMs: 90_000,
+      image: options?.image,
     });
   }
 
@@ -363,8 +389,13 @@ export class Deployment {
     );
   }
 
-  async exec(command: readonly string[], service: string = SERVICE): Promise<string> {
-    const result = await this.compose(["exec", "--no-TTY", service, ...command]);
+  /** Runs a command in a running service container; `stdin` is piped to it (never argv). */
+  async exec(
+    command: readonly string[],
+    service: string = SERVICE,
+    options?: { stdin?: string },
+  ): Promise<string> {
+    const result = await this.compose(["exec", "--no-TTY", service, ...command], options);
     if (result.exitCode !== 0) {
       throw new Error(`exec ${command.join(" ")} failed:\n${result.stderr}`);
     }
