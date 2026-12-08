@@ -19,7 +19,7 @@ async function lintCommitMessage(message: string): Promise<{ exitCode: number; o
   return { exitCode, output: `${stdout}${stderr}` };
 }
 
-describe("commitlint.config.mjs", () => {
+describe("commitlint.config.ts", () => {
   test("accepts valid conventional commits, alphanumeric kebab scopes, breaking markers, and git merges/reverts", async () => {
     const validMessages = [
       "feat: add deck export",
