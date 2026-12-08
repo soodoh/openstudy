@@ -23,6 +23,7 @@ import { resolvedDeckChange } from "./deck-hierarchy";
 import { offlineDecksPath } from "./navigation";
 import { pendingKind } from "./pending-kinds";
 import { editableNoteField } from "./pending-kinds/note";
+import { trashTargetLabel } from "./pending-kinds/trash";
 import { projectPendingSnapshot } from "./pending-overlay";
 import { type OfflineReplicaView, type OfflineResolution, resolveOfflineChange } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
@@ -32,12 +33,7 @@ import {
   StudySettingsValues,
   settingsNames,
 } from "./study-settings-values";
-import {
-  dependencyReceipts,
-  type OfflinePendingChange,
-  pendingChangeLabel,
-  trashTargetLabel,
-} from "./sync-ledger";
+import { dependencyReceipts, type OfflinePendingChange, pendingChangeLabel } from "./sync-ledger";
 
 export function OfflineSyncSummary({ replica }: { readonly replica: OfflineReplicaView }) {
   const { pending, verified, needsReseed } = replica.sync;

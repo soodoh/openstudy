@@ -1,29 +1,16 @@
 import {
   type CollectionReseed,
-  type CollectionSnapshot,
   type DomainCommandReceipt,
   isSupportedPendingChange,
-  OFFLINE_DECK_CHANGE_VERSION,
-  OFFLINE_MEDIA_UPLOAD_VERSION,
-  OFFLINE_NOTE_AUTHOR_VERSION,
-  OFFLINE_NOTE_CHANGE_VERSION,
-  OFFLINE_NOTE_EDIT_VERSION,
-  OFFLINE_RATING_VERSION,
-  OFFLINE_REVIEW_UNDO_VERSION,
-  OFFLINE_STUDY_SETTINGS_VERSION,
-  OFFLINE_TRASH_VERSION,
-  type OfflineTrashChange,
   type PendingMediaUpload,
   type PendingNoteChange,
   type PendingNoteEdit,
   type SupportedPendingChange,
-  type SupportedPendingNoteChange,
   type TodayReviewActivity,
 } from "@openstudy/domain";
 import type { ScheduleReviewResult } from "@openstudy/scheduler";
 import type { OfflineTrashImpact } from "./offline-trash";
 import { pendingKind } from "./pending-kinds";
-import { editableNoteField } from "./pending-kinds/note";
 import type { LocalUndoImpact } from "./review-undo";
 
 export interface PendingChangeProblem {
@@ -149,50 +136,6 @@ export function recordVerified(
   return { ...ledger, pending, verified };
 }
 
-function editedField(edit: SupportedPendingNoteChange): string | undefined {
-  switch (edit.version) {
-    case OFFLINE_NOTE_EDIT_VERSION:
-      return edit.command.payload.fieldName;
-    case OFFLINE_NOTE_AUTHOR_VERSION:
-      return undefined;
-    case OFFLINE_NOTE_CHANGE_VERSION: {
-      const { change } = edit.command.payload;
-      switch (change.kind) {
-        case "field":
-          return change.fieldName;
-        case "tags":
-        case "trash":
-          return undefined;
-        default: {
-          const exhaustive: never = change;
-          return exhaustive;
-        }
-      }
-    }
-    default: {
-      const exhaustive: never = edit;
-      return exhaustive;
-    }
-  }
-}
-
-export const trashTargetLabel = {
-  trash_card: "Card",
-  trash_deck: "Deck",
-  restore_note: "Note",
-  restore_card: "Card",
-  restore_deck: "Deck",
-} as const satisfies Record<OfflineTrashChange["kind"], string>;
-
-function trashTargetExists(snapshot: CollectionSnapshot, change: OfflineTrashChange): boolean {
-  const rows = {
-    Card: snapshot.cards,
-    Deck: snapshot.decks,
-    Note: snapshot.notes,
-  }[trashTargetLabel[change.kind]];
-  return rows.some(({ id }) => id === change.id);
-}
-
 const restoredHistoryMessage =
   "The Instance was restored from a backup, so it cannot confirm whether this change already ran or can be safely replayed. It remains on this device; make the change again if you still need it.";
 
@@ -215,7 +158,6 @@ export function revalidateReseed(
   }
   for (const receipt of verified) updated = recordVerified(updated, receipt);
   const safe = new Set(replayable);
-  const notes = new Map(snapshot.notes.map((note) => [note.id, note]));
   const pending = updated.pending.map((entry): OfflinePendingChange => {
     const { edit } = entry;
     let message: string | undefined;
@@ -230,50 +172,17 @@ export function revalidateReseed(
       // upload validation: absence from the response is not a rejection of an unsent edit.
       return entry;
     } else {
-      switch (edit.version) {
-        case OFFLINE_TRASH_VERSION: {
-          const { change } = edit.command.payload;
-          if (!trashTargetExists(snapshot, change)) {
-            // A purge is final, so this is a conflict to dismiss rather than work to retry.
-            return {
-              ...entry,
-              problem: {
-                kind: "conflict",
-                revision: snapshot.cursor.revision,
-                message: `This ${trashTargetLabel[change.kind]} was permanently deleted on the Instance.`,
-              },
-            };
-          }
-          break;
-        }
-        case OFFLINE_NOTE_EDIT_VERSION:
-        case OFFLINE_NOTE_CHANGE_VERSION:
-        case OFFLINE_NOTE_AUTHOR_VERSION: {
-          const note = notes.get(edit.command.payload.id);
-          const fieldName = editedField(edit);
-          if (edit.version !== OFFLINE_NOTE_AUTHOR_VERSION && (!note || note.trashedAt !== null)) {
-            message =
-              "This Note is no longer available. Your Pending Change remains on this device.";
-          } else if (
-            note &&
-            fieldName !== undefined &&
-            editableNoteField(snapshot, note, fieldName) === undefined
-          ) {
-            message = "This Note field is no longer compatible with your Pending Change.";
-          }
-          break;
-        }
-        case OFFLINE_RATING_VERSION:
-        case OFFLINE_REVIEW_UNDO_VERSION:
-        case OFFLINE_DECK_CHANGE_VERSION:
-        case OFFLINE_STUDY_SETTINGS_VERSION:
-        case OFFLINE_MEDIA_UPLOAD_VERSION:
-          break;
-        default: {
-          const exhaustive: never = edit;
-          return exhaustive;
-        }
-      }
+      const problem = pendingKind(edit).recheck?.(snapshot, edit);
+      if (problem?.kind === "conflict")
+        return {
+          ...entry,
+          problem: {
+            kind: "conflict",
+            revision: snapshot.cursor.revision,
+            message: problem.message,
+          },
+        };
+      message = problem?.message;
       const { syncEpoch } = snapshot.cursor;
       const current = edit.syncEpoch === syncEpoch;
       if (!message && safe.has(edit.operationId) && syncEpoch && !current && !sameInstanceHistory) {

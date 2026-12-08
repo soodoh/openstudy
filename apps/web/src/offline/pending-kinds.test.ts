@@ -33,6 +33,7 @@ import {
   pendingChangeLabel,
   readSyncLedger,
   recordVerified,
+  revalidateReseed,
 } from "./sync-ledger";
 
 // The contract every Pending Change kind meets, run over one fixture per version.
@@ -101,6 +102,75 @@ const GONE: Record<PendingVersion, CollectionSnapshot | undefined> = {
   [OFFLINE_STUDY_SETTINGS_VERSION]: undefined,
   [OFFLINE_MEDIA_UPLOAD_VERSION]: undefined,
 };
+
+const unverifiedChange =
+  "The Instance cannot verify whether this change ran or can be safely replayed. It remains on this device.";
+const unverifiedReview =
+  "The Instance cannot verify whether this Review change ran or can be safely replayed. It remains on this device.";
+
+/** Held after a reseed in the same Instance history when the change is not replayable. */
+const UNVERIFIED = {
+  [OFFLINE_NOTE_EDIT_VERSION]: unverifiedChange,
+  [OFFLINE_NOTE_CHANGE_VERSION]: unverifiedChange,
+  [OFFLINE_NOTE_AUTHOR_VERSION]: unverifiedChange,
+  [OFFLINE_RATING_VERSION]: unverifiedReview,
+  [OFFLINE_REVIEW_UNDO_VERSION]: unverifiedReview,
+  [OFFLINE_TRASH_VERSION]: unverifiedChange,
+  [OFFLINE_DECK_CHANGE_VERSION]:
+    "The Instance cannot verify whether this Deck change ran or can be safely replayed. It remains on this device.",
+  [OFFLINE_STUDY_SETTINGS_VERSION]:
+    "The Instance cannot verify whether this settings change ran or can be safely replayed. It remains on this device.",
+  [OFFLINE_MEDIA_UPLOAD_VERSION]:
+    "The Instance cannot verify whether this file was uploaded or can be safely uploaded again. It remains on this device.",
+} satisfies Record<PendingVersion, string>;
+
+const noteGone = {
+  kind: "held",
+  message: "This Note is no longer available. Your Pending Change remains on this device.",
+} as const;
+
+/** After a reseed whose snapshot lacks the kind's target: the kind's own check, if any. */
+const RECHECK = {
+  [OFFLINE_NOTE_EDIT_VERSION]: { snapshot: { ...fixtureSnapshot, notes: [] }, problem: noteGone },
+  [OFFLINE_NOTE_CHANGE_VERSION]: {
+    snapshot: { ...fixtureSnapshot, notes: [{ ...note, trashedAt: 3 }] },
+    problem: noteGone,
+  },
+  [OFFLINE_NOTE_AUTHOR_VERSION]: {
+    snapshot: { ...fixtureSnapshot, notes: [] },
+    problem: undefined,
+  },
+  [OFFLINE_RATING_VERSION]: { snapshot: { ...fixtureSnapshot, cards: [] }, problem: undefined },
+  [OFFLINE_REVIEW_UNDO_VERSION]: {
+    snapshot: { ...fixtureSnapshot, cards: [] },
+    problem: undefined,
+  },
+  [OFFLINE_TRASH_VERSION]: {
+    snapshot: { ...fixtureSnapshot, cards: [] },
+    problem: {
+      kind: "conflict" as const,
+      revision: fixtureSnapshot.cursor.revision,
+      message: "This Card was permanently deleted on the Instance.",
+    },
+  },
+  [OFFLINE_DECK_CHANGE_VERSION]: {
+    snapshot: { ...fixtureSnapshot, decks: [] },
+    problem: undefined,
+  },
+  [OFFLINE_STUDY_SETTINGS_VERSION]: { snapshot: fixtureSnapshot, problem: undefined },
+  [OFFLINE_MEDIA_UPLOAD_VERSION]: { snapshot: fixtureSnapshot, problem: undefined },
+} satisfies Record<
+  PendingVersion,
+  { readonly snapshot: CollectionSnapshot; readonly problem: object | undefined }
+>;
+
+function reseed(entry: OfflinePendingChange, snapshot: CollectionSnapshot) {
+  return revalidateReseed(
+    { pending: [entry], verified: [], needsReseed: true },
+    { snapshot, sameInstanceHistory: true, verified: [], replayable: [] },
+    new Set([entry.edit.operationId]),
+  ).pending[0]?.problem;
+}
 
 function noteOf(local: CollectionSnapshot) {
   return local.notes.find(({ id }) => id === note.id);
@@ -174,6 +244,31 @@ describe.each(pendingFixtures)("Pending Change kind %p", (version, entry) => {
     const projected = projectPendingReplica(gone ?? fixtureSnapshot, ledgerWith(entry, dependent));
     expect(projected.skipped.has(entry.id)).toBe(gone !== undefined);
     expect(projected.skipped.has(dependent.id)).toBe(gone !== undefined);
+  });
+
+  test("revalidate: a submitted change the Instance cannot verify is held", () => {
+    expect(reseed(entry, fixtureSnapshot)).toEqual({ kind: "held", message: UNVERIFIED[version] });
+  });
+
+  test("revalidate: a submitted change whose target is gone gets the kind's check", () => {
+    const { snapshot, problem } = RECHECK[version];
+    expect(reseed(entry, snapshot)).toEqual(
+      problem ?? { kind: "held", message: UNVERIFIED[version] },
+    );
+  });
+
+  test("revalidate: an unsent change in the same epoch waits for upload validation", () => {
+    const ledger = revalidateReseed(
+      { pending: [entry], verified: [], needsReseed: true },
+      {
+        snapshot: RECHECK[version].snapshot,
+        sameInstanceHistory: true,
+        verified: [],
+        replayable: [],
+      },
+      new Set(),
+    );
+    expect(ledger.pending).toEqual([entry]);
   });
 
   test("receipt: the verified entry keeps the label and the kind's extras", () => {

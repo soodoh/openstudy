@@ -13,7 +13,7 @@ import { LEECH_TAG } from "@openstudy/scheduler";
 import { applyOfflineTrashChange } from "../offline-trash";
 import { affectsLeechTag } from "../review-undo";
 import type { OfflinePendingChange } from "../sync-ledger";
-import type { OverlayRows } from "./types";
+import type { OverlayRows, ReseedProblem } from "./types";
 
 /** A Note field this device may edit offline, with its current value; undefined otherwise. */
 export function editableNoteField(
@@ -27,6 +27,26 @@ export function editableNoteField(
   return field && isOfflineEditableField(field.kind) && Object.hasOwn(note.fields, fieldName)
     ? note.fields[fieldName]
     : undefined;
+}
+
+/** A V1 or V2 change whose Note, or the field it edits, the Instance no longer offers. */
+export function recheckNote(
+  snapshot: CollectionSnapshot,
+  noteId: string,
+  fieldName: string | undefined,
+): ReseedProblem | undefined {
+  const note = snapshot.notes.find(({ id }) => id === noteId);
+  if (!note || note.trashedAt !== null)
+    return {
+      kind: "held",
+      message: "This Note is no longer available. Your Pending Change remains on this device.",
+    };
+  if (fieldName !== undefined && editableNoteField(snapshot, note, fieldName) === undefined)
+    return {
+      kind: "held",
+      message: "This Note field is no longer compatible with your Pending Change.",
+    };
+  return undefined;
 }
 
 function projectNote(note: Note, entry: OfflinePendingChange): Note {

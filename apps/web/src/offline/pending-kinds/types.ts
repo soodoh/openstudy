@@ -1,5 +1,6 @@
 import type {
   Card,
+  CollectionSnapshot,
   Deck,
   DomainCommandErrorCode,
   DomainCommandReceipt,
@@ -25,6 +26,12 @@ export type PendingEdit<V extends PendingVersion = PendingVersion> = Extract<
 /** A ledger entry whose command is of one known version. */
 export type PendingEntry<E extends SupportedPendingChange = SupportedPendingChange> =
   OfflinePendingChange & { readonly edit: E };
+
+/** Why a change cannot replay after a reseed. */
+export interface ReseedProblem {
+  readonly kind: "conflict" | "held";
+  readonly message: string;
+}
 
 /** Working copies of the rows the local view rebuilds from; a kind's `project` changes them. */
 export interface OverlayRows {
@@ -91,6 +98,12 @@ export interface PendingKind<E extends SupportedPendingChange> {
    * it, so its dependents are skipped too; never throws.
    */
   project(rows: OverlayRows, entry: PendingEntry<E>, ctx: OverlayContext): "applied" | "skipped";
+  /**
+   * After a reseed, a submitted change whose target the new snapshot no longer offers. A conflict
+   * (at the snapshot's revision) is final; a held change stays for Sync Hub. Undefined passes it
+   * to the shared replay rules.
+   */
+  recheck?(snapshot: CollectionSnapshot, edit: E): ReseedProblem | undefined;
   /** Extra fields of the verified ledger entry. */
   verifiedRecord?(entry: PendingEntry<E>): Pick<OfflineVerifiedChange, "review" | "mediaUpload">;
   /** The upload route: a JSON Pending Change, or a Media Asset's bytes with its change. */

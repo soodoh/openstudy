@@ -1,5 +1,5 @@
 import type { OFFLINE_NOTE_CHANGE_VERSION } from "@openstudy/domain";
-import { projectNoteEntry } from "./note";
+import { projectNoteEntry, recheckNote } from "./note";
 import { conflict, sendDependencies, unverifiedChange } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
@@ -24,6 +24,10 @@ export const noteChange: PendingKind<PendingEdit<typeof OFFLINE_NOTE_CHANGE_VERS
   projectsOnlyWhenClean: (edit) => edit.command.payload.change.kind === "trash",
   withDependencies: sendDependencies,
   project: projectNoteEntry,
+  recheck(snapshot, edit) {
+    const { id, change } = edit.command.payload;
+    return recheckNote(snapshot, id, change.kind === "field" ? change.fieldName : undefined);
+  },
   unverifiedMessage: unverifiedChange,
   route: "change",
   rejection: (edit, { code, currentRevision }) =>
