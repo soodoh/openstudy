@@ -524,3 +524,36 @@ export function ratingReads({
     },
   ];
 }
+
+/** A Note or Card placed in a Deck created or restored from Trash on this device waits for it. */
+export function deckPlacementReads(deckIds: readonly string[]): DependencyRead[] {
+  const placed = new Set(deckIds);
+  return [
+    {
+      scope: "clean",
+      whenBlocked: WAIT,
+      reads: (footprint) =>
+        footprint.decks.some(
+          ({ deckId, effect }) =>
+            placed.has(deckId) && (effect === "created" || effect === "restored"),
+        ),
+    },
+  ];
+}
+
+/** A Note change that shows Media Assets waits for their queued uploads, held ones included. */
+export function mediaAssetReads(assetIds: readonly string[]): DependencyRead[] {
+  const assets = new Set(assetIds);
+  return [
+    {
+      scope: "pending",
+      whenBlocked: WAIT,
+      reads: ({ mediaAssetId }) => mediaAssetId !== undefined && assets.has(mediaAssetId),
+    },
+  ];
+}
+
+/** Exactly these entries, pending or verified (Review Undo's rating). */
+export function namedRead(ids: readonly string[]): DependencyRead {
+  return { named: ids };
+}

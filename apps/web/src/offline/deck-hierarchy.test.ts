@@ -9,11 +9,7 @@ import {
   type PendingDeckChange,
   resolveDeckPath,
 } from "@openstudy/domain";
-import {
-  deckCreationDependencies,
-  planOfflineDeckChange,
-  resolvedDeckChange,
-} from "./deck-hierarchy";
+import { planOfflineDeckChange, resolvedDeckChange } from "./deck-hierarchy";
 import { projectPendingSnapshot } from "./pending-overlay";
 import type { OfflinePendingChange, OfflineSyncLedger } from "./sync-ledger";
 
@@ -238,12 +234,6 @@ test("planning applies the online naming, preset, and hierarchy rules to the loc
   });
 });
 
-test("a Note placed in an offline-created Deck waits for that Deck's creation", () => {
-  expect(deckCreationDependencies(nested.pending, ["deck-romance", "deck-french"])).toEqual([
-    "create-romance",
-  ]);
-});
-
 test("Apply mine re-checks a conflicting rename or move against the current Instance value", () => {
   const pulled = {
     ...snapshot,
@@ -270,26 +260,4 @@ test("Apply mine re-checks a conflicting rename or move against the current Inst
       parentDeckId: "deck-verbs",
     }),
   ).toBeNull();
-});
-
-test("a Note placed in a Deck restored from Trash on this device waits for that restore", () => {
-  const restore: OfflinePendingChange = {
-    id: "restore-french",
-    requires: [],
-    releasesDependents: true,
-    localTrash: { deckIds: ["deck-french", "deck-verbs"], noteIds: [], cardIds: [] },
-    edit: {
-      version: 6,
-      operationId: "restore-french",
-      collectionId,
-      baseRevision: 10,
-      syncEpoch: "epoch",
-      command: {
-        type: "trash.offline_change",
-        payload: { change: { kind: "restore_deck", id: "deck-french" }, dependsOn: [] },
-      },
-    },
-  };
-  expect(deckCreationDependencies([restore], ["deck-verbs"])).toEqual(["restore-french"]);
-  expect(deckCreationDependencies([restore], ["deck-default"])).toEqual([]);
 });

@@ -72,8 +72,8 @@ export function pendingMediaUploadAssetId(entry: OfflinePendingChange): string |
 export type QueuedMediaUpload = OfflinePendingChange & { readonly edit: PendingMediaUpload };
 
 export interface PlannedMediaUploads {
-  /** Ledger entries the Note change must wait for. */
-  readonly requires: readonly string[];
+  /** The referenced Media Assets that are queued or newly planned uploads, in reference order. */
+  readonly assetIds: readonly string[];
   /** One upload per new Media Asset, saved ahead of the Note change. */
   readonly changes: readonly (PlannedChange & { readonly edit: PendingMediaUpload })[];
   /** The bytes each new upload sends, by asset ID. */
@@ -94,22 +94,16 @@ export function planMediaUploads(
   previouslyReferenced: ReadonlySet<string> = new Set(),
 ): PlannedMediaUploads | null {
   const type = snapshot.noteTypes.find(({ id }) => id === payload.noteTypeId);
-  if (!type) return { requires: [], changes: [], bytes: new Map() };
+  if (!type) return { assetIds: [], changes: [], bytes: new Map() };
   const canonical = new Set(snapshot.mediaAssets.map(({ id }) => id));
-  const queued = new Map(
-    sync.pending.flatMap((entry) => {
-      const assetId = pendingMediaUploadAssetId(entry);
-      return assetId ? [[assetId, entry.id] as const] : [];
-    }),
-  );
-  const requires: string[] = [];
+  const queued = new Set(sync.pending.flatMap((entry) => pendingMediaUploadAssetId(entry) ?? []));
+  const assetIds: string[] = [];
   const changes: (PlannedChange & { readonly edit: PendingMediaUpload })[] = [];
   const bytes = new Map<string, Blob>();
   for (const assetId of extractMediaAssetIdsFromNote(type, payload.fields)) {
     if (canonical.has(assetId)) continue;
-    const pending = queued.get(assetId);
-    if (pending) {
-      requires.push(pending);
+    if (queued.has(assetId)) {
+      assetIds.push(assetId);
       continue;
     }
     const localAsset = localAssets.get(assetId);
@@ -128,9 +122,9 @@ export function planMediaUploads(
     if (!edit) return null;
     changes.push({ edit, requires: [] });
     bytes.set(localAsset.id, localAsset.blob);
-    requires.push(edit.operationId);
+    assetIds.push(assetId);
   }
-  return { requires, changes, bytes };
+  return { assetIds, changes, bytes };
 }
 
 /** Media Assets a Note referenced before an edit; an existing reference never blocks a save. */

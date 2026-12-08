@@ -55,7 +55,7 @@ test("only localAssets the saved Note still references are queued, ahead of the 
     command: { type: "media_asset.create", payload: { originalFilename: "kept.png" } },
   });
   expect(queued.changes[0]?.requires).toEqual([]);
-  expect(queued.requires).toEqual(queued.changes.map(({ edit }) => edit.operationId));
+  expect(queued.assetIds).toEqual(["kept"]);
   expect([...queued.bytes.keys()]).toEqual(["kept"]);
 
   // A later edit of the same Note waits for the upload that is already queued.
@@ -69,7 +69,7 @@ test("only localAssets the saved Note still references are queued, ahead of the 
     { noteTypeId: "basic", fields: { Front: '<img src="openstudy-media://kept">' } },
     new Map(),
   );
-  expect(again).toEqual({ requires: queued.requires, changes: [], bytes: new Map() });
+  expect(again).toEqual({ assetIds: ["kept"], changes: [], bytes: new Map() });
 });
 
 test("a new reference to a Media Asset that is not canonical, queued, or attached is refused", () => {

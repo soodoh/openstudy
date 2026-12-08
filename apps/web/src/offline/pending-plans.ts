@@ -10,11 +10,7 @@ import {
   planOfflineRating,
 } from "@openstudy/scheduler";
 import { createOperationId } from "../lib/operation-id";
-import {
-  deckCreationDependencies,
-  type OfflineDeckInput,
-  planOfflineDeckChange,
-} from "./deck-hierarchy";
+import { type OfflineDeckInput, planOfflineDeckChange } from "./deck-hierarchy";
 import { type LocalMediaAsset, noteMediaAssetIds, planMediaUploads } from "./local-media-assets";
 import {
   type OfflineAuthorInput,
@@ -24,8 +20,11 @@ import {
 } from "./note-authoring";
 import { applyOfflineTrashChange } from "./offline-trash";
 import {
+  deckPlacementReads,
   deckReads,
   entriesRead,
+  mediaAssetReads,
+  namedRead,
   noteChangeReads,
   noteEditorRead,
   ratingReads,
@@ -258,7 +257,9 @@ export function planReviewUndo(
       });
       if (!edit) return unavailable;
       const { operationId } = edit;
-      const change: PlannedChange = { edit, requires: [target.id], localUndo: target.impact };
+      const deps = view.dependencies([namedRead([target.id])]);
+      if (deps.status !== "ok") return deps;
+      const change: PlannedChange = { edit, requires: deps.requires, localUndo: target.impact };
       const next = view.withChanges([change]);
       // With an unverified rating, the Instance may already have applied it. Keep
       // Undo queued rather than mistaking a missing receipt for incompatible work.
@@ -325,6 +326,7 @@ export function planNoteAuthoring(
         noteEditorPendingKeys(sync, input.noteId)[mode] !== notePendingKeys?.[mode]
       )
         return stale;
+      // A Note whose earlier local change is not clean is refused before anything is planned.
       const base = view.dependencies([noteEditorRead(input.noteId, mode)]);
       if (base.status !== "ok") return base;
       const shown = local(view);
@@ -348,18 +350,21 @@ export function planNoteAuthoring(
       const { cards, transitions, intent } = edit.command.payload;
       const placedIn = [...cards, ...transitions].map(({ deckId }) => deckId);
       if (intent.kind !== "convert") placedIn.push(intent.deckId);
-      const requires = [
-        ...new Set([
-          ...base.requires,
-          ...deckCreationDependencies(projectableChanges(sync, true), placedIn),
-          ...media.requires,
-        ]),
-      ];
+      // What the editor showed, the Decks it places Cards in, and the uploads its fields show.
+      const deps = view.dependencies(
+        [
+          noteEditorRead(input.noteId, mode),
+          ...deckPlacementReads(placedIn),
+          ...mediaAssetReads(media.assetIds),
+        ],
+        { after: media.changes },
+      );
+      if (deps.status !== "ok") return deps;
       // The attached bytes, their uploads, and the Note change that references them commit
       // together. If storage refuses any part, nothing is queued and the editor stays unsaved.
       return {
         status: "planned",
-        changes: [...media.changes, { edit, requires }],
+        changes: [...media.changes, { edit, requires: deps.requires }],
         bytes: media.bytes,
         result: { status: "saved", noteId: edit.command.payload.id, cardCount },
       };

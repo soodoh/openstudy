@@ -3,7 +3,6 @@ import {
   type Deck,
   normalizeDeckSegment,
   OFFLINE_DECK_CHANGE_VERSION,
-  OFFLINE_TRASH_VERSION,
   type OfflineDeckChange,
   type PendingDeckChange,
   wouldCreateDeckCycle,
@@ -36,7 +35,7 @@ function activeDecks(snapshot: Pick<CollectionSnapshot, "decks">) {
   );
 }
 
-function deckChangeOf(entry: OfflinePendingChange): PendingDeckChange | undefined {
+function _deckChangeOf(entry: OfflinePendingChange): PendingDeckChange | undefined {
   return entry.edit.version === OFFLINE_DECK_CHANGE_VERSION ? entry.edit : undefined;
 }
 
@@ -178,29 +177,4 @@ export function resolvedDeckChange(
       return exhaustive;
     }
   }
-}
-
-/**
- * A Note or Card placed in a Deck created or restored from Trash on this device waits for that
- * Deck to be active on the Instance.
- */
-export function deckCreationDependencies(
-  pending: readonly OfflinePendingChange[],
-  deckIds: readonly string[],
-): string[] {
-  const placed = new Set(deckIds);
-  return pending.flatMap((entry) => {
-    const payload = deckChangeOf(entry)?.command.payload;
-    if (payload)
-      return payload.change.kind === "create" && placed.has(payload.id) ? [entry.id] : [];
-    return restoresDeck(entry) && entry.localTrash?.deckIds.some((id) => placed.has(id))
-      ? [entry.id]
-      : [];
-  });
-}
-
-function restoresDeck({ edit }: OfflinePendingChange): boolean {
-  return (
-    edit.version === OFFLINE_TRASH_VERSION && edit.command.payload.change.kind === "restore_deck"
-  );
 }
