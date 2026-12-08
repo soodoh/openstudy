@@ -2,13 +2,11 @@ import {
   type CollectionSnapshot,
   type Deck,
   normalizeDeckSegment,
-  OFFLINE_DECK_CHANGE_VERSION,
   type OfflineDeckChange,
   type PendingDeckChange,
   wouldCreateDeckCycle,
 } from "@openstudy/domain";
 import { createOperationId } from "../lib/operation-id";
-import type { OfflinePendingChange } from "./sync-ledger";
 
 export type OfflineDeckInput =
   | { readonly kind: "create"; readonly name: string; readonly parentDeckId: string | null }
@@ -33,10 +31,6 @@ function activeDecks(snapshot: Pick<CollectionSnapshot, "decks">) {
   return new Map(
     snapshot.decks.filter(({ trashedAt }) => trashedAt === null).map((deck) => [deck.id, deck]),
   );
-}
-
-function _deckChangeOf(entry: OfflinePendingChange): PendingDeckChange | undefined {
-  return entry.edit.version === OFFLINE_DECK_CHANGE_VERSION ? entry.edit : undefined;
 }
 
 /** Validate one Deck change against the local view with the same rules as the online commands. */
