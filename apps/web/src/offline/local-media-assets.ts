@@ -10,7 +10,12 @@ import {
 } from "@openstudy/domain";
 import { createOperationId } from "../lib/operation-id";
 import { buildMediaUpload } from "./pending-kinds/media-upload";
-import type { OfflinePendingChange, OfflineSyncLedger } from "./sync-ledger";
+import {
+  type OfflinePendingChange,
+  type OfflineSyncLedger,
+  type PlannedChange,
+  pendingEntry,
+} from "./sync-ledger";
 
 /** A file attached in the offline Note Editor, kept in memory until its Note is saved. */
 export interface LocalMediaAsset {
@@ -69,7 +74,10 @@ export type QueuedMediaUpload = OfflinePendingChange & { readonly edit: PendingM
 export interface PlannedMediaUploads {
   /** Ledger entries the Note change must wait for. */
   readonly requires: readonly string[];
-  readonly uploads: readonly { readonly entry: QueuedMediaUpload; readonly blob: Blob }[];
+  /** One upload per new Media Asset, saved ahead of the Note change. */
+  readonly changes: readonly (PlannedChange & { readonly edit: PendingMediaUpload })[];
+  /** The bytes each new upload sends, by asset ID. */
+  readonly bytes: ReadonlyMap<string, Blob>;
 }
 
 /**
@@ -86,7 +94,7 @@ export function planMediaUploads(
   previouslyReferenced: ReadonlySet<string> = new Set(),
 ): PlannedMediaUploads | null {
   const type = snapshot.noteTypes.find(({ id }) => id === payload.noteTypeId);
-  if (!type) return { requires: [], uploads: [] };
+  if (!type) return { requires: [], changes: [], bytes: new Map() };
   const canonical = new Set(snapshot.mediaAssets.map(({ id }) => id));
   const queued = new Map(
     sync.pending.flatMap((entry) => {
@@ -95,7 +103,8 @@ export function planMediaUploads(
     }),
   );
   const requires: string[] = [];
-  const uploads: { entry: QueuedMediaUpload; blob: Blob }[] = [];
+  const changes: (PlannedChange & { readonly edit: PendingMediaUpload })[] = [];
+  const bytes = new Map<string, Blob>();
   for (const assetId of extractMediaAssetIdsFromNote(type, payload.fields)) {
     if (canonical.has(assetId)) continue;
     const pending = queued.get(assetId);
@@ -117,14 +126,11 @@ export function planMediaUploads(
       isStaticTemplateAsset: false,
     });
     if (!edit) return null;
-    const { operationId } = edit;
-    uploads.push({
-      entry: { id: operationId, edit, requires: [], releasesDependents: true },
-      blob: localAsset.blob,
-    });
-    requires.push(operationId);
+    changes.push({ edit, requires: [] });
+    bytes.set(localAsset.id, localAsset.blob);
+    requires.push(edit.operationId);
   }
-  return { requires, uploads };
+  return { requires, changes, bytes };
 }
 
 /** Media Assets a Note referenced before an edit; an existing reference never blocks a save. */
@@ -169,12 +175,7 @@ export function requeueCollectedUploads(
     const edit = buildMediaUpload(snapshot.cursor, mediaUpload, newOperationId());
     if (!edit) continue;
     const { operationId } = edit;
-    const upload: QueuedMediaUpload = {
-      id: operationId,
-      edit,
-      requires: [],
-      releasesDependents: true,
-    };
+    const upload: QueuedMediaUpload = { ...pendingEntry({ edit, requires: [] }), edit };
     const rewired = pending.map((entry) =>
       entry.requires.includes(id)
         ? {

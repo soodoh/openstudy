@@ -1,7 +1,9 @@
 import type { CollectionSnapshot, OfflineTrashChange } from "@openstudy/domain";
 import { TrashManager, type TrashRestorePayload } from "@openstudy/ui";
 import { useMemo, useState } from "react";
-import { type OfflineReplicaView, saveOfflineTrashChanges } from "./replica";
+import { enqueuePendingChanges } from "./browser-pending-queue";
+import { planTrashChanges } from "./pending-plans";
+import type { OfflineReplicaView } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 import { buildOfflineTrash } from "./trash-view";
 
@@ -20,17 +22,20 @@ export function offlineRestoreChanges({
   ];
 }
 
-export async function saveOfflineTrashAction(
+export async function enqueueOfflineTrashAction(
   replica: OfflineReplicaView,
   changes: readonly OfflineTrashChange[],
 ): Promise<string | null> {
   const checkpoint = { generation: replica.generation, cursor: replica.snapshot.cursor };
+  const notSaved = "The change was not saved on this device. Please try again.";
   try {
-    if ((await saveOfflineTrashChanges(checkpoint, changes)) === "stale") {
+    const result = await enqueuePendingChanges(checkpoint, planTrashChanges(changes));
+    if (result.status === "stale") {
       return "This item changed on this device. Review it, or resolve earlier changes in Sync Hub, and try again.";
     }
+    if (result.status !== "saved") return notSaved;
   } catch {
-    return "The change was not saved on this device. Please try again.";
+    return notSaved;
   }
   if (navigator.onLine) void syncOfflineCollection(undefined, { afterCurrent: true });
   return null;
@@ -54,7 +59,7 @@ export function OfflineTrash({
     setError(null);
     setStatus(null);
     try {
-      const failure = await saveOfflineTrashAction(replica, offlineRestoreChanges(payload));
+      const failure = await enqueueOfflineTrashAction(replica, offlineRestoreChanges(payload));
       if (failure) throw new Error(failure);
       const total = payload.deckIds.length + payload.noteIds.length + payload.cardIds.length;
       setStatus(`Restored ${total} ${total === 1 ? "item" : "items"} from Trash on this device.`);

@@ -1,5 +1,6 @@
 import { MAX_OFFLINE_NOTE_FIELD_LENGTH, type Note } from "@openstudy/domain";
 import { type ReactNode, useId, useMemo, useRef, useState } from "react";
+import { resolveOfflineChange } from "./browser-pending-queue";
 import { offlineDecksPath } from "./navigation";
 import type { ChangeView } from "./pending-kinds";
 import { deckPathLookup } from "./pending-kinds/deck-change";
@@ -11,7 +12,7 @@ import {
   pendingQueueStatus,
   resolutionOptions,
 } from "./pending-resolution";
-import { type OfflineReplicaView, resolveOfflineChange } from "./replica";
+import type { OfflineReplicaView } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 import {
   type SettingsNameLookup,

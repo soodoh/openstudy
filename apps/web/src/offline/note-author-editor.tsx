@@ -9,17 +9,16 @@ import {
 } from "@openstudy/ui";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { NOTE_EDITOR_CUSTOM_FIELD_EDITORS } from "../lib/note-editor-client";
+import { enqueuePendingChanges } from "./browser-pending-queue";
 import {
   type LocalMediaAsset,
   mediaPreviewUrl,
   prepareLocalMediaAsset,
 } from "./local-media-assets";
+import type { OfflineAuthorInput, OfflineConversionInput } from "./note-authoring";
 import { previewOfflineNoteConversion } from "./note-authoring";
-import {
-  type OfflineNoteEditorCheckpoint,
-  readOfflinePendingMedia,
-  saveOfflineNoteAuthoring,
-} from "./replica";
+import { type OfflineNoteEditorCheckpoint, planNoteAuthoring } from "./pending-plans";
+import { readOfflinePendingMedia } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 import { useOfflineEditorLock } from "./use-offline-editor-lock";
 
@@ -107,20 +106,22 @@ export function OfflineNoteAuthorEditor({
     return { urls, mimeTypes };
   }, []);
 
-  async function save(input: Parameters<typeof saveOfflineNoteAuthoring>[1]) {
+  async function save(input: OfflineAuthorInput | OfflineConversionInput) {
     const message =
       "The Note, Cards, new Media Assets, and Pending Change were not saved. Copy your work before closing the editor.";
-    const result = await saveOfflineNoteAuthoring(openedAt, input, localAssets.current).catch(
-      () => null,
-    );
-    if (!result) {
+    const saved = await enqueuePendingChanges(
+      openedAt,
+      planNoteAuthoring(input, localAssets.current, openedAt.notePendingKeys),
+    ).catch(() => null);
+    if (saved?.status === "invalid") {
+      onUnsaved(saved.message);
+      throw new Error(saved.message);
+    }
+    if (saved?.status !== "saved") {
       onUnsaved(message);
       throw new Error(message);
     }
-    if (result.status === "invalid") {
-      onUnsaved(result.message);
-      throw new Error(result.message);
-    }
+    const { result } = saved;
     if (result.status === "saved") finish();
     return result;
   }

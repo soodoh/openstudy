@@ -36,6 +36,25 @@ export interface OfflinePendingChange {
   readonly releasesDependents: boolean;
 }
 
+/** A Pending Change a planner asks to save; the queue gives it its ID and bookkeeping. */
+export type PlannedChange = Pick<
+  OfflinePendingChange,
+  "edit" | "requires" | "localRating" | "localUndo" | "localTrash" | "problem"
+>;
+
+/**
+ * The ledger entry of a new Pending Change: its dependency key is its operation ID, it releases
+ * its dependents once verified, and it records when it was saved when `authoredAt` is given.
+ */
+export function pendingEntry(change: PlannedChange, authoredAt?: number): OfflinePendingChange {
+  return {
+    ...change,
+    id: change.edit.operationId,
+    releasesDependents: true,
+    ...(authoredAt === undefined ? {} : { authoredAt }),
+  };
+}
+
 export interface OfflineVerifiedChange {
   readonly id: string;
   readonly label: string;

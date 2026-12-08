@@ -9,8 +9,10 @@ import {
 import { AudioPlayerDock, type AudioPlayerDockHandle, Button, CardStage } from "@openstudy/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatRatingIntervalLabel } from "../lib/study-interval";
+import { enqueuePendingChanges } from "./browser-pending-queue";
 import { loadOfflineCardMedia, markUnavailableAudio, type OfflineCardMedia } from "./card-media";
-import { type OfflineReplicaView, saveOfflineRating, saveOfflineReviewUndo } from "./replica";
+import { planRating, planReviewUndo } from "./pending-plans";
+import type { OfflineReplicaView } from "./replica";
 import { syncOfflineCollection } from "./replica-sync";
 import { canQueueReviewUndo, latestOfflineReview } from "./review-undo";
 import {
@@ -140,16 +142,19 @@ function OfflineCard({
     let saved = false;
     audioDock.current?.stop();
     try {
-      const result = await saveOfflineRating(replica.generation, {
-        deckId,
-        studyCardCheckpoint: checkpoint,
-        reviewedAt: Date.now(),
-        durationMs: Math.max(0, Math.round(performance.now() - shownAt)),
-        rating,
-        studyEarly,
-        sessionSkippedCardIds,
-      });
-      if (result === "stale") {
+      const result = await enqueuePendingChanges(
+        { generation: replica.generation },
+        planRating({
+          deckId,
+          studyCardCheckpoint: checkpoint,
+          reviewedAt: Date.now(),
+          durationMs: Math.max(0, Math.round(performance.now() - shownAt)),
+          rating,
+          studyEarly,
+          sessionSkippedCardIds,
+        }),
+      );
+      if (result.status === "stale") {
         setError(
           "This Card or its queue changed. Check Sync Hub for related Pending Changes, or reveal the Card and try again.",
         );
@@ -157,6 +162,7 @@ function OfflineCard({
         onRefresh();
         return;
       }
+      if (result.status !== "saved") throw new Error("Rating not saved.");
       saved = true;
       onRefresh();
       if (navigator.onLine)
@@ -253,25 +259,18 @@ export function OfflineStudy({
     setUndoMessage(undefined);
     const notSaved = "Undo was not saved. Check Sync Hub and try again.";
     try {
-      const result = await saveOfflineReviewUndo(replica.generation, deckId, reviewId);
-      switch (result) {
-        case "conflict":
-          setUndoMessage(
-            "Undo needs resolution in Sync Hub. Your current Scheduling State was kept.",
-          );
-          break;
-        case "unavailable":
-          setUndoMessage(notSaved);
-          break;
-        case "saved":
-          if (navigator.onLine) {
-            void syncOfflineCollection(replica.snapshot.collection.userId, { afterCurrent: true });
-          }
-          break;
-        default: {
-          const exhaustive: never = result;
-          return exhaustive;
-        }
+      const saved = await enqueuePendingChanges(
+        { generation: replica.generation },
+        planReviewUndo(deckId, reviewId),
+      );
+      if (saved.status !== "saved") {
+        setUndoMessage(notSaved);
+      } else if (saved.result === "conflict") {
+        setUndoMessage(
+          "Undo needs resolution in Sync Hub. Your current Scheduling State was kept.",
+        );
+      } else if (navigator.onLine) {
+        void syncOfflineCollection(replica.snapshot.collection.userId, { afterCurrent: true });
       }
     } catch {
       setUndoMessage(notSaved);
