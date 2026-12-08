@@ -135,6 +135,9 @@ const FORBIDDEN_WEB_ROUTE_IMPORTS = new Set([
   "nodemailer",
 ]);
 const ALLOWED_WEB_ROUTE_SERVER_TARGETS = new Set([
+  "src/server/app-api",
+  "src/server/app-api/index",
+  "src/server/app-api/index.ts",
   "src/server/runtime-registry",
   "src/server/runtime-registry.ts",
   "src/server/route-helpers",
@@ -665,6 +668,7 @@ async function checkTextDestructiveContrast(
  * reaches routes only through the handles `InstanceRuntimeHandle.admit` binds to the session User.
  */
 const ROUTE_REACHABLE_SERVER_MODULES = new Set([
+  "src/server/app-api/index",
   "src/server/runtime-registry",
   "src/server/route-helpers",
   "src/server/health",
@@ -678,7 +682,9 @@ const ROUTE_REACHABLE_SERVER_MODULES = new Set([
 
 function isRouteReachableServerModule(module: string): boolean {
   return (
-    ROUTE_REACHABLE_SERVER_MODULES.has(module) || module.startsWith("src/server/runtime-types/")
+    ROUTE_REACHABLE_SERVER_MODULES.has(module) ||
+    module.startsWith("src/server/runtime-types/") ||
+    module.startsWith("src/server/app-api/")
   );
 }
 
@@ -736,7 +742,7 @@ async function checkWebApp(
     violations.push({
       packageName,
       file: relative(repoRoot, join(pkgDir, file)),
-      reason: `Route-reachable server module must not import "${specifier}", even for types: routes reach only the bridge modules, runtime-registry, runtime-types, not-ready, and public-api/problem, so they cannot name InstanceRuntime.actAs or bind a User without a session (Collection isolation; docs/web-runtime.md)`,
+      reason: `Route-reachable server module must not import "${specifier}", even for types: routes reach only the bridge modules, the app API table (app-api), runtime-registry, runtime-types, not-ready, and public-api/problem, so they cannot name InstanceRuntime.actAs or bind a User without a session (Collection isolation; docs/web-runtime.md)`,
     });
   }
 
@@ -795,7 +801,7 @@ async function checkWebApp(
           violations.push({
             packageName,
             file: relative(repoRoot, fullPath),
-            reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like src/server/runtime-registry, src/server/route-helpers, src/server/health, src/server/auth-fns, src/server/collection-fns, or src/server/stats-fns may be imported from routes so Nitro stays isolated from DB/auth internals)`,
+            reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like src/server/app-api, src/server/runtime-registry, src/server/route-helpers, src/server/health, src/server/auth-fns, src/server/collection-fns, or src/server/stats-fns may be imported from routes so Nitro stays isolated from DB/auth internals)`,
           });
         }
 

@@ -1,0 +1,36 @@
+import { COLLECTION_OPERATIONS } from "./collection";
+import { DECK_OPERATIONS } from "./decks";
+import type { AppApiMethod, AppApiOperation } from "./operation";
+import { runAppApiOperation } from "./pipeline";
+
+/**
+ * Every app API operation (`/api/**` outside `/api/v1` and `/api/auth`). Each route file under
+ * `src/routes/api` binds exactly `appApiHandlers(<its route ID>)`; `pipeline.test.ts` checks it.
+ */
+export const APP_API_OPERATIONS = [...COLLECTION_OPERATIONS, ...DECK_OPERATIONS] as const;
+
+export type AppApiPath = (typeof APP_API_OPERATIONS)[number]["path"];
+
+type AppApiHandler = (ctx: {
+  readonly request: Request;
+  readonly params: Readonly<Record<string, string>>;
+}) => Promise<Response>;
+
+const OPERATIONS_BY_PATH = new Map<string, AppApiOperation[]>();
+for (const op of APP_API_OPERATIONS as readonly AppApiOperation[]) {
+  const ops = OPERATIONS_BY_PATH.get(op.path) ?? [];
+  if (ops.some((existing) => existing.method === op.method)) {
+    throw new Error(`Duplicate app API operation ${op.method} ${op.path}.`);
+  }
+  ops.push(op);
+  OPERATIONS_BY_PATH.set(op.path, ops);
+}
+
+/** The TanStack server handlers for one route file: one per method the table lists for `path`. */
+export function appApiHandlers(path: AppApiPath): Partial<Record<AppApiMethod, AppApiHandler>> {
+  const handlers: Partial<Record<AppApiMethod, AppApiHandler>> = {};
+  for (const op of OPERATIONS_BY_PATH.get(path) ?? []) {
+    handlers[op.method] = ({ request, params }) => runAppApiOperation(op, request, params);
+  }
+  return handlers;
+}
