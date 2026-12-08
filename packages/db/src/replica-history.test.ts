@@ -7,6 +7,7 @@ import { eq, sql } from "drizzle-orm";
 import { openDatabase } from "./client";
 import { migrateDatabase } from "./migrations";
 import {
+  noteEdit,
   openChangesSince,
   openOfflineBase,
   type ReplicaChanges,
@@ -104,11 +105,11 @@ function errorCode(run: () => unknown): string | undefined {
 
 const fieldEdit = (fields: string[]): ReplicaChanges => ({
   noteIds: [NOTE],
-  noteEdits: [{ id: NOTE, fields, tagKeys: [] }],
+  noteEdits: [noteEdit.values(NOTE, { fields })],
 });
 const tagEdit = (tagKeys: string[]): ReplicaChanges => ({
   noteIds: [NOTE],
-  noteEdits: [{ id: NOTE, fields: [], tagKeys, tagsOnly: true }],
+  noteEdits: [noteEdit.tags(NOTE, tagKeys)],
 });
 
 describe("openOfflineBase checkpoint", () => {
@@ -274,7 +275,7 @@ describe("OfflineBase: who else wrote this since the checkpoint", () => {
     const { receipt, ctx } = setup();
     receipt("online", "note.update", {
       noteIds: [NOTE],
-      noteEdits: [{ id: NOTE, fields: ["Back"], tagKeys: ["other"] }],
+      noteEdits: [noteEdit.values(NOTE, { fields: ["Back"], tagKeys: ["other"] })],
     });
     const base = openOfflineBase(ctx(), []);
     expect(base.fieldChangedExternally(NOTE, "Front")).toBe(false);
@@ -287,7 +288,11 @@ describe("OfflineBase: who else wrote this since the checkpoint", () => {
     const { receipt, ctx } = setup();
     receipt("elsewhere", "note.update", {
       noteIds: ["note-2"],
-      noteEdits: [{ id: NOTE, fields: ["Front"], tagKeys: ["study"], noteTypeChanged: true }],
+      noteEdits: [noteEdit.values(NOTE, { fields: ["Front"], tagKeys: ["study"] })],
+    });
+    receipt("elsewhere-conversion", "note.bulk_change_note_type", {
+      noteIds: ["note-2"],
+      noteEdits: [noteEdit.noteType(NOTE, true)],
     });
     const base = openOfflineBase(ctx(), []);
     expect(base.changedExternally("note", NOTE)).toBe(false);
@@ -300,7 +305,7 @@ describe("OfflineBase: who else wrote this since the checkpoint", () => {
     const conversion = (changed: boolean): ReplicaChanges => ({
       noteIds: [NOTE],
       cardIds: ["card-1"],
-      noteEdits: [{ id: NOTE, fields: [], tagKeys: [], noteTypeChanged: changed }],
+      noteEdits: [noteEdit.noteType(NOTE, changed)],
     });
     const { receipt, ctx } = setup();
     receipt("same-type", "note.bulk_change_note_type", conversion(false));
@@ -337,7 +342,7 @@ describe("OfflineBase: who else wrote this since the checkpoint", () => {
       commandType: "note.bulk_change_note_type",
       changes: {
         noteIds: [NOTE],
-        noteEdits: [{ id: NOTE, fields: [], tagKeys: [], noteTypeChanged: true }],
+        noteEdits: [noteEdit.noteType(NOTE, true)],
       },
       beyond: true,
     },
@@ -409,7 +414,7 @@ describe("openChangesSince", () => {
       {
         changes: {
           noteIds: [NOTE],
-          noteEdits: [{ id: "note-2", fields: [], tagKeys: ["leech"] }],
+          noteEdits: [noteEdit.values("note-2", { tagKeys: ["leech"] })],
         },
         leech: true,
       },
@@ -449,5 +454,105 @@ describe("readReplicaHistory", () => {
     const { gap, connection, collectionId, checkpoint, revision } = setup();
     gap();
     expect(readReplicaHistory(connection, collectionId, checkpoint, revision())).toBeNull();
+  });
+});
+
+describe("Note edit format", () => {
+  test("constructors write the persisted shape", () => {
+    const stored = (changes: ReplicaChanges) => JSON.parse(JSON.stringify(changes.noteEdits));
+    expect(
+      stored({
+        noteEdits: [
+          noteEdit.values(NOTE, { fields: ["Front"], tagKeys: ["study"] }),
+          noteEdit.values(NOTE, {}),
+          noteEdit.tags(NOTE, ["leech"]),
+          noteEdit.tags(NOTE, []),
+          noteEdit.noteType(NOTE, true),
+          noteEdit.noteType(NOTE, false),
+        ],
+      }),
+    ).toEqual([
+      { id: NOTE, fields: ["Front"], tagKeys: ["study"] },
+      { id: NOTE, fields: [], tagKeys: [] },
+      { id: NOTE, fields: [], tagKeys: ["leech"], tagsOnly: true },
+      { id: NOTE, fields: [], tagKeys: [], tagsOnly: true },
+      { id: NOTE, fields: [], tagKeys: [], noteTypeChanged: true },
+      { id: NOTE, fields: [], tagKeys: [], noteTypeChanged: false },
+    ]);
+  });
+
+  test("a convergent Tag-only edit is an independent Tag change but writes no Tag", () => {
+    const { receipt, ctx } = setup();
+    receipt("converged", "note.offline_change", {
+      noteIds: [NOTE],
+      noteEdits: [noteEdit.tags(NOTE, [])],
+    });
+    const base = openOfflineBase(ctx(), []);
+    expect(base.changedExternally("note", NOTE)).toBe(true);
+    expect(base.noteChangedBeyondTagsExternally(NOTE)).toBe(false);
+    expect(base.tagChangedExternally(NOTE, "study")).toBe(false);
+  });
+
+  test("receipts recorded before newer row kinds, Note edits and tagsOnly still read the same", () => {
+    const { receipt, connection, collectionId, checkpoint, revision, ctx } = setup();
+    // Before deckIds, deckPresetIds, mediaAssetIds, collection and noteEdits existed.
+    receipt(
+      "no-edits",
+      "note.update",
+      JSON.stringify({ noteIds: ["note-2"], cardIds: ["card-2"], tagIds: ["tag-2"] }),
+    );
+    // Before tagsOnly existed: a Review's leech Tag and an online Tag edit.
+    receipt(
+      "leech",
+      "review.record",
+      JSON.stringify({
+        noteIds: [NOTE],
+        cardIds: ["card-1"],
+        tagIds: [],
+        noteEdits: [{ id: NOTE, fields: [], tagKeys: ["leech"] }],
+      }),
+    );
+    receipt(
+      "tags",
+      "note.update",
+      JSON.stringify({
+        noteIds: [NOTE],
+        cardIds: [],
+        tagIds: [],
+        noteEdits: [{ id: NOTE, fields: [], tagKeys: ["study"] }],
+      }),
+    );
+    expect(readReplicaHistory(connection, collectionId, checkpoint, revision())?.touched).toEqual({
+      noteIds: ["note-2", NOTE],
+      cardIds: ["card-2", "card-1"],
+      tagIds: ["tag-2"],
+      deckIds: [],
+      deckPresetIds: [],
+      mediaAssetIds: [],
+      collection: false,
+    });
+    const base = openOfflineBase(ctx(), []);
+    expect(base.noteChangedBeyondTagsExternally(NOTE)).toBe(false);
+    expect(base.tagChangedExternally(NOTE, "leech")).toBe(true);
+    expect(base.tagChangedExternally(NOTE, "study")).toBe(true);
+    expect(base.noteChangedBeyondTagsExternally("note-2")).toBe(true);
+    expect(
+      openChangesSince(ctx(), checkpoint)?.tagMayHaveChangedExternally("note-2", "leech"),
+    ).toBe(true);
+  });
+
+  test("a Note edit that does not match the stored shape makes the history unreadable", () => {
+    const { receipt, ctx } = setup();
+    receipt(
+      "malformed",
+      "note.update",
+      JSON.stringify({
+        noteIds: [NOTE],
+        cardIds: [],
+        tagIds: [],
+        noteEdits: [{ id: NOTE, fields: [], tagKeys: [], tagsOnly: "yes" }],
+      }),
+    );
+    expect(errorCode(() => openOfflineBase(ctx(), []))).toBe("STALE_BASE_REVISION");
   });
 });

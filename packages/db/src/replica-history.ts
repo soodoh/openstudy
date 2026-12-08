@@ -10,13 +10,46 @@ import { type CommandExecutionContext, CommandExecutionError } from "./commands/
 import { parseJsonSafe } from "./row-mappers";
 import { commandReceipts } from "./schema";
 
-interface NoteReplicaEdit {
+// ── Format: persisted in command_receipts.replica_changes_json ──────────────────────────
+
+/** The stored shape of one Note edit. Only this module reads it. */
+interface NoteEditRecord {
   readonly id: string;
   readonly fields: readonly string[];
   readonly tagKeys: readonly string[];
+  /** Recorded by conversions; false when the source and target Note Type are the same. */
   readonly noteTypeChanged?: boolean;
+  /** Only Tag membership changed. Receipts recorded before this existed omit it. */
   readonly tagsOnly?: boolean;
 }
+
+declare const noteEditBrand: unique symbol;
+/** What a command did to one Note's values. Opaque: build it with `noteEdit`. */
+export type NoteReplicaEdit = { readonly [noteEditBrand]: true };
+
+const brand = (record: NoteEditRecord) => record as unknown as NoteReplicaEdit;
+
+/** The only writers of Note edits. Record at most one per Note per receipt. */
+export const noteEdit = {
+  /** Field values and Tag memberships that changed, or that the User explicitly confirmed. */
+  values(
+    id: string,
+    {
+      fields = [],
+      tagKeys = [],
+    }: { readonly fields?: readonly string[]; readonly tagKeys?: readonly string[] },
+  ): NoteReplicaEdit {
+    return brand({ id, fields, tagKeys });
+  },
+  /** Only Tag membership changed. Recorded even for a convergent no-op. */
+  tags(id: string, tagKeys: readonly string[]): NoteReplicaEdit {
+    return brand({ id, fields: [], tagKeys, tagsOnly: true });
+  },
+  /** A Note Type conversion; `changed` is false when the Note keeps its Note Type. */
+  noteType(id: string, changed: boolean): NoteReplicaEdit {
+    return brand({ id, fields: [], tagKeys: [], noteTypeChanged: changed });
+  },
+};
 
 /** Exact rows a command changed, stored with its receipt and replayed by pulls and history checks. */
 export interface ReplicaChangeIds {
@@ -44,7 +77,7 @@ const rowKinds = [
   "mediaAssetIds",
 ] as const;
 
-const noChanges: ReplicaChangeIds = {
+const noChanges: Omit<ReplicaChangeIds, "noteEdits"> = {
   noteIds: [],
   cardIds: [],
   tagIds: [],
@@ -58,6 +91,11 @@ export function normalizeReplicaChanges(changes: ReplicaChanges): ReplicaChangeI
   return { ...noChanges, ...changes };
 }
 
+/** A stored change with its Note edits readable. */
+type StoredChanges = Omit<ReplicaChangeIds, "noteEdits"> & {
+  readonly noteEdits?: readonly NoteEditRecord[];
+};
+
 const maxRevisions = 500;
 const maxChangedRows = 2000;
 
@@ -65,9 +103,9 @@ function isIdList(value: unknown): value is readonly string[] {
   return Array.isArray(value) && value.every((id) => typeof id === "string");
 }
 
-function isNoteReplicaEdit(edit: unknown): edit is NoteReplicaEdit {
+function isNoteEditRecord(edit: unknown): edit is NoteEditRecord {
   if (typeof edit !== "object" || edit === null) return false;
-  const value = edit as Partial<NoteReplicaEdit>;
+  const value = edit as Partial<NoteEditRecord>;
   return (
     typeof value.id === "string" &&
     isIdList(value.fields) &&
@@ -78,7 +116,7 @@ function isNoteReplicaEdit(edit: unknown): edit is NoteReplicaEdit {
 }
 
 /** Receipts written before a row kind existed omit it; it was unchanged. */
-function parseReplicaChanges(json: string | null): ReplicaChangeIds | null {
+function parseReplicaChanges(json: string | null): StoredChanges | null {
   const value = parseJsonSafe<Record<string, unknown> | null>(json, null);
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const ids = value as Partial<Record<keyof ReplicaChangeIds, unknown>>;
@@ -89,14 +127,14 @@ function parseReplicaChanges(json: string | null): ReplicaChangeIds | null {
     rowKinds.some((kind) => ids[kind] !== undefined && !isIdList(ids[kind])) ||
     (ids.collection !== undefined && typeof ids.collection !== "boolean") ||
     (ids.noteEdits !== undefined &&
-      (!Array.isArray(ids.noteEdits) || !ids.noteEdits.every(isNoteReplicaEdit)))
+      (!Array.isArray(ids.noteEdits) || !ids.noteEdits.every(isNoteEditRecord)))
   )
     return null;
-  return normalizeReplicaChanges(value as ReplicaChanges);
+  return { ...noChanges, ...(value as Partial<StoredChanges>) };
 }
 
 /** One receipt after a revision, in ascending revision order. */
-interface HistoryChange extends ReplicaChangeIds {
+interface HistoryChange extends StoredChanges {
   readonly operationId: string;
   readonly commandType: string;
 }

@@ -2,7 +2,7 @@ import { canonicalizeTagKey, type DomainCommandReceipt } from "@openstudy/domain
 import { LEECH_TAG, offlineCardPrecondition } from "@openstudy/scheduler";
 import { and, eq, isNull } from "drizzle-orm";
 import { readSyncEpoch } from "../replica-epoch";
-import { openChangesSince } from "../replica-history";
+import { noteEdit, openChangesSince } from "../replica-history";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, commandReceipts, noteTags, reviews, tags } from "../schema";
 import { loadCardStudyDetail } from "../study-queries";
@@ -118,9 +118,7 @@ export const offlineUndoHandlers: CommandHandlerMap<"review.offline_undo"> = {
       cardIds: [...affected],
       noteIds: effect.addedLeechTag ? [effect.noteId] : [],
       tagIds: [],
-      ...(effect.addedLeechTag
-        ? { noteEdits: [{ id: effect.noteId, fields: [], tagKeys: [LEECH_TAG], tagsOnly: true }] }
-        : {}),
+      ...(effect.addedLeechTag ? { noteEdits: [noteEdit.tags(effect.noteId, [LEECH_TAG])] } : {}),
     });
     return [reviewId, effect.cardId];
   },

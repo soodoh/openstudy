@@ -25,7 +25,7 @@ import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
 import { getNoteTypeById } from "../collection-queries";
 import { findMissingNoteMediaAssetIds } from "../media-queries";
 import { loadCollectionTagNamesByNoteId } from "../note-tag-queries";
-import { openOfflineBase } from "../replica-history";
+import { noteEdit, openOfflineBase } from "../replica-history";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, decks, notes, noteTags, tags } from "../schema";
 import { runTrashChange } from "../trash-rows";
@@ -165,7 +165,7 @@ function editOfflineField(
     tagIds: [],
     noteEdits:
       resolution || current !== editedField[fieldName]
-        ? [{ id, fields: [fieldName], tagKeys: [] }]
+        ? [noteEdit.values(id, { fields: [fieldName] })]
         : [],
   });
   return [id];
@@ -322,7 +322,10 @@ export const noteCommandHandlers: CommandHandlerMap<
       cardIds: createdCardIds,
       tagIds,
       noteEdits: [
-        { id, fields: Object.keys(sanitizedFields), tagKeys: changedTagKeys([], rawTags) },
+        noteEdit.values(id, {
+          fields: Object.keys(sanitizedFields),
+          tagKeys: changedTagKeys([], rawTags),
+        }),
       ],
     });
     return [id, ...createdCardIds];
@@ -562,7 +565,9 @@ export const noteCommandHandlers: CommandHandlerMap<
       cardIds: touchedCardIds,
       tagIds,
       noteEdits:
-        changedFields.length || tagKeys.length ? [{ id, fields: changedFields, tagKeys }] : [],
+        changedFields.length || tagKeys.length
+          ? [noteEdit.values(id, { fields: changedFields, tagKeys })]
+          : [],
     });
     return [id, ...touchedCardIds];
   },
@@ -631,7 +636,7 @@ export const noteCommandHandlers: CommandHandlerMap<
           cardIds: [],
           tagIds,
           // Record intent even for a convergent no-op; only real membership transitions are writers.
-          noteEdits: [{ id, fields: [], tagKeys, tagsOnly: true }],
+          noteEdits: [noteEdit.tags(id, tagKeys)],
         });
         return [id];
       }
@@ -746,7 +751,7 @@ export const noteCommandHandlers: CommandHandlerMap<
           current,
           mergeOfflineNoteTags(current, { add: normalizedToAdd, remove: removeKeys }),
         );
-        return tagKeys.length ? [{ id, fields: [], tagKeys }] : [];
+        return tagKeys.length ? [noteEdit.values(id, { tagKeys })] : [];
       }),
     });
     return [...noteIds];

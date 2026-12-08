@@ -3,6 +3,7 @@ import { planConversionCardChanges } from "@openstudy/card-runtime";
 import { createInitialSchedulingState } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
 import type { BulkChangeNoteTypePlan } from "../bulk-previews";
+import { noteEdit } from "../replica-history";
 import { cards, notes } from "../schema";
 import {
   type CommandExecutionContext,
@@ -137,12 +138,9 @@ export function applyPlannedNoteTypeConversion(
     noteIds,
     cardIds: touchedCardIds,
     tagIds: [],
-    noteEdits: noteIds.map((id) => ({
-      id,
-      fields: [],
-      tagKeys: [],
-      noteTypeChanged: plan.sourceNoteType.id !== plan.targetNoteType.id,
-    })),
+    noteEdits: noteIds.map((id) =>
+      noteEdit.noteType(id, plan.sourceNoteType.id !== plan.targetNoteType.id),
+    ),
   });
   return [...noteIds, ...touchedCardIds];
 }
