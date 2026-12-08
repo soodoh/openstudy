@@ -1,4 +1,4 @@
-import { requiresOfflineBaseRevision } from "./collection-sync";
+import { requiresOfflineBaseRevision } from "./command-catalog";
 import {
   DOMAIN_COMMAND_SCHEMA_VERSION,
   type DomainCommand,
