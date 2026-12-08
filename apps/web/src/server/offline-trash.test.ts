@@ -245,6 +245,39 @@ test.each([
   expect(trashShape(local.snapshot)).not.toEqual(trashShape(seeded));
 });
 
+test("a Deck already in Trash keeps its Trash time when the overlay trashes its parent", async () => {
+  const { db, deckId, childId, snapshot } = await hierarchySetup();
+  data(trashCollectionDeck(db, "learner", { deckId: childId }));
+  const seeded = snapshot();
+  const child = find(seeded.decks, childId);
+  if (!child?.trashedAt) throw new Error("Child Deck not in Trash");
+  const NOW = child.trashedAt + 60_000;
+  const trash = offlineTrash(seeded.cursor, { kind: "trash_deck", id: deckId });
+  const local = projectPendingReplica(seeded, {
+    pending: [
+      {
+        id: trash.operationId,
+        edit: trash,
+        requires: [],
+        releasesDependents: true,
+        authoredAt: NOW,
+      },
+    ],
+    verified: [],
+  });
+  expect(local.skipped.size).toBe(0);
+  const result = applyUserOfflineChange(db, "learner", trash, NOW);
+  if (!result.ok) throw new Error(result.error);
+  const shape = (rows: CollectionSnapshot["decks"]) =>
+    rows.map(({ id, trashedAt, updatedAt }) => ({ id, trashedAt, updatedAt }));
+  expect(shape(local.snapshot.decks)).toEqual(shape(snapshot().decks));
+  expect(find(local.snapshot.decks, childId)).toMatchObject({
+    trashedAt: child.trashedAt,
+    updatedAt: child.updatedAt,
+  });
+  expect(find(local.snapshot.decks, deckId)?.trashedAt).toBe(NOW);
+});
+
 test("a Note moved to Trash offline lists with its Cards and restores like the Instance", async () => {
   const { db, noteId, cardId, snapshot } = await setup();
   const seeded = snapshot();

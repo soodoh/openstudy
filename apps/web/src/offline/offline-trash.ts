@@ -155,9 +155,12 @@ function stage(write: Writer, change: OfflineTrashChange): boolean {
       if (deck.trashedAt !== null) return true;
       const subtree = deckSubtreeIds(rows.decks.values(), deck.id);
       if (subtree.some((id) => rows.decks.get(id)?.isDefault)) return false;
+      // Descendants already in Trash keep their own Trash time (ADR-0005); they still count as
+      // rows this change depends on.
       for (const id of subtree) {
         const row = rows.decks.get(id);
-        if (row) write.deck(row, { trashedAt: write.now });
+        if (row?.trashedAt === null) write.deck(row, { trashedAt: write.now });
+        else if (row) write.deckIds.add(id);
       }
       const inSubtree = new Set(subtree);
       const affectedNotes = new Set<string>();
