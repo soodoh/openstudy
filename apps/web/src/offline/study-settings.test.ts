@@ -9,7 +9,6 @@ import {
   type OfflineDeckChange,
   type OfflineStudySettingsChange,
 } from "@openstudy/domain";
-import { planOfflineDeckChange } from "./deck-hierarchy";
 import { projectPendingReplica } from "./pending-overlay";
 import {
   type OfflineStudySettingsIntent,
@@ -341,36 +340,6 @@ test("settings and Deck hierarchy changes on the same Decks upload in order", ()
       nextId,
     )?.requires,
   ).toEqual(["create-sub"]);
-
-  // A new Deck waits for the local Deck Preset it inherits from its parent.
-  const presetCreated = queue(empty, {
-    kind: "deck_preset_create",
-    name: "Local",
-    config: DEFAULT_DECK_PRESET_CONFIG,
-  });
-  const presetId = (change(presetCreated.entry) as { presetId: string }).presetId;
-  const assigned = queue(presetCreated.ledger, {
-    kind: "deck_settings",
-    deckId: "parent",
-    presetId,
-  });
-  const unrelated = queue(assigned.ledger, {
-    kind: "deck_settings",
-    deckId: "other",
-    overrides: { desiredRetention: 0.95 },
-  });
-  ledger = unrelated.ledger;
-  local = projectPendingReplica(snapshot, ledger).snapshot;
-  expect(
-    planOfflineDeckChange(local, ledger.pending, {
-      kind: "create",
-      name: "Nested",
-      parentDeckId: "parent",
-    }),
-  ).toMatchObject({ status: "planned", requires: [presetCreated.entry.id, assigned.entry.id] });
-  expect(
-    planOfflineDeckChange(local, ledger.pending, { kind: "rename", deckId: "parent", name: "P" }),
-  ).toMatchObject({ status: "planned", requires: [] });
 });
 
 function deckTrash(id: string, kind: "trash_deck" | "restore_deck", deckId: string) {

@@ -1,5 +1,11 @@
-import { canonicalizeTagKey, type OfflineNoteChange, type TrashFootprint } from "@openstudy/domain";
 import {
+  canonicalizeTagKey,
+  type OfflineDeckChange,
+  type OfflineNoteChange,
+  type TrashFootprint,
+} from "@openstudy/domain";
+import {
+  type DeckWrite,
   type NoteWrite,
   type PendingFootprint,
   pendingFootprint,
@@ -232,6 +238,60 @@ export function trashReads({ deckIds, noteIds, cardIds }: TrashFootprint): Depen
         footprint.notes.some(({ noteId }) => notes.has(noteId)) ||
         footprint.cards.some(({ cardId, effect }) => effect !== "undone" && cards.has(cardId)) ||
         footprint.decks.some(({ deckId }) => decks.has(deckId)),
+    },
+  ];
+}
+
+/** Whether two study settings keys overlap: the same key, or one inside the other. */
+export function settingsKeysOverlap(a: string, b: string): boolean {
+  return a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
+}
+
+/** Whether an earlier change wrote any of `keys`. */
+function writesSettings(footprint: PendingFootprint, keys: readonly string[]): boolean {
+  return footprint.settings.writes.some((key) =>
+    keys.some((read) => settingsKeysOverlap(key, read)),
+  );
+}
+
+/** A Trash change's effect on a Deck, of any kind. */
+const TRASH_EFFECTS: ReadonlySet<DeckWrite["effect"]> = new Set([
+  "trashed",
+  "restored",
+  "cards-moved",
+]);
+
+const DECK_CHANGE_EFFECT = {
+  create: "created",
+  rename: "renamed",
+  move: "moved",
+} as const satisfies Record<OfflineDeckChange["kind"], DeckWrite["effect"]>;
+
+/**
+ * A Deck create, rename or move reads only clean local results: its Deck and new parent as a
+ * local Trash change or creation left them, its Deck's own earlier change of the same kind, and,
+ * for a new Deck, the Deck Preset it inherits.
+ */
+export function deckReads(id: string, change: OfflineDeckChange): DependencyRead[] {
+  const parentDeckId = change.kind === "rename" ? null : change.parentDeckId;
+  const presetKeys =
+    change.kind === "create"
+      ? [
+          `preset:${change.presetId}#`,
+          ...(change.parentDeckId === null ? [] : [`deck:${change.parentDeckId}.presetId`]),
+        ]
+      : [];
+  return [
+    {
+      scope: "clean",
+      whenBlocked: WAIT,
+      reads: (footprint) =>
+        footprint.decks.some(
+          ({ deckId, effect }) =>
+            ((deckId === id || deckId === parentDeckId) &&
+              (TRASH_EFFECTS.has(effect) || effect === "created")) ||
+            (deckId === id && effect === DECK_CHANGE_EFFECT[change.kind]),
+        ) || writesSettings(footprint, presetKeys),
     },
   ];
 }

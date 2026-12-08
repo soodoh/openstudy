@@ -23,7 +23,13 @@ import {
   prepareOfflineNoteConversion,
 } from "./note-authoring";
 import { applyOfflineTrashChange } from "./offline-trash";
-import { entriesRead, noteChangeReads, noteEditorRead, trashReads } from "./pending-dependencies";
+import {
+  deckReads,
+  entriesRead,
+  noteChangeReads,
+  noteEditorRead,
+  trashReads,
+} from "./pending-dependencies";
 import { buildDeckChange } from "./pending-kinds/deck-change";
 import { editableNoteField } from "./pending-kinds/note";
 import { buildNoteAuthoring } from "./pending-kinds/note-author";
@@ -158,11 +164,13 @@ export function planTrashChanges(changes: readonly OfflineTrashChange[]): Pendin
 export function planDeckChange(input: OfflineDeckInput): PendingPlanner<void> {
   return {
     plan(view) {
-      const plan = planOfflineDeckChange(local(view), projectableChanges(view.sync, true), input);
+      const plan = planOfflineDeckChange(local(view), input);
       if (plan.status !== "planned") return plan;
+      const deps = view.dependencies(deckReads(plan.id, plan.change));
+      if (deps.status !== "ok") return deps;
       const edit = buildDeckChange(view.snapshot.cursor, plan.id, plan.change);
       if (!edit) return unavailable;
-      return planned([{ edit, requires: [...plan.requires] }], undefined);
+      return planned([{ edit, requires: deps.requires }], undefined);
     },
   };
 }

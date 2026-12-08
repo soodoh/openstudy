@@ -476,6 +476,30 @@ describe("chains of local changes", () => {
     ).toBe("");
   });
 
+  test("a Deck change waits for the creation of its Deck or new parent", () => {
+    const create = [
+      ["create", () => planDeckChange({ kind: "create", name: "Created", parentDeckId: null })],
+      ["unrelated", () => planDeckChange({ kind: "create", name: "Other", parentDeckId: null })],
+    ] as const;
+    expect(
+      after(create, (view) =>
+        planDeckChange({ kind: "move", deckId: "child", parentDeckId: deckNamed(view, "Created") }),
+      ),
+    ).toBe("create");
+    expect(
+      after(create, (view) =>
+        planDeckChange({ kind: "rename", deckId: deckNamed(view, "Created"), name: "Renamed" }),
+      ),
+    ).toBe("create");
+    // Creating under a Deck doesn't read where that Deck is.
+    expect(
+      after(
+        [["move", () => planDeckChange({ kind: "move", deckId: "child", parentDeckId: "other" })]],
+        () => planDeckChange({ kind: "create", name: "Nested", parentDeckId: "child" }),
+      ),
+    ).toBe("");
+  });
+
   test("a Deck change waits for a restore that made its new parent active", () => {
     const restore = [
       ["restore", () => planTrashChanges([{ kind: "restore_deck", id: "trashed" }])],

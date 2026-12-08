@@ -175,10 +175,9 @@ test("a move that a pulled Instance change turned into a cycle is not projected"
 
 test("planning applies the online naming, preset, and hierarchy rules to the local view", () => {
   const local = projectPendingSnapshot(snapshot, nested);
-  const pendingChanges = nested.pending;
 
   expect(
-    planOfflineDeckChange(local, pendingChanges, {
+    planOfflineDeckChange(local, {
       kind: "create",
       name: "  Grammar ",
       parentDeckId: "deck-french",
@@ -191,18 +190,16 @@ test("planning applies the online naming, preset, and hierarchy rules to the loc
       parentDeckId: "deck-french",
       presetId: "french-preset",
     },
-    // Creating under French doesn't read where French is.
-    requires: [],
   });
   expect(
-    planOfflineDeckChange(local, pendingChanges, {
+    planOfflineDeckChange(local, {
       kind: "create",
       name: "Top",
       parentDeckId: null,
     }),
-  ).toMatchObject({ status: "planned", change: { presetId: "default-preset" }, requires: [] });
+  ).toMatchObject({ status: "planned", change: { presetId: "default-preset" } });
   expect(
-    planOfflineDeckChange(local, pendingChanges, {
+    planOfflineDeckChange(local, {
       kind: "create",
       name: "A::B",
       parentDeckId: null,
@@ -210,7 +207,7 @@ test("planning applies the online naming, preset, and hierarchy rules to the loc
   ).toMatchObject({ status: "invalid" });
 
   expect(
-    planOfflineDeckChange(local, pendingChanges, {
+    planOfflineDeckChange(local, {
       kind: "move",
       deckId: "deck-languages",
       parentDeckId: "deck-french",
@@ -220,7 +217,7 @@ test("planning applies the online naming, preset, and hierarchy rules to the loc
     message: "Cannot move a Deck under itself or one of its subdecks.",
   });
   expect(
-    planOfflineDeckChange(local, pendingChanges, {
+    planOfflineDeckChange(local, {
       kind: "move",
       deckId: "deck-verbs",
       parentDeckId: "deck-romance",
@@ -229,10 +226,9 @@ test("planning applies the online naming, preset, and hierarchy rules to the loc
     status: "planned",
     id: "deck-verbs",
     change: { kind: "move", before: null, parentDeckId: "deck-romance" },
-    requires: ["create-romance"],
   });
   expect(
-    planOfflineDeckChange(local, pendingChanges, {
+    planOfflineDeckChange(local, {
       kind: "rename",
       deckId: "deck-romance",
       name: "Romance languages",
@@ -240,7 +236,6 @@ test("planning applies the online naming, preset, and hierarchy rules to the loc
   ).toMatchObject({
     status: "planned",
     change: { kind: "rename", before: "Romance", name: "Romance languages" },
-    requires: ["create-romance"],
   });
 });
 
@@ -305,43 +300,6 @@ test("Apply mine re-checks a conflicting rename or move against the current Inst
       parentDeckId: "deck-verbs",
     }),
   ).toBeNull();
-});
-
-test("Deck hierarchy and Trash changes on the same Decks wait for each other", () => {
-  // Restoring Romance from Trash on this device made it a possible parent again.
-  const restore: OfflinePendingChange = {
-    id: "restore-romance",
-    edit: {
-      version: 6,
-      operationId: "restore-romance",
-      collectionId,
-      baseRevision: 10,
-      syncEpoch: "epoch",
-      command: {
-        type: "trash.offline_change",
-        payload: { change: { kind: "restore_deck", id: "deck-romance" }, dependsOn: [] },
-      },
-    },
-    requires: [],
-    releasesDependents: true,
-    localTrash: { deckIds: ["deck-romance"], noteIds: [], cardIds: [] },
-  };
-  const restored = ledger(...nested.pending, restore);
-  const local = projectPendingSnapshot(snapshot, restored);
-  expect(
-    planOfflineDeckChange(local, restored.pending, {
-      kind: "move",
-      deckId: "deck-verbs",
-      parentDeckId: "deck-romance",
-    }),
-  ).toMatchObject({ status: "planned", requires: ["create-romance", "restore-romance"] });
-  expect(
-    planOfflineDeckChange(local, restored.pending, {
-      kind: "rename",
-      deckId: "deck-default",
-      name: "Inbox",
-    }),
-  ).toMatchObject({ status: "planned", requires: [] });
 });
 
 test("a Note placed in a Deck restored from Trash on this device waits for that restore", () => {

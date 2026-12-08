@@ -10,7 +10,6 @@ import {
   wouldCreateDeckCycle,
 } from "@openstudy/domain";
 import { createOperationId } from "../lib/operation-id";
-import { pendingStudySettings, studySettingsPlacePreset } from "./study-settings";
 import type { OfflinePendingChange } from "./sync-ledger";
 
 export type OfflineDeckInput =
@@ -23,7 +22,6 @@ export type OfflineDeckPlan =
       readonly status: "planned";
       readonly id: string;
       readonly change: OfflineDeckChange;
-      readonly requires: readonly string[];
     }
   | { readonly status: "invalid"; readonly message: string };
 
@@ -43,39 +41,9 @@ function deckChangeOf(entry: OfflinePendingChange): PendingDeckChange | undefine
   return entry.edit.version === OFFLINE_DECK_CHANGE_VERSION ? entry.edit : undefined;
 }
 
-/** Only an earlier device-local result that this change reads is a dependency. */
-function deckChangeDependencies(
-  pending: readonly OfflinePendingChange[],
-  id: string,
-  change: OfflineDeckChange,
-): string[] {
-  const parentDeckId = change.kind === "rename" ? null : change.parentDeckId;
-  return pending.flatMap((entry) => {
-    // A local Trash change can make this Deck or its new parent active, or reparent it.
-    if (entry.edit.version === OFFLINE_TRASH_VERSION)
-      return entry.localTrash?.deckIds.some((deckId) => deckId === id || deckId === parentDeckId)
-        ? [entry.id]
-        : [];
-    // A new Deck takes the Deck Preset this device created or assigned to its parent.
-    const settings = pendingStudySettings(entry);
-    if (settings)
-      return change.kind === "create" &&
-        studySettingsPlacePreset(settings, change.presetId, change.parentDeckId)
-        ? [entry.id]
-        : [];
-    const earlier = deckChangeOf(entry)?.command.payload;
-    if (!earlier) return [];
-    const reads =
-      (earlier.change.kind === "create" && (earlier.id === id || earlier.id === parentDeckId)) ||
-      (earlier.id === id && earlier.change.kind === change.kind);
-    return reads ? [entry.id] : [];
-  });
-}
-
 /** Validate one Deck change against the local view with the same rules as the online commands. */
 export function planOfflineDeckChange(
   local: CollectionSnapshot,
-  pending: readonly OfflinePendingChange[],
   input: OfflineDeckInput,
 ): OfflineDeckPlan {
   const decks = activeDecks(local);
@@ -123,7 +91,7 @@ export function planOfflineDeckChange(
       return exhaustive;
     }
   }
-  return { status: "planned", id, change, requires: deckChangeDependencies(pending, id, change) };
+  return { status: "planned", id, change };
 }
 
 /**

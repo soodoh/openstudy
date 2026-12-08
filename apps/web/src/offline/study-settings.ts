@@ -259,16 +259,6 @@ export function studySettingsDeckIds(change: OfflineStudySettingsChange): readon
   }
 }
 
-/** Whether a change wrote a Deck Preset's existence or a Deck's assigned Deck Preset. */
-export function studySettingsPlacePreset(
-  change: OfflineStudySettingsChange,
-  presetId: string,
-  deckId: string | null,
-): boolean {
-  const keys = [`preset:${presetId}#`, ...(deckId === null ? [] : [`deck:${deckId}.presetId`])];
-  return settingsAccess(change).writes.some((key) => keys.some((read) => overlaps(key, read)));
-}
-
 /**
  * The local base comes from projected changes, so they are the dependencies. A Deck Preset delete
  * also waits for unprojected (for example held) work that still uses the Deck Preset, because the
