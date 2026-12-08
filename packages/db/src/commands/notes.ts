@@ -30,6 +30,7 @@ import { findMissingNoteMediaAssetIds } from "../media-queries";
 import { loadCollectionTagNamesByNoteId } from "../note-tag-queries";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, decks, notes, noteTags, tags } from "../schema";
+import { runTrashChange } from "../trash-rows";
 import { applyOfflineNoteAuthoring } from "./note-authoring";
 import { applyPlannedNoteTypeConversion } from "./note-type-conversion";
 import { registerCommandHandlers } from "./registry";
@@ -703,105 +704,18 @@ const noteCommandHandlers: CommandHandlerMap<
     }
   },
 
-  "note.trash"({ connection, collectionId, now, recordReplicaChanges }, payload) {
-    const { id } = payload;
-    const target = connection.db
-      .select({ id: notes.id })
-      .from(notes)
-      .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
-      .get();
-    if (!target) {
-      throw new CommandExecutionError("ENTITY_NOT_FOUND", `Note "${id}" not found.`);
-    }
-    connection.db
-      .update(notes)
-      .set({ trashedAt: now, updatedAt: now })
-      .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
-      .run();
-
-    // Only stamp currently active Cards with trashReason = "note"; preserve already-orphaned Cards
-    const trashedCards = connection.db
-      .update(cards)
-      .set({ trashedAt: now, trashReason: "note", updatedAt: now })
-      .where(
-        and(eq(cards.collectionId, collectionId), eq(cards.noteId, id), isNull(cards.trashedAt)),
-      )
-      .returning({ id: cards.id })
-      .all();
-    recordReplicaChanges({
-      noteIds: [id],
-      cardIds: trashedCards.map((card) => card.id),
-      tagIds: [],
-    });
+  "note.trash"(ctx, { id }) {
+    runTrashChange(ctx, { kind: "trash_note", id });
     return [id];
   },
 
-  "note.restore"(ctx, payload) {
-    const { connection, collectionId, now } = ctx;
-    const { id, targetDeckId } = payload;
-    const target = connection.db
-      .select({ id: notes.id })
-      .from(notes)
-      .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
-      .get();
-    if (!target) {
-      throw new CommandExecutionError("ENTITY_NOT_FOUND", `Note "${id}" not found.`);
-    }
-
-    const { activeIds: activeDeckIds } = loadActiveDeckSet(ctx);
-    if (targetDeckId !== undefined && !activeDeckIds.has(targetDeckId)) {
-      throw new CommandExecutionError(
-        "ENTITY_NOT_FOUND",
-        `Active target Home Deck "${targetDeckId}" not found in Collection.`,
-      );
-    }
-
-    const noteCards = connection.db
-      .select({
-        id: cards.id,
-        deckId: cards.deckId,
-        trashedAt: cards.trashedAt,
-        trashReason: cards.trashReason,
-      })
-      .from(cards)
-      .where(and(eq(cards.collectionId, collectionId), eq(cards.noteId, id)))
-      .all();
-
-    // Never resurrect Orphaned Cards on note.restore — they only reactivate when their trigger returns
-    const restorableCards = noteCards.filter(
-      (card) => card.trashedAt !== null && card.trashReason !== "orphan",
-    );
-
-    const cardsWithTrashedDeck = restorableCards.filter((card) => !activeDeckIds.has(card.deckId));
-    if (cardsWithTrashedDeck.length > 0 && targetDeckId === undefined) {
-      throw new CommandExecutionError(
-        "INVARIANT_VIOLATION",
-        "Original Home Deck is still in Trash. Provide an active targetDeckId or restore the Deck first.",
-      );
-    }
-
-    connection.db
-      .update(notes)
-      .set({ trashedAt: null, updatedAt: now })
-      .where(and(eq(notes.collectionId, collectionId), eq(notes.id, id)))
-      .run();
-
-    const restoredIds = [id];
-    for (const card of restorableCards) {
-      const nextDeckId = activeDeckIds.has(card.deckId) ? card.deckId : (targetDeckId as string);
-      connection.db
-        .update(cards)
-        .set({ trashedAt: null, trashReason: null, deckId: nextDeckId, updatedAt: now })
-        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, card.id)))
-        .run();
-      restoredIds.push(card.id);
-    }
-    ctx.recordReplicaChanges({
-      noteIds: [id],
-      cardIds: restorableCards.map((card) => card.id),
+  "note.restore"(ctx, { id, targetDeckId }) {
+    const patch = runTrashChange(ctx, {
+      kind: "restore_note",
+      id,
+      targetDeckId: targetDeckId ?? null,
     });
-
-    return restoredIds;
+    return [id, ...patch.cards.map((card) => card.id)];
   },
 
   "note.bulk_update_tags"(ctx, payload) {
