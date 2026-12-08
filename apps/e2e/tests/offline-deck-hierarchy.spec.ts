@@ -55,7 +55,10 @@ async function moveDeck(page: Page, deckPath: string, parentPath: string) {
   );
 }
 
-/** Deck paths in the local view, keyed by Deck ID. */
+/**
+ * Deck paths in the local view, keyed by Deck ID. A one-shot read: the select renders empty until
+ * the local replica loads, so poll it (`expect.poll`) after any navigation or reload.
+ */
 async function localDeckPaths(page: Page) {
   const options = deckManager(page).getByLabel("Deck to move").locator("option");
   return new Map(
@@ -100,7 +103,7 @@ test("nested Decks created and moved offline keep their IDs and locations across
   expect(romanceId).toBeTruthy();
 
   await page.reload();
-  expect(await expectLocalHierarchy()).toEqual(before);
+  await expect.poll(() => localDeckPaths(page)).toEqual(before);
   await page.goto(`${origin}/app/decks/${deckId}`);
   await expect(page.locator(`details[data-note-id="${noteId}"] [data-card-id]`)).toContainText(
     nestedPath,
@@ -158,7 +161,9 @@ test("a parent change on another device is surfaced for resolution instead of pa
 
   // The local view shows the Instance hierarchy while the move waits for resolution.
   await page.goto(`${origin}/app?offline=1`);
-  expect((await localDeckPaths(page)).get(deckId)).toBe(`${theirs}::${moving}`);
+  await expect
+    .poll(async () => (await localDeckPaths(page)).get(deckId))
+    .toBe(`${theirs}::${moving}`);
 
   await page.goto(`${origin}/app/sync`);
   await conflicts.getByRole("button", { name: "Apply mine" }).click();
