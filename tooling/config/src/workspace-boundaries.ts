@@ -679,17 +679,12 @@ async function checkTextDestructiveContrast(
 /**
  * Device behaviour of each Pending Change version is one `PendingKind` entry in
  * `apps/web/src/offline/pending-kinds.ts` (with its module under `pending-kinds/`). Elsewhere in
- * `src/offline`, code calls the ledger operations instead of dispatching over every version.
+ * `src/offline`, code calls the ledger operations instead of dispatching over every version;
+ * dependency inference reads each kind's declared footprint (`pending-dependencies.ts`).
  * Narrowing to one version (`edit.version === OFFLINE_RATING_VERSION`) stays allowed.
  */
 const PENDING_KIND_DISPATCH =
   /\bswitch\s*\([^)]*\.version\s*\)|\bcase\s+OFFLINE_[A-Z_]+_VERSION\b/g;
-
-/** Offline modules that still dispatch over every version, with the reason. */
-const PENDING_KIND_DISPATCH_ALLOWLIST: Readonly<Record<string, string>> = {
-  "src/offline/rating-dependencies.ts": "dependency inference: footprint redesign pending",
-  "src/offline/offline-trash.ts": "dependency inference: footprint redesign pending",
-};
 
 function isPendingKindModule(match: string): boolean {
   return (
@@ -710,7 +705,7 @@ async function checkPendingKindDispatch(
   const glob = new Bun.Glob("src/offline/**/*.{ts,tsx}");
   for await (const match of glob.scan({ cwd: pkgDir })) {
     const path = match.replaceAll("\\", "/");
-    if (isPendingKindModule(path) || Object.hasOwn(PENDING_KIND_DISPATCH_ALLOWLIST, path)) continue;
+    if (isPendingKindModule(path)) continue;
     const fullPath = join(pkgDir, match);
     const lines = (await Bun.file(fullPath).text()).split(/\r?\n/);
     for (const [index, line] of lines.entries()) {
@@ -720,6 +715,40 @@ async function checkPendingKindDispatch(
           packageName,
           file: relative(repoRoot, fullPath),
           reason: `Line ${index + 1}: Dispatches over Pending Change versions ("${found}"); add the behaviour to the version's PendingKind entry in src/offline/pending-kinds.ts and call a ledger operation (pending-overlay, pending-upload, pending-resolution, sync-ledger) instead (CODING_STANDARDS.md)`,
+        });
+      }
+    }
+  }
+}
+
+/**
+ * The replica reaches IndexedDB only through its storage adapter, `src/offline/replica-store.ts`
+ * (`ReplicaDatabase`). Everything else in `src/offline` takes a `ReplicaStore` or `ReplicaAccess`,
+ * so tests can run it on the in-memory adapter (`memory-replica.ts`).
+ */
+const INDEXED_DB_REFERENCE = /\bindexedDB\b|\bIDB[A-Z]\w*/g;
+const REPLICA_STORAGE_ADAPTER = "src/offline/replica-store.ts";
+
+async function checkReplicaStorageSeam(
+  repoRoot: string,
+  pkgDir: string,
+  pkg: PackageJson,
+  violations: BoundaryViolation[],
+): Promise<void> {
+  const packageName = pkg.name ?? relative(repoRoot, pkgDir);
+  const glob = new Bun.Glob("src/offline/**/*.{ts,tsx}");
+  for await (const match of glob.scan({ cwd: pkgDir })) {
+    const path = match.replaceAll("\\", "/");
+    if (path === REPLICA_STORAGE_ADAPTER || /\.test\.tsx?$/.test(path)) continue;
+    const fullPath = join(pkgDir, match);
+    const lines = (await Bun.file(fullPath).text()).split(/\r?\n/);
+    for (const [index, line] of lines.entries()) {
+      if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue;
+      for (const [found] of line.matchAll(INDEXED_DB_REFERENCE)) {
+        violations.push({
+          packageName,
+          file: relative(repoRoot, fullPath),
+          reason: `Line ${index + 1}: Reaches IndexedDB ("${found}") outside the replica storage adapter; go through ReplicaDatabase / ReplicaStore in ${REPLICA_STORAGE_ADAPTER} (CODING_STANDARDS.md)`,
         });
       }
     }
@@ -805,6 +834,7 @@ async function checkWebApp(
 ): Promise<void> {
   const packageName = pkg.name ?? relative(repoRoot, pkgDir);
   await checkPendingKindDispatch(repoRoot, pkgDir, pkg, violations);
+  await checkReplicaStorageSeam(repoRoot, pkgDir, pkg, violations);
   for (const { file, specifier } of await findRouteReachableServerLeaks(pkgDir)) {
     violations.push({
       packageName,

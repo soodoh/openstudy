@@ -25,10 +25,9 @@ import { readOfflineIdentity } from "./identity";
 import { offlineShellPath, requestsOfflineShell, signOutPath } from "./navigation";
 import { OfflineNoteAuthorEditor } from "./note-author-editor";
 import { OfflineNoteChangeEditor, type OfflineNoteSelection } from "./note-change-editor";
+import { noteEditorPendingKeys, type OfflineNoteEditorCheckpoint } from "./pending-plans";
 import {
   displayOfflineSnapshot,
-  noteEditorPendingKeys,
-  type OfflineNoteEditorCheckpoint,
   type OfflineReplicaView,
   removeOfflineCollection,
 } from "./replica";
@@ -48,7 +47,7 @@ import {
   OfflineUrgentBanner,
   SessionExpiryNotice,
 } from "./sync-status";
-import { OfflineTrash, saveOfflineTrashAction } from "./trash";
+import { enqueueOfflineTrashAction, OfflineTrash } from "./trash";
 import { type DeckMediaView, useDeckMedia } from "./use-deck-media";
 import { type DeckMediaActions, useDeckMediaActions } from "./use-deck-media-actions";
 import { useOfflineReplica } from "./use-offline-replica";
@@ -235,7 +234,9 @@ function Notes({
                             aria-label={`Move Card ${doc.templateName} to Trash offline`}
                             onClick={async () => {
                               setTrashError(
-                                await saveOfflineTrashAction(replica, [{ kind: "trash_card", id }]),
+                                await enqueueOfflineTrashAction(replica, [
+                                  { kind: "trash_card", id },
+                                ]),
                               );
                             }}
                           >
@@ -553,7 +554,9 @@ function OfflineRoutes({
               replica.writesAllowed && !replica.sync.needsReseed
                 ? async (deck) =>
                     setDeckTrashError(
-                      await saveOfflineTrashAction(replica, [{ kind: "trash_deck", id: deck.id }]),
+                      await enqueueOfflineTrashAction(replica, [
+                        { kind: "trash_deck", id: deck.id },
+                      ]),
                     )
                 : undefined
             }

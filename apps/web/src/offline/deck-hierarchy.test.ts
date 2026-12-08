@@ -9,13 +9,7 @@ import {
   type PendingDeckChange,
   resolveDeckPath,
 } from "@openstudy/domain";
-import {
-  deckCreationDependencies,
-  deckRuleDependencies,
-  planOfflineDeckChange,
-  resolvedDeckChange,
-} from "./deck-hierarchy";
-import { trashChangeDependencies } from "./offline-trash";
+import { planOfflineDeckChange, resolvedDeckChange } from "./deck-hierarchy";
 import { projectPendingSnapshot } from "./pending-overlay";
 import type { OfflinePendingChange, OfflineSyncLedger } from "./sync-ledger";
 
@@ -176,10 +170,9 @@ test("a move that a pulled Instance change turned into a cycle is not projected"
 
 test("planning applies the online naming, preset, and hierarchy rules to the local view", () => {
   const local = projectPendingSnapshot(snapshot, nested);
-  const pendingChanges = nested.pending;
 
   expect(
-    planOfflineDeckChange(local, pendingChanges, {
+    planOfflineDeckChange(local, {
       kind: "create",
       name: "  Grammar ",
       parentDeckId: "deck-french",
@@ -192,18 +185,16 @@ test("planning applies the online naming, preset, and hierarchy rules to the loc
       parentDeckId: "deck-french",
       presetId: "french-preset",
     },
-    // Creating under French doesn't read where French is.
-    requires: [],
   });
   expect(
-    planOfflineDeckChange(local, pendingChanges, {
+    planOfflineDeckChange(local, {
       kind: "create",
       name: "Top",
       parentDeckId: null,
     }),
-  ).toMatchObject({ status: "planned", change: { presetId: "default-preset" }, requires: [] });
+  ).toMatchObject({ status: "planned", change: { presetId: "default-preset" } });
   expect(
-    planOfflineDeckChange(local, pendingChanges, {
+    planOfflineDeckChange(local, {
       kind: "create",
       name: "A::B",
       parentDeckId: null,
@@ -211,7 +202,7 @@ test("planning applies the online naming, preset, and hierarchy rules to the loc
   ).toMatchObject({ status: "invalid" });
 
   expect(
-    planOfflineDeckChange(local, pendingChanges, {
+    planOfflineDeckChange(local, {
       kind: "move",
       deckId: "deck-languages",
       parentDeckId: "deck-french",
@@ -221,7 +212,7 @@ test("planning applies the online naming, preset, and hierarchy rules to the loc
     message: "Cannot move a Deck under itself or one of its subdecks.",
   });
   expect(
-    planOfflineDeckChange(local, pendingChanges, {
+    planOfflineDeckChange(local, {
       kind: "move",
       deckId: "deck-verbs",
       parentDeckId: "deck-romance",
@@ -230,10 +221,9 @@ test("planning applies the online naming, preset, and hierarchy rules to the loc
     status: "planned",
     id: "deck-verbs",
     change: { kind: "move", before: null, parentDeckId: "deck-romance" },
-    requires: ["create-romance"],
   });
   expect(
-    planOfflineDeckChange(local, pendingChanges, {
+    planOfflineDeckChange(local, {
       kind: "rename",
       deckId: "deck-romance",
       name: "Romance languages",
@@ -241,43 +231,7 @@ test("planning applies the online naming, preset, and hierarchy rules to the loc
   ).toMatchObject({
     status: "planned",
     change: { kind: "rename", before: "Romance", name: "Romance languages" },
-    requires: ["create-romance"],
   });
-});
-
-test("a rating depends on queued Deck changes that place its Home Deck or study target, not on renames", () => {
-  const local = projectPendingSnapshot(snapshot, nested);
-  const visible = new Set(nested.pending.map(({ id }) => id));
-  expect([
-    ...deckRuleDependencies(nested.pending, visible, local.decks, ["deck-french", "deck-french"]),
-  ]).toEqual(["create-languages", "create-romance", "move-french"]);
-  expect([
-    ...deckRuleDependencies(nested.pending, visible, local.decks, ["deck-verbs", "deck-default"]),
-  ]).toEqual([]);
-});
-
-test("a rating doesn't wait for a Deck move the local view couldn't apply", () => {
-  const pulled = {
-    ...snapshot,
-    decks: [deck("deck-default"), deck("deck-french"), deck("deck-verbs", "deck-french")],
-  };
-  const cyclic = ledger(
-    pending("move-french", "deck-french", {
-      kind: "move",
-      before: null,
-      parentDeckId: "deck-verbs",
-    }),
-  );
-  const local = projectPendingSnapshot(pulled, cyclic);
-  expect([
-    ...deckRuleDependencies(cyclic.pending, new Set(["move-french"]), local.decks, ["deck-french"]),
-  ]).toEqual([]);
-});
-
-test("a Note placed in an offline-created Deck waits for that Deck's creation", () => {
-  expect(deckCreationDependencies(nested.pending, ["deck-romance", "deck-french"])).toEqual([
-    "create-romance",
-  ]);
 });
 
 test("Apply mine re-checks a conflicting rename or move against the current Instance value", () => {
@@ -306,79 +260,4 @@ test("Apply mine re-checks a conflicting rename or move against the current Inst
       parentDeckId: "deck-verbs",
     }),
   ).toBeNull();
-});
-
-test("Deck hierarchy and Trash changes on the same Decks wait for each other", () => {
-  // Restoring Romance from Trash on this device made it a possible parent again.
-  const restore: OfflinePendingChange = {
-    id: "restore-romance",
-    edit: {
-      version: 6,
-      operationId: "restore-romance",
-      collectionId,
-      baseRevision: 10,
-      syncEpoch: "epoch",
-      command: {
-        type: "trash.offline_change",
-        payload: { change: { kind: "restore_deck", id: "deck-romance" }, dependsOn: [] },
-      },
-    },
-    requires: [],
-    releasesDependents: true,
-    localTrash: { deckIds: ["deck-romance"], noteIds: [], cardIds: [] },
-  };
-  const restored = ledger(...nested.pending, restore);
-  const local = projectPendingSnapshot(snapshot, restored);
-  expect(
-    planOfflineDeckChange(local, restored.pending, {
-      kind: "move",
-      deckId: "deck-verbs",
-      parentDeckId: "deck-romance",
-    }),
-  ).toMatchObject({ status: "planned", requires: ["create-romance", "restore-romance"] });
-  expect(
-    planOfflineDeckChange(local, restored.pending, {
-      kind: "rename",
-      deckId: "deck-default",
-      name: "Inbox",
-    }),
-  ).toMatchObject({ status: "planned", requires: [] });
-
-  // Trashing Romance reads its creation and the move that placed French inside it.
-  expect(
-    trashChangeDependencies(nested.pending, {
-      deckIds: ["deck-romance", "deck-french"],
-      noteIds: [],
-      cardIds: [],
-    }),
-  ).toEqual(["create-romance", "move-french"]);
-  expect(
-    trashChangeDependencies(nested.pending, {
-      deckIds: ["deck-default"],
-      noteIds: [],
-      cardIds: [],
-    }),
-  ).toEqual([]);
-});
-
-test("a Note placed in a Deck restored from Trash on this device waits for that restore", () => {
-  const restore: OfflinePendingChange = {
-    id: "restore-french",
-    requires: [],
-    releasesDependents: true,
-    localTrash: { deckIds: ["deck-french", "deck-verbs"], noteIds: [], cardIds: [] },
-    edit: {
-      version: 6,
-      operationId: "restore-french",
-      collectionId,
-      baseRevision: 10,
-      syncEpoch: "epoch",
-      command: {
-        type: "trash.offline_change",
-        payload: { change: { kind: "restore_deck", id: "deck-french" }, dependsOn: [] },
-      },
-    },
-  };
-  expect(deckCreationDependencies([restore], ["deck-verbs"])).toEqual(["restore-french"]);
-  expect(deckCreationDependencies([restore], ["deck-default"])).toEqual([]);
 });

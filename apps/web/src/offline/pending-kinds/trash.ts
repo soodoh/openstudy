@@ -1,11 +1,38 @@
-import type {
-  CollectionSnapshot,
+import {
+  type CollectionCursor,
+  type CollectionSnapshot,
+  isSupportedPendingChange,
   OFFLINE_TRASH_VERSION,
-  OfflineTrashChange,
+  type OfflineTrashChange,
+  type PendingTrashChange,
 } from "@openstudy/domain";
 import { applyOfflineTrashChange } from "../offline-trash";
-import { always, conflict, sendDependencies, text, unverifiedChange } from "./shared";
-import type { PendingEdit, PendingKind } from "./types";
+import {
+  always,
+  conflict,
+  footprint,
+  pendingCheckpoint,
+  sendDependencies,
+  text,
+  unverifiedChange,
+} from "./shared";
+import type { DeckWrite, PendingEdit, PendingKind } from "./types";
+
+/** A new Trash change saved against `cursor`; null when it cannot be saved. */
+export function buildTrashChange(
+  cursor: CollectionCursor,
+  change: OfflineTrashChange,
+  operationId?: string,
+): PendingTrashChange | null {
+  const checkpoint = pendingCheckpoint(cursor, operationId);
+  if (!checkpoint) return null;
+  const edit: PendingTrashChange = {
+    version: OFFLINE_TRASH_VERSION,
+    ...checkpoint,
+    command: { type: "trash.offline_change", payload: { change, dependsOn: [] } },
+  };
+  return isSupportedPendingChange(edit) ? edit : null;
+}
 
 const labels = {
   trash_card: "Move Card to Trash",
@@ -41,6 +68,15 @@ function trashTarget(snapshot: CollectionSnapshot, change: OfflineTrashChange) {
   return rows.find(({ id }) => id === change.id);
 }
 
+/** What a Trash change did to the Decks in its footprint. */
+const deckEffect = {
+  trash_card: "cards-moved",
+  trash_deck: "trashed",
+  restore_note: "cards-moved",
+  restore_card: "cards-moved",
+  restore_deck: "restored",
+} as const satisfies Record<OfflineTrashChange["kind"], DeckWrite["effect"]>;
+
 /** V6: move a Card or Deck to Trash, or restore a Note, Card, or Deck. */
 export const trash: PendingKind<PendingEdit<typeof OFFLINE_TRASH_VERSION>> = {
   label: (edit) => labels[edit.command.payload.change.kind],
@@ -51,6 +87,16 @@ export const trash: PendingKind<PendingEdit<typeof OFFLINE_TRASH_VERSION>> = {
     applyOfflineTrashChange(rows, edit.command.payload.change, authoredAt ?? 0)
       ? "applied"
       : "skipped",
+  // The rows it read and wrote when saved (`localTrash`); an entry saved without them wrote
+  // nothing this device can name.
+  footprint({ edit, localTrash }) {
+    const effect = deckEffect[edit.command.payload.change.kind];
+    return footprint({
+      notes: (localTrash?.noteIds ?? []).map((noteId) => ({ noteId, rows: true })),
+      cards: (localTrash?.cardIds ?? []).map((cardId) => ({ cardId, effect: "trash" })),
+      decks: (localTrash?.deckIds ?? []).map((deckId) => ({ deckId, effect })),
+    });
+  },
   unverifiedMessage: unverifiedChange,
   route: "change",
   recheck(snapshot, edit) {

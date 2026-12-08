@@ -9,8 +9,16 @@ import {
   resolveDeckPath,
 } from "@openstudy/domain";
 import { projectDeckChange, resolvedDeckChange } from "../deck-hierarchy";
-import { always, conflict, held, pendingCheckpoint, sendDependencies, text } from "./shared";
-import type { ChangeView, PendingEdit, PendingKind } from "./types";
+import {
+  always,
+  conflict,
+  footprint,
+  held,
+  pendingCheckpoint,
+  sendDependencies,
+  text,
+} from "./shared";
+import type { ChangeView, DeckWrite, PendingEdit, PendingFootprint, PendingKind } from "./types";
 
 const labels = {
   create: "Create Deck",
@@ -83,6 +91,37 @@ function instanceValue(
     : text(`Currently at “${deckPaths.get(id)}”.`);
 }
 
+/** The Deck a change wrote, and the parents it joined or left. */
+function deckFootprint({ id, change }: DeckChangePayload): PendingFootprint {
+  const joinedOrLeft = (deckId: string | null): DeckWrite[] =>
+    deckId === null ? [] : [{ deckId, effect: "children" }];
+  switch (change.kind) {
+    case "create":
+      return footprint({
+        decks: [
+          { deckId: id, effect: "created", parentDeckId: change.parentDeckId },
+          ...joinedOrLeft(change.parentDeckId),
+        ],
+        // A new Deck takes its Deck Preset.
+        settings: { reads: [`preset:${change.presetId}#`], writes: [] },
+      });
+    case "rename":
+      return footprint({ decks: [{ deckId: id, effect: "renamed" }] });
+    case "move":
+      return footprint({
+        decks: [
+          { deckId: id, effect: "moved", parentDeckId: change.parentDeckId },
+          ...joinedOrLeft(change.parentDeckId),
+          ...joinedOrLeft(change.before),
+        ],
+      });
+    default: {
+      const exhaustive: never = change;
+      return exhaustive;
+    }
+  }
+}
+
 /** V7: create, rename, or move a Deck. */
 export const deckChange: PendingKind<PendingEdit<typeof OFFLINE_DECK_CHANGE_VERSION>> = {
   label: (edit) => labels[edit.command.payload.change.kind],
@@ -94,6 +133,7 @@ export const deckChange: PendingKind<PendingEdit<typeof OFFLINE_DECK_CHANGE_VERS
   unverifiedMessage:
     "The Instance cannot verify whether this Deck change ran or can be safely replayed. It remains on this device.",
   route: "change",
+  footprint: ({ edit }) => deckFootprint(edit.command.payload),
   describe: ({ edit }) => ({
     attempt: { shape: "deck", text: (deckPaths) => attempted(edit.command.payload, deckPaths) },
   }),

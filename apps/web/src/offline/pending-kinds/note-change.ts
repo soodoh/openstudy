@@ -1,5 +1,6 @@
 import {
   type CollectionCursor,
+  canonicalizeTagKey,
   isValidOfflineNoteChangePayload,
   OFFLINE_NOTE_CHANGE_VERSION,
   type OfflineNoteChange,
@@ -13,8 +14,15 @@ import {
   projectNoteEntry,
   recheckNote,
 } from "./note";
-import { conflict, pendingCheckpoint, sendDependencies, text, unverifiedChange } from "./shared";
-import type { ChangeView, PendingEdit, PendingKind } from "./types";
+import {
+  conflict,
+  footprint,
+  pendingCheckpoint,
+  sendDependencies,
+  text,
+  unverifiedChange,
+} from "./shared";
+import type { ChangeView, NoteWrite, PendingEdit, PendingKind } from "./types";
 
 /** A new Note change saved against `cursor`; null when it cannot be saved. */
 export function buildNoteChange(
@@ -51,6 +59,28 @@ function attempted(change: OfflineNoteChange): ChangeView {
   }
 }
 
+/** What a change wrote to its Note; a rewrite keeps the Note, kind, field and Tag deltas. */
+function noteWrite(id: string, change: OfflineNoteChange): NoteWrite {
+  switch (change.kind) {
+    case "field":
+      return { noteId: id, fields: [change.fieldName] };
+    case "tags":
+      return {
+        noteId: id,
+        tags: {
+          add: change.add.map(canonicalizeTagKey),
+          remove: change.remove.map(canonicalizeTagKey),
+        },
+      };
+    case "trash":
+      return { noteId: id, trashed: true };
+    default: {
+      const exhaustive: never = change;
+      return exhaustive;
+    }
+  }
+}
+
 /** V2: a Note field, Tag, or move-to-Trash change. */
 export const noteChange: PendingKind<PendingEdit<typeof OFFLINE_NOTE_CHANGE_VERSION>> = {
   label(edit) {
@@ -78,6 +108,10 @@ export const noteChange: PendingKind<PendingEdit<typeof OFFLINE_NOTE_CHANGE_VERS
   },
   unverifiedMessage: unverifiedChange,
   route: "change",
+  footprint({ edit, original }) {
+    const { id, change } = (original ?? edit).command.payload;
+    return footprint({ notes: [noteWrite(id, change)] });
+  },
   describe({ edit, original }) {
     const before = (original ?? edit).command.payload.change;
     const after = edit.command.payload.change;

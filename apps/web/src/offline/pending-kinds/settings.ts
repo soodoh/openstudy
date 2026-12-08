@@ -10,9 +10,11 @@ import {
   instanceStudySettings,
   projectStudySettingsChange,
   rebaseStudySettingsChange,
+  settingsAccess,
+  studySettingsDeckIds,
   studySettingsLabel,
 } from "../study-settings";
-import { always, conflict, pendingCheckpoint, sendDependencies, text } from "./shared";
+import { always, conflict, footprint, pendingCheckpoint, sendDependencies, text } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
 /** A new settings change saved against `cursor`; null when it cannot be saved. */
@@ -44,6 +46,13 @@ export const settings: PendingKind<PendingEdit<typeof OFFLINE_STUDY_SETTINGS_VER
   unverifiedMessage:
     "The Instance cannot verify whether this settings change ran or can be safely replayed. It remains on this device.",
   route: "change",
+  footprint({ edit }) {
+    const { change } = edit.command.payload;
+    return footprint({
+      decks: studySettingsDeckIds(change).map((deckId) => ({ deckId, effect: "settings" })),
+      settings: settingsAccess(change),
+    });
+  },
   describe: ({ edit }) => ({
     attempt: {
       shape: "study-settings",

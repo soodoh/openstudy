@@ -1,8 +1,41 @@
-import type { OFFLINE_NOTE_AUTHOR_VERSION } from "@openstudy/domain";
+import {
+  type CollectionCursor,
+  canonicalizeTagKey,
+  isSupportedPendingChange,
+  isValidOfflineNoteAuthoring,
+  OFFLINE_NOTE_AUTHOR_VERSION,
+  type PendingNoteAuthoring,
+} from "@openstudy/domain";
 import { projectNoteAuthoring } from "../note-authoring";
 import { describeNoteInstance, noteSubject } from "./note";
-import { always, conflict, sendDependencies, unverifiedChange } from "./shared";
+import {
+  always,
+  conflict,
+  footprint,
+  pendingCheckpoint,
+  sendDependencies,
+  unverifiedChange,
+} from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
+
+/**
+ * A new Note authoring change saved against `cursor`, once `payload` validates; null when it
+ * cannot be saved.
+ */
+export function buildNoteAuthoring(
+  cursor: CollectionCursor,
+  payload: unknown,
+  operationId?: string,
+): PendingNoteAuthoring | null {
+  const checkpoint = pendingCheckpoint(cursor, operationId);
+  if (!checkpoint || !isValidOfflineNoteAuthoring(payload)) return null;
+  const edit: PendingNoteAuthoring = {
+    version: OFFLINE_NOTE_AUTHOR_VERSION,
+    ...checkpoint,
+    command: { type: "note.offline_author", payload },
+  };
+  return isSupportedPendingChange(edit) ? edit : null;
+}
 
 type NoteAuthoring = PendingEdit<typeof OFFLINE_NOTE_AUTHOR_VERSION>;
 
@@ -28,6 +61,23 @@ export const noteAuthor: PendingKind<NoteAuthoring> = {
       : "skipped",
   unverifiedMessage: unverifiedChange,
   route: "change",
+  footprint({ edit }) {
+    const { id, tags, intent, cards, transitions } = edit.command.payload;
+    return footprint({
+      notes: [
+        {
+          noteId: id,
+          authored: true,
+          // Creating or editing sets the Tags; changing the Note Type keeps them.
+          ...(intent.kind === "convert" ? {} : { tags: { set: tags.map(canonicalizeTagKey) } }),
+        },
+      ],
+      authoredCards: {
+        created: cards.map((card) => card.id),
+        transitioned: transitions.map((transition) => transition.id),
+      },
+    });
+  },
   describe({ edit }) {
     const { fields, tags, noteTypeName, cards, transitions } = edit.command.payload;
     const orphans = transitions.filter(

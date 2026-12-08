@@ -1,8 +1,9 @@
 import { type CollectionSnapshot, wouldCreateDeckCycle } from "@openstudy/domain";
 import { type FormEvent, useId, useMemo, useState } from "react";
+import { enqueuePendingChanges } from "./browser-pending-queue";
 import type { OfflineDeckInput } from "./deck-hierarchy";
-import { type OfflineReplicaView, saveOfflineDeckChange } from "./replica";
-import { syncOfflineCollection } from "./replica-sync";
+import { planDeckChange } from "./pending-plans";
+import type { OfflineReplicaView } from "./replica";
 
 const topLevel = "";
 
@@ -104,22 +105,23 @@ export function OfflineDeckHierarchyEditor({
     setBusy(true);
     setMessage(null);
     try {
-      const result = await saveOfflineDeckChange(
+      const result = await enqueuePendingChanges(
         { generation: replica.generation, cursor: replica.snapshot.cursor },
-        input,
+        planDeckChange(input),
       );
-      if (result === "stale") {
+      if (result.status === "stale") {
         setMessage({
           kind: "error",
           text: "The offline Collection changed. Review the Decks and try again.",
         });
       } else if (result.status === "invalid") {
         setMessage({ kind: "error", text: result.message });
+      } else if (result.status === "unavailable") {
+        setMessage({ kind: "error", text: "The Deck change was not saved. Try again." });
       } else {
         setMessage({ kind: "saved", text: "Deck change saved on this device." });
         if (input.kind === "create") setCreateName("");
         if (input.kind === "rename") setRenameName("");
-        if (navigator.onLine) void syncOfflineCollection(undefined, { afterCurrent: true });
       }
     } catch {
       setMessage({ kind: "error", text: "The Deck change was not saved. Try again." });

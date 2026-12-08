@@ -25,6 +25,7 @@ import {
   pendingFixtures,
   receiptFor,
 } from "./pending-fixtures";
+import { type PendingFootprint, pendingFootprint, pendingKind } from "./pending-kinds";
 import { projectPendingReplica } from "./pending-overlay";
 import { uploadPayload } from "./pending-upload";
 import {
@@ -50,6 +51,40 @@ const LABELS = {
   [OFFLINE_STUDY_SETTINGS_VERSION]: "Change Study Day settings",
   [OFFLINE_MEDIA_UPLOAD_VERSION]: "Attach diagram.png",
 } satisfies Record<PendingVersion, string>;
+
+const nothing = { notes: [], cards: [], decks: [], settings: { reads: [], writes: [] } };
+const localRating = PENDING_FIXTURES[OFFLINE_RATING_VERSION].localRating;
+if (!localRating) throw new Error("The rating fixture has a local result");
+
+/** What each fixture wrote, as later local changes read it. */
+const FOOTPRINTS = {
+  [OFFLINE_NOTE_EDIT_VERSION]: { ...nothing, notes: [{ noteId: note.id, fields: ["Back"] }] },
+  [OFFLINE_NOTE_CHANGE_VERSION]: { ...nothing, notes: [{ noteId: note.id, fields: ["Back"] }] },
+  [OFFLINE_NOTE_AUTHOR_VERSION]: {
+    ...nothing,
+    notes: [{ noteId: note.id, authored: true, tags: { set: ["authored"] } }],
+    authoredCards: { created: [], transitioned: [] },
+  },
+  [OFFLINE_RATING_VERSION]: {
+    ...nothing,
+    notes: [{ noteId: note.id, reviewed: true }],
+    cards: [{ cardId: card.id, effect: "scheduled" }],
+    rating: { cardId: card.id, local: localRating },
+  },
+  [OFFLINE_REVIEW_UNDO_VERSION]: {
+    ...nothing,
+    notes: [{ noteId: note.id, reviewed: true }],
+    cards: [{ cardId: card.id, effect: "undone" }],
+  },
+  // Saved without the rows it affected, so it names none.
+  [OFFLINE_TRASH_VERSION]: nothing,
+  [OFFLINE_DECK_CHANGE_VERSION]: { ...nothing, decks: [{ deckId: "other", effect: "renamed" }] },
+  [OFFLINE_STUDY_SETTINGS_VERSION]: {
+    ...nothing,
+    settings: { reads: ["collection.dayRolloverHour"], writes: ["collection.dayRolloverHour"] },
+  },
+  [OFFLINE_MEDIA_UPLOAD_VERSION]: { ...nothing, mediaAssetId: "diagram" },
+} satisfies Record<PendingVersion, PendingFootprint>;
 
 /** Versions whose upload carries no `dependsOn` (V1 envelope, Undo, uploads). */
 const SENDS_DEPENDENCIES = {
@@ -210,6 +245,10 @@ describe.each(pendingFixtures)("Pending Change kind %p", (version, entry) => {
     expect(pendingChangeLabel(entry.edit)).toBe(LABELS[version]);
   });
 
+  test("footprint: declared from the saved command and side records", () => {
+    expect(pendingFootprint(entry)).toEqual(FOOTPRINTS[version]);
+  });
+
   test("upload: verified prerequisites change only `dependsOn`", () => {
     const withPrerequisite = { ...entry, requires: [...entry.requires, "earlier"] };
     const operationIds = withPrerequisite.requires.map((id) => `${id}-receipt`);
@@ -320,6 +359,11 @@ describe("legacy saved shapes", () => {
       releasesDependents: true,
     };
     expect(uploadPayload({ pending: [entry], verified: [] }, entry)).toEqual(rating);
+    // Without its device result, it wrote only its Card as far as this device knows.
+    expect(pendingFootprint(entry)).toEqual({
+      ...nothing,
+      cards: [{ cardId: rating.command.payload.cardId, effect: "scheduled" }],
+    });
     // A rating verified without its device result keeps no Today Summary inputs.
     expect(
       recordVerified({ pending: [entry], verified: [] }, receiptFor(rating)).verified[0],
@@ -344,6 +388,9 @@ describe("legacy saved shapes", () => {
     expect(ledger.verified.map(({ label }) => label)).toEqual(["Edit Note field"]);
     expect(pendingChangeLabel(edit)).toBe("Edit Back");
     expect(uploadPayload(ledger, ledger.pending[0] as OfflinePendingChange)).toBe(edit);
+    expect(pendingFootprint(ledger.pending[0] as OfflinePendingChange)).toEqual(
+      FOOTPRINTS[OFFLINE_NOTE_EDIT_VERSION],
+    );
   });
 
   test("an unsupported saved command has a fixed label and no upload", () => {
@@ -351,5 +398,35 @@ describe("legacy saved shapes", () => {
     expect(pendingChangeLabel(edit)).toBe("Unsupported Pending Change");
     const entry: OfflinePendingChange = { id: "x", edit, requires: [], releasesDependents: true };
     expect(uploadPayload({ pending: [entry], verified: [] }, entry)).toBeNull();
+    expect(pendingFootprint(entry)).toEqual(nothing);
+  });
+});
+
+describe("a rewritten Note change", () => {
+  const entry = PENDING_FIXTURES[OFFLINE_NOTE_CHANGE_VERSION];
+  const conflicted = { ...entry, problem: { kind: "conflict", message: "Changed" } } as const;
+  const tags = {
+    ...conflicted,
+    edit: {
+      ...entry.edit,
+      command: {
+        ...entry.edit.command,
+        payload: {
+          ...entry.edit.command.payload,
+          change: { kind: "tags", add: ["X"], remove: [] },
+        },
+      },
+    },
+  } as const;
+
+  test.each([
+    ["field, apply", conflicted, { kind: "apply" }],
+    ["field, merge", conflicted, { kind: "merge", value: "Merged" }],
+    ["tags, apply", tags, { kind: "apply" }],
+  ] as const)("has its original's footprint (%s)", (_name, saved, choice) => {
+    const rewritten = pendingKind(saved.edit).rewrite?.(fixtureSnapshot, saved, choice);
+    if (!rewritten) throw new Error("Expected a rewrite");
+    expect(rewritten.original).toBeDefined();
+    expect(pendingFootprint(rewritten)).toEqual(pendingFootprint(saved));
   });
 });

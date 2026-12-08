@@ -192,7 +192,7 @@ function rating() {
         },
       },
     },
-    { localRating: { ...scheduled, noteId: note.id }, authoredAt: undefined },
+    { localRating: { ...scheduled, noteId: note.id } },
   );
 }
 
@@ -256,7 +256,6 @@ export const PENDING_FIXTURES = {
     {
       requires: ["rate"],
       localUndo: { noteId: note.id, cardIds: [card.id], addedLeechTag: false },
-      authoredAt: undefined,
     },
   ),
   [OFFLINE_TRASH_VERSION]: entry({

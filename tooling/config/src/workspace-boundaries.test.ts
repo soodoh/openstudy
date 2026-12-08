@@ -600,7 +600,6 @@ describe("checkWorkspaceBoundaries", () => {
       "apps/web/src/offline/pending-kinds.ts": `switch (edit.version) {\n  case OFFLINE_RATING_VERSION:\n}\n`,
       "apps/web/src/offline/pending-kinds/note.ts": `switch (edit.version) {}\n`,
       "apps/web/src/offline/pending-fixtures.ts": `switch (fixture.version) {\n  case OFFLINE_TRASH_VERSION:\n}\n`,
-      "apps/web/src/offline/rating-dependencies.ts": `switch (edit.version) {}\n`,
       "apps/web/src/offline/offline-trash.ts": `switch (edit.version) {}\n`,
       "apps/web/src/offline/sync-ledger.test.ts": `switch (entry.edit.version) {}\n`,
       "apps/web/src/offline/review-undo.ts": `// switch (edit.version) in a comment\nif (edit.version === OFFLINE_RATING_VERSION) {}\n`,
@@ -616,6 +615,12 @@ describe("checkWorkspaceBoundaries", () => {
         file: "apps/web/src/offline/nested/replica.ts",
         reason: expect.stringMatching(/^Line 1: .*PendingKind entry/),
       },
+      // Dependency inference reads footprints, so no module is exempt.
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/offline/offline-trash.ts",
+        reason: expect.stringMatching(/^Line 1: Dispatches over Pending Change versions/),
+      },
       {
         packageName: "openstudy",
         file: "apps/web/src/offline/sync-status.tsx",
@@ -625,6 +630,42 @@ describe("checkWorkspaceBoundaries", () => {
         packageName: "openstudy",
         file: "apps/web/src/offline/sync-status.tsx",
         reason: expect.stringMatching(/^Line 3: .*"case OFFLINE_TRASH_VERSION"/),
+      },
+    ]);
+  });
+
+  test("keeps IndexedDB behind the replica storage adapter", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/offline/replica-store.ts": `const request = indexedDB.open("db");\nlet store: IDBObjectStore;\n`,
+      "apps/web/src/offline/replica-access.test.ts": `const db: IDBDatabase | undefined = undefined;\n`,
+      "apps/web/src/offline/memory-replica.ts": `// Mirrors IDBObjectStore semantics.\nconst records = new Map();\n`,
+      "apps/web/src/offline/replica.ts": `const ok = typeof indexedDB !== "undefined";\n`,
+      "apps/web/src/offline/nested/media.ts": `const a = 1;\nfunction f(mode: IDBTransactionMode) {}\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    violations.sort((a, b) => a.file.localeCompare(b.file) || a.reason.localeCompare(b.reason));
+    expect(violations).toEqual([
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/offline/nested/media.ts",
+        reason: expect.stringMatching(/^Line 2: Reaches IndexedDB \("IDBTransactionMode"\)/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/offline/replica.ts",
+        reason: expect.stringMatching(/^Line 1: Reaches IndexedDB \("indexedDB"\)/),
       },
     ]);
   });

@@ -12,7 +12,9 @@ import {
   StudyDaySettingsCard,
 } from "@openstudy/ui";
 import { useMemo, useState } from "react";
-import { type OfflineReplicaView, saveOfflineStudySettings } from "./replica";
+import { enqueuePendingChanges } from "./browser-pending-queue";
+import { planStudySettings } from "./pending-plans";
+import type { OfflineReplicaView } from "./replica";
 import type { OfflineStudySettingsIntent } from "./study-settings";
 
 interface OfflineSettingsProps {
@@ -33,8 +35,13 @@ function ReadOnlyNotice({ replica }: { readonly replica: OfflineReplicaView }) {
   );
 }
 
-function save(replica: OfflineReplicaView, intent: OfflineStudySettingsIntent) {
-  return saveOfflineStudySettings(replica.generation, intent);
+async function save(replica: OfflineReplicaView, intent: OfflineStudySettingsIntent) {
+  const saved = await enqueuePendingChanges(
+    { generation: replica.generation },
+    planStudySettings(intent),
+  );
+  if (saved.status !== "saved") throw new Error("These settings were not saved on this device.");
+  return saved.result;
 }
 
 /** Deck Preset management without bulk rescheduling, which stays online-only. */

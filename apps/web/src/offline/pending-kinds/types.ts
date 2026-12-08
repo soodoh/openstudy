@@ -27,6 +27,76 @@ export type PendingEdit<V extends PendingVersion = PendingVersion> = Extract<
 export type PendingEntry<E extends SupportedPendingChange = SupportedPendingChange> =
   OfflinePendingChange & { readonly edit: E };
 
+/** A rating's local scheduling result, saved with it as `localRating`. */
+export type OfflineLocalRating = NonNullable<OfflinePendingChange["localRating"]>;
+
+/**
+ * What one saved Pending Change wrote on this device, as later changes on this device read it
+ * (`pending-dependencies.ts`). It is derived from the saved command and its side records, so every
+ * saved entry has one; it is not `TrashFootprint`, the rows a Trash change read and wrote, which
+ * is one of its inputs.
+ */
+export interface PendingFootprint {
+  readonly notes: readonly NoteWrite[];
+  readonly cards: readonly CardWrite[];
+  readonly decks: readonly DeckWrite[];
+  /** Study settings keys read and written (`collection.*`, `preset:<id>…`, `deck:<id>.…`). */
+  readonly settings: { readonly reads: readonly string[]; readonly writes: readonly string[] };
+  /** The Media Asset an upload creates. */
+  readonly mediaAssetId?: string;
+  /** A rating's Card and its local scheduling, for Sibling-burial reads. */
+  readonly rating?: { readonly cardId: string; readonly local: OfflineLocalRating };
+  /** The Cards a Note authoring change created or moved. */
+  readonly authoredCards?: {
+    readonly created: readonly string[];
+    readonly transitioned: readonly string[];
+  };
+}
+
+/** Canonical Tag keys a change set (Note authoring) or added and removed. */
+export type TagWrite =
+  | { readonly add: readonly string[]; readonly remove: readonly string[] }
+  | { readonly set: readonly string[] };
+
+export interface NoteWrite {
+  readonly noteId: string;
+  /** Note authoring: its fields, Tags and Cards. */
+  readonly authored?: true;
+  /** A Trash change: the Note row and its Cards' Trash state, written or read to decide them. */
+  readonly rows?: true;
+  readonly fields?: readonly string[];
+  readonly tags?: TagWrite;
+  /** Moved to Trash by a Note change. */
+  readonly trashed?: true;
+  /** A rating or Undo of one of its Cards. */
+  readonly reviewed?: true;
+}
+
+export interface CardWrite {
+  readonly cardId: string;
+  /** A rating's scheduling, an Undo's restored scheduling, or a Trash change's rows. */
+  readonly effect: "scheduled" | "undone" | "trash";
+}
+
+export interface DeckWrite {
+  readonly deckId: string;
+  readonly effect: /** A Deck change on its own Deck. */
+    | "created"
+    | "renamed"
+    | "moved"
+    /** A Deck change on the parent its Deck joined or left. */
+    | "children"
+    /** A Trash change: a Deck subtree moved to Trash or restored. */
+    | "trashed"
+    | "restored"
+    /** A Card or Note Trash change: the Home Decks of the Cards it moved. */
+    | "cards-moved"
+    /** Settings written to the Deck. */
+    | "settings";
+  /** created or moved: the parent it was placed under. */
+  readonly parentDeckId?: string | null;
+}
+
 /** A Sync Hub choice that writes a new operation. */
 export type WriteChoice =
   | { readonly kind: "apply" }
@@ -145,6 +215,11 @@ export interface PendingKind<E extends SupportedPendingChange> {
     choice: WriteChoice,
     operationId?: string,
   ): OfflinePendingChange | null;
+  /**
+   * What this change wrote, for dependency inference. Pure; read from the saved command and side
+   * records only (never the snapshot), and the same for a proposed resolution as for its original.
+   */
+  footprint(entry: PendingEntry<E>): PendingFootprint;
   /** What Sync Hub and sign-out show of this change. */
   describe(entry: PendingEntry<E>): ChangeDescription;
   /** The Instance's current value of what this change touches, for a conflict. */

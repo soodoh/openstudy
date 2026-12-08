@@ -5,8 +5,9 @@ import {
   type OfflineNoteChange,
 } from "@openstudy/domain";
 import { useEffect, useId, useRef, useState } from "react";
-import { type OfflineReplicaCheckpoint, saveOfflineNoteChange } from "./replica";
-import { syncOfflineCollection } from "./replica-sync";
+import { enqueuePendingChanges } from "./browser-pending-queue";
+import { planNoteChange } from "./pending-plans";
+import type { OfflineReplicaCheckpoint } from "./replica";
 import { useOfflineEditorLock } from "./use-offline-editor-lock";
 
 type Selection =
@@ -85,14 +86,18 @@ export function OfflineNoteChangeEditor({
     }
     setSaving(true);
     try {
-      const result = await saveOfflineNoteChange(selection.openedAt, selection.noteId, change);
-      if (result === "stale") {
+      const result = await enqueuePendingChanges(
+        selection.openedAt,
+        planNoteChange(selection.noteId, change),
+      );
+      if (result.status === "stale") {
         onUnsaved(
           "The offline Collection changed while you were editing. Copy your edit before closing this editor.",
         );
-      } else {
+      } else if (result.status === "saved") {
         onClose();
-        if (navigator.onLine) void syncOfflineCollection(undefined, { afterCurrent: true });
+      } else {
+        onUnsaved("The Note and Pending Change were not saved. Try again.");
       }
     } catch {
       onUnsaved("The Note and Pending Change were not saved. Try again.");
