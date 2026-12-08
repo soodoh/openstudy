@@ -13,17 +13,12 @@ describe("the upgrade test's previous release", () => {
     );
   });
 
-  // The 0.1.0 baseline published by #126 (`v0.1.0`). Update this together with the pin after
-  // each stable release.
-  test("is the 0.1.0 baseline image", () => {
-    expect(PREVIOUS_RELEASE).toEqual({
-      repository: "ghcr.io/soodoh/openstudy",
-      tag: "0.1.0",
-      digest: "sha256:88f105c3f5a34eeb86a53550bf6f9804a1a223daba950ac0f61feeb3d86e930a",
-    });
+  test("is the 0.1.0 baseline", () => {
+    expect(PREVIOUS_RELEASE.repository).toBe("ghcr.io/soodoh/openstudy");
+    expect(PREVIOUS_RELEASE.tag).toBe("0.1.0");
   });
 
-  test("is pinned in exactly one file besides this test", () => {
+  test("is pinned in exactly one file", () => {
     const tracked = Bun.spawnSync(
       ["git", "grep", "--untracked", "-l", "-F", PREVIOUS_RELEASE.digest],
       {
@@ -31,13 +26,8 @@ describe("the upgrade test's previous release", () => {
         stdout: "pipe",
       },
     );
-    const thisTest = relative(REPO_ROOT, import.meta.path);
-    expect(
-      tracked.stdout
-        .toString()
-        .trim()
-        .split("\n")
-        .filter((path) => path !== thisTest),
-    ).toEqual([relative(REPO_ROOT, resolve(import.meta.dir, "previous-release.ts"))]);
+    expect(tracked.stdout.toString().trim().split("\n")).toEqual([
+      relative(REPO_ROOT, resolve(import.meta.dir, "previous-release.ts")),
+    ]);
   });
 });

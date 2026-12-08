@@ -1,8 +1,7 @@
 // The previous published release that the adjacent-release upgrade test (`upgrade.smoke.ts`)
 // starts from. This is the only place it is defined. After each stable release, move it to that
 // release's version tag and the digest of its multi-arch image index (`docker buildx imagetools
-// inspect ghcr.io/soodoh/openstudy:<version>`), and update the expected pin in
-// `previous-release.test.ts`.
+// inspect ghcr.io/soodoh/openstudy:<version>`).
 
 export interface PublishedRelease {
   readonly repository: string;
