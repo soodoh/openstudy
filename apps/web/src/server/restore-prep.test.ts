@@ -55,6 +55,36 @@ async function signIn(
     .join("; ");
 }
 
+const ADMIN_EMAIL = "admin@example.com";
+const ADMIN_PASSWORD = "restore-prep-password-001";
+
+/** Boots a live Instance with a local admin; the caller closes it to take a cold backup. */
+async function startWithAdmin(
+  extraEnv: Record<string, string> = {},
+  options?: Parameters<typeof createInstanceRuntime>[0],
+) {
+  const env = createValidLocalEnv(tempDirs.create(), extraEnv);
+  const dataDir = env.OPENSTUDY_DATA_DIR ?? "";
+  const runtime = createInstanceRuntime(options);
+  runtime.bootstrap(env);
+  const created = await runAdminCli(
+    ["create-local-admin", "--email", ADMIN_EMAIL, "--password-stdin"],
+    { OPENSTUDY_DATA_DIR: dataDir },
+    { ...captureIo().io, readStdin: async () => `${ADMIN_PASSWORD}\n` },
+  );
+  expect(created).toBe(0);
+  const cookie = await signIn(runtime, ADMIN_EMAIL, ADMIN_PASSWORD);
+  const session = await runtime.getActiveSession(new Headers({ cookie }));
+  if (!session) throw new Error("Admin could not sign in");
+  return { env, dataDir, runtime, cookie, adminId: session.user.id };
+}
+
+function listDecks(runtime: ReturnType<typeof createInstanceRuntime>, secret: string) {
+  return runtime.handlePublicApiRequest(
+    new Request(`${origin}/api/v1/decks`, { headers: { authorization: `Bearer ${secret}` } }),
+  );
+}
+
 async function restorePrep(dataDir: string) {
   const capture = captureIo();
   const exitCode = await runAdminCli(["restore-prep"], { OPENSTUDY_DATA_DIR: dataDir }, capture.io);
@@ -166,21 +196,8 @@ describe("restore-prep", () => {
   });
 
   test("ends every restored browser session so pre-restore cookies are rejected", async () => {
-    const env = createValidLocalEnv(tempDirs.create());
-    const dataDir = env.OPENSTUDY_DATA_DIR ?? "";
-    const password = "restore-prep-password-001";
-    const preRestore = createInstanceRuntime();
-    preRestore.bootstrap(env);
-    const created = await runAdminCli(
-      ["create-local-admin", "--email", "admin@example.com", "--password-stdin"],
-      { OPENSTUDY_DATA_DIR: dataDir },
-      { ...captureIo().io, readStdin: async () => `${password}\n` },
-    );
-    expect(created).toBe(0);
-    const cookies = [
-      await signIn(preRestore, "admin@example.com", password),
-      await signIn(preRestore, "admin@example.com", password),
-    ];
+    const { env, dataDir, cookie, runtime: preRestore } = await startWithAdmin();
+    const cookies = [cookie, await signIn(preRestore, ADMIN_EMAIL, ADMIN_PASSWORD)];
     preRestore.close();
 
     const prep = await restorePrep(dataDir);
@@ -197,10 +214,142 @@ describe("restore-prep", () => {
         );
         expect(await getSession.json()).toBeNull();
       }
-      const fresh = await signIn(restored, "admin@example.com", password);
+      const fresh = await signIn(restored, ADMIN_EMAIL, ADMIN_PASSWORD);
       expect((await restored.getActiveSession(new Headers({ cookie: fresh })))?.user.email).toBe(
-        "admin@example.com",
+        ADMIN_EMAIL,
       );
+    } finally {
+      restored.close();
+    }
+  });
+
+  test("revokes every restored PAT: it gets 401 on /api/v1 and is listed as revoked", async () => {
+    const { env, dataDir, adminId, runtime: preRestore } = await startWithAdmin();
+    const minted = ["Sync script", "Backup job"].map((label) => {
+      const result = preRestore.createPersonalAccessToken(adminId, {
+        label,
+        scopes: ["decks:read"],
+      });
+      if (!result.ok) throw new Error(result.error);
+      return result;
+    });
+    const [first] = minted;
+    if (!first) throw new Error("No PAT minted");
+    expect((await listDecks(preRestore, first.secret)).status).toBe(200);
+    preRestore.close();
+
+    const prep = await restorePrep(dataDir);
+    expect(prep.exitCode).toBe(0);
+    expect(prep.out.join("\n")).toContain("Revoked 2 personal access tokens");
+
+    const restored = createInstanceRuntime();
+    try {
+      restored.bootstrap(env);
+      for (const { secret } of minted) {
+        expect((await listDecks(restored, secret)).status).toBe(401);
+      }
+      const listed = restored.listPersonalAccessTokens(adminId);
+      if (!listed.ok) throw new Error(listed.error);
+      expect(listed.tokens.map(({ label, status }) => [label, status]).sort()).toEqual([
+        ["Backup job", "revoked"],
+        ["Sync script", "revoked"],
+      ]);
+      // A replacement PAT created after the restore works.
+      const replacement = restored.createPersonalAccessToken(adminId, {
+        label: "Replacement",
+        scopes: ["decks:read"],
+      });
+      if (!replacement.ok) throw new Error(replacement.error);
+      expect((await listDecks(restored, replacement.secret)).status).toBe(200);
+    } finally {
+      restored.close();
+    }
+  });
+  test("revokes outstanding invitations so a pre-restore link no longer accepts sign-up", async () => {
+    const { env, dataDir, adminId, runtime: preRestore } = await startWithAdmin();
+    const invite = async (email: string) => {
+      const created = await preRestore.createInvitation(adminId, { email });
+      if (!created.ok) throw new Error(created.error);
+      return created.token;
+    };
+    const outstanding = [await invite("one@example.com"), await invite("two@example.com")];
+    const redeemed = await invite("redeemed@example.com");
+    const redemption = await preRestore.redeemInvitation({
+      token: redeemed,
+      name: "Redeemed",
+      password: "redeemed-password-001",
+      headers: new Headers({ origin }),
+    });
+    expect(redemption.status).toBe(201);
+    preRestore.close();
+
+    const prep = await restorePrep(dataDir);
+    expect(prep.exitCode).toBe(0);
+    expect(prep.out.join("\n")).toContain("Revoked 2 outstanding invitations");
+
+    const restored = createInstanceRuntime();
+    try {
+      restored.bootstrap(env);
+      for (const token of outstanding) {
+        expect(restored.previewInvitation(token)).toEqual({ valid: false, reason: "revoked" });
+        const signUp = await restored.redeemInvitation({
+          token,
+          name: "Late joiner",
+          password: "late-joiner-password-001",
+          headers: new Headers({ origin }),
+        });
+        expect(signUp.status).toBe(410);
+      }
+      // A redeemed invitation keeps its history instead of being reported as revoked.
+      expect(restored.previewInvitation(redeemed)).toEqual({ valid: false, reason: "used" });
+    } finally {
+      restored.close();
+    }
+  });
+  test("invalidates outstanding password-reset links", async () => {
+    const smtpEnv = {
+      OPENSTUDY_SMTP_HOST: "mail.example.com",
+      OPENSTUDY_SMTP_PORT: "587",
+      OPENSTUDY_SMTP_FROM: "noreply@example.com",
+    };
+    const sent: string[] = [];
+    const sendMail = async ({ text }: { text: string }) => {
+      sent.push(text);
+    };
+    const { env, dataDir, runtime: preRestore } = await startWithAdmin(smtpEnv, { sendMail });
+    // Password reset is only offered to verified mailboxes.
+    withVolume(dataDir, (db) =>
+      db.sqlite.query("UPDATE user SET email_verified = 1 WHERE email = ?").run(ADMIN_EMAIL),
+    );
+    const requested = await preRestore.handleAuthRequest(
+      new Request(`${origin}/api/auth/request-password-reset`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin },
+        body: JSON.stringify({ email: ADMIN_EMAIL, redirectTo: `${origin}/reset-password` }),
+      }),
+    );
+    expect(requested.status).toBe(200);
+    const resetToken = sent[0]?.match(/reset-password\/([A-Za-z0-9_-]+)/)?.[1];
+    if (!resetToken) throw new Error("No reset link was sent");
+    preRestore.close();
+
+    const prep = await restorePrep(dataDir);
+    expect(prep.exitCode).toBe(0);
+    expect(prep.out.join("\n")).toContain("Invalidated 1 password-reset links");
+
+    const restored = createInstanceRuntime({ sendMail });
+    try {
+      restored.bootstrap({ ...env, ...smtpEnv });
+      const reset = await restored.handleAuthRequest(
+        new Request(`${origin}/api/auth/reset-password`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin },
+          body: JSON.stringify({ token: resetToken, newPassword: "hijacked-password-0001" }),
+        }),
+      );
+      expect(reset.status).toBe(400);
+      // The restored password still signs in.
+      await signIn(restored, ADMIN_EMAIL, ADMIN_PASSWORD);
     } finally {
       restored.close();
     }
