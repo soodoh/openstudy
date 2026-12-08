@@ -5,10 +5,13 @@ import {
   COMMAND_CATALOG,
   type CollectionSnapshot,
   type CommandType,
-  DOMAIN_COMMAND_SCHEMA_VERSION,
   type DomainCommand,
 } from "@openstudy/domain";
-import { createIsolationWorlds, type IsolationWorld } from "./collection-isolation/fixture";
+import {
+  commandsAs,
+  createIsolationWorlds,
+  type IsolationWorld,
+} from "./collection-isolation/fixture";
 import {
   authoring,
   deck,
@@ -50,14 +53,9 @@ class ProbeContext {
     return template.id;
   }
 
-  /** Runs a command through the generic Collection endpoint. */
+  /** Runs a command through a Collection context, the path every service takes. */
   command(command: DomainCommand): void {
-    const result = this.world.alice.handle.collection.executeCollectionCommand({
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: crypto.randomUUID(),
-      collectionId: this.ids.collectionId,
-      command,
-    });
+    const result = commandsAs(this.world, this.world.alice)(command);
     expect({ type: command.type, result }).toMatchObject({
       type: command.type,
       result: { ok: true },
@@ -79,7 +77,7 @@ class ProbeContext {
     return operationId;
   }
 
-  /** Rates a Card the way the study screen does (`review.record`); returns the Review ID. */
+  /** Rates a Card the way the study screen does (`review.rate`); returns the Review ID. */
   async rate(cardId: string): Promise<string> {
     const result = await this.world.alice.handle.collection.rateStudyCard({
       deckId: find(this.snapshot().cards, cardId).deckId,
@@ -88,7 +86,7 @@ class ProbeContext {
       durationMs: 1_000,
     });
     if (!result.ok) throw new Error(`rate: ${result.error}`);
-    this.ran.push("review.record");
+    this.ran.push("review.rate");
     return result.data.reviewId;
   }
 
@@ -764,7 +762,36 @@ const PROBES: { readonly [T in CommandType]: readonly Probe<T>[] } = {
       },
     },
   ],
+  // Server-internal: only the rating core builds one; a manual Review stands in for it here.
   "review.record": [
+    {
+      run: (ctx, measure) => {
+        const { cardId } = ctx.newNote();
+        const { scheduling } = find(ctx.snapshot().cards, cardId);
+        return measure(() =>
+          ctx.command({
+            type: "review.record",
+            payload: {
+              id: crypto.randomUUID(),
+              cardId,
+              attemptId: null,
+              reviewedAt: Date.now(),
+              studyDay: scheduling.lastReviewStudyDay ?? "2026-01-01",
+              kind: "manual",
+              rating: null,
+              durationMs: 0,
+              cardStateBefore: scheduling.state,
+              scheduledDaysBefore: null,
+              elapsedDays: null,
+              stateBefore: { scheduling, buriedSiblingIds: [], addedLeechTag: false },
+              nextScheduling: scheduling,
+            },
+          }),
+        );
+      },
+    },
+  ],
+  "review.rate": [
     {
       run: (ctx, measure) => {
         const { cardId } = ctx.newNote();

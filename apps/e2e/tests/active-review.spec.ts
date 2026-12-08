@@ -141,7 +141,7 @@ test.describe("Distraction-free Active Review, Type-in Attempt grading & 30-step
     await noteDialog.getByRole("button", { name: "Done" }).click();
     await expect(noteDialog).toHaveCount(0);
 
-    // Inspect overview & move Card 2 of the reversed note into OtherDeck via domain command seam
+    // Inspect overview & move Card 2 of the reversed note into OtherDeck
     const overviewRes = await context.request.get(`${server.origin}/api/collection/overview`);
     expect(overviewRes.status()).toBe(200);
     const overviewJson = (await overviewRes.json()) as {
@@ -151,7 +151,6 @@ test.describe("Distraction-free Active Review, Type-in Attempt grading & 30-step
         decks: Array<{ id: string; name: string; path: string; counts: { newCount: number } }>;
       };
     };
-    const collectionId = overviewJson.overview.collection.id;
     const studyRootDeck = overviewJson.overview.decks.find((d) => d.name === "StudyRoot");
     const coreDeck = overviewJson.overview.decks.find((d) => d.name === "Core");
     const otherDeck = overviewJson.overview.decks.find((d) => d.name === "OtherDeck");
@@ -159,7 +158,7 @@ test.describe("Distraction-free Active Review, Type-in Attempt grading & 30-step
     expect(coreDeck).toBeDefined();
     expect(otherDeck).toBeDefined();
 
-    // Find Card 2 of reversed note in SQLite so we can move it to OtherDeck via domain command API
+    // Find Card 2 of reversed note in SQLite so we can move it to OtherDeck via the Browser bulk route
     const dbCheck1 = openServerSqliteReadonly(server.dataDir);
     const reversedCards = dbCheck1
       .query<{ id: string; new_position: number; note_id: string }, []>(
@@ -175,42 +174,17 @@ test.describe("Distraction-free Active Review, Type-in Attempt grading & 30-step
     const reversedCard2 = reversedCards[1];
     expect(reversedCard2).toBeDefined();
 
-    const moveSibCmd = await context.request.post(`${server.origin}/api/collection/commands`, {
+    const moveSibCmd = await context.request.post(`${server.origin}/api/collection/browser/bulk`, {
       headers: { origin: server.origin },
       data: {
-        schemaVersion: 1,
+        action: "change_home_deck",
+        mode: "cards",
+        ids: [reversedCard2?.id],
+        targetDeckId: otherDeck?.id,
         operationId: "e2e-move-reversed-sibling",
-        collectionId,
-        command: {
-          type: "card.update_scheduling",
-          payload: {
-            id: reversedCard2?.id,
-            deckId: otherDeck?.id,
-            scheduling: {
-              state: "new",
-              dueAt: null,
-              dueDay: null,
-              newPosition: reversedCard2?.new_position ?? 2,
-              stepIndex: null,
-              stability: null,
-              difficulty: null,
-              reps: 0,
-              lapses: 0,
-              scheduledDays: null,
-              lastReviewAt: null,
-              lastReviewStudyDay: null,
-              suspended: false,
-              buriedUntilDay: null,
-              buryKind: null,
-              filteredDeckId: null,
-              filteredOrder: null,
-              filteredCramDueAt: null,
-            },
-          },
-        },
       },
     });
-    expect(moveSibCmd.status()).toBe(200);
+    expect(moveSibCmd.ok()).toBe(true);
 
     // Reload Decks home: StudyRoot now has 3 New, OtherDeck has 1 New
     await page.reload();
@@ -339,42 +313,21 @@ test.describe("Distraction-free Active Review, Type-in Attempt grading & 30-step
     dbCheck2.close();
     expect(basicCardRow).toBeDefined();
 
-    // Stage Card 3 as a due review card with lapses=7 (default leechThreshold=8) via domain command seam
-    const stageLeechRes = await context.request.post(`${server.origin}/api/collection/commands`, {
-      headers: { origin: server.origin },
-      data: {
-        schemaVersion: 1,
-        operationId: "e2e-stage-leech-card",
-        collectionId,
-        command: {
-          type: "card.update_scheduling",
-          payload: {
-            id: basicCardRow?.id,
-            scheduling: {
-              state: "review",
-              dueAt: null,
-              dueDay: overviewJson.overview.studyDay,
-              newPosition: 3,
-              stepIndex: null,
-              stability: 5,
-              difficulty: 7,
-              reps: 10,
-              lapses: 7,
-              scheduledDays: 5,
-              lastReviewAt: Date.now() - 5 * 86_400_000,
-              lastReviewStudyDay: "2020-01-01",
-              suspended: false,
-              buriedUntilDay: null,
-              buryKind: null,
-              filteredDeckId: null,
-              filteredOrder: null,
-              filteredCramDueAt: null,
-            },
-          },
-        },
-      },
-    });
-    expect(stageLeechRes.status()).toBe(200);
+    // Stage Card 3 as a due review card with lapses=7 (default leechThreshold=8), directly in
+    // SQLite: no app route writes an arbitrary Scheduling State.
+    {
+      using sqlite = new Database(join(server.dataDir, "openstudy.db"), { readwrite: true });
+      sqlite
+        .query(
+          `UPDATE cards SET state = 'review', due_at = NULL, due_day = ?1, step_index = NULL,
+             stability = 5, difficulty = 7, reps = 10, lapses = 7, scheduled_days = 5,
+             last_review_at = ?2, last_review_study_day = '2020-01-01', suspended = 0,
+             buried_until_day = NULL, bury_kind = NULL, filtered_deck_id = NULL,
+             filtered_order = NULL, filtered_cram_due_at = NULL
+           WHERE id = ?3`,
+        )
+        .run(overviewJson.overview.studyDay, Date.now() - 5 * 86_400_000, basicCardRow?.id ?? "");
+    }
 
     await page.goto(`${server.origin}/app/study?deckId=${studyRootDeck?.id}`);
     await expect(page.getByTestId("study-count-due")).toHaveText("1");
@@ -398,41 +351,24 @@ test.describe("Distraction-free Active Review, Type-in Attempt grading & 30-step
     await expect(page.getByText("All caught up")).toBeVisible();
 
     // 10. Verify Learn-Ahead Waiting Screen + "Study learning cards early"
-    const stageWaitingRes = await context.request.post(`${server.origin}/api/collection/commands`, {
-      headers: { origin: server.origin },
-      data: {
-        schemaVersion: 1,
-        operationId: "e2e-stage-waiting-card",
-        collectionId,
-        command: {
-          type: "card.update_scheduling",
-          payload: {
-            id: basicCardRow?.id,
-            scheduling: {
-              state: "learning",
-              dueAt: Date.now() + 45 * 60_000,
-              dueDay: null,
-              newPosition: 3,
-              stepIndex: 1,
-              stability: 5,
-              difficulty: 7,
-              reps: 11,
-              lapses: 7,
-              scheduledDays: 0,
-              lastReviewAt: Date.now(),
-              lastReviewStudyDay: overviewJson.overview.studyDay,
-              suspended: false,
-              buriedUntilDay: null,
-              buryKind: null,
-              filteredDeckId: null,
-              filteredOrder: null,
-              filteredCramDueAt: null,
-            },
-          },
-        },
-      },
-    });
-    expect(stageWaitingRes.status()).toBe(200);
+    {
+      using sqlite = new Database(join(server.dataDir, "openstudy.db"), { readwrite: true });
+      sqlite
+        .query(
+          `UPDATE cards SET state = 'learning', due_at = ?1, due_day = NULL, step_index = 1,
+             stability = 5, difficulty = 7, reps = 11, lapses = 7, scheduled_days = 0,
+             last_review_at = ?2, last_review_study_day = ?3, suspended = 0,
+             buried_until_day = NULL, bury_kind = NULL, filtered_deck_id = NULL,
+             filtered_order = NULL, filtered_cram_due_at = NULL
+           WHERE id = ?4`,
+        )
+        .run(
+          Date.now() + 45 * 60_000,
+          Date.now(),
+          overviewJson.overview.studyDay,
+          basicCardRow?.id ?? "",
+        );
+    }
 
     await page.goto(`${server.origin}/app/study?deckId=${studyRootDeck?.id}`);
     await expect(page.getByTestId("study-waiting-learning")).toBeVisible();

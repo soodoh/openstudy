@@ -1,9 +1,4 @@
-import {
-  executeCollectionCommand as executeDbCollectionCommand,
-  getCollectionByUserId,
-  type OpenStudyDatabase,
-} from "@openstudy/db";
-import type { DomainCommandResult } from "@openstudy/domain";
+import { getCollectionByUserId, type OpenStudyDatabase } from "@openstudy/db";
 import { listInstanceUsers, setInstanceUserDisabled, setInstanceUserRole } from "./admin-users";
 import { prepareCollectionAnkiExport } from "./anki-export-service";
 import {
@@ -18,8 +13,7 @@ import {
   previewUserBrowserFindReplace,
 } from "./browser-bulk-service";
 import { queryUserCollectionBrowser } from "./browser-service";
-import { rejectGenericCollectionCommand } from "./collection-command-access";
-import { type CollectionContext, isUserActive, openCollectionContext } from "./collection-context";
+import { type CollectionContext, openCollectionContext } from "./collection-context";
 import {
   checkCollectionNoteDuplicate,
   createCollectionDeck,
@@ -226,12 +220,6 @@ function collectionMutationAsync<A extends unknown[], T>(
   };
 }
 
-const NOT_READY_COMMAND: DomainCommandResult = {
-  ok: false,
-  code: "INVARIANT_VIOLATION",
-  message: NOT_READY_QUERY.error,
-};
-
 export const COLLECTION_CAPABILITIES: CapabilityTable<CollectionHandle> = {
   prepareAnkiExport: collectionQuery((collection, _ctx, options) =>
     prepareCollectionAnkiExport(collection, options),
@@ -382,21 +370,6 @@ export const COLLECTION_CAPABILITIES: CapabilityTable<CollectionHandle> = {
   createStandardNote: collectionMutationAsync((collection, _ctx, input) =>
     createCollectionNote(collection, input),
   ),
-  executeCollectionCommand: custom(NOT_READY_COMMAND, (ctx, envelope) => {
-    const userId = ctx.actor.userId;
-    if (!isUserActive(ctx.database, userId)) {
-      return {
-        ok: false,
-        code: "FORBIDDEN",
-        message: "Active User required.",
-      };
-    }
-    const rejection = rejectGenericCollectionCommand(envelope?.command?.type);
-    if (rejection) return rejection;
-    return executeDbCollectionCommand(ctx.database, envelope, {
-      actorUserId: userId,
-    });
-  }),
   getStudySession: collectionQueryAsync((collection, ctx, options) =>
     getStudySession(collection, options, mediaSigning(ctx.config, ctx.actor)),
   ),

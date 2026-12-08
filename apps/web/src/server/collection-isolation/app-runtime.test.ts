@@ -327,7 +327,6 @@ const COLLECTION_PROBES: Record<keyof CollectionHandle, readonly CollectionProbe
         tags: [],
       }),
   ],
-  executeCollectionCommand: "covered by app-commands.test.ts",
   getStudySession: [
     (alice, t) => alice.collection.getStudySession({ deckId: t.deckId }),
     (alice, t) => alice.collection.getStudySession({ filteredDeckId: t.filteredDeckId }),
@@ -371,6 +370,13 @@ const COLLECTION_PROBES: Record<keyof CollectionHandle, readonly CollectionProbe
         deckId: alice.ids.deckId,
         cardId: alice.ids.cardId,
         attemptId: t.attemptId,
+        rating: 3,
+        durationMs: 1,
+      }),
+    (alice, t) =>
+      alice.collection.rateStudyCard({
+        filteredDeckId: t.filteredDeckId,
+        cardId: alice.ids.cardId,
         rating: 3,
         durationMs: 1,
       }),

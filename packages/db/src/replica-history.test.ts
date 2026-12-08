@@ -324,6 +324,11 @@ describe("OfflineBase: who else wrote this since the checkpoint", () => {
       beyond: false,
     },
     {
+      commandType: "review.rate",
+      changes: { ...tagEdit(["leech"]), cardIds: ["card-1"] },
+      beyond: false,
+    },
+    {
       commandType: "review.offline_rate",
       changes: { ...tagEdit(["leech"]), cardIds: ["card-1"] },
       beyond: false,

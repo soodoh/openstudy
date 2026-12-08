@@ -227,51 +227,42 @@ test.describe("Private Media Asset storage, signed capability delivery & opaque 
     expect(crossDeleteRes.status()).toBe(404);
 
     // 5. Attach custom font to Learner's Basic Note Type CSS and add an external CSP probe image to the template
-    const updateNtRes = await learnerContext.request.post(
-      `${server.origin}/api/collection/commands`,
+    const updateNtRes = await learnerContext.request.patch(
+      `${server.origin}/api/collection/note-types/${basicNoteType?.id}`,
       {
         headers: { origin: server.origin },
         data: {
-          schemaVersion: 1,
-          operationId: "e2e-media-update-nt",
-          collectionId: learnerOverviewJson.overview.collection.id,
-          command: {
-            type: "note_type.update",
-            payload: {
-              id: basicNoteType?.id,
-              css: [
-                "@font-face {",
-                '  font-family: "OpenStudyE2EFont";',
-                `  src: url("${fontUploadJson.uri}") format("truetype");`,
-                "}",
-                ".card {",
-                '  font-family: "OpenStudyE2EFont", sans-serif;',
-                "}",
+          css: [
+            "@font-face {",
+            '  font-family: "OpenStudyE2EFont";',
+            `  src: url("${fontUploadJson.uri}") format("truetype");`,
+            "}",
+            ".card {",
+            '  font-family: "OpenStudyE2EFont", sans-serif;',
+            "}",
+          ].join("\n"),
+          cardTemplates: [
+            {
+              id: basicTemplate?.id,
+              name: basicTemplate?.name ?? "Card 1",
+              ordinal: basicTemplate?.ordinal ?? 0,
+              frontTemplate: [
+                '<div id="e2e-font-probe">A</div>',
+                "{{Front}}",
+                '<img id="e2e-external-blocked" src="https://external-blocked.invalid/tracker.png" alt="Blocked" />',
+                '<div id="e2e-csp-log"></div>',
+                "<script>",
+                "document.addEventListener('securitypolicyviolation', function (e) {",
+                "  var el = document.getElementById('e2e-csp-log');",
+                "  if (el) el.textContent = (el.textContent ? el.textContent + ',' : '') + e.effectiveDirective;",
+                "});",
+                "</script>",
               ].join("\n"),
-              cardTemplates: [
-                {
-                  id: basicTemplate?.id,
-                  name: basicTemplate?.name ?? "Card 1",
-                  ordinal: basicTemplate?.ordinal ?? 0,
-                  frontTemplate: [
-                    '<div id="e2e-font-probe">A</div>',
-                    "{{Front}}",
-                    '<img id="e2e-external-blocked" src="https://external-blocked.invalid/tracker.png" alt="Blocked" />',
-                    '<div id="e2e-csp-log"></div>',
-                    "<script>",
-                    "document.addEventListener('securitypolicyviolation', function (e) {",
-                    "  var el = document.getElementById('e2e-csp-log');",
-                    "  if (el) el.textContent = (el.textContent ? el.textContent + ',' : '') + e.effectiveDirective;",
-                    "});",
-                    "</script>",
-                  ].join("\n"),
-                  backTemplate:
-                    basicTemplate?.backTemplate ?? "{{FrontSide}}<hr id=answer>{{Back}}",
-                  deckOverrideId: basicTemplate?.deckOverrideId ?? null,
-                },
-              ],
+              backTemplate: basicTemplate?.backTemplate ?? "{{FrontSide}}<hr id=answer>{{Back}}",
+              deckOverrideId: basicTemplate?.deckOverrideId ?? null,
             },
-          },
+          ],
+          operationId: "e2e-media-update-nt",
         },
       },
     );

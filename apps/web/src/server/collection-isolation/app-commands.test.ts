@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { executeCollectionCommand, openDatabase } from "@openstudy/db";
 import {
-  COMMAND_CATALOG,
   type CollectionSnapshot,
   type DeckPresetConfig,
   DOMAIN_COMMAND_SCHEMA_VERSION,
   type DomainCommand,
-  type GenericCommandType,
-  isDeviceAuthoredCommand,
+  type OnlineCommandType,
   type SchedulingState,
 } from "@openstudy/domain";
 import {
   type CollectionIds,
+  commandsAs,
   createIsolationWorlds,
   expectIndistinguishableFromMissing,
   expectIndistinguishableFromOwn,
@@ -43,11 +43,11 @@ interface AliceContext {
 type CommandAttack = (target: CollectionIds, alice: AliceContext) => DomainCommand;
 
 /**
- * Every command the generic endpoint accepts, with each way it can name another User's data. A
- * new generic command type fails typechecking here until its cross-Collection references are
- * listed. Commands with another transport are refused before their payload is read.
+ * Every online command, with each way it can name another User's data. A new online command
+ * type fails typechecking here until its cross-Collection references are listed. Offline
+ * commands are probed through sync in `offline-sync.test.ts`.
  */
-const COMMAND_ATTACKS: Record<GenericCommandType, readonly CommandAttack[]> = {
+const COMMAND_ATTACKS: Record<OnlineCommandType, readonly CommandAttack[]> = {
   // Collection preferences name no item.
   "collection.update_preferences": [],
   // Names only its own new ID; see ID_COLLISIONS.
@@ -290,6 +290,11 @@ const COMMAND_ATTACKS: Record<GenericCommandType, readonly CommandAttack[]> = {
     (t, a) => reviewRecord(a, { attemptId: t.attemptId }),
     (t, a) => reviewRecord(a, { expectedFilteredDeckId: t.filteredDeckId }),
   ],
+  "review.rate": [
+    (t) => reviewRate({ cardId: t.reviewedCardId }),
+    (t, a) => reviewRate({ cardId: a.ids.cardId, attemptId: t.attemptId }),
+    (t, a) => reviewRate({ cardId: a.ids.cardId, filteredDeckId: t.filteredDeckId }),
+  ],
   "review.undo": [(t) => ({ type: "review.undo", payload: { reviewId: t.reviewId } })],
   // Names only its own new ID; see ID_COLLISIONS.
   "media_asset.create": [],
@@ -453,6 +458,16 @@ function reviewRecord(
   };
 }
 
+function reviewRate(
+  payload: Pick<Extract<DomainCommand, { type: "review.rate" }>["payload"], "cardId"> &
+    Partial<Extract<DomainCommand, { type: "review.rate" }>["payload"]>,
+): DomainCommand {
+  return {
+    type: "review.rate",
+    payload: { rating: 3, durationMs: 1_000, attemptId: null, filteredDeckId: null, ...payload },
+  };
+}
+
 function aliceContext(world: IsolationWorld): AliceContext {
   const snapshot = world.alice.handle.collection.getCollectionSnapshot();
   if (!snapshot.ok) throw new Error(snapshot.error);
@@ -479,24 +494,31 @@ function aliceContext(world: IsolationWorld): AliceContext {
   };
 }
 
-describe("generic Collection commands", () => {
+describe("Collection commands", () => {
   test("a command naming another User's Collection is indistinguishable from a missing one", async () => {
     const world = await worlds.start();
-
-    const outcome = await expectIndistinguishableFromMissing(world, (target) =>
-      world.alice.handle.collection.executeCollectionCommand(
-        envelope(target.collectionId, {
-          type: "deck.rename",
-          payload: { id: target.deckId, name: "Renamed" },
-        }),
-      ),
-    );
-
-    expect(outcome).toMatchObject({ ok: false });
+    // `actorUserId` is the executor's own defence, under every Collection context and sync upload.
+    const database = openDatabase({ dataDir: world.harness.dataDir });
+    try {
+      const outcome = await expectIndistinguishableFromMissing(world, (target) =>
+        executeCollectionCommand(
+          database,
+          envelope(target.collectionId, {
+            type: "deck.rename",
+            payload: { id: target.deckId, name: "Renamed" },
+          }),
+          { actorUserId: world.alice.userId },
+        ),
+      );
+      expect(outcome).toMatchObject({ ok: false });
+    } finally {
+      database.close();
+    }
   });
 
   test("every command that names another User's item in your own Collection fails as if it were missing", async () => {
     const world = await worlds.start();
+    const run = commandsAs(world, world.alice);
     const attacks = Object.entries(COMMAND_ATTACKS).flatMap(([type, entry]) =>
       entry.map((attack, index) => ({ label: `${type}#${index}`, attack })),
     );
@@ -505,21 +527,18 @@ describe("generic Collection commands", () => {
       const alice = aliceContext(world);
       const outcome = (await expectIndistinguishableFromMissing(
         world,
-        (target) =>
-          world.alice.handle.collection.executeCollectionCommand(
-            envelope(world.alice.ids.collectionId, attack(target, alice)),
-          ),
+        (target) => run(attack(target, alice)),
         label,
       )) as { ok: boolean; code?: string };
       expect({ label, ok: outcome.ok }).toEqual({ label, ok: false });
-      // A malformed or refused command would fail both ways without reaching the handler.
+      // A malformed command would fail both ways without reaching the handler.
       expect({ label, code: outcome.code }).not.toEqual({ label, code: "INVALID_COMMAND" });
-      expect({ label, code: outcome.code }).not.toEqual({ label, code: "FORBIDDEN" });
     }
   });
 
   test("creating an item with another User's ID fails exactly as reusing your own ID does", async () => {
     const world = await worlds.start();
+    const run = commandsAs(world, world.alice);
     const collisions = Object.entries(ID_COLLISIONS).flatMap(([type, entry]) =>
       (entry ?? []).map((attack, index) => ({ label: `${type}#${index}`, attack })),
     );
@@ -528,10 +547,7 @@ describe("generic Collection commands", () => {
       const alice = aliceContext(world);
       const outcome = (await expectIndistinguishableFromOwn(
         world,
-        (taken) =>
-          world.alice.handle.collection.executeCollectionCommand(
-            envelope(world.alice.ids.collectionId, attack(taken, alice)),
-          ),
+        (taken) => run(attack(taken, alice)),
         label,
       )) as { ok: boolean; code?: string };
       expect({ label, ok: outcome.ok, code: outcome.code }).toEqual({
@@ -539,24 +555,6 @@ describe("generic Collection commands", () => {
         ok: false,
         code: "ENTITY_ALREADY_EXISTS",
       });
-    }
-  });
-
-  test("the generic endpoint refuses every command it does not expose before reading it", async () => {
-    const world = await worlds.start();
-    const refused = Object.entries(COMMAND_CATALOG)
-      .filter(([, classification]) => classification.transport !== "generic")
-      .map(([type]) => type);
-    // Today exactly the offline ledger's commands; `offline-sync.test.ts` runs them through sync.
-    expect(refused.length).toBeGreaterThan(0);
-    expect(refused).toEqual(Object.keys(COMMAND_CATALOG).filter(isDeviceAuthoredCommand));
-    expect(refused.filter((type) => Object.hasOwn(COMMAND_ATTACKS, type))).toEqual([]);
-
-    for (const type of refused) {
-      const result = world.alice.handle.collection.executeCollectionCommand({
-        ...envelope(world.alice.ids.collectionId, { type, payload: {} } as never),
-      });
-      expect({ type, result }).toMatchObject({ type, result: { ok: false, code: "FORBIDDEN" } });
     }
   });
 });

@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { migrateDatabase, openDatabase, user as userTable } from "@openstudy/db";
-import { DOMAIN_COMMAND_SCHEMA_VERSION } from "@openstudy/domain";
 import { hashPassword } from "better-auth/crypto";
 import { runAdminCli } from "./admin-cli";
 import { OIDC_PROVIDER_ID } from "./auth";
@@ -214,41 +213,21 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
       expect(learnerSeed.noteTypeIds).not.toContain(id);
     }
 
-    // 3. Runtime handle exposes narrow Collection & idempotent command boundary with strict User ownership
+    // 3. Each runtime handle acts only in its own User's Collection
     const adminCollection = asUser(runtime, adminId).collection.getUserCollection();
     expect(adminCollection?.id).toBe(adminSeed.collectionId);
 
-    const cmdResult = asUser(runtime, learnerId).collection.executeCollectionCommand({
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+    const learnerDeck = asUser(runtime, learnerId).collection.createDeck({
+      id: "deck-learner-1",
+      name: "Physics",
+      presetId: learnerSeed.defaultPresetId,
       operationId: "op-learner-deck",
-      collectionId: learnerSeed.collectionId,
       baseRevision: 0,
-      command: {
-        type: "deck.create",
-        payload: {
-          id: "deck-learner-1",
-          parentDeckId: null,
-          name: "Physics",
-          presetId: learnerSeed.defaultPresetId,
-        },
-      },
     });
-    expect(cmdResult.ok).toBe(true);
-
-    // Learner cannot execute commands against Admin's Collection
-    const crossUserCmd = asUser(runtime, learnerId).collection.executeCollectionCommand({
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: "op-cross-attack",
-      collectionId: adminSeed.collectionId,
-      command: {
-        type: "collection.update_preferences",
-        payload: { timezone: "Asia/Tokyo" },
-      },
-    });
-    expect(crossUserCmd.ok).toBe(false);
-    if (!crossUserCmd.ok) {
-      expect(crossUserCmd.code).toBe("FORBIDDEN");
-    }
+    expect(learnerDeck.ok).toBe(true);
+    expect(asUser(runtime, learnerId).collection.getUserCollection()?.id).toBe(
+      learnerSeed.collectionId,
+    );
   });
 
   test("seeds isolated Collection on OIDC first sign-in and stays idempotent across subsequent sign-ins", async () => {

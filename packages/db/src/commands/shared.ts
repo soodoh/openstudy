@@ -26,7 +26,7 @@ export interface CommandExecutionContext {
   readonly recordReviewOutcome: (
     outcome: Pick<
       DomainCommandReceipt,
-      "reviewDue" | "reviewAdjustment" | "reviewBurial" | "reviewUndo"
+      "reviewDue" | "reviewAdjustment" | "reviewBurial" | "reviewUndo" | "reviewRating"
     >,
   ) => void;
   /**

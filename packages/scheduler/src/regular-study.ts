@@ -1,6 +1,5 @@
-import type { Card, DomainCommand, StudyDay } from "@openstudy/domain";
-import type { ScheduleFilteredDeckReviewResult } from "./filtered-deck";
-import type { ScheduleContext, ScheduleReviewResult } from "./fsrs";
+import type { Card, StudyDay } from "@openstudy/domain";
+import type { ScheduleContext } from "./fsrs";
 import {
   resolveEffectiveDeckConfig,
   type SchedulerDeckInput,
@@ -43,32 +42,5 @@ export function buildScheduleContextForCard(
     preset: effective.preset,
     examDeadline: effective.examDeadline,
     loadByDay,
-  };
-}
-
-type ReviewRecord = Extract<DomainCommand, { type: "review.record" }>["payload"];
-
-export function scheduledReviewRecord(
-  scheduled: ScheduleReviewResult | ScheduleFilteredDeckReviewResult,
-  ids: Pick<ReviewRecord, "id" | "cardId" | "attemptId" | "expectedFilteredDeckId">,
-): ReviewRecord {
-  return {
-    ...ids,
-    reviewedAt: scheduled.reviewedAt,
-    studyDay: scheduled.studyDay,
-    kind: scheduled.kind,
-    rating: scheduled.rating,
-    durationMs: scheduled.durationMs,
-    cardStateBefore: scheduled.cardStateBefore,
-    scheduledDaysBefore: scheduled.scheduledDaysBefore,
-    elapsedDays: scheduled.elapsedDays,
-    stateBefore: scheduled.stateBefore,
-    nextScheduling: scheduled.nextScheduling,
-    ...(scheduled.buriedSiblingIds.length && scheduled.buriedUntilDay
-      ? {
-          burySiblings: { cardIds: scheduled.buriedSiblingIds, untilDay: scheduled.buriedUntilDay },
-        }
-      : {}),
-    addLeechTagToNote: scheduled.addedLeechTag,
   };
 }

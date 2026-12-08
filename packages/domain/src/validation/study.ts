@@ -43,6 +43,9 @@ const VALID_BULK_CARD_STATE_ACTIONS = new Set<BulkCardStateAction>([
   "unbury",
 ]);
 const MAX_DUE_OFFSET_DAYS = 36_500;
+const REVIEW_RATE_KEYS: ReadonlySet<string> = new Set<
+  keyof Extract<import("../commands").DomainCommand, { type: "review.rate" }>["payload"]
+>(["cardId", "rating", "durationMs", "attemptId", "filteredDeckId"]);
 
 type OfflineRatingPayload = Extract<
   import("../commands").DomainCommand,
@@ -368,6 +371,7 @@ export const studyCommandValidators: CommandValidatorMap<
   | "card.bulk_set_state"
   | "attempt.create"
   | "review.record"
+  | "review.rate"
   | "review.offline_rate"
   | "review.offline_undo"
   | "review.undo"
@@ -552,6 +556,40 @@ export const studyCommandValidators: CommandValidatorMap<
           message: "Must be an array of valid Card IDs.",
         });
       }
+    }
+  },
+
+  "review.rate"(payload, issues) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      issues.push({ path: "command.payload", message: "Invalid rating." });
+      return;
+    }
+    // The Instance schedules the rating; a client cannot name its outcome or answer time.
+    for (const key of Object.keys(payload)) {
+      if (!REVIEW_RATE_KEYS.has(key)) {
+        issues.push({ path: `command.payload.${key}`, message: "Unknown rating field." });
+      }
+    }
+    if (!isValidEntityId(payload.cardId)) {
+      issues.push({ path: "command.payload.cardId", message: "Invalid Card ID." });
+    }
+    if (!VALID_REVIEW_RATINGS.has(payload.rating)) {
+      issues.push({ path: "command.payload.rating", message: "Rating must be 1, 2, 3, or 4." });
+    }
+    if (!isFiniteNumber(payload.durationMs)) {
+      issues.push({ path: "command.payload.durationMs", message: "Must be a finite number." });
+    }
+    if (payload.attemptId !== null && !isValidEntityId(payload.attemptId)) {
+      issues.push({
+        path: "command.payload.attemptId",
+        message: "Must be null or a valid Attempt ID.",
+      });
+    }
+    if (payload.filteredDeckId !== null && !isValidEntityId(payload.filteredDeckId)) {
+      issues.push({
+        path: "command.payload.filteredDeckId",
+        message: "Must be null or a valid Filtered Deck ID.",
+      });
     }
   },
 

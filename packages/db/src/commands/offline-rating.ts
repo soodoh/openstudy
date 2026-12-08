@@ -6,7 +6,6 @@ import {
   matchOfflineCardState,
   offlineCardPrecondition,
   offlineStudyRules,
-  scheduledReviewRecord,
   scheduleReview,
   summarizeDailyUsageByCard,
 } from "@openstudy/scheduler";
@@ -14,9 +13,8 @@ import { and, eq } from "drizzle-orm";
 import { readSyncEpoch } from "../replica-epoch";
 import { requireVerifiedDependencies } from "../replica-history";
 import { commandReceipts } from "../schema";
-import { loadCardStudyDetail, loadCollectionStudySnapshot } from "../study-queries";
+import { loadRatingSubject, rateCard } from "./rating";
 import { CommandExecutionError, type CommandHandlerMap } from "./shared";
-import { studyCommandHandlers } from "./study";
 
 const clockToleranceMs = 5 * 60_000;
 
@@ -59,12 +57,11 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
     const dependencies = requireVerifiedDependencies(ctx, dependsOn);
 
     // Resolve the Study Day, overrides and deadlines at answer time, not upload time.
-    const snapshot = loadCollectionStudySnapshot(connection, collectionId, reviewedAt);
-    const detail = loadCardStudyDetail(connection, collectionId, cardId);
-    if (!snapshot || !detail || detail.card.trashedAt !== null || detail.note.trashedAt !== null) {
+    const subject = loadRatingSubject(ctx, cardId, reviewedAt);
+    if (!subject || subject.card.trashedAt !== null || subject.note.trashedAt !== null) {
       conflict("This Card is no longer available for study.");
     }
-    const { card, note, siblings } = detail;
+    const { snapshot, card, note, siblings } = subject;
     const confirmed = dependencies.map(({ receipt }) => receipt);
     const deviceCard = matchOfflineCardState(
       card,
@@ -113,36 +110,30 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
     });
     if (eligible.nextCardId !== card.id)
       conflict("This Card was not eligible at the saved answer time.");
-    const scheduled = scheduleReview({
-      card,
-      rating,
-      durationMs,
-      context,
-      siblings,
-      noteTags: note.tags,
-    });
-    const buried = scheduled.buriedSiblingIds;
-    if (
-      buried.length !== payload.buriedSiblingIds.length ||
-      buried.some((id, index) => id !== payload.buriedSiblingIds[index]) ||
-      siblings.some(
-        (sibling) =>
-          buried.includes(sibling.id) && (sibling.scheduling.lastReviewAt ?? 0) > reviewedAt,
-      )
-    ) {
-      conflict(
-        "Sibling Cards changed on the Instance; the rating's burial effects cannot be applied.",
-      );
-    }
-    const ids = studyCommandHandlers["review.record"](
+    const { entityIds: ids, scheduled } = rateCard(
       ctx,
-      scheduledReviewRecord(scheduled, {
-        id: payload.id,
-        cardId,
-        attemptId: null,
-        expectedFilteredDeckId: null,
-      }),
+      subject,
+      { reviewId: payload.id, rating, durationMs, attemptId: null, filteredDeckId: null },
+      {
+        // The device's burial effects are checked before the write's own guards (duplicate
+        // Review, suspended, buried), so an offline rating keeps its error precedence.
+        beforeWrite({ buriedSiblingIds: buried }) {
+          if (
+            buried.length !== payload.buriedSiblingIds.length ||
+            buried.some((id, index) => id !== payload.buriedSiblingIds[index]) ||
+            siblings.some(
+              (sibling) =>
+                buried.includes(sibling.id) && (sibling.scheduling.lastReviewAt ?? 0) > reviewedAt,
+            )
+          ) {
+            conflict(
+              "Sibling Cards changed on the Instance; the rating's burial effects cannot be applied.",
+            );
+          }
+        },
+      },
     );
+    const buried = scheduled.buriedSiblingIds;
     const { dueAt, dueDay } = scheduled.nextScheduling;
     const deviceSchedule =
       payload.dayLoad && scheduled.nextScheduling.state === "review"

@@ -5,8 +5,6 @@ import type {
   CollectionPull,
   CollectionReseed,
   CollectionSnapshot,
-  DomainCommandEnvelope,
-  DomainCommandResult,
 } from "@openstudy/domain";
 import { notReadyResponse } from "./not-ready";
 import { publicApiNotReadyResponse } from "./public-api/problem";
@@ -229,7 +227,6 @@ export interface CollectionHandle {
   createStandardNote(
     input: CreateStandardNoteRequest,
   ): Promise<CollectionMutationResult<CreateStandardNoteData>>;
-  executeCollectionCommand(envelope: DomainCommandEnvelope): DomainCommandResult;
   /** Signs any Media Asset capabilities it returns for the admitted browser session. */
   getStudySession(
     options?: GetStudySessionOptions,
