@@ -26,6 +26,7 @@ type RuntimeProbe = (
  */
 const RUNTIME_PROBES: Record<keyof InstanceRuntimeHandle, readonly RuntimeProbe[] | string> = {
   checkReadiness: "Instance health; no Collection data",
+  admit: "binds handles to the session User; see session-user-handle.test.ts",
   isAdmittingTraffic: "Instance readiness; no Collection data",
   getAuthMetadata: "Instance authentication settings; no Collection data",
   isTrustedRequestOrigin: "request origin check; no Collection data",

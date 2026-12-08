@@ -695,6 +695,7 @@ async function readUserScopedRuntimeMethods(
  */
 const NON_USER_SCOPED_RUNTIME_METHODS: Readonly<Record<string, string>> = {
   isAdmittingTraffic: "Instance readiness; no User",
+  admit: "resolves the session User from the request headers",
   getAuthMetadata: "Instance authentication settings; no User",
   isTrustedRequestOrigin: "checks request headers; no User",
   handleAuthRequest: "Better Auth resolves its own session from the request",

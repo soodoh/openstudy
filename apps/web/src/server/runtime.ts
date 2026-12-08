@@ -93,6 +93,7 @@ import {
   type AdminListUsersResult,
   type AdminMutateUserResult,
   type AdminRevokeInvitationResult,
+  type Admission,
   type ApplyPresetToSubdecksRequest,
   type AuthPublicMetadata,
   type CheckNoteDuplicateRequest,
@@ -143,6 +144,7 @@ import {
   type RevealStudyCardRequest,
   type RuntimeUserRole,
   registerGlobalInstanceRuntime,
+  type SessionUserHandle,
   type SignedMediaUrlsData,
   type SignMediaAssetsRequest,
   type StudyCardActionData,
@@ -165,6 +167,7 @@ import {
   type UploadMediaAssetData,
   type UploadMediaAssetRequest,
 } from "./runtime-registry";
+import { bindSessionUser, type ReadyContext, type SessionActor } from "./session-user-handle";
 import type { MailSender } from "./smtp";
 import { getUserCollectionStats } from "./stats-service";
 import {
@@ -219,6 +222,11 @@ export interface BootstrapResult {
 }
 
 export interface InstanceRuntime extends InstanceRuntimeHandle {
+  /**
+   * Handles bound to `actor` without resolving a session: for tests and in-process tooling only.
+   * Bridge modules cannot import this module, so no route or server function can reach it.
+   */
+  actAs(actor: SessionActor): SessionUserHandle;
   bootstrap(env?: Record<string, string | undefined>, options?: BootstrapOptions): BootstrapResult;
   runScheduledCleanupTick(now?: number): CleanupTickSummary | null;
   close(): void;
@@ -255,6 +263,12 @@ export function createInstanceRuntime(
    */
   function admitsTraffic(current: RuntimeState): current is ReadyRuntimeState {
     return current.status === "ready" && !enterRestoreHoldIfSet(current);
+  }
+
+  /** The gate as a capability context: the ready state's services, or null when not admitted. */
+  function enter(): ReadyContext | null {
+    if (!admitsTraffic(state)) return null;
+    return { database: state.database, config: state.config, authService: state.authService };
   }
 
   function releaseState(): void {
@@ -335,6 +349,22 @@ export function createInstanceRuntime(
 
     isAdmittingTraffic(): boolean {
       return admitsTraffic(state);
+    },
+
+    async admit(headers, options): Promise<Admission> {
+      if (!admitsTraffic(state)) return { status: "not_ready" };
+      const ready = state;
+      if (options?.verifyOrigin && !ready.authService.isTrustedRequestOrigin(headers)) {
+        return { status: "cross_origin" };
+      }
+      const session = await ready.authService.getActiveSession(headers);
+      if (!session) return { status: "unauthenticated" };
+      const actor = { userId: session.user.id, sessionId: session.session.id };
+      return { status: "admitted", session, ...bindSessionUser(enter, actor) };
+    },
+
+    actAs(actor: SessionActor): SessionUserHandle {
+      return bindSessionUser(enter, actor);
     },
 
     getAuthMetadata(): AuthPublicMetadata {

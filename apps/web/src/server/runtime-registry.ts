@@ -8,6 +8,7 @@ import type {
   DomainCommandEnvelope,
   DomainCommandResult,
 } from "@openstudy/domain";
+import { NOT_READY_MUTATION, NOT_READY_QUERY, notReadyResponse } from "./not-ready";
 import { publicApiNotReadyResponse } from "./public-api/problem";
 import type { AnkiExportResult } from "./runtime-types/anki-export";
 import type {
@@ -120,7 +121,199 @@ export type * from "./runtime-types/personal-access-tokens";
 export type * from "./runtime-types/stats";
 export type * from "./runtime-types/study";
 
+/**
+ * Every method acts on the bound User's Collection. No method names a User or a Media viewer:
+ * the User comes from the admitted session (see `InstanceRuntimeHandle.admit`).
+ */
+export interface CollectionHandle {
+  prepareAnkiExport(options: AnkiExportOptions): AnkiExportResult;
+  stageAnkiImport(input: AnkiImportInput): Promise<AnkiImportPreflightResult>;
+  confirmAnkiImport(sessionId: string, confirmReplacement: boolean): AnkiImportReportResult;
+  cancelAnkiImport(sessionId: string): CollectionQueryResult<null>;
+  getUserCollection(): Collection | null;
+  getCollectionSnapshot(): CollectionQueryResult<CollectionSnapshot>;
+  reseedCollection(input: unknown): CollectionQueryResult<CollectionReseed>;
+  getCollectionChanges(
+    cursor: CollectionCursor,
+    version: number,
+  ): CollectionQueryResult<CollectionPull>;
+  applyOfflineChange(input: unknown): CollectionMutationResult<null>;
+  getCollectionOverview(now?: number): CollectionQueryResult<CollectionOverviewData>;
+  getCollectionStats(request: CollectionStatsRequest): CollectionQueryResult<CollectionStatsData>;
+  createDeck(input: CreateDeckRequest): CollectionMutationResult<{ readonly deckId: string }>;
+  renameDeck(input: RenameDeckRequest): CollectionMutationResult<{ readonly deckId: string }>;
+  moveDeck(input: MoveDeckRequest): CollectionMutationResult<{ readonly deckId: string }>;
+  updateDeckSettings(
+    input: UpdateDeckSettingsRequest,
+  ): CollectionMutationResult<{ readonly deckId: string }>;
+  applyPresetToSubdecks(
+    input: ApplyPresetToSubdecksRequest,
+  ): CollectionMutationResult<{ readonly updatedDeckIds: readonly string[] }>;
+  unburyDeck(
+    input: UnburyDeckRequest,
+  ): CollectionMutationResult<{ readonly unburiedCardIds: readonly string[] }>;
+  previewFilteredDeck(
+    input: PreviewFilteredDeckRequest,
+  ): CollectionQueryResult<FilteredDeckMatchPreviewData>;
+  createFilteredDeck(
+    input: CreateFilteredDeckRequest,
+  ): CollectionMutationResult<{ readonly filteredDeckId: string; readonly pulledCount: number }>;
+  updateFilteredDeck(
+    input: UpdateFilteredDeckRequest,
+  ): CollectionMutationResult<{ readonly filteredDeckId: string; readonly pulledCount: number }>;
+  rebuildFilteredDeck(
+    input: RebuildFilteredDeckRequest,
+  ): CollectionMutationResult<{ readonly filteredDeckId: string; readonly pulledCount: number }>;
+  emptyFilteredDeck(
+    input: EmptyFilteredDeckRequest,
+  ): CollectionMutationResult<{ readonly filteredDeckId: string; readonly returnedCount: number }>;
+  deleteFilteredDeck(
+    input: DeleteFilteredDeckRequest,
+  ): CollectionMutationResult<{ readonly filteredDeckId: string; readonly returnedCount: number }>;
+  createDeckPreset(
+    input: CreateDeckPresetRequest,
+  ): CollectionMutationResult<{ readonly presetId: string }>;
+  updateDeckPreset(
+    input: UpdateDeckPresetRequest,
+  ): CollectionMutationResult<{ readonly presetId: string }>;
+  deleteDeckPreset(
+    input: DeleteDeckPresetRequest,
+  ): CollectionMutationResult<{ readonly presetId: string }>;
+  previewDeckPresetReschedule(
+    input: PreviewDeckPresetRescheduleRequest,
+  ): CollectionQueryResult<DeckPresetReschedulePreviewData>;
+  rescheduleDeckPresetCards(
+    input: RescheduleDeckPresetCardsRequest,
+  ): CollectionMutationResult<{ readonly affectedCardIds: readonly string[] }>;
+  trashDeck(input: TrashDeckRequest): CollectionMutationResult<{ readonly deckId: string }>;
+  restoreDeck(input: RestoreDeckRequest): CollectionMutationResult<{ readonly deckId: string }>;
+  getNoteDetail(noteId: string): CollectionQueryResult<NoteDetailData>;
+  updateNote(input: UpdateNoteRequest): CollectionMutationResult<{ readonly noteId: string }>;
+  trashNote(input: TrashNoteRequest): CollectionMutationResult<{ readonly noteId: string }>;
+  restoreNote(input: RestoreNoteRequest): CollectionMutationResult<{ readonly noteId: string }>;
+  trashCard(input: TrashCardRequest): CollectionMutationResult<{ readonly cardId: string }>;
+  restoreCard(input: RestoreCardRequest): CollectionMutationResult<{ readonly cardId: string }>;
+  /** Signs any Media Asset capabilities it returns for the admitted browser session. */
+  getNoteTypesOverview(now?: number): CollectionQueryResult<NoteTypesOverviewData>;
+  createNoteType(
+    input: CreateNoteTypeRequest,
+  ): CollectionMutationResult<{ readonly noteTypeId: string }>;
+  updateNoteType(
+    input: UpdateNoteTypeRequest,
+  ): CollectionMutationResult<{ readonly noteTypeId: string }>;
+  deleteNoteType(
+    input: DeleteNoteTypeRequest,
+  ): CollectionMutationResult<{ readonly noteTypeId: string }>;
+  getCollectionTrash(now?: number): CollectionQueryResult<TrashOverviewData>;
+  queryCollectionBrowser(
+    input?: QueryCollectionBrowserRequest,
+  ): CollectionQueryResult<CollectionBrowserData>;
+  executeBrowserBulkAction(
+    input: BrowserBulkActionRequest,
+  ): CollectionMutationResult<BrowserBulkActionData>;
+  previewBrowserChangeNoteType(
+    input: PreviewBrowserChangeNoteTypeRequest,
+  ): CollectionQueryResult<BrowserChangeNoteTypePreviewData>;
+  previewBrowserFindReplace(
+    input: PreviewBrowserFindReplaceRequest,
+  ): CollectionQueryResult<BrowserFindReplacePreviewData>;
+  restoreTrashItems(
+    input: RestoreTrashItemsRequest,
+  ): CollectionMutationResult<{ readonly restoredIds: readonly string[] }>;
+  purgeTrashItems(
+    input: PurgeTrashItemsRequest,
+  ): CollectionMutationResult<{ readonly purgedIds: readonly string[] }>;
+  emptyTrash(
+    input?: EmptyTrashRequest,
+  ): CollectionMutationResult<{ readonly purgedIds: readonly string[] }>;
+  updateCollectionPreferences(
+    input: UpdateCollectionPreferencesRequest,
+  ): CollectionMutationResult<{ readonly collection: Collection }>;
+  checkNoteDuplicate(
+    input: CheckNoteDuplicateRequest,
+  ): CollectionQueryResult<NoteDuplicateCheckResult>;
+  createStandardNote(
+    input: CreateStandardNoteRequest,
+  ): Promise<CollectionMutationResult<CreateStandardNoteData>>;
+  executeCollectionCommand(envelope: DomainCommandEnvelope): DomainCommandResult;
+  /** Signs any Media Asset capabilities it returns for the admitted browser session. */
+  getStudySession(
+    options?: GetStudySessionOptions,
+  ): Promise<CollectionQueryResult<StudySessionData>>;
+  /** Signs any Media Asset capabilities it returns for the admitted browser session. */
+  revealStudyCard(
+    input: RevealStudyCardRequest,
+  ): Promise<CollectionQueryResult<RevealStudyCardData>>;
+  /** Signs any Media Asset capabilities it returns for the admitted browser session. */
+  rateStudyCard(input: RateStudyCardRequest): Promise<CollectionMutationResult<RateStudyCardData>>;
+  /** Signs any Media Asset capabilities it returns for the admitted browser session. */
+  applyStudyCardAction(
+    input: StudyCardActionRequest,
+  ): Promise<CollectionMutationResult<StudyCardActionData>>;
+  /** Signs any Media Asset capabilities it returns for the admitted browser session. */
+  undoStudyAction(
+    input: UndoStudyActionRequest,
+  ): Promise<CollectionMutationResult<UndoStudyActionData>>;
+  getStudyCardInfo(cardId: string, now?: number): CollectionQueryResult<StudyCardInfoData>;
+  /** Signs any Media Asset capabilities it returns for the admitted browser session. */
+  uploadMediaAsset(
+    input: UploadMediaAssetRequest,
+  ): Promise<CollectionMutationResult<UploadMediaAssetData>>;
+  /** Uploads the bytes of a Media Asset attached offline under its saved Pending Change. */
+  uploadOfflineMediaAsset(
+    change: unknown,
+    bytes: UploadMediaAssetRequest["bytes"],
+  ): Promise<CollectionMutationResult<UploadMediaAssetData>>;
+  /** Signs any Media Asset capabilities it returns for the admitted browser session. */
+  signMediaAssets(input: SignMediaAssetsRequest): CollectionQueryResult<SignedMediaUrlsData>;
+  deleteMediaAsset(
+    input: DeleteMediaAssetRequest,
+  ): CollectionMutationResult<{ readonly mediaAssetId: string }>;
+}
+
+/** The bound User's own account: Personal Access Tokens and this browser's offline grant. */
+export interface AccountHandle {
+  createPersonalAccessToken(input: CreatePersonalAccessTokenInput): CreatePersonalAccessTokenResult;
+  listPersonalAccessTokens(): ListPersonalAccessTokensResult;
+  revokePersonalAccessToken(tokenId: string): RevokePersonalAccessTokenResult;
+  /** Refreshes or locks this browser's offline grant, or issues one for the bound User. */
+  getOfflineGrantCookieUpdate(headers: Headers): string | null;
+}
+
+/**
+ * Instance administration acting as the bound User. The services check that the User is an
+ * active admin; a gate's role check only answers early.
+ */
+export interface AdminHandle {
+  createInvitation(input: CreateInvitationInput): Promise<CreateInvitationResult>;
+  listInvitations(): Promise<AdminListInvitationsResult>;
+  revokeInvitation(invitationId: string): Promise<AdminRevokeInvitationResult>;
+  listUsers(): Promise<AdminListUsersResult>;
+  setUserRole(targetUserId: string, role: RuntimeUserRole): Promise<AdminMutateUserResult>;
+  setUserDisabled(targetUserId: string, disabled: boolean): Promise<AdminMutateUserResult>;
+}
+
+/** Capabilities bound to one User. Each call passes the runtime's readiness and restore-hold gate. */
+export interface SessionUserHandle {
+  readonly collection: CollectionHandle;
+  readonly account: AccountHandle;
+  readonly admin: AdminHandle;
+}
+
+/** The outcome of admitting a request: why it was refused, or handles bound to its session User. */
+export type Admission =
+  | { readonly status: "not_ready" }
+  | { readonly status: "cross_origin" }
+  | { readonly status: "unauthenticated" }
+  | ({ readonly status: "admitted"; readonly session: ActiveSessionInfo } & SessionUserHandle);
+
 export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
+  /**
+   * Admits one request: readiness (with restore-hold detection), then the origin check when
+   * `verifyOrigin` is set, then the session from the request's cookies, in that order. Admitted,
+   * it returns handles bound to the session User; no other route-reachable binder exists.
+   */
+  admit(headers: Headers, options?: { readonly verifyOrigin?: boolean }): Promise<Admission>;
   /** False while starting, after a failed start, or once a restore hold reached the Instance. */
   isAdmittingTraffic(): boolean;
   getAuthMetadata(): AuthPublicMetadata;
@@ -403,31 +596,9 @@ type GlobalWithRuntime = typeof globalThis & {
   [GLOBAL_RUNTIME_KEY]?: InstanceRuntimeHandle;
 };
 
-const NOT_READY_QUERY = {
-  ok: false,
-  status: 503,
-  error: "Instance not ready",
-} as const;
-
-const NOT_READY_MUTATION = {
-  ok: false,
-  status: 503,
-  code: "INVARIANT_VIOLATION",
-  error: "Instance not ready",
-} as const;
-
-function notReadyResponse(): Response {
-  return new Response(JSON.stringify({ error: "Instance not ready" }), {
-    status: 503,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-    },
-  });
-}
-
 const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   checkReadiness: () => ({ ready: false }),
+  admit: async () => ({ status: "not_ready" }),
   getAuthMetadata: () => ({ mode: "local", passwordResetEnabled: false }),
   isTrustedRequestOrigin: () => false,
   isAdmittingTraffic: () => false,
