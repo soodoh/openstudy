@@ -278,7 +278,9 @@ export function LinksAndShortcuts() {
     '<div id="shortcut-target" tabindex="0">Shortcut and Link Test</div>',
     '<p><a id="valid-link" href="https://openstudy.example/guide">Guide</a></p>',
     '<p><a id="bad-link" href="javascript:alert(1)">Bad Link</a></p>',
+    '<p><a id="anchor-link" href="#anchor-target">Jump to anchor</a></p>',
     '<div class="openstudy-type-box"><input id="typeans" type="text" data-openstudy-type-input /></div>',
+    '<div id="anchor-target">Anchor target</div>',
   ].join("");
 
   return (
@@ -343,6 +345,45 @@ export function SecurityIsolation() {
     <div className="mx-auto max-w-2xl space-y-4 p-6">
       <div data-testid="host-secret">HOST_ONLY_SECRET</div>
       <CardStage cardKey="malicious-card" frontHtml={maliciousHtml} side="front" />
+    </div>
+  );
+}
+
+export function HostileNavigation() {
+  const galleryOrigin = window.location.origin;
+  const [openedLink, setOpenedLink] = useState("");
+  const exfil = (channel: string) => JSON.stringify(`${galleryOrigin}/exfil-${channel}`);
+  const hostileHtml = [
+    '<div id="nav-probe">running</div>',
+    "<script>",
+    "(function () {",
+    "  var link = document.createElement('a');",
+    `  link.href = ${exfil("scripted-link")};`,
+    "  link.textContent = 'scripted link';",
+    "  document.body.appendChild(link);",
+    "  link.click();",
+    "  document.getElementById('nav-probe').textContent = 'navigating';",
+    "  console.log('openstudy-nav-probe:navigating');",
+    `  setTimeout(function () { window.location.href = ${exfil("self-navigation")}; }, 100);`,
+    "  setTimeout(function () {",
+    "    var refresh = document.createElement('meta');",
+    "    refresh.httpEquiv = 'refresh';",
+    `    refresh.content = '0;url=' + ${exfil("meta-refresh")};`,
+    "    document.head.appendChild(refresh);",
+    "  }, 300);",
+    "})();",
+    "</script>",
+  ].join("\n");
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4 p-6">
+      <span data-testid="opened-link">{openedLink}</span>
+      <CardStage
+        cardKey="hostile-navigation-card"
+        frontHtml={hostileHtml}
+        onExternalLink={(event) => setOpenedLink(event.href)}
+        side="front"
+      />
     </div>
   );
 }

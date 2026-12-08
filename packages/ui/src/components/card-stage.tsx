@@ -214,6 +214,15 @@ function readHostTheme(explicitTheme?: ResolvedTheme): {
   return { resolvedTheme, themeTokens: tokens };
 }
 
+/**
+ * A click inside the Card frame activates every ancestor document, so the host can tell a
+ * User's click from a message a Card script sent on its own. Browsers without the User
+ * Activation API fall back to their popup blocker.
+ */
+function hasTransientUserActivation(): boolean {
+  return navigator.userActivation?.isActive ?? true;
+}
+
 function clampHeight(height: number, minHeight: number, maxHeight?: number): number {
   const withMin = Math.max(minHeight, height);
   return maxHeight !== undefined ? Math.min(maxHeight, withMin) : withMin;
@@ -441,6 +450,9 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         } else if (msg.type === "typeSubmit") {
           callbacks.onTypeSubmit?.(msg.value);
         } else if (msg.type === "openLink") {
+          // A Card script can post on its own port, so the host opens a link only while the
+          // User's click is still active; otherwise any template could open a tracking URL.
+          if (!hasTransientUserActivation()) return;
           const validated = validateExternalHref(msg.href);
           if (validated) {
             if (callbacks.onExternalLink) {

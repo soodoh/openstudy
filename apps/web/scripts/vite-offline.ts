@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { CARD_HOST_CSP } from "@openstudy/card-runtime";
 import { OPENSTUDY_MATHJAX_OUTPUT_FILENAME } from "@openstudy/config/vite-mathjax";
 import { type Plugin, transformWithOxc } from "vite";
 import { OFFLINE_SHELL_QUERY } from "../src/offline/navigation";
@@ -24,7 +25,7 @@ export function openStudyOfflineVitePlugin(): Plugin {
       const styles = [...(entry.viteMetadata?.importedCss ?? [])]
         .map((file) => `<link rel="stylesheet" href="/${file}">`)
         .join("");
-      const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OpenStudy offline</title>${styles}</head><body class="min-h-screen bg-background text-foreground antialiased"><div id="offline-root"></div><script type="module" src="/${entry.fileName}"></script></body></html>`;
+      const shell = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CARD_HOST_CSP}"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OpenStudy offline</title>${styles}</head><body class="min-h-screen bg-background text-foreground antialiased"><div id="offline-root"></div><script type="module" src="/${entry.fileName}"></script></body></html>`;
       const chunks = Object.keys(bundle).filter(
         (file) => file.startsWith("assets/") && !file.endsWith(".map"),
       );
