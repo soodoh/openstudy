@@ -5,7 +5,7 @@ import { createAppApiHarnessTracker } from "./test-harness";
 /**
  * The offline sync routes' status order at the route boundary: 503, 403 (origin, GETs too),
  * 401, 412 (replica User) before the body, then 400. See "Upload status contract" in
- * docs/web-runtime.md.
+ * docs/web-runtime/offline-pending-changes.md.
  */
 const tracker = createAppApiHarnessTracker("openstudy-app-api-sync-test-");
 

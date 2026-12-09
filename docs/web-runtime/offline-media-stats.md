@@ -1,0 +1,40 @@
+# Offline browsing: media, Stats & Today Summary
+
+- **Deck media preparation:** Sync Hub downloads canonical Media Assets for today and the next six Study Days, including eligible descendant Cards.
+  - [`isCardBuried`](../../packages/scheduler/src/effects.ts) treats `buriedUntilDay` as inclusive.
+  - [`resolveCardMediaAssetIds`](../../packages/card-runtime/src/runtime.ts) uses both resolved Card faces and Note Type CSS, so unused Note fields do not consume the budget.
+  - The window includes eligible New Cards and does not predict daily limits or future ratings.
+  - Readiness uses the local Card and Note overlay and is recalculated at Study Day rollover or after a sync.
+  - Signed capability URLs are fetched with `no-store` and are never persisted.
+  - Whole files and their sizes are committed together under the replica's User slot.
+  - [`commitOfflineReseed`](../../apps/web/src/offline/replica.ts) preserves the replica ID across refresh and rotates its generation; writes check the generation and grant to reject late responses.
+  - The 250 MiB default **Downloaded Media Budget** is adjustable within the browser's storage estimate; IndexedDB can still refuse a write.
+  - Reclaim protects copies needed by other prepared Decks.
+  - If a structured replica write hits quota, [`replica-access.ts`](../../apps/web/src/offline/replica-access.ts) discards disposable downloaded copies and retries once against the same generation and grant, without touching Pending Changes or pending uploads.
+  - A refresh or pull discards removed or changed files; a replacement history discards all old files.
+  - Both keep the budget and preparation history.
+  - Preparing media is not required for Note editing.
+- **Offline Card media:** Offline Study reads a Card's downloaded copies from IndexedDB through the same generation and grant gate.
+  - [`CardStage`](../../packages/ui/src/components/card-stage.tsx) sends the `Blob`s with each face over the existing `MessageChannel`; the opaque iframe mints and revokes its own `blob:` URLs, so it never depends on service worker interception and keeps its sandbox and CSP.
+  - Front and Back stay in one iframe.
+  - MathJax still loads lazily for math-bearing faces from the precached bundle.
+  - `[sound:]` playback stays in the host dock, which uses `blob:` URLs created by the host and revokes them when the Card changes.
+  - A media element without a downloaded copy becomes an inline "Media unavailable offline" placeholder before insertion, so nothing tries to load it.
+  - The User can still rate that Card or choose **Skip**.
+  - Skip only hides the Card for the current session; it writes no Review, Pending Change, or Scheduling State.
+  - [`card-stage.spec.ts`](../../packages/ui/tests/card-stage.spec.ts) runs the `@cross-browser` iframe check in Chromium, Firefox, and WebKit.
+- **Offline Stats:** The shell's `/app/stats` computes Card Counts, Future Due, and FSRS distributions for the Collection or an active Deck subtree from the projected replica (canonical snapshot plus Pending Changes) and the device's current Study Day, re-rendering on local writes and at rollover without an Instance request.
+  - [`computeCardStats`](../../packages/scheduler/src/card-stats.ts) mirrors the M6 SQL queries; parity tests in `packages/db/src/stats/*.test.ts` compare both on the same seeded data, and both share the result types and FSRS/Exam Deadline summaries in [`stats-summaries.ts`](../../packages/scheduler/src/stats-summaries.ts).
+  - It also shows Today Summary (below).
+  - Search scope and Review-history views (Calendar Heatmap, Review History, Answer Buttons, True Retention) are labeled online-only, never shown empty.
+- **Offline Today Summary:** Snapshots, pulls, and recovery carry the M6 Today Stats baseline from the same SQLite read as their checkpoint: Collection and direct Home Deck counters for the current Study Day plus per-Card counters and New Card counts for active Cards reviewed today.
+  - They do not carry lifetime Reviews.
+  - The offline Stats page ([`today-summary.ts`](../../apps/web/src/offline/today-summary.ts)) adds the overlay's queued ratings and subtracts verified ratings undone on this device ([`projectTodaySummary`](../../packages/domain/src/today-stats.ts)).
+  - A verified ledger entry keeps its rating's counters for that purpose.
+  - Ratings that the overlay skips are not counted: conflicted, held, locally undone, or already contained in a pulled Card.
+  - A pull replaces the baseline in the same IndexedDB commit that verifies the receipt, so a Review is never counted twice and never disappears on acknowledgement.
+  - Deck totals use the local active subtree and attribute baseline and local Reviews to each Card's local Home Deck, so a Card moved to Trash or to another Deck on this device leaves the Deck total right away.
+  - Collection totals keep detached history.
+  - The current Study Day uses Study Day settings changed on this device.
+  - After rollover, the baseline counts as zero for the new Study Day and Reviews keep their stamped days.
+  - An older download without a baseline shows only this device's Reviews.

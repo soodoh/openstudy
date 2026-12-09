@@ -1,0 +1,41 @@
+# Offline browsing: pulls, recovery, grants & Sign-out Preflight
+
+- **Private incremental pulls:** `GET /api/collection/sync` uses the active User and the snapshot checkpoint.
+  - SQLite records exact changed row IDs in the command receipt transaction (`ctx.recordReplicaChanges`) for every command whose `replica` is `tracked` in [`command-catalog.ts`](../../packages/domain/src/command-catalog.ts); `partial` commands (Trash purges) record only Note/Card-only purges, and `untracked` commands never record (`executeCollectionCommand` throws if one tries).
+  - [`command-replica-tracking.test.ts`](../../apps/web/src/server/command-replica-tracking.test.ts) checks every command type against an incremental pull.
+  - A pull returns the recorded Notes, Cards, Tags, Decks, Deck Presets, and Media Assets, plus the Collection row.
+  - A command that records nothing leaves a gap, so the next pull reseeds and offline history checks ([`replica-history.ts`](../../packages/db/src/replica-history.ts), which also owns the stored change format) fail.
+  - Shells declare the pull `version` they can apply; an older shell reseeds when the range changed a row kind it would skip.
+  - Missing or unsupported revisions and overly large ranges return `reseed-required`.
+  - A checkpoint combines the Collection ID, revision, durable Instance history, replica-history format version, and per-Collection Replace generation.
+  - Restarts preserve that identity; successful Replace rotates only the affected Collection's generation.
+  - Bump the replica-history format in `packages/db/src/replica-epoch.ts` for incompatible migrations.
+  - A cold restore starts a new Instance history ([Restore preparation](restore-preparation.md)).
+  - Read-only replicas can pull and recover, but cannot upload.
+- **Recovery:** Sync Hub can refresh a stale replica without clearing local storage.
+  - The authenticated snapshot read pins data and receipt checks in one SQLite transaction.
+  - Matching receipts in the same Instance history (including receipts retained across Replace) can be verified; the absence of a receipt across a history gap is not evidence that a command never ran.
+  - After a cold restore, a receipt that survived in the restored data still verifies its change (operation IDs are never reused), so it is not applied twice.
+  - Only changes the Instance checks against current values in the write transaction (ratings, Review Undo, Deck changes, study settings changes, and Media Asset uploads) are replayable, and only when their checkpoint does not exceed the current revision (uploads read no checkpoint); each Pending Change command's `replay` requirement in [`command-catalog.ts`](../../packages/domain/src/command-catalog.ts) decides this: the browser moves them into the restored history with an unchanged payload (`restoredInstanceHistory` in [`replica-epoch.ts`](../../packages/db/src/replica-epoch.ts)).
+  - Every other change is held in Sync Hub with an explanation that the Instance was restored; a change waiting on another Pending Change during that recovery is held too.
+  - Work the browser had already verified after the backup is lost, not replayed.
+  - The browser atomically publishes the snapshot and revalidated ledger, keeps held changes and their dependents visible, and retries an interrupted refresh without losing the prior replica.
+  - Changes not submitted for receipt checking (for example, waiting on a dependency or saved in another tab during recovery) stay queued in the same epoch for normal upload validation.
+  - Follow the [request and submitted operation IDs](../../apps/web/src/offline/replica-sync.ts) to the [Instance’s snapshot and receipt checks](../../packages/db/src/collection-reseed.ts), then the browser’s [atomic IndexedDB publish](../../apps/web/src/offline/replica.ts) and [ledger revalidation](../../apps/web/src/offline/sync-ledger.ts).
+
+- IndexedDB publishes the snapshot only after the static shell is ready.
+  - The local replica is bound to the canonical Instance origin and an offline browser grant for the User, not to an expiring online session.
+  - The replica and upload ledger are stored per User.
+  - Only the browser’s current grant can open its replica; a new grant can recover sealed Pending Changes only after the Instance confirms an active session for the same User.
+  - Confirmed disablement or a successful password reset for the grant owner locks the grant.
+  - Revocation markers are grant-specific, so a late response cannot undo another grant’s lock.
+  - An expired session or failed connection pauses upload but does not revoke offline access.
+  - When an active session returns, sync queues a fresh pass behind any earlier pass still in flight and backs off between failed retries.
+- **Sign-out Preflight:** All app sign-out entry points check the device’s ledger.
+  - Unverified work requires completed sync or explicit discard.
+  - Discard confirmation applies only to the operations shown when its checkbox was checked.
+  - If another tab adds or replaces an operation, or a failed sync refreshes the list, re-review the queue before discarding.
+  - Sign-out and opt-out clear the current User’s private replica; sign-out also clears the remembered Study target.
+  - The service worker has no private cache to clear.
+  - Deliberate offline sign-out also writes a grant-specific marker so the remaining HttpOnly session cannot resume in that browser when it reconnects.
+  - This is app-level isolation, not encryption against access to the browser profile.
