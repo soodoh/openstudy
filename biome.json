@@ -33,12 +33,6 @@
   },
   "overrides": [
     {
-      "includes": [".changeset/*.md"],
-      "formatter": {
-        "enabled": false
-      }
-    },
-    {
       "includes": [
         "apps/web/src/server/config.ts",
         "apps/web/src/server/runtime.ts",
