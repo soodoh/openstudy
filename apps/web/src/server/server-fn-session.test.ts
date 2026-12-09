@@ -3,9 +3,12 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 const responseStatuses: number[] = [];
 const requestHeaders = new Headers({ cookie: "session=abc" });
 
-// The TanStack request context only exists inside a request, so stand in for its two functions.
+// The TanStack request context only exists inside a request, so stand in for it. Bun shares module
+// mocks across files, so also stub the header functions `auth-fns.ts` imports.
 mock.module("@tanstack/react-start/server", () => ({
   getRequestHeaders: () => requestHeaders,
+  appendResponseHeader: () => {},
+  setResponseHeader: () => {},
   setResponseStatus: (status: number) => {
     responseStatuses.push(status);
   },
