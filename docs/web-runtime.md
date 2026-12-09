@@ -17,11 +17,11 @@ Invariants for `apps/web` that are not obvious from config files alone. Read the
 
 ## Offline browsing
 
-- [Offline shell, opt-in, install & worker E2E](web-runtime/offline-shell.md): changing the offline shell, client entry, service worker, manifest, or offline Playwright fixtures.
-- [Pending Changes & upload status](web-runtime/offline-pending-changes.md): changing how a device saves, orders or uploads Pending Changes, or `POST /api/collection/sync` statuses.
-- [Feature slices V3–V9](web-runtime/offline-feature-slices.md): changing offline Note authoring, Media Asset upload, ratings, Undo, Trash, Deck hierarchy, or study settings.
-- [Media, Stats & Today Summary](web-runtime/offline-media-stats.md): changing Deck media preparation, offline Card media, offline Stats, or the Today Summary.
-- [Pulls, recovery, grants & Sign-out Preflight](web-runtime/offline-sync-recovery.md): changing incremental pulls, replica recovery, offline grants, or sign-out.
+- [Offline browsing: opt-in, shell, install & worker E2E](web-runtime/offline-shell.md): changing the offline shell, client entry, service worker, manifest, or offline Playwright fixtures.
+- [Offline browsing: Pending Changes & upload status](web-runtime/offline-pending-changes.md): changing how a device saves, orders or uploads Pending Changes, or `POST /api/collection/sync` statuses.
+- [Offline browsing: feature slices (V3–V9)](web-runtime/offline-feature-slices.md): changing offline Note authoring, Media Asset upload, ratings, Undo, Trash, Deck hierarchy, or study settings.
+- [Offline browsing: media, Stats & Today Summary](web-runtime/offline-media-stats.md): changing Deck media preparation, offline Card media, offline Stats, or the Today Summary.
+- [Offline browsing: pulls, recovery, grants & Sign-out Preflight](web-runtime/offline-sync-recovery.md): changing incremental pulls, replica recovery, offline grants, or sign-out.
 
 ## Operations
 
