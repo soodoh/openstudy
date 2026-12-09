@@ -122,6 +122,12 @@ export const COMMAND_CATALOG = {
   "card.reset": onlineUntracked,
   "card.bulk_change_home_deck": online,
   "card.bulk_set_state": onlineUntracked,
+  // The study screen's Bury, Suspend and their Undo: the handler picks the Cards and plans their
+  // Scheduling State in the transaction, and records the Cards it changed.
+  "card.bury": online,
+  "card.suspend": online,
+  "card.unbury": online,
+  "card.unsuspend": online,
 
   "attempt.create": onlineUntracked,
   "review.record": online,

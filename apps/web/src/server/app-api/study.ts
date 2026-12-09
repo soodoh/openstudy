@@ -37,8 +37,12 @@ function isStudyUndoEntry(value: unknown): value is StudyUndoEntry {
   if (action.kind === "review") {
     return typeof action.reviewId === "string" && action.reviewId.length > 0;
   }
-  if (action.kind === "scheduling_restore") {
-    return Array.isArray(action.snapshots) && action.snapshots.length > 0;
+  if (action.kind === "unbury" || action.kind === "unsuspend") {
+    return (
+      Array.isArray(action.cardIds) &&
+      action.cardIds.length > 0 &&
+      action.cardIds.every((id) => typeof id === "string" && id.length > 0)
+    );
   }
   if (action.kind === "note_restore") {
     return typeof action.noteId === "string" && action.noteId.length > 0;

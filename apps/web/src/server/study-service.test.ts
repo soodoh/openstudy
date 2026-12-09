@@ -17,6 +17,7 @@ import {
   DEFAULT_DECK_PRESET_CONFIG,
   DOMAIN_COMMAND_SCHEMA_VERSION,
 } from "@openstudy/domain";
+import type { CollectionContext } from "./collection-context";
 import {
   createCollectionDeck,
   createCollectionNote,
@@ -513,6 +514,92 @@ describe("study-service", () => {
     if (!u2InfoRes.ok) {
       expect(u2InfoRes.status).toBe(404);
     }
+  });
+
+  it("plans a Card action and its Undo against the Card as written, so a concurrent change survives", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+    const reversed = await createCollectionNote(collectionOf(db, "u1"), {
+      noteTypeId: seed.standardNoteTypeIds.basic_reversed,
+      deckId: seed.defaultDeckId,
+      fields: { Front: "火", Back: "fire" },
+      tags: [],
+    });
+    if (!reversed.ok) throw new Error(reversed.error);
+    const [c1, c2] = reversed.data.generatedCards;
+    if (!c1 || !c2) throw new Error("Expected 2 cards");
+    const dueDay = (cardId: string) =>
+      loadCardStudyDetail(db, seed.collectionId, cardId)?.card.scheduling.dueDay;
+
+    // Another writer moves c1's due date while the request is in flight, after anything the
+    // service could have read and before its command runs.
+    const base = collectionOf(db, "u1");
+    let interleaved = false;
+    const racing: CollectionContext = {
+      ...base,
+      run(command, options) {
+        if (!interleaved) {
+          interleaved = true;
+          const moved = base.run(
+            {
+              type: "card.set_due_date",
+              payload: {
+                cardIds: [c1.id],
+                minOffsetDays: 9,
+                maxOffsetDays: 9,
+                updateInterval: false,
+              },
+            },
+            { now: BASE_NOW },
+          );
+          expect(moved.ok).toBe(true);
+        }
+        return base.run(command, options);
+      },
+    };
+
+    const suspended = await applyStudyCardAction(racing, {
+      deckId: seed.defaultDeckId,
+      cardId: c1.id,
+      action: "suspend_note",
+      now: BASE_NOW,
+    });
+    if (!suspended.ok) throw new Error(suspended.error);
+    expect(interleaved).toBe(true);
+    expect([...suspended.data.affectedCardIds].sort()).toEqual([c1.id, c2.id].sort());
+    expect(suspended.data.undoEntry.action).toEqual({
+      kind: "unsuspend",
+      cardIds: suspended.data.affectedCardIds,
+    });
+    expect(dueDay(c1.id)).toBe("2026-06-24");
+
+    // A later change to c1 is kept by the Undo too: it lifts only the suspension.
+    const moved = executeCollectionCommand(
+      db,
+      {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-move-again",
+        collectionId: seed.collectionId,
+        command: {
+          type: "card.set_due_date",
+          payload: { cardIds: [c1.id], minOffsetDays: 3, maxOffsetDays: 3, updateInterval: false },
+        },
+      },
+      { now: BASE_NOW },
+    );
+    expect(moved.ok).toBe(true);
+    const undone = await undoStudyAction(collectionOf(db, "u1"), {
+      deckId: seed.defaultDeckId,
+      entry: suspended.data.undoEntry,
+      now: BASE_NOW + 1_000,
+    });
+    if (!undone.ok) throw new Error(undone.error);
+    const c1After = loadCardStudyDetail(db, seed.collectionId, c1.id)?.card.scheduling;
+    expect(c1After?.suspended).toBe(false);
+    expect(c1After?.dueDay).toBe("2026-06-18");
+    expect(loadCardStudyDetail(db, seed.collectionId, c2.id)?.card.scheduling.suspended).toBe(
+      false,
+    );
   });
 
   it("rejects stale baseRevision with 409 STALE_BASE_REVISION and answers a refused rating with 409", async () => {

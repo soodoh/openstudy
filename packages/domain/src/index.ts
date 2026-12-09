@@ -101,6 +101,7 @@ export {
   type OrphanConfirmationImpact,
   type OrphanedCardImpactEntry,
   type ReviewUndoCardEffect,
+  type StudyActionScope,
 } from "./commands";
 export {
   activeDeckTodayLimits,

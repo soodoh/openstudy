@@ -8,6 +8,7 @@ import {
 } from "@openstudy/domain";
 import { and, eq } from "drizzle-orm";
 import type { OpenStudyDatabase } from "./client";
+import { cardActionCommandHandlers } from "./commands/card-actions";
 import { collectionPresetCommandHandlers } from "./commands/collection-presets";
 import { deckCommandHandlers } from "./commands/decks";
 import { filteredDeckCommandHandlers } from "./commands/filtered-decks";
@@ -43,6 +44,7 @@ export interface ExecuteCommandOptions {
 }
 
 const HANDLERS: CommandHandlerMap = {
+  ...cardActionCommandHandlers,
   ...collectionPresetCommandHandlers,
   ...deckCommandHandlers,
   ...filteredDeckCommandHandlers,

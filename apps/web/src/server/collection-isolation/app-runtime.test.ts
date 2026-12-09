@@ -416,22 +416,18 @@ const COLLECTION_PROBES: Record<keyof CollectionHandle, readonly CollectionProbe
           action: { kind: "note_restore", noteId: t.trashedNoteId },
         },
       }),
-    (alice, t) => {
-      const scheduling = aliceScheduling(alice);
-      return alice.collection.undoStudyAction({
-        deckId: alice.ids.deckId,
-        entry: {
-          id: "undo",
-          label: "Undo",
-          cardId: t.reviewedCardId,
-          action: {
-            kind: "scheduling_restore",
-            actionKind: "suspend_card",
-            snapshots: [{ cardId: t.reviewedCardId, previousScheduling: scheduling }],
+    ...(["unbury", "unsuspend"] as const).map(
+      (kind) => (alice: BoundLearner, t: CollectionIds) =>
+        alice.collection.undoStudyAction({
+          deckId: alice.ids.deckId,
+          entry: {
+            id: "undo",
+            label: "Undo",
+            cardId: t.reviewedCardId,
+            action: { kind, cardIds: [t.reviewedCardId] },
           },
-        },
-      });
-    },
+        }),
+    ),
   ],
   getStudyCardInfo: [(alice, t) => alice.collection.getStudyCardInfo(t.reviewedCardId)],
   uploadMediaAsset: "names only its own new ID; see media.test.ts",
@@ -479,14 +475,6 @@ const INSTANCE_WIDE_METHODS: Record<keyof InstanceRuntimeHandle, string> = {
   allowsOfflineNoteEdits: "Instance setting; no Collection data",
   serveSignedMediaRequest: "covered by media.test.ts",
 };
-
-function aliceScheduling(alice: BoundLearner) {
-  const snapshot = alice.collection.getCollectionSnapshot();
-  if (!snapshot.ok) throw new Error(snapshot.error);
-  const card = snapshot.data.cards.find((row) => row.id === alice.ids.cardId);
-  if (!card) throw new Error("No Card");
-  return { ...card.scheduling, suspended: true };
-}
 
 /** Members of `InstanceRuntime` that are not on the route-reachable handle. */
 const IN_PROCESS_ONLY = ["actAs", "bootstrap", "runScheduledCleanupTick", "close"];

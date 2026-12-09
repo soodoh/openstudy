@@ -60,6 +60,8 @@ export interface OrphanConfirmationImpact {
 }
 
 export type BulkCardStateAction = "suspend" | "unsuspend" | "bury" | "unbury";
+/** Which Cards a study action names: the studied Card, or every Card of its Note. */
+export type StudyActionScope = "card" | "note";
 
 export type DomainCommand =
   | {
@@ -409,6 +411,50 @@ export type DomainCommand =
       readonly payload: {
         readonly cardIds: readonly string[];
         readonly action: BulkCardStateAction;
+      };
+    }
+  | {
+      /**
+       * Buries the studied Card, or every Card of its Note, until the end of the current Study
+       * Day. The Instance picks the Cards in the command transaction and skips Siblings that are
+       * suspended or already buried; `entityIds` are the Cards it buried.
+       */
+      readonly type: "card.bury";
+      readonly payload: {
+        readonly cardId: string;
+        readonly scope: StudyActionScope;
+      };
+    }
+  | {
+      /**
+       * Suspends the studied Card, or every Card of its Note. The Instance picks the Cards in
+       * the command transaction and skips Siblings already suspended; `entityIds` are the Cards
+       * it suspended.
+       */
+      readonly type: "card.suspend";
+      readonly payload: {
+        readonly cardId: string;
+        readonly scope: StudyActionScope;
+      };
+    }
+  | {
+      /**
+       * Undoes `card.bury`: lifts a manual burial from each named Card that still has one.
+       * `entityIds` are the Cards it unburied.
+       */
+      readonly type: "card.unbury";
+      readonly payload: {
+        readonly cardIds: readonly string[];
+      };
+    }
+  | {
+      /**
+       * Undoes `card.suspend`: unsuspends each named Card that is still suspended. `entityIds`
+       * are the Cards it unsuspended.
+       */
+      readonly type: "card.unsuspend";
+      readonly payload: {
+        readonly cardIds: readonly string[];
       };
     }
   | {
