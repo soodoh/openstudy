@@ -16,7 +16,7 @@ on:
       - "bunfig.toml"
       - "turbo.json"
       - "biome.json"
-      - "commitlint.config.mjs"
+      - "commitlint.config.ts"
       - "Dockerfile"
       - ".dockerignore"
       - ".changeset/**"
