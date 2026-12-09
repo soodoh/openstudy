@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { loadCardStudyDetail } from "@openstudy/db";
-import { type DomainCommand, type DomainCommandReceipt, RATING_LABELS } from "@openstudy/domain";
+import {
+  type DomainCommand,
+  type DomainCommandReceipt,
+  type DomainCommandResult,
+  RATING_LABELS,
+} from "@openstudy/domain";
 import type { CollectionContext, CommandRunOptions } from "../collection-context";
 import { mapCommandFailure } from "../route-helpers";
 import type {
@@ -70,6 +75,20 @@ async function loadNextSessionOrError(
   return { ok: true, session: nextSessionRes.data };
 }
 
+/** Run options for a study request: the client's operation ID and checkpoint, at `now`. */
+function studyRunOptions(
+  input: { readonly operationId?: string; readonly baseRevision?: number | null },
+  now: number,
+): CommandRunOptions {
+  return { operationId: input.operationId, baseRevision: input.baseRevision ?? null, now };
+}
+
+/** A command the Card's current state refuses is a conflict with that state, not bad input. */
+function mapStudyCommandFailure(cmdRes: Extract<DomainCommandResult, { ok: false }>) {
+  const failure = mapCommandFailure(cmdRes);
+  return cmdRes.code === "INVARIANT_VIOLATION" ? { ...failure, status: 409 } : failure;
+}
+
 export async function rateStudyCard(
   ctx: CollectionContext,
   input: RateStudyCardRequest,
@@ -87,13 +106,9 @@ export async function rateStudyCard(
         filteredDeckId: input.filteredDeckId ?? null,
       },
     },
-    { operationId: input.operationId, baseRevision: input.baseRevision ?? null, now },
+    studyRunOptions(input, now),
   );
-  if (!cmdRes.ok) {
-    const failure = mapCommandFailure(cmdRes);
-    // The Card's current state refuses the rating: a conflict with that state, not bad input.
-    return cmdRes.code === "INVARIANT_VIOLATION" ? { ...failure, status: 409 } : failure;
-  }
+  if (!cmdRes.ok) return mapStudyCommandFailure(cmdRes);
   const rated = cmdRes.receipt.reviewRating;
   if (!rated) throw new Error("A review.rate receipt has no reviewRating.");
 
@@ -142,21 +157,22 @@ type CardActionCommand = Extract<
 
 /** The command for a Scheduling State action: the user's intent only; the handler plans it. */
 function cardActionCommand(
+  action: Exclude<StudyCardActionKind, "trash_note">,
   input: StudyCardActionRequest,
 ): CardActionCommand | { readonly invalid: string } {
   const cardId = input.cardId;
-  switch (input.action) {
+  switch (action) {
     case "bury_card":
     case "bury_note":
       return {
         type: "card.bury",
-        payload: { cardId, scope: input.action === "bury_card" ? "card" : "note" },
+        payload: { cardId, scope: action === "bury_card" ? "card" : "note" },
       };
     case "suspend_card":
     case "suspend_note":
       return {
         type: "card.suspend",
-        payload: { cardId, scope: input.action === "suspend_card" ? "card" : "note" },
+        payload: { cardId, scope: action === "suspend_card" ? "card" : "note" },
       };
     case "set_due_date": {
       const spec = input.setDueDate;
@@ -190,10 +206,8 @@ function cardActionCommand(
           resetCounts: input.resetCard?.resetCounts ?? false,
         },
       };
-    case "trash_note":
-      throw new Error("trash_note is not a Scheduling State action.");
     default: {
-      const exhaustive: never = input.action;
+      const exhaustive: never = action;
       throw new Error(`Unhandled StudyCardActionKind: ${String(exhaustive)}`);
     }
   }
@@ -263,11 +277,7 @@ export async function applyStudyCardAction(
   mediaSigning?: StudyMediaSigningContext,
 ): Promise<CollectionMutationResult<StudyCardActionData>> {
   const now = input.now ?? ctx.now;
-  const runOptions: CommandRunOptions = {
-    operationId: input.operationId,
-    baseRevision: input.baseRevision ?? null,
-    now,
-  };
+  const runOptions = studyRunOptions(input, now);
 
   let receipt: DomainCommandReceipt;
   let affectedCardIds: readonly string[];
@@ -279,16 +289,12 @@ export async function applyStudyCardAction(
     affectedCardIds = trashed.affectedCardIds;
     undo = { kind: "note_restore", noteId: trashed.noteId };
   } else {
-    const command = cardActionCommand(input);
+    const command = cardActionCommand(input.action, input);
     if ("invalid" in command) {
       return { ok: false, status: 400, code: "INVALID_COMMAND", error: command.invalid };
     }
     const cmdRes = ctx.run(command, runOptions);
-    if (!cmdRes.ok) {
-      const failure = mapCommandFailure(cmdRes);
-      // The Card's current state refuses the action: a conflict with that state, not bad input.
-      return cmdRes.code === "INVARIANT_VIOLATION" ? { ...failure, status: 409 } : failure;
-    }
+    if (!cmdRes.ok) return mapStudyCommandFailure(cmdRes);
     receipt = cmdRes.receipt;
     ({ affectedCardIds, undo } = cardActionOutcome(command, input, receipt.entityIds));
   }
@@ -346,11 +352,7 @@ export async function undoStudyAction(
 ): Promise<CollectionMutationResult<UndoStudyActionData>> {
   const now = input.now ?? ctx.now;
   const { action } = input.entry;
-  const cmdRes = ctx.run(undoCommand(action, now), {
-    operationId: input.operationId,
-    baseRevision: input.baseRevision ?? null,
-    now,
-  });
+  const cmdRes = ctx.run(undoCommand(action, now), studyRunOptions(input, now));
   if (!cmdRes.ok) {
     return mapCommandFailure(cmdRes);
   }

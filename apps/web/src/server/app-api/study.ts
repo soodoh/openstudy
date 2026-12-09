@@ -1,6 +1,10 @@
 import type { ReviewRating } from "@openstudy/domain";
 import { readLastActiveStudyTargetFromCookieHeader } from "../../lib/last-active-study";
-import type { StudyCardActionKind, StudyUndoEntry } from "../runtime-registry";
+import type {
+  StudyCardActionKind,
+  StudyUndoActionPayload,
+  StudyUndoEntry,
+} from "../runtime-registry";
 import { mutationOp, queryOp, readOperation, reject } from "./operation";
 
 const VALID_ACTIONS = new Set<StudyCardActionKind>([
@@ -21,6 +25,23 @@ function isValidRating(value: unknown): value is ReviewRating {
   return value === 1 || value === 2 || value === 3 || value === 4;
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function isCardIdList(value: unknown): boolean {
+  return Array.isArray(value) && value.length > 0 && value.every(isNonEmptyString);
+}
+
+const UNDO_ACTION_GUARDS: Readonly<
+  Record<StudyUndoActionPayload["kind"], (action: Record<string, unknown>) => boolean>
+> = {
+  review: (action) => isNonEmptyString(action.reviewId),
+  note_restore: (action) => isNonEmptyString(action.noteId),
+  unbury: (action) => isCardIdList(action.cardIds),
+  unsuspend: (action) => isCardIdList(action.cardIds),
+};
+
 function isStudyUndoEntry(value: unknown): value is StudyUndoEntry {
   if (!value || typeof value !== "object") return false;
   const obj = value as Record<string, unknown>;
@@ -34,20 +55,11 @@ function isStudyUndoEntry(value: unknown): value is StudyUndoEntry {
     return false;
   }
   const action = obj.action as Record<string, unknown>;
-  if (action.kind === "review") {
-    return typeof action.reviewId === "string" && action.reviewId.length > 0;
-  }
-  if (action.kind === "unbury" || action.kind === "unsuspend") {
-    return (
-      Array.isArray(action.cardIds) &&
-      action.cardIds.length > 0 &&
-      action.cardIds.every((id) => typeof id === "string" && id.length > 0)
-    );
-  }
-  if (action.kind === "note_restore") {
-    return typeof action.noteId === "string" && action.noteId.length > 0;
-  }
-  return false;
+  return (
+    typeof action.kind === "string" &&
+    Object.hasOwn(UNDO_ACTION_GUARDS, action.kind) &&
+    UNDO_ACTION_GUARDS[action.kind as StudyUndoActionPayload["kind"]](action)
+  );
 }
 
 function trimmedId(value: unknown): string | undefined {

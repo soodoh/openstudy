@@ -17,7 +17,8 @@ import {
   schedulingColumns,
 } from "./shared";
 
-interface CardState {
+/** A Card as a study action reads and writes it. */
+interface CardScheduling {
   readonly id: string;
   readonly scheduling: SchedulingState;
 }
@@ -30,7 +31,7 @@ function loadStudyActionCards(
   { connection, collectionId }: CommandExecutionContext,
   cardId: string,
   scope: StudyActionScope,
-): { readonly studied: CardState; readonly cards: readonly CardState[] } {
+): { readonly studied: CardScheduling; readonly cards: readonly CardScheduling[] } {
   const row = connection.db
     .select()
     .from(cards)
@@ -58,11 +59,15 @@ function loadStudyActionCards(
   return { studied, cards: [studied, ...siblings] };
 }
 
-/** Every named Card of this Collection; throws `ENTITY_NOT_FOUND` naming the first missing one. */
+/**
+ * Every named Card of this Collection, trashed or not; throws `ENTITY_NOT_FOUND` naming the
+ * first missing one. An Undo still restores a Card moved to Trash since: a restored Card should
+ * come back as it was before the action.
+ */
 function loadNamedCards(
   { connection, collectionId }: CommandExecutionContext,
   cardIds: readonly string[],
-): readonly CardState[] {
+): readonly CardScheduling[] {
   const rows = connection.db
     .select()
     .from(cards)
@@ -79,7 +84,7 @@ function loadNamedCards(
 /** Writes each planned Scheduling State and records the changed Cards; returns their IDs. */
 function writeScheduling(
   ctx: CommandExecutionContext,
-  updates: readonly CardState[],
+  updates: readonly CardScheduling[],
 ): readonly string[] {
   const { connection, collectionId, now } = ctx;
   for (const { id, scheduling } of updates) {
