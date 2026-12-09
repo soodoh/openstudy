@@ -214,24 +214,61 @@ function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/[^\n]*/g, "$1");
 }
 
-function findStatusSettingServerFns(source: string): Set<string> {
+interface ServerFnBlock {
+  readonly name: string;
+  readonly text: string;
+}
+
+/** Each `export const x = createServerFn...` block, up to the next one, with comments removed. */
+function listServerFnBlocks(source: string): ServerFnBlock[] {
   const stripped = stripComments(source);
   const matches = [...stripped.matchAll(/export\s+const\s+(\w+)\s*=\s*createServerFn\b/g)];
-  const result = new Set<string>();
+  const blocks: ServerFnBlock[] = [];
   for (let i = 0; i < matches.length; i++) {
     const match = matches[i];
-    const fnName = match?.[1];
+    const name = match?.[1];
     const start = match?.index;
-    if (!fnName || start === undefined) {
+    if (!name || start === undefined) {
       continue;
     }
     const end = matches[i + 1]?.index ?? stripped.length;
-    const block = stripped.slice(start, end);
-    if (/\bsetResponseStatus\s*\(\s*[45]\d\d\b/.test(block)) {
-      result.add(fnName);
-    }
+    blocks.push({ name, text: stripped.slice(start, end) });
   }
-  return result;
+  return blocks;
+}
+
+/**
+ * A loader sets an HTTP status >= 400 directly, or through the helpers in
+ * `src/server/server-fn-session.ts`: `withSessionCollection` (403/404 from a Collection result)
+ * and `refuse` (an explicit 403/404). `withAdmittedSession` alone never sets one: a request that
+ * is not admitted answers `unauthenticated` with a 200 on purpose.
+ */
+function setsHttpErrorStatus(block: ServerFnBlock): boolean {
+  return /\b(?:setResponseStatus\s*\(\s*[45]\d\d|withSessionCollection\s*[(<]|refuse\s*\(\s*[45]\d\d)/.test(
+    block.text,
+  );
+}
+
+function findStatusSettingServerFns(source: string): Set<string> {
+  return new Set(
+    listServerFnBlocks(source)
+      .filter(setsHttpErrorStatus)
+      .map(({ name }) => name),
+  );
+}
+
+/**
+ * Loaders that answer a refusal body (`{ status: "unauthenticated" | "forbidden" | "not_found" }`)
+ * without a status-setting call, so the refusal reaches the client as a 200.
+ */
+function findSilentRefusalServerFns(source: string): string[] {
+  return listServerFnBlocks(source)
+    .filter(
+      (block) =>
+        /\{\s*status:\s*"(?:unauthenticated|forbidden|not_found)"/.test(block.text) &&
+        !setsHttpErrorStatus(block),
+    )
+    .map(({ name }) => name);
 }
 
 function extractNamedImports(source: string, moduleSpecifier: string): string[] {
@@ -770,6 +807,7 @@ const ROUTE_REACHABLE_SERVER_MODULES = new Set([
   "src/server/auth-fns",
   "src/server/collection-fns",
   "src/server/stats-fns",
+  "src/server/server-fn-session",
   "src/server/not-ready",
   "src/server/public-api/problem",
   "src/server/public-api/openapi-types",
@@ -848,6 +886,13 @@ async function checkWebApp(
   for await (const match of serverFnsGlob.scan({ cwd: pkgDir })) {
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
+    for (const fnName of findSilentRefusalServerFns(source)) {
+      violations.push({
+        packageName,
+        file: relative(repoRoot, fullPath),
+        reason: `Server function "${fnName}" answers a refusal (unauthenticated, forbidden, or not_found) without setting an HTTP status, so the refusal reaches the client as a 200: use withSessionCollection, or refuse(status, body), from src/server/server-fn-session (docs/web-runtime.md)`,
+      });
+    }
     const statusFns = findStatusSettingServerFns(source);
     if (statusFns.size > 0) {
       const withoutExt = match.replace(/\.ts$/, "");

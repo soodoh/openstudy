@@ -466,6 +466,83 @@ describe("checkWorkspaceBoundaries", () => {
     expect(violations[0]?.reason).toContain("getHttpErrorStatus");
   });
 
+  test("recognises server functions that set statuses through the session helper", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/lib/http-error.ts": `export function getHttpErrorStatus(e: unknown): number | null { return null; }\n`,
+      "apps/web/src/server/collection-fns.ts": [
+        `export const getOverviewFn = createServerFn({ method: "GET" }).handler(() =>`,
+        `  withSessionCollection((s) => s.collection.getOverview(), (overview) => ({ status: "ok", overview })),`,
+        `);`,
+        `export const getAdminFn = createServerFn({ method: "GET" }).handler(() =>`,
+        `  withAdmittedSession(() => refuse(403, { status: "forbidden" })),`,
+        `);`,
+        `export const getTokensFn = createServerFn({ method: "GET" }).handler(() =>`,
+        `  withAdmittedSession(() => ({ status: "ok" })),`,
+        `);`,
+      ].join("\n"),
+      "apps/web/src/routes/safe.tsx": `import { getHttpErrorStatus } from "../lib/http-error";\nimport { getOverviewFn } from "../server/collection-fns";\nexport { getHttpErrorStatus, getOverviewFn };\n`,
+      "apps/web/src/routes/unsafe-collection.tsx": `import { getOverviewFn } from "../server/collection-fns";\nexport { getOverviewFn };\n`,
+      "apps/web/src/routes/unsafe-refuse.tsx": `import { getAdminFn } from "../server/collection-fns";\nexport { getAdminFn };\n`,
+      "apps/web/src/routes/tokens.tsx": `import { getTokensFn } from "../server/collection-fns";\nexport { getTokensFn };\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map((v) => v.file).sort()).toEqual([
+      "apps/web/src/routes/unsafe-collection.tsx",
+      "apps/web/src/routes/unsafe-refuse.tsx",
+    ]);
+  });
+
+  test("rejects a server function that answers a refusal without setting an HTTP status", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/server/collection-fns.ts": [
+        `export type PageData = { readonly status: "unauthenticated" } | { readonly status: "ok" };`,
+        `export const getSilentFn = createServerFn({ method: "GET" }).handler(async () => {`,
+        `  const result = collection.getOverview();`,
+        `  if (!result.ok && result.status === 403) return { status: "unauthenticated" };`,
+        `  return { status: "ok" };`,
+        `});`,
+        `export const getHelperFn = createServerFn({ method: "GET" }).handler(() =>`,
+        `  withSessionCollection(() => query(), (data) => ({ status: "ok", data }), {`,
+        `    notFound: (error) => ({ status: "not_found", error }),`,
+        `  }),`,
+        `);`,
+        `export const getDirectFn = createServerFn({ method: "GET" }).handler(async () => {`,
+        `  setResponseStatus(404);`,
+        `  return { status: "not_found" };`,
+        `});`,
+      ].join("\n"),
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]?.file).toBe("apps/web/src/server/collection-fns.ts");
+    expect(violations[0]?.reason).toContain("getSilentFn");
+    expect(violations[0]?.reason).toContain("withSessionCollection");
+  });
+
   test("rejects banned GLOSSARY.md Avoid compound identifiers in domain/app packages but ignores anki-interop", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({

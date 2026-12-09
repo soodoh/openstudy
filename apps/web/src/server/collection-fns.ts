@@ -1,38 +1,26 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getRequestHeaders, setResponseStatus } from "@tanstack/react-start/server";
 import { readLastActiveStudyTargetFromCookieHeader } from "../lib/last-active-study";
-import {
-  type CollectionBrowserData,
-  type CollectionOverviewData,
-  getGlobalInstanceRuntime,
-  type NoteTypesOverviewData,
-  type QueryCollectionBrowserRequest,
-  type StudyLastActiveTarget,
-  type StudySessionData,
-  type TrashOverviewData,
+import type {
+  CollectionBrowserData,
+  CollectionOverviewData,
+  NoteTypesOverviewData,
+  QueryCollectionBrowserRequest,
+  StudyLastActiveTarget,
+  StudySessionData,
+  TrashOverviewData,
 } from "./runtime-registry";
+import { withSessionCollection } from "./server-fn-session";
 
 export type CollectionOverviewPageData =
   | { readonly status: "unauthenticated" }
   | { readonly status: "ok"; readonly overview: CollectionOverviewData };
 
 export const getCollectionOverviewFn = createServerFn({ method: "GET" }).handler(
-  async (): Promise<CollectionOverviewPageData> => {
-    const headers = getRequestHeaders();
-    const admission = await getGlobalInstanceRuntime().admit(headers);
-    if (admission.status !== "admitted") {
-      return { status: "unauthenticated" };
-    }
-    const result = admission.collection.getCollectionOverview();
-    if (!result.ok) {
-      if (result.status === 403) {
-        setResponseStatus(403);
-        return { status: "unauthenticated" };
-      }
-      throw new Error(result.error);
-    }
-    return { status: "ok", overview: result.data };
-  },
+  (): Promise<CollectionOverviewPageData> =>
+    withSessionCollection(
+      ({ collection }) => collection.getCollectionOverview(),
+      (overview) => ({ status: "ok", overview }),
+    ),
 );
 
 export type StudySessionPageData =
@@ -66,62 +54,37 @@ export const getStudySessionFn = createServerFn({ method: "GET" })
       studyEarly: input?.studyEarly === true,
     }),
   )
-  .handler(async ({ data }): Promise<StudySessionPageData> => {
-    const headers = getRequestHeaders();
-    const admission = await getGlobalInstanceRuntime().admit(headers);
-    if (admission.status !== "admitted") {
-      return { status: "unauthenticated" };
-    }
-    const lastActiveTarget: StudyLastActiveTarget | null = data.lastFilteredDeckId
-      ? { kind: "filtered_deck", filteredDeckId: data.lastFilteredDeckId }
-      : data.lastDeckId
-        ? { kind: "deck", deckId: data.lastDeckId }
-        : readLastActiveStudyTargetFromCookieHeader(
-            headers.get("cookie"),
-            admission.session.user.id,
-          );
-
-    const result = await admission.collection.getStudySession({
-      deckId: data.deckId,
-      filteredDeckId: data.filteredDeckId,
-      lastActiveTarget,
-      studyEarly: data.studyEarly,
-    });
-    if (!result.ok) {
-      if (result.status === 403) {
-        setResponseStatus(403);
-        return { status: "unauthenticated" };
-      }
-      if (result.status === 404) {
-        setResponseStatus(404);
-        return { status: "not_found", error: result.error };
-      }
-      throw new Error(result.error);
-    }
-    return { status: "ok", session: result.data };
-  });
+  .handler(
+    ({ data }): Promise<StudySessionPageData> =>
+      withSessionCollection(
+        ({ collection, session }, headers) => {
+          const lastActiveTarget: StudyLastActiveTarget | null = data.lastFilteredDeckId
+            ? { kind: "filtered_deck", filteredDeckId: data.lastFilteredDeckId }
+            : data.lastDeckId
+              ? { kind: "deck", deckId: data.lastDeckId }
+              : readLastActiveStudyTargetFromCookieHeader(headers.get("cookie"), session.user.id);
+          return collection.getStudySession({
+            deckId: data.deckId,
+            filteredDeckId: data.filteredDeckId,
+            lastActiveTarget,
+            studyEarly: data.studyEarly,
+          });
+        },
+        (session) => ({ status: "ok", session }),
+        { notFound: (error) => ({ status: "not_found", error }) },
+      ),
+  );
 
 export type CollectionTrashPageData =
   | { readonly status: "unauthenticated" }
   | { readonly status: "ok"; readonly trash: TrashOverviewData };
 
 export const getCollectionTrashFn = createServerFn({ method: "GET" }).handler(
-  async (): Promise<CollectionTrashPageData> => {
-    const headers = getRequestHeaders();
-    const admission = await getGlobalInstanceRuntime().admit(headers);
-    if (admission.status !== "admitted") {
-      return { status: "unauthenticated" };
-    }
-    const result = admission.collection.getCollectionTrash();
-    if (!result.ok) {
-      if (result.status === 403) {
-        setResponseStatus(403);
-        return { status: "unauthenticated" };
-      }
-      throw new Error(result.error);
-    }
-    return { status: "ok", trash: result.data };
-  },
+  (): Promise<CollectionTrashPageData> =>
+    withSessionCollection(
+      ({ collection }) => collection.getCollectionTrash(),
+      (trash) => ({ status: "ok", trash }),
+    ),
 );
 
 export type NoteTypesOverviewPageData =
@@ -129,22 +92,11 @@ export type NoteTypesOverviewPageData =
   | { readonly status: "ok"; readonly overview: NoteTypesOverviewData };
 
 export const getNoteTypesOverviewFn = createServerFn({ method: "GET" }).handler(
-  async (): Promise<NoteTypesOverviewPageData> => {
-    const headers = getRequestHeaders();
-    const admission = await getGlobalInstanceRuntime().admit(headers);
-    if (admission.status !== "admitted") {
-      return { status: "unauthenticated" };
-    }
-    const result = admission.collection.getNoteTypesOverview();
-    if (!result.ok) {
-      if (result.status === 403) {
-        setResponseStatus(403);
-        return { status: "unauthenticated" };
-      }
-      throw new Error(result.error);
-    }
-    return { status: "ok", overview: result.data };
-  },
+  (): Promise<NoteTypesOverviewPageData> =>
+    withSessionCollection(
+      ({ collection }) => collection.getNoteTypesOverview(),
+      (overview) => ({ status: "ok", overview }),
+    ),
 );
 
 export type CollectionBrowserPageData =
@@ -161,19 +113,10 @@ export const getCollectionBrowserFn = createServerFn({ method: "GET" })
         ? input.sortDirection
         : undefined,
   }))
-  .handler(async ({ data }): Promise<CollectionBrowserPageData> => {
-    const headers = getRequestHeaders();
-    const admission = await getGlobalInstanceRuntime().admit(headers);
-    if (admission.status !== "admitted") {
-      return { status: "unauthenticated" };
-    }
-    const result = admission.collection.queryCollectionBrowser(data);
-    if (!result.ok) {
-      if (result.status === 403) {
-        setResponseStatus(403);
-        return { status: "unauthenticated" };
-      }
-      throw new Error(result.error);
-    }
-    return { status: "ok", browser: result.data };
-  });
+  .handler(
+    ({ data }): Promise<CollectionBrowserPageData> =>
+      withSessionCollection(
+        ({ collection }) => collection.queryCollectionBrowser(data),
+        (browser) => ({ status: "ok", browser }),
+      ),
+  );

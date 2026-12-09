@@ -1,12 +1,7 @@
 import { isHistoricalStatsWindow } from "@openstudy/domain";
 import { createServerFn } from "@tanstack/react-start";
-import { getRequestHeaders, setResponseStatus } from "@tanstack/react-start/server";
-import {
-  type CollectionStatsData,
-  type CollectionStatsRequest,
-  getGlobalInstanceRuntime,
-  type StatsScope,
-} from "./runtime-registry";
+import type { CollectionStatsData, CollectionStatsRequest, StatsScope } from "./runtime-registry";
+import { withSessionCollection } from "./server-fn-session";
 
 type CollectionStatsPageData =
   | { readonly status: "unauthenticated" }
@@ -40,17 +35,10 @@ export const getCollectionStatsFn = createServerFn({ method: "GET" })
       includeSuspended: input.includeSuspended === true,
     };
   })
-  .handler(async ({ data }): Promise<CollectionStatsPageData> => {
-    const admission = await getGlobalInstanceRuntime().admit(getRequestHeaders());
-    if (admission.status !== "admitted") return { status: "unauthenticated" };
-
-    const result = admission.collection.getCollectionStats(data);
-    if (!result.ok) {
-      if (result.status === 403) {
-        setResponseStatus(403);
-        return { status: "unauthenticated" };
-      }
-      throw new Error(result.error);
-    }
-    return { status: "ok", stats: result.data };
-  });
+  .handler(
+    ({ data }): Promise<CollectionStatsPageData> =>
+      withSessionCollection(
+        ({ collection }) => collection.getCollectionStats(data),
+        (stats) => ({ status: "ok", stats }),
+      ),
+  );
