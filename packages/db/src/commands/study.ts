@@ -9,22 +9,13 @@ import {
   unsuspendCard,
 } from "@openstudy/scheduler";
 import { and, eq, inArray } from "drizzle-orm";
-import { computeStudyDay } from "../deck-counts";
 import { mapCardRow } from "../row-mappers";
-import {
-  attempts,
-  cards,
-  collections,
-  decks,
-  filteredDecks,
-  noteTags,
-  reviews,
-  tags,
-} from "../schema";
+import { attempts, cards, decks, filteredDecks, noteTags, reviews, tags } from "../schema";
 import {
   CommandExecutionError,
   type CommandHandlerMap,
   captureReviewTransition,
+  loadCurrentStudyDay,
   nextNewCardPosition,
   schedulingColumns,
 } from "./shared";
@@ -121,18 +112,10 @@ export const studyCommandHandlers: CommandHandlerMap<
     return touchedIds;
   },
 
-  "card.set_due_date"({ connection, collectionId, now }, payload) {
+  "card.set_due_date"(ctx, payload) {
+    const { connection, collectionId, now } = ctx;
     const { cardIds, minOffsetDays, maxOffsetDays, updateInterval, reviewIds } = payload;
-    const colRow = connection.db
-      .select({ timezone: collections.timezone, dayRolloverHour: collections.dayRolloverHour })
-      .from(collections)
-      .where(eq(collections.id, collectionId))
-      .get();
-    if (!colRow) {
-      throw new CommandExecutionError("COLLECTION_NOT_FOUND", "Collection not found.");
-    }
-
-    const currentStudyDay = computeStudyDay(now, colRow.timezone, colRow.dayRolloverHour);
+    const currentStudyDay = loadCurrentStudyDay(ctx);
     const cardRows = connection.db
       .select()
       .from(cards)
@@ -224,16 +207,7 @@ export const studyCommandHandlers: CommandHandlerMap<
     const { connection, collectionId, now } = ctx;
     const { cardIds, restoreNewPosition, resetCounts, reviewIds } = payload;
 
-    const colRow = connection.db
-      .select({ timezone: collections.timezone, dayRolloverHour: collections.dayRolloverHour })
-      .from(collections)
-      .where(eq(collections.id, collectionId))
-      .get();
-    if (!colRow) {
-      throw new CommandExecutionError("COLLECTION_NOT_FOUND", "Collection not found.");
-    }
-
-    const currentStudyDay = computeStudyDay(now, colRow.timezone, colRow.dayRolloverHour);
+    const currentStudyDay = loadCurrentStudyDay(ctx);
     const cardRows = connection.db
       .select()
       .from(cards)
@@ -368,18 +342,10 @@ export const studyCommandHandlers: CommandHandlerMap<
     return [...cardIds];
   },
 
-  "card.bulk_set_state"({ connection, collectionId, now }, payload) {
+  "card.bulk_set_state"(ctx, payload) {
+    const { connection, collectionId, now } = ctx;
     const { cardIds, action } = payload;
-    const colRow = connection.db
-      .select({ timezone: collections.timezone, dayRolloverHour: collections.dayRolloverHour })
-      .from(collections)
-      .where(eq(collections.id, collectionId))
-      .get();
-    if (!colRow) {
-      throw new CommandExecutionError("COLLECTION_NOT_FOUND", "Collection not found.");
-    }
-
-    const currentStudyDay = computeStudyDay(now, colRow.timezone, colRow.dayRolloverHour);
+    const currentStudyDay = loadCurrentStudyDay(ctx);
     const foundCards = connection.db
       .select()
       .from(cards)

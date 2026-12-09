@@ -1,4 +1,4 @@
-import type { SchedulingState, StudyActionScope, StudyDay } from "@openstudy/domain";
+import type { SchedulingState, StudyActionScope } from "@openstudy/domain";
 import {
   buryCard,
   isCardBuried,
@@ -7,29 +7,19 @@ import {
   unsuspendCard,
 } from "@openstudy/scheduler";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
-import { computeStudyDay } from "../deck-counts";
 import { mapCardRow } from "../row-mappers";
-import { cards, collections } from "../schema";
+import { cards } from "../schema";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
   type CommandHandlerMap,
+  loadCurrentStudyDay,
   schedulingColumns,
 } from "./shared";
 
 interface CardState {
   readonly id: string;
   readonly scheduling: SchedulingState;
-}
-
-function currentStudyDay({ connection, collectionId, now }: CommandExecutionContext): StudyDay {
-  const row = connection.db
-    .select({ timezone: collections.timezone, dayRolloverHour: collections.dayRolloverHour })
-    .from(collections)
-    .where(eq(collections.id, collectionId))
-    .get();
-  if (!row) throw new CommandExecutionError("COLLECTION_NOT_FOUND", "Collection not found.");
-  return computeStudyDay(now, row.timezone, row.dayRolloverHour);
 }
 
 /**
@@ -114,7 +104,7 @@ export const cardActionCommandHandlers: CommandHandlerMap<
 > = {
   "card.bury"(ctx, { cardId, scope }) {
     const { studied, cards: candidates } = loadStudyActionCards(ctx, cardId, scope);
-    const studyDay = currentStudyDay(ctx);
+    const studyDay = loadCurrentStudyDay(ctx);
     if (studied.scheduling.suspended) {
       throw new CommandExecutionError("INVARIANT_VIOLATION", "Cannot bury a suspended Card.");
     }
