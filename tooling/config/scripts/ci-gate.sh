@@ -8,7 +8,7 @@ set -euo pipefail
 # decides which pushes trigger Release. ci-gate.test.ts keeps the two lists in sync.
 APP_PATHS=(
 	apps/ packages/ tooling/ package.json bun.lock bunfig.toml turbo.json biome.json
-	commitlint.config.mjs Dockerfile .dockerignore .changeset/ deploy/
+	commitlint.config.ts Dockerfile .dockerignore .changeset/ deploy/
 	.github/workflows/ci.yml .github/workflows/release.yml
 )
 
