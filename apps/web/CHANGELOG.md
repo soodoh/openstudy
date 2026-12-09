@@ -1,5 +1,11 @@
 # openstudy
 
+## 0.3.2
+
+### Patch Changes
+
+- 05b9218: Fix: study settings changes made offline are now replayed after the app reseeds from the Instance or the Instance is restored from a backup, instead of being held in Sync Hub.
+
 ## 0.3.1
 
 ### Patch Changes
