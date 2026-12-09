@@ -1,7 +1,8 @@
 /**
  * The answers a not-ready Instance gives: starting, failed, closed, or held by restore-prep.
  * Dependency-free, so `runtime-registry.ts` (bundled into Nitro) and `runtime.ts` share them.
- * Every one is `503`, which offline sync treats as retryable (docs/web-runtime/offline-pending-changes.md).
+ * Every one is `503`, which offline sync treats as retryable
+ * (docs/web-runtime/offline-pending-changes.md).
  */
 
 /** A read the Instance cannot serve yet. */

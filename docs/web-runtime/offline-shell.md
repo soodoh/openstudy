@@ -1,4 +1,4 @@
-# Offline browsing: opt-in, shell, install & worker E2E
+# Offline browsing (production build): opt-in, shell, install & worker E2E
 
 - A signed-in User opts in on one trusted browser via **Sync Hub → Download Collection**. The private snapshot and its Collection revision come from one SQLite read transaction. Media metadata is structured data; file bytes, Attempts, and lifetime Reviews are excluded. The revision is the seed checkpoint, not a sync-history validity guarantee (ADR-0009 and ADR-0012).
 - TanStack Start requires one client entry: use [`client.tsx`](../../apps/web/src/client.tsx) to load the offline shell and [`vite-offline.ts`](../../apps/web/scripts/vite-offline.ts) to generate its production precache list. The service worker serves the generic shell on disconnected app navigations and never writes authenticated documents, API responses, or signed media URLs to Cache Storage. The shell loads the canonical snapshot and any local write overlay directly from IndexedDB. The Instance owns authentication and decides which Pending Changes to accept.
