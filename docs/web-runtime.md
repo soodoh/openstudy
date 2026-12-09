@@ -4,7 +4,7 @@ Invariants for `apps/web` that are not obvious from config files alone. Read the
 
 ## Server startup and routes
 
-- [Startup, shutdown & framework config](web-runtime/startup.md): the split server entrypoint, shutdown ownership, and TanStack Start & env config. Read it when changing `scripts/start.ts`, bootstrap, signal handling, TanStack Start routes or server functions, SSR status codes, env config, or shared test helpers.
+- [Startup, shutdown & framework config](web-runtime/startup.md): changing the split server entrypoint (`scripts/start.ts`, bootstrap), shutdown and signal handling, TanStack Start routes or server functions, SSR status codes, env config, or shared test helpers.
 - [Route import boundary (Nitro bundle isolation)](web-runtime/route-import-boundary.md): adding a route, a server handle or a capability, or any import from `apps/web/src/routes/**` into `src/server/**`.
 - [App API (`/api/**` outside `/api/v1` and `/api/auth`)](web-runtime/app-api.md): adding or changing an `/api/**` operation outside `/api/v1` and `/api/auth`, its gates, or its tests.
 - [Public API (`/api/v1`)](web-runtime/public-api.md): changing `/api/v1` endpoints, auth, errors, ETags, idempotency, rate limits, uploads, or OpenAPI.

@@ -23,8 +23,8 @@ import { type UploadPort, uploadPendingChange } from "./pending-upload";
 import type { OfflinePendingChange, OfflineSyncLedger, PendingChangeProblem } from "./sync-ledger";
 
 // The upload status contract (docs/web-runtime/offline-pending-changes.md):
-// which Instance answers hold a Pending Change
-// in Sync Hub, which leave it queued for retry, and what each hold says.
+// which Instance answers hold a Pending Change in Sync Hub, which leave it queued for retry,
+// and what each hold says.
 
 type Effect =
   | { readonly hold: PendingChangeProblem }
