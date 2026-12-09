@@ -9,7 +9,8 @@ export type PendingCommandType = SupportedPendingChange["command"]["type"];
 /**
  * - `online`: the Collection revision is checked only when the caller supplies a base revision.
  * - `offline-exact`: the device checkpoint (sync epoch and revision) must still be current.
- * - `offline-merge`: the handler merges against recorded history since the device checkpoint.
+ * - `offline-merge`: the handler merges the device's change with the Instance's current state. Some
+ *   handlers read recorded history since the device checkpoint; others re-check saved values.
  */
 export type CommandCheckpoint = "online" | "offline-exact" | "offline-merge";
 
@@ -65,7 +66,8 @@ export const COMMAND_CATALOG = {
   "deck_preset.update": online,
   "deck_preset.delete": online,
   "deck_preset.reschedule_cards": online,
-  "study_settings.offline_change": { ...offlineMerge, replay: "complete-history" },
+  // The Instance checks the saved settings values in the write transaction.
+  "study_settings.offline_change": { ...offlineMerge, replay: "checkpoint-not-ahead" },
 
   "deck.create": online,
   "deck.rename": online,

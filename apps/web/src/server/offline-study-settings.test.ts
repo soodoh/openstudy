@@ -5,6 +5,7 @@ import {
   loadCardReviewHistory,
   migrateDatabase,
   openDatabase,
+  rotateInstanceSyncHistory,
   user,
 } from "@openstudy/db";
 import {
@@ -28,7 +29,7 @@ import {
   planOfflineRating,
 } from "@openstudy/scheduler";
 import { createCollectionNote } from "./collection-service";
-import { getUserCollectionSnapshot } from "./collection-snapshot-service";
+import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-snapshot-service";
 import { applyUserOfflineChange, getUserCollectionChanges } from "./collection-sync-service";
 import { collectionOf, createTempDirTracker } from "./test-helpers";
 
@@ -500,4 +501,108 @@ test("moving a Deck to Trash accepts a verified settings change from this device
     ok: true,
   });
   expect(snapshot().decks.find(({ id }) => id === "deck-a")?.trashedAt).not.toBeNull();
+});
+
+function renamePresetEdit(
+  snapshot: CollectionSnapshot,
+  presetId: string,
+  name: string,
+): PendingStudySettingsChange {
+  const before = presetValues(snapshot, presetId);
+  return offline(snapshot, {
+    kind: "deck_preset_update",
+    presetId,
+    before,
+    after: { ...before, name },
+  });
+}
+
+// A checkpoint past the Instance's revision, as after the Instance was restored from an older backup.
+function ahead(edit: PendingStudySettingsChange, seed: CollectionSnapshot) {
+  return { ...edit, baseRevision: seed.cursor.revision + 5 };
+}
+
+function recover(
+  db: ReturnType<typeof openDatabase>,
+  seed: CollectionSnapshot,
+  pending: readonly PendingStudySettingsChange[],
+) {
+  return data(
+    reseedUserCollection(collectionOf(db, "learner"), origin, {
+      collectionId: seed.cursor.collectionId,
+      syncEpoch: seed.cursor.syncEpoch,
+      pending,
+    }),
+  );
+}
+
+// An untracked command leaves a gap in the replica history, so pulling from the seed cursor reseeds.
+function leaveReplicaHistoryGap(online: (command: DomainCommand) => void) {
+  online({
+    type: "filtered_deck.create",
+    payload: {
+      id: crypto.randomUUID(),
+      name: "gap",
+      filters: [{ search: "tag:gap-none", limit: 10, order: "order_added" }],
+      reschedule: false,
+    },
+  });
+}
+
+test("reseed keeps a settings change replayable across a replica history gap", () => {
+  const { db, defaultPresetId, snapshot, online } = setup();
+  const seed = snapshot();
+  const edit = renamePresetEdit(seed, defaultPresetId, "Exam prep");
+  leaveReplicaHistoryGap(online);
+  expect(
+    data(
+      getUserCollectionChanges(collectionOf(db, "learner"), seed.cursor, COLLECTION_PULL_VERSION),
+    ).kind,
+  ).toBe("reseed-required");
+
+  const recovery = recover(db, seed, [edit]);
+
+  expect(recovery.replayable).toEqual([edit.operationId]);
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), edit, now)).toMatchObject({
+    ok: true,
+  });
+  expect(presetValues(snapshot(), defaultPresetId).name).toBe("Exam prep");
+});
+
+test("reseed does not replay a settings change whose checkpoint is ahead of the Instance", () => {
+  const { db, defaultPresetId, snapshot } = setup();
+  const seed = snapshot();
+  const edit = ahead(renamePresetEdit(seed, defaultPresetId, "Exam prep"), seed);
+
+  const recovery = recover(db, seed, [edit]);
+
+  expect(recovery.replayable).toEqual([]);
+});
+
+test("after a cold restore a settings change is replayable and the Instance still rejects a real conflict", () => {
+  const { db, defaultPresetId, snapshot, online } = setup();
+  const seed = snapshot();
+  const edit = renamePresetEdit(seed, defaultPresetId, "Exam prep");
+  const aheadEdit = ahead(renamePresetEdit(seed, defaultPresetId, "Ahead"), seed);
+  // Rotating the sync history is what a cold restore does to the Instance; the rest of the data stays.
+  rotateInstanceSyncHistory(db);
+  const before = presetValues(seed, defaultPresetId);
+  online({
+    type: "deck_preset.update",
+    payload: { id: defaultPresetId, name: "Renamed elsewhere", config: before.config },
+  });
+
+  const recovery = recover(db, seed, [edit, aheadEdit]);
+
+  expect(recovery).toMatchObject({ sameInstanceHistory: false, replayable: [edit.operationId] });
+  const syncEpoch = recovery.snapshot.cursor.syncEpoch;
+  if (!syncEpoch) throw new Error("No restored history");
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), { ...edit, syncEpoch }, now),
+  ).toMatchObject({
+    ok: false,
+    code: "OFFLINE_SETTINGS_CONFLICT",
+    // The checkpoint check raises the same code, so pin the value conflict by its message.
+    error: expect.stringContaining("changed on the Instance"),
+  });
 });
