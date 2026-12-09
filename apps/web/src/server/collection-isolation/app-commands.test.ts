@@ -273,6 +273,22 @@ const COMMAND_ATTACKS: Record<OnlineCommandType, readonly CommandAttack[]> = {
   "card.bulk_set_state": [
     (t) => ({ type: "card.bulk_set_state", payload: { cardIds: [t.cardId], action: "suspend" } }),
   ],
+  "card.bury": [
+    (t) => ({ type: "card.bury", payload: { cardId: t.cardId, scope: "card" } }),
+    (t) => ({ type: "card.bury", payload: { cardId: t.cardId, scope: "note" } }),
+  ],
+  "card.suspend": [
+    (t) => ({ type: "card.suspend", payload: { cardId: t.cardId, scope: "card" } }),
+    (t) => ({ type: "card.suspend", payload: { cardId: t.cardId, scope: "note" } }),
+  ],
+  "card.unbury": [
+    (t) => ({ type: "card.unbury", payload: { cardIds: [t.cardId] } }),
+    (t, a) => ({ type: "card.unbury", payload: { cardIds: [a.ids.cardId, t.cardId] } }),
+  ],
+  "card.unsuspend": [
+    (t) => ({ type: "card.unsuspend", payload: { cardIds: [t.cardId] } }),
+    (t, a) => ({ type: "card.unsuspend", payload: { cardIds: [a.ids.cardId, t.cardId] } }),
+  ],
   "attempt.create": [
     (t, a) => ({
       type: "attempt.create",

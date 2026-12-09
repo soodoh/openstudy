@@ -743,6 +743,46 @@ const PROBES: { readonly [T in CommandType]: readonly Probe<T>[] } = {
       },
     },
   ],
+  "card.bury": [
+    {
+      run: (ctx, measure) => {
+        const { cardId } = ctx.newNote();
+        return measure(() =>
+          ctx.command({ type: "card.bury", payload: { cardId, scope: "note" } }),
+        );
+      },
+    },
+  ],
+  "card.suspend": [
+    {
+      run: (ctx, measure) => {
+        const { cardId } = ctx.newNote();
+        return measure(() =>
+          ctx.command({ type: "card.suspend", payload: { cardId, scope: "note" } }),
+        );
+      },
+    },
+  ],
+  "card.unbury": [
+    {
+      run: (ctx, measure) => {
+        const { cardId } = ctx.newNote();
+        ctx.command({ type: "card.bury", payload: { cardId, scope: "card" } });
+        return measure(() => ctx.command({ type: "card.unbury", payload: { cardIds: [cardId] } }));
+      },
+    },
+  ],
+  "card.unsuspend": [
+    {
+      run: (ctx, measure) => {
+        const { cardId } = ctx.newNote();
+        ctx.command({ type: "card.suspend", payload: { cardId, scope: "card" } });
+        return measure(() =>
+          ctx.command({ type: "card.unsuspend", payload: { cardIds: [cardId] } }),
+        );
+      },
+    },
+  ],
   "attempt.create": [
     {
       run: (ctx, measure) => {

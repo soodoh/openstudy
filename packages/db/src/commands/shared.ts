@@ -10,11 +10,13 @@ import {
   deckSubtreeIds,
   type OrphanConfirmationImpact,
   type SchedulingState,
+  type StudyDay,
 } from "@openstudy/domain";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
+import { computeStudyDay } from "../deck-counts";
 import type { ReplicaChanges } from "../replica-history";
-import { cards, decks, tags } from "../schema";
+import { cards, collections, decks, tags } from "../schema";
 
 export interface CommandExecutionContext {
   readonly connection: OpenStudyDatabase;
@@ -102,6 +104,23 @@ export function collectDeckSubtreeIds(
     .where(eq(decks.collectionId, collectionId))
     .all();
   return deckSubtreeIds(allDecks, rootDeckId, options);
+}
+
+/** The Collection's Study Day at the command's `now`; throws `COLLECTION_NOT_FOUND`. */
+export function loadCurrentStudyDay({
+  connection,
+  collectionId,
+  now,
+}: CommandExecutionContext): StudyDay {
+  const row = connection.db
+    .select({ timezone: collections.timezone, dayRolloverHour: collections.dayRolloverHour })
+    .from(collections)
+    .where(eq(collections.id, collectionId))
+    .get();
+  if (!row) {
+    throw new CommandExecutionError("COLLECTION_NOT_FOUND", "Collection not found.");
+  }
+  return computeStudyDay(now, row.timezone, row.dayRolloverHour);
 }
 
 export function schedulingColumns(scheduling: SchedulingState) {

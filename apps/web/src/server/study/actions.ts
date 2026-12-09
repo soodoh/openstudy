@@ -1,18 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { loadCardStudyDetail } from "@openstudy/db";
 import {
-  getCollectionByUserId,
-  loadCardStudyDetail,
-  loadCollectionStudySnapshot,
-  loadReviewById,
-} from "@openstudy/db";
-import {
-  type Card,
+  type DomainCommand,
+  type DomainCommandReceipt,
   type DomainCommandResult,
   RATING_LABELS,
-  type SchedulingState,
 } from "@openstudy/domain";
-import { buryCard, suspendCard } from "@openstudy/scheduler";
-import type { CollectionContext } from "../collection-context";
+import type { CollectionContext, CommandRunOptions } from "../collection-context";
 import { mapCommandFailure } from "../route-helpers";
 import type {
   CollectionMutationResult,
@@ -22,6 +16,7 @@ import type {
   StudyCardActionKind,
   StudyCardActionRequest,
   StudySessionData,
+  StudyUndoActionPayload,
   StudyUndoEntry,
   UndoStudyActionData,
   UndoStudyActionRequest,
@@ -80,6 +75,20 @@ async function loadNextSessionOrError(
   return { ok: true, session: nextSessionRes.data };
 }
 
+/** Run options for a study request: the client's operation ID and checkpoint, at `now`. */
+function studyRunOptions(
+  input: { readonly operationId?: string; readonly baseRevision?: number | null },
+  now: number,
+): CommandRunOptions {
+  return { operationId: input.operationId, baseRevision: input.baseRevision ?? null, now };
+}
+
+/** A command the Card's current state refuses is a conflict with that state, not bad input. */
+function mapStudyCommandFailure(cmdRes: Extract<DomainCommandResult, { ok: false }>) {
+  const failure = mapCommandFailure(cmdRes);
+  return cmdRes.code === "INVARIANT_VIOLATION" ? { ...failure, status: 409 } : failure;
+}
+
 export async function rateStudyCard(
   ctx: CollectionContext,
   input: RateStudyCardRequest,
@@ -97,13 +106,9 @@ export async function rateStudyCard(
         filteredDeckId: input.filteredDeckId ?? null,
       },
     },
-    { operationId: input.operationId, baseRevision: input.baseRevision ?? null, now },
+    studyRunOptions(input, now),
   );
-  if (!cmdRes.ok) {
-    const failure = mapCommandFailure(cmdRes);
-    // The Card's current state refuses the rating: a conflict with that state, not bad input.
-    return cmdRes.code === "INVARIANT_VIOLATION" ? { ...failure, status: 409 } : failure;
-  }
+  if (!cmdRes.ok) return mapStudyCommandFailure(cmdRes);
   const rated = cmdRes.receipt.reviewRating;
   if (!rated) throw new Error("A review.rate receipt has no reviewRating.");
 
@@ -145,42 +150,30 @@ export async function rateStudyCard(
   };
 }
 
-export async function applyStudyCardAction(
-  ctx: CollectionContext,
+type CardActionCommand = Extract<
+  DomainCommand,
+  { type: "card.bury" | "card.suspend" | "card.set_due_date" | "card.reset" }
+>;
+
+/** The command for a Scheduling State action: the user's intent only; the handler plans it. */
+function cardActionCommand(
+  action: Exclude<StudyCardActionKind, "trash_note">,
   input: StudyCardActionRequest,
-  mediaSigning?: StudyMediaSigningContext,
-): Promise<CollectionMutationResult<StudyCardActionData>> {
-  const now = input.now ?? Date.now();
-  const snapshot = loadCollectionStudySnapshot(ctx.database, ctx.collectionId, now);
-  if (!snapshot) {
-    return {
-      ok: false,
-      status: 404,
-      code: "COLLECTION_NOT_FOUND",
-      error: "Collection not found.",
-    };
-  }
-
-  const detail = loadCardStudyDetail(ctx.database, ctx.collectionId, input.cardId);
-  if (!detail || detail.card.trashedAt !== null) {
-    return {
-      ok: false,
-      status: 404,
-      code: "ENTITY_NOT_FOUND",
-      error: `Active Card "${input.cardId}" not found.`,
-    };
-  }
-
-  const operationId = input.operationId?.trim() || randomUUID();
-  const baseRevision =
-    input.baseRevision !== undefined ? input.baseRevision : snapshot.collection.revision;
-
-  let cmdRes: DomainCommandResult;
-  let affectedCardIds: readonly string[];
-  let undoEntry: StudyUndoEntry;
-
-  const action: StudyCardActionKind = input.action;
+): CardActionCommand | { readonly invalid: string } {
+  const cardId = input.cardId;
   switch (action) {
+    case "bury_card":
+    case "bury_note":
+      return {
+        type: "card.bury",
+        payload: { cardId, scope: action === "bury_card" ? "card" : "note" },
+      };
+    case "suspend_card":
+    case "suspend_note":
+      return {
+        type: "card.suspend",
+        payload: { cardId, scope: action === "suspend_card" ? "card" : "note" },
+      };
     case "set_due_date": {
       const spec = input.setDueDate;
       if (
@@ -191,172 +184,119 @@ export async function applyStudyCardAction(
         spec.maxOffsetDays < spec.minOffsetDays
       ) {
         return {
-          ok: false,
-          status: 400,
-          code: "INVALID_COMMAND",
-          error: "Valid setDueDate offsets (minOffsetDays <= maxOffsetDays) are required.",
+          invalid: "Valid setDueDate offsets (minOffsetDays <= maxOffsetDays) are required.",
         };
       }
-
-      const reviewId = randomUUID();
-      cmdRes = ctx.run(
-        {
-          type: "card.set_due_date",
-          payload: {
-            cardIds: [detail.card.id],
-            minOffsetDays: spec.minOffsetDays,
-            maxOffsetDays: spec.maxOffsetDays,
-            updateInterval: Boolean(spec.updateInterval),
-            reviewIds: [reviewId],
-          },
-        },
-        { operationId: operationId, baseRevision: baseRevision, now: now },
-      );
-      if (!cmdRes.ok) {
-        return mapCommandFailure(cmdRes);
-      }
-
-      const persistedReviewId = cmdRes.receipt.entityIds[0] ?? reviewId;
-      affectedCardIds = [detail.card.id];
-      undoEntry = {
-        id: randomUUID(),
-        label: ACTION_UNDO_LABELS.set_due_date,
-        cardId: detail.card.id,
-        action: {
-          kind: "review",
-          reviewId: persistedReviewId,
+      return {
+        type: "card.set_due_date",
+        payload: {
+          cardIds: [cardId],
+          minOffsetDays: spec.minOffsetDays,
+          maxOffsetDays: spec.maxOffsetDays,
+          updateInterval: Boolean(spec.updateInterval),
         },
       };
-      break;
     }
-
-    case "reset_card": {
-      const restoreNewPosition = input.resetCard?.restoreNewPosition ?? true;
-      const resetCounts = input.resetCard?.resetCounts ?? false;
-      const reviewId = randomUUID();
-
-      cmdRes = ctx.run(
-        {
-          type: "card.reset",
-          payload: {
-            cardIds: [detail.card.id],
-            restoreNewPosition,
-            resetCounts,
-            reviewIds: [reviewId],
-          },
-        },
-        { operationId: operationId, baseRevision: baseRevision, now: now },
-      );
-      if (!cmdRes.ok) {
-        return mapCommandFailure(cmdRes);
-      }
-
-      const persistedReviewId = cmdRes.receipt.entityIds[0] ?? reviewId;
-      affectedCardIds = [detail.card.id];
-      undoEntry = {
-        id: randomUUID(),
-        label: ACTION_UNDO_LABELS.reset_card,
-        cardId: detail.card.id,
-        action: {
-          kind: "review",
-          reviewId: persistedReviewId,
+    case "reset_card":
+      return {
+        type: "card.reset",
+        payload: {
+          cardIds: [cardId],
+          restoreNewPosition: input.resetCard?.restoreNewPosition ?? true,
+          resetCounts: input.resetCard?.resetCounts ?? false,
         },
       };
-      break;
-    }
-
-    case "trash_note": {
-      const activeNoteCardIds = detail.siblings
-        .filter((c) => c.trashedAt === null)
-        .map((c) => c.id);
-
-      cmdRes = ctx.run(
-        {
-          type: "note.trash",
-          payload: { id: detail.note.id },
-        },
-        { operationId: operationId, baseRevision: baseRevision, now: now },
-      );
-      if (!cmdRes.ok) {
-        return mapCommandFailure(cmdRes);
-      }
-
-      affectedCardIds = activeNoteCardIds;
-      undoEntry = {
-        id: randomUUID(),
-        label: ACTION_UNDO_LABELS.trash_note,
-        cardId: detail.card.id,
-        action: {
-          kind: "note_restore",
-          noteId: detail.note.id,
-        },
-      };
-      break;
-    }
-
-    case "bury_card":
-    case "bury_note":
-    case "suspend_card":
-    case "suspend_note": {
-      let targets: readonly Card[];
-      if (action === "bury_card" || action === "suspend_card") {
-        targets = [detail.card];
-      } else if (action === "bury_note") {
-        targets = detail.siblings.filter((c) => c.trashedAt === null && !c.scheduling.suspended);
-        if (targets.length === 0) {
-          targets = [detail.card];
-        }
-      } else {
-        targets = detail.siblings.filter((c) => c.trashedAt === null);
-      }
-
-      const isBury = action === "bury_card" || action === "bury_note";
-      const snapshots: { readonly cardId: string; readonly previousScheduling: SchedulingState }[] =
-        [];
-      const updates: { readonly id: string; readonly scheduling: SchedulingState }[] = [];
-
-      for (const target of targets) {
-        snapshots.push({
-          cardId: target.id,
-          previousScheduling: { ...target.scheduling },
-        });
-        updates.push({
-          id: target.id,
-          scheduling: isBury
-            ? buryCard(target.scheduling, snapshot.studyDay, "manual")
-            : suspendCard(target.scheduling),
-        });
-      }
-
-      cmdRes = ctx.run(
-        {
-          type: "card.batch_update_scheduling",
-          payload: { updates },
-        },
-        { operationId: operationId, baseRevision: baseRevision, now: now },
-      );
-      if (!cmdRes.ok) {
-        return mapCommandFailure(cmdRes);
-      }
-
-      affectedCardIds = updates.map((u) => u.id);
-      undoEntry = {
-        id: randomUUID(),
-        label: ACTION_UNDO_LABELS[action],
-        cardId: detail.card.id,
-        action: {
-          kind: "scheduling_restore",
-          actionKind: action,
-          snapshots,
-        },
-      };
-      break;
-    }
-
     default: {
       const exhaustive: never = action;
       throw new Error(`Unhandled StudyCardActionKind: ${String(exhaustive)}`);
     }
+  }
+}
+
+/** What a successful action's receipt says it changed, and how to undo it. */
+function cardActionOutcome(
+  command: CardActionCommand,
+  input: StudyCardActionRequest,
+  entityIds: readonly string[],
+): { readonly affectedCardIds: readonly string[]; readonly undo: StudyUndoActionPayload } {
+  switch (command.type) {
+    case "card.bury":
+      return { affectedCardIds: entityIds, undo: { kind: "unbury", cardIds: entityIds } };
+    case "card.suspend":
+      return { affectedCardIds: entityIds, undo: { kind: "unsuspend", cardIds: entityIds } };
+    case "card.set_due_date":
+    case "card.reset": {
+      // `[reviewId, cardId]`: the manual Review records the Scheduling State it replaced.
+      const reviewId = entityIds[0];
+      if (!reviewId) throw new Error(`A ${command.type} receipt has no Review ID.`);
+      return { affectedCardIds: [input.cardId], undo: { kind: "review", reviewId } };
+    }
+  }
+}
+
+/**
+ * Moves the studied Card's Note to Trash. The Card's Note is read in the same transaction as
+ * the write, so the Cards reported are the ones the Note took to Trash.
+ */
+function trashStudiedNote(
+  ctx: CollectionContext,
+  input: StudyCardActionRequest,
+  runOptions: CommandRunOptions,
+):
+  | {
+      readonly ok: true;
+      readonly receipt: DomainCommandReceipt;
+      readonly noteId: string;
+      readonly affectedCardIds: readonly string[];
+    }
+  | Extract<CollectionMutationResult<never>, { ok: false }> {
+  return ctx.atomically(() => {
+    const detail = loadCardStudyDetail(ctx.database, ctx.collectionId, input.cardId);
+    if (!detail || detail.card.trashedAt !== null) {
+      return {
+        ok: false,
+        status: 404,
+        code: "ENTITY_NOT_FOUND",
+        error: `Active Card "${input.cardId}" not found.`,
+      } as const;
+    }
+    const cmdRes = ctx.run({ type: "note.trash", payload: { id: detail.note.id } }, runOptions);
+    if (!cmdRes.ok) return mapCommandFailure(cmdRes);
+    return {
+      ok: true,
+      receipt: cmdRes.receipt,
+      noteId: detail.note.id,
+      affectedCardIds: detail.siblings.map(({ id }) => id),
+    } as const;
+  });
+}
+
+export async function applyStudyCardAction(
+  ctx: CollectionContext,
+  input: StudyCardActionRequest,
+  mediaSigning?: StudyMediaSigningContext,
+): Promise<CollectionMutationResult<StudyCardActionData>> {
+  const now = input.now ?? ctx.now;
+  const runOptions = studyRunOptions(input, now);
+
+  let receipt: DomainCommandReceipt;
+  let affectedCardIds: readonly string[];
+  let undo: StudyUndoActionPayload;
+  if (input.action === "trash_note") {
+    const trashed = trashStudiedNote(ctx, input, runOptions);
+    if (!trashed.ok) return trashed;
+    receipt = trashed.receipt;
+    affectedCardIds = trashed.affectedCardIds;
+    undo = { kind: "note_restore", noteId: trashed.noteId };
+  } else {
+    const command = cardActionCommand(input.action, input);
+    if ("invalid" in command) {
+      return { ok: false, status: 400, code: "INVALID_COMMAND", error: command.invalid };
+    }
+    const cmdRes = ctx.run(command, runOptions);
+    if (!cmdRes.ok) return mapStudyCommandFailure(cmdRes);
+    receipt = cmdRes.receipt;
+    ({ affectedCardIds, undo } = cardActionOutcome(command, input, receipt.entityIds));
   }
 
   const nextSessionRes = await loadNextSessionOrError(
@@ -377,13 +317,32 @@ export async function applyStudyCardAction(
     ok: true,
     status: 200,
     data: {
-      action,
+      action: input.action,
       affectedCardIds,
-      undoEntry,
+      undoEntry: {
+        id: randomUUID(),
+        label: ACTION_UNDO_LABELS[input.action],
+        cardId: input.cardId,
+        action: undo,
+      },
       nextSession: nextSessionRes.session,
     },
-    receipt: cmdRes.receipt,
+    receipt,
   };
+}
+
+/** The command that undoes a study action: names what to undo; the handler plans the restore. */
+function undoCommand(action: StudyUndoActionPayload, now: number): DomainCommand {
+  switch (action.kind) {
+    case "review":
+      return { type: "review.undo", payload: { reviewId: action.reviewId, undoneAt: now } };
+    case "note_restore":
+      return { type: "note.restore", payload: { id: action.noteId } };
+    case "unbury":
+      return { type: "card.unbury", payload: { cardIds: action.cardIds } };
+    case "unsuspend":
+      return { type: "card.unsuspend", payload: { cardIds: action.cardIds } };
+  }
 }
 
 export async function undoStudyAction(
@@ -391,78 +350,16 @@ export async function undoStudyAction(
   input: UndoStudyActionRequest,
   mediaSigning?: StudyMediaSigningContext,
 ): Promise<CollectionMutationResult<UndoStudyActionData>> {
-  const { database, userId } = ctx;
-  const now = input.now ?? Date.now();
-  const collection = getCollectionByUserId(database, userId);
-  if (!collection) {
-    return {
-      ok: false,
-      status: 404,
-      code: "COLLECTION_NOT_FOUND",
-      error: "Collection not found.",
-    };
-  }
-
-  const operationId = input.operationId?.trim() || randomUUID();
-  const baseRevision = input.baseRevision !== undefined ? input.baseRevision : collection.revision;
-  let restoredCardId: string | null = input.entry.cardId || null;
-  let cmdRes: DomainCommandResult;
-
-  if (input.entry.action.kind === "review") {
-    const reviewRow = loadReviewById(ctx.database, ctx.collectionId, input.entry.action.reviewId);
-    if (!reviewRow) {
-      return {
-        ok: false,
-        status: 404,
-        code: "ENTITY_NOT_FOUND",
-        error: `Review "${input.entry.action.reviewId}" not found.`,
-      };
-    }
-    restoredCardId = reviewRow.cardId ?? restoredCardId;
-    cmdRes = ctx.run(
-      {
-        type: "review.undo",
-        payload: {
-          reviewId: input.entry.action.reviewId,
-          undoneAt: now,
-        },
-      },
-      { operationId: operationId, baseRevision: baseRevision, now: now },
-    );
-  } else if (input.entry.action.kind === "note_restore") {
-    cmdRes = ctx.run(
-      {
-        type: "note.restore",
-        payload: { id: input.entry.action.noteId },
-      },
-      { operationId: operationId, baseRevision: baseRevision, now: now },
-    );
-  } else {
-    if (input.entry.action.snapshots.length === 0) {
-      return {
-        ok: false,
-        status: 400,
-        code: "INVALID_COMMAND",
-        error: "Undo entry contains no Card snapshots to restore.",
-      };
-    }
-    cmdRes = ctx.run(
-      {
-        type: "card.batch_update_scheduling",
-        payload: {
-          updates: input.entry.action.snapshots.map((snapshot) => ({
-            id: snapshot.cardId,
-            scheduling: snapshot.previousScheduling,
-          })),
-        },
-      },
-      { operationId: operationId, baseRevision: baseRevision, now: now },
-    );
-  }
-
+  const now = input.now ?? ctx.now;
+  const { action } = input.entry;
+  const cmdRes = ctx.run(undoCommand(action, now), studyRunOptions(input, now));
   if (!cmdRes.ok) {
     return mapCommandFailure(cmdRes);
   }
+  // `review.undo` names the Review's Card second when the Card still exists.
+  const restoredCardId =
+    (action.kind === "review" ? cmdRes.receipt.entityIds[1] : undefined) ??
+    (input.entry.cardId || null);
 
   const nextSessionRes = await loadNextSessionOrError(
     ctx,

@@ -1,4 +1,4 @@
-import type { BulkCardStateAction } from "../commands";
+import type { BulkCardStateAction, StudyActionScope } from "../commands";
 import type {
   AttemptGradingResult,
   BuryKind,
@@ -42,6 +42,7 @@ const VALID_BULK_CARD_STATE_ACTIONS = new Set<BulkCardStateAction>([
   "bury",
   "unbury",
 ]);
+const VALID_STUDY_ACTION_SCOPES = new Set<StudyActionScope>(["card", "note"]);
 const MAX_DUE_OFFSET_DAYS = 36_500;
 const REVIEW_RATE_KEYS: ReadonlySet<string> = new Set<
   keyof Extract<import("../commands").DomainCommand, { type: "review.rate" }>["payload"]
@@ -118,6 +119,18 @@ function validateUniqueCardIds(cardIds: unknown, path: string, issues: Validatio
     } else {
       seen.add(id);
     }
+  }
+}
+
+function validateStudyAction(
+  payload: { readonly cardId: string; readonly scope: StudyActionScope },
+  issues: ValidationIssue[],
+): void {
+  if (!isValidEntityId(payload.cardId)) {
+    issues.push({ path: "command.payload.cardId", message: "Invalid Card ID." });
+  }
+  if (!VALID_STUDY_ACTION_SCOPES.has(payload.scope)) {
+    issues.push({ path: "command.payload.scope", message: "Scope must be card or note." });
   }
 }
 
@@ -369,6 +382,10 @@ export const studyCommandValidators: CommandValidatorMap<
   | "card.reset"
   | "card.bulk_change_home_deck"
   | "card.bulk_set_state"
+  | "card.bury"
+  | "card.suspend"
+  | "card.unbury"
+  | "card.unsuspend"
   | "attempt.create"
   | "review.record"
   | "review.rate"
@@ -491,6 +508,22 @@ export const studyCommandValidators: CommandValidatorMap<
         message: "Action must be suspend, unsuspend, bury, or unbury.",
       });
     }
+  },
+
+  "card.bury"(payload, issues) {
+    validateStudyAction(payload, issues);
+  },
+
+  "card.suspend"(payload, issues) {
+    validateStudyAction(payload, issues);
+  },
+
+  "card.unbury"(payload, issues) {
+    validateUniqueCardIds(payload.cardIds, "command.payload.cardIds", issues);
+  },
+
+  "card.unsuspend"(payload, issues) {
+    validateUniqueCardIds(payload.cardIds, "command.payload.cardIds", issues);
   },
 
   "attempt.create"(payload, issues) {

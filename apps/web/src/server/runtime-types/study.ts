@@ -132,12 +132,14 @@ export type StudyUndoActionPayload =
       readonly reviewId: string;
     }
   | {
-      readonly kind: "scheduling_restore";
-      readonly actionKind: StudyCardActionKind;
-      readonly snapshots: readonly {
-        readonly cardId: string;
-        readonly previousScheduling: SchedulingState;
-      }[];
+      /** Lifts the manual burial from these Cards (`card.unbury`). */
+      readonly kind: "unbury";
+      readonly cardIds: readonly string[];
+    }
+  | {
+      /** Unsuspends these Cards (`card.unsuspend`). */
+      readonly kind: "unsuspend";
+      readonly cardIds: readonly string[];
     }
   | {
       readonly kind: "note_restore";
