@@ -15,7 +15,7 @@ import {
  * snapshot and reseed. Every operation verifies the origin, GETs included. The order is 503
  * (not ready), 403 (origin), 401 (session), then for uploads 412 (the replica's User is not the
  * session's) before the body is read, then 400 for a body that is not JSON. See "Upload status
- * contract" in docs/web-runtime.md.
+ * contract" in docs/web-runtime/offline-pending-changes.md.
  */
 
 /** The replica's `OFFLINE_SYNC_USER_HEADER` must name the session's User (412). */

@@ -57,8 +57,9 @@ interface UploadRoute {
 }
 
 /**
- * The upload status contract (docs/web-runtime.md). Session, transport, and Instance failures
- * (`503` while not ready or restoring) leave the change queued for a later retry.
+ * The upload status contract (docs/web-runtime/offline-pending-changes.md). Session, transport,
+ * and Instance failures (`503` while not ready or restoring) leave the change queued for a later
+ * retry.
  */
 const routes = {
   change: {

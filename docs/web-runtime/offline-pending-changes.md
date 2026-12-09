@@ -1,0 +1,32 @@
+# Offline browsing: Pending Changes & upload status
+
+- **Offline Note changes** use the browser editor and session-authenticated `POST /api/collection/sync`.
+  - Both uploads and recovery POSTs check the expected User against the active session before reading the Pending Changes payload.
+  - Earlier read-only downloads can be removed and downloaded again to enable editing.
+  - IndexedDB stores Pending Changes as the local overlay over the canonical snapshot.
+  - V2 merges independent fields and Tag deltas, rejects stale deletion of an edited Note, and sends dependent changes only after the required receipts are verified.
+  - Receipt metadata distinguishes changes to field values and Tag membership from an implicit no-op, so an inverse dependent change cannot silently undo an Instance edit.
+  - The Instance answers "who else changed this since the checkpoint" through `openOfflineBase` in [`replica-history.ts`](../../packages/db/src/replica-history.ts).
+  - A receipt accounts for the device's base only when it is a verified dependency and a command with an offline checkpoint (`offline-exact` or `offline-merge`) in the catalog; every other receipt is concurrent, including an online command whose operation ID the device named.
+  - After applying a receipt and canonical pull together, the ledger marks the change verified.
+  - Resolution that writes uses a new operation ID and the exact displayed Collection revision; a resolution that changes or discards the original result leaves its dependents held.
+  - Web Locks serialize uploads across tabs; browsers without Web Locks remain read-only.
+  - V1 single-field operations retain their original replay semantics.
+  - Each Pending Change version's device behaviour (label, overlay, what it wrote for dependency inference (`footprint`), reseed recheck, upload rejection rules, Sync Hub resolution and description) is one entry in [`pending-kinds.ts`](../../apps/web/src/offline/pending-kinds.ts), and its envelope builder (`build…`) is in that version's module; its contract suite runs over one fixture per version.
+  - A failed local write leaves the editor in memory during offline-shell navigation; that draft is not backed up and does not survive a full reload.
+  - Open editors also hold a shared Web Lock so another tab cannot opt out, sign out, or replace the local snapshot mid-edit.
+- **Saving on the device:** Every save of a Pending Change goes through `enqueuePendingChanges(expected, planner)` ([`browser-pending-queue.ts`](../../apps/web/src/offline/browser-pending-queue.ts) binds [`pending-queue.ts`](../../apps/web/src/offline/pending-queue.ts) to the browser); each User intent is one pure planner in [`pending-plans.ts`](../../apps/web/src/offline/pending-plans.ts) (`planNoteChange`, `planNoteAuthoring`, `planTrashChanges`, `planDeckChange`, `planStudySettings`, `planRating`, `planReviewUndo`).
+  - In one readwrite transaction the queue checks, in order: a ready replica for the current grant (otherwise `unavailable`); the generation, and the cursor when given (`stale`); writes allowed, no pending reseed (Undo may still save while a pull waits on a rating's receipt), a sync epoch, and room in the queue (`unavailable`).
+  - It then runs the planner, refuses a plan that would leave more than `MAX_PENDING_CHANGES` or holds an unsupported envelope, and builds every ledger entry itself (`pendingEntry`: ID = operation ID, releases dependents, `authoredAt` = the save time).
+  - A planner gets a change's `requires` only from `view.dependencies(reads)` ([`pending-dependencies.ts`](../../apps/web/src/offline/pending-dependencies.ts); the `InferredRequires` type enforces it): it declares what it read with that module's read constructors (`noteChangeReads`, `noteEditorRead`, `trashReads`, `deckReads`, `studySettingsReads`, `ratingReads`, `deckPlacementReads`, `mediaAssetReads`, `namedRead`), and the resolver matches them against each earlier entry's declared footprint and returns `requires` in ledger order.
+  - A read entry that is not clean (held, rejected, proposed, or behind one) makes Trash changes and ratings `stale` and Note authoring `invalid`; Note changes, settings and Deck changes wait for it.
+  - Which earlier change each User intent reads is pinned by the matrix in [`pending-dependencies.test.ts`](../../apps/web/src/offline/pending-dependencies.test.ts), run through the queue's pure core.
+  - Media Asset bytes, their uploads and the change that requires them are written in one IndexedDB transaction, bytes first; [`putLedger`](../../apps/web/src/offline/replica-store.ts) is the only ledger write, and it drops the bytes no Pending Change still holds.
+  - Refusals are results (`stale`, `invalid` with a message, `unavailable`), never throws; only a storage failure or a planner bug rejects, and then nothing is kept.
+  - After a commit the queue notifies other tabs and, while online, starts a sync behind any pass in flight, for every save including study settings (an Undo saved as a conflict does not sync).
+  - Sync Hub resolution (`resolveOfflineChange`) goes through the same queue.
+  - Storage is a seam: [`replica-store.ts`](../../apps/web/src/offline/replica-store.ts) holds the `ReplicaDatabase` port, the IndexedDB adapter and the slot layout, [`replica-access.ts`](../../apps/web/src/offline/replica-access.ts) runs the grant, origin, snapshot-version and Web Locks gates over a `ReplicaHost`, and the in-memory adapter ([`memory-replica.ts`](../../apps/web/src/offline/memory-replica.ts)) runs the same gates and queue in unit tests.
+- **Upload status contract:** [`pending-upload.ts`](../../apps/web/src/offline/pending-upload.ts) holds a Pending Change in Sync Hub when its upload answers `400`, `403`, `404`, `409`, or `422` (a Media Asset upload: `400`, `409`, `413`, `415`, or `422`) and keeps it queued for retry on any other status.
+  - An Instance that refuses temporarily (not ready, in a restore hold, overloaded) answers `503`, never one of those codes.
+  - [`pending-upload.test.ts`](../../apps/web/src/offline/pending-upload.test.ts) is its executable check: every status, error code, and Pending Change kind, with the exact hold each answer causes.
+  - On the Instance side, [`app-api/sync.ts`](../../apps/web/src/server/app-api/sync.ts) owns these routes' statuses and their order (`503`, `403` origin, `401`, `412` when the replica's User is not the session's, then the body); [`app-api/sync.test.ts`](../../apps/web/src/server/app-api/sync.test.ts) pins them.

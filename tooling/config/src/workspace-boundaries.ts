@@ -839,7 +839,7 @@ async function checkWebApp(
     violations.push({
       packageName,
       file: relative(repoRoot, join(pkgDir, file)),
-      reason: `Route-reachable server module must not import "${specifier}", even for types: routes reach only the bridge modules, the app API table (app-api), runtime-registry, runtime-types, not-ready, and public-api/problem, so they cannot name InstanceRuntime.actAs or bind a User without a session (Collection isolation; docs/web-runtime.md)`,
+      reason: `Route-reachable server module must not import "${specifier}", even for types: routes reach only the bridge modules, the app API table (app-api), runtime-registry, runtime-types, not-ready, and public-api/problem, so they cannot name InstanceRuntime.actAs or bind a User without a session (Collection isolation; docs/web-runtime/collection-isolation.md)`,
     });
   }
 
@@ -905,7 +905,7 @@ async function checkWebApp(
             file: relative(repoRoot, fullPath),
             reason: FORWARDER_ROUTE_SERVER_TARGETS.has(routeFile)
               ? `Forwarder route must not import "${specifier}" (it forwards to src/server/runtime-registry only)`
-              : `App API route must not import "${specifier}" (it binds appApiHandlers from src/server/app-api only; declare the operation in src/server/app-api, see docs/web-runtime.md)`,
+              : `App API route must not import "${specifier}" (it binds appApiHandlers from src/server/app-api only; declare the operation in src/server/app-api, see docs/web-runtime/app-api.md)`,
           });
         } else if (
           resolvedRel.startsWith("src/server/") &&
@@ -933,7 +933,7 @@ async function checkWebApp(
       violations.push({
         packageName,
         file: relative(repoRoot, fullPath),
-        reason: `Web route imports status-setting server function(s) (${importedStatusFns.join(", ")}) without narrowing HTTP >= 400 rejections via getHttpErrorStatus from src/lib/http-error (docs/web-runtime.md)`,
+        reason: `Web route imports status-setting server function(s) (${importedStatusFns.join(", ")}) without narrowing HTTP >= 400 rejections via getHttpErrorStatus from src/lib/http-error (docs/web-runtime/startup.md)`,
       });
     }
   }

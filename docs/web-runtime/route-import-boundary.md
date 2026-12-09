@@ -1,0 +1,12 @@
+# Route import boundary (Nitro bundle isolation)
+
+Files under `apps/web/src/routes/**` may only import from `src/server/**` via the allowlisted zero-heavy-dep bridge modules (`src/server/app-api/index.ts`, `src/server/runtime-registry.ts`, `src/server/health.ts`, `src/server/auth-fns.ts`, `src/server/collection-fns.ts`, `src/server/stats-fns.ts`). Importing `@openstudy/db`, `bun:sqlite`, `better-auth`, `nodemailer`, or server implementation modules directly from routes drags Drizzle's migrator or server auth internals into Nitro's SSR bundle.
+
+- `InstanceRuntimeHandle` in [`runtime-registry.ts`](../../apps/web/src/server/runtime-registry.ts) holds the Instance-wide methods, none of which takes a User; [`runtime.ts`](../../apps/web/src/server/runtime.ts) implements them.
+- User-scoped work is reached only through `runtime.admit(headers, { verifyOrigin })`.
+- It checks readiness (with restore-hold detection), then the origin, then the session cookie, in that order, and answers `not_ready`, `cross_origin`, `unauthenticated`, or `admitted` with `collection`, `account`, and `admin` handles bound to the session User.
+- The app API pipeline ([App API](app-api.md)) maps the refusals to `503`, `403`, and `401` and hands the handles to the operation (`caller.collection.patchDeck(input)`); server functions call `admit` themselves.
+- To add a capability, declare it on `CollectionHandle`, `AccountHandle`, or `AdminHandle` and add one entry to the matching table in [`session-user-handle.ts`](../../apps/web/src/server/session-user-handle.ts): the entry's constructor (`query`, `mutation`, their async forms, or `custom`) picks the one not-ready result, and the binder runs the gate before every call.
+- A Collection capability uses a `collection*` constructor (`collectionQuery`, `collectionMutation`, and their async forms): the binder opens the User's [Collection context](collection-context.md) before the service runs and answers the entry's declared `refused` value (`403` "Active User required.") when the User is no longer active.
+- The route-reachable server modules (the bridges above, `app-api/*`, `route-helpers.ts`, `runtime-registry.ts`, `runtime-types/*`, `not-ready.ts`, and `public-api/problem.ts`) may import only each other, type-only imports included, so no route can name `runtime.ts` or `session-user-handle.ts`.
+- Enforced by `tooling/config/src/workspace-boundaries.ts` and `apps/web/scripts/check-build-output.ts` during `bun run test` and `bun run build`.
