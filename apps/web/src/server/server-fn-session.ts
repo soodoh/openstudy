@@ -15,6 +15,13 @@ import {
  * `{ status: "unauthenticated" }` with HTTP 200: routes redirect to sign-in from that body, and a
  * status >= 400 would make the client-side server-function call reject instead. A refused (403) or
  * missing (404) result sets that status, which routes narrow with `getHttpErrorStatus`.
+ *
+ * Three exports share the work: `withSessionCollection` maps a Collection result completely;
+ * `withAdmittedSession` admits for loaders that need the `account` or `admin` handle and leaves the
+ * result to the loader, which sets a 403/404 itself through `refuse` (`getAdminPageData` maps its
+ * `admin` results this way). Two loaders stay outside on purpose: `getInvitationPreviewFn` is
+ * public and needs no session, and `getServerAuthState` calls `runtime.admit` itself because it
+ * must see the not-admitted branch to refresh or lock the offline-grant cookie.
  */
 
 export type AdmittedSession = Extract<Admission, { readonly status: "admitted" }>;
@@ -50,7 +57,7 @@ export async function withAdmittedSession<TResult>(
 }
 
 /**
- * Admits the session and runs one Collection query. An ok result is projected with `ok`. `403`
+ * Admits the session and runs one Collection query. An ok result is projected with `toPage`. `403`
  * (the User is no longer active) sets the 403 status and answers unauthenticated. `404` sets the
  * 404 status and answers `notFound(error)` when the loader declares one. Any other failure throws.
  */
@@ -59,13 +66,13 @@ export async function withSessionCollection<TData, TOk, TNotFound = never>(
     admission: AdmittedSession,
     headers: Headers,
   ) => CollectionQueryResult<TData> | Promise<CollectionQueryResult<TData>>,
-  ok: (data: TData) => TOk,
+  toPage: (data: TData) => TOk,
   options: { readonly notFound?: (error: string) => TNotFound } = {},
 ): Promise<TOk | TNotFound | Unauthenticated> {
   const admitted = await admitRequest();
   if (!admitted) return UNAUTHENTICATED;
   const result = await run(admitted.admission, admitted.headers);
-  if (result.ok) return ok(result.data);
+  if (result.ok) return toPage(result.data);
   if (result.status === 403) return refuse(403, UNAUTHENTICATED);
   if (result.status === 404 && options.notFound) return refuse(404, options.notFound(result.error));
   throw new Error(result.error);

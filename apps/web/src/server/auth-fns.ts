@@ -14,7 +14,7 @@ import {
   type PersonalAccessTokenSummary,
   type RuntimeAuthMode,
 } from "./runtime-registry";
-import { refuse, withAdmittedSession } from "./server-fn-session";
+import { refuse, type Unauthenticated, withAdmittedSession } from "./server-fn-session";
 
 export interface ServerAuthState {
   readonly metadata: AuthPublicMetadata;
@@ -22,7 +22,7 @@ export interface ServerAuthState {
 }
 
 export type AdminPageData =
-  | { readonly status: "unauthenticated" }
+  | Unauthenticated
   | { readonly status: "forbidden" }
   | {
       readonly status: "ok";
@@ -95,7 +95,7 @@ export const getInvitationPreviewFn = createServerFn({ method: "GET" })
   );
 
 export type PersonalAccessTokensPageData =
-  | { readonly status: "unauthenticated" }
+  | Unauthenticated
   | { readonly status: "ok"; readonly tokens: readonly PersonalAccessTokenSummary[] };
 
 export const getPersonalAccessTokensPageData = createServerFn({ method: "GET" }).handler(

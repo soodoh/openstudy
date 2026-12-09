@@ -1,10 +1,10 @@
 import { isHistoricalStatsWindow } from "@openstudy/domain";
 import { createServerFn } from "@tanstack/react-start";
 import type { CollectionStatsData, CollectionStatsRequest, StatsScope } from "./runtime-registry";
-import { withSessionCollection } from "./server-fn-session";
+import { type Unauthenticated, withSessionCollection } from "./server-fn-session";
 
 type CollectionStatsPageData =
-  | { readonly status: "unauthenticated" }
+  | Unauthenticated
   | { readonly status: "ok"; readonly stats: CollectionStatsData };
 
 function validateScope(scope: StatsScope): StatsScope {

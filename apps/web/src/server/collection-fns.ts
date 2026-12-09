@@ -9,10 +9,10 @@ import type {
   StudySessionData,
   TrashOverviewData,
 } from "./runtime-registry";
-import { withSessionCollection } from "./server-fn-session";
+import { type Unauthenticated, withSessionCollection } from "./server-fn-session";
 
 export type CollectionOverviewPageData =
-  | { readonly status: "unauthenticated" }
+  | Unauthenticated
   | { readonly status: "ok"; readonly overview: CollectionOverviewData };
 
 export const getCollectionOverviewFn = createServerFn({ method: "GET" }).handler(
@@ -24,7 +24,7 @@ export const getCollectionOverviewFn = createServerFn({ method: "GET" }).handler
 );
 
 export type StudySessionPageData =
-  | { readonly status: "unauthenticated" }
+  | Unauthenticated
   | { readonly status: "not_found"; readonly error: string }
   | { readonly status: "ok"; readonly session: StudySessionData };
 
@@ -76,7 +76,7 @@ export const getStudySessionFn = createServerFn({ method: "GET" })
   );
 
 export type CollectionTrashPageData =
-  | { readonly status: "unauthenticated" }
+  | Unauthenticated
   | { readonly status: "ok"; readonly trash: TrashOverviewData };
 
 export const getCollectionTrashFn = createServerFn({ method: "GET" }).handler(
@@ -88,7 +88,7 @@ export const getCollectionTrashFn = createServerFn({ method: "GET" }).handler(
 );
 
 export type NoteTypesOverviewPageData =
-  | { readonly status: "unauthenticated" }
+  | Unauthenticated
   | { readonly status: "ok"; readonly overview: NoteTypesOverviewData };
 
 export const getNoteTypesOverviewFn = createServerFn({ method: "GET" }).handler(
@@ -100,7 +100,7 @@ export const getNoteTypesOverviewFn = createServerFn({ method: "GET" }).handler(
 );
 
 export type CollectionBrowserPageData =
-  | { readonly status: "unauthenticated" }
+  | Unauthenticated
   | { readonly status: "ok"; readonly browser: CollectionBrowserData };
 
 export const getCollectionBrowserFn = createServerFn({ method: "GET" })

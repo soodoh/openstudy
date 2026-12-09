@@ -238,15 +238,14 @@ function listServerFnBlocks(source: string): ServerFnBlock[] {
 }
 
 /**
- * A loader sets an HTTP status >= 400 directly, or through the helpers in
- * `src/server/server-fn-session.ts`: `withSessionCollection` (403/404 from a Collection result)
- * and `refuse` (an explicit 403/404). `withAdmittedSession` alone never sets one: a request that
- * is not admitted answers `unauthenticated` with a 200 on purpose.
+ * A loader sets an HTTP status >= 400 through the helpers in `src/server/server-fn-session.ts`:
+ * `withSessionCollection` (403/404 from a Collection result) and `refuse` (an explicit 403/404).
+ * `withAdmittedSession` alone never sets one: a request that is not admitted answers
+ * `unauthenticated` with a 200 on purpose. Calling `setResponseStatus` directly is rejected
+ * separately (`findDirectStatusCalls`).
  */
 function setsHttpErrorStatus(block: ServerFnBlock): boolean {
-  return /\b(?:setResponseStatus\s*\(\s*[45]\d\d|withSessionCollection\s*[(<]|refuse\s*\(\s*[45]\d\d)/.test(
-    block.text,
-  );
+  return /\b(?:withSessionCollection\s*[(<]|refuse\s*\(\s*[45]\d\d)/.test(block.text);
 }
 
 function findStatusSettingServerFns(source: string): Set<string> {
@@ -257,19 +256,87 @@ function findStatusSettingServerFns(source: string): Set<string> {
   );
 }
 
-/**
- * Loaders that answer a refusal body (`{ status: "unauthenticated" | "forbidden" | "not_found" }`)
- * without a status-setting call, so the refusal reaches the client as a 200.
- */
-function findSilentRefusalServerFns(source: string): string[] {
-  return listServerFnBlocks(source)
-    .filter(
-      (block) =>
-        /\{\s*status:\s*"(?:unauthenticated|forbidden|not_found)"/.test(block.text) &&
-        !setsHttpErrorStatus(block),
-    )
-    .map(({ name }) => name);
+/** A `*-fns.ts` file calls `setResponseStatus` itself instead of going through `refuse`. */
+function findDirectStatusCalls(source: string): boolean {
+  return /\bsetResponseStatus\s*\(/.test(stripComments(source));
 }
+
+type RefusalKind = "unauthenticated" | "forbidden" | "not_found";
+
+interface SilentRefusal {
+  readonly name: string;
+  readonly kind: RefusalKind;
+}
+
+/**
+ * The end of the expression that starts at `start`: the first unmatched closing bracket, or (with
+ * `stopAtComma`) a comma outside any bracket. String literals are skipped.
+ */
+function expressionEnd(text: string, start: number, stopAtComma: boolean): number {
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    const char = text[i] as string;
+    if (char === '"' || char === "'" || char === "`") {
+      i = text.indexOf(char, i + 1);
+      if (i === -1) return text.length;
+    } else if ("([{".includes(char)) {
+      depth++;
+    } else if (")]}".includes(char)) {
+      if (depth === 0) return i;
+      depth--;
+    } else if (stopAtComma && char === "," && depth === 0) {
+      return i;
+    }
+  }
+  return text.length;
+}
+
+function rangesAfter(
+  text: string,
+  opener: RegExp,
+  stopAtComma: boolean,
+): readonly (readonly [number, number])[] {
+  return [...text.matchAll(opener)].map((match) => {
+    const start = match.index + match[0].length;
+    return [start, expressionEnd(text, start, stopAtComma)] as const;
+  });
+}
+
+/**
+ * Refusal bodies (`status: "unauthenticated" | "forbidden" | "not_found"`) a loader writes where
+ * they would reach the client as a 200. A `forbidden` body belongs inside `refuse(403, ...)`, a
+ * `not_found` body inside `refuse(404, ...)` or the `notFound` option of `withSessionCollection`,
+ * and a loader never writes `unauthenticated`: `withAdmittedSession` and `withSessionCollection`
+ * answer it. Type declarations (`readonly status: "..."`) are not bodies.
+ */
+function findSilentRefusalServerFns(source: string): SilentRefusal[] {
+  const found = new Map<string, SilentRefusal>();
+  for (const { name, text } of listServerFnBlocks(source)) {
+    const refuseArgs = rangesAfter(text, /\brefuse\s*\(/g, false);
+    const notFoundOption = rangesAfter(text, /\bnotFound\s*:\s*/g, true);
+    const within = (ranges: readonly (readonly [number, number])[], index: number) =>
+      ranges.some(([from, to]) => index >= from && index < to);
+    for (const match of text.matchAll(
+      /(?<!\breadonly\s+)\bstatus:\s*"(unauthenticated|forbidden|not_found)"/g,
+    )) {
+      const kind = match[1] as RefusalKind;
+      const allowed =
+        (kind === "forbidden" && within(refuseArgs, match.index)) ||
+        (kind === "not_found" &&
+          (within(refuseArgs, match.index) || within(notFoundOption, match.index)));
+      if (!allowed) found.set(`${name}:${kind}`, { name, kind });
+    }
+  }
+  return [...found.values()];
+}
+
+const SILENT_REFUSAL_FIX: Record<RefusalKind, string> = {
+  unauthenticated:
+    "use withAdmittedSession or withSessionCollection, which answer it for a request that is not admitted",
+  forbidden: "wrap the body in refuse(403, body)",
+  not_found:
+    "wrap the body in refuse(404, body), or use the notFound option of withSessionCollection",
+};
 
 function extractNamedImports(source: string, moduleSpecifier: string): string[] {
   const escaped = moduleSpecifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -813,6 +880,11 @@ const ROUTE_REACHABLE_SERVER_MODULES = new Set([
   "src/server/public-api/openapi-types",
 ]);
 
+const ROUTE_REACHABLE_SERVER_MODULE_NAMES = [
+  ...[...ROUTE_REACHABLE_SERVER_MODULES].map((module) => module.replace("src/server/", "")),
+  "runtime-types/*",
+].join(", ");
+
 function isRouteReachableServerModule(module: string): boolean {
   return (
     ROUTE_REACHABLE_SERVER_MODULES.has(module) ||
@@ -877,7 +949,7 @@ async function checkWebApp(
     violations.push({
       packageName,
       file: relative(repoRoot, join(pkgDir, file)),
-      reason: `Route-reachable server module must not import "${specifier}", even for types: routes reach only the bridge modules, the app API table (app-api), runtime-registry, runtime-types, not-ready, and public-api/problem, so they cannot name InstanceRuntime.actAs or bind a User without a session (Collection isolation; docs/web-runtime/collection-isolation.md)`,
+      reason: `Route-reachable server module must not import "${specifier}", even for types: routes reach only ${ROUTE_REACHABLE_SERVER_MODULE_NAMES}, so they cannot name InstanceRuntime.actAs or bind a User without a session (Collection isolation; docs/web-runtime/collection-isolation.md)`,
     });
   }
 
@@ -886,11 +958,18 @@ async function checkWebApp(
   for await (const match of serverFnsGlob.scan({ cwd: pkgDir })) {
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
-    for (const fnName of findSilentRefusalServerFns(source)) {
+    for (const { name, kind } of findSilentRefusalServerFns(source)) {
       violations.push({
         packageName,
         file: relative(repoRoot, fullPath),
-        reason: `Server function "${fnName}" answers a refusal (unauthenticated, forbidden, or not_found) without setting an HTTP status, so the refusal reaches the client as a 200: use withSessionCollection, or refuse(status, body), from src/server/server-fn-session (docs/web-runtime.md)`,
+        reason: `Server function "${name}" writes a "${kind}" body outside the session helpers, so the refusal reaches the client as a 200: ${SILENT_REFUSAL_FIX[kind]} (src/server/server-fn-session; docs/web-runtime.md)`,
+      });
+    }
+    if (findDirectStatusCalls(source)) {
+      violations.push({
+        packageName,
+        file: relative(repoRoot, fullPath),
+        reason: `Server functions must not call setResponseStatus: set a 403/404 through refuse(status, body) or withSessionCollection from src/server/server-fn-session (docs/web-runtime.md)`,
       });
     }
     const statusFns = findStatusSettingServerFns(source);

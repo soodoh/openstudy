@@ -433,7 +433,7 @@ describe("checkWorkspaceBoundaries", () => {
     );
   });
 
-  test("requires web routes calling setResponseStatus(>=400) server functions to import getHttpErrorStatus", async () => {
+  test("requires web routes calling status-setting (refuse or withSessionCollection) server functions to import getHttpErrorStatus", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({
         name: "openstudy-workspace",
@@ -449,8 +449,7 @@ describe("checkWorkspaceBoundaries", () => {
       "apps/web/src/lib/http-error.ts": `export function getHttpErrorStatus(e: unknown): number | null { return null; }\n`,
       "apps/web/src/server/collection-fns.ts": [
         `export const getOverviewFn = createServerFn({ method: "GET" }).handler(async () => {`,
-        `  setResponseStatus(403);`,
-        `  return { status: "unauthenticated" };`,
+        `  return refuse(403, { status: "forbidden" });`,
         `});`,
         `export const getPublicFn = createServerFn({ method: "GET" }).handler(async () => ({ ok: true }));`,
       ].join("\n"),
@@ -529,9 +528,57 @@ describe("checkWorkspaceBoundaries", () => {
         `    notFound: (error) => ({ status: "not_found", error }),`,
         `  }),`,
         `);`,
+        `export const getRefusedFn = createServerFn({ method: "GET" }).handler(() =>`,
+        `  withAdmittedSession(() => refuse(404, { error, status: "not_found" })),`,
+        `);`,
+        `export const getFieldLaterFn = createServerFn({ method: "GET" }).handler(() =>`,
+        `  withAdmittedSession(() => ({ error, status: "not_found" })),`,
+        `);`,
+        `export const getSpreadFn = createServerFn({ method: "GET" }).handler(() =>`,
+        `  withAdmittedSession(() => ({ ...base, status: "forbidden" })),`,
+        `);`,
+        `export const getMixedFn = createServerFn({ method: "GET" }).handler(() =>`,
+        `  withAdmittedSession(async ({ admin }) => {`,
+        `    const first = await admin.listUsers();`,
+        `    if (!first.ok) return refuse(403, { status: "forbidden" });`,
+        `    const second = await admin.listInvitations();`,
+        `    if (!second.ok) return { status: "forbidden" };`,
+        `    return { status: "ok" };`,
+        `  }),`,
+        `);`,
+      ].join("\n"),
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map((v) => v.reason)).toEqual([
+      expect.stringContaining('"getSilentFn" writes a "unauthenticated" body'),
+      expect.stringContaining('"getFieldLaterFn" writes a "not_found" body'),
+      expect.stringContaining('"getSpreadFn" writes a "forbidden" body'),
+      expect.stringContaining('"getMixedFn" writes a "forbidden" body'),
+    ]);
+    expect(violations[0]?.file).toBe("apps/web/src/server/collection-fns.ts");
+    expect(violations[0]?.reason).toContain("withAdmittedSession or withSessionCollection");
+    expect(violations[1]?.reason).toContain("refuse(404, body)");
+    expect(violations[2]?.reason).toContain("refuse(403, body)");
+  });
+
+  test("rejects a *-fns.ts file that calls setResponseStatus directly", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/server/collection-fns.ts": [
         `export const getDirectFn = createServerFn({ method: "GET" }).handler(async () => {`,
         `  setResponseStatus(404);`,
-        `  return { status: "not_found" };`,
+        `  return { ok: true };`,
         `});`,
       ].join("\n"),
     });
@@ -539,8 +586,8 @@ describe("checkWorkspaceBoundaries", () => {
     const violations = await checkWorkspaceBoundaries(root);
     expect(violations).toHaveLength(1);
     expect(violations[0]?.file).toBe("apps/web/src/server/collection-fns.ts");
-    expect(violations[0]?.reason).toContain("getSilentFn");
-    expect(violations[0]?.reason).toContain("withSessionCollection");
+    expect(violations[0]?.reason).toContain("setResponseStatus");
+    expect(violations[0]?.reason).toContain("refuse(status, body)");
   });
 
   test("rejects banned GLOSSARY.md Avoid compound identifiers in domain/app packages but ignores anki-interop", async () => {
