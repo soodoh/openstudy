@@ -8,7 +8,6 @@ import {
   signInOfflineUser,
   test,
 } from "./offline-fixtures";
-import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.use({ ignoreHTTPSErrors: true });
 
@@ -20,7 +19,6 @@ test("can Undo after a lost rating response and a second interrupted reconnect",
   offlineAdmin,
 }) => {
   await signInOfflineUser(context.request, origin, offlineAdmin);
-  await pinSafeStudyDayRollover(context.request, origin);
   const { deckId, cardId } = await addOfflineNote(context.request, origin, "Offline Study Deck");
   const other = await addOfflineNote(context.request, origin, "Previously verified Deck");
   const page = await context.newPage();
@@ -111,7 +109,6 @@ test("undoes a queued Review offline across reload and syncs after a lost rating
 }) => {
   const api = context.request;
   await signInOfflineUser(api, origin, offlineAdmin);
-  await pinSafeStudyDayRollover(api, origin);
   const { deckId, cardId, noteId } = await addOfflineNote(api, origin, "Offline Undo");
   const snapshot = async () => (await api.get(`${origin}/api/collection/snapshot`)).json();
   const initial = await snapshot();
@@ -252,7 +249,6 @@ for (const [scenario, title] of Object.entries(verifiedUndoScenarios)) {
     const writer = await browser.newContext({ ignoreHTTPSErrors: true });
     try {
       await signInOfflineUser(context.request, origin, offlineAdmin);
-      await pinSafeStudyDayRollover(context.request, origin);
       await signInOfflineUser(writer.request, origin, offlineAdmin);
       const { deckId, cardId } = await addOfflineNote(context.request, origin, "Verified Undo");
       const page = await context.newPage();
@@ -358,7 +354,6 @@ test("uses downloaded daily usage and keeps learning steps available after the n
 }) => {
   const api = context.request;
   await signInOfflineUser(api, origin, offlineAdmin);
-  await pinSafeStudyDayRollover(api, origin);
   const { deckId, cardId } = await addOfflineNote(api, origin, "Limited offline Deck");
   const { deckId: unrelated } = await addOfflineNote(api, origin, "Unrelated Deck");
   const before = await (await api.get(`${origin}/api/collection/snapshot`)).json();
@@ -422,7 +417,6 @@ test("releases usage for a Note moved to Trash on this device", async ({
 }) => {
   const api = context.request;
   await signInOfflineUser(api, origin, offlineAdmin);
-  await pinSafeStudyDayRollover(api, origin);
   const { deckId, cardId } = await addOfflineNote(api, origin, "Again after Trash");
   const before = await (await api.get(`${origin}/api/collection/snapshot`)).json();
   const noteTypeId = before.noteTypes.find(
@@ -470,7 +464,6 @@ test("an independent Tag conflict does not block a rating on the same Note", asy
 }) => {
   const api = context.request;
   await signInOfflineUser(api, origin, offlineAdmin);
-  await pinSafeStudyDayRollover(api, origin);
   const { deckId, noteId } = await addOfflineNote(api, origin, "Independent Rating");
   const page = await context.newPage();
   await page.goto(`${origin}/app/sync`);
@@ -513,7 +506,6 @@ test("refreshes an older Deck usage baseline without replacing the offline repli
   offlineAdmin,
 }) => {
   const userId = await signInOfflineUser(context.request, origin, offlineAdmin);
-  await pinSafeStudyDayRollover(context.request, origin);
   const { deckId } = await addOfflineNote(context.request, origin, "Older baseline");
   const page = await context.newPage();
   await page.goto(`${origin}/app/sync`);
@@ -586,7 +578,6 @@ test("holds a Leech rating that used an unaccepted full Note edit", async ({
 }) => {
   const api = context.request;
   await signInOfflineUser(api, origin, offlineAdmin);
-  await pinSafeStudyDayRollover(api, origin);
   const { deckId, cardId, noteId } = await addOfflineNote(api, origin, "Leech review");
   const snapshot = async () => (await api.get(`${origin}/api/collection/snapshot`)).json();
   const initial = await snapshot();
@@ -661,7 +652,6 @@ test("holds a rating when another device reviewed the Card first", async ({
   const writer = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
     await signInOfflineUser(context.request, origin, offlineAdmin);
-    await pinSafeStudyDayRollover(context.request, origin);
     await signInOfflineUser(writer.request, origin, offlineAdmin);
     const { deckId, cardId } = await addOfflineNote(
       writer.request,

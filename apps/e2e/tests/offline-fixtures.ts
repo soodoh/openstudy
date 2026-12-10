@@ -10,6 +10,7 @@ import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 interface OfflineFixtures {
   readonly httpsServer: ManagedHttpsOpenStudyServer;
@@ -25,7 +26,40 @@ interface OfflineWorkerOptions {
   readonly offlineServerGroup: string;
 }
 
-export const test = base.extend<object, OfflineFixtures & OfflineWorkerOptions>({
+interface OfflineTestFixtures {
+  /**
+   * The Study Day rollover hour pinned on `offlineAdmin`'s shared Collection before every test
+   * body. Specs that change the rollover on purpose pick a different hour; others never call
+   * `pinSafeStudyDayRollover` themselves.
+   */
+  readonly studyDayRolloverHour: number;
+}
+
+export const test = base.extend<OfflineTestFixtures, OfflineFixtures & OfflineWorkerOptions>({
+  studyDayRolloverHour: [
+    async ({ playwright, httpsServer, offlineAdmin }, use) => {
+      // A throwaway context keeps the test's own `context`, `page` and cookies signed out.
+      const api = await playwright.request.newContext({ ignoreHTTPSErrors: true });
+      let hour: number;
+      try {
+        await signInOfflineUser(api, httpsServer.origin, offlineAdmin);
+        hour = await pinSafeStudyDayRollover(api, httpsServer.origin);
+        // Disposing the context would leave the session behind, and tests that count the
+        // Instance's browser sessions (cold restore) must only see their own.
+        const signedOut = await postOfflineRequest(
+          api,
+          httpsServer.origin,
+          "/api/auth/sign-out",
+          {},
+        );
+        expect(signedOut.ok()).toBe(true);
+      } finally {
+        await api.dispose();
+      }
+      await use(hour);
+    },
+    { auto: true, scope: "test" },
+  ],
   offlineServerGroup: ["shared", { scope: "worker", option: true }],
   httpsServer: [
     async ({ browserName }, use) => {
