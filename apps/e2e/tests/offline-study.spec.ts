@@ -661,6 +661,7 @@ test("holds a rating when another device reviewed the Card first", async ({
   const writer = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
     await signInOfflineUser(context.request, origin, offlineAdmin);
+    await pinSafeStudyDayRollover(context.request, origin);
     await signInOfflineUser(writer.request, origin, offlineAdmin);
     const { deckId, cardId } = await addOfflineNote(
       writer.request,
