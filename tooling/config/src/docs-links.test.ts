@@ -186,6 +186,10 @@ describe("checkDocLinks", () => {
     ).toEqual([]);
   });
 
+  test("does not read a longer file name as a doc path", async () => {
+    expect(await check({ "AGENTS.md": "docs/a.md.bak docs/b.mdx docs/c.md-old\n" })).toEqual([]);
+  });
+
   test("reports each stale citation once", async () => {
     expect(
       await check({

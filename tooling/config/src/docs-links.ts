@@ -95,7 +95,8 @@ interface Citation {
   base: "root" | "file";
 }
 
-const BARE_DOC_PATH = /(?<![\w/.-])((?:\.\.\/)*docs\/[\w./-]+?\.md)(?:#([\p{L}\p{N}_-]+))?/gu;
+const BARE_DOC_PATH =
+  /(?<![\w/.-])((?:\.\.\/)*docs\/[\w./-]+?\.md)(?![\w-]|\.\w)(?:#([\p{L}\p{N}_-]+))?/gu;
 const INLINE_LINK = /\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
 const REFERENCE_DEFINITION = /^ {0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s+.*)?$/;
 const EXTERNAL = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
@@ -130,7 +131,7 @@ function bareCitations(source: string): Citation[] {
   return [...source.matchAll(BARE_DOC_PATH)].map(([, path = "", anchor]) => ({
     target: path,
     ...(anchor ? { anchor } : {}),
-    // `docs/x.md` is a repo-root path; `../../docs/x.md` is relative to the citing file.
+    // A path starting with `docs/` is repo-root relative; a `../`-prefixed one starts at the citing file.
     base: path.startsWith("docs/") ? "root" : "file",
   }));
 }
