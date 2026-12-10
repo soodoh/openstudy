@@ -45,7 +45,8 @@ describe("commitlint.config.ts", () => {
     const longLine = "a".repeat(150);
     const messages = [
       `fix: handle long body\n\n${longLine}`,
-      `fix: handle long footer\n\nShort body.\n\nRefs: ${longLine}`,
+      // `BREAKING CHANGE:` is parsed as a footer note; a bare `Refs:` line is parsed as body.
+      `fix: handle long footer\n\nShort body.\n\nBREAKING CHANGE: ${longLine}`,
     ];
 
     const results = await Promise.all(messages.map((msg) => lintCommitMessage(msg)));
