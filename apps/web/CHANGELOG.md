@@ -1,5 +1,11 @@
 # openstudy
 
+## 0.3.5
+
+### Patch Changes
+
+- 75d7432: Moving several Notes to Trash now leaves a Note already in Trash, and its Cards, untouched and sends no replica change for it, matching moving that Note on its own.
+
 ## 0.3.4
 
 ### Patch Changes
