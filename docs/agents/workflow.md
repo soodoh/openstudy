@@ -13,6 +13,23 @@ OpenStudy-specific implementation, verification, and review rules that complemen
 
 - **Ready-for-agent tickets**: derive test seams directly from the acceptance criteria and proceed; pause to confirm seams only when genuinely ambiguous.
 - **Verification**: run typechecking and targeted test files regularly during implementation, and run `bun run lint:fix` and then `bun run verify` once before committing (`lint:fix` applies only safe fixes, so diagnostics such as unused imports may still need manual edits). Wherever the workflow asks for `bun run verify` (before committing and again after a rebase), a **Markdown-only** change, where every path in the diff ends in `.md`, runs `bun run lint` and `bun run test --force` instead, because typecheck, build, `test:browser` and e2e take no Markdown input and `--force` avoids a stale Turbo cache for tests that read root docs (the `apps/web` self-hosting runbook test reads `docs/self-hosting.md` and `README.md`). Any non-`.md` path in the diff, including `.changeset/`, config, `.ts`, `.json` and `.yml`, means the full `bun run verify`.
+  - **Release-only rebase**: this exception covers only the re-run after a rebase, never the verify before the first commit. When the commits the rebase brought in are all release commits, run `bun run lint` and `bun run test --force` instead of `bun run verify`. Release commits change only changelog and changeset Markdown and the `version` field of `apps/web/package.json`, and only unit tests read these files (the tooling tests for release contracts and workspace boundaries, and the `apps/web` self-hosting runbook test for `CHANGELOG.md`), all under `bun run test --force`; typecheck, build, `test:browser` and e2e take none of these paths as input. Find the old base after fetching and before the rebase, print it, and use the printed SHA literally in later commands (shell state may not persist between commands):
+
+    ```sh
+    git fetch origin main
+    git merge-base HEAD origin/main   # run before `git rebase origin/main`; this prints <old-base>
+    # then rebase, and after it, with the printed SHA:
+    git log --format=%s <old-base>..origin/main
+    git diff --name-only <old-base> origin/main
+    git diff -U0 <old-base> origin/main -- apps/web/package.json
+    ```
+
+    1. Every subject from `git log` is `chore: release`.
+    2. Every path from `git diff --name-only` is a `.md` file under `.changeset/`, or is `apps/web/CHANGELOG.md` or `apps/web/package.json`, and the `apps/web/package.json` diff changes only the `version` line.
+
+    Empty `git log` output means the base was taken after the rebase (or `main` didn't move), so the check proves nothing: treat it as a failed condition.
+
+    The `chore: release` subject alone isn't enough, because the release job stages with `git add -A`, so check the paths too. If either condition fails (any other incoming commit or path, including a release commit that touched anything else), run the full `bun run verify`, unless the Markdown-only exception above already applies. If you didn't record `<old-base>` before rebasing, run the full `bun run verify`.
 - **Focused unit tests**: `bun run --cwd <package> test <path>` runs only that file (e.g. `bun run --cwd apps/web test src/router.test.ts`). Each package's `bunfig.toml` sets the discovery `root`, so the `test` script takes no directory argument and a path narrows the run.
 - **Focused E2E**: run `bun run e2e:spec <spec>` to rebuild the web app and test it. For retries or test-only edits against a current build, run `bun run --cwd apps/e2e e2e <spec>`. Prefix either with a free port, e.g. `PLAYWRIGHT_E2E_PORT=14100`, and use `-g` to narrow the run. Pass Playwright flags straight after the spec with no `--` separator, e.g. `bun run e2e:spec <spec> --repeat-each=20 --retries=0`: Bun passes a `--` after the spec through, and Playwright then reads everything after it as file filters, so the flags are silently ignored.
 - **Replica lifecycle E2E**: use [`holdNextOfflineRequest`](../../apps/e2e/tests/offline-fixtures.ts) to hold an in-flight request across refresh or opt-out. Verify that a refresh preserves progress for the same replica in both shells that display it, and that a late response cannot write to a fresh replica.
