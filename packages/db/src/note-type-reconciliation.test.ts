@@ -431,6 +431,107 @@ describe("@openstudy/db note_type.update reconciliation & ADR-0005 invariants", 
     }
   });
 
+  test.each(["note.update", "note_type.update"] as const)(
+    "%s reactivates an Orphaned Card into the template's Deck override once its Home Deck is trashed",
+    (path) => {
+      const { conn, seed } = setupSeededCollection();
+      try {
+        const reversedNt = getNoteTypeById(
+          conn,
+          seed.collectionId,
+          seed.standardNoteTypeIds.basic_reversed,
+        );
+        const [tpl1, tpl2] = reversedNt?.cardTemplates ?? [];
+        if (!reversedNt || !tpl1 || !tpl2) throw new Error("Expected 2 templates");
+        let opCount = 0;
+        const run = (command: Parameters<typeof executeCollectionCommand>[1]["command"]) => {
+          opCount += 1;
+          return executeCollectionCommand(conn, {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: `op-override-${path}-${opCount}`,
+            collectionId: seed.collectionId,
+            command,
+          });
+        };
+        const templates = (frontTemplate2: string) => [
+          { ...tpl1, deckOverrideId: null },
+          { ...tpl2, frontTemplate: frontTemplate2, deckOverrideId: "deck-override" },
+        ];
+        for (const id of ["deck-home", "deck-override"]) {
+          expect(
+            run({
+              type: "deck.create",
+              payload: { id, parentDeckId: null, name: id, presetId: seed.defaultPresetId },
+            }).ok,
+          ).toBe(true);
+        }
+        expect(
+          run({
+            type: "note.create",
+            payload: {
+              id: "note-ov",
+              noteTypeId: reversedNt.id,
+              fields: { Front: "Water", Back: "H2O" },
+              tags: [],
+              cards: [
+                { id: "card-ov-1", generationKey: tpl1.id, deckId: seed.defaultDeckId },
+                { id: "card-ov-2", generationKey: tpl2.id, deckId: "deck-home" },
+              ],
+            },
+          }).ok,
+        ).toBe(true);
+        // The reversed template needs {{Back}} to generate; give it an override either way.
+        expect(
+          run({
+            type: "note_type.update",
+            payload: { id: reversedNt.id, cardTemplates: templates("{{Back}}") },
+          }).ok,
+        ).toBe(true);
+
+        // Orphan Card 2, then trash its Home Deck
+        const orphaned =
+          path === "note.update"
+            ? run({
+                type: "note.update",
+                payload: {
+                  id: "note-ov",
+                  fields: { Front: "Water", Back: "" },
+                  confirmOrphanCards: true,
+                },
+              })
+            : run({
+                type: "note_type.update",
+                payload: {
+                  id: reversedNt.id,
+                  cardTemplates: templates(""),
+                  confirmOrphanCards: true,
+                },
+              });
+        expect(orphaned.ok).toBe(true);
+        expect(run({ type: "deck.trash", payload: { id: "deck-home" } }).ok).toBe(true);
+        const trashed = conn.db.select().from(cards).where(eq(cards.id, "card-ov-2")).get();
+        expect(trashed?.trashReason).toBe("orphan");
+
+        const restored =
+          path === "note.update"
+            ? run({
+                type: "note.update",
+                payload: { id: "note-ov", fields: { Front: "Water", Back: "H2O" } },
+              })
+            : run({
+                type: "note_type.update",
+                payload: { id: reversedNt.id, cardTemplates: templates("{{Back}}") },
+              });
+        expect(restored.ok).toBe(true);
+        const card = conn.db.select().from(cards).where(eq(cards.id, "card-ov-2")).get();
+        expect(card?.trashedAt).toBeNull();
+        expect(card?.deckId).toBe("deck-override");
+      } finally {
+        conn.close();
+      }
+    },
+  );
+
   test("migrates existing Note field keys on field rename, recomputes sortFieldNormalized, and handles field removal", () => {
     const { conn, seed } = setupSeededCollection();
     try {

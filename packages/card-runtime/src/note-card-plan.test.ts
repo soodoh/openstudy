@@ -132,6 +132,38 @@ describe("planNoteCards", () => {
     expect(restoredDeck([])).toEqual([null]);
   });
 
+  test("restores into an active template Deck override once the Home Deck is gone, else the fallback", () => {
+    const withOverride = (deckOverrideId: string | null) =>
+      ({
+        ...basic,
+        cardTemplates: basic.cardTemplates.map((template) => ({ ...template, deckOverrideId })),
+      }) as NoteType;
+    const generationKey = basic.cardTemplates[0]?.id ?? "";
+    const restoredDeck = (
+      active: readonly string[],
+      deckOverrideId: string | null,
+      preferredDeckId?: string,
+    ) =>
+      planNoteCards({
+        noteId: "n",
+        noteType: withOverride(deckOverrideId),
+        fields: { Front: "Cell", Back: "Unit" },
+        existingCards: [card("a", generationKey, "home", "orphan")],
+        noteActive: true,
+        decks: decks(active, "default"),
+        ...(preferredDeckId ? { preferredDeckId } : {}),
+      }).restore.map(({ deckId }) => deckId);
+    // The override beats the preferred Deck once the Home Deck is gone
+    expect(restoredDeck(["override", "editor", "default"], "override", "editor")).toEqual([
+      "override",
+    ]);
+    // A trashed or missing override falls back like a new Card
+    expect(restoredDeck(["editor", "default"], "override", "editor")).toEqual(["editor"]);
+    expect(restoredDeck(["default"], null)).toEqual(["default"]);
+    // An active Home Deck wins over the override
+    expect(restoredDeck(["home", "override", "default"], "override")).toEqual(["home"]);
+  });
+
   test("orders transitions as orphans, then restores", () => {
     const plan = planNoteCards({
       noteId: "n",
