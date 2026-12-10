@@ -3,7 +3,6 @@ import {
   appendResponseHeader,
   getRequestHeaders,
   setResponseHeader,
-  setResponseStatus,
 } from "@tanstack/react-start/server";
 import {
   type ActiveSessionInfo,
@@ -15,6 +14,7 @@ import {
   type PersonalAccessTokenSummary,
   type RuntimeAuthMode,
 } from "./runtime-registry";
+import { refuse, type Unauthenticated, withAdmittedSession } from "./server-fn-session";
 
 export interface ServerAuthState {
   readonly metadata: AuthPublicMetadata;
@@ -22,7 +22,7 @@ export interface ServerAuthState {
 }
 
 export type AdminPageData =
-  | { readonly status: "unauthenticated" }
+  | Unauthenticated
   | { readonly status: "forbidden" }
   | {
       readonly status: "ok";
@@ -51,44 +51,33 @@ export const getServerAuthState = createServerFn({ method: "GET" }).handler(
 );
 
 export const getAdminPageData = createServerFn({ method: "GET" }).handler(
-  async (): Promise<AdminPageData> => {
-    const runtime = getGlobalInstanceRuntime();
-    const admission = await runtime.admit(getRequestHeaders());
-    if (admission.status !== "admitted") {
-      return { status: "unauthenticated" };
-    }
-    const { session, admin } = admission;
-    if (session.user.role !== "admin") {
-      setResponseStatus(403);
-      return { status: "forbidden" };
-    }
+  (): Promise<AdminPageData> =>
+    withAdmittedSession(async ({ session, admin }) => {
+      if (session.user.role !== "admin") return refuse(403, { status: "forbidden" });
 
-    const metadata = runtime.getAuthMetadata();
-    const usersResult = await admin.listUsers();
-    if (!usersResult.ok) {
-      if (usersResult.status === 403) {
-        setResponseStatus(403);
-        return { status: "forbidden" };
+      const metadata = getGlobalInstanceRuntime().getAuthMetadata();
+      const usersResult = await admin.listUsers();
+      if (!usersResult.ok) {
+        if (usersResult.status === 403) return refuse(403, { status: "forbidden" });
+        throw new Error(usersResult.error);
       }
-      throw new Error(usersResult.error);
-    }
 
-    let invitations: readonly AdminInvitationSummary[] = [];
-    if (metadata.mode === "local") {
-      const invitationsResult = await admin.listInvitations();
-      if (invitationsResult.ok) {
-        invitations = invitationsResult.invitations;
+      let invitations: readonly AdminInvitationSummary[] = [];
+      if (metadata.mode === "local") {
+        const invitationsResult = await admin.listInvitations();
+        if (invitationsResult.ok) {
+          invitations = invitationsResult.invitations;
+        }
       }
-    }
 
-    return {
-      status: "ok",
-      mode: metadata.mode,
-      currentUserId: session.user.id,
-      users: usersResult.users,
-      invitations,
-    };
-  },
+      return {
+        status: "ok",
+        mode: metadata.mode,
+        currentUserId: session.user.id,
+        users: usersResult.users,
+        invitations,
+      };
+    }),
 );
 
 export const getInvitationPreviewFn = createServerFn({ method: "GET" })
@@ -106,16 +95,15 @@ export const getInvitationPreviewFn = createServerFn({ method: "GET" })
   );
 
 export type PersonalAccessTokensPageData =
-  | { readonly status: "unauthenticated" }
+  | Unauthenticated
   | { readonly status: "ok"; readonly tokens: readonly PersonalAccessTokenSummary[] };
 
 export const getPersonalAccessTokensPageData = createServerFn({ method: "GET" }).handler(
-  async (): Promise<PersonalAccessTokensPageData> => {
-    const admission = await getGlobalInstanceRuntime().admit(getRequestHeaders());
-    if (admission.status !== "admitted") return { status: "unauthenticated" };
-    setResponseHeader("cache-control", "no-store");
-    const result = admission.account.listPersonalAccessTokens();
-    if (!result.ok) throw new Error(result.error);
-    return { status: "ok", tokens: result.tokens };
-  },
+  (): Promise<PersonalAccessTokensPageData> =>
+    withAdmittedSession(({ account }) => {
+      setResponseHeader("cache-control", "no-store");
+      const result = account.listPersonalAccessTokens();
+      if (!result.ok) throw new Error(result.error);
+      return { status: "ok", tokens: result.tokens };
+    }),
 );
