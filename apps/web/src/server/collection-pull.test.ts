@@ -400,7 +400,7 @@ test("an offline Note change still applies and recovers across online Deck and p
 });
 
 const schedulingCommands: readonly {
-  readonly type: string;
+  readonly type: DomainCommand["type"];
   readonly command: (cardId: string, scheduling: SchedulingState) => DomainCommand;
   readonly addsReviews: boolean;
 }[] = [
