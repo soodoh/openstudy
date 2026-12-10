@@ -21,10 +21,11 @@ CONTAINER_PATHS=(
 )
 
 # Paths that need the Checks job (typecheck, unit tests, build) without needing the app jobs.
-# Unit tests read the docs and root Markdown (docs-links, self-hosting runbook), but Browser and
-# Cross-browser don't, and these paths must stay out of APP_PATHS so a docs-only merge never
-# triggers Release. :(glob)*.md matches root Markdown only; a bare *.md matches at every depth.
-CHECKS_ONLY_PATHS=(docs/ ':(glob)*.md')
+# Unit tests read the docs, root Markdown and LICENSE (docs-links, self-hosting runbook), but
+# Browser and Cross-browser don't, and these paths must stay out of APP_PATHS so a docs-only
+# merge never triggers Release. :(glob)*.md matches root Markdown only; a bare *.md matches at
+# every depth.
+CHECKS_ONLY_PATHS=(docs/ ':(glob)*.md' LICENSE)
 
 # Paths Biome never checks. A PR that changes only these skips lint as well.
 UNLINTED_PATHS=(.agents/ .claude/ skills-lock.json LICENSE)
@@ -55,10 +56,7 @@ case ${1:-} in
 		app=$(changed "$2" "$3" "${APP_PATHS[@]}")
 		lint=$(changed "$2" "$3" . "${excludes[@]}")
 		container=$(changed "$2" "$3" "${CONTAINER_PATHS[@]}")
-		checks=$app
-		if [[ $app == false ]]; then
-			checks=$(changed "$2" "$3" "${CHECKS_ONLY_PATHS[@]}")
-		fi
+		checks=$(changed "$2" "$3" "${APP_PATHS[@]}" "${CHECKS_ONLY_PATHS[@]}")
 		printf 'app=%s\nlint=%s\ncontainer=%s\nchecks=%s\n' "$app" "$lint" "$container" "$checks"
 		;;
 	verify)

@@ -126,6 +126,7 @@ describe("ci-gate.sh pr-scope", () => {
       "app=false\nlint=true\ncontainer=false\nchecks=true\n",
     ],
     ["a root Markdown file", ["README.md"], "app=false\nlint=true\ncontainer=false\nchecks=true\n"],
+    ["the LICENSE", ["LICENSE"], "app=false\nlint=false\ncontainer=false\nchecks=true\n"],
     [
       "a nested Markdown file outside docs",
       ["apps/web/CHANGELOG.md"],
