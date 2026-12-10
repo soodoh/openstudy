@@ -6,7 +6,6 @@ import {
   signInOfflineUser,
   test,
 } from "./offline-fixtures";
-import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.use({ ignoreHTTPSErrors: true });
 
@@ -32,6 +31,7 @@ test("changes Deck Presets and study settings offline, then reconciles a conflic
   browser,
   httpsServer: { origin },
   offlineAdmin,
+  studyDayRolloverHour,
 }) => {
   const writer = await browser.newContext({ ignoreHTTPSErrors: true });
   const suffix = crypto.randomUUID().slice(0, 8);
@@ -41,9 +41,8 @@ test("changes Deck Presets and study settings offline, then reconciles a conflic
   try {
     await signInOfflineUser(device.request, origin, offlineAdmin);
     await signInOfflineUser(writer.request, origin, offlineAdmin);
-    // Earlier tests on this worker pin the shared Collection, so pick a target that differs from it.
-    const pinned = await pinSafeStudyDayRollover(device.request, origin);
-    const target = pinned === 6 ? 7 : 6;
+    // The fixture pinned the shared Collection, so pick a target that differs from it.
+    const target = studyDayRolloverHour === 6 ? 7 : 6;
     const { deckId } = await addOfflineNote(writer.request, origin, `Settings ${suffix}`);
     const initial = await readSnapshot(writer.request, origin);
     restore = initial.collection;

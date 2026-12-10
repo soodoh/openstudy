@@ -12,8 +12,9 @@ function safeStudyDayRolloverHour(): number {
 
 /**
  * Pin the signed-in Collection to UTC with a Study Day rollover far from the current time. Call it
- * per test, before seeding or studying anything (and, offline, before downloading the Collection),
- * because worker-scoped Collections are shared and other tests change their rollover.
+ * per test, before seeding or studying anything, because worker-scoped Collections are shared and
+ * other tests change their rollover. Offline specs never call it: the offline fixture's auto
+ * `studyDayRolloverHour` fixture pins `offlineAdmin`'s Collection before every test.
  * Returns the pinned hour for specs that also seed it through a create or seed payload.
  */
 export async function pinSafeStudyDayRollover(

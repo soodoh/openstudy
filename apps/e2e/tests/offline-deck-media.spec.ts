@@ -8,7 +8,6 @@ import {
   signInOfflineUser,
   test,
 } from "./offline-fixtures";
-import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.use({ ignoreHTTPSErrors: true });
 
@@ -287,11 +286,10 @@ test("readiness updates at Study Day rollover without reconnecting", async ({
   context,
   httpsServer: { origin },
   offlineAdmin,
+  studyDayRolloverHour,
 }) => {
   const api = context.request;
   await signInOfflineUser(api, origin, offlineAdmin);
-  // Pin first so the Collection rollover this test reads and fakes the clock around is known.
-  await pinSafeStudyDayRollover(api, origin);
   const { deckId } = await addOfflineNote(api, origin, "Rollover Deck");
   const audio = await uploadAudio(api, origin, 600);
   const snapshotResponse = await api.get(`${origin}/api/collection/snapshot`);
@@ -320,7 +318,9 @@ test("readiness updates at Study Day rollover without reconnecting", async ({
     maxOffsetDays: 7,
   });
   expect(dueDate.ok()).toBe(true);
+  // The offline fixture pinned this before the test body, so the clock below is faked around it.
   expect(collection.timezone).toBe("UTC");
+  expect(collection.dayRolloverHour).toBe(studyDayRolloverHour);
   const rollover = new Date(`${studyUsage.studyDay}T00:00:00Z`);
   rollover.setUTCHours(24 + collection.dayRolloverHour);
   const page = await context.newPage();

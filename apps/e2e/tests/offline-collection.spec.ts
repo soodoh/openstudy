@@ -7,7 +7,6 @@ import {
   signInOfflineUser,
   test,
 } from "./offline-fixtures";
-import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 const learnerEmail = "offline-learner@openstudy.test";
 const snapshotPath = "/api/collection/snapshot";
@@ -56,7 +55,6 @@ test("snapshot carries the active User's Collection and revision, not Review his
   const api = context.request;
   expect((await api.get(`${server.origin}${snapshotPath}`)).status()).toBe(401);
   const userId = await signIn(api);
-  await pinSafeStudyDayRollover(api, server.origin);
   const { cardId, deckId, noteId } = await addNote(api, "Snapshot Deck");
   const rating = await post(api, "/api/study/rate", {
     cardId,
