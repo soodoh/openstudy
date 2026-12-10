@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { createTestPngBytes, createTestWavBytes } from "@openstudy/config/test-media-fixtures";
-import { expect, test } from "@playwright/test";
+import { expect, type Locator, test } from "@playwright/test";
 import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
@@ -11,6 +11,21 @@ import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 function openServerSqliteReadonly(dataDir: string): Database {
   return new Database(join(dataDir, "openstudy.db"), { readonly: true });
+}
+
+/**
+ * Replaces the whole content of a TipTap rich-text field the way a user does: select all, delete,
+ * type. Playwright's `fill` on a contenteditable selects the DOM contents and inserts text through
+ * a synthetic IME-style insert; on a field that holds a table, ProseMirror resolves that
+ * non-deterministically (it replaced only the trailing paragraph, replaced only a header cell, or
+ * emptied the document and dropped the text, which saved an empty Back).
+ */
+async function replaceRichTextField(field: Locator, text: string): Promise<void> {
+  await field.click();
+  await field.press("Control+a");
+  await field.press("Backspace");
+  await field.pressSequentially(text);
+  await expect(field).toContainText(text);
 }
 
 test.describe("TipTap WYSIWYG Note Editor, media paste/drop & Edit-in-Review E2E (#46)", () => {
@@ -227,7 +242,10 @@ test.describe("TipTap WYSIWYG Note Editor, media paste/drop & Edit-in-Review E2E
 
     // Edit Back while on Front, and update Front text -> live refreshes Front in place
     await editDrawer.getByLabel("Front", { exact: true }).fill("Updated Relativity E=mc^2");
-    await editDrawer.getByLabel("Back", { exact: true }).fill("Updated Mass-Energy Answer");
+    await replaceRichTextField(
+      editDrawer.getByLabel("Back", { exact: true }),
+      "Updated Mass-Energy Answer",
+    );
     await editDrawer.getByRole("button", { name: "Save Note" }).click();
 
     await expect(editDrawer).toHaveCount(0);
@@ -239,7 +257,11 @@ test.describe("TipTap WYSIWYG Note Editor, media paste/drop & Edit-in-Review E2E
 
     await page.getByTestId("study-edit-note-button").click();
     await expect(editDrawer).toBeVisible();
-    await editDrawer.getByLabel("Back", { exact: true }).fill("Live Refreshed Back Answer");
+    // The drawer is visible while it still shows "Loading Note..."; wait for the loaded Back
+    // content (saved by the previous step) so the editor is mounted before replacing it.
+    const backField = editDrawer.getByLabel("Back", { exact: true });
+    await expect(backField).toContainText("Updated Mass-Energy Answer");
+    await replaceRichTextField(backField, "Live Refreshed Back Answer");
     await editDrawer.getByRole("button", { name: "Save Note" }).click();
     await expect(editDrawer).toHaveCount(0);
     await expect(studyFrame.locator("#qa")).toContainText("Live Refreshed Back Answer");
@@ -253,9 +275,9 @@ test.describe("TipTap WYSIWYG Note Editor, media paste/drop & Edit-in-Review E2E
     // 4. Edit-in-Review removing active Cloze 1 -> Orphaned Card confirmation -> advances cleanly to Cloze 2 without resetting session!
     await page.keyboard.press("e");
     await expect(editDrawer).toBeVisible();
-    await editDrawer
-      .getByLabel("Text", { exact: true })
-      .fill("Oxygen and {{c2::Nitrogen}} fill air");
+    const clozeField = editDrawer.getByLabel("Text", { exact: true });
+    await expect(clozeField).toContainText("Nitrogen");
+    await replaceRichTextField(clozeField, "Oxygen and {{c2::Nitrogen}} fill air");
     await editDrawer.getByRole("button", { name: "Save Note" }).click();
 
     const orphanDialog = editDrawer.getByTestId("orphan-confirmation-dialog");
