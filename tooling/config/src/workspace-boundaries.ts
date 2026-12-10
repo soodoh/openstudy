@@ -71,7 +71,7 @@ const UI_COMPONENT_MAX_LINES = 1_000;
 const LEGACY_UI_COMPONENT_LINE_CEILINGS: Readonly<Record<string, number>> = {
   "src/components/note-type-editor.tsx": 1_860,
   "src/components/image-occlusion-field-editor.tsx": 1_760,
-  "src/components/note-editor.tsx": 1_290,
+  "src/components/note-editor.tsx": 1_260,
   "src/components/deck-tree.tsx": 1_170,
 };
 

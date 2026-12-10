@@ -26,7 +26,11 @@ import {
   useState,
 } from "react";
 import { matchShortcutById } from "../lib/shortcuts";
-import { useAdvisoryDuplicateCheck } from "../lib/use-advisory-duplicate-check";
+import {
+  type AdvisoryDuplicateChecker,
+  type AdvisoryDuplicateResult,
+  useAdvisoryDuplicateCheck,
+} from "../lib/use-advisory-duplicate-check";
 import { cn } from "../lib/utils";
 import { AudioPlayerDock, type AudioPlayerDockHandle } from "./audio-player-dock";
 import { Button } from "./button";
@@ -40,10 +44,7 @@ export interface NoteEditorDeckOption {
   readonly path: string;
 }
 
-export interface NoteEditorDuplicateResult {
-  readonly isDuplicate: boolean;
-  readonly matchingCount: number;
-}
+export type NoteEditorDuplicateResult = AdvisoryDuplicateResult;
 
 export interface NoteEditorResolvedMedia {
   readonly urls: Readonly<Record<string, string>>;
@@ -126,11 +127,7 @@ export interface NoteEditorProps {
   readonly closeLabel?: string;
   readonly layout?: "split" | "stacked";
   readonly customFieldEditors?: NoteEditorCustomFieldRegistry;
-  readonly onCheckDuplicate?: (
-    noteTypeId: string,
-    sortFieldValue: string,
-    excludeNoteId?: string,
-  ) => Promise<NoteEditorDuplicateResult> | NoteEditorDuplicateResult;
+  readonly onCheckDuplicate?: AdvisoryDuplicateChecker;
   readonly onUploadMedia?: (file: File) => Promise<NoteEditorUploadedMedia>;
   readonly onResolveMediaUrls?: (
     mediaAssetIds: readonly string[],
@@ -522,7 +519,6 @@ export function NoteEditor({
     };
   }, [selectedNoteType, selectedDeck, sanitizedDraftFields, tags, activeCardIndex, mediaMimeTypes]);
 
-  // Advisory duplicate check on sort field (non-blocking; excludes self in edit mode)
   const {
     duplicateInfo,
     beginSubmit: beginDuplicateCheckSubmit,
