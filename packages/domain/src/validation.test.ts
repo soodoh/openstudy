@@ -596,6 +596,8 @@ describe("@openstudy/domain validators", () => {
       durationMs: 1234.5,
       attemptId: null,
       filteredDeckId: null,
+      targetDeckId: "deck-1",
+      studyEarly: false,
     };
     const paths = (payload: Record<string, unknown>) => {
       const result = rate(payload);
@@ -603,7 +605,10 @@ describe("@openstudy/domain validators", () => {
     };
 
     expect(rate(valid).ok).toBe(true);
-    expect(rate({ ...valid, attemptId: "attempt-1", filteredDeckId: "fd-1" }).ok).toBe(true);
+    expect(
+      rate({ ...valid, attemptId: "attempt-1", filteredDeckId: "fd-1", targetDeckId: null }).ok,
+    ).toBe(true);
+    expect(rate({ ...valid, studyEarly: true }).ok).toBe(true);
     expect(
       paths({
         ...valid,
@@ -612,7 +617,15 @@ describe("@openstudy/domain validators", () => {
       }),
     ).toEqual(["command.payload.nextScheduling", "command.payload.reviewedAt"]);
     expect(
-      paths({ cardId: " ", rating: 5, durationMs: Number.NaN, attemptId: "", filteredDeckId: 7 }),
+      paths({
+        cardId: " ",
+        rating: 5,
+        durationMs: Number.NaN,
+        attemptId: "",
+        filteredDeckId: 7,
+        targetDeckId: "deck-1",
+        studyEarly: false,
+      }),
     ).toEqual([
       "command.payload.cardId",
       "command.payload.rating",
@@ -620,10 +633,17 @@ describe("@openstudy/domain validators", () => {
       "command.payload.attemptId",
       "command.payload.filteredDeckId",
     ]);
+    // A Home Deck rating needs its target Deck; a Filtered Deck rating must not name one.
+    expect(paths({ ...valid, targetDeckId: null })).toEqual(["command.payload.targetDeckId"]);
+    expect(paths({ ...valid, targetDeckId: " " })).toEqual(["command.payload.targetDeckId"]);
+    expect(paths({ ...valid, filteredDeckId: "fd-1" })).toEqual(["command.payload.targetDeckId"]);
+    expect(paths({ ...valid, studyEarly: "yes" })).toEqual(["command.payload.studyEarly"]);
+    expect(paths({ ...valid, studyEarly: undefined })).toEqual(["command.payload.studyEarly"]);
     expect(paths({ ...valid, rating: 2.5 })).toEqual(["command.payload.rating"]);
     expect(paths({ cardId: "card-1", rating: 1, durationMs: 0 })).toEqual([
       "command.payload.attemptId",
       "command.payload.filteredDeckId",
+      "command.payload.studyEarly",
     ]);
   });
 

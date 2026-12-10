@@ -507,6 +507,13 @@ export type DomainCommand =
         readonly attemptId: string | null;
         /** The Filtered Deck the Card is studied in; null rates it in its Home Deck. */
         readonly filteredDeckId: string | null;
+        /**
+         * The Deck being studied, for Rating Admission. Required for a Home Deck rating and
+         * null for a Filtered Deck rating, which has no queue check.
+         */
+        readonly targetDeckId: string | null;
+        /** Whether the study session admits waiting learning Cards early. */
+        readonly studyEarly: boolean;
       };
     }
   | {
@@ -641,6 +648,7 @@ export type DomainCommandErrorCode =
   | "ENTITY_NOT_FOUND"
   | "ENTITY_ALREADY_EXISTS"
   | "INVARIANT_VIOLATION"
+  | "CARD_NOT_ELIGIBLE"
   | "ORPHAN_CONFIRMATION_REQUIRED";
 
 export type DomainCommandResult =

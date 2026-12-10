@@ -46,7 +46,7 @@ const VALID_STUDY_ACTION_SCOPES = new Set<StudyActionScope>(["card", "note"]);
 const MAX_DUE_OFFSET_DAYS = 36_500;
 const REVIEW_RATE_KEYS: ReadonlySet<string> = new Set<
   keyof Extract<import("../commands").DomainCommand, { type: "review.rate" }>["payload"]
->(["cardId", "rating", "durationMs", "attemptId", "filteredDeckId"]);
+>(["cardId", "rating", "durationMs", "attemptId", "filteredDeckId", "targetDeckId", "studyEarly"]);
 
 type OfflineRatingPayload = Extract<
   import("../commands").DomainCommand,
@@ -623,6 +623,23 @@ export const studyCommandValidators: CommandValidatorMap<
         path: "command.payload.filteredDeckId",
         message: "Must be null or a valid Filtered Deck ID.",
       });
+    }
+    // A Home Deck rating names the Deck it was studied in; a Filtered Deck rating names none.
+    if (payload.filteredDeckId === null) {
+      if (!isValidEntityId(payload.targetDeckId)) {
+        issues.push({
+          path: "command.payload.targetDeckId",
+          message: "A Home Deck rating needs a valid target Deck ID.",
+        });
+      }
+    } else if (isValidEntityId(payload.filteredDeckId) && payload.targetDeckId !== null) {
+      issues.push({
+        path: "command.payload.targetDeckId",
+        message: "A Filtered Deck rating must not name a target Deck.",
+      });
+    }
+    if (typeof payload.studyEarly !== "boolean") {
+      issues.push({ path: "command.payload.studyEarly", message: "Must be a boolean." });
     }
   },
 

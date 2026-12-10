@@ -22,6 +22,7 @@ import {
   loadCardStudyDetail,
   loadCollectionStudySnapshot,
 } from "../study-queries";
+import { isRatingAdmitted, ratingDecksAvailable } from "./rating-admission";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
@@ -387,13 +388,47 @@ export const ratingCommandHandlers: CommandHandlerMap<"review.record" | "review.
     if (!subject) {
       throw new CommandExecutionError("ENTITY_NOT_FOUND", `Card "${payload.cardId}" not found.`);
     }
-    const { entityIds, scheduled } = rateCard(ctx, subject, {
-      reviewId: randomUUID(),
-      rating: payload.rating,
-      durationMs: payload.durationMs,
-      attemptId: payload.attemptId,
-      filteredDeckId: payload.filteredDeckId,
-    });
+    const { targetDeckId, studyEarly, filteredDeckId } = payload;
+    const { entityIds, scheduled } = rateCard(
+      ctx,
+      subject,
+      {
+        reviewId: randomUUID(),
+        rating: payload.rating,
+        durationMs: payload.durationMs,
+        attemptId: payload.attemptId,
+        filteredDeckId,
+      },
+      {
+        // A Filtered Deck rating keeps the membership and mode checks of `recordReview`.
+        beforeWrite: ({ studyDay }) => {
+          if (filteredDeckId !== null || targetDeckId === null) return;
+          // The Card's own state refuses first, so those errors keep their code.
+          assertCardRateable(subject.card.scheduling, {
+            studyDay,
+            expectedFilteredDeckId: null,
+            kind: "review",
+          });
+          const { snapshot, card } = subject;
+          if (
+            !ratingDecksAvailable(snapshot, card, targetDeckId) ||
+            !isRatingAdmitted({
+              snapshot,
+              card,
+              targetDeckId,
+              studyEarly,
+              now: ctx.now,
+              studyDayContext: buildScheduleContextForCard(snapshot, card, ctx.now).studyDayContext,
+            })
+          ) {
+            throw new CommandExecutionError(
+              "CARD_NOT_ELIGIBLE",
+              "This Card is no longer due in the Deck being studied.",
+            );
+          }
+        },
+      },
+    );
     ctx.recordReviewOutcome({
       reviewRating: {
         studyDay: scheduled.studyDay,

@@ -34,6 +34,7 @@ export function mapCommandErrorToHttpStatus(code: DomainCommandErrorCode): numbe
       return 404;
     case "STALE_BASE_REVISION":
     case "OFFLINE_REVIEW_CONFLICT":
+    case "CARD_NOT_ELIGIBLE":
     case "OFFLINE_NOTE_CONFLICT":
     case "OFFLINE_SETTINGS_CONFLICT":
     case "OFFLINE_TRASH_CONFLICT":
