@@ -338,19 +338,19 @@ function findSilentRefusalServerFns(source: string): SilentRefusal[] {
       const index = match.index;
       const enclosing = refuseCalls.filter(({ from, to }) => index >= from && index < to);
       const expectedStatus = kind === "forbidden" ? "403" : kind === "not_found" ? "404" : null;
+      // The innermost enclosing call is the last one to open before the body; only it sets the status.
+      const refusedWith = enclosing.at(-1);
       if (
         expectedStatus &&
-        (enclosing.some(({ status }) => status === expectedStatus) ||
+        (refusedWith?.status === expectedStatus ||
           (kind === "not_found" &&
             notFoundOption.some(([from, to]) => index >= from && index < to)))
       ) {
         continue;
       }
-      // The innermost enclosing call is the last one to open before the body.
-      const refusedWith = enclosing.at(-1);
       const refusal: SilentRefusal =
         expectedStatus && refusedWith
-          ? { name, kind, mismatchedStatus: refusedWith.status ?? "a non-literal status" }
+          ? { name, kind, mismatchedStatus: refusedWith.status ?? "..." }
           : { name, kind };
       found.set(`${name}:${kind}:${refusal.mismatchedStatus ?? ""}`, refusal);
     }
