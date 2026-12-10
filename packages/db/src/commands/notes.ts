@@ -19,7 +19,6 @@ import {
   type NoteTypeKind,
   normalizeTagList,
   type OrphanedCardImpactEntry,
-  planTrashChange,
 } from "@openstudy/domain";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { computeBulkChangeNoteTypePlan } from "../bulk-previews";
@@ -29,7 +28,7 @@ import { loadCollectionTagNamesByNoteId } from "../note-tag-queries";
 import { noteEdit, openOfflineBase } from "../replica-history";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, decks, notes, noteTags, tags } from "../schema";
-import { applyTrashPatch, requirePlan, runTrashChange, sqliteTrashRows } from "../trash-rows";
+import { runTrashChange, runTrashChanges } from "../trash-rows";
 import { applyOfflineNoteAuthoring } from "./note-authoring";
 import { applyPlannedNoteTypeConversion } from "./note-type-conversion";
 import {
@@ -761,7 +760,7 @@ export const noteCommandHandlers: CommandHandlerMap<
   },
 
   "note.bulk_trash"(ctx, payload) {
-    const { connection, collectionId, now } = ctx;
+    const { connection, collectionId } = ctx;
     const { noteIds } = payload;
     const foundNotes = connection.db
       .select({ id: notes.id })
@@ -776,23 +775,12 @@ export const noteCommandHandlers: CommandHandlerMap<
       );
     }
 
-    // Each Note is planned exactly as `note.trash` plans it (so a Note already in Trash, and its
-    // Cards, are left alone), then the patches are written and recorded once.
-    const rows = sqliteTrashRows(ctx);
-    const patches = noteIds.map((id) =>
-      requirePlan(planTrashChange(rows, { kind: "trash_note", id }, now)),
+    // Each Note is planned exactly as `note.trash` plans it, so a Note already in Trash and its
+    // Cards are left alone and record no replica change.
+    runTrashChanges(
+      ctx,
+      noteIds.map((id) => ({ kind: "trash_note", id })),
     );
-    applyTrashPatch(ctx, {
-      at: now,
-      decks: [],
-      notes: patches.flatMap((patch) => patch.notes),
-      cards: patches.flatMap((patch) => patch.cards),
-      footprint: {
-        deckIds: patches.flatMap((patch) => patch.footprint.deckIds),
-        noteIds: patches.flatMap((patch) => patch.footprint.noteIds),
-        cardIds: patches.flatMap((patch) => patch.footprint.cardIds),
-      },
-    });
     return [...noteIds];
   },
 

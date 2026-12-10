@@ -1,6 +1,7 @@
 import {
   planTrashChange,
   type TrashChange,
+  type TrashFootprint,
   type TrashPatch,
   type TrashPlan,
   type TrashRowSource,
@@ -128,4 +129,32 @@ export function runTrashChange(ctx: CommandExecutionContext, change: TrashChange
   const patch = requirePlan(planTrashChange(sqliteTrashRows(ctx), change, ctx.now));
   applyTrashPatch(ctx, patch);
   return patch;
+}
+
+/**
+ * Plans each change on its own, exactly as `runTrashChange` would, then writes the merged patches
+ * and records their rows once. Every change is planned before any row is written.
+ */
+export function runTrashChanges(
+  ctx: CommandExecutionContext,
+  changes: readonly TrashChange[],
+): TrashPatch {
+  const rows = sqliteTrashRows(ctx);
+  const patches = changes.map((change) => requirePlan(planTrashChange(rows, change, ctx.now)));
+  const union = (pick: (footprint: TrashFootprint) => readonly string[]) => [
+    ...new Set(patches.flatMap((patch) => pick(patch.footprint))),
+  ];
+  const merged: TrashPatch = {
+    at: ctx.now,
+    decks: patches.flatMap((patch) => patch.decks),
+    notes: patches.flatMap((patch) => patch.notes),
+    cards: patches.flatMap((patch) => patch.cards),
+    footprint: {
+      deckIds: union(({ deckIds }) => deckIds),
+      noteIds: union(({ noteIds }) => noteIds),
+      cardIds: union(({ cardIds }) => cardIds),
+    },
+  };
+  applyTrashPatch(ctx, merged);
+  return merged;
 }
