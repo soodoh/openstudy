@@ -28,7 +28,7 @@ import { loadCollectionTagNamesByNoteId } from "../note-tag-queries";
 import { noteEdit, openOfflineBase } from "../replica-history";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, decks, notes, noteTags, tags } from "../schema";
-import { runTrashChange } from "../trash-rows";
+import { runTrashChange, runTrashChanges } from "../trash-rows";
 import { applyOfflineNoteAuthoring } from "./note-authoring";
 import { applyPlannedNoteTypeConversion } from "./note-type-conversion";
 import {
@@ -654,7 +654,7 @@ export const noteCommandHandlers: CommandHandlerMap<
 
   "note.trash"(ctx, { id }) {
     // A Note already in Trash is a no-op: it still returns `[id]` (like `card.trash`) but records
-    // no replica change, since no row was written.
+    // an empty replica change set, since no row was written.
     runTrashChange(ctx, { kind: "trash_note", id });
     return [id];
   },
@@ -759,7 +759,8 @@ export const noteCommandHandlers: CommandHandlerMap<
     return [...noteIds];
   },
 
-  "note.bulk_trash"({ connection, collectionId, now, recordReplicaChanges }, payload) {
+  "note.bulk_trash"(ctx, payload) {
+    const { connection, collectionId } = ctx;
     const { noteIds } = payload;
     const foundNotes = connection.db
       .select({ id: notes.id })
@@ -774,32 +775,12 @@ export const noteCommandHandlers: CommandHandlerMap<
       );
     }
 
-    connection.db
-      .update(notes)
-      .set({ trashedAt: now, updatedAt: now })
-      .where(
-        and(
-          eq(notes.collectionId, collectionId),
-          inArray(notes.id, [...noteIds]),
-          isNull(notes.trashedAt),
-        ),
-      )
-      .run();
-
-    // Only stamp currently active Cards with trashReason = "note"; preserve already-orphaned Cards
-    const trashedCards = connection.db
-      .update(cards)
-      .set({ trashedAt: now, trashReason: "note", updatedAt: now })
-      .where(
-        and(
-          eq(cards.collectionId, collectionId),
-          inArray(cards.noteId, [...noteIds]),
-          isNull(cards.trashedAt),
-        ),
-      )
-      .returning({ id: cards.id })
-      .all();
-    recordReplicaChanges({ noteIds, cardIds: trashedCards.map(({ id }) => id), tagIds: [] });
+    // Each Note is planned exactly as `note.trash` plans it, so a Note already in Trash and its
+    // Cards are left alone and record no replica change.
+    runTrashChanges(
+      ctx,
+      noteIds.map((id) => ({ kind: "trash_note", id })),
+    );
     return [...noteIds];
   },
 
