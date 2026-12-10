@@ -1,5 +1,11 @@
 # openstudy
 
+## 0.3.4
+
+### Patch Changes
+
+- 5852fce: Offline sync now runs through one replica lifecycle and sync loop that unit tests drive against an in-memory replica, covering lost acknowledgements, a reseed mid-pass, a grant change mid-upload and late responses after opt-out. No behavior change.
+
 ## 0.3.3
 
 ### Patch Changes
