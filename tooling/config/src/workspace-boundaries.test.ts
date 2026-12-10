@@ -363,6 +363,77 @@ describe("checkWorkspaceBoundaries", () => {
     expect(violations).toHaveLength(3);
   });
 
+  test("names every module the route-reachable leak check allows in its message", async () => {
+    const allowed = [
+      "app-api/index",
+      "runtime-registry",
+      "route-helpers",
+      "health",
+      "auth-fns",
+      "collection-fns",
+      "stats-fns",
+      "server-fn-session",
+      "not-ready",
+      "public-api/problem",
+      "public-api/openapi-types",
+    ];
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      // app-api/index reaches app-api/ops and runtime-types/*, which the check accepts, and every
+      // other route-reachable module; only the import of ./runtime is a leak.
+      "apps/web/src/server/app-api/index.ts": [
+        `import "./ops";`,
+        `import "../runtime-types/collection";`,
+        ...allowed.filter((name) => name !== "app-api/index").map((name) => `import "../${name}";`),
+        `import "../runtime";`,
+      ].join("\n"),
+      "apps/web/src/server/app-api/ops.ts": `export const ops = {};\n`,
+      "apps/web/src/server/runtime-types/collection.ts": `export type Deck = string;\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations).toHaveLength(1);
+    const reason = violations[0]?.reason ?? "";
+    expect(reason).toContain('"../runtime"');
+    const named = reason.match(/routes reach only (.*?), so they cannot/)?.[1]?.split(", ");
+    expect(named).toEqual(expect.arrayContaining([...allowed, "app-api/*", "runtime-types/*"]));
+    expect(named).toHaveLength(allowed.length + 2);
+  });
+
+  test("names each allowed bridge module once in the route import message", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/server/server-fn-session.ts": `export const refuse = () => null;\n`,
+      "apps/web/src/routes/direct.tsx": `import { refuse } from "../server/server-fn-session";\nexport { refuse };\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]?.reason).toContain(
+      "only allowlisted server bridge modules like src/server/app-api, src/server/runtime-registry, src/server/health, src/server/auth-fns, src/server/collection-fns, or src/server/stats-fns may be imported",
+    );
+  });
+
   test("rejects components.json with missing tailwind css or unmapped aliases", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({
@@ -560,6 +631,48 @@ describe("checkWorkspaceBoundaries", () => {
     expect(violations[0]?.reason).toContain("withAdmittedSession or withSessionCollection");
     expect(violations[1]?.reason).toContain("refuse(404, body)");
     expect(violations[2]?.reason).toContain("refuse(403, body)");
+  });
+
+  test("rejects a refusal body whose refuse(...) status code does not match it", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/server/collection-fns.ts": [
+        `export const getOkFn = createServerFn({ method: "GET" }).handler(() =>`,
+        `  withAdmittedSession(({ admin }) => {`,
+        `    if (a) return refuse(403, { status: "forbidden" });`,
+        `    if (b) return refuse(404, { status: "not_found" });`,
+        `    return withSessionCollection(() => query(), (data) => data, {`,
+        `      notFound: () => ({ status: "not_found" }),`,
+        `    });`,
+        `  }),`,
+        `);`,
+        `export const getForbiddenAs404Fn = createServerFn({ method: "GET" }).handler(() =>`,
+        `  withAdmittedSession(() => refuse(404, { status: "forbidden" })),`,
+        `);`,
+        `export const getNotFoundAs403Fn = createServerFn({ method: "GET" }).handler(() =>`,
+        `  withAdmittedSession(() => refuse(403, { status: "not_found" })),`,
+        `);`,
+      ].join("\n"),
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map((v) => v.reason)).toEqual([
+      expect.stringContaining('"getForbiddenAs404Fn" writes a "forbidden" body inside refuse(404'),
+      expect.stringContaining('"getNotFoundAs403Fn" writes a "not_found" body inside refuse(403'),
+    ]);
+    for (const { reason } of violations) {
+      expect(reason).toContain("the status and body don't match");
+    }
   });
 
   test("rejects a *-fns.ts file that calls setResponseStatus directly", async () => {

@@ -149,6 +149,16 @@ const ALLOWED_WEB_ROUTE_SERVER_TARGETS = new Set([
   "src/server/stats-fns",
   "src/server/stats-fns.ts",
 ]);
+/** One name per allowed module, without the `/index`, `/index.ts` and `.ts` spellings of it. */
+const ALLOWED_WEB_ROUTE_SERVER_BRIDGE_NAMES = [
+  ...new Set(
+    [...ALLOWED_WEB_ROUTE_SERVER_TARGETS].map((target) =>
+      target.replace(/\.ts$/, "").replace(/\/index$/, ""),
+    ),
+  ),
+]
+  .join(", ")
+  .replace(/, ([^,]+)$/, ", or $1");
 
 /** App API route files bind `appApiHandlers(<route ID>)` and import nothing else from src/server. */
 const APP_API_ROUTE_SERVER_TARGETS = new Set([
@@ -266,6 +276,8 @@ type RefusalKind = "unauthenticated" | "forbidden" | "not_found";
 interface SilentRefusal {
   readonly name: string;
   readonly kind: RefusalKind;
+  /** Set when the body sits inside a `refuse(...)` call whose status code is not the body's own. */
+  readonly mismatchedStatus?: string;
 }
 
 /**
@@ -312,19 +324,35 @@ function rangesAfter(
 function findSilentRefusalServerFns(source: string): SilentRefusal[] {
   const found = new Map<string, SilentRefusal>();
   for (const { name, text } of listServerFnBlocks(source)) {
-    const refuseArgs = rangesAfter(text, /\brefuse\s*\(/g, false);
+    const refuseCalls = rangesAfter(text, /\brefuse\s*\(/g, false).map(([from, to]) => ({
+      from,
+      to,
+      // The literal status code the call passes; `null` for anything else (a constant, a spread).
+      status: /^\s*(\d{3})\s*,/.exec(text.slice(from, to))?.[1] ?? null,
+    }));
     const notFoundOption = rangesAfter(text, /\bnotFound\s*:\s*/g, true);
-    const within = (ranges: readonly (readonly [number, number])[], index: number) =>
-      ranges.some(([from, to]) => index >= from && index < to);
     for (const match of text.matchAll(
       /(?<!\breadonly\s+)\bstatus:\s*"(unauthenticated|forbidden|not_found)"/g,
     )) {
       const kind = match[1] as RefusalKind;
-      const allowed =
-        (kind === "forbidden" && within(refuseArgs, match.index)) ||
-        (kind === "not_found" &&
-          (within(refuseArgs, match.index) || within(notFoundOption, match.index)));
-      if (!allowed) found.set(`${name}:${kind}`, { name, kind });
+      const index = match.index;
+      const enclosing = refuseCalls.filter(({ from, to }) => index >= from && index < to);
+      const expectedStatus = kind === "forbidden" ? "403" : kind === "not_found" ? "404" : null;
+      if (
+        expectedStatus &&
+        (enclosing.some(({ status }) => status === expectedStatus) ||
+          (kind === "not_found" &&
+            notFoundOption.some(([from, to]) => index >= from && index < to)))
+      ) {
+        continue;
+      }
+      // The innermost enclosing call is the last one to open before the body.
+      const refusedWith = enclosing.at(-1);
+      const refusal: SilentRefusal =
+        expectedStatus && refusedWith
+          ? { name, kind, mismatchedStatus: refusedWith.status ?? "a non-literal status" }
+          : { name, kind };
+      found.set(`${name}:${kind}:${refusal.mismatchedStatus ?? ""}`, refusal);
     }
   }
   return [...found.values()];
@@ -880,16 +908,21 @@ const ROUTE_REACHABLE_SERVER_MODULES = new Set([
   "src/server/public-api/openapi-types",
 ]);
 
+/** Every module under these directories is route-reachable too. */
+const ROUTE_REACHABLE_SERVER_DIRECTORIES = ["src/server/runtime-types/", "src/server/app-api/"];
+
+/** The check's allowlist as the leak message names it, built from the two lists above. */
 const ROUTE_REACHABLE_SERVER_MODULE_NAMES = [
   ...[...ROUTE_REACHABLE_SERVER_MODULES].map((module) => module.replace("src/server/", "")),
-  "runtime-types/*",
+  ...ROUTE_REACHABLE_SERVER_DIRECTORIES.map(
+    (directory) => `${directory.replace("src/server/", "")}*`,
+  ),
 ].join(", ");
 
 function isRouteReachableServerModule(module: string): boolean {
   return (
     ROUTE_REACHABLE_SERVER_MODULES.has(module) ||
-    module.startsWith("src/server/runtime-types/") ||
-    module.startsWith("src/server/app-api/")
+    ROUTE_REACHABLE_SERVER_DIRECTORIES.some((directory) => module.startsWith(directory))
   );
 }
 
@@ -958,11 +991,13 @@ async function checkWebApp(
   for await (const match of serverFnsGlob.scan({ cwd: pkgDir })) {
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
-    for (const { name, kind } of findSilentRefusalServerFns(source)) {
+    for (const { name, kind, mismatchedStatus } of findSilentRefusalServerFns(source)) {
       violations.push({
         packageName,
         file: relative(repoRoot, fullPath),
-        reason: `Server function "${name}" writes a "${kind}" body outside the session helpers, so the refusal reaches the client as a 200: ${SILENT_REFUSAL_FIX[kind]} (src/server/server-fn-session; docs/web-runtime/startup.md)`,
+        reason: mismatchedStatus
+          ? `Server function "${name}" writes a "${kind}" body inside refuse(${mismatchedStatus}, ...), so the status and body don't match: ${SILENT_REFUSAL_FIX[kind]} (src/server/server-fn-session; docs/web-runtime/startup.md)`
+          : `Server function "${name}" writes a "${kind}" body outside the session helpers, so the refusal reaches the client as a 200: ${SILENT_REFUSAL_FIX[kind]} (src/server/server-fn-session; docs/web-runtime/startup.md)`,
       });
     }
     if (findDirectStatusCalls(source)) {
@@ -1038,7 +1073,7 @@ async function checkWebApp(
           violations.push({
             packageName,
             file: relative(repoRoot, fullPath),
-            reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like src/server/app-api, src/server/runtime-registry, src/server/health, src/server/auth-fns, src/server/collection-fns, or src/server/stats-fns may be imported from routes so Nitro stays isolated from DB/auth internals)`,
+            reason: `Web route must not import "${specifier}" directly (only allowlisted server bridge modules like ${ALLOWED_WEB_ROUTE_SERVER_BRIDGE_NAMES} may be imported from routes so Nitro stays isolated from DB/auth internals)`,
           });
         }
 
