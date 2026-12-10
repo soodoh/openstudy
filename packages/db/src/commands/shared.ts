@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import type { NativeReviewTransition } from "@openstudy/anki-interop";
-import { findFallbackActiveDeckId } from "@openstudy/card-runtime";
 import {
   type ActiveDeckSet,
   activeDeckSet,
@@ -194,17 +193,6 @@ export function loadActiveDeckSet(ctx: CommandExecutionContext): ActiveDeckSet {
       .from(decks)
       .where(and(eq(decks.collectionId, ctx.collectionId), isNull(decks.trashedAt)))
       .all(),
-  );
-}
-
-export function resolveFallbackActiveDeckId(
-  preferredDeckId: string | undefined,
-  siblingDeckIds: readonly string[],
-  activeDeckIds: ReadonlySet<string>,
-  defaultDeckId: string | null,
-): string {
-  return requireActiveHomeDeck(
-    findFallbackActiveDeckId(preferredDeckId, siblingDeckIds, activeDeckIds, defaultDeckId),
   );
 }
 
