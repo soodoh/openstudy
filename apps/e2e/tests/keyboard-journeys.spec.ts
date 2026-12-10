@@ -60,7 +60,7 @@ test.describe("Keyboard-only journeys and traversal (#138)", () => {
     const submit = dialog.getByRole("button", { name: "Add Note", exact: true });
     await tabTo(page, submit, { label: "Add Note → submit" });
     await page.keyboard.press("Enter");
-    await expect(dialog.getByRole("status")).toContainText("Added Note");
+    await expect(dialog.getByTestId("note-added-status")).toContainText("Added Note");
 
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);

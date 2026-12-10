@@ -177,7 +177,7 @@ test.describe("Note Type & Card Template Editor E2E (#50)", () => {
       .getByRole("textbox", { name: "Back", exact: true })
       .fill("Lasting a very short time");
     await composerDialog.getByRole("button", { name: "Add Note", exact: true }).click();
-    await expect(composerDialog.getByRole("status")).toContainText("Added Note");
+    await expect(composerDialog.getByTestId("note-added-status")).toContainText("Added Note");
     await page.keyboard.press("Escape");
 
     // 9. Verify static template Media Asset renders via signed capability URL during Active Review!
