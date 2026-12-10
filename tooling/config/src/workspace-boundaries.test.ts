@@ -944,6 +944,117 @@ describe("checkWorkspaceBoundaries", () => {
     ]);
   });
 
+  describe("bun test discovery root", () => {
+    const sampleWorkspace = (
+      testScript: string | undefined,
+      extraFiles: Record<string, string> = {},
+    ) =>
+      createFixtureWorkspace({
+        "package.json": JSON.stringify({
+          name: "openstudy-workspace",
+          private: true,
+          license: "AGPL-3.0-only",
+          workspaces: ["packages/*"],
+        }),
+        "packages/sample/package.json": JSON.stringify({
+          name: "@openstudy/sample",
+          private: true,
+          license: "AGPL-3.0-only",
+          scripts: testScript === undefined ? {} : { test: testScript },
+        }),
+        ...extraFiles,
+      });
+
+    test("rejects a bun test script in a workspace with no bunfig.toml", async () => {
+      const root = await sampleWorkspace("bun test");
+
+      expect(await checkWorkspaceBoundaries(root)).toEqual([
+        {
+          packageName: "@openstudy/sample",
+          file: "packages/sample/package.json",
+          reason:
+            'Script "test" runs bun test but bunfig.toml is missing; add [test] root so discovery skips Playwright *.spec.ts suites',
+        },
+      ]);
+    });
+
+    test("rejects a bunfig.toml with no [test] root string", async () => {
+      for (const bunfig of [
+        `preload = ["./setup.ts"]\n`,
+        `[test]\ntimeout = 5000\n`,
+        `[test]\nroot = 3\n`,
+      ]) {
+        const root = await sampleWorkspace("bun test", {
+          "packages/sample/bunfig.toml": bunfig,
+          "packages/sample/src/a.test.ts": "",
+        });
+
+        expect(await checkWorkspaceBoundaries(root)).toEqual([
+          {
+            packageName: "@openstudy/sample",
+            file: "packages/sample/bunfig.toml",
+            reason:
+              'Script "test" runs bun test but bunfig.toml has no [test] root string; add [test] root so discovery skips Playwright *.spec.ts suites',
+          },
+        ]);
+      }
+    });
+
+    test("rejects a bunfig.toml that does not parse", async () => {
+      const root = await sampleWorkspace("bun test", {
+        "packages/sample/bunfig.toml": `[test\nroot = "src"\n`,
+      });
+
+      expect(await checkWorkspaceBoundaries(root)).toEqual([
+        {
+          packageName: "@openstudy/sample",
+          file: "packages/sample/bunfig.toml",
+          reason: expect.stringMatching(/^bunfig\.toml does not parse as TOML/),
+        },
+      ]);
+    });
+
+    test("rejects a [test] root that is missing or is not a directory inside the workspace", async () => {
+      const cases: Array<[string, Record<string, string>]> = [
+        ["tests", {}],
+        ["src", { "packages/sample/src": "" }],
+        ["../other", { "packages/other/a.test.ts": "" }],
+      ];
+      for (const [rootValue, files] of cases) {
+        const root = await sampleWorkspace("bun test", {
+          "packages/sample/bunfig.toml": `[test]\nroot = "${rootValue}"\n`,
+          ...files,
+        });
+
+        expect(await checkWorkspaceBoundaries(root)).toEqual([
+          {
+            packageName: "@openstudy/sample",
+            file: "packages/sample/bunfig.toml",
+            reason: `bunfig.toml [test] root "${rootValue}" is not a directory inside the workspace`,
+          },
+        ]);
+      }
+    });
+
+    test("accepts a bunfig.toml whose [test] root is a workspace directory, and scripts that do not run bun test", async () => {
+      const valid = await sampleWorkspace("bun test src/a.test.ts", {
+        "packages/sample/bunfig.toml": `[test]\nroot = "src"\n`,
+        "packages/sample/src/a.test.ts": "",
+      });
+      expect(await checkWorkspaceBoundaries(valid)).toEqual([]);
+
+      for (const script of [
+        undefined,
+        "vite build",
+        "bun run bun-test-helper",
+        "echo bun testing",
+      ]) {
+        const root = await sampleWorkspace(script);
+        expect(await checkWorkspaceBoundaries(root)).toEqual([]);
+      }
+    });
+  });
+
   test("enforces all workspace dependency-direction and license invariants on the OpenStudy repo", async () => {
     const repoRoot = resolve(import.meta.dir, "../../..");
     const violations = await checkWorkspaceBoundaries(repoRoot);
