@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { builtinModules } from "node:module";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export interface BoundaryViolation {
   packageName: string;
@@ -517,7 +517,7 @@ function checkPackageMetadata(
   }
 }
 
-const BUN_TEST_COMMAND = /(?:^|[\s;&|(])bun test(?:\s|$)/;
+const BUN_TEST_COMMAND = /(?:^|[\s;&|(])bun test(?:[\s;&|)]|$)/;
 
 async function isDirectory(path: string): Promise<boolean> {
   try {
@@ -583,7 +583,8 @@ async function checkBunTestRoot(
 
   const rootDir = resolve(pkgDir, root);
   const relToPkg = relative(pkgDir, rootDir);
-  const insideWorkspace = !relToPkg.startsWith("..") && !isAbsolute(relToPkg);
+  const insideWorkspace =
+    relToPkg !== ".." && !relToPkg.startsWith(`..${sep}`) && !isAbsolute(relToPkg);
   if (!insideWorkspace || !(await isDirectory(rootDir))) {
     violations.push({
       packageName,

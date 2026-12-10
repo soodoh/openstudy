@@ -978,6 +978,21 @@ describe("checkWorkspaceBoundaries", () => {
       ]);
     });
 
+    test("detects bun test inside chained commands", async () => {
+      for (const script of [
+        "cd src && bun test",
+        "echo hi; bun test",
+        "(bun test)",
+        "bun test&&echo",
+      ]) {
+        const root = await sampleWorkspace(script);
+        const violations = await checkWorkspaceBoundaries(root);
+        expect(violations.map((v) => v.reason)).toEqual([
+          expect.stringContaining("bunfig.toml is missing"),
+        ]);
+      }
+    });
+
     test("rejects a bunfig.toml with no [test] root string", async () => {
       for (const bunfig of [
         `preload = ["./setup.ts"]\n`,
@@ -1042,6 +1057,12 @@ describe("checkWorkspaceBoundaries", () => {
         "packages/sample/src/a.test.ts": "",
       });
       expect(await checkWorkspaceBoundaries(valid)).toEqual([]);
+
+      const dotDotName = await sampleWorkspace("bun test", {
+        "packages/sample/bunfig.toml": `[test]\nroot = "..cache"\n`,
+        "packages/sample/..cache/a.test.ts": "",
+      });
+      expect(await checkWorkspaceBoundaries(dotDotName)).toEqual([]);
 
       for (const script of [
         undefined,
