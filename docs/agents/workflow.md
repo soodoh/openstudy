@@ -21,6 +21,15 @@ OpenStudy-specific implementation, verification, and review rules that complemen
 - **CI workflow changes**: when pushing changes that add or modify `.github/workflows/`, watch the `ci.yml` run finish green (`bun run ci:watch`) before closing the issue.
 - **Wrap-up**: when closing out an implemented ticket, push the branch, watch `ci.yml` finish green (`bun run ci:watch`), post a summary comment citing commit SHAs and verification results (`gh issue comment <n> --body-file -`), and close the issue (`gh issue close <n>`). The watcher reports job state changes and retry notices; use the run link for full logs.
 
+## Changesets
+
+Each merged changeset triggers a release (version bump, `apps/web/CHANGELOG.md` entry, GitHub Release, and versioned container image). Write it for self-hosters, and add one only when they would notice the change.
+
+- **Add one** (`bunx --bun changeset`, targeting `openstudy`) for changes to runtime behavior, UI, API, migrations, or the container and deploy setup.
+- **Target `openstudy` for `packages/*` changes too.** `.changeset/config.json` ignores `@openstudy/*`, but those packages ship inside the web container (for example `packages/card-runtime` and `packages/db`), so a user-visible change there still needs an `openstudy` changeset.
+- **Add none** for `test`, `ci`, `docs`, `chore`, and behavior-preserving `refactor` PRs, or for changes that touch only `tooling/`, `apps/e2e`, or `apps/landing`.
+- **Check**: run `git fetch origin main`, then `bunx --bun changeset status --since=origin/main`. Treat it as advisory. It exits 1 ("changed but no changesets were found") whenever the PR touches `apps/web` without a changeset, including `test`, `chore`, and behavior-preserving `refactor` PRs that need none. In that case don't add a changeset to clear it; the rules above decide. It also can't see a missing changeset for `packages/*` changes (ignored, per the rule above). If the shallow checkout has no merge base after the fetch, run `git fetch --deepen=200 origin main`.
+
 ## Independent fixtures and platform checks
 
 - **Third-party formats**: In the first end-to-end slice, read a fixture produced by the actual third party and have that third party open one file the app emits. Record its version and use disposable data. Keep the full acceptance matrix as a release gate; an app-only round trip is regression coverage, not compatibility evidence. For Anki packages, run `bun run verify:anki-desktop` ([setup and coverage](../../packages/anki-interop/fixtures/README.md)).
