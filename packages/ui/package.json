@@ -14,7 +14,7 @@
   "scripts": {
     "gallery": "bunx --bun vite --port 4173 --open /playwright/gallery/index.html",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
-    "test": "bun test src",
+    "test": "bun test",
     "test:browser": "bunx --bun playwright test"
   },
   "dependencies": {

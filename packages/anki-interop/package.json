@@ -13,7 +13,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "bun test src",
+    "test": "bun test",
     "verify:desktop": "bun scripts/desktop-smoke.ts"
   },
   "dependencies": {

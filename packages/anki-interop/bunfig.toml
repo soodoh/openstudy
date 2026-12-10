@@ -1,0 +1,5 @@
+[test]
+# Discover tests under src/ only, so `bun run test <file>` narrows the run to that file.
+# Unit and integration tests use *.test.ts(x); Playwright browser and E2E suites use *.spec.ts.
+root = "src"
+preload = []

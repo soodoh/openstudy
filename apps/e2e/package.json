@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "e2e": "bunx --bun playwright test",
-    "test": "bun test scripts",
+    "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

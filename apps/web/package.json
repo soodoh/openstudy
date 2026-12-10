@@ -16,7 +16,7 @@
     "db:migrate": "bun scripts/db-migrate.ts",
     "admin": "bun scripts/admin.ts",
     "typecheck": "tsc --noEmit",
-    "test": "bun test src"
+    "test": "bun test"
   },
   "dependencies": {
     "@openstudy/anki-interop": "workspace:*",
