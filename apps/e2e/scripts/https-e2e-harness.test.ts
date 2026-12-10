@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { type ManagedHttpsOpenStudyServer, startHttpsOpenStudyServer } from "./https-e2e-harness";
+import {
+  allocateEphemeralPort,
+  type ManagedHttpsOpenStudyServer,
+  startHttpsOpenStudyServer,
+} from "./https-e2e-harness";
 
 const fakeInstance = resolve(import.meta.dir, "fixtures/fake-instance.ts");
 
-type Closable = { stop(force?: boolean): unknown };
 const cleanups: (() => Promise<unknown> | unknown)[] = [];
 
 afterEach(async () => {
@@ -12,20 +15,13 @@ afterEach(async () => {
 });
 
 function occupyPort(): number {
-  const holder: Closable & { port?: number } = Bun.serve({
+  const holder = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: () => new Response("taken", { status: 404 }),
   });
   cleanups.push(() => holder.stop(true));
-  return holder.port ?? 0;
-}
-
-function freePort(): number {
-  const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
-  const port = probe.port ?? 0;
-  probe.stop(true);
-  return port;
+  return holder.port as number;
 }
 
 /** Hands out the queued ports in order, then fresh free ones; records every port it handed out. */
@@ -35,7 +31,7 @@ function portQueue(queued: number[]) {
     handedOut,
     queue: queued,
     allocatePort() {
-      const port = queued.shift() ?? freePort();
+      const port = queued.shift() ?? allocateEphemeralPort();
       handedOut.push(port);
       return port;
     },
@@ -129,7 +125,7 @@ describe("startHttpsOpenStudyServer internal port", () => {
           env: { FAKE_INSTANCE_FAILURE: "bad env: OPENSTUDY_ORIGIN is invalid" },
           allocatePort() {
             attempts += 1;
-            return freePort();
+            return allocateEphemeralPort();
           },
         },
       }),

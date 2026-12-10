@@ -33,7 +33,6 @@ function writeReadOnlySecret(secretsDir: string, name: string, value?: string): 
 class InstanceExitedError extends Error {}
 
 const MAX_PORT_ATTEMPTS = 3;
-const PORT_IN_USE_PATTERN = /EADDRINUSE/;
 
 async function waitForReady(
   url: string,
@@ -58,7 +57,7 @@ async function waitForReady(
   throw new Error(`Timed out waiting for OpenStudy server readiness at ${url}`);
 }
 
-function allocateEphemeralPort(): number {
+export function allocateEphemeralPort(): number {
   const probe = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -227,7 +226,7 @@ export async function startHttpsOpenStudyServer(options: {
         child.kill("SIGTERM");
         await child.exited;
         const stderr = await new Response(child.stderr).text();
-        if (error instanceof InstanceExitedError && PORT_IN_USE_PATTERN.test(stderr)) {
+        if (error instanceof InstanceExitedError && stderr.includes("EADDRINUSE")) {
           if (attempt < maxPortAttempts) continue;
           throw new Error(
             `OpenStudy server could not bind an internal port after ${attempt} attempts\n${stderr}`,
