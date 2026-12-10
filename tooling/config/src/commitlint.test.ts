@@ -41,6 +41,19 @@ describe("commitlint.config.ts", () => {
     }
   });
 
+  test("accepts body and footer lines over 100 characters", async () => {
+    const longLine = "a".repeat(150);
+    const messages = [
+      `fix: handle long body\n\n${longLine}`,
+      `fix: handle long footer\n\nShort body.\n\nRefs: ${longLine}`,
+    ];
+
+    const results = await Promise.all(messages.map((msg) => lintCommitMessage(msg)));
+    for (const [index, result] of results.entries()) {
+      expect(result.exitCode, `Expected pass for "${messages[index]}": ${result.output}`).toBe(0);
+    }
+  });
+
   test("rejects non-conventional subjects, unknown types, trailing periods, overlong headers, and invalid scopes", async () => {
     const invalidMessages = [
       "Add deck export",

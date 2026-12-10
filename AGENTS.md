@@ -2,7 +2,7 @@
 
 ## Commits
 
-Write Conventional Commits (`<type>(<optional-scope>): <description>`) using `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, or `revert` and optional lowercase kebab-case scopes (e.g. `e2e`, `anki-interop`); enforced by `commitlint.config.ts` via `lefthook` and PR-title CI, which also cap the header (the PR title) and each body and footer line at 100 characters (from the `config-conventional` preset).
+Write Conventional Commits (`<type>(<optional-scope>): <description>`) using `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, or `revert` and optional lowercase kebab-case scopes (e.g. `e2e`, `anki-interop`); enforced by `commitlint.config.ts` via `lefthook` and PR-title CI, which cap the header (the PR title) at 100 characters (from the `config-conventional` preset); body and footer lines have no length limit, because the squash commit takes its body from the PR body, which commitlint doesn't check.
 
 ## Agent skills
 
