@@ -480,7 +480,7 @@ describe("@openstudy/db note_type.update reconciliation & ADR-0005 invariants", 
             },
           }).ok,
         ).toBe(true);
-        // The reversed template needs {{Back}} to generate; give it an override either way.
+        // Give the reversed template its Deck override before orphaning its Card
         expect(
           run({
             type: "note_type.update",
