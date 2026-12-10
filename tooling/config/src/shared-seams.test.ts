@@ -217,7 +217,7 @@ describe("checkSharedSeams", () => {
       await check({
         "src/a.ts": "export const real = 1;\n",
         "CODING_STANDARDS.md": standards(
-          "`src/a.ts` (`real`, `ctx.run`, `gate.collection`, `extract*`, `collection*`, `call(…)`, `plan…(…)`, `/api/v1`, `If-Match`, `Idempotency-Key`, `docs/web-runtime/x.md`, `a / b`)",
+          "`src/a.ts` (`real`, `ctx.run`, `gate.collection`, `extract*`, `collection*`, `call(…)`, `plan…(…)`, `/api/v1`, `If-Match`, `Idempotency-Key`, `README.md`, `a / b`)",
         ),
       }),
     ).toEqual([]);

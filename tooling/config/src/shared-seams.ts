@@ -15,15 +15,8 @@ export interface SharedSeamViolation {
   module?: string;
 }
 
-export interface SharedSeamOptions {
-  /** Repo-relative path of the standards document. Defaults to `CODING_STANDARDS.md`. */
-  file?: string;
-  /** Heading text of the section to check. Defaults to `Shared-seam reuse`. */
-  heading?: string;
-}
-
-const DEFAULT_FILE = "CODING_STANDARDS.md";
-const DEFAULT_HEADING = "Shared-seam reuse";
+const STANDARDS_FILE = "CODING_STANDARDS.md";
+const SECTION_HEADING = "Shared-seam reuse";
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 const PACKAGE_MODULE = /^@openstudy\/([\w-]+)(?:\/(.+))?$/;
@@ -40,9 +33,12 @@ function classifyModule(text: string): ModuleToken | undefined {
   if (pkg) {
     return { type: "package", name: pkg[1] ?? "", subpath: pkg[2], text };
   }
-  const isDirectory = text.endsWith("/");
-  const isFile = SOURCE_FILE.test(text);
-  if (!(isDirectory || isFile) || !PATH_SEGMENTS.test(isDirectory ? text.slice(0, -1) : text)) {
+  const endsWithSlash = text.endsWith("/");
+  const hasSourceExtension = SOURCE_FILE.test(text);
+  if (
+    !(endsWithSlash || hasSourceExtension) ||
+    !PATH_SEGMENTS.test(endsWithSlash ? text.slice(0, -1) : text)
+  ) {
     return undefined;
   }
   return { type: "path", path: text, text };
@@ -288,12 +284,9 @@ function* sectionBullets(markdown: string, heading: string, file: string): Gener
  * An export is a word-boundary declaration or export-list entry in a resolved file; `export *`
  * chains are not followed.
  */
-export function checkSharedSeams(
-  root: string,
-  options: SharedSeamOptions = {},
-): SharedSeamViolation[] {
-  const file = options.file ?? DEFAULT_FILE;
-  const heading = options.heading ?? DEFAULT_HEADING;
+export function checkSharedSeams(root: string): SharedSeamViolation[] {
+  const file = STANDARDS_FILE;
+  const heading = SECTION_HEADING;
   const exportsOf = new Map<string, Set<string>>();
   const namesIn = (path: string): Set<string> => {
     let names = exportsOf.get(path);
