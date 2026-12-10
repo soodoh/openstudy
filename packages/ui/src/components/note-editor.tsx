@@ -26,6 +26,11 @@ import {
   useState,
 } from "react";
 import { matchShortcutById } from "../lib/shortcuts";
+import {
+  type AdvisoryDuplicateChecker,
+  type AdvisoryDuplicateResult,
+  useAdvisoryDuplicateCheck,
+} from "../lib/use-advisory-duplicate-check";
 import { cn } from "../lib/utils";
 import { AudioPlayerDock, type AudioPlayerDockHandle } from "./audio-player-dock";
 import { Button } from "./button";
@@ -39,10 +44,7 @@ export interface NoteEditorDeckOption {
   readonly path: string;
 }
 
-export interface NoteEditorDuplicateResult {
-  readonly isDuplicate: boolean;
-  readonly matchingCount: number;
-}
+export type NoteEditorDuplicateResult = AdvisoryDuplicateResult;
 
 export interface NoteEditorResolvedMedia {
   readonly urls: Readonly<Record<string, string>>;
@@ -125,11 +127,7 @@ export interface NoteEditorProps {
   readonly closeLabel?: string;
   readonly layout?: "split" | "stacked";
   readonly customFieldEditors?: NoteEditorCustomFieldRegistry;
-  readonly onCheckDuplicate?: (
-    noteTypeId: string,
-    sortFieldValue: string,
-    excludeNoteId?: string,
-  ) => Promise<NoteEditorDuplicateResult> | NoteEditorDuplicateResult;
+  readonly onCheckDuplicate?: AdvisoryDuplicateChecker;
   readonly onUploadMedia?: (file: File) => Promise<NoteEditorUploadedMedia>;
   readonly onResolveMediaUrls?: (
     mediaAssetIds: readonly string[],
@@ -276,11 +274,6 @@ export function NoteEditor({
   const [resolvedMediaOrigin, setResolvedMediaOrigin] = useState<string | null>(
     explicitAllowedMediaOrigin ?? null,
   );
-
-  const [duplicateInfo, setDuplicateInfo] = useState<NoteEditorDuplicateResult>({
-    isDuplicate: false,
-    matchingCount: 0,
-  });
 
   const [submitting, setSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -526,37 +519,17 @@ export function NoteEditor({
     };
   }, [selectedNoteType, selectedDeck, sanitizedDraftFields, tags, activeCardIndex, mediaMimeTypes]);
 
-  // Advisory duplicate check on sort field (non-blocking; excludes self in edit mode)
-  useEffect(() => {
-    if (!onCheckDuplicate || !selectedNoteType) {
-      setDuplicateInfo({ isDuplicate: false, matchingCount: 0 });
-      return;
-    }
-    if (sortFieldValue.trim().length === 0) {
-      setDuplicateInfo({ isDuplicate: false, matchingCount: 0 });
-      return;
-    }
-
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void Promise.resolve(onCheckDuplicate(selectedNoteType.id, sortFieldValue, initialNote?.id))
-        .then((res) => {
-          if (!cancelled) {
-            setDuplicateInfo(res);
-          }
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setDuplicateInfo({ isDuplicate: false, matchingCount: 0 });
-          }
-        });
-    }, 120);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [onCheckDuplicate, selectedNoteType, sortFieldValue, initialNote?.id]);
+  const {
+    duplicateInfo,
+    beginSubmit: beginDuplicateCheckSubmit,
+    endSubmit: endDuplicateCheckSubmit,
+    checkNow: checkDuplicateNow,
+  } = useAdvisoryDuplicateCheck({
+    onCheckDuplicate,
+    noteTypeId: selectedNoteType?.id,
+    sortFieldValue,
+    editedNoteId: initialNote?.id,
+  });
 
   const handleRegisterMedia = useCallback((uploaded: NoteEditorUploadedMedia) => {
     requestedMediaIdsRef.current.add(uploaded.mediaAssetId);
@@ -637,6 +610,10 @@ export function NoteEditor({
         effectiveTags = normalizeTagList([...tags, normalized]);
       }
 
+      // A check that started before this submit may have seen the Note being added.
+      beginDuplicateCheckSubmit();
+      let noteKeptInForm = true;
+
       setSubmitting(true);
       try {
         const result = await onSubmit({
@@ -680,13 +657,13 @@ export function NoteEditor({
         setPreviewSide("front");
         setActiveCardIndex(0);
 
-        // Re-run advisory duplicate check immediately if sort field stayed sticky
-        if (onCheckDuplicate && sortField && stickyByField[sortField.name]) {
+        // The form was reset: a non-sticky sort field changes value, so the check clears the
+        // warning. A sticky one keeps its value, so re-check it immediately.
+        noteKeptInForm = false;
+        if (sortField && stickyByField[sortField.name]) {
           const nextSortVal = nextFields[sortField.name] ?? "";
           if (nextSortVal.trim().length > 0) {
-            void Promise.resolve(onCheckDuplicate(selectedNoteType.id, nextSortVal))
-              .then((res) => setDuplicateInfo(res))
-              .catch(() => setDuplicateInfo({ isDuplicate: false, matchingCount: 0 }));
+            checkDuplicateNow(selectedNoteType.id, nextSortVal);
           }
         }
       } catch (error) {
@@ -698,6 +675,7 @@ export function NoteEditor({
               : "Could not add Note.",
         );
       } finally {
+        endDuplicateCheckSubmit({ noteKeptInForm });
         setSubmitting(false);
       }
     },
@@ -715,7 +693,9 @@ export function NoteEditor({
       sanitizedDraftFields,
       stickyByField,
       fieldValues,
-      onCheckDuplicate,
+      beginDuplicateCheckSubmit,
+      endDuplicateCheckSubmit,
+      checkDuplicateNow,
       sortField,
     ],
   );
