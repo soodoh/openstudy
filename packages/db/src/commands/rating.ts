@@ -402,7 +402,13 @@ export const ratingCommandHandlers: CommandHandlerMap<"review.record" | "review.
       {
         // A Filtered Deck rating keeps the membership and mode checks of `recordReview`.
         beforeWrite: ({ studyDay }) => {
-          if (filteredDeckId !== null || targetDeckId === null) return;
+          if (filteredDeckId !== null) return;
+          if (targetDeckId === null) {
+            throw new CommandExecutionError(
+              "INVARIANT_VIOLATION",
+              "A Home Deck rating needs a target Deck.",
+            );
+          }
           // The Card's own state refuses first, so those errors keep their code.
           assertCardRateable(subject.card.scheduling, {
             studyDay,
