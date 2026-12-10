@@ -3,7 +3,6 @@ import {
   imageOcclusionNoteFieldError,
   listCardsSync,
   planNoteCards,
-  resolveCardTemplateName,
   sanitizeNoteFields,
 } from "@openstudy/card-runtime";
 import {
@@ -39,7 +38,6 @@ import {
   nextNewCardPosition,
   requireActiveHomeDeck,
   requireUnusedCardIds,
-  resolveFallbackActiveDeckId,
   schedulingColumns,
   upsertCollectionTag,
 } from "./shared";
@@ -868,17 +866,14 @@ export const noteCommandHandlers: CommandHandlerMap<
       readonly sortFieldNormalized: string;
     }> = [];
     const plannedOrphans: OrphanedCardImpactEntry[] = [];
-    const plannedReactivations: Array<{
-      readonly cardId: string;
-      readonly deckId: string;
-      readonly siblingDeckIds: readonly string[];
-    }> = [];
+    const plannedReactivations: Array<{ readonly cardId: string; readonly deckId: string | null }> =
+      [];
     const plannedCreations: Array<{
       readonly noteId: string;
       readonly generationKey: string;
-      readonly deckOverrideId: string | null;
-      readonly siblingDeckIds: readonly string[];
+      readonly deckId: string | null;
     }> = [];
+    const activeDecks = loadActiveDeckSet(ctx);
 
     for (const noteRow of noteRows) {
       let noteType = noteTypeCache.get(noteRow.noteTypeId);
@@ -922,45 +917,24 @@ export const noteCommandHandlers: CommandHandlerMap<
         case "standard":
         case "cloze":
         case "image_occlusion": {
-          const expectedSpecs = listCardsSync(noteType, { fields: sanitizedFields });
-          const expectedByKey = new Map(expectedSpecs.map((spec) => [spec.generationKey, spec]));
-          const existingCards = cardsByNoteId.get(noteRow.id) ?? [];
-          const existingByKey = new Map(existingCards.map((c) => [c.generationKey, c]));
-          const siblingDeckIds = existingCards
-            .filter((c) => c.trashedAt === null)
-            .map((c) => c.deckId);
-
-          for (const card of existingCards) {
-            if (card.trashedAt === null && !expectedByKey.has(card.generationKey)) {
-              plannedOrphans.push({
-                cardId: card.id,
-                noteId: noteRow.id,
-                generationKey: card.generationKey,
-                templateName: resolveCardTemplateName(noteType, card.generationKey),
-                deckId: card.deckId,
-              });
-            } else if (
-              card.trashedAt !== null &&
-              card.trashReason === "orphan" &&
-              expectedByKey.has(card.generationKey)
-            ) {
-              plannedReactivations.push({
-                cardId: card.id,
-                deckId: card.deckId,
-                siblingDeckIds,
-              });
-            }
+          const plan = planNoteCards({
+            noteId: noteRow.id,
+            noteType,
+            fields: sanitizedFields,
+            existingCards: cardsByNoteId.get(noteRow.id) ?? [],
+            noteActive: true,
+            decks: activeDecks,
+          });
+          plannedOrphans.push(...(plan.orphanConfirmation?.affectedCards ?? []));
+          for (const { card, deckId } of plan.restore) {
+            plannedReactivations.push({ cardId: card.id, deckId });
           }
-
-          for (const spec of expectedSpecs) {
-            if (!existingByKey.has(spec.generationKey)) {
-              plannedCreations.push({
-                noteId: noteRow.id,
-                generationKey: spec.generationKey,
-                deckOverrideId: spec.deckOverrideId,
-                siblingDeckIds,
-              });
-            }
+          for (const { spec, deckId } of plan.create) {
+            plannedCreations.push({
+              noteId: noteRow.id,
+              generationKey: spec.generationKey,
+              deckId,
+            });
           }
           break;
         }
@@ -1010,60 +984,43 @@ export const noteCommandHandlers: CommandHandlerMap<
       touchedIds.push(...orphanIds);
     }
 
-    if (plannedReactivations.length > 0 || plannedCreations.length > 0) {
-      const { activeIds: activeDeckIds, defaultDeckId: collectionDefaultDeckId } =
-        loadActiveDeckSet(ctx);
+    for (const reactivate of plannedReactivations) {
+      connection.db
+        .update(cards)
+        .set({
+          trashedAt: null,
+          trashReason: null,
+          deckId: requireActiveHomeDeck(reactivate.deckId),
+          updatedAt: now,
+        })
+        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, reactivate.cardId)))
+        .run();
+      touchedIds.push(reactivate.cardId);
+    }
 
-      for (const reactivate of plannedReactivations) {
-        const nextDeckId = activeDeckIds.has(reactivate.deckId)
-          ? reactivate.deckId
-          : resolveFallbackActiveDeckId(
-              undefined,
-              reactivate.siblingDeckIds,
-              activeDeckIds,
-              collectionDefaultDeckId,
-            );
+    if (plannedCreations.length > 0) {
+      let nextPosition = nextNewCardPosition(ctx);
+      for (const creation of plannedCreations) {
+        const newCardId = randomUUID();
+        const scheduling = createInitialSchedulingState(nextPosition);
+        nextPosition += 1;
+
         connection.db
-          .update(cards)
-          .set({ trashedAt: null, trashReason: null, deckId: nextDeckId, updatedAt: now })
-          .where(and(eq(cards.collectionId, collectionId), eq(cards.id, reactivate.cardId)))
+          .insert(cards)
+          .values({
+            id: newCardId,
+            collectionId,
+            noteId: creation.noteId,
+            generationKey: creation.generationKey,
+            deckId: requireActiveHomeDeck(creation.deckId),
+            ...schedulingColumns(scheduling),
+            trashedAt: null,
+            trashReason: null,
+            createdAt: now,
+            updatedAt: now,
+          })
           .run();
-        touchedIds.push(reactivate.cardId);
-      }
-
-      if (plannedCreations.length > 0) {
-        let nextPosition = nextNewCardPosition(ctx);
-        for (const creation of plannedCreations) {
-          const resolvedDeckId =
-            creation.deckOverrideId && activeDeckIds.has(creation.deckOverrideId)
-              ? creation.deckOverrideId
-              : resolveFallbackActiveDeckId(
-                  undefined,
-                  creation.siblingDeckIds,
-                  activeDeckIds,
-                  collectionDefaultDeckId,
-                );
-          const newCardId = randomUUID();
-          const scheduling = createInitialSchedulingState(nextPosition);
-          nextPosition += 1;
-
-          connection.db
-            .insert(cards)
-            .values({
-              id: newCardId,
-              collectionId,
-              noteId: creation.noteId,
-              generationKey: creation.generationKey,
-              deckId: resolvedDeckId,
-              ...schedulingColumns(scheduling),
-              trashedAt: null,
-              trashReason: null,
-              createdAt: now,
-              updatedAt: now,
-            })
-            .run();
-          touchedIds.push(newCardId);
-        }
+        touchedIds.push(newCardId);
       }
     }
 

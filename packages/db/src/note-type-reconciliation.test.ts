@@ -431,7 +431,7 @@ describe("@openstudy/db note_type.update reconciliation & ADR-0005 invariants", 
     }
   });
 
-  test.each(["note.update", "note_type.update"] as const)(
+  test.each(["note.update", "note.bulk_find_replace", "note_type.update"] as const)(
     "%s reactivates an Orphaned Card into the template's Deck override once its Home Deck is trashed",
     (path) => {
       const { conn, seed } = setupSeededCollection();
@@ -489,39 +489,69 @@ describe("@openstudy/db note_type.update reconciliation & ADR-0005 invariants", 
         ).toBe(true);
 
         // Orphan Card 2, then trash its Home Deck
-        const orphaned =
-          path === "note.update"
-            ? run({
-                type: "note.update",
-                payload: {
-                  id: "note-ov",
-                  fields: { Front: "Water", Back: "" },
-                  confirmOrphanCards: true,
-                },
-              })
-            : run({
-                type: "note_type.update",
-                payload: {
-                  id: reversedNt.id,
-                  cardTemplates: templates(""),
-                  confirmOrphanCards: true,
-                },
-              });
+        const orphaned = {
+          "note.update": () =>
+            run({
+              type: "note.update",
+              payload: {
+                id: "note-ov",
+                fields: { Front: "Water", Back: "" },
+                confirmOrphanCards: true,
+              },
+            }),
+          // Find & Replace skips empty fields, so a blank Back is a lone space.
+          "note.bulk_find_replace": () =>
+            run({
+              type: "note.bulk_find_replace",
+              payload: {
+                noteIds: ["note-ov"],
+                find: "H2O",
+                replace: " ",
+                fieldName: "Back",
+                useRegex: false,
+                caseSensitive: true,
+                confirmOrphanCards: true,
+              },
+            }),
+          "note_type.update": () =>
+            run({
+              type: "note_type.update",
+              payload: {
+                id: reversedNt.id,
+                cardTemplates: templates(""),
+                confirmOrphanCards: true,
+              },
+            }),
+        }[path]();
         expect(orphaned.ok).toBe(true);
         expect(run({ type: "deck.trash", payload: { id: "deck-home" } }).ok).toBe(true);
         const trashed = conn.db.select().from(cards).where(eq(cards.id, "card-ov-2")).get();
         expect(trashed?.trashReason).toBe("orphan");
 
-        const restored =
-          path === "note.update"
-            ? run({
-                type: "note.update",
-                payload: { id: "note-ov", fields: { Front: "Water", Back: "H2O" } },
-              })
-            : run({
-                type: "note_type.update",
-                payload: { id: reversedNt.id, cardTemplates: templates("{{Back}}") },
-              });
+        const restored = {
+          "note.update": () =>
+            run({
+              type: "note.update",
+              payload: { id: "note-ov", fields: { Front: "Water", Back: "H2O" } },
+            }),
+          "note.bulk_find_replace": () =>
+            run({
+              type: "note.bulk_find_replace",
+              payload: {
+                noteIds: ["note-ov"],
+                find: " ",
+                replace: "H2O",
+                fieldName: "Back",
+                useRegex: false,
+                caseSensitive: true,
+              },
+            }),
+          "note_type.update": () =>
+            run({
+              type: "note_type.update",
+              payload: { id: reversedNt.id, cardTemplates: templates("{{Back}}") },
+            }),
+        }[path]();
         expect(restored.ok).toBe(true);
         const card = conn.db.select().from(cards).where(eq(cards.id, "card-ov-2")).get();
         expect(card?.trashedAt).toBeNull();
