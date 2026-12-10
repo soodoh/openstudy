@@ -1,9 +1,10 @@
 // Test-only: the replica's second storage adapter, a `Map` with IndexedDB's transaction rules, and
-// a host whose cookies, origin and Web Locks a test controls.
+// a host whose cookies, origin, Web Locks, open editors and snapshot download a test controls.
 import type { CollectionSnapshot } from "@openstudy/domain";
 import type { DownloadedMediaState } from "./downloaded-media-store";
+import { OfflineCollectionBusyError } from "./editor-lock";
 import { localSignOutCookie, OFFLINE_USER_COOKIE, offlineRevocationCookie } from "./identity";
-import type { ReplicaHost } from "./replica-access";
+import { createReplicaLifecycle, type ReplicaLifecycleHost } from "./replica-lifecycle";
 import {
   type RecordKey,
   type ReplicaDatabase,
@@ -184,7 +185,7 @@ export function grantCookies(
   return cookies.join("; ");
 }
 
-export interface MemoryReplicaHost extends ReplicaHost {
+export interface MemoryReplicaHost extends ReplicaLifecycleHost {
   readonly memory: MemoryReplicaDatabase;
   /** The grant the host's cookies started with. */
   readonly grant: string;
@@ -197,6 +198,13 @@ export interface MemoryReplicaHost extends ReplicaHost {
   readonly notified: { replica: number; downloadedMedia: number };
   /** Runs after each downloaded-media notification, before a quota retry. */
   onDownloadedMediaNotified?: () => void;
+  /**
+   * Mutable: editors open in any tab. Like the browser's editor lock, a replica replacement
+   * (`withoutEditors`) refuses while one is open or another replacement runs.
+   */
+  openEditors: number;
+  /** Mutable: answers `GET /api/collection/snapshot`; rejects (offline) by default. */
+  snapshotResponse: () => Promise<Response>;
 }
 
 export function memoryReplicaHost(
@@ -204,6 +212,7 @@ export function memoryReplicaHost(
 ): MemoryReplicaHost {
   const memory = memoryReplicaDatabase();
   const grant = testGrant(options.userId);
+  let replacing = false;
   const host: MemoryReplicaHost = {
     memory,
     database: memory.database,
@@ -222,8 +231,26 @@ export function memoryReplicaHost(
       host.notified.downloadedMedia++;
       host.onDownloadedMediaNotified?.();
     },
+    openEditors: 0,
+    snapshotResponse: () => Promise.reject(new TypeError("Failed to fetch")),
+    async withoutEditors(change) {
+      if (replacing || host.openEditors > 0) throw new OfflineCollectionBusyError();
+      replacing = true;
+      try {
+        return await change();
+      } finally {
+        replacing = false;
+      }
+    },
+    downloadSnapshot: () => host.snapshotResponse(),
+    prepareShell: async () => {},
   };
   return host;
+}
+
+/** The replica lifecycle (pull, reseed, seed, clear, recover) over a memory host. */
+export function memoryReplica(host: MemoryReplicaHost = memoryReplicaHost()) {
+  return createReplicaLifecycle(host);
 }
 
 export interface SeedOptions {
