@@ -1,5 +1,11 @@
 # openstudy
 
+## 0.3.6
+
+### Patch Changes
+
+- ac1ffbf: Fix the Add Note composer sometimes flashing a duplicate warning for the Note you just added when you submit right after typing.
+
 ## 0.3.5
 
 ### Patch Changes
