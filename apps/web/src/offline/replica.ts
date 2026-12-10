@@ -4,7 +4,12 @@ import { withoutOfflineEditors } from "./editor-lock";
 import { readOfflineIdentity } from "./identity";
 import { projectPendingSnapshot } from "./pending-overlay";
 import type { OfflineReplicaView } from "./replica-access";
-import { createReplicaLifecycle, type ReplicaLifecycleHost } from "./replica-lifecycle";
+import {
+  type ClearMode,
+  type ClearResult,
+  createReplicaLifecycle,
+  type ReplicaLifecycleHost,
+} from "./replica-lifecycle";
 import { hasReplicaStorage, indexedDbReplicaDatabase, replicaChannel } from "./replica-store";
 import { prepareOfflineShell } from "./shell-client";
 
@@ -83,26 +88,20 @@ export const accessOfflineDownloadedMedia = replicaAccess.downloadedMedia;
 
 export const readOfflineReplica = browserReplica.readReplica;
 
-/** Reads the saved bytes of Media Assets this device still holds for upload. */
 export const readOfflinePendingMedia = browserReplica.readPendingMedia;
 
 export function displayOfflineSnapshot({ snapshot, sync }: OfflineReplicaView): CollectionSnapshot {
   return projectPendingSnapshot(snapshot, sync);
 }
 
-// Called only with an active session confirmed by the Instance. A new grant for
-// the same User can recover sealed work; a different User never opens this slot.
 export const recoverOfflineCollection = browserReplica.recover;
 
-/** Clear only the captured User's slot, checking the ledger in the deletion transaction. */
-export function clearOfflineCollection(
-  grant: string,
-  mode: Parameters<typeof browserReplica.clear>[1],
-): ReturnType<typeof browserReplica.clear> {
+/** `browserReplica.clear`; a browser without IndexedDB has no replica to clear. */
+export function clearOfflineCollection(grant: string, mode: ClearMode): Promise<ClearResult> {
   if (!hasReplicaStorage()) return Promise.resolve("cleared");
   return browserReplica.clear(grant, mode);
 }
 
-export const removeOfflineCollection = browserReplica.remove;
+export const removeOfflineCollection = browserReplica.optOut;
 
 export const seedOfflineCollection = browserReplica.seed;

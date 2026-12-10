@@ -32,7 +32,12 @@ export interface ReplicaLifecycleHost extends ReplicaHost {
   prepareShell(): Promise<void>;
 }
 
-type ClearResult = "cleared" | "pending" | "sealed" | "access-changed";
+export type ClearResult = "cleared" | "pending" | "sealed" | "access-changed";
+/** What a clear may drop: nothing unverified, everything (a locked grant), or the reviewed changes. */
+export type ClearMode =
+  | "verified"
+  | "locked"
+  | { readonly reviewedOperationIds: ReadonlySet<string> };
 
 /**
  * Every operation that reads, replaces or clears the replica as a whole, over one host: the
@@ -281,10 +286,7 @@ export function createReplicaLifecycle(host: ReplicaLifecycleHost) {
   }
 
   /** Clear only the captured User's slot, checking the ledger in the deletion transaction. */
-  async function clear(
-    grant: string,
-    mode: "verified" | "locked" | { readonly reviewedOperationIds: ReadonlySet<string> },
-  ): Promise<ClearResult> {
+  async function clear(grant: string, mode: ClearMode): Promise<ClearResult> {
     const userId = offlineGrantUserId(grant);
     if (!userId) return "cleared";
     const result = await accessReplica(
@@ -334,7 +336,7 @@ export function createReplicaLifecycle(host: ReplicaLifecycleHost) {
   }
 
   /** Opt-out: removes the current grant's replica, refusing while a Pending Change is saved. */
-  function remove(): Promise<void> {
+  function optOut(): Promise<void> {
     return host.withoutEditors(async () => {
       const removed = await accessReadyReplica("readwrite", (store, { sync }) => {
         if (sync.pending.length) return false;
@@ -435,7 +437,7 @@ export function createReplicaLifecycle(host: ReplicaLifecycleHost) {
     holdChange,
     recover,
     clear,
-    remove,
+    optOut,
     seed,
   };
 }

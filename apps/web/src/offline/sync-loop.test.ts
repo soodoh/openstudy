@@ -315,7 +315,7 @@ describe("a late response after the replica was replaced", () => {
     instance.revision = fixtureRevision + 1;
     instance.changedNotes = [instanceNote];
     instance.before.pull = async () => {
-      await replica.remove();
+      await replica.optOut();
       await downloadAgain();
     };
     expect(await loop.sync(userId)).toBe(false);
@@ -346,7 +346,7 @@ describe("a late response after the replica was replaced", () => {
     await seedReadyReplica(host, fixtureSnapshot, { ...empty, needsReseed: true });
     let optOut: unknown;
     instance.before.snapshot = async () => {
-      optOut = await replica.remove().catch((error: unknown) => error);
+      optOut = await replica.optOut().catch((error: unknown) => error);
     };
     expect(await loop.sync(userId)).toBe(true);
     expect(optOut).toBeInstanceOf(OfflineCollectionBusyError);
