@@ -6,6 +6,7 @@ import {
   signInOfflineUser,
   test,
 } from "./offline-fixtures";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.use({ ignoreHTTPSErrors: true });
 
@@ -29,6 +30,7 @@ test("studies prepared image, audio, and MathJax Cards offline without network a
 }) => {
   const api = context.request;
   await signInOfflineUser(api, origin, offlineAdmin);
+  await pinSafeStudyDayRollover(api, origin);
   const overview = await (await api.get(`${origin}/api/collection/overview`)).json();
   const basic = overview.overview.noteTypes.find(
     ({ builtInKind }: { builtInKind: string | null }) => builtInKind === "basic",

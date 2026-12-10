@@ -6,6 +6,7 @@ import {
   signInOfflineUser,
   test,
 } from "./offline-fixtures";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 const syncPath = "/api/collection/sync";
 const workerPath = "/service-worker.js";
@@ -263,6 +264,7 @@ test("at a phone viewport a learner signs in, studies a Deck, adds a Note offlin
   await page.getByLabel("Password").fill(offlineAdmin.password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(`${origin}/app`);
+  await pinSafeStudyDayRollover(api, origin);
 
   const deckName = `Phone Deck ${crypto.randomUUID().slice(0, 8)}`;
   const { deckId } = await addOfflineNote(api, origin, deckName);

@@ -5,6 +5,7 @@ import {
 } from "../scripts/https-e2e-harness";
 import { expectNoA11yViolations } from "./a11y-audit";
 import { newAuditContext, THEMES, VIEWPORTS, type Viewport } from "./a11y-fixtures";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 const EMAIL = "a11y-learner@openstudy.test";
 const PASSWORD = "e2e-wcag-core-routes-password-001";
@@ -49,12 +50,7 @@ test.describe("WCAG 2.1 AA automated audit of core study routes (#137)", () => {
     const headers = { origin: server.origin };
 
     // Keep the Study Day rollover far away so the seeded new Card stays due for every test.
-    const safeRolloverHour = (new Date().getUTCHours() + 12) % 24;
-    const prefs = await context.request.patch(`${server.origin}/api/collection/preferences`, {
-      headers,
-      data: { dayRolloverHour: safeRolloverHour, operationId: "e2e-137-rollover" },
-    });
-    expect(prefs.status()).toBe(200);
+    await pinSafeStudyDayRollover(context.request, server.origin);
 
     const overview = await context.request.get(`${server.origin}/api/collection/overview`);
     expect(overview.status()).toBe(200);

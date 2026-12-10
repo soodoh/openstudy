@@ -5,6 +5,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.describe("Mobile PWA study ergonomics, display preferences, swipes, visualViewport & Wake Lock E2E (#58)", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -104,15 +105,7 @@ test.describe("Mobile PWA study ergonomics, display preferences, swipes, visualV
     expect(viewportMeta).toContain("interactive-widget=resizes-content");
 
     // Keep Study Day rollover far away so intraday steps never roll over mid-test
-    const safeRolloverHour = (new Date().getUTCHours() + 12) % 24;
-    const rolloverRes = await context.request.patch(`${server.origin}/api/collection/preferences`, {
-      headers: { origin: server.origin },
-      data: {
-        dayRolloverHour: safeRolloverHour,
-        operationId: "e2e-58-safe-rollover",
-      },
-    });
-    expect(rolloverRes.status()).toBe(200);
+    await pinSafeStudyDayRollover(context.request, server.origin);
 
     // Seed a parent Deck + subdeck, Type-in Note, two Basic Notes, and an Image Occlusion Note
     const overviewRes = await context.request.get(`${server.origin}/api/collection/overview`);

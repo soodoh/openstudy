@@ -4,6 +4,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.describe("Self-hosted offline MathJax SVG + mhchem with lazy MessageChannel delivery (#48)", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -79,6 +80,7 @@ test.describe("Self-hosted offline MathJax SVG + mhchem with lazy MessageChannel
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await pinSafeStudyDayRollover(context.request, server.origin);
 
     const overviewRes = await context.request.get(`${server.origin}/api/collection/overview`);
     expect(overviewRes.status()).toBe(200);

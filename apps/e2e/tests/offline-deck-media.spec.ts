@@ -8,6 +8,7 @@ import {
   signInOfflineUser,
   test,
 } from "./offline-fixtures";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.use({ ignoreHTTPSErrors: true });
 
@@ -289,6 +290,8 @@ test("readiness updates at Study Day rollover without reconnecting", async ({
 }) => {
   const api = context.request;
   await signInOfflineUser(api, origin, offlineAdmin);
+  // Pin first so the Collection rollover this test reads and fakes the clock around is known.
+  await pinSafeStudyDayRollover(api, origin);
   const { deckId } = await addOfflineNote(api, origin, "Rollover Deck");
   const audio = await uploadAudio(api, origin, 600);
   const snapshotResponse = await api.get(`${origin}/api/collection/snapshot`);

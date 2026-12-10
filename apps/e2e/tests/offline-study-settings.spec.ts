@@ -6,6 +6,7 @@ import {
   signInOfflineUser,
   test,
 } from "./offline-fixtures";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.use({ ignoreHTTPSErrors: true });
 
@@ -40,6 +41,9 @@ test("changes Deck Presets and study settings offline, then reconciles a conflic
   try {
     await signInOfflineUser(device.request, origin, offlineAdmin);
     await signInOfflineUser(writer.request, origin, offlineAdmin);
+    // Earlier tests on this worker pin the shared Collection, so pick a target that differs from it.
+    const pinned = await pinSafeStudyDayRollover(device.request, origin);
+    const target = pinned === 6 ? 7 : 6;
     const { deckId } = await addOfflineNote(writer.request, origin, `Settings ${suffix}`);
     const initial = await readSnapshot(writer.request, origin);
     restore = initial.collection;
@@ -87,13 +91,13 @@ test("changes Deck Presets and study settings offline, then reconciles a conflic
 
     // Change the Study Day rollover.
     await page.goto(`${origin}/app/settings`);
-    await page.getByLabel("Next Study Day starts at").selectOption("6");
+    await page.getByLabel("Next Study Day starts at").selectOption(String(target));
     await page.getByRole("button", { name: "Save Study Day settings" }).click();
     await expect(page.getByTestId("study-day-settings-status")).toBeVisible();
 
     // Everything survives an offline reload.
     await page.reload();
-    await expect(page.getByLabel("Next Study Day starts at")).toHaveValue("6");
+    await expect(page.getByLabel("Next Study Day starts at")).toHaveValue(String(target));
     await expect(page.getByText("4 not yet verified", { exact: false }).first()).toBeVisible();
     await page.goto(`${origin}/app/deck-presets`);
     await page.getByTestId(`preset-item-${sharedId}`).click();
@@ -125,7 +129,7 @@ test("changes Deck Presets and study settings offline, then reconciles a conflic
 
     let canonical = await readSnapshot(writer.request, origin);
     const local = canonical.deckPresets.find(({ name }) => name === localName);
-    expect(canonical.collection.dayRolloverHour).toBe(6);
+    expect(canonical.collection.dayRolloverHour).toBe(target);
     expect(canonical.decks.find(({ id }) => id === deckId)).toMatchObject({
       presetId: local?.id,
       overrides: { todayDailyLimits: { newPerDay: 2 } },

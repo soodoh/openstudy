@@ -6,6 +6,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 function addStudyDaysSimple(studyDay: string, delta: number): string {
   const ms = Date.parse(`${studyDay}T00:00:00Z`) + delta * 86_400_000;
@@ -63,12 +64,7 @@ test.describe("Exam Deadlines, Deck Overview / Congratulations, Unbury & Smart M
       await expect(page).toHaveURL(`${server.origin}/app`);
 
       // Keep rollover ~12h away so tests never straddle rollover
-      const safeRolloverHour = (new Date().getUTCHours() + 12) % 24;
-      const prefRes = await context.request.patch(`${server.origin}/api/collection/preferences`, {
-        headers: { origin: server.origin },
-        data: { dayRolloverHour: safeRolloverHour, operationId: "e2e-exam-rollover" },
-      });
-      expect(prefRes.status()).toBe(200);
+      await pinSafeStudyDayRollover(context.request, server.origin);
 
       // Initially no Exam Deadlines -> Upcoming Exam Deadlines strip MUST be hidden
       await page.reload();

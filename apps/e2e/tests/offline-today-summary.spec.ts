@@ -6,6 +6,7 @@ import {
   signInOfflineUser,
   test,
 } from "./offline-fixtures";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.use({ ignoreHTTPSErrors: true });
 
@@ -33,6 +34,7 @@ test("shows Today Summary offline without double-counting queued, undone, or rep
   offlineAdmin,
 }) => {
   await signInOfflineUser(context.request, origin, offlineAdmin);
+  await pinSafeStudyDayRollover(context.request, origin);
   const verifiedDeck = await addOfflineNote(context.request, origin, "Today Summary Verified");
   const queuedDeck = await addOfflineNote(context.request, origin, "Today Summary Queued");
   const page = await context.newPage();

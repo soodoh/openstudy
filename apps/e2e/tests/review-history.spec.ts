@@ -6,18 +6,11 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 async function seedReviewHistory(server: ManagedHttpsOpenStudyServer, request: APIRequestContext) {
   const headers = { origin: server.origin };
-  const preferences = await request.patch(`${server.origin}/api/collection/preferences`, {
-    headers,
-    data: {
-      timezone: "UTC",
-      dayRolloverHour: (new Date().getUTCHours() + 12) % 24,
-      operationId: "review-history-preferences",
-    },
-  });
-  expect(preferences.ok()).toBe(true);
+  await pinSafeStudyDayRollover(request, server.origin);
   const response = await request.get(`${server.origin}/api/collection/overview`);
   expect(response.ok()).toBe(true);
   const { overview } = (await response.json()) as {
