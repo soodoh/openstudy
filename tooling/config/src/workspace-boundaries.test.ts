@@ -663,6 +663,12 @@ describe("checkWorkspaceBoundaries", () => {
         `  withAdmittedSession(() => refuse(403, { status: "not_found" })),`,
         `);`,
         `export const getNestedFn = createServerFn({ method: "GET" }).handler(() =>`,
+        `  withAdmittedSession(() => refuse(403, wrap(refuse(404, { status: "not_found" })))),`,
+        `);`,
+        `export const getNestedOkFn = createServerFn({ method: "GET" }).handler(() =>`,
+        `  withAdmittedSession(() => refuse(404, wrap(refuse(404, { status: "not_found" })))),`,
+        `);`,
+        `export const getNestedInnerFn = createServerFn({ method: "GET" }).handler(() =>`,
         `  withAdmittedSession(() => refuse(404, wrap(refuse(403, { status: "not_found" })))),`,
         `);`,
       ].join("\n"),
@@ -672,8 +678,10 @@ describe("checkWorkspaceBoundaries", () => {
     expect(violations.map((v) => v.reason)).toEqual([
       expect.stringContaining('"getForbiddenAs404Fn" writes a "forbidden" body inside refuse(404'),
       expect.stringContaining('"getNotFoundAs403Fn" writes a "not_found" body inside refuse(403'),
-      // Only the innermost refuse(...) sets the status, so the outer refuse(404, ...) cannot excuse it.
+      // The outermost refuse(...) runs last and sets the status, so an inner refuse(404, ...) cannot excuse it.
       expect.stringContaining('"getNestedFn" writes a "not_found" body inside refuse(403'),
+      // Every enclosing refuse(...) must match, so a wrong inner call is reported too.
+      expect.stringContaining('"getNestedInnerFn" writes a "not_found" body inside refuse(403'),
     ]);
     for (const { reason } of violations) {
       expect(reason).toContain("the status and body don't match");

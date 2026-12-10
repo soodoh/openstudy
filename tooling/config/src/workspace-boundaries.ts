@@ -367,21 +367,24 @@ function findSilentRefusalServerFns(source: string): SilentRefusal[] {
       const kind = match[1] as RefusalKind;
       const rule = REFUSAL_RULES[kind];
       const index = match.index;
-      // The innermost enclosing call is the last one to open before the body; only it sets the status.
-      const refusedWith = refuseCalls.filter(({ range }) => within([range], index)).at(-1);
+      // `refuse` sets the status before it returns its body, so the outermost call runs last and
+      // wins. Every enclosing call must therefore carry the body's own status; the first that
+      // doesn't (outermost first) is the one reported.
+      const enclosing = refuseCalls.filter(({ range }) => within([range], index));
+      const badCall = enclosing.find((call) => call.status !== rule.status);
       let refusal: SilentRefusal | null;
       if (rule.status === null) {
         refusal = { name, kind, problem: "never-written" };
       } else if (rule.notFoundOption && within(notFoundOption, index)) {
         refusal = null;
-      } else if (!refusedWith) {
+      } else if (enclosing.length === 0) {
         refusal = { name, kind, problem: "unwrapped" };
-      } else if (refusedWith.status === null) {
-        refusal = { name, kind, problem: "non-literal-status" };
-      } else if (refusedWith.status !== rule.status) {
-        refusal = { name, kind, problem: "mismatch", status: refusedWith.status };
-      } else {
+      } else if (!badCall) {
         refusal = null;
+      } else if (badCall.status === null) {
+        refusal = { name, kind, problem: "non-literal-status" };
+      } else {
+        refusal = { name, kind, problem: "mismatch", status: badCall.status };
       }
       if (refusal) {
         found.set(
