@@ -125,8 +125,7 @@ test("shows Card Counts, Future Due, and FSRS distributions offline like the Ins
       new URL(response.url()).pathname === "/api/collection/sync" &&
       response.request().method() === "GET",
   );
-  await downloadOfflineCollection(page);
-  await postDownloadPull;
+  await Promise.all([postDownloadPull, downloadOfflineCollection(page)]);
 
   const statsRequests: string[] = [];
   context.on("request", (request) => {
