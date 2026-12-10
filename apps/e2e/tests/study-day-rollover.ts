@@ -2,12 +2,12 @@ import type { APIRequestContext } from "@playwright/test";
 import { expect } from "@playwright/test";
 
 /**
- * A rollover hour whose next occurrence is at least 11 hours from `now` (UTC), so a Good rating's
+ * A rollover hour whose next occurrence is at least 11 hours from now (UTC), so a Good rating's
  * 10-minute learning step never crosses into the next Study Day and turns into an interday
  * DayLearn Card.
  */
-export function safeStudyDayRolloverHour(now: Date = new Date()): number {
-  return (now.getUTCHours() + 12) % 24;
+function safeStudyDayRolloverHour(): number {
+  return (new Date().getUTCHours() + 12) % 24;
 }
 
 /**
