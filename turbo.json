@@ -34,12 +34,23 @@
         "$TURBO_ROOT$/apps/*/scripts/**",
         "$TURBO_ROOT$/apps/*/src/**",
         "$TURBO_ROOT$/apps/*/tests/**",
+        "$TURBO_ROOT$/apps/*/*.md",
+        "$TURBO_ROOT$/apps/*/*.ts",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/packages/*/tsconfig.json",
         "$TURBO_ROOT$/packages/*/components.json",
         "$TURBO_ROOT$/packages/*/src/**",
         "$TURBO_ROOT$/packages/*/tests/**",
-        "$TURBO_ROOT$/tooling/*/package.json"
+        "$TURBO_ROOT$/packages/*/scripts/**",
+        "$TURBO_ROOT$/packages/*/fixtures/**",
+        "$TURBO_ROOT$/packages/*/playwright/**",
+        "$TURBO_ROOT$/packages/*/*.md",
+        "$TURBO_ROOT$/packages/*/*.ts",
+        "$TURBO_ROOT$/tooling/*/package.json",
+        "$TURBO_ROOT$/tooling/*/scripts/**",
+        "$TURBO_ROOT$/docs/**",
+        "$TURBO_ROOT$/*.md",
+        "$TURBO_ROOT$/*.ts"
       ]
     },
     "test:browser": {
