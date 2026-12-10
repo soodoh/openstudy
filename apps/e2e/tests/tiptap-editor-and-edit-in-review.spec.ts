@@ -22,10 +22,10 @@ function openServerSqliteReadonly(dataDir: string): Database {
  */
 async function replaceRichTextField(field: Locator, text: string): Promise<void> {
   await field.click();
-  await field.press("Control+a");
+  await field.press("ControlOrMeta+a");
   await field.press("Backspace");
   await field.pressSequentially(text);
-  await expect(field).toContainText(text);
+  await expect(field).toHaveText(text);
 }
 
 test.describe("TipTap WYSIWYG Note Editor, media paste/drop & Edit-in-Review E2E (#46)", () => {
