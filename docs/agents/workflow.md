@@ -12,7 +12,7 @@ OpenStudy-specific implementation, verification, and review rules that complemen
 ## Implementation
 
 - **Ready-for-agent tickets**: derive test seams directly from the acceptance criteria and proceed; pause to confirm seams only when genuinely ambiguous.
-- **Verification**: run typechecking and targeted test files regularly during implementation, and run `bun run verify` once before committing.
+- **Verification**: run typechecking and targeted test files regularly during implementation, and run `bun run lint:fix` and then `bun run verify` once before committing (`lint:fix` applies only safe fixes, so diagnostics such as unused imports may still need manual edits).
 - **Focused E2E**: run `bun run e2e:spec <spec>` to rebuild the web app and test it. For retries or test-only edits against a current build, run `bun run --cwd apps/e2e e2e <spec>`. Prefix either with a free port, e.g. `PLAYWRIGHT_E2E_PORT=14100`, and use `-g` to narrow the run.
 - **Replica lifecycle E2E**: use [`holdNextOfflineRequest`](../../apps/e2e/tests/offline-fixtures.ts) to hold an in-flight request across refresh or opt-out. Verify that a refresh preserves progress for the same replica in both shells that display it, and that a late response cannot write to a fresh replica.
 - **Offline E2E isolation**: offline specs in one Playwright worker share an HTTPS server and Collection (`offline-fixtures.ts`). Put a test that replaces the whole Collection (such as an Anki Replace import) in its own spec file with a file-level `test.use({ offlineServerGroup: "<name>" })`. Otherwise it leaks imported settings into whichever tests share its worker.
