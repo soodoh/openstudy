@@ -1,4 +1,23 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
+
+/** Records whether `duplicate-warning` is ever rendered, even briefly, from now on. */
+async function watchDuplicateWarning(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { __duplicateWarningSeen: boolean };
+    w.__duplicateWarningSeen = false;
+    const check = () => {
+      if (document.querySelector('[data-testid="duplicate-warning"]')) {
+        w.__duplicateWarningSeen = true;
+      }
+    };
+    new MutationObserver(check).observe(document.body, { childList: true, subtree: true });
+    check();
+  });
+  return () =>
+    page.evaluate(
+      () => (window as unknown as { __duplicateWarningSeen: boolean }).__duplicateWarningSeen,
+    );
+}
 
 test.describe("StandardNoteComposer live preview, sanitization, sticky fields & duplicate warnings", () => {
   test("updates live Front/Back opaque-iframe preview across all 4 Standard Note Types and blocks zero-Card creation", async ({
@@ -165,5 +184,91 @@ test.describe("StandardNoteComposer live preview, sanitization, sticky fields & 
     // Submit Cloze Note
     await component.getByRole("button", { name: "Add Note" }).click();
     await expect(component.getByTestId("submitted-count")).toHaveText("1");
+  });
+
+  test.describe("advisory duplicate check racing a submit", () => {
+    test("pending check timer never flags the Note being added", async ({ mount, page }) => {
+      const component = await mount("components/standard-note-composer/DuplicateRacePendingTimer");
+      const warningSeen = await watchDuplicateWarning(page);
+
+      await component.getByLabel("Back", { exact: true }).fill("Tokyo");
+      await component.getByLabel("Front", { exact: true }).fill("Capital of Japan");
+      await component.getByRole("button", { name: "Add Note" }).click();
+
+      await expect(component.getByTestId("submit-settled")).toHaveText("true");
+      await expect(component.getByText(/Added Note/)).toBeVisible();
+      await expect(component.getByLabel("Front", { exact: true })).toHaveText("");
+      // Give a leaked timer or check time to land before asserting nothing appeared.
+      await page.waitForTimeout(400);
+      expect(await warningSeen()).toBe(false);
+      await expect(component.getByTestId("duplicate-warning")).toHaveCount(0);
+    });
+
+    test("in-flight check resolving during submit never flags the Note being added", async ({
+      mount,
+      page,
+    }) => {
+      const component = await mount("components/standard-note-composer/DuplicateRaceInFlightCheck");
+      const warningSeen = await watchDuplicateWarning(page);
+
+      await component.getByLabel("Back", { exact: true }).fill("Tokyo");
+      await component.getByLabel("Front", { exact: true }).fill("Capital of Japan");
+      await expect(component.getByTestId("checks-started")).toHaveText("1");
+      await component.getByRole("button", { name: "Add Note" }).click();
+
+      // Check answers ~200 ms after it started, i.e. while onSubmit (400 ms) is pending.
+      await expect(component.getByTestId("submit-settled")).toHaveText("true");
+      await expect(component.getByText(/Added Note/)).toBeVisible();
+      await expect(component.getByLabel("Front", { exact: true })).toHaveText("");
+      await page.waitForTimeout(300);
+      expect(await warningSeen()).toBe(false);
+    });
+
+    test("sticky sort field still re-checks the kept value after a successful add", async ({
+      mount,
+    }) => {
+      const component = await mount("components/standard-note-composer/DuplicateRacePendingTimer");
+
+      await component.getByRole("button", { name: "Sticky Front" }).click();
+      await component.getByLabel("Back", { exact: true }).fill("Tokyo");
+      await component.getByLabel("Front", { exact: true }).fill("Capital of Japan");
+      await component.getByRole("button", { name: "Add Note" }).click();
+
+      await expect(component.getByTestId("submit-settled")).toHaveText("true");
+      await expect(component.getByTestId("duplicate-warning")).toBeVisible();
+      await expect(component.getByLabel("Front", { exact: true })).toContainText(
+        "Capital of Japan",
+      );
+    });
+
+    test("failed submit keeps showing a real duplicate", async ({ mount }) => {
+      const component = await mount("components/standard-note-composer/DuplicateRaceFailedSubmit");
+      const warning = component.getByTestId("duplicate-warning");
+
+      await component.getByLabel("Back", { exact: true }).fill("Tokyo");
+      await component.getByLabel("Front", { exact: true }).fill("Existing Prompt");
+      await expect(warning).toBeVisible();
+      await component.getByRole("button", { name: "Add Note" }).click();
+
+      await expect(component.getByTestId("submit-settled")).toHaveText("true");
+      await expect(component.getByText("Server unavailable")).toBeVisible();
+      await expect(warning).toBeVisible();
+    });
+
+    test("failed submit re-shows a duplicate whose check was cancelled by the submit", async ({
+      mount,
+    }) => {
+      const component = await mount("components/standard-note-composer/DuplicateRaceFailedSubmit");
+      const warning = component.getByTestId("duplicate-warning");
+
+      await component.getByLabel("Back", { exact: true }).fill("Tokyo");
+      // Submit right after typing: the check timer is still pending and gets cancelled.
+      await component.getByLabel("Front", { exact: true }).fill("Existing Prompt");
+      await component.getByRole("button", { name: "Add Note" }).click();
+
+      await expect(component.getByTestId("submit-settled")).toHaveText("true");
+      await expect(component.getByText("Server unavailable")).toBeVisible();
+      await expect(warning).toBeVisible();
+    });
   });
 });
