@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Scope and gate for .github/workflows/ci.yml.
-#   pr-scope <base> <head>         prints app=<bool>, lint=<bool> and container=<bool> for $GITHUB_OUTPUT
+#   pr-scope <base> <head>         prints app, lint, container and checks (each =<bool>) for $GITHUB_OUTPUT
 #   verify <scope result> <job>... each job is Name=<needed>:<result>
 set -euo pipefail
 
@@ -19,6 +19,13 @@ CONTAINER_PATHS=(
 	Dockerfile .dockerignore deploy/ package.json bun.lock turbo.json apps/web/ packages/
 	tooling/config/src/container-smoke/ tooling/config/scripts/ci-gate.sh .github/workflows/ci.yml
 )
+
+# Paths that need the Checks job (typecheck, unit tests, build) without needing the app jobs.
+# Unit tests read the docs, root Markdown and LICENSE (docs-links, self-hosting runbook), but
+# Browser and Cross-browser don't, and these paths must stay out of APP_PATHS so a docs-only
+# merge never triggers Release. :(glob)*.md matches root Markdown only; a bare *.md matches at
+# every depth.
+CHECKS_ONLY_PATHS=(docs/ ':(glob)*.md' LICENSE)
 
 # Paths Biome never checks. A PR that changes only these skips lint as well.
 UNLINTED_PATHS=(.agents/ .claude/ skills-lock.json LICENSE)
@@ -49,7 +56,8 @@ case ${1:-} in
 		app=$(changed "$2" "$3" "${APP_PATHS[@]}")
 		lint=$(changed "$2" "$3" . "${excludes[@]}")
 		container=$(changed "$2" "$3" "${CONTAINER_PATHS[@]}")
-		printf 'app=%s\nlint=%s\ncontainer=%s\n' "$app" "$lint" "$container"
+		checks=$(changed "$2" "$3" "${APP_PATHS[@]}" "${CHECKS_ONLY_PATHS[@]}")
+		printf 'app=%s\nlint=%s\ncontainer=%s\nchecks=%s\n' "$app" "$lint" "$container" "$checks"
 		;;
 	verify)
 		[[ $# -ge 3 ]] || fail 'usage: ci-gate.sh verify <scope result> <name>=<needed>:<result> ...'

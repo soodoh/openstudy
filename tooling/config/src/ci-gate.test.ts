@@ -89,39 +89,63 @@ describe("ci-gate.sh pr-scope", () => {
   });
 
   test.each([
-    ["server code", ["apps/web/src/server/auth.ts"], "app=true\nlint=true\ncontainer=true\n"],
-    ["E2E tests", ["apps/e2e/tests/study.spec.ts"], "app=true\nlint=true\ncontainer=false\n"],
-    ["a changeset", [".changeset/brave-owls.md"], "app=true\nlint=true\ncontainer=false\n"],
+    [
+      "server code",
+      ["apps/web/src/server/auth.ts"],
+      "app=true\nlint=true\ncontainer=true\nchecks=true\n",
+    ],
+    [
+      "E2E tests",
+      ["apps/e2e/tests/study.spec.ts"],
+      "app=true\nlint=true\ncontainer=false\nchecks=true\n",
+    ],
+    [
+      "a changeset",
+      [".changeset/brave-owls.md"],
+      "app=true\nlint=true\ncontainer=false\nchecks=true\n",
+    ],
     [
       "the release workflow",
       [".github/workflows/release.yml"],
-      "app=true\nlint=true\ncontainer=false\n",
+      "app=true\nlint=true\ncontainer=false\nchecks=true\n",
     ],
-    ["the Dockerfile", ["Dockerfile"], "app=true\nlint=true\ncontainer=true\n"],
+    ["the Dockerfile", ["Dockerfile"], "app=true\nlint=true\ncontainer=true\nchecks=true\n"],
     [
       "the reference Compose file",
       ["deploy/compose.yaml"],
-      "app=true\nlint=true\ncontainer=true\n",
+      "app=true\nlint=true\ncontainer=true\nchecks=true\n",
     ],
     [
       "a migration",
       ["packages/db/drizzle/0099_example.sql"],
-      "app=true\nlint=true\ncontainer=true\n",
+      "app=true\nlint=true\ncontainer=true\nchecks=true\n",
     ],
     [
       "docs only",
       ["docs/adr/0099-example.md", "AGENTS.md"],
-      "app=false\nlint=true\ncontainer=false\n",
+      "app=false\nlint=true\ncontainer=false\nchecks=true\n",
+    ],
+    ["a root Markdown file", ["README.md"], "app=false\nlint=true\ncontainer=false\nchecks=true\n"],
+    ["the LICENSE", ["LICENSE"], "app=false\nlint=false\ncontainer=false\nchecks=true\n"],
+    [
+      "a nested Markdown file outside docs",
+      ["apps/web/CHANGELOG.md"],
+      "app=true\nlint=true\ncontainer=true\nchecks=true\n",
+    ],
+    [
+      "Markdown under a non-app directory",
+      ["notes/todo.md"],
+      "app=false\nlint=true\ncontainer=false\nchecks=false\n",
     ],
     [
       "the PR title workflow",
       [".github/workflows/pr-title.yml"],
-      "app=false\nlint=true\ncontainer=false\n",
+      "app=false\nlint=true\ncontainer=false\nchecks=false\n",
     ],
     [
       "vendored skills only",
       [".agents/skills/x/SKILL.md", "skills-lock.json"],
-      "app=false\nlint=false\ncontainer=false\n",
+      "app=false\nlint=false\ncontainer=false\nchecks=false\n",
     ],
   ])("scopes a PR that changes %s", async (_label, files, expected) => {
     const head = await commitOnBranch(`case-${files[0]?.replaceAll(/\W/g, "-")}`, files);
