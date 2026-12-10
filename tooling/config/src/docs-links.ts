@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 export type DocLinkViolationKind = "missing-file" | "missing-anchor";
 
@@ -36,6 +36,9 @@ export function listScannableFiles(root: string): string[] {
  * Anchor for a heading under GitHub's rules: lowercase, drop punctuation other than `-` and `_`,
  * spaces become `-`. Inline-code backticks and link syntax are removed first. Duplicate suffixes
  * (`-1`, `-2`) depend on the whole document; see {@link headingAnchors}.
+ *
+ * Known gap: emphasis markers are not stripped, so `## _Avoid_ terms` gives `_avoid_-terms` here
+ * but `avoid-terms` on GitHub. No heading in the repo is affected.
  */
 export function slugifyHeading(text: string): string {
   return text
@@ -47,21 +50,24 @@ export function slugifyHeading(text: string): string {
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+// CommonMark: a closing fence is the bare marker, so "```ts" inside an open fence is content.
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const ATX_HEADING = /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 
 /** Lines of `markdown` outside fenced code blocks, with their text. */
 function* proseLines(markdown: string): Generator<string> {
   let fence: string | undefined;
   for (const line of markdown.split(/\r?\n/)) {
-    const marker = FENCE.exec(line)?.[1];
     if (fence === undefined) {
-      if (marker === undefined) {
+      fence = FENCE.exec(line)?.[1];
+      if (fence === undefined) {
         yield line;
-      } else {
-        fence = marker;
       }
-    } else if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
-      fence = undefined;
+    } else {
+      const marker = FENCE_CLOSE.exec(line)?.[1];
+      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
+        fence = undefined;
+      }
     }
   }
 }
@@ -155,17 +161,40 @@ function linkCitations(markdown: string): Citation[] {
   return citations;
 }
 
+interface ResolvedCitation extends Citation {
+  /** Repo-relative path of the citing file. */
+  file: string;
+  /** Absolute path the citation points at; may be missing or outside `root`. */
+  resolved: string;
+}
+
+function* resolveCitations(root: string, files: readonly string[]): Generator<ResolvedCitation> {
+  for (const file of files.filter(isScanned)) {
+    const source = readFileSync(join(root, file), "utf8");
+    const isMarkdown = file.endsWith(".md");
+    const citations = [...bareCitations(source), ...(isMarkdown ? linkCitations(source) : [])];
+
+    for (const citation of citations) {
+      const { target, base } = citation;
+      const resolved =
+        target === ""
+          ? join(root, file)
+          : base === "root"
+            ? resolve(root, target.replace(/^\//, ""))
+            : resolve(root, dirname(file), target);
+      yield { ...citation, file, resolved };
+    }
+  }
+}
+
 /**
- * Checks every `docs/…​.md` mention (`.ts`, `.tsx`, `.md`), relative Markdown link and same-file
+ * Checks every `docs/….md` mention (`.ts`, `.tsx`, `.md`), relative Markdown link and same-file
  * `#anchor` link (`.md`) in `files` against the tree under `root`.
  *
- * @param files Repo-relative paths to scan; defaults to the tracked `.ts`, `.tsx` and `.md` files.
- *   `node_modules` and `.agents/skills/` are skipped even when listed.
+ * @param files Repo-relative paths to scan, e.g. from {@link listScannableFiles}. `node_modules`
+ *   and `.agents/skills/` are skipped even when listed.
  */
-export function checkDocLinks(
-  root: string,
-  files: readonly string[] = listScannableFiles(root),
-): DocLinkViolation[] {
+export function checkDocLinks(root: string, files: readonly string[]): DocLinkViolation[] {
   const anchorCache = new Map<string, Set<string>>();
   const anchorsOf = (path: string): Set<string> => {
     let anchors = anchorCache.get(path);
@@ -186,32 +215,41 @@ export function checkDocLinks(
     }
   };
 
-  for (const file of files.filter(isScanned)) {
-    const source = readFileSync(join(root, file), "utf8");
-    const isMarkdown = file.endsWith(".md");
-    const citations = [...bareCitations(source), ...(isMarkdown ? linkCitations(source) : [])];
-
-    for (const { target, anchor, base } of citations) {
-      const resolved =
-        target === ""
-          ? join(root, file)
-          : base === "root"
-            ? resolve(root, target.replace(/^\//, ""))
-            : resolve(root, dirname(file), target);
-      const violation = { file, target, ...(anchor ? { anchor } : {}) };
-      if (relative(root, resolved).startsWith("..") || !existsSync(resolved)) {
-        report({ ...violation, kind: "missing-file" });
-      } else if (
-        anchor !== undefined &&
-        resolved.endsWith(".md") &&
-        statSync(resolved).isFile() &&
-        !anchorsOf(resolved).has(anchor)
-      ) {
-        report({ ...violation, kind: "missing-anchor" });
-      }
+  for (const { file, target, anchor, resolved } of resolveCitations(root, files)) {
+    const violation = { file, target, ...(anchor ? { anchor } : {}) };
+    if (relative(root, resolved).startsWith("..") || !existsSync(resolved)) {
+      report({ ...violation, kind: "missing-file" });
+    } else if (
+      anchor !== undefined &&
+      resolved.endsWith(".md") &&
+      statSync(resolved).isFile() &&
+      !anchorsOf(resolved).has(anchor)
+    ) {
+      report({ ...violation, kind: "missing-anchor" });
     }
   }
   return violations;
+}
+
+/**
+ * Repo-relative paths of the existing files that `files` cite (the targets
+ * {@link checkDocLinks} resolves), other than the citing file itself. Deleting or renaming one of
+ * these can break a citation, so each must be a test input; see the Turbo inputs guard test.
+ */
+export function citedFiles(root: string, files: readonly string[]): string[] {
+  const cited = new Set<string>();
+  for (const { file, resolved } of resolveCitations(root, files)) {
+    const path = relative(root, resolved).split(sep).join("/");
+    if (
+      path !== file &&
+      !path.startsWith("..") &&
+      existsSync(resolved) &&
+      statSync(resolved).isFile()
+    ) {
+      cited.add(path);
+    }
+  }
+  return [...cited].sort();
 }
 
 export function formatDocLinkViolation(violation: DocLinkViolation): string {

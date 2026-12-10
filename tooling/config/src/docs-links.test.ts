@@ -1,14 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
   checkDocLinks,
+  citedFiles,
   formatDocLinkViolation,
   headingAnchors,
   listScannableFiles,
   slugifyHeading,
 } from "./docs-links";
+import { createTempTree, removeTempTrees } from "./temp-tree";
+
+const REPO_ROOT = resolve(import.meta.dir, "../../..");
 
 // This file is excluded from the repo-wide scan (see SELF below): its fixtures cite docs that
 // deliberately don't exist.
@@ -20,25 +22,11 @@ const ALLOWED_CITATIONS: ReadonlyArray<{ file: string; target: string }> = [
   { file: "tooling/config/src/ci-gate.test.ts", target: "docs/adr/0099-example.md" },
 ];
 
-const tempDirs: string[] = [];
-
-async function createTree(files: Record<string, string>): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "openstudy-docs-links-"));
-  tempDirs.push(dir);
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(dirname(join(dir, path)), { recursive: true });
-    await Bun.write(join(dir, path), content);
-  }
-  return dir;
-}
-
 async function check(files: Record<string, string>) {
-  return checkDocLinks(await createTree(files), Object.keys(files));
+  return checkDocLinks(await createTempTree("openstudy-docs-links-", files), Object.keys(files));
 }
 
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
+afterEach(removeTempTrees);
 
 describe("slugifyHeading", () => {
   test.each([
@@ -69,6 +57,18 @@ describe("headingAnchors", () => {
   test("does not close a fence with a shorter or different marker", () => {
     const anchors = headingAnchors("````\n```\n# inside\n~~~\n````\n# outside\n");
     expect([...anchors]).toEqual(["outside"]);
+  });
+});
+
+describe("headingAnchors fence closing", () => {
+  test("does not close a fence with a line that has an info string", () => {
+    const anchors = headingAnchors("```\n```ts\n# inside\n```\n## After\n");
+    expect([...anchors]).toEqual(["after"]);
+  });
+
+  test("closes a fence with trailing spaces after the marker", () => {
+    const anchors = headingAnchors("```\n# inside\n```  \n## After\n");
+    expect([...anchors]).toEqual(["after"]);
   });
 });
 
@@ -190,6 +190,30 @@ describe("checkDocLinks", () => {
     expect(await check({ "AGENTS.md": "docs/a.md.bak docs/b.mdx docs/c.md-old\n" })).toEqual([]);
   });
 
+  test("does not report links inside a fence that an info-string line cannot close", async () => {
+    expect(
+      await check({
+        "README.md": "```\n```ts\n[x](missing.md)\n```\n## After\n\n[ok](#after) [bad](nope.md)\n",
+      }),
+    ).toEqual([{ file: "README.md", target: "nope.md", kind: "missing-file" }]);
+  });
+
+  test("lists the existing files cited, not the citing file or missing targets", async () => {
+    const root = await createTempTree("openstudy-docs-links-", {
+      "README.md":
+        "[l](LICENSE) [d](deploy/compose.yaml) [self](#x) [gone](nope.md) [dir](docs/)\n",
+      LICENSE: "MIT\n",
+      "deploy/compose.yaml": "services: {}\n",
+      "docs/a.md": "# A\n",
+      "src/x.ts": "// docs/a.md\n",
+    });
+    expect(citedFiles(root, ["README.md", "src/x.ts"])).toEqual([
+      "LICENSE",
+      "deploy/compose.yaml",
+      "docs/a.md",
+    ]);
+  });
+
   test("reports each stale citation once", async () => {
     expect(
       await check({
@@ -200,12 +224,10 @@ describe("checkDocLinks", () => {
 });
 
 describe("the repository", () => {
-  const root = resolve(import.meta.dir, "../../..");
-
   test("cites only docs, links and anchors that exist", () => {
     const violations = checkDocLinks(
-      root,
-      listScannableFiles(root).filter((file) => file !== SELF),
+      REPO_ROOT,
+      listScannableFiles(REPO_ROOT).filter((file) => file !== SELF),
     );
 
     const allowed = (violation: { file: string; target: string }) =>
@@ -223,9 +245,11 @@ describe("the repository", () => {
   });
 
   // A doc-only edit must miss Turbo's cache for this package's test task; otherwise a stale link
-  // lands green. Package-local files (tooling/config) are covered by $TURBO_DEFAULT$.
+  // lands green. That holds for the files scanned and for the files they link to: deleting a
+  // linked `LICENSE` or `deploy/` file breaks a link just as renaming a doc does. Package-local
+  // files (tooling/config) are covered by $TURBO_DEFAULT$.
   test("is covered by the @openstudy/config#test Turbo inputs", async () => {
-    const turbo = (await Bun.file(join(root, "turbo.json")).json()) as {
+    const turbo = (await Bun.file(join(REPO_ROOT, "turbo.json")).json()) as {
       tasks: Record<string, { inputs?: string[] }>;
     };
     const inputs = turbo.tasks["@openstudy/config#test"]?.inputs ?? [];
@@ -233,7 +257,8 @@ describe("the repository", () => {
       .filter((input) => input.startsWith("$TURBO_ROOT$/"))
       .map((input) => new Bun.Glob(input.replace("$TURBO_ROOT$/", "")));
 
-    const uncovered = listScannableFiles(root).filter(
+    const scanned = listScannableFiles(REPO_ROOT);
+    const uncovered = [...new Set([...scanned, ...citedFiles(REPO_ROOT, scanned)])].filter(
       (file) => !file.startsWith("tooling/config/") && !globs.some((glob) => glob.match(file)),
     );
     expect(inputs).toContain("$TURBO_DEFAULT$");

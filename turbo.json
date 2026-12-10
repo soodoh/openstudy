@@ -49,6 +49,8 @@
         "$TURBO_ROOT$/tooling/*/package.json",
         "$TURBO_ROOT$/tooling/*/scripts/**",
         "$TURBO_ROOT$/docs/**",
+        "$TURBO_ROOT$/deploy/**",
+        "$TURBO_ROOT$/LICENSE",
         "$TURBO_ROOT$/*.md",
         "$TURBO_ROOT$/*.ts"
       ]

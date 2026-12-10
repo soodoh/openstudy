@@ -1,25 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
+import { createTempTree, removeTempTrees } from "./temp-tree";
 import { checkWebBuildOutput, checkWorkspaceBoundaries } from "./workspace-boundaries";
 
-const tempDirs: string[] = [];
+const createFixtureWorkspace = (files: Record<string, string>) =>
+  createTempTree("openstudy-boundaries-", files);
 
-async function createFixtureWorkspace(files: Record<string, string>): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "openstudy-boundaries-"));
-  tempDirs.push(dir);
-  for (const [relPath, content] of Object.entries(files)) {
-    const fullPath = join(dir, relPath);
-    await mkdir(join(fullPath, ".."), { recursive: true });
-    await Bun.write(fullPath, content);
-  }
-  return dir;
-}
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
+afterEach(removeTempTrees);
 
 describe("checkWorkspaceBoundaries", () => {
   test("passes a compliant workspace with pure isomorphic modules and isolated landing app", async () => {
