@@ -9,7 +9,7 @@ import {
  * The one place a `*-fns.ts` loader turns a session into an HTTP status. It owns admission, the
  * answer for a request that is not admitted, and the status of a refused or missing result, so a
  * loader cannot forget to set the status (`tooling/config/src/workspace-boundaries.ts` checks
- * that every loader refusing a request goes through here; docs/web-runtime.md).
+ * that every loader refusing a request goes through here; docs/web-runtime/startup.md).
  *
  * A request that is not admitted (no session, not ready, wrong origin) answers
  * `{ status: "unauthenticated" }` with HTTP 200: routes redirect to sign-in from that body, and a

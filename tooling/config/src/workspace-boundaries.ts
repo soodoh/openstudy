@@ -962,14 +962,14 @@ async function checkWebApp(
       violations.push({
         packageName,
         file: relative(repoRoot, fullPath),
-        reason: `Server function "${name}" writes a "${kind}" body outside the session helpers, so the refusal reaches the client as a 200: ${SILENT_REFUSAL_FIX[kind]} (src/server/server-fn-session; docs/web-runtime.md)`,
+        reason: `Server function "${name}" writes a "${kind}" body outside the session helpers, so the refusal reaches the client as a 200: ${SILENT_REFUSAL_FIX[kind]} (src/server/server-fn-session; docs/web-runtime/startup.md)`,
       });
     }
     if (findDirectStatusCalls(source)) {
       violations.push({
         packageName,
         file: relative(repoRoot, fullPath),
-        reason: `Server functions must not call setResponseStatus: set a 403/404 through refuse(status, body) or withSessionCollection from src/server/server-fn-session (docs/web-runtime.md)`,
+        reason: `Server functions must not call setResponseStatus: set a 403/404 through refuse(status, body) or withSessionCollection from src/server/server-fn-session (docs/web-runtime/startup.md)`,
       });
     }
     const statusFns = findStatusSettingServerFns(source);
