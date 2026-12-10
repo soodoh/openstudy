@@ -52,7 +52,7 @@ export const studyCommandHandlers: CommandHandlerMap<
   | "attempt.create"
   | "review.undo"
 > = {
-  "card.update_scheduling"({ connection, collectionId, now }, payload) {
+  "card.update_scheduling"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { id, deckId, scheduling } = payload;
     const target = connection.db
       .select({ id: cards.id })
@@ -85,10 +85,11 @@ export const studyCommandHandlers: CommandHandlerMap<
       })
       .where(and(eq(cards.collectionId, collectionId), eq(cards.id, id)))
       .run();
+    recordReplicaChanges({ cardIds: [id] });
     return [id];
   },
 
-  "card.batch_update_scheduling"({ connection, collectionId, now }, payload) {
+  "card.batch_update_scheduling"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const touchedIds: string[] = [];
     for (const update of payload.updates) {
       const target = connection.db
@@ -109,11 +110,12 @@ export const studyCommandHandlers: CommandHandlerMap<
         .run();
       touchedIds.push(update.id);
     }
+    recordReplicaChanges({ cardIds: touchedIds });
     return touchedIds;
   },
 
   "card.set_due_date"(ctx, payload) {
-    const { connection, collectionId, now } = ctx;
+    const { connection, collectionId, now, recordReplicaChanges } = ctx;
     const { cardIds, minOffsetDays, maxOffsetDays, updateInterval, reviewIds } = payload;
     const currentStudyDay = loadCurrentStudyDay(ctx);
     const cardRows = connection.db
@@ -200,11 +202,13 @@ export const studyCommandHandlers: CommandHandlerMap<
       createdReviewIds.push(reviewId);
     }
 
+    // Reviews aren't a pull row kind; every pull recomputes study usage and today's stats.
+    recordReplicaChanges({ cardIds });
     return [...createdReviewIds, ...cardIds];
   },
 
   "card.reset"(ctx, payload) {
-    const { connection, collectionId, now } = ctx;
+    const { connection, collectionId, now, recordReplicaChanges } = ctx;
     const { cardIds, restoreNewPosition, resetCounts, reviewIds } = payload;
 
     const currentStudyDay = loadCurrentStudyDay(ctx);
@@ -294,6 +298,7 @@ export const studyCommandHandlers: CommandHandlerMap<
       createdReviewIds.push(reviewId);
     }
 
+    recordReplicaChanges({ cardIds });
     return [...createdReviewIds, ...cardIds];
   },
 
@@ -343,7 +348,7 @@ export const studyCommandHandlers: CommandHandlerMap<
   },
 
   "card.bulk_set_state"(ctx, payload) {
-    const { connection, collectionId, now } = ctx;
+    const { connection, collectionId, now, recordReplicaChanges } = ctx;
     const { cardIds, action } = payload;
     const currentStudyDay = loadCurrentStudyDay(ctx);
     const foundCards = connection.db
@@ -381,6 +386,7 @@ export const studyCommandHandlers: CommandHandlerMap<
         .where(and(eq(cards.collectionId, collectionId), eq(cards.id, mapped.id)))
         .run();
     }
+    recordReplicaChanges({ cardIds });
 
     return [...cardIds];
   },
