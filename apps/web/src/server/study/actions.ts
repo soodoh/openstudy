@@ -104,6 +104,9 @@ export async function rateStudyCard(
         durationMs: input.durationMs,
         attemptId: input.attemptId ?? null,
         filteredDeckId: input.filteredDeckId ?? null,
+        // A Filtered Deck rating has no queue check, so it names no target Deck.
+        targetDeckId: input.filteredDeckId ? null : (input.deckId ?? null),
+        studyEarly: input.studyEarly === true,
       },
     },
     studyRunOptions(input, now),

@@ -1,6 +1,5 @@
 import {
   buildScheduleContextForCard,
-  buildStudyQueue,
   buryCard,
   explainOfflineSchedulingAdjustment,
   matchOfflineCardState,
@@ -14,6 +13,7 @@ import { readSyncEpoch } from "../replica-epoch";
 import { requireVerifiedDependencies } from "../replica-history";
 import { commandReceipts } from "../schema";
 import { loadRatingSubject, rateCard } from "./rating";
+import { isRatingAdmitted, ratingDecksAvailable } from "./rating-admission";
 import { CommandExecutionError, type CommandHandlerMap } from "./shared";
 
 const clockToleranceMs = 5 * 60_000;
@@ -86,10 +86,7 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
     ) {
       conflict("The answer time or Study Day cannot be verified.");
     }
-    if (
-      !snapshot.decks.some(({ id }) => id === targetDeckId) ||
-      !snapshot.decks.some(({ id }) => id === card.deckId)
-    ) {
+    if (!ratingDecksAvailable(snapshot, card, targetDeckId)) {
       conflict("This Deck is no longer available for study.");
     }
     const context = buildScheduleContextForCard(snapshot, card, reviewedAt);
@@ -99,17 +96,18 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
     // Validate timing, eligibility and Deck membership without charging other devices'
     // daily usage to a queue which already admitted this Card offline. If a
     // verified predecessor adjusted the due date, admission uses the device's due day.
-    const eligible = buildStudyQueue({
-      targetDeckId,
-      decks: snapshot.decks,
-      presets: snapshot.presets,
-      cards: [deviceCard],
-      now: reviewedAt,
-      studyDayContext: context.studyDayContext,
-      includeWaitingLearning: studyEarly,
-    });
-    if (eligible.nextCardId !== card.id)
+    if (
+      !isRatingAdmitted({
+        snapshot,
+        card: deviceCard,
+        targetDeckId,
+        studyEarly,
+        now: reviewedAt,
+        studyDayContext: context.studyDayContext,
+      })
+    ) {
       conflict("This Card was not eligible at the saved answer time.");
+    }
     const { entityIds: ids, scheduled } = rateCard(
       ctx,
       subject,

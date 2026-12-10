@@ -12,6 +12,8 @@ import {
 } from "@openstudy/domain";
 import {
   buildScheduleContextForCard,
+  offlineCardPrecondition,
+  offlineStudyRules,
   scheduleFilteredDeckReview,
   scheduleReview,
 } from "@openstudy/scheduler";
@@ -32,6 +34,7 @@ import {
   tags,
   user,
 } from "../index";
+import { readSyncEpoch } from "../replica-epoch";
 
 type RatePayload = Extract<DomainCommand, { type: "review.rate" }>["payload"];
 
@@ -97,6 +100,8 @@ function setup(front: Partial<SchedulingState> = {}) {
   const world = {
     conn,
     collectionId: seeded.collectionId,
+    defaultDeckId: seeded.defaultDeckId,
+    defaultPresetId: seeded.defaultPresetId,
     run(command: DomainCommand, options: { operationId?: string; now?: number } = {}) {
       return executeCollectionCommand(
         conn,
@@ -118,6 +123,8 @@ function setup(front: Partial<SchedulingState> = {}) {
             rating: 3,
             durationMs: 4_200,
             attemptId: null,
+            targetDeckId: payload.filteredDeckId ? null : seeded.defaultDeckId,
+            studyEarly: false,
             filteredDeckId: null,
             ...payload,
           },
@@ -375,6 +382,18 @@ describe("review.rate", () => {
       }
     });
 
+    test("a Card that is not due in its Home Deck can still be rated inside the Filtered Deck", () => {
+      const world = setup({ dueAt: NOW + 3 * DAY_MS, dueDay: "2026-07-13" });
+      try {
+        buildFilteredDeck(world, "fd-early", true);
+        expectRefused(world, world.rate({}), "INVARIANT_VIOLATION", "Filtered Deck");
+        expectOk(world.rate({ filteredDeckId: "fd-early" }));
+        expect(world.reviewRows()).toHaveLength(1);
+      } finally {
+        world.conn.close();
+      }
+    });
+
     test("cram mode records a cram Review", () => {
       const world = setup();
       try {
@@ -514,6 +533,8 @@ describe("review.rate", () => {
         rating: 4,
         durationMs: 0,
         attemptId: null,
+        targetDeckId: world.defaultDeckId,
+        studyEarly: false,
         filteredDeckId: null,
         nextScheduling: reviewScheduling({ dueDay: "2099-01-01", scheduledDays: 26_000 }),
         reviewedAt: NOW - 30 * DAY_MS,
@@ -527,6 +548,159 @@ describe("review.rate", () => {
         "command.payload.nextScheduling",
       );
       expect(world.card("card-front").scheduling).toEqual(before);
+    } finally {
+      world.conn.close();
+    }
+  });
+});
+
+/**
+ * Rating Admission: online and offline ratings of a Home Deck Card both need the Study Queue
+ * for the target Deck to offer the Card at the answer time.
+ */
+describe("Rating Admission", () => {
+  const HOUR_MS = 3_600_000;
+  const notYetDue = { dueAt: NOW + 3 * DAY_MS, dueDay: "2026-07-13" };
+  /** An intraday learning Card due in an hour: outside the 20 minute learn-ahead window. */
+  const waitingLearning = {
+    state: "learning",
+    dueAt: NOW + HOUR_MS,
+    dueDay: TODAY,
+    scheduledDays: 0,
+    lastReviewAt: NOW - 5 * 60_000,
+    lastReviewStudyDay: TODAY,
+  } satisfies Partial<SchedulingState>;
+
+  interface Attempt {
+    readonly targetDeckId?: string;
+    readonly studyEarly?: boolean;
+  }
+
+  function rateOnline(world: ReturnType<typeof setup>, attempt: Attempt) {
+    return world.rate({
+      targetDeckId: attempt.targetDeckId ?? world.defaultDeckId,
+      studyEarly: attempt.studyEarly ?? false,
+    });
+  }
+
+  function rateOffline(world: ReturnType<typeof setup>, attempt: Attempt) {
+    const targetDeckId = attempt.targetDeckId ?? world.defaultDeckId;
+    const snapshot = loadCollectionStudySnapshot(world.conn, world.collectionId, NOW);
+    const detail = loadCardStudyDetail(world.conn, world.collectionId, "card-front");
+    if (!snapshot || !detail) throw new Error("Expected snapshot");
+    const { card } = detail;
+    const context = buildScheduleContextForCard(snapshot, card, NOW);
+    const baseRevision = world.revision();
+    const { buriedSiblingIds } = scheduleReview({
+      card,
+      rating: 3,
+      durationMs: 4_200,
+      context,
+      siblings: detail.siblings,
+      noteTags: detail.note.tags,
+    });
+    return executeCollectionCommand(
+      world.conn,
+      {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: crypto.randomUUID(),
+        collectionId: world.collectionId,
+        baseRevision,
+        command: {
+          type: "review.offline_rate",
+          payload: {
+            id: crypto.randomUUID(),
+            cardId: card.id,
+            targetDeckId,
+            reviewedAt: NOW,
+            studyDay: snapshot.studyDay,
+            rating: 3,
+            durationMs: 4_200,
+            studyEarly: attempt.studyEarly ?? false,
+            before: offlineCardPrecondition(card),
+            rules: offlineStudyRules(snapshot, card, targetDeckId, context),
+            buriedSiblingIds,
+            dependsOn: [],
+          },
+        },
+      },
+      {
+        actorUserId: "user-rating",
+        now: NOW,
+        offlineSyncEpoch: readSyncEpoch(world.conn, world.collectionId),
+      },
+    );
+  }
+
+  const paths = [
+    { name: "review.rate", rate: rateOnline, refusal: "CARD_NOT_ELIGIBLE" },
+    { name: "review.offline_rate", rate: rateOffline, refusal: "OFFLINE_REVIEW_CONFLICT" },
+  ] as const;
+
+  for (const path of paths) {
+    describe(path.name, () => {
+      test("admits a due Card in the target Deck", () => {
+        const world = setup();
+        try {
+          expectOk(path.rate(world, {}));
+          expect(world.reviewRows()).toHaveLength(1);
+        } finally {
+          world.conn.close();
+        }
+      });
+
+      test("refuses a review Card that is not yet due, and writes nothing", () => {
+        const world = setup(notYetDue);
+        try {
+          const before = world.card("card-front").scheduling;
+          const revision = world.revision();
+          expectRefused(world, path.rate(world, {}), path.refusal);
+          expect(world.revision()).toBe(revision);
+          expect(world.card("card-front").scheduling).toEqual(before);
+        } finally {
+          world.conn.close();
+        }
+      });
+
+      test("refuses a Card outside the target Deck's subtree", () => {
+        const world = setup();
+        try {
+          expectOk(
+            world.run({
+              type: "deck.create",
+              payload: {
+                id: "deck-other",
+                parentDeckId: null,
+                name: "Other",
+                presetId: world.defaultPresetId,
+              },
+            }),
+          );
+          const revision = world.revision();
+          expectRefused(world, path.rate(world, { targetDeckId: "deck-other" }), path.refusal);
+          expect(world.revision()).toBe(revision);
+        } finally {
+          world.conn.close();
+        }
+      });
+
+      test("admits a waiting learning Card only when studying early", () => {
+        const world = setup(waitingLearning);
+        try {
+          expectRefused(world, path.rate(world, { studyEarly: false }), path.refusal);
+          expectOk(path.rate(world, { studyEarly: true }));
+          expect(world.reviewRows()).toHaveLength(1);
+        } finally {
+          world.conn.close();
+        }
+      });
+    });
+  }
+
+  test("a refused online rating explains itself", () => {
+    const world = setup(notYetDue);
+    try {
+      expectRefused(world, rateOnline(world, {}), "CARD_NOT_ELIGIBLE", "no longer due");
     } finally {
       world.conn.close();
     }

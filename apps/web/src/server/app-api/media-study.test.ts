@@ -136,6 +136,48 @@ describe("study routes", () => {
     });
   });
 
+  test("rating a Card that is no longer due answers 409 CARD_NOT_ELIGIBLE and writes nothing", async () => {
+    const harness = await tracker.start();
+    const { userId, cookie } = await harness.signedInUser();
+    const collection = harness.actAs(userId).collection;
+    const overview = collection.getCollectionOverview();
+    if (!overview.ok) throw new Error(overview.error);
+    const basic = overview.data.noteTypes.find((noteType) => noteType.builtInKind === "basic");
+    if (!basic) throw new Error("Expected Basic");
+    const created = await collection.createStandardNote({
+      id: crypto.randomUUID(),
+      noteTypeId: basic.id,
+      deckId: overview.data.defaultDeckId,
+      fields: { Front: "Q", Back: "A" },
+      tags: [],
+    });
+    if (!created.ok) throw new Error(created.error);
+    const cardId = created.data.generatedCards[0]?.id;
+    const json = { deckId: overview.data.defaultDeckId, cardId, rating: 4, durationMs: 1_000 };
+
+    const first = await harness.call("POST", "/api/study/rate", {
+      cookie,
+      json: { ...json, operationId: "op-tab-one" },
+    });
+    expect(first.status).toBe(201);
+    const before = collection.getCollectionSnapshot();
+    if (!before.ok) throw new Error(before.error);
+
+    // A second tab still shows the Card the first tab answered.
+    const stale = await harness.call("POST", "/api/study/rate", {
+      cookie,
+      json: { ...json, operationId: "op-tab-two" },
+    });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ code: "CARD_NOT_ELIGIBLE" });
+    const after = collection.getCollectionSnapshot();
+    if (!after.ok) throw new Error(after.error);
+    expect(after.data.cursor.revision).toBe(before.data.cursor.revision);
+    expect(after.data.cards.find(({ id }) => id === cardId)?.scheduling).toEqual(
+      before.data.cards.find(({ id }) => id === cardId)?.scheduling as never,
+    );
+  });
+
   test("the session answers the study view for the default Deck", async () => {
     const harness = await tracker.start();
     const { cookie } = await harness.signedInUser();

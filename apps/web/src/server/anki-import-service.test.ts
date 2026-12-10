@@ -1946,11 +1946,11 @@ test("merges unseen source history only with opt-in and protects divergent Revie
   const rated = await rateStudyCard(collectionOf(database, "alice"), {
     cardId: before.id,
     deckId: localDeck.deckId,
-    studyEarly: true,
     rating: 3,
     durationMs: 1000,
     attemptId: null,
-    now: NOW + 500,
+    // The imported Scheduling State is due on 2026-01-11; a rating needs the Card to be due.
+    now: Date.UTC(2026, 0, 11, 10),
   });
   success(rated);
   const local = load();

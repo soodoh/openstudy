@@ -334,7 +334,40 @@ function ActiveStudyPage() {
         const body = (await response.json().catch(() => null)) as {
           rate?: RateStudyCardData;
           error?: string;
+          code?: string;
         } | null;
+
+        if (response.status === 409 && body?.code === "CARD_NOT_ELIGIBLE") {
+          // A stale tab: another tab or device already answered this Card. Not an error, and
+          // nothing was recorded, so there is nothing to undo.
+          const target = getSessionTargetBody(session);
+          const params = new URLSearchParams(
+            "filteredDeckId" in target && target.filteredDeckId
+              ? { filteredDeckId: target.filteredDeckId }
+              : { deckId: session.deckId },
+          );
+          if (session.studyEarly) params.set("studyEarly", "1");
+          const nextResponse = await fetch(`/api/study/session?${params.toString()}`, {
+            credentials: "same-origin",
+          });
+          const nextBody = (await nextResponse.json().catch(() => null)) as {
+            session?: StudySessionData;
+            error?: string;
+          } | null;
+          if (!nextResponse.ok || !nextBody?.session) {
+            throw new Error(nextBody?.error ?? "Could not load study session.");
+          }
+          setSession(nextBody.session);
+          setReveal(null);
+          lastSubmittedAnswerRef.current = undefined;
+          setToast({
+            id: `stale-${Date.now()}`,
+            message: "This card is no longer due.",
+            tone: "info",
+            canUndo: false,
+          });
+          return;
+        }
 
         if (!response.ok || !body?.rate) {
           throw new Error(body?.error ?? "Could not record Review.");

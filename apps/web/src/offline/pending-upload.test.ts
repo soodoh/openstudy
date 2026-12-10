@@ -133,6 +133,7 @@ const CODES = {
   ENTITY_NOT_FOUND: true,
   ENTITY_ALREADY_EXISTS: true,
   INVARIANT_VIOLATION: true,
+  CARD_NOT_ELIGIBLE: true,
   ORPHAN_CONFIRMATION_REQUIRED: true,
 } as const satisfies Record<DomainCommandErrorCode, true>;
 

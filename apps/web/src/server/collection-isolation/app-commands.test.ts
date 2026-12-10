@@ -307,9 +307,10 @@ const COMMAND_ATTACKS: Record<OnlineCommandType, readonly CommandAttack[]> = {
     (t, a) => reviewRecord(a, { expectedFilteredDeckId: t.filteredDeckId }),
   ],
   "review.rate": [
-    (t) => reviewRate({ cardId: t.reviewedCardId }),
-    (t, a) => reviewRate({ cardId: a.ids.cardId, attemptId: t.attemptId }),
-    (t, a) => reviewRate({ cardId: a.ids.cardId, filteredDeckId: t.filteredDeckId }),
+    (t, a) => reviewRate(a, { cardId: t.reviewedCardId }),
+    (t, a) => reviewRate(a, { cardId: a.ids.cardId, attemptId: t.attemptId }),
+    (t, a) => reviewRate(a, { cardId: a.ids.cardId, filteredDeckId: t.filteredDeckId }),
+    (t, a) => reviewRate(a, { cardId: a.ids.cardId, targetDeckId: t.deckId }),
   ],
   "review.undo": [(t) => ({ type: "review.undo", payload: { reviewId: t.reviewId } })],
   // Names only its own new ID; see ID_COLLISIONS.
@@ -475,12 +476,22 @@ function reviewRecord(
 }
 
 function reviewRate(
+  a: AliceContext,
   payload: Pick<Extract<DomainCommand, { type: "review.rate" }>["payload"], "cardId"> &
     Partial<Extract<DomainCommand, { type: "review.rate" }>["payload"]>,
 ): DomainCommand {
   return {
     type: "review.rate",
-    payload: { rating: 3, durationMs: 1_000, attemptId: null, filteredDeckId: null, ...payload },
+    payload: {
+      rating: 3,
+      durationMs: 1_000,
+      attemptId: null,
+      filteredDeckId: null,
+      // A Filtered Deck rating names no target Deck.
+      targetDeckId: payload.filteredDeckId ? null : a.ids.deckId,
+      studyEarly: false,
+      ...payload,
+    },
   };
 }
 

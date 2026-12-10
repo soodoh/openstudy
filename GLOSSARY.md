@@ -107,6 +107,10 @@ _Avoid_: Revlog, Rating Event
 A calendar day bounded by a **User**'s timezone and daily rollover hour, used to group interday due dates, daily limits, and burial expiry without clock or DST drift.
 _Avoid_: Rollover Day, Day Offset
 
+**Rating Admission**:
+The check that the Study Queue for the target **Deck** would have offered a **Card** at the answer time. Both online and offline ratings must pass it, except ratings inside a **Filtered Deck**.
+_Avoid_: Rating Eligibility
+
 **Sibling**:
 Another **Card** generated from the same **Note**, eligible for cross-deck burial during study so related prompts are not reviewed on the same **Study Day**.
 _Avoid_: Related Card, Twin
