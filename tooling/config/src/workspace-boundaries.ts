@@ -1,5 +1,6 @@
+import { stat } from "node:fs/promises";
 import { builtinModules } from "node:module";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export interface BoundaryViolation {
   packageName: string;
@@ -513,6 +514,83 @@ function checkPackageMetadata(
         });
       }
     }
+  }
+}
+
+const BUN_TEST_COMMAND = /(?:^|[\s;&|(])bun test(?:[\s;&|)]|$)/;
+
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A `bun test` script must have a `bunfig.toml` next to its `package.json` whose `[test] root`
+ * names a directory in the workspace. The root keeps discovery away from Playwright `*.spec.ts`
+ * suites and lets a file argument narrow the run (see docs/agents/workflow.md, Focused unit tests).
+ */
+async function checkBunTestRoot(
+  pkgDir: string,
+  relPkgPath: string,
+  pkg: PackageJson,
+  violations: BoundaryViolation[],
+): Promise<void> {
+  const testScript = pkg.scripts?.test;
+  if (!testScript || !BUN_TEST_COMMAND.test(testScript)) {
+    return;
+  }
+
+  const packageName = pkg.name ?? relPkgPath;
+  const relBunfigPath = join(dirname(relPkgPath), "bunfig.toml");
+  const prefix = 'Script "test" runs bun test but';
+  const hint = "add [test] root so discovery skips Playwright *.spec.ts suites";
+
+  const bunfigFile = Bun.file(join(pkgDir, "bunfig.toml"));
+  if (!(await bunfigFile.exists())) {
+    violations.push({
+      packageName,
+      file: relPkgPath,
+      reason: `${prefix} bunfig.toml is missing; ${hint}`,
+    });
+    return;
+  }
+
+  let bunfig: { test?: { root?: unknown } };
+  try {
+    bunfig = Bun.TOML.parse(await bunfigFile.text()) as typeof bunfig;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    violations.push({
+      packageName,
+      file: relBunfigPath,
+      reason: `bunfig.toml does not parse as TOML: ${detail}`,
+    });
+    return;
+  }
+
+  const root = bunfig.test?.root;
+  if (typeof root !== "string") {
+    violations.push({
+      packageName,
+      file: relBunfigPath,
+      reason: `${prefix} bunfig.toml has no [test] root string; ${hint}`,
+    });
+    return;
+  }
+
+  const rootDir = resolve(pkgDir, root);
+  const relToPkg = relative(pkgDir, rootDir);
+  const insideWorkspace =
+    relToPkg !== ".." && !relToPkg.startsWith(`..${sep}`) && !isAbsolute(relToPkg);
+  if (!insideWorkspace || !(await isDirectory(rootDir))) {
+    violations.push({
+      packageName,
+      file: relBunfigPath,
+      reason: `bunfig.toml [test] root "${root}" is not a directory inside the workspace`,
+    });
   }
 }
 
@@ -1242,6 +1320,7 @@ export async function checkWorkspaceBoundaries(repoRoot: string): Promise<Bounda
 
       checkPackageMetadata(pkg, match, violations);
       const pkgDir = join(fullPkgPath, "..");
+      await checkBunTestRoot(pkgDir, match, pkg, violations);
       await checkShadcnConfig(repoRoot, pkgDir, pkg, violations);
       await checkCrossWorkspaceRelativeImports(repoRoot, pkgDir, pkg, violations);
       if (match.startsWith("apps/") || match.startsWith("packages/")) {
