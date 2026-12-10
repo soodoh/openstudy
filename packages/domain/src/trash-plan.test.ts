@@ -322,6 +322,21 @@ describe("planTrashChange", () => {
     });
   });
 
+  test("writes nothing when a Note already in Trash is moved to Trash", () => {
+    // ADR-0005: already in Trash keeps its own Trash time. An active Card is left alone too.
+    const rows = fixture({
+      notes: [note("n-old", EARLIER)],
+      cards: [card("c-old", "n-old", "old", "note"), card("c-late", "n-old", "cells")],
+    });
+    expect(patchOf(plan(rows, { kind: "trash_note", id: "n-old" }))).toEqual({
+      at: NOW,
+      decks: [],
+      notes: [],
+      cards: [],
+      footprint: { deckIds: [], noteIds: [], cardIds: [] },
+    });
+  });
+
   test("applies a patch to in-memory rows with one updatedAt", () => {
     const rows = fixture();
     applyTrashPatchToMaps(rows, patchOf(plan(rows, { kind: "trash_deck", id: "bio" })));

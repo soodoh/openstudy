@@ -16,6 +16,7 @@ import {
   type PendingNoteChange,
   type PendingTrashChange,
 } from "@openstudy/domain";
+import { applyOfflineTrashChange } from "../offline/offline-trash";
 import { projectPendingReplica } from "../offline/pending-overlay";
 import { planNoteChange, planTrashChanges } from "../offline/pending-plans";
 import { stagePendingChanges } from "../offline/pending-queue";
@@ -534,4 +535,55 @@ test("after a Deck purge forces a refresh, a pending Deck restore needs resoluti
   expect(
     projectPendingReplica(recovery.snapshot, ledger).snapshot.decks.some(({ id }) => id === deckId),
   ).toBe(false);
+});
+
+test("moving a Note already in Trash to Trash again writes nothing on either side", async () => {
+  const { db, noteId, cardId, snapshot } = await setup();
+  data(trashCollectionNote(collectionOf(db, "learner"), { noteId }));
+  const seeded = snapshot();
+  const NOW = Math.max(...trashRows(seeded).notes.map(({ updatedAt }) => updatedAt)) + 60_000;
+
+  // ADR-0005: it keeps its own Trash time, and so does the offline overlay's copy of it.
+  const rows = {
+    decks: new Map(seeded.decks.map((row) => [row.id, row])),
+    notes: new Map(seeded.notes.map((row) => [row.id, row])),
+    cards: new Map(seeded.cards.map((row) => [row.id, row])),
+  };
+  expect(applyOfflineTrashChange(rows, { kind: "trash_note", id: noteId }, NOW)).toEqual({
+    deckIds: [],
+    noteIds: [],
+    cardIds: [],
+  });
+
+  const result = executeCollectionCommand(
+    db,
+    {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: "trash-again",
+      collectionId: seeded.collection.id,
+      command: { type: "note.trash", payload: { id: noteId } },
+    },
+    { now: NOW },
+  );
+  if (!result.ok) throw new Error(result.message);
+
+  const after = snapshot();
+  expect(trashRows(after)).toEqual(trashRows(seeded));
+  expect(find(after.notes, noteId)?.trashedAt).toBe(find(seeded.notes, noteId)?.trashedAt);
+  expect(find(after.cards, cardId)?.trashedAt).toBe(find(seeded.cards, cardId)?.trashedAt);
+  expect(
+    trashRows({
+      ...seeded,
+      decks: [...rows.decks.values()],
+      notes: [...rows.notes.values()],
+      cards: [...rows.cards.values()],
+    }),
+  ).toEqual(trashRows(after));
+  // No row changed, so a device pulling since before the command has nothing to learn.
+  const pull = data(
+    getUserCollectionChanges(collectionOf(db, "learner"), seeded.cursor, COLLECTION_PULL_VERSION),
+  );
+  if (pull.kind !== "changes") throw new Error("Expected canonical changes");
+  expect(pull.notes.upserts).toEqual([]);
+  expect(pull.cards.upserts).toEqual([]);
 });

@@ -268,6 +268,8 @@ function planTrashNote(rows: TrashRowSource, change: TrashChange, now: number): 
   const note = first(rows.notes([change.id]));
   if (!note) return missing(change);
   const patch = new PatchBuilder(now);
+  // ADR-0005: a Note already in Trash keeps its own Trash time and retention window.
+  if (note.trashedAt !== null) return patch.build();
   patch.note({ id: note.id, trashedAt: now });
   for (const card of rows.cardsOfNotes([note.id])) {
     if (card.trashedAt === null) patch.card(card, { trashedAt: now, trashReason: "note" });
