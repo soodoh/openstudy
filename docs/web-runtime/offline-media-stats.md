@@ -7,7 +7,7 @@
   - Readiness uses the local Card and Note overlay and is recalculated at Study Day rollover or after a sync.
   - Signed capability URLs are fetched with `no-store` and are never persisted.
   - Whole files and their sizes are committed together under the replica's User slot.
-  - [`commitOfflineReseed`](../../apps/web/src/offline/replica.ts) preserves the replica ID across refresh and rotates its generation; writes check the generation and grant to reject late responses.
+  - [`commitReseed`](../../apps/web/src/offline/replica-lifecycle.ts) preserves the replica ID across refresh and rotates its generation; writes check the generation and grant to reject late responses.
   - The 250 MiB default **Downloaded Media Budget** is adjustable within the browser's storage estimate; IndexedDB can still refuse a write.
   - Reclaim protects copies needed by other prepared Decks.
   - If a structured replica write hits quota, [`replica-access.ts`](../../apps/web/src/offline/replica-access.ts) discards disposable downloaded copies and retries once against the same generation and grant, without touching Pending Changes or pending uploads.
