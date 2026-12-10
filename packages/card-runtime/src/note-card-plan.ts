@@ -81,10 +81,10 @@ export interface NoteCardPlan<T extends ExistingCard> {
 
 /**
  * One Note's Card changes for an edit (ADR-0005): which Cards are orphaned, restored, or
- * created, and each one's Home Deck. A restored Card keeps an active Home Deck; otherwise it,
- * like a new Card without an active template Deck override, takes the preferred Deck, else an
- * active Sibling's Deck, else the Collection's fallback Deck. `deckId` is null only when the
- * Collection has no active Deck. Pure: no IDs, no clock.
+ * created, and each one's Home Deck. A restored Card keeps an active Home Deck; otherwise it
+ * goes where a new Card from the same template would: the template's active Deck override, else
+ * the preferred Deck, else an active Sibling's Deck, else the Collection's fallback Deck.
+ * `deckId` is null only when the Collection has no active Deck. Pure: no IDs, no clock.
  */
 export function planNoteCards<T extends ExistingCard>(
   input: NoteCardPlanInput<T>,
@@ -97,11 +97,17 @@ export function planNoteCards<T extends ExistingCard>(
     .map((card) => card.deckId);
   const fallback = () =>
     findFallbackActiveDeckId(preferredDeckId, siblingDeckIds, decks.activeIds, decks.defaultDeckId);
+  const specsByKey = new Map(specs.map((spec) => [spec.generationKey, spec]));
   const restore = noteActive
-    ? reconciled.restore.map((card) => ({
-        card,
-        deckId: decks.activeIds.has(card.deckId) ? card.deckId : fallback(),
-      }))
+    ? reconciled.restore.map((card) => {
+        const spec = specsByKey.get(card.generationKey);
+        return {
+          card,
+          deckId: decks.activeIds.has(card.deckId)
+            ? card.deckId
+            : ((spec && activeCardDeckOverride(spec, decks.activeIds)) ?? fallback()),
+        };
+      })
     : [];
   const create = noteActive
     ? reconciled.create.map((spec) => ({

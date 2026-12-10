@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  listCardsSync,
+  planNoteCards,
   resolveCardTemplateName,
   sanitizeNoteFields,
 } from "@openstudy/card-runtime";
@@ -22,7 +22,7 @@ import {
   type CommandHandlerMap,
   loadActiveDeckSet,
   nextNewCardPosition,
-  resolveFallbackActiveDeckId,
+  requireActiveHomeDeck,
   schedulingColumns,
 } from "./shared";
 
@@ -255,24 +255,16 @@ export const noteTypeCommandHandlers: CommandHandlerMap<
       readonly fieldsJson: string;
       readonly sortFieldNormalized: string;
     }> = [];
-    const toOrphan: Array<{
-      readonly cardId: string;
-      readonly noteId: string;
-      readonly generationKey: string;
-      readonly deckId: string;
-    }> = [];
-    const toReactivate: Array<{
-      readonly cardId: string;
-      readonly deckId: string;
-      readonly deckOverrideId: string | null;
-      readonly siblingDeckIds: readonly string[];
-    }> = [];
+    const toOrphan: OrphanedCardImpactEntry[] = [];
+    const toReactivate: Array<{ readonly cardId: string; readonly deckId: string | null }> = [];
     const toCreate: Array<{
       readonly noteId: string;
       readonly generationKey: string;
-      readonly deckOverrideId: string | null;
-      readonly siblingDeckIds: readonly string[];
+      readonly deckId: string | null;
     }> = [];
+    const activeDecks = canReconcileCards
+      ? loadActiveDeckSet(ctx)
+      : { activeIds: new Set<string>(), defaultDeckId: null };
 
     for (const noteRow of noteRows) {
       const rawFields = parseJsonSafe<Record<string, string>>(noteRow.fieldsJson, {});
@@ -300,82 +292,44 @@ export const noteTypeCommandHandlers: CommandHandlerMap<
         continue;
       }
 
-      const expectedSpecs = listCardsSync(updatedNoteType, { fields: effectiveFields });
-      const expectedByKey = new Map(expectedSpecs.map((spec) => [spec.generationKey, spec]));
-      const existingCards = cardsByNoteId.get(noteRow.id) ?? [];
-      const existingByKey = new Map(existingCards.map((card) => [card.generationKey, card]));
-
-      const siblingDeckIds = [
-        ...existingCards.filter((card) => card.trashedAt === null).map((card) => card.deckId),
-        ...existingCards.filter((card) => card.trashedAt !== null).map((card) => card.deckId),
-      ];
-
-      // 1. Active Cards no longer generated -> Orphaned Cards
-      for (const card of existingCards) {
-        if (card.trashedAt === null && !expectedByKey.has(card.generationKey)) {
-          toOrphan.push({
-            cardId: card.id,
-            noteId: noteRow.id,
-            generationKey: card.generationKey,
-            deckId: card.deckId,
-          });
-        }
+      const plan = planNoteCards({
+        noteId: noteRow.id,
+        noteType: updatedNoteType,
+        fields: effectiveFields,
+        existingCards: cardsByNoteId.get(noteRow.id) ?? [],
+        noteActive: true,
+        decks: activeDecks,
+      });
+      // Orphan names come from the previous Note Type so removed templates keep theirs.
+      for (const card of plan.orphan) {
+        toOrphan.push({
+          cardId: card.id,
+          noteId: noteRow.id,
+          generationKey: card.generationKey,
+          templateName: resolveCardTemplateName(previousNoteType, card.generationKey),
+          deckId: card.deckId,
+        });
       }
-
-      // 2. Previously Orphaned Cards whose generationKey returns -> Reactivate w/ Scheduling State intact
-      for (const card of existingCards) {
-        if (
-          card.trashedAt !== null &&
-          card.trashReason === "orphan" &&
-          expectedByKey.has(card.generationKey)
-        ) {
-          const spec = expectedByKey.get(card.generationKey);
-          toReactivate.push({
-            cardId: card.id,
-            deckId: card.deckId,
-            deckOverrideId: spec?.deckOverrideId ?? null,
-            siblingDeckIds,
-          });
-        }
+      for (const { card, deckId } of plan.restore) {
+        toReactivate.push({ cardId: card.id, deckId });
       }
-
-      // 3. Newly generating templates/ordinals never created for this Note -> Generate New Cards
-      for (const spec of expectedSpecs) {
-        if (!existingByKey.has(spec.generationKey)) {
-          toCreate.push({
-            noteId: noteRow.id,
-            generationKey: spec.generationKey,
-            deckOverrideId: spec.deckOverrideId,
-            siblingDeckIds,
-          });
-        }
+      for (const { spec, deckId } of plan.create) {
+        toCreate.push({ noteId: noteRow.id, generationKey: spec.generationKey, deckId });
       }
     }
 
     // ADR-0005 confirmation gate BEFORE mutating any rows
     if (toOrphan.length > 0 && confirmOrphanCards !== true) {
-      const affectedCards: OrphanedCardImpactEntry[] = toOrphan.map((entry) => ({
-        cardId: entry.cardId,
-        noteId: entry.noteId,
-        generationKey: entry.generationKey,
-        templateName: resolveCardTemplateName(previousNoteType, entry.generationKey),
-        deckId: entry.deckId,
-      }));
       throw new CommandExecutionError(
         "ORPHAN_CONFIRMATION_REQUIRED",
         `Saving this Note Type will move ${toOrphan.length} Orphaned ${toOrphan.length === 1 ? "Card" : "Cards"} to Trash. Confirm to proceed.`,
         {
           kind: "orphan_cards_confirmation_required",
-          affectedCards,
-          affectedCount: affectedCards.length,
+          affectedCards: toOrphan,
+          affectedCount: toOrphan.length,
         },
       );
     }
-
-    const needsActiveDecks = toReactivate.length > 0 || toCreate.length > 0;
-    const { activeIds: activeDeckIds, defaultDeckId: collectionDefaultDeckId } = needsActiveDecks
-      ? loadActiveDeckSet(ctx)
-      : { activeIds: new Set<string>(), defaultDeckId: null };
 
     // Apply Note Type & Card Template updates
     const ntUpdates: { name?: string; css?: string; fieldsJson?: string; updatedAt: number } = {
@@ -427,22 +381,12 @@ export const noteTypeCommandHandlers: CommandHandlerMap<
 
     // Reactivate matching trashed Orphaned Cards with FSRS Scheduling State intact
     for (const entry of toReactivate) {
-      const nextDeckId = activeDeckIds.has(entry.deckId)
-        ? entry.deckId
-        : entry.deckOverrideId && activeDeckIds.has(entry.deckOverrideId)
-          ? entry.deckOverrideId
-          : resolveFallbackActiveDeckId(
-              undefined,
-              entry.siblingDeckIds,
-              activeDeckIds,
-              collectionDefaultDeckId,
-            );
       connection.db
         .update(cards)
         .set({
           trashedAt: null,
           trashReason: null,
-          deckId: nextDeckId,
+          deckId: requireActiveHomeDeck(entry.deckId),
           updatedAt: now,
         })
         .where(and(eq(cards.collectionId, collectionId), eq(cards.id, entry.cardId)))
@@ -454,15 +398,6 @@ export const noteTypeCommandHandlers: CommandHandlerMap<
     if (toCreate.length > 0) {
       let nextPosition = nextNewCardPosition(ctx);
       for (const entry of toCreate) {
-        const resolvedDeckId =
-          entry.deckOverrideId && activeDeckIds.has(entry.deckOverrideId)
-            ? entry.deckOverrideId
-            : resolveFallbackActiveDeckId(
-                undefined,
-                entry.siblingDeckIds,
-                activeDeckIds,
-                collectionDefaultDeckId,
-              );
         const newCardId = randomUUID();
         const scheduling = createInitialSchedulingState(nextPosition);
         nextPosition += 1;
@@ -474,7 +409,7 @@ export const noteTypeCommandHandlers: CommandHandlerMap<
             collectionId,
             noteId: entry.noteId,
             generationKey: entry.generationKey,
-            deckId: resolvedDeckId,
+            deckId: requireActiveHomeDeck(entry.deckId),
             ...schedulingColumns(scheduling),
             trashedAt: null,
             trashReason: null,

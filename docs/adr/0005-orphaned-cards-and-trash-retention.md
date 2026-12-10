@@ -10,5 +10,6 @@ When a **Note** edit removes a generating **Card Template**, cloze ordinal, or I
 ## Consequences
 
 - Restoring a removed cloze ordinal, template condition, or occlusion group before permanent purge seamlessly reactivates the **Orphaned Card** with its FSRS **Scheduling State** intact.
+- A reactivated **Orphaned Card** keeps its **Home Deck** while that **Deck** is active; otherwise it gets the **Home Deck** a new **Card** from the same **Card Template** would get.
 - **Media Assets** referenced by items in **Trash** remain pinned until those items are permanently purged (and newly uploaded unreferenced files respect a short grace window) so 30-day restore never resurrects broken images or audio.
 - Deleting a **Deck** moves its subtree and contained **Cards** to **Trash**, but keeps a **Note** active whenever sibling **Cards** survive in another **Deck**; deleting a **Note Type** is blocked while any active or trashed **Note** references it.

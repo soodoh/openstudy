@@ -48,7 +48,10 @@ function loadNoteCards({ connection, collectionId }: CommandExecutionContext, no
 /**
  * The saved Card changes must be exactly what the Instance plans from its current rows: the
  * same new Cards (by generation key, with the same Home Deck) and the same transitions (by Card
- * ID). Order is irrelevant, so changes saved by older browsers still compare equal.
+ * ID). Order is irrelevant. The Home Deck of a restored Card follows the planner's current
+ * rule, so a change saved by a browser on an older bundle can differ from the Instance's plan
+ * (for example when the Card's own Deck is trashed and its template has an active Deck override) and
+ * is then rejected as a conflict.
  */
 function requirePlannedCardChanges(
   planned: {
