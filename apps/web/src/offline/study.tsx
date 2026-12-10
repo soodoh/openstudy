@@ -155,7 +155,9 @@ function OfflineCard({
       );
       if (result.status === "stale") {
         setError(
-          "This Card or its queue changed. Check Sync Hub for related Pending Changes, or reveal the Card and try again.",
+          result.reason === "unsupported-pending-change"
+            ? "A Pending Change from a newer version of OpenStudy is blocking study on this device. Reload to update, or discard it in Sync Hub."
+            : "This Card or its queue changed. Check Sync Hub for related Pending Changes, or reveal the Card and try again.",
         );
         setReveal(undefined);
         onRefresh();

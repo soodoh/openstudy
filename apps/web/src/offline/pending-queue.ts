@@ -1,6 +1,11 @@
 import { isSupportedPendingChange, MAX_PENDING_CHANGES } from "@openstudy/domain";
 import { pendingMediaUploadAssetId } from "./local-media-assets";
-import { type Dependencies, type DependencyRead, dependenciesFor } from "./pending-dependencies";
+import {
+  type Dependencies,
+  type DependencyRead,
+  dependenciesFor,
+  type StaleReason,
+} from "./pending-dependencies";
 import { type OfflineResolution, resolvePendingChange } from "./pending-resolution";
 import {
   matchesCheckpoint,
@@ -45,7 +50,7 @@ export type PendingPlan<R> =
       readonly result: R;
     }
   /** The view no longer matches what the User chose. */
-  | { readonly status: "stale" }
+  | { readonly status: "stale"; readonly reason?: StaleReason }
   /** The User's input cannot be saved; `message` says why. */
   | { readonly status: "invalid"; readonly message: string }
   /** This replica cannot save it now. */
@@ -65,7 +70,7 @@ export interface PendingPlanner<R> {
 export type EnqueueResult<R> =
   /** The plan's changes are committed (possibly none). */
   | { readonly status: "saved"; readonly result: R }
-  | { readonly status: "stale" }
+  | { readonly status: "stale"; readonly reason?: StaleReason }
   | { readonly status: "invalid"; readonly message: string }
   | { readonly status: "unavailable" };
 

@@ -210,6 +210,19 @@ describe("dismissing", () => {
     expect(resolutionOptions({ ...view(entry), online: true }, entry).dismiss).toBe(label);
   });
 
+  test("a change this version cannot read is discarded offline, before any upload holds it", () => {
+    const entry = {
+      ...PENDING_FIXTURES[OFFLINE_TRASH_VERSION],
+      requires: [],
+      edit: { ...PENDING_FIXTURES[OFFLINE_TRASH_VERSION].edit, version: 99 },
+    } as unknown as OfflinePendingChange;
+    expect(entry.problem).toBeUndefined();
+    expect(resolutionOptions({ ...view(entry), online: false }, entry).dismiss).toBe(
+      "Discard this change",
+    );
+    expect(resolvePendingChange(view(entry), entry, { kind: "keep" })?.pending).toEqual([]);
+  });
+
   test("a held change is discarded", () => {
     const entry = {
       ...PENDING_FIXTURES[OFFLINE_TRASH_VERSION],

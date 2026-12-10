@@ -39,6 +39,9 @@ export interface ResolutionOptions {
 }
 
 function canDismiss(ledger: OfflineSyncLedger, entry: OfflinePendingChange): boolean {
+  // This version never uploads a change it cannot read, so no receipt can exist for it: it can be
+  // discarded online or offline, before an upload pass holds it.
+  if (!isSupportedPendingChange(entry.edit)) return true;
   // Only rejected or unsent blocked work can be discarded here. An in-flight or
   // committed command may have a receipt that this tab hasn't downloaded yet.
   return Boolean(entry.problem) || dependencyReceipts(ledger, entry) === null;
