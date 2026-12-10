@@ -39,6 +39,10 @@ export interface ResolutionOptions {
 }
 
 function canDismiss(ledger: OfflineSyncLedger, entry: OfflinePendingChange): boolean {
+  // This version never uploads a change it cannot read, so it can be discarded online or offline,
+  // before an upload pass holds it. A newer shell may have sent it, which is the cost of letting
+  // the User clear it while offline.
+  if (!isSupportedPendingChange(entry.edit)) return true;
   // Only rejected or unsent blocked work can be discarded here. An in-flight or
   // committed command may have a receipt that this tab hasn't downloaded yet.
   return Boolean(entry.problem) || dependencyReceipts(ledger, entry) === null;
@@ -167,7 +171,9 @@ export function describePendingChange(
 export function pendingQueueStatus(
   ledger: OfflineSyncLedger,
   entry: OfflinePendingChange,
-): "queued" | "waiting" | "prerequisite-discarded" {
+): "queued" | "waiting" | "prerequisite-discarded" | "unsupported" {
+  // This version never uploads it, whatever it requires, so the dependency state is moot.
+  if (!isSupportedPendingChange(entry.edit)) return "unsupported";
   if (dependencyReceipts(ledger, entry) !== null) return "queued";
   return entry.requires.some(
     (id) =>

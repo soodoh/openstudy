@@ -52,6 +52,9 @@ _Avoid_: Label, Category, Flag
 A change to a **Collection** saved on a device but not yet accepted by its Instance. It remains pending if it needs the **User** to resolve a conflict.
 _Avoid_: Draft
 
+**Unsupported Pending Change**:
+A queued **Pending Change** whose envelope this version of OpenStudy cannot read, usually saved by a newer version before a rollback. It never uploads from this version. It blocks offline ratings until a newer version uploads it or the **User** discards it in Sync Hub.
+
 ### Content & Card Generation
 
 **Note**:

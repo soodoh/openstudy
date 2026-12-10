@@ -212,7 +212,8 @@ const CLEAN: Matrix = {
     "v6-trash-card": "v6-trash-card",
     "v8-subdecks": "v8-subdecks",
     "v8-collection": "v8-collection",
-    // A change this version cannot read blocks every rating while it stays queued.
+    // A change this version cannot read blocks every rating while it stays queued. The study
+    // screen says a newer version saved it; Sync Hub can discard it, online or offline.
     unsupported: "stale",
   },
   undo: {
@@ -700,6 +701,23 @@ describe("chains of local changes", () => {
   });
 });
 
+describe("a rating blocked by a change this version cannot read", () => {
+  test("is stale, and says why", () => {
+    const blocked = WRITERS.unsupported();
+    const staged = stage(replicaView(blocked), rate(replicaView(blocked)));
+    expect(staged).toEqual({ status: "stale", reason: "unsupported-pending-change" });
+  });
+
+  test("is plain stale when only another change blocks it", () => {
+    const { ledger: blocked } = namedWriter("v6-trash-card", {
+      kind: "conflict",
+      message: "Rejected",
+    });
+    const staged = stage(replicaView(blocked), rate(replicaView(blocked)));
+    expect(staged).toEqual({ status: "stale" });
+  });
+});
+
 describe("dependenciesFor", () => {
   // Compared as plain values: `requires` is branded only at compile time.
   const dependenciesFor = (...args: Parameters<typeof resolve>): unknown => resolve(...args);
@@ -767,6 +785,26 @@ describe("dependenciesFor", () => {
     ).toEqual({ status: "invalid", message: "Resolve it first." });
     expect(
       dependenciesFor(ledger, [all("pending", invalid, ["held"]), all("pending", stale, ["held"])]),
+    ).toEqual({ status: "stale" });
+  });
+
+  test("a stale policy's reason is reported, the first blocked entry's winning", () => {
+    const reason = "unsupported-pending-change";
+    expect(dependenciesFor(ledger, [all("pending", { kind: "stale", reason }, ["held"])])).toEqual({
+      status: "stale",
+      reason,
+    });
+    expect(
+      dependenciesFor(ledger, [
+        all("pending", { kind: "stale", reason }, ["held"]),
+        all("pending", stale, ["conflict"]),
+      ]),
+    ).toEqual({ status: "stale", reason });
+    expect(
+      dependenciesFor(ledger, [
+        all("pending", { kind: "stale", reason }, ["clean"]),
+        all("pending", stale, ["held"]),
+      ]),
     ).toEqual({ status: "stale" });
   });
 

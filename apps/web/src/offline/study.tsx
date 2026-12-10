@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { formatRatingIntervalLabel } from "../lib/study-interval";
 import { enqueuePendingChanges } from "./browser-pending-queue";
 import { loadOfflineCardMedia, markUnavailableAudio, type OfflineCardMedia } from "./card-media";
+import type { StaleReason } from "./pending-dependencies";
 import { planRating, planReviewUndo } from "./pending-plans";
 import type { OfflineReplicaView } from "./replica";
 import { canQueueReviewUndo, latestOfflineReview } from "./review-undo";
@@ -22,6 +23,12 @@ import {
 } from "./study-state";
 
 const ratings: readonly ReviewRating[] = [1, 2, 3, 4];
+
+/** What a stale rating says when the User can act on the cause. */
+const STALE_REASON_MESSAGES = {
+  "unsupported-pending-change":
+    "A Pending Change from a newer version of OpenStudy is blocking study on this device. Reload to update, or discard it in Sync Hub.",
+} satisfies Record<StaleReason, string>;
 
 function prepare(
   { card, note, noteType, deckContext }: OfflineStudyCard,
@@ -155,7 +162,9 @@ function OfflineCard({
       );
       if (result.status === "stale") {
         setError(
-          "This Card or its queue changed. Check Sync Hub for related Pending Changes, or reveal the Card and try again.",
+          result.reason
+            ? STALE_REASON_MESSAGES[result.reason]
+            : "This Card or its queue changed. Check Sync Hub for related Pending Changes, or reveal the Card and try again.",
         );
         setReveal(undefined);
         onRefresh();

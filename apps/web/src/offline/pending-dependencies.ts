@@ -50,9 +50,21 @@ export type WhenBlocked =
   /** Require it anyway: the new change waits for it. */
   | { readonly kind: "wait" }
   /** The local view no longer matches what the User chose. */
-  | { readonly kind: "stale" }
+  | { readonly kind: "stale"; readonly reason?: StaleReason }
   /** The User must resolve it first; `message` says how. */
   | { readonly kind: "invalid"; readonly message: string };
+
+/**
+ * Why a change is stale, when the User can act on it: a queued Pending Change this version cannot
+ * read (saved by a newer version) blocks it, and Sync Hub can discard that change.
+ */
+export type StaleReason = "unsupported-pending-change";
+
+/** A stale result, with the reason when the User can act on it. */
+export interface StaleResult {
+  readonly status: "stale";
+  readonly reason?: StaleReason;
+}
 
 export type DependencyRead =
   | {
@@ -77,11 +89,12 @@ export const NO_REQUIRES = Object.freeze([]) as unknown as InferredRequires;
 
 export type Dependencies =
   | { readonly status: "ok"; readonly requires: InferredRequires }
-  | { readonly status: "stale" }
+  | StaleResult
   | { readonly status: "invalid"; readonly message: string };
 
 const WAIT: WhenBlocked = { kind: "wait" };
 const STALE: WhenBlocked = { kind: "stale" };
+const STALE_UNSUPPORTED: WhenBlocked = { kind: "stale", reason: "unsupported-pending-change" };
 const strictness = { wait: 0, invalid: 1, stale: 2 } as const;
 
 function stricter(a: WhenBlocked, b: WhenBlocked): WhenBlocked {
@@ -163,7 +176,7 @@ export function dependenciesFor(
   }
   switch (outcome.kind) {
     case "stale":
-      return { status: "stale" };
+      return outcome.reason ? { status: "stale", reason: outcome.reason } : { status: "stale" };
     case "invalid":
       return { status: "invalid", message: outcome.message };
     case "wait":
@@ -403,7 +416,8 @@ function leechAfter(tags: TagWrite, before: boolean): boolean {
  *   settings, and the Decks from the Card's Home Deck and the studied Deck to their roots with
  *   their Deck Presets), and a Deck change that placed one of those Decks where it shows.
  * A read change that is not clean, or that the overlay skipped, makes it stale. So does a change
- * this version cannot read.
+ * this version cannot read, which is never clean; its stale result says so (`StaleReason`), because
+ * retrying cannot help until a newer version loads or the User discards it in Sync Hub.
  */
 export function ratingReads({
   ledger,
@@ -509,10 +523,15 @@ export function ratingReads({
 
   return [
     {
+      // First, so its reason wins over another blocked read's.
+      scope: "pending",
+      whenBlocked: STALE_UNSUPPORTED,
+      reads: (_footprint, { edit }) => !isSupportedPendingChange(edit),
+    },
+    {
       scope: "pending",
       whenBlocked: STALE,
-      reads: (footprint, { edit }) =>
-        !isSupportedPendingChange(edit) ||
+      reads: (footprint) =>
         footprint.cards.some(
           ({ cardId, effect }) =>
             (effect === "scheduled" && cardId === card.id) ||

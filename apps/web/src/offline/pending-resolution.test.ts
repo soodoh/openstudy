@@ -210,6 +210,19 @@ describe("dismissing", () => {
     expect(resolutionOptions({ ...view(entry), online: true }, entry).dismiss).toBe(label);
   });
 
+  test("a change this version cannot read is discarded offline, before any upload holds it", () => {
+    const entry = {
+      ...PENDING_FIXTURES[OFFLINE_TRASH_VERSION],
+      requires: [],
+      edit: { ...PENDING_FIXTURES[OFFLINE_TRASH_VERSION].edit, version: 99 },
+    } as unknown as OfflinePendingChange;
+    expect(entry.problem).toBeUndefined();
+    expect(resolutionOptions({ ...view(entry), online: false }, entry).dismiss).toBe(
+      "Discard this change",
+    );
+    expect(resolvePendingChange(view(entry), entry, { kind: "keep" })?.pending).toEqual([]);
+  });
+
   test("a held change is discarded", () => {
     const entry = {
       ...PENDING_FIXTURES[OFFLINE_TRASH_VERSION],
@@ -480,4 +493,20 @@ describe("Sync Hub descriptions", () => {
     const ledger = { pending: [{ ...queued, id: "queued" }, entry], verified: [] };
     expect(pendingQueueStatus(ledger, entry)).toBe(status);
   });
+
+  // Sync Hub shows Discard for every status but "queued", so an unheld unsupported change that
+  // reads as queued would hide the button an offline User needs.
+  test.each([[[]], [["queued"]]] as const)(
+    "a change this version cannot read is unsupported, requiring %p",
+    (requires) => {
+      const queued = PENDING_FIXTURES[OFFLINE_DECK_CHANGE_VERSION];
+      const entry = {
+        ...PENDING_FIXTURES[OFFLINE_TRASH_VERSION],
+        requires,
+        edit: { ...PENDING_FIXTURES[OFFLINE_TRASH_VERSION].edit, version: 99 },
+      } as unknown as OfflinePendingChange;
+      const ledger = { pending: [{ ...queued, id: "queued" }, entry], verified: [] };
+      expect(pendingQueueStatus(ledger, entry)).toBe("unsupported");
+    },
+  );
 });
