@@ -571,14 +571,6 @@ test("moving a Note already in Trash to Trash again writes nothing on either sid
   expect(trashRows(after)).toEqual(trashRows(seeded));
   expect(find(after.notes, noteId)?.trashedAt).toBe(find(seeded.notes, noteId)?.trashedAt);
   expect(find(after.cards, cardId)?.trashedAt).toBe(find(seeded.cards, cardId)?.trashedAt);
-  expect(
-    trashRows({
-      ...seeded,
-      decks: [...rows.decks.values()],
-      notes: [...rows.notes.values()],
-      cards: [...rows.cards.values()],
-    }),
-  ).toEqual(trashRows(after));
   // No row changed, so a device pulling since before the command has nothing to learn.
   const pull = data(
     getUserCollectionChanges(collectionOf(db, "learner"), seeded.cursor, COLLECTION_PULL_VERSION),

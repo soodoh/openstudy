@@ -653,6 +653,8 @@ export const noteCommandHandlers: CommandHandlerMap<
   },
 
   "note.trash"(ctx, { id }) {
+    // A Note already in Trash is a no-op: it still returns `[id]` (like `card.trash`) but records
+    // no replica change, since no row was written.
     runTrashChange(ctx, { kind: "trash_note", id });
     return [id];
   },
