@@ -3,6 +3,7 @@ import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 export const THEMES = ["light", "dark"] as const;
 export const VIEWPORTS = {
@@ -56,12 +57,7 @@ async function seedCollection(context: BrowserContext, origin: string): Promise<
   };
 
   // Keep the Study Day rollover far away so seeded new Cards stay due for every test.
-  const safeRolloverHour = (new Date().getUTCHours() + 12) % 24;
-  const prefs = await context.request.patch(`${origin}/api/collection/preferences`, {
-    headers,
-    data: { dayRolloverHour: safeRolloverHour, operationId: "e2e-a11y-rollover" },
-  });
-  expect(prefs.status()).toBe(200);
+  await pinSafeStudyDayRollover(context.request, origin);
 
   const overviewRes = await context.request.get(`${origin}/api/collection/overview`);
   expect(overviewRes.status()).toBe(200);

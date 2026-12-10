@@ -5,6 +5,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.1 AA Study Accessibility E2E (#57)", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -55,15 +56,7 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await expect(page).toHaveURL(`${server.origin}/app`);
 
     // Keep Study Day rollover far away so intraday steps never roll over mid-test
-    const safeRolloverHour = (new Date().getUTCHours() + 12) % 24;
-    const prefsRes = await context.request.patch(`${server.origin}/api/collection/preferences`, {
-      headers: { origin: server.origin },
-      data: {
-        dayRolloverHour: safeRolloverHour,
-        operationId: "e2e-57-safe-rollover",
-      },
-    });
-    expect(prefsRes.status()).toBe(200);
+    await pinSafeStudyDayRollover(context.request, server.origin);
 
     // Seed a Hint Note Type, a Deck ("KeyboardStudy"), a Type-in Note, a Hint Note, and an Image Occlusion Note
     const overviewRes = await context.request.get(`${server.origin}/api/collection/overview`);

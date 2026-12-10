@@ -5,6 +5,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.describe("Note Type & Card Template Editor E2E (#50)", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -55,6 +56,7 @@ test.describe("Note Type & Card Template Editor E2E (#50)", () => {
     await page.getByRole("button", { name: "Sign in" }).click();
 
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await pinSafeStudyDayRollover(context.request, server.origin);
 
     // 2. Create a Deck ("Reverse Override") for per-template Home Deck override testing
     await page.getByRole("button", { name: "New Deck" }).click();

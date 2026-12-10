@@ -5,6 +5,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.describe("Image Occlusion Authoring, Study Viewer, Base-Image Replacement & Orphan Trash E2E (#47)", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -53,6 +54,7 @@ test.describe("Image Occlusion Authoring, Study Viewer, Base-Image Replacement &
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await pinSafeStudyDayRollover(context.request, server.origin);
 
     // 1. Open Add Note modal and choose the per-User seeded "Image Occlusion" built-in Note Type
     const sidebar = page.locator('aside[aria-label="Navigation sidebar"]');

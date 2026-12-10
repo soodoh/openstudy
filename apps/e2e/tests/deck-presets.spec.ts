@@ -4,6 +4,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.describe("Deck Presets, Per-Deck Overrides, Easy Days, Bulk Reschedule & Study Day Rollover E2E (#52)", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -54,6 +55,7 @@ test.describe("Deck Presets, Per-Deck Overrides, Easy Days, Bulk Reschedule & St
       await page.getByLabel("Password").fill(password);
       await page.getByRole("button", { name: "Sign in" }).click();
       await expect(page).toHaveURL(`${server.origin}/app`);
+      await pinSafeStudyDayRollover(context.request, server.origin);
 
       // 2. Navigate to Deck Presets route, verify Default delete is disabled, create & edit a custom preset
       await page.goto(`${server.origin}/app/deck-presets`);

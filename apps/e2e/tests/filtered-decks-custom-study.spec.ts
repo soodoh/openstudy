@@ -4,6 +4,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.describe("Materialised Filtered Decks (Reschedule & Cram) & Custom Study E2E (#56)", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -52,6 +53,7 @@ test.describe("Materialised Filtered Decks (Reschedule & Cram) & Custom Study E2
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await pinSafeStudyDayRollover(context.request, server.origin);
 
     // Seed Biology and History Decks + Notes via API
     const overviewRes = await context.request.get(`${server.origin}/api/collection/overview`);

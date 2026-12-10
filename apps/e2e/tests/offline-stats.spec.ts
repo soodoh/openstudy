@@ -7,6 +7,7 @@ import {
   signInOfflineUser,
   test,
 } from "./offline-fixtures";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.use({ ignoreHTTPSErrors: true });
 
@@ -104,6 +105,7 @@ test("shows Card Counts, Future Due, and FSRS distributions offline like the Ins
 }) => {
   const api = context.request;
   await signInOfflineUser(api, origin, offlineAdmin);
+  await pinSafeStudyDayRollover(api, origin);
   const { parentId, childId } = await seedStatsDecks(api, origin, dataDir);
   const page = await context.newPage();
   const scopes = [

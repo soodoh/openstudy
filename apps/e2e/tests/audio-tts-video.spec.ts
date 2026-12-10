@@ -8,6 +8,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.describe("Host-owned [sound:] Audio/TTS dock, inline <video> & Bluetooth keep-awake E2E (#49)", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -184,6 +185,7 @@ test.describe("Host-owned [sound:] Audio/TTS dock, inline <video> & Bluetooth ke
     await page.getByLabel("Password").fill(adminPassword);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await pinSafeStudyDayRollover(context.request, server.origin);
 
     // 2. Enable Bluetooth keep-awake in Settings and confirm persistence across reload without leaking AudioContexts
     await page.goto(`${server.origin}/app/settings`);

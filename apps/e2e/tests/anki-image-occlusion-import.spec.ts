@@ -5,6 +5,7 @@ import {
 import { expect, type Page, test } from "@playwright/test";
 import { startHttpsOpenStudyServer } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 async function importAndStudy(
   page: Page,
@@ -71,6 +72,7 @@ test("studies imported native Anki IO and stock IO Enhanced in the opaque iframe
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await pinSafeStudyDayRollover(page.request, server.origin);
 
     const native = await importAndStudy(
       page,

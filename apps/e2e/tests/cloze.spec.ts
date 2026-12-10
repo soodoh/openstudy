@@ -6,6 +6,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 function openServerSqliteReadonly(dataDir: string): Database {
   return new Database(join(dataDir, "openstudy.db"), { readonly: true });
@@ -59,6 +60,7 @@ test.describe("Cloze Note Type seeding, authoring, preview & Active Review E2E (
     await page.getByRole("button", { name: "Sign in" }).click();
 
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await pinSafeStudyDayRollover(context.request, server.origin);
     await expect(page.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
 
     // 1. Verify Cloze built-in Note Type is seeded and API rejects zero-cloze Note creation (422)

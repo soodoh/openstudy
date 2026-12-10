@@ -4,6 +4,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.describe("Shared Structured Search & 3-Pane Cards / Notes Browser E2E (#54)", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -53,6 +54,7 @@ test.describe("Shared Structured Search & 3-Pane Cards / Notes Browser E2E (#54)
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await pinSafeStudyDayRollover(context.request, server.origin);
 
     // 2. Seed Decks & Notes via Collection API
     const overviewRes = await context.request.get(`${server.origin}/api/collection/overview`);

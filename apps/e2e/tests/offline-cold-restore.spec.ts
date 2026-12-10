@@ -11,6 +11,7 @@ import {
   signInOfflineUser,
   test,
 } from "./offline-fixtures";
+import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 const syncPath = "/api/collection/sync";
 const snapshotPath = "/api/collection/snapshot";
@@ -50,6 +51,7 @@ test("a returning browser reseeds after a cold restore without losing or repeati
   const writer = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
     await signInOfflineUser(device.request, origin, offlineAdmin);
+    await pinSafeStudyDayRollover(device.request, origin);
     const acknowledged = await addOfflineNote(device.request, origin, "Acknowledged before backup");
     const queued = await addOfflineNote(device.request, origin, "Queued offline");
     const edited = await addOfflineNote(device.request, origin, "Edited offline");
