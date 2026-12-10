@@ -28,7 +28,7 @@ Every changeset ships a version bump, an `apps/web/CHANGELOG.md` entry, a GitHub
 - **Add one** (`bunx --bun changeset`, targeting `openstudy`) for changes to runtime behaviour, UI, API, migrations, or the container and deploy setup.
 - **Target `openstudy` for `packages/*` changes too.** `.changeset/config.json` ignores `@openstudy/*`, but those packages ship inside the web container (for example `packages/card-runtime` and `packages/db`), so a user-visible change there still needs an `openstudy` changeset.
 - **Add none** for `test`, `ci`, `docs`, `chore`, and behaviour-preserving `refactor` PRs, or for changes that touch only `tooling/` or `apps/e2e`.
-- **Check**: run `git fetch origin main`, then `bunx --bun changeset status --since=origin/main`. It lists the packages that will be bumped; it should list none for a PR that needs no changeset.
+- **Check**: run `git fetch origin main`, then `bunx --bun changeset status --since=origin/main`. It lists the packages that will be bumped; it should list none for a PR that needs no changeset. It can't tell that a `packages/*` change is missing its changeset, because those packages are ignored, so decide that from the rules above.
 
 ## Independent fixtures and platform checks
 
