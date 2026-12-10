@@ -55,6 +55,10 @@ _Avoid_: Draft
 **Unsupported Pending Change**:
 A queued **Pending Change** whose envelope this version of OpenStudy cannot read, usually saved by a newer version before a rollback. It never uploads from this version. It blocks offline ratings until a newer version uploads it or the **User** discards it in Sync Hub.
 
+**Reseed**:
+A trusted browser replaces its local **Collection** replica with a full download, because its checkpoint can't be brought forward from recorded replica history.
+_Avoid_: Resync, Full sync
+
 ### Content & Card Generation
 
 **Note**:

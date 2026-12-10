@@ -118,12 +118,15 @@ export const COMMAND_CATALOG = {
   "trash.purge_items": { ...online, replica: "partial" },
   "trash.empty": { ...online, replica: "partial" },
 
-  "card.update_scheduling": onlineUntracked,
-  "card.batch_update_scheduling": onlineUntracked,
-  "card.set_due_date": onlineUntracked,
-  "card.reset": onlineUntracked,
+  // The bulk variants record every run. The row cap applies when history is read, so a large run
+  // reseeds the replicas behind it without the handler checking it. Set Due Date and Reset also
+  // insert manual Reviews, which a pull recomputes from the Instance.
+  "card.update_scheduling": online,
+  "card.batch_update_scheduling": online,
+  "card.set_due_date": online,
+  "card.reset": online,
   "card.bulk_change_home_deck": online,
-  "card.bulk_set_state": onlineUntracked,
+  "card.bulk_set_state": online,
   // The study screen's Bury, Suspend and their Undo: the handler picks the Cards and plans their
   // Scheduling State in the transaction, and records the Cards it changed.
   "card.bury": online,

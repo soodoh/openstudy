@@ -13,7 +13,13 @@ import {
   DEFAULT_DECK_PRESET_CONFIG,
   DOMAIN_COMMAND_SCHEMA_VERSION,
   type DomainCommand,
+  LEGACY_COLLECTION_PULL_VERSION,
+  OFFLINE_MEDIA_UPLOAD_VERSION,
+  type PendingChangeCheckpoint,
+  type PendingDeckChange,
+  type PendingMediaUpload,
   type PendingNoteChange,
+  type SchedulingState,
 } from "@openstudy/domain";
 import { createCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-snapshot-service";
@@ -392,3 +398,173 @@ test("an offline Note change still applies and recovers across online Deck and p
   ).toEqual([edit.operationId]);
   expect(applyUserOfflineChange(collectionOf(db, "learner"), edit)).toMatchObject({ ok: true });
 });
+
+const schedulingCommands: readonly {
+  readonly type: string;
+  readonly command: (cardId: string, scheduling: SchedulingState) => DomainCommand;
+  readonly addsReviews: boolean;
+}[] = [
+  {
+    type: "card.update_scheduling",
+    command: (id, scheduling) => ({
+      type: "card.update_scheduling",
+      payload: { id, scheduling: { ...scheduling, suspended: true } },
+    }),
+    addsReviews: false,
+  },
+  {
+    type: "card.batch_update_scheduling",
+    command: (id, scheduling) => ({
+      type: "card.batch_update_scheduling",
+      payload: { updates: [{ id, scheduling: { ...scheduling, suspended: true } }] },
+    }),
+    addsReviews: false,
+  },
+  {
+    type: "card.set_due_date",
+    command: (id) => ({
+      type: "card.set_due_date",
+      payload: { cardIds: [id], minOffsetDays: 3, maxOffsetDays: 3, updateInterval: false },
+    }),
+    addsReviews: true,
+  },
+  {
+    type: "card.reset",
+    command: (id) => ({
+      type: "card.reset",
+      payload: { cardIds: [id], restoreNewPosition: false, resetCounts: true },
+    }),
+    addsReviews: true,
+  },
+  {
+    type: "card.bulk_set_state",
+    command: (id) => ({
+      type: "card.bulk_set_state",
+      payload: { cardIds: [id], action: "suspend" },
+    }),
+    addsReviews: false,
+  },
+];
+
+function instanceCard(state: Setup, cardId: string) {
+  const snapshot = data(getUserCollectionSnapshot(collectionOf(state.db, "learner"), origin));
+  const card = snapshot.cards.find(({ id }) => id === cardId);
+  if (!card) throw new Error("No Card");
+  return { card, snapshot };
+}
+
+for (const { type, command, addsReviews } of schedulingCommands) {
+  test(`${type} pulls the changed Card without a reseed`, async () => {
+    const state = await setup();
+    const { cursor, cardId } = state;
+    // Reset only changes a Card that has been scheduled, so put it in a review state first.
+    if (type === "card.reset") {
+      run(state, {
+        type: "card.set_due_date",
+        payload: { cardIds: [cardId], minOffsetDays: 3, maxOffsetDays: 3, updateInterval: false },
+      });
+    }
+    const start = type === "card.reset" ? pull(state, cursor).cursor : cursor;
+    const seeded = instanceCard(state, cardId).card;
+    run(state, command(cardId, seeded.scheduling));
+
+    for (const version of [COLLECTION_PULL_VERSION, LEGACY_COLLECTION_PULL_VERSION]) {
+      const changes = pull(state, start, version);
+      const { card, snapshot } = instanceCard(state, cardId);
+      expect(card.scheduling).not.toEqual(seeded.scheduling);
+      expect(changes.cards.upserts).toEqual([card]);
+      expect(changes.cards.deletedIds).toEqual([]);
+      expect(changes.notes).toEqual({ upserts: [], deletedIds: [] });
+      expect(changes.tags).toEqual({ upserts: [], deletedIds: [] });
+      expect(changes.decks).toEqual({ upserts: [], deletedIds: [] });
+      expect(changes.deckPresets).toEqual({ upserts: [], deletedIds: [] });
+      expect(changes.mediaAssets).toEqual({ upserts: [], deletedIds: [] });
+      if (addsReviews) {
+        expect(changes.todayStats).toEqual(snapshot.todayStats);
+        expect(snapshot.studyUsage).toBeDefined();
+        expect(changes.studyUsage as unknown).toEqual(snapshot.studyUsage);
+      }
+    }
+  });
+}
+
+function checkpoint(cursor: CollectionCursor, operationId: string): PendingChangeCheckpoint {
+  if (!cursor.syncEpoch) throw new Error("No sync history");
+  return {
+    operationId,
+    collectionId: cursor.collectionId,
+    syncEpoch: cursor.syncEpoch,
+    baseRevision: cursor.revision,
+  };
+}
+
+function noteChange(cursor: CollectionCursor, noteId: string, resolution: boolean) {
+  return {
+    ...checkpoint(cursor, resolution ? "resolved-note" : "note-change"),
+    version: 2,
+    command: {
+      type: "note.offline_change",
+      payload: {
+        id: noteId,
+        change: { kind: "field", fieldName: "Front", before: "Question", value: "Offline" },
+        dependsOn: [],
+        resolution,
+      },
+    },
+  } satisfies PendingNoteChange;
+}
+
+for (const { type, command } of schedulingCommands) {
+  test(`after ${type}, reseed replays a complete-history change but not a current-revision one`, async () => {
+    const state = await setup();
+    const { db, cursor, noteId, cardId } = state;
+    const edit = noteChange(cursor, noteId, false);
+    const resolved = noteChange(cursor, noteId, true);
+    const legacyEdit = {
+      ...checkpoint(cursor, "legacy-edit"),
+      version: 1,
+      dependsOn: [],
+      command: {
+        type: "note.edit_field",
+        payload: { id: noteId, fieldName: "Back", value: "Offline" },
+      },
+    } as const;
+    const rename = {
+      ...checkpoint(cursor, "rename"),
+      version: 7,
+      command: {
+        type: "deck.offline_change",
+        payload: {
+          id: state.defaultDeckId,
+          change: { kind: "rename", before: "Default", name: "Renamed" },
+          dependsOn: [],
+        },
+      },
+    } satisfies PendingDeckChange;
+    const upload = {
+      ...checkpoint(cursor, "upload"),
+      version: OFFLINE_MEDIA_UPLOAD_VERSION,
+      command: {
+        type: "media_asset.create",
+        payload: {
+          id: "offline-asset",
+          originalFilename: "a.png",
+          mimeType: "image/png",
+          byteSize: 1,
+          sha256: "0".repeat(64),
+          isStaticTemplateAsset: false,
+        },
+      },
+    } satisfies PendingMediaUpload;
+
+    run(state, command(cardId, instanceCard(state, cardId).card.scheduling));
+
+    const recovery = data(
+      reseedUserCollection(collectionOf(db, "learner"), origin, {
+        ...cursor,
+        pending: [edit, resolved, legacyEdit, rename, upload],
+      }),
+    );
+    expect(recovery.replayable).toEqual([edit.operationId, rename.operationId, upload.operationId]);
+  });
+}
