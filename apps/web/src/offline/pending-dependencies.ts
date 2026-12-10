@@ -60,6 +60,12 @@ export type WhenBlocked =
  */
 export type StaleReason = "unsupported-pending-change";
 
+/** A stale result, with the reason when the User can act on it. */
+export interface StaleResult {
+  readonly status: "stale";
+  readonly reason?: StaleReason;
+}
+
 export type DependencyRead =
   | {
       readonly scope: DependencyScope;
@@ -83,7 +89,7 @@ export const NO_REQUIRES = Object.freeze([]) as unknown as InferredRequires;
 
 export type Dependencies =
   | { readonly status: "ok"; readonly requires: InferredRequires }
-  | { readonly status: "stale"; readonly reason?: StaleReason }
+  | StaleResult
   | { readonly status: "invalid"; readonly message: string };
 
 const WAIT: WhenBlocked = { kind: "wait" };

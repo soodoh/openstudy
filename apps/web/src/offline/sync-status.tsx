@@ -232,6 +232,7 @@ const queueMessages = {
   queued: "Queued on device.",
   waiting: "Waiting for a required Pending Change to be verified.",
   "prerequisite-discarded": "The required result was not applied. This change will not replay.",
+  unsupported: "Saved by a newer version of OpenStudy. This version cannot upload it.",
 } satisfies Record<ReturnType<typeof pendingQueueStatus>, string>;
 
 export function OfflineSyncLedger({

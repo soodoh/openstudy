@@ -171,7 +171,9 @@ export function describePendingChange(
 export function pendingQueueStatus(
   ledger: OfflineSyncLedger,
   entry: OfflinePendingChange,
-): "queued" | "waiting" | "prerequisite-discarded" {
+): "queued" | "waiting" | "prerequisite-discarded" | "unsupported" {
+  // This version never uploads it, whatever it requires, so the dependency state is moot.
+  if (!isSupportedPendingChange(entry.edit)) return "unsupported";
   if (dependencyReceipts(ledger, entry) !== null) return "queued";
   return entry.requires.some(
     (id) =>

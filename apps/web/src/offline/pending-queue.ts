@@ -4,7 +4,7 @@ import {
   type Dependencies,
   type DependencyRead,
   dependenciesFor,
-  type StaleReason,
+  type StaleResult,
 } from "./pending-dependencies";
 import { type OfflineResolution, resolvePendingChange } from "./pending-resolution";
 import {
@@ -50,7 +50,7 @@ export type PendingPlan<R> =
       readonly result: R;
     }
   /** The view no longer matches what the User chose. */
-  | { readonly status: "stale"; readonly reason?: StaleReason }
+  | StaleResult
   /** The User's input cannot be saved; `message` says why. */
   | { readonly status: "invalid"; readonly message: string }
   /** This replica cannot save it now. */
@@ -70,7 +70,7 @@ export interface PendingPlanner<R> {
 export type EnqueueResult<R> =
   /** The plan's changes are committed (possibly none). */
   | { readonly status: "saved"; readonly result: R }
-  | { readonly status: "stale"; readonly reason?: StaleReason }
+  | StaleResult
   | { readonly status: "invalid"; readonly message: string }
   | { readonly status: "unavailable" };
 
