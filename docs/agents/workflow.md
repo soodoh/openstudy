@@ -21,6 +21,15 @@ OpenStudy-specific implementation, verification, and review rules that complemen
 - **CI workflow changes**: when pushing changes that add or modify `.github/workflows/`, watch the `ci.yml` run finish green (`bun run ci:watch`) before closing the issue.
 - **Wrap-up**: when closing out an implemented ticket, push the branch, watch `ci.yml` finish green (`bun run ci:watch`), post a summary comment citing commit SHAs and verification results (`gh issue comment <n> --body-file -`), and close the issue (`gh issue close <n>`). The watcher reports job state changes and retry notices; use the run link for full logs.
 
+## Changesets
+
+Every changeset ships a version bump, an `apps/web/CHANGELOG.md` entry, a GitHub Release, and a container image once it merges. Write it for self-hosters, and add one only when they would notice the change.
+
+- **Add one** (`bunx --bun changeset`, targeting `openstudy`) for changes to runtime behaviour, UI, API, migrations, or the container and deploy setup.
+- **Target `openstudy` for `packages/*` changes too.** `.changeset/config.json` ignores `@openstudy/*`, but those packages ship inside the web container (for example `packages/card-runtime` and `packages/db`), so a user-visible change there still needs an `openstudy` changeset.
+- **Add none** for `test`, `ci`, `docs`, `chore`, and behaviour-preserving `refactor` PRs, or for changes that touch only `tooling/` or `apps/e2e`.
+- **Check**: run `git fetch origin main`, then `bunx --bun changeset status --since=origin/main`. It lists the packages that will be bumped; it should list none for a PR that needs no changeset.
+
 ## Independent fixtures and platform checks
 
 - **Third-party formats**: In the first end-to-end slice, read a fixture produced by the actual third party and have that third party open one file the app emits. Record its version and use disposable data. Keep the full acceptance matrix as a release gate; an app-only round trip is regression coverage, not compatibility evidence. For Anki packages, run `bun run verify:anki-desktop` ([setup and coverage](../../packages/anki-interop/fixtures/README.md)).

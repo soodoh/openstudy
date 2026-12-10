@@ -24,7 +24,7 @@ Claude Code agents run in GitHub Actions from [`soodoh/agent-workflows`](https:/
 
 ### Workflow
 
-OpenStudy verification (`bun run verify`), CI wait rules, and vendored-skills policy (`.agents/skills/` is managed by `skills-lock.json` — keep repo rules in `docs/agents/` or `CODING_STANDARDS.md`, not `.agents/skills/`). See `docs/agents/workflow.md`.
+OpenStudy verification (`bun run verify`), when a PR needs a changeset, CI wait rules, and vendored-skills policy (`.agents/skills/` is managed by `skills-lock.json` — keep repo rules in `docs/agents/` or `CODING_STANDARDS.md`, not `.agents/skills/`). See `docs/agents/workflow.md`.
 
 ## Web runtime
 
