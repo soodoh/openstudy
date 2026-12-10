@@ -680,6 +680,43 @@ describe("checkWorkspaceBoundaries", () => {
     }
   });
 
+  test("reports a non-literal refuse status and an unauthenticated body in refuse(...) with their own messages", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/server/collection-fns.ts": [
+        `export const getConstantFn = createServerFn({ method: "GET" }).handler(() =>`,
+        `  withAdmittedSession(() => refuse(FORBIDDEN, { status: "forbidden" })),`,
+        `);`,
+        `export const getUnauthenticatedFn = createServerFn({ method: "GET" }).handler(() =>`,
+        `  withAdmittedSession(() => refuse(403, { status: "unauthenticated" })),`,
+        `);`,
+      ].join("\n"),
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations.map((v) => v.reason)).toEqual([
+      expect.stringContaining(
+        '"getConstantFn" writes a "forbidden" body inside a refuse(...) whose status is not a literal 403 or 404',
+      ),
+      expect.stringContaining(
+        '"getUnauthenticatedFn" writes a "unauthenticated" body, which a loader never writes',
+      ),
+    ]);
+    for (const { reason } of violations) {
+      expect(reason).not.toContain("outside the session helpers");
+    }
+  });
+
   test("rejects a *-fns.ts file that calls setResponseStatus directly", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({

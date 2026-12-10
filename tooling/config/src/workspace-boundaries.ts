@@ -273,11 +273,46 @@ function findDirectStatusCalls(source: string): boolean {
 
 type RefusalKind = "unauthenticated" | "forbidden" | "not_found";
 
-interface SilentRefusal {
+/** What each refusal body needs: the `refuse(...)` status it belongs in, and how to fix a stray one. */
+const REFUSAL_RULES: Record<
+  RefusalKind,
+  {
+    /** The literal status of the `refuse(...)` call that may hold the body; `null` when none may. */
+    readonly status: "403" | "404" | null;
+    /** Whether the `notFound` option of `withSessionCollection` may also hold the body. */
+    readonly notFoundOption: boolean;
+    readonly fix: string;
+  }
+> = {
+  unauthenticated: {
+    status: null,
+    notFoundOption: false,
+    fix: "use withAdmittedSession or withSessionCollection, which answer it for a request that is not admitted",
+  },
+  forbidden: { status: "403", notFoundOption: false, fix: "wrap the body in refuse(403, body)" },
+  not_found: {
+    status: "404",
+    notFoundOption: true,
+    fix: "wrap the body in refuse(404, body), or use the notFound option of withSessionCollection",
+  },
+};
+
+type SilentRefusal = {
   readonly name: string;
   readonly kind: RefusalKind;
-  /** Set when the body sits inside a `refuse(...)` call whose status code is not the body's own. */
-  readonly mismatchedStatus?: string;
+} & (
+  | { readonly problem: "never-written" | "unwrapped" | "non-literal-status" }
+  | {
+      /** The body sits inside a `refuse(...)` call whose literal status is not the body's own. */
+      readonly problem: "mismatch";
+      readonly status: string;
+    }
+);
+
+type Range = readonly [number, number];
+
+function within(ranges: readonly Range[], index: number): boolean {
+  return ranges.some(([from, to]) => index >= from && index < to);
 }
 
 /**
@@ -303,11 +338,7 @@ function expressionEnd(text: string, start: number, stopAtComma: boolean): numbe
   return text.length;
 }
 
-function rangesAfter(
-  text: string,
-  opener: RegExp,
-  stopAtComma: boolean,
-): readonly (readonly [number, number])[] {
+function rangesAfter(text: string, opener: RegExp, stopAtComma: boolean): readonly Range[] {
   return [...text.matchAll(opener)].map((match) => {
     const start = match.index + match[0].length;
     return [start, expressionEnd(text, start, stopAtComma)] as const;
@@ -325,8 +356,7 @@ function findSilentRefusalServerFns(source: string): SilentRefusal[] {
   const found = new Map<string, SilentRefusal>();
   for (const { name, text } of listServerFnBlocks(source)) {
     const refuseCalls = rangesAfter(text, /\brefuse\s*\(/g, false).map(([from, to]) => ({
-      from,
-      to,
+      range: [from, to] as const,
       // The literal status code the call passes; `null` for anything else (a constant, a spread).
       status: /^\s*(\d{3})\s*,/.exec(text.slice(from, to))?.[1] ?? null,
     }));
@@ -335,36 +365,56 @@ function findSilentRefusalServerFns(source: string): SilentRefusal[] {
       /(?<!\breadonly\s+)\bstatus:\s*"(unauthenticated|forbidden|not_found)"/g,
     )) {
       const kind = match[1] as RefusalKind;
+      const rule = REFUSAL_RULES[kind];
       const index = match.index;
-      const enclosing = refuseCalls.filter(({ from, to }) => index >= from && index < to);
-      const expectedStatus = kind === "forbidden" ? "403" : kind === "not_found" ? "404" : null;
       // The innermost enclosing call is the last one to open before the body; only it sets the status.
-      const refusedWith = enclosing.at(-1);
-      if (
-        expectedStatus &&
-        (refusedWith?.status === expectedStatus ||
-          (kind === "not_found" &&
-            notFoundOption.some(([from, to]) => index >= from && index < to)))
-      ) {
-        continue;
+      const refusedWith = refuseCalls.filter(({ range }) => within([range], index)).at(-1);
+      let refusal: SilentRefusal | null;
+      if (rule.status === null) {
+        refusal = { name, kind, problem: "never-written" };
+      } else if (rule.notFoundOption && within(notFoundOption, index)) {
+        refusal = null;
+      } else if (!refusedWith) {
+        refusal = { name, kind, problem: "unwrapped" };
+      } else if (refusedWith.status === null) {
+        refusal = { name, kind, problem: "non-literal-status" };
+      } else if (refusedWith.status !== rule.status) {
+        refusal = { name, kind, problem: "mismatch", status: refusedWith.status };
+      } else {
+        refusal = null;
       }
-      const refusal: SilentRefusal =
-        expectedStatus && refusedWith
-          ? { name, kind, mismatchedStatus: refusedWith.status ?? "..." }
-          : { name, kind };
-      found.set(`${name}:${kind}:${refusal.mismatchedStatus ?? ""}`, refusal);
+      if (refusal) {
+        found.set(
+          `${name}:${kind}:${refusal.problem}:${refusal.problem === "mismatch" ? refusal.status : ""}`,
+          refusal,
+        );
+      }
     }
   }
   return [...found.values()];
 }
 
-const SILENT_REFUSAL_FIX: Record<RefusalKind, string> = {
-  unauthenticated:
-    "use withAdmittedSession or withSessionCollection, which answer it for a request that is not admitted",
-  forbidden: "wrap the body in refuse(403, body)",
-  not_found:
-    "wrap the body in refuse(404, body), or use the notFound option of withSessionCollection",
-};
+function silentRefusalProblem(refusal: SilentRefusal): string {
+  const subject = `Server function "${refusal.name}" writes a "${refusal.kind}" body`;
+  switch (refusal.problem) {
+    case "never-written":
+      return `${subject}, which a loader never writes, inside or outside refuse(...)`;
+    case "unwrapped":
+      return `${subject} outside the session helpers, so the refusal reaches the client as a 200`;
+    case "non-literal-status":
+      return `${subject} inside a refuse(...) whose status is not a literal 403 or 404, so the guardrail cannot check that the status and body match`;
+    case "mismatch":
+      return `${subject} inside refuse(${refusal.status}, ...), so the status and body don't match`;
+    default: {
+      const unreachable: never = refusal;
+      return unreachable;
+    }
+  }
+}
+
+function silentRefusalReason(refusal: SilentRefusal): string {
+  return `${silentRefusalProblem(refusal)}: ${REFUSAL_RULES[refusal.kind].fix} (src/server/server-fn-session; docs/web-runtime/startup.md)`;
+}
 
 function extractNamedImports(source: string, moduleSpecifier: string): string[] {
   const escaped = moduleSpecifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -991,13 +1041,11 @@ async function checkWebApp(
   for await (const match of serverFnsGlob.scan({ cwd: pkgDir })) {
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
-    for (const { name, kind, mismatchedStatus } of findSilentRefusalServerFns(source)) {
+    for (const refusal of findSilentRefusalServerFns(source)) {
       violations.push({
         packageName,
         file: relative(repoRoot, fullPath),
-        reason: mismatchedStatus
-          ? `Server function "${name}" writes a "${kind}" body inside refuse(${mismatchedStatus}, ...), so the status and body don't match: ${SILENT_REFUSAL_FIX[kind]} (src/server/server-fn-session; docs/web-runtime/startup.md)`
-          : `Server function "${name}" writes a "${kind}" body outside the session helpers, so the refusal reaches the client as a 200: ${SILENT_REFUSAL_FIX[kind]} (src/server/server-fn-session; docs/web-runtime/startup.md)`,
+        reason: silentRefusalReason(refusal),
       });
     }
     if (findDirectStatusCalls(source)) {
