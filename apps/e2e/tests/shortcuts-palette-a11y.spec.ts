@@ -290,6 +290,11 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await page.keyboard.press("d");
     await expect(page).toHaveURL(`${server.origin}/app`);
 
+    // `a` (list.add_note) is route-scoped: DeckTree registers it only once the Decks route has mounted,
+    // and `g d` updates the URL before that happens. Wait for the route's own content, not just the URL.
+    await expect(page.getByRole("list", { name: "Deck hierarchy" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Study KeyboardStudy/i })).toBeVisible();
+
     // --- 3. Note Editor shortcuts via A (Add Note): Next Cloze, Same Cloze, Toggle Raw HTML, Cmd/Ctrl+Enter Save ---
     await page.keyboard.press("a");
     const addDialog = page.getByRole("dialog", { name: "Add Note" });
