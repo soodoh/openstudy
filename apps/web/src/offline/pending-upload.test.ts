@@ -68,7 +68,6 @@ async function upload(
   };
   const port: UploadPort = {
     transport: {
-      pull: () => Promise.reject(new Error("The upload step never pulls directly.")),
       postChange: (_userId, payload) => {
         sent.push(payload);
         return respond();
@@ -77,7 +76,6 @@ async function upload(
         sent.push(change);
         return respond();
       },
-      postSnapshot: () => Promise.reject(new Error("The upload step never reseeds.")),
     },
     userId: "learner",
     cursor: { collectionId, syncEpoch },
@@ -518,10 +516,8 @@ test.each(["not json", "null"])("an unreadable answer (%p) rejects", async (body
   const effects: Effect[] = [];
   const port: UploadPort = {
     transport: {
-      pull: () => Promise.reject(new Error("unused")),
       postChange: async () => new Response(body, { status: 409 }),
       postMedia: () => Promise.reject(new Error("unused")),
-      postSnapshot: () => Promise.reject(new Error("unused")),
     },
     userId: "learner",
     cursor: { collectionId, syncEpoch },

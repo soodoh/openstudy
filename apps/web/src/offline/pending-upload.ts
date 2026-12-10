@@ -16,9 +16,12 @@ import {
 } from "./sync-ledger";
 import type { SyncTransport } from "./sync-transport";
 
+/** The requests one upload sends; the sync loop's pulls use the rest of `SyncTransport`. */
+export type UploadTransport = Pick<SyncTransport, "postChange" | "postMedia">;
+
 /** The replica effects one upload may cause. Built by the sync loop over the current replica. */
 export interface UploadPort {
-  readonly transport: SyncTransport;
+  readonly transport: UploadTransport;
   /** The User the upload is for; the Instance checks it against the session. */
   readonly userId: string;
   readonly cursor: Pick<CollectionCursor, "collectionId" | "syncEpoch">;

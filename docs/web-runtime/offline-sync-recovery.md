@@ -21,7 +21,7 @@
   - Work the browser had already verified after the backup is lost, not replayed.
   - The browser atomically publishes the snapshot and revalidated ledger, keeps held changes and their dependents visible, and retries an interrupted refresh without losing the prior replica.
   - Changes not submitted for receipt checking (for example, waiting on a dependency or saved in another tab during recovery) stay queued in the same epoch for normal upload validation.
-  - Follow the [request and submitted operation IDs](../../apps/web/src/offline/replica-sync.ts) to the [Instance’s snapshot and receipt checks](../../packages/db/src/collection-reseed.ts), then the browser’s [atomic IndexedDB publish](../../apps/web/src/offline/replica.ts) and [ledger revalidation](../../apps/web/src/offline/sync-ledger.ts).
+  - Follow the [request and submitted operation IDs](../../apps/web/src/offline/sync-loop.ts) to the [Instance’s snapshot and receipt checks](../../packages/db/src/collection-reseed.ts), then the browser’s [atomic publish](../../apps/web/src/offline/replica-lifecycle.ts) and [ledger revalidation](../../apps/web/src/offline/sync-ledger.ts).
 
 - IndexedDB publishes the snapshot only after the static shell is ready.
   - The local replica is bound to the canonical Instance origin and an offline browser grant for the User, not to an expiring online session.
