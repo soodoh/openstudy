@@ -11,7 +11,7 @@
     "db:generate": "bunx --bun drizzle-kit generate",
     "db:migrate": "bun src/migrate-cli.ts",
     "typecheck": "tsc --noEmit",
-    "test": "bun test src"
+    "test": "bun test"
   },
   "dependencies": {
     "@openstudy/anki-interop": "workspace:*",

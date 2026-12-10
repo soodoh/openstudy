@@ -15,7 +15,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "bun test src"
+    "test": "bun test"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
