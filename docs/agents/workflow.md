@@ -23,12 +23,12 @@ OpenStudy-specific implementation, verification, and review rules that complemen
 
 ## Changesets
 
-Every changeset ships a version bump, an `apps/web/CHANGELOG.md` entry, a GitHub Release, and a container image once it merges. Write it for self-hosters, and add one only when they would notice the change.
+Each merged changeset triggers a release (version bump, `apps/web/CHANGELOG.md` entry, GitHub Release, and versioned container image). Write it for self-hosters, and add one only when they would notice the change.
 
-- **Add one** (`bunx --bun changeset`, targeting `openstudy`) for changes to runtime behaviour, UI, API, migrations, or the container and deploy setup.
+- **Add one** (`bunx --bun changeset`, targeting `openstudy`) for changes to runtime behavior, UI, API, migrations, or the container and deploy setup.
 - **Target `openstudy` for `packages/*` changes too.** `.changeset/config.json` ignores `@openstudy/*`, but those packages ship inside the web container (for example `packages/card-runtime` and `packages/db`), so a user-visible change there still needs an `openstudy` changeset.
-- **Add none** for `test`, `ci`, `docs`, `chore`, and behaviour-preserving `refactor` PRs, or for changes that touch only `tooling/` or `apps/e2e`.
-- **Check**: run `git fetch origin main`, then `bunx --bun changeset status --since=origin/main`. It lists the packages that will be bumped; it should list none for a PR that needs no changeset. It can't tell that a `packages/*` change is missing its changeset, because those packages are ignored, so decide that from the rules above.
+- **Add none** for `test`, `ci`, `docs`, `chore`, and behavior-preserving `refactor` PRs, or for changes that touch only `tooling/`, `apps/e2e`, or `apps/landing`.
+- **Check**: run `git fetch origin main`, then `bunx --bun changeset status --since=origin/main`. Treat it as advisory. It exits 1 ("changed but no changesets were found") whenever the PR touches `apps/web` without a changeset, including `test`, `chore`, and behavior-preserving `refactor` PRs that need none. In that case don't add a changeset to clear it; the rules above decide. It also can't see a missing changeset for `packages/*` changes (ignored, per the rule above). If the shallow checkout has no merge base after the fetch, run `git fetch --deepen=200 origin main`.
 
 ## Independent fixtures and platform checks
 
