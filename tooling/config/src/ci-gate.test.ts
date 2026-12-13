@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { parseCiGateArray } from "./test-input-scope";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const SCRIPT = join(REPO_ROOT, "tooling/config/scripts/ci-gate.sh");
@@ -28,17 +29,15 @@ describe("ci-gate.sh path list", () => {
     const pushPaths = workflow.on.push.paths.map((path) => path.replace(/\/\*\*$/, "/"));
 
     const script = await Bun.file(SCRIPT).text();
-    const appPaths = /APP_PATHS=\(([^)]*)\)/.exec(script)?.[1]?.trim().split(/\s+/) ?? [];
+    const appPaths = parseCiGateArray(script, "APP_PATHS");
 
     expect(appPaths.toSorted()).toEqual(pushPaths.toSorted());
   });
 
   test("names only existing container paths, each of which also needs the app jobs", async () => {
     const script = await Bun.file(SCRIPT).text();
-    const listed = (name: string) =>
-      new RegExp(`${name}=\\(([^)]*)\\)`).exec(script)?.[1]?.trim().split(/\s+/) ?? [];
-    const appPaths = listed("APP_PATHS");
-    const containerPaths = listed("CONTAINER_PATHS");
+    const appPaths = parseCiGateArray(script, "APP_PATHS");
+    const containerPaths = parseCiGateArray(script, "CONTAINER_PATHS");
 
     expect(containerPaths.length).toBeGreaterThan(0);
     for (const path of containerPaths) {

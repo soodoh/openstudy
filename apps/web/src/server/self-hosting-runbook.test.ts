@@ -2,13 +2,25 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runAdminCli } from "./admin-cli";
+import {
+  RUNBOOK_TEST_FILES,
+  RUNBOOK_TEST_REPO_FILES,
+  type RunbookTestRepoFile,
+} from "./self-hosting-runbook-files";
 
 // The operator runbook must name only commands and flags the shipped admin CLI accepts.
 const REPO_ROOT = resolve(import.meta.dir, "../../../..");
-const RUNBOOK_PATH = resolve(REPO_ROOT, "docs/self-hosting.md");
+const ALLOWED_REPO_FILES: ReadonlySet<string> = new Set(RUNBOOK_TEST_REPO_FILES);
+
+function readRepoFile(path: RunbookTestRepoFile): string {
+  if (!ALLOWED_REPO_FILES.has(path)) {
+    throw new Error(`Add "${path}" to RUNBOOK_TEST_FILES in self-hosting-runbook-files.ts`);
+  }
+  return readFileSync(resolve(REPO_ROOT, path), "utf8");
+}
 
 function readRunbook(): string {
-  return readFileSync(RUNBOOK_PATH, "utf8");
+  return readRepoFile(RUNBOOK_TEST_FILES.runbook);
 }
 
 async function readUsage(): Promise<string> {
@@ -43,15 +55,7 @@ describe("operator self-hosting runbook", () => {
   });
 
   test("names only OpenStudy settings that the config, Compose files, or Caddyfile read", () => {
-    const sources = [
-      "apps/web/src/server/config.ts",
-      "deploy/compose.yaml",
-      "deploy/compose.caddy.yaml",
-      "deploy/Caddyfile",
-      "Dockerfile",
-    ]
-      .map((path) => readFileSync(resolve(REPO_ROOT, path), "utf8"))
-      .join("\n");
+    const sources = RUNBOOK_TEST_FILES.settingSources.map(readRepoFile).join("\n");
     const named = new Set(
       [...readRunbook().matchAll(/\bOPENSTUDY_[A-Z_]*[A-Z]\b/g)].map((m) => m[0]),
     );
@@ -72,11 +76,7 @@ describe("operator self-hosting runbook", () => {
 // The root README quickstart and the landing page point operators at the runbook; their
 // commands must not drift from it.
 describe("public entry points to the runbook", () => {
-  const RUNBOOK_URL = "https://github.com/soodoh/openstudy/blob/main/docs/self-hosting.md";
-
-  function readRepoFile(path: string): string {
-    return readFileSync(resolve(REPO_ROOT, path), "utf8");
-  }
+  const RUNBOOK_URL = `https://github.com/soodoh/openstudy/blob/main/${RUNBOOK_TEST_FILES.runbook}`;
 
   test("README quickstart commands appear verbatim in the runbook", () => {
     // Compare trimmed lines: the README nests its code blocks in a numbered list.
@@ -85,7 +85,9 @@ describe("public entry points to the runbook", () => {
         .split("\n")
         .map((line) => line.trim()),
     );
-    const quickstartLines = [...readRepoFile("README.md").matchAll(/```sh\n([\s\S]*?)```/g)]
+    const quickstartLines = [
+      ...readRepoFile(RUNBOOK_TEST_FILES.readme).matchAll(/```sh\n([\s\S]*?)```/g),
+    ]
       .flatMap((match) => (match[1] as string).split("\n"))
       .map((line) => line.trim())
       .filter((line) => line !== "");
@@ -94,15 +96,21 @@ describe("public entry points to the runbook", () => {
   });
 
   test("README links the runbook, the license, and the changelog by repository path", () => {
-    const readme = readRepoFile("README.md");
-    for (const path of ["docs/self-hosting.md", "LICENSE", "apps/web/CHANGELOG.md"]) {
+    const readme = readRepoFile(RUNBOOK_TEST_FILES.readme);
+    for (const path of [
+      RUNBOOK_TEST_FILES.runbook,
+      RUNBOOK_TEST_FILES.license,
+      "apps/web/CHANGELOG.md",
+    ]) {
       expect(readme).toContain(`](${path})`);
     }
-    expect(readRepoFile("LICENSE")).toStartWith("GNU AFFERO GENERAL PUBLIC LICENSE");
+    expect(readRepoFile(RUNBOOK_TEST_FILES.license)).toStartWith(
+      "GNU AFFERO GENERAL PUBLIC LICENSE",
+    );
   });
 
   test("the landing documentation link targets the runbook on GitHub", () => {
-    expect(readRepoFile("apps/landing/src/app.tsx")).toContain(`href="${RUNBOOK_URL}"`);
+    expect(readRepoFile(RUNBOOK_TEST_FILES.landingApp)).toContain(`href="${RUNBOOK_URL}"`);
     expect(existsSync(resolve(REPO_ROOT, RUNBOOK_URL.split("/blob/main/")[1] as string))).toBe(
       true,
     );
