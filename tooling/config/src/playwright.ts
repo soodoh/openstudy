@@ -185,6 +185,9 @@ export function createStoryGalleryVisualPlaywrightConfig(
       expect: {
         toHaveScreenshot: VISUAL_EXPECT_SCREENSHOT_DEFAULTS,
       },
+      use: {
+        trace: "retain-on-failure",
+      },
       projects: [
         {
           name: "visual",
@@ -254,6 +257,7 @@ export function createE2EVisualPlaywrightConfig(
       },
       use: {
         baseURL,
+        trace: "retain-on-failure",
       },
       projects: [
         {

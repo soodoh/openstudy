@@ -3,10 +3,72 @@ import type { FrameLocator, Locator, Page } from "@playwright/test";
 import {
   DEFAULT_VISUAL_CLOCK_ISO,
   pinVisualClock,
+  textContainsMathJaxDelimiters,
   waitForCardSandboxReady,
   waitForStableValue,
   waitForVisualReady,
 } from "./visual-helpers";
+
+interface FakeCardState {
+  side: string;
+  contentHeight: number;
+  boxHeight: number;
+  hasContent: boolean;
+  qaHeight: number;
+  hasUntypesetMath: boolean;
+  mathState: string | null;
+  mathScriptCount: number;
+}
+
+function makeFakeCardIframe(readState: () => FakeCardState): Locator {
+  const qaLocator = {
+    waitFor: async () => {},
+    evaluate: async () => {
+      const state = readState();
+      return {
+        hasContent: state.hasContent,
+        qaHeight: state.qaHeight,
+        hasUntypesetMath: state.hasUntypesetMath,
+      };
+    },
+  };
+  const htmlLocator = {
+    getAttribute: async (attr: string) =>
+      attr === "data-openstudy-mathjax" ? readState().mathState : null,
+    evaluate: async () => {},
+  };
+  const mathScriptLocator = {
+    count: async () => readState().mathScriptCount,
+  };
+  const frame = {
+    locator: (selector: string) => {
+      if (selector === "#qa") return qaLocator;
+      if (selector === "html") return htmlLocator;
+      if (selector === "script[data-openstudy-mathjax]") return mathScriptLocator;
+      throw new Error(`Unexpected frame selector: ${selector}`);
+    },
+  } as unknown as FrameLocator;
+
+  return {
+    waitFor: async () => {},
+    getAttribute: async (attr: string) => {
+      const state = readState();
+      if (attr === "sandbox") return "allow-scripts";
+      if (attr === "data-side") return state.side;
+      if (attr === "data-content-height") return String(state.contentHeight);
+      return null;
+    },
+    boundingBox: async () => {
+      const state = readState();
+      return { x: 0, y: 0, width: 600, height: state.boxHeight };
+    },
+    contentFrame: () => frame,
+    page: () =>
+      ({
+        evaluate: async () => {},
+      }) as unknown as Page,
+  } as unknown as Locator;
+}
 
 describe("visual determinism helpers", () => {
   test("pinVisualClock pins page.clock to the default or custom UTC timestamp", async () => {
@@ -23,6 +85,16 @@ describe("visual determinism helpers", () => {
     await pinVisualClock(fakePage, "2026-06-01T00:00:00.000Z");
 
     expect(fixedTimes).toEqual([DEFAULT_VISUAL_CLOCK_ISO, "2026-06-01T00:00:00.000Z"]);
+  });
+
+  test("textContainsMathJaxDelimiters matches Anki MathJax syntax and ignores currency or escaped delimiters", () => {
+    expect(textContainsMathJaxDelimiters("Energy is \\(E = mc^2\\).")).toBe(true);
+    expect(textContainsMathJaxDelimiters("Display \\[\\int_0^1 x\\,dx\\]")).toBe(true);
+    expect(textContainsMathJaxDelimiters("\\begin{align}a &= b\\end{align}")).toBe(true);
+    expect(textContainsMathJaxDelimiters("Costs $5 and $$10 total.")).toBe(false);
+    expect(textContainsMathJaxDelimiters("Escaped \\\\(not math\\\\) and empty \\(\\)")).toBe(
+      false,
+    );
   });
 
   test("waitForStableValue resolves once consecutive measurements stop changing for stableMs", async () => {
@@ -76,67 +148,121 @@ describe("visual determinism helpers", () => {
     ).rejects.toThrow("Timed out waiting for value to stabilize");
   });
 
-  test("waitForCardSandboxReady waits for MathJax ready and fails fast on MathJax error", async () => {
-    let mathJaxState: string | null = "loading";
-    let pollCount = 0;
-
-    const makeFakeIframe = (getMathState: () => string | null) => {
-      const qaLocator = {
-        waitFor: async () => {},
-        evaluate: async () => 220,
-      };
-      const htmlLocator = {
-        getAttribute: async (attr: string) =>
-          attr === "data-openstudy-mathjax" ? getMathState() : null,
-        evaluate: async () => {},
-      };
-      const mathScriptLocator = {
-        count: async () => 1,
-      };
-      const frame = {
-        locator: (selector: string) => {
-          if (selector === "#qa") return qaLocator;
-          if (selector === "html") return htmlLocator;
-          if (selector === "script[data-openstudy-mathjax]") return mathScriptLocator;
-          throw new Error(`Unexpected frame selector: ${selector}`);
-        },
-      } as unknown as FrameLocator;
-
+  test("waitForCardSandboxReady waits for non-empty #qa content even when minHeight initializes data-content-height", async () => {
+    let polls = 0;
+    const iframe = makeFakeCardIframe(() => {
+      polls += 1;
+      // First 2 reads mimic initial srcdoc mount before renderFront arrives.
+      const rendered = polls >= 3;
       return {
-        waitFor: async () => {},
-        getAttribute: async (attr: string) => {
-          if (attr === "sandbox") return "allow-scripts";
-          if (attr === "data-side") return "front";
-          if (attr === "data-content-height") return "220";
-          return null;
-        },
-        boundingBox: async () => ({ x: 0, y: 0, width: 600, height: 220 }),
-        contentFrame: () => frame,
-        page: () =>
-          ({
-            evaluate: async () => {},
-          }) as unknown as Page,
-      } as unknown as Locator;
-    };
-
-    const readyIframe = makeFakeIframe(() => {
-      pollCount += 1;
-      if (pollCount >= 2) {
-        mathJaxState = "ready";
-      }
-      return mathJaxState;
+        side: "front",
+        contentHeight: rendered ? 180 : 140,
+        boxHeight: rendered ? 180 : 140,
+        hasContent: rendered,
+        qaHeight: rendered ? 180 : 0,
+        hasUntypesetMath: false,
+        mathState: null,
+        mathScriptCount: 0,
+      };
     });
 
-    await waitForCardSandboxReady(readyIframe, {
+    await waitForCardSandboxReady(iframe, {
       expectSide: "front",
-      expectMathJax: true,
       stableMs: 10,
       pollIntervalMs: 5,
       timeoutMs: 1_000,
     });
-    expect(pollCount).toBeGreaterThanOrEqual(2);
+    expect(polls).toBeGreaterThanOrEqual(3);
+  });
 
-    const errorIframe = makeFakeIframe(() => "error");
+  test("waitForCardSandboxReady auto mode waits through async MathJax fetch and Front->Back re-typeset, and fails fast on error", async () => {
+    // 1. Initial math card: before /mathjax/tex-svg-full.js finishes fetching, mathState is null and script count is 0.
+    let initialStep = 0;
+    const asyncFetchIframe = makeFakeCardIframe(() => {
+      initialStep += 1;
+      if (initialStep <= 2) {
+        return {
+          side: "front",
+          contentHeight: 160,
+          boxHeight: 160,
+          hasContent: true,
+          qaHeight: 120,
+          hasUntypesetMath: true,
+          mathState: null,
+          mathScriptCount: 0,
+        };
+      }
+      if (initialStep === 3) {
+        return {
+          side: "front",
+          contentHeight: 160,
+          boxHeight: 160,
+          hasContent: true,
+          qaHeight: 120,
+          hasUntypesetMath: true,
+          mathState: "loading",
+          mathScriptCount: 1,
+        };
+      }
+      return {
+        side: "front",
+        contentHeight: 220,
+        boxHeight: 220,
+        hasContent: true,
+        qaHeight: 220,
+        hasUntypesetMath: false,
+        mathState: "ready",
+        mathScriptCount: 1,
+      };
+    });
+
+    await waitForCardSandboxReady(asyncFetchIframe, {
+      expectSide: "front",
+      expectMathJax: "auto",
+      stableMs: 10,
+      pollIntervalMs: 5,
+      timeoutMs: 1_000,
+    });
+    expect(initialStep).toBeGreaterThanOrEqual(4);
+
+    // 2. Front->Back transition: data-openstudy-mathjax stays "ready" from Front while Back is still typesetting.
+    let backStep = 0;
+    const backTypesetIframe = makeFakeCardIframe(() => {
+      backStep += 1;
+      const typesetDone = backStep >= 3;
+      return {
+        side: "back",
+        contentHeight: typesetDone ? 260 : 210,
+        boxHeight: typesetDone ? 260 : 210,
+        hasContent: true,
+        qaHeight: typesetDone ? 260 : 210,
+        hasUntypesetMath: !typesetDone,
+        mathState: "ready",
+        mathScriptCount: 1,
+      };
+    });
+
+    await waitForCardSandboxReady(backTypesetIframe, {
+      expectSide: "back",
+      expectMathJax: "auto",
+      stableMs: 10,
+      pollIntervalMs: 5,
+      timeoutMs: 1_000,
+    });
+    expect(backStep).toBeGreaterThanOrEqual(3);
+
+    // 3. MathJax error fails fast.
+    const errorIframe = makeFakeCardIframe(() => ({
+      side: "front",
+      contentHeight: 180,
+      boxHeight: 180,
+      hasContent: true,
+      qaHeight: 180,
+      hasUntypesetMath: true,
+      mathState: "error",
+      mathScriptCount: 1,
+    }));
+
     await expect(
       waitForCardSandboxReady(errorIframe, {
         expectMathJax: "auto",

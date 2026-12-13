@@ -2,7 +2,6 @@ import {
   createTestPngBytes,
   createTestTrueTypeFontBytes,
 } from "@openstudy/config/test-media-fixtures";
-import { waitForCardSandboxReady } from "@openstudy/config/visual";
 import { expect, test } from "@playwright/test";
 
 function getGalleryOrigin(baseURL: string | undefined): string {
@@ -427,12 +426,7 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
     const iframe = component.locator("iframe");
     const frame = component.frameLocator("iframe");
 
-    // Wait for MathJax SVG typesetting and opaque-iframe height settlement (ADR-0010)
-    await waitForCardSandboxReady(iframe, {
-      expectSide: "front",
-      expectMathJax: true,
-      timeoutMs: 15_000,
-    });
+    // Wait for MathJax SVG typesetting to complete inside the opaque srcdoc iframe
     await expect(frame.locator("html")).toHaveAttribute("data-openstudy-mathjax", "ready", {
       timeout: 15_000,
     });

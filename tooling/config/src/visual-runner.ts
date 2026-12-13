@@ -41,8 +41,13 @@ const PLAYWRIGHT_OPTIONS_WITH_VALUE = new Set([
   "--timeout",
   "--trace",
   "--update-source-method",
-  "-x",
 ]);
+
+export type VisualUpdateMode = "all" | "changed" | "missing" | "default";
+
+function isActiveUpdateMode(value: string): value is VisualUpdateMode {
+  return value === "all" || value === "changed" || value === "missing" || value === "default";
+}
 
 export interface AvailableVisualSpecs {
   readonly ui: readonly string[];
@@ -57,6 +62,7 @@ export interface ParsedVisualRunnerArgs {
   readonly help: boolean;
   readonly suites: readonly VisualSuiteName[];
   readonly update: boolean;
+  readonly updateMode?: VisualUpdateMode;
   readonly playwrightArgs: readonly string[];
   readonly inContainer: boolean;
   readonly needsWebBuild: boolean;
@@ -148,6 +154,7 @@ export function parseVisualRunnerArgs(
 ): ParsedVisualRunnerArgs {
   let explicitSuite: readonly VisualSuiteName[] | undefined;
   let update = false;
+  let updateMode: VisualUpdateMode | undefined;
   let help = false;
   let passthrough = false;
   const rawPlaywrightArgs: string[] = [];
@@ -155,6 +162,46 @@ export function parseVisualRunnerArgs(
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === undefined) continue;
+
+    // Parse and strip Playwright/runner snapshot-update flags everywhere, including after `--`,
+    // so GITHUB_ACTIONS=true cannot be bypassed and local/T3 runs always stage updated PNGs.
+    if (arg === "--update") {
+      update = true;
+      updateMode = "all";
+      continue;
+    }
+    if (arg === "-u" || arg === "--update-snapshots") {
+      const next = argv[i + 1];
+      if (next === "none") {
+        update = false;
+        updateMode = undefined;
+        i += 1;
+      } else if (next !== undefined && isActiveUpdateMode(next)) {
+        update = true;
+        updateMode = next;
+        i += 1;
+      } else {
+        update = true;
+        updateMode = "all";
+      }
+      continue;
+    }
+    if (arg.startsWith("--update-snapshots=") || arg.startsWith("-u=")) {
+      const mode = arg.slice(arg.indexOf("=") + 1);
+      if (mode === "none") {
+        update = false;
+        updateMode = undefined;
+      } else if (isActiveUpdateMode(mode)) {
+        update = true;
+        updateMode = mode;
+      } else {
+        throw new Error(
+          `Invalid snapshot update mode "${mode}". Expected "all", "changed", "missing", "none", or "default".`,
+        );
+      }
+      continue;
+    }
+
     if (passthrough) {
       rawPlaywrightArgs.push(arg);
       continue;
@@ -165,15 +212,6 @@ export function parseVisualRunnerArgs(
     }
     if (arg === "-h" || arg === "--help") {
       help = true;
-      continue;
-    }
-    if (
-      arg === "--update" ||
-      arg === "-u" ||
-      arg === "--update-snapshots" ||
-      (arg.startsWith("--update-snapshots=") && arg !== "--update-snapshots=none")
-    ) {
-      update = true;
       continue;
     }
     if (arg.startsWith("--suite=")) {
@@ -252,6 +290,7 @@ export function parseVisualRunnerArgs(
     help,
     suites,
     update,
+    ...(updateMode !== undefined ? { updateMode } : {}),
     playwrightArgs,
     inContainer: env[VISUAL_IN_CONTAINER_ENV] === "1",
     needsWebBuild: suites.includes("e2e"),
@@ -440,11 +479,14 @@ async function suiteHasMatchingTests(
       stderr: "pipe",
     },
   );
-  const exitCode = await proc.exited;
+  const [exitCode, stdout] = await Promise.all([
+    proc.exited,
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
   if (exitCode !== 0) {
     return false;
   }
-  const stdout = await new Response(proc.stdout).text();
   return !/Total:\s+0\s+tests?\b/.test(stdout);
 }
 
@@ -491,13 +533,14 @@ export async function executeVisualSuitesInContainer(
   let exitCode = 0;
   for (const suite of suitesToRun) {
     const suiteDir = VISUAL_SUITES[suite].dir;
+    const updateFlag = parsed.update ? `--update-snapshots=${parsed.updateMode ?? "all"}` : null;
     const cmd = [
       "bun",
       "run",
       "--cwd",
       suiteDir,
       "test:visual",
-      ...(parsed.update ? ["--update-snapshots=all"] : []),
+      ...(updateFlag ? [updateFlag] : []),
       ...parsed.playwrightArgs,
     ];
     const suiteExit = await runCommand(cmd, options.repoRoot);
@@ -533,23 +576,39 @@ const TAR_EXCLUDES = [
   "playwright-report",
   "blob-report",
   "coverage",
+  ".DS_Store",
+  "*.tsbuildinfo",
+  ".env",
+  "deploy/secrets",
 ] as const;
+
+export async function buildTarArchiveArgs(repoRoot: string): Promise<string[]> {
+  const excludes: string[] = [...TAR_EXCLUDES];
+  const envGlob = new Bun.Glob("**/.env.*");
+
+  for await (const match of envGlob.scan({ cwd: repoRoot, dot: true })) {
+    const normalized = toPosixPath(match);
+    const segments = normalized.split("/");
+    if (segments.includes(".git") || segments.includes("node_modules")) {
+      continue;
+    }
+    const baseName = segments[segments.length - 1];
+    if (baseName === ".env.example") {
+      continue;
+    }
+    excludes.push(`./${normalized}`);
+  }
+
+  return ["-cf", "-", ...excludes.map((pattern) => `--exclude=${pattern}`), "-C", repoRoot, "."];
+}
 
 async function copyWorkspaceIntoContainer(
   repoRoot: string,
   containerId: string,
   env: Readonly<Record<string, string | undefined>>,
 ): Promise<void> {
-  const tarArgs = [
-    "tar",
-    "-cf",
-    "-",
-    ...TAR_EXCLUDES.map((pattern) => `--exclude=${pattern}`),
-    "-C",
-    repoRoot,
-    ".",
-  ];
-  const tarProc = Bun.spawn(tarArgs, {
+  const tarArgs = await buildTarArchiveArgs(repoRoot);
+  const tarProc = Bun.spawn(["tar", ...tarArgs], {
     cwd: repoRoot,
     env: { ...env, COPYFILE_DISABLE: "1" },
     stdout: "pipe",
@@ -652,7 +711,7 @@ function buildContainerForwardArgs(parsed: ParsedVisualRunnerArgs): string[] {
   const suiteArg = parsed.suites.length === 1 && singleSuite !== undefined ? singleSuite : "all";
   return [
     suiteArg,
-    ...(parsed.update ? ["--update"] : []),
+    ...(parsed.update ? [`--update-snapshots=${parsed.updateMode ?? "all"}`] : []),
     ...(parsed.playwrightArgs.length > 0 ? ["--", ...parsed.playwrightArgs] : []),
   ];
 }

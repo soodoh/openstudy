@@ -6,6 +6,7 @@ import { VISUAL_PLAYWRIGHT_IMAGE, visualImageReference } from "./visual-image";
 import {
   applyStagedSnapshots,
   buildDockerCreateArgs,
+  buildTarArchiveArgs,
   executeVisualSuitesInContainer,
   parseVisualRunnerArgs,
   snapshotManifest,
@@ -85,6 +86,44 @@ describe("visual regression runner CLI and gating", () => {
     expect(() =>
       parseVisualRunnerArgs(["--update-snapshots=all"], { GITHUB_ACTIONS: "true" }),
     ).toThrow("GITHUB_ACTIONS=true");
+    expect(() => parseVisualRunnerArgs(["ui", "--", "-u"], { GITHUB_ACTIONS: "true" })).toThrow(
+      "GITHUB_ACTIONS=true",
+    );
+    expect(() =>
+      parseVisualRunnerArgs(["--", "--update-snapshots=all"], { GITHUB_ACTIONS: "true" }),
+    ).toThrow("GITHUB_ACTIONS=true");
+    expect(() =>
+      parseVisualRunnerArgs(["--", "--update-snapshots", "changed"], { GITHUB_ACTIONS: "true" }),
+    ).toThrow("GITHUB_ACTIONS=true");
+
+    const passthroughUpdate = parseVisualRunnerArgs(["ui", "--", "-u", "smoke.visual.spec.ts"], {});
+    expect(passthroughUpdate.update).toBe(true);
+    expect(passthroughUpdate.updateMode).toBe("all");
+    expect(passthroughUpdate.playwrightArgs).toEqual(["smoke.visual.spec.ts"]);
+
+    const spaceSeparatedAll = parseVisualRunnerArgs(
+      ["ui", "--update-snapshots", "changed", "smoke.visual.spec.ts"],
+      {},
+    );
+    expect(spaceSeparatedAll.update).toBe(true);
+    expect(spaceSeparatedAll.updateMode).toBe("changed");
+    expect(spaceSeparatedAll.playwrightArgs).toEqual(["smoke.visual.spec.ts"]);
+
+    const spaceSeparatedNone = parseVisualRunnerArgs(
+      ["ui", "--update-snapshots", "none", "smoke.visual.spec.ts"],
+      { GITHUB_ACTIONS: "true" },
+    );
+    expect(spaceSeparatedNone.update).toBe(false);
+    expect(spaceSeparatedNone.updateMode).toBeUndefined();
+    expect(spaceSeparatedNone.playwrightArgs).toEqual(["smoke.visual.spec.ts"]);
+
+    const flagXWithPath = parseVisualRunnerArgs(
+      ["-x", "packages/ui/tests/smoke.visual.spec.ts"],
+      {},
+    );
+    expect(flagXWithPath.suites).toEqual(["ui"]);
+    expect(flagXWithPath.needsWebBuild).toBe(false);
+    expect(flagXWithPath.playwrightArgs).toEqual(["-x", "tests/smoke.visual.spec.ts"]);
 
     const t3CiUpdate = parseVisualRunnerArgs(["--update", "ui"], { CI: "true" });
     expect(t3CiUpdate.update).toBe(true);
@@ -229,5 +268,53 @@ describe("visual regression runner CLI and gating", () => {
         "smoke.visual.spec.ts",
       ],
     ]);
+  });
+
+  test("tar archive excludes gitignored secret/env files while keeping .env.example", async () => {
+    const repoDir = mkdtempSync(join(tmpdir(), "openstudy-visual-tar-"));
+    try {
+      mkdirSync(join(repoDir, "deploy/secrets"), { recursive: true });
+      mkdirSync(join(repoDir, "apps/web"), { recursive: true });
+      writeFileSync(join(repoDir, "package.json"), "{}");
+      writeFileSync(join(repoDir, ".env"), "SECRET=1");
+      writeFileSync(join(repoDir, ".env.local"), "SECRET=2");
+      writeFileSync(join(repoDir, ".env.example"), "EXAMPLE=1");
+      writeFileSync(join(repoDir, "apps/web/.env.production"), "SECRET=3");
+      writeFileSync(join(repoDir, "deploy/secrets/app_signing_key"), "supersecret");
+
+      const tarArgs = await buildTarArchiveArgs(repoDir);
+      const tarCreate = Bun.spawn(["tar", ...tarArgs], {
+        cwd: repoDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const tarList = Bun.spawn(["tar", "-tf", "-"], {
+        stdin: tarCreate.stdout,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [createExit, listExit, listStdout] = await Promise.all([
+        tarCreate.exited,
+        tarList.exited,
+        new Response(tarList.stdout).text(),
+        new Response(tarCreate.stderr).text(),
+        new Response(tarList.stderr).text(),
+      ]);
+      expect(createExit).toBe(0);
+      expect(listExit).toBe(0);
+
+      const entries = listStdout
+        .split("\n")
+        .map((line) => line.trim().replace(/^\.\//, ""))
+        .filter(Boolean);
+      expect(entries).toContain("package.json");
+      expect(entries).toContain(".env.example");
+      expect(entries).not.toContain(".env");
+      expect(entries).not.toContain(".env.local");
+      expect(entries).not.toContain("apps/web/.env.production");
+      expect(entries.some((entry) => entry.startsWith("deploy/secrets"))).toBe(false);
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true });
+    }
   });
 });

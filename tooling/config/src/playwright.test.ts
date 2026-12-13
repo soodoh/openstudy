@@ -147,6 +147,7 @@ describe("shared Playwright config helpers", () => {
     expect(uiVisual.expect?.toHaveScreenshot?.threshold).toBeGreaterThan(0);
     expect(uiVisual.expect?.toHaveScreenshot?.threshold).toBeLessThanOrEqual(0.2);
     expect(uiVisual.retries).toBe(0);
+    expect(uiVisual.use?.trace).toBe("retain-on-failure");
 
     const e2eVisual = createE2EVisualPlaywrightConfig({
       port: 14100,
@@ -178,5 +179,6 @@ describe("shared Playwright config helpers", () => {
       env: { HOST: "127.0.0.1", PORT: "14100" },
     });
     expect(e2eVisual.retries).toBe(0);
+    expect(e2eVisual.use?.trace).toBe("retain-on-failure");
   });
 });
