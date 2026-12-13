@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { VISUAL_PLAYWRIGHT_IMAGE, visualImageReference } from "./visual-image";
@@ -43,10 +43,24 @@ const PLAYWRIGHT_OPTIONS_WITH_VALUE = new Set([
   "--update-source-method",
 ]);
 
-export type VisualUpdateMode = "all" | "changed" | "missing" | "default";
+export type VisualUpdateMode = "all" | "changed" | "missing";
 
 function isActiveUpdateMode(value: string): value is VisualUpdateMode {
-  return value === "all" || value === "changed" || value === "missing" || value === "default";
+  return value === "all" || value === "changed" || value === "missing";
+}
+
+function assertSupportedUpdateMode(mode: string): VisualUpdateMode {
+  if (mode === "default") {
+    throw new Error(
+      'Snapshot update mode "default" is not supported by the visual runner (Playwright exits non-zero when creating missing snapshots). Use "missing", "changed", "all", or "none".',
+    );
+  }
+  if (isActiveUpdateMode(mode)) {
+    return mode;
+  }
+  throw new Error(
+    `Invalid snapshot update mode "${mode}". Expected "all", "changed", "missing", or "none".`,
+  );
 }
 
 export interface AvailableVisualSpecs {
@@ -150,6 +164,49 @@ function stripWorkspacePrefix(arg: string, suite: VisualSuiteName): string {
   return normalized.startsWith(prefix) ? normalized.slice(prefix.length) : arg;
 }
 
+function ownerSuiteForPositionalArg(arg: string): VisualSuiteName | null {
+  const normalized = arg.replaceAll("\\", "/").replace(/^\.\//, "");
+  if (normalized.startsWith(`${VISUAL_SUITES.ui.dir}/`)) return "ui";
+  if (normalized.startsWith(`${VISUAL_SUITES.e2e.dir}/`)) return "e2e";
+  return null;
+}
+
+/**
+ * Routes and strips workspace-prefixed positional filters for a specific suite.
+ * Returns `null` when positional filters were given and all of them target other suites.
+ */
+export function resolvePlaywrightArgsForSuite(
+  args: readonly string[],
+  suite: VisualSuiteName,
+): readonly string[] | null {
+  const positionalIndices = collectPositionalFilterIndices(args);
+  if (positionalIndices.length === 0) {
+    return args;
+  }
+  const positionalSet = new Set(positionalIndices);
+  let keptPositional = 0;
+  const resolved: string[] = [];
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (!positionalSet.has(i)) {
+      resolved.push(arg);
+      continue;
+    }
+    const owner = ownerSuiteForPositionalArg(arg);
+    if (owner === null) {
+      resolved.push(arg);
+      keptPositional += 1;
+    } else if (owner === suite) {
+      resolved.push(stripWorkspacePrefix(arg, suite));
+      keptPositional += 1;
+    }
+  }
+
+  return keptPositional > 0 ? resolved : null;
+}
+
 export function parseVisualRunnerArgs(
   argv: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
@@ -160,11 +217,18 @@ export function parseVisualRunnerArgs(
   let updateMode: VisualUpdateMode | undefined;
   let help = false;
   let passthrough = false;
+  let expectOptionValue = false;
   const rawPlaywrightArgs: string[] = [];
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === undefined) continue;
+
+    if (expectOptionValue) {
+      rawPlaywrightArgs.push(arg);
+      expectOptionValue = false;
+      continue;
+    }
 
     // Parse and strip Playwright/runner snapshot-update flags everywhere, including after `--`,
     // so GITHUB_ACTIONS=true cannot be bypassed and local/T3 runs always stage updated PNGs.
@@ -179,6 +243,8 @@ export function parseVisualRunnerArgs(
         update = false;
         updateMode = undefined;
         i += 1;
+      } else if (next === "default") {
+        assertSupportedUpdateMode(next);
       } else if (next !== undefined && isActiveUpdateMode(next)) {
         update = true;
         updateMode = next;
@@ -194,14 +260,16 @@ export function parseVisualRunnerArgs(
       if (mode === "none") {
         update = false;
         updateMode = undefined;
-      } else if (isActiveUpdateMode(mode)) {
-        update = true;
-        updateMode = mode;
       } else {
-        throw new Error(
-          `Invalid snapshot update mode "${mode}". Expected "all", "changed", "missing", "none", or "default".`,
-        );
+        update = true;
+        updateMode = assertSupportedUpdateMode(mode);
       }
+      continue;
+    }
+
+    if (!arg.includes("=") && PLAYWRIGHT_OPTIONS_WITH_VALUE.has(arg)) {
+      rawPlaywrightArgs.push(arg);
+      expectOptionValue = true;
       continue;
     }
 
@@ -512,14 +580,26 @@ export async function executeVisualSuitesInContainer(
   options: InContainerExecutionOptions,
 ): Promise<number> {
   const runCommand = options.runCommand ?? defaultRunCommand;
-  let suitesToRun = [...parsed.suites];
+  const suitePlans = new Map<VisualSuiteName, readonly string[]>();
+  for (const suite of parsed.suites) {
+    const resolvedArgs = resolvePlaywrightArgsForSuite(parsed.playwrightArgs, suite);
+    if (resolvedArgs !== null) {
+      suitePlans.set(suite, resolvedArgs);
+    }
+  }
+  let suitesToRun = [...suitePlans.keys()];
+  if (suitesToRun.length === 0) {
+    console.error("Visual runner: no visual tests matched the provided filter.");
+    return 1;
+  }
 
   // When running across multiple suites with a --grep filter, narrow to suites with matches so
   // non-matching suites do not fail with "No tests found" and UI-only greps skip apps/web build.
   if (!options.runCommand && suitesToRun.length > 1 && hasGrepFilter(parsed.playwrightArgs)) {
     const matched: VisualSuiteName[] = [];
     for (const suite of suitesToRun) {
-      if (await suiteHasMatchingTests(options.repoRoot, suite, parsed.playwrightArgs)) {
+      const suiteArgs = suitePlans.get(suite) ?? parsed.playwrightArgs;
+      if (await suiteHasMatchingTests(options.repoRoot, suite, suiteArgs)) {
         matched.push(suite);
       }
     }
@@ -548,18 +628,11 @@ export async function executeVisualSuitesInContainer(
   }
 
   let exitCode = 0;
+  const updateFlag = `--update-snapshots=${parsed.update ? (parsed.updateMode ?? "all") : "none"}`;
   for (const suite of suitesToRun) {
     const suiteDir = VISUAL_SUITES[suite].dir;
-    const updateFlag = parsed.update ? `--update-snapshots=${parsed.updateMode ?? "all"}` : null;
-    const cmd = [
-      "bun",
-      "run",
-      "--cwd",
-      suiteDir,
-      "test:visual",
-      ...(updateFlag ? [updateFlag] : []),
-      ...parsed.playwrightArgs,
-    ];
+    const suiteArgs = suitePlans.get(suite) ?? parsed.playwrightArgs;
+    const cmd = ["bun", "run", "--cwd", suiteDir, "test:visual", updateFlag, ...suiteArgs];
     const suiteExit = await runCommand(cmd, options.repoRoot);
     if (suiteExit !== 0 && exitCode === 0) {
       exitCode = suiteExit;
@@ -599,23 +672,42 @@ const TAR_EXCLUDES = [
   "deploy/secrets",
 ] as const;
 
+const PRUNED_ENV_SCAN_DIRS = new Set([
+  ".git",
+  "node_modules",
+  ".turbo",
+  ".vite",
+  ".output",
+  "dist",
+  "test-results",
+  "playwright-report",
+  "blob-report",
+  "coverage",
+]);
+
+function collectExcludedEnvFiles(repoRoot: string): string[] {
+  const excluded: string[] = [];
+  const walk = (absDir: string, relDir: string) => {
+    for (const entry of readdirSync(absDir, { withFileTypes: true })) {
+      const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (PRUNED_ENV_SCAN_DIRS.has(entry.name) || relPath === "deploy/secrets") {
+          continue;
+        }
+        walk(join(absDir, entry.name), relPath);
+        continue;
+      }
+      if (entry.name.startsWith(".env.") && entry.name !== ".env.example") {
+        excluded.push(`./${relPath}`);
+      }
+    }
+  };
+  walk(repoRoot, "");
+  return excluded.sort();
+}
+
 export async function buildTarArchiveArgs(repoRoot: string): Promise<string[]> {
-  const excludes: string[] = [...TAR_EXCLUDES];
-  const envGlob = new Bun.Glob("**/.env.*");
-
-  for await (const match of envGlob.scan({ cwd: repoRoot, dot: true })) {
-    const normalized = toPosixPath(match);
-    const segments = normalized.split("/");
-    if (segments.includes(".git") || segments.includes("node_modules")) {
-      continue;
-    }
-    const baseName = segments[segments.length - 1];
-    if (baseName === ".env.example") {
-      continue;
-    }
-    excludes.push(`./${normalized}`);
-  }
-
+  const excludes: string[] = [...TAR_EXCLUDES, ...collectExcludedEnvFiles(repoRoot)];
   return ["-cf", "-", ...excludes.map((pattern) => `--exclude=${pattern}`), "-C", repoRoot, "."];
 }
 
@@ -634,7 +726,7 @@ async function copyWorkspaceIntoContainer(
   const cpProc = Bun.spawn(["docker", "cp", "-", `${containerId}:${CONTAINER_WORKSPACE_DIR}`], {
     cwd: repoRoot,
     stdin: tarProc.stdout,
-    stdout: "pipe",
+    stdout: "ignore",
     stderr: "pipe",
   });
 
@@ -708,7 +800,7 @@ async function extractUpdatedSnapshots(containerId: string, repoRoot: string): P
       ["docker", "cp", `${containerId}:${CONTAINER_SNAPSHOT_STAGE_DIR}/.`, tempDir],
       {
         cwd: repoRoot,
-        stdout: "pipe",
+        stdout: "ignore",
         stderr: "pipe",
       },
     );

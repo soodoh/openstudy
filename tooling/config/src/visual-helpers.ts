@@ -143,14 +143,19 @@ async function decodeImagesInNode(root?: Document | Element): Promise<void> {
       }
       if (!img.complete) {
         await new Promise<void>((resolve) => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
           const done = () => {
+            if (timer !== undefined) {
+              clearTimeout(timer);
+              timer = undefined;
+            }
             img.removeEventListener("load", done);
             img.removeEventListener("error", done);
             resolve();
           };
           img.addEventListener("load", done, { once: true });
           img.addEventListener("error", done, { once: true });
-          setTimeout(done, 5_000);
+          timer = setTimeout(done, 5_000);
         });
       }
       if (img.naturalWidth > 0 && typeof img.decode === "function") {
@@ -343,7 +348,7 @@ export async function waitForCardSandboxReady(
   const frameHtml = frame.locator("html");
   const mathScript = frame.locator("script[data-openstudy-mathjax]");
 
-  await qa.waitFor({ state: "attached", timeout: Math.max(1_000, deadline - Date.now()) });
+  await qa.waitFor({ state: "attached", timeout: Math.max(1, deadline - Date.now()) });
 
   // Wait for rendered side inside the iframe, rendered #qa content, positive height, and MathJax settlement.
   let settledTargetSide: string | undefined = options.expectSide;
@@ -417,7 +422,7 @@ export async function waitForCardSandboxReady(
       prev.qaHeight === curr.qaHeight &&
       prev.renderedSide === curr.renderedSide,
     {
-      timeoutMs: Math.max(1_000, deadline - Date.now()),
+      timeoutMs: Math.max(1, deadline - Date.now()),
       stableMs,
       pollIntervalMs,
       label: "CardStage iframe height",

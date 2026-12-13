@@ -140,6 +140,25 @@ describe("visual regression runner CLI and gating", () => {
     expect(flagXWithPath.needsWebBuild).toBe(false);
     expect(flagXWithPath.playwrightArgs).toEqual(["-x", "tests/smoke.visual.spec.ts"]);
 
+    // Option values that look like update flags stay values of their option.
+    const grepValueDashU = parseVisualRunnerArgs(["ui", "-g", "-u"], { GITHUB_ACTIONS: "true" });
+    expect(grepValueDashU.update).toBe(false);
+    expect(grepValueDashU.playwrightArgs).toEqual(["-g", "-u"]);
+
+    const passthroughGrepUpdate = parseVisualRunnerArgs(["ui", "--", "-g", "--update"], {
+      GITHUB_ACTIONS: "true",
+    });
+    expect(passthroughGrepUpdate.update).toBe(false);
+    expect(passthroughGrepUpdate.playwrightArgs).toEqual(["-g", "--update"]);
+
+    // Playwright's "default" mode exits non-zero when creating snapshots and is rejected explicitly.
+    expect(() => parseVisualRunnerArgs(["ui", "--update-snapshots=default"], {})).toThrow(
+      'Snapshot update mode "default" is not supported',
+    );
+    expect(() => parseVisualRunnerArgs(["ui", "--update-snapshots", "default"], {})).toThrow(
+      'Snapshot update mode "default" is not supported',
+    );
+
     const t3CiUpdate = parseVisualRunnerArgs(["--update", "ui"], { CI: "true" });
     expect(t3CiUpdate.update).toBe(true);
     expect(t3CiUpdate.suites).toEqual(["ui"]);
@@ -254,7 +273,79 @@ describe("visual regression runner CLI and gating", () => {
     );
     expect(uiExit).toBe(0);
     expect(uiCommands).toEqual([
-      ["bun", "run", "--cwd", "packages/ui", "test:visual", "smoke.visual.spec.ts"],
+      [
+        "bun",
+        "run",
+        "--cwd",
+        "packages/ui",
+        "test:visual",
+        "--update-snapshots=none",
+        "smoke.visual.spec.ts",
+      ],
+    ]);
+
+    // Multi-suite runs with workspace-prefixed paths route and strip prefixes per suite.
+    const allWithUiPathCommands: string[][] = [];
+    const allWithUiPathExit = await executeVisualSuitesInContainer(
+      parseVisualRunnerArgs(["all", "packages/ui/tests/smoke.visual.spec.ts"], {
+        [VISUAL_IN_CONTAINER_ENV]: "1",
+      }),
+      {
+        repoRoot: "/workspace",
+        runCommand: async (cmd) => {
+          allWithUiPathCommands.push(cmd);
+          return 0;
+        },
+      },
+    );
+    expect(allWithUiPathExit).toBe(0);
+    expect(allWithUiPathCommands).toEqual([
+      [
+        "bun",
+        "run",
+        "--cwd",
+        "packages/ui",
+        "test:visual",
+        "--update-snapshots=none",
+        "tests/smoke.visual.spec.ts",
+      ],
+    ]);
+
+    const bothPrefixedCommands: string[][] = [];
+    const bothPrefixedExit = await executeVisualSuitesInContainer(
+      parseVisualRunnerArgs(
+        ["packages/ui/tests/smoke.visual.spec.ts", "apps/e2e/tests/home.visual.spec.ts"],
+        { [VISUAL_IN_CONTAINER_ENV]: "1" },
+      ),
+      {
+        repoRoot: "/workspace",
+        runCommand: async (cmd) => {
+          bothPrefixedCommands.push(cmd);
+          return 0;
+        },
+      },
+    );
+    expect(bothPrefixedExit).toBe(0);
+    expect(bothPrefixedCommands).toEqual([
+      ["bun", "run", "--cwd", "apps/web", "build"],
+      [
+        "bun",
+        "run",
+        "--cwd",
+        "packages/ui",
+        "test:visual",
+        "--update-snapshots=none",
+        "tests/smoke.visual.spec.ts",
+      ],
+      [
+        "bun",
+        "run",
+        "--cwd",
+        "apps/e2e",
+        "test:visual",
+        "--update-snapshots=none",
+        "tests/home.visual.spec.ts",
+      ],
     ]);
 
     const e2eCommands: string[][] = [];
@@ -290,14 +381,17 @@ describe("visual regression runner CLI and gating", () => {
     try {
       mkdirSync(join(repoDir, "deploy/secrets"), { recursive: true });
       mkdirSync(join(repoDir, "apps/web"), { recursive: true });
+      mkdirSync(join(repoDir, "node_modules/pkg"), { recursive: true });
       writeFileSync(join(repoDir, "package.json"), "{}");
       writeFileSync(join(repoDir, ".env"), "SECRET=1");
       writeFileSync(join(repoDir, ".env.local"), "SECRET=2");
       writeFileSync(join(repoDir, ".env.example"), "EXAMPLE=1");
       writeFileSync(join(repoDir, "apps/web/.env.production"), "SECRET=3");
+      writeFileSync(join(repoDir, "node_modules/pkg/.env.local"), "IGNORED=1");
       writeFileSync(join(repoDir, "deploy/secrets/app_signing_key"), "supersecret");
 
       const tarArgs = await buildTarArchiveArgs(repoDir);
+      expect(tarArgs).not.toContain("--exclude=./node_modules/pkg/.env.local");
       const tarCreate = Bun.spawn(["tar", ...tarArgs], {
         cwd: repoDir,
         stdout: "pipe",
