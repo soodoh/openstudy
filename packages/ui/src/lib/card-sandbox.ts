@@ -1947,6 +1947,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       applyTheme(msg.resolvedTheme, msg.themeTokens);
       var face = offlineFace(msg);
       renderHtml(face.html, face.css, Boolean(msg.hasMath), true);
+      document.documentElement.dataset.openstudySide = "front";
       syncBodySwipeClass();
       reportIoInteractionState();
       if (msg.autoFocusTypeInput) {
@@ -1962,6 +1963,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       iframeSwipe.pointers.clear();
       var backFace = offlineFace(msg);
       renderHtml(backFace.html, backFace.css, Boolean(msg.hasMath), true);
+      document.documentElement.dataset.openstudySide = "back";
       syncBodySwipeClass();
       reportIoInteractionState();
       var backHeight = measureHeight();

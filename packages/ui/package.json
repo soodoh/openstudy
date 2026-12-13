@@ -15,7 +15,8 @@
     "gallery": "bunx --bun vite --port 4173 --open /playwright/gallery/index.html",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "test": "bun test",
-    "test:browser": "bunx --bun playwright test"
+    "test:browser": "bunx --bun playwright test",
+    "test:visual": "bunx --bun playwright test --config=playwright.visual.config.ts"
   },
   "dependencies": {
     "@openstudy/anki-interop": "workspace:*",
