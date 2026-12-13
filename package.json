@@ -16,6 +16,7 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "test:browser": "turbo run test:browser",
+    "test:visual": "bun tooling/config/scripts/visual-test.ts",
     "e2e": "turbo run e2e",
     "e2e:spec": "bun run --cwd apps/web build && bun run --cwd apps/e2e e2e",
     "lint": "biome check --error-on-warnings .",

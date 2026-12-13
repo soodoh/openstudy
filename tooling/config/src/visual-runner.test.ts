@@ -1,0 +1,233 @@
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { VISUAL_PLAYWRIGHT_IMAGE, visualImageReference } from "./visual-image";
+import {
+  applyStagedSnapshots,
+  buildDockerCreateArgs,
+  executeVisualSuitesInContainer,
+  parseVisualRunnerArgs,
+  snapshotManifest,
+  stageUpdatedSnapshots,
+  VISUAL_IN_CONTAINER_ENV,
+} from "./visual-runner";
+
+describe("visual regression runner CLI and gating", () => {
+  test("defaults to running both ui and e2e suites in compare-only mode", () => {
+    const parsed = parseVisualRunnerArgs([], {});
+    expect(parsed).toEqual({
+      help: false,
+      suites: ["ui", "e2e"],
+      update: false,
+      playwrightArgs: [],
+      inContainer: false,
+      needsWebBuild: true,
+    });
+  });
+
+  test("supports explicit ui, e2e, and all suite selection and skips web build for ui-only", () => {
+    const uiOnly = parseVisualRunnerArgs(["ui", "smoke.visual.spec.ts"], {});
+    expect(uiOnly.suites).toEqual(["ui"]);
+    expect(uiOnly.needsWebBuild).toBe(false);
+    expect(uiOnly.playwrightArgs).toEqual(["smoke.visual.spec.ts"]);
+
+    const e2eOnly = parseVisualRunnerArgs(["--suite=e2e", "-g", "home"], {});
+    expect(e2eOnly.suites).toEqual(["e2e"]);
+    expect(e2eOnly.needsWebBuild).toBe(true);
+    expect(e2eOnly.playwrightArgs).toEqual(["-g", "home"]);
+
+    const all = parseVisualRunnerArgs(["all"], {});
+    expect(all.suites).toEqual(["ui", "e2e"]);
+    expect(all.needsWebBuild).toBe(true);
+  });
+
+  test("narrows suite and strips workspace prefix when filtering by path or unique spec name", () => {
+    const byUiPath = parseVisualRunnerArgs(
+      ["--update", "packages/ui/tests/smoke.visual.spec.ts"],
+      {},
+    );
+    expect(byUiPath.suites).toEqual(["ui"]);
+    expect(byUiPath.needsWebBuild).toBe(false);
+    expect(byUiPath.update).toBe(true);
+    expect(byUiPath.playwrightArgs).toEqual(["tests/smoke.visual.spec.ts"]);
+
+    const byE2ePath = parseVisualRunnerArgs(["apps/e2e/tests/home.visual.spec.ts"], {});
+    expect(byE2ePath.suites).toEqual(["e2e"]);
+    expect(byE2ePath.needsWebBuild).toBe(true);
+    expect(byE2ePath.playwrightArgs).toEqual(["tests/home.visual.spec.ts"]);
+
+    const byUniqueSpec = parseVisualRunnerArgs(
+      ["--update", "button"],
+      {},
+      {
+        availableSpecs: {
+          ui: ["tests/button.visual.spec.ts"],
+          e2e: ["tests/home.visual.spec.ts"],
+        },
+      },
+    );
+    expect(byUniqueSpec.suites).toEqual(["ui"]);
+    expect(byUniqueSpec.needsWebBuild).toBe(false);
+    expect(byUniqueSpec.playwrightArgs).toEqual(["button"]);
+  });
+
+  test("refuses --update strictly when GITHUB_ACTIONS=true but allows it when CI=true", () => {
+    expect(() => parseVisualRunnerArgs(["--update", "smoke"], { GITHUB_ACTIONS: "true" })).toThrow(
+      "GITHUB_ACTIONS=true",
+    );
+    expect(() =>
+      parseVisualRunnerArgs(["ui", "-u"], { GITHUB_ACTIONS: "true", CI: "true" }),
+    ).toThrow("GITHUB_ACTIONS=true");
+    expect(() => parseVisualRunnerArgs(["--update-snapshots"], { GITHUB_ACTIONS: "true" })).toThrow(
+      "GITHUB_ACTIONS=true",
+    );
+    expect(() =>
+      parseVisualRunnerArgs(["--update-snapshots=all"], { GITHUB_ACTIONS: "true" }),
+    ).toThrow("GITHUB_ACTIONS=true");
+
+    const t3CiUpdate = parseVisualRunnerArgs(["--update", "ui"], { CI: "true" });
+    expect(t3CiUpdate.update).toBe(true);
+    expect(t3CiUpdate.suites).toEqual(["ui"]);
+
+    const ghaCompareOnly = parseVisualRunnerArgs(["ui"], {
+      GITHUB_ACTIONS: "true",
+      CI: "true",
+      [VISUAL_IN_CONTAINER_ENV]: "1",
+    });
+    expect(ghaCompareOnly.update).toBe(false);
+    expect(ghaCompareOnly.inContainer).toBe(true);
+  });
+
+  test("builds docker create args with digest-pinned linux/amd64 image and zero host bind mounts", () => {
+    const args = buildDockerCreateArgs({
+      containerName: "openstudy-visual-test",
+      forwardArgs: ["ui", "--update", "smoke.visual.spec.ts"],
+      env: { CI: "true", PLAYWRIGHT_WORKERS: "2" },
+    });
+
+    expect(args[0]).toBe("create");
+    expect(args).toContain("--platform");
+    expect(args).toContain("linux/amd64");
+    expect(args).toContain(visualImageReference(VISUAL_PLAYWRIGHT_IMAGE));
+    expect(args).toContain(`${VISUAL_IN_CONTAINER_ENV}=1`);
+    expect(args).toContain("CI=true");
+    expect(args).toContain("PLAYWRIGHT_WORKERS=2");
+    expect(args).not.toContain("-v");
+    expect(args).not.toContain("--volume");
+    expect(args).not.toContain("--mount");
+    expect(args.slice(-3)).toEqual(["ui", "--update", "smoke.visual.spec.ts"]);
+  });
+
+  test("stages and applies ONLY newly created or byte-changed reference PNGs and rejects unsafe paths", async () => {
+    const repoDir = mkdtempSync(join(tmpdir(), "openstudy-visual-repo-"));
+    const stageDir = mkdtempSync(join(tmpdir(), "openstudy-visual-stage-"));
+    const hostDir = mkdtempSync(join(tmpdir(), "openstudy-visual-host-"));
+    try {
+      const uiSnapDir = join(repoDir, "packages/ui/tests/smoke.visual.spec.ts-snapshots");
+      const e2eSnapDir = join(repoDir, "apps/e2e/tests/home.visual.spec.ts-snapshots");
+      mkdirSync(uiSnapDir, { recursive: true });
+      mkdirSync(e2eSnapDir, { recursive: true });
+
+      writeFileSync(join(uiSnapDir, "unchanged.png"), "old-unchanged-bytes");
+      writeFileSync(join(uiSnapDir, "updated.png"), "old-updated-bytes");
+      writeFileSync(join(e2eSnapDir, "untouched.png"), "e2e-original-bytes");
+
+      const before = await snapshotManifest(repoDir);
+
+      // Simulate Playwright --update modifying one PNG and creating one new PNG.
+      writeFileSync(join(uiSnapDir, "updated.png"), "new-updated-bytes");
+      writeFileSync(join(uiSnapDir, "created.png"), "brand-new-bytes");
+
+      const staged = await stageUpdatedSnapshots(repoDir, before, stageDir);
+      expect(staged).toEqual([
+        "packages/ui/tests/smoke.visual.spec.ts-snapshots/created.png",
+        "packages/ui/tests/smoke.visual.spec.ts-snapshots/updated.png",
+      ]);
+
+      // Apply staged PNGs into a host working tree containing an untouched file.
+      const hostE2eSnapDir = join(hostDir, "apps/e2e/tests/home.visual.spec.ts-snapshots");
+      mkdirSync(hostE2eSnapDir, { recursive: true });
+      writeFileSync(join(hostE2eSnapDir, "untouched.png"), "host-untouched-bytes");
+
+      const applied = await applyStagedSnapshots(stageDir, hostDir);
+      expect(applied).toEqual(staged);
+      expect(
+        readFileSync(
+          join(hostDir, "packages/ui/tests/smoke.visual.spec.ts-snapshots/updated.png"),
+          "utf8",
+        ),
+      ).toBe("new-updated-bytes");
+      expect(
+        readFileSync(
+          join(hostDir, "packages/ui/tests/smoke.visual.spec.ts-snapshots/created.png"),
+          "utf8",
+        ),
+      ).toBe("brand-new-bytes");
+      expect(readFileSync(join(hostE2eSnapDir, "untouched.png"), "utf8")).toBe(
+        "host-untouched-bytes",
+      );
+
+      // Reject non-snapshot paths staged unexpectedly.
+      const badStage = mkdtempSync(join(tmpdir(), "openstudy-visual-bad-stage-"));
+      try {
+        mkdirSync(join(badStage, "packages/ui/src"), { recursive: true });
+        writeFileSync(join(badStage, "packages/ui/src/evil.ts"), "malicious");
+        await expect(applyStagedSnapshots(badStage, hostDir)).rejects.toThrow(
+          "Unexpected staged snapshot path",
+        );
+      } finally {
+        rmSync(badStage, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true });
+      rmSync(stageDir, { recursive: true, force: true });
+      rmSync(hostDir, { recursive: true, force: true });
+    }
+  });
+
+  test("direct in-container execution builds apps/web only when e2e suite is selected", async () => {
+    const uiCommands: string[][] = [];
+    const uiExit = await executeVisualSuitesInContainer(
+      parseVisualRunnerArgs(["ui", "smoke.visual.spec.ts"], { [VISUAL_IN_CONTAINER_ENV]: "1" }),
+      {
+        repoRoot: "/workspace",
+        runCommand: async (cmd) => {
+          uiCommands.push(cmd);
+          return 0;
+        },
+      },
+    );
+    expect(uiExit).toBe(0);
+    expect(uiCommands).toEqual([
+      ["bun", "run", "--cwd", "packages/ui", "test:visual", "smoke.visual.spec.ts"],
+    ]);
+
+    const e2eCommands: string[][] = [];
+    const e2eExit = await executeVisualSuitesInContainer(
+      parseVisualRunnerArgs(["e2e", "--update", "smoke.visual.spec.ts"], {
+        [VISUAL_IN_CONTAINER_ENV]: "1",
+      }),
+      {
+        repoRoot: "/workspace",
+        runCommand: async (cmd) => {
+          e2eCommands.push(cmd);
+          return 0;
+        },
+      },
+    );
+    expect(e2eExit).toBe(0);
+    expect(e2eCommands).toEqual([
+      ["bun", "run", "--cwd", "apps/web", "build"],
+      [
+        "bun",
+        "run",
+        "--cwd",
+        "apps/e2e",
+        "test:visual",
+        "--update-snapshots=all",
+        "smoke.visual.spec.ts",
+      ],
+    ]);
+  });
+});

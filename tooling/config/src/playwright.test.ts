@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
   createE2EPlaywrightConfig,
+  createE2EVisualPlaywrightConfig,
   createStoryGalleryPlaywrightConfig,
+  createStoryGalleryVisualPlaywrightConfig,
   resolvePlaywrightServerSettings,
   resolvePlaywrightWorkers,
+  VISUAL_SNAPSHOT_PATH_TEMPLATE,
+  VISUAL_TEST_MATCH,
 } from "./playwright";
 
 describe("shared Playwright config helpers", () => {
@@ -23,6 +27,7 @@ describe("shared Playwright config helpers", () => {
     for (const project of config.projects ?? []) {
       expect(project.use?.baseURL).toBe("http://127.0.0.1:4173/playwright/gallery/index.html");
       expect(project.use?.serviceWorkers).toBe("block");
+      expect(project.testIgnore).toEqual(VISUAL_TEST_MATCH);
     }
     const crossBrowserGrep = config.projects?.[1]?.grep as RegExp;
     expect(crossBrowserGrep.test("renders offline media @cross-browser")).toBe(true);
@@ -47,6 +52,7 @@ describe("shared Playwright config helpers", () => {
     expect(config.testDir).toBe("./tests");
     expect(config.projects).toHaveLength(1);
     expect(config.projects?.[0]?.name).toBe("chromium");
+    expect(config.projects?.[0]?.testIgnore).toEqual(VISUAL_TEST_MATCH);
     expect(config.use?.baseURL).toBe("http://127.0.0.1:14100");
     expect(config.webServer).toMatchObject({
       command: "bun ../web/.output/server/index.mjs",
@@ -104,4 +110,73 @@ describe("shared Playwright config helpers", () => {
       ).toThrow("PLAYWRIGHT_E2E_PORT must be an integer from 1 to 65535");
     },
   );
+
+  test("creates deterministic visual configs for story gallery and E2E with platform-normalized snapshots", () => {
+    expect(VISUAL_TEST_MATCH.test("smoke.visual.spec.ts")).toBe(true);
+    expect(VISUAL_TEST_MATCH.test("nested/card.visual.spec.ts")).toBe(true);
+    expect(VISUAL_TEST_MATCH.test("smoke.spec.ts")).toBe(false);
+    expect(VISUAL_SNAPSHOT_PATH_TEMPLATE).not.toContain("{platform}");
+    expect(VISUAL_SNAPSHOT_PATH_TEMPLATE).not.toContain("{snapshotSuffix}");
+
+    const uiVisual = createStoryGalleryVisualPlaywrightConfig({
+      port: 4173,
+      webServerCommand: "bunx --bun vite --host 127.0.0.1 --port 4173 --strictPort",
+    });
+    expect(uiVisual.projects).toHaveLength(1);
+    expect(uiVisual.projects?.[0]?.name).toBe("visual");
+    expect(uiVisual.projects?.[0]?.testMatch).toEqual(VISUAL_TEST_MATCH);
+    expect(uiVisual.projects?.[0]?.use).toMatchObject({
+      defaultBrowserType: "chromium",
+      baseURL: "http://127.0.0.1:4173/playwright/gallery/index.html",
+      serviceWorkers: "block",
+      deviceScaleFactor: 1,
+      locale: "en-US",
+      timezoneId: "UTC",
+      reducedMotion: "reduce",
+      colorScheme: "light",
+    });
+    expect(uiVisual.projects?.[0]?.use?.reuseContext).toBeUndefined();
+    expect(uiVisual.snapshotPathTemplate).toBe(VISUAL_SNAPSHOT_PATH_TEMPLATE);
+    expect(uiVisual.expect?.toHaveScreenshot).toMatchObject({
+      animations: "disabled",
+      caret: "hide",
+      scale: "css",
+    });
+    expect(uiVisual.expect?.toHaveScreenshot?.maxDiffPixelRatio).toBeGreaterThan(0);
+    expect(uiVisual.expect?.toHaveScreenshot?.maxDiffPixelRatio).toBeLessThanOrEqual(0.01);
+    expect(uiVisual.expect?.toHaveScreenshot?.threshold).toBeGreaterThan(0);
+    expect(uiVisual.expect?.toHaveScreenshot?.threshold).toBeLessThanOrEqual(0.2);
+    expect(uiVisual.retries).toBe(0);
+
+    const e2eVisual = createE2EVisualPlaywrightConfig({
+      port: 14100,
+      webServerCommand: "bun scripts/start-test-server.ts",
+      readyPath: "/health/ready",
+      env: { HOST: "127.0.0.1" },
+    });
+    expect(e2eVisual.projects).toHaveLength(1);
+    expect(e2eVisual.projects?.[0]?.name).toBe("visual");
+    expect(e2eVisual.projects?.[0]?.testMatch).toEqual(VISUAL_TEST_MATCH);
+    expect(e2eVisual.projects?.[0]?.use).toMatchObject({
+      defaultBrowserType: "chromium",
+      deviceScaleFactor: 1,
+      locale: "en-US",
+      timezoneId: "UTC",
+      reducedMotion: "reduce",
+      colorScheme: "light",
+    });
+    expect(e2eVisual.use?.baseURL).toBe("http://127.0.0.1:14100");
+    expect(e2eVisual.snapshotPathTemplate).toBe(VISUAL_SNAPSHOT_PATH_TEMPLATE);
+    expect(e2eVisual.expect?.toHaveScreenshot).toMatchObject({
+      animations: "disabled",
+      caret: "hide",
+      scale: "css",
+    });
+    expect(e2eVisual.webServer).toMatchObject({
+      command: "bun scripts/start-test-server.ts",
+      url: "http://127.0.0.1:14100/health/ready",
+      env: { HOST: "127.0.0.1", PORT: "14100" },
+    });
+    expect(e2eVisual.retries).toBe(0);
+  });
 });

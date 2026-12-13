@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "e2e": "bunx --bun playwright test",
+    "test:visual": "bunx --bun playwright test --config=playwright.visual.config.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
