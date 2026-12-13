@@ -144,5 +144,8 @@ describe("card-sandbox protocol & security helpers", () => {
 
     // 44px minimum touch hit targets on interactive card controls
     expect(srcdoc).toContain("min-height: 44px");
+    // Exposes the actually rendered side on <html> after renderFront / revealBack DOM updates
+    expect(srcdoc).toContain('dataset.openstudySide = "front"');
+    expect(srcdoc).toContain('dataset.openstudySide = "back"');
   });
 });

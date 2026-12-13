@@ -10,32 +10,46 @@ import {
 } from "./visual-helpers";
 
 interface FakeCardState {
-  side: string;
+  hostSide: string;
+  renderedSide: string | null;
   contentHeight: number;
   boxHeight: number;
   hasContent: boolean;
   qaHeight: number;
-  hasUntypesetMath: boolean;
+  textSegments: readonly string[];
   mathState: string | null;
   mathScriptCount: number;
 }
 
-function makeFakeCardIframe(readState: () => FakeCardState): Locator {
+function makeFakeCardIframe(
+  readState: () => FakeCardState,
+  options?: {
+    readonly onPoll?: () => void;
+    readonly onHtmlEvaluate?: (renderedSide: string | null) => void;
+  },
+): Locator {
   const qaLocator = {
     waitFor: async () => {},
     evaluate: async () => {
+      options?.onPoll?.();
       const state = readState();
       return {
         hasContent: state.hasContent,
         qaHeight: state.qaHeight,
-        hasUntypesetMath: state.hasUntypesetMath,
+        textSegments: [...state.textSegments],
       };
     },
   };
   const htmlLocator = {
-    getAttribute: async (attr: string) =>
-      attr === "data-openstudy-mathjax" ? readState().mathState : null,
-    evaluate: async () => {},
+    getAttribute: async (attr: string) => {
+      const state = readState();
+      if (attr === "data-openstudy-mathjax") return state.mathState;
+      if (attr === "data-openstudy-side") return state.renderedSide;
+      return null;
+    },
+    evaluate: async () => {
+      options?.onHtmlEvaluate?.(readState().renderedSide);
+    },
   };
   const mathScriptLocator = {
     count: async () => readState().mathScriptCount,
@@ -54,7 +68,7 @@ function makeFakeCardIframe(readState: () => FakeCardState): Locator {
     getAttribute: async (attr: string) => {
       const state = readState();
       if (attr === "sandbox") return "allow-scripts";
-      if (attr === "data-side") return state.side;
+      if (attr === "data-side") return state.hostSide;
       if (attr === "data-content-height") return String(state.contentHeight);
       return null;
     },
@@ -148,23 +162,68 @@ describe("visual determinism helpers", () => {
     ).rejects.toThrow("Timed out waiting for value to stabilize");
   });
 
+  test("waitForCardSandboxReady waits for rendered #qa content and iframe data-openstudy-side during Front->Back reveal", async () => {
+    let polls = 0;
+    const htmlEvalSides: Array<string | null> = [];
+    const iframe = makeFakeCardIframe(
+      () => {
+        // Host already flipped iframe[data-side]="back" synchronously, while iframe still shows Front
+        // until revealBack completes on poll 3.
+        const backRendered = polls >= 3;
+        return {
+          hostSide: "back",
+          renderedSide: backRendered ? "back" : "front",
+          contentHeight: backRendered ? 240 : 140,
+          boxHeight: backRendered ? 240 : 140,
+          hasContent: true,
+          qaHeight: backRendered ? 240 : 140,
+          textSegments: ["Start \\(", "end \\)"], // Split across a skipped tag: must NOT flag untypeset math.
+          mathState: null,
+          mathScriptCount: 0,
+        };
+      },
+      {
+        onPoll: () => {
+          polls += 1;
+        },
+        onHtmlEvaluate: (side) => htmlEvalSides.push(side),
+      },
+    );
+
+    await waitForCardSandboxReady(iframe, {
+      stableMs: 10,
+      pollIntervalMs: 5,
+      timeoutMs: 1_000,
+    });
+    expect(polls).toBeGreaterThanOrEqual(3);
+    // Fonts/images/rAF checks inside the iframe must only execute AFTER Back HTML is rendered.
+    expect(htmlEvalSides.length).toBeGreaterThanOrEqual(3);
+    expect(htmlEvalSides.every((side) => side === "back")).toBe(true);
+  });
+
   test("waitForCardSandboxReady waits for non-empty #qa content even when minHeight initializes data-content-height", async () => {
     let polls = 0;
-    const iframe = makeFakeCardIframe(() => {
-      polls += 1;
-      // First 2 reads mimic initial srcdoc mount before renderFront arrives.
-      const rendered = polls >= 3;
-      return {
-        side: "front",
-        contentHeight: rendered ? 180 : 140,
-        boxHeight: rendered ? 180 : 140,
-        hasContent: rendered,
-        qaHeight: rendered ? 180 : 0,
-        hasUntypesetMath: false,
-        mathState: null,
-        mathScriptCount: 0,
-      };
-    });
+    const iframe = makeFakeCardIframe(
+      () => {
+        const rendered = polls >= 3;
+        return {
+          hostSide: "front",
+          renderedSide: rendered ? "front" : null,
+          contentHeight: rendered ? 180 : 140,
+          boxHeight: rendered ? 180 : 140,
+          hasContent: rendered,
+          qaHeight: rendered ? 180 : 0,
+          textSegments: rendered ? ["Capital of Japan"] : [],
+          mathState: null,
+          mathScriptCount: 0,
+        };
+      },
+      {
+        onPoll: () => {
+          polls += 1;
+        },
+      },
+    );
 
     await waitForCardSandboxReady(iframe, {
       expectSide: "front",
@@ -178,43 +237,52 @@ describe("visual determinism helpers", () => {
   test("waitForCardSandboxReady auto mode waits through async MathJax fetch and Front->Back re-typeset, and fails fast on error", async () => {
     // 1. Initial math card: before /mathjax/tex-svg-full.js finishes fetching, mathState is null and script count is 0.
     let initialStep = 0;
-    const asyncFetchIframe = makeFakeCardIframe(() => {
-      initialStep += 1;
-      if (initialStep <= 2) {
+    const asyncFetchIframe = makeFakeCardIframe(
+      () => {
+        if (initialStep <= 2) {
+          return {
+            hostSide: "front",
+            renderedSide: "front",
+            contentHeight: 160,
+            boxHeight: 160,
+            hasContent: true,
+            qaHeight: 120,
+            textSegments: ["Inline \\(E=mc^2\\)"],
+            mathState: null,
+            mathScriptCount: 0,
+          };
+        }
+        if (initialStep === 3) {
+          return {
+            hostSide: "front",
+            renderedSide: "front",
+            contentHeight: 160,
+            boxHeight: 160,
+            hasContent: true,
+            qaHeight: 120,
+            textSegments: ["Inline \\(E=mc^2\\)"],
+            mathState: "loading",
+            mathScriptCount: 1,
+          };
+        }
         return {
-          side: "front",
-          contentHeight: 160,
-          boxHeight: 160,
+          hostSide: "front",
+          renderedSide: "front",
+          contentHeight: 220,
+          boxHeight: 220,
           hasContent: true,
-          qaHeight: 120,
-          hasUntypesetMath: true,
-          mathState: null,
-          mathScriptCount: 0,
-        };
-      }
-      if (initialStep === 3) {
-        return {
-          side: "front",
-          contentHeight: 160,
-          boxHeight: 160,
-          hasContent: true,
-          qaHeight: 120,
-          hasUntypesetMath: true,
-          mathState: "loading",
+          qaHeight: 220,
+          textSegments: ["Inline "],
+          mathState: "ready",
           mathScriptCount: 1,
         };
-      }
-      return {
-        side: "front",
-        contentHeight: 220,
-        boxHeight: 220,
-        hasContent: true,
-        qaHeight: 220,
-        hasUntypesetMath: false,
-        mathState: "ready",
-        mathScriptCount: 1,
-      };
-    });
+      },
+      {
+        onPoll: () => {
+          initialStep += 1;
+        },
+      },
+    );
 
     await waitForCardSandboxReady(asyncFetchIframe, {
       expectSide: "front",
@@ -227,20 +295,27 @@ describe("visual determinism helpers", () => {
 
     // 2. Front->Back transition: data-openstudy-mathjax stays "ready" from Front while Back is still typesetting.
     let backStep = 0;
-    const backTypesetIframe = makeFakeCardIframe(() => {
-      backStep += 1;
-      const typesetDone = backStep >= 3;
-      return {
-        side: "back",
-        contentHeight: typesetDone ? 260 : 210,
-        boxHeight: typesetDone ? 260 : 210,
-        hasContent: true,
-        qaHeight: typesetDone ? 260 : 210,
-        hasUntypesetMath: !typesetDone,
-        mathState: "ready",
-        mathScriptCount: 1,
-      };
-    });
+    const backTypesetIframe = makeFakeCardIframe(
+      () => {
+        const typesetDone = backStep >= 3;
+        return {
+          hostSide: "back",
+          renderedSide: "back",
+          contentHeight: typesetDone ? 260 : 210,
+          boxHeight: typesetDone ? 260 : 210,
+          hasContent: true,
+          qaHeight: typesetDone ? 260 : 210,
+          textSegments: typesetDone ? ["Answer "] : ["Answer \\[a^2 + b^2 = c^2\\]"],
+          mathState: "ready",
+          mathScriptCount: 1,
+        };
+      },
+      {
+        onPoll: () => {
+          backStep += 1;
+        },
+      },
+    );
 
     await waitForCardSandboxReady(backTypesetIframe, {
       expectSide: "back",
@@ -253,12 +328,13 @@ describe("visual determinism helpers", () => {
 
     // 3. MathJax error fails fast.
     const errorIframe = makeFakeCardIframe(() => ({
-      side: "front",
+      hostSide: "front",
+      renderedSide: "front",
       contentHeight: 180,
       boxHeight: 180,
       hasContent: true,
       qaHeight: 180,
-      hasUntypesetMath: true,
+      textSegments: ["\\(x\\)"],
       mathState: "error",
       mathScriptCount: 1,
     }));

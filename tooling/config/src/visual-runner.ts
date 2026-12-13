@@ -130,7 +130,10 @@ function collectPositionalFilterIndices(args: readonly string[]): number[] {
 
 function matchesSpecFilter(specPath: string, filter: string): boolean {
   const normalizedSpec = specPath.replaceAll("\\", "/");
-  const normalizedFilter = filter.replaceAll("\\", "/").replace(/^\.\//, "");
+  const normalizedFilter = filter
+    .replaceAll("\\", "/")
+    .replace(/^\.\//, "")
+    .replace(/:\d+(?::\d+)?$/, "");
   if (normalizedSpec.includes(normalizedFilter)) {
     return true;
   }
@@ -466,6 +469,23 @@ function hasGrepFilter(args: readonly string[]): boolean {
   );
 }
 
+export function interpretPlaywrightListResult(
+  suite: VisualSuiteName,
+  exitCode: number,
+  stdout: string,
+  stderr: string,
+): boolean {
+  if (exitCode === 0) {
+    return !/Total:\s+0\s+tests?\b/.test(stdout);
+  }
+  const combined = `${stdout}\n${stderr}`;
+  if (/No tests found/i.test(combined) || /Total:\s+0\s+tests?\b/.test(combined)) {
+    return false;
+  }
+  const detail = (stderr || stdout).trim() || `exit code ${exitCode}`;
+  throw new Error(`Visual runner: failed to list ${suite} tests (exit ${exitCode}): ${detail}`);
+}
+
 async function suiteHasMatchingTests(
   repoRoot: string,
   suite: VisualSuiteName,
@@ -479,15 +499,12 @@ async function suiteHasMatchingTests(
       stderr: "pipe",
     },
   );
-  const [exitCode, stdout] = await Promise.all([
+  const [exitCode, stdout, stderr] = await Promise.all([
     proc.exited,
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
   ]);
-  if (exitCode !== 0) {
-    return false;
-  }
-  return !/Total:\s+0\s+tests?\b/.test(stdout);
+  return interpretPlaywrightListResult(suite, exitCode, stdout, stderr);
 }
 
 export async function executeVisualSuitesInContainer(
@@ -672,8 +689,8 @@ async function extractFailureArtifacts(
       ],
       {
         cwd: repoRoot,
-        stdout: "pipe",
-        stderr: "pipe",
+        stdout: "ignore",
+        stderr: "ignore",
       },
     );
     const cpExit = await cpProc.exited;

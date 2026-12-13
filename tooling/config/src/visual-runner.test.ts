@@ -8,6 +8,7 @@ import {
   buildDockerCreateArgs,
   buildTarArchiveArgs,
   executeVisualSuitesInContainer,
+  interpretPlaywrightListResult,
   parseVisualRunnerArgs,
   snapshotManifest,
   stageUpdatedSnapshots,
@@ -71,6 +72,20 @@ describe("visual regression runner CLI and gating", () => {
     expect(byUniqueSpec.suites).toEqual(["ui"]);
     expect(byUniqueSpec.needsWebBuild).toBe(false);
     expect(byUniqueSpec.playwrightArgs).toEqual(["button"]);
+
+    const byLineTargetedSpec = parseVisualRunnerArgs(
+      ["--update", "button.visual.spec.ts:12:3"],
+      {},
+      {
+        availableSpecs: {
+          ui: ["tests/button.visual.spec.ts"],
+          e2e: ["tests/home.visual.spec.ts"],
+        },
+      },
+    );
+    expect(byLineTargetedSpec.suites).toEqual(["ui"]);
+    expect(byLineTargetedSpec.needsWebBuild).toBe(false);
+    expect(byLineTargetedSpec.playwrightArgs).toEqual(["button.visual.spec.ts:12:3"]);
   });
 
   test("refuses --update strictly when GITHUB_ACTIONS=true but allows it when CI=true", () => {
@@ -316,5 +331,21 @@ describe("visual regression runner CLI and gating", () => {
     } finally {
       rmSync(repoDir, { recursive: true, force: true });
     }
+  });
+
+  test("interpretPlaywrightListResult distinguishes no-tests-found from real --list errors", () => {
+    expect(
+      interpretPlaywrightListResult(
+        "ui",
+        0,
+        "Listing tests:\n  [visual] › tests/smoke.visual.spec.ts:4:1 › renders button\nTotal: 1 test in 1 file\n",
+        "",
+      ),
+    ).toBe(true);
+    expect(interpretPlaywrightListResult("e2e", 0, "Total: 0 tests in 0 files\n", "")).toBe(false);
+    expect(interpretPlaywrightListResult("e2e", 1, "", "Error: No tests found.\n")).toBe(false);
+    expect(() =>
+      interpretPlaywrightListResult("ui", 1, "", "error: unknown option '--bogus-flag'\n"),
+    ).toThrow("unknown option '--bogus-flag'");
   });
 });

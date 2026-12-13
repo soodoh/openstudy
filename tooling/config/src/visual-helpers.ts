@@ -244,7 +244,7 @@ export async function waitForStableValue<T>(
 interface QaRenderSnapshot {
   readonly hasContent: boolean;
   readonly qaHeight: number;
-  readonly hasUntypesetMath: boolean;
+  readonly textSegments: readonly string[];
 }
 
 interface CardSandboxMetrics {
@@ -253,12 +253,14 @@ interface CardSandboxMetrics {
   readonly qaHeight: number;
   readonly hasContent: boolean;
   readonly hasUntypesetMath: boolean;
+  readonly renderedSide: string | null;
 }
 
 /**
  * Self-contained DOM probe executed inside the opaque CardStage iframe (`#qa`).
- * Checks that `renderFront`/`revealBack` has populated `#qa` with non-zero height and whether any
- * visible text outside MathJax-skipped tags still contains untypeset MathJax delimiters.
+ * Checks that `renderFront`/`revealBack` has populated `#qa` with non-zero height and collects
+ * visible text segments flushed at MathJax-skipped tags so text across skipped elements is never
+ * merged when checking for untypeset MathJax delimiters.
  */
 function inspectQaRenderState(el: Element): QaRenderSnapshot {
   const hasContent =
@@ -280,84 +282,42 @@ function inspectQaRenderState(el: Element): QaRenderSnapshot {
     "MJX-CONTAINER",
   ]);
 
-  const chunks: string[] = [];
+  const textSegments: string[] = [];
+  let currentSegment = "";
+  const flushSegment = () => {
+    if (currentSegment.length > 0) {
+      textSegments.push(currentSegment);
+      currentSegment = "";
+    }
+  };
+
   const walk = (node: Node) => {
     if (node.nodeType === 3) {
-      if (node.nodeValue) chunks.push(node.nodeValue);
+      if (node.nodeValue) currentSegment += node.nodeValue;
       return;
     }
     if (node.nodeType !== 1) return;
     const elem = node as Element;
-    if (skipTags.has(elem.tagName.toUpperCase())) return;
+    if (skipTags.has(elem.tagName.toUpperCase())) {
+      flushSegment();
+      return;
+    }
     for (let i = 0; i < elem.childNodes.length; i += 1) {
       const child = elem.childNodes[i];
       if (child) walk(child);
     }
   };
   walk(el);
+  flushSegment();
 
-  const visibleText = chunks.join(" ");
-  let hasUntypesetMath = false;
-  if (visibleText.includes("\\")) {
-    const isEscaped = (index: number): boolean => {
-      let backslashes = 0;
-      for (let j = index - 1; j >= 0 && visibleText[j] === "\\"; j -= 1) {
-        backslashes += 1;
-      }
-      return backslashes % 2 === 1;
-    };
-    const findUnescaped = (seq: string, from: number): number => {
-      let pos = visibleText.indexOf(seq, from);
-      while (pos !== -1) {
-        if (!isEscaped(pos)) return pos;
-        pos = visibleText.indexOf(seq, pos + 1);
-      }
-      return -1;
-    };
-
-    let idx = 0;
-    while (idx < visibleText.length) {
-      const slash = visibleText.indexOf("\\", idx);
-      if (slash === -1 || slash + 1 >= visibleText.length) break;
-      if (isEscaped(slash)) {
-        idx = slash + 1;
-        continue;
-      }
-      const next = visibleText[slash + 1];
-      if (next === "(" || next === "[") {
-        const closeSeq = next === "(" ? "\\)" : "\\]";
-        const close = findUnescaped(closeSeq, slash + 2);
-        if (close !== -1) {
-          if (visibleText.slice(slash + 2, close).trim().length > 0) {
-            hasUntypesetMath = true;
-            break;
-          }
-          idx = close + 2;
-          continue;
-        }
-      } else if (next === "b" && visibleText.startsWith("\\begin{", slash)) {
-        const match = /^\\begin\{([A-Za-z*]+)\}/.exec(visibleText.slice(slash));
-        const envName = match?.[1];
-        if (
-          envName &&
-          match &&
-          findUnescaped(`\\end{${envName}}`, slash + match[0].length) !== -1
-        ) {
-          hasUntypesetMath = true;
-          break;
-        }
-      }
-      idx = slash + 2;
-    }
-  }
-
-  return { hasContent, qaHeight, hasUntypesetMath };
+  return { hasContent, qaHeight, textSegments };
 }
 
 /**
  * Waits for an OpenStudy opaque `<iframe sandbox="allow-scripts">` CardStage (ADR-0010) to finish
- * mounting rendered content, typesetting MathJax SVGs (when applicable), loading fonts/images
- * inside the frame, and settling its `ResizeObserver`-driven height before a visual snapshot.
+ * mounting rendered content for the active side, typesetting MathJax SVGs (when applicable),
+ * loading fonts/images inside the frame, and settling its `ResizeObserver`-driven height before
+ * a visual snapshot.
  */
 export async function waitForCardSandboxReady(
   iframe: Locator,
@@ -385,37 +345,43 @@ export async function waitForCardSandboxReady(
 
   await qa.waitFor({ state: "attached", timeout: Math.max(1_000, deadline - Date.now()) });
 
-  // Wait for expected side, rendered #qa content, positive height, and MathJax settlement.
+  // Wait for rendered side inside the iframe, rendered #qa content, positive height, and MathJax settlement.
+  let settledTargetSide: string | undefined = options.expectSide;
   while (true) {
-    const side = await iframe.getAttribute("data-side");
+    const hostSide = await iframe.getAttribute("data-side");
+    const renderedSide = await frameHtml.getAttribute("data-openstudy-side");
     const contentHeight = Number(await iframe.getAttribute("data-content-height"));
     const mathState = await frameHtml.getAttribute("data-openstudy-mathjax");
     const hasMathScript = (await mathScript.count()) > 0;
     const qaSnapshot = await qa.evaluate(inspectQaRenderState);
+    const hasUntypesetMath = qaSnapshot.textSegments.some(textContainsMathJaxDelimiters);
 
     if (expectMathJax !== false && mathState === "error") {
       throw new Error("CardStage MathJax rendering failed (data-openstudy-mathjax=error)");
     }
 
-    const sideReady = !options.expectSide || side === options.expectSide;
+    const targetSide =
+      options.expectSide ?? (hostSide === "front" || hostSide === "back" ? hostSide : undefined);
+    const sideReady = !targetSide || (hostSide === targetSide && renderedSide === targetSide);
     const contentReady = qaSnapshot.hasContent && qaSnapshot.qaHeight > 0;
     const heightReady = Number.isFinite(contentHeight) && contentHeight > 0;
     const mathReady =
       expectMathJax === false
         ? true
         : expectMathJax === true
-          ? mathState === "ready" && !qaSnapshot.hasUntypesetMath
+          ? mathState === "ready" && !hasUntypesetMath
           : mathState !== "loading" &&
-            !qaSnapshot.hasUntypesetMath &&
+            !hasUntypesetMath &&
             (!hasMathScript || mathState === "ready");
 
     if (sideReady && contentReady && heightReady && mathReady) {
+      settledTargetSide = targetSide;
       break;
     }
 
     if (Date.now() >= deadline) {
       throw new Error(
-        `Timed out waiting for CardStage iframe readiness (side=${String(side)}, hasContent=${String(qaSnapshot.hasContent)}, qaHeight=${String(qaSnapshot.qaHeight)}, contentHeight=${String(contentHeight)}, mathJax=${String(mathState)}, hasUntypesetMath=${String(qaSnapshot.hasUntypesetMath)})`,
+        `Timed out waiting for CardStage iframe readiness (hostSide=${String(hostSide)}, renderedSide=${String(renderedSide)}, hasContent=${String(qaSnapshot.hasContent)}, qaHeight=${String(qaSnapshot.qaHeight)}, contentHeight=${String(contentHeight)}, mathJax=${String(mathState)}, hasUntypesetMath=${String(hasUntypesetMath)})`,
       );
     }
     await defaultSleep(pollIntervalMs);
@@ -427,6 +393,7 @@ export async function waitForCardSandboxReady(
   await waitForStableValue<CardSandboxMetrics>(
     async () => {
       const contentHeight = Number(await iframe.getAttribute("data-content-height"));
+      const renderedSide = await frameHtml.getAttribute("data-openstudy-side");
       const box = await iframe.boundingBox();
       const qaSnapshot = await qa.evaluate(inspectQaRenderState);
       return {
@@ -434,7 +401,8 @@ export async function waitForCardSandboxReady(
         boxHeight: box ? Math.ceil(box.height) : 0,
         qaHeight: qaSnapshot.qaHeight,
         hasContent: qaSnapshot.hasContent,
-        hasUntypesetMath: qaSnapshot.hasUntypesetMath,
+        hasUntypesetMath: qaSnapshot.textSegments.some(textContainsMathJaxDelimiters),
+        renderedSide,
       };
     },
     (prev, curr) =>
@@ -442,10 +410,12 @@ export async function waitForCardSandboxReady(
       curr.boxHeight > 0 &&
       curr.qaHeight > 0 &&
       curr.hasContent &&
+      (!settledTargetSide || curr.renderedSide === settledTargetSide) &&
       (expectMathJax === false || !curr.hasUntypesetMath) &&
       prev.contentHeight === curr.contentHeight &&
       prev.boxHeight === curr.boxHeight &&
-      prev.qaHeight === curr.qaHeight,
+      prev.qaHeight === curr.qaHeight &&
+      prev.renderedSide === curr.renderedSide,
     {
       timeoutMs: Math.max(1_000, deadline - Date.now()),
       stableMs,
