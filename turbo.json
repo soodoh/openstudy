@@ -17,6 +17,18 @@
     "test": {
       "outputLogs": "errors-only"
     },
+    "openstudy#test": {
+      "outputLogs": "errors-only",
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/README.md",
+        "$TURBO_ROOT$/LICENSE",
+        "$TURBO_ROOT$/apps/landing/src/app.tsx",
+        "$TURBO_ROOT$/docs/self-hosting.md",
+        "$TURBO_ROOT$/deploy/**",
+        "$TURBO_ROOT$/Dockerfile"
+      ]
+    },
     "@openstudy/config#test": {
       "outputLogs": "errors-only",
       "inputs": [

@@ -41,6 +41,7 @@ jobs:
       app: ${{ steps.scope.outputs.app }}
       lint: ${{ steps.scope.outputs.lint }}
       container: ${{ steps.scope.outputs.container }}
+      checks: ${{ steps.scope.outputs.checks }}
 
     steps:
       - name: Checkout PR history
@@ -60,7 +61,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             bash tooling/config/scripts/ci-gate.sh pr-scope "$PR_BASE" "$PR_HEAD" >> "$GITHUB_OUTPUT"
           else
-            printf 'app=true\nlint=true\ncontainer=true\n' >> "$GITHUB_OUTPUT"
+            printf 'app=true\nlint=true\ncontainer=true\nchecks=true\n' >> "$GITHUB_OUTPUT"
           fi
           cat "$GITHUB_OUTPUT"
 
@@ -89,7 +90,7 @@ jobs:
   check:
     name: Checks (Typecheck, Test, Build)
     needs: scope
-    if: needs.scope.outputs.app == 'true'
+    if: needs.scope.outputs.checks == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -328,6 +329,7 @@ jobs:
         env:
           SCOPE: ${{ needs.scope.result }}
           APP: ${{ needs.scope.outputs.app }}
+          CHECKS_NEEDED: ${{ needs.scope.outputs.checks }}
           LINT_NEEDED: ${{ needs.scope.outputs.lint }}
           LINT: ${{ needs.lint.result }}
           CHECK: ${{ needs.check.result }}
@@ -339,7 +341,7 @@ jobs:
         run: |
           bash tooling/config/scripts/ci-gate.sh verify "$SCOPE" \
             "Lint=$LINT_NEEDED:$LINT" \
-            "Checks=$APP:$CHECK" \
+            "Checks=$CHECKS_NEEDED:$CHECK" \
             "Browser=$APP:$BROWSER" \
             "Cross-browser=$APP:$CROSS_BROWSER" \
             "Container=$CONTAINER_NEEDED:$CONTAINER" \
