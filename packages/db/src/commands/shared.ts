@@ -186,7 +186,9 @@ export function nextNewCardPosition(
   return (row?.maxPos ?? -1) + 1;
 }
 
-export function loadActiveDeckSet(ctx: CommandExecutionContext): ActiveDeckSet {
+export function loadActiveDeckSet(
+  ctx: Pick<CommandExecutionContext, "connection" | "collectionId">,
+): ActiveDeckSet {
   return activeDeckSet(
     ctx.connection.db
       .select({ id: decks.id, isDefault: decks.isDefault, trashedAt: decks.trashedAt })
