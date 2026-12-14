@@ -25,9 +25,19 @@ const BASE_OPENSTUDY_INPUTS = [
   "$TURBO_ROOT$/docs/self-hosting.md",
 ] as const;
 
+const BASE_CONFIG_INPUTS = [
+  "$TURBO_DEFAULT$",
+  "$TURBO_ROOT$/turbo.json",
+  "$TURBO_ROOT$/apps/*/src/**",
+  "$TURBO_ROOT$/**/*.md",
+  "!$TURBO_ROOT$/.agents/skills/**",
+  "!$TURBO_ROOT$/.claude/skills/**",
+] as const;
+
 interface FixtureOptions {
   readonly runbookFiles?: readonly string[];
   readonly openstudyInputs?: readonly string[];
+  readonly configInputs?: readonly string[];
   readonly appPaths?: string;
   readonly checksOnlyPaths?: string;
   readonly extraFiles?: Record<string, string>;
@@ -36,6 +46,7 @@ interface FixtureOptions {
 async function checkFixture(options: FixtureOptions = {}): Promise<string[]> {
   const runbookFiles = options.runbookFiles ?? BASE_RUNBOOK_FILES;
   const openstudyInputs = options.openstudyInputs ?? BASE_OPENSTUDY_INPUTS;
+  const configInputs = options.configInputs ?? BASE_CONFIG_INPUTS;
   const appPaths = options.appPaths ?? "apps/ deploy/ tooling/";
   const checksOnlyPaths = options.checksOnlyPaths ?? "docs/ ':(glob)*.md' LICENSE";
 
@@ -56,6 +67,9 @@ async function checkFixture(options: FixtureOptions = {}): Promise<string[]> {
       tasks: {
         "openstudy#test": {
           inputs: openstudyInputs,
+        },
+        "@openstudy/config#test": {
+          inputs: configInputs,
         },
       },
     }),
@@ -100,7 +114,7 @@ describe("parseCiGateArray", () => {
 });
 
 describe("checkTestInputScope", () => {
-  test("passes when runbook files are covered by openstudy#test Turbo inputs and CI Checks scope", async () => {
+  test("passes when runbook files, turbo.json, and non-vendored Markdown are covered", async () => {
     expect(await checkFixture()).toEqual([]);
   });
 
@@ -119,6 +133,45 @@ describe("checkTestInputScope", () => {
       }),
     ).toEqual([
       "apps/web/src/server/config.ts is missing from openstudy#test inputs in turbo.json",
+    ]);
+  });
+
+  test("reports a runbook file excluded by a negated glob in openstudy#test Turbo inputs", async () => {
+    expect(
+      await checkFixture({
+        openstudyInputs: [
+          ...BASE_OPENSTUDY_INPUTS,
+          "!$TURBO_ROOT$/LICENSE",
+          "!src/server/config.ts",
+        ],
+      }),
+    ).toEqual([
+      "LICENSE is missing from openstudy#test inputs in turbo.json",
+      "apps/web/src/server/config.ts is missing from openstudy#test inputs in turbo.json",
+    ]);
+  });
+
+  test("reports when @openstudy/config#test inputs omit turbo.json or non-vendored Markdown depths", async () => {
+    expect(
+      await checkFixture({
+        configInputs: BASE_CONFIG_INPUTS.filter((input) => input !== "$TURBO_ROOT$/turbo.json"),
+      }),
+    ).toEqual(["turbo.json is missing from @openstudy/config#test inputs in turbo.json"]);
+
+    expect(
+      await checkFixture({
+        configInputs: [
+          "$TURBO_DEFAULT$",
+          "$TURBO_ROOT$/turbo.json",
+          "$TURBO_ROOT$/apps/*/src/**",
+          "$TURBO_ROOT$/*.md",
+          "$TURBO_ROOT$/apps/*/*.md",
+        ],
+      }),
+    ).toEqual([
+      ".github/PULL_REQUEST_TEMPLATE.md is missing from @openstudy/config#test inputs in turbo.json",
+      "apps/web/notes/guide.md is missing from @openstudy/config#test inputs in turbo.json",
+      "notes/todo.md is missing from @openstudy/config#test inputs in turbo.json",
     ]);
   });
 

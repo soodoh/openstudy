@@ -2,7 +2,10 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { citedFiles, listScannableFiles } from "./docs-links";
 
-export type MissingTestInputList = "openstudy-turbo-inputs" | "ci-checks-scope";
+export type MissingTestInputList =
+  | "openstudy-turbo-inputs"
+  | "config-turbo-inputs"
+  | "ci-checks-scope";
 
 export interface TestInputScopeViolation {
   readonly file: string;
@@ -11,11 +14,30 @@ export interface TestInputScopeViolation {
 
 const RUNBOOK_FILES_MODULE = "apps/web/src/server/self-hosting-runbook-files.ts";
 const CI_GATE_SCRIPT = "tooling/config/scripts/ci-gate.sh";
+const TURBO_ROOT_PREFIX = "$TURBO_ROOT$/";
+const NEGATED_TURBO_ROOT_PREFIX = "!$TURBO_ROOT$/";
+
+/**
+ * Paths `@openstudy/config#test` must include in `turbo.json` so edits to `turbo.json`, the
+ * runbook file list, `ci-gate.sh`, or newly added non-vendored Markdown at any depth miss Turbo's
+ * cache during `bun run test`.
+ */
+const CONFIG_GUARD_REQUIRED_INPUTS = [
+  ".github/PULL_REQUEST_TEMPLATE.md",
+  "README.md",
+  RUNBOOK_FILES_MODULE,
+  "apps/web/notes/guide.md",
+  "notes/todo.md",
+  CI_GATE_SCRIPT,
+  "turbo.json",
+] as const;
 
 export function formatTestInputScopeViolation(violation: TestInputScopeViolation): string {
   switch (violation.missingFrom) {
     case "openstudy-turbo-inputs":
       return `${violation.file} is missing from openstudy#test inputs in turbo.json`;
+    case "config-turbo-inputs":
+      return `${violation.file} is missing from @openstudy/config#test inputs in turbo.json`;
     case "ci-checks-scope":
       return `${violation.file} is missing from CI Checks scope (APP_PATHS + CHECKS_ONLY_PATHS in tooling/config/scripts/ci-gate.sh)`;
     default: {
@@ -23,6 +45,40 @@ export function formatTestInputScopeViolation(violation: TestInputScopeViolation
       return unreachable;
     }
   }
+}
+
+function matchesTurboPattern(packageDir: string, pattern: string, file: string): boolean {
+  if (pattern === "$TURBO_DEFAULT$") {
+    return file.startsWith(`${packageDir}/`);
+  }
+  if (pattern.startsWith(TURBO_ROOT_PREFIX)) {
+    return new Bun.Glob(pattern.slice(TURBO_ROOT_PREFIX.length)).match(file);
+  }
+  if (!file.startsWith(`${packageDir}/`)) {
+    return false;
+  }
+  return new Bun.Glob(pattern).match(file.slice(packageDir.length + 1));
+}
+
+export function isCoveredByTurboInputs(
+  packageDir: string,
+  inputs: readonly string[],
+  file: string,
+): boolean {
+  let included = false;
+  for (const input of inputs) {
+    if (input.startsWith("!")) {
+      const excludedPattern = input.startsWith(NEGATED_TURBO_ROOT_PREFIX)
+        ? `${TURBO_ROOT_PREFIX}${input.slice(NEGATED_TURBO_ROOT_PREFIX.length)}`
+        : input.slice(1);
+      if (matchesTurboPattern(packageDir, excludedPattern, file)) {
+        return false;
+      }
+    } else if (!included && matchesTurboPattern(packageDir, input, file)) {
+      included = true;
+    }
+  }
+  return included;
 }
 
 async function loadRunbookTestRepoFiles(root: string): Promise<readonly string[]> {
@@ -60,10 +116,7 @@ export async function checkTestInputScope(root: string): Promise<TestInputScopeV
     tasks?: Record<string, { inputs?: string[] }>;
   };
   const openstudyInputs = turbo.tasks?.["openstudy#test"]?.inputs ?? [];
-  const hasDefault = openstudyInputs.includes("$TURBO_DEFAULT$");
-  const rootGlobs = openstudyInputs
-    .filter((input) => input.startsWith("$TURBO_ROOT$/"))
-    .map((input) => new Bun.Glob(input.slice("$TURBO_ROOT$/".length)));
+  const configInputs = turbo.tasks?.["@openstudy/config#test"]?.inputs ?? [];
 
   const ciGate = await Bun.file(join(root, CI_GATE_SCRIPT)).text();
   const checksPathspecs = [
@@ -79,13 +132,14 @@ export async function checkTestInputScope(root: string): Promise<TestInputScopeV
   ].sort();
 
   const violations: TestInputScopeViolation[] = [];
+  for (const required of CONFIG_GUARD_REQUIRED_INPUTS) {
+    if (!isCoveredByTurboInputs("tooling/config", configInputs, required)) {
+      violations.push({ file: required, missingFrom: "config-turbo-inputs" });
+    }
+  }
   for (const file of checksCandidates) {
-    if (runbookFileSet.has(file)) {
-      const coveredByTurbo =
-        (hasDefault && file.startsWith("apps/web/")) || rootGlobs.some((glob) => glob.match(file));
-      if (!coveredByTurbo) {
-        violations.push({ file, missingFrom: "openstudy-turbo-inputs" });
-      }
+    if (runbookFileSet.has(file) && !isCoveredByTurboInputs("apps/web", openstudyInputs, file)) {
+      violations.push({ file, missingFrom: "openstudy-turbo-inputs" });
     }
     if (!inChecksScope.has(file)) {
       violations.push({ file, missingFrom: "ci-checks-scope" });
