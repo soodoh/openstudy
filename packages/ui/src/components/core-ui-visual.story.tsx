@@ -1,6 +1,7 @@
 import {
+  CLOZE_BUILTIN_NOTE_TYPE,
+  DEFAULT_CLOZE_CARD_CSS,
   DEFAULT_DECK_PRESET_CONFIG,
-  DEFAULT_STANDARD_CARD_CSS,
   type DeckPreset,
   type NoteType,
   STANDARD_BUILTIN_NOTE_TYPES,
@@ -488,76 +489,36 @@ export function DeckOverridesDialogVisual() {
 }
 
 const VISUAL_NOTE_TYPES: readonly NoteType[] = [
-  ...STANDARD_BUILTIN_NOTE_TYPES.map((spec, idx) => ({
-    id: `nt-${spec.builtInKind}`,
-    collectionId: "col-visual",
-    name: spec.name,
-    kind: spec.kind,
-    builtInKind: spec.builtInKind,
-    css: DEFAULT_STANDARD_CARD_CSS,
-    fields: spec.fields.map((field, fIdx) => ({
-      id: `f-${spec.builtInKind}-${fIdx}`,
-      name: field.name,
-      kind: field.kind,
-      ordinal: fIdx,
-      sticky: field.sticky,
-      rtl: field.rtl,
-      isSortField: field.isSortField,
-    })),
-    cardTemplates: spec.cardTemplates.map((tpl, tIdx) => ({
-      id: `tpl-${spec.builtInKind}-${tIdx}`,
-      noteTypeId: `nt-${spec.builtInKind}`,
-      name: tpl.name,
-      ordinal: tIdx,
-      frontTemplate: tpl.frontTemplate,
-      backTemplate: tpl.backTemplate,
-      deckOverrideId: null,
-    })),
-    createdAt: 1_700_000_000_000 + idx,
-    updatedAt: 1_700_000_000_000 + idx,
+  ...STANDARD_BUILTIN_NOTE_TYPES,
+  CLOZE_BUILTIN_NOTE_TYPE,
+].map((spec, idx) => ({
+  id: `nt-${spec.builtInKind}`,
+  collectionId: "col-visual",
+  name: spec.name,
+  kind: spec.kind,
+  builtInKind: spec.builtInKind,
+  css: spec.css,
+  fields: spec.fields.map((field, fIdx) => ({
+    id: `f-${spec.builtInKind}-${fIdx}`,
+    name: field.name,
+    kind: field.kind,
+    ordinal: fIdx,
+    sticky: field.sticky,
+    rtl: field.rtl,
+    ...(field.isSortField !== undefined ? { isSortField: field.isSortField } : {}),
   })),
-  {
-    id: "nt-cloze",
-    collectionId: "col-visual",
-    name: "Cloze",
-    kind: "cloze",
-    builtInKind: "cloze",
-    css: DEFAULT_STANDARD_CARD_CSS,
-    fields: [
-      {
-        id: "f-cloze-0",
-        name: "Text",
-        kind: "cloze_text",
-        ordinal: 0,
-        sticky: false,
-        rtl: false,
-        isSortField: true,
-      },
-      {
-        id: "f-cloze-1",
-        name: "Back Extra",
-        kind: "rich_text",
-        ordinal: 1,
-        sticky: false,
-        rtl: false,
-        isSortField: false,
-      },
-    ],
-    cardTemplates: [
-      {
-        id: "tpl-cloze-0",
-        noteTypeId: "nt-cloze",
-        name: "Cloze",
-        ordinal: 0,
-        frontTemplate: "{{cloze:Text}}",
-        backTemplate: "{{cloze:Text}}<br>\n{{Back Extra}}",
-        deckOverrideId: null,
-      },
-    ],
-    createdAt: 1_700_000_000_010,
-    updatedAt: 1_700_000_000_010,
-  },
-];
+  cardTemplates: spec.cardTemplates.map((tpl, tIdx) => ({
+    id: `tpl-${spec.builtInKind}-${tIdx}`,
+    noteTypeId: `nt-${spec.builtInKind}`,
+    name: tpl.name,
+    ordinal: tIdx,
+    frontTemplate: tpl.frontTemplate,
+    backTemplate: tpl.backTemplate,
+    deckOverrideId: null,
+  })),
+  createdAt: 1_700_000_000_000 + idx,
+  updatedAt: 1_700_000_000_000 + idx,
+}));
 
 const VISUAL_EDITOR_DECKS: readonly NoteEditorDeckOption[] = [
   { id: "deck-default", name: "Default", path: "Default" },
@@ -572,7 +533,7 @@ const DRAWER_REVIEW_CARD: ActiveReviewCardFront = {
   templateName: "Cloze 1",
   seed: "card-bio-c1:0",
   frontHtml: '<p><span class="cloze">[...]</span> generates ATP via chemiosmosis.</p>',
-  css: DEFAULT_STANDARD_CARD_CSS,
+  css: DEFAULT_CLOZE_CARD_CSS,
   hasTypeIn: false,
   maxAnswerSeconds: 60,
 };
@@ -649,9 +610,6 @@ const CRISTAE_DIAGRAM_SVG = [
 
 const CRISTAE_DIAGRAM_DATA_URL = `data:image/svg+xml;utf8,${encodeURIComponent(CRISTAE_DIAGRAM_SVG)}`;
 
-const FALLBACK_SILENT_WAV_DATA_URL =
-  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQQAAAAAAA==";
-
 const POPULATED_CLOZE_TEXT_HTML = [
   '<p>{{c1::Mitochondria}} drive <strong><em>Chemiosmotic coupling</em></strong> via <u>proton-motive force</u> (not <s>passive diffusion</s>) across <code>ATP synthase (F0F1)</code> in H<sub>2</sub>O at 10<sup>7</sup> V/m (<a href="https://openstudy.example/atp">Mitchell model</a>).</p>',
   "<p>{{c2::Oxidative phosphorylation::pathway}} [sound:openstudy-media://audio-atp-pronounce]</p>",
@@ -678,7 +636,7 @@ async function noopUploadMedia(file: File): Promise<NoteEditorUploadedMedia> {
 
 export function TipTapNoteEditorVisual({
   populated = false,
-  audioDataUrl = FALLBACK_SILENT_WAV_DATA_URL,
+  audioDataUrl,
 }: {
   readonly populated?: boolean;
   readonly audioDataUrl?: string;
@@ -696,11 +654,11 @@ export function TipTapNoteEditorVisual({
               existingTags={["biology::cell", "biochemistry::atp", "physiology"]}
               initialMediaUrls={{
                 "img-cristae-diagram": CRISTAE_DIAGRAM_DATA_URL,
-                "audio-atp-pronounce": audioDataUrl,
+                ...(audioDataUrl ? { "audio-atp-pronounce": audioDataUrl } : {}),
               }}
               initialMediaMimeTypes={{
                 "img-cristae-diagram": "image/svg+xml",
-                "audio-atp-pronounce": "audio/wav",
+                ...(audioDataUrl ? { "audio-atp-pronounce": "audio/wav" } : {}),
               }}
               initialNote={{
                 id: "note-rich-1",

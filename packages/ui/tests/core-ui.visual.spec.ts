@@ -2,6 +2,7 @@ import { createTestWavBytes } from "@openstudy/config/test-media-fixtures";
 import {
   pinVisualClock,
   waitForAnimationFrames,
+  waitForImagesDecoded,
   waitForVisualReady,
 } from "@openstudy/config/visual";
 import { expect, type Page, test } from "@playwright/test";
@@ -116,11 +117,25 @@ test.describe("Core UI Components visual regression", () => {
       await page.mouse.move(0, 0);
       await sentinel.focus();
 
+      const unfocusedButtonShadow = await button.evaluate(
+        (el) => window.getComputedStyle(el).boxShadow,
+      );
+      const unfocusedInputShadow = await input.evaluate(
+        (el) => window.getComputedStyle(el).boxShadow,
+      );
+      const unfocusedSystemLabelShadow = await systemLabel.evaluate(
+        (el) => window.getComputedStyle(el).boxShadow,
+      );
+
       // 1. Real Tab -> Button :focus-visible ring
       await page.keyboard.press("Tab");
       await expect(button).toBeFocused();
       expect(await button.evaluate((el) => el.matches(":focus-visible"))).toBe(true);
-      expect(await button.evaluate((el) => window.getComputedStyle(el).boxShadow)).not.toBe("none");
+      const focusedButtonShadow = await button.evaluate(
+        (el) => window.getComputedStyle(el).boxShadow,
+      );
+      expect(focusedButtonShadow).not.toBe("none");
+      expect(focusedButtonShadow).not.toBe(unfocusedButtonShadow);
       await waitForVisualReady(page, { waitForCardIframes: false });
       await expect(stage).toHaveScreenshot(`focus-ring-button-${theme}.png`);
 
@@ -128,17 +143,23 @@ test.describe("Core UI Components visual regression", () => {
       await page.keyboard.press("Tab");
       await expect(input).toBeFocused();
       expect(await input.evaluate((el) => el.matches(":focus-visible"))).toBe(true);
-      expect(await input.evaluate((el) => window.getComputedStyle(el).boxShadow)).not.toBe("none");
+      const focusedInputShadow = await input.evaluate(
+        (el) => window.getComputedStyle(el).boxShadow,
+      );
+      expect(focusedInputShadow).not.toBe("none");
+      expect(focusedInputShadow).not.toBe(unfocusedInputShadow);
       await waitForVisualReady(page, { waitForCardIframes: false });
       await expect(stage).toHaveScreenshot(`focus-ring-input-${theme}.png`);
 
-      // 3. Real Tab -> ThemeSwitcher radio :focus-visible ring on parent label
+      // 3. Real Tab -> ThemeSwitcher radio :focus-visible ring on parent label (compared against baseline shadow-xs)
       await page.keyboard.press("Tab");
       await expect(systemRadio).toBeFocused();
       expect(await systemRadio.evaluate((el) => el.matches(":focus-visible"))).toBe(true);
-      expect(await systemLabel.evaluate((el) => window.getComputedStyle(el).boxShadow)).not.toBe(
-        "none",
+      const focusedSystemLabelShadow = await systemLabel.evaluate(
+        (el) => window.getComputedStyle(el).boxShadow,
       );
+      expect(focusedSystemLabelShadow).not.toBe("none");
+      expect(focusedSystemLabelShadow).not.toBe(unfocusedSystemLabelShadow);
       await waitForVisualReady(page, { waitForCardIframes: false });
       await expect(stage).toHaveScreenshot(`focus-ring-theme-switcher-${theme}.png`);
     }
@@ -209,8 +230,14 @@ test.describe("Core UI Components visual regression", () => {
     await expect(drawer.getByRole("heading", { name: "Edit Note" })).toBeVisible();
     await expect(drawer.getByTestId("preview-card-count")).toHaveText("2 cards");
 
+    const allCardIframes = component.locator('iframe[sandbox="allow-scripts"]');
+    await expect(allCardIframes).toHaveCount(2);
+    const activeReviewFrame = allCardIframes.nth(0).contentFrame();
     const previewFrame = drawer.frameLocator('iframe[sandbox="allow-scripts"]');
+
+    await expect(activeReviewFrame.locator("body.card")).not.toHaveClass(/\bnightMode\b/);
     await expect(previewFrame.locator("body.card")).not.toHaveClass(/\bnightMode\b/);
+    await expect(activeReviewFrame.locator("#qa")).toContainText("generates ATP via chemiosmosis.");
     await expect(previewFrame.locator("#qa")).toContainText("generates ATP via chemiosmosis.");
 
     await clearPointerAndFocus(page);
@@ -219,6 +246,7 @@ test.describe("Core UI Components visual regression", () => {
 
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
+    await expect(activeReviewFrame.locator("body.card")).toHaveClass(/\bnightMode\b/);
     await expect(previewFrame.locator("body.card")).toHaveClass(/\bnightMode\b/);
 
     await clearPointerAndFocus(page);
@@ -281,6 +309,7 @@ test.describe("Core UI Components visual regression", () => {
     await expect(richText.locator('[data-sound-chip="audio-atp-pronounce"]')).toBeVisible();
     const inlineImg = richText.locator('img.openstudy-editor-image[data-media-status="ready"]');
     await expect(inlineImg).toBeVisible();
+    await waitForImagesDecoded(richText);
     expect(await inlineImg.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(
       0,
     );
@@ -319,6 +348,13 @@ test.describe("Core UI Components visual regression", () => {
     const previewRegion = populatedEditor.getByRole("region", { name: "Live Card preview" });
     await previewRegion.getByRole("button", { name: "Back", exact: true }).click();
     await expect(populatedEditor.getByTestId("audio-player-dock")).toBeVisible();
+    const timeBox = await populatedEditor.getByTestId("audio-time-display").boundingBox();
+    const clipLabelBox = await populatedEditor.getByTestId("audio-single-clip-label").boundingBox();
+    expect(timeBox).not.toBeNull();
+    expect(clipLabelBox).not.toBeNull();
+    expect(Math.round((timeBox?.x ?? 0) + (timeBox?.width ?? 0))).toBeLessThanOrEqual(
+      Math.round(clipLabelBox?.x ?? 0),
+    );
     await populatedEditor
       .getByTestId("host-audio-element")
       .evaluate(async (audio: HTMLAudioElement) => {
