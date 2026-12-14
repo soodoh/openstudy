@@ -237,6 +237,67 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  visual:
+    name: Visual (UI Stories & E2E)
+    needs: scope
+    if: needs.scope.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Runs compare-only inside the exact digest-pinned Linux/amd64 Playwright container image
+    # defined in tooling/config/src/visual-image.ts (checked below).
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c
+      options: --user 1001 --shm-size=1g
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # oven-sh/setup-bun extracts with unzip, which the image lacks; npm ships the same pinned Bun.
+      - name: Setup Bun
+        run: |
+          BUN_VERSION=$(node -p 'require("./package.json").packageManager.split("@")[1]')
+          NODE_OPTIONS="--dns-result-order=ipv4first" npm install --global --prefix "$HOME/.bun-npm" --no-fund --no-audit --no-update-notifier --fetch-timeout=15000 --fetch-retries=3 --allow-scripts=bun "bun@${BUN_VERSION}"
+          echo "$HOME/.bun-npm/bin" >> "$GITHUB_PATH"
+
+      - name: Check container image matches pinned Playwright version and digest
+        run: |
+          bun -e '
+            import { validateVisualImagePin } from "./tooling/config/src/visual-image";
+            const violations = await validateVisualImagePin(".");
+            if (violations.length > 0) {
+              for (const violation of violations) console.error(`::error::${violation}`);
+              process.exit(1);
+            }
+          '
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Playwright visual regression suites (compare-only)
+        env:
+          OPENSTUDY_VISUAL_IN_CONTAINER: "1"
+        run: bun run test:visual
+
+      - name: Upload visual regression diff and failure diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-visual-failure-diagnostics-${{ github.run_attempt }}
+          path: |
+            packages/ui/test-results/**/*-expected.png
+            packages/ui/test-results/**/*-actual.png
+            packages/ui/test-results/**/*-diff.png
+            packages/ui/test-results/**/error-context.md
+            packages/ui/test-results/**/trace.zip
+            apps/e2e/test-results/**/*-expected.png
+            apps/e2e/test-results/**/*-actual.png
+            apps/e2e/test-results/**/*-diff.png
+            apps/e2e/test-results/**/error-context.md
+            apps/e2e/test-results/**/trace.zip
+          if-no-files-found: ignore
+          retention-days: 7
+
   container:
     name: Container contract smoke
     needs: scope
@@ -312,7 +373,7 @@ jobs:
 
   gate:
     name: CI gate
-    needs: [scope, lint, check, browser, cross-browser, container, upgrade]
+    needs: [scope, lint, check, browser, cross-browser, visual, container, upgrade]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -335,6 +396,7 @@ jobs:
           CHECK: ${{ needs.check.result }}
           BROWSER: ${{ needs.browser.result }}
           CROSS_BROWSER: ${{ needs.cross-browser.result }}
+          VISUAL: ${{ needs.visual.result }}
           CONTAINER_NEEDED: ${{ needs.scope.outputs.container }}
           CONTAINER: ${{ needs.container.result }}
           UPGRADE: ${{ needs.upgrade.result }}
@@ -344,5 +406,6 @@ jobs:
             "Checks=$CHECKS_NEEDED:$CHECK" \
             "Browser=$APP:$BROWSER" \
             "Cross-browser=$APP:$CROSS_BROWSER" \
+            "Visual=$APP:$VISUAL" \
             "Container=$CONTAINER_NEEDED:$CONTAINER" \
             "Upgrade=$CONTAINER_NEEDED:$UPGRADE"

@@ -48,7 +48,8 @@ function readPlaywrightVersion(pkg: PackageJsonWithPlaywright): string | undefin
 
 /**
  * Verifies that `VISUAL_PLAYWRIGHT_IMAGE` stays aligned with the pinned `@playwright/test`
- * version in the root `package.json` and every workspace package that depends on it.
+ * version in the root `package.json`, every workspace package that depends on it, and
+ * `.github/workflows/ci.yml` (`jobs.visual.container.image`) when present.
  */
 export async function validateVisualImagePin(
   repoRoot: string,
@@ -91,6 +92,34 @@ export async function validateVisualImagePin(
           `${match} pins @playwright/test "${version}" instead of root "${rootVersion}"`,
         );
       }
+    }
+  }
+
+  const ciWorkflowPath = join(repoRoot, ".github", "workflows", "ci.yml");
+  const ciWorkflowFile = Bun.file(ciWorkflowPath);
+  if (await ciWorkflowFile.exists()) {
+    let doc: {
+      readonly jobs?: {
+        readonly visual?: {
+          readonly container?: string | { readonly image?: string };
+        };
+      };
+    };
+    try {
+      doc = Bun.YAML.parse(await ciWorkflowFile.text()) as typeof doc;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      violations.push(`Invalid YAML in .github/workflows/ci.yml: ${detail}`);
+      return violations;
+    }
+    const visualContainer = doc.jobs?.visual?.container;
+    const ciVisualImage =
+      typeof visualContainer === "string" ? visualContainer : visualContainer?.image;
+    const expectedReference = visualImageReference(image);
+    if (ciVisualImage !== expectedReference) {
+      violations.push(
+        `.github/workflows/ci.yml jobs.visual.container.image "${String(ciVisualImage)}" diverges from "${expectedReference}"`,
+      );
     }
   }
 

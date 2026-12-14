@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseCiGateArray } from "./test-input-scope";
+import { VISUAL_PLAYWRIGHT_IMAGE, visualImageReference } from "./visual-image";
+import { VISUAL_IN_CONTAINER_ENV } from "./visual-runner";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const SCRIPT = join(REPO_ROOT, "tooling/config/scripts/ci-gate.sh");
@@ -187,5 +189,190 @@ describe("ci-gate.sh verify", () => {
     const result = verify(scope, "Lint=true:success", job);
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr).toContain(message);
+  });
+});
+
+interface CiWorkflowStep {
+  readonly name?: string;
+  readonly if?: string;
+  readonly uses?: string;
+  readonly run?: string;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly with?: Readonly<Record<string, unknown>>;
+}
+
+interface CiWorkflowJob {
+  readonly if?: string;
+  readonly needs?: string | readonly string[];
+  readonly "runs-on"?: string;
+  readonly container?: {
+    readonly image?: string;
+    readonly options?: string;
+  };
+  readonly steps?: readonly CiWorkflowStep[];
+}
+
+interface CiWorkflowDoc {
+  readonly jobs: Readonly<Record<string, CiWorkflowJob>>;
+}
+
+async function readCiWorkflow(): Promise<CiWorkflowDoc> {
+  return Bun.YAML.parse(
+    await Bun.file(join(REPO_ROOT, ".github/workflows/ci.yml")).text(),
+  ) as CiWorkflowDoc;
+}
+
+describe("ci.yml visual job and gate wiring", () => {
+  test("runs visual compare-only in the digest-pinned Playwright container when app=true and uploads diff artifacts on failure", async () => {
+    expect(existsSync(join(REPO_ROOT, ".github/workflows/visual-update.yml"))).toBe(false);
+
+    const workflow = await readCiWorkflow();
+    const visual = workflow.jobs.visual;
+    expect(visual).toBeDefined();
+
+    const needs = typeof visual?.needs === "string" ? [visual.needs] : [...(visual?.needs ?? [])];
+    expect(needs).toEqual(["scope"]);
+    expect(visual?.if).toBe("needs.scope.outputs.app == 'true'");
+    expect(visual?.["runs-on"]).toBe("ubuntu-latest");
+    expect(visual?.container?.image).toBe(visualImageReference(VISUAL_PLAYWRIGHT_IMAGE));
+    expect(visual?.container?.options).toContain("--user 1001");
+    expect(visual?.container?.options).toContain("--shm-size=1g");
+
+    const steps = visual?.steps ?? [];
+    const parityStep = steps.find((step) => step.run?.includes("validateVisualImagePin"));
+    expect(parityStep).toBeDefined();
+
+    const visualRunStep = steps.find((step) => step.run?.includes("bun run test:visual"));
+    expect(visualRunStep).toBeDefined();
+    expect(visualRunStep?.env?.[VISUAL_IN_CONTAINER_ENV]).toBe("1");
+    expect(visualRunStep?.run).not.toMatch(/\s(-u|--update|--update-snapshots)\b/);
+
+    const uploadStep = steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"));
+    expect(uploadStep).toBeDefined();
+    expect(uploadStep?.if).toContain("failure()");
+    const artifactPaths = String(uploadStep?.with?.path ?? "")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    for (const suiteDir of ["packages/ui", "apps/e2e"]) {
+      for (const pattern of [
+        "*-expected.png",
+        "*-actual.png",
+        "*-diff.png",
+        "error-context.md",
+        "trace.zip",
+      ]) {
+        expect(artifactPaths).toContain(`${suiteDir}/test-results/**/${pattern}`);
+      }
+    }
+  });
+
+  test("requires visual in the CI gate when app=true and requires it skipped when app=false", async () => {
+    const workflow = await readCiWorkflow();
+    const gateJob = workflow.jobs.gate;
+    expect(gateJob).toBeDefined();
+
+    const allNonGateJobs = Object.keys(workflow.jobs).filter((jobId) => jobId !== "gate");
+    const gateNeeds =
+      typeof gateJob?.needs === "string" ? [gateJob.needs] : [...(gateJob?.needs ?? [])];
+    expect(gateNeeds).toContain("visual");
+    expect(gateNeeds.toSorted()).toEqual(allNonGateJobs.toSorted());
+
+    const verifyStep = gateJob?.steps?.find((step) =>
+      step.run?.includes("tooling/config/scripts/ci-gate.sh verify"),
+    );
+    expect(verifyStep?.run).toBeDefined();
+    expect(verifyStep?.env).toBeDefined();
+
+    const runGateJob = (options: {
+      scopeResult?: string;
+      outputs: Readonly<Record<"app" | "lint" | "checks" | "container", "true" | "false">>;
+      results: Readonly<Record<string, string>>;
+    }) => {
+      const env: Record<string, string> = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
+      for (const [envName, expr] of Object.entries(verifyStep?.env ?? {})) {
+        const outputMatch = /^\$\{\{\s*needs\.scope\.outputs\.([a-z_]+)\s*\}\}$/.exec(expr);
+        const resultMatch = /^\$\{\{\s*needs\.([a-z-]+)\.result\s*\}\}$/.exec(expr);
+        if (outputMatch) {
+          const key = outputMatch[1] as keyof typeof options.outputs;
+          env[envName] = options.outputs[key] ?? "";
+        } else if (resultMatch) {
+          const jobId = resultMatch[1] ?? "";
+          env[envName] =
+            jobId === "scope" ? (options.scopeResult ?? "success") : (options.results[jobId] ?? "");
+        } else {
+          throw new Error(`Unexpected env expression in gate job: ${envName}=${expr}`);
+        }
+      }
+
+      const proc = Bun.spawnSync(["bash", "-euo", "pipefail", "-c", verifyStep?.run ?? ""], {
+        cwd: REPO_ROOT,
+        env,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      return {
+        exitCode: proc.exitCode,
+        stdout: proc.stdout.toString(),
+        stderr: proc.stderr.toString(),
+      };
+    };
+
+    const appOutputs = {
+      app: "true",
+      lint: "true",
+      checks: "true",
+      container: "false",
+    } as const;
+    const passingAppResults = {
+      lint: "success",
+      check: "success",
+      browser: "success",
+      "cross-browser": "success",
+      visual: "success",
+      container: "skipped",
+      upgrade: "skipped",
+    };
+
+    expect(runGateJob({ outputs: appOutputs, results: passingAppResults }).exitCode).toBe(0);
+
+    for (const [badVisualResult, expectedStderr] of [
+      ["failure", "Visual must be success (got failure)"],
+      ["cancelled", "Visual must be success (got cancelled)"],
+      ["skipped", "Visual must be success (got skipped)"],
+      ["", "Visual must be success (got missing)"],
+    ] as const) {
+      const res = runGateJob({
+        outputs: appOutputs,
+        results: { ...passingAppResults, visual: badVisualResult },
+      });
+      expect(res.exitCode).not.toBe(0);
+      expect(res.stderr).toContain(expectedStderr);
+    }
+
+    const docsOnlyOutputs = {
+      app: "false",
+      lint: "true",
+      checks: "true",
+      container: "false",
+    } as const;
+    const passingDocsResults = {
+      lint: "success",
+      check: "success",
+      browser: "skipped",
+      "cross-browser": "skipped",
+      visual: "skipped",
+      container: "skipped",
+      upgrade: "skipped",
+    };
+
+    expect(runGateJob({ outputs: docsOnlyOutputs, results: passingDocsResults }).exitCode).toBe(0);
+
+    const unexpectedVisualRun = runGateJob({
+      outputs: docsOnlyOutputs,
+      results: { ...passingDocsResults, visual: "success" },
+    });
+    expect(unexpectedVisualRun.exitCode).not.toBe(0);
+    expect(unexpectedVisualRun.stderr).toContain("Visual must be skipped (got success)");
   });
 });
