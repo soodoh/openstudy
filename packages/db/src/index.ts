@@ -36,14 +36,18 @@ export {
 export {
   type BulkChangeNoteTypePlan,
   type BulkChangeNoteTypePreview,
+  type BulkFindReplacePlan,
   type BulkFindReplacePreview,
   type ChangeNoteTypePlanInput,
   type ComputeChangeNoteTypePlanResult,
+  type ComputeFindReplacePlanResult,
   computeBulkChangeNoteTypePlan,
+  computeBulkFindReplacePlan,
   type FindReplacePreviewInput,
   type FindReplacePreviewSample,
   listActiveCardIdsForNotes,
   listActiveNoteIdsForCards,
+  type PlannedFindReplaceNoteUpdate,
   previewBulkChangeNoteType,
   previewBulkFindReplace,
 } from "./bulk-previews";

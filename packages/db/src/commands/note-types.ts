@@ -1,29 +1,23 @@
-import { randomUUID } from "node:crypto";
-import {
-  planNoteCards,
-  resolveCardTemplateName,
-  sanitizeNoteFields,
-} from "@openstudy/card-runtime";
+import { sanitizeNoteFields } from "@openstudy/card-runtime";
 import {
   type CardTemplateInput,
   computeSortFieldNormalized,
-  createInitialSchedulingState,
   type NoteFieldDefinition,
   type NoteType,
-  type OrphanedCardImpactEntry,
 } from "@openstudy/domain";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import {
+  applyCardReconciliation,
+  type NoteCardReconciliationTarget,
+  planCollectionNoteCards,
+} from "../card-reconciliation";
 import { getNoteTypeById } from "../collection-queries";
 import { parseJsonSafe } from "../row-mappers";
-import { cards, cardTemplates, collections, decks, notes, noteTypes } from "../schema";
+import { cardTemplates, collections, decks, notes, noteTypes } from "../schema";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
   type CommandHandlerMap,
-  loadActiveDeckSet,
-  nextNewCardPosition,
-  requireActiveHomeDeck,
-  schedulingColumns,
 } from "./shared";
 
 function migrateNoteFieldsForUpdatedSchema(
@@ -218,53 +212,12 @@ export const noteTypeCommandHandlers: CommandHandlerMap<
       .where(and(eq(notes.collectionId, collectionId), eq(notes.noteTypeId, id)))
       .all();
 
-    const noteIds = noteRows.map((row) => row.id);
-    const allCardRows =
-      noteIds.length > 0
-        ? connection.db
-            .select({
-              id: cards.id,
-              noteId: cards.noteId,
-              generationKey: cards.generationKey,
-              deckId: cards.deckId,
-              trashedAt: cards.trashedAt,
-              trashReason: cards.trashReason,
-            })
-            .from(cards)
-            .where(and(eq(cards.collectionId, collectionId), inArray(cards.noteId, noteIds)))
-            .all()
-        : [];
-
-    const cardsByNoteId = new Map<string, typeof allCardRows>();
-    for (const cardRow of allCardRows) {
-      const list = cardsByNoteId.get(cardRow.noteId);
-      if (list) {
-        list.push(cardRow);
-      } else {
-        cardsByNoteId.set(cardRow.noteId, [cardRow]);
-      }
-    }
-
-    const canReconcileCards =
-      updatedNoteType.kind === "standard" ||
-      updatedNoteType.kind === "cloze" ||
-      updatedNoteType.kind === "image_occlusion";
-
     const noteFieldUpdates: Array<{
       readonly noteId: string;
       readonly fieldsJson: string;
       readonly sortFieldNormalized: string;
     }> = [];
-    const toOrphan: OrphanedCardImpactEntry[] = [];
-    const toReactivate: Array<{ readonly cardId: string; readonly deckId: string | null }> = [];
-    const toCreate: Array<{
-      readonly noteId: string;
-      readonly generationKey: string;
-      readonly deckId: string | null;
-    }> = [];
-    const activeDecks = canReconcileCards
-      ? loadActiveDeckSet(ctx)
-      : { activeIds: new Set<string>(), defaultDeckId: null };
+    const cardTargets: NoteCardReconciliationTarget[] = [];
 
     for (const noteRow of noteRows) {
       const rawFields = parseJsonSafe<Record<string, string>>(noteRow.fieldsJson, {});
@@ -288,140 +241,63 @@ export const noteTypeCommandHandlers: CommandHandlerMap<
       }
 
       // Only reconcile Cards on active Notes (trashed Notes keep their trashed Cards intact)
-      if (!canReconcileCards || noteRow.trashedAt !== null) {
+      if (noteRow.trashedAt !== null) {
         continue;
       }
 
-      const plan = planNoteCards({
+      // Orphan names come from the previous Note Type so removed templates keep theirs.
+      cardTargets.push({
         noteId: noteRow.id,
         noteType: updatedNoteType,
         fields: effectiveFields,
-        existingCards: cardsByNoteId.get(noteRow.id) ?? [],
         noteActive: true,
-        decks: activeDecks,
+        orphanLabelNoteType: previousNoteType,
       });
-      // Orphan names come from the previous Note Type so removed templates keep theirs.
-      for (const card of plan.orphan) {
-        toOrphan.push({
-          cardId: card.id,
-          noteId: noteRow.id,
-          generationKey: card.generationKey,
-          templateName: resolveCardTemplateName(previousNoteType, card.generationKey),
-          deckId: card.deckId,
-        });
-      }
-      for (const { card, deckId } of plan.restore) {
-        toReactivate.push({ cardId: card.id, deckId });
-      }
-      for (const { spec, deckId } of plan.create) {
-        toCreate.push({ noteId: noteRow.id, generationKey: spec.generationKey, deckId });
-      }
     }
 
-    // ADR-0005 confirmation gate BEFORE mutating any rows
-    if (toOrphan.length > 0 && confirmOrphanCards !== true) {
-      throw new CommandExecutionError(
-        "ORPHAN_CONFIRMATION_REQUIRED",
-        `Saving this Note Type will move ${toOrphan.length} Orphaned ${toOrphan.length === 1 ? "Card" : "Cards"} to Trash. Confirm to proceed.`,
-        {
-          kind: "orphan_cards_confirmation_required",
-          affectedCards: toOrphan,
-          affectedCount: toOrphan.length,
-        },
-      );
-    }
-
-    // Apply Note Type & Card Template updates
-    const ntUpdates: { name?: string; css?: string; fieldsJson?: string; updatedAt: number } = {
-      updatedAt: now,
-    };
-    if (name !== undefined) ntUpdates.name = updatedNoteType.name;
-    if (css !== undefined) ntUpdates.css = updatedNoteType.css;
-    if (fieldsChanged) ntUpdates.fieldsJson = JSON.stringify(updatedNoteType.fields);
-
-    connection.db
-      .update(noteTypes)
-      .set(ntUpdates)
-      .where(and(eq(noteTypes.collectionId, collectionId), eq(noteTypes.id, id)))
-      .run();
-
-    if (templatesInput !== undefined) {
-      connection.db
-        .delete(cardTemplates)
-        .where(and(eq(cardTemplates.collectionId, collectionId), eq(cardTemplates.noteTypeId, id)))
-        .run();
-      insertCardTemplates(ctx, id, templatesInput);
-    }
-
-    const touchedIds = [id];
-
-    // Apply Note field key migrations & sort field recomputations
-    for (const update of noteFieldUpdates) {
-      connection.db
-        .update(notes)
-        .set({
-          fieldsJson: update.fieldsJson,
-          sortFieldNormalized: update.sortFieldNormalized,
+    const cardPlan = planCollectionNoteCards(ctx, cardTargets);
+    const touchedCardIds = applyCardReconciliation(ctx, cardPlan, {
+      confirmOrphanCards,
+      actionLabel: "Saving this Note Type",
+      writeParents: () => {
+        const ntUpdates: { name?: string; css?: string; fieldsJson?: string; updatedAt: number } = {
           updatedAt: now,
-        })
-        .where(and(eq(notes.collectionId, collectionId), eq(notes.id, update.noteId)))
-        .run();
-    }
-
-    // Move confirmed Orphaned Cards to Trash with trashReason = "orphan"
-    if (toOrphan.length > 0) {
-      const orphanIds = toOrphan.map((entry) => entry.cardId);
-      connection.db
-        .update(cards)
-        .set({ trashedAt: now, trashReason: "orphan", updatedAt: now })
-        .where(and(eq(cards.collectionId, collectionId), inArray(cards.id, orphanIds)))
-        .run();
-      touchedIds.push(...orphanIds);
-    }
-
-    // Reactivate matching trashed Orphaned Cards with FSRS Scheduling State intact
-    for (const entry of toReactivate) {
-      connection.db
-        .update(cards)
-        .set({
-          trashedAt: null,
-          trashReason: null,
-          deckId: requireActiveHomeDeck(entry.deckId),
-          updatedAt: now,
-        })
-        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, entry.cardId)))
-        .run();
-      touchedIds.push(entry.cardId);
-    }
-
-    // Generate New Cards for newly generating templates/ordinals
-    if (toCreate.length > 0) {
-      let nextPosition = nextNewCardPosition(ctx);
-      for (const entry of toCreate) {
-        const newCardId = randomUUID();
-        const scheduling = createInitialSchedulingState(nextPosition);
-        nextPosition += 1;
+        };
+        if (name !== undefined) ntUpdates.name = updatedNoteType.name;
+        if (css !== undefined) ntUpdates.css = updatedNoteType.css;
+        if (fieldsChanged) ntUpdates.fieldsJson = JSON.stringify(updatedNoteType.fields);
 
         connection.db
-          .insert(cards)
-          .values({
-            id: newCardId,
-            collectionId,
-            noteId: entry.noteId,
-            generationKey: entry.generationKey,
-            deckId: requireActiveHomeDeck(entry.deckId),
-            ...schedulingColumns(scheduling),
-            trashedAt: null,
-            trashReason: null,
-            createdAt: now,
-            updatedAt: now,
-          })
+          .update(noteTypes)
+          .set(ntUpdates)
+          .where(and(eq(noteTypes.collectionId, collectionId), eq(noteTypes.id, id)))
           .run();
-        touchedIds.push(newCardId);
-      }
-    }
 
-    return touchedIds;
+        if (templatesInput !== undefined) {
+          connection.db
+            .delete(cardTemplates)
+            .where(
+              and(eq(cardTemplates.collectionId, collectionId), eq(cardTemplates.noteTypeId, id)),
+            )
+            .run();
+          insertCardTemplates(ctx, id, templatesInput);
+        }
+
+        for (const update of noteFieldUpdates) {
+          connection.db
+            .update(notes)
+            .set({
+              fieldsJson: update.fieldsJson,
+              sortFieldNormalized: update.sortFieldNormalized,
+              updatedAt: now,
+            })
+            .where(and(eq(notes.collectionId, collectionId), eq(notes.id, update.noteId)))
+            .run();
+        }
+      },
+    });
+
+    return [id, ...touchedCardIds];
   },
 
   "note_type.delete"({ connection, collectionId, now }, payload) {

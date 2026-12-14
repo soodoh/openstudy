@@ -2,7 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInitialSchedulingState, DOMAIN_COMMAND_SCHEMA_VERSION } from "@openstudy/domain";
+import {
+  createInitialSchedulingState,
+  DOMAIN_COMMAND_SCHEMA_VERSION,
+  serializeImageOcclusionPayload,
+} from "@openstudy/domain";
 import { eq } from "drizzle-orm";
 import {
   cards,
@@ -12,7 +16,9 @@ import {
   getCollectionTrash,
   getNoteDetailById,
   loadCardReviewHistory,
+  mediaAssets,
   migrateDatabase,
+  notes,
   type OpenStudyDatabase,
   openDatabase,
   previewBulkChangeNoteType,
@@ -777,6 +783,316 @@ describe("@openstudy/db manual scheduling & bulk actions (#55)", () => {
       expect(conn.db.select().from(cards).where(eq(cards.id, "card-c2")).get()?.trashReason).toBe(
         "orphan",
       );
+    } finally {
+      conn.close();
+    }
+  });
+
+  test("Find & Replace preview and command maintain parity on availableFields, Orphaned Card impact, corrupt Image Occlusion payloads, and missing/trashed Notes", () => {
+    const conn = openDatabase({ dataDir: createTempDir() });
+    const now = Date.UTC(2026, 6, 10, 12, 0, 0);
+
+    try {
+      migrateDatabase(conn);
+      const seeded = setupUser(conn, "usr-5", "fr-parity@openstudy.test", now);
+      const clozeNtId = seeded.builtInNoteTypeIds.cloze;
+      const reversedNtId = seeded.builtInNoteTypeIds.basic_reversed;
+      const ioNtId = seeded.imageOcclusionNoteTypeId;
+
+      const revTemplates = conn.db
+        .select({ id: cardTemplates.id, ordinal: cardTemplates.ordinal })
+        .from(cardTemplates)
+        .where(eq(cardTemplates.noteTypeId, reversedNtId))
+        .all()
+        .sort((a, b) => a.ordinal - b.ordinal);
+      const [revTpl0, revTpl1] = revTemplates;
+      if (!revTpl0 || !revTpl1) throw new Error("Expected Basic Reversed templates");
+
+      // Create Cloze Note, Basic Reversed Note, and Image Occlusion Note
+      expect(
+        executeCollectionCommand(conn, {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "op-parity-cloze",
+          collectionId: seeded.collectionId,
+          command: {
+            type: "note.create",
+            payload: {
+              id: "note-p-cloze",
+              noteTypeId: clozeNtId,
+              fields: { Text: "{{c1::Alpha}} and {{c2::Beta}}", "Back Extra": "Notes" },
+              tags: [],
+              cards: [
+                { id: "card-p-c1", generationKey: "c1", deckId: seeded.defaultDeckId },
+                { id: "card-p-c2", generationKey: "c2", deckId: seeded.defaultDeckId },
+              ],
+            },
+          },
+        }).ok,
+      ).toBe(true);
+
+      expect(
+        executeCollectionCommand(conn, {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "op-parity-rev",
+          collectionId: seeded.collectionId,
+          command: {
+            type: "note.create",
+            payload: {
+              id: "note-p-rev",
+              noteTypeId: reversedNtId,
+              fields: { Front: "Sun", Back: "Sol" },
+              tags: [],
+              cards: [
+                { id: "card-p-r1", generationKey: revTpl0.id, deckId: seeded.defaultDeckId },
+                { id: "card-p-r2", generationKey: revTpl1.id, deckId: seeded.defaultDeckId },
+              ],
+            },
+          },
+        }).ok,
+      ).toBe(true);
+
+      conn.db
+        .insert(mediaAssets)
+        .values({
+          id: "img-p-io",
+          collectionId: seeded.collectionId,
+          originalFilename: "heart.png",
+          mimeType: "image/png",
+          byteSize: 1,
+          sha256: "img-p-io",
+          createdAt: now,
+        })
+        .run();
+
+      expect(
+        executeCollectionCommand(conn, {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "op-parity-io",
+          collectionId: seeded.collectionId,
+          command: {
+            type: "note.create",
+            payload: {
+              id: "note-p-io",
+              noteTypeId: ioNtId,
+              fields: {
+                Occlusion: serializeImageOcclusionPayload({
+                  imageAssetId: "img-p-io",
+                  naturalWidth: 800,
+                  naturalHeight: 600,
+                  revealMode: "hide-all-guess-one",
+                  shapes: [
+                    {
+                      id: "s1",
+                      groupId: "g1",
+                      kind: "rect",
+                      x: 0.1,
+                      y: 0.1,
+                      width: 0.2,
+                      height: 0.2,
+                    },
+                  ],
+                }),
+                Header: "Heart Diagram",
+              },
+              tags: [],
+              cards: [{ id: "card-p-io-1", generationKey: "g1", deckId: seeded.defaultDeckId }],
+            },
+          },
+        }).ok,
+      ).toBe(true);
+
+      // 1. availableFields is returned even when find is empty or regex is invalid (excluding image_occlusion fields)
+      const emptyFindPreview = previewBulkFindReplace(conn, seeded.collectionId, {
+        noteIds: ["note-p-cloze", "note-p-io"],
+        find: "",
+        replace: "",
+        fieldName: null,
+        useRegex: false,
+        caseSensitive: false,
+      });
+      expect(emptyFindPreview.ok).toBe(false);
+      expect(emptyFindPreview.availableFields).toContain("Text");
+      expect(emptyFindPreview.availableFields).toContain("Back Extra");
+      expect(emptyFindPreview.availableFields).toContain("Header");
+      expect(emptyFindPreview.availableFields).not.toContain("Occlusion");
+
+      const badRegexPreview = previewBulkFindReplace(conn, seeded.collectionId, {
+        noteIds: ["note-p-cloze"],
+        find: "[unterminated",
+        replace: "",
+        fieldName: null,
+        useRegex: true,
+        caseSensitive: false,
+      });
+      expect(badRegexPreview.ok).toBe(false);
+      expect(badRegexPreview.availableFields).toEqual(["Back Extra", "Text"]);
+
+      // 2. Preview and command report identical orphanedCards impact for both Cloze and Standard
+      const clozeInput = {
+        noteIds: ["note-p-cloze"],
+        find: "{{c2::Beta}}",
+        replace: "Beta",
+        fieldName: "Text",
+        useRegex: false,
+        caseSensitive: true,
+      };
+      const clozePreview = previewBulkFindReplace(conn, seeded.collectionId, clozeInput);
+      const clozeCmd = executeCollectionCommand(
+        conn,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "op-parity-cloze-orphan",
+          collectionId: seeded.collectionId,
+          command: {
+            type: "note.bulk_find_replace",
+            payload: { ...clozeInput, confirmOrphanCards: false },
+          },
+        },
+        { now },
+      );
+      expect(clozePreview.ok).toBe(true);
+      expect(clozeCmd.ok).toBe(false);
+      if (clozePreview.ok && !clozeCmd.ok) {
+        expect(clozeCmd.code).toBe("ORPHAN_CONFIRMATION_REQUIRED");
+        expect(clozePreview.orphanedCards).toEqual(clozeCmd.impact?.affectedCards ?? []);
+      }
+
+      const stdInput = {
+        noteIds: ["note-p-rev"],
+        find: "Sol",
+        replace: " ",
+        fieldName: "Back",
+        useRegex: false,
+        caseSensitive: true,
+      };
+      const stdPreview = previewBulkFindReplace(conn, seeded.collectionId, stdInput);
+      const stdCmd = executeCollectionCommand(
+        conn,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "op-parity-std-orphan",
+          collectionId: seeded.collectionId,
+          command: {
+            type: "note.bulk_find_replace",
+            payload: { ...stdInput, confirmOrphanCards: false },
+          },
+        },
+        { now },
+      );
+      expect(stdPreview.ok).toBe(true);
+      expect(stdCmd.ok).toBe(false);
+      if (stdPreview.ok && !stdCmd.ok) {
+        expect(stdCmd.code).toBe("ORPHAN_CONFIRMATION_REQUIRED");
+        expect(stdPreview.orphanedCards).toEqual(stdCmd.impact?.affectedCards ?? []);
+      }
+
+      // 3. Corrupt Image Occlusion payload on a Note whose text field changes is rejected by BOTH preview and command
+      conn.db
+        .update(notes)
+        .set({
+          fieldsJson: JSON.stringify({
+            Occlusion: "{corrupt-json",
+            Header: "Heart Diagram",
+          }),
+        })
+        .where(eq(notes.id, "note-p-io"))
+        .run();
+
+      const ioInput = {
+        noteIds: ["note-p-io"],
+        find: "Heart",
+        replace: "Cardiac",
+        fieldName: "Header",
+        useRegex: false,
+        caseSensitive: true,
+      };
+      const ioPreview = previewBulkFindReplace(conn, seeded.collectionId, ioInput);
+      const ioCmd = executeCollectionCommand(
+        conn,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "op-parity-io-corrupt",
+          collectionId: seeded.collectionId,
+          command: {
+            type: "note.bulk_find_replace",
+            payload: ioInput,
+          },
+        },
+        { now },
+      );
+      expect(ioPreview.ok).toBe(false);
+      expect(ioCmd.ok).toBe(false);
+      if (!ioPreview.ok && !ioCmd.ok) {
+        expect(ioCmd.code).toBe("INVARIANT_VIOLATION");
+        expect(ioPreview.error).toBe(ioCmd.message);
+        expect(ioPreview.availableFields).toContain("Header");
+      }
+
+      // 4. Missing or trashed Note IDs are rejected consistently by BOTH preview and command
+      const missingInput = {
+        noteIds: ["note-p-cloze", "note-does-not-exist"],
+        find: "Alpha",
+        replace: "Omega",
+        fieldName: null,
+        useRegex: false,
+        caseSensitive: true,
+      };
+      const missingPreview = previewBulkFindReplace(conn, seeded.collectionId, missingInput);
+      const missingCmd = executeCollectionCommand(
+        conn,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "op-parity-missing",
+          collectionId: seeded.collectionId,
+          command: { type: "note.bulk_find_replace", payload: missingInput },
+        },
+        { now },
+      );
+      expect(missingPreview.ok).toBe(false);
+      expect(missingCmd.ok).toBe(false);
+      if (!missingPreview.ok && !missingCmd.ok) {
+        expect(missingCmd.code).toBe("ENTITY_NOT_FOUND");
+        expect(missingPreview.error).toBe(missingCmd.message);
+      }
+
+      expect(
+        executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: "op-parity-trash",
+            collectionId: seeded.collectionId,
+            command: { type: "note.trash", payload: { id: "note-p-rev" } },
+          },
+          { now },
+        ).ok,
+      ).toBe(true);
+
+      const trashedInput = {
+        noteIds: ["note-p-rev"],
+        find: "Sun",
+        replace: "Star",
+        fieldName: null,
+        useRegex: false,
+        caseSensitive: true,
+      };
+      const trashedPreview = previewBulkFindReplace(conn, seeded.collectionId, trashedInput);
+      const trashedCmd = executeCollectionCommand(
+        conn,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "op-parity-trashed",
+          collectionId: seeded.collectionId,
+          command: { type: "note.bulk_find_replace", payload: trashedInput },
+        },
+        { now },
+      );
+      expect(trashedPreview.ok).toBe(false);
+      expect(trashedCmd.ok).toBe(false);
+      if (!trashedPreview.ok && !trashedCmd.ok) {
+        expect(trashedCmd.code).toBe("INVARIANT_VIOLATION");
+        expect(trashedPreview.error).toBe(trashedCmd.message);
+      }
     } finally {
       conn.close();
     }

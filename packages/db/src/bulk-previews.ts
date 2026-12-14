@@ -1,11 +1,10 @@
 import {
-  listCardsSync,
+  imageOcclusionNoteFieldError,
   type PlannedCardMigration,
   type PlannedNewCardCreation,
   type PlannedOrphanedCard,
   type PlannedTrashedCardCollision,
   planNoteTypeConversion,
-  resolveCardTemplateName,
   sanitizeNoteFields,
   stripHtmlToPlainText,
   validateNoteTypeConversionMapping,
@@ -16,11 +15,15 @@ import {
   computeSortFieldNormalized,
   type NoteFieldDefinition,
   type NoteType,
-  type NoteTypeKind,
   type OrphanedCardImpactEntry,
   resolveSortField,
 } from "@openstudy/domain";
 import { and, eq, inArray, isNull } from "drizzle-orm";
+import {
+  type CardReconciliationPlan,
+  type NoteCardReconciliationTarget,
+  planCollectionNoteCards,
+} from "./card-reconciliation";
 import type { OpenStudyDatabase } from "./client";
 import { getNoteTypeById } from "./collection-queries";
 import { parseJsonSafe } from "./row-mappers";
@@ -392,20 +395,51 @@ export type BulkFindReplacePreview =
       readonly availableFields: readonly string[];
     };
 
+export interface PlannedFindReplaceNoteUpdate {
+  readonly noteId: string;
+  readonly fieldsJson: string;
+  readonly sortFieldNormalized: string;
+}
+
+export interface BulkFindReplacePlan {
+  readonly totalSelectedNotes: number;
+  readonly affectedNoteCount: number;
+  readonly totalMatchCount: number;
+  readonly availableFields: readonly string[];
+  readonly samples: readonly FindReplacePreviewSample[];
+  readonly noteUpdates: readonly PlannedFindReplaceNoteUpdate[];
+  readonly cardPlan: CardReconciliationPlan;
+}
+
+export type ComputeFindReplacePlanResult =
+  | { readonly ok: true; readonly plan: BulkFindReplacePlan }
+  | {
+      readonly ok: false;
+      readonly code: "ENTITY_NOT_FOUND" | "INVARIANT_VIOLATION";
+      readonly message: string;
+      readonly availableFields: readonly string[];
+    };
+
 const MAX_FIND_REPLACE_PREVIEW_SAMPLES = 25;
 
 /**
- * Live match preview for Browser `Find & Replace` modal (plain text or regex, field scope,
- * case sensitivity, plus ADR-0005 Orphaned Card impact preview).
+ * Computes the complete atomic plan for `note.bulk_find_replace`, shared by both the
+ * live preview endpoint and the DB command handler so validation, field sanitization,
+ * and ADR-0005 Orphaned Card impact never diverge.
  */
-export function previewBulkFindReplace(
+export function computeBulkFindReplacePlan(
   connection: OpenStudyDatabase,
   collectionId: string,
   input: FindReplacePreviewInput,
-): BulkFindReplacePreview {
+): ComputeFindReplacePlanResult {
   const uniqueNoteIds = [...new Set(input.noteIds)];
   if (uniqueNoteIds.length === 0) {
-    return { ok: false, error: "Select at least one Note.", availableFields: [] };
+    return {
+      ok: false,
+      code: "INVARIANT_VIOLATION",
+      message: "Select at least one Note.",
+      availableFields: [],
+    };
   }
 
   const noteRows = connection.db
@@ -413,17 +447,31 @@ export function previewBulkFindReplace(
       id: notes.id,
       noteTypeId: notes.noteTypeId,
       fieldsJson: notes.fieldsJson,
-      sortFieldNormalized: notes.sortFieldNormalized,
+      trashedAt: notes.trashedAt,
     })
     .from(notes)
-    .where(
-      and(
-        eq(notes.collectionId, collectionId),
-        inArray(notes.id, uniqueNoteIds),
-        isNull(notes.trashedAt),
-      ),
-    )
+    .where(and(eq(notes.collectionId, collectionId), inArray(notes.id, uniqueNoteIds)))
     .all();
+
+  if (noteRows.length !== uniqueNoteIds.length) {
+    return {
+      ok: false,
+      code: "ENTITY_NOT_FOUND",
+      message: "One or more selected Notes were not found in this Collection.",
+      availableFields: [],
+    };
+  }
+
+  for (const row of noteRows) {
+    if (row.trashedAt !== null) {
+      return {
+        ok: false,
+        code: "INVARIANT_VIOLATION",
+        message: `Cannot run Find & Replace on trashed Note "${row.id}".`,
+        availableFields: [],
+      };
+    }
+  }
 
   const noteTypeCache = new Map<string, NoteType>();
   const availableFieldsSet = new Set<string>();
@@ -454,48 +502,17 @@ export function previewBulkFindReplace(
   if (!compiledRes.ok) {
     return {
       ok: false,
-      error: compiledRes.error,
+      code: "INVARIANT_VIOLATION",
+      message: compiledRes.error,
       availableFields,
     };
-  }
-
-  const activeCardRows =
-    noteRows.length > 0
-      ? connection.db
-          .select({
-            id: cards.id,
-            noteId: cards.noteId,
-            generationKey: cards.generationKey,
-            deckId: cards.deckId,
-          })
-          .from(cards)
-          .where(
-            and(
-              eq(cards.collectionId, collectionId),
-              inArray(
-                cards.noteId,
-                noteRows.map((n) => n.id),
-              ),
-              isNull(cards.trashedAt),
-            ),
-          )
-          .all()
-      : [];
-
-  const activeCardsByNoteId = new Map<string, typeof activeCardRows>();
-  for (const cardRow of activeCardRows) {
-    const list = activeCardsByNoteId.get(cardRow.noteId);
-    if (list) {
-      list.push(cardRow);
-    } else {
-      activeCardsByNoteId.set(cardRow.noteId, [cardRow]);
-    }
   }
 
   let affectedNoteCount = 0;
   let totalMatchCount = 0;
   const samples: FindReplacePreviewSample[] = [];
-  const orphanedCards: OrphanedCardImpactEntry[] = [];
+  const noteUpdates: PlannedFindReplaceNoteUpdate[] = [];
+  const changedTargets: NoteCardReconciliationTarget[] = [];
 
   for (const noteRow of noteRows) {
     const noteType = noteTypeCache.get(noteRow.noteTypeId);
@@ -516,67 +533,94 @@ export function previewBulkFindReplace(
     }
 
     totalMatchCount += applied.totalMatches;
-    const sanitized = sanitizeNoteFields(noteType, applied.nextFields);
+    const sanitizedFields = sanitizeNoteFields(noteType, applied.nextFields);
+
+    if (samples.length < MAX_FIND_REPLACE_PREVIEW_SAMPLES) {
+      const sortFieldDef = resolveSortField(noteType.fields);
+      const sortFieldDisplay =
+        stripHtmlToPlainText(rawFields[sortFieldDef?.name ?? ""] ?? "").trim() || "(Empty)";
+      for (const change of applied.fieldChanges) {
+        if (samples.length < MAX_FIND_REPLACE_PREVIEW_SAMPLES) {
+          samples.push({
+            noteId: noteRow.id,
+            sortField: sortFieldDisplay,
+            fieldName: change.fieldName,
+            before: change.before,
+            after: sanitizedFields[change.fieldName] ?? change.after,
+            matchCount: change.matchCount,
+          });
+        }
+      }
+    }
+
     if (applied.changed) {
+      const ioError = imageOcclusionNoteFieldError(noteType, sanitizedFields);
+      if (ioError) {
+        return {
+          ok: false,
+          code: "INVARIANT_VIOLATION",
+          message: ioError,
+          availableFields,
+        };
+      }
       affectedNoteCount += 1;
-    }
-
-    const sortFieldDef = resolveSortField(noteType.fields);
-    const sortFieldDisplay =
-      stripHtmlToPlainText(rawFields[sortFieldDef?.name ?? ""] ?? "").trim() || "(Empty)";
-
-    for (const change of applied.fieldChanges) {
-      if (samples.length < MAX_FIND_REPLACE_PREVIEW_SAMPLES) {
-        samples.push({
-          noteId: noteRow.id,
-          sortField: sortFieldDisplay,
-          fieldName: change.fieldName,
-          before: change.before,
-          after: sanitized[change.fieldName] ?? change.after,
-          matchCount: change.matchCount,
-        });
-      }
-    }
-
-    if (applied.changed) {
-      const kind: NoteTypeKind = noteType.kind;
-      switch (kind) {
-        case "standard":
-        case "cloze":
-        case "image_occlusion": {
-          const expectedSpecs = listCardsSync(noteType, { fields: sanitized });
-          const expectedKeys = new Set(expectedSpecs.map((spec) => spec.generationKey));
-          for (const activeCard of activeCardsByNoteId.get(noteRow.id) ?? []) {
-            if (!expectedKeys.has(activeCard.generationKey)) {
-              orphanedCards.push({
-                cardId: activeCard.id,
-                noteId: noteRow.id,
-                generationKey: activeCard.generationKey,
-                templateName: resolveCardTemplateName(noteType, activeCard.generationKey),
-                deckId: activeCard.deckId,
-              });
-            }
-          }
-          break;
-        }
-        case "programmable":
-          break;
-        default: {
-          const exhaustive: never = kind;
-          throw new Error(`Unhandled NoteTypeKind: ${String(exhaustive)}`);
-        }
-      }
+      noteUpdates.push({
+        noteId: noteRow.id,
+        fieldsJson: JSON.stringify(sanitizedFields),
+        sortFieldNormalized: computeSortFieldNormalized(noteType.fields, sanitizedFields),
+      });
+      changedTargets.push({
+        noteId: noteRow.id,
+        noteType,
+        fields: sanitizedFields,
+        noteActive: true,
+      });
     }
   }
 
+  const cardPlan = planCollectionNoteCards({ connection, collectionId }, changedTargets);
+
   return {
     ok: true,
-    totalSelectedNotes: noteRows.length,
-    affectedNoteCount,
-    totalMatchCount,
-    orphanedCardCount: orphanedCards.length,
-    orphanedCards,
-    availableFields,
-    samples,
+    plan: {
+      totalSelectedNotes: noteRows.length,
+      affectedNoteCount,
+      totalMatchCount,
+      availableFields,
+      samples,
+      noteUpdates,
+      cardPlan,
+    },
+  };
+}
+
+/**
+ * Live match preview for Browser `Find & Replace` modal (plain text or regex, field scope,
+ * case sensitivity, plus ADR-0005 Orphaned Card impact preview).
+ */
+export function previewBulkFindReplace(
+  connection: OpenStudyDatabase,
+  collectionId: string,
+  input: FindReplacePreviewInput,
+): BulkFindReplacePreview {
+  const computed = computeBulkFindReplacePlan(connection, collectionId, input);
+  if (!computed.ok) {
+    return {
+      ok: false,
+      error: computed.message,
+      availableFields: computed.availableFields,
+    };
+  }
+
+  const { plan } = computed;
+  return {
+    ok: true,
+    totalSelectedNotes: plan.totalSelectedNotes,
+    affectedNoteCount: plan.affectedNoteCount,
+    totalMatchCount: plan.totalMatchCount,
+    orphanedCardCount: plan.cardPlan.orphans.length,
+    orphanedCards: plan.cardPlan.orphans,
+    availableFields: plan.availableFields,
+    samples: plan.samples,
   };
 }
