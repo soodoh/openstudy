@@ -1,0 +1,4 @@
+/* Ensure masked YYYY-MM-DD <time> elements occupy an identical 10ch box on every calendar date. */
+time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
