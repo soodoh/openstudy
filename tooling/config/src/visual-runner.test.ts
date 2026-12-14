@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { VISUAL_PLAYWRIGHT_IMAGE, visualImageReference } from "./visual-image";
@@ -441,5 +441,217 @@ describe("visual regression runner CLI and gating", () => {
     expect(() =>
       interpretPlaywrightListResult("ui", 1, "", "error: unknown option '--bogus-flag'\n"),
     ).toThrow("unknown option '--bogus-flag'");
+  });
+});
+
+async function runContainerBootstrapFixture(options: {
+  readonly forwardArgs?: readonly string[];
+  readonly npmBody?: string;
+  readonly bunInstallBody: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}): Promise<{
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly npmPrefixDir: string;
+  readonly events: string[];
+}> {
+  const tempDir = mkdtempSync(join(tmpdir(), "openstudy-visual-bootstrap-"));
+  try {
+    const workspaceDir = join(tempDir, "workspace");
+    const stubBinDir = join(tempDir, "stub-bin");
+    const npmPrefixDir = join(tempDir, "bun-npm");
+    const logFile = join(tempDir, "events.log");
+    const npmAttemptFile = join(tempDir, "npm-attempts");
+    const bunAttemptFile = join(tempDir, "bun-attempts");
+    mkdirSync(workspaceDir, { recursive: true });
+    mkdirSync(stubBinDir, { recursive: true });
+    writeFileSync(logFile, "");
+
+    writeFileSync(
+      join(workspaceDir, "package.json"),
+      JSON.stringify({ packageManager: "bun@1.4.5" }),
+    );
+
+    if (!Bun.which("node")) {
+      const nodeStub = join(stubBinDir, "node");
+      writeFileSync(nodeStub, `#!/usr/bin/env bash\nexec "${process.execPath}" "$@"\n`);
+      chmodSync(nodeStub, 0o755);
+    }
+
+    const fallbackBunPath = join(stubBinDir, "bun");
+    writeFileSync(
+      fallbackBunPath,
+      [
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        `node_opts="\${NODE_OPTIONS:-}"`,
+        'if [ "$#" -gt 0 ] && [ "$1" = "install" ]; then',
+        "  count=0",
+        '  if [ -f "$TEST_BUN_ATTEMPT_FILE" ]; then count=$(cat "$TEST_BUN_ATTEMPT_FILE"); fi',
+        "  attempt=$((count + 1))",
+        '  printf "%s" "$attempt" > "$TEST_BUN_ATTEMPT_FILE"',
+        '  printf "bun-install:%s:%s:%s\\n" "$attempt" "$node_opts" "$*" >> "$TEST_LOG_FILE"',
+        options.bunInstallBody,
+        "fi",
+        'printf "visual-test:%s:%s\\n" "$node_opts" "$*" >> "$TEST_LOG_FILE"',
+        "",
+      ].join("\n"),
+    );
+    chmodSync(fallbackBunPath, 0o755);
+
+    const npmStubPath = join(stubBinDir, "npm");
+    writeFileSync(
+      npmStubPath,
+      [
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        `node_opts="\${NODE_OPTIONS:-}"`,
+        "count=0",
+        'if [ -f "$TEST_NPM_ATTEMPT_FILE" ]; then count=$(cat "$TEST_NPM_ATTEMPT_FILE"); fi',
+        "attempt=$((count + 1))",
+        'printf "%s" "$attempt" > "$TEST_NPM_ATTEMPT_FILE"',
+        'printf "npm:%s:%s:%s\\n" "$attempt" "$node_opts" "$*" >> "$TEST_LOG_FILE"',
+        ...(options.npmBody ? [options.npmBody] : []),
+        'mkdir -p "$OPENSTUDY_VISUAL_BUN_NPM_PREFIX/bin"',
+        `cp "${fallbackBunPath}" "$OPENSTUDY_VISUAL_BUN_NPM_PREFIX/bin/bun"`,
+        'chmod +x "$OPENSTUDY_VISUAL_BUN_NPM_PREFIX/bin/bun"',
+        "",
+      ].join("\n"),
+    );
+    chmodSync(npmStubPath, 0o755);
+
+    const createArgs = buildDockerCreateArgs({
+      containerName: "openstudy-visual-bootstrap-test",
+      forwardArgs: options.forwardArgs ?? [],
+      env: {},
+    });
+    const bashIndex = createArgs.indexOf("bash");
+    expect(bashIndex).toBeGreaterThan(0);
+
+    const {
+      NODE_OPTIONS: _inheritedNodeOptions,
+      OPENSTUDY_VISUAL_BOOTSTRAP_ATTEMPTS: _inheritedAttempts,
+      OPENSTUDY_VISUAL_BOOTSTRAP_TIMEOUT_SEC: _inheritedTimeout,
+      OPENSTUDY_VISUAL_BOOTSTRAP_KILL_AFTER_SEC: _inheritedKillAfter,
+      OPENSTUDY_VISUAL_BOOTSTRAP_RETRY_DELAY_SEC: _inheritedRetryDelay,
+      ...inheritedEnv
+    } = process.env;
+
+    const proc = Bun.spawn(createArgs.slice(bashIndex), {
+      cwd: workspaceDir,
+      env: {
+        ...inheritedEnv,
+        PATH: `${stubBinDir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        OPENSTUDY_VISUAL_BUN_NPM_PREFIX: npmPrefixDir,
+        TEST_LOG_FILE: logFile,
+        TEST_NPM_ATTEMPT_FILE: npmAttemptFile,
+        TEST_BUN_ATTEMPT_FILE: bunAttemptFile,
+        ...options.env,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 4000,
+    });
+
+    const [exitCode, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+
+    const rawLog = readFileSync(logFile, "utf8").trim();
+    return {
+      exitCode,
+      stdout,
+      stderr,
+      npmPrefixDir,
+      events: rawLog ? rawLog.split("\n") : [],
+    };
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
+describe("visual regression container bootstrap timeout and retry", () => {
+  test("kills stalled bun install attempts with timeout --kill-after, retries, and forwards args", async () => {
+    const result = await runContainerBootstrapFixture({
+      forwardArgs: ["ui", "--update-snapshots=none", "--", "smoke.visual.spec.ts"],
+      bunInstallBody: [
+        '  if [ "$attempt" -eq 1 ]; then',
+        "    sleep 5",
+        '    printf "bun-install-not-killed:%s\\n" "$attempt" >> "$TEST_LOG_FILE"',
+        "    exit 1",
+        "  fi",
+        '  if [ "$attempt" -eq 2 ]; then',
+        '    trap "" TERM',
+        "    sleep 5",
+        '    printf "bun-install-not-killed:%s\\n" "$attempt" >> "$TEST_LOG_FILE"',
+        "    exit 1",
+        "  fi",
+        "  exit 0",
+      ].join("\n"),
+      env: {
+        OPENSTUDY_VISUAL_BOOTSTRAP_ATTEMPTS: "3",
+        OPENSTUDY_VISUAL_BOOTSTRAP_TIMEOUT_SEC: "0.15",
+        OPENSTUDY_VISUAL_BOOTSTRAP_KILL_AFTER_SEC: "0.1",
+        OPENSTUDY_VISUAL_BOOTSTRAP_RETRY_DELAY_SEC: "0",
+      },
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toContain("bun install failed (exit 124) on attempt 1/3; retrying...");
+    expect(result.stderr).toContain("bun install failed (exit 137) on attempt 2/3; retrying...");
+    expect(result.events).toEqual([
+      `npm:1:--dns-result-order=ipv4first:install --global --prefix ${result.npmPrefixDir} --no-fund --no-audit --no-update-notifier --fetch-timeout=15000 --fetch-retries=3 --allow-scripts=bun bun@1.4.5`,
+      "bun-install:1::install --frozen-lockfile --ignore-scripts",
+      "bun-install:2::install --frozen-lockfile --ignore-scripts",
+      "bun-install:3::install --frozen-lockfile --ignore-scripts",
+      "visual-test::tooling/config/scripts/visual-test.ts ui --update-snapshots=none -- smoke.visual.spec.ts",
+    ]);
+  });
+
+  test("fails closed without running visual-test.ts when bun install exhausts all default retry attempts", async () => {
+    const result = await runContainerBootstrapFixture({
+      forwardArgs: ["ui"],
+      bunInstallBody: [
+        "  sleep 5",
+        '  printf "bun-install-not-killed:%s\\n" "$attempt" >> "$TEST_LOG_FILE"',
+        "  exit 1",
+      ].join("\n"),
+      env: {
+        OPENSTUDY_VISUAL_BOOTSTRAP_TIMEOUT_SEC: "0.1",
+        OPENSTUDY_VISUAL_BOOTSTRAP_KILL_AFTER_SEC: "0.05",
+        OPENSTUDY_VISUAL_BOOTSTRAP_RETRY_DELAY_SEC: "0",
+      },
+    });
+
+    expect(result.exitCode).toBe(124);
+    expect(result.stderr).toContain("bun install failed after 3 attempts (last exit 124).");
+    expect(result.events).toEqual([
+      `npm:1:--dns-result-order=ipv4first:install --global --prefix ${result.npmPrefixDir} --no-fund --no-audit --no-update-notifier --fetch-timeout=15000 --fetch-retries=3 --allow-scripts=bun bun@1.4.5`,
+      "bun-install:1::install --frozen-lockfile --ignore-scripts",
+      "bun-install:2::install --frozen-lockfile --ignore-scripts",
+      "bun-install:3::install --frozen-lockfile --ignore-scripts",
+    ]);
+  });
+
+  test("retries transient npm install failure using production default timeout and retry settings", async () => {
+    const result = await runContainerBootstrapFixture({
+      forwardArgs: [],
+      npmBody: 'if [ "$attempt" -eq 1 ]; then exit 1; fi',
+      bunInstallBody: "  exit 0",
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toContain(
+      "npm install bun@1.4.5 failed (exit 1) on attempt 1/3; retrying...",
+    );
+    expect(result.events).toEqual([
+      `npm:1:--dns-result-order=ipv4first:install --global --prefix ${result.npmPrefixDir} --no-fund --no-audit --no-update-notifier --fetch-timeout=15000 --fetch-retries=3 --allow-scripts=bun bun@1.4.5`,
+      `npm:2:--dns-result-order=ipv4first:install --global --prefix ${result.npmPrefixDir} --no-fund --no-audit --no-update-notifier --fetch-timeout=15000 --fetch-retries=3 --allow-scripts=bun bun@1.4.5`,
+      "bun-install:1::install --frozen-lockfile --ignore-scripts",
+      "visual-test::tooling/config/scripts/visual-test.ts",
+    ]);
   });
 });
