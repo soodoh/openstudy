@@ -1,14 +1,5 @@
-import { pinVisualClock, waitForVisualReady } from "@openstudy/config/visual";
-import { expect, type Locator, type Page, test } from "@playwright/test";
-
-async function clearPointerAndFocus(page: Page): Promise<void> {
-  await page.mouse.move(0, 0);
-  await page.evaluate(() => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-  });
-}
+import { pinVisualClock, setVisualTheme, waitForVisualReady } from "@openstudy/config/visual";
+import { expect, type Locator, test } from "@playwright/test";
 
 async function expectAlignedCountColumns(rows: readonly Locator[]): Promise<void> {
   expect(rows.length).toBeGreaterThanOrEqual(3);
@@ -51,11 +42,10 @@ test.describe("Deck Hierarchy, Exam Deadlines, and Deck Overview visual regressi
   }) => {
     await page.setViewportSize({ width: 1280, height: 1060 });
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount("components/deck-hierarchy-overview-visual/DeckHierarchyVisual");
 
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
+    await setVisualTheme(page, "light", { waitForCardIframes: false });
 
     // Collapse Spanish subdeck so both expanded and collapsed chevron controls + rolled-up counts appear together
     await component.getByRole("button", { name: "Collapse Spanish" }).click();
@@ -95,13 +85,11 @@ test.describe("Deck Hierarchy, Exam Deadlines, and Deck Overview visual regressi
       neuroRow,
     ]);
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("deck-hierarchy-exam-deadlines-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await setVisualTheme(page, "dark", { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("deck-hierarchy-exam-deadlines-dark.png");
   });
 
@@ -111,13 +99,12 @@ test.describe("Deck Hierarchy, Exam Deadlines, and Deck Overview visual regressi
   }) => {
     await page.setViewportSize({ width: 1280, height: 960 });
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount("components/deck-hierarchy-overview-visual/DeckOverviewVisual", {
       caughtUp: false,
     });
 
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
+    await setVisualTheme(page, "light", { waitForCardIframes: false });
     await expect(component.getByTestId("deck-overview-study-now")).toBeVisible();
     await expect(component.getByTestId("deck-overview-count-new")).toHaveText("5");
     await expect(component.getByTestId("deck-overview-count-learn")).toHaveText("2");
@@ -125,29 +112,24 @@ test.describe("Deck Hierarchy, Exam Deadlines, and Deck Overview visual regressi
     await expect(component.getByTestId("deck-overview-buried-count")).toHaveText("3");
     await expect(component.getByTestId("deck-overview-low-new-warning")).toBeVisible();
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("deck-overview-due-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await setVisualTheme(page, "dark", { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("deck-overview-due-dark.png");
 
     // Caught-up Deck Overview state (0 due, emerald check hero, Study Now hidden)
-    await page.emulateMedia({ colorScheme: "light" });
     await component.update({ caughtUp: true });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
+    await setVisualTheme(page, "light", { waitForCardIframes: false });
     await expect(component.getByText("All caught up")).toBeVisible();
     await expect(component.getByTestId("deck-overview-study-now")).toHaveCount(0);
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("deck-overview-caught-up-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await setVisualTheme(page, "dark", { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("deck-overview-caught-up-dark.png");
   });
 
@@ -157,22 +139,19 @@ test.describe("Deck Hierarchy, Exam Deadlines, and Deck Overview visual regressi
   }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount("components/deck-hierarchy-overview-visual/AllCaughtUpVisual");
 
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
+    await setVisualTheme(page, "light", { waitForCardIframes: false });
     await expect(component.getByRole("heading", { name: "All caught up" })).toBeVisible();
     await expect(component.getByText(/42 total Cards/i)).toBeVisible();
     await expect(component.getByText(/2 Cards are buried/i)).toBeVisible();
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("all-caught-up-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await setVisualTheme(page, "dark", { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("all-caught-up-dark.png");
   });
 });

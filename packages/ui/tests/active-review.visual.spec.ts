@@ -1,42 +1,5 @@
-import {
-  pinVisualClock,
-  type VisualReadyOptions,
-  waitForAnimationFrames,
-  waitForVisualReady,
-} from "@openstudy/config/visual";
-import { expect, type Page, test } from "@playwright/test";
-
-async function clearPointerAndFocus(page: Page): Promise<void> {
-  await page.mouse.move(0, 0);
-  await page.evaluate(() => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-    window.scrollTo(0, 0);
-  });
-
-  const iframes = page.locator('iframe[sandbox="allow-scripts"]');
-  const count = await iframes.count();
-  for (let i = 0; i < count; i += 1) {
-    const iframe = iframes.nth(i);
-    if (await iframe.isVisible()) {
-      await iframe
-        .contentFrame()
-        .locator("html")
-        .evaluate(() => {
-          if (document.activeElement instanceof HTMLElement) {
-            document.activeElement.blur();
-          }
-        });
-    }
-  }
-}
-
-async function prepareForScreenshot(page: Page, options: VisualReadyOptions): Promise<void> {
-  await waitForVisualReady(page, options);
-  await clearPointerAndFocus(page);
-  await waitForAnimationFrames(page, 2);
-}
+import { pinVisualClock, setVisualTheme, waitForVisualReady } from "@openstudy/config/visual";
+import { expect, test } from "@playwright/test";
 
 test.describe("Active Review and Card Sandbox visual regression", () => {
   test("renders Active Review Front, Back with #answer divider, and Answer Buttons bar in Light and Dark themes with .nightMode iframe sync", async ({
@@ -45,39 +8,35 @@ test.describe("Active Review and Card Sandbox visual regression", () => {
   }) => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount("components/active-review-visual/ActiveReviewBasicVisual");
     const iframe = component.locator("iframe");
     const frame = component.frameLocator("iframe");
 
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
+    await setVisualTheme(page, "light");
     await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
     await expect(iframe).toHaveAttribute("title", "Card front");
-    await expect(frame.locator("body.card")).not.toHaveClass(/\bnightMode\b/);
     await expect(frame.locator("#qa")).toContainText("Cellular Respiration");
     await expect(frame.locator("#qa")).not.toContainText("Mitochondria");
     await expect(component.getByRole("button", { name: "Show Answer" })).toBeVisible();
 
-    await prepareForScreenshot(page, {
+    await waitForVisualReady(page, {
       cardSandbox: { expectSide: "front", expectMathJax: false },
+      settleInteraction: true,
     });
     await expect(page).toHaveScreenshot("active-review-front-light.png");
 
     // Switch to Dark theme on Front -> verify live .nightMode sync inside opaque iframe
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await expect(frame.locator("body.card")).toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "dark");
 
-    await prepareForScreenshot(page, {
+    await waitForVisualReady(page, {
       cardSandbox: { expectSide: "front", expectMathJax: false },
+      settleInteraction: true,
     });
     await expect(page).toHaveScreenshot("active-review-front-dark.png");
 
     // Reveal Back in Light theme -> #answer divider + 4 Answer Buttons with interval previews
-    await page.emulateMedia({ colorScheme: "light" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
-    await expect(frame.locator("body.card")).not.toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "light");
 
     await component.getByRole("button", { name: "Show Answer" }).click();
     await expect(iframe).toHaveAttribute("title", "Card back");
@@ -92,18 +51,18 @@ test.describe("Active Review and Card Sandbox visual regression", () => {
     await expect(component.getByTestId("rate-button-4")).toContainText("Easy");
     await expect(component.getByTestId("rate-interval-4")).toHaveText("4d");
 
-    await prepareForScreenshot(page, {
+    await waitForVisualReady(page, {
       cardSandbox: { expectSide: "back", expectMathJax: false },
+      settleInteraction: true,
     });
     await expect(page).toHaveScreenshot("active-review-back-light.png");
 
     // Switch to Dark theme on Back -> verify .nightMode sync inside opaque iframe
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await expect(frame.locator("body.card")).toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "dark");
 
-    await prepareForScreenshot(page, {
+    await waitForVisualReady(page, {
       cardSandbox: { expectSide: "back", expectMathJax: false },
+      settleInteraction: true,
     });
     await expect(page).toHaveScreenshot("active-review-back-dark.png");
   });
@@ -114,12 +73,12 @@ test.describe("Active Review and Card Sandbox visual regression", () => {
   }) => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount("components/active-review-visual/ActiveReviewTypeInVisual");
     const iframe = component.locator("iframe");
     const frame = component.frameLocator("iframe");
 
+    await setVisualTheme(page, "light");
     await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
     await expect(frame.locator("input#typeans")).toBeVisible();
 
@@ -131,19 +90,18 @@ test.describe("Active Review and Card Sandbox visual regression", () => {
     await expect(frame.locator("code#typeans .typeGood").first()).toBeVisible();
     await expect(frame.locator("code#typeans .typeBad").first()).toBeVisible();
     await expect(frame.locator("code#typeans .typeMissed").first()).toBeVisible();
-    await expect(frame.locator("body.card")).not.toHaveClass(/\bnightMode\b/);
 
-    await prepareForScreenshot(page, {
+    await waitForVisualReady(page, {
       cardSandbox: { expectSide: "back", expectMathJax: false },
+      settleInteraction: true,
     });
     await expect(page).toHaveScreenshot("active-review-type-in-diff-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await expect(frame.locator("body.card")).toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "dark");
 
-    await prepareForScreenshot(page, {
+    await waitForVisualReady(page, {
       cardSandbox: { expectSide: "back", expectMathJax: false },
+      settleInteraction: true,
     });
     await expect(page).toHaveScreenshot("active-review-type-in-diff-dark.png");
   });
@@ -154,12 +112,12 @@ test.describe("Active Review and Card Sandbox visual regression", () => {
   }) => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount("components/active-review-visual/CardSandboxClozeVisual");
     const iframe = component.locator("iframe");
     const frame = component.frameLocator("iframe");
 
+    await setVisualTheme(page, "light");
     await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
     await expect(iframe).toHaveAttribute("title", "Card front");
     await expect(frame.locator("#qa .cloze")).toHaveCount(2);
@@ -168,8 +126,9 @@ test.describe("Active Review and Card Sandbox visual regression", () => {
     await expect(frame.locator("#qa")).toContainText("chloroplasts");
     await expect(frame.locator("#qa")).not.toContainText("mitochondria");
 
-    await prepareForScreenshot(page, {
+    await waitForVisualReady(page, {
       cardSandbox: { expectSide: "front", expectMathJax: false },
+      settleInteraction: true,
     });
     await expect(page).toHaveScreenshot("card-sandbox-cloze-front-light.png");
 
@@ -180,17 +139,17 @@ test.describe("Active Review and Card Sandbox visual regression", () => {
     await expect(frame.locator("#qa .cloze").nth(1)).toHaveText("ATP");
     await expect(frame.locator("#qa")).toContainText("Active c1 deletions");
 
-    await prepareForScreenshot(page, {
+    await waitForVisualReady(page, {
       cardSandbox: { expectSide: "back", expectMathJax: false },
+      settleInteraction: true,
     });
     await expect(page).toHaveScreenshot("card-sandbox-cloze-back-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await expect(frame.locator("body.card")).toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "dark");
 
-    await prepareForScreenshot(page, {
+    await waitForVisualReady(page, {
       cardSandbox: { expectSide: "back", expectMathJax: false },
+      settleInteraction: true,
     });
     await expect(page).toHaveScreenshot("card-sandbox-cloze-back-dark.png");
   });
@@ -201,17 +160,19 @@ test.describe("Active Review and Card Sandbox visual regression", () => {
   }) => {
     await page.setViewportSize({ width: 1280, height: 1020 });
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount("components/active-review-visual/CardSandboxMathJaxVisual");
     const iframe = component.locator("iframe");
     const frame = component.frameLocator("iframe");
     const svgs = frame.locator('#qa mjx-container[jax="SVG"] > svg');
 
+    await setVisualTheme(page, "light");
     await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
     await expect(iframe).toHaveAttribute("title", "Card front");
-    await expect(frame.locator("html")).toHaveAttribute("data-openstudy-mathjax", "ready", {
-      timeout: 15_000,
+
+    await waitForVisualReady(page, {
+      cardSandbox: { expectSide: "front", expectMathJax: true },
+      settleInteraction: true,
     });
     await expect(svgs).toHaveCount(6);
     await expect(frame.locator("#qa")).toContainText("(budget $5 or $$100).");
@@ -223,46 +184,46 @@ test.describe("Active Review and Card Sandbox visual regression", () => {
     });
     expect(lightSvgColor.usesCurrentColor).toBe(true);
 
-    await prepareForScreenshot(page, { cardSandbox: { expectSide: "front", expectMathJax: true } });
     const frontHeight = Number(await iframe.getAttribute("data-content-height"));
     expect(frontHeight).toBeGreaterThan(220);
     await expect(page).toHaveScreenshot("card-sandbox-mathjax-front-light.png");
 
     // Switch to Dark theme on Front -> verify .nightMode + SVG currentColor update
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await expect(frame.locator("body.card")).toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "dark");
 
     const darkSvgColor = await svgs.first().evaluate((svg) => window.getComputedStyle(svg).color);
     expect(darkSvgColor).not.toBe(lightSvgColor.color);
 
-    await prepareForScreenshot(page, { cardSandbox: { expectSide: "front", expectMathJax: true } });
+    await waitForVisualReady(page, {
+      cardSandbox: { expectSide: "front", expectMathJax: true },
+      settleInteraction: true,
+    });
     await expect(page).toHaveScreenshot("card-sandbox-mathjax-front-dark.png");
 
     // Reveal Back in Light theme -> reveals Cloze-inside-MathJax + back mhchem SVG (7 total SVGs)
-    await page.emulateMedia({ colorScheme: "light" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
-    await expect(frame.locator("body.card")).not.toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "light");
 
     await component.getByRole("button", { name: "Show Answer" }).click();
     await expect(iframe).toHaveAttribute("title", "Card back");
-    await expect(frame.locator("html")).toHaveAttribute("data-openstudy-mathjax", "ready", {
-      timeout: 15_000,
+
+    await waitForVisualReady(page, {
+      cardSandbox: { expectSide: "back", expectMathJax: true },
+      settleInteraction: true,
     });
     await expect(svgs).toHaveCount(7);
     await expect(frame.locator("#qa")).toContainText("Back equilibrium:");
 
-    await prepareForScreenshot(page, { cardSandbox: { expectSide: "back", expectMathJax: true } });
     const backHeight = Number(await iframe.getAttribute("data-content-height"));
     expect(backHeight).toBeGreaterThan(frontHeight);
     await expect(page).toHaveScreenshot("card-sandbox-mathjax-back-light.png");
 
     // Switch to Dark theme on Back
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await expect(frame.locator("body.card")).toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "dark");
 
-    await prepareForScreenshot(page, { cardSandbox: { expectSide: "back", expectMathJax: true } });
+    await waitForVisualReady(page, {
+      cardSandbox: { expectSide: "back", expectMathJax: true },
+      settleInteraction: true,
+    });
     await expect(page).toHaveScreenshot("card-sandbox-mathjax-back-dark.png");
   });
 
@@ -272,7 +233,6 @@ test.describe("Active Review and Card Sandbox visual regression", () => {
   }) => {
     await page.setViewportSize({ width: 1280, height: 960 });
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount(
       "components/active-review-visual/CardSandboxImageOcclusionVisual",
@@ -282,30 +242,29 @@ test.describe("Active Review and Card Sandbox visual regression", () => {
     const stage = frame.locator("[data-openstudy-io-stage]");
     const baseImg = frame.locator("[data-openstudy-io-image]");
 
+    await setVisualTheme(page, "light");
     await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
     await expect(stage).toHaveAttribute("data-openstudy-io-side", "front");
     await expect(baseImg).toBeVisible();
     await expect(frame.locator('[data-io-role="target"][data-io-visible="true"]')).toHaveCount(2);
     await expect(frame.locator('[data-io-role="sibling"][data-io-visible="true"]')).toHaveCount(2);
 
-    await prepareForScreenshot(page, {
+    await waitForVisualReady(page, {
       cardSandbox: { expectSide: "front", expectMathJax: false },
+      settleInteraction: true,
     });
     await expect(page).toHaveScreenshot("card-sandbox-image-occlusion-front-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await expect(frame.locator("body.card")).toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "dark");
 
-    await prepareForScreenshot(page, {
+    await waitForVisualReady(page, {
       cardSandbox: { expectSide: "front", expectMathJax: false },
+      settleInteraction: true,
     });
     await expect(page).toHaveScreenshot("card-sandbox-image-occlusion-front-dark.png");
 
     // Reveal Back in Light theme -> target masks reveal, non-target sibling masks remain opaque
-    await page.emulateMedia({ colorScheme: "light" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
-    await expect(frame.locator("body.card")).not.toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "light");
 
     await component.getByRole("button", { name: "Show Answer" }).click();
     await expect(stage).toHaveAttribute("data-openstudy-io-side", "back");
@@ -313,17 +272,17 @@ test.describe("Active Review and Card Sandbox visual regression", () => {
     await expect(frame.locator('[data-io-role="sibling"][data-io-visible="true"]')).toHaveCount(2);
     await expect(frame.locator(".io-extra")).toContainText("aortic arch");
 
-    await prepareForScreenshot(page, {
+    await waitForVisualReady(page, {
       cardSandbox: { expectSide: "back", expectMathJax: false },
+      settleInteraction: true,
     });
     await expect(page).toHaveScreenshot("card-sandbox-image-occlusion-back-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await expect(frame.locator("body.card")).toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "dark");
 
-    await prepareForScreenshot(page, {
+    await waitForVisualReady(page, {
       cardSandbox: { expectSide: "back", expectMathJax: false },
+      settleInteraction: true,
     });
     await expect(page).toHaveScreenshot("card-sandbox-image-occlusion-back-dark.png");
   });

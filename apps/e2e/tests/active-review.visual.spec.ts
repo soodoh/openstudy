@@ -1,11 +1,6 @@
 import { createTestPngBytes } from "@openstudy/config/test-media-fixtures";
-import {
-  pinVisualClock,
-  type VisualReadyOptions,
-  waitForAnimationFrames,
-  waitForVisualReady,
-} from "@openstudy/config/visual";
-import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { pinVisualClock, setVisualTheme, waitForVisualReady } from "@openstudy/config/visual";
+import { type BrowserContext, expect, test } from "@playwright/test";
 import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
@@ -20,38 +15,6 @@ interface SeededStudyDecks {
   readonly mathJaxDeckId: string;
   readonly imageOcclusionDeckId: string;
   readonly ioImageAssetId: string;
-}
-
-async function clearPointerAndFocus(page: Page): Promise<void> {
-  await page.mouse.move(0, 0);
-  await page.evaluate(() => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-    window.scrollTo(0, 0);
-  });
-
-  const iframes = page.locator('iframe[sandbox="allow-scripts"]');
-  const count = await iframes.count();
-  for (let i = 0; i < count; i += 1) {
-    const iframe = iframes.nth(i);
-    if (await iframe.isVisible()) {
-      await iframe
-        .contentFrame()
-        .locator("html")
-        .evaluate(() => {
-          if (document.activeElement instanceof HTMLElement) {
-            document.activeElement.blur();
-          }
-        });
-    }
-  }
-}
-
-async function prepareForScreenshot(page: Page, options: VisualReadyOptions): Promise<void> {
-  await waitForVisualReady(page, options);
-  await clearPointerAndFocus(page);
-  await waitForAnimationFrames(page, 2);
 }
 
 test.describe("Full-stack /app/study Active Review and Card Sandbox visual regression", () => {
@@ -312,11 +275,11 @@ test.describe("Full-stack /app/study Active Review and Card Sandbox visual regre
       await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
       await expect(iframe).toHaveAttribute("title", "Card front");
       await expect(frame.locator("input#typeans")).toBeVisible();
-      await expect(frame.locator("body.card")).not.toHaveClass(/\bnightMode\b/);
       await expect(page.getByRole("button", { name: "Submit Answer" })).toBeVisible();
 
-      await prepareForScreenshot(page, {
+      await waitForVisualReady(page, {
         cardSandbox: { expectSide: "front", expectMathJax: false },
+        settleInteraction: true,
       });
       await expect(page).toHaveScreenshot("app-study-type-in-front-light.png");
 
@@ -333,17 +296,17 @@ test.describe("Full-stack /app/study Active Review and Card Sandbox visual regre
       await expect(page.getByTestId("rate-interval-3")).toHaveText("10m");
       await expect(page.getByTestId("rate-interval-4")).toHaveText("2d");
 
-      await prepareForScreenshot(page, {
+      await waitForVisualReady(page, {
         cardSandbox: { expectSide: "back", expectMathJax: false },
+        settleInteraction: true,
       });
       await expect(page).toHaveScreenshot("app-study-type-in-back-light.png");
 
-      await page.emulateMedia({ colorScheme: "dark" });
-      await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-      await expect(frame.locator("body.card")).toHaveClass(/\bnightMode\b/);
+      await setVisualTheme(page, "dark");
 
-      await prepareForScreenshot(page, {
+      await waitForVisualReady(page, {
         cardSandbox: { expectSide: "back", expectMathJax: false },
+        settleInteraction: true,
       });
       await expect(page).toHaveScreenshot("app-study-type-in-back-dark.png");
 
@@ -378,30 +341,23 @@ test.describe("Full-stack /app/study Active Review and Card Sandbox visual regre
       const svgs = frame.locator('#qa mjx-container[jax="SVG"] > svg');
 
       await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
-      await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-      await expect(frame.locator("body.card")).toHaveClass(/\bnightMode\b/);
-      await expect(frame.locator("html")).toHaveAttribute("data-openstudy-mathjax", "ready", {
-        timeout: 15_000,
+      await waitForVisualReady(page, {
+        cardSandbox: { expectSide: "front", expectMathJax: true },
       });
       await expect(svgs).toHaveCount(6);
       const blobSrc = await frame.locator("script[data-openstudy-mathjax]").getAttribute("src");
       expect(blobSrc?.startsWith("blob:null/")).toBe(true);
-      await waitForVisualReady(page, {
-        cardSandbox: { expectSide: "front", expectMathJax: true },
-      });
       const frontHeight = Number(await iframe.getAttribute("data-content-height"));
       expect(frontHeight).toBeGreaterThan(220);
 
       await page.getByRole("button", { name: "Show Answer" }).click();
       await expect(iframe).toHaveAttribute("title", "Card back");
-      await expect(frame.locator("html")).toHaveAttribute("data-openstudy-mathjax", "ready", {
-        timeout: 15_000,
+
+      await waitForVisualReady(page, {
+        cardSandbox: { expectSide: "back", expectMathJax: true },
+        settleInteraction: true,
       });
       await expect(svgs).toHaveCount(7);
-
-      await prepareForScreenshot(page, {
-        cardSandbox: { expectSide: "back", expectMathJax: true },
-      });
       const backHeight = Number(await iframe.getAttribute("data-content-height"));
       expect(backHeight).toBeGreaterThan(frontHeight);
       await expect(page).toHaveScreenshot("app-study-mathjax-back-dark.png");
@@ -446,8 +402,9 @@ test.describe("Full-stack /app/study Active Review and Card Sandbox visual regre
         2,
       );
 
-      await prepareForScreenshot(page, {
+      await waitForVisualReady(page, {
         cardSandbox: { expectSide: "front", expectMathJax: false },
+        settleInteraction: true,
       });
       await expect(page).toHaveScreenshot("app-study-image-occlusion-front.png");
 
@@ -461,8 +418,9 @@ test.describe("Full-stack /app/study Active Review and Card Sandbox visual regre
       );
       await expect(frame.locator(".io-extra")).toContainText("aortic arch");
 
-      await prepareForScreenshot(page, {
+      await waitForVisualReady(page, {
         cardSandbox: { expectSide: "back", expectMathJax: false },
+        settleInteraction: true,
       });
       await expect(page).toHaveScreenshot("app-study-image-occlusion-back.png");
 

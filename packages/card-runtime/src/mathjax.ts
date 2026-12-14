@@ -1,6 +1,6 @@
 import { findHtmlTagEnd } from "./html-utils";
 
-const MATHJAX_SKIP_TAGS = new Set([
+export const MATHJAX_SKIP_HTML_TAGS = [
   "script",
   "noscript",
   "style",
@@ -9,7 +9,9 @@ const MATHJAX_SKIP_TAGS = new Set([
   "code",
   "annotation",
   "annotation-xml",
-]);
+] as const;
+
+const MATHJAX_SKIP_TAGS = new Set<string>(MATHJAX_SKIP_HTML_TAGS);
 
 const LATEX_BEGIN_ENV_PATTERN = /^\\begin\{([A-Za-z*]+)\}/;
 

@@ -1,14 +1,5 @@
-import { pinVisualClock, waitForVisualReady } from "@openstudy/config/visual";
-import { expect, type Page, test } from "@playwright/test";
-
-async function clearPointerAndFocus(page: Page): Promise<void> {
-  await page.mouse.move(0, 0);
-  await page.evaluate(() => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-  });
-}
+import { pinVisualClock, setVisualTheme, waitForVisualReady } from "@openstudy/config/visual";
+import { expect, test } from "@playwright/test";
 
 test.use({
   viewport: { width: 1720, height: 980 },
@@ -20,11 +11,10 @@ test.describe("3-pane Collection Browser table, Filter Chips, and Inspector prev
     page,
   }) => {
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount("components/collection-browser-visual/CollectionBrowserVisual");
 
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
+    await setVisualTheme(page, "light", { waitForCardIframes: false });
     await expect(component.getByTestId("browser-filter-sidebar")).toBeVisible();
     await expect(component.getByTestId("browser-filter-chip-deck:Science")).toBeVisible();
     await expect(component.getByTestId("browser-filter-chip--tag:archived")).toBeVisible();
@@ -54,20 +44,22 @@ test.describe("3-pane Collection Browser table, Filter Chips, and Inspector prev
     await previewSection.getByRole("button", { name: "Back", exact: true }).click();
 
     const frame = previewSection.frameLocator("iframe");
-    await expect(frame.locator("body.card")).not.toHaveClass(/\bnightMode\b/);
     await expect(frame.locator("#qa")).toContainText("Mitochondria");
     await expect(frame.locator("#qa")).toContainText("Powerhouse generating ATP");
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { cardSandbox: { expectSide: "back", expectMathJax: false } });
+    await waitForVisualReady(page, {
+      cardSandbox: { expectSide: "back", expectMathJax: false },
+      settleInteraction: true,
+    });
     await expect(page).toHaveScreenshot("collection-browser-3pane-light.png");
 
     // Switch to Dark theme and verify host + opaque-iframe .nightMode sync
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await expect(frame.locator("body.card")).toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "dark");
 
-    await waitForVisualReady(page, { cardSandbox: { expectSide: "back", expectMathJax: false } });
+    await waitForVisualReady(page, {
+      cardSandbox: { expectSide: "back", expectMathJax: false },
+      settleInteraction: true,
+    });
     await expect(page).toHaveScreenshot("collection-browser-3pane-dark.png");
   });
 
@@ -76,10 +68,10 @@ test.describe("3-pane Collection Browser table, Filter Chips, and Inspector prev
     page,
   }) => {
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount("components/collection-browser-visual/CollectionBrowserVisual");
 
+    await setVisualTheme(page, "light", { waitForCardIframes: false });
     await component.getByTestId("browser-card-row-card-mito-1").locator("td").nth(1).click();
     await component.getByTestId("browser-inspector-tab-scheduling").click();
 
@@ -90,13 +82,11 @@ test.describe("3-pane Collection Browser table, Filter Chips, and Inspector prev
     await expect(schedPanel).toContainText("Undone");
     await expect(schedPanel).toContainText("Manual");
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("collection-browser-scheduling-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await setVisualTheme(page, "dark", { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("collection-browser-scheduling-dark.png");
   });
 });

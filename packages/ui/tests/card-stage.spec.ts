@@ -547,6 +547,84 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
     expect(externalRequests).toEqual([]);
   });
 
+  test("transitions html[data-openstudy-mathjax] cleanly across non-math (absent), math Front (loading->ready), math Back re-typeset (loading->ready before side flip), and non-math face clear", async ({
+    mount,
+  }) => {
+    const component = await mount("components/card-stage/MathJaxLifecycleTransitions");
+    const frame = component.frameLocator("iframe");
+    const html = frame.locator("html");
+
+    // 1. Initial non-math Front: data-openstudy-mathjax must be absent
+    await expect(frame.locator("#qa")).toContainText("Plain front without math ($5)");
+    await expect(html).toHaveAttribute("data-openstudy-side", "front");
+    expect(await html.getAttribute("data-openstudy-mathjax")).toBeNull();
+
+    // Record every synchronous data-openstudy-mathjax / data-openstudy-side attribute transition
+    await html.evaluate(() => {
+      const log: Array<{
+        attr: string | null;
+        side: string | null;
+        mathjax: string | null;
+      }> = [];
+      (window as unknown as { __mathLifecycleLog: typeof log }).__mathLifecycleLog = log;
+      const observer = new MutationObserver((records) => {
+        for (const record of records) {
+          log.push({
+            attr: record.attributeName,
+            side: document.documentElement.getAttribute("data-openstudy-side"),
+            mathjax: document.documentElement.getAttribute("data-openstudy-mathjax"),
+          });
+        }
+      });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-openstudy-mathjax", "data-openstudy-side"],
+      });
+    });
+
+    // 2. Same-iframe transition to math Front: loading -> ready
+    await component.getByRole("button", { name: "Math Front" }).click();
+    await expect(html).toHaveAttribute("data-openstudy-mathjax", "ready", { timeout: 15_000 });
+    await expect(frame.locator('#qa mjx-container[jax="SVG"] > svg')).toHaveCount(1);
+
+    // 3. Same-iframe transition to math Back: renderHtml synchronously marks "loading" BEFORE
+    //    onPortMessage flips data-openstudy-side to "back", then transitions to "ready"
+    await component.getByRole("button", { name: "Math Back" }).click();
+    await expect(html).toHaveAttribute("data-openstudy-side", "back");
+    await expect(html).toHaveAttribute("data-openstudy-mathjax", "ready", { timeout: 15_000 });
+    await expect(frame.locator('#qa mjx-container[jax="SVG"] > svg')).toHaveCount(2);
+
+    const logAfterMathBack = await html.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __mathLifecycleLog: Array<{
+              attr: string | null;
+              side: string | null;
+              mathjax: string | null;
+            }>;
+          }
+        ).__mathLifecycleLog,
+    );
+    const backSideFlipIndex = logAfterMathBack.findIndex(
+      (entry) => entry.attr === "data-openstudy-side" && entry.side === "back",
+    );
+    expect(backSideFlipIndex).toBeGreaterThan(-1);
+    const backSideFlip = logAfterMathBack[backSideFlipIndex];
+    // Ordering invariant: when data-openstudy-side flipped to "back", mathjax was ALREADY "loading"
+    // (never stale "ready" from Front).
+    expect(backSideFlip?.mathjax).toBe("loading");
+    const backReadyAfterFlip = logAfterMathBack
+      .slice(backSideFlipIndex + 1)
+      .some((entry) => entry.attr === "data-openstudy-mathjax" && entry.mathjax === "ready");
+    expect(backReadyAfterFlip).toBe(true);
+
+    // 4. Same-iframe transition to a non-math face: clears data-openstudy-mathjax completely
+    await component.getByRole("button", { name: "Plain Back" }).click();
+    await expect(frame.locator("#qa")).toContainText("Plain back without math");
+    await expect.poll(async () => html.getAttribute("data-openstudy-mathjax")).toBeNull();
+  });
+
   test("renders Cloze deletions nested inside inline, mhchem, AMS, and wrapped MathJax expressions accurately on Front and Back", async ({
     baseURL,
     mount,

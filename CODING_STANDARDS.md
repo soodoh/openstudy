@@ -47,10 +47,11 @@ Before adding a helper in a route, service, or DB query module, check and reuse 
 - Deck tree, sort-field, and fallback-Deck rules shared by the Instance and the offline overlay: `@openstudy/domain` (`deckSubtreeIds`, `resolveSortField`, `computeSortFieldNormalized`, `activeDeckSet`)
 - Shared structured search engine & Collection search query: `@openstudy/domain` (`parseSearchQuery`, `evaluateSearchQuery`, `extractSearchFilterChips`) and `packages/db/src/browser-queries.ts` (`evaluateCollectionSearchCardIds`)
 - Domain labels, constants & Media Asset / IO validators: `@openstudy/domain` (`RATING_LABELS`, `normalizeMediaFilename`, `normalizeMediaMimeType`, `isValidMediaAssetIdentifier`, `parseImageOcclusionPayload`)
-- Canonical `openstudy-media://` extraction/rewriting, HTML/Mustache parsing & synchronous card generation: `@openstudy/card-runtime` (`extractMediaAssetIds*`, `rewriteMediaAssetUris`, `rewriteAudioCues`, `parseHtmlTagAttributes`, `listCardsSync`, `resolveCardTemplateName`, `containsMathJax`); one Note's Card changes and their Home Decks for every edit path: `planNoteCards`; Note Type conversion's new-Card Home Decks and Card transitions: `planConversionCardChanges`
+- Canonical `openstudy-media://` extraction/rewriting, HTML/Mustache parsing & synchronous card generation: `@openstudy/card-runtime` (`extractMediaAssetIds*`, `rewriteMediaAssetUris`, `rewriteAudioCues`, `parseHtmlTagAttributes`, `listCardsSync`, `resolveCardTemplateName`, `containsMathJax`, `MATHJAX_SKIP_HTML_TAGS`); one Note's Card changes and their Home Decks for every edit path: `planNoteCards`; Note Type conversion's new-Card Home Decks and Card transitions: `planConversionCardChanges`
 - Collection-owned Media Asset capability signing (returns `{ urls, mimeTypes, expiresAt }` — reuse `mimeTypes` instead of re-querying DB): `apps/web/src/server/media-service.ts` (`signOwnedMediaAssets`)
 - Shared UI chrome, shortcuts, focus trapping, Card scheduling info & Note Editor plug-ins: `@openstudy/ui` (`ShortcutRegistryProvider`, `useShortcutBindings`, `useModalFocusTrap`, `CardSchedulingInfoPanel`, `NoteEditor` `customFieldEditors`)
 - Binary PNG/TTF/WAV/WebM browser test fixtures: `@openstudy/config/test-media-fixtures` (`createTestPngBytes`, `createTestTrueTypeFontBytes`, `createTestWavBytes`, `createTestWebmVideoBytes`)
+- Visual regression clock pinning, theme syncing & CardStage settlement: `@openstudy/config/visual` (`DEFAULT_VISUAL_CLOCK_ISO`, `pinVisualClock`, `setVisualTheme`, `waitForVisualReady`, `waitForImagesDecoded`)
 
 ## Module cohesion
 

@@ -1,4 +1,9 @@
-import { CARD_HOST_CSP, CARD_SANDBOX_POLICY, escapeHtmlAttribute } from "@openstudy/card-runtime";
+import {
+  CARD_HOST_CSP,
+  CARD_SANDBOX_POLICY,
+  escapeHtmlAttribute,
+  MATHJAX_SKIP_HTML_TAGS,
+} from "@openstudy/card-runtime";
 import type { ResolvedTheme } from "./theme";
 
 export { CARD_HOST_CSP, CARD_SANDBOX_POLICY };
@@ -1054,7 +1059,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
         }
         var mjx = window.MathJax;
         if (!mjx || typeof mjx.typesetPromise !== "function") {
-          return;
+          throw new Error("MathJax typesetPromise unavailable");
         }
         return mjx.typesetPromise([qaEl]);
       })
@@ -1095,7 +1100,9 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
 
     mathJaxState = "loading";
-    document.documentElement.dataset.openstudyMathjax = "loading";
+    if (pendingMathTypeset) {
+      document.documentElement.dataset.openstudyMathjax = "loading";
+    }
 
     // Strictly enable only Anki-standard \\(...\\) and \\[...\\] delimiters (disable $ and $$),
     // disable menu/a11y dynamic CDN fetches, and render self-contained SVGs inheriting currentColor.
@@ -1123,16 +1130,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
             explorer: false
           }
         },
-        skipHtmlTags: [
-          "script",
-          "noscript",
-          "style",
-          "textarea",
-          "pre",
-          "code",
-          "annotation",
-          "annotation-xml"
-        ]
+        skipHtmlTags: ${escapeJsonForInlineScript(MATHJAX_SKIP_HTML_TAGS)}
       },
       startup: {
         typeset: false
@@ -1156,8 +1154,8 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
           mathJaxState = "ready";
           if (pendingMathTypeset) {
             scheduleMathTypeset();
-          } else {
-            document.documentElement.dataset.openstudyMathjax = "ready";
+          } else if (document.documentElement.dataset.openstudyMathjax === "loading") {
+            delete document.documentElement.dataset.openstudyMathjax;
           }
         })
         .catch(function () {
@@ -1394,12 +1392,19 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
 
     if (hasMath) {
-      pendingMathTypeset = true;
-      if (mathJaxState === "ready") {
-        scheduleMathTypeset();
+      if (mathJaxState === "error") {
+        pendingMathTypeset = false;
+        document.documentElement.dataset.openstudyMathjax = "error";
+      } else {
+        pendingMathTypeset = true;
+        document.documentElement.dataset.openstudyMathjax = "loading";
+        if (mathJaxState === "ready") {
+          scheduleMathTypeset();
+        }
       }
     } else {
       pendingMathTypeset = false;
+      delete document.documentElement.dataset.openstudyMathjax;
     }
   }
 

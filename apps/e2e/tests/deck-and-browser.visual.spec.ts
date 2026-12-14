@@ -1,5 +1,5 @@
 import { pinVisualClock, waitForVisualReady } from "@openstudy/config/visual";
-import { type BrowserContext, expect, type Locator, type Page, test } from "@playwright/test";
+import { type BrowserContext, expect, type Locator, test } from "@playwright/test";
 import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
@@ -19,15 +19,6 @@ interface SeededIds {
   readonly biologyDeckId: string;
   readonly mitoCardId: string;
   readonly chloroCard2Id: string;
-}
-
-async function clearPointerAndFocus(page: Page): Promise<void> {
-  await page.mouse.move(0, 0);
-  await page.evaluate(() => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-  });
 }
 
 async function expectAlignedCountColumns(rows: readonly Locator[]): Promise<void> {
@@ -354,8 +345,7 @@ test.describe("Full-stack /app Deck Hierarchy and /app/browser 3-pane visual reg
         biologyRow,
       ]);
 
-      await clearPointerAndFocus(page);
-      await waitForVisualReady(page, { waitForCardIframes: false });
+      await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
 
       await expect(page).toHaveScreenshot("app-deck-hierarchy.png");
       guard.assertClean();
@@ -430,8 +420,10 @@ test.describe("Full-stack /app Deck Hierarchy and /app/browser 3-pane visual reg
       await expect(frame.locator("#qa")).toContainText("Mitochondria");
       await expect(frame.locator("#qa")).toContainText("Powerhouse generating ATP");
 
-      await clearPointerAndFocus(page);
-      await waitForVisualReady(page, { cardSandbox: { expectSide: "back", expectMathJax: false } });
+      await waitForVisualReady(page, {
+        cardSandbox: { expectSide: "back", expectMathJax: false },
+        settleInteraction: true,
+      });
 
       await expect(page).toHaveScreenshot("app-card-browser-inspector.png");
       guard.assertClean();

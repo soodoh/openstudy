@@ -1,6 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import { CLOZE_BUILTIN_NOTE_TYPE, type NoteType } from "@openstudy/domain";
-import { containsMathJax, prepare } from "./index";
+import { containsMathJax, MATHJAX_SKIP_HTML_TAGS, prepare } from "./index";
+
+describe("MATHJAX_SKIP_HTML_TAGS", () => {
+  test("exports the canonical MathJax skipped HTML tag list", () => {
+    expect(MATHJAX_SKIP_HTML_TAGS).toEqual([
+      "script",
+      "noscript",
+      "style",
+      "textarea",
+      "pre",
+      "code",
+      "annotation",
+      "annotation-xml",
+    ]);
+  });
+});
 
 describe("containsMathJax", () => {
   test("detects inline \\(...\\), display \\[...\\], mhchem, and standalone AMS environments", () => {
