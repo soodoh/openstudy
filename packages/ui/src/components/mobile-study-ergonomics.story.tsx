@@ -4,7 +4,7 @@ import {
   type StudyPreferences,
   type StudyPreferencesPatch,
 } from "@openstudy/domain";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ActiveReview,
   type ActiveReviewCardFront,
@@ -302,6 +302,95 @@ export function MobileActiveReviewErgonomics() {
             onCloseCardInfo={() => {}}
           />
         )}
+      </div>
+    </ThemeProvider>
+  );
+}
+
+export interface MobileActiveReviewVisualProps {
+  readonly cardKind?: "basic" | "typein";
+  readonly initialRevealed?: boolean;
+  readonly showRemainingCounts?: boolean;
+  readonly showNextIntervals?: boolean;
+  readonly showReviewTimer?: boolean;
+  readonly swipeGesturesEnabled?: boolean;
+}
+
+export function MobileActiveReviewVisual({
+  cardKind = "basic",
+  initialRevealed = false,
+  showRemainingCounts = true,
+  showNextIntervals = true,
+  showReviewTimer = false,
+  swipeGesturesEnabled = false,
+}: MobileActiveReviewVisualProps) {
+  const [revealed, setRevealed] = useState(initialRevealed);
+
+  useEffect(() => {
+    setRevealed(initialRevealed);
+  }, [initialRevealed]);
+
+  const activeCard = cardKind === "typein" ? TYPE_IN_MOBILE_CARD : BASIC_MOBILE_CARD;
+  const revealState: ActiveReviewRevealState | null = revealed
+    ? {
+        cardId: activeCard.cardId,
+        backHtml:
+          cardKind === "typein"
+            ? '<div class="prompt">Capital of France</div><hr id="answer"><div class="answer">Paris</div>'
+            : '<div class="prompt">Which cranial nerve mediates vision?</div><hr id="answer"><div class="answer">CN II (Optic nerve)</div>',
+        backCss: activeCard.css,
+        attemptId: null,
+        gradingResult: null,
+        ratingPreviews: SAMPLE_PREVIEWS,
+      }
+    : null;
+
+  return (
+    <ThemeProvider>
+      <ActiveReview
+        deckName="Anatomy"
+        deckPath="Medicine::Anatomy"
+        status="active"
+        counts={{ newCount: 3, learnCount: 1, dueCount: 4, totalDue: 8 }}
+        totalCardsInDeck={12}
+        card={activeCard}
+        reveal={revealState}
+        nextWaitingLearningDueAt={null}
+        waitingLearningCount={0}
+        undoStack={[{ id: "undo-1", label: "Undo rating (Good)" }]}
+        showRemainingCounts={showRemainingCounts}
+        showNextIntervals={showNextIntervals}
+        defaultShowReviewTimer={showReviewTimer}
+        swipeGesturesEnabled={swipeGesturesEnabled}
+        wakeLockEnabled={false}
+        onExit={() => {}}
+        onReveal={() => setRevealed(true)}
+        onRate={() => setRevealed(false)}
+        onCardAction={() => {}}
+        onUndo={() => {}}
+        onStudyEarly={() => {}}
+        onOpenCardInfo={() => {}}
+        onCloseCardInfo={() => {}}
+      />
+    </ThemeProvider>
+  );
+}
+
+export function MobileStudyPreferencesVisual() {
+  const [prefs, setPrefs] = useState<StudyPreferences>(DEFAULT_STUDY_PREFERENCES);
+  const [status, setStatus] = useState<string | null>(null);
+
+  return (
+    <ThemeProvider>
+      <div className="min-h-dvh bg-background p-4 text-foreground">
+        <StudyPreferencesSettingsCard
+          preferences={prefs}
+          statusMessage={status}
+          onChange={(patch) => {
+            setPrefs((prev) => ({ ...prev, ...patch }));
+            setStatus("Study preferences saved.");
+          }}
+        />
       </div>
     </ThemeProvider>
   );
