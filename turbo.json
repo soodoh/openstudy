@@ -33,6 +33,7 @@
       "outputLogs": "errors-only",
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/turbo.json",
         "$TURBO_ROOT$/Dockerfile",
         "$TURBO_ROOT$/.dockerignore",
         "$TURBO_ROOT$/.changeset/**",
@@ -47,7 +48,6 @@
         "$TURBO_ROOT$/apps/*/scripts/**",
         "$TURBO_ROOT$/apps/*/src/**",
         "$TURBO_ROOT$/apps/*/tests/**",
-        "$TURBO_ROOT$/apps/*/*.md",
         "$TURBO_ROOT$/apps/*/*.ts",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/packages/*/bunfig.toml",
@@ -58,7 +58,6 @@
         "$TURBO_ROOT$/packages/*/scripts/**",
         "$TURBO_ROOT$/packages/*/fixtures/**",
         "$TURBO_ROOT$/packages/*/playwright/**",
-        "$TURBO_ROOT$/packages/*/*.md",
         "$TURBO_ROOT$/packages/*/*.ts",
         "$TURBO_ROOT$/tooling/*/package.json",
         "$TURBO_ROOT$/tooling/*/bunfig.toml",
@@ -66,7 +65,9 @@
         "$TURBO_ROOT$/docs/**",
         "$TURBO_ROOT$/deploy/**",
         "$TURBO_ROOT$/LICENSE",
-        "$TURBO_ROOT$/*.md",
+        "$TURBO_ROOT$/**/*.md",
+        "!$TURBO_ROOT$/.agents/skills/**",
+        "!$TURBO_ROOT$/.claude/skills/**",
         "$TURBO_ROOT$/*.ts"
       ]
     },
