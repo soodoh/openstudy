@@ -22,9 +22,9 @@ CONTAINER_PATHS=(
 
 # Paths that need the Checks job (typecheck, unit tests, build) without needing the app jobs.
 # Unit tests read the docs, root Markdown and LICENSE (docs-links, self-hosting runbook), but
-# Browser and Cross-browser don't, and these paths must stay out of APP_PATHS so a docs-only
-# merge never triggers Release. :(glob)*.md matches root Markdown only; a bare *.md matches at
-# every depth.
+# Browser, Cross-browser and Visual don't, and these paths must stay out of APP_PATHS so a
+# docs-only merge never triggers Release. :(glob)*.md matches root Markdown only; a bare *.md
+# matches at every depth.
 CHECKS_ONLY_PATHS=(docs/ ':(glob)*.md' LICENSE)
 
 # Paths Biome never checks. A PR that changes only these skips lint as well.

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import {
@@ -45,7 +45,40 @@ describe("pinned visual Playwright container image", () => {
     }
   });
 
-  test("is pinned by digest in exactly one file", () => {
+  test("fails validation when .github/workflows/ci.yml visual container image diverges from the pinned digest", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "openstudy-visual-ci-pin-"));
+    try {
+      writeFileSync(
+        join(tempDir, "package.json"),
+        JSON.stringify({
+          devDependencies: { "@playwright/test": VISUAL_PLAYWRIGHT_IMAGE.playwrightVersion },
+        }),
+      );
+      const workflowsDir = join(tempDir, ".github", "workflows");
+      mkdirSync(workflowsDir, { recursive: true });
+      writeFileSync(
+        join(workflowsDir, "ci.yml"),
+        [
+          "name: CI",
+          "jobs:",
+          "  visual:",
+          "    runs-on: ubuntu-latest",
+          "    container:",
+          `      image: mcr.microsoft.com/playwright:${VISUAL_PLAYWRIGHT_IMAGE.tag}`,
+          "",
+        ].join("\n"),
+      );
+
+      const violations = await validateVisualImagePin(tempDir, VISUAL_PLAYWRIGHT_IMAGE);
+      expect(violations).toEqual([
+        `.github/workflows/ci.yml jobs.visual.container.image "mcr.microsoft.com/playwright:${VISUAL_PLAYWRIGHT_IMAGE.tag}" diverges from "${visualImageReference(VISUAL_PLAYWRIGHT_IMAGE)}"`,
+      ]);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("is pinned by digest only in visual-image.ts and .github/workflows/ci.yml", () => {
     const tracked = Bun.spawnSync(
       ["git", "grep", "--untracked", "-l", "-F", VISUAL_PLAYWRIGHT_IMAGE.digest],
       {
@@ -53,7 +86,8 @@ describe("pinned visual Playwright container image", () => {
         stdout: "pipe",
       },
     );
-    expect(tracked.stdout.toString().trim().split("\n")).toEqual([
+    expect(tracked.stdout.toString().trim().split("\n").sort()).toEqual([
+      ".github/workflows/ci.yml",
       relative(REPO_ROOT, resolve(import.meta.dir, "visual-image.ts")),
     ]);
   });
