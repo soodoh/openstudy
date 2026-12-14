@@ -298,9 +298,11 @@ test.describe("Audio/TTS Player Dock, inline <video> & Bluetooth keep-awake brow
       .toEqual({ created: 1, closed: 1, active: 0 });
   });
 
-  test("shows docked Audio/TTS bar in Note Composer live Card preview when cues exist", async ({
+  test("shows docked Audio/TTS bar in Note Composer live Card preview when cues exist without range slider overflow", async ({
     mount,
+    page,
   }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
     const component = await mount("components/audio-player-dock/NoteComposerAudioPreview");
 
     await expect(component.getByTestId("audio-player-dock")).toHaveCount(0);
@@ -314,5 +316,22 @@ test.describe("Audio/TTS Player Dock, inline <video> & Bluetooth keep-awake brow
     await expect(dock).toBeVisible();
     await expect(component.getByTestId("tts-meta-badge")).toContainText("fr-FR");
     await expect(component.getByTestId("tts-meta-badge")).toContainText("0.9×");
+
+    // Verify single [sound:] cue in compact preview does not clip time display under Audio pill
+    await component
+      .getByRole("textbox", { name: "Front" })
+      .fill("Listen [sound:openstudy-media://clip1]");
+    const timeDisplay = component.getByTestId("audio-time-display");
+    const singleClipLabel = component.getByTestId("audio-single-clip-label");
+    await expect(timeDisplay).toBeVisible();
+    await expect(singleClipLabel).toBeVisible();
+
+    const timeBox = await timeDisplay.boundingBox();
+    const labelBox = await singleClipLabel.boundingBox();
+    expect(timeBox).not.toBeNull();
+    expect(labelBox).not.toBeNull();
+    expect(Math.round((timeBox?.x ?? 0) + (timeBox?.width ?? 0))).toBeLessThanOrEqual(
+      Math.round(labelBox?.x ?? 0),
+    );
   });
 });
