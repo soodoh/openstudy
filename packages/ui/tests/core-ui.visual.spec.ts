@@ -1,23 +1,11 @@
 import { createTestWavBytes } from "@openstudy/config/test-media-fixtures";
 import {
   pinVisualClock,
-  waitForAnimationFrames,
+  setVisualTheme,
   waitForImagesDecoded,
   waitForVisualReady,
 } from "@openstudy/config/visual";
 import { expect, type Page, test } from "@playwright/test";
-
-async function clearPointerAndFocus(page: Page): Promise<void> {
-  await page.mouse.move(0, 0);
-  await waitForAnimationFrames(page, 2);
-  await page.evaluate(() => {
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-  });
-}
 
 async function readComputedBg(page: Page, testId: string): Promise<string> {
   return page.getByTestId(testId).evaluate((el) => window.getComputedStyle(el).backgroundColor);
@@ -30,11 +18,10 @@ test.describe("Core UI Components visual regression", () => {
   }) => {
     await page.setViewportSize({ width: 1280, height: 760 });
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount("components/core-ui-visual/ThemeTokenMatrixVisual");
 
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
+    await setVisualTheme(page, "light", { waitForCardIframes: false });
 
     const requiredSurfaces = [
       "token-surface-background",
@@ -70,12 +57,10 @@ test.describe("Core UI Components visual regression", () => {
       primary: await readComputedBg(page, "token-surface-primary"),
     };
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("theme-tokens-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
+    await setVisualTheme(page, "dark", { waitForCardIframes: false });
 
     const darkBg = {
       background: await readComputedBg(page, "token-surface-background"),
@@ -89,8 +74,7 @@ test.describe("Core UI Components visual regression", () => {
     expect(darkBg.sidebar).not.toBe(lightBg.sidebar);
     expect(darkBg.primary).not.toBe(lightBg.primary);
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("theme-tokens-dark.png");
   });
 
@@ -100,7 +84,6 @@ test.describe("Core UI Components visual regression", () => {
   }) => {
     await page.setViewportSize({ width: 960, height: 320 });
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount("components/core-ui-visual/FocusRingControlsVisual");
     const sentinel = component.getByTestId("focus-ring-sentinel");
@@ -111,8 +94,7 @@ test.describe("Core UI Components visual regression", () => {
     const systemLabel = systemRadio.locator("..");
 
     for (const theme of ["light", "dark"] as const) {
-      await page.emulateMedia({ colorScheme: theme });
-      await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", theme);
+      await setVisualTheme(page, theme, { waitForCardIframes: false });
 
       await page.mouse.move(0, 0);
       await sentinel.focus();
@@ -171,10 +153,9 @@ test.describe("Core UI Components visual regression", () => {
   }) => {
     await page.setViewportSize({ width: 1280, height: 940 });
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const paletteView = await mount("components/core-ui-visual/CommandPaletteOverlayVisual");
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
+    await setVisualTheme(page, "light", { waitForCardIframes: false });
     const paletteDialog = paletteView.getByTestId("command-palette-dialog");
     await expect(paletteDialog).toBeVisible();
     await expect(
@@ -183,34 +164,27 @@ test.describe("Core UI Components visual regression", () => {
     await expect(paletteDialog).toContainText("Biology::Cell Biology");
     await expect(paletteDialog).toContainText("7 due");
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("dialog-command-palette-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await setVisualTheme(page, "dark", { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("dialog-command-palette-dark.png");
 
     // Mount DeckOverridesDialog modal with active daily limit & retention overrides
-    await page.emulateMedia({ colorScheme: "light" });
     const overridesView = await mount("components/core-ui-visual/DeckOverridesDialogVisual");
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
+    await setVisualTheme(page, "light", { waitForCardIframes: false });
     const overridesDialog = overridesView.getByRole("dialog", { name: /Deck Preset & Overrides/i });
     await expect(overridesDialog).toBeVisible();
     await expect(overridesDialog).toContainText("Medicine::Neurology");
     await expect(overridesDialog.getByLabel("New cards / day override")).toHaveValue("15");
     await expect(overridesDialog.getByLabel("Reviews / day override")).toHaveValue("120");
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("dialog-deck-overrides-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await setVisualTheme(page, "dark", { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("dialog-deck-overrides-dark.png");
   });
 
@@ -220,10 +194,9 @@ test.describe("Core UI Components visual regression", () => {
   }) => {
     await page.setViewportSize({ width: 1280, height: 960 });
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount("components/core-ui-visual/EditInReviewDrawerVisual");
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
+    await setVisualTheme(page, "light");
 
     const drawer = component.getByTestId("edit-note-drawer");
     await expect(drawer).toBeVisible();
@@ -235,22 +208,21 @@ test.describe("Core UI Components visual regression", () => {
     const activeReviewFrame = allCardIframes.nth(0).contentFrame();
     const previewFrame = drawer.frameLocator('iframe[sandbox="allow-scripts"]');
 
-    await expect(activeReviewFrame.locator("body.card")).not.toHaveClass(/\bnightMode\b/);
-    await expect(previewFrame.locator("body.card")).not.toHaveClass(/\bnightMode\b/);
     await expect(activeReviewFrame.locator("#qa")).toContainText("generates ATP via chemiosmosis.");
     await expect(previewFrame.locator("#qa")).toContainText("generates ATP via chemiosmosis.");
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { cardSandbox: { expectMathJax: false } });
+    await waitForVisualReady(page, {
+      cardSandbox: { expectMathJax: false },
+      settleInteraction: true,
+    });
     await expect(page).toHaveScreenshot("drawer-edit-in-review-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await expect(activeReviewFrame.locator("body.card")).toHaveClass(/\bnightMode\b/);
-    await expect(previewFrame.locator("body.card")).toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "dark");
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { cardSandbox: { expectMathJax: false } });
+    await waitForVisualReady(page, {
+      cardSandbox: { expectMathJax: false },
+      settleInteraction: true,
+    });
     await expect(page).toHaveScreenshot("drawer-edit-in-review-dark.png");
   });
 
@@ -260,13 +232,12 @@ test.describe("Core UI Components visual regression", () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 1080 });
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     // 1. Empty placeholder state (Light & Dark)
     const emptyEditor = await mount("components/core-ui-visual/TipTapNoteEditorVisual", {
       populated: false,
     });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
+    await setVisualTheme(page, "light", { waitForCardIframes: false });
 
     const emptyText = emptyEditor.getByLabel("Text", { exact: true });
     const emptyBackExtra = emptyEditor.getByLabel("Back Extra", { exact: true });
@@ -281,24 +252,20 @@ test.describe("Core UI Components visual regression", () => {
     await expect(emptyEditor.getByTestId("zero-card-notice")).toBeVisible();
     await expect(emptyEditor.getByRole("button", { name: "Add Note", exact: true })).toBeDisabled();
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("tiptap-note-editor-empty-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await setVisualTheme(page, "dark", { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("tiptap-note-editor-empty-dark.png");
 
     // 2. Populated rich-content state with active toolbar toggles (Light & Dark)
-    await page.emulateMedia({ colorScheme: "light" });
     const wavDataUrl = `data:audio/wav;base64,${createTestWavBytes().toString("base64")}`;
     const populatedEditor = await mount("components/core-ui-visual/TipTapNoteEditorVisual", {
       populated: true,
       audioDataUrl: wavDataUrl,
     });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
+    await setVisualTheme(page, "light");
 
     const richText = populatedEditor.getByLabel("Text", { exact: true });
     const richBackExtra = populatedEditor.getByLabel("Back Extra", { exact: true });
@@ -373,7 +340,10 @@ test.describe("Core UI Components visual regression", () => {
       });
 
     // Blur DOM focus while verifying ProseMirror preserves active toolbar button states
-    await clearPointerAndFocus(page);
+    await waitForVisualReady(page, {
+      cardSandbox: { expectSide: "back", expectMathJax: false },
+      settleInteraction: true,
+    });
     await expect(populatedEditor.getByRole("button", { name: "Bold (Text)" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -381,18 +351,14 @@ test.describe("Core UI Components visual regression", () => {
     await expect(
       populatedEditor.getByRole("button", { name: "Insert table (Back Extra)" }),
     ).toHaveAttribute("aria-pressed", "true");
-
-    await waitForVisualReady(page, { cardSandbox: { expectSide: "back", expectMathJax: false } });
     await expect(page).toHaveScreenshot("tiptap-note-editor-populated-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await expect(
-      previewRegion.frameLocator('iframe[sandbox="allow-scripts"]').locator("body.card"),
-    ).toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "dark");
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { cardSandbox: { expectSide: "back", expectMathJax: false } });
+    await waitForVisualReady(page, {
+      cardSandbox: { expectSide: "back", expectMathJax: false },
+      settleInteraction: true,
+    });
     await expect(page).toHaveScreenshot("tiptap-note-editor-populated-dark.png");
   });
 });

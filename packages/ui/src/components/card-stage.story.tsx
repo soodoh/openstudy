@@ -808,3 +808,46 @@ export function OfflineMediaBlobs({
     </div>
   );
 }
+
+export function MathJaxLifecycleTransitions() {
+  const [face, setFace] = useState<"plain-front" | "math-front" | "math-back" | "plain-back">(
+    "plain-front",
+  );
+
+  const side: CardStageSide = face === "math-back" || face === "plain-back" ? "back" : "front";
+  const frontHtml =
+    face === "plain-front"
+      ? "<p>Plain front without math ($5)</p>"
+      : "<p>Math front: \\(E = mc^2\\)</p>";
+  const backHtml =
+    face === "math-back"
+      ? '<p>Math front: \\(E = mc^2\\)</p><hr id="answer"><p>Math back: \\(\\ce{H2O}\\)</p>'
+      : face === "plain-back"
+        ? '<p>Plain back without math</p><hr id="answer"><p>Only text ($10)</p>'
+        : null;
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4 p-6">
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => setFace("plain-front")} size="sm" variant="outline">
+          Plain Front
+        </Button>
+        <Button onClick={() => setFace("math-front")} size="sm" variant="outline">
+          Math Front
+        </Button>
+        <Button onClick={() => setFace("math-back")} size="sm" variant="outline">
+          Math Back
+        </Button>
+        <Button onClick={() => setFace("plain-back")} size="sm" variant="outline">
+          Plain Back
+        </Button>
+      </div>
+      <CardStage
+        backHtml={backHtml}
+        cardKey="mathjax-lifecycle-card"
+        frontHtml={frontHtml}
+        side={side}
+      />
+    </div>
+  );
+}

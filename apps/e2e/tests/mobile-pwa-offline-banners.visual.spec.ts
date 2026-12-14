@@ -1,5 +1,5 @@
 import { pinVisualClock, waitForVisualReady } from "@openstudy/config/visual";
-import { type Browser, expect, type Page } from "@playwright/test";
+import { type Browser, expect } from "@playwright/test";
 import {
   downloadOfflineCollection,
   postOfflineRequest,
@@ -126,13 +126,6 @@ async function seedIsolatedOfflineLearner(
   }
 }
 
-async function clearPointerAndFocus(page: Page): Promise<void> {
-  await page.mouse.move(0, 0);
-  await page.evaluate(() => {
-    (document.activeElement as HTMLElement | null)?.blur();
-  });
-}
-
 test.describe("Mobile PWA offline status banners visual regression", () => {
   test("renders phone-viewport offline Active Review with pending-sync status banner", async ({
     browser,
@@ -171,8 +164,10 @@ test.describe("Mobile PWA offline status banners visual regression", () => {
     await expect(page.getByText("1 New · 0 Learning · 0 Due")).toBeVisible();
     await expect(frame.getByText("Primary cardiac pacemaker")).toBeVisible();
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { cardSandbox: { expectSide: "front", expectMathJax: false } });
+    await waitForVisualReady(page, {
+      cardSandbox: { expectSide: "front", expectMathJax: false },
+      settleInteraction: true,
+    });
 
     await expect(page).toHaveScreenshot("mobile-offline-study-pending-sync.png");
     guard.assertClean();
@@ -223,8 +218,7 @@ test.describe("Mobile PWA offline status banners visual regression", () => {
       page.getByRole("navigation", { name: "Mobile navigation" }).getByText("Session expired"),
     ).toBeVisible();
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
 
     await expect(page).toHaveScreenshot("mobile-decks-session-expired-banner.png");
     guard.assertClean();
@@ -292,8 +286,7 @@ test.describe("Mobile PWA offline status banners visual regression", () => {
     await expect(urgentBanner.getByRole("link", { name: "Open Sync Hub" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Study Anatomy" })).toBeVisible();
 
-    await clearPointerAndFocus(page);
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
 
     await expect(page).toHaveScreenshot("mobile-decks-conflict-resolution-banner.png");
     guard.assertClean();

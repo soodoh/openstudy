@@ -37,7 +37,7 @@ export {
   quantizeImageOcclusionSvgCoord,
   renderImageOcclusionFieldHtml,
 } from "./image-occlusion";
-export { containsMathJax } from "./mathjax";
+export { containsMathJax, MATHJAX_SKIP_HTML_TAGS } from "./mathjax";
 export {
   type ExtractMediaAssetIdsInput,
   extractMediaAssetIds,

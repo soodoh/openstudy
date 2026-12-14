@@ -1,4 +1,4 @@
-import { pinVisualClock, waitForVisualReady } from "@openstudy/config/visual";
+import { pinVisualClock, setVisualTheme, waitForVisualReady } from "@openstudy/config/visual";
 import { expect, test } from "@playwright/test";
 
 test.use({
@@ -14,13 +14,10 @@ test.describe("Mobile PWA Active Review ergonomics visual regression", () => {
     page,
   }) => {
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount("components/mobile-study-ergonomics/MobileActiveReviewVisual");
-    const frame = component.frameLocator("iframe");
 
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
-    await expect(frame.locator("body.card")).not.toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "light");
     const revealButton = component.getByTestId("study-reveal-button");
     await expect(revealButton).toHaveText("Show Answer");
     const revealBox = await revealButton.boundingBox();
@@ -29,9 +26,7 @@ test.describe("Mobile PWA Active Review ergonomics visual regression", () => {
     await waitForVisualReady(page, { cardSandbox: { expectSide: "front", expectMathJax: false } });
     await expect(page).toHaveScreenshot("mobile-active-review-front-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await expect(frame.locator("body.card")).toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "dark");
 
     await waitForVisualReady(page, { cardSandbox: { expectSide: "front", expectMathJax: false } });
     await expect(page).toHaveScreenshot("mobile-active-review-front-dark.png");
@@ -42,15 +37,13 @@ test.describe("Mobile PWA Active Review ergonomics visual regression", () => {
     page,
   }) => {
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount("components/mobile-study-ergonomics/MobileActiveReviewVisual", {
       initialRevealed: true,
     });
     const frame = component.frameLocator("iframe");
 
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
-    await expect(frame.locator("body.card")).not.toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "light");
     await expect(frame.locator("hr#answer")).toBeVisible();
 
     for (const rating of [1, 2, 3, 4] as const) {
@@ -64,14 +57,11 @@ test.describe("Mobile PWA Active Review ergonomics visual regression", () => {
     await waitForVisualReady(page, { cardSandbox: { expectSide: "back", expectMathJax: false } });
     await expect(page).toHaveScreenshot("mobile-active-review-back-light.png");
 
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
-    await expect(frame.locator("body.card")).toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "dark");
 
     await waitForVisualReady(page, { cardSandbox: { expectSide: "back", expectMathJax: false } });
     await expect(page).toHaveScreenshot("mobile-active-review-back-dark.png");
 
-    await page.emulateMedia({ colorScheme: "light" });
     await component.update({
       initialRevealed: true,
       showRemainingCounts: false,
@@ -79,8 +69,7 @@ test.describe("Mobile PWA Active Review ergonomics visual regression", () => {
       showReviewTimer: true,
       swipeGesturesEnabled: true,
     });
-    await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "light");
-    await expect(frame.locator("body.card")).not.toHaveClass(/\bnightMode\b/);
+    await setVisualTheme(page, "light");
     await expect(component.getByTestId("study-count-new")).toHaveCount(0);
     await expect(component.getByTestId("rate-interval-3")).toHaveCount(0);
     await expect(component.getByTestId("study-elapsed-timer")).toHaveText("00:00");
@@ -96,11 +85,11 @@ test.describe("Mobile PWA Active Review ergonomics visual regression", () => {
     page,
   }) => {
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount(
       "components/mobile-study-ergonomics/MobileStudyPreferencesVisual",
     );
+    await setVisualTheme(page, "light", { waitForCardIframes: false });
 
     await component.getByTestId("study-pref-show-next-intervals").click();
     await component.getByTestId("study-pref-show-review-timer").click();
@@ -108,11 +97,7 @@ test.describe("Mobile PWA Active Review ergonomics visual regression", () => {
       "Study preferences saved.",
     );
 
-    await page.mouse.move(0, 0);
-    await page.evaluate(() => {
-      (document.activeElement as HTMLElement | null)?.blur();
-    });
-    await waitForVisualReady(page, { waitForCardIframes: false });
+    await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
     await expect(page).toHaveScreenshot("mobile-study-preferences-toggles.png", {
       fullPage: true,
     });
@@ -123,7 +108,6 @@ test.describe("Mobile PWA Active Review ergonomics visual regression", () => {
     page,
   }) => {
     await pinVisualClock(page);
-    await page.emulateMedia({ colorScheme: "light" });
 
     const component = await mount("components/mobile-study-ergonomics/MobileActiveReviewVisual", {
       cardKind: "typein",
@@ -131,6 +115,7 @@ test.describe("Mobile PWA Active Review ergonomics visual regression", () => {
     const frame = component.frameLocator("iframe");
     const typeInput = frame.locator("input#typeans");
 
+    await setVisualTheme(page, "light");
     await expect(typeInput).toBeVisible();
     await waitForVisualReady(page, { cardSandbox: { expectSide: "front", expectMathJax: false } });
     await typeInput.fill("Paris");

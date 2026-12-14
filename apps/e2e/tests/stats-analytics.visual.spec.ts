@@ -830,9 +830,7 @@ async function snapshotStatsPanels(
   page: Page,
   suffix: "empty" | "populated-light" | "populated-dark",
 ): Promise<void> {
-  // Keep the pointer away from main-content regions so scrolling never triggers heatmap hover tooltips.
-  await page.mouse.move(0, 0);
-  await waitForVisualReady(page, { waitForCardIframes: false });
+  await waitForVisualReady(page, { waitForCardIframes: false, settleInteraction: true });
 
   const heatmap = page.getByRole("region", { name: "Calendar Heatmap" });
   await expect(heatmap).toHaveScreenshot(`calendar-heatmap-${suffix}.png`);

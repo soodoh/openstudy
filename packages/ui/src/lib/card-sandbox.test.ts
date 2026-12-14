@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { MATHJAX_SKIP_HTML_TAGS } from "@openstudy/card-runtime";
 import {
   buildCardSandboxCsp,
   buildCardSandboxSrcdoc,
@@ -98,10 +99,34 @@ describe("card-sandbox protocol & security helpers", () => {
     expect(srcdoc).toContain("URL.createObjectURL");
     expect(srcdoc).toContain("URL.revokeObjectURL");
     expect(srcdoc).toContain("typesetPromise");
+    expect(srcdoc).toContain(`skipHtmlTags: ${JSON.stringify(MATHJAX_SKIP_HTML_TAGS)}`);
     expect(srcdoc).toContain("pagehide");
     expect(srcdoc).toContain("mjx-container");
     expect(srcdoc).not.toContain("cdn.jsdelivr.net");
     expect(srcdoc).not.toContain("cdnjs.cloudflare.com");
+  });
+
+  test("buildCardSandboxSrcdoc owns data-openstudy-mathjax lifecycle transitions across renderHtml, loadMathJaxBundle, and scheduleMathTypeset", () => {
+    const srcdoc = buildCardSandboxSrcdoc({
+      nonce: "nonce-math-lifecycle",
+      resolvedTheme: "light",
+    });
+
+    // renderHtml synchronously marks error (preserving prior load failure), loading, or clears attribute for non-math faces
+    expect(srcdoc).toMatch(
+      /if\s*\(mathJaxState === "error"\)\s*\{\s*pendingMathTypeset = false;\s*document\.documentElement\.dataset\.openstudyMathjax = "error";\s*\}/,
+    );
+    expect(srcdoc).toContain('document.documentElement.dataset.openstudyMathjax = "loading"');
+    expect(srcdoc).toContain("delete document.documentElement.dataset.openstudyMathjax");
+    // scheduleMathTypeset fails fast into .catch() -> "error" when typesetPromise is missing
+    expect(srcdoc).toContain('throw new Error("MathJax typesetPromise unavailable")');
+    // loadMathJaxBundle guards loading/error/ready DOM mutations with pendingMathTypeset so non-math faces are never polluted
+    expect(srcdoc).toContain(
+      'if (document.documentElement.dataset.openstudyMathjax === "loading")',
+    );
+    expect(srcdoc).toMatch(
+      /script\.onerror = function \(\)\s*\{\s*mathJaxState = "error";\s*if\s*\(pendingMathTypeset\)\s*\{\s*pendingMathTypeset = false;\s*document\.documentElement\.dataset\.openstudyMathjax = "error";\s*\}\s*\};/,
+    );
   });
 
   test("buildCardSandboxSrcdoc embeds prefers-reduced-motion, prefers-contrast, hint reveal (H), mediaError reporting, and full Active Review + Global shortcut forwarding", () => {
