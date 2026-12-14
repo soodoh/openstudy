@@ -606,7 +606,7 @@ export const AudioPlayerDock = forwardRef<AudioPlayerDockHandle, AudioPlayerDock
                 step={0.01}
                 value={duration > 0 ? Math.min(currentTime, duration) : 0}
                 onChange={(event) => handleSeek(Number(event.target.value))}
-                className="h-2 flex-1 cursor-pointer accent-primary"
+                className="h-2 min-w-0 flex-1 cursor-pointer accent-primary"
               />
               <span
                 data-testid="audio-time-display"
