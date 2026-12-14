@@ -113,7 +113,9 @@ test.describe("Mobile PWA Active Review ergonomics visual regression", () => {
       (document.activeElement as HTMLElement | null)?.blur();
     });
     await waitForVisualReady(page, { waitForCardIframes: false });
-    await expect(page).toHaveScreenshot("mobile-study-preferences-toggles.png");
+    await expect(page).toHaveScreenshot("mobile-study-preferences-toggles.png", {
+      fullPage: true,
+    });
   });
 
   test("keeps Type-in input and Submit Answer dock cleanly spaced above a simulated 420px visualViewport software keyboard", async ({

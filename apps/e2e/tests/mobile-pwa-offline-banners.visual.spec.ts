@@ -197,19 +197,28 @@ test.describe("Mobile PWA offline status banners visual regression", () => {
     await page.goto(`${origin}/app/sync`);
     await downloadOfflineCollection(page);
 
+    const initialSessionCheck = page.waitForResponse(
+      (response) =>
+        response.url() === `${origin}/api/session` &&
+        response.request().method() === "GET" &&
+        response.ok(),
+    );
     await page.goto(`${origin}/app`);
+    await initialSessionCheck;
     await expect(page.getByRole("button", { name: "Study Anatomy" })).toBeVisible();
 
-    await context.clearCookies({ name: /better-auth.*session/ });
-    await page.evaluate(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    const expiredBanner = page
+      .getByRole("status")
+      .filter({ hasText: "Your session expired. Sync is paused; you can keep working offline." });
 
-    await expect(
-      page
-        .getByRole("status")
-        .filter({ hasText: "Your session expired. Sync is paused; you can keep working offline." }),
-    ).toBeVisible();
+    await context.clearCookies({ name: /better-auth.*session/ });
+    await expect(async () => {
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      await expect(expiredBanner).toBeVisible({ timeout: 500 });
+    }).toPass({ timeout: 10_000 });
+
     await expect(
       page.getByRole("navigation", { name: "Mobile navigation" }).getByText("Session expired"),
     ).toBeVisible();
