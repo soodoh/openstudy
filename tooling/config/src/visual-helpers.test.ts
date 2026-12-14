@@ -102,6 +102,8 @@ interface FakePageHarnessOptions {
   cards?: Array<{
     readState: () => FakeCardState;
     onPoll?: () => void;
+    onQaWaitFor?: (opts?: { state?: string; timeout?: number }) => void | Promise<void>;
+    onHtmlEvaluate?: (opts?: { timeout?: number }) => void | Promise<void>;
   }>;
   events?: string[];
 }
@@ -240,7 +242,12 @@ function makeFakePage(options: FakePageHarnessOptions = {}): {
 
   const cardLocators = (options.cards ?? []).map((card, cardIndex) => {
     const htmlLocator = {
-      evaluate: async (fn: (el: unknown, arg?: unknown) => unknown, arg?: unknown) => {
+      evaluate: async (
+        fn: (el: unknown, arg?: unknown) => unknown,
+        arg?: unknown,
+        evalOpts?: { timeout?: number },
+      ) => {
+        await card.onHtmlEvaluate?.(evalOpts);
         card.onPoll?.();
         const globals = makeFrameGlobals(card.readState, cardIndex);
         const doc = globals.document as { documentElement: unknown };
@@ -248,7 +255,9 @@ function makeFakePage(options: FakePageHarnessOptions = {}): {
       },
     };
     const qaLocator = {
-      waitFor: async () => {},
+      waitFor: async (waitOpts?: { state?: string; timeout?: number }) => {
+        await card.onQaWaitFor?.(waitOpts);
+      },
     };
     const frame = {
       locator: (selector: string) => {
@@ -655,6 +664,82 @@ describe("@openstudy/config/visual interface", () => {
       timeoutMs: 100,
       pollIntervalMs: 5,
     });
+  });
+
+  test("setVisualTheme retries through iframe srcdoc navigation errors and bounds locator timeouts with descriptive errors", async () => {
+    let navAttempts = 0;
+    const observedQaTimeouts: number[] = [];
+    const observedEvalTimeouts: number[] = [];
+
+    const navRace = makeFakePage({
+      hostTheme: { resolvedTheme: "light", hasDarkClass: false },
+      cards: [
+        {
+          onQaWaitFor: (opts) => {
+            if (opts?.timeout !== undefined) observedQaTimeouts.push(opts.timeout);
+          },
+          onHtmlEvaluate: (opts) => {
+            if (opts?.timeout !== undefined) observedEvalTimeouts.push(opts.timeout);
+            navAttempts += 1;
+            if (navAttempts <= 2) {
+              throw new Error(
+                "locator.evaluate: Execution context was destroyed, most likely because of a navigation",
+              );
+            }
+          },
+          readState: () => ({
+            hostSide: "front",
+            renderedSide: "front",
+            contentHeight: 160,
+            boxHeight: 160,
+            hasContent: true,
+            qaHeight: 160,
+            mathState: null,
+            hasNightMode: false,
+          }),
+        },
+      ],
+    });
+
+    await setVisualTheme(navRace.page, "light", { timeoutMs: 500, pollIntervalMs: 5 });
+    expect(navAttempts).toBe(3);
+    expect(observedQaTimeouts.length).toBeGreaterThanOrEqual(3);
+    expect(observedEvalTimeouts.length).toBe(3);
+    expect(observedQaTimeouts.every((t) => t > 0 && t <= 500)).toBe(true);
+    expect(observedEvalTimeouts.every((t) => t > 0 && t <= 500)).toBe(true);
+
+    // Unattached iframe #qa timing out inside Playwright raises setVisualTheme's descriptive timeout error
+    const unattachedQaTimeouts: number[] = [];
+    const unattachedIframe = makeFakePage({
+      hostTheme: { resolvedTheme: "dark", hasDarkClass: true },
+      cards: [
+        {
+          onQaWaitFor: async (opts) => {
+            if (opts?.timeout !== undefined) unattachedQaTimeouts.push(opts.timeout);
+            await new Promise((resolve) => setTimeout(resolve, opts?.timeout ?? 5));
+            const err = new Error(`locator.waitFor: Timeout ${String(opts?.timeout)}ms exceeded.`);
+            err.name = "TimeoutError";
+            throw err;
+          },
+          readState: () => ({
+            hostSide: "front",
+            renderedSide: null,
+            contentHeight: 0,
+            boxHeight: 0,
+            hasContent: false,
+            qaHeight: 0,
+            mathState: null,
+            hasNightMode: false,
+          }),
+        },
+      ],
+    });
+
+    await expect(
+      setVisualTheme(unattachedIframe.page, "dark", { timeoutMs: 30, pollIntervalMs: 5 }),
+    ).rejects.toThrow(/CardStage iframe #0.*body\.card\.nightMode=true.*Timeout/);
+    expect(unattachedQaTimeouts.length).toBeGreaterThanOrEqual(1);
+    expect(unattachedQaTimeouts.every((t) => t > 0 && t <= 30)).toBe(true);
   });
 
   test("waitForImagesDecoded decodes loaded images in a locator subtree", async () => {

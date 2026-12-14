@@ -430,6 +430,18 @@ async function settleVisualInteraction(
   }
 }
 
+function isRetryableFrameEvalError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  return (
+    error.name === "TimeoutError" ||
+    /Execution context was destroyed|Cannot find context|Frame was detached|Timeout \d+ms exceeded/i.test(
+      error.message,
+    )
+  );
+}
+
 /**
  * Switches the browser `prefers-color-scheme` media feature, waits for the host `<html>`
  * `data-resolved-theme` attribute and `.dark` class to match, and (unless disabled) waits for
@@ -480,26 +492,49 @@ export async function setVisualTheme(
     if (!(await iframe.isVisible())) {
       continue;
     }
-    const frameHtml = iframe.contentFrame().locator("html");
-    while (true) {
-      const hasNightMode = await frameHtml.evaluate(() => {
-        const body = document.body;
-        if (!body?.classList.contains("card")) {
-          return null;
-        }
-        return body.classList.contains("nightMode");
-      });
+    const frame = iframe.contentFrame();
+    const qa = frame.locator("#qa");
+    const frameHtml = frame.locator("html");
+    let lastObserved: boolean | null = null;
+    let lastError: unknown = null;
 
-      if (hasNightMode === expectDark) {
-        break;
+    while (true) {
+      const remainingMs = Math.max(1, deadline - Date.now());
+      try {
+        await qa.waitFor({ state: "attached", timeout: remainingMs });
+        const evalTimeoutMs = Math.max(1, deadline - Date.now());
+        const hasNightMode = await frameHtml.evaluate(
+          () => {
+            const body = document.body;
+            if (!body?.classList.contains("card")) {
+              return null;
+            }
+            return body.classList.contains("nightMode");
+          },
+          undefined,
+          { timeout: evalTimeoutMs },
+        );
+
+        lastObserved = hasNightMode;
+        lastError = null;
+        if (hasNightMode === expectDark) {
+          break;
+        }
+      } catch (error) {
+        if (!isRetryableFrameEvalError(error)) {
+          throw error;
+        }
+        lastError = error;
+        lastObserved = null;
       }
 
       if (Date.now() >= deadline) {
+        const detail = lastError instanceof Error ? `, lastError=${lastError.message}` : "";
         throw new Error(
-          `Timed out waiting for CardStage iframe #${i} to sync body.card.nightMode=${String(expectDark)} for theme "${theme}" after ${timeoutMs}ms (observed=${String(hasNightMode)})`,
+          `Timed out waiting for CardStage iframe #${i} to sync body.card.nightMode=${String(expectDark)} for theme "${theme}" after ${timeoutMs}ms (observed=${String(lastObserved)}${detail})`,
         );
       }
-      await defaultSleep(pollIntervalMs);
+      await defaultSleep(Math.min(pollIntervalMs, Math.max(1, deadline - Date.now())));
     }
   }
 }

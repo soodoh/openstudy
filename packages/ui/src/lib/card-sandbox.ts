@@ -1095,7 +1095,10 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
     if (!bundle || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
       mathJaxState = "error";
-      document.documentElement.dataset.openstudyMathjax = "error";
+      if (pendingMathTypeset) {
+        pendingMathTypeset = false;
+        document.documentElement.dataset.openstudyMathjax = "error";
+      }
       return;
     }
 
@@ -1160,12 +1163,18 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
         })
         .catch(function () {
           mathJaxState = "error";
-          document.documentElement.dataset.openstudyMathjax = "error";
+          if (pendingMathTypeset) {
+            pendingMathTypeset = false;
+            document.documentElement.dataset.openstudyMathjax = "error";
+          }
         });
     };
     script.onerror = function () {
       mathJaxState = "error";
-      document.documentElement.dataset.openstudyMathjax = "error";
+      if (pendingMathTypeset) {
+        pendingMathTypeset = false;
+        document.documentElement.dataset.openstudyMathjax = "error";
+      }
     };
     (document.head || document.documentElement).appendChild(script);
   }

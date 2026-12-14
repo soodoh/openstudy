@@ -341,8 +341,9 @@ test.describe("Full-stack /app/study Active Review and Card Sandbox visual regre
       const svgs = frame.locator('#qa mjx-container[jax="SVG"] > svg');
 
       await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
+      await expect(page.locator("html")).toHaveAttribute("data-resolved-theme", "dark");
       await waitForVisualReady(page, {
-        cardSandbox: { expectSide: "front", expectMathJax: true },
+        cardSandbox: { expectSide: "front", expectMathJax: true, expectTheme: "dark" },
       });
       await expect(svgs).toHaveCount(6);
       const blobSrc = await frame.locator("script[data-openstudy-mathjax]").getAttribute("src");
@@ -354,7 +355,7 @@ test.describe("Full-stack /app/study Active Review and Card Sandbox visual regre
       await expect(iframe).toHaveAttribute("title", "Card back");
 
       await waitForVisualReady(page, {
-        cardSandbox: { expectSide: "back", expectMathJax: true },
+        cardSandbox: { expectSide: "back", expectMathJax: true, expectTheme: "dark" },
         settleInteraction: true,
       });
       await expect(svgs).toHaveCount(7);

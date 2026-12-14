@@ -112,15 +112,20 @@ describe("card-sandbox protocol & security helpers", () => {
       resolvedTheme: "light",
     });
 
-    // renderHtml synchronously marks loading/error for math faces and deletes attribute for non-math faces
-    expect(srcdoc).toContain('if (mathJaxState === "error")');
+    // renderHtml synchronously marks error (preserving prior load failure), loading, or clears attribute for non-math faces
+    expect(srcdoc).toMatch(
+      /if\s*\(mathJaxState === "error"\)\s*\{\s*pendingMathTypeset = false;\s*document\.documentElement\.dataset\.openstudyMathjax = "error";\s*\}/,
+    );
     expect(srcdoc).toContain('document.documentElement.dataset.openstudyMathjax = "loading"');
     expect(srcdoc).toContain("delete document.documentElement.dataset.openstudyMathjax");
     // scheduleMathTypeset fails fast into .catch() -> "error" when typesetPromise is missing
     expect(srcdoc).toContain('throw new Error("MathJax typesetPromise unavailable")');
-    // loadMathJaxBundle only marks loading while a math typeset is pending and clears stale loading if superseded by non-math
+    // loadMathJaxBundle guards loading/error/ready DOM mutations with pendingMathTypeset so non-math faces are never polluted
     expect(srcdoc).toContain(
       'if (document.documentElement.dataset.openstudyMathjax === "loading")',
+    );
+    expect(srcdoc).toMatch(
+      /script\.onerror = function \(\)\s*\{\s*mathJaxState = "error";\s*if\s*\(pendingMathTypeset\)\s*\{\s*pendingMathTypeset = false;\s*document\.documentElement\.dataset\.openstudyMathjax = "error";\s*\}\s*\};/,
     );
   });
 
