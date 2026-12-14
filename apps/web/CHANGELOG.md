@@ -1,5 +1,11 @@
 # openstudy
 
+## 0.3.11
+
+### Patch Changes
+
+- 10fd3e9: Prevent the compact `AudioPlayerDock` seek slider from overflowing and overlapping the playback clock and `Audio` badge inside narrow Note Editor Card previews.
+
 ## 0.3.10
 
 ### Patch Changes
