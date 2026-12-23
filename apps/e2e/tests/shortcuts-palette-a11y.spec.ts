@@ -233,9 +233,13 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await expect(page.getByRole("button", { name: /Study KeyboardStudy/i })).toBeVisible();
 
     // --- 1. ? Cheat Sheet modal & platform-aware keycaps ---
-    await page.keyboard.press("?");
+    // The server-rendered button above can show before React hydrates, and a `?` pressed before the
+    // shortcut listener is attached is lost. Retry, pressing only while closed because `?` toggles.
     const cheatSheet = page.getByTestId("shortcut-cheat-sheet-dialog");
-    await expect(cheatSheet).toBeVisible();
+    await expect(async () => {
+      if (!(await cheatSheet.isVisible())) await page.keyboard.press("?");
+      await expect(cheatSheet).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
     await expect(cheatSheet.getByTestId("shortcut-scope-global")).toBeVisible();
     await expect(cheatSheet.getByTestId("shortcut-scope-decks_and_browser")).toBeVisible();
     await expect(cheatSheet.getByTestId("shortcut-scope-active_review")).toBeVisible();
