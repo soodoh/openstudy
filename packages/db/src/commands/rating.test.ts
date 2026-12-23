@@ -319,6 +319,18 @@ describe("review.rate", () => {
         cardIds: ["card-front", "card-back"],
         tagIds: [leech?.id],
       });
+
+      const [reviewId = ""] = receipt.entityIds;
+      expectOk(
+        world.run({ type: "review.undo", payload: { reviewId } }, { operationId: "op-undo" }),
+      );
+      // A Tag-only Note edit, so later offline changes don't treat the Note's fields as changed.
+      expect(replicaChanges(world, "op-undo")).toMatchObject({
+        noteIds: ["note-rating"],
+        cardIds: ["card-front", "card-back"],
+        tagIds: [],
+        noteEdits: [{ id: "note-rating", fields: [], tagKeys: ["leech"], tagsOnly: true }],
+      });
     } finally {
       world.conn.close();
     }

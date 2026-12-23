@@ -134,10 +134,10 @@ export const COMMAND_CATALOG = {
   "card.unbury": online,
   "card.unsuspend": online,
 
-  "attempt.create": onlineUntracked,
+  "attempt.create": online,
   "review.record": online,
   "review.rate": online,
-  "review.undo": onlineUntracked,
+  "review.undo": online,
   // The Instance verifies the Review or its inverse in the write transaction. A retained Review
   // ID prevents duplication if the rating receipt is missing.
   "review.offline_rate": { ...offlineMerge, replay: "checkpoint-not-ahead" },
