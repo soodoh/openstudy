@@ -77,6 +77,8 @@ test("studies prepared image, audio, and MathJax Cards offline without network a
   );
   await deckRow.getByRole("button", { name: "Prepare Deck" }).click();
   await expect(deckRow.getByText("2/3 Media Assets available")).toBeVisible();
+  // The absent asset may not be requested yet: keep the route until preparation is no longer busy.
+  await expect(deckRow.getByRole("button", { name: "Resume preparation" })).toBeEnabled();
   await page.unrouteAll();
 
   // Every HTTP(S) request (page, iframe, or worker) must be answered by the service worker.
