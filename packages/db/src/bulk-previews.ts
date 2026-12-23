@@ -397,6 +397,8 @@ export type BulkFindReplacePreview =
 
 export interface PlannedFindReplaceNoteUpdate {
   readonly noteId: string;
+  /** The stored values the update replaces. */
+  readonly previousFieldsJson: string;
   readonly fieldsJson: string;
   readonly sortFieldNormalized: string;
 }
@@ -566,6 +568,7 @@ export function computeBulkFindReplacePlan(
       affectedNoteCount += 1;
       noteUpdates.push({
         noteId: noteRow.id,
+        previousFieldsJson: noteRow.fieldsJson,
         fieldsJson: JSON.stringify(sanitizedFields),
         sortFieldNormalized: computeSortFieldNormalized(noteType.fields, sanitizedFields),
       });

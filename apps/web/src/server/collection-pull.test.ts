@@ -654,20 +654,32 @@ test("a Review Undo pulls the Card's restored Scheduling State and today's study
   }
 });
 
-/** A Cloze Note with three Sibling Cards, in Card order. */
-async function clozeSiblings(state: Setup) {
+async function createNote(
+  state: Setup,
+  builtInKind: "basic" | "cloze",
+  fields: Record<string, string>,
+) {
   const { db, defaultDeckId } = state;
   const { noteTypes } = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
-  const cloze = noteTypes.find(({ builtInKind }) => builtInKind === "cloze");
-  if (!cloze) throw new Error("No Cloze Note Type");
-  const { noteId } = data(
+  const noteType = noteTypes.find((candidate) => candidate.builtInKind === builtInKind);
+  if (!noteType) throw new Error(`No ${builtInKind} Note Type`);
+  return data(
     await createCollectionNote(collectionOf(db, "learner"), {
       deckId: defaultDeckId,
-      noteTypeId: cloze.id,
-      fields: { Text: "{{c1::one}} {{c2::two}} {{c3::three}}", "Back Extra": "" },
+      noteTypeId: noteType.id,
+      fields,
       tags: [],
     }),
-  );
+  ).noteId;
+}
+
+/** A Cloze Note with three Sibling Cards, in Card order. */
+async function clozeSiblings(state: Setup) {
+  const { db } = state;
+  const noteId = await createNote(state, "cloze", {
+    Text: "{{c1::one}} {{c2::two}} {{c3::three}}",
+    "Back Extra": "",
+  });
   const { cards } = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   const [first, second, third] = cards.filter((card) => card.noteId === noteId).map(({ id }) => id);
   if (!first || !second || !third) throw new Error("Expected three Sibling Cards");
@@ -780,4 +792,195 @@ test("after a Review Undo, reseed replays a complete-history change but not a cu
   const state = await setup();
   const reviewId = await rate(state, state.cardId);
   expectReplayAcross(state, caughtUp(state), reviewUndo(reviewId));
+});
+
+function findReplace(noteIds: readonly string[], find: string, replace: string): DomainCommand {
+  return {
+    type: "note.bulk_find_replace",
+    payload: {
+      noteIds,
+      find,
+      replace,
+      fieldName: null,
+      useRegex: false,
+      caseSensitive: true,
+      confirmOrphanCards: true,
+    },
+  };
+}
+
+test("Find & Replace pulls only the Notes it updated", async () => {
+  const state = await setup();
+  const matching = await createNote(state, "basic", { Front: "Other", Back: "Another Answer" });
+  const untouched = await createNote(state, "basic", { Front: "Third", Back: "Nothing" });
+  const from = caughtUp(state);
+  run(state, findReplace([state.noteId, matching, untouched], "Answer", "Reply"));
+
+  for (const version of pullVersions) {
+    const changes = pull(state, from, version);
+    expect(ids(changes.notes)).toEqual([state.noteId, matching].sort());
+    expect(changes.notes.upserts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: state.noteId,
+          fields: { Front: "Question", Back: "Reply" },
+        }),
+        expect.objectContaining({
+          id: matching,
+          fields: { Front: "Other", Back: "Another Reply" },
+        }),
+      ]),
+    );
+    expect(changes).toMatchObject({ ...noRowChanges, notes: { deletedIds: [] } });
+  }
+});
+
+test("Find & Replace pulls the Cards it orphaned, created, and reactivated", async () => {
+  const state = await setup();
+  const noteId = await createNote(state, "cloze", {
+    Text: "{{c1::one}} {{c2::two}}",
+    "Back Extra": "",
+  });
+  const cardsOfNote = () =>
+    data(getUserCollectionSnapshot(collectionOf(state.db, "learner"), origin)).cards.filter(
+      (card) => card.noteId === noteId,
+    );
+  // Snapshot order is not cloze order.
+  const [first, second] = cardsOfNote().sort((a, b) =>
+    a.generationKey.localeCompare(b.generationKey),
+  );
+  if (!first || !second) throw new Error("Expected two Sibling Cards");
+  const from = caughtUp(state);
+  run(state, findReplace([noteId], "c1::", "c3::"));
+  const created = cardsOfNote().find(({ id }) => id !== first.id && id !== second.id);
+  if (!created) throw new Error("No new Card");
+
+  for (const version of pullVersions) {
+    const changes = pull(state, from, version);
+    expect(ids(changes.cards)).toEqual([first.id, created.id].sort());
+    expect(changes.cards.upserts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: first.id, trashReason: "orphan" }),
+        expect.objectContaining({ id: created.id, trashedAt: null }),
+      ]),
+    );
+  }
+
+  const orphaned = caughtUp(state, from);
+  run(state, findReplace([noteId], "c3::", "c1::"));
+  const reactivated = pull(state, orphaned);
+  expect(reactivated.cards.upserts).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: first.id, trashedAt: null, trashReason: null }),
+      expect.objectContaining({ id: created.id, trashReason: "orphan" }),
+    ]),
+  );
+  expect(reactivated.cards.upserts).toHaveLength(2);
+});
+
+test("Find & Replace with no matches pulls only the new revision", async () => {
+  const state = await setup();
+  run(state, findReplace([state.noteId], "absent", "present"));
+  for (const version of pullVersions) {
+    const changes = pull(state, state.cursor, version);
+    expect(changes.cursor.revision).toBe(state.cursor.revision + 1);
+    expect(changes).toMatchObject(noRowChanges);
+  }
+});
+
+test("after Find & Replace, reseed replays a complete-history change but not a current-revision one", async () => {
+  const state = await setup();
+  expectReplayAcross(state, state.cursor, findReplace([state.noteId], "Answer", "Reply"));
+});
+
+/** An offline change to the setup Note, saved at the setup checkpoint. */
+function offlineNoteEdit(
+  state: Setup,
+  change: PendingNoteChange["command"]["payload"]["change"],
+): PendingNoteChange {
+  return {
+    ...checkpoint(state.cursor, "offline-note"),
+    version: 2,
+    command: {
+      type: "note.offline_change",
+      payload: { id: state.noteId, change, dependsOn: [], resolution: false },
+    },
+  };
+}
+
+function upload(state: Setup, edit: PendingNoteChange) {
+  return applyUserOfflineChange(collectionOf(state.db, "learner"), edit);
+}
+
+test("an offline edit to a field Find & Replace left alone applies beside it", async () => {
+  const state = await setup();
+  run(state, findReplace([state.noteId], "Answer", "Reply"));
+  const edit = offlineNoteEdit(state, {
+    kind: "field",
+    fieldName: "Front",
+    before: "Question",
+    value: "Offline",
+  });
+  expect(upload(state, edit)).toMatchObject({ ok: true });
+  expect(instanceNote(state).fields).toEqual({ Front: "Offline", Back: "Reply" });
+});
+
+test("an offline edit to a field Find & Replace rewrote conflicts", async () => {
+  const state = await setup();
+  run(state, findReplace([state.noteId], "Answer", "Reply"));
+  const edit = offlineNoteEdit(state, {
+    kind: "field",
+    fieldName: "Back",
+    before: "Answer",
+    value: "Offline",
+  });
+  expect(upload(state, edit)).toMatchObject({ ok: false, code: "OFFLINE_NOTE_CONFLICT" });
+  expect(instanceNote(state).fields.Back).toBe("Reply");
+});
+
+test("an offline edit conflicts even after Find & Replace put the field's old value back", async () => {
+  const state = await setup();
+  run(state, findReplace([state.noteId], "Answer", "Reply"));
+  run(state, findReplace([state.noteId], "Reply", "Answer"));
+  const edit = offlineNoteEdit(state, {
+    kind: "field",
+    fieldName: "Back",
+    before: "Answer",
+    value: "Offline",
+  });
+  expect(upload(state, edit)).toMatchObject({ ok: false, code: "OFFLINE_NOTE_CONFLICT" });
+});
+
+test("a match that sanitizes back to the stored value does not conflict with an offline edit", async () => {
+  const state = await setup();
+  run(state, findReplace([state.noteId], "Answer", "Answer<script></script>"));
+  expect(instanceNote(state).fields.Back).toBe("Answer");
+  const edit = offlineNoteEdit(state, {
+    kind: "field",
+    fieldName: "Back",
+    before: "Answer",
+    value: "Offline",
+  });
+  expect(upload(state, edit)).toMatchObject({ ok: true });
+});
+
+test("an offline Tag change applies after Find & Replace", async () => {
+  const state = await setup();
+  run(state, findReplace([state.noteId], "Answer", "Reply"));
+  const edit = offlineNoteEdit(state, { kind: "tags", add: ["offline"], remove: [] });
+  expect(upload(state, edit)).toMatchObject({ ok: true });
+  expect(instanceNote(state)).toMatchObject({
+    tags: ["offline"],
+    fields: { Front: "Question", Back: "Reply" },
+  });
+});
+
+test("an offline move to Trash conflicts with Find & Replace", async () => {
+  const state = await setup();
+  run(state, findReplace([state.noteId], "Answer", "Reply"));
+  expect(upload(state, offlineNoteEdit(state, { kind: "trash" }))).toMatchObject({
+    ok: false,
+    code: "OFFLINE_NOTE_CONFLICT",
+  });
+  expect(instanceNote(state).trashedAt).toBeNull();
 });
