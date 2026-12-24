@@ -25,12 +25,29 @@ import type {
   Tag,
 } from "./models";
 import type { TodayStatsBaseline } from "./today-stats";
-import { isNoteFieldValues, isUniqueIdList, isValidEntityId } from "./validation/primitives";
+import {
+  isNoteFieldValues,
+  isUniqueIdList,
+  isValidEntityId,
+  MAX_PENDING_CHANGE_DEPENDENCIES,
+} from "./validation/primitives";
 import { isOfflineRatingPayload, isOfflineUndoPayload } from "./validation/study";
 import { isOfflineStudySettingsPayload } from "./validation/study-settings";
 
 export const MAX_OFFLINE_NOTE_FIELD_LENGTH = 65_536;
-export const MAX_PENDING_CHANGES = 50;
+/**
+ * The most Pending Changes a device queues, and the most a reseed request may submit: two Study
+ * Days at the default 200 Reviews a day. Measured with ratings in a 2,000-Card Collection:
+ *
+ * - Reseed request: 2.3 KiB a rating, so about 910 KiB at 400. That stays under the 1 MiB body
+ *   limit nginx applies by default; 500 is 1.1 MiB.
+ * - Saving a rating rewrites the whole queue, so its cost grows with the queue. In Chromium with
+ *   IndexedDB: 12 ms at 50, 32 ms at 500, 48 ms at 1,000; with a 4x slower CPU 42, 115 and 214 ms.
+ * - Hard ceiling: the Instance refuses a queued Note or Trash change once 500 revisions or 2,000
+ *   rows follow its checkpoint (`replica-history.ts` in `@openstudy/db`), and every change queued
+ *   ahead of it adds a revision. 400 leaves 100 for other devices, and 5 rows a change.
+ */
+export const MAX_PENDING_CHANGES = 400;
 export const OFFLINE_NOTE_EDIT_VERSION = 1;
 export const OFFLINE_NOTE_EDIT_HEADER = "x-openstudy-offline-note-edits";
 export const OFFLINE_SYNC_USER_HEADER = "x-openstudy-offline-sync-user";
@@ -268,7 +285,7 @@ export function isValidOfflineNoteChangePayload(
     !hasKeys(value, ["id", "change", "dependsOn", "resolution"]) ||
     !isValidEntityId(value.id) ||
     typeof value.resolution !== "boolean" ||
-    !isUniqueIdList(value.dependsOn, MAX_PENDING_CHANGES)
+    !isUniqueIdList(value.dependsOn, MAX_PENDING_CHANGE_DEPENDENCIES)
   )
     return false;
   const { change } = value;
@@ -321,7 +338,7 @@ export function isValidOfflineTrashPayload(
   return (
     hasKeys(value, ["change", "dependsOn"]) &&
     isOfflineTrashChange(value.change) &&
-    isUniqueIdList(value.dependsOn, MAX_PENDING_CHANGES)
+    isUniqueIdList(value.dependsOn, MAX_PENDING_CHANGE_DEPENDENCIES)
   );
 }
 
@@ -339,7 +356,7 @@ export function isValidOfflineDeckChangePayload(
   if (
     !hasKeys(value, ["id", "change", "dependsOn"]) ||
     !isValidEntityId(value.id) ||
-    !isUniqueIdList(value.dependsOn, MAX_PENDING_CHANGES)
+    !isUniqueIdList(value.dependsOn, MAX_PENDING_CHANGE_DEPENDENCIES)
   )
     return false;
   const { id, change } = value;
@@ -431,7 +448,7 @@ export function isValidOfflineNoteAuthoring(value: unknown): value is OfflineNot
     new Set([...cards, ...transitions].map(({ id }) => id)).size ===
       cards.length + transitions.length &&
     new Set(cards.map(({ generationKey }) => generationKey)).size === cards.length &&
-    isUniqueIdList(dependsOn, MAX_PENDING_CHANGES) &&
+    isUniqueIdList(dependsOn, MAX_PENDING_CHANGE_DEPENDENCIES) &&
     ((hasKeys(intent, ["kind", "deckId"]) &&
       isValidEntityId(intent.deckId) &&
       (intent.kind === "update" ||

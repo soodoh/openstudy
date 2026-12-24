@@ -58,6 +58,13 @@ export function isNoteFieldValues(value: unknown): value is Readonly<Record<stri
   );
 }
 
+/**
+ * The most Pending Changes one change's `dependsOn` may name. It is part of the upload format, not
+ * the device's queue limit (`MAX_PENDING_CHANGES`): Instances up to 0.3.13 answer `400` to a longer
+ * list, which holds the change in Sync Hub, so the device refuses to save one instead.
+ */
+export const MAX_PENDING_CHANGE_DEPENDENCIES = 50;
+
 /** At most `max` distinct entity IDs, such as a Pending Change's `dependsOn`. */
 export function isUniqueIdList(value: unknown, max: number): value is readonly string[] {
   return (

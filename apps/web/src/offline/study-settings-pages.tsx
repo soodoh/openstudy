@@ -14,6 +14,7 @@ import {
 import { useMemo, useState } from "react";
 import { enqueuePendingChanges } from "./browser-pending-queue";
 import { planStudySettings } from "./pending-plans";
+import { unavailableMessage } from "./pending-queue";
 import type { OfflineReplicaView } from "./replica";
 import type { OfflineStudySettingsIntent } from "./study-settings";
 
@@ -40,7 +41,9 @@ async function save(replica: OfflineReplicaView, intent: OfflineStudySettingsInt
     { generation: replica.generation },
     planStudySettings(intent),
   );
-  if (saved.status !== "saved") throw new Error("These settings were not saved on this device.");
+  if (saved.status !== "saved") {
+    throw new Error(unavailableMessage(saved) ?? "These settings were not saved on this device.");
+  }
   return saved.result;
 }
 

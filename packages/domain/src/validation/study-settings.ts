@@ -5,10 +5,14 @@ import type {
 } from "../offline-study-settings";
 import { validateCollectionPreferences, validateDeckPresetConfig } from "./collection-presets";
 import { validateDeckOverrides } from "./decks";
-import { type CommandValidatorMap, isUniqueIdList, isValidEntityId } from "./primitives";
+import {
+  type CommandValidatorMap,
+  isUniqueIdList,
+  isValidEntityId,
+  MAX_PENDING_CHANGE_DEPENDENCIES,
+} from "./primitives";
 
 const MAX_OFFLINE_SETTINGS_DECKS = 10_000;
-const MAX_OFFLINE_SETTINGS_DEPENDENCIES = 50;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -69,7 +73,7 @@ export function isOfflineStudySettingsPayload(
 ): value is OfflineStudySettingsPayload {
   if (
     !hasKeys(value, ["change", "dependsOn"]) ||
-    !isUniqueIdList(value.dependsOn, MAX_OFFLINE_SETTINGS_DEPENDENCIES)
+    !isUniqueIdList(value.dependsOn, MAX_PENDING_CHANGE_DEPENDENCIES)
   )
     return false;
   const { change } = value;

@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
+  type CollectionPull,
   type CollectionSnapshot,
   DEFAULT_DECK_PRESET_CONFIG,
+  MAX_PENDING_CHANGE_DEPENDENCIES,
   MAX_PENDING_CHANGES,
+  type MediaAsset,
   OFFLINE_MEDIA_UPLOAD_VERSION,
   OFFLINE_NOTE_AUTHOR_VERSION,
   OFFLINE_NOTE_CHANGE_VERSION,
@@ -22,19 +25,37 @@ import {
   planStudySettings,
   planTrashChanges,
 } from "./pending-plans";
-import { createPendingQueue, type PendingPlanner, type PendingQueue } from "./pending-queue";
+import {
+  createPendingQueue,
+  type PendingPlanner,
+  type PendingQueue,
+  unavailableMessage,
+} from "./pending-queue";
 import { createReplicaAccess, type OfflineReplicaView } from "./replica-access";
+import { createReplicaLifecycle } from "./replica-lifecycle";
 import { readOfflineStudy, studyCardCheckpoint } from "./study-state";
 import type { OfflinePendingChange, OfflineSyncLedger } from "./sync-ledger";
 
 const NOW = Date.UTC(2050, 0, 1, 12);
 const userId = fixtureSnapshot.collection.userId;
 const ledgerKey = [userId, "pending-note-edit"];
-const snapshot: CollectionSnapshot = {
+const snapshot = {
   ...fixtureSnapshot,
   studyUsage: { studyDay: getStudyDay(NOW, fixtureSnapshot.collection), byCardId: {} },
-};
+} satisfies CollectionSnapshot;
 const empty: OfflineSyncLedger = { pending: [], verified: [] };
+type CollectionPullChanges = Extract<CollectionPull, { kind: "changes" }>;
+const noRows = { upserts: [], deletedIds: [] };
+const emptyPull = {
+  kind: "changes",
+  updatedAt: 2,
+  studyUsage: snapshot.studyUsage,
+  notes: noRows,
+  cards: noRows,
+  tags: noRows,
+  decks: noRows,
+  deckPresets: noRows,
+} as const;
 const quota = () => new DOMException("Storage is full.", "QuotaExceededError");
 const fieldChange = {
   kind: "field",
@@ -308,9 +329,8 @@ describe("gates", () => {
 
   test("the queue holds at most MAX_PENDING_CHANGES after a save", async () => {
     await seed({ pending: heldChanges(MAX_PENDING_CHANGES - 1), verified: [] });
-    expect(await queue.enqueue(checkpoint(), authoring("first"))).toEqual({
-      status: "unavailable",
-    });
+    const refused = await queue.enqueue(checkpoint(), authoring("first"));
+    expect(refused).toEqual({ status: "unavailable", reason: "queue-full" });
     expect(saved().pending).toHaveLength(MAX_PENDING_CHANGES - 1);
     expect(host.memory.peek([userId, "pending-media", "first"])).toBeUndefined();
 
@@ -319,6 +339,92 @@ describe("gates", () => {
       status: "saved",
     });
     expect(saved().pending).toHaveLength(MAX_PENDING_CHANGES);
+  });
+
+  test("a rating refused at the limit names it and says that reconnecting clears the queue", async () => {
+    await seed({ pending: heldChanges(MAX_PENDING_CHANGES), verified: [] });
+    const refused = await queue.enqueue({ generation }, await ratingPlanner());
+    expect(refused).toEqual({ status: "unavailable", reason: "queue-full" });
+    const message = unavailableMessage(refused);
+    expect(message).toContain(`up to ${MAX_PENDING_CHANGES} Pending Changes`);
+    expect(message).toContain("Reconnect to sync them and clear the queue");
+    // Other refusals keep the caller's own message.
+    await seed(empty, { writesAllowed: false });
+    expect(unavailableMessage(await queue.enqueue({ generation }, await ratingPlanner()))).toBe(
+      undefined,
+    );
+  });
+
+  test("a change that needs more dependencies than an upload may name is refused before it is saved", async () => {
+    // Every one of these ratings is of the same Card, so moving it to Trash depends on them all.
+    const rating = PENDING_FIXTURES[OFFLINE_RATING_VERSION];
+    const ratings = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        ...rating,
+        id: `rating-${index}`,
+        edit: { ...rating.edit, operationId: `rating-${index}` },
+      }));
+    const trash = () =>
+      queue.enqueue(checkpoint(), planTrashChanges([{ kind: "trash_card", id: card.id }]));
+
+    await seed({ pending: ratings(MAX_PENDING_CHANGE_DEPENDENCIES + 1), verified: [] });
+    const refused = await trash();
+    expect(refused).toEqual({ status: "unavailable", reason: "too-many-dependencies" });
+    expect(unavailableMessage(refused)).toContain(
+      `more than ${MAX_PENDING_CHANGE_DEPENDENCIES} Pending Changes. Reconnect to sync them`,
+    );
+    expect(saved().pending).toHaveLength(MAX_PENDING_CHANGE_DEPENDENCIES + 1);
+
+    await seed({ pending: ratings(MAX_PENDING_CHANGE_DEPENDENCIES), verified: [] });
+    expect(await trash()).toMatchObject({ status: "saved" });
+    expect(saved().pending.at(-1)?.requires).toHaveLength(MAX_PENDING_CHANGE_DEPENDENCIES);
+  });
+
+  test("a verified upload keeps its place, so queueing it again never exceeds the limit", async () => {
+    await seed({ pending: heldChanges(MAX_PENDING_CHANGES - 2), verified: [] });
+    const lifecycle = createReplicaLifecycle(host);
+    expect(await queue.enqueue(checkpoint(), authoring("first"))).toMatchObject({
+      status: "saved",
+    });
+    const upload = saved().pending.at(-2);
+    if (upload?.edit.version !== OFFLINE_MEDIA_UPLOAD_VERSION) throw new Error("Expected upload");
+
+    // The Instance verifies the upload, but its Note change is still queued.
+    const { cursor, mediaAssets } = snapshot;
+    const pull = (revision: number, assets: Partial<CollectionPullChanges["mediaAssets"]>) => ({
+      ...emptyPull,
+      from: { ...cursor, revision: revision - 1 },
+      cursor: { ...cursor, revision },
+      collection: { ...snapshot.collection, revision },
+      mediaAssets: { upserts: [], deletedIds: [], ...assets },
+    });
+    const uploaded = {
+      ...(mediaAssets[0] as MediaAsset),
+      ...upload.edit.command.payload,
+    };
+    expect(
+      await lifecycle.commitPull(
+        await view(),
+        pull(cursor.revision + 1, { upserts: [uploaded] }),
+        receiptFor(upload.edit, { resultingRevision: cursor.revision + 1 }),
+      ),
+    ).toBe(true);
+    expect(saved().pending).toHaveLength(MAX_PENDING_CHANGES - 1);
+    expect(await queue.enqueue({ generation }, planNoteChange(note.id, fieldChange))).toEqual({
+      status: "unavailable",
+      reason: "queue-full",
+    });
+
+    // Unused-media cleanup deletes the asset, so the upload is queued again in the place it kept.
+    expect(
+      await lifecycle.commitPull(
+        await view(),
+        pull(cursor.revision + 2, { deletedIds: ["first"] }),
+      ),
+    ).toBe(true);
+    expect(saved().pending).toHaveLength(MAX_PENDING_CHANGES);
+    expect(saved().pending.at(-2)?.edit.command).toEqual(upload.edit.command);
+    expect(saved().pending.at(-1)?.requires).toEqual([saved().pending.at(-2)?.id ?? "missing"]);
   });
 });
 
