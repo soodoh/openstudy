@@ -130,6 +130,15 @@ async function resolveSmokeImage(): Promise<string> {
   return tag;
 }
 
+/** How many migrations the start that wrote these service logs applied. */
+export function migrationsApplied(logs: string): number {
+  const count = /Instance ready \(.*migrations_applied=(\d+)\)/.exec(logs)?.[1];
+  if (count === undefined) {
+    throw new Error(`The logs show no ready Instance:\n${logs}`);
+  }
+  return Number(count);
+}
+
 export class Deployment {
   readonly project: string;
   /** The project's stage path on the Docker daemon host. */

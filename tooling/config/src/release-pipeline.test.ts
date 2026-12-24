@@ -240,6 +240,89 @@ describe("extract-release-notes.ts, as the Release job runs it", () => {
   });
 });
 
+describe("pin-previous-release.ts, as the Release job runs it", () => {
+  const SCRIPT = join(REPO_ROOT, "tooling/config/scripts/pin-previous-release.ts");
+  const PIN_PATH = "tooling/config/src/container-smoke/previous-release.ts";
+  const OLD_DIGEST = `sha256:${"a".repeat(64)}`;
+  const NEW_DIGEST = `sha256:${"b".repeat(64)}`;
+
+  /** The committed pin file, with a fixed release in place of whichever one it names today. */
+  async function committedPinAt(tag: string, digest: string): Promise<string> {
+    const committed = await readFile(join(REPO_ROOT, PIN_PATH), "utf8");
+    return committed
+      .replace(/tag: "[^"]*",/, () => `tag: "${tag}",`)
+      .replace(/digest: "sha256:[^"]*",/, () => `digest: "${digest}",`);
+  }
+
+  async function pin(current: string, version: string, digest: string) {
+    const repoDir = await createTempDir("openstudy-release-pin-test-");
+    const pinFile = join(repoDir, PIN_PATH);
+    await Bun.write(pinFile, current);
+    const proc = Bun.spawnSync([process.execPath, SCRIPT], {
+      cwd: repoDir,
+      env: { ...process.env, RELEASE_VERSION: version, RELEASE_DIGEST: digest },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return {
+      exitCode: proc.exitCode,
+      stderr: proc.stderr.toString(),
+      pinFile,
+      source: await readFile(pinFile, "utf8"),
+    };
+  }
+
+  test.each([
+    ["0.4.0", "0.4.1"],
+    ["0.9.0", "0.10.0"],
+    ["0.10.0", "1.0.0"],
+    // A rebuilt image keeps the version and changes the digest.
+    ["0.4.1", "0.4.1"],
+  ])("moves the pin from %s to the %s release and its digest", async (from, to) => {
+    const result = await pin(await committedPinAt(from, OLD_DIGEST), to, NEW_DIGEST);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.source).toBe(await committedPinAt(to, NEW_DIGEST));
+    const { PREVIOUS_RELEASE } = await import(result.pinFile);
+    expect(PREVIOUS_RELEASE).toEqual({
+      repository: IMAGE,
+      tag: to,
+      digest: NEW_DIGEST,
+    });
+  });
+
+  test.each([
+    ["an older release, as when an old run is re-run", "0.3.9"],
+    ["a prerelease, which is not the latest release", "1.0.0-rc.1"],
+  ])("leaves the pin alone for %s", async (_label, version) => {
+    const current = await committedPinAt("0.10.0", OLD_DIGEST);
+
+    const result = await pin(current, version, NEW_DIGEST);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.source).toBe(current);
+  });
+
+  test.each([
+    ["no version", "", NEW_DIGEST],
+    ["a digest that is not a sha256", "0.4.1", "null"],
+  ])("fails without touching the pin given %s", async (_label, version, digest) => {
+    const current = await committedPinAt("0.4.0", OLD_DIGEST);
+
+    const result = await pin(current, version, digest);
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.source).toBe(current);
+  });
+
+  test("fails when the pin file no longer has the fields it rewrites", async () => {
+    const result = await pin("export const PREVIOUS_RELEASE = pins.latest;\n", "0.4.1", NEW_DIGEST);
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toContain("previous-release.ts");
+  });
+});
+
 describe("Changesets configuration & versioning", () => {
   test("validates repo .changeset/config.json anchors solely on openstudy with privatePackages version & tag", async () => {
     const violations = await validateChangesetsConfig(REPO_ROOT);
@@ -421,6 +504,44 @@ describe("GHCR release workflow validation", () => {
     expect(await validateEditedWorkflow(find, replacement)).toEqual([
       expect.stringContaining("extract-release-notes.ts"),
     ]);
+  });
+
+  test.each([
+    ["has no job moving the upgrade test's pin", "  pin-upgrade-test:", "  something-else:"],
+    ["pins before the image is published", "needs: [release, merge-manifest]", "needs: [release]"],
+    ["pins an image that is not a release", "needs.release.outputs.published == 'true'", "true"],
+    [
+      "reads the version from somewhere other than release",
+      "      - name: Move the pin\n        env:\n          RELEASE_VERSION:",
+      "      - name: Move the pin\n        env:\n          RELEASE_VERSION: 0.0.1 #",
+    ],
+    [
+      "reads the digest from somewhere other than merge-manifest",
+      "needs.merge-manifest.outputs.digest",
+      "needs.other.outputs.digest",
+    ],
+    [
+      "runs without the release environment",
+      "  pin-upgrade-test:\n    name: Pin Upgrade Test to Release\n    needs: [release, merge-manifest]\n    if: needs.release.outputs.published == 'true'\n    # For RELEASE_DEPLOY_KEY, as in the release job.\n    environment:\n      name: release",
+      "  pin-upgrade-test:\n    name: Pin Upgrade Test to Release\n    needs: [release, merge-manifest]\n    if: needs.release.outputs.published == 'true'\n    environment:\n      name: other",
+    ],
+    ["never runs the pin script", "bun tooling/config/scripts/pin-previous-release.ts", "true"],
+    ["never pushes the moved pin", '{VERSION}"\n          git push origin HEAD:main', '{VERSION}"'],
+    [
+      "ignores a failed pin",
+      "run: bun tooling/config/scripts/pin-previous-release.ts",
+      "continue-on-error: true\n        run: bun tooling/config/scripts/pin-previous-release.ts",
+    ],
+  ])("rejects a workflow that %s", async (_label, find, replacement) => {
+    expect(await validateEditedWorkflow(find, replacement)).toEqual([
+      expect.stringContaining("pin-upgrade-test"),
+    ]);
+  });
+
+  test("rejects a merge-manifest job that does not expose the image index digest", async () => {
+    expect(
+      await validateEditedWorkflow("    outputs:\n      digest:", "    outputs:\n      other:"),
+    ).toEqual([expect.stringContaining("digest")]);
   });
 
   test("rejects a release job that extracts the entry only after pushing the release", async () => {

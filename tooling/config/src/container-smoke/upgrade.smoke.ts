@@ -1,9 +1,9 @@
-// Adjacent-release upgrade test (#134): the previous published image and the image built from
+// Adjacent-release upgrade test (#134): the latest published release and the image built from
 // this commit take turns on one data volume through the reference `deploy/compose.yaml`. Needs
 // Docker; run it with `bun run smoke:upgrade` (set OPENSTUDY_SMOKE_IMAGE to skip the build).
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Deployment, ensureSmokeImage, SMOKE_ORIGIN } from "./deployment";
+import { Deployment, ensureSmokeImage, migrationsApplied, SMOKE_ORIGIN } from "./deployment";
 import { imageReference, PREVIOUS_RELEASE } from "./previous-release";
 
 const previousImage = imageReference(PREVIOUS_RELEASE);
@@ -70,7 +70,7 @@ afterAll(async () => {
 });
 
 describe(`adjacent-release upgrade from ${PREVIOUS_RELEASE.tag}`, () => {
-  test("carries sessions, PATs, and replicas across forward migrations, and the previous image refuses the migrated volume", async () => {
+  test("carries sessions, PATs, and replicas onto this build, and the previous image refuses a volume this build migrated", async () => {
     deployment = await Deployment.create({ image: previousImage });
     const browser = new Client(deployment);
 
@@ -178,7 +178,7 @@ describe(`adjacent-release upgrade from ${PREVIOUS_RELEASE.tag}`, () => {
     // --- The current build on the same volume. ---
     await deployment.up({ image: currentImage });
     await deployment.waitForProbe("/health/ready", 120_000);
-    expect(await deployment.logs()).toMatch(/Instance ready \(.*migrations_applied=[1-9]\d*\)/);
+    const migrated = migrationsApplied(await deployment.logs()) > 0;
 
     expect((await browser.json<{ user: { id: string } }>("/api/session")).user.id).toBe(user.id);
     expect((await browser.request("/api/v1/decks", { headers: pat })).status).toBe(200);
@@ -207,6 +207,9 @@ describe(`adjacent-release upgrade from ${PREVIOUS_RELEASE.tag}`, () => {
     );
 
     expect(await deployment.stop()).toBe(0);
+
+    // A release with no new migration leaves a volume the previous image can still serve.
+    if (!migrated) return;
 
     // --- The previous image refuses the migrated volume. ---
     const downgrade = await deployment.run([], { image: previousImage });

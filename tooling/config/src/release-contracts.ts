@@ -20,6 +20,8 @@ interface WorkflowStep {
 
 interface WorkflowJob {
   readonly if?: string;
+  readonly environment?: { readonly name?: string };
+  readonly "continue-on-error"?: unknown;
   readonly needs?: string | readonly string[];
   readonly "runs-on"?: string;
   readonly permissions?: Record<string, string>;
@@ -64,6 +66,9 @@ const REQUIRED_OCI_LABELS = [
 
 const EXTRACT_RELEASE_NOTES =
   'bun tooling/config/scripts/extract-release-notes.ts > "$RUNNER_TEMP/release-notes.md"';
+const PIN_PREVIOUS_RELEASE = "bun tooling/config/scripts/pin-previous-release.ts";
+const MERGE_DIGEST_EXPR = /^\$\{\{\s*needs\.merge-manifest\.outputs\.digest\s*\}\}$/;
+const RELEASE_VERSION_EXPR = /^\$\{\{\s*needs\.release\.outputs\.version\s*\}\}$/;
 const CREATE_GITHUB_RELEASE =
   /gh release create "v\$\{?VERSION\}?".* --notes-file "\$RUNNER_TEMP\/release-notes\.md" --generate-notes/;
 
@@ -371,6 +376,57 @@ export async function validateReleaseWorkflow(repoRoot: string): Promise<string[
     const mergeAll = JSON.stringify(mergeJob);
     if (!mergeAll.includes(EXPECTED_IMAGE) && !mergeAll.includes("env.IMAGE_NAME")) {
       violations.push(`merge-manifest job must target "${EXPECTED_IMAGE}"`);
+    }
+    if (!mergeJob.outputs?.digest) {
+      violations.push('merge-manifest job must expose output "digest"');
+    } else if (!mergeRuns.includes('echo "digest=$digest" >> "$GITHUB_OUTPUT"')) {
+      violations.push('merge-manifest job must write the image index digest to "$GITHUB_OUTPUT"');
+    }
+  }
+
+  // 4. The upgrade test starts from the latest release, so publishing one moves its pin.
+  const pinJob = jobs["pin-upgrade-test"];
+  if (!pinJob) {
+    violations.push('release.yml must define a "pin-upgrade-test" job');
+  } else {
+    const needs = normalizeNeeds(pinJob.needs);
+    if (!needs.includes("release") || !needs.includes("merge-manifest")) {
+      violations.push('pin-upgrade-test job must depend on both "release" and "merge-manifest"');
+    }
+    if (!String(pinJob.if).includes("needs.release.outputs.published == 'true'")) {
+      violations.push("pin-upgrade-test job must only run when the run published a release");
+    }
+    const steps = pinJob.steps ?? [];
+    const pinCheckout = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+    if (
+      pinJob.environment?.name !== "release" ||
+      !String(pinCheckout?.with?.["ssh-key"] ?? "").includes("secrets.RELEASE_DEPLOY_KEY")
+    ) {
+      violations.push(
+        "pin-upgrade-test job must run in environment release and check out with secrets.RELEASE_DEPLOY_KEY",
+      );
+    }
+    const pinStep = steps.find(
+      (step) => typeof step.run === "string" && step.run.includes(PIN_PREVIOUS_RELEASE),
+    );
+    const runs = steps.map((step) => (typeof step.run === "string" ? step.run : "")).join("\n");
+    const pinIndex = runs.indexOf(PIN_PREVIOUS_RELEASE);
+    const pushIndex = runs.indexOf("git push", pinIndex === -1 ? 0 : pinIndex);
+    if (!pinStep || pinIndex === -1 || pushIndex === -1) {
+      violations.push(
+        `pin-upgrade-test job must run "${PIN_PREVIOUS_RELEASE}" and push the moved pin`,
+      );
+    } else if (!RELEASE_VERSION_EXPR.test(String(pinStep.env?.RELEASE_VERSION ?? ""))) {
+      violations.push(
+        "pin-upgrade-test job must pass needs.release.outputs.version as RELEASE_VERSION",
+      );
+    } else if (!MERGE_DIGEST_EXPR.test(String(pinStep.env?.RELEASE_DIGEST ?? ""))) {
+      violations.push(
+        "pin-upgrade-test job must pass needs.merge-manifest.outputs.digest as RELEASE_DIGEST",
+      );
+    }
+    if (pinJob["continue-on-error"] || steps.some((step) => step["continue-on-error"])) {
+      violations.push("pin-upgrade-test job must fail when the pin does not move");
     }
   }
 
