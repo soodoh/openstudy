@@ -233,6 +233,18 @@ function hasTransientUserActivation(): boolean {
   return navigator.userActivation?.isActive ?? true;
 }
 
+/**
+ * Opaque-origin `srcdoc` iframes cannot take focus on their own in Chromium
+ * (`focus-without-user-activation` Permissions Policy). Before the host delegates focus,
+ * ensure no modal dialog is open so a late handshake never steals focus from it.
+ */
+function canDelegateReadingFocus(iframe: HTMLIFrameElement | null): boolean {
+  if (!iframe || typeof document === "undefined") {
+    return false;
+  }
+  return !document.querySelector('[role="dialog"], [role="alertdialog"]');
+}
+
 function clampHeight(height: number, minHeight: number, maxHeight?: number): number {
   const withMin = Math.max(minHeight, height);
   return maxHeight !== undefined ? Math.min(maxHeight, withMin) : withMin;
@@ -541,7 +553,13 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         const hostTheme = readHostTheme(props.explicitTheme);
         const rewrittenFrontHtml = rewriteWithMediaUrls(props.frontHtml, props.mediaUrls);
         const shouldAutoFocusFront =
-          !props.autoFocusTypeInput && props.side === "front" && Boolean(props.autoFocusFront);
+          !props.autoFocusTypeInput &&
+          props.side === "front" &&
+          Boolean(props.autoFocusFront) &&
+          canDelegateReadingFocus(iframe);
+        if (shouldAutoFocusFront) {
+          iframe.focus({ preventScroll: true });
+        }
         const initialMessage: CardSandboxHostMessage = {
           type: "renderFront",
           html: rewrittenFrontHtml,
@@ -602,7 +620,12 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
             lastSentBackRef.current = { html: backHtml, css: effectiveCss };
             const latestMediaUrls = latestPropsRef.current.mediaUrls;
             const rewrittenBackHtml = rewriteWithMediaUrls(backHtml, latestMediaUrls);
-            const shouldFocusOnReveal = Boolean(latestPropsRef.current.focusAnswerOnReveal);
+            const shouldFocusOnReveal =
+              Boolean(latestPropsRef.current.focusAnswerOnReveal) &&
+              canDelegateReadingFocus(iframeRef.current);
+            if (shouldFocusOnReveal) {
+              iframeRef.current?.focus({ preventScroll: true });
+            }
             const msg: CardSandboxHostMessage = {
               type: "revealBack",
               html: rewrittenBackHtml,
@@ -640,7 +663,13 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         const hostTheme = readHostTheme(explicitTheme);
         const rewrittenFrontHtml = rewriteWithMediaUrls(frontHtml, latestMediaUrls);
         const shouldAutoFocusFront =
-          wasShowingBack && !autoFocusTypeInput && Boolean(latestPropsRef.current.autoFocusFront);
+          wasShowingBack &&
+          !autoFocusTypeInput &&
+          Boolean(latestPropsRef.current.autoFocusFront) &&
+          canDelegateReadingFocus(iframeRef.current);
+        if (shouldAutoFocusFront) {
+          iframeRef.current?.focus({ preventScroll: true });
+        }
         const msg: CardSandboxHostMessage = {
           type: "renderFront",
           html: rewrittenFrontHtml,
