@@ -77,3 +77,26 @@ export function computeReleaseMetadata(input: ComputeReleaseMetadataInput): Rele
     tags,
   };
 }
+
+/**
+ * The body of `version`'s entry in `apps/web/CHANGELOG.md`, which becomes the GitHub Release
+ * notes. Changesets indents everything inside an entry, so only a version heading starts a
+ * line with "## ".
+ */
+export function extractReleaseNotes(changelog: string, version: string): string {
+  const lines = changelog.split("\n");
+  const heading = lines.findIndex((line) => line.trimEnd() === `## ${version}`);
+  if (heading === -1) {
+    throw new Error(`apps/web/CHANGELOG.md has no "## ${version}" entry.`);
+  }
+
+  const next = lines.findIndex((line, index) => index > heading && line.startsWith("## "));
+  const notes = lines
+    .slice(heading + 1, next === -1 ? lines.length : next)
+    .join("\n")
+    .trim();
+  if (!notes) {
+    throw new Error(`The "## ${version}" entry in apps/web/CHANGELOG.md is empty.`);
+  }
+  return `${notes}\n`;
+}
