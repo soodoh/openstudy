@@ -36,11 +36,14 @@ import { isOfflineStudySettingsPayload } from "./validation/study-settings";
 
 export const MAX_OFFLINE_NOTE_FIELD_LENGTH = 65_536;
 /**
- * The most Pending Changes a device queues, and the most a reseed request may submit: two Study
- * Days at the default 200 Reviews a day. Measured with ratings in a 2,000-Card Collection:
+ * The most Pending Changes a device queues, and the most a reseed request may submit. Every
+ * rating takes a place, repeated learning steps included, so it is about two Study Days for one Deck
+ * at the default 200 Reviews a day, not the seven that media preparation covers. Measured with
+ * ratings in a 2,000-Card Collection:
  *
  * - Reseed request: 2.3 KiB a rating, so about 910 KiB at 400. That stays under the 1 MiB body
- *   limit nginx applies by default; 500 is 1.1 MiB.
+ *   limit nginx applies by default; 500 is 1.1 MiB. The request timeout grows with the body
+ *   (`sync-transport.ts` in `apps/web`).
  * - Saving a rating rewrites the whole queue, so its cost grows with the queue. In Chromium with
  *   IndexedDB: 12 ms at 50, 32 ms at 500, 48 ms at 1,000; with a 4x slower CPU 42, 115 and 214 ms.
  * - Hard ceiling: the Instance refuses a queued Note or Trash change once 500 revisions or 2,000
