@@ -7,7 +7,7 @@ import {
   validateDockerfile,
   validateReleaseWorkflow,
 } from "./release-contracts";
-import { computeReleaseMetadata } from "./release-pipeline";
+import { computeReleaseMetadata, extractReleaseNotes } from "./release-pipeline";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const tempDirs: string[] = [];
@@ -111,6 +111,123 @@ describe("computeReleaseMetadata", () => {
         releaseVersion: "v1.2",
       }),
     ).toThrow(/semver/i);
+  });
+});
+
+describe("extractReleaseNotes", () => {
+  const CHANGELOG = `# openstudy
+
+## 1.0.0-rc.1
+
+### Patch Changes
+
+- Release candidate fix.
+
+## 1.0.0
+
+### Major Changes
+
+- Stable release.
+
+  ## Indented headings belong to their entry
+
+## 0.9.0
+
+### Minor Changes
+
+- Oldest entry.
+`;
+
+  test("returns one version's entry, up to the next version heading", () => {
+    expect(extractReleaseNotes(CHANGELOG, "1.0.0")).toBe(
+      "### Major Changes\n\n- Stable release.\n\n  ## Indented headings belong to their entry\n",
+    );
+  });
+
+  test("tells a prerelease apart from its stable version", () => {
+    expect(extractReleaseNotes(CHANGELOG, "1.0.0-rc.1")).toBe(
+      "### Patch Changes\n\n- Release candidate fix.\n",
+    );
+  });
+
+  test("reads the last entry to the end of the file", () => {
+    expect(extractReleaseNotes(CHANGELOG, "0.9.0")).toBe("### Minor Changes\n\n- Oldest entry.\n");
+  });
+
+  test("rejects a version without an entry, including a prefix of one that has one", () => {
+    for (const version of ["2.0.0", "1.0", "0.9"]) {
+      expect(() => extractReleaseNotes(CHANGELOG, version)).toThrow(
+        `apps/web/CHANGELOG.md has no "## ${version}" entry`,
+      );
+    }
+  });
+
+  test("rejects an empty entry", () => {
+    expect(() => extractReleaseNotes("## 1.1.0\n\n## 1.0.0\n\n- Stable.\n", "1.1.0")).toThrow(
+      'The "## 1.1.0" entry in apps/web/CHANGELOG.md is empty',
+    );
+  });
+
+  test("carries the 0.2.0 upgrade notes from the committed changelog", async () => {
+    const changelog = await readFile(join(REPO_ROOT, "apps/web/CHANGELOG.md"), "utf8");
+
+    const notes = extractReleaseNotes(changelog, "0.2.0");
+
+    expect(notes).toStartWith("### Minor Changes\n");
+    expect(notes).toContain("**Upgrade notes (from 0.1.0)**");
+    expect(notes).toContain("Card templates can no longer navigate their frame");
+    expect(notes).not.toContain("## 0.1.0");
+  });
+});
+
+describe("extract-release-notes.ts, as the Release job runs it", () => {
+  const SCRIPT = join(REPO_ROOT, "tooling/config/scripts/extract-release-notes.ts");
+
+  async function runFromRepoRoot(files: Record<string, string>) {
+    const repoDir = await createTempDir("openstudy-release-notes-test-");
+    for (const [relPath, content] of Object.entries(files)) {
+      await Bun.write(join(repoDir, relPath), content);
+    }
+    const proc = Bun.spawnSync([process.execPath, SCRIPT], {
+      cwd: repoDir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return {
+      exitCode: proc.exitCode,
+      stdout: proc.stdout.toString(),
+      stderr: proc.stderr.toString(),
+    };
+  }
+
+  const PACKAGE_JSON = JSON.stringify({ name: "openstudy", version: "1.1.0" });
+
+  test("prints the entry for the version in apps/web/package.json", async () => {
+    const result = await runFromRepoRoot({
+      "apps/web/package.json": PACKAGE_JSON,
+      "apps/web/CHANGELOG.md": "# openstudy\n\n## 1.1.0\n\n- New.\n\n## 1.0.0\n\n- Old.\n",
+    });
+
+    expect(result).toEqual({ exitCode: 0, stdout: "- New.\n", stderr: "" });
+  });
+
+  test("fails and names the version when the changelog has no entry for it", async () => {
+    const result = await runFromRepoRoot({
+      "apps/web/package.json": PACKAGE_JSON,
+      "apps/web/CHANGELOG.md": "# openstudy\n\n## 1.0.0\n\n- Old.\n",
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain('apps/web/CHANGELOG.md has no "## 1.1.0" entry');
+  });
+
+  test("fails and names the changelog when it is missing", async () => {
+    const result = await runFromRepoRoot({ "apps/web/package.json": PACKAGE_JSON });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("apps/web/CHANGELOG.md");
   });
 });
 
@@ -255,6 +372,52 @@ describe("GHCR release workflow validation", () => {
   test("validates .github/workflows/release.yml parses cleanly and enforces direct-push versioning, native multi-arch, and manifest merge rules", async () => {
     const violations = await validateReleaseWorkflow(REPO_ROOT);
     expect(violations).toEqual([]);
+  });
+
+  const EXTRACT =
+    'bun tooling/config/scripts/extract-release-notes.ts > "$RUNNER_TEMP/release-notes.md"';
+  const NOTES_FLAG = ' --notes-file "$RUNNER_TEMP/release-notes.md"';
+
+  /** Validates a copy of the committed release.yml with `find` replaced. */
+  async function validateEditedWorkflow(find: string, replacement: string): Promise<string[]> {
+    const committed = await readFile(join(REPO_ROOT, ".github/workflows/release.yml"), "utf8");
+    expect(committed).toContain(find);
+    const repoDir = await createTempDir("openstudy-release-workflow-test-");
+    await Bun.write(
+      join(repoDir, ".github/workflows/release.yml"),
+      committed.replace(find, () => replacement),
+    );
+    return validateReleaseWorkflow(repoDir);
+  }
+
+  test.each([
+    ["omits the changelog notes", NOTES_FLAG, ""],
+    ["reads notes from another file", NOTES_FLAG, ' --notes-file "$RUNNER_TEMP/other.md"'],
+  ])("rejects a GitHub Release that %s", async (_label, find, replacement) => {
+    expect(await validateEditedWorkflow(find, replacement)).toEqual([
+      expect.stringContaining("--notes-file"),
+    ]);
+  });
+
+  test.each([
+    ["never extracts the changelog entry", EXTRACT, "true"],
+    ["ignores a failed extraction", EXTRACT, `${EXTRACT} || true`],
+  ])("rejects a release job that %s", async (_label, find, replacement) => {
+    expect(await validateEditedWorkflow(find, replacement)).toEqual([
+      expect.stringContaining("extract-release-notes.ts"),
+    ]);
+  });
+
+  test("rejects a release job that extracts the entry only after pushing the release", async () => {
+    const committed = await readFile(join(REPO_ROOT, ".github/workflows/release.yml"), "utf8");
+    const nextStep = "      - name: Compute container release metadata and tags";
+    const extractedLate = committed
+      .replace(EXTRACT, () => "true")
+      .replace(nextStep, () => `      - run: ${EXTRACT}\n\n${nextStep}`);
+
+    expect(await validateEditedWorkflow(committed, extractedLate)).toEqual([
+      expect.stringContaining("before pushing"),
+    ]);
   });
 });
 

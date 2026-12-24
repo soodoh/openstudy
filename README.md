@@ -9,7 +9,7 @@ OpenStudy is self-hostable, multi-user spaced repetition. Run it on your own ser
 
 ## Status: v0
 
-OpenStudy is v0. Minor releases (`0.x.0`) may include breaking changes. Read the upgrade notes in the [changelog](apps/web/CHANGELOG.md) (also published with each [GitHub release](https://github.com/soodoh/openstudy/releases)) before you upgrade, and upgrade one release at a time.
+OpenStudy is v0. Minor releases (`0.x.0`) may include breaking changes. Read the upgrade notes in the [changelog](apps/web/CHANGELOG.md) before you upgrade, and upgrade one release at a time. New [GitHub releases](https://github.com/soodoh/openstudy/releases) repeat their version's changelog entry; some older ones list only pull requests.
 
 ## Quickstart
 
