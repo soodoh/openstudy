@@ -433,7 +433,7 @@ It prints `Restore hold lifted; the next startup admits traffic.`
 
 ## Upgrades
 
-OpenStudy supports upgrading only from the immediately preceding published release. To cross several releases, upgrade through each one in order, verifying after each hop. Releases are on the project's GitHub releases page; images are `ghcr.io/soodoh/openstudy:X.Y.Z`. Each version's upgrade notes are its entry in the [changelog](../apps/web/CHANGELOG.md). New releases repeat that entry in their release notes, followed by a list of pull requests; some older releases list only pull requests.
+OpenStudy supports upgrading only from the immediately preceding published release. To cross several releases, upgrade through each one in order, verifying after each hop. Releases are on the project's GitHub releases page; images are `ghcr.io/soodoh/openstudy:X.Y.Z`. Each version's upgrade notes are its entry in the [changelog](../apps/web/CHANGELOG.md). New releases repeat that entry in their release notes, followed by a list of pull requests; older releases list only pull requests.
 
 1. Read the target release's changelog entry.
 2. Take a [cold backup](#cold-backup) and keep it until the upgrade is verified.

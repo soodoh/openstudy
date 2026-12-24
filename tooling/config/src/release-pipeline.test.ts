@@ -168,6 +168,15 @@ describe("extractReleaseNotes", () => {
     );
   });
 
+  test("stops the committed 0.3.13 entry before the 0.3.12 one", async () => {
+    const changelog = await readFile(join(REPO_ROOT, "apps/web/CHANGELOG.md"), "utf8");
+
+    const notes = extractReleaseNotes(changelog, "0.3.13");
+
+    expect(notes).toStartWith("### Patch Changes\n\n- 94129b8:");
+    expect(notes).not.toContain("b36dcf7");
+  });
+
   test("carries the 0.2.0 upgrade notes from the committed changelog", async () => {
     const changelog = await readFile(join(REPO_ROOT, "apps/web/CHANGELOG.md"), "utf8");
 
@@ -393,6 +402,7 @@ describe("GHCR release workflow validation", () => {
   test.each([
     ["omits the changelog notes", NOTES_FLAG, ""],
     ["reads notes from another file", NOTES_FLAG, ' --notes-file "$RUNNER_TEMP/other.md"'],
+    ["omits the pull request list", " --generate-notes\n", "\n"],
   ])("rejects a GitHub Release that %s", async (_label, find, replacement) => {
     expect(await validateEditedWorkflow(find, replacement)).toEqual([
       expect.stringContaining("--notes-file"),
@@ -400,8 +410,13 @@ describe("GHCR release workflow validation", () => {
   });
 
   test.each([
-    ["never extracts the changelog entry", EXTRACT, "true"],
+    ["never extracts the changelog entry", EXTRACT, "echo skipped"],
     ["ignores a failed extraction", EXTRACT, `${EXTRACT} || true`],
+    [
+      "continues after a failed extraction step",
+      `run: ${EXTRACT}`,
+      `continue-on-error: true\n        run: ${EXTRACT}`,
+    ],
   ])("rejects a release job that %s", async (_label, find, replacement) => {
     expect(await validateEditedWorkflow(find, replacement)).toEqual([
       expect.stringContaining("extract-release-notes.ts"),
@@ -412,7 +427,7 @@ describe("GHCR release workflow validation", () => {
     const committed = await readFile(join(REPO_ROOT, ".github/workflows/release.yml"), "utf8");
     const nextStep = "      - name: Compute container release metadata and tags";
     const extractedLate = committed
-      .replace(EXTRACT, () => "true")
+      .replace(EXTRACT, () => "echo skipped")
       .replace(nextStep, () => `      - run: ${EXTRACT}\n\n${nextStep}`);
 
     expect(await validateEditedWorkflow(committed, extractedLate)).toEqual([
