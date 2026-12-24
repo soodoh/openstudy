@@ -202,5 +202,22 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
       .toBe("answer-section");
     expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
     await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    // Blurring the iframe must keep data-frame-focused="false" after reading focus clears
+    // (regression check: Chromium fires window `focus` before clearing document.activeElement).
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    });
+    await expect
+      .poll(async () =>
+        component
+          .frameLocator("iframe")
+          .locator("body")
+          .evaluate(() => document.activeElement?.getAttribute("data-openstudy-reading-focus")),
+      )
+      .toBeNull();
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
   });
 });
