@@ -50,10 +50,12 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     const errorGuard = attachPageErrorGuard(page);
 
     await page.goto(`${server.origin}/sign-in`);
+    await expect(page).toHaveTitle("Sign in · OpenStudy");
     await page.getByLabel("Email").fill("keyboard-learner@openstudy.test");
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await expect(page).toHaveTitle("Decks · OpenStudy");
 
     // Keep Study Day rollover far away so intraday steps never roll over mid-test
     await pinSafeStudyDayRollover(context.request, server.origin);
@@ -251,6 +253,7 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await page.keyboard.press("g");
     await page.keyboard.press("b");
     await expect(page).toHaveURL(`${server.origin}/app/browser`);
+    await expect(page).toHaveTitle("Browser · OpenStudy");
 
     // On Browser: test /, J/K/ArrowDown, X, Enter, Escape, and suppression inside search input
     const browserRows = page.locator('tr[data-testid^="browser-card-row-"]');
@@ -281,18 +284,22 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await page.keyboard.press("g");
     await page.keyboard.press("t");
     await expect(page).toHaveURL(`${server.origin}/app/trash`);
+    await expect(page).toHaveTitle("Trash · OpenStudy");
 
     await page.keyboard.press("g");
     await page.keyboard.press("s");
     await expect(page).toHaveURL(`${server.origin}/app/stats`);
+    await expect(page).toHaveTitle("Stats · OpenStudy");
 
     await page.keyboard.press("g");
     await page.keyboard.press("y");
     await expect(page).toHaveURL(`${server.origin}/app/sync`);
+    await expect(page).toHaveTitle("Sync Hub · OpenStudy");
 
     await page.keyboard.press("g");
     await page.keyboard.press("d");
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await expect(page).toHaveTitle("Decks · OpenStudy");
 
     // `a` (list.add_note) is route-scoped: DeckTree registers it only once the Decks route has mounted,
     // and `g d` updates the URL before that happens. Wait for the route's own content, not just the URL.
@@ -351,6 +358,7 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await palette.getByTestId("command-palette-input").fill("KeyboardStudy");
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(new RegExp(`/app/study\\?deckId=${studyDeckId}`));
+    await expect(page).toHaveTitle("Study KeyboardStudy · OpenStudy");
 
     // --- 5. Full Keyboard-Only Study Session inside Opaque Card Iframe ---
     const iframe = page.locator("iframe");
@@ -368,15 +376,28 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await expect(iframe).toHaveAttribute("title", "Card back");
     await expect(liveStatus).toContainText("Type-in mismatch");
     await expect(frame.locator("code#typeans")).toBeVisible();
+    await expect
+      .poll(async () =>
+        frame
+          .locator("body")
+          .evaluate(() =>
+            Boolean(document.activeElement?.hasAttribute("data-openstudy-type-result")),
+          ),
+      )
+      .toBe(true);
 
     // Rate Good with key "3" -> polite status announces rating + next interval, advances to Card 2 (Hint card)
     await page.keyboard.press("3");
     await expect(liveStatus).toContainText(/Rated Good\. Next interval:/);
 
-    // Card 2: Hint Card — non-Type-in focuses host stage landmark, H inside iframe reveals hint, Space reveals back, Tab traverses Again -> Hard -> Good -> Easy
+    // Card 2: Hint Card — non-Type-in focuses #qa inside opaque iframe, H inside iframe reveals hint, Space reveals back, Tab traverses Again -> Hard -> Good -> Easy
     await expect(iframe).toHaveAttribute("title", "Card front");
     await expect(frame.locator("#qa")).toContainText("Largest planet");
     await expect(frame.locator("[data-openstudy-hint-content]")).toBeHidden();
+    await expect
+      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+      .toBe("qa");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
 
     // Focus inside opaque iframe and press H to reveal hint
     await frame.locator("#qa").click();
@@ -386,10 +407,14 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
       "Roman king of gods",
     );
 
-    // Press Space from inside iframe to reveal back -> title updates to "Card back", focus off rating buttons, Tab traverses 1->2->3->4
+    // Press Space from inside iframe to reveal back -> title updates to "Card back", focus moves to #answer inside iframe, Tab traverses 1->2->3->4
     await frame.locator("#qa").press("Space");
     await expect(iframe).toHaveAttribute("title", "Card back");
     await expect(frame.locator("#qa")).toContainText("Jupiter");
+    await expect
+      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+      .toBe("answer");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
 
     await page.keyboard.press("Tab");
     expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe(
@@ -420,7 +445,8 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
 
     // Undo Set Due Date via Ctrl+Z -> returns to Hint card
     await page.keyboard.press("Control+z");
-    await expect(liveStatus).toContainText("Undone:");
+    await expect(liveStatus).toContainText("Set Due Date undone.");
+    await expect(page.getByTestId("study-toast")).not.toHaveAttribute("role", "status");
     await expect(frame.locator("#qa")).toContainText("Largest planet");
 
     // Reset Card via Cmd/Ctrl+Alt+N from inside iframe -> confirm -> Undo via Cmd/Ctrl+Z
@@ -433,7 +459,7 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await expect(liveStatus).toContainText("Reset Card to New");
 
     await page.keyboard.press("Control+z");
-    await expect(liveStatus).toContainText("Undone:");
+    await expect(liveStatus).toContainText("Reset Card undone.");
 
     // Reveal and rate Card 2 Easy (4) via keyboard -> advances to Card 3 (Image Occlusion)
     await page.keyboard.press("Space");
@@ -500,6 +526,7 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await palette.getByTestId("command-palette-input").fill("Decks");
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await expect(page).toHaveTitle("Decks · OpenStudy");
 
     errorGuard.assertClean();
     await context.close();

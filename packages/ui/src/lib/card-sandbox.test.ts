@@ -173,4 +173,23 @@ describe("card-sandbox protocol & security helpers", () => {
     expect(srcdoc).toContain('dataset.openstudySide = "front"');
     expect(srcdoc).toContain('dataset.openstudySide = "back"');
   });
+
+  test("buildCardSandboxSrcdoc supports programmatic reading focus on front and reveal targets while keeping valid script syntax", () => {
+    const srcdoc = buildCardSandboxSrcdoc({
+      nonce: "nonce-sr-278",
+      resolvedTheme: "light",
+    });
+
+    expect(srcdoc).toContain("[data-openstudy-reading-focus]:focus");
+    expect(srcdoc).toContain("autoFocusFront");
+    expect(srcdoc).toContain("focusOnReveal");
+    expect(srcdoc).toContain("readingFocusChange");
+    expect(srcdoc).toContain("findRevealFocusTarget");
+    expect(srcdoc).toContain("focusReadingTarget");
+    expect(srcdoc).toContain("focusout");
+
+    const scriptMatch = srcdoc.match(/<script>([\s\S]*?)<\/script>/);
+    expect(scriptMatch?.[1]).toBeTruthy();
+    expect(() => new Function(scriptMatch?.[1] ?? "")).not.toThrow();
+  });
 });

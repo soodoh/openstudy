@@ -136,6 +136,15 @@ export interface CardStageProps {
    */
   readonly autoFocusTypeInput?: boolean;
   /**
+   * Move programmatic reading focus to `#qa` inside the opaque iframe when a non-Type-in Front mounts.
+   */
+  readonly autoFocusFront?: boolean;
+  /**
+   * Move programmatic reading focus to the answer anchor (`#answer`, its following content element,
+   * or `#qa` when no `#answer` exists) inside the opaque iframe when Back reveals.
+   */
+  readonly focusAnswerOnReveal?: boolean;
+  /**
    * Enable opt-in post-reveal horizontal swipe forwarding from inside the iframe.
    */
   readonly swipeGesturesEnabled?: boolean;
@@ -273,6 +282,8 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       mediaBlobs,
       mathJaxAssetUrl,
       autoFocusTypeInput = false,
+      autoFocusFront = false,
+      focusAnswerOnReveal = false,
       swipeGesturesEnabled = false,
       minHeight = 140,
       maxHeight,
@@ -296,6 +307,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
     const frameFocused = useFrameFocused(iframeRef);
     const portRef = useRef<MessagePort | null>(null);
     const [portReady, setPortReady] = useState(false);
+    const [readingFocusActive, setReadingFocusActive] = useState(false);
     const [contentHeight, setContentHeight] = useState<number>(minHeight);
     const [pendingBackRendered, setPendingBackRendered] =
       useState<CardStageBackRenderedEvent | null>(null);
@@ -371,6 +383,8 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       mediaBlobs,
       explicitTheme,
       autoFocusTypeInput,
+      autoFocusFront,
+      focusAnswerOnReveal,
       swipeGesturesEnabled,
       onHeightChange,
       onBackRendered,
@@ -395,6 +409,8 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       mediaBlobs,
       explicitTheme,
       autoFocusTypeInput,
+      autoFocusFront,
+      focusAnswerOnReveal,
       swipeGesturesEnabled,
       onHeightChange,
       onBackRendered,
@@ -491,6 +507,8 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
             zoomed: Boolean(msg.zoomed),
             panning: Boolean(msg.panning),
           });
+        } else if (msg.type === "readingFocusChange") {
+          setReadingFocusActive(Boolean(msg.active));
         } else if (msg.type === "swipeGesture") {
           callbacks.onSwipeGesture?.({
             phase: msg.phase,
@@ -522,6 +540,11 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         const props = latestPropsRef.current;
         const hostTheme = readHostTheme(props.explicitTheme);
         const rewrittenFrontHtml = rewriteWithMediaUrls(props.frontHtml, props.mediaUrls);
+        const shouldAutoFocusFront =
+          !props.autoFocusTypeInput && props.side === "front" && Boolean(props.autoFocusFront);
+        if (shouldAutoFocusFront) {
+          setReadingFocusActive(true);
+        }
         const initialMessage: CardSandboxHostMessage = {
           type: "renderFront",
           html: rewrittenFrontHtml,
@@ -529,6 +552,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           resolvedTheme: hostTheme.resolvedTheme,
           themeTokens: hostTheme.themeTokens,
           autoFocusTypeInput: props.autoFocusTypeInput,
+          autoFocusFront: shouldAutoFocusFront,
           swipeEnabled: props.swipeGesturesEnabled,
           hasMath: containsMathJax(rewrittenFrontHtml),
           ...(props.mediaBlobs ? { mediaBlobs: props.mediaBlobs } : {}),
@@ -581,12 +605,17 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
             lastSentBackRef.current = { html: backHtml, css: effectiveCss };
             const latestMediaUrls = latestPropsRef.current.mediaUrls;
             const rewrittenBackHtml = rewriteWithMediaUrls(backHtml, latestMediaUrls);
+            const shouldFocusOnReveal = Boolean(latestPropsRef.current.focusAnswerOnReveal);
+            if (shouldFocusOnReveal) {
+              setReadingFocusActive(true);
+            }
             const msg: CardSandboxHostMessage = {
               type: "revealBack",
               html: rewrittenBackHtml,
               css: rewriteWithMediaUrls(effectiveCss, latestMediaUrls),
               hasMath: containsMathJax(rewrittenBackHtml),
               scrollToAnswerInternally: maxHeight !== undefined,
+              focusOnReveal: shouldFocusOnReveal,
               ...(latestPropsRef.current.mediaBlobs
                 ? { mediaBlobs: latestPropsRef.current.mediaBlobs }
                 : {}),
@@ -616,6 +645,11 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         const latestMediaUrls = latestPropsRef.current.mediaUrls;
         const hostTheme = readHostTheme(explicitTheme);
         const rewrittenFrontHtml = rewriteWithMediaUrls(frontHtml, latestMediaUrls);
+        const shouldAutoFocusFront =
+          wasShowingBack && !autoFocusTypeInput && Boolean(latestPropsRef.current.autoFocusFront);
+        if (shouldAutoFocusFront) {
+          setReadingFocusActive(true);
+        }
         const msg: CardSandboxHostMessage = {
           type: "renderFront",
           html: rewrittenFrontHtml,
@@ -623,6 +657,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           resolvedTheme: hostTheme.resolvedTheme,
           themeTokens: hostTheme.themeTokens,
           autoFocusTypeInput,
+          autoFocusFront: shouldAutoFocusFront,
           swipeEnabled: latestPropsRef.current.swipeGesturesEnabled,
           hasMath: containsMathJax(rewrittenFrontHtml),
           ...(latestPropsRef.current.mediaBlobs
@@ -779,7 +814,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         <iframe
           className="block w-full border-0 bg-transparent transition-none data-[frame-focused=true]:outline-2 data-[frame-focused=true]:-outline-offset-2 data-[frame-focused=true]:outline-ring"
           data-content-height={contentHeight}
-          data-frame-focused={frameFocused}
+          data-frame-focused={frameFocused && !readingFocusActive}
           data-side={side}
           onLoad={() => {
             if (nonce && !portRef.current) {

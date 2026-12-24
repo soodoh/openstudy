@@ -59,6 +59,13 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
     await component.getByTestId("rate-button-4").click();
     await expect(component.getByTestId("study-count-new")).toHaveText("1");
     await expect(frame.locator("#qa")).toContainText("Capital of Japan");
+    await expect
+      .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
+      .toBe(true);
+    await expect
+      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+      .toBe("qa");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
 
     // Opt-in timer can be toggled via overflow menu
     await component.getByRole("button", { name: "Card actions" }).click();
@@ -82,10 +89,16 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
     await expect(infoDialog).toHaveCount(0);
 
     // Reveal Basic card via Space, then press Space again to rate Good (3) -> finishes Deck ("All caught up")
+    const liveStatus = component.getByTestId("study-live-status");
+    await expect(liveStatus).toHaveAttribute("role", "status");
+    await expect(liveStatus).toHaveAttribute("aria-live", "polite");
+    await expect(liveStatus).toHaveAttribute("aria-atomic", "true");
     await page.keyboard.press("Space");
     await expect(iframe).toHaveAttribute("title", "Card back");
     await page.keyboard.press("Space");
     await expect(component.getByText("All caught up")).toBeVisible();
+    await expect(liveStatus).toHaveAttribute("role", "status");
+    await expect(liveStatus).toHaveAttribute("aria-atomic", "true");
 
     // Undo from caught-up screen via Cmd/Ctrl+Z brings Card 2 back
     await page.keyboard.press("Control+z");
@@ -100,6 +113,10 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
     await dueDialog.getByTestId("set-due-date-confirm").click();
     await expect(dueDialog).toHaveCount(0);
     await expect(component.getByTestId("story-action-log")).toHaveText("set_due_date:5-5:true");
+    const infoToast = component.getByTestId("study-toast");
+    await expect(infoToast).toHaveAttribute("data-toast-tone", "info");
+    await expect(infoToast).not.toHaveAttribute("role", "status");
+    await expect(infoToast).not.toHaveAttribute("aria-live");
     await component.getByRole("button", { name: "Undo Set Due Date" }).click();
 
     // Active Review overflow menu: Reset Card (confirmation dialog) & Undo
@@ -138,6 +155,17 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
     await expect(iframe).toHaveAttribute("title", "Card front");
     await expect(component.getByRole("button", { name: "Show Answer" })).toBeVisible();
 
+    // Front programmatic reading focus lands on #qa inside the iframe without drawing an iframe ring
+    await expect
+      .poll(async () =>
+        component
+          .frameLocator("iframe")
+          .locator("body")
+          .evaluate(() => document.activeElement?.id),
+      )
+      .toBe("qa");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
     const initialScrollY = await page.evaluate(() => window.scrollY);
     expect(initialScrollY).toBe(0);
 
@@ -161,10 +189,18 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
       )
       .toBe(true);
 
-    // Focus must stay on the non-interactive reveal focus anchor (NOT on a rating button)
-    const activeTestId = await page.evaluate(() =>
-      document.activeElement?.getAttribute("data-testid"),
-    );
-    expect(activeTestId).toBe("study-revealed-focus-anchor");
+    // Focus moves inside the iframe to the answer section (NOT on a rating button and NOT below the card),
+    // without drawing a spurious ring around the iframe.
+    await expect(component.getByTestId("study-revealed-focus-anchor")).toHaveCount(0);
+    await expect
+      .poll(async () =>
+        component
+          .frameLocator("iframe")
+          .locator("body")
+          .evaluate(() => document.activeElement?.id),
+      )
+      .toBe("answer-section");
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
   });
 });

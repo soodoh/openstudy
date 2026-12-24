@@ -12,6 +12,7 @@ import { useCollection } from "../../components/collection-context";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import { useSignedMediaUrlRefresh } from "../../lib/media-capability-refresh";
 import { createOperationId } from "../../lib/operation-id";
+import { formatPageTitle } from "../../lib/page-title";
 import { getNoteTypesOverviewFn } from "../../server/collection-fns";
 import type { CollectionOverviewData, NoteTypesOverviewData } from "../../server/runtime-registry";
 
@@ -30,6 +31,7 @@ export const Route = createFileRoute("/app/note-types")({
       throw error;
     }
   },
+  head: () => ({ meta: [{ title: formatPageTitle("Note Types") }] }),
   component: NoteTypesPage,
 });
 

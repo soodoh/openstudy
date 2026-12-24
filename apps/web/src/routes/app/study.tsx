@@ -39,6 +39,8 @@ import {
   uploadCollectionMediaFile,
 } from "../../lib/note-editor-client";
 import { createOperationId } from "../../lib/operation-id";
+import { formatPageTitle } from "../../lib/page-title";
+import { formatUndoneMessage } from "../../lib/study-undo-message";
 import { getStudySessionFn } from "../../server/collection-fns";
 import type {
   CollectionOverviewData,
@@ -127,6 +129,17 @@ export const Route = createFileRoute("/app/study")({
       }
       throw error;
     }
+  },
+  head: ({ loaderData }) => {
+    const initialSession = loaderData?.initialSession;
+    const page = initialSession
+      ? initialSession.status === "caught_up" && initialSession.scope === "collection"
+        ? "Study"
+        : `Study ${initialSession.deckName}`
+      : loaderData
+        ? "Deck not found"
+        : "Study";
+    return { meta: [{ title: formatPageTitle(page) }] };
   },
   component: ActiveStudyPage,
 });
@@ -360,9 +373,11 @@ function ActiveStudyPage() {
           setSession(nextBody.session);
           setReveal(null);
           lastSubmittedAnswerRef.current = undefined;
+          const staleMessage = "This card is no longer due.";
+          setLiveAnnouncement(staleMessage);
           setToast({
             id: `stale-${Date.now()}`,
-            message: "This card is no longer due.",
+            message: staleMessage,
             tone: "info",
             canUndo: false,
           });
@@ -379,13 +394,12 @@ function ActiveStudyPage() {
         setSession(rateData.nextSession);
         setReveal(null);
         lastSubmittedAnswerRef.current = undefined;
-        setLiveAnnouncement(
-          intervalLabel
-            ? `Rated ${RATING_LABELS[input.rating]}. Next interval: ${intervalLabel}.`
-            : `Rated ${RATING_LABELS[input.rating]}.`,
-        );
+        const ratingMessage = intervalLabel
+          ? `Rated ${RATING_LABELS[input.rating]}. Next interval: ${intervalLabel}.`
+          : `Rated ${RATING_LABELS[input.rating]}.`;
 
         if (rateData.leechTriggered) {
+          setLiveAnnouncement(ratingMessage);
           setToast({
             id: `leech-${Date.now()}`,
             message:
@@ -397,13 +411,16 @@ function ActiveStudyPage() {
           });
         } else if (rateData.buriedSiblingIds.length > 0) {
           const count = rateData.buriedSiblingIds.length;
+          const siblingMessage = `Buried ${count} sibling ${count === 1 ? "Card" : "Cards"} until tomorrow.`;
+          setLiveAnnouncement(`${ratingMessage} ${siblingMessage}`);
           setToast({
             id: `sib-${Date.now()}`,
-            message: `Buried ${count} sibling ${count === 1 ? "Card" : "Cards"} until tomorrow.`,
+            message: siblingMessage,
             tone: "info",
             canUndo: false,
           });
         } else {
+          setLiveAnnouncement(ratingMessage);
           setToast(null);
         }
       } catch (error) {
@@ -619,10 +636,11 @@ function ActiveStudyPage() {
       setSession(body.undo.nextSession);
       setReveal(null);
       lastSubmittedAnswerRef.current = undefined;
-      setLiveAnnouncement(`Undone: ${topEntry.label}.`);
+      const undoneMessage = formatUndoneMessage(topEntry.label);
+      setLiveAnnouncement(undoneMessage);
       setToast({
         id: `undo-${Date.now()}`,
-        message: `Undone: ${topEntry.label}.`,
+        message: undoneMessage,
         tone: "info",
         canUndo: false,
       });
@@ -775,9 +793,11 @@ function ActiveStudyPage() {
         if (body?.overview) {
           setOverview(body.overview);
         }
+        const message = `Updated today-only limits for ${studyDay}.`;
+        setLiveAnnouncement(message);
         setToast({
           id: `limits-${Date.now()}`,
-          message: `Updated today-only limits for ${studyDay}.`,
+          message,
           tone: "info",
         });
       } finally {
@@ -813,9 +833,11 @@ function ActiveStudyPage() {
       if (body?.overview) {
         setOverview(body.overview);
       }
+      const message = "Reset today-only daily limits.";
+      setLiveAnnouncement(message);
       setToast({
         id: `limits-clear-${Date.now()}`,
-        message: "Reset today-only daily limits.",
+        message,
         tone: "info",
       });
     } finally {
@@ -853,11 +875,13 @@ function ActiveStudyPage() {
         if (body?.overview) {
           setOverview(body.overview);
         }
+        const message = examDeadline
+          ? `Saved Exam Deadline (${examDeadline.targetDate}).`
+          : "Removed Exam Deadline.";
+        setLiveAnnouncement(message);
         setToast({
           id: `exam-${Date.now()}`,
-          message: examDeadline
-            ? `Saved Exam Deadline (${examDeadline.targetDate}).`
-            : "Removed Exam Deadline.",
+          message,
           tone: "info",
         });
       } finally {
@@ -1077,9 +1101,11 @@ function ActiveStudyPage() {
       if (res.overview) {
         setOverview(res.overview);
       }
+      const message = `Returned ${res.returnedCount} ${res.returnedCount === 1 ? "Card" : "Cards"} to Home Decks.`;
+      setLiveAnnouncement(message);
       setToast({
         id: `empty-${Date.now()}`,
-        message: `Returned ${res.returnedCount} ${res.returnedCount === 1 ? "Card" : "Cards"} to Home Decks.`,
+        message,
         tone: "info",
       });
       await fetchStudySession(false);
