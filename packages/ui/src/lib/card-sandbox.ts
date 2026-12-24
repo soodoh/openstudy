@@ -1482,19 +1482,30 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
 
   function isInteractiveElement(el) {
     if (!el || el.nodeType !== 1) return false;
+    if (isEditableTarget(el)) return true;
     var tag = el.tagName;
+    if (tag === "BUTTON" || tag === "A" || tag === "DETAILS" || tag === "SUMMARY") {
+      return true;
+    }
+    if ((tag === "AUDIO" || tag === "VIDEO") && el.hasAttribute("controls")) {
+      return true;
+    }
+    var role = el.getAttribute("role");
     if (
-      tag === "BUTTON" ||
-      tag === "A" ||
-      tag === "INPUT" ||
-      tag === "TEXTAREA" ||
-      tag === "SELECT" ||
-      tag === "DETAILS" ||
-      tag === "SUMMARY"
+      role === "button" ||
+      role === "link" ||
+      role === "textbox" ||
+      role === "checkbox" ||
+      role === "radio" ||
+      role === "switch" ||
+      role === "slider" ||
+      role === "combobox" ||
+      role === "listbox" ||
+      role === "menuitem" ||
+      role === "tab"
     ) {
       return true;
     }
-    if (el.isContentEditable) return true;
     if (el.hasAttribute("tabindex")) {
       var ti = Number(el.getAttribute("tabindex"));
       if (Number.isFinite(ti) && ti >= 0) return true;
@@ -1526,8 +1537,20 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     if (notify) reportReadingFocus(false);
   }
 
+  function syncReadingFocusAfterRender() {
+    if (
+      activeReadingFocusEl &&
+      (!activeReadingFocusEl.isConnected || document.activeElement !== activeReadingFocusEl)
+    ) {
+      clearReadingFocus(true);
+    }
+  }
+
   function focusReadingTarget(el) {
-    if (!el || typeof el.focus !== "function") return;
+    if (!el || typeof el.focus !== "function") {
+      clearReadingFocus(true);
+      return;
+    }
     if (activeReadingFocusEl && activeReadingFocusEl !== el) {
       clearReadingFocus(false);
     }
@@ -1537,11 +1560,15 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
     el.setAttribute("data-openstudy-reading-focus", "true");
     activeReadingFocusEl = el;
-    reportReadingFocus(true);
     try {
       el.focus({ preventScroll: true });
     } catch (_) {
       el.focus();
+    }
+    if (document.activeElement === el) {
+      reportReadingFocus(true);
+    } else {
+      clearReadingFocus(true);
     }
   }
 
@@ -1572,7 +1599,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
           node = node.nextSibling;
           continue;
         }
-        if (node.hidden) {
+        if (node.hidden || node.getAttribute("aria-hidden") === "true") {
           node = node.nextSibling;
           continue;
         }
@@ -2101,8 +2128,8 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
         focusTypeInput();
       } else if (msg.autoFocusFront) {
         focusReadingTarget(qaEl);
-      } else if (activeReadingFocusEl && !activeReadingFocusEl.isConnected) {
-        clearReadingFocus(true);
+      } else {
+        syncReadingFocusAfterRender();
       }
       var frontHeight = measureHeight();
       lastReportedHeight = frontHeight;
@@ -2123,8 +2150,8 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       var anchorInfo = scrollToAnswerAnchor(scrollInternally);
       if (msg.focusOnReveal) {
         focusReadingTarget(findRevealFocusTarget());
-      } else if (activeReadingFocusEl && !activeReadingFocusEl.isConnected) {
-        clearReadingFocus(true);
+      } else {
+        syncReadingFocusAfterRender();
       }
       port.postMessage({
         type: "backRendered",

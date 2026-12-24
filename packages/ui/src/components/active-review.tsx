@@ -407,7 +407,8 @@ export function ActiveReview({
     onRegisterContextualActions,
   });
 
-  const effectiveLiveAnnouncement = liveAnnouncement || internalLiveStatus || "";
+  const effectiveLiveAnnouncement =
+    status === "caught_up" ? liveAnnouncement || "" : liveAnnouncement || internalLiveStatus || "";
 
   const toastBanner = (
     <ActiveReviewToastBanner

@@ -542,9 +542,6 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         const rewrittenFrontHtml = rewriteWithMediaUrls(props.frontHtml, props.mediaUrls);
         const shouldAutoFocusFront =
           !props.autoFocusTypeInput && props.side === "front" && Boolean(props.autoFocusFront);
-        if (shouldAutoFocusFront) {
-          setReadingFocusActive(true);
-        }
         const initialMessage: CardSandboxHostMessage = {
           type: "renderFront",
           html: rewrittenFrontHtml,
@@ -606,9 +603,6 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
             const latestMediaUrls = latestPropsRef.current.mediaUrls;
             const rewrittenBackHtml = rewriteWithMediaUrls(backHtml, latestMediaUrls);
             const shouldFocusOnReveal = Boolean(latestPropsRef.current.focusAnswerOnReveal);
-            if (shouldFocusOnReveal) {
-              setReadingFocusActive(true);
-            }
             const msg: CardSandboxHostMessage = {
               type: "revealBack",
               html: rewrittenBackHtml,
@@ -647,9 +641,6 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         const rewrittenFrontHtml = rewriteWithMediaUrls(frontHtml, latestMediaUrls);
         const shouldAutoFocusFront =
           wasShowingBack && !autoFocusTypeInput && Boolean(latestPropsRef.current.autoFocusFront);
-        if (shouldAutoFocusFront) {
-          setReadingFocusActive(true);
-        }
         const msg: CardSandboxHostMessage = {
           type: "renderFront",
           html: rewrittenFrontHtml,

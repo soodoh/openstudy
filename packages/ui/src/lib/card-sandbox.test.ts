@@ -186,6 +186,9 @@ describe("card-sandbox protocol & security helpers", () => {
     expect(srcdoc).toContain("readingFocusChange");
     expect(srcdoc).toContain("findRevealFocusTarget");
     expect(srcdoc).toContain("focusReadingTarget");
+    expect(srcdoc).toContain("syncReadingFocusAfterRender");
+    expect(srcdoc).toContain("document.activeElement === el");
+    expect(srcdoc).toContain('getAttribute("aria-hidden") === "true"');
     expect(srcdoc).toContain("focusout");
 
     const scriptMatch = srcdoc.match(/<script>([\s\S]*?)<\/script>/);

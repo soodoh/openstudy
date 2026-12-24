@@ -64,6 +64,17 @@ const ACTION_TOAST_MESSAGES: Readonly<Record<ActiveReviewCardAction, string>> = 
   trash_note: "Moved Note to Trash.",
 };
 
+function getStudyPageTitle(session: StudySessionData | null, hasLoaderData: boolean): string {
+  const page = session
+    ? session.status === "caught_up" && session.scope === "collection"
+      ? "Study"
+      : `Study ${session.deckName}`
+    : hasLoaderData
+      ? "Deck not found"
+      : "Study";
+  return formatPageTitle(page);
+}
+
 export const Route = createFileRoute("/app/study")({
   validateSearch: (
     search: Record<string, unknown>,
@@ -130,17 +141,9 @@ export const Route = createFileRoute("/app/study")({
       throw error;
     }
   },
-  head: ({ loaderData }) => {
-    const initialSession = loaderData?.initialSession;
-    const page = initialSession
-      ? initialSession.status === "caught_up" && initialSession.scope === "collection"
-        ? "Study"
-        : `Study ${initialSession.deckName}`
-      : loaderData
-        ? "Deck not found"
-        : "Study";
-    return { meta: [{ title: formatPageTitle(page) }] };
-  },
+  head: ({ loaderData }) => ({
+    meta: [{ title: getStudyPageTitle(loaderData?.initialSession ?? null, Boolean(loaderData)) }],
+  }),
   component: ActiveStudyPage,
 });
 
@@ -200,6 +203,27 @@ function ActiveStudyPage() {
       setUndoStack([]);
     }
   }, [initialSession]);
+
+  // Keep document.title in sync if Custom Study switches the active Deck in-page.
+  useEffect(() => {
+    const nextTitle = getStudyPageTitle(session, true);
+    if (typeof document !== "undefined" && document.title !== nextTitle) {
+      document.title = nextTitle;
+    }
+  }, [session]);
+
+  const showInfoToast = useCallback(
+    (idPrefix: string, message: string, options?: { readonly canUndo?: boolean }) => {
+      setLiveAnnouncement(message);
+      setToast({
+        id: `${idPrefix}-${Date.now()}`,
+        message,
+        tone: "info",
+        ...(options?.canUndo !== undefined ? { canUndo: options.canUndo } : {}),
+      });
+    },
+    [],
+  );
 
   // Remember the last active studied Deck or Filtered Deck for smart mobile Study tab resume
   useEffect(() => {
@@ -373,14 +397,7 @@ function ActiveStudyPage() {
           setSession(nextBody.session);
           setReveal(null);
           lastSubmittedAnswerRef.current = undefined;
-          const staleMessage = "This card is no longer due.";
-          setLiveAnnouncement(staleMessage);
-          setToast({
-            id: `stale-${Date.now()}`,
-            message: staleMessage,
-            tone: "info",
-            canUndo: false,
-          });
+          showInfoToast("stale", "This card is no longer due.", { canUndo: false });
           return;
         }
 
@@ -433,7 +450,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, getSessionTargetBody, observedRevision, pushUndoEntry, reveal],
+    [session, getSessionTargetBody, observedRevision, pushUndoEntry, reveal, showInfoToast],
   );
 
   const handleCardAction = useCallback(
@@ -469,14 +486,7 @@ function ActiveStudyPage() {
         setSession(body.result.nextSession);
         setReveal(null);
         lastSubmittedAnswerRef.current = undefined;
-        const msg = ACTION_TOAST_MESSAGES[action];
-        setLiveAnnouncement(msg);
-        setToast({
-          id: `act-${Date.now()}`,
-          message: msg,
-          tone: "info",
-          canUndo: true,
-        });
+        showInfoToast("act", ACTION_TOAST_MESSAGES[action], { canUndo: true });
       } catch (error) {
         setToast({
           id: `err-${Date.now()}`,
@@ -487,7 +497,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, getSessionTargetBody, observedRevision, pushUndoEntry],
+    [session, getSessionTargetBody, observedRevision, pushUndoEntry, showInfoToast],
   );
 
   const handleSetDueDate = useCallback(
@@ -524,14 +534,7 @@ function ActiveStudyPage() {
         setSession(body.result.nextSession);
         setReveal(null);
         lastSubmittedAnswerRef.current = undefined;
-        const msg = "Updated Card due date.";
-        setLiveAnnouncement(msg);
-        setToast({
-          id: `due-${Date.now()}`,
-          message: msg,
-          tone: "info",
-          canUndo: true,
-        });
+        showInfoToast("due", "Updated Card due date.", { canUndo: true });
       } catch (error) {
         setToast({
           id: `err-${Date.now()}`,
@@ -542,7 +545,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, getSessionTargetBody, observedRevision, pushUndoEntry],
+    [session, getSessionTargetBody, observedRevision, pushUndoEntry, showInfoToast],
   );
 
   const handleResetCard = useCallback(
@@ -579,14 +582,7 @@ function ActiveStudyPage() {
         setSession(body.result.nextSession);
         setReveal(null);
         lastSubmittedAnswerRef.current = undefined;
-        const msg = "Reset Card to New.";
-        setLiveAnnouncement(msg);
-        setToast({
-          id: `reset-${Date.now()}`,
-          message: msg,
-          tone: "info",
-          canUndo: true,
-        });
+        showInfoToast("reset", "Reset Card to New.", { canUndo: true });
       } catch (error) {
         setToast({
           id: `err-${Date.now()}`,
@@ -597,7 +593,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, getSessionTargetBody, observedRevision, pushUndoEntry],
+    [session, getSessionTargetBody, observedRevision, pushUndoEntry, showInfoToast],
   );
 
   const handleUndo = useCallback(async () => {
@@ -636,14 +632,7 @@ function ActiveStudyPage() {
       setSession(body.undo.nextSession);
       setReveal(null);
       lastSubmittedAnswerRef.current = undefined;
-      const undoneMessage = formatUndoneMessage(topEntry.label);
-      setLiveAnnouncement(undoneMessage);
-      setToast({
-        id: `undo-${Date.now()}`,
-        message: undoneMessage,
-        tone: "info",
-        canUndo: false,
-      });
+      showInfoToast("undo", formatUndoneMessage(topEntry.label), { canUndo: false });
     } catch (error) {
       setToast({
         id: `err-${Date.now()}`,
@@ -653,7 +642,7 @@ function ActiveStudyPage() {
     } finally {
       setBusy(false);
     }
-  }, [session, getSessionTargetBody, observedRevision, undoStack]);
+  }, [session, getSessionTargetBody, observedRevision, undoStack, showInfoToast]);
 
   const fetchStudySession = useCallback(
     async (studyEarly: boolean, overrideDeckId?: string) => {
@@ -733,12 +722,7 @@ function ActiveStudyPage() {
         count > 0
           ? `Unburied ${count} ${count === 1 ? "Card" : "Cards"}. Click Study Now to continue.`
           : "No buried Cards to unbury.";
-      setLiveAnnouncement(message);
-      setToast({
-        id: `unbury-${Date.now()}`,
-        message,
-        tone: "info",
-      });
+      showInfoToast("unbury", message);
     } catch (error) {
       setToast({
         id: `err-${Date.now()}`,
@@ -748,7 +732,7 @@ function ActiveStudyPage() {
     } finally {
       setBusy(false);
     }
-  }, [observedRevision, session, setOverview]);
+  }, [observedRevision, session, setOverview, showInfoToast]);
 
   const handleSaveTodayLimitsFromCaughtUp = useCallback(
     async ({
@@ -793,18 +777,12 @@ function ActiveStudyPage() {
         if (body?.overview) {
           setOverview(body.overview);
         }
-        const message = `Updated today-only limits for ${studyDay}.`;
-        setLiveAnnouncement(message);
-        setToast({
-          id: `limits-${Date.now()}`,
-          message,
-          tone: "info",
-        });
+        showInfoToast("limits", `Updated today-only limits for ${studyDay}.`);
       } finally {
         setBusy(false);
       }
     },
-    [observedRevision, overview?.studyDay, session, setOverview],
+    [observedRevision, overview?.studyDay, session, setOverview, showInfoToast],
   );
 
   const handleClearTodayLimitsFromCaughtUp = useCallback(async () => {
@@ -833,17 +811,11 @@ function ActiveStudyPage() {
       if (body?.overview) {
         setOverview(body.overview);
       }
-      const message = "Reset today-only daily limits.";
-      setLiveAnnouncement(message);
-      setToast({
-        id: `limits-clear-${Date.now()}`,
-        message,
-        tone: "info",
-      });
+      showInfoToast("limits-clear", "Reset today-only daily limits.");
     } finally {
       setBusy(false);
     }
-  }, [observedRevision, session, setOverview]);
+  }, [observedRevision, session, setOverview, showInfoToast]);
 
   const handleSaveExamDeadlineFromCaughtUp = useCallback(
     async (examDeadline: ExamDeadline | null) => {
@@ -875,20 +847,17 @@ function ActiveStudyPage() {
         if (body?.overview) {
           setOverview(body.overview);
         }
-        const message = examDeadline
-          ? `Saved Exam Deadline (${examDeadline.targetDate}).`
-          : "Removed Exam Deadline.";
-        setLiveAnnouncement(message);
-        setToast({
-          id: `exam-${Date.now()}`,
-          message,
-          tone: "info",
-        });
+        showInfoToast(
+          "exam",
+          examDeadline
+            ? `Saved Exam Deadline (${examDeadline.targetDate}).`
+            : "Removed Exam Deadline.",
+        );
       } finally {
         setBusy(false);
       }
     },
-    [observedRevision, session, setOverview],
+    [observedRevision, session, setOverview, showInfoToast],
   );
 
   const handleOpenCardInfo = useCallback(() => {
@@ -1052,13 +1021,7 @@ function ActiveStudyPage() {
         : nextSession.status === "active"
           ? "Saved Note. Orphaned Card moved to Trash; advanced to next due Card."
           : "Saved Note. Orphaned Card moved to Trash.";
-      setLiveAnnouncement(message);
-      setToast({
-        id: `edit-${Date.now()}`,
-        message,
-        tone: "info",
-        canUndo: false,
-      });
+      showInfoToast("edit", message, { canUndo: false });
 
       return {
         status: "saved",
@@ -1066,7 +1029,15 @@ function ActiveStudyPage() {
         cardCount: patchResult.noteDetail?.cards.filter((c) => c.trashedAt === null).length ?? 0,
       };
     },
-    [session, editNoteDetail, reveal, setOverview, refreshOverview, getSessionTargetBody],
+    [
+      session,
+      editNoteDetail,
+      reveal,
+      setOverview,
+      refreshOverview,
+      getSessionTargetBody,
+      showInfoToast,
+    ],
   );
 
   const handleRebuildActiveFilteredDeck = useCallback(async () => {
@@ -1101,13 +1072,10 @@ function ActiveStudyPage() {
       if (res.overview) {
         setOverview(res.overview);
       }
-      const message = `Returned ${res.returnedCount} ${res.returnedCount === 1 ? "Card" : "Cards"} to Home Decks.`;
-      setLiveAnnouncement(message);
-      setToast({
-        id: `empty-${Date.now()}`,
-        message,
-        tone: "info",
-      });
+      showInfoToast(
+        "empty",
+        `Returned ${res.returnedCount} ${res.returnedCount === 1 ? "Card" : "Cards"} to Home Decks.`,
+      );
       await fetchStudySession(false);
     } catch (error) {
       setToast({
@@ -1118,7 +1086,7 @@ function ActiveStudyPage() {
     } finally {
       setBusy(false);
     }
-  }, [session?.filteredDeckId, observedRevision, setOverview, fetchStudySession]);
+  }, [session?.filteredDeckId, observedRevision, setOverview, fetchStudySession, showInfoToast]);
 
   const activeCardKey = session?.card ? `${session.card.cardId}:${session.card.seed}` : null;
   const activeMediaAssetIds = useMemo(() => {
