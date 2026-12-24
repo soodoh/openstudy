@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { BulkCardStateAction, ReviewStateBeforeSnapshot } from "@openstudy/domain";
 import {
   buryCard,
+  LEECH_TAG,
   planResetCard,
   planSetDueDate,
   suspendCard,
@@ -9,6 +10,7 @@ import {
   unsuspendCard,
 } from "@openstudy/scheduler";
 import { and, eq, inArray } from "drizzle-orm";
+import { noteEdit } from "../replica-history";
 import { mapCardRow } from "../row-mappers";
 import { attempts, cards, decks, filteredDecks, noteTags, reviews, tags } from "../schema";
 import {
@@ -391,7 +393,7 @@ export const studyCommandHandlers: CommandHandlerMap<
     return [...cardIds];
   },
 
-  "attempt.create"({ connection, collectionId, now }, payload) {
+  "attempt.create"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { id, cardId, seed, submittedAnswer, gradingResult, createdAt } = payload;
     const existing = connection.db
       .select({ id: attempts.id })
@@ -422,10 +424,12 @@ export const studyCommandHandlers: CommandHandlerMap<
         createdAt: createdAt ?? now,
       })
       .run();
+    // Attempts aren't in the replica.
+    recordReplicaChanges({});
     return [id];
   },
 
-  "review.undo"({ connection, collectionId, now }, payload) {
+  "review.undo"({ connection, collectionId, now, recordReplicaChanges }, payload) {
     const { reviewId, undoneAt } = payload;
     const reviewRow = connection.db
       .select()
@@ -468,89 +472,105 @@ export const studyCommandHandlers: CommandHandlerMap<
       .where(and(eq(reviews.collectionId, collectionId), eq(reviews.id, reviewId)))
       .run();
 
-    const touchedIds = [reviewId];
+    // A purged Card leaves only the Review to retract.
+    const cardRow =
+      reviewRow.cardId === null
+        ? undefined
+        : connection.db
+            .select({ id: cards.id, noteId: cards.noteId })
+            .from(cards)
+            .where(and(eq(cards.collectionId, collectionId), eq(cards.id, reviewRow.cardId)))
+            .get();
+    if (!cardRow) {
+      recordReplicaChanges({});
+      return [reviewId];
+    }
 
-    if (reviewRow.cardId !== null) {
-      const cardRow = connection.db
-        .select({ id: cards.id, noteId: cards.noteId })
-        .from(cards)
-        .where(and(eq(cards.collectionId, collectionId), eq(cards.id, reviewRow.cardId)))
+    let restoredScheduling = snapshot.scheduling;
+    if (restoredScheduling.filteredDeckId !== null) {
+      const fdExists = connection.db
+        .select({ id: filteredDecks.id })
+        .from(filteredDecks)
+        .where(
+          and(
+            eq(filteredDecks.collectionId, collectionId),
+            eq(filteredDecks.id, restoredScheduling.filteredDeckId),
+          ),
+        )
         .get();
-
-      if (cardRow) {
-        let restoredScheduling = snapshot.scheduling;
-        if (restoredScheduling.filteredDeckId !== null) {
-          const fdExists = connection.db
-            .select({ id: filteredDecks.id })
-            .from(filteredDecks)
-            .where(
-              and(
-                eq(filteredDecks.collectionId, collectionId),
-                eq(filteredDecks.id, restoredScheduling.filteredDeckId),
-              ),
-            )
-            .get();
-          if (!fdExists) {
-            restoredScheduling = {
-              ...restoredScheduling,
-              filteredDeckId: null,
-              filteredOrder: null,
-              filteredCramDueAt: null,
-            };
-          }
-        }
-
-        connection.db
-          .update(cards)
-          .set({
-            ...schedulingColumns(restoredScheduling),
-            updatedAt: now,
-          })
-          .where(and(eq(cards.collectionId, collectionId), eq(cards.id, cardRow.id)))
-          .run();
-        touchedIds.push(cardRow.id);
-
-        if (snapshot.buriedSiblingIds.length > 0) {
-          connection.db
-            .update(cards)
-            .set({
-              buriedUntilDay: null,
-              buryKind: null,
-              updatedAt: now,
-            })
-            .where(
-              and(
-                eq(cards.collectionId, collectionId),
-                eq(cards.noteId, cardRow.noteId),
-                eq(cards.buryKind, "sibling"),
-                inArray(cards.id, [...snapshot.buriedSiblingIds]),
-              ),
-            )
-            .run();
-        }
-
-        if (snapshot.addedLeechTag) {
-          const leechTag = connection.db
-            .select({ id: tags.id })
-            .from(tags)
-            .where(and(eq(tags.collectionId, collectionId), eq(tags.nameNormalized, "leech")))
-            .get();
-          if (leechTag) {
-            connection.db
-              .delete(noteTags)
-              .where(
-                and(
-                  eq(noteTags.collectionId, collectionId),
-                  eq(noteTags.noteId, cardRow.noteId),
-                  eq(noteTags.tagId, leechTag.id),
-                ),
-              )
-              .run();
-          }
-        }
+      if (!fdExists) {
+        restoredScheduling = {
+          ...restoredScheduling,
+          filteredDeckId: null,
+          filteredOrder: null,
+          filteredCramDueAt: null,
+        };
       }
     }
 
-    return touchedIds;
+    connection.db
+      .update(cards)
+      .set({
+        ...schedulingColumns(restoredScheduling),
+        updatedAt: now,
+      })
+      .where(and(eq(cards.collectionId, collectionId), eq(cards.id, cardRow.id)))
+      .run();
+
+    // A Sibling Card no longer buried as a sibling keeps its current state.
+    const unburied = snapshot.buriedSiblingIds.length
+      ? connection.db
+          .update(cards)
+          .set({
+            buriedUntilDay: null,
+            buryKind: null,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(cards.collectionId, collectionId),
+              eq(cards.noteId, cardRow.noteId),
+              eq(cards.buryKind, "sibling"),
+              inArray(cards.id, [...snapshot.buriedSiblingIds]),
+            ),
+          )
+          .returning({ id: cards.id })
+          .all()
+      : [];
+
+    let removedLeechTag = false;
+    if (snapshot.addedLeechTag) {
+      const leechTag = connection.db
+        .select({ id: tags.id })
+        .from(tags)
+        .where(and(eq(tags.collectionId, collectionId), eq(tags.nameNormalized, LEECH_TAG)))
+        .get();
+      if (leechTag) {
+        removedLeechTag =
+          connection.db
+            .delete(noteTags)
+            .where(
+              and(
+                eq(noteTags.collectionId, collectionId),
+                eq(noteTags.noteId, cardRow.noteId),
+                eq(noteTags.tagId, leechTag.id),
+              ),
+            )
+            .returning({ id: noteTags.tagId })
+            .all().length > 0;
+      }
+    }
+
+    // Reviews aren't a pull row kind; every pull recomputes study usage and today's stats.
+    recordReplicaChanges({
+      cardIds: [cardRow.id, ...unburied.map(({ id }) => id)],
+      ...(removedLeechTag
+        ? {
+            noteIds: [cardRow.noteId],
+            noteEdits: [noteEdit.tags(cardRow.noteId, [LEECH_TAG])],
+          }
+        : {}),
+    });
+    return [reviewId, cardRow.id];
   },
 };

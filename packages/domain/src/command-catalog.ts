@@ -56,9 +56,12 @@ const offlineMerge = { checkpoint: "offline-merge", replica: "tracked" } as cons
  * `SupportedPendingChange`. Every other command, `review.record` included, runs only from server
  * code through a Collection context; an online rating is `review.rate`.
  *
- * `untracked` and `partial` entries are not a recorded decision: replicas at an earlier
- * checkpoint reseed after them. Changing a `replica` value here is a behaviour change, and the
- * handler must change with it (`command-replica-tracking.test.ts` checks both agree).
+ * The `untracked` and `partial` entries are deliberate. The `filtered_deck.*` commands, the
+ * `note_type.*` commands, and the `trash.purge_items` and `trash.empty` runs that purge a Deck
+ * change rows a replica pull can't carry, and extending the pull protocol isn't worth it for these
+ * actions. Replicas at an earlier checkpoint reseed after them. Changing a `replica` value here is
+ * a behaviour change, and the handler must change with it (`command-replica-tracking.test.ts`
+ * checks both agree).
  */
 export const COMMAND_CATALOG = {
   "collection.update_preferences": online,
@@ -97,7 +100,7 @@ export const COMMAND_CATALOG = {
   "note.bulk_update_tags": online,
   "note.bulk_trash": online,
   "note.bulk_change_note_type": online,
-  "note.bulk_find_replace": onlineUntracked,
+  "note.bulk_find_replace": online,
   "note.edit_field": {
     checkpoint: "offline-exact",
     replica: "tracked",
@@ -134,10 +137,10 @@ export const COMMAND_CATALOG = {
   "card.unbury": online,
   "card.unsuspend": online,
 
-  "attempt.create": onlineUntracked,
+  "attempt.create": online,
   "review.record": online,
   "review.rate": online,
-  "review.undo": onlineUntracked,
+  "review.undo": online,
   // The Instance verifies the Review or its inverse in the write transaction. A retained Review
   // ID prevents duplication if the rating receipt is missing.
   "review.offline_rate": { ...offlineMerge, replay: "checkpoint-not-ahead" },

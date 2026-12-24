@@ -24,6 +24,7 @@ import {
 import { createCollectionNote } from "./collection-service";
 import { getUserCollectionSnapshot, reseedUserCollection } from "./collection-snapshot-service";
 import { applyUserOfflineChange, getUserCollectionChanges } from "./collection-sync-service";
+import { rateStudyCard } from "./study-service";
 import { collectionOf, createTempDirTracker } from "./test-helpers";
 
 const origin = "https://openstudy.test";
@@ -514,57 +515,472 @@ function noteChange(cursor: CollectionCursor, noteId: string, resolution: boolea
   } satisfies PendingNoteChange;
 }
 
+/**
+ * Saves one Pending Change of each replay requirement at `cursor`, runs `command` on the
+ * Instance, and checks which of them a reseed would replay.
+ */
+function expectReplayAcross(state: Setup, cursor: CollectionCursor, command: DomainCommand) {
+  const { db, noteId } = state;
+  const edit = noteChange(cursor, noteId, false);
+  const resolved = noteChange(cursor, noteId, true);
+  const legacyEdit = {
+    ...checkpoint(cursor, "legacy-edit"),
+    version: 1,
+    dependsOn: [],
+    command: {
+      type: "note.edit_field",
+      payload: { id: noteId, fieldName: "Back", value: "Offline" },
+    },
+  } as const;
+  const rename = {
+    ...checkpoint(cursor, "rename"),
+    version: 7,
+    command: {
+      type: "deck.offline_change",
+      payload: {
+        id: state.defaultDeckId,
+        change: { kind: "rename", before: "Default", name: "Renamed" },
+        dependsOn: [],
+      },
+    },
+  } satisfies PendingDeckChange;
+  const upload = {
+    ...checkpoint(cursor, "upload"),
+    version: OFFLINE_MEDIA_UPLOAD_VERSION,
+    command: {
+      type: "media_asset.create",
+      payload: {
+        id: "offline-asset",
+        originalFilename: "a.png",
+        mimeType: "image/png",
+        byteSize: 1,
+        sha256: "0".repeat(64),
+        isStaticTemplateAsset: false,
+      },
+    },
+  } satisfies PendingMediaUpload;
+
+  run(state, command);
+
+  const recovery = data(
+    reseedUserCollection(collectionOf(db, "learner"), origin, {
+      ...cursor,
+      pending: [edit, resolved, legacyEdit, rename, upload],
+    }),
+  );
+  expect(recovery.replayable).toEqual([edit.operationId, rename.operationId, upload.operationId]);
+}
+
 for (const { type, command } of schedulingCommands) {
   test(`after ${type}, reseed replays a complete-history change but not a current-revision one`, async () => {
     const state = await setup();
-    const { db, cursor, noteId, cardId } = state;
-    const edit = noteChange(cursor, noteId, false);
-    const resolved = noteChange(cursor, noteId, true);
-    const legacyEdit = {
-      ...checkpoint(cursor, "legacy-edit"),
-      version: 1,
-      dependsOn: [],
-      command: {
-        type: "note.edit_field",
-        payload: { id: noteId, fieldName: "Back", value: "Offline" },
-      },
-    } as const;
-    const rename = {
-      ...checkpoint(cursor, "rename"),
-      version: 7,
-      command: {
-        type: "deck.offline_change",
-        payload: {
-          id: state.defaultDeckId,
-          change: { kind: "rename", before: "Default", name: "Renamed" },
-          dependsOn: [],
-        },
-      },
-    } satisfies PendingDeckChange;
-    const upload = {
-      ...checkpoint(cursor, "upload"),
-      version: OFFLINE_MEDIA_UPLOAD_VERSION,
-      command: {
-        type: "media_asset.create",
-        payload: {
-          id: "offline-asset",
-          originalFilename: "a.png",
-          mimeType: "image/png",
-          byteSize: 1,
-          sha256: "0".repeat(64),
-          isStaticTemplateAsset: false,
-        },
-      },
-    } satisfies PendingMediaUpload;
-
-    run(state, command(cardId, instanceCard(state, cardId).card.scheduling));
-
-    const recovery = data(
-      reseedUserCollection(collectionOf(db, "learner"), origin, {
-        ...cursor,
-        pending: [edit, resolved, legacyEdit, rename, upload],
-      }),
-    );
-    expect(recovery.replayable).toEqual([edit.operationId, rename.operationId, upload.operationId]);
+    const { cursor, cardId } = state;
+    expectReplayAcross(state, cursor, command(cardId, instanceCard(state, cardId).card.scheduling));
   });
 }
+
+const pullVersions = [COLLECTION_PULL_VERSION, LEGACY_COLLECTION_PULL_VERSION];
+const noRows = { upserts: [], deletedIds: [] };
+const noRowChanges = {
+  notes: noRows,
+  cards: noRows,
+  tags: noRows,
+  decks: noRows,
+  deckPresets: noRows,
+  mediaAssets: noRows,
+};
+
+function typedAttempt(cardId: string): DomainCommand {
+  return {
+    type: "attempt.create",
+    payload: {
+      id: crypto.randomUUID(),
+      cardId,
+      seed: "seed",
+      submittedAnswer: "Answer",
+      gradingResult: { passed: true, expected: "Answer", submitted: "Answer" },
+    },
+  };
+}
+
+/** Rates a Card the way the study screen does (`review.rate`); returns the Review ID. */
+async function rate(state: Setup, cardId: string, rating: 1 | 3 = 3) {
+  const { deckId } = instanceCard(state, cardId).card;
+  return data(
+    await rateStudyCard(collectionOf(state.db, "learner"), {
+      deckId,
+      cardId,
+      rating,
+      durationMs: 1_000,
+    }),
+  ).reviewId;
+}
+
+function reviewUndo(reviewId: string): DomainCommand {
+  return { type: "review.undo", payload: { reviewId } };
+}
+
+/** The cursor a replica at `from` holds after pulling up to date. */
+function caughtUp(state: Setup, from: CollectionCursor = state.cursor) {
+  return pull(state, from).cursor;
+}
+
+test("an Attempt pulls only the new revision", async () => {
+  const state = await setup();
+  run(state, typedAttempt(state.cardId));
+  for (const version of pullVersions) {
+    const changes = pull(state, state.cursor, version);
+    expect(changes.cursor.revision).toBe(state.cursor.revision + 1);
+    expect(changes).toMatchObject(noRowChanges);
+  }
+});
+
+test("a Review Undo pulls the Card's restored Scheduling State and today's study totals", async () => {
+  const state = await setup();
+  const { cardId } = state;
+  const unrated = instanceCard(state, cardId).card.scheduling;
+  const reviewId = await rate(state, cardId);
+  const rated = caughtUp(state);
+  run(state, reviewUndo(reviewId));
+
+  for (const version of pullVersions) {
+    const changes = pull(state, rated, version);
+    const { card, snapshot } = instanceCard(state, cardId);
+    expect(card.scheduling).toEqual(unrated);
+    expect(changes).toMatchObject({ ...noRowChanges, cards: { upserts: [card] } });
+    expect(changes.todayStats).toEqual(snapshot.todayStats);
+    expect(snapshot.studyUsage).toBeDefined();
+    expect(changes.studyUsage as unknown).toEqual(snapshot.studyUsage);
+  }
+});
+
+async function createNote(
+  state: Setup,
+  builtInKind: "basic" | "cloze",
+  fields: Record<string, string>,
+) {
+  const { db, defaultDeckId } = state;
+  const { noteTypes } = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
+  const noteType = noteTypes.find((candidate) => candidate.builtInKind === builtInKind);
+  if (!noteType) throw new Error(`No ${builtInKind} Note Type`);
+  return data(
+    await createCollectionNote(collectionOf(db, "learner"), {
+      deckId: defaultDeckId,
+      noteTypeId: noteType.id,
+      fields,
+      tags: [],
+    }),
+  ).noteId;
+}
+
+/** A Cloze Note with three Sibling Cards, in Card order. */
+async function clozeSiblings(state: Setup) {
+  const { db } = state;
+  const noteId = await createNote(state, "cloze", {
+    Text: "{{c1::one}} {{c2::two}} {{c3::three}}",
+    "Back Extra": "",
+  });
+  const { cards } = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
+  const [first, second, third] = cards.filter((card) => card.noteId === noteId).map(({ id }) => id);
+  if (!first || !second || !third) throw new Error("Expected three Sibling Cards");
+  return { first, second, third };
+}
+
+test("undoing a rating that buried Sibling Cards pulls only the Cards whose burial it cleared", async () => {
+  const state = await setup();
+  const { first, second, third } = await clozeSiblings(state);
+  const reviewId = await rate(state, first);
+  for (const id of [second, third]) {
+    expect(instanceCard(state, id).card.scheduling.buryKind).toBe("sibling");
+  }
+  // Suspending clears the burial, so the Undo has nothing to clear on this Card.
+  run(state, { type: "card.suspend", payload: { cardId: third, scope: "card" } });
+  const buried = caughtUp(state);
+  run(state, reviewUndo(reviewId));
+
+  expect(instanceCard(state, second).card.scheduling.buryKind).toBeNull();
+  expect(instanceCard(state, third).card.scheduling.suspended).toBe(true);
+  for (const version of pullVersions) {
+    const changes = pull(state, buried, version);
+    expect(ids(changes.cards)).toEqual([first, second].sort());
+    expect(changes.cards.upserts).toEqual(
+      expect.arrayContaining([instanceCard(state, first).card, instanceCard(state, second).card]),
+    );
+    expect(changes.notes).toEqual(noRows);
+  }
+});
+
+function instanceNote(state: Setup) {
+  const { notes } = data(getUserCollectionSnapshot(collectionOf(state.db, "learner"), origin));
+  const note = notes.find(({ id }) => id === state.noteId);
+  if (!note) throw new Error("No Note");
+  return note;
+}
+
+/** Fails the Card once at a leech threshold of one, which tags its Note. */
+async function rateLeech(state: Setup) {
+  const { cardId, defaultPresetId } = state;
+  run(state, {
+    type: "deck_preset.update",
+    payload: { id: defaultPresetId, config: { ...DEFAULT_DECK_PRESET_CONFIG, leechThreshold: 1 } },
+  });
+  // Only a lapse counts toward the threshold, so the Card has to be in review.
+  run(state, {
+    type: "card.set_due_date",
+    payload: { cardIds: [cardId], minOffsetDays: 0, maxOffsetDays: 0, updateInterval: false },
+  });
+  const reviewId = await rate(state, cardId, 1);
+  expect(instanceNote(state).tags).toEqual(["leech"]);
+  return reviewId;
+}
+
+test("undoing a rating that added the leech Tag pulls the Note without it", async () => {
+  const state = await setup();
+  const reviewId = await rateLeech(state);
+  const tagged = caughtUp(state);
+  run(state, reviewUndo(reviewId));
+
+  for (const version of pullVersions) {
+    const changes = pull(state, tagged, version);
+    const note = instanceNote(state);
+    expect(note.tags).toEqual([]);
+    expect(changes.notes).toEqual({ upserts: [note], deletedIds: [] });
+    expect(ids(changes.cards)).toEqual([state.cardId]);
+    expect(changes.tags).toEqual(noRows);
+  }
+});
+
+test("undoing a rating whose leech Tag the User already removed pulls no Note", async () => {
+  const state = await setup();
+  const reviewId = await rateLeech(state);
+  run(state, {
+    type: "note.bulk_update_tags",
+    payload: { noteIds: [state.noteId], removeTags: ["leech"] },
+  });
+  const untagged = caughtUp(state);
+  run(state, reviewUndo(reviewId));
+
+  for (const version of pullVersions) {
+    const changes = pull(state, untagged, version);
+    expect(changes.notes).toEqual(noRows);
+    expect(ids(changes.cards)).toEqual([state.cardId]);
+  }
+});
+
+test("undoing the Review of a purged Card retracts it and pulls without a reseed", async () => {
+  const state = await setup();
+  const { cardId } = state;
+  const reviewId = await rate(state, cardId);
+  run(state, { type: "card.trash", payload: { id: cardId } });
+  run(state, { type: "trash.purge_items", payload: { cardIds: [cardId] } });
+  const purged = caughtUp(state);
+  run(state, reviewUndo(reviewId));
+
+  for (const version of pullVersions) {
+    const changes = pull(state, purged, version);
+    expect(changes.cursor.revision).toBe(purged.revision + 1);
+    expect(changes).toMatchObject(noRowChanges);
+  }
+});
+
+test("after an Attempt, reseed replays a complete-history change but not a current-revision one", async () => {
+  const state = await setup();
+  expectReplayAcross(state, state.cursor, typedAttempt(state.cardId));
+});
+
+test("after a Review Undo, reseed replays a complete-history change but not a current-revision one", async () => {
+  const state = await setup();
+  const reviewId = await rate(state, state.cardId);
+  expectReplayAcross(state, caughtUp(state), reviewUndo(reviewId));
+});
+
+function findReplace(noteIds: readonly string[], find: string, replace: string): DomainCommand {
+  return {
+    type: "note.bulk_find_replace",
+    payload: {
+      noteIds,
+      find,
+      replace,
+      fieldName: null,
+      useRegex: false,
+      caseSensitive: true,
+      confirmOrphanCards: true,
+    },
+  };
+}
+
+test("Find & Replace pulls only the Notes it updated", async () => {
+  const state = await setup();
+  const matching = await createNote(state, "basic", { Front: "Other", Back: "Another Answer" });
+  const untouched = await createNote(state, "basic", { Front: "Third", Back: "Nothing" });
+  const from = caughtUp(state);
+  run(state, findReplace([state.noteId, matching, untouched], "Answer", "Reply"));
+
+  for (const version of pullVersions) {
+    const changes = pull(state, from, version);
+    expect(ids(changes.notes)).toEqual([state.noteId, matching].sort());
+    expect(changes.notes.upserts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: state.noteId,
+          fields: { Front: "Question", Back: "Reply" },
+        }),
+        expect.objectContaining({
+          id: matching,
+          fields: { Front: "Other", Back: "Another Reply" },
+        }),
+      ]),
+    );
+    expect(changes).toMatchObject({ ...noRowChanges, notes: { deletedIds: [] } });
+  }
+});
+
+test("Find & Replace pulls the Cards it orphaned, created, and reactivated", async () => {
+  const state = await setup();
+  const noteId = await createNote(state, "cloze", {
+    Text: "{{c1::one}} {{c2::two}}",
+    "Back Extra": "",
+  });
+  const cardsOfNote = () =>
+    data(getUserCollectionSnapshot(collectionOf(state.db, "learner"), origin)).cards.filter(
+      (card) => card.noteId === noteId,
+    );
+  // Snapshot order is not cloze order.
+  const [first, second] = cardsOfNote().sort((a, b) =>
+    a.generationKey.localeCompare(b.generationKey),
+  );
+  if (!first || !second) throw new Error("Expected two Sibling Cards");
+  const from = caughtUp(state);
+  run(state, findReplace([noteId], "c1::", "c3::"));
+  const created = cardsOfNote().find(({ id }) => id !== first.id && id !== second.id);
+  if (!created) throw new Error("No new Card");
+
+  for (const version of pullVersions) {
+    const changes = pull(state, from, version);
+    expect(ids(changes.cards)).toEqual([first.id, created.id].sort());
+    expect(changes.cards.upserts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: first.id, trashReason: "orphan" }),
+        expect.objectContaining({ id: created.id, trashedAt: null }),
+      ]),
+    );
+  }
+
+  const orphaned = caughtUp(state, from);
+  run(state, findReplace([noteId], "c3::", "c1::"));
+  const reactivated = pull(state, orphaned);
+  expect(reactivated.cards.upserts).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: first.id, trashedAt: null, trashReason: null }),
+      expect.objectContaining({ id: created.id, trashReason: "orphan" }),
+    ]),
+  );
+  expect(reactivated.cards.upserts).toHaveLength(2);
+});
+
+test("Find & Replace with no matches pulls only the new revision", async () => {
+  const state = await setup();
+  run(state, findReplace([state.noteId], "absent", "present"));
+  for (const version of pullVersions) {
+    const changes = pull(state, state.cursor, version);
+    expect(changes.cursor.revision).toBe(state.cursor.revision + 1);
+    expect(changes).toMatchObject(noRowChanges);
+  }
+});
+
+test("after Find & Replace, reseed replays a complete-history change but not a current-revision one", async () => {
+  const state = await setup();
+  expectReplayAcross(state, state.cursor, findReplace([state.noteId], "Answer", "Reply"));
+});
+
+/** An offline change to the setup Note, saved at the setup checkpoint. */
+function offlineNoteEdit(
+  state: Setup,
+  change: PendingNoteChange["command"]["payload"]["change"],
+): PendingNoteChange {
+  return {
+    ...checkpoint(state.cursor, "offline-note"),
+    version: 2,
+    command: {
+      type: "note.offline_change",
+      payload: { id: state.noteId, change, dependsOn: [], resolution: false },
+    },
+  };
+}
+
+function upload(state: Setup, edit: PendingNoteChange) {
+  return applyUserOfflineChange(collectionOf(state.db, "learner"), edit);
+}
+
+test("an offline edit to a field Find & Replace left alone applies beside it", async () => {
+  const state = await setup();
+  run(state, findReplace([state.noteId], "Answer", "Reply"));
+  const edit = offlineNoteEdit(state, {
+    kind: "field",
+    fieldName: "Front",
+    before: "Question",
+    value: "Offline",
+  });
+  expect(upload(state, edit)).toMatchObject({ ok: true });
+  expect(instanceNote(state).fields).toEqual({ Front: "Offline", Back: "Reply" });
+});
+
+test("an offline edit to a field Find & Replace rewrote conflicts", async () => {
+  const state = await setup();
+  run(state, findReplace([state.noteId], "Answer", "Reply"));
+  const edit = offlineNoteEdit(state, {
+    kind: "field",
+    fieldName: "Back",
+    before: "Answer",
+    value: "Offline",
+  });
+  expect(upload(state, edit)).toMatchObject({ ok: false, code: "OFFLINE_NOTE_CONFLICT" });
+  expect(instanceNote(state).fields.Back).toBe("Reply");
+});
+
+test("an offline edit conflicts even after Find & Replace put the field's old value back", async () => {
+  const state = await setup();
+  run(state, findReplace([state.noteId], "Answer", "Reply"));
+  run(state, findReplace([state.noteId], "Reply", "Answer"));
+  const edit = offlineNoteEdit(state, {
+    kind: "field",
+    fieldName: "Back",
+    before: "Answer",
+    value: "Offline",
+  });
+  expect(upload(state, edit)).toMatchObject({ ok: false, code: "OFFLINE_NOTE_CONFLICT" });
+});
+
+test("a match that sanitizes back to the stored value does not conflict with an offline edit", async () => {
+  const state = await setup();
+  run(state, findReplace([state.noteId], "Answer", "Answer<script></script>"));
+  expect(instanceNote(state).fields.Back).toBe("Answer");
+  const edit = offlineNoteEdit(state, {
+    kind: "field",
+    fieldName: "Back",
+    before: "Answer",
+    value: "Offline",
+  });
+  expect(upload(state, edit)).toMatchObject({ ok: true });
+});
+
+test("an offline Tag change applies after Find & Replace", async () => {
+  const state = await setup();
+  run(state, findReplace([state.noteId], "Answer", "Reply"));
+  const edit = offlineNoteEdit(state, { kind: "tags", add: ["offline"], remove: [] });
+  expect(upload(state, edit)).toMatchObject({ ok: true });
+  expect(instanceNote(state)).toMatchObject({
+    tags: ["offline"],
+    fields: { Front: "Question", Back: "Reply" },
+  });
+});
+
+test("an offline move to Trash conflicts with Find & Replace", async () => {
+  const state = await setup();
+  run(state, findReplace([state.noteId], "Answer", "Reply"));
+  expect(upload(state, offlineNoteEdit(state, { kind: "trash" }))).toMatchObject({
+    ok: false,
+    code: "OFFLINE_NOTE_CONFLICT",
+  });
+  expect(instanceNote(state).trashedAt).toBeNull();
+});

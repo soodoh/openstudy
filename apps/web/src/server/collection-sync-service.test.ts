@@ -243,6 +243,105 @@ test("orders a queued Undo after its exact Review and retries both without dupli
   });
 });
 
+/** Offline rating of the seeded Card, accepted by the Instance; its Undo is still on the device. */
+async function acceptedRating() {
+  const state = await setup();
+  const { db, noteId } = state;
+  // An online rating of another Note's Card, so there is an unrelated Review to undo.
+  const { noteTypes } = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
+  const basic = noteTypes.find(({ builtInKind }) => builtInKind === "basic");
+  if (!basic) throw new Error("No Basic Note Type");
+  const other = data(
+    await createCollectionNote(collectionOf(db, "learner"), {
+      deckId: state.defaultDeckId,
+      noteTypeId: basic.id,
+      fields: { Front: "Other", Back: "Answer" },
+      tags: [],
+    }),
+  );
+  const cardOf = (noteId: string) => {
+    const { cards } = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
+    const card = cards.find((row) => row.noteId === noteId);
+    if (!card) throw new Error("No Card");
+    return card;
+  };
+  const unrelated = data(
+    await rateStudyCard(collectionOf(db, "learner"), {
+      deckId: state.defaultDeckId,
+      cardId: cardOf(other.noteId).id,
+      rating: 3,
+      durationMs: 900,
+    }),
+  );
+  const before = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
+  const card = cardOf(noteId);
+  const rating = offlineRating(before, card.id);
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), rating, afterRollover)).toMatchObject({
+    ok: true,
+  });
+  return {
+    ...state,
+    collectionId: before.collection.id,
+    cardId: card.id,
+    rating,
+    unrelatedReviewId: unrelated.reviewId,
+  };
+}
+
+type AcceptedRating = Awaited<ReturnType<typeof acceptedRating>>;
+
+const onlineBetween: readonly {
+  readonly name: string;
+  readonly command: (state: AcceptedRating) => DomainCommand;
+}[] = [
+  {
+    name: "an online Attempt",
+    command: ({ cardId }) => ({
+      type: "attempt.create",
+      payload: {
+        id: "attempt-between",
+        cardId,
+        seed: "seed",
+        submittedAnswer: "Answer",
+        gradingResult: { passed: true, expected: "Answer", submitted: "Answer" },
+      },
+    }),
+  },
+  {
+    name: "an online Undo of an unrelated Card's Review",
+    command: ({ unrelatedReviewId }) => ({
+      type: "review.undo",
+      payload: { reviewId: unrelatedReviewId },
+    }),
+  },
+];
+
+for (const { name, command } of onlineBetween) {
+  test(`an offline Undo still applies after ${name}`, async () => {
+    const state = await acceptedRating();
+    const { db, collectionId, rating } = state;
+    writeCommand(db, collectionId, command(state));
+    expect(
+      applyUserOfflineChange(collectionOf(db, "learner"), offlineUndo(rating), afterRollover),
+    ).toMatchObject({ ok: true });
+  });
+}
+
+test("an offline Undo conflicts when the same Review was already undone online", async () => {
+  const { db, collectionId, cardId, rating } = await acceptedRating();
+  const reviewId = rating.command.payload.id;
+  writeCommand(db, collectionId, {
+    type: "review.undo",
+    payload: { reviewId, undoneAt: answerTime },
+  });
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), offlineUndo(rating), afterRollover),
+  ).toMatchObject({ ok: false, code: "OFFLINE_REVIEW_CONFLICT" });
+  expect(loadCardReviewHistory(db, collectionId, cardId)).toMatchObject([
+    { id: reviewId, undoneAt: answerTime },
+  ]);
+});
+
 test("snapshots, pulls, and recovery carry today's Review baseline at their checkpoint, counting a replayed rating once", async () => {
   const { db, noteId } = await setup();
   const before = data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));

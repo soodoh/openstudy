@@ -104,7 +104,8 @@ describe("public entry points to the runbook", () => {
     ]) {
       expect(readme).toContain(`](${path})`);
     }
-    expect(readRepoFile(RUNBOOK_TEST_FILES.license)).toStartWith(
+    // The canonical text indents its title.
+    expect(readRepoFile(RUNBOOK_TEST_FILES.license).trimStart()).toStartWith(
       "GNU AFFERO GENERAL PUBLIC LICENSE",
     );
   });

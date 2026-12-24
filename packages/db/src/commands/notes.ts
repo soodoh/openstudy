@@ -725,6 +725,15 @@ export const noteCommandHandlers: CommandHandlerMap<
       },
     });
 
+    ctx.recordReplicaChanges({
+      noteIds: updatedNoteIds,
+      cardIds: touchedCardIds,
+      tagIds: [],
+      noteEdits: plan.noteUpdates.flatMap(({ noteId, previousFieldsJson, fieldsJson }) => {
+        const fields = changedFieldNames(previousFieldsJson, fieldsJson);
+        return fields.length ? [noteEdit.values(noteId, { fields })] : [];
+      }),
+    });
     return [...updatedNoteIds, ...touchedCardIds];
   },
 };

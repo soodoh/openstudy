@@ -585,7 +585,9 @@ describe("visual regression container bootstrap timeout and retry", () => {
         "  fi",
         '  if [ "$attempt" -eq 2 ]; then',
         '    trap "" TERM',
-        "    sleep 5",
+        // uutils `timeout` (Ubuntu 26.04) sends KILL to the stub alone, so `sleep` outlives it
+        // and would hold the captured output open.
+        "    sleep 5 >/dev/null 2>&1",
         '    printf "bun-install-not-killed:%s\\n" "$attempt" >> "$TEST_LOG_FILE"',
         "    exit 1",
         "  fi",

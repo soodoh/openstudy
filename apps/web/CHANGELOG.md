@@ -1,5 +1,17 @@
 # openstudy
 
+## 0.3.13
+
+### Patch Changes
+
+- 94129b8: Running Find & Replace in the Browser no longer forces your other signed-in browsers to download the whole Collection again, unless the change is very large. They now pull just the changed Notes and Cards. Offline edits to those Notes merge or ask you to resolve a conflict field by field, as they already do after you edit a Note.
+
+## 0.3.12
+
+### Patch Changes
+
+- b36dcf7: Checking a typed answer or undoing a Review online no longer forces your other signed-in browsers to download the whole Collection again. They now pull just what changed. Offline changes made before either action are also less likely to need a refresh, and an offline Undo is no longer refused just because you checked a typed answer or undid a different Card's Review online in the meantime.
+
 ## 0.3.11
 
 ### Patch Changes
