@@ -1,5 +1,11 @@
 # openstudy
 
+## 0.3.14
+
+### Patch Changes
+
+- c765653: Study offline for longer: a device now holds up to 400 Pending Changes instead of 50. At the limit, OpenStudy names it and says to reconnect to clear the queue.
+
 ## 0.3.13
 
 ### Patch Changes
