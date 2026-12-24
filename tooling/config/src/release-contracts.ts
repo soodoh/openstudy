@@ -15,6 +15,7 @@ interface WorkflowStep {
   readonly run?: string;
   readonly with?: Record<string, unknown>;
   readonly env?: Record<string, unknown>;
+  readonly "continue-on-error"?: unknown;
 }
 
 interface WorkflowJob {
@@ -60,6 +61,11 @@ const REQUIRED_OCI_LABELS = [
   "org.opencontainers.image.revision=",
   "org.opencontainers.image.created=",
 ];
+
+const EXTRACT_RELEASE_NOTES =
+  'bun tooling/config/scripts/extract-release-notes.ts > "$RUNNER_TEMP/release-notes.md"';
+const CREATE_GITHUB_RELEASE =
+  /gh release create "v\$\{?VERSION\}?".* --notes-file "\$RUNNER_TEMP\/release-notes\.md" --generate-notes/;
 
 function matchesGlobPattern(pattern: string, value: string): boolean {
   if (pattern === value) {
@@ -242,9 +248,25 @@ export async function validateReleaseWorkflow(repoRoot: string): Promise<string[
     if (!runs.includes("git push")) {
       violations.push("release job must push the release commit");
     }
-    if (!/gh release create "v\$\{?VERSION\}?"/.test(runs) || !runs.includes("--generate-notes")) {
+    // Matching the whole line, and refusing continue-on-error, keeps a missing changelog entry
+    // from being swallowed.
+    const lines = runs.split("\n");
+    const extraction = lines.indexOf(EXTRACT_RELEASE_NOTES);
+    const versioning = lines.findIndex((line) => line.includes("bun run version-packages"));
+    const push = lines.findIndex((line) => line.includes("git push"));
+    const extractStep = steps.find((step) => step.run?.includes(EXTRACT_RELEASE_NOTES));
+    if (extraction === -1 || extractStep?.["continue-on-error"]) {
       violations.push(
-        "release job must create the GitHub Release v<version> with gh release create --generate-notes",
+        `release job must fail unless this line succeeds: ${EXTRACT_RELEASE_NOTES} (extract-release-notes.ts)`,
+      );
+    } else if (extraction < versioning || extraction > push) {
+      violations.push(
+        "release job must run extract-release-notes.ts after versioning and before pushing the release",
+      );
+    }
+    if (!CREATE_GITHUB_RELEASE.test(runs)) {
+      violations.push(
+        'release job must create the GitHub Release v<version> with gh release create --notes-file "$RUNNER_TEMP/release-notes.md" --generate-notes',
       );
     }
 
