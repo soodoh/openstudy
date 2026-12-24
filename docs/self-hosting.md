@@ -493,7 +493,7 @@ Verify with only yourself able to reach the Instance. For example, allow only yo
 - [ ] The public `https://` origin loads, and `http://` redirects to it.
 - [ ] Sign-in works in the configured mode (local password or OIDC), and an Instance Admin can open the Admin page.
 - [ ] The expected Users exist, and a representative Collection shows its Decks, Notes, and Review history.
-- [ ] Private media renders for the owning User, and the same media URL is refused in a private window without a session.
+- [ ] Private media renders for the owning User. With `curl`, its media URL answers `403` without the `?...` query, and the full signed URL answers `403` after you sign out of the browser session it came from. Until then, anyone with the full signed URL can open it for up to 15 minutes, even without a session.
 - [ ] With a controlled test User and Deck, the PWA saves a change while offline and syncs it exactly once on reconnect: the change appears once, and Sync Hub shows nothing pending.
 - [ ] If SMTP is configured, a password-reset email arrives (checked separately from sign-in).
 
