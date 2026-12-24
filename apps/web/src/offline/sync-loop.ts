@@ -4,6 +4,7 @@ import {
   type CollectionReseed,
   type DomainCommandReceipt,
   OFFLINE_NOTE_EDIT_HEADER,
+  type SupportedPendingChange,
 } from "@openstudy/domain";
 import type { OfflineGrantOwner } from "./identity";
 import {
@@ -12,7 +13,7 @@ import {
   uploadPayload,
   uploadPendingChange,
 } from "./pending-upload";
-import type { OfflineReplicaView } from "./replica-access";
+import { type OfflineReplicaView, sameCursor } from "./replica-access";
 import type { ReplicaLifecycle } from "./replica-lifecycle";
 import type { OfflineSessionStatus } from "./session";
 import { dependencyReceipts } from "./sync-ledger";
@@ -38,6 +39,51 @@ export interface SyncLoop {
    * the one in flight, because a save may come after that pass read the queue.
    */
   sync(userId?: string, options?: { readonly afterCurrent?: boolean }): Promise<boolean>;
+}
+
+/** The most Pending Changes a reseed request may submit to an Instance up to 0.3.13. */
+const LEGACY_RESEED_LIMIT = 50;
+
+interface ReseedAnswer {
+  readonly recovery: CollectionReseed;
+  readonly writesAllowed: boolean;
+}
+
+async function readReseed(response: Response): Promise<ReseedAnswer | null> {
+  if (!response.ok) return null;
+  return {
+    recovery: (await response.json()) as CollectionReseed,
+    writesAllowed: response.headers.get(OFFLINE_NOTE_EDIT_HEADER) === "1",
+  };
+}
+
+/**
+ * Submits every ready Pending Change in one request. An older Instance answers `400` to more than
+ * `LEGACY_RESEED_LIMIT`, and a proxy may answer `413` to a large body; then it submits them in
+ * batches of that size and joins the answers. Null leaves the reseed for a later pass.
+ */
+async function requestReseed(
+  post: (pending: readonly SupportedPendingChange[]) => Promise<Response>,
+  pending: readonly SupportedPendingChange[],
+): Promise<ReseedAnswer | null> {
+  const response = await post(pending);
+  if (pending.length <= LEGACY_RESEED_LIMIT || (response.status !== 400 && response.status !== 413))
+    return readReseed(response);
+  let latest: ReseedAnswer | null = null;
+  const verified: DomainCommandReceipt[] = [];
+  const replayable: string[] = [];
+  for (let start = 0; start < pending.length; start += LEGACY_RESEED_LIMIT) {
+    const batch = pending.slice(start, start + LEGACY_RESEED_LIMIT);
+    const answer = await readReseed(await post(batch));
+    if (!answer) return null;
+    // The receipts are published with one snapshot, so every answer must describe the same one.
+    const { cursor } = answer.recovery.snapshot;
+    if (latest && !sameCursor(latest.recovery.snapshot.cursor, cursor)) return null;
+    latest = answer;
+    verified.push(...answer.recovery.verified);
+    replayable.push(...answer.recovery.replayable);
+  }
+  return latest && { ...latest, recovery: { ...latest.recovery, verified, replayable } };
 }
 
 /**
@@ -74,17 +120,20 @@ export function createSyncLoop(options: SyncLoopOptions): SyncLoop {
       const pending = current.sync.pending.flatMap(
         (entry) => uploadPayload(current.sync, entry) ?? [],
       );
-      const response = await pullTransport.postSnapshot(current.snapshot.collection.userId, {
-        collectionId,
-        syncEpoch,
+      const answer = await requestReseed(
+        (submitted) =>
+          pullTransport.postSnapshot(current.snapshot.collection.userId, {
+            collectionId,
+            syncEpoch,
+            pending: submitted,
+          }),
         pending,
-      });
-      if (!response.ok) return false;
-      const recovery = (await response.json()) as CollectionReseed;
+      );
+      if (!answer) return false;
       return replica.commitReseed(
         current,
-        recovery,
-        response.headers.get(OFFLINE_NOTE_EDIT_HEADER) === "1",
+        answer.recovery,
+        answer.writesAllowed,
         new Set(pending.map(({ operationId }) => operationId)),
       );
     });

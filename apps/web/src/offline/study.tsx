@@ -13,6 +13,7 @@ import { enqueuePendingChanges } from "./browser-pending-queue";
 import { loadOfflineCardMedia, markUnavailableAudio, type OfflineCardMedia } from "./card-media";
 import type { StaleReason } from "./pending-dependencies";
 import { planRating, planReviewUndo } from "./pending-plans";
+import { unavailableMessage } from "./pending-queue";
 import type { OfflineReplicaView } from "./replica";
 import { canQueueReviewUndo, latestOfflineReview } from "./review-undo";
 import {
@@ -23,6 +24,8 @@ import {
 } from "./study-state";
 
 const ratings: readonly ReviewRating[] = [1, 2, 3, 4];
+
+const RATING_NOT_SAVED = "Rating not saved on this device. Try again or check Sync Hub.";
 
 /** What a stale rating says when the User can act on the cause. */
 const STALE_REASON_MESSAGES = {
@@ -170,11 +173,14 @@ function OfflineCard({
         onRefresh();
         return;
       }
-      if (result.status !== "saved") throw new Error("Rating not saved.");
+      if (result.status !== "saved") {
+        setError(unavailableMessage(result) ?? RATING_NOT_SAVED);
+        return;
+      }
       saved = true;
       onRefresh();
     } catch {
-      setError("Rating not saved on this device. Try again or check for room in Sync Hub.");
+      setError(RATING_NOT_SAVED);
     } finally {
       if (!saved) {
         pending.current = false;
@@ -270,7 +276,7 @@ export function OfflineStudy({
         planReviewUndo(deckId, reviewId),
       );
       if (saved.status !== "saved") {
-        setUndoMessage(notSaved);
+        setUndoMessage(unavailableMessage(saved) ?? notSaved);
       } else if (saved.result === "conflict") {
         setUndoMessage(
           "Undo needs resolution in Sync Hub. Your current Scheduling State was kept.",

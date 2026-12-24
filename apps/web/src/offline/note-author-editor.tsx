@@ -18,6 +18,7 @@ import {
 import type { OfflineAuthorInput, OfflineConversionInput } from "./note-authoring";
 import { previewOfflineNoteConversion } from "./note-authoring";
 import { type OfflineNoteEditorCheckpoint, planNoteAuthoring } from "./pending-plans";
+import { unavailableMessage } from "./pending-queue";
 import { readOfflinePendingMedia } from "./replica";
 import { useOfflineEditorLock } from "./use-offline-editor-lock";
 
@@ -101,8 +102,6 @@ export function OfflineNoteAuthorEditor({
   }, []);
 
   async function save(input: OfflineAuthorInput | OfflineConversionInput) {
-    const message =
-      "The Note, Cards, new Media Assets, and Pending Change were not saved. Copy your work before closing the editor.";
     const saved = await enqueuePendingChanges(
       openedAt,
       planNoteAuthoring(input, localAssets.current, openedAt.notePendingKeys),
@@ -112,6 +111,10 @@ export function OfflineNoteAuthorEditor({
       throw new Error(saved.message);
     }
     if (saved?.status !== "saved") {
+      const reason =
+        unavailableMessage(saved) ??
+        "The Note, Cards, new Media Assets, and Pending Change were not saved.";
+      const message = `${reason} Copy your work before closing the editor.`;
       onUnsaved(message);
       throw new Error(message);
     }

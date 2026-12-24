@@ -7,6 +7,7 @@ import {
 import { useEffect, useId, useRef, useState } from "react";
 import { enqueuePendingChanges } from "./browser-pending-queue";
 import { planNoteChange } from "./pending-plans";
+import { unavailableMessage } from "./pending-queue";
 import type { OfflineReplicaCheckpoint } from "./replica";
 import { useOfflineEditorLock } from "./use-offline-editor-lock";
 
@@ -97,7 +98,9 @@ export function OfflineNoteChangeEditor({
       } else if (result.status === "saved") {
         onClose();
       } else {
-        onUnsaved("The Note and Pending Change were not saved. Try again.");
+        onUnsaved(
+          unavailableMessage(result) ?? "The Note and Pending Change were not saved. Try again.",
+        );
       }
     } catch {
       onUnsaved("The Note and Pending Change were not saved. Try again.");

@@ -143,18 +143,34 @@ export function noteMediaAssetIds(
  * dependent changes are still pending (the Instance could collect the file before they arrive).
  */
 export function heldMediaAssetIds(ledger: OfflineSyncLedger): Set<string> {
-  const required = new Set(ledger.pending.flatMap(({ requires }) => requires));
-  const held = new Set(ledger.pending.flatMap((entry) => pendingMediaUploadAssetId(entry) ?? []));
-  for (const { id, mediaUpload } of ledger.verified) {
-    if (mediaUpload && required.has(id)) held.add(mediaUpload.id);
-  }
-  return held;
+  return new Set([
+    ...ledger.pending.flatMap((entry) => pendingMediaUploadAssetId(entry) ?? []),
+    ...requeueableUploads(ledger).map(({ id }) => id),
+  ]);
+}
+
+/** Verified uploads that a pending change still requires: `requeueCollectedUploads` may add each. */
+function requeueableUploads({ pending, verified }: OfflineSyncLedger) {
+  const required = new Set(pending.flatMap(({ requires }) => requires));
+  return verified.flatMap(({ id, mediaUpload }) =>
+    mediaUpload && required.has(id) ? [mediaUpload] : [],
+  );
+}
+
+/**
+ * What a ledger counts towards `MAX_PENDING_CHANGES`: its queue, and a reserved place for each
+ * verified upload that may have to be queued again. A verified upload keeps its place until the
+ * changes that require it leave the queue, so queueing it again never exceeds the limit.
+ */
+export function queuePlacesUsed(ledger: OfflineSyncLedger): number {
+  return ledger.pending.length + requeueableUploads(ledger).length;
 }
 
 /**
  * Unused-media cleanup can delete a verified upload while the changes that reference it are
  * still pending. Queue the saved bytes again under a new operation and make those changes wait
- * for it, so no Note reference is released against a missing file.
+ * for it, so no Note reference is released against a missing file. The queue has kept a place for
+ * each such upload (`queuePlacesUsed`).
  */
 export function requeueCollectedUploads(
   snapshot: CollectionSnapshot,

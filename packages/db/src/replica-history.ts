@@ -96,6 +96,7 @@ type StoredChanges = Omit<ReplicaChangeIds, "noteEdits"> & {
   readonly noteEdits?: readonly NoteEditRecord[];
 };
 
+/** Both must leave room for a full device queue: see `MAX_PENDING_CHANGES` in `@openstudy/domain`. */
 const maxRevisions = 500;
 const maxChangedRows = 2000;
 
