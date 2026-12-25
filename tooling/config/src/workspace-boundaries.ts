@@ -877,6 +877,927 @@ async function checkModalFocusTraps(
   }
 }
 
+type JsxAttributeValue =
+  | { readonly kind: "boolean" }
+  | { readonly kind: "string"; readonly value: string }
+  | { readonly kind: "expression"; readonly raw: string };
+
+interface JsxAttribute {
+  readonly name: string;
+  readonly value: JsxAttributeValue;
+}
+
+interface JsxOpeningTag {
+  readonly name: string;
+  readonly attrs: readonly JsxAttribute[];
+  readonly exprRanges: readonly Range[];
+  readonly selfClosing: boolean;
+  readonly hasTypeArgs: boolean;
+  readonly end: number;
+}
+
+const JSX_TAG_NAME = /^[A-Za-z_][\w.:-]*/;
+const JSX_ATTR_NAME = /^[A-Za-z_:][\w.:-]*/;
+const JSX_FRAGMENT_OPEN = /^<\s*>/;
+const CLOSING_JSX_TAG = /^<\/([A-Za-z_][\w.:-]*)?\s*>/;
+const EXPRESSION_POST_METHOD = /^(?:"post"|'post'|`post`)$/i;
+
+function lineNumberAt(source: string, index: number): number {
+  let line = 1;
+  for (let i = 0; i < index; i++) {
+    if (source.charCodeAt(i) === 10) {
+      line++;
+    }
+  }
+  return line;
+}
+
+function skipLineComment(source: string, start: number): number {
+  const newline = source.indexOf("\n", start + 2);
+  return newline === -1 ? source.length : newline;
+}
+
+function skipBlockComment(source: string, start: number): number {
+  const close = source.indexOf("*/", start + 2);
+  return close === -1 ? source.length : close + 2;
+}
+
+const REGEX_PRECEDING_CHAR = new Set("([,{;:?=&|^~+-*%}");
+const REGEX_PRECEDING_KEYWORD =
+  /(?<![\w$#])(?:return|typeof|void|delete|in|instanceof|case|throw|new|yield|await|of|else)$/;
+const JSX_PRECEDING_CHAR = new Set("([,{;:?=&|^~+-*%}");
+const JSX_PRECEDING_KEYWORD =
+  /(?<![\w$#])(?:return|yield|await|throw|else|default|case|void|typeof)$/;
+const JS_TAIL_LIMIT = 24;
+
+function appendJsTail(tail: string, chunk: string): string {
+  const normalized = /^\s+$/.test(chunk) ? (/\s$/.test(tail) ? tail : `${tail} `) : tail + chunk;
+  return normalized.length > JS_TAIL_LIMIT ? normalized.slice(-JS_TAIL_LIMIT) : normalized;
+}
+
+function canStartWithPrecedingToken(
+  tail: string,
+  chars: ReadonlySet<string>,
+  keywords: RegExp,
+): boolean {
+  const trimmed = tail.trimEnd();
+  if (trimmed === "") {
+    return true;
+  }
+  if (trimmed.endsWith("++") || trimmed.endsWith("--")) {
+    return false;
+  }
+  const lastChar = trimmed[trimmed.length - 1] as string;
+  if (lastChar === "!") {
+    return canStartWithPrecedingToken(trimmed.slice(0, -1), chars, keywords);
+  }
+  if (lastChar === ">") {
+    return trimmed[trimmed.length - 2] === "=";
+  }
+  if (chars.has(lastChar)) {
+    return true;
+  }
+  const keywordMatch = keywords.exec(trimmed);
+  if (!keywordMatch) {
+    return false;
+  }
+  const beforeKeyword = trimmed.slice(0, keywordMatch.index).trimEnd();
+  return !(beforeKeyword.endsWith(".") && !beforeKeyword.endsWith("..."));
+}
+
+function canStartRegexLiteral(tail: string): boolean {
+  return canStartWithPrecedingToken(tail, REGEX_PRECEDING_CHAR, REGEX_PRECEDING_KEYWORD);
+}
+
+function canStartJsx(tail: string): boolean {
+  return canStartWithPrecedingToken(tail, JSX_PRECEDING_CHAR, JSX_PRECEDING_KEYWORD);
+}
+
+function skipBalancedParens(source: string, start: number): number | null {
+  let i = skipTagWhitespaceAndComments(source, start);
+  if (source[i] !== "(") {
+    return null;
+  }
+  let depth = 1;
+  let jsTail = "(";
+  i++;
+
+  while (i < source.length) {
+    const char = source[i] as string;
+    if (char === "`") {
+      const end = skipTemplateLiteral(source, i);
+      if (end <= i + 1 || source[end - 1] !== "`") {
+        return null;
+      }
+      jsTail = '"';
+      i = end;
+      continue;
+    }
+    const skipped = skipJsLiteralOrComment(source, i);
+    if (skipped) {
+      if (!skipped.isComment && (skipped.next <= i + 1 || source[skipped.next - 1] !== char)) {
+        return null;
+      }
+      jsTail = skipped.isComment ? appendJsTail(jsTail, " ") : '"';
+      i = skipped.next;
+      continue;
+    }
+    const regexEnd = trySkipRegexLiteral(source, i, jsTail);
+    if (regexEnd !== null) {
+      jsTail = '"';
+      i = regexEnd;
+      continue;
+    }
+    if (char === "(") {
+      depth++;
+    } else if (char === ")") {
+      depth--;
+      if (depth === 0) {
+        return i + 1;
+      }
+    }
+    jsTail = appendJsTail(jsTail, char);
+    i++;
+  }
+  return null;
+}
+
+function isTypeScriptGenericTag(tag: JsxOpeningTag, source: string, tail: string): boolean {
+  if (tag.selfClosing || tag.hasTypeArgs || tag.name === "") {
+    return false;
+  }
+  const isConstPrefixed = tag.name === "const";
+  if (isConstPrefixed && tag.attrs[0]?.value.kind !== "boolean") {
+    return false;
+  }
+  const attrs = isConstPrefixed ? tag.attrs.slice(1) : tag.attrs;
+  const hasExtendsConstraint =
+    attrs.length >= 2 &&
+    attrs[0]?.name === "extends" &&
+    attrs.slice(0, -1).every((attr) => attr.value.kind === "boolean");
+  const isBareTypeParam = attrs.length === 0;
+  if (!hasExtendsConstraint && !isBareTypeParam) {
+    return false;
+  }
+
+  const parenEnd = skipBalancedParens(source, tag.end);
+  if (parenEnd === null) {
+    return false;
+  }
+  const afterParens = skipTagWhitespaceAndComments(source, parenEnd);
+  if (source[afterParens] === "=" && source[afterParens + 1] === ">") {
+    return true;
+  }
+  if (source[afterParens] === ":") {
+    if (hasExtendsConstraint) {
+      return true;
+    }
+    const trimmedTail = tail.trimEnd();
+    const lastChar = trimmedTail[trimmedTail.length - 1];
+    return (
+      (isConstPrefixed || /^[A-Z]/.test(tag.name)) &&
+      (lastChar === "{" || lastChar === ";" || lastChar === "}")
+    );
+  }
+  return false;
+}
+
+function hasClosingTagAhead(source: string, fromIndex: number, tagName: string): boolean {
+  const needle = tagName === "" ? "</" : `</${tagName}`;
+  if (source.indexOf(needle, fromIndex) === -1) {
+    return false;
+  }
+  const escaped = tagName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`</${escaped}\\s*>`).test(source.slice(fromIndex));
+}
+
+function skipRegexLiteral(source: string, start: number): number {
+  let inCharClass = false;
+  for (let i = start + 1; i < source.length; i++) {
+    const char = source[i] as string;
+    if (char === "\\") {
+      if (source[i + 1] === "\n" || source[i + 1] === "\r") {
+        return start + 1;
+      }
+      i++;
+      continue;
+    }
+    if (char === "\n" || char === "\r") {
+      return start + 1;
+    }
+    if (char === "[") {
+      inCharClass = true;
+    } else if (char === "]") {
+      inCharClass = false;
+    } else if (char === "/" && !inCharClass) {
+      let end = i + 1;
+      while (end < source.length && /[a-z]/i.test(source[end] as string)) {
+        end++;
+      }
+      return end;
+    }
+  }
+  return start + 1;
+}
+
+function trySkipRegexLiteral(source: string, slashIndex: number, tail: string): number | null {
+  if (
+    source[slashIndex] !== "/" ||
+    source[slashIndex + 1] === "/" ||
+    source[slashIndex + 1] === "*" ||
+    !canStartRegexLiteral(tail)
+  ) {
+    return null;
+  }
+  const end = skipRegexLiteral(source, slashIndex);
+  return end > slashIndex + 1 ? end : null;
+}
+
+function skipQuotedString(source: string, start: number): number {
+  const quote = source[start] as string;
+  for (let i = start + 1; i < source.length; i++) {
+    const char = source[i] as string;
+    if (char === "\\") {
+      i += source[i + 1] === "\r" && source[i + 2] === "\n" ? 2 : 1;
+      continue;
+    }
+    if (char === "\n" || char === "\r") {
+      return i;
+    }
+    if (char === quote) {
+      return i + 1;
+    }
+  }
+  return source.length;
+}
+
+function skipTemplateLiteral(
+  source: string,
+  start: number,
+  onExpression?: (raw: string) => void,
+  exprRanges?: Range[],
+): number {
+  for (let i = start + 1; i < source.length; i++) {
+    const char = source[i] as string;
+    if (char === "\\") {
+      i += source[i + 1] === "\r" && source[i + 2] === "\n" ? 2 : 1;
+      continue;
+    }
+    if (char === "`") {
+      return i + 1;
+    }
+    if (char === "$" && source[i + 1] === "{") {
+      const expr = readBracedExpression(source, i + 2);
+      if (!expr) {
+        return source.length;
+      }
+      exprRanges?.push([i + 2, expr.end - 1]);
+      onExpression?.(expr.raw);
+      i = expr.end - 1;
+    }
+  }
+  return source.length;
+}
+
+function skipJsLiteralOrComment(
+  source: string,
+  index: number,
+): { readonly next: number; readonly isComment: boolean } | null {
+  const char = source[index];
+  const nextChar = source[index + 1];
+  if (char === "/" && nextChar === "/") {
+    return { next: skipLineComment(source, index), isComment: true };
+  }
+  if (char === "/" && nextChar === "*") {
+    return { next: skipBlockComment(source, index), isComment: true };
+  }
+  if (char === '"' || char === "'") {
+    return { next: skipQuotedString(source, index), isComment: false };
+  }
+  return null;
+}
+
+/**
+ * Reads a `{...}` JSX expression starting immediately after `{`, returning its end offset
+ * (just after the matching `}`) and its text with JS comments replaced by spaces. Uses the
+ * shared TSX scanner so JSX children inside the expression (contractions, URLs, `//`, `/*`)
+ * are never lexed as JS strings or comments.
+ */
+function readBracedExpression(
+  source: string,
+  start: number,
+): { readonly end: number; readonly raw: string } | null {
+  const stack: FormScanContext[] = [{ kind: "expr", braceDepth: 1, jsTail: "" }];
+  const result = scanTsxRange(source, start, source.length, stack, { kind: "braced-expr" });
+  if (!result.closed) {
+    return null;
+  }
+  return { end: result.end, raw: result.raw };
+}
+
+function skipTagWhitespaceAndComments(source: string, start: number): number {
+  let i = start;
+  while (i < source.length) {
+    const char = source[i] as string;
+    if (/\s/.test(char)) {
+      i++;
+      continue;
+    }
+    if (char === "/" && source[i + 1] === "/") {
+      i = skipLineComment(source, i);
+      continue;
+    }
+    if (char === "/" && source[i + 1] === "*") {
+      i = skipBlockComment(source, i);
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function skipTypeArguments(source: string, start: number): number | null {
+  if (source[start] !== "<") {
+    return null;
+  }
+  let angleDepth = 1;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let hasContent = false;
+
+  for (let i = start + 1; i < source.length; i++) {
+    const char = source[i] as string;
+    if (char === "/" && source[i + 1] === "/") {
+      i = skipLineComment(source, i) - 1;
+      continue;
+    }
+    if (char === "/" && source[i + 1] === "*") {
+      i = skipBlockComment(source, i) - 1;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      hasContent = true;
+      const end = skipQuotedString(source, i);
+      if (end <= i + 1 || source[end - 1] !== char) {
+        return null;
+      }
+      i = end - 1;
+      continue;
+    }
+    if (char === "`") {
+      hasContent = true;
+      const end = skipTemplateLiteral(source, i);
+      if (end <= i + 1 || source[end - 1] !== "`") {
+        return null;
+      }
+      i = end - 1;
+      continue;
+    }
+    if (char === "=" && source[i + 1] === ">") {
+      hasContent = true;
+      i++;
+      continue;
+    }
+    if (char === "(") {
+      hasContent = true;
+      parenDepth++;
+      continue;
+    }
+    if (char === ")") {
+      if (parenDepth === 0) {
+        return null;
+      }
+      parenDepth--;
+      continue;
+    }
+    if (char === "[") {
+      hasContent = true;
+      bracketDepth++;
+      continue;
+    }
+    if (char === "]") {
+      if (bracketDepth === 0) {
+        return null;
+      }
+      bracketDepth--;
+      continue;
+    }
+    if (char === "{") {
+      hasContent = true;
+      braceDepth++;
+      continue;
+    }
+    if (char === "}") {
+      if (braceDepth === 0) {
+        return null;
+      }
+      braceDepth--;
+      continue;
+    }
+    if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
+      if (char === ";") {
+        return null;
+      }
+      if (char === "<") {
+        hasContent = true;
+        angleDepth++;
+        continue;
+      }
+      if (char === ">") {
+        angleDepth--;
+        if (angleDepth === 0) {
+          return hasContent ? i + 1 : null;
+        }
+        continue;
+      }
+    }
+    if (!/\s/.test(char)) {
+      hasContent = true;
+    }
+  }
+  return null;
+}
+
+function readJsxOpeningOrFragment(source: string, start: number): JsxOpeningTag | null {
+  if (source[start] !== "<") {
+    return null;
+  }
+  const fragmentMatch = JSX_FRAGMENT_OPEN.exec(source.slice(start));
+  if (fragmentMatch) {
+    return {
+      name: "",
+      attrs: [],
+      exprRanges: [],
+      selfClosing: false,
+      hasTypeArgs: false,
+      end: start + fragmentMatch[0].length,
+    };
+  }
+  return readJsxOpeningTag(source, start);
+}
+
+function readJsxOpeningTag(source: string, start: number): JsxOpeningTag | null {
+  if (source[start] !== "<") {
+    return null;
+  }
+  const nameMatch = JSX_TAG_NAME.exec(source.slice(start + 1));
+  if (!nameMatch) {
+    return null;
+  }
+  const name = nameMatch[0];
+  let i = start + 1 + name.length;
+  let hasTypeArgs = false;
+  if (source[i] === "<") {
+    const typeArgsEnd = skipTypeArguments(source, i);
+    if (typeArgsEnd === null) {
+      return null;
+    }
+    hasTypeArgs = true;
+    i = typeArgsEnd;
+  }
+  const boundary = source[i];
+  if (boundary !== undefined && !/[\s/>]/.test(boundary)) {
+    return null;
+  }
+
+  const attrs: JsxAttribute[] = [];
+  const exprRanges: Range[] = [];
+  while (i < source.length) {
+    i = skipTagWhitespaceAndComments(source, i);
+    if (i >= source.length) {
+      return null;
+    }
+    if (source[i] === ">") {
+      return { name, attrs, exprRanges, selfClosing: false, hasTypeArgs, end: i + 1 };
+    }
+    if (source[i] === "/" && source[i + 1] === ">") {
+      return { name, attrs, exprRanges, selfClosing: true, hasTypeArgs, end: i + 2 };
+    }
+    if (source[i] === "{") {
+      const spread = readBracedExpression(source, i + 1);
+      if (!spread?.raw.trimStart().startsWith("...")) {
+        return null;
+      }
+      exprRanges.push([i + 1, spread.end - 1]);
+      i = spread.end;
+      continue;
+    }
+    const attrMatch = JSX_ATTR_NAME.exec(source.slice(i));
+    if (!attrMatch) {
+      return null;
+    }
+    const attrName = attrMatch[0];
+    i = skipTagWhitespaceAndComments(source, i + attrName.length);
+    if (source[i] !== "=") {
+      attrs.push({ name: attrName, value: { kind: "boolean" } });
+      continue;
+    }
+    i = skipTagWhitespaceAndComments(source, i + 1);
+    const valueStart = source[i];
+    if (valueStart === '"' || valueStart === "'") {
+      const close = source.indexOf(valueStart, i + 1);
+      if (close === -1) {
+        return null;
+      }
+      attrs.push({
+        name: attrName,
+        value: { kind: "string", value: source.slice(i + 1, close) },
+      });
+      i = close + 1;
+    } else if (valueStart === "{") {
+      const expr = readBracedExpression(source, i + 1);
+      if (!expr) {
+        return null;
+      }
+      attrs.push({ name: attrName, value: { kind: "expression", raw: expr.raw } });
+      exprRanges.push([i + 1, expr.end - 1]);
+      i = expr.end;
+    } else {
+      return null;
+    }
+  }
+  return null;
+}
+
+function findLastAttrValue(attrs: readonly JsxAttribute[], name: string): JsxAttributeValue | null {
+  let found: JsxAttributeValue | null = null;
+  for (const attr of attrs) {
+    if (attr.name === name) {
+      found = attr.value;
+    }
+  }
+  return found;
+}
+
+function hasPostMethod(attrs: readonly JsxAttribute[]): boolean {
+  const value = findLastAttrValue(attrs, "method");
+  if (!value || value.kind === "boolean") {
+    return false;
+  }
+  return value.kind === "string"
+    ? value.value.toLowerCase() === "post"
+    : EXPRESSION_POST_METHOD.test(value.raw.trim());
+}
+
+function expressionContainsPasswordLiteral(raw: string): boolean {
+  let jsTail = "";
+  for (let i = 0; i < raw.length; i++) {
+    const regexEnd = trySkipRegexLiteral(raw, i, jsTail);
+    if (regexEnd !== null) {
+      jsTail = '"';
+      i = regexEnd - 1;
+      continue;
+    }
+    const char = raw[i] as string;
+    if (char === '"' || char === "'") {
+      const end = skipQuotedString(raw, i);
+      if (raw[end - 1] === char && raw.slice(i + 1, end - 1).toLowerCase() === "password") {
+        return true;
+      }
+      jsTail = '"';
+      i = end - 1;
+      continue;
+    }
+    if (char === "`") {
+      let interpolated = false;
+      let matched = false;
+      const end = skipTemplateLiteral(raw, i, (nestedRaw) => {
+        interpolated = true;
+        if (expressionContainsPasswordLiteral(nestedRaw)) {
+          matched = true;
+        }
+      });
+      if (
+        matched ||
+        (!interpolated &&
+          raw[end - 1] === "`" &&
+          raw.slice(i + 1, end - 1).toLowerCase() === "password")
+      ) {
+        return true;
+      }
+      jsTail = '"';
+      i = end - 1;
+      continue;
+    }
+    jsTail = appendJsTail(jsTail, char);
+  }
+  return false;
+}
+
+function isPasswordInputType(attrs: readonly JsxAttribute[]): boolean {
+  const value = findLastAttrValue(attrs, "type");
+  if (!value || value.kind === "boolean") {
+    return false;
+  }
+  return value.kind === "string"
+    ? value.value.toLowerCase() === "password"
+    : expressionContainsPasswordLiteral(value.raw);
+}
+
+type FormScanContext =
+  | {
+      readonly kind: "form";
+      readonly tagName: "form";
+      readonly line: number;
+      readonly hasPostMethod: boolean;
+      hasPasswordInput: boolean;
+    }
+  | { readonly kind: "jsx"; readonly tagName: string }
+  | { readonly kind: "expr"; braceDepth: number; jsTail: string };
+
+function findInnermostForm(
+  stack: readonly FormScanContext[],
+): Extract<FormScanContext, { kind: "form" }> | undefined {
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const entry = stack[i];
+    if (entry?.kind === "form") {
+      return entry;
+    }
+  }
+  return undefined;
+}
+
+function recordFormViolationIfNeeded(
+  entry: FormScanContext | undefined,
+  violationLines: number[] | null,
+): void {
+  if (violationLines && entry?.kind === "form" && entry.hasPasswordInput && !entry.hasPostMethod) {
+    violationLines.push(entry.line);
+  }
+}
+
+function flushStackToDepth(
+  stack: FormScanContext[],
+  targetDepth: number,
+  violationLines: number[] | null,
+): void {
+  while (stack.length > targetDepth) {
+    recordFormViolationIfNeeded(stack.pop(), violationLines);
+  }
+}
+
+function handleClosingJsxTag(
+  source: string,
+  index: number,
+  stack: FormScanContext[],
+  violationLines: number[] | null,
+): number | null {
+  const match = CLOSING_JSX_TAG.exec(source.slice(index));
+  if (!match) {
+    return null;
+  }
+  const closingName = match[1] ?? "";
+  let matchIndex = -1;
+  for (let j = stack.length - 1; j >= 0; j--) {
+    const entry = stack[j];
+    if (!entry || entry.kind === "expr") {
+      break;
+    }
+    if (entry.tagName === closingName) {
+      matchIndex = j;
+      break;
+    }
+  }
+  if (matchIndex !== -1) {
+    flushStackToDepth(stack, matchIndex, violationLines);
+  }
+  return index + match[0].length;
+}
+
+type TsxScanMode =
+  | { readonly kind: "violations"; readonly violationLines: number[] }
+  | { readonly kind: "braced-expr" };
+
+function handleOpeningTag(
+  tag: JsxOpeningTag,
+  source: string,
+  tagStart: number,
+  stack: FormScanContext[],
+  violationLines: number[] | null,
+): void {
+  if (tag.name === "form") {
+    const formEntry: FormScanContext = {
+      kind: "form",
+      tagName: "form",
+      line: lineNumberAt(source, tagStart),
+      hasPostMethod: hasPostMethod(tag.attrs),
+      hasPasswordInput: false,
+    };
+    stack.push(formEntry);
+    if (violationLines !== null) {
+      scanExprRanges(tag.exprRanges, source, stack, violationLines);
+    }
+    if (tag.selfClosing) {
+      recordFormViolationIfNeeded(stack.pop(), violationLines);
+    }
+    return;
+  }
+
+  if (tag.name === "input" && violationLines !== null && isPasswordInputType(tag.attrs)) {
+    const form = findInnermostForm(stack);
+    if (form) {
+      form.hasPasswordInput = true;
+    }
+  }
+
+  if (violationLines !== null) {
+    scanExprRanges(tag.exprRanges, source, stack, violationLines);
+  }
+
+  if (!tag.selfClosing && hasClosingTagAhead(source, tag.end, tag.name)) {
+    stack.push({ kind: "jsx", tagName: tag.name });
+  }
+}
+
+function scanExprRanges(
+  exprRanges: readonly Range[],
+  source: string,
+  stack: FormScanContext[],
+  violationLines: number[],
+): void {
+  const mode: TsxScanMode = { kind: "violations", violationLines };
+  for (const [exprStart, exprEnd] of exprRanges) {
+    const savedDepth = stack.length;
+    stack.push({ kind: "expr", braceDepth: 1, jsTail: "" });
+    scanTsxRange(source, exprStart, exprEnd, stack, mode);
+    flushStackToDepth(stack, savedDepth, violationLines);
+  }
+}
+
+function scanTsxRange(
+  source: string,
+  start: number,
+  limit: number,
+  stack: FormScanContext[],
+  mode: TsxScanMode,
+): { readonly end: number; readonly raw: string; readonly closed: boolean } {
+  const collectRaw = mode.kind === "braced-expr";
+  const violationLines = mode.kind === "violations" ? mode.violationLines : null;
+  let raw = "";
+  let topLevelTail = "";
+  let i = start;
+
+  const appendRaw = (chunk: string) => {
+    if (collectRaw) {
+      raw += chunk;
+    }
+  };
+
+  while (i < limit) {
+    const top = stack[stack.length - 1];
+    if (!top || top.kind === "expr") {
+      const currentTail = top ? top.jsTail : topLevelTail;
+      const setTail = (nextTail: string) => {
+        if (top) {
+          top.jsTail = nextTail;
+        } else {
+          topLevelTail = nextTail;
+        }
+      };
+
+      if (source[i] === "`") {
+        const exprRanges: Range[] = [];
+        const end = skipTemplateLiteral(source, i, undefined, exprRanges);
+        if (violationLines !== null && exprRanges.length > 0) {
+          scanExprRanges(exprRanges, source, stack, violationLines);
+        }
+        appendRaw(source.slice(i, end));
+        setTail('"');
+        i = end;
+        continue;
+      }
+
+      const skipped = skipJsLiteralOrComment(source, i);
+      if (skipped) {
+        appendRaw(skipped.isComment ? " " : source.slice(i, skipped.next));
+        setTail(skipped.isComment ? appendJsTail(currentTail, " ") : '"');
+        i = skipped.next;
+        continue;
+      }
+
+      const regexEnd = trySkipRegexLiteral(source, i, currentTail);
+      if (regexEnd !== null) {
+        appendRaw(source.slice(i, regexEnd));
+        setTail('"');
+        i = regexEnd;
+        continue;
+      }
+
+      const char = source[i] as string;
+      if (top && char === "{") {
+        top.braceDepth++;
+        appendRaw(char);
+        setTail(appendJsTail(currentTail, char));
+        i++;
+        continue;
+      }
+      if (top && char === "}") {
+        top.braceDepth--;
+        if (top.braceDepth === 0) {
+          stack.pop();
+          if (collectRaw && stack.length === 0) {
+            return { end: i + 1, raw, closed: true };
+          }
+        } else {
+          setTail(appendJsTail(currentTail, char));
+        }
+        appendRaw(char);
+        i++;
+        continue;
+      }
+      if (char === "<" && canStartJsx(currentTail)) {
+        const tag = readJsxOpeningOrFragment(source, i);
+        if (tag && !isTypeScriptGenericTag(tag, source, currentTail)) {
+          appendRaw(source.slice(i, tag.end));
+          handleOpeningTag(tag, source, i, stack, violationLines);
+          setTail(")");
+          i = tag.end;
+          continue;
+        }
+      }
+
+      appendRaw(char);
+      setTail(appendJsTail(currentTail, char));
+      i++;
+      continue;
+    }
+
+    const char = source[i] as string;
+    if (char === "{") {
+      stack.push({ kind: "expr", braceDepth: 1, jsTail: "" });
+      appendRaw(char);
+      i++;
+      continue;
+    }
+    if (char === "<") {
+      const closingEnd = handleClosingJsxTag(source, i, stack, violationLines);
+      if (closingEnd !== null) {
+        appendRaw(source.slice(i, closingEnd));
+        const nextTop = stack[stack.length - 1];
+        if (nextTop?.kind === "expr") {
+          nextTop.jsTail = ")";
+        }
+        i = closingEnd;
+        continue;
+      }
+      const tag = readJsxOpeningOrFragment(source, i);
+      if (tag) {
+        appendRaw(source.slice(i, tag.end));
+        handleOpeningTag(tag, source, i, stack, violationLines);
+        i = tag.end;
+        continue;
+      }
+    }
+    appendRaw(char);
+    i++;
+  }
+
+  return { end: i, raw, closed: false };
+}
+
+function scanPasswordFormViolationLines(source: string): number[] {
+  const violationLines: number[] = [];
+  const stack: FormScanContext[] = [];
+  scanTsxRange(source, 0, source.length, stack, { kind: "violations", violationLines });
+  flushStackToDepth(stack, 0, violationLines);
+  return violationLines;
+}
+
+/**
+ * Every HTML `<form>` containing a password `<input>` in `@openstudy/ui` or `openstudy` must
+ * declare `method="post"`. HTML forms default to `method="get"`, so submitting an SSR form with
+ * named password inputs before hydration leaks plaintext passwords into the GET query string.
+ */
+async function checkPasswordFormMethods(
+  repoRoot: string,
+  pkgDir: string,
+  pkg: PackageJson,
+  violations: BoundaryViolation[],
+): Promise<void> {
+  const packageName = pkg.name ?? relative(repoRoot, pkgDir);
+  const tsxGlob = new Bun.Glob("src/**/*.tsx");
+
+  for await (const match of tsxGlob.scan({ cwd: pkgDir })) {
+    if (
+      match.endsWith(".story.tsx") ||
+      match.endsWith(".test.tsx") ||
+      match.endsWith(".spec.tsx")
+    ) {
+      continue;
+    }
+    const fullPath = join(pkgDir, match);
+    const source = await Bun.file(fullPath).text();
+    for (const line of scanPasswordFormViolationLines(source)) {
+      violations.push({
+        packageName,
+        file: relative(repoRoot, fullPath),
+        reason: `Line ${line}: <form> contains a password <input> without method="post"; omitting method="post" leaks plaintext passwords into GET query strings on pre-hydration submit`,
+      });
+    }
+  }
+}
+
 async function checkLandingApp(
   repoRoot: string,
   pkgDir: string,
@@ -1383,6 +2304,7 @@ export async function checkWorkspaceBoundaries(repoRoot: string): Promise<Bounda
       if (pkg.name === "@openstudy/ui") {
         await checkUiComponentLineLimits(repoRoot, pkgDir, pkg, violations);
         await checkModalFocusTraps(repoRoot, pkgDir, pkg, violations);
+        await checkPasswordFormMethods(repoRoot, pkgDir, pkg, violations);
       }
 
       if (pkg.name === "@openstudy/landing") {
@@ -1392,6 +2314,7 @@ export async function checkWorkspaceBoundaries(repoRoot: string): Promise<Bounda
       if (pkg.name === "openstudy") {
         await checkWebApp(repoRoot, pkgDir, pkg, violations);
         await checkModalFocusTraps(repoRoot, pkgDir, pkg, violations);
+        await checkPasswordFormMethods(repoRoot, pkgDir, pkg, violations);
       }
     }
   }
