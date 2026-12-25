@@ -1,4 +1,15 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
+
+async function waitForTwoAnimationFrames(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => resolve());
+        });
+      }),
+  );
+}
 
 test.describe("Modal shell, focus trap, busy guards, stacking & iframe coordination", () => {
   test("manages default & initialFocusRef placement, Tab/Shift+Tab wrap, busy Escape absorption, disabled-controls Tab fallback, and trigger restoration", async ({
@@ -301,61 +312,41 @@ test.describe("Modal shell, focus trap, busy guards, stacking & iframe coordinat
     });
   }
 
-  test("skips deferred rAF focus pass when a sibling overlay opens before the first modal's frame fires", async ({
-    mount,
-    page,
-  }) => {
-    const component = await mount("components/modal/DeferredRafTopmostGuard");
-    await component.getByRole("button", { name: "Open sibling A then B before rAF" }).click();
+  for (const scenario of [
+    {
+      name: "skips deferred rAF focus pass when a sibling overlay opens before the first modal's frame fires",
+      triggerName: "Open sibling A then B before rAF",
+      firstModalId: "sibling-modal-a",
+      secondModalId: "sibling-modal-b",
+      secondActionName: "Sibling B action",
+      stealCountId: "sibling-focus-steal-count",
+    },
+    {
+      name: "skips deferred rAF focus pass when a nested modal opens before an outer modal with initialFocusRef runs its frame",
+      triggerName: "Open outer (initialFocusRef) then nested before rAF",
+      firstModalId: "nested-outer-modal",
+      secondModalId: "nested-inner-modal",
+      secondActionName: "Nested B action",
+      stealCountId: "nested-focus-steal-count",
+    },
+  ] as const) {
+    test(scenario.name, async ({ mount, page }) => {
+      const component = await mount("components/modal/DeferredRafTopmostGuard");
+      await component.getByRole("button", { name: scenario.triggerName }).click();
+      await waitForTwoAnimationFrames(page);
 
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) => {
-          window.requestAnimationFrame(() => {
-            window.requestAnimationFrame(() => resolve());
-          });
-        }),
-    );
+      const firstModal = component.getByTestId(scenario.firstModalId);
+      const secondModal = component.getByTestId(scenario.secondModalId);
+      await expect(firstModal).toBeVisible();
+      await expect(secondModal).toBeVisible();
+      await expect(
+        secondModal.getByRole("button", { name: scenario.secondActionName }),
+      ).toBeFocused();
+      await expect(component.getByTestId(scenario.stealCountId)).toHaveText("0");
 
-    const siblingA = component.getByTestId("sibling-modal-a");
-    const siblingB = component.getByTestId("sibling-modal-b");
-    await expect(siblingA).toBeVisible();
-    await expect(siblingB).toBeVisible();
-    await expect(siblingB.getByRole("button", { name: "Sibling B action" })).toBeFocused();
-    await expect(component.getByTestId("sibling-focus-steal-count")).toHaveText("0");
-
-    await page.keyboard.press("Escape");
-    await expect(siblingB).toHaveCount(0);
-    await expect(siblingA).toBeVisible();
-  });
-
-  test("skips deferred rAF focus pass when a nested modal opens before an outer modal with initialFocusRef runs its frame", async ({
-    mount,
-    page,
-  }) => {
-    const component = await mount("components/modal/DeferredRafTopmostGuard");
-    await component
-      .getByRole("button", { name: "Open outer (initialFocusRef) then nested before rAF" })
-      .click();
-
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) => {
-          window.requestAnimationFrame(() => {
-            window.requestAnimationFrame(() => resolve());
-          });
-        }),
-    );
-
-    const outerA = component.getByTestId("nested-outer-modal");
-    const nestedB = component.getByTestId("nested-inner-modal");
-    await expect(outerA).toBeVisible();
-    await expect(nestedB).toBeVisible();
-    await expect(nestedB.getByRole("button", { name: "Nested B action" })).toBeFocused();
-    await expect(component.getByTestId("nested-focus-steal-count")).toHaveText("0");
-
-    await page.keyboard.press("Escape");
-    await expect(nestedB).toHaveCount(0);
-    await expect(outerA).toBeVisible();
-  });
+      await page.keyboard.press("Escape");
+      await expect(secondModal).toHaveCount(0);
+      await expect(firstModal).toBeVisible();
+    });
+  }
 });

@@ -342,109 +342,96 @@ export function CardStageIframeModal({ useProvider = true }: { readonly useProvi
   );
 }
 
+function useDeferredModalPair() {
+  const [firstOpen, setFirstOpen] = useState(false);
+  const [secondOpen, setSecondOpen] = useState(false);
+  const [stealCount, setStealCount] = useState(0);
+  const secondOpenRef = useRef(false);
+
+  const openBothBeforeRaf = useCallback(() => {
+    setStealCount(0);
+    secondOpenRef.current = false;
+    flushSync(() => setFirstOpen(true));
+    secondOpenRef.current = true;
+    flushSync(() => setSecondOpen(true));
+  }, []);
+
+  const closeSecond = useCallback(() => {
+    secondOpenRef.current = false;
+    setSecondOpen(false);
+  }, []);
+
+  const closeFirst = useCallback(() => {
+    secondOpenRef.current = false;
+    setSecondOpen(false);
+    setFirstOpen(false);
+  }, []);
+
+  const recordFocusSteal = useCallback(() => {
+    if (secondOpenRef.current) {
+      setStealCount((count) => count + 1);
+    }
+  }, []);
+
+  return {
+    firstOpen,
+    secondOpen,
+    stealCount,
+    openBothBeforeRaf,
+    closeSecond,
+    closeFirst,
+    recordFocusSteal,
+  };
+}
+
 export function DeferredRafTopmostGuard() {
-  const [siblingAOpen, setSiblingAOpen] = useState(false);
-  const [siblingBOpen, setSiblingBOpen] = useState(false);
-  const [siblingStealCount, setSiblingStealCount] = useState(0);
-  const siblingBOpenRef = useRef(false);
-
-  const [outerAOpen, setOuterAOpen] = useState(false);
-  const [nestedBOpen, setNestedBOpen] = useState(false);
-  const [nestedStealCount, setNestedStealCount] = useState(0);
-  const nestedBOpenRef = useRef(false);
+  const sibling = useDeferredModalPair();
+  const nested = useDeferredModalPair();
   const outerPreferredRef = useRef<HTMLButtonElement | null>(null);
-
-  const closeSiblingB = useCallback(() => {
-    siblingBOpenRef.current = false;
-    setSiblingBOpen(false);
-  }, []);
-
-  const closeSiblingA = useCallback(() => {
-    siblingBOpenRef.current = false;
-    setSiblingBOpen(false);
-    setSiblingAOpen(false);
-  }, []);
-
-  const closeNestedB = useCallback(() => {
-    nestedBOpenRef.current = false;
-    setNestedBOpen(false);
-  }, []);
-
-  const closeOuterA = useCallback(() => {
-    nestedBOpenRef.current = false;
-    setNestedBOpen(false);
-    setOuterAOpen(false);
-  }, []);
 
   return (
     <div className="space-y-4 p-6">
       <div className="space-y-1 text-sm text-muted-foreground">
         <div>
           Sibling focus steal count:{" "}
-          <strong data-testid="sibling-focus-steal-count">{siblingStealCount}</strong>
+          <strong data-testid="sibling-focus-steal-count">{sibling.stealCount}</strong>
         </div>
         <div>
           Nested focus steal count:{" "}
-          <strong data-testid="nested-focus-steal-count">{nestedStealCount}</strong>
+          <strong data-testid="nested-focus-steal-count">{nested.stealCount}</strong>
         </div>
       </div>
 
       <div className="flex flex-wrap gap-3">
-        <Button
-          type="button"
-          onClick={() => {
-            setSiblingStealCount(0);
-            siblingBOpenRef.current = false;
-            flushSync(() => setSiblingAOpen(true));
-            siblingBOpenRef.current = true;
-            flushSync(() => setSiblingBOpen(true));
-          }}
-        >
+        <Button type="button" onClick={sibling.openBothBeforeRaf}>
           Open sibling A then B before rAF
         </Button>
-        <Button
-          type="button"
-          onClick={() => {
-            setNestedStealCount(0);
-            nestedBOpenRef.current = false;
-            flushSync(() => setOuterAOpen(true));
-            nestedBOpenRef.current = true;
-            flushSync(() => setNestedBOpen(true));
-          }}
-        >
+        <Button type="button" onClick={nested.openBothBeforeRaf}>
           Open outer (initialFocusRef) then nested before rAF
         </Button>
       </div>
 
       <Modal
-        open={siblingAOpen}
-        onClose={closeSiblingA}
+        open={sibling.firstOpen}
+        onClose={sibling.closeFirst}
         ariaLabel="Sibling modal A"
         data-testid="sibling-modal-a"
         className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
       >
         <h2 className="text-base font-semibold">Sibling modal A</h2>
         <div className="flex gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            onFocus={() => {
-              if (siblingBOpenRef.current) {
-                setSiblingStealCount((count) => count + 1);
-              }
-            }}
-          >
+          <Button type="button" variant="outline" onFocus={sibling.recordFocusSteal}>
             Sibling A action
           </Button>
-          <Button type="button" variant="outline" onClick={closeSiblingA}>
+          <Button type="button" variant="outline" onClick={sibling.closeFirst}>
             Close sibling A
           </Button>
         </div>
       </Modal>
 
       <Modal
-        open={siblingBOpen}
-        onClose={closeSiblingB}
+        open={sibling.secondOpen}
+        onClose={sibling.closeSecond}
         ariaLabel="Sibling overlay B"
         data-testid="sibling-modal-b"
         overlayClassName="z-[60]"
@@ -453,15 +440,15 @@ export function DeferredRafTopmostGuard() {
         <h2 className="text-base font-semibold">Sibling overlay B</h2>
         <div className="flex gap-2">
           <Button type="button">Sibling B action</Button>
-          <Button type="button" variant="outline" onClick={closeSiblingB}>
+          <Button type="button" variant="outline" onClick={sibling.closeSecond}>
             Close sibling B
           </Button>
         </div>
       </Modal>
 
       <Modal
-        open={outerAOpen}
-        onClose={closeOuterA}
+        open={nested.firstOpen}
+        onClose={nested.closeFirst}
         initialFocusRef={outerPreferredRef}
         ariaLabel="Outer modal with initialFocusRef"
         data-testid="nested-outer-modal"
@@ -469,37 +456,21 @@ export function DeferredRafTopmostGuard() {
       >
         <h2 className="text-base font-semibold">Outer modal with initialFocusRef</h2>
         <div className="flex gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            onFocus={() => {
-              if (nestedBOpenRef.current) {
-                setNestedStealCount((count) => count + 1);
-              }
-            }}
-          >
+          <Button type="button" variant="outline" onFocus={nested.recordFocusSteal}>
             Outer first action
           </Button>
-          <Button
-            ref={outerPreferredRef}
-            type="button"
-            onFocus={() => {
-              if (nestedBOpenRef.current) {
-                setNestedStealCount((count) => count + 1);
-              }
-            }}
-          >
+          <Button ref={outerPreferredRef} type="button" onFocus={nested.recordFocusSteal}>
             Outer preferred target
           </Button>
-          <Button type="button" variant="outline" onClick={closeOuterA}>
+          <Button type="button" variant="outline" onClick={nested.closeFirst}>
             Close outer modal
           </Button>
         </div>
 
         <Modal
-          open={nestedBOpen}
+          open={nested.secondOpen}
           role="alertdialog"
-          onClose={closeNestedB}
+          onClose={nested.closeSecond}
           ariaLabel="Nested modal B"
           data-testid="nested-inner-modal"
           className="w-full max-w-sm space-y-4 rounded-xl border border-amber-500/40 bg-card p-5 text-card-foreground shadow-2xl"
@@ -507,7 +478,7 @@ export function DeferredRafTopmostGuard() {
           <h3 className="text-base font-semibold">Nested modal B</h3>
           <div className="flex gap-2">
             <Button type="button">Nested B action</Button>
-            <Button type="button" variant="outline" onClick={closeNestedB}>
+            <Button type="button" variant="outline" onClick={nested.closeSecond}>
               Close nested B
             </Button>
           </div>
