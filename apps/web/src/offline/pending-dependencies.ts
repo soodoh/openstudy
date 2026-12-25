@@ -379,6 +379,25 @@ export function studySettingsReads(
   ];
 }
 
+/**
+ * Automatic device time zone following reads all three Study Day Collection fields from the
+ * local view to decide whether Automatic is enabled and whether the Study Day stays monotonic.
+ */
+export function automaticTimezoneReads(): DependencyRead[] {
+  return [
+    {
+      scope: "projected",
+      whenBlocked: WAIT,
+      reads: (footprint) =>
+        writesSettings(footprint, [
+          "collection.timezone",
+          "collection.timezoneAutomatic",
+          "collection.dayRolloverHour",
+        ]),
+    },
+  ];
+}
+
 export interface RatingReadInput {
   /** The ledger the rating is saved to. */
   readonly ledger: OfflineSyncLedger;
@@ -505,7 +524,8 @@ export function ratingReads({
     [card.deckId, targetDeckId].flatMap((id) => [id, ...getDeckAncestorIds(id, byId)]),
   );
   const ruleKeys = [
-    "collection",
+    "collection.timezone",
+    "collection.dayRolloverHour",
     ...[...chain].map((id) => `deck:${id}`),
     ...[...chain].flatMap((id) => {
       const presetId = byId.get(id)?.presetId;

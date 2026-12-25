@@ -17,6 +17,7 @@ import type { LocalMediaAsset } from "./local-media-assets";
 import { type MemoryReplicaHost, memoryReplicaHost, seedReadyReplica } from "./memory-replica";
 import { card, fixtureSnapshot, note, PENDING_FIXTURES, receiptFor } from "./pending-fixtures";
 import {
+  planAutomaticTimezone,
   planDeckChange,
   planNoteAuthoring,
   planNoteChange,
@@ -441,7 +442,7 @@ describe("records", () => {
         async () =>
           planStudySettings({
             kind: "collection_preferences",
-            after: { timezone: "UTC", dayRolloverHour: 5 },
+            after: { timezone: "UTC", timezoneAutomatic: true, dayRolloverHour: 5 },
           }),
       ],
       ["rating", ratingPlanner],
@@ -553,7 +554,7 @@ describe("notification and sync", () => {
       { generation },
       planStudySettings({
         kind: "collection_preferences",
-        after: { timezone: "UTC", dayRolloverHour: 4 },
+        after: { timezone: "UTC", timezoneAutomatic: true, dayRolloverHour: 4 },
       }),
     );
     expect(same).toEqual({ status: "saved", result: {} });
@@ -628,5 +629,85 @@ describe("resolution", () => {
     };
     expect(await queue.resolve(moved, change, { kind: "apply" })).toBe(false);
     expect(host.notified.replica).toBe(0);
+  });
+});
+
+describe("automatic time zone queueing", () => {
+  test("queues once when moving forward, waits on backward Study Day, ignores fixed and invalid zones", async () => {
+    // At NOW = 2050-01-01T12:00:00Z: LA is 04:00 (2050-01-01), Tokyo is 21:00 (2050-01-01).
+    // At 2050-01-01T10:00:00Z: Tokyo is 19:00 (2050-01-01), LA is 02:00 (2049-12-31 -> backward).
+    const laSnapshot: CollectionSnapshot = {
+      ...snapshot,
+      collection: {
+        ...snapshot.collection,
+        timezone: "America/Los_Angeles",
+        timezoneAutomatic: true,
+      },
+    };
+    await seed(empty, { snapshot: laSnapshot });
+
+    // Invalid zone changes nothing.
+    expect(await queue.enqueue({ generation }, planAutomaticTimezone("Mars/Olympus_Mons"))).toEqual(
+      {
+        status: "saved",
+        result: {},
+      },
+    );
+    expect(saved().pending).toHaveLength(0);
+
+    // Forward LA -> Tokyo queues once; repeating is a no-op because overlay already shows Tokyo.
+    expect(await queue.enqueue({ generation }, planAutomaticTimezone("Asia/Tokyo"))).toEqual({
+      status: "saved",
+      result: { updatedTimezone: "Asia/Tokyo" },
+    });
+    expect(saved().pending).toHaveLength(1);
+    expect(await queue.enqueue({ generation }, planAutomaticTimezone("Asia/Tokyo"))).toEqual({
+      status: "saved",
+      result: {},
+    });
+    expect(saved().pending).toHaveLength(1);
+
+    // Fixed mode ignores automatic updates.
+    const fixedSnapshot: CollectionSnapshot = {
+      ...laSnapshot,
+      collection: { ...laSnapshot.collection, timezoneAutomatic: false },
+    };
+    await seed(empty, { snapshot: fixedSnapshot });
+    expect(await queue.enqueue({ generation }, planAutomaticTimezone("Asia/Tokyo"))).toEqual({
+      status: "saved",
+      result: {},
+    });
+    expect(saved().pending).toHaveLength(0);
+
+    // Pre-upgrade snapshots missing timezoneAutomatic default to Automatic.
+    const { timezoneAutomatic: _omitted, ...legacyCollection } = laSnapshot.collection;
+    const legacySnapshot = {
+      ...laSnapshot,
+      collection: legacyCollection,
+    } as unknown as CollectionSnapshot;
+    await seed(empty, { snapshot: legacySnapshot });
+    expect((await view()).snapshot.collection.timezoneAutomatic).toBe(true);
+    expect(await queue.enqueue({ generation }, planAutomaticTimezone("Asia/Tokyo"))).toEqual({
+      status: "saved",
+      result: { updatedTimezone: "Asia/Tokyo" },
+    });
+
+    // Backward Study Day (Tokyo -> LA at 10:00 UTC) waits and queues nothing.
+    host = memoryReplicaHost();
+    synced = [];
+    queue = createPendingQueue({
+      access: createReplicaAccess(host),
+      now: () => Date.UTC(2050, 0, 1, 10),
+      requestSync: (user) => synced.push(user),
+    });
+    const tokyoSnapshot: CollectionSnapshot = {
+      ...snapshot,
+      collection: { ...snapshot.collection, timezone: "Asia/Tokyo", timezoneAutomatic: true },
+    };
+    ({ generation } = await seedReadyReplica(host, tokyoSnapshot, empty));
+    expect(
+      await queue.enqueue({ generation }, planAutomaticTimezone("America/Los_Angeles")),
+    ).toEqual({ status: "saved", result: {} });
+    expect(saved().pending).toHaveLength(0);
   });
 });

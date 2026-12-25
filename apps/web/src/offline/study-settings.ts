@@ -2,6 +2,7 @@ import {
   type Collection,
   type CollectionPreferences,
   type CollectionSnapshot,
+  DEFAULT_TIMEZONE_AUTOMATIC,
   type Deck,
   type DeckOverrides,
   type DeckPreset,
@@ -17,7 +18,11 @@ import {
 
 /** What a settings screen asks for; `planOfflineStudySettings` adds the displayed base. */
 export type OfflineStudySettingsIntent =
-  | { readonly kind: "collection_preferences"; readonly after: CollectionPreferences }
+  | {
+      readonly kind: "collection_preferences";
+      readonly after: CollectionPreferences;
+      readonly automatic?: true;
+    }
   | {
       readonly kind: "deck_preset_create";
       readonly name: string;
@@ -53,6 +58,9 @@ const labels = {
 } satisfies Record<OfflineStudySettingsChange["kind"], string>;
 
 export function studySettingsLabel(change: OfflineStudySettingsChange): string {
+  if (change.kind === "collection_preferences" && change.automatic) {
+    return "Update time zone automatically";
+  }
   return labels[change.kind];
 }
 
@@ -90,12 +98,21 @@ function buildChange(
     case "collection_preferences": {
       firstIssue(validateCollectionPreferences(intent.after));
       const { timezone, dayRolloverHour } = snapshot.collection;
-      const before = { timezone, dayRolloverHour };
+      const timezoneAutomatic = snapshot.collection.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
+      const before = { timezone, timezoneAutomatic, dayRolloverHour };
       const after = {
         timezone: intent.after.timezone,
+        timezoneAutomatic: intent.after.timezoneAutomatic,
         dayRolloverHour: intent.after.dayRolloverHour,
       };
-      return sameSettingsValue(before, after) ? null : { kind: intent.kind, before, after };
+      return sameSettingsValue(before, after)
+        ? null
+        : {
+            kind: intent.kind,
+            before,
+            after,
+            ...(intent.automatic ? { automatic: true as const } : {}),
+          };
     }
     case "deck_preset_create":
       firstIssue(validateDeckPresetConfig(intent.config));
@@ -443,7 +460,11 @@ export function rebaseStudySettingsChange(
   snapshot: CollectionSnapshot,
   change: OfflineStudySettingsChange,
 ): OfflineStudySettingsChange | null {
-  if (change.kind === "deck_preset_create") return null;
+  if (
+    change.kind === "deck_preset_create" ||
+    (change.kind === "collection_preferences" && change.automatic)
+  )
+    return null;
   const rows: StudySettingsRows = {
     collection: snapshot.collection,
     decks: new Map(snapshot.decks.map((deck) => [deck.id, deck])),

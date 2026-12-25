@@ -3,6 +3,7 @@ import {
   normalizeCollectionUiPreferences,
   type ReviewStateBeforeSnapshot,
 } from "@openstudy/domain";
+import { decideAutomaticTimezoneChange } from "@openstudy/scheduler";
 import { and, eq } from "drizzle-orm";
 import { computeBulkReschedulePlanForCollection } from "../preset-queries";
 import { parseJsonSafe } from "../row-mappers";
@@ -25,8 +26,53 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
     { connection, collectionId, now, serverTimezoneMove, recordReplicaChanges },
     payload,
   ) {
+    if (payload.automaticUpdate) {
+      const currentRow = connection.db
+        .select({
+          timezone: collections.timezone,
+          timezoneAutomatic: collections.timezoneAutomatic,
+          timezoneAwaitingChoice: collections.timezoneAwaitingChoice,
+          dayRolloverHour: collections.dayRolloverHour,
+        })
+        .from(collections)
+        .where(eq(collections.id, collectionId))
+        .get();
+      if (!currentRow?.timezoneAutomatic || currentRow.timezoneAwaitingChoice) {
+        recordReplicaChanges({});
+        return [collectionId];
+      }
+      const decision = decideAutomaticTimezoneChange(now, currentRow, payload.timezone);
+      switch (decision.status) {
+        case "apply":
+          connection.db
+            .update(collections)
+            .set({ timezone: decision.timezone, updatedAt: now })
+            .where(eq(collections.id, collectionId))
+            .run();
+          recordReplicaChanges({
+            collection: true,
+            timezoneChange: {
+              by: "automatic",
+              from: currentRow.timezone,
+              timezone: decision.timezone,
+            },
+          });
+          return [collectionId];
+        case "wait":
+        case "unchanged":
+        case "invalid":
+          recordReplicaChanges({});
+          return [collectionId];
+        default: {
+          const exhaustive: never = decision;
+          throw new Error(`Unhandled automatic timezone decision: ${String(exhaustive)}`);
+        }
+      }
+    }
+
     const updates: {
       timezone?: string;
+      timezoneAutomatic?: boolean;
       timezoneAwaitingChoice?: false;
       dayRolloverHour?: number;
       trashRetentionDays?: number;
@@ -41,6 +87,9 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
     if (payload.timezone !== undefined) {
       updates.timezone = payload.timezone;
       updates.timezoneAwaitingChoice = false;
+    }
+    if (payload.timezoneAutomatic !== undefined) {
+      updates.timezoneAutomatic = payload.timezoneAutomatic;
     }
     if (payload.dayRolloverHour !== undefined) {
       updates.dayRolloverHour = payload.dayRolloverHour;

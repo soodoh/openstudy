@@ -1,4 +1,15 @@
+import { DEFAULT_TIMEZONE_AUTOMATIC } from "./defaults";
 import type { CollectionPreferences, DeckOverrides, DeckPresetConfig } from "./models";
+
+/**
+ * Study Day preferences carried in an offline settings change. Older replicas omit
+ * `timezoneAutomatic` and merge only `timezone` and `dayRolloverHour`.
+ */
+export interface OfflineCollectionPreferences {
+  readonly timezone: string;
+  readonly timezoneAutomatic?: boolean;
+  readonly dayRolloverHour: number;
+}
 
 export interface OfflineDeckPresetSettings {
   readonly name: string;
@@ -18,8 +29,10 @@ export interface OfflineDeckSettings {
 export type OfflineStudySettingsChange =
   | {
       readonly kind: "collection_preferences";
-      readonly before: CollectionPreferences;
-      readonly after: CollectionPreferences;
+      readonly before: OfflineCollectionPreferences;
+      readonly after: OfflineCollectionPreferences;
+      /** True when queued automatically by device time zone following rather than in Settings. */
+      readonly automatic?: true;
     }
   | {
       readonly kind: "deck_preset_create";
@@ -103,19 +116,53 @@ function mergeFields(
 }
 
 export function mergeOfflineCollectionPreferences(
-  before: CollectionPreferences,
-  after: CollectionPreferences,
+  before: OfflineCollectionPreferences,
+  after: OfflineCollectionPreferences,
   current: CollectionPreferences,
 ): OfflineSettingsMerge<CollectionPreferences> {
-  const pick = ({ timezone, dayRolloverHour }: CollectionPreferences) => ({
+  const includeAutomatic =
+    before.timezoneAutomatic !== undefined || after.timezoneAutomatic !== undefined;
+  const beforeAutomatic = before.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
+  const afterAutomatic = after.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
+  const pinningFixedZone = includeAutomatic && beforeAutomatic && !afterAutomatic;
+  const pick = ({
     timezone,
+    timezoneAutomatic,
+    dayRolloverHour,
+  }: OfflineCollectionPreferences) => ({
+    timezone,
+    ...(includeAutomatic
+      ? { timezoneAutomatic: timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC }
+      : {}),
     dayRolloverHour,
   });
-  return mergeFields(
+  const result = mergeFields(
     pick(before),
     pick(after),
     pick(current),
   ) as OfflineSettingsMerge<CollectionPreferences>;
+  if (!pinningFixedZone) return result;
+  // Switching from Automatic to Fixed explicitly pins `after.timezone`, even when it matched
+  // `before.timezone` on the device; reject if another User changed the zone concurrently.
+  if (
+    !sameSettingsValue(current.timezone, before.timezone) &&
+    !sameSettingsValue(current.timezone, after.timezone)
+  ) {
+    if (!result.ok) {
+      return result.fields.includes("timezone")
+        ? result
+        : { ok: false, fields: ["timezone", ...result.fields] };
+    }
+    return { ok: false, fields: ["timezone"] };
+  }
+  if (!result.ok) return result;
+  return {
+    ok: true,
+    changes: {
+      ...result.changes,
+      ...(sameSettingsValue(current.timezone, after.timezone) ? {} : { timezone: after.timezone }),
+    },
+  };
 }
 
 function presetFields({ name, config }: OfflineDeckPresetSettings): Record<string, unknown> {

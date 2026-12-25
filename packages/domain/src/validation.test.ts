@@ -168,18 +168,51 @@ describe("@openstudy/domain validators", () => {
     expect(isValidIanaTimezone("Mars/Olympus_Mons")).toBe(false);
 
     expect(
-      validateCollectionPreferences({ timezone: "America/Los_Angeles", dayRolloverHour: 4 }),
+      validateCollectionPreferences({
+        timezone: "America/Los_Angeles",
+        timezoneAutomatic: true,
+        dayRolloverHour: 4,
+      }),
     ).toEqual({
       ok: true,
-      value: { timezone: "America/Los_Angeles", dayRolloverHour: 4 },
+      value: { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
     });
 
-    expect(validateCollectionPreferences({ timezone: "Invalid/Zone", dayRolloverHour: 4 }).ok).toBe(
-      false,
-    );
-    expect(validateCollectionPreferences({ timezone: "UTC", dayRolloverHour: 24 }).ok).toBe(false);
-    expect(validateCollectionPreferences({ timezone: "UTC", dayRolloverHour: -1 }).ok).toBe(false);
-    expect(validateCollectionPreferences({ timezone: "UTC", dayRolloverHour: 4.5 }).ok).toBe(false);
+    expect(
+      validateCollectionPreferences({
+        timezone: "Invalid/Zone",
+        timezoneAutomatic: true,
+        dayRolloverHour: 4,
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateCollectionPreferences({
+        timezone: "UTC",
+        timezoneAutomatic: "yes" as unknown as boolean,
+        dayRolloverHour: 4,
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateCollectionPreferences({
+        timezone: "UTC",
+        timezoneAutomatic: false,
+        dayRolloverHour: 24,
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateCollectionPreferences({
+        timezone: "UTC",
+        timezoneAutomatic: false,
+        dayRolloverHour: -1,
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateCollectionPreferences({
+        timezone: "UTC",
+        timezoneAutomatic: false,
+        dayRolloverHour: 4.5,
+      }).ok,
+    ).toBe(false);
   });
 
   test("validates DeckPresetConfig FSRS-6 weights (17/19/21), bounds, and steps", () => {
@@ -1359,6 +1392,108 @@ describe("@openstudy/domain validators", () => {
           type: "deck.unbury",
           payload: { id: "  " },
         },
+      }).ok,
+    ).toBe(false);
+  });
+
+  test("validates collection.update_preferences timezoneAutomatic and automaticUpdate payloads", () => {
+    const env = (payload: Record<string, unknown>) =>
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-pref",
+        collectionId: "col-1",
+        command: {
+          type: "collection.update_preferences",
+          payload: payload as never,
+        },
+      });
+
+    expect(env({ timezoneAutomatic: false }).ok).toBe(true);
+    expect(env({ timezone: "Asia/Tokyo", timezoneAutomatic: true }).ok).toBe(true);
+    expect(env({ timezoneAutomatic: "auto" }).ok).toBe(false);
+    expect(env({ timezone: "Asia/Tokyo", automaticUpdate: true }).ok).toBe(true);
+    expect(env({ automaticUpdate: true }).ok).toBe(false);
+    expect(env({ timezone: "Asia/Tokyo", automaticUpdate: false }).ok).toBe(false);
+    expect(env({ timezone: "Asia/Tokyo", dayRolloverHour: 5, automaticUpdate: true }).ok).toBe(
+      false,
+    );
+    expect(
+      env({ timezone: "Asia/Tokyo", timezoneAutomatic: false, automaticUpdate: true }).ok,
+    ).toBe(false);
+  });
+
+  test("validates study_settings.offline_change collection_preferences with legacy, mode, and automatic payloads", () => {
+    const env = (change: Record<string, unknown>) =>
+      validateDomainCommandEnvelope({
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-offline-pref",
+        collectionId: "col-1",
+        baseRevision: 1,
+        command: {
+          type: "study_settings.offline_change",
+          payload: { change: change as never, dependsOn: [] },
+        },
+      });
+
+    // Legacy 2-key preferences remain accepted
+    expect(
+      env({
+        kind: "collection_preferences",
+        before: { timezone: "UTC", dayRolloverHour: 4 },
+        after: { timezone: "Asia/Tokyo", dayRolloverHour: 4 },
+      }).ok,
+    ).toBe(true);
+
+    // 3-key preferences with timezoneAutomatic
+    expect(
+      env({
+        kind: "collection_preferences",
+        before: { timezone: "UTC", timezoneAutomatic: true, dayRolloverHour: 4 },
+        after: { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 5 },
+      }).ok,
+    ).toBe(true);
+
+    // Automatic update: valid when only timezone changed and both sides are automatic
+    expect(
+      env({
+        kind: "collection_preferences",
+        before: { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+        after: { timezone: "Asia/Tokyo", timezoneAutomatic: true, dayRolloverHour: 4 },
+        automatic: true,
+      }).ok,
+    ).toBe(true);
+
+    // Automatic update cannot smuggle rollover or mode changes, or be false/unchanged
+    expect(
+      env({
+        kind: "collection_preferences",
+        before: { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+        after: { timezone: "Asia/Tokyo", timezoneAutomatic: true, dayRolloverHour: 5 },
+        automatic: true,
+      }).ok,
+    ).toBe(false);
+    expect(
+      env({
+        kind: "collection_preferences",
+        before: { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+        after: { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 4 },
+        automatic: true,
+      }).ok,
+    ).toBe(false);
+    expect(
+      env({
+        kind: "collection_preferences",
+        before: { timezone: "Asia/Tokyo", timezoneAutomatic: true, dayRolloverHour: 4 },
+        after: { timezone: "Asia/Tokyo", timezoneAutomatic: true, dayRolloverHour: 4 },
+        automatic: true,
+      }).ok,
+    ).toBe(false);
+    expect(
+      env({
+        kind: "collection_preferences",
+        before: { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+        after: { timezone: "Asia/Tokyo", timezoneAutomatic: true, dayRolloverHour: 4 },
+        automatic: false,
       }).ok,
     ).toBe(false);
   });

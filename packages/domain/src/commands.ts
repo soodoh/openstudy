@@ -68,6 +68,11 @@ export type DomainCommand =
       readonly type: "collection.update_preferences";
       readonly payload: Partial<CollectionPreferences & CleanupPreferences> & {
         readonly uiPreferences?: CollectionUiPreferencesPatch;
+        /**
+         * Automatic device time zone follow: applies `timezone` only when the Collection is on
+         * Automatic (and not awaiting initial choice) and the Study Day would not move backwards.
+         */
+        readonly automaticUpdate?: true;
       };
     }
   | {

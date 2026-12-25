@@ -54,6 +54,7 @@ export function mapCollectionRow(row: typeof collections.$inferSelect): Collecti
     id: row.id,
     userId: row.userId,
     timezone: row.timezone,
+    timezoneAutomatic: row.timezoneAutomatic,
     dayRolloverHour: row.dayRolloverHour,
     trashRetentionDays: row.trashRetentionDays,
     unusedMediaCleanupEnabled: row.unusedMediaCleanupEnabled,

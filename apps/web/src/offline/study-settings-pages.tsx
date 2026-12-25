@@ -1,5 +1,6 @@
 import {
   type CollectionSnapshot,
+  DEFAULT_TIMEZONE_AUTOMATIC,
   type Deck,
   getDeckAncestorIds,
   resolveDeckPath,
@@ -12,6 +13,7 @@ import {
   StudyDaySettingsCard,
 } from "@openstudy/ui";
 import { useMemo, useState } from "react";
+import { resolveAutomaticTimezonePreview } from "../lib/automatic-timezone";
 import { enqueuePendingChanges } from "./browser-pending-queue";
 import { planStudySettings } from "./pending-plans";
 import { unavailableMessage } from "./pending-queue";
@@ -89,12 +91,18 @@ export function OfflineStudyDaySettings({ replica, snapshot }: OfflineSettingsPr
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { collection } = snapshot;
+  const preferences = {
+    timezone: collection.timezone,
+    timezoneAutomatic: collection.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC,
+    dayRolloverHour: collection.dayRolloverHour,
+  };
   return (
     <section className="space-y-4">
       <ReadOnlyNotice replica={replica} />
       <StudyDaySettingsCard
-        preferences={collection}
+        preferences={preferences}
         currentStudyDay={getStudyDay(Date.now(), collection)}
+        resolveAutomaticTimezone={resolveAutomaticTimezonePreview}
         busy={busy || !canWrite(replica)}
         statusMessage={status}
         errorMessage={error}
@@ -104,8 +112,11 @@ export function OfflineStudyDaySettings({ replica, snapshot }: OfflineSettingsPr
           setError(null);
           try {
             await save(replica, { kind: "collection_preferences", after });
+            const zoneLabel = after.timezoneAutomatic
+              ? `Automatic (${after.timezone})`
+              : after.timezone;
             setStatus(
-              `Saved on this device: Study Days use ${after.timezone} and start at ${String(after.dayRolloverHour).padStart(2, "0")}:00.`,
+              `Saved on this device: Study Days use ${zoneLabel} and start at ${String(after.dayRolloverHour).padStart(2, "0")}:00.`,
             );
           } catch (failure) {
             setError(failure instanceof Error ? failure.message : "Settings were not saved.");

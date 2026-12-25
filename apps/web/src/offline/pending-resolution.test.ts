@@ -140,8 +140,8 @@ describe("Apply mine", () => {
     expect(ledger?.pending[0]?.edit.command.payload).toEqual({
       change: {
         kind: "collection_preferences",
-        before: { timezone: "Europe/Paris", dayRolloverHour: 4 },
-        after: { timezone: "Europe/Paris", dayRolloverHour: 5 },
+        before: { timezone: "Europe/Paris", timezoneAutomatic: true, dayRolloverHour: 4 },
+        after: { timezone: "Europe/Paris", timezoneAutomatic: true, dayRolloverHour: 5 },
       },
       dependsOn: [],
     });

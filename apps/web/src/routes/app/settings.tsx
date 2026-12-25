@@ -5,6 +5,7 @@ import {
   DEFAULT_DAY_ROLLOVER_HOUR,
   DEFAULT_STUDY_PREFERENCES,
   DEFAULT_TIMEZONE,
+  DEFAULT_TIMEZONE_AUTOMATIC,
   type StudyPreferences,
   type StudyPreferencesPatch,
 } from "@openstudy/domain";
@@ -20,6 +21,7 @@ import {
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import { useCollection } from "../../components/collection-context";
+import { resolveAutomaticTimezonePreview } from "../../lib/automatic-timezone";
 import { createOperationId } from "../../lib/operation-id";
 import { formatPageTitle } from "../../lib/page-title";
 import type { CollectionOverviewData } from "../../server/runtime-registry";
@@ -57,10 +59,12 @@ function SettingsPage() {
   const studyDayPrefs: CollectionPreferences = activeCollection
     ? {
         timezone: activeCollection.timezone,
+        timezoneAutomatic: activeCollection.timezoneAutomatic,
         dayRolloverHour: activeCollection.dayRolloverHour,
       }
     : {
         timezone: DEFAULT_TIMEZONE,
+        timezoneAutomatic: DEFAULT_TIMEZONE_AUTOMATIC,
         dayRolloverHour: DEFAULT_DAY_ROLLOVER_HOUR,
       };
   const cleanupPrefs: CleanupPreferences = activeCollection
@@ -98,8 +102,13 @@ function SettingsPage() {
         if (body?.overview) {
           setOverview(body.overview);
         }
+        const savedCollection = body?.overview?.collection;
+        const zoneLabel =
+          (savedCollection?.timezoneAutomatic ?? next.timezoneAutomatic)
+            ? `Automatic · ${savedCollection?.timezone ?? next.timezone}`
+            : (savedCollection?.timezone ?? next.timezone);
         setStudyDayStatus(
-          `Study Day settings saved (${next.timezone}, rollover at ${String(next.dayRolloverHour).padStart(2, "0")}:00).`,
+          `Study Day settings saved (${zoneLabel}, rollover at ${String(next.dayRolloverHour).padStart(2, "0")}:00).`,
         );
       } catch (error) {
         setStudyDayError(
@@ -261,6 +270,7 @@ function SettingsPage() {
       <StudyDaySettingsCard
         preferences={studyDayPrefs}
         currentStudyDay={activeOverview?.studyDay}
+        resolveAutomaticTimezone={resolveAutomaticTimezonePreview}
         busy={savingStudyDay}
         statusMessage={studyDayStatus}
         errorMessage={studyDayError}

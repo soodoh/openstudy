@@ -162,6 +162,13 @@
       "when": 1798158649612,
       "tag": "0022_collection_timezone_awaiting_choice",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1798173435352,
+      "tag": "0023_collection_timezone_automatic",
+      "breakpoints": true
     }
   ]
 }

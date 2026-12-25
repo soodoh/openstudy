@@ -134,8 +134,10 @@ test.describe("local invite-only auth E2E", () => {
     const learnerPage = await learnerContext.newPage();
     await learnerPage.goto(inviteUrl);
     await expect(learnerPage.getByRole("heading", { name: "Accept invitation" })).toBeVisible();
-    // The invitation preselects the browser's time zone, and the User can change it.
-    await expect(learnerPage.getByLabel("Timezone (IANA)")).toHaveValue("Asia/Tokyo");
+    // The invitation preselects Automatic with the browser's detected time zone, and the User can
+    // switch to a fixed zone.
+    await expect(learnerPage.getByRole("radio", { name: "Automatic" })).toBeChecked();
+    await expect(learnerPage.getByText("detected: Asia/Tokyo")).toBeVisible();
 
     // On a slow connection, the server-rendered form is filled in before its scripts arrive.
     const formFilled = Promise.withResolvers<void>();
@@ -149,11 +151,13 @@ test.describe("local invite-only auth E2E", () => {
       .getByLabel("Password (minimum 12 characters)")
       .fill("learner-e2e-password-123");
     await learnerPage.getByLabel("Confirm password").fill("learner-e2e-password-123");
-    await learnerPage.getByLabel("Timezone (IANA)").fill("Asia/Seoul");
+    await learnerPage.getByRole("radio", { name: "Fixed time zone" }).check();
     formFilled.resolve();
-    // The browser's own time zone list replaces the short server-rendered one after hydration.
+    // Pre-hydration mode selection survives hydration and mounts the full browser time zone list.
+    await expect(learnerPage.getByRole("radio", { name: "Fixed time zone" })).toBeChecked();
     await expect(learnerPage.locator('option[value="Pacific/Chatham"]')).toBeAttached();
     await expect(learnerPage.getByLabel("Display name")).toHaveValue("Invited Learner");
+    await learnerPage.getByLabel("Timezone (IANA)").fill("Asia/Seoul");
     await expect(learnerPage.getByLabel("Timezone (IANA)")).toHaveValue("Asia/Seoul");
     await learnerPage.getByRole("button", { name: "Set password & sign in" }).click();
 
@@ -164,6 +168,7 @@ test.describe("local invite-only auth E2E", () => {
     ).toBeVisible();
 
     await learnerPage.goto(`${server.origin}/app/settings`);
+    await expect(learnerPage.getByRole("radio", { name: "Fixed time zone" })).toBeChecked();
     await expect(learnerPage.getByLabel("Timezone (IANA)")).toHaveValue("Asia/Seoul");
 
     // Redeeming invitation MUST NOT mark mailbox verified
@@ -225,8 +230,8 @@ test.describe("first local Admin time zone", () => {
     }
 
     const page = await signIn("America/Los_Angeles");
-    const choice = page.getByLabel("Timezone (IANA)");
-    await expect(choice).toHaveValue("America/Los_Angeles");
+    await expect(page.getByRole("radio", { name: "Automatic" })).toBeChecked();
+    await expect(page.getByText("detected: America/Los_Angeles")).toBeVisible();
     // No route under /app shows anything else until a time zone is saved.
     await page.goto(`${server.origin}/app/study`);
     await expect(page.getByRole("heading", { name: "Choose your time zone" })).toBeVisible();
@@ -238,12 +243,15 @@ test.describe("first local Admin time zone", () => {
     await wrongUser.getByRole("link", { name: "Sign out" }).click();
     await expect(wrongUser).toHaveURL(`${server.origin}/sign-in`);
     await wrongUser.context().close();
-    await expect(choice).toHaveValue("America/Los_Angeles");
+    await expect(page.getByRole("radio", { name: "Automatic" })).toBeChecked();
+    await expect(page.getByText("detected: America/Los_Angeles")).toBeVisible();
     // A second device is left on the same question.
     const otherDevice = await signIn("Asia/Tokyo");
-    await expect(otherDevice.getByLabel("Timezone (IANA)")).toHaveValue("Asia/Tokyo");
+    await expect(otherDevice.getByRole("radio", { name: "Automatic" })).toBeChecked();
+    await expect(otherDevice.getByText("detected: Asia/Tokyo")).toBeVisible();
 
-    await choice.fill("Not/A_Zone");
+    await page.getByRole("radio", { name: "Fixed time zone" }).check();
+    await page.getByLabel("Timezone (IANA)").fill("Not/A_Zone");
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByRole("alert")).toContainText("Invalid IANA timezone");
     await chooseTimezone(page, "UTC");
@@ -256,12 +264,14 @@ test.describe("first local Admin time zone", () => {
     await expect(otherDevice.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
     await expect(otherDevice).toHaveTitle("Decks · OpenStudy");
     await otherDevice.goto(`${server.origin}/app/settings`);
+    await expect(otherDevice.getByRole("radio", { name: "Fixed time zone" })).toBeChecked();
     await expect(otherDevice.getByLabel("Timezone (IANA)")).toHaveValue("UTC");
 
-    // Nor does a later sign-in from another time zone ask or change it.
+    // Nor does a later sign-in from another time zone ask or change a fixed zone.
     const later = await signIn("Europe/Paris");
     await expect(later.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
     await later.goto(`${server.origin}/app/settings`);
+    await expect(later.getByRole("radio", { name: "Fixed time zone" })).toBeChecked();
     await expect(later.getByLabel("Timezone (IANA)")).toHaveValue("UTC");
     for (const opened of [page, otherDevice, later]) await opened.context().close();
   });

@@ -146,6 +146,7 @@ export interface RedeemInvitationInput {
   readonly name: string;
   readonly password: string;
   readonly timezone?: string;
+  readonly timezoneAutomatic?: boolean;
   readonly headers: Headers;
 }
 

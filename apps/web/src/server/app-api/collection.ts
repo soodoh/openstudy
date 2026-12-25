@@ -28,6 +28,10 @@ export const COLLECTION_OPERATIONS = [
           : undefined;
       return {
         ...(typeof body.timezone === "string" ? { timezone: body.timezone } : {}),
+        ...(typeof body.timezoneAutomatic === "boolean"
+          ? { timezoneAutomatic: body.timezoneAutomatic }
+          : {}),
+        ...(body.automaticUpdate === true ? { automaticUpdate: true as const } : {}),
         ...(typeof body.dayRolloverHour === "number"
           ? { dayRolloverHour: body.dayRolloverHour }
           : {}),

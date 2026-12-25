@@ -1,4 +1,3 @@
-import { DEFAULT_TIMEZONE } from "@openstudy/domain";
 import {
   buildScheduleContextForCard,
   buryCard,
@@ -12,7 +11,10 @@ import {
 } from "@openstudy/scheduler";
 import { and, eq } from "drizzle-orm";
 import { readSyncEpoch } from "../replica-epoch";
-import { movedFromUtcSinceCheckpoint, requireVerifiedDependencies } from "../replica-history";
+import {
+  requireVerifiedDependencies,
+  timezoneMovedWithoutUserSinceCheckpoint,
+} from "../replica-history";
 import { collections, commandReceipts } from "../schema";
 import { loadRatingSubject, rateCard } from "./rating";
 import { isRatingAdmitted, ratingDecksAvailable } from "./rating-admission";
@@ -29,25 +31,30 @@ function conflict(message: string): never {
 }
 
 /**
- * Whether the device rated on UTC from a checkpoint before the upgrade moved the Collection to the
- * server's time zone. The Review then keeps its UTC Study Day (ADR-0014) and is verified on UTC. A
- * rating made after choosing another time zone offline names that one in its rules instead.
+ * When the Collection's time zone only moved through non-User moves (the upgrade's UTC move or
+ * automatic device following) since this device's checkpoint, returns the time zone the device
+ * rated on so the Review keeps its recorded Study Day (ADR-0014) without conflicting.
  */
-function ratedOnUtcBeforeMove(ctx: CommandExecutionContext, rules: string): boolean {
+function nonUserMovedRatingTimezone(
+  ctx: CommandExecutionContext,
+  rules: string,
+  dependsOn: readonly string[],
+): string | undefined {
   const device = offlineStudyRulesTimezone(rules);
-  if (device !== DEFAULT_TIMEZONE || ctx.baseRevision === null) return false;
+  if (!device || ctx.baseRevision === null) return undefined;
   const row = ctx.connection.db
     .select({ timezone: collections.timezone })
     .from(collections)
     .where(eq(collections.id, ctx.collectionId))
     .get();
-  return (
-    row !== undefined &&
-    movedFromUtcSinceCheckpoint(ctx, {
-      device,
-      current: row.timezone,
-    })
-  );
+  if (!row || row.timezone === device) return undefined;
+  return timezoneMovedWithoutUserSinceCheckpoint(ctx, {
+    device,
+    current: row.timezone,
+    dependsOn,
+  })
+    ? device
+    : undefined;
 }
 
 export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
@@ -89,7 +96,7 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
       ctx,
       cardId,
       reviewedAt,
-      ratedOnUtcBeforeMove(ctx, payload.rules) ? DEFAULT_TIMEZONE : undefined,
+      nonUserMovedRatingTimezone(ctx, payload.rules, dependsOn),
     );
     if (!subject || subject.card.trashedAt !== null || subject.note.trashedAt !== null) {
       conflict("This Card is no longer available for study.");

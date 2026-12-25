@@ -7,6 +7,7 @@ import {
   DEFAULT_DECK_PRESET_CONFIG,
   DEFAULT_DECK_PRESET_NAME,
   DEFAULT_TIMEZONE,
+  DEFAULT_TIMEZONE_AUTOMATIC,
   DEFAULT_TRASH_RETENTION_DAYS,
   DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED,
   DEFAULT_UNUSED_MEDIA_CLEANUP_HOUR,
@@ -28,6 +29,8 @@ export interface SeedUserCollectionOptions {
    * awaits the User's choice at their first sign-in.
    */
   readonly timezone?: string;
+  /** Whether the Collection follows the User's device time zone automatically. Defaults to true. */
+  readonly timezoneAutomatic?: boolean;
   readonly dayRolloverHour?: number;
   readonly now?: number;
 }
@@ -132,6 +135,10 @@ export function ensureUserCollectionSeeded(
     if (!col) {
       const collectionId = randomUUID();
       const { timezone, timezoneAwaitingChoice } = resolveTimezone(options?.timezone);
+      const timezoneAutomatic =
+        typeof options?.timezoneAutomatic === "boolean"
+          ? options.timezoneAutomatic
+          : DEFAULT_TIMEZONE_AUTOMATIC;
       const dayRolloverHour = resolveRolloverHour(options?.dayRolloverHour);
 
       connection.db
@@ -140,6 +147,7 @@ export function ensureUserCollectionSeeded(
           id: collectionId,
           userId,
           timezone,
+          timezoneAutomatic,
           timezoneAwaitingChoice,
           dayRolloverHour,
           trashRetentionDays: DEFAULT_TRASH_RETENTION_DAYS,
@@ -158,6 +166,7 @@ export function ensureUserCollectionSeeded(
         id: collectionId,
         userId,
         timezone,
+        timezoneAutomatic,
         timezoneAwaitingChoice,
         dayRolloverHour,
         trashRetentionDays: DEFAULT_TRASH_RETENTION_DAYS,

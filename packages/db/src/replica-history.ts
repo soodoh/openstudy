@@ -52,9 +52,11 @@ export const noteEdit = {
   },
 };
 
-/** Who changed `collections.timezone`, recorded on preference receipts for `movedFromUtcSinceCheckpoint`. */
+/** Who changed `collections.timezone`, recorded on preference receipts for non-User move checks. */
 export type TimezoneChangeRecord =
   | { readonly by: "server-move"; readonly timezone: string }
+  | { readonly by: "automatic"; readonly from: string; readonly timezone: string }
+  | { readonly by: "automatic-deferred"; readonly from: string; readonly timezone: string }
   | { readonly by: "user" };
 
 /** Exact rows a command changed, stored with its receipt and replayed by pulls and history checks. */
@@ -126,9 +128,16 @@ function isNoteEditRecord(edit: unknown): edit is NoteEditRecord {
 
 function isTimezoneChangeRecord(value: unknown): value is TimezoneChangeRecord {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const record = value as { by?: unknown; timezone?: unknown };
-  if (record.by === "user") return record.timezone === undefined;
-  return record.by === "server-move" && typeof record.timezone === "string";
+  const record = value as { by?: unknown; from?: unknown; timezone?: unknown };
+  if (record.by === "user") return record.from === undefined && record.timezone === undefined;
+  if (record.by === "server-move") {
+    return record.from === undefined && typeof record.timezone === "string";
+  }
+  return (
+    (record.by === "automatic" || record.by === "automatic-deferred") &&
+    typeof record.from === "string" &&
+    typeof record.timezone === "string"
+  );
 }
 
 /** Receipts written before a row kind existed omit it; it was unchanged. */
@@ -289,23 +298,33 @@ const timezonePreferenceCommands = [
 ] as const satisfies readonly CommandType[];
 
 /**
- * Whether a device still on UTC made its change from a checkpoint before the upgrade moved the
- * Collection to its `current` time zone, with no later User time zone write. The move is not a
- * User's change, so the change is judged on UTC instead of conflicting; a later User write (even
- * one picking the same zone) ends that exception. `device` is the time zone the device was on:
- * one already moved on by an earlier Pending Change is judged on the Collection as it is.
+ * Whether the Collection's time zone only moved through non-User moves (`server-move` or
+ * `automatic`) since `baseRevision`, from `device` to `current` (or from a verified `automatic`
+ * / `automatic-deferred` dependency matching `device`). Any external `user` time zone write ends
+ * this exception so concurrent explicit User edits still surface a conflict.
  */
-export function movedFromUtcSinceCheckpoint(
+export function timezoneMovedWithoutUserSinceCheckpoint(
   {
     connection,
     collectionId,
     baseRevision,
   }: Pick<CommandExecutionContext, "connection" | "collectionId" | "baseRevision">,
-  { device, current }: { readonly device: unknown; readonly current: string },
+  {
+    device,
+    current,
+    dependsOn = [],
+  }: {
+    readonly device: unknown;
+    readonly current: string;
+    readonly dependsOn?: readonly string[];
+  },
 ): boolean {
-  if (device !== DEFAULT_TIMEZONE || baseRevision === null) return false;
+  if (typeof device !== "string" || baseRevision === null) return false;
   const receipts = connection.db
-    .select({ json: commandReceipts.replicaChangesJson })
+    .select({
+      operationId: commandReceipts.operationId,
+      json: commandReceipts.replicaChangesJson,
+    })
     .from(commandReceipts)
     .where(
       and(
@@ -316,17 +335,58 @@ export function movedFromUtcSinceCheckpoint(
     )
     .orderBy(asc(commandReceipts.resultingRevision))
     .all();
-  let movedTo: string | null = null;
-  for (const { json } of receipts) {
+  const deps = new Set(dependsOn);
+  let firstFrom: string | null = null;
+  let lastTo: string | null = null;
+  let matchedAutomaticDependency = false;
+  let sawUserChange = false;
+  for (const { operationId, json } of receipts) {
     const changes = parseReplicaChanges(json);
     if (!changes) return false;
-    if (changes.timezoneChange?.by === "server-move") {
-      movedTo = changes.timezoneChange.timezone;
-    } else if (changes.timezoneChange?.by === "user") {
-      movedTo = null;
+    const tc = changes.timezoneChange;
+    if (!tc) continue;
+    switch (tc.by) {
+      case "user":
+        if (deps.has(operationId)) {
+          firstFrom = null;
+          lastTo = null;
+          matchedAutomaticDependency = false;
+          sawUserChange = false;
+        } else {
+          sawUserChange = true;
+        }
+        break;
+      case "server-move":
+        if (!sawUserChange) {
+          if (firstFrom === null) firstFrom = DEFAULT_TIMEZONE;
+          lastTo = tc.timezone;
+        }
+        break;
+      case "automatic":
+        if (!sawUserChange) {
+          if (firstFrom === null) firstFrom = tc.from;
+          lastTo = tc.timezone;
+        }
+        if (deps.has(operationId) && tc.timezone === device) {
+          matchedAutomaticDependency = true;
+          sawUserChange = false;
+        }
+        break;
+      case "automatic-deferred":
+        if (deps.has(operationId) && tc.timezone === device) {
+          matchedAutomaticDependency = true;
+          sawUserChange = false;
+        }
+        break;
+      default: {
+        const exhaustive: never = tc;
+        throw new Error(`Unhandled timezone change record: ${String(exhaustive)}`);
+      }
     }
   }
-  return movedTo === current;
+  if (sawUserChange) return false;
+  if (matchedAutomaticDependency) return true;
+  return firstFrom === device && lastTo === current;
 }
 
 export type OfflineBaseEntity = "note" | "card" | "deck";

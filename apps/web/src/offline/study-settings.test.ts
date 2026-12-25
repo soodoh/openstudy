@@ -49,6 +49,7 @@ const snapshot: CollectionSnapshot = {
     id: collectionId,
     userId: "learner",
     timezone: "UTC",
+    timezoneAutomatic: true,
     dayRolloverHour: 4,
     trashRetentionDays: 30,
     unusedMediaCleanupEnabled: true,
@@ -116,7 +117,7 @@ test("queued settings survive as a local overlay with the online reassignment ru
   ({ ledger } = queue(ledger, { kind: "deck_preset_delete", presetId: "exam" }));
   ({ ledger } = queue(ledger, {
     kind: "collection_preferences",
-    after: { timezone: "Asia/Tokyo", dayRolloverHour: 0 },
+    after: { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 0 },
   }));
 
   const local = projectPendingReplica(snapshot, ledger).snapshot;
@@ -130,7 +131,11 @@ test("queued settings survive as a local overlay with the online reassignment ru
   expect(local.decks[0]?.overrides).toEqual({
     todayDailyLimits: { newPerDay: 3, studyDay: "2050-01-02" },
   });
-  expect(local.collection).toMatchObject({ timezone: "Asia/Tokyo", dayRolloverHour: 0 });
+  expect(local.collection).toMatchObject({
+    timezone: "Asia/Tokyo",
+    timezoneAutomatic: false,
+    dayRolloverHour: 0,
+  });
   expect(change(ledger.pending[1] as OfflinePendingChange)).toMatchObject({
     reassignedDeckIds: ["child", "other"],
   });
@@ -175,4 +180,20 @@ test("reuses Default protection and reads the subtree's Deck Presets from the lo
   expect(change(assigned.entry)).toMatchObject({
     before: { parent: "default", child: "exam" },
   });
+});
+
+test("plans and projects an automatic time zone change in the local overlay", () => {
+  const { ledger, entry } = queue(empty, {
+    kind: "collection_preferences",
+    after: { timezone: "Asia/Tokyo", timezoneAutomatic: true, dayRolloverHour: 4 },
+    automatic: true,
+  });
+  expect(change(entry)).toEqual({
+    kind: "collection_preferences",
+    before: { timezone: "UTC", timezoneAutomatic: true, dayRolloverHour: 4 },
+    after: { timezone: "Asia/Tokyo", timezoneAutomatic: true, dayRolloverHour: 4 },
+    automatic: true,
+  });
+  const local = projectPendingReplica(snapshot, ledger).snapshot;
+  expect(local.collection).toMatchObject({ timezone: "Asia/Tokyo", timezoneAutomatic: true });
 });

@@ -3,7 +3,7 @@
 // a refactor of dependency inference must leave it unchanged.
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_DECK_PRESET_CONFIG, OFFLINE_NOTE_CHANGE_VERSION } from "@openstudy/domain";
-import { LEECH_TAG } from "@openstudy/scheduler";
+import { getStudyDay, LEECH_TAG } from "@openstudy/scheduler";
 import {
   dependencySnapshot,
   NOW,
@@ -30,6 +30,7 @@ import {
 import { PENDING_FIXTURES } from "./pending-fixtures";
 import { projectPendingSnapshot } from "./pending-overlay";
 import {
+  planAutomaticTimezone,
   planDeckChange,
   planNoteAuthoring,
   planNoteChange,
@@ -67,6 +68,7 @@ const BASE: Record<Reader, string> = {
   "settings-subdecks": "",
   "settings-preset-delete": "",
   "settings-collection": "",
+  "automatic-timezone": "",
   rating: "",
   undo: "unavailable",
 };
@@ -203,6 +205,9 @@ const CLEAN: Matrix = {
     "v8-subdecks": "v8-subdecks",
   },
   "settings-collection": {
+    "v8-collection": "v8-collection",
+  },
+  "automatic-timezone": {
     "v8-collection": "v8-collection",
   },
   rating: {
@@ -573,13 +578,63 @@ describe("chains of local changes", () => {
             () =>
               planStudySettings({
                 kind: "collection_preferences",
-                after: { timezone: "UTC", dayRolloverHour: 2 },
+                after: { timezone: "UTC", timezoneAutomatic: true, dayRolloverHour: 2 },
               }),
           ],
         ],
         (view) => rate(view),
       ),
     ).toBe("preset rollover");
+  });
+
+  test("an automatic time zone change does not depend on earlier ratings, and later ratings depend on it", () => {
+    const laSnapshot = {
+      ...dependencySnapshot,
+      collection: {
+        ...dependencySnapshot.collection,
+        timezone: "America/Los_Angeles",
+        timezoneAutomatic: true,
+      },
+      studyUsage: {
+        studyDay: getStudyDay(NOW, { timezone: "America/Los_Angeles", dayRolloverHour: 4 }),
+        byCardId: {},
+      },
+    };
+    expect(
+      after(
+        [["before-rating", (view) => rate(view)]],
+        () => planAutomaticTimezone("Asia/Tokyo"),
+        laSnapshot,
+      ),
+    ).toBe("");
+    expect(
+      after(
+        [
+          ["before-rating", (view) => rate(view)],
+          ["auto-tz", () => planAutomaticTimezone("Asia/Tokyo")],
+        ],
+        (view) => rate(view, { deckId: "child" }),
+        laSnapshot,
+      ),
+    ).toBe("auto-tz");
+  });
+
+  test("a rating does not depend on a timezoneAutomatic toggle that keeps the same zone and rollover", () => {
+    expect(
+      after(
+        [
+          [
+            "toggle-auto",
+            () =>
+              planStudySettings({
+                kind: "collection_preferences",
+                after: { timezone: "UTC", timezoneAutomatic: false, dayRolloverHour: 4 },
+              }),
+          ],
+        ],
+        (view) => rate(view),
+      ),
+    ).toBe("");
   });
 
   test("a rating waits for Deck changes that place its Home Deck, not for renames", () => {

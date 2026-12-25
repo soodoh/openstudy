@@ -1,7 +1,9 @@
+import { decideAutomaticTimezoneChange } from "@openstudy/scheduler";
 import {
   AppShell,
   type CommandPaletteDeckTarget,
   type CommandPaletteFilteredDeckTarget,
+  detectBrowserTimezone,
   useTheme,
 } from "@openstudy/ui";
 import {
@@ -12,12 +14,16 @@ import {
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { renderAppRouterLink } from "../components/app-navigation";
+import { AutomaticTimezoneNotice } from "../components/automatic-timezone-notice";
 import { CollectionProvider, useCollection } from "../components/collection-context";
 import { TimezoneChoice } from "../components/timezone-choice";
+import { type AutomaticTimezoneTrigger, useAutomaticTimezoneSync } from "../lib/automatic-timezone";
 import { getHttpErrorStatus } from "../lib/http-error";
+import { createOperationId } from "../lib/operation-id";
 import { signOutPath } from "../offline/navigation";
+import { hasPendingCollectionPreferences } from "../offline/pending-kinds/settings";
 import { OfflineAccessLocked } from "../offline/sign-out";
 import { OfflineUrgentBanner, SessionExpiryNotice } from "../offline/sync-status";
 import { OfflineReplicaContext, useOfflineReplica } from "../offline/use-offline-replica";
@@ -28,7 +34,7 @@ import {
 } from "../offline/use-offline-session";
 import { getServerAuthState } from "../server/auth-fns";
 import { getCollectionOverviewFn } from "../server/collection-fns";
-import type { ActiveSessionInfo } from "../server/runtime-registry";
+import type { ActiveSessionInfo, CollectionOverviewData } from "../server/runtime-registry";
 
 export const Route = createFileRoute("/app")({
   headers: () => ({ "cache-control": "no-store" }),
@@ -84,16 +90,93 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
   const offlineSession = useOfflineSession(identity, { expectedUserId: session.user.id });
   const loadedReplica = useOfflineReplica(session.user.id);
   const replica = loadedReplica?.grant === identity?.grant ? loadedReplica : null;
+  const hasPendingPreferences = hasPendingCollectionPreferences(replica?.sync.pending);
   const expired = offlineSession === "expired" && Boolean(replica);
   const hasConflicts =
     replica?.sync.pending.some(({ problem }) => problem?.kind === "conflict") ?? false;
   const onDecks =
     activePath === "/app" || activePath === "/app/" || activePath.startsWith("/app/decks/");
-  const { overview, openAddNote, distractionFree, contextualPaletteActions } = useCollection();
+  const {
+    overview,
+    setOverview,
+    refreshOverview,
+    openAddNote,
+    distractionFree,
+    contextualPaletteActions,
+  } = useCollection();
   const { preference: themePreference, setPreference: setThemePreference } = useTheme();
+  const overviewRef = useRef(overview);
+  overviewRef.current = overview;
+  const replicaRevisionRef = useRef(replica?.snapshot.collection.revision ?? -1);
+  replicaRevisionRef.current = replica?.snapshot.collection.revision ?? -1;
 
   const effectiveDistractionFree =
     activePath === "/app/study" ? (distractionFree ?? ssrStudyDistractionFree) : false;
+
+  const checkAutomaticTimezone = useCallback(
+    async (trigger: AutomaticTimezoneTrigger): Promise<string | null> => {
+      const detected = detectBrowserTimezone();
+      if (!detected) return null;
+      const replicaAhead =
+        replicaRevisionRef.current > (overviewRef.current?.collection.revision ?? -1);
+      const currentOverview =
+        trigger === "open" && !replicaAhead
+          ? overviewRef.current
+          : ((await refreshOverview().catch(() => null)) ?? overviewRef.current);
+      if (
+        !currentOverview ||
+        currentOverview.timezoneAwaitingChoice ||
+        !currentOverview.collection.timezoneAutomatic
+      ) {
+        return null;
+      }
+      const decision = decideAutomaticTimezoneChange(
+        Date.now(),
+        currentOverview.collection,
+        detected,
+      );
+      if (decision.status !== "apply") return null;
+
+      const response = await fetch("/api/collection/preferences", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          timezone: decision.timezone,
+          automaticUpdate: true,
+          operationId: createOperationId(),
+        }),
+      });
+      if (!response.ok) return null;
+      const body = (await response.json().catch(() => null)) as {
+        collection?: { readonly timezone?: string };
+        overview?: CollectionOverviewData;
+      } | null;
+      if (body?.overview) {
+        setOverview(body.overview);
+      }
+      if (
+        body?.collection?.timezone === decision.timezone &&
+        currentOverview.collection.timezone !== decision.timezone
+      ) {
+        return decision.timezone;
+      }
+      return null;
+    },
+    [refreshOverview, setOverview],
+  );
+
+  const { notice: timezoneNotice, dismissNotice: dismissTimezoneNotice } = useAutomaticTimezoneSync(
+    {
+      enabled:
+        Boolean(overview) &&
+        identity !== undefined &&
+        loadedReplica !== undefined &&
+        !hasPendingPreferences,
+      inStudySession: effectiveDistractionFree,
+      onCheck: checkAutomaticTimezone,
+    },
+  );
 
   const paletteDecks = useMemo<readonly CommandPaletteDeckTarget[]>(
     () =>
@@ -187,6 +270,7 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
       syncHasConflicts={hasConflicts}
     >
       <OfflineReplicaContext.Provider value={replica ?? null}>
+        <AutomaticTimezoneNotice notice={timezoneNotice} onDismiss={dismissTimezoneNotice} />
         {expired && onDecks ? (
           <div className="mb-4">
             <SessionExpiryNotice />

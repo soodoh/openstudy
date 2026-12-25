@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   addStudyDays,
   compareStudyDays,
+  decideAutomaticTimezoneChange,
   diffStudyDays,
   getStudyDay,
   getStudyDayStartAt,
@@ -119,5 +120,92 @@ describe("Study Day rollover & calendar arithmetic", () => {
     expect(getStudyDayWeekday("2026-06-18")).toBe("thu");
     expect(getStudyDayWeekday("2026-06-19")).toBe("fri");
     expect(getStudyDayWeekday("2026-06-20")).toBe("sat");
+  });
+});
+
+describe("decideAutomaticTimezoneChange (ADR-0015)", () => {
+  test("returns invalid for missing, blank, or unknown browser time zones", () => {
+    const current = { timezone: "America/Los_Angeles", dayRolloverHour: 4 };
+    const now = Date.UTC(2026, 0, 15, 20, 0, 0);
+    expect(decideAutomaticTimezoneChange(now, current, undefined)).toEqual({ status: "invalid" });
+    expect(decideAutomaticTimezoneChange(now, current, null)).toEqual({ status: "invalid" });
+    expect(decideAutomaticTimezoneChange(now, current, "")).toEqual({ status: "invalid" });
+    expect(decideAutomaticTimezoneChange(now, current, "   ")).toEqual({ status: "invalid" });
+    expect(decideAutomaticTimezoneChange(now, current, "Mars/Olympus_Mons")).toEqual({
+      status: "invalid",
+    });
+  });
+
+  test("returns unchanged when the device reports the Collection's current time zone", () => {
+    const current = { timezone: "Asia/Tokyo", dayRolloverHour: 4 };
+    expect(
+      decideAutomaticTimezoneChange(Date.UTC(2026, 0, 15, 12, 0, 0), current, "Asia/Tokyo"),
+    ).toEqual({ status: "unchanged" });
+  });
+
+  test("Los Angeles to Tokyo applies straight away whether the Study Day stays the same or moves forward", () => {
+    const la = { timezone: "America/Los_Angeles", dayRolloverHour: 4 };
+    // 2026-01-15T20:00:00Z: LA is 2026-01-15 12:00 (Study Day 2026-01-15), Tokyo is 2026-01-16 05:00 (2026-01-16)
+    expect(
+      decideAutomaticTimezoneChange(Date.UTC(2026, 0, 15, 20, 0, 0), la, "Asia/Tokyo"),
+    ).toEqual({
+      status: "apply",
+      timezone: "Asia/Tokyo",
+    });
+
+    // 2026-01-15T15:00:00Z: LA is 2026-01-15 07:00 (2026-01-15), Tokyo is 2026-01-16 00:00 before 04:00 rollover (2026-01-15)
+    expect(
+      decideAutomaticTimezoneChange(Date.UTC(2026, 0, 15, 15, 0, 0), la, "Asia/Tokyo"),
+    ).toEqual({
+      status: "apply",
+      timezone: "Asia/Tokyo",
+    });
+  });
+
+  test("Tokyo to Los Angeles waits while Los Angeles is on an earlier Study Day, then applies once it catches up", () => {
+    const tokyo = { timezone: "Asia/Tokyo", dayRolloverHour: 4 };
+    // 2026-01-15T20:00:00Z: Tokyo is 2026-01-16 05:00 (2026-01-16), LA is 2026-01-15 12:00 (2026-01-15)
+    expect(
+      decideAutomaticTimezoneChange(Date.UTC(2026, 0, 15, 20, 0, 0), tokyo, "America/Los_Angeles"),
+    ).toEqual({
+      status: "wait",
+      timezone: "America/Los_Angeles",
+    });
+
+    // One second before LA's 04:00 rollover: still waiting
+    expect(
+      decideAutomaticTimezoneChange(
+        Date.UTC(2026, 0, 16, 11, 59, 59),
+        tokyo,
+        "America/Los_Angeles",
+      ),
+    ).toEqual({ status: "wait", timezone: "America/Los_Angeles" });
+
+    // At LA's 04:00 rollover (2026-01-16T12:00:00Z): Tokyo is 2026-01-16 21:00 (2026-01-16), LA is 2026-01-16 04:00 (2026-01-16)
+    expect(
+      decideAutomaticTimezoneChange(Date.UTC(2026, 0, 16, 12, 0, 0), tokyo, "America/Los_Angeles"),
+    ).toEqual({
+      status: "apply",
+      timezone: "America/Los_Angeles",
+    });
+  });
+
+  test("New York to Los Angeles just after rollover waits until Los Angeles reaches rollover", () => {
+    const ny = { timezone: "America/New_York", dayRolloverHour: 4 };
+    // 2026-01-15T09:05:00Z: NY is 04:05 EST (2026-01-15), LA is 01:05 PST (2026-01-14)
+    expect(
+      decideAutomaticTimezoneChange(Date.UTC(2026, 0, 15, 9, 5, 0), ny, "America/Los_Angeles"),
+    ).toEqual({
+      status: "wait",
+      timezone: "America/Los_Angeles",
+    });
+
+    // At 2026-01-15T12:00:00Z: NY is 07:00 EST (2026-01-15), LA is 04:00 PST (2026-01-15) -> applies
+    expect(
+      decideAutomaticTimezoneChange(Date.UTC(2026, 0, 15, 12, 0, 0), ny, "America/Los_Angeles"),
+    ).toEqual({
+      status: "apply",
+      timezone: "America/Los_Angeles",
+    });
   });
 });
