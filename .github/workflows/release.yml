@@ -2,8 +2,9 @@ name: Release
 
 # Runs after CI passes on a push to main. Pending changesets are versioned, committed as
 # `chore: release`, and pushed over SSH with the deploy key, which bypasses the ruleset. That
-# push runs CI and this workflow again, which finds nothing pending. Every run publishes the
-# container image for main's tip; a run that bumps the version also tags it with the version,
+# push runs CI and this workflow again, which publishes only edge once the release and image exist.
+# Normal runs publish the container image for main's tip; a run that bumps or recovers a version
+# tags that release commit (omitting edge if behind main's tip),
 # then pushes a commit that moves CI's upgrade test to that release (which also runs CI and this
 # workflow again).
 on:
@@ -44,6 +45,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      packages: read
     outputs:
       published: ${{ steps.meta.outputs.published }}
       sha: ${{ steps.meta.outputs.sha }}
@@ -104,24 +106,26 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # Only a pushed version bump is a release; the image and GitHub Release share its version.
+      # Only a pushed version bump or an unpublished release (e.g. after a run failed following
+      # `chore: release`) publishes a version; recovering behind main's tip leaves :edge put.
       - name: Detect released version
         id: version
         env:
+          PENDING: ${{ steps.changesets.outputs.pending }}
           CHANGED: ${{ steps.commit.outputs.changed }}
           BEFORE_VERSION: ${{ steps.changesets.outputs.before_version }}
-        run: |
-          after_version=$(jq -r .version apps/web/package.json)
-          if [[ "$CHANGED" == true && "$after_version" != "$BEFORE_VERSION" ]]; then
-            echo "version=$after_version" >> "$GITHUB_OUTPUT"
-          else
-            echo "openstudy version unchanged (${after_version}); publishing an edge image only"
-            echo "version=" >> "$GITHUB_OUTPUT"
-          fi
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          IMAGE_NAME: ${{ env.IMAGE_NAME }}
+        run: bun tooling/config/scripts/detect-release.ts
+
+      - name: Extract release notes for recovery
+        if: steps.version.outputs.create_release == 'true' && steps.commit.outputs.changed != 'true'
+        run: bun tooling/config/scripts/extract-release-notes.ts > "$RUNNER_TEMP/release-notes.md"
 
       - name: Create GitHub Release
-        if: steps.version.outputs.version != ''
+        if: steps.version.outputs.create_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -136,6 +140,7 @@ jobs:
           IMAGE_NAME: ${{ env.IMAGE_NAME }}
           RELEASE_SHA: ${{ steps.version.outputs.sha }}
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          INCLUDE_EDGE: ${{ steps.version.outputs.include_edge }}
         run: bun tooling/config/scripts/compute-release-metadata.ts
 
   build:
