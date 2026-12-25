@@ -6,13 +6,13 @@ import {
   matchOfflineCardState,
   offlineCardPrecondition,
   offlineStudyRules,
+  offlineStudyRulesTimezone,
   scheduleReview,
   summarizeDailyUsageByCard,
 } from "@openstudy/scheduler";
 import { and, eq } from "drizzle-orm";
 import { readSyncEpoch } from "../replica-epoch";
 import { movedFromUtcSinceCheckpoint, requireVerifiedDependencies } from "../replica-history";
-import { parseJsonSafe } from "../row-mappers";
 import { collections, commandReceipts } from "../schema";
 import { loadRatingSubject, rateCard } from "./rating";
 import { isRatingAdmitted, ratingDecksAvailable } from "./rating-admission";
@@ -34,7 +34,8 @@ function conflict(message: string): never {
  * rating made after choosing another time zone offline names that one in its rules instead.
  */
 function ratedOnUtcBeforeMove(ctx: CommandExecutionContext, rules: string): boolean {
-  const device = parseJsonSafe<{ studyDayContext?: { timezone?: unknown } } | null>(rules, null);
+  const device = offlineStudyRulesTimezone(rules);
+  if (device !== DEFAULT_TIMEZONE || ctx.baseRevision === null) return false;
   const row = ctx.connection.db
     .select({ timezone: collections.timezone })
     .from(collections)
@@ -43,7 +44,7 @@ function ratedOnUtcBeforeMove(ctx: CommandExecutionContext, rules: string): bool
   return (
     row !== undefined &&
     movedFromUtcSinceCheckpoint(ctx, {
-      device: device?.studyDayContext?.timezone,
+      device,
       current: row.timezone,
     })
   );

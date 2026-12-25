@@ -206,7 +206,12 @@ function InviteRedemptionPage() {
         <TimezoneField
           id="invite-timezone"
           value={timezone}
-          onChange={setTimezone}
+          onChange={(next) => {
+            setTimezone(next);
+            setError((current) =>
+              current && current === timezoneInputError(timezone.trim()) ? null : current,
+            );
+          }}
           disabled={submitting}
           hint="Decides when your Study Day starts. You can change it later in Settings."
         />

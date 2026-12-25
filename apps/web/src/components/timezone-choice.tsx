@@ -72,7 +72,10 @@ export function TimezoneChoice({ revision }: { readonly revision: number }) {
         <TimezoneField
           id="timezone-choice"
           value={timezone}
-          onChange={setTimezone}
+          onChange={(next) => {
+            setTimezone(next);
+            setError(null);
+          }}
           disabled={saving}
           hint="You can change it later in Settings."
         />

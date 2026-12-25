@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +13,6 @@ import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import { type MigrationMeta, readMigrationFiles } from "drizzle-orm/migrator";
 import type { OpenStudyDatabase } from "./client";
 import { executeCollectionCommand } from "./commands";
-import { serverTimezoneMoveId } from "./replica-history";
 import { collections, SUPPORTED_SCHEMA_VERSION } from "./schema";
 
 export const DEFAULT_MIGRATIONS_FOLDER = fileURLToPath(new URL("../drizzle", import.meta.url));
@@ -270,12 +270,16 @@ function moveUtcCollectionsToServerTimezone(
     .where(eq(collections.timezone, DEFAULT_TIMEZONE))
     .all();
   for (const { id } of onUtc) {
-    const moved = executeCollectionCommand(connection, {
-      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-      operationId: serverTimezoneMoveId(timezone),
-      collectionId: id,
-      command: { type: "collection.update_preferences", payload: { timezone } },
-    });
+    const moved = executeCollectionCommand(
+      connection,
+      {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: `server-timezone-move:${randomUUID()}`,
+        collectionId: id,
+        command: { type: "collection.update_preferences", payload: { timezone } },
+      },
+      { serverTimezoneMove: true },
+    );
     if (!moved.ok) {
       throw new MigrationError(`Could not move Collection ${id} to ${timezone}: ${moved.message}`);
     }

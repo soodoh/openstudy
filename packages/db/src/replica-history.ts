@@ -52,6 +52,11 @@ export const noteEdit = {
   },
 };
 
+/** Who changed `collections.timezone`, recorded on preference receipts for `movedFromUtcSinceCheckpoint`. */
+export type TimezoneChangeRecord =
+  | { readonly by: "server-move"; readonly timezone: string }
+  | { readonly by: "user" };
+
 /** Exact rows a command changed, stored with its receipt and replayed by pulls and history checks. */
 export interface ReplicaChangeIds {
   readonly noteIds: readonly string[];
@@ -64,6 +69,8 @@ export interface ReplicaChangeIds {
   readonly collection: boolean;
   /** Field or membership transitions and explicit resolutions, not implicit convergence. */
   readonly noteEdits?: readonly NoteReplicaEdit[];
+  /** Recorded when a preference command writes `collections.timezone`. */
+  readonly timezoneChange?: TimezoneChangeRecord;
 }
 
 /** What a handler records; omitted kinds are unchanged. Record `{}` for a tracked no-op. */
@@ -117,6 +124,13 @@ function isNoteEditRecord(edit: unknown): edit is NoteEditRecord {
   );
 }
 
+function isTimezoneChangeRecord(value: unknown): value is TimezoneChangeRecord {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as { by?: unknown; timezone?: unknown };
+  if (record.by === "user") return record.timezone === undefined;
+  return record.by === "server-move" && typeof record.timezone === "string";
+}
+
 /** Receipts written before a row kind existed omit it; it was unchanged. */
 function parseReplicaChanges(json: string | null): StoredChanges | null {
   const value = parseJsonSafe<Record<string, unknown> | null>(json, null);
@@ -129,7 +143,8 @@ function parseReplicaChanges(json: string | null): StoredChanges | null {
     rowKinds.some((kind) => ids[kind] !== undefined && !isIdList(ids[kind])) ||
     (ids.collection !== undefined && typeof ids.collection !== "boolean") ||
     (ids.noteEdits !== undefined &&
-      (!Array.isArray(ids.noteEdits) || !ids.noteEdits.every(isNoteEditRecord)))
+      (!Array.isArray(ids.noteEdits) || !ids.noteEdits.every(isNoteEditRecord))) ||
+    (ids.timezoneChange !== undefined && !isTimezoneChangeRecord(ids.timezoneChange))
   )
     return null;
   return { ...noChanges, ...(value as Partial<StoredChanges>) };
@@ -268,19 +283,17 @@ export function requireVerifiedDependencies(
   }));
 }
 
-/**
- * The operation ID of the one-time upgrade move of a Collection from UTC to the server's
- * `timezone`. Its receipt records the move for `movedFromUtcSinceCheckpoint`.
- */
-export function serverTimezoneMoveId(timezone: string): string {
-  return `server-timezone-move:${timezone}`;
-}
+const timezonePreferenceCommands = [
+  "collection.update_preferences",
+  "study_settings.offline_change",
+] as const satisfies readonly CommandType[];
 
 /**
  * Whether a device still on UTC made its change from a checkpoint before the upgrade moved the
- * Collection to its `current` time zone. The move is not a User's change, so the change is judged
- * on UTC instead of conflicting. `device` is the time zone the device was on: one already moved on
- * by an earlier Pending Change is judged on the Collection as it is.
+ * Collection to its `current` time zone, with no later User time zone write. The move is not a
+ * User's change, so the change is judged on UTC instead of conflicting; a later User write (even
+ * one picking the same zone) ends that exception. `device` is the time zone the device was on:
+ * one already moved on by an earlier Pending Change is judged on the Collection as it is.
  */
 export function movedFromUtcSinceCheckpoint(
   {
@@ -291,18 +304,29 @@ export function movedFromUtcSinceCheckpoint(
   { device, current }: { readonly device: unknown; readonly current: string },
 ): boolean {
   if (device !== DEFAULT_TIMEZONE || baseRevision === null) return false;
-  const move = connection.db
-    .select({ operationId: commandReceipts.operationId })
+  const receipts = connection.db
+    .select({ json: commandReceipts.replicaChangesJson })
     .from(commandReceipts)
     .where(
       and(
         eq(commandReceipts.collectionId, collectionId),
-        eq(commandReceipts.operationId, serverTimezoneMoveId(current)),
+        inArray(commandReceipts.commandType, timezonePreferenceCommands),
         gt(commandReceipts.resultingRevision, baseRevision),
       ),
     )
-    .get();
-  return move !== undefined;
+    .orderBy(asc(commandReceipts.resultingRevision))
+    .all();
+  let movedTo: string | null = null;
+  for (const { json } of receipts) {
+    const changes = parseReplicaChanges(json);
+    if (!changes) return false;
+    if (changes.timezoneChange?.by === "server-move") {
+      movedTo = changes.timezoneChange.timezone;
+    } else if (changes.timezoneChange?.by === "user") {
+      movedTo = null;
+    }
+  }
+  return movedTo === current;
 }
 
 export type OfflineBaseEntity = "note" | "card" | "deck";

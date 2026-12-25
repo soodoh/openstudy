@@ -229,14 +229,19 @@ describe("@openstudy/db migrations & schema compatibility", () => {
     insertLegacyUser(conn);
     const { collectionId } = insertLegacyCollection(conn);
     conn.sqlite.run("UPDATE collections SET timezone = ?", [timezone]);
-    const save = (timezone: string) =>
+    const save = (timezone: string, operationId: string = crypto.randomUUID()) =>
       executeCollectionCommand(conn, {
         schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
-        operationId: crypto.randomUUID(),
+        operationId,
         collectionId,
         command: { type: "collection.update_preferences", payload: { timezone } },
       });
-    return { conn, save, collection: () => getCollectionByUserId(conn, "legacy-user") };
+    return {
+      conn,
+      collectionId,
+      save,
+      collection: () => getCollectionByUserId(conn, "legacy-user"),
+    };
   }
 
   test("an upgrade moves a Collection on UTC to the server's time zone once", () => {
@@ -245,12 +250,63 @@ describe("@openstudy/db migrations & schema compatibility", () => {
       migrateDatabase(conn, { serverTimezone: "America/Los_Angeles" });
       // A new revision, so browsers and offline replicas pull the change.
       expect(collection()).toMatchObject({ timezone: "America/Los_Angeles", revision: 1 });
+      const moveReceipt = conn.sqlite
+        .query<{ operation_id: string; replica_changes_json: string }, []>(
+          "SELECT operation_id, replica_changes_json FROM command_receipts WHERE resulting_revision = 1",
+        )
+        .get();
+      expect(moveReceipt?.operation_id).toMatch(/^server-timezone-move:[0-9a-f-]{36}$/);
+      expect(JSON.parse(moveReceipt?.replica_changes_json ?? "null")).toMatchObject({
+        collection: true,
+        timezoneChange: { by: "server-move", timezone: "America/Los_Angeles" },
+      });
 
       expect(save("UTC").ok).toBe(true);
       migrateDatabase(conn, { serverTimezone: "America/Los_Angeles" });
       expect(collection()).toMatchObject({ timezone: "UTC", revision: 2 });
     } finally {
       conn.close();
+    }
+  });
+
+  test("an upgrade still moves a UTC Collection that already used the predictable move operation ID", () => {
+    const mismatched = preMoveInstance("UTC");
+    try {
+      migrateDatabase(mismatched.conn);
+      expect(
+        executeCollectionCommand(mismatched.conn, {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "server-timezone-move:America/Los_Angeles",
+          collectionId: mismatched.collectionId,
+          command: { type: "collection.update_preferences", payload: { dayRolloverHour: 5 } },
+        }).ok,
+      ).toBe(true);
+      mismatched.conn.sqlite.run("UPDATE instance_metadata SET schema_version = 22");
+      migrateDatabase(mismatched.conn, { serverTimezone: "America/Los_Angeles" });
+      expect(mismatched.collection()).toMatchObject({
+        timezone: "America/Los_Angeles",
+        dayRolloverHour: 5,
+        revision: 2,
+      });
+    } finally {
+      mismatched.conn.close();
+    }
+
+    const replayed = preMoveInstance("UTC");
+    try {
+      migrateDatabase(replayed.conn);
+      expect(
+        replayed.save("America/Los_Angeles", "server-timezone-move:America/Los_Angeles").ok,
+      ).toBe(true);
+      expect(replayed.save("UTC").ok).toBe(true);
+      replayed.conn.sqlite.run("UPDATE instance_metadata SET schema_version = 22");
+      migrateDatabase(replayed.conn, { serverTimezone: "America/Los_Angeles" });
+      expect(replayed.collection()).toMatchObject({
+        timezone: "America/Los_Angeles",
+        revision: 3,
+      });
+    } finally {
+      replayed.conn.close();
     }
   });
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isMatureInterval, MATURE_INTERVAL_DAYS } from "./index";
+import { isMatureInterval, MATURE_INTERVAL_DAYS, offlineStudyRulesTimezone } from "./index";
 
 describe("@openstudy/scheduler", () => {
   test("classifies Young vs Mature Card intervals at the 21-day glossary threshold", () => {
@@ -8,6 +8,16 @@ describe("@openstudy/scheduler", () => {
     expect(isMatureInterval(20)).toBe(false);
     expect(isMatureInterval(21)).toBe(true);
     expect(isMatureInterval(90)).toBe(true);
+  });
+
+  test("reads the time zone from serialized offline study rules safely", () => {
+    expect(
+      offlineStudyRulesTimezone(JSON.stringify({ studyDayContext: { timezone: "UTC" } })),
+    ).toBe("UTC");
+    expect(offlineStudyRulesTimezone(JSON.stringify({ studyDayContext: { timezone: 123 } }))).toBe(
+      undefined,
+    );
+    expect(offlineStudyRulesTimezone("not json")).toBeUndefined();
   });
 
   test("maintains pure-isomorphic runtime purity (zero Date.now, Math.random, or zero-arg new Date)", async () => {

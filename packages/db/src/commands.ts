@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import {
-  classifyCommand,
   type DomainCommand,
   type DomainCommandEnvelope,
   type DomainCommandReceipt,
@@ -22,7 +21,7 @@ import { offlineStudySettingsHandlers } from "./commands/offline-study-settings"
 import { offlineTrashHandlers } from "./commands/offline-trash";
 import { offlineUndoHandlers } from "./commands/offline-undo";
 import { ratingCommandHandlers } from "./commands/rating";
-import { checkpointRulesFor, replicaRecorderFor } from "./commands/registry";
+import { checkpointRulesFor, recordsReviews, replicaRecorderFor } from "./commands/registry";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
@@ -43,6 +42,8 @@ export interface ExecuteCommandOptions {
   readonly offlineSyncEpoch?: string;
   /** Staged Anki imports only: do not synthesize Sibling Cards absent from the archive. */
   readonly importNoteCardsOnly?: boolean;
+  /** Upgrade migration only: marks a one-time UTC-to-TZ move in receipt metadata. */
+  readonly serverTimezoneMove?: boolean;
 }
 
 const HANDLERS: CommandHandlerMap = {
@@ -215,7 +216,7 @@ export function executeCollectionCommand(
       };
     }
 
-    if (col.timezoneAwaitingChoice && classifyCommand(envelope.command.type)?.recordsReviews) {
+    if (col.timezoneAwaitingChoice && recordsReviews(envelope.command.type)) {
       return {
         ok: false,
         code: "INVARIANT_VIOLATION",
@@ -240,6 +241,7 @@ export function executeCollectionCommand(
         baseRevision,
         currentRevision: col.revision,
         importNoteCardsOnly: options?.importNoteCardsOnly,
+        serverTimezoneMove: options?.serverTimezoneMove,
         recordReviewOutcome: (outcome) => {
           reviewOutcome = outcome;
         },

@@ -561,6 +561,90 @@ test("the last of several time zones chosen offline before the upgrade wins, eve
   }
 });
 
+test("after the upgrade move, a User's time zone choice makes a second pre-upgrade device conflict", async () => {
+  const fixture = setup();
+  const { db, snapshot, collectionId } = fixture;
+  const cardId = await newCard(fixture);
+  const seed = snapshot();
+  const deviceAChoice = offline(seed, {
+    kind: "collection_preferences",
+    before: { timezone: "UTC", dayRolloverHour: 4 },
+    after: { timezone: "America/Los_Angeles", dayRolloverHour: 4 },
+  });
+  const deviceBChoice = offline(seed, {
+    kind: "collection_preferences",
+    before: { timezone: "UTC", dayRolloverHour: 4 },
+    after: { timezone: "Asia/Tokyo", dayRolloverHour: 4 },
+  });
+  // 05:00 UTC is 21:00 the day before in Los Angeles, so the Study Days differ.
+  const deviceBRating = offlineRating(seed, cardId, Date.UTC(2050, 0, 2, 5));
+
+  upgradeWithServerTimezone(db, "America/Los_Angeles");
+
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), deviceAChoice, now)).toMatchObject({
+    ok: true,
+  });
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), deviceBChoice, now)).toMatchObject({
+    ok: false,
+    status: 409,
+    code: "OFFLINE_SETTINGS_CONFLICT",
+  });
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), deviceBRating, now)).toMatchObject({
+    ok: false,
+    status: 409,
+    code: "OFFLINE_REVIEW_CONFLICT",
+  });
+  expect(snapshot().collection.timezone).toBe("America/Los_Angeles");
+  expect(loadCardReviewHistory(db, collectionId, cardId)).toEqual([]);
+});
+
+test("after the upgrade move, switching away and back online still blocks a pre-upgrade device's choice", () => {
+  const { db, snapshot, online } = setup();
+  const seed = snapshot();
+  const staleChoice = offline(seed, {
+    kind: "collection_preferences",
+    before: { timezone: "UTC", dayRolloverHour: 4 },
+    after: { timezone: "Asia/Tokyo", dayRolloverHour: 4 },
+  });
+
+  upgradeWithServerTimezone(db, "America/Los_Angeles");
+  online({ type: "collection.update_preferences", payload: { timezone: "Europe/Paris" } });
+  online({ type: "collection.update_preferences", payload: { timezone: "America/Los_Angeles" } });
+
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), staleChoice, now)).toMatchObject({
+    ok: false,
+    status: 409,
+    code: "OFFLINE_SETTINGS_CONFLICT",
+  });
+  expect(snapshot().collection.timezone).toBe("America/Los_Angeles");
+});
+
+test("non-timezone preference edits after the upgrade move do not block a pre-upgrade device", async () => {
+  const fixture = setup();
+  const { db, snapshot, collectionId, online } = fixture;
+  const cardId = await newCard(fixture);
+  const seed = snapshot();
+  const rating = offlineRating(seed, cardId, Date.UTC(2050, 0, 2, 5));
+  const choice = offline(seed, {
+    kind: "collection_preferences",
+    before: { timezone: "UTC", dayRolloverHour: 4 },
+    after: { timezone: "Asia/Tokyo", dayRolloverHour: 4 },
+  });
+
+  upgradeWithServerTimezone(db, "America/Los_Angeles");
+  online({ type: "collection.update_preferences", payload: { trashRetentionDays: 14 } });
+
+  for (const pending of [rating, choice]) {
+    expect(applyUserOfflineChange(collectionOf(db, "learner"), pending, now)).toMatchObject({
+      ok: true,
+    });
+  }
+  expect(snapshot().collection).toMatchObject({ timezone: "Asia/Tokyo", trashRetentionDays: 14 });
+  expect(loadCardReviewHistory(db, collectionId, cardId)).toMatchObject([
+    { studyDay: "2050-01-02" },
+  ]);
+});
+
 test("Study Day settings apply to later ratings without restamping earlier Reviews", async () => {
   const fixture = setup();
   const { db, snapshot } = fixture;

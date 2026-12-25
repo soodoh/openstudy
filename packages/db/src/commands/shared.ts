@@ -26,6 +26,7 @@ export interface CommandExecutionContext {
   readonly baseRevision: number | null;
   readonly currentRevision: number;
   readonly importNoteCardsOnly?: boolean;
+  readonly serverTimezoneMove?: boolean;
   readonly recordReviewOutcome: (
     outcome: Pick<
       DomainCommandReceipt,

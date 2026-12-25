@@ -22,7 +22,7 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
   | "deck_preset.reschedule_cards"
 > = {
   "collection.update_preferences"(
-    { connection, collectionId, now, recordReplicaChanges },
+    { connection, collectionId, now, serverTimezoneMove, recordReplicaChanges },
     payload,
   ) {
     const updates: {
@@ -82,7 +82,16 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
       updates.uiPreferencesJson = JSON.stringify(merged);
     }
     connection.db.update(collections).set(updates).where(eq(collections.id, collectionId)).run();
-    recordReplicaChanges({ collection: true });
+    recordReplicaChanges({
+      collection: true,
+      ...(payload.timezone !== undefined
+        ? {
+            timezoneChange: serverTimezoneMove
+              ? { by: "server-move", timezone: payload.timezone }
+              : { by: "user" },
+          }
+        : {}),
+    });
     return [collectionId];
   },
 
