@@ -2155,3 +2155,315 @@ test("Browser Inspector ignores late async saves after switching Notes and reloa
     await harness.stop();
   }
 });
+
+test("Deck Presets route (/app/deck-presets) create, clone, update, reschedule, and delete recover from stale revisions (#348)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    // Rate one Note so a desired-retention change produces eligible Cards to reschedule.
+    await harness.createNote("preset-resched-note", "Preset question", "Preset answer");
+    const cardId = await harness.getActiveCardId();
+    const rated = await harness.context.request.post(`${harness.server.origin}/api/study/rate`, {
+      headers: harness.headers,
+      data: {
+        deckId: harness.defaultDeckId,
+        cardId,
+        rating: 4,
+        durationMs: 1000,
+        operationId: "preset-resched-rate-1",
+      },
+    });
+    expect(rated.status()).toBe(201);
+
+    const createStatuses: number[] = [];
+    const patchStatuses: number[] = [];
+    const deleteStatuses: number[] = [];
+    const rescheduleStatuses: number[] = [];
+    harness.page.on("response", (response) => {
+      const method = response.request().method();
+      const pathname = new URL(response.url()).pathname;
+      if (method === "POST" && pathname === "/api/collection/deck-presets") {
+        createStatuses.push(response.status());
+      } else if (method === "PATCH" && pathname.startsWith("/api/collection/deck-presets/")) {
+        patchStatuses.push(response.status());
+      } else if (method === "DELETE" && pathname.startsWith("/api/collection/deck-presets/")) {
+        deleteStatuses.push(response.status());
+      } else if (
+        method === "POST" &&
+        pathname.startsWith("/api/collection/deck-presets/") &&
+        pathname.endsWith("/reschedule")
+      ) {
+        rescheduleStatuses.push(response.status());
+      }
+    });
+
+    await harness.page.goto(`${harness.server.origin}/app/deck-presets`);
+    const nameInput = harness.page.getByLabel("Preset name");
+    await expect(nameInput).toBeVisible();
+
+    // 1. Update preset hits 409, keeps edits and error banner visible, then succeeds on retry.
+    const retentionInput = harness.page.getByLabel("Desired retention (0.70–0.99)");
+    await retentionInput.fill("0.75");
+    await harness.addNoteInSecondTab("Preset before update", "Back");
+    await harness.page.getByRole("button", { name: "Save Preset" }).click();
+
+    const errorBanner = harness.page.getByTestId("deck-presets-error");
+    await expect(errorBanner).toContainText("Your Collection changed elsewhere.");
+    await expect(errorBanner).not.toContainText(/revision|\d/i);
+    await expect(retentionInput).toHaveValue("0.75");
+
+    await harness.page.getByRole("button", { name: "Save Preset" }).click();
+    await expect(harness.page.getByTestId("deck-presets-status")).toContainText(
+      "Saved Deck Preset",
+    );
+
+    // 2. Reschedule Cards hits 409 inside dialog, keeps dialog open, then succeeds on retry.
+    await harness.page.getByRole("button", { name: "Reschedule cards..." }).click();
+    const reschedDialog = harness.page.getByRole("dialog", { name: /Reschedule Cards/i });
+    const affectedCount = Number(
+      await reschedDialog.getByTestId("reschedule-affected-count").textContent(),
+    );
+    expect(affectedCount).toBeGreaterThan(0);
+    await harness.addNoteInSecondTab("Preset before reschedule", "Back");
+    const applyReschedButton = reschedDialog.getByRole("button", {
+      name: /^Reschedule \d+ Cards?$/,
+    });
+    await applyReschedButton.click();
+
+    const reschedAlert = reschedDialog.getByRole("alert");
+    await expect(reschedAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(reschedAlert).not.toContainText(/revision|\d/i);
+
+    await applyReschedButton.click();
+    await expect(reschedDialog).toHaveCount(0);
+    await expect(harness.page.getByTestId("deck-presets-status")).toContainText("Rescheduled");
+
+    // 3. Create preset dialog hits 409, keeps dialog open with name and alert, then succeeds.
+    await harness.page.getByRole("button", { name: "New Preset" }).click();
+    const createDialog = harness.page.getByRole("dialog", { name: "Create Deck Preset" });
+    await createDialog.getByLabel("Preset name").fill("Stale Exam Preset");
+    await harness.addNoteInSecondTab("Preset before create", "Back");
+    await createDialog.getByRole("button", { name: "Create Preset" }).click();
+
+    const createAlert = createDialog.getByRole("alert");
+    await expect(createAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(createAlert).not.toContainText(/revision|\d/i);
+    await expect(createDialog.getByLabel("Preset name")).toHaveValue("Stale Exam Preset");
+
+    await createDialog.getByRole("button", { name: "Create Preset" }).click();
+    await expect(createDialog).toHaveCount(0);
+    await expect(harness.page.getByTestId("deck-presets-status")).toContainText(
+      'Created Deck Preset "Stale Exam Preset".',
+    );
+
+    // 4. Clone preset hits 409 outside dialogs, keeps error banner visible, then succeeds.
+    await harness.addNoteInSecondTab("Preset before clone", "Back");
+    await harness.page.getByRole("button", { name: "Clone" }).click();
+    await expect(errorBanner).toContainText("Your Collection changed elsewhere.");
+    await expect(errorBanner).not.toContainText(/revision|\d/i);
+
+    await harness.page.getByRole("button", { name: "Clone" }).click();
+    await expect(harness.page.getByTestId("deck-presets-status")).toContainText(
+      'Cloned Deck Preset as "Stale Exam Preset (Copy)".',
+    );
+
+    // 5. Delete preset dialog hits 409, keeps dialog open with alert, then succeeds on retry.
+    await harness.page.getByRole("button", { name: "Delete" }).click();
+    const deleteDialog = harness.page.getByRole("dialog", { name: "Delete Deck Preset" });
+    await harness.addNoteInSecondTab("Preset before delete", "Back");
+    await deleteDialog.getByRole("button", { name: "Delete Preset" }).click();
+
+    const deleteAlert = deleteDialog.getByRole("alert");
+    await expect(deleteAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(deleteAlert).not.toContainText(/revision|\d/i);
+
+    await deleteDialog.getByRole("button", { name: "Delete Preset" }).click();
+    await expect(deleteDialog).toHaveCount(0);
+    await expect(harness.page.getByTestId("deck-presets-status")).toContainText(
+      'Deleted Deck Preset "Stale Exam Preset (Copy)".',
+    );
+
+    expect(patchStatuses).toEqual([409, 200]);
+    expect(rescheduleStatuses).toEqual([409, 200]);
+    expect(createStatuses).toEqual([409, 201, 409, 201]);
+    expect(deleteStatuses).toEqual([409, 200]);
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("Note Types route (/app/note-types) update, orphan confirmation, and delete recover from stale revisions (#348)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    await harness.createReversedNote("nt-orphan-note", "Reversed front", "Reversed back");
+
+    const patchStatuses: number[] = [];
+    const deleteStatuses: number[] = [];
+    harness.page.on("response", (response) => {
+      const method = response.request().method();
+      const pathname = new URL(response.url()).pathname;
+      if (method === "PATCH" && pathname.startsWith("/api/collection/note-types/")) {
+        patchStatuses.push(response.status());
+      } else if (method === "DELETE" && pathname.startsWith("/api/collection/note-types/")) {
+        deleteStatuses.push(response.status());
+      }
+    });
+
+    await harness.page.goto(`${harness.server.origin}/app/note-types`);
+    const nameInput = harness.page.getByTestId("note-type-name-input");
+    await expect(nameInput).toBeVisible();
+
+    // 1. Update Note Type hits 409, keeps unsaved form edits and shows plain-language error, then succeeds.
+    await harness.page
+      .getByTestId("note-type-list")
+      .getByRole("button", { name: /Basic \(and reversed card\)/ })
+      .click();
+    await expect(nameInput).toHaveValue("Basic (and reversed card)");
+    await nameInput.fill("Basic Reversed Edited");
+    await harness.addNoteInSecondTab("NT before update", "Back");
+    await harness.page.getByTestId("save-note-type-button").click();
+
+    const errorBanner = harness.page.getByTestId("note-type-error");
+    await expect(errorBanner).toContainText("Your Collection changed elsewhere.");
+    await expect(errorBanner).not.toContainText(/revision|\d/i);
+    await expect(nameInput).toHaveValue("Basic Reversed Edited");
+
+    await harness.page.getByTestId("save-note-type-button").click();
+    await expect(harness.page.getByTestId("note-type-status")).toContainText(
+      'Saved changes to "Basic Reversed Edited".',
+    );
+
+    // 2. Orphan confirmation path preserves ORPHAN_CONFIRMATION_REQUIRED and recovers from 409.
+    await harness.page.getByTestId("template-tab-1").click();
+    await harness.page.getByTestId("remove-template-button").click();
+    await harness.page.getByTestId("save-note-type-button").click();
+
+    const orphanModal = harness.page.getByTestId("orphan-confirmation-modal");
+    await expect(orphanModal).toBeVisible();
+    await harness.addNoteInSecondTab("NT before confirm orphan", "Back");
+    await harness.page.getByTestId("confirm-orphan-save-button").click();
+
+    await expect(orphanModal).toHaveCount(0);
+    await expect(errorBanner).toContainText("Your Collection changed elsewhere.");
+    await expect(errorBanner).not.toContainText(/revision|\d/i);
+
+    await harness.page.getByTestId("save-note-type-button").click();
+    await expect(orphanModal).toBeVisible();
+    await harness.page.getByTestId("confirm-orphan-save-button").click();
+    await expect(orphanModal).toHaveCount(0);
+    await expect(harness.page.getByTestId("note-type-status")).toContainText(
+      "moved Orphaned Cards to Trash",
+    );
+
+    // 3. Create unreferenced Note Type, then Delete hits 409, shows error, and succeeds on retry.
+    await harness.page.getByTestId("create-note-type-button").click();
+    const createDialog = harness.page.getByTestId("create-note-type-dialog");
+    await createDialog.getByTestId("new-note-type-name-input").fill("Disposable Note Type");
+    await createDialog.getByTestId("confirm-create-note-type-button").click();
+    await expect(createDialog).toHaveCount(0);
+    await expect(nameInput).toHaveValue("Disposable Note Type");
+
+    await harness.page.getByTestId("delete-note-type-button").click();
+    await harness.addNoteInSecondTab("NT before delete", "Back");
+    await harness.page.getByTestId("confirm-delete-note-type-button").click();
+
+    await expect(errorBanner).toContainText("Your Collection changed elsewhere.");
+    await expect(errorBanner).not.toContainText(/revision|\d/i);
+
+    await harness.page.getByTestId("delete-note-type-button").click();
+    await harness.page.getByTestId("confirm-delete-note-type-button").click();
+    await expect(harness.page.getByTestId("note-type-status")).toContainText(
+      'Deleted Note Type "Disposable Note Type".',
+    );
+
+    // 1st PATCH: 409, 2nd: 200, 3rd: 409 (ORPHAN_CONFIRMATION_REQUIRED), 4th: 409 (STALE),
+    // 5th: 409 (ORPHAN_CONFIRMATION_REQUIRED), 6th: 200.
+    expect(patchStatuses).toEqual([409, 200, 409, 409, 409, 200]);
+    expect(deleteStatuses).toEqual([409, 200]);
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("Settings route (/app/settings) Study Day, Study Preferences, and Cleanup recover from stale revisions (#348)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    const preferencePatchStatuses: number[] = [];
+    harness.page.on("response", (response) => {
+      if (
+        response.request().method() === "PATCH" &&
+        new URL(response.url()).pathname === "/api/collection/preferences"
+      ) {
+        preferencePatchStatuses.push(response.status());
+      }
+    });
+
+    await harness.page.goto(`${harness.server.origin}/app/settings`);
+    await expect(harness.page.getByRole("heading", { name: "Settings" })).toBeVisible();
+
+    // 1. Study Preferences toggle hits 409, shows plain-language error, then succeeds on retry.
+    const timerSwitch = harness.page.getByTestId("study-pref-show-review-timer");
+    await harness.addNoteInSecondTab("Settings before study prefs", "Back");
+    await timerSwitch.click();
+
+    const studyPrefsError = harness.page.getByTestId("study-preferences-error");
+    await expect(studyPrefsError).toContainText("Your Collection changed elsewhere.");
+    await expect(studyPrefsError).not.toContainText(/revision|\d/i);
+
+    await timerSwitch.click();
+    await expect(harness.page.getByTestId("study-preferences-status")).toContainText(
+      "Study preferences saved.",
+    );
+
+    // 2. Study Day settings hits 409, preserves selected rollover hour, then succeeds on retry.
+    const rolloverSelect = harness.page.getByLabel("Next Study Day starts at");
+    const nextRollover = (await rolloverSelect.inputValue()) === "9" ? "10" : "9";
+    await rolloverSelect.selectOption(nextRollover);
+    await harness.addNoteInSecondTab("Settings before study day", "Back");
+    await harness.page.getByRole("button", { name: "Save Study Day settings" }).click();
+
+    const studyDayError = harness.page.getByTestId("study-day-settings-error");
+    await expect(studyDayError).toContainText("Your Collection changed elsewhere.");
+    await expect(studyDayError).not.toContainText(/revision|\d/i);
+    await expect(rolloverSelect).toHaveValue(nextRollover);
+
+    await harness.page.getByRole("button", { name: "Save Study Day settings" }).click();
+    await expect(harness.page.getByTestId("study-day-settings-status")).toContainText(
+      "Study Day settings saved",
+    );
+
+    // 3. Cleanup settings hits 409, preserves all edited values, then succeeds on retry.
+    const retentionInput = harness.page.getByLabel(/Trash auto-purge retention/i);
+    const graceInput = harness.page.getByLabel(/Unused Media Asset upload grace window/i);
+    const cleanupHourSelect = harness.page.getByLabel(/Daily unused Media Asset cleanup hour/i);
+    await retentionInput.fill("14");
+    await graceInput.fill("48");
+    await cleanupHourSelect.selectOption("3");
+    await harness.addNoteInSecondTab("Settings before cleanup", "Back");
+    await harness.page.getByRole("button", { name: "Save cleanup settings" }).click();
+
+    const cleanupError = harness.page.getByTestId("cleanup-settings-error");
+    await expect(cleanupError).toContainText("Your Collection changed elsewhere.");
+    await expect(cleanupError).not.toContainText(/revision|\d/i);
+    await expect(retentionInput).toHaveValue("14");
+    await expect(graceInput).toHaveValue("48");
+    await expect(cleanupHourSelect).toHaveValue("3");
+
+    await harness.page.getByRole("button", { name: "Save cleanup settings" }).click();
+    await expect(harness.page.getByTestId("cleanup-settings-status")).toContainText(
+      "Cleanup preferences saved.",
+    );
+
+    expect(preferencePatchStatuses).toEqual([409, 200, 409, 200, 409, 200]);
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});

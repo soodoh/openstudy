@@ -80,4 +80,36 @@ test.describe("TrashManager & CleanupSettingsCard browser stories", () => {
       '"unusedMediaGraceHours":48',
     );
   });
+
+  test("preserves unsaved Cleanup settings when parent re-renders with a new object holding the same values (#348)", async ({
+    mount,
+  }) => {
+    const component = await mount("components/trash-manager/InteractiveStaleCleanupSettings");
+
+    await component.getByLabel(/Trash auto-purge retention/i).fill("14");
+    await component.getByLabel(/Unused Media Asset upload grace window/i).fill("48");
+    await component.getByLabel(/Daily unused Media Asset cleanup hour/i).selectOption("3");
+    await component.getByRole("button", { name: "Save cleanup settings" }).click();
+
+    await expect(component.getByTestId("cleanup-settings-error")).toContainText(
+      "Your Collection changed elsewhere. Please try again.",
+    );
+    await expect(component.getByLabel(/Trash auto-purge retention/i)).toHaveValue("14");
+    await expect(component.getByLabel(/Unused Media Asset upload grace window/i)).toHaveValue("48");
+    await expect(component.getByLabel(/Daily unused Media Asset cleanup hour/i)).toHaveValue("3");
+
+    await component.getByRole("button", { name: "Save cleanup settings" }).click();
+    await expect(component.getByTestId("cleanup-settings-status")).toHaveText(
+      "Saved cleanup settings.",
+    );
+    await expect(component.getByTestId("saved-cleanup-prefs")).toContainText(
+      '"trashRetentionDays":14',
+    );
+    await expect(component.getByTestId("saved-cleanup-prefs")).toContainText(
+      '"unusedMediaCleanupHour":3',
+    );
+    await expect(component.getByTestId("saved-cleanup-prefs")).toContainText(
+      '"unusedMediaGraceHours":48',
+    );
+  });
 });

@@ -5,7 +5,7 @@ import {
   type RescheduleMode,
   validateDeckPresetConfig,
 } from "@openstudy/domain";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   didSchedulingParametersChange,
   formatFsrsWeightsInput,
@@ -93,14 +93,36 @@ export function DeckPresetManager({
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [newPresetName, setNewPresetName] = useState("");
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [rescheduleDialogOpen, setRescheduleDialogOpen] = useState(false);
+  const [createDialogError, setCreateDialogError] = useState<string | null>(null);
+  const [deleteTargetPresetId, setDeleteTargetPresetId] = useState<string | null>(null);
+  const [deleteDialogError, setDeleteDialogError] = useState<string | null>(null);
+  const [rescheduleTargetPresetId, setRescheduleTargetPresetId] = useState<string | null>(null);
   const [rescheduleDefaultMode, setRescheduleDefaultMode] =
     useState<RescheduleMode>("memory_state");
+  const latestPresetsRef = useRef(presets);
+  const lastRescheduleErrorRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    latestPresetsRef.current = presets;
+  }, [presets]);
 
   const selectedPreset = useMemo(
     () => presets.find((p) => p.id === selectedPresetId) ?? presets[0] ?? null,
     [presets, selectedPresetId],
+  );
+
+  const deleteTargetPreset = useMemo(
+    () =>
+      deleteTargetPresetId ? (presets.find((p) => p.id === deleteTargetPresetId) ?? null) : null,
+    [presets, deleteTargetPresetId],
+  );
+
+  const rescheduleTargetPreset = useMemo(
+    () =>
+      rescheduleTargetPresetId
+        ? (presets.find((p) => p.id === rescheduleTargetPresetId) ?? null)
+        : null,
+    [presets, rescheduleTargetPresetId],
   );
 
   const deckCountByPresetId = useMemo(() => {
@@ -116,21 +138,52 @@ export function DeckPresetManager({
     [presets],
   );
 
-  // Synchronize form state whenever selectedPreset changes
+  useEffect(() => {
+    if (!submitting && deleteTargetPresetId && !deleteTargetPreset) {
+      setDeleteTargetPresetId(null);
+      setDeleteDialogError(null);
+      setErrorMessage(
+        deleteDialogError ?? "This Deck Preset is no longer available. Please try again.",
+      );
+    }
+  }, [submitting, deleteTargetPresetId, deleteTargetPreset, deleteDialogError]);
+
+  useEffect(() => {
+    if (rescheduleTargetPresetId && !rescheduleTargetPreset) {
+      const promotedError = lastRescheduleErrorRef.current;
+      lastRescheduleErrorRef.current = null;
+      setRescheduleTargetPresetId(null);
+      setErrorMessage(
+        promotedError ?? "This Deck Preset is no longer available. Please try again.",
+      );
+    }
+  }, [rescheduleTargetPresetId, rescheduleTargetPreset]);
+
+  const selectedPresetSyncKey = selectedPreset
+    ? `${selectedPreset.id}:${selectedPreset.updatedAt}:${selectedPreset.name}:${JSON.stringify(selectedPreset.config)}`
+    : "";
+  const syncedPresetKeyRef = useRef<string>(selectedPresetSyncKey);
+
+  // Synchronize form state only when the selected preset's identity or saved data changes,
+  // so unrelated Collection refreshes keep unsaved form edits and error banners intact.
   useEffect(() => {
     if (!selectedPreset) {
+      syncedPresetKeyRef.current = "";
       return;
     }
     if (selectedPreset.id !== selectedPresetId) {
       setSelectedPresetId(selectedPreset.id);
     }
+    if (syncedPresetKeyRef.current === selectedPresetSyncKey) {
+      return;
+    }
+    syncedPresetKeyRef.current = selectedPresetSyncKey;
     setNameInput(selectedPreset.name);
     setConfig(selectedPreset.config);
     setFsrsWeightsText(formatFsrsWeightsInput(selectedPreset.config.fsrsWeights));
     setLearningStepsText(formatStepsMinutesInput(selectedPreset.config.learningStepsMinutes));
     setRelearningStepsText(formatStepsMinutesInput(selectedPreset.config.relearningStepsMinutes));
-    setErrorMessage(null);
-  }, [selectedPreset, selectedPresetId]);
+  }, [selectedPreset, selectedPresetId, selectedPresetSyncKey]);
 
   const hasUnsavedChanges = useMemo(() => {
     if (!selectedPreset) {
@@ -154,6 +207,9 @@ export function DeckPresetManager({
   }, [selectedPreset, nameInput, config, fsrsWeightsText, learningStepsText, relearningStepsText]);
 
   const assignedDeckCount = selectedPreset ? (deckCountByPresetId.get(selectedPreset.id) ?? 0) : 0;
+  const deleteAssignedDeckCount = deleteTargetPreset
+    ? (deckCountByPresetId.get(deleteTargetPreset.id) ?? 0)
+    : 0;
 
   function buildValidatedConfig():
     | { readonly ok: true; readonly config: DeckPresetConfig }
@@ -233,10 +289,11 @@ export function DeckPresetManager({
     event.preventDefault();
     const trimmed = newPresetName.trim();
     if (!trimmed) {
-      setErrorMessage("Preset name is required.");
+      setCreateDialogError("Preset name is required.");
       return;
     }
     setSubmitting(true);
+    setCreateDialogError(null);
     setErrorMessage(null);
     setStatusMessage(null);
     try {
@@ -246,11 +303,12 @@ export function DeckPresetManager({
       });
       setCreateModalOpen(false);
       setNewPresetName("");
+      setCreateDialogError(null);
       setSelectedPresetId(created.presetId);
       setOfferRescheduleMode(null);
       setStatusMessage(`Created Deck Preset "${trimmed}".`);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Could not create Deck Preset.");
+      setCreateDialogError(err instanceof Error ? err.message : "Could not create Deck Preset.");
     } finally {
       setSubmitting(false);
     }
@@ -283,19 +341,22 @@ export function DeckPresetManager({
   }
 
   async function handleConfirmDelete() {
-    if (!selectedPreset || selectedPreset.isDefault) {
+    if (!deleteTargetPreset || deleteTargetPreset.isDefault) {
       return;
     }
+    const targetPresetId = deleteTargetPreset.id;
+    const deletedName = deleteTargetPreset.name;
+    const reassignedCount = deleteAssignedDeckCount;
     setSubmitting(true);
+    setDeleteDialogError(null);
     setErrorMessage(null);
     setStatusMessage(null);
     try {
-      const deletedName = selectedPreset.name;
-      const reassignedCount = assignedDeckCount;
-      await onDeletePreset({ presetId: selectedPreset.id });
-      setDeleteModalOpen(false);
+      await onDeletePreset({ presetId: targetPresetId });
+      setDeleteTargetPresetId(null);
+      setDeleteDialogError(null);
       setOfferRescheduleMode(null);
-      if (defaultPreset) {
+      if (defaultPreset && selectedPreset?.id === targetPresetId) {
         setSelectedPresetId(defaultPreset.id);
       }
       setStatusMessage(
@@ -304,7 +365,14 @@ export function DeckPresetManager({
           : `Deleted Deck Preset "${deletedName}".`,
       );
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Could not delete Deck Preset.");
+      const message = err instanceof Error ? err.message : "Could not delete Deck Preset.";
+      if (!latestPresetsRef.current.some((p) => p.id === targetPresetId)) {
+        setDeleteTargetPresetId(null);
+        setDeleteDialogError(null);
+        setErrorMessage(message);
+      } else {
+        setDeleteDialogError(message);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -343,6 +411,7 @@ export function DeckPresetManager({
           disabled={isDisabled}
           onClick={() => {
             setNewPresetName("");
+            setCreateDialogError(null);
             setCreateModalOpen(true);
           }}
         >
@@ -367,7 +436,8 @@ export function DeckPresetManager({
                 size="sm"
                 onClick={() => {
                   setRescheduleDefaultMode(offerRescheduleMode);
-                  setRescheduleDialogOpen(true);
+                  lastRescheduleErrorRef.current = null;
+                  setRescheduleTargetPresetId(selectedPreset.id);
                 }}
               >
                 Reschedule cards...
@@ -402,6 +472,7 @@ export function DeckPresetManager({
           onSelectPreset={(presetId) => {
             setSelectedPresetId(presetId);
             setOfferRescheduleMode(null);
+            setErrorMessage(null);
           }}
         />
 
@@ -455,7 +526,8 @@ export function DeckPresetManager({
                     disabled={isDisabled}
                     onClick={() => {
                       setRescheduleDefaultMode(offerRescheduleMode ?? "memory_state");
-                      setRescheduleDialogOpen(true);
+                      lastRescheduleErrorRef.current = null;
+                      setRescheduleTargetPresetId(selectedPreset.id);
                     }}
                   >
                     Reschedule cards
@@ -471,7 +543,10 @@ export function DeckPresetManager({
                       ? "Cannot delete the Default Deck Preset"
                       : "Delete Deck Preset"
                   }
-                  onClick={() => setDeleteModalOpen(true)}
+                  onClick={() => {
+                    setDeleteDialogError(null);
+                    setDeleteTargetPresetId(selectedPreset.id);
+                  }}
                 >
                   <TrashIcon className="h-4 w-4" />
                   <span>Delete</span>
@@ -508,38 +583,62 @@ export function DeckPresetManager({
         open={createModalOpen}
         name={newPresetName}
         submitting={submitting}
+        errorMessage={createDialogError}
         onNameChange={setNewPresetName}
-        onClose={() => setCreateModalOpen(false)}
+        onClose={() => {
+          setCreateModalOpen(false);
+          setCreateDialogError(null);
+        }}
         onSubmit={handleCreateNewPreset}
       />
 
       <DeleteDeckPresetDialog
-        open={deleteModalOpen}
-        preset={selectedPreset}
+        open={deleteTargetPreset !== null}
+        preset={deleteTargetPreset}
         defaultPresetName={defaultPreset?.name ?? "Default"}
-        assignedDeckCount={assignedDeckCount}
+        assignedDeckCount={deleteAssignedDeckCount}
         submitting={submitting}
-        onClose={() => setDeleteModalOpen(false)}
+        errorMessage={deleteDialogError}
+        onClose={() => {
+          setDeleteTargetPresetId(null);
+          setDeleteDialogError(null);
+        }}
         onConfirm={() => void handleConfirmDelete()}
       />
 
       {/* Opt-in Reschedule Cards dialog */}
-      {selectedPreset && onPreviewReschedule && onApplyReschedule ? (
+      {rescheduleTargetPreset && onPreviewReschedule && onApplyReschedule ? (
         <DeckPresetRescheduleDialog
-          open={rescheduleDialogOpen}
-          presetId={selectedPreset.id}
-          presetName={selectedPreset.name}
+          open
+          presetId={rescheduleTargetPreset.id}
+          presetName={rescheduleTargetPreset.name}
           defaultMode={rescheduleDefaultMode}
-          hasUnsavedChanges={hasUnsavedChanges}
-          onClose={() => setRescheduleDialogOpen(false)}
+          hasUnsavedChanges={selectedPreset?.id === rescheduleTargetPreset.id && hasUnsavedChanges}
+          onClose={() => {
+            lastRescheduleErrorRef.current = null;
+            setRescheduleTargetPresetId(null);
+          }}
           onPreview={onPreviewReschedule}
           onApply={async (input) => {
-            const result = await onApplyReschedule(input);
-            setOfferRescheduleMode(null);
-            setStatusMessage(
-              `Rescheduled ${result.affectedCount} ${result.affectedCount === 1 ? "Card" : "Cards"} under "${selectedPreset.name}" and logged rescheduled Reviews.`,
-            );
-            return result;
+            try {
+              const result = await onApplyReschedule(input);
+              lastRescheduleErrorRef.current = null;
+              setOfferRescheduleMode(null);
+              setStatusMessage(
+                `Rescheduled ${result.affectedCount} ${result.affectedCount === 1 ? "Card" : "Cards"} under "${rescheduleTargetPreset.name}" and logged rescheduled Reviews.`,
+              );
+              return result;
+            } catch (err) {
+              const message = err instanceof Error ? err.message : "Could not reschedule Cards.";
+              if (!latestPresetsRef.current.some((p) => p.id === input.presetId)) {
+                lastRescheduleErrorRef.current = null;
+                setRescheduleTargetPresetId(null);
+                setErrorMessage(message);
+              } else {
+                lastRescheduleErrorRef.current = message;
+              }
+              throw err;
+            }
           }}
         />
       ) : null}

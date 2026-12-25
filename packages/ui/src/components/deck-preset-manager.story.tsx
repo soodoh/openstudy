@@ -6,7 +6,7 @@ import {
   type DeckPresetConfig,
   type RescheduleMode,
 } from "@openstudy/domain";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { DeckOverridesDialog } from "./deck-overrides-dialog";
 import { type DeckPresetAssignedDeck, DeckPresetManager } from "./deck-preset-manager";
 import type { DeckPresetReschedulePreviewSummary } from "./deck-preset-reschedule-dialog";
@@ -209,6 +209,199 @@ export function InteractiveStudyDaySettings() {
       />
     </div>
   );
+}
+
+const STALE_STORY_MESSAGE = "Your Collection changed elsewhere. Please try again.";
+
+function clonePresets(items: readonly DeckPreset[]): DeckPreset[] {
+  return items.map((preset) => ({
+    ...preset,
+    config: {
+      ...preset.config,
+      fsrsWeights: [...preset.config.fsrsWeights],
+      learningStepsMinutes: [...preset.config.learningStepsMinutes],
+      relearningStepsMinutes: [...preset.config.relearningStepsMinutes],
+      easyDays: { ...preset.config.easyDays },
+    },
+  }));
+}
+
+export function InteractiveStalePresetManager() {
+  const [presets, setPresets] = useState<DeckPreset[]>(INITIAL_PRESETS);
+  const [decks, setDecks] = useState<DeckPresetAssignedDeck[]>(INITIAL_DECKS);
+  const [failNextCreate, setFailNextCreate] = useState(true);
+  const [failNextUpdate, setFailNextUpdate] = useState(true);
+  const [failNextDelete, setFailNextDelete] = useState(true);
+  const [counter, setCounter] = useState(1);
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-4 p-4">
+      <DeckPresetManager
+        presets={presets}
+        decks={decks}
+        onCreatePreset={async ({ name, config }) => {
+          if (failNextCreate) {
+            setFailNextCreate(false);
+            setPresets((prev) => clonePresets(prev));
+            throw new Error(STALE_STORY_MESSAGE);
+          }
+          const nextId = `preset-stale-new-${counter}`;
+          setCounter((c) => c + 1);
+          setPresets((prev) => [
+            ...prev,
+            {
+              id: nextId,
+              collectionId: "col-1",
+              name,
+              isDefault: false,
+              config,
+              createdAt: 1_700_000_002_000 + counter,
+              updatedAt: 1_700_000_002_000 + counter,
+            },
+          ]);
+          return { presetId: nextId };
+        }}
+        onUpdatePreset={async ({ presetId, name, config }) => {
+          if (failNextUpdate) {
+            setFailNextUpdate(false);
+            setPresets((prev) => clonePresets(prev));
+            throw new Error(STALE_STORY_MESSAGE);
+          }
+          setPresets((prev) =>
+            prev.map((p) =>
+              p.id === presetId ? { ...p, name, config, updatedAt: p.updatedAt + 1 } : p,
+            ),
+          );
+        }}
+        onDeletePreset={async ({ presetId }) => {
+          if (failNextDelete) {
+            setFailNextDelete(false);
+            setPresets((prev) => clonePresets(prev));
+            throw new Error(STALE_STORY_MESSAGE);
+          }
+          const defaultId = presets.find((p) => p.isDefault)?.id ?? "preset-default";
+          setDecks((prev) =>
+            prev.map((d) => (d.presetId === presetId ? { ...d, presetId: defaultId } : d)),
+          );
+          setPresets((prev) => prev.filter((p) => p.id !== presetId));
+        }}
+      />
+    </div>
+  );
+}
+
+export function InteractiveDeletedTargetPresetManager({
+  nonDefaultFirst = false,
+  splitCommit = false,
+}: {
+  readonly nonDefaultFirst?: boolean;
+  readonly splitCommit?: boolean;
+} = {}) {
+  const initialPresets: DeckPreset[] = nonDefaultFirst
+    ? [
+        {
+          id: "preset-other",
+          collectionId: "col-1",
+          name: "Other Non-Default",
+          isDefault: false,
+          config: DEFAULT_DECK_PRESET_CONFIG,
+          createdAt: 1_700_000_000_000,
+          updatedAt: 1_700_000_000_000,
+        },
+        INITIAL_PRESETS[1] as DeckPreset,
+        INITIAL_PRESETS[0] as DeckPreset,
+      ]
+    : [
+        INITIAL_PRESETS[0] as DeckPreset,
+        INITIAL_PRESETS[1] as DeckPreset,
+        {
+          id: "preset-other",
+          collectionId: "col-1",
+          name: "Other Non-Default",
+          isDefault: false,
+          config: DEFAULT_DECK_PRESET_CONFIG,
+          createdAt: 1_700_000_002_000,
+          updatedAt: 1_700_000_002_000,
+        },
+      ];
+  const [presets, setPresets] = useState<DeckPreset[]>(initialPresets);
+  const [decks, setDecks] = useState<DeckPresetAssignedDeck[]>(INITIAL_DECKS);
+  const [previewLog, setPreviewLog] = useState<string[]>([]);
+
+  const handlePreviewReschedule = useCallback(
+    async ({
+      presetId,
+      mode,
+    }: {
+      readonly presetId: string;
+      readonly mode: RescheduleMode;
+    }): Promise<DeckPresetReschedulePreviewSummary> => {
+      setPreviewLog((prev) => [...prev, presetId]);
+      return {
+        presetId,
+        mode,
+        studyDay: "2026-06-15",
+        totalEvaluatedCount: 12,
+        affectedCount: 3,
+        movedEarlierCount: 2,
+        movedLaterCount: 1,
+        becameDueTodayOrOverdueCount: 1,
+        unchangedDueDateCount: 0,
+        averageShiftDays: -3.0,
+        sampleChanges: [
+          {
+            cardId: "card-1",
+            homeDeckId: "deck-med",
+            deckPath: "Medicine",
+            notePreview: "Cardiac output formula",
+            oldDueDay: "2026-06-25",
+            newDueDay: "2026-06-21",
+            shiftDays: -4,
+            oldIntervalDays: 14,
+            newIntervalDays: 10,
+          },
+        ],
+      };
+    },
+    [],
+  );
+
+  const removePresetAfterRefresh = async (presetId: string) => {
+    const defaultId = presets.find((p) => p.isDefault)?.id ?? "preset-default";
+    setDecks((prev) =>
+      prev.map((d) => (d.presetId === presetId ? { ...d, presetId: defaultId } : d)),
+    );
+    setPresets((prev) => prev.filter((p) => p.id !== presetId));
+    if (splitCommit) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(STALE_STORY_MESSAGE);
+  };
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-4 p-4">
+      <output data-testid="story-preview-log" className="block font-mono text-xs">
+        {previewLog.join(",")}
+      </output>
+      <DeckPresetManager
+        presets={presets}
+        decks={decks}
+        onCreatePreset={async () => ({ presetId: "unused" })}
+        onUpdatePreset={async () => undefined}
+        onDeletePreset={({ presetId }) => removePresetAfterRefresh(presetId)}
+        onPreviewReschedule={handlePreviewReschedule}
+        onApplyReschedule={({ presetId }) => removePresetAfterRefresh(presetId)}
+      />
+    </div>
+  );
+}
+
+export function InteractiveDeletedTargetNonDefaultFirst() {
+  return <InteractiveDeletedTargetPresetManager nonDefaultFirst />;
+}
+
+export function InteractiveDeletedTargetSplitCommit() {
+  return <InteractiveDeletedTargetPresetManager splitCommit />;
 }
 
 export type _UnusedConfig = DeckPresetConfig;
