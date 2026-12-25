@@ -59,6 +59,10 @@ async function startSignedInStudyHarness(browser: Browser) {
     if (!basic) {
       throw new Error("Basic Note Type not found");
     }
+    const basicReversed = noteTypes.find(({ builtInKind }) => builtInKind === "basic_reversed");
+    if (!basicReversed) {
+      throw new Error("Basic (and reversed card) Note Type not found");
+    }
     const cloze = noteTypes.find(({ builtInKind }) => builtInKind === "cloze");
     if (!cloze) {
       throw new Error("Cloze Note Type not found");
@@ -79,6 +83,21 @@ async function startSignedInStudyHarness(browser: Browser) {
           noteTypeId: basic.id,
           fields: { Front: front, Back: back },
           tags,
+          operationId: `${id}-create`,
+        },
+      });
+      expect(created.status()).toBe(201);
+    };
+
+    const createReversedNote = async (id: string, front: string, back: string) => {
+      const created = await activeContext.request.post(`${server.origin}/api/collection/notes`, {
+        headers,
+        data: {
+          id,
+          deckId: defaultDeckId,
+          noteTypeId: basicReversed.id,
+          fields: { Front: front, Back: back },
+          tags: [],
           operationId: `${id}-create`,
         },
       });
@@ -132,6 +151,7 @@ async function startSignedInStudyHarness(browser: Browser) {
       defaultDeckId,
       studyDay,
       createNote,
+      createReversedNote,
       createClozeNote,
       getActiveCardId,
       addNoteInSecondTab,
@@ -1527,6 +1547,7 @@ test("Browser route (/app/browser) Note edit, bulk actions, and Save as Filtered
   try {
     await harness.createNote("browser-note", "Browser original", "Browser answer", ["b-tag"]);
     await harness.createNote("browser-bulk-note", "Bulk target", "Bulk answer", ["b-tag"]);
+    await harness.createReversedNote("browser-convert-note", "Convert front", "Convert back");
 
     const browserRes = (await (
       await harness.context.request.get(
@@ -1644,9 +1665,9 @@ test("Browser route (/app/browser) Note edit, bulk actions, and Save as Filtered
     await harness.page.getByTestId("bulk-desktop-suspend").click();
     await expect(browserToast).toContainText(/Suspended|Updated/i);
 
-    // 4b. Change Note Type bulk dialog preserves non-default target and custom mapping across 409 refresh.
+    // 4b. Change Note Type bulk dialog preserves non-default target, custom mapping, and orphan confirmation across 409 refresh.
     await harness.page.getByTestId("browser-mode-notes").click();
-    await harness.page.getByTestId("browser-select-row-browser-bulk-note").check();
+    await harness.page.getByTestId("browser-select-row-browser-convert-note").check();
     await harness.page.getByTestId("bulk-desktop-change-note-type").click();
     const changeNtDialog = harness.page.getByTestId("change-note-type-dialog");
     await expect(changeNtDialog).toBeVisible();
@@ -1660,6 +1681,9 @@ test("Browser route (/app/browser) Note edit, bulk actions, and Save as Filtered
       .locator('[data-testid^="change-note-type-field-map-"]')
       .first();
     await firstFieldMap.selectOption("Back");
+    const confirmOrphans = changeNtDialog.getByTestId("change-note-type-confirm-orphans");
+    await expect(confirmOrphans).toBeVisible();
+    await confirmOrphans.check();
     const submitChangeNt = changeNtDialog.getByTestId("change-note-type-submit");
     await expect(submitChangeNt).toBeEnabled();
 
@@ -1670,6 +1694,7 @@ test("Browser route (/app/browser) Note edit, bulk actions, and Save as Filtered
     await expect(changeNtAlert).not.toContainText(/revision|\d/i);
     await expect(targetSelect).toHaveValue(nonDefaultTarget ?? "");
     await expect(firstFieldMap).toHaveValue("Back");
+    await expect(confirmOrphans).toBeChecked();
     await expect(submitChangeNt).toBeEnabled();
 
     await submitChangeNt.click();

@@ -75,6 +75,7 @@ export function BrowserFindReplaceDialog({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [confirmOrphansChecked, setConfirmOrphansChecked] = useState(false);
+  const prevOrphanSignatureRef = useRef<string>("");
 
   useEffect(() => {
     if (open) {
@@ -86,6 +87,7 @@ export function BrowserFindReplaceDialog({
       setPreview(null);
       setPreviewError(null);
       setConfirmOrphansChecked(false);
+      prevOrphanSignatureRef.current = "";
     }
   }, [open]);
 
@@ -98,7 +100,6 @@ export function BrowserFindReplaceDialog({
     let cancelled = false;
     setPreviewLoading(true);
     setPreviewError(null);
-    setConfirmOrphansChecked(false);
 
     const timer = setTimeout(() => {
       void onPreview({
@@ -112,7 +113,19 @@ export function BrowserFindReplaceDialog({
         .then((res) => {
           if (!cancelled) {
             setAvailableFields(res.availableFields);
-            setPreview(find.length > 0 ? res : null);
+            const nextPreview = find.length > 0 ? res : null;
+            const nextOrphanSignature =
+              nextPreview?.ok === true
+                ? [...nextPreview.orphanedCards]
+                    .map((card) => card.cardId)
+                    .sort()
+                    .join(",")
+                : "";
+            if (nextOrphanSignature !== prevOrphanSignatureRef.current) {
+              prevOrphanSignatureRef.current = nextOrphanSignature;
+              setConfirmOrphansChecked(false);
+            }
+            setPreview(nextPreview);
           }
         })
         .catch((err: unknown) => {
@@ -197,7 +210,11 @@ export function BrowserFindReplaceDialog({
                 disabled={busy}
                 placeholder={useRegex ? "e.g. \\b(ATP|GTP)\\b" : "Text to find"}
                 data-testid="find-replace-find-input"
-                onChange={(event) => setFind(event.target.value)}
+                onChange={(event) => {
+                  setConfirmOrphansChecked(false);
+                  prevOrphanSignatureRef.current = "";
+                  setFind(event.target.value);
+                }}
                 className="min-h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
             </div>
@@ -213,7 +230,11 @@ export function BrowserFindReplaceDialog({
                 disabled={busy}
                 placeholder={useRegex ? "e.g. <b>$1</b>" : "Replacement text"}
                 data-testid="find-replace-replace-input"
-                onChange={(event) => setReplace(event.target.value)}
+                onChange={(event) => {
+                  setConfirmOrphansChecked(false);
+                  prevOrphanSignatureRef.current = "";
+                  setReplace(event.target.value);
+                }}
                 className="min-h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
             </div>
@@ -229,7 +250,11 @@ export function BrowserFindReplaceDialog({
                 value={fieldName}
                 disabled={busy}
                 data-testid="find-replace-field-select"
-                onChange={(event) => setFieldName(event.target.value)}
+                onChange={(event) => {
+                  setConfirmOrphansChecked(false);
+                  prevOrphanSignatureRef.current = "";
+                  setFieldName(event.target.value);
+                }}
                 className="min-h-9 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
               >
                 <option value="">All Fields</option>
@@ -247,7 +272,11 @@ export function BrowserFindReplaceDialog({
                 checked={useRegex}
                 disabled={busy}
                 data-testid="find-replace-regex-toggle"
-                onChange={(event) => setUseRegex(event.target.checked)}
+                onChange={(event) => {
+                  setConfirmOrphansChecked(false);
+                  prevOrphanSignatureRef.current = "";
+                  setUseRegex(event.target.checked);
+                }}
                 className="h-4 w-4 rounded border-input"
               />
               <span>Regular expression</span>
@@ -259,7 +288,11 @@ export function BrowserFindReplaceDialog({
                 checked={caseSensitive}
                 disabled={busy}
                 data-testid="find-replace-case-toggle"
-                onChange={(event) => setCaseSensitive(event.target.checked)}
+                onChange={(event) => {
+                  setConfirmOrphansChecked(false);
+                  prevOrphanSignatureRef.current = "";
+                  setCaseSensitive(event.target.checked);
+                }}
                 className="h-4 w-4 rounded border-input"
               />
               <span>Case sensitive</span>

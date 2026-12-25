@@ -141,6 +141,7 @@ export function BrowserChangeNoteTypeDialog({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [confirmOrphansChecked, setConfirmOrphansChecked] = useState(false);
+  const prevOrphanSignatureRef = useRef<string>("");
 
   const targetNoteType = useMemo(
     () => noteTypes.find((nt) => nt.id === targetNoteTypeId) ?? null,
@@ -171,6 +172,7 @@ export function BrowserChangeNoteTypeDialog({
       setTemplateMapping({});
     }
     setConfirmOrphansChecked(false);
+    prevOrphanSignatureRef.current = "";
     setPreview(null);
     setPreviewError(null);
   }, [open, sourceNoteTypeId]);
@@ -183,7 +185,6 @@ export function BrowserChangeNoteTypeDialog({
     let cancelled = false;
     setPreviewLoading(true);
     setPreviewError(null);
-    setConfirmOrphansChecked(false);
 
     void onPreview({
       noteIds,
@@ -193,6 +194,16 @@ export function BrowserChangeNoteTypeDialog({
     })
       .then((res) => {
         if (!cancelled) {
+          const nextOrphanSignature = res.compatible
+            ? [...res.orphanedCards]
+                .map((card) => card.cardId)
+                .sort()
+                .join(",")
+            : "";
+          if (nextOrphanSignature !== prevOrphanSignatureRef.current) {
+            prevOrphanSignatureRef.current = nextOrphanSignature;
+            setConfirmOrphansChecked(false);
+          }
           setPreview(res);
         }
       })
@@ -238,6 +249,8 @@ export function BrowserChangeNoteTypeDialog({
 
   const handleSelectTarget = (nextId: string) => {
     setTargetNoteTypeId(nextId);
+    setConfirmOrphansChecked(false);
+    prevOrphanSignatureRef.current = "";
     const nextTarget = noteTypes.find((nt) => nt.id === nextId);
     if (sourceNoteType && nextTarget) {
       setFieldMapping(buildInitialFieldMapping(sourceNoteType, nextTarget));
@@ -246,6 +259,8 @@ export function BrowserChangeNoteTypeDialog({
   };
 
   const handleTemplateMappingChange = (sourceTplId: string, nextTargetTplId: string | null) => {
+    setConfirmOrphansChecked(false);
+    prevOrphanSignatureRef.current = "";
     setTemplateMapping((prev) => {
       const next: Record<string, string | null> = { ...prev };
       // Enforce 1-to-1 target template mapping
@@ -371,6 +386,8 @@ export function BrowserChangeNoteTypeDialog({
                               disabled={busy}
                               onChange={(event) => {
                                 const val = event.target.value;
+                                setConfirmOrphansChecked(false);
+                                prevOrphanSignatureRef.current = "";
                                 setFieldMapping((prev) => ({
                                   ...prev,
                                   [targetField.name]: val === "" ? null : val,
