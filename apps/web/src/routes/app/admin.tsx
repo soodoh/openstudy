@@ -2,6 +2,7 @@ import { Button, ScrollRegion } from "@openstudy/ui";
 import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { getHttpErrorStatus } from "../../lib/http-error";
+import { formatPageTitle } from "../../lib/page-title";
 import { type AdminPageData, getAdminPageData } from "../../server/auth-fns";
 import type {
   AdminInvitationSummary,
@@ -24,6 +25,7 @@ export const Route = createFileRoute("/app/admin")({
       throw error;
     }
   },
+  head: () => ({ meta: [{ title: formatPageTitle("Instance Admin") }] }),
   component: InstanceAdminPage,
 });
 

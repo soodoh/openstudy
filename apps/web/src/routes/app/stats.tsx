@@ -12,6 +12,7 @@ import { StatsScopeControls } from "../../components/stats/stats-scope-controls"
 import { TodaySummaryPanel } from "../../components/stats/today-summary-panel";
 import { TrueRetentionPanel } from "../../components/stats/true-retention-panel";
 import { getHttpErrorStatus } from "../../lib/http-error";
+import { formatPageTitle } from "../../lib/page-title";
 import type { StatsScope } from "../../server/runtime-registry";
 import { getCollectionStatsFn } from "../../server/stats-fns";
 
@@ -72,6 +73,7 @@ export const Route = createFileRoute("/app/stats")({
       throw error;
     }
   },
+  head: () => ({ meta: [{ title: formatPageTitle("Stats") }] }),
   component: StatsPage,
 });
 

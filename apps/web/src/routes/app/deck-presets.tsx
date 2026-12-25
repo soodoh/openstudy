@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useCollection } from "../../components/collection-context";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import { createOperationId } from "../../lib/operation-id";
+import { formatPageTitle } from "../../lib/page-title";
 import { getCollectionOverviewFn } from "../../server/collection-fns";
 import type { CollectionOverviewData } from "../../server/runtime-registry";
 
@@ -23,6 +24,7 @@ export const Route = createFileRoute("/app/deck-presets")({
       throw error;
     }
   },
+  head: () => ({ meta: [{ title: formatPageTitle("Deck Presets") }] }),
   component: DeckPresetsPage,
 });
 

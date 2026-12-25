@@ -8,6 +8,7 @@ import { AnkiExport, type PreparedAnkiExport } from "@openstudy/ui/components/an
 import { AnkiImport, type AnkiImportActionResult } from "@openstudy/ui/components/anki-import";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCollection } from "../../components/collection-context";
+import { formatPageTitle } from "../../lib/page-title";
 
 async function requestImport<T>(
   method: "POST" | "PUT" | "DELETE",
@@ -121,5 +122,6 @@ export const Route = createFileRoute("/app/import-export")({
     ...(search.panel === "export" &&
       typeof search.deckId === "string" && { deckId: search.deckId }),
   }),
+  head: () => ({ meta: [{ title: formatPageTitle("Import / Export") }] }),
   component: ImportExportPage,
 });

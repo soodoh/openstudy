@@ -88,6 +88,7 @@ export interface ActiveReviewProps {
   readonly undoStack: readonly ActiveReviewUndoSummary[];
   readonly toast?: ActiveReviewToast | null;
   readonly liveAnnouncement?: string | null;
+  readonly liveAnnouncementKey?: string | number | null;
   readonly showRemainingCounts?: boolean;
   readonly showNextIntervals?: boolean;
   readonly defaultShowReviewTimer?: boolean;

@@ -3,12 +3,13 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { DOCUMENT_HEAD_LINKS, DOCUMENT_HEAD_META } from "../lib/document-head";
+import { APP_TITLE } from "../lib/page-title";
 import { createAppQueryClient } from "../router";
 import appCss from "../styles/app.css?url";
 
 export const Route = createRootRoute({
   head: () => ({
-    meta: [...DOCUMENT_HEAD_META, { title: "OpenStudy" }],
+    meta: [...DOCUMENT_HEAD_META, { title: APP_TITLE }],
     links: [{ rel: "stylesheet", href: appCss }, ...DOCUMENT_HEAD_LINKS],
   }),
   component: RootComponent,

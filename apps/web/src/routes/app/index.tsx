@@ -22,6 +22,7 @@ import {
 } from "../../lib/filtered-deck-client";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import { createOperationId } from "../../lib/operation-id";
+import { formatPageTitle } from "../../lib/page-title";
 import {
   deckMediaBadge,
   deckMediaCount,
@@ -47,6 +48,7 @@ export const Route = createFileRoute("/app/")({
       throw error;
     }
   },
+  head: () => ({ meta: [{ title: formatPageTitle("Decks") }] }),
   component: DecksIndexPage,
 });
 
