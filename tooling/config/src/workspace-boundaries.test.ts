@@ -1185,6 +1185,238 @@ describe("checkWorkspaceBoundaries", () => {
     });
   });
 
+  test('requires method="post" on forms containing password inputs in UI and web TSX files', async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*", "packages/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/routes/sign-in-ok.tsx": [
+        `export function SignInOk() {`,
+        `  return (`,
+        `    <form method="post">`,
+        `      <input type="password" name="password" />`,
+        `    </form>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/sign-in-upper.tsx": [
+        `export function SignInUpper() {`,
+        `  return (`,
+        `    <form method="POST">`,
+        `      <input type="password" name="password" />`,
+        `    </form>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/email-only.tsx": [
+        `export function EmailOnly() {`,
+        `  return (`,
+        `    <form>`,
+        `      <input type="email" name="email" />`,
+        `    </form>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/missing-method.tsx": [
+        `export function MissingMethod() {`,
+        `  return (`,
+        `    <form onSubmit={handleSubmit}>`,
+        `      <input type="password" name="password" />`,
+        `    </form>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/get-method.tsx": [
+        `export function GetMethod() {`,
+        `  return (`,
+        `    <form method="get">`,
+        `      <input type="password" name="password" />`,
+        `    </form>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "packages/ui/package.json": JSON.stringify({
+        name: "@openstudy/ui",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "packages/ui/src/components/password-form.tsx": [
+        `export function PasswordForm() {`,
+        `  return (`,
+        `    <form>`,
+        `      <input type="password" name="password" />`,
+        `    </form>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    violations.sort((a, b) => a.file.localeCompare(b.file));
+    expect(violations).toEqual([
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/get-method.tsx",
+        reason: expect.stringMatching(/^Line 3: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/missing-method.tsx",
+        reason: expect.stringMatching(/^Line 3: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "@openstudy/ui",
+        file: "packages/ui/src/components/password-form.tsx",
+        reason: expect.stringMatching(/^Line 3: .*method="post".*GET query strings/),
+      },
+    ]);
+  });
+
+  test("handles dynamic password toggles, multi-form files, and JSX scanning edge cases", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*", "packages/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/routes/toggle-ok.tsx": [
+        `export function ToggleOk({ show }: { show: boolean }) {`,
+        `  return (`,
+        `    <form method="post">`,
+        `      <input type={show ? "text" : "password"} />`,
+        `    </form>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/toggle-bad.tsx": [
+        `export function ToggleBad({ show }: { show: boolean }) {`,
+        `  return (`,
+        `    <form onSubmit={(event) => void handleSubmit(event)}>`,
+        `      <input type={show ? 'text' : 'password'} />`,
+        `    </form>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/method-variants.tsx": [
+        `export function MethodVariants() {`,
+        `  return (`,
+        `    <>`,
+        `      <form method={"POST"}><input type='password' /></form>`,
+        `      <form method={'post'}><input type={"password"} /></form>`,
+        `      <form method={\`post\`}><input type={'password'} /></form>`,
+        `      <form data-method="post"><input type="password" /></form>`,
+        `      <form method={dynamicMethod}><input type="password" /></form>`,
+        `      <form method="post" method="get"><input type="password" /></form>`,
+        `    </>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/multi-form.tsx": [
+        `export function MultiForm({ reset }: { reset: boolean }) {`,
+        `  return reset ? (`,
+        `    <form key="ok" method="post">`,
+        `      <input type="password" name="newPassword" />`,
+        `    </form>`,
+        `  ) : (`,
+        `    <form key="bad" onSubmit={(event) => void submit(event)}>`,
+        `      <input type="password" name="currentPassword" />`,
+        `    </form>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/edge-cases.tsx": [
+        `// <form><input type="password" /></form>`,
+        `/*`,
+        `  <form><input type="password" /></form>`,
+        `*/`,
+        `export function EdgeCases({ show }: { show: boolean }) {`,
+        `  const snippet = '<form><input type="password" /></form>';`,
+        `  return (`,
+        `    <div>`,
+        `      <p>Don't forget your password</p>`,
+        `      <input type="file" accept="image/*" />`,
+        `      <form method="get">`,
+        `        {/* <input type="password" /> */}`,
+        `        <input type="text" name="password" />`,
+        `        <input type={show ? "text" : /* "password" */ "tel"} />`,
+        `      </form>`,
+        `      <input type="password" name="outside" />`,
+        `      <form onSubmit={(event) => void handle(event)}>`,
+        `        <p>We'll check it right away</p>`,
+        `        <button type="button" title="</form>">Help</button>`,
+        `        {show && (`,
+        `          <input`,
+        `            type={show ? "text" : "password"}`,
+        `            name="secret"`,
+        `          />`,
+        `        )}`,
+        `      </form>`,
+        `      <span>{snippet}</span>`,
+        `    </div>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "packages/ui/package.json": JSON.stringify({
+        name: "@openstudy/ui",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "packages/ui/src/components/form.story.tsx": `<form><input type="password" /></form>\n`,
+      "packages/ui/src/components/form.test.tsx": `<form><input type="password" /></form>\n`,
+      "packages/ui/src/components/form.spec.tsx": `<form><input type="password" /></form>\n`,
+      "apps/web/src/routes/form.test.tsx": `<form><input type="password" /></form>\n`,
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    violations.sort((a, b) => a.file.localeCompare(b.file) || a.reason.localeCompare(b.reason));
+    expect(violations).toEqual([
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/edge-cases.tsx",
+        reason: expect.stringMatching(/^Line 17: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/method-variants.tsx",
+        reason: expect.stringMatching(/^Line 7: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/method-variants.tsx",
+        reason: expect.stringMatching(/^Line 8: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/method-variants.tsx",
+        reason: expect.stringMatching(/^Line 9: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/multi-form.tsx",
+        reason: expect.stringMatching(/^Line 7: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/toggle-bad.tsx",
+        reason: expect.stringMatching(/^Line 3: .*method="post".*GET query strings/),
+      },
+    ]);
+  });
+
   test("enforces all workspace dependency-direction and license invariants on the OpenStudy repo", async () => {
     const repoRoot = resolve(import.meta.dir, "../../..");
     const violations = await checkWorkspaceBoundaries(repoRoot);
