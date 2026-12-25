@@ -131,7 +131,7 @@ export function createInstanceRuntime(
 
         let migrationsApplied = 0;
         if (config.autoMigrate) {
-          const result = migrateDatabase(database, { manifest });
+          const result = migrateDatabase(database, { manifest, serverTimezone: env.TZ });
           migrationsApplied = result.appliedCount;
         } else {
           verifySchemaCompatibility(database, { manifest });

@@ -79,6 +79,40 @@ describe("preferences and commands", () => {
     expect(body.collection).toMatchObject({ trashRetentionDays: 10 });
   });
 
+  test("a new User saves a time zone before anything can record a Review", async () => {
+    const harness = await tracker.start();
+    const { cookie } = await harness.signedInUser({ choseTimezone: false });
+    const overview = async () => {
+      const response = await harness.call("GET", "/api/collection/overview", { cookie });
+      return ((await response.json()) as { overview: { collection: { revision: number } } })
+        .overview;
+    };
+    const before = await overview();
+    expect(before).toMatchObject({
+      timezoneAwaitingChoice: true,
+      collection: { timezone: "UTC" },
+    });
+    const choose = (timezone: string) =>
+      harness.call("PATCH", "/api/collection/preferences", {
+        cookie,
+        json: { timezone, baseRevision: before.collection.revision },
+      });
+
+    const chosen = await choose("America/Los_Angeles");
+    expect(chosen.status).toBe(200);
+    expect(await chosen.json()).toMatchObject({
+      overview: {
+        timezoneAwaitingChoice: false,
+        collection: { timezone: "America/Los_Angeles" },
+      },
+    });
+
+    // A second tab or device still showing the choice must not replace the saved one.
+    const late = await choose("Asia/Tokyo");
+    expect(late.status).toBe(409);
+    expect(await overview()).toMatchObject({ collection: { timezone: "America/Los_Angeles" } });
+  });
+
   test("no route accepts a raw domain command", () => {
     expect(matchAppApiPath("/api/collection/commands")).toBeNull();
   });

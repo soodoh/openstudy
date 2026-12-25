@@ -11,6 +11,7 @@ import { and, eq, lte } from "drizzle-orm";
 import type { OpenStudyDatabase } from "../client";
 import { advanceCollectionWithoutReplicaDelta } from "../collection-sync";
 import { executeCollectionCommand } from "../commands";
+import { TIMEZONE_CHOICE_REQUIRED } from "../commands/shared";
 import { computeStudyDay } from "../deck-counts";
 import {
   ankiCardProvenance,
@@ -49,6 +50,7 @@ function collectionImportContext(
     .select({
       revision: collections.revision,
       timezone: collections.timezone,
+      timezoneAwaitingChoice: collections.timezoneAwaitingChoice,
       dayRolloverHour: collections.dayRolloverHour,
     })
     .from(collections)
@@ -62,6 +64,7 @@ function collectionImportContext(
   return (
     collection && {
       revision: collection.revision,
+      timezoneAwaitingChoice: collection.timezoneAwaitingChoice,
       studyDay: computeStudyDay(now, collection.timezone, collection.dayRolloverHour),
       preferences: { timezone: collection.timezone, dayRolloverHour: collection.dayRolloverHour },
     }
@@ -85,6 +88,10 @@ export function stageAnkiImport(
       .transaction((): ImportResult<AnkiImportPreflight> => {
         const context = collectionImportContext(connection, collectionId, now);
         if (!context) return COLLECTION_NOT_FOUND;
+        // The plan stamps imported Reviews and due dates with this Collection's Study Days.
+        if (context.timezoneAwaitingChoice) {
+          return { ok: false, status: 409, error: TIMEZONE_CHOICE_REQUIRED };
+        }
         const derivedPayloads = new Map<string, Uint8Array>();
         const plan = planAnkiImport(
           connection,

@@ -1,4 +1,4 @@
-import { Button } from "@openstudy/ui";
+import { Button, TimezoneField, timezoneInputError, usePreselectedTimezone } from "@openstudy/ui";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { getInvitationPreviewFn } from "../server/auth-fns";
@@ -32,6 +32,7 @@ function InviteRedemptionPage() {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [timezone, setTimezone] = usePreselectedTimezone();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,18 +71,15 @@ function InviteRedemptionPage() {
       return;
     }
 
+    const chosenTimezone = timezone.trim();
+    const timezoneError = timezoneInputError(chosenTimezone);
+    if (timezoneError) {
+      setError(timezoneError);
+      return;
+    }
+
     setSubmitting(true);
     try {
-      let timezone: string | undefined;
-      try {
-        const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        if (typeof detected === "string" && detected.trim().length > 0) {
-          timezone = detected.trim();
-        }
-      } catch {
-        timezone = undefined;
-      }
-
       const response = await fetch(`/api/invitations/${encodeURIComponent(token)}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -89,7 +87,7 @@ function InviteRedemptionPage() {
         body: JSON.stringify({
           name: name.trim(),
           password,
-          ...(timezone ? { timezone } : {}),
+          timezone: chosenTimezone,
         }),
       });
       if (!response.ok) {
@@ -190,6 +188,14 @@ function InviteRedemptionPage() {
             className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs focus:outline-none focus:ring-2 focus:ring-ring"
           />
         </div>
+
+        <TimezoneField
+          id="invite-timezone"
+          value={timezone}
+          onChange={setTimezone}
+          disabled={submitting}
+          hint="Decides when your Study Day starts. You can change it later in Settings."
+        />
 
         <Button type="submit" className="w-full" disabled={submitting}>
           {submitting ? "Activating access…" : "Set password & sign in"}

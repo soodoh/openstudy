@@ -3,6 +3,7 @@ import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
+import { chooseTimezone } from "./study-day-rollover";
 
 test.describe("Hierarchical Deck tree & Standard Note authoring E2E (#39)", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -52,6 +53,7 @@ test.describe("Hierarchical Deck tree & Standard Note authoring E2E (#39)", () =
     await page.getByRole("button", { name: "Sign in" }).click();
 
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await chooseTimezone(page);
     await expect(page.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /Study Default/i })).toBeVisible();
 

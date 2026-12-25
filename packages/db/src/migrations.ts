@@ -2,10 +2,18 @@ import type { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  DEFAULT_TIMEZONE,
+  DOMAIN_COMMAND_SCHEMA_VERSION,
+  isValidIanaTimezone,
+} from "@openstudy/domain";
+import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import { type MigrationMeta, readMigrationFiles } from "drizzle-orm/migrator";
 import type { OpenStudyDatabase } from "./client";
-import { SUPPORTED_SCHEMA_VERSION } from "./schema";
+import { executeCollectionCommand } from "./commands";
+import { serverTimezoneMoveId } from "./replica-history";
+import { collections, SUPPORTED_SCHEMA_VERSION } from "./schema";
 
 export const DEFAULT_MIGRATIONS_FOLDER = fileURLToPath(new URL("../drizzle", import.meta.url));
 
@@ -43,6 +51,8 @@ export interface MigrationManifest {
 export interface MigrationOptions {
   readonly migrationsFolder?: string;
   readonly manifest?: MigrationManifest;
+  /** The server's `TZ`, used once: see `moveUtcCollectionsToServerTimezone`. */
+  readonly serverTimezone?: string;
 }
 
 export interface MigrationResult {
@@ -239,6 +249,39 @@ function syncInstanceSchemaMetadata(sqlite: Database): void {
   }
 }
 
+/** The first schema version whose Users choose a time zone at sign-up. */
+const TIMEZONE_CHOICE_SCHEMA_VERSION = 23;
+const UTC_ALIAS = /^(Etc\/)?(UTC|UCT|GMT([+-]?0)?|Greenwich|Universal|Zulu)$/i;
+
+/**
+ * Collections created before Users chose a time zone are on UTC by default, so the upgrade moves
+ * them to the server's time zone, if that is set, valid and not UTC. Each move is a command, so
+ * browsers and offline replicas pull it like any other change.
+ */
+function moveUtcCollectionsToServerTimezone(
+  connection: OpenStudyDatabase,
+  serverTimezone: string | undefined,
+): void {
+  const timezone = serverTimezone?.trim();
+  if (!timezone || !isValidIanaTimezone(timezone) || UTC_ALIAS.test(timezone)) return;
+  const onUtc = connection.db
+    .select({ id: collections.id })
+    .from(collections)
+    .where(eq(collections.timezone, DEFAULT_TIMEZONE))
+    .all();
+  for (const { id } of onUtc) {
+    const moved = executeCollectionCommand(connection, {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: serverTimezoneMoveId(timezone),
+      collectionId: id,
+      command: { type: "collection.update_preferences", payload: { timezone } },
+    });
+    if (!moved.ok) {
+      throw new MigrationError(`Could not move Collection ${id} to ${timezone}: ${moved.message}`);
+    }
+  }
+}
+
 export function migrateDatabase(
   connection: OpenStudyDatabase,
   options?: MigrationOptions,
@@ -257,7 +300,17 @@ export function migrateDatabase(
     throw new MigrationError(`Forward Drizzle migration failed: ${detail}`, { cause: error });
   }
 
-  syncInstanceSchemaMetadata(connection.sqlite);
+  // The stored schema version decides whether to move, and both commit together: a crash before
+  // this point retries the move at the next start, and one after it never repeats it.
+  connection.sqlite
+    .transaction(() => {
+      const upgradedFrom = readInstanceSchemaVersion(connection.sqlite);
+      if (upgradedFrom !== null && upgradedFrom < TIMEZONE_CHOICE_SCHEMA_VERSION) {
+        moveUtcCollectionsToServerTimezone(connection, options?.serverTimezone);
+      }
+      syncInstanceSchemaMetadata(connection.sqlite);
+    })
+    .immediate();
   verifySchemaCompatibility(connection, { manifest });
 
   const afterCount = readAppliedMigrations(connection.sqlite).length;

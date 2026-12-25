@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import {
   ensureUserCollectionSeeded,
   executeCollectionCommand,
+  getCollectionOverview,
   loadCardReviewHistory,
   migrateDatabase,
   openDatabase,
@@ -48,7 +49,7 @@ function data<T>(result: { ok: true; data: T } | { ok: false; error: string }): 
   return result.data;
 }
 
-function setup() {
+function setup(seed: { readonly timezone?: string } = { timezone: "UTC" }) {
   const db = openDatabase({ dataDir: dirs.create() });
   connections.push(db);
   migrateDatabase(db);
@@ -62,7 +63,7 @@ function setup() {
       updatedAt: new Date(),
     })
     .run();
-  const seeded = ensureUserCollectionSeeded(db, "learner", { timezone: "UTC", dayRolloverHour: 4 });
+  const seeded = ensureUserCollectionSeeded(db, "learner", { ...seed, dayRolloverHour: 4 });
   const snapshot = () => data(getUserCollectionSnapshot(collectionOf(db, "learner"), origin));
   function online(command: DomainCommand) {
     const result = executeCollectionCommand(
@@ -411,8 +412,7 @@ function offlineRating(
   };
 }
 
-test("Study Day settings apply to later ratings without restamping earlier Reviews", async () => {
-  const { db, defaultDeckId, snapshot } = setup();
+async function newCard({ db, defaultDeckId, snapshot }: ReturnType<typeof setup>): Promise<string> {
   const basic = snapshot().noteTypes.find(({ builtInKind }) => builtInKind === "basic");
   if (!basic) throw new Error("No Basic Note Type");
   const { noteId } = data(
@@ -425,6 +425,146 @@ test("Study Day settings apply to later ratings without restamping earlier Revie
   );
   const cardId = snapshot().cards.find((card) => card.noteId === noteId)?.id;
   if (!cardId) throw new Error("No Card");
+  return cardId;
+}
+
+/** Restarts the Instance as an upgrade from the release before Users chose a time zone. */
+function upgradeWithServerTimezone(db: ReturnType<typeof openDatabase>, timezone: string) {
+  db.sqlite.run("UPDATE instance_metadata SET schema_version = 22");
+  migrateDatabase(db, { serverTimezone: timezone });
+}
+
+test("Study Day settings saved offline choose the time zone, UTC included", () => {
+  for (const [timezone, dayRolloverHour] of [
+    ["UTC", 6],
+    ["Asia/Tokyo", 4],
+  ] as const) {
+    const { db, snapshot, collectionId } = setup({});
+    const saved = offline(snapshot(), {
+      kind: "collection_preferences",
+      before: { timezone: "UTC", dayRolloverHour: 4 },
+      after: { timezone, dayRolloverHour },
+    });
+
+    expect(applyUserOfflineChange(collectionOf(db, "learner"), saved, now)).toMatchObject({
+      ok: true,
+    });
+
+    expect(getCollectionOverview(db, collectionId)).toMatchObject({
+      timezoneAwaitingChoice: false,
+      collection: { timezone, dayRolloverHour },
+    });
+  }
+});
+
+test("an offline rating is held, not recorded, until the User has chosen a time zone", async () => {
+  const fixture = setup({});
+  const { db, snapshot, collectionId } = fixture;
+  const cardId = await newCard(fixture);
+  const rating = offlineRating(snapshot(), cardId, now);
+
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), rating, now)).toMatchObject({
+    ok: false,
+    status: 422,
+    error: "Choose your time zone before studying.",
+  });
+  expect(loadCardReviewHistory(db, collectionId, cardId)).toEqual([]);
+});
+
+test("the upgrade's time zone move reaches a replica and keeps what its device did on UTC", async () => {
+  const fixture = setup();
+  const { db, snapshot, collectionId } = fixture;
+  const cardId = await newCard(fixture);
+  const seed = snapshot();
+  // 05:00 UTC is 21:00 the day before in Los Angeles, so the Study Days differ.
+  const rating = offlineRating(seed, cardId, Date.UTC(2050, 0, 2, 5));
+  const rollover = offline(seed, {
+    kind: "collection_preferences",
+    before: { timezone: "UTC", dayRolloverHour: 4 },
+    after: { timezone: "UTC", dayRolloverHour: 6 },
+  });
+
+  upgradeWithServerTimezone(db, "America/Los_Angeles");
+
+  const pull = data(
+    getUserCollectionChanges(collectionOf(db, "learner"), seed.cursor, COLLECTION_PULL_VERSION),
+  );
+  if (pull.kind !== "changes") throw new Error("Expected incremental changes");
+  expect(pull.collection).toMatchObject({ timezone: "America/Los_Angeles" });
+  for (const pending of [rating, rollover]) {
+    expect(applyUserOfflineChange(collectionOf(db, "learner"), pending, now)).toMatchObject({
+      ok: true,
+    });
+  }
+  expect(loadCardReviewHistory(db, collectionId, cardId)).toMatchObject([
+    { studyDay: "2050-01-02" },
+  ]);
+  expect(snapshot().collection).toMatchObject({
+    timezone: "America/Los_Angeles",
+    dayRolloverHour: 6,
+  });
+});
+
+test("a time zone chosen offline before the upgrade wins over its move, with the ratings made on it", async () => {
+  const fixture = setup();
+  const { db, snapshot, collectionId } = fixture;
+  const cardId = await newCard(fixture);
+  const seed = snapshot();
+  const choice = offline(seed, {
+    kind: "collection_preferences",
+    before: { timezone: "UTC", dayRolloverHour: 4 },
+    after: { timezone: "Asia/Tokyo", dayRolloverHour: 4 },
+  });
+  const onTokyo = { ...seed, collection: { ...seed.collection, timezone: "Asia/Tokyo" } };
+  // 20:00 UTC is 05:00 the day after in Tokyo.
+  const answeredAt = Date.UTC(2050, 0, 1, 20);
+  const rating = offlineRating(onTokyo, cardId, answeredAt, [choice.operationId]);
+
+  upgradeWithServerTimezone(db, "America/Los_Angeles");
+
+  for (const pending of [choice, rating]) {
+    expect(applyUserOfflineChange(collectionOf(db, "learner"), pending, now)).toMatchObject({
+      ok: true,
+    });
+  }
+  expect(snapshot().collection.timezone).toBe("Asia/Tokyo");
+  expect(loadCardReviewHistory(db, collectionId, cardId)).toMatchObject([
+    { studyDay: "2050-01-02" },
+  ]);
+});
+
+test("the last of several time zones chosen offline before the upgrade wins, even after the server's own", () => {
+  for (const last of ["UTC", "Asia/Tokyo"]) {
+    const { db, snapshot } = setup();
+    const seed = snapshot();
+    const choose = (from: string, to: string, dependsOn: readonly string[] = []) =>
+      offline(
+        seed,
+        {
+          kind: "collection_preferences",
+          before: { timezone: from, dayRolloverHour: 4 },
+          after: { timezone: to, dayRolloverHour: 4 },
+        },
+        dependsOn,
+      );
+    const first = choose("UTC", "America/Los_Angeles");
+    const second = choose("America/Los_Angeles", last, [first.operationId]);
+
+    upgradeWithServerTimezone(db, "America/Los_Angeles");
+
+    for (const pending of [first, second]) {
+      expect(applyUserOfflineChange(collectionOf(db, "learner"), pending, now)).toMatchObject({
+        ok: true,
+      });
+    }
+    expect(snapshot().collection.timezone).toBe(last);
+  }
+});
+
+test("Study Day settings apply to later ratings without restamping earlier Reviews", async () => {
+  const fixture = setup();
+  const { db, snapshot } = fixture;
+  const cardId = await newCard(fixture);
   // 02:00 UTC is still the previous Study Day with a 04:00 rollover.
   const earlier = Date.UTC(2050, 0, 2, 2);
   expect(

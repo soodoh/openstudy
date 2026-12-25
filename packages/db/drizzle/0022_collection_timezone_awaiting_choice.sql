@@ -1,0 +1,1 @@
+ALTER TABLE `collections` ADD `timezone_awaiting_choice` integer DEFAULT false NOT NULL;

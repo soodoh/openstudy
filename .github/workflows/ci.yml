@@ -365,8 +365,7 @@ jobs:
           cache-from: type=gha,scope=container-smoke
 
       # Starts the previous release pinned in tooling/config/src/container-smoke/previous-release.ts,
-      # upgrades its volume to this build, then, if this build migrated it, checks that the
-      # previous image refuses the volume.
+      # upgrades its volume to this build, then checks the previous image refuses the volume.
       - name: Adjacent-release upgrade test
         env:
           OPENSTUDY_SMOKE_IMAGE: openstudy:ci-upgrade

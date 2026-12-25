@@ -6,7 +6,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
-import { pinSafeStudyDayRollover } from "./study-day-rollover";
+import { chooseTimezone, pinSafeStudyDayRollover } from "./study-day-rollover";
 
 function openServerSqliteReadonly(dataDir: string): Database {
   return new Database(join(dataDir, "openstudy.db"), { readonly: true });
@@ -61,6 +61,7 @@ test.describe("Orphaned Cards, Unified Trash & Cleanup Settings E2E (#45)", () =
     await page.getByRole("button", { name: "Sign in" }).click();
 
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await chooseTimezone(page);
     await pinSafeStudyDayRollover(context.request, server.origin);
     await expect(page.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
 

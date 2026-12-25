@@ -164,6 +164,7 @@ export interface DeleteFilteredDeckRequest {
 
 export interface CollectionOverviewData {
   readonly collection: Collection;
+  readonly timezoneAwaitingChoice: boolean;
   readonly studyDay: StudyDay;
   readonly defaultPresetId: string;
   readonly defaultDeckId: string;

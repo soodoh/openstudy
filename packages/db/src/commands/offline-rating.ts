@@ -1,3 +1,4 @@
+import { DEFAULT_TIMEZONE } from "@openstudy/domain";
 import {
   buildScheduleContextForCard,
   buryCard,
@@ -10,16 +11,42 @@ import {
 } from "@openstudy/scheduler";
 import { and, eq } from "drizzle-orm";
 import { readSyncEpoch } from "../replica-epoch";
-import { requireVerifiedDependencies } from "../replica-history";
-import { commandReceipts } from "../schema";
+import { movedFromUtcSinceCheckpoint, requireVerifiedDependencies } from "../replica-history";
+import { parseJsonSafe } from "../row-mappers";
+import { collections, commandReceipts } from "../schema";
 import { loadRatingSubject, rateCard } from "./rating";
 import { isRatingAdmitted, ratingDecksAvailable } from "./rating-admission";
-import { CommandExecutionError, type CommandHandlerMap } from "./shared";
+import {
+  type CommandExecutionContext,
+  CommandExecutionError,
+  type CommandHandlerMap,
+} from "./shared";
 
 const clockToleranceMs = 5 * 60_000;
 
 function conflict(message: string): never {
   throw new CommandExecutionError("OFFLINE_REVIEW_CONFLICT", message);
+}
+
+/**
+ * Whether the device rated on UTC from a checkpoint before the upgrade moved the Collection to the
+ * server's time zone. The Review then keeps its UTC Study Day (ADR-0014) and is verified on UTC. A
+ * rating made after choosing another time zone offline names that one in its rules instead.
+ */
+function ratedOnUtcBeforeMove(ctx: CommandExecutionContext, rules: string): boolean {
+  const device = parseJsonSafe<{ studyDayContext?: { timezone?: unknown } } | null>(rules, null);
+  const row = ctx.connection.db
+    .select({ timezone: collections.timezone })
+    .from(collections)
+    .where(eq(collections.id, ctx.collectionId))
+    .get();
+  return (
+    row !== undefined &&
+    movedFromUtcSinceCheckpoint(ctx, {
+      device: device?.studyDayContext?.timezone,
+      current: row.timezone,
+    })
+  );
 }
 
 export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
@@ -57,7 +84,12 @@ export const offlineRatingHandlers: CommandHandlerMap<"review.offline_rate"> = {
     const dependencies = requireVerifiedDependencies(ctx, dependsOn);
 
     // Resolve the Study Day, overrides and deadlines at answer time, not upload time.
-    const subject = loadRatingSubject(ctx, cardId, reviewedAt);
+    const subject = loadRatingSubject(
+      ctx,
+      cardId,
+      reviewedAt,
+      ratedOnUtcBeforeMove(ctx, payload.rules) ? DEFAULT_TIMEZONE : undefined,
+    );
     if (!subject || subject.card.trashedAt !== null || subject.note.trashedAt !== null) {
       conflict("This Card is no longer available for study.");
     }

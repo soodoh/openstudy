@@ -1,5 +1,10 @@
 import { join } from "node:path";
-import { openDatabase, session as sessionTable, user as userTable } from "@openstudy/db";
+import {
+  ensureUserCollectionSeeded,
+  openDatabase,
+  session as sessionTable,
+  user as userTable,
+} from "@openstudy/db";
 import type { ApiScope } from "@openstudy/domain";
 import { hashPassword } from "better-auth/crypto";
 import { createInstanceRuntime, type InstanceRuntime } from "../runtime";
@@ -19,6 +24,8 @@ export interface SeedUserOptions {
   readonly role?: "admin" | "user";
   /** Seeds a local credential so the User can sign in for a browser session. */
   readonly password?: string;
+  /** False leaves the time zone unchosen, as a first OIDC or local Admin sign-in does. Default UTC. */
+  readonly choseTimezone?: boolean;
 }
 
 export interface PublicApiRequestOptions {
@@ -162,6 +169,11 @@ export function createPublicApiHarnessTracker(prefix = "openstudy-public-api-tes
               )
               .run(crypto.randomUUID(), id, id, passwordHash, now.getTime(), now.getTime());
           }
+          ensureUserCollectionSeeded(
+            conn,
+            id,
+            options.choseTimezone === false ? {} : { timezone: "UTC" },
+          );
         } finally {
           conn.close();
         }

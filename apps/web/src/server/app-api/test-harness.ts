@@ -36,6 +36,7 @@ export interface AppApiHarness extends PublicApiHarness {
   signedInUser(options?: {
     readonly role?: "admin" | "user";
     readonly email?: string;
+    readonly choseTimezone?: boolean;
   }): Promise<{ readonly userId: string; readonly cookie: string }>;
 }
 
@@ -113,7 +114,7 @@ export function createAppApiHarnessTracker(prefix = "openstudy-app-api-test-") {
         passwordCount += 1;
         const password = `app-api-test-password-${passwordCount}`;
         const email = options.email ?? `app-api-${passwordCount}@example.com`;
-        const userId = await harness.seedUser({ email, password, role: options.role });
+        const userId = await harness.seedUser({ ...options, email, password });
         return { userId, cookie: await harness.signIn(email, password) };
       },
     };

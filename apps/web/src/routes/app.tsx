@@ -15,6 +15,7 @@ import {
 import { useCallback, useMemo } from "react";
 import { renderAppRouterLink } from "../components/app-navigation";
 import { CollectionProvider, useCollection } from "../components/collection-context";
+import { TimezoneChoice } from "../components/timezone-choice";
 import { getHttpErrorStatus } from "../lib/http-error";
 import { signOutPath } from "../offline/navigation";
 import { OfflineAccessLocked } from "../offline/sign-out";
@@ -210,6 +211,9 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
 
 function AuthenticatedAppLayout() {
   const { session, initialOverview } = Route.useLoaderData();
+  if (initialOverview.timezoneAwaitingChoice) {
+    return <TimezoneChoice revision={initialOverview.collection.revision} />;
+  }
   return (
     <CollectionProvider initialOverview={initialOverview}>
       <AuthenticatedAppShellFrame session={session} />

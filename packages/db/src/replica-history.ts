@@ -1,5 +1,6 @@
 import {
   type CommandType,
+  DEFAULT_TIMEZONE,
   type DomainCommandReceipt,
   isDeviceAuthoredCommand,
 } from "@openstudy/domain";
@@ -265,6 +266,43 @@ export function requireVerifiedDependencies(
     ...dependency,
     receipt: parseJsonSafe<DomainCommandReceipt | null>(result, null),
   }));
+}
+
+/**
+ * The operation ID of the one-time upgrade move of a Collection from UTC to the server's
+ * `timezone`. Its receipt records the move for `movedFromUtcSinceCheckpoint`.
+ */
+export function serverTimezoneMoveId(timezone: string): string {
+  return `server-timezone-move:${timezone}`;
+}
+
+/**
+ * Whether a device still on UTC made its change from a checkpoint before the upgrade moved the
+ * Collection to its `current` time zone. The move is not a User's change, so the change is judged
+ * on UTC instead of conflicting. `device` is the time zone the device was on: one already moved on
+ * by an earlier Pending Change is judged on the Collection as it is.
+ */
+export function movedFromUtcSinceCheckpoint(
+  {
+    connection,
+    collectionId,
+    baseRevision,
+  }: Pick<CommandExecutionContext, "connection" | "collectionId" | "baseRevision">,
+  { device, current }: { readonly device: unknown; readonly current: string },
+): boolean {
+  if (device !== DEFAULT_TIMEZONE || baseRevision === null) return false;
+  const move = connection.db
+    .select({ operationId: commandReceipts.operationId })
+    .from(commandReceipts)
+    .where(
+      and(
+        eq(commandReceipts.collectionId, collectionId),
+        eq(commandReceipts.operationId, serverTimezoneMoveId(current)),
+        gt(commandReceipts.resultingRevision, baseRevision),
+      ),
+    )
+    .get();
+  return move !== undefined;
 }
 
 export type OfflineBaseEntity = "note" | "card" | "deck";

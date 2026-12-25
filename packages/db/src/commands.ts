@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  classifyCommand,
   type DomainCommand,
   type DomainCommandEnvelope,
   type DomainCommandReceipt,
@@ -26,6 +27,7 @@ import {
   type CommandExecutionContext,
   CommandExecutionError,
   type CommandHandlerMap,
+  TIMEZONE_CHOICE_REQUIRED,
 } from "./commands/shared";
 import { studyCommandHandlers } from "./commands/study";
 import { trashCommandHandlers } from "./commands/trash";
@@ -159,6 +161,7 @@ export function executeCollectionCommand(
         id: collections.id,
         userId: collections.userId,
         revision: collections.revision,
+        timezoneAwaitingChoice: collections.timezoneAwaitingChoice,
       })
       .from(collections)
       .where(eq(collections.id, envelope.collectionId))
@@ -208,6 +211,15 @@ export function executeCollectionCommand(
         ok: false,
         code: "STALE_BASE_REVISION",
         message: `Expected Collection revision ${baseRevision}, but current revision is ${col.revision}.`,
+        currentRevision: col.revision,
+      };
+    }
+
+    if (col.timezoneAwaitingChoice && classifyCommand(envelope.command.type)?.recordsReviews) {
+      return {
+        ok: false,
+        code: "INVARIANT_VIOLATION",
+        message: TIMEZONE_CHOICE_REQUIRED,
         currentRevision: col.revision,
       };
     }

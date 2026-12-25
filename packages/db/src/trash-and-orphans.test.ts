@@ -51,7 +51,10 @@ function createTempDb() {
       updatedAt: now,
     })
     .run();
-  const seed = ensureUserCollectionSeeded(conn, "user-1", { now: 1_750_000_000_000 });
+  const seed = ensureUserCollectionSeeded(conn, "user-1", {
+    now: 1_750_000_000_000,
+    timezone: "UTC",
+  });
   return { conn, seed };
 }
 

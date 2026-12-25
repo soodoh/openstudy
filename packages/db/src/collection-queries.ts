@@ -101,6 +101,8 @@ export interface DeckSummaryWithCounts extends Deck {
 
 export interface CollectionOverview {
   readonly collection: Collection;
+  /** The User must choose a time zone before anything else is shown or studied. */
+  readonly timezoneAwaitingChoice: boolean;
   readonly studyDay: StudyDay;
   readonly defaultPresetId: string;
   readonly defaultDeckId: string;
@@ -425,6 +427,7 @@ export function getCollectionOverview(
 
   return {
     collection,
+    timezoneAwaitingChoice: colRow.timezoneAwaitingChoice,
     studyDay,
     defaultPresetId,
     defaultDeckId,

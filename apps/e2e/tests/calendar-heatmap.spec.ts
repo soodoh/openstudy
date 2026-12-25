@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { startHttpsOpenStudyServer } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { chooseTimezone } from "./study-day-rollover";
 
 test("Calendar Heatmap follows the current Study Day and shows past years and day details (#72)", async ({
   browser,
@@ -43,6 +44,7 @@ test("Calendar Heatmap follows the current Study Day and shows past years and da
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await chooseTimezone(page);
     const response = await context.request.get(`${server.origin}/api/collection/overview`);
     expect(response.ok()).toBe(true);
     const { overview } = (await response.json()) as {

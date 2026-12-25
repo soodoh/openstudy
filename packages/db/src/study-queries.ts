@@ -103,6 +103,8 @@ export function loadCollectionStudySnapshot(
   connection: OpenStudyDatabase,
   collectionId: string,
   now: number,
+  /** Reads the Collection as if on this time zone, for a rating made before it changed. */
+  timezone?: string,
 ): CollectionStudySnapshot | null {
   const colRow = connection.db
     .select()
@@ -113,7 +115,7 @@ export function loadCollectionStudySnapshot(
     return null;
   }
 
-  const collection = mapCollectionRow(colRow);
+  const collection = mapCollectionRow(timezone ? { ...colRow, timezone } : colRow);
   const studyDay = computeStudyDay(now, collection.timezone, collection.dayRolloverHour);
 
   const presetRows = connection.db

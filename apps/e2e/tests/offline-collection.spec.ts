@@ -38,6 +38,7 @@ async function inviteLearner(api: APIRequestContext, email: string) {
   const redeemed = await post(invitee.request, `/api/invitations/${token}`, {
     name: "Offline Learner",
     password,
+    timezone: "UTC",
   });
   expect(redeemed.ok()).toBe(true);
   await invitee.close();

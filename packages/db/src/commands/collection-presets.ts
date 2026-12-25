@@ -27,6 +27,7 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
   ) {
     const updates: {
       timezone?: string;
+      timezoneAwaitingChoice?: false;
       dayRolloverHour?: number;
       trashRetentionDays?: number;
       unusedMediaCleanupEnabled?: boolean;
@@ -39,6 +40,7 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
     };
     if (payload.timezone !== undefined) {
       updates.timezone = payload.timezone;
+      updates.timezoneAwaitingChoice = false;
     }
     if (payload.dayRolloverHour !== undefined) {
       updates.dayRolloverHour = payload.dayRolloverHour;

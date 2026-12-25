@@ -12,6 +12,7 @@ import {
   loadServedContract,
   type PublicApiClient,
 } from "./public-api-contract";
+import { chooseTimezone } from "./study-day-rollover";
 
 interface Deck {
   id: string;
@@ -148,6 +149,7 @@ test.describe("M8 exit criteria: a User automates their Collection through /api/
     const adminPage = await adminContext.newPage();
     const adminGuard = attachPageErrorGuard(adminPage);
     await signIn(adminPage, origin, ADMIN_EMAIL, ADMIN_PASSWORD);
+    await chooseTimezone(adminPage);
 
     const learner = await inviteUser(browser, origin, adminPage);
     const learnerGuard = attachPageErrorGuard(learner.page);

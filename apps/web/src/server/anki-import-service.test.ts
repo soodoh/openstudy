@@ -78,16 +78,43 @@ afterEach(() => {
   dirs.cleanup();
 });
 
+/** The User's Collection on a legacy schema, without built-in Note Types. */
+function insertLegacyCollection(database: ReturnType<typeof openDatabase>, userId: string) {
+  const { collectionId, defaultPresetId, defaultDeckId } = legacyCollectionIds(userId);
+  database.sqlite
+    .query("INSERT INTO collections (id, user_id, created_at, updated_at) VALUES (?, ?, ?, ?)")
+    .run(collectionId, userId, NOW, NOW);
+  database.sqlite
+    .query(
+      "INSERT INTO deck_presets (id, collection_id, name, is_default, config_json, created_at, updated_at) VALUES (?, ?, 'Default', 1, ?, ?, ?)",
+    )
+    .run(defaultPresetId, collectionId, JSON.stringify(DEFAULT_DECK_PRESET_CONFIG), NOW, NOW);
+  database.sqlite
+    .query(
+      "INSERT INTO decks (id, collection_id, name, preset_id, is_default, created_at, updated_at) VALUES (?, ?, 'Default', ?, 1, ?, ?)",
+    )
+    .run(defaultDeckId, collectionId, defaultPresetId, NOW, NOW);
+}
+
+function legacyCollectionIds(userId: string) {
+  return {
+    collectionId: `legacy-collection-${userId}`,
+    defaultPresetId: `legacy-preset-${userId}`,
+    defaultDeckId: `legacy-deck-${userId}`,
+  };
+}
+
 function setup(migrationsFolder?: string) {
   const database = openDatabase({ dataDir: dirs.create() });
   connections.push(database);
   migrateDatabase(database, { migrationsFolder });
   for (const id of ["alice", "bob"]) {
-    // Raw SQL: a legacy `migrationsFolder` lacks columns the current `user` model has.
+    // Raw SQL: a legacy `migrationsFolder` lacks columns the current models have.
     database.sqlite
       .query("INSERT INTO user (id, name, email, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
       .run(id, id, `${id}@test.invalid`, NOW, NOW);
-    ensureUserCollectionSeeded(database, id);
+    if (migrationsFolder) insertLegacyCollection(database, id);
+    else ensureUserCollectionSeeded(database, id, { timezone: "UTC" });
   }
   return database;
 }
@@ -200,6 +227,18 @@ function createdNoteId(report: {
   if (!id) throw new Error("Preflight did not identify a created Note");
   return id;
 }
+
+test("refuses an archive until the User has chosen a time zone", async () => {
+  const database = setup();
+  database.sqlite.run("UPDATE collections SET timezone_awaiting_choice = 1");
+  expect(
+    await stageCollectionAnkiImport(
+      collectionOf(database, "alice"),
+      archiveInput("additive", "Original"),
+      NOW,
+    ),
+  ).toEqual({ ok: false, status: 409, error: "Choose your time zone before studying." });
+});
 
 test("uses GUID and generation identity across changed source Card IDs; keeps Scheduling State, Review, Home Deck and local Tags, and retires a Cloze Card", async () => {
   const database = setup();
@@ -516,7 +555,7 @@ test("does not recreate a Card purged before the Anki observation migration", as
   journal.entries = journal.entries.slice(0, 11);
   writeFileSync(path, JSON.stringify(journal));
   const database = setup(legacyFolder);
-  const { collectionId, defaultDeckId } = ensureUserCollectionSeeded(database, "alice");
+  const { collectionId, defaultDeckId } = legacyCollectionIds("alice");
   const input = () => archiveInput("additive", "Original");
   using archive = readAnkiArchive(new Uint8Array(await new Response(input().body).arrayBuffer()));
   const source = archive.decoded.notetypes[0];
