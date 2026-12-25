@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { dismissTopmostModalOnEscape } from "../lib/focus-trap";
+import { dismissTopmostModalOnEscape, hasOpenModal } from "../lib/focus-trap";
 import {
   createShortcutManager,
   detectMacPlatform,
@@ -52,6 +52,18 @@ function readDomDispatchContext(target: EventTarget | null): ShortcutDispatchCon
   };
 }
 
+function consumeExternalModalEscape(event: ShortcutKeyEventLike): ShortcutDispatchResult | null {
+  if (event.key === "Escape" && (dismissTopmostModalOnEscape() || hasOpenModal())) {
+    return {
+      handled: true,
+      matchedId: "global.escape",
+      pendingChord: false,
+      shouldPreventDefault: true,
+    };
+  }
+  return null;
+}
+
 export interface ShortcutRegistryProviderProps {
   readonly children: ReactNode;
   /** Optional platform override for deterministic tests / stories. */
@@ -78,13 +90,9 @@ export function ShortcutRegistryProvider({
       event: ShortcutKeyEventLike,
       overrides?: Partial<ShortcutDispatchContext>,
     ): ShortcutDispatchResult => {
-      if (event.key === "Escape" && dismissTopmostModalOnEscape()) {
-        return {
-          handled: true,
-          matchedId: "global.escape",
-          pendingChord: false,
-          shouldPreventDefault: true,
-        };
+      const consumedEscape = consumeExternalModalEscape(event);
+      if (consumedEscape) {
+        return consumedEscape;
       }
       const domCtx = readDomDispatchContext(null);
       return manager.dispatch(event, {
@@ -242,6 +250,10 @@ export function useShortcutBindings(
     ): ShortcutDispatchResult => {
       if (context) {
         return context.dispatchExternalShortcut(event, overrides);
+      }
+      const consumedEscape = consumeExternalModalEscape(event);
+      if (consumedEscape) {
+        return consumedEscape;
       }
       const localManager = fallbackManagerRef.current;
       if (!localManager) {

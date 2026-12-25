@@ -1,4 +1,5 @@
 import {
+  Modal,
   NoteEditor,
   type NoteEditorSubmitPayload,
   type NoteEditorSubmitResult,
@@ -6,10 +7,9 @@ import {
   type TrashManagerOrphanedCardItem,
   type TrashPurgePayload,
   type TrashRestorePayload,
-  useModalFocusTrap,
 } from "@openstudy/ui";
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useCollection } from "../../components/collection-context";
 import {
   ApiError,
@@ -97,16 +97,6 @@ function TrashPage() {
       setTrash(freshTrash);
     }
   }, [refreshOverview]);
-
-  // Escape closes Edit Note dialog unless an Orphaned Card confirmation alertdialog is open
-  const editModalRef = useRef<HTMLDivElement | null>(null);
-
-  useModalFocusTrap({
-    open: Boolean(editModal),
-    containerRef: editModalRef,
-    onClose: () => setEditModal(null),
-    yieldToAlertDialog: true,
-  });
 
   const runTrashMutation = useCallback(
     async (config: {
@@ -294,54 +284,46 @@ function TrashPage() {
         onEditOrphanedNote={handleOpenEditOrphanNote}
       />
 
-      {editModal ? (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-3 sm:p-6">
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="Close Edit Note backdrop"
-            onClick={() => setEditModal(null)}
-            className="fixed inset-0 bg-black/50"
+      <Modal
+        open={Boolean(editModal)}
+        onClose={() => setEditModal(null)}
+        placement="top"
+        ariaLabel="Edit Note to Restore Orphaned Card"
+        backdropLabel="Close Edit Note backdrop"
+        className="my-4 w-full max-w-5xl rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-2xl sm:p-6"
+      >
+        {editModal ? (
+          <NoteEditor
+            mode="edit"
+            heading="Edit Note to Restore Orphaned Card"
+            subtitle={`Orphaned Card: ${editModal.targetOrphan.templateName}. Restore the missing template trigger, cloze ordinal, or Occlusion Group to reactivate this Card with its FSRS Scheduling State intact.`}
+            submitLabel="Save Note"
+            closeLabel="Cancel"
+            noteTypes={[editModal.noteDetail.noteType]}
+            decks={deckOptions}
+            existingTags={overview?.tags ?? []}
+            customFieldEditors={NOTE_EDITOR_CUSTOM_FIELD_EDITORS}
+            initialNote={{
+              id: editModal.noteDetail.note.id,
+              noteTypeId: editModal.noteDetail.note.noteTypeId,
+              deckId:
+                editModal.noteDetail.cards[0]?.deckId ??
+                overview?.defaultDeckId ??
+                deckOptions[0]?.id,
+              fields: editModal.noteDetail.note.fields,
+              tags: editModal.noteDetail.note.tags,
+              orphanedCards: extractOrphanedCardsForEditor(editModal.noteDetail, {
+                [editModal.targetOrphan.id]: editModal.targetOrphan.templateName,
+              }),
+            }}
+            onCheckDuplicate={checkCollectionNoteDuplicateApi}
+            onUploadMedia={handleUploadMediaInTrashEdit}
+            onResolveMediaUrls={resolveCollectionMediaUrls}
+            onSubmit={handleEditOrphanSubmit}
+            onClose={() => setEditModal(null)}
           />
-          <div
-            ref={editModalRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Edit Note to Restore Orphaned Card"
-            className="relative z-10 my-4 w-full max-w-5xl rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-2xl sm:p-6"
-          >
-            <NoteEditor
-              mode="edit"
-              heading="Edit Note to Restore Orphaned Card"
-              subtitle={`Orphaned Card: ${editModal.targetOrphan.templateName}. Restore the missing template trigger, cloze ordinal, or Occlusion Group to reactivate this Card with its FSRS Scheduling State intact.`}
-              submitLabel="Save Note"
-              closeLabel="Cancel"
-              noteTypes={[editModal.noteDetail.noteType]}
-              decks={deckOptions}
-              existingTags={overview?.tags ?? []}
-              customFieldEditors={NOTE_EDITOR_CUSTOM_FIELD_EDITORS}
-              initialNote={{
-                id: editModal.noteDetail.note.id,
-                noteTypeId: editModal.noteDetail.note.noteTypeId,
-                deckId:
-                  editModal.noteDetail.cards[0]?.deckId ??
-                  overview?.defaultDeckId ??
-                  deckOptions[0]?.id,
-                fields: editModal.noteDetail.note.fields,
-                tags: editModal.noteDetail.note.tags,
-                orphanedCards: extractOrphanedCardsForEditor(editModal.noteDetail, {
-                  [editModal.targetOrphan.id]: editModal.targetOrphan.templateName,
-                }),
-              }}
-              onCheckDuplicate={checkCollectionNoteDuplicateApi}
-              onUploadMedia={handleUploadMediaInTrashEdit}
-              onResolveMediaUrls={resolveCollectionMediaUrls}
-              onSubmit={handleEditOrphanSubmit}
-              onClose={() => setEditModal(null)}
-            />
-          </div>
-        </div>
-      ) : null}
+        ) : null}
+      </Modal>
     </>
   );
 }
