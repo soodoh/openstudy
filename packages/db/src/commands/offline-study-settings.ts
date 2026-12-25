@@ -1,23 +1,16 @@
 import {
-  mergeOfflineCollectionPreferences,
   mergeOfflineDeckPresetSettings,
   mergeOfflineDeckSettings,
   type OfflineSettingsMerge,
   type OfflineStudySettingsChange,
-  pinsFixedTimezone,
   sameSettingsValue,
 } from "@openstudy/domain";
 import { and, eq, inArray } from "drizzle-orm";
-import {
-  requireVerifiedDependencies,
-  timezoneMovedWithoutUserSinceCheckpoint,
-} from "../replica-history";
-import { mapCollectionRow, mapDeckPresetRow, mapDeckRow } from "../row-mappers";
-import { collections, deckPresets, decks } from "../schema";
-import {
-  applyAutomaticTimezoneUpdate,
-  collectionPresetCommandHandlers,
-} from "./collection-presets";
+import { requireVerifiedDependencies } from "../replica-history";
+import { mapDeckPresetRow, mapDeckRow } from "../row-mappers";
+import { deckPresets, decks } from "../schema";
+import { applyOfflineCollectionPreferences } from "./collection-preferences";
+import { collectionPresetCommandHandlers } from "./collection-presets";
 import { deckCommandHandlers } from "./decks";
 import {
   type CommandExecutionContext,
@@ -68,79 +61,8 @@ function applyChange(
     return ids;
   };
   switch (change.kind) {
-    case "collection_preferences": {
-      const row = ctx.connection.db
-        .select()
-        .from(collections)
-        .where(eq(collections.id, ctx.collectionId))
-        .get();
-      if (!row) throw new CommandExecutionError("COLLECTION_NOT_FOUND", "Collection not found.");
-      const current = mapCollectionRow(row);
-      if (change.automatic) {
-        if (applyAutomaticTimezoneUpdate(ctx, change.after.timezone, row) !== "applied") {
-          // Record the device's queued target so ratings queued after this automatic change still
-          // verify on their recorded Study Day even when the Instance keeps another zone or moves
-          // automatically again before those ratings upload.
-          ctx.recordReplicaChanges({
-            timezoneChange: {
-              by: "automatic-deferred",
-              from: change.before.timezone,
-              timezone: change.after.timezone,
-            },
-          });
-        }
-        return [ctx.collectionId];
-      }
-      const serverMovedWithoutUser =
-        current.timezone !== change.before.timezone &&
-        timezoneMovedWithoutUserSinceCheckpoint(ctx, {
-          device: change.before.timezone,
-          current: current.timezone,
-          dependsOn,
-        });
-      const merges = merged(
-        mergeOfflineCollectionPreferences(
-          change.before,
-          change.after,
-          serverMovedWithoutUser ? { ...current, timezone: change.before.timezone } : current,
-        ),
-        "Study Day settings",
-      );
-      const pinningAfterNonUserMove =
-        serverMovedWithoutUser &&
-        pinsFixedTimezone(change.before, change.after) &&
-        current.timezone !== change.after.timezone;
-      // The form always shows a time zone, so saving any of it chooses that one.
-      const changes = {
-        ...(row.timezoneAwaitingChoice ? { timezone: current.timezone } : {}),
-        ...merges,
-        ...(pinningAfterNonUserMove ? { timezone: change.after.timezone } : {}),
-      };
-      if (!Object.keys(changes).length) return unchanged([ctx.collectionId]);
-      // Always enforce automatic Study Day monotonicity when the device enables/keeps Automatic
-      // alongside a timezone change, even if another device already enabled Automatic.
-      const payload =
-        change.after.timezoneAutomatic === true && changes.timezone !== undefined
-          ? { ...changes, timezoneAutomatic: true }
-          : changes;
-      const ids = presetHandlers["collection.update_preferences"](ctx, payload);
-      if (
-        change.after.timezoneAutomatic === true &&
-        !row.timezoneAwaitingChoice &&
-        payload.timezone === current.timezone &&
-        change.before.timezone !== change.after.timezone
-      ) {
-        ctx.recordReplicaChanges({
-          collection: true,
-          timezoneChange: {
-            by: "automatic-deferred",
-            from: change.before.timezone,
-            timezone: change.after.timezone,
-          },
-        });
-      }
-      return ids;
-    }
+    case "collection_preferences":
+      return applyOfflineCollectionPreferences(ctx, change, dependsOn);
     case "deck_preset_create":
       return presetHandlers["deck_preset.create"](ctx, { id: change.presetId, ...change.after });
     case "deck_preset_update": {

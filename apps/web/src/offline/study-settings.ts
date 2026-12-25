@@ -1,6 +1,7 @@
 import {
-  assertsFixedTimezone,
+  assertedCollectionPreferenceKeys,
   type Collection,
+  type CollectionPreferenceKey,
   type CollectionPreferences,
   type CollectionSnapshot,
   DEFAULT_TIMEZONE_AUTOMATIC,
@@ -188,16 +189,22 @@ function changedKeys<T extends object>(before: T, after: T): (keyof T)[] {
   ) as (keyof T)[];
 }
 
-function collectionPreferenceKeys(
-  before: OfflineCollectionPreferences,
-  after: OfflineCollectionPreferences,
-): (keyof OfflineCollectionPreferences)[] {
-  const keys = changedKeys(before, after);
-  if (!assertsFixedTimezone(before, after)) return keys;
-  const coupled: (keyof OfflineCollectionPreferences)[] = [...keys];
-  if (!coupled.includes("timezone")) coupled.unshift("timezone");
-  if (!coupled.includes("timezoneAutomatic")) coupled.push("timezoneAutomatic");
-  return coupled;
+function collectionPreferenceValue(
+  prefs: OfflineCollectionPreferences,
+  key: CollectionPreferenceKey,
+): CollectionPreferences[CollectionPreferenceKey] {
+  switch (key) {
+    case "timezone":
+      return prefs.timezone;
+    case "timezoneAutomatic":
+      return prefs.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
+    case "dayRolloverHour":
+      return prefs.dayRolloverHour;
+    default: {
+      const exhaustive: never = key;
+      return exhaustive;
+    }
+  }
 }
 
 /** Keys a change writes; dependents must upload after a change that wrote what they read. */
@@ -209,7 +216,7 @@ export function settingsAccess(change: OfflineStudySettingsChange): {
     changedKeys(before, after).map((key) => `deck:${deckId}.overrides.${key}`);
   switch (change.kind) {
     case "collection_preferences": {
-      const writes = collectionPreferenceKeys(change.before, change.after).map(
+      const writes = assertedCollectionPreferenceKeys(change.before, change.after).map(
         (key) => `collection.${key}`,
       );
       return { reads: writes, writes };
@@ -301,9 +308,9 @@ export function projectStudySettingsChange(
   switch (change.kind) {
     case "collection_preferences": {
       const updates = Object.fromEntries(
-        collectionPreferenceKeys(change.before, change.after).map((key) => [
+        assertedCollectionPreferenceKeys(change.before, change.after).map((key) => [
           key,
-          change.after[key],
+          collectionPreferenceValue(change.after, key),
         ]),
       );
       rows.collection = { ...rows.collection, ...updates };
@@ -399,9 +406,9 @@ export function describeStudySettingsChange(
 ): StudySettingsRow[] {
   switch (change.kind) {
     case "collection_preferences":
-      return collectionPreferenceKeys(change.before, change.after).map((key) => ({
+      return assertedCollectionPreferenceKeys(change.before, change.after).map((key) => ({
         label: String(key),
-        value: change.after[key],
+        value: collectionPreferenceValue(change.after, key),
       }));
     case "deck_preset_create":
       return [{ label: "name", value: change.after.name }];

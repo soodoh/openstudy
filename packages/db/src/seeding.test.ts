@@ -11,10 +11,11 @@ import {
   DOMAIN_COMMAND_SCHEMA_VERSION,
   type DomainCommand,
 } from "@openstudy/domain";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   cardTemplates,
   collections,
+  commandReceipts,
   deckPresets,
   decks,
   ensureUserCollectionSeeded,
@@ -372,6 +373,19 @@ describe("choosing the Collection time zone", () => {
           awaiting: overview?.timezoneAwaitingChoice,
         };
       },
+      replicaChanges(operationId: string) {
+        const receipt = conn.db
+          .select({ json: commandReceipts.replicaChangesJson })
+          .from(commandReceipts)
+          .where(
+            and(
+              eq(commandReceipts.collectionId, seed.collectionId),
+              eq(commandReceipts.operationId, operationId),
+            ),
+          )
+          .get();
+        return receipt?.json ? (JSON.parse(receipt.json) as Record<string, unknown>) : null;
+      },
       close: () => conn.close(),
     };
   }
@@ -568,20 +582,23 @@ describe("choosing the Collection time zone", () => {
         }).ok,
       ).toBe(true);
       // At 2026-01-15T20:00:00Z, Tokyo is on 2026-01-16 while LA is on 2026-01-15: keep Tokyo.
-      expect(
-        collection.run(
-          {
-            type: "collection.update_preferences",
-            payload: { timezone: "America/Los_Angeles", timezoneAutomatic: true },
-          },
-          Date.UTC(2026, 0, 15, 20, 0, 0),
-        ).ok,
-      ).toBe(true);
+      const waitResult = collection.run(
+        {
+          type: "collection.update_preferences",
+          payload: { timezone: "America/Los_Angeles", timezoneAutomatic: true },
+        },
+        Date.UTC(2026, 0, 15, 20, 0, 0),
+      );
+      expect(waitResult.ok).toBe(true);
+      if (!waitResult.ok) throw new Error(waitResult.message);
       expect(collection.state()).toEqual({
         timezone: "Asia/Tokyo",
         automatic: true,
         awaiting: false,
       });
+      const waitReplicaChanges = collection.replicaChanges(waitResult.receipt.operationId);
+      expect(waitReplicaChanges).toMatchObject({ collection: true });
+      expect(waitReplicaChanges?.timezoneChange).toBeUndefined();
 
       // Fixed LA -> Automatic with forward Tokyo applies Tokyo right away.
       expect(

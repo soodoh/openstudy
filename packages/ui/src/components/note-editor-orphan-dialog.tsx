@@ -1,5 +1,5 @@
 import type { OrphanConfirmationImpact } from "@openstudy/domain";
-import { type RefObject, useRef } from "react";
+import { type RefObject, useEffect, useRef } from "react";
 import { useIsomorphicLayoutEffect, useModalFocusTrap } from "../lib/focus-trap";
 import { Button } from "./button";
 import { AlertTriangleIcon } from "./icons";
@@ -25,14 +25,25 @@ export function NoteEditorOrphanDialog({
   const submittingRef = useRef(submitting);
   submittingRef.current = submitting;
 
-  // Capture focus before useModalFocusTrap moves it into the dialog, and restore it on unmount
-  // when still connected because createModalFocusStack drops nested restore targets while an outer
-  // modal (such as EditNoteDrawer) remains open.
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+
+  // Capture focus before useModalFocusTrap moves it into the dialog, avoiding overwriting
+  // an already-captured element outside the dialog (e.g. on StrictMode remount).
   useIsomorphicLayoutEffect(() => {
-    const previouslyFocused =
+    const candidate =
       returnFocusRef?.current ??
       (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    if (candidate && !dialogRef.current?.contains(candidate)) {
+      previouslyFocusedRef.current = candidate;
+    }
+  }, [returnFocusRef]);
+
+  // Restore focus in a passive effect cleanup so sibling NoteEditor controls have already
+  // cleared `disabled={submitting}` during commitMutationEffects before `.focus()` runs.
+  // createModalFocusStack drops nested restore targets while an outer modal stays open.
+  useEffect(() => {
     return () => {
+      const previouslyFocused = previouslyFocusedRef.current;
       if (
         previouslyFocused &&
         previouslyFocused !== document.body &&
@@ -41,7 +52,7 @@ export function NoteEditorOrphanDialog({
         previouslyFocused.focus();
       }
     };
-  }, [returnFocusRef]);
+  }, []);
 
   useModalFocusTrap({
     open: true,

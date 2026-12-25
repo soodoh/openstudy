@@ -1,5 +1,17 @@
 # openstudy
 
+## 0.3.32
+
+### Patch Changes
+
+- a5a9e22: Fix offline Reviews failing with a spurious sync conflict after an offline switch from a fixed time zone to Automatic converges with another device's manual time zone edit and another device later moves automatically.
+
+## 0.3.31
+
+### Patch Changes
+
+- 6bfc3b4: Trap keyboard focus inside the Delete Filtered Deck, Create/Delete Deck Preset, and mobile Browser Filter Sidebar dialogs, support Escape dismissal (ignored while submitting or deleting), and restore focus to the triggering button when closed.
+
 ## 0.3.30
 
 ### Patch Changes

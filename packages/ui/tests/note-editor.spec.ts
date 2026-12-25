@@ -203,17 +203,19 @@ test.describe("TipTap WYSIWYG NoteEditor, Media Paste/Drop, Cloze Shortcuts & Ed
     );
 
     // Edit text removing c1 -> prompts Orphaned Card confirmation dialog
+    const saveButton = component.getByRole("button", { name: "Save Note" });
     await textEditor.fill("Paris is the capital of {{c2::France}}");
-    await component.getByRole("button", { name: "Save Note" }).click();
+    await saveButton.click();
 
     const orphanDialog = component.getByTestId("orphan-confirmation-dialog");
     await expect(orphanDialog).toBeVisible();
     await expect(orphanDialog).toContainText("Cloze 1");
 
-    // Confirm -> saves with confirmOrphanCards: true
+    // Confirm -> saves with confirmOrphanCards: true and restores focus to Save Note after re-enable
     await orphanDialog.getByRole("button", { name: "Confirm & move to Trash" }).click();
     await expect(orphanDialog).toHaveCount(0);
     await expect(component.getByTestId("orphan-confirmed-count")).toHaveText("1");
+    await expect(saveButton).toBeFocused();
   });
 
   test("opens Edit-in-Review drawer via E shortcut without resetting session, live-refreshes active Card, and advances cleanly if orphaned", async ({
