@@ -126,7 +126,8 @@ export function pinPreviousRelease(source: string, version: string, digest: stri
     return source;
   }
 
+  const stableVersion = `${match[1]}.${match[2]}.${match[3]}`;
   return source
-    .replace(PINNED_TAG_RE, () => `tag: "${version}",`)
+    .replace(PINNED_TAG_RE, () => `tag: "${stableVersion}",`)
     .replace(PINNED_DIGEST_RE, () => `digest: "${digest}",`);
 }

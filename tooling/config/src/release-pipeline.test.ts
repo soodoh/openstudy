@@ -291,6 +291,17 @@ describe("pin-previous-release.ts, as the Release job runs it", () => {
     });
   });
 
+  test("strips SemVer build metadata before writing the pinned tag", async () => {
+    const result = await pin(
+      await committedPinAt("0.4.0", OLD_DIGEST),
+      "0.4.1+build.1",
+      NEW_DIGEST,
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(result.source).toBe(await committedPinAt("0.4.1", NEW_DIGEST));
+  });
+
   test.each([
     ["an older release, as when an old run is re-run", "0.3.9"],
     ["a prerelease, which is not the latest release", "1.0.0-rc.1"],

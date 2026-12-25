@@ -321,9 +321,11 @@ export class Deployment {
     });
   }
 
-  /** Starts (or recreates, when `image` differs from the running one) the project's services. */
-  async up(options?: { image?: string }): Promise<void> {
-    const result = await this.compose(["up", "--detach", "--quiet-pull"], options);
+  /** Starts (or recreates, when `image` differs or `forceRecreate` is set) the project's services. */
+  async up(options?: { image?: string; forceRecreate?: boolean }): Promise<void> {
+    const args = ["up", "--detach", "--quiet-pull"];
+    if (options?.forceRecreate) args.push("--force-recreate");
+    const result = await this.compose(args, options);
     if (result.exitCode !== 0) {
       throw new Error(`compose up failed:\n${result.stderr}`);
     }

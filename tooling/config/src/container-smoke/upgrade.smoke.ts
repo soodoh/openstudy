@@ -176,7 +176,7 @@ describe(`adjacent-release upgrade from ${PREVIOUS_RELEASE.tag}`, () => {
     expect(await deployment.stop()).toBe(0);
 
     // --- The current build on the same volume. ---
-    await deployment.up({ image: currentImage });
+    await deployment.up({ image: currentImage, forceRecreate: true });
     await deployment.waitForProbe("/health/ready", 120_000);
     const migrated = migrationsApplied(await deployment.logs()) > 0;
 
