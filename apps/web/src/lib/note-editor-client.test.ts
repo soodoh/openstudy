@@ -1,10 +1,17 @@
-import { afterEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { ApiError, isStaleBaseRevisionError } from "./http-error";
-import { fetchCollectionNoteDetailApi, patchCollectionNoteApi } from "./note-editor-client";
+import {
+  fetchCollectionNoteDetailApi,
+  getCollectionNoteDetailApi,
+  patchCollectionNoteApi,
+} from "./note-editor-client";
 
 const originalFetch = globalThis.fetch;
+let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">> | null = null;
 
 afterEach(() => {
+  fetchSpy?.mockRestore();
+  fetchSpy = null;
   globalThis.fetch = originalFetch;
 });
 
@@ -131,5 +138,80 @@ describe("fetchCollectionNoteDetailApi", () => {
 
     stubFetch(() => new Response("server error", { status: 500 }));
     expect(await fetchCollectionNoteDetailApi("note-1")).toEqual({ status: "error" });
+  });
+});
+
+describe("getCollectionNoteDetailApi", () => {
+  test("forwards credentials and AbortSignal and returns noteDetail", async () => {
+    const noteDetail = { revision: 6, note: { id: "note/1" } };
+    const controller = new AbortController();
+    fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      (async () =>
+        new Response(JSON.stringify({ noteDetail }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })) as unknown as typeof fetch,
+    );
+
+    const result = await getCollectionNoteDetailApi("note/1", { signal: controller.signal });
+    expect(result).toEqual(noteDetail as never);
+
+    const [url, init] = fetchSpy.mock.calls[0] ?? [];
+    expect(url).toBe("/api/collection/notes/note%2F1");
+    expect(init?.credentials).toBe("same-origin");
+    expect(init?.signal).toBe(controller.signal);
+  });
+
+  test("omits signal when not provided and throws ApiError with server or fallback message", async () => {
+    fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      (async () =>
+        new Response(JSON.stringify({ error: "Note not found.", code: "NOT_FOUND" }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        })) as unknown as typeof fetch,
+    );
+
+    let serverError: unknown;
+    try {
+      await getCollectionNoteDetailApi("missing");
+    } catch (error) {
+      serverError = error;
+    }
+    const [, firstInit] = fetchSpy.mock.calls[0] ?? [];
+    expect(Object.hasOwn(firstInit ?? {}, "signal")).toBe(false);
+    expect(serverError).toBeInstanceOf(ApiError);
+    expect((serverError as ApiError).status).toBe(404);
+    expect((serverError as ApiError).code).toBe("NOT_FOUND");
+    expect((serverError as ApiError).message).toBe("Note not found.");
+
+    fetchSpy.mockImplementation(
+      (async () => new Response("boom", { status: 500 })) as unknown as typeof fetch,
+    );
+
+    let fallbackError: unknown;
+    try {
+      await getCollectionNoteDetailApi("note-1", {
+        fallbackError: "Could not load Note for editing.",
+      });
+    } catch (error) {
+      fallbackError = error;
+    }
+    expect(fallbackError).toBeInstanceOf(ApiError);
+    expect((fallbackError as ApiError).status).toBe(500);
+    expect((fallbackError as ApiError).code).toBeNull();
+    expect((fallbackError as ApiError).message).toBe("Could not load Note for editing.");
+
+    fetchSpy.mockImplementation(
+      (async () => new Response("boom", { status: 502 })) as unknown as typeof fetch,
+    );
+
+    let defaultFallbackError: unknown;
+    try {
+      await getCollectionNoteDetailApi("note-1");
+    } catch (error) {
+      defaultFallbackError = error;
+    }
+    expect(defaultFallbackError).toBeInstanceOf(ApiError);
+    expect((defaultFallbackError as ApiError).message).toBe("Could not load Note.");
   });
 });

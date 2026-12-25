@@ -284,6 +284,7 @@ export function NoteEditor({
   );
 
   const previewAudioRef = useRef<AudioPlayerDockHandle | null>(null);
+  const orphanDialogReturnFocusRef = useRef<HTMLElement | null>(null);
   const requestedMediaIdsRef = useRef<Set<string>>(new Set());
   const mediaUrlsRef = useRef<Record<string, string>>(mediaUrls);
   const mediaMimeTypesRef = useRef<Record<string, string>>(mediaMimeTypes);
@@ -320,6 +321,7 @@ export function NoteEditor({
     setStatusMessage(null);
     setErrorMessage(null);
     setPendingOrphanImpact(null);
+    orphanDialogReturnFocusRef.current = null;
     setPreviewSide("front");
     setActiveCardIndex(0);
   }, [initialNote, supportedNoteTypes, decks]);
@@ -611,6 +613,15 @@ export function NoteEditor({
         effectiveTags = normalizeTagList([...tags, normalized]);
       }
 
+      // Capture the active editor control before disabling inputs for the async submit so
+      // cancelling an Orphaned Card confirmation restores focus even if disabling blurred it.
+      if (!confirmOrphanCards) {
+        orphanDialogReturnFocusRef.current =
+          document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+            ? document.activeElement
+            : null;
+      }
+
       // A check that started before this submit may have seen the Note being added.
       beginDuplicateCheckSubmit();
       let noteKeptInForm = true;
@@ -633,6 +644,7 @@ export function NoteEditor({
         }
 
         setPendingOrphanImpact(null);
+        orphanDialogReturnFocusRef.current = null;
 
         if (isEditMode) {
           setTags(effectiveTags);
@@ -669,6 +681,7 @@ export function NoteEditor({
         }
       } catch (error) {
         setPendingOrphanImpact(null);
+        orphanDialogReturnFocusRef.current = null;
         setErrorMessage(
           error instanceof Error
             ? error.message
@@ -1193,6 +1206,7 @@ export function NoteEditor({
           idPrefix={idPrefix}
           impact={pendingOrphanImpact}
           submitting={submitting}
+          returnFocusRef={orphanDialogReturnFocusRef}
           onCancel={() => setPendingOrphanImpact(null)}
           onConfirm={() => void executeSubmit(true)}
         />

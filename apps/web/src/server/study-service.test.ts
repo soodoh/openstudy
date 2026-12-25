@@ -23,6 +23,7 @@ import {
   createCollectionNote,
   getUserCollectionOverview,
 } from "./collection-service";
+import { emptyCollectionFilteredDeck } from "./filtered-deck-service";
 import {
   applyStudyCardAction,
   getStudyCardInfo,
@@ -1785,5 +1786,114 @@ describe("study-service", () => {
       now: BASE_NOW,
     });
     expect(negWaitingEarly.ok && negWaitingEarly.data.card?.cardId).toBe(negWaiting.cardId);
+  });
+
+  it("counts buried and suspended Cards in totalCardsInDeck for a caught-up Filtered Deck so Empty stays reachable (#310)", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+    const ctx = collectionOf(db, "u1");
+
+    const createTaggedNote = async (front: string, deckId = seed.defaultDeckId) => {
+      const created = await createCollectionNote(ctx, {
+        noteTypeId: seed.standardNoteTypeIds.basic,
+        deckId,
+        fields: { Front: front, Back: "Answer" },
+        tags: ["fd-hold"],
+      });
+      if (!created.ok) throw new Error(created.error);
+      const cardId = created.data.generatedCards[0]?.id;
+      if (!cardId) throw new Error("Expected generated card");
+      return { noteId: created.data.noteId, cardId };
+    };
+
+    const buriedCard = await createTaggedNote("Buried in FD");
+    const suspendedCard = await createTaggedNote("Suspended in FD");
+    const trashedCard = await createTaggedNote("Trashed in FD");
+
+    const createdFd = executeCollectionCommand(db, {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: "op-fd-hold-create",
+      collectionId: seed.collectionId,
+      command: {
+        type: "filtered_deck.create",
+        payload: {
+          id: "fd-hold",
+          name: "Held FD",
+          filters: [{ search: "tag:fd-hold", limit: 10, order: "order_added" }],
+          reschedule: true,
+          buildNow: true,
+        },
+      },
+    });
+    expect(createdFd.ok).toBe(true);
+
+    expect(
+      (
+        await applyStudyCardAction(ctx, {
+          filteredDeckId: "fd-hold",
+          cardId: buriedCard.cardId,
+          action: "bury_card",
+          now: BASE_NOW,
+        })
+      ).ok,
+    ).toBe(true);
+    expect(
+      (
+        await applyStudyCardAction(ctx, {
+          filteredDeckId: "fd-hold",
+          cardId: suspendedCard.cardId,
+          action: "suspend_card",
+          now: BASE_NOW,
+        })
+      ).ok,
+    ).toBe(true);
+    expect(
+      (
+        await applyStudyCardAction(ctx, {
+          filteredDeckId: "fd-hold",
+          cardId: trashedCard.cardId,
+          action: "trash_note",
+          now: BASE_NOW,
+        })
+      ).ok,
+    ).toBe(true);
+
+    // Both remaining pulled Cards are buried/suspended -> caught_up with totalCardsInDeck === 2
+    const caughtUpWithHeld = await getStudySession(ctx, {
+      filteredDeckId: "fd-hold",
+      now: BASE_NOW,
+    });
+    expect(caughtUpWithHeld.ok).toBe(true);
+    if (!caughtUpWithHeld.ok) throw new Error(caughtUpWithHeld.error);
+    expect(caughtUpWithHeld.data.status).toBe("caught_up");
+    expect(caughtUpWithHeld.data.card).toBeNull();
+    expect(caughtUpWithHeld.data.counts.totalDue).toBe(0);
+    expect(caughtUpWithHeld.data.totalCardsInDeck).toBe(2);
+
+    // Emptying returns both buried and suspended Cards to their Home Decks; count drops to 0
+    const emptied = emptyCollectionFilteredDeck(ctx, {
+      filteredDeckId: "fd-hold",
+      now: BASE_NOW + 1_000,
+    });
+    expect(emptied.ok).toBe(true);
+    if (!emptied.ok) throw new Error(emptied.error);
+    expect(emptied.data.returnedCount).toBe(3);
+
+    expect(
+      loadCardStudyDetail(db, seed.collectionId, buriedCard.cardId)?.card.scheduling.filteredDeckId,
+    ).toBeNull();
+    expect(
+      loadCardStudyDetail(db, seed.collectionId, suspendedCard.cardId)?.card.scheduling
+        .filteredDeckId,
+    ).toBeNull();
+
+    const trulyEmpty = await getStudySession(ctx, {
+      filteredDeckId: "fd-hold",
+      now: BASE_NOW + 1_000,
+    });
+    expect(trulyEmpty.ok).toBe(true);
+    if (!trulyEmpty.ok) throw new Error(trulyEmpty.error);
+    expect(trulyEmpty.data.status).toBe("caught_up");
+    expect(trulyEmpty.data.totalCardsInDeck).toBe(0);
   });
 });

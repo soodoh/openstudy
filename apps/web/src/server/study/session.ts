@@ -282,7 +282,14 @@ export async function getStudySession(
     deckName = fd.name;
     deckPath = fd.name;
     counts = fdQueue.counts;
-    totalCardsInDeck = fdQueue.totalCardsInFilteredDeck;
+    // Match regular Decks below: include buried and suspended Cards so Empty to Home Decks stays
+    // reachable on the caught-up screen (`fdQueue.totalCardsInFilteredDeck` counts eligible only).
+    totalCardsInDeck = snapshot.cards.filter(
+      (c) =>
+        c.trashedAt === null &&
+        activeDeckIds.has(c.deckId) &&
+        c.scheduling.filteredDeckId === fd.id,
+    ).length;
     nextWaitingLearningDueAt = fdQueue.nextWaitingLearningDueAt;
     waitingLearningCount = fdQueue.waitingLearningCardIds.length;
     chosenCardId = fdQueue.nextCardId;

@@ -1,4 +1,6 @@
 import type { OrphanConfirmationImpact } from "@openstudy/domain";
+import { type RefObject, useEffect, useRef } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { Button } from "./button";
 import { AlertTriangleIcon } from "./icons";
 
@@ -6,6 +8,7 @@ export interface NoteEditorOrphanDialogProps {
   readonly idPrefix: string;
   readonly impact: OrphanConfirmationImpact;
   readonly submitting: boolean;
+  readonly returnFocusRef?: RefObject<HTMLElement | null>;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }
@@ -14,9 +17,45 @@ export function NoteEditorOrphanDialog({
   idPrefix,
   impact,
   submitting,
+  returnFocusRef,
   onCancel,
   onConfirm,
 }: NoteEditorOrphanDialogProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const submittingRef = useRef(submitting);
+  submittingRef.current = submitting;
+
+  // Capture focus before useModalFocusTrap moves it into the dialog, and restore it on unmount
+  // when still connected because createModalFocusStack drops nested restore targets while an outer
+  // modal (such as EditNoteDrawer) remains open.
+  useEffect(() => {
+    const previouslyFocused =
+      returnFocusRef?.current ??
+      (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    return () => {
+      if (
+        previouslyFocused &&
+        previouslyFocused !== document.body &&
+        previouslyFocused.isConnected
+      ) {
+        previouslyFocused.focus();
+      }
+    };
+  }, [returnFocusRef]);
+
+  useModalFocusTrap({
+    open: true,
+    containerRef: dialogRef,
+    closeOnEscape: true,
+    yieldToAlertDialog: false,
+    restoreFocus: false,
+    onClose: () => {
+      if (!submittingRef.current) {
+        onCancel();
+      }
+    },
+  });
+
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
       <button
@@ -29,8 +68,10 @@ export function NoteEditorOrphanDialog({
         className="fixed inset-0 bg-black/50"
       />
       <div
+        ref={dialogRef}
         role="alertdialog"
         aria-modal="true"
+        tabIndex={-1}
         aria-labelledby={`${idPrefix}-orphan-title`}
         data-testid="orphan-confirmation-dialog"
         className="relative z-10 w-full max-w-md space-y-4 rounded-xl border border-amber-500/40 bg-card p-5 text-card-foreground shadow-2xl"

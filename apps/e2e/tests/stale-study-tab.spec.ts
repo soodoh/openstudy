@@ -605,6 +605,99 @@ test("caught-up Filtered Deck Rebuild recovers from stale revisions without relo
   }
 });
 
+test("caught-up Filtered Deck Empty to Home Decks stays reachable for buried Cards and recovers from stale revisions (#310)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    await harness.createNote("fd-empty-note", "Filtered question", "Filtered answer", [
+      "fd-empty-match",
+    ]);
+
+    const createdFd = (await (
+      await harness.context.request.post(`${harness.server.origin}/api/collection/filtered-decks`, {
+        headers: harness.headers,
+        data: {
+          name: "Empty FD",
+          filters: [{ search: "tag:fd-empty-match", limit: 10, order: "order_added" }],
+          reschedule: true,
+          cramDelays: { againMinutes: 1, hardMinutes: 10, goodMinutes: 15 },
+          buildNow: true,
+          operationId: "create-empty-fd",
+        },
+      })
+    ).json()) as { filteredDeckId: string; pulledCount: number };
+    expect(createdFd.pulledCount).toBe(1);
+
+    const fdSession = (await (
+      await harness.context.request.get(
+        `${harness.server.origin}/api/study/session?filteredDeckId=${encodeURIComponent(createdFd.filteredDeckId)}`,
+      )
+    ).json()) as { session: { card: { cardId: string } } };
+    const cardId = fdSession.session.card.cardId;
+
+    const buried = await harness.context.request.post(`${harness.server.origin}/api/study/action`, {
+      headers: harness.headers,
+      data: {
+        filteredDeckId: createdFd.filteredDeckId,
+        cardId,
+        action: "bury_card",
+        operationId: "bury-empty-fd-card",
+      },
+    });
+    expect(buried.status()).toBe(200);
+
+    const emptyStatuses: number[] = [];
+    harness.page.on("response", (response) => {
+      const pathname = new URL(response.url()).pathname;
+      if (pathname === `/api/collection/filtered-decks/${createdFd.filteredDeckId}/empty`) {
+        emptyStatuses.push(response.status());
+      }
+    });
+
+    await harness.page.goto(
+      `${harness.server.origin}/app/study?filteredDeckId=${encodeURIComponent(createdFd.filteredDeckId)}`,
+    );
+    await expect(harness.page.getByTestId("filtered-deck-caught-up")).toBeVisible();
+    const emptyButton = harness.page.getByTestId("filtered-deck-caught-up-empty");
+    await expect(emptyButton).toBeVisible();
+    await expect(emptyButton).toHaveText("Empty to Home Decks");
+    const toast = harness.page.getByTestId("study-toast");
+
+    // Empty to Home Decks hits 409, shows plain-language info toast, keeps button visible, then succeeds on retry.
+    await harness.addNoteInSecondTab("Unrelated before empty", "Back");
+    await emptyButton.click();
+    await expect(toast).toHaveAttribute("data-toast-tone", "info");
+    await expect(toast).toContainText("Your Collection changed elsewhere.");
+    await expect(toast).not.toContainText(/revision|\d/i);
+    await expect(emptyButton).toBeVisible();
+
+    await emptyButton.click();
+    await expect(harness.page.getByTestId("filtered-deck-caught-up")).toBeVisible();
+    await expect(toast).toHaveAttribute("data-toast-tone", "info");
+    await expect(toast).toContainText("Returned 1 Card to Home Decks.");
+    await expect(toast).not.toContainText("Your Collection changed elsewhere.");
+    await expect(emptyButton).toHaveCount(0);
+    await expect.poll(() => emptyStatuses).toEqual([409, 200]);
+
+    const infoRes = await harness.context.request.get(
+      `${harness.server.origin}/api/study/cards/${encodeURIComponent(cardId)}/info`,
+    );
+    expect(infoRes.status()).toBe(200);
+    const infoJson = (await infoRes.json()) as {
+      cardInfo: {
+        scheduling: { filteredDeckId: string | null; buriedUntilDay: string | null };
+      };
+    };
+    expect(infoJson.cardInfo.scheduling.filteredDeckId).toBeNull();
+    expect(infoJson.cardInfo.scheduling.buriedUntilDay).not.toBeNull();
+
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});
+
 test("Edit-in-Review recovers from unrelated stale revisions and refuses overwriting concurrent Note changes (#304)", async ({
   browser,
 }) => {
