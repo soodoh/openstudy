@@ -1516,6 +1516,194 @@ describe("checkWorkspaceBoundaries", () => {
     ]);
   });
 
+  test("scans exprRanges on form and direct-child tags, JSX inside props, and JSX/JS mode transitions", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/routes/direct-and-form-expr-ranges.tsx": [
+        `export function ExprRanges({ handleSubmit }: { handleSubmit: () => void }) {`,
+        `  return (`,
+        `    <>`,
+        `      <form onSubmit={handleSubmit}><Field render={() => <input type="password" name="password" />} /></form>`,
+        `      <form><Dialog content={<input type="password" />} /></form>`,
+        `      <form children={<input type="password" name="password" />} />`,
+        `      <form method="post" children={<input type="password" name="password" />} />`,
+        `      <form children={<input type="password" name="password" />}></form>`,
+        `      <form {...{ children: <input type="password" /> }} />`,
+        `      <form onSubmit={() => toast(<form><input type="password" /></form>)}>`,
+        `        <input type="text" />`,
+        `      </form>`,
+        `    </>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/jsx-inside-form-props.tsx": [
+        `export function JsxInsideFormProps() {`,
+        `  return (`,
+        `    <>`,
+        `      <form onSubmit={() => toast(<span>Couldn't sign in</span>)}>`,
+        `        <input type="password" name="password" />`,
+        `      </form>`,
+        `      <form onSubmit={() => toast(<p>See https://example.com</p>)}>`,
+        `        <input type="password" name="password" />`,
+        `      </form>`,
+        `      <form onSubmit={() => toast(<>Couldn't open https://example.com</>)}>`,
+        `        <input type="password" name="password" />`,
+        `      </form>`,
+        `      <form method="post" onSubmit={() => toast(<p>See https://example.com</p>)}>`,
+        `        <input type="password" name="password" />`,
+        `      </form>`,
+        `    </>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/jsx-text-comment-and-outside.tsx": [
+        `export function JsxTextComment({ show }: { show: boolean }) {`,
+        `  return (`,
+        `    <>`,
+        `      <form method="get">`,
+        `        {show && <p>Hint // optional</p>}`,
+        `      </form>`,
+        `      <input type="password" name="outside" />`,
+        `    </>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/jsx-text-colon-slash.tsx": [
+        `export function JsxTextColonSlash({ show, handleSubmit }: { show: boolean; handleSubmit: () => void }) {`,
+        `  return (`,
+        `    <form onSubmit={handleSubmit}>`,
+        `      {show && <label>Path: /admin <input type="password" name="password" /></label>}`,
+        `    </form>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/jsx-text-wildcard-and-quotes.tsx": [
+        `export function JsxTextWildcard({ show, handleSubmit }: { show: boolean; handleSubmit: () => void }) {`,
+        `  return (`,
+        `    <>`,
+        `      <p>Accepts image/*</p><form onSubmit={handleSubmit}><input type="password" name="password" /></form>`,
+        `      <form>{show && <div><p>Accepts image/*</p><input type="password" /></div>}</form>`,
+        `      <form>{show && <p>'hi</p>}<input type="password" /><p>bye'</p></form>`,
+        `    </>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/top-level-regex-and-attrs.tsx": [
+        `const BLOCKED = /[/*]/;`,
+        `const QUOTE_RE = /["'\`]/;`,
+        `const FORM_RE = /<form><input type="password"><\\/form>/;`,
+        `type Fn = <T>(x: T) => T;`,
+        `const id = <T extends string>(x: T) => x;`,
+        `export function TopLevelEdgeCases() {`,
+        `  const note = \`ok \${String(BLOCKED)} \${String(QUOTE_RE)} \${String(FORM_RE)} \${id("a")}\`;`,
+        `  const header =`,
+        `    // comment preserving = before JSX`,
+        `    <button title="line1`,
+        `<form><input type='password' /></form>`,
+        `line2">Info</button>;`,
+        `  const bad =`,
+        `    // comment preserving = before form`,
+        `    <form><input type="password" /></form>;`,
+        `  return <>{note}{header}{bad}</>;`,
+        `}`,
+        `export type UnusedFn = Fn;`,
+      ].join("\n"),
+      "apps/web/src/routes/top-level-regex-only.tsx": [
+        `const FORM_RE = /<form><input type="password"><\\/form>/;`,
+        `export function RegexOnly() {`,
+        `  return <button title="line1`,
+        `<form><input type='password' /></form>`,
+        `line2">{String(FORM_RE)}</button>;`,
+        `}`,
+      ].join("\n"),
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    violations.sort((a, b) => a.file.localeCompare(b.file) || a.reason.localeCompare(b.reason));
+    expect(violations).toEqual([
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/direct-and-form-expr-ranges.tsx",
+        reason: expect.stringMatching(/^Line 10: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/direct-and-form-expr-ranges.tsx",
+        reason: expect.stringMatching(/^Line 4: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/direct-and-form-expr-ranges.tsx",
+        reason: expect.stringMatching(/^Line 5: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/direct-and-form-expr-ranges.tsx",
+        reason: expect.stringMatching(/^Line 6: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/direct-and-form-expr-ranges.tsx",
+        reason: expect.stringMatching(/^Line 8: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/direct-and-form-expr-ranges.tsx",
+        reason: expect.stringMatching(/^Line 9: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/jsx-inside-form-props.tsx",
+        reason: expect.stringMatching(/^Line 10: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/jsx-inside-form-props.tsx",
+        reason: expect.stringMatching(/^Line 4: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/jsx-inside-form-props.tsx",
+        reason: expect.stringMatching(/^Line 7: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/jsx-text-colon-slash.tsx",
+        reason: expect.stringMatching(/^Line 3: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/jsx-text-wildcard-and-quotes.tsx",
+        reason: expect.stringMatching(/^Line 4: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/jsx-text-wildcard-and-quotes.tsx",
+        reason: expect.stringMatching(/^Line 5: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/jsx-text-wildcard-and-quotes.tsx",
+        reason: expect.stringMatching(/^Line 6: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/top-level-regex-and-attrs.tsx",
+        reason: expect.stringMatching(/^Line 15: .*method="post".*GET query strings/),
+      },
+    ]);
+  });
+
   test("enforces all workspace dependency-direction and license invariants on the OpenStudy repo", async () => {
     const repoRoot = resolve(import.meta.dir, "../../..");
     const violations = await checkWorkspaceBoundaries(repoRoot);
