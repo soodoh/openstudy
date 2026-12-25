@@ -156,7 +156,9 @@ test.describe("Manual Card Scheduling & Browser Bulk Actions E2E (#55)", () => {
 
     // Undo Set Due Date via inline toast Undo -> brings Card back & soft-retracts manual Review
     await page.getByTestId("study-toast").getByRole("button", { name: "Undo" }).click();
-    await expect(page.getByTestId("study-toast")).toContainText("Undone: Undo Set Due Date.");
+    await expect(page.getByTestId("study-toast")).toContainText("Set Due Date undone.");
+    await expect(page.getByTestId("study-toast")).not.toHaveAttribute("role", "status");
+    await expect(page.getByTestId("study-live-status")).toContainText("Set Due Date undone.");
 
     // Open Card Info -> confirm Manual & Undone badges appear
     await page.getByRole("button", { name: "Card actions" }).click();
@@ -179,7 +181,8 @@ test.describe("Manual Card Scheduling & Browser Bulk Actions E2E (#55)", () => {
     await expect(page.getByTestId("study-toast")).toContainText("Reset Card to New.");
 
     await page.getByTestId("study-toast").getByRole("button", { name: "Undo" }).click();
-    await expect(page.getByTestId("study-toast")).toContainText("Undone: Undo Reset Card.");
+    await expect(page.getByTestId("study-toast")).toContainText("Reset Card undone.");
+    await expect(page.getByTestId("study-live-status")).toContainText("Reset Card undone.");
 
     // 2. BROWSER CARDS MODE: Suspend/Unsuspend, Bury/Unbury, Change Home Deck, Tags ("Affects M Notes"), Set Due Date (range!), Reset, Move Notes to Trash with partial-Sibling warning
     await page.goto(`${server.origin}/app/browser`);

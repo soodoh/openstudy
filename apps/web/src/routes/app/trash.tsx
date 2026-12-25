@@ -21,6 +21,7 @@ import {
   uploadCollectionMediaFile,
 } from "../../lib/note-editor-client";
 import { createOperationId } from "../../lib/operation-id";
+import { formatPageTitle } from "../../lib/page-title";
 import { getCollectionTrashFn } from "../../server/collection-fns";
 import type {
   CollectionOverviewData,
@@ -43,6 +44,7 @@ export const Route = createFileRoute("/app/trash")({
       throw error;
     }
   },
+  head: () => ({ meta: [{ title: formatPageTitle("Trash") }] }),
   component: TrashPage,
 });
 

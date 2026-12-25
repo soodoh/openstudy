@@ -31,11 +31,18 @@ function handleHostFocus(): void {
   syncFocusedFrame();
 }
 
+function handleHostFocusOut(): void {
+  // When an iframe blurs to <body>, Chromium fires window `focus` while `document.activeElement`
+  // is still the iframe; re-sync on a microtask once `focusout` has cleared it.
+  queueMicrotask(syncFocusedFrame);
+}
+
 function subscribeFrameFocus(listener: () => void): () => void {
   if (frameFocusListeners.size === 0) {
     window.addEventListener("blur", handleHostBlur);
     window.addEventListener("focus", handleHostFocus);
     document.addEventListener("focusin", syncFocusedFrame);
+    document.addEventListener("focusout", handleHostFocusOut);
     syncFocusedFrame();
   }
   frameFocusListeners.add(listener);
@@ -45,6 +52,7 @@ function subscribeFrameFocus(listener: () => void): () => void {
       window.removeEventListener("blur", handleHostBlur);
       window.removeEventListener("focus", handleHostFocus);
       document.removeEventListener("focusin", syncFocusedFrame);
+      document.removeEventListener("focusout", handleHostFocusOut);
       handleHostFocus();
     }
   };

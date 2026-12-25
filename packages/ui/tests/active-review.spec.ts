@@ -59,6 +59,22 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
     await component.getByTestId("rate-button-4").click();
     await expect(component.getByTestId("study-count-new")).toHaveText("1");
     await expect(frame.locator("#qa")).toContainText("Capital of Japan");
+    await expect
+      .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
+      .toBe(true);
+    await expect
+      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+      .toBe("qa");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    // Tabbing from the Front to Show Answer and Shift+Tabbing back into the Card shows the focus ring
+    await page.keyboard.press("Tab");
+    await expect(component.getByTestId("study-reveal-button")).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect
+      .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
+      .toBe(true);
+    await expect(iframe).toHaveAttribute("data-frame-focused", "true");
 
     // Opt-in timer can be toggled via overflow menu
     await component.getByRole("button", { name: "Card actions" }).click();
@@ -81,11 +97,88 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
     await page.keyboard.press("Escape");
     await expect(infoDialog).toHaveCount(0);
 
-    // Reveal Basic card via Space, then press Space again to rate Good (3) -> finishes Deck ("All caught up")
+    // Reveal Basic card via Space -> focus moves to answer, and opening/closing Card Info restores it
+    const liveStatus = component.getByTestId("study-live-status");
+    await expect(liveStatus).toHaveAttribute("role", "status");
+    await expect(liveStatus).toHaveAttribute("aria-live", "polite");
+    await expect(liveStatus).toHaveAttribute("aria-atomic", "true");
     await page.keyboard.press("Space");
     await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect
+      .poll(async () =>
+        frame.locator("body").evaluate(() => document.activeElement?.textContent?.trim()),
+      )
+      .toBe("Tokyo");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    await page.keyboard.press("i");
+    await expect(infoDialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(infoDialog).toHaveCount(0);
+    await expect
+      .poll(async () =>
+        frame.locator("body").evaluate(() => document.activeElement?.textContent?.trim()),
+      )
+      .toBe("Tokyo");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    // Opening Set Due Date, Reset Card, or Card Info from Card actions menu and cancelling/escaping
+    // restores focus to the answer inside the iframe
+    await component.getByRole("button", { name: "Card actions" }).click();
+    await component.getByTestId("study-menu-set-due-date").click();
+    const cancelDueDialog = page.getByTestId("set-due-date-dialog");
+    await expect(cancelDueDialog).toBeVisible();
+    await cancelDueDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(cancelDueDialog).toHaveCount(0);
+    await expect
+      .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
+      .toBe(true);
+    await expect
+      .poll(async () =>
+        frame.locator("body").evaluate(() => document.activeElement?.textContent?.trim()),
+      )
+      .toBe("Tokyo");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    await component.getByRole("button", { name: "Card actions" }).click();
+    await component.getByTestId("study-menu-reset-card").click();
+    const cancelResetDialog = page.getByTestId("reset-cards-dialog");
+    await expect(cancelResetDialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(cancelResetDialog).toHaveCount(0);
+    await expect
+      .poll(async () =>
+        frame.locator("body").evaluate(() => document.activeElement?.textContent?.trim()),
+      )
+      .toBe("Tokyo");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    await component.getByRole("button", { name: "Card actions" }).click();
+    await component.getByRole("menuitem", { name: "Card Info" }).click();
+    await expect(infoDialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(infoDialog).toHaveCount(0);
+    await expect
+      .poll(async () =>
+        frame.locator("body").evaluate(() => document.activeElement?.textContent?.trim()),
+      )
+      .toBe("Tokyo");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    // Tabbing from the answer to Again and Shift+Tabbing back into the Card shows the focus ring
+    await page.keyboard.press("Tab");
+    await expect(component.getByTestId("rate-button-1")).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect
+      .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
+      .toBe(true);
+    await expect(iframe).toHaveAttribute("data-frame-focused", "true");
+
+    // Rate Good (3) via Space -> finishes Deck ("All caught up")
     await page.keyboard.press("Space");
     await expect(component.getByText("All caught up")).toBeVisible();
+    await expect(liveStatus).toHaveAttribute("role", "status");
+    await expect(liveStatus).toHaveAttribute("aria-atomic", "true");
 
     // Undo from caught-up screen via Cmd/Ctrl+Z brings Card 2 back
     await page.keyboard.press("Control+z");
@@ -100,6 +193,10 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
     await dueDialog.getByTestId("set-due-date-confirm").click();
     await expect(dueDialog).toHaveCount(0);
     await expect(component.getByTestId("story-action-log")).toHaveText("set_due_date:5-5:true");
+    const infoToast = component.getByTestId("study-toast");
+    await expect(infoToast).toHaveAttribute("data-toast-tone", "info");
+    await expect(infoToast).not.toHaveAttribute("role", "status");
+    await expect(infoToast).not.toHaveAttribute("aria-live");
     await component.getByRole("button", { name: "Undo Set Due Date" }).click();
 
     // Active Review overflow menu: Reset Card (confirmation dialog) & Undo
@@ -138,6 +235,17 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
     await expect(iframe).toHaveAttribute("title", "Card front");
     await expect(component.getByRole("button", { name: "Show Answer" })).toBeVisible();
 
+    // Front programmatic reading focus lands on #qa inside the iframe without drawing an iframe ring
+    await expect
+      .poll(async () =>
+        component
+          .frameLocator("iframe")
+          .locator("body")
+          .evaluate(() => document.activeElement?.id),
+      )
+      .toBe("qa");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
     const initialScrollY = await page.evaluate(() => window.scrollY);
     expect(initialScrollY).toBe(0);
 
@@ -161,10 +269,295 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
       )
       .toBe(true);
 
-    // Focus must stay on the non-interactive reveal focus anchor (NOT on a rating button)
-    const activeTestId = await page.evaluate(() =>
-      document.activeElement?.getAttribute("data-testid"),
+    // Focus moves inside the iframe to the answer section (NOT on a rating button and NOT below the card),
+    // without drawing a spurious ring around the iframe.
+    await expect(component.getByTestId("study-revealed-focus-anchor")).toHaveCount(0);
+    await expect
+      .poll(async () =>
+        component
+          .frameLocator("iframe")
+          .locator("body")
+          .evaluate(() => document.activeElement?.id),
+      )
+      .toBe("answer-section");
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    // Blurring the iframe must keep data-frame-focused="false" after reading focus clears
+    // (regression check: Chromium fires window `focus` before clearing document.activeElement).
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    });
+    await expect
+      .poll(async () =>
+        component
+          .frameLocator("iframe")
+          .locator("body")
+          .evaluate(() => document.activeElement?.getAttribute("data-openstudy-reading-focus")),
+      )
+      .toBeNull();
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+  });
+
+  test("focuses the active Cloze span with a fresh focus event on reveal", async ({
+    mount,
+    page,
+  }) => {
+    const component = await mount("components/active-review/ClozeRevealFocus");
+    const iframe = component.locator("iframe");
+    const frame = component.frameLocator("iframe");
+
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expect
+      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+      .toBe("qa");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    await frame.locator("html").evaluate(() => {
+      const state = window as unknown as { __revealFocusEvents?: string[] };
+      state.__revealFocusEvents = [];
+      document.addEventListener("focusin", (event) => {
+        const target = event.target as HTMLElement | null;
+        state.__revealFocusEvents?.push(target?.className || target?.id || target?.tagName || "");
+      });
+    });
+
+    await page.keyboard.press("Space");
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect
+      .poll(async () =>
+        frame.locator("body").evaluate(() => ({
+          cls: document.activeElement?.className,
+          text: document.activeElement?.textContent,
+          events: (window as unknown as { __revealFocusEvents?: string[] }).__revealFocusEvents,
+        })),
+      )
+      .toEqual({
+        cls: "cloze",
+        text: "mitochondria",
+        events: ["cloze"],
+      });
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+  });
+
+  test("skips CSS-hidden reveal targets without dropping focus to body", async ({
+    mount,
+    page,
+  }) => {
+    const component = await mount("components/active-review/HiddenAnswerRevealFocus");
+    const iframe = component.locator("iframe");
+    const frame = component.frameLocator("iframe");
+
+    // Card 1: #answer { display: none } with plain-text Back -> falls back to #qa with a fresh focus event
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expect
+      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+      .toBe("qa");
+    await frame.locator("html").evaluate(() => {
+      const state = window as unknown as { __hiddenFocusEvents?: string[] };
+      state.__hiddenFocusEvents = [];
+      document.addEventListener("focusin", (event) => {
+        const target = event.target as HTMLElement | null;
+        state.__hiddenFocusEvents?.push(target?.id || target?.tagName || "");
+      });
+    });
+    await page.keyboard.press("Space");
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect
+      .poll(async () =>
+        frame.locator("body").evaluate(() => ({
+          id: document.activeElement?.id,
+          events: (window as unknown as { __hiddenFocusEvents?: string[] }).__hiddenFocusEvents,
+        })),
+      )
+      .toEqual({ id: "qa", events: ["qa"] });
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    // Card 2: display:none element right after <hr id="answer"> -> skips it and focuses #visible-answer
+    await page.keyboard.press("3");
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expect(frame.locator("#qa")).toContainText("hidden sibling");
+    await page.keyboard.press("Space");
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect
+      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+      .toBe("visible-answer");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+  });
+
+  test("focuses the Image Occlusion stage above trailing <hr id=answer> when extras are empty", async ({
+    mount,
+    page,
+  }) => {
+    const component = await mount("components/active-review/ImageOcclusionNoExtrasRevealFocus");
+    const iframe = component.locator("iframe");
+    const frame = component.frameLocator("iframe");
+
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await page.keyboard.press("Space");
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect
+      .poll(async () =>
+        frame
+          .locator("body")
+          .evaluate(() => Boolean(document.activeElement?.hasAttribute("data-openstudy-io-stage"))),
+      )
+      .toBe(true);
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+  });
+
+  test("emits a new live-region mutation for consecutive identical Undo announcements", async ({
+    mount,
+    page,
+  }) => {
+    const component = await mount("components/active-review/RepeatedUndoLiveRegion");
+    const liveStatus = component.getByTestId("study-live-status");
+
+    await liveStatus.evaluate((el) => {
+      const state = window as unknown as { __undoAnnouncements?: string[] };
+      state.__undoAnnouncements = [];
+      const observer = new MutationObserver((records) => {
+        for (const record of records) {
+          if (record.addedNodes.length > 0 && el.textContent?.trim()) {
+            state.__undoAnnouncements?.push(el.textContent.trim());
+          }
+        }
+      });
+      observer.observe(el, { childList: true, subtree: true, characterData: true });
+    });
+
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+z");
+    await expect
+      .poll(async () =>
+        page.evaluate(
+          () => (window as unknown as { __undoAnnouncements?: string[] }).__undoAnnouncements,
+        ),
+      )
+      .toEqual(["Good rating undone.", "Good rating undone."]);
+  });
+
+  test("focuses bare media siblings after <hr id=answer> on reveal", async ({ mount, page }) => {
+    const component = await mount("components/active-review/BareMediaBackRevealFocus");
+    const iframe = component.locator("iframe");
+    const frame = component.frameLocator("iframe");
+
+    // Card 1: bare <img> after <hr id="answer">
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expect(frame.locator("#qa")).toContainText("Bare image answer prompt");
+    await page.keyboard.press("Space");
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect
+      .poll(async () =>
+        frame.locator("body").evaluate(() => ({
+          id: document.activeElement?.id,
+          tag: document.activeElement?.tagName,
+        })),
+      )
+      .toEqual({ id: "back-image", tag: "IMG" });
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    // Card 2: bare <img> followed by caption <div> focuses the image, not the caption
+    await page.keyboard.press("3");
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expect(frame.locator("#qa")).toContainText("Image with caption prompt");
+    await page.keyboard.press("Space");
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect
+      .poll(async () =>
+        frame.locator("body").evaluate(() => ({
+          id: document.activeElement?.id,
+          tag: document.activeElement?.tagName,
+        })),
+      )
+      .toEqual({ id: "back-image-caption", tag: "IMG" });
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    // Card 3: bare <svg> after <hr id="answer">
+    await page.keyboard.press("3");
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expect(frame.locator("#qa")).toContainText("Bare SVG answer prompt");
+    await page.keyboard.press("Space");
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect
+      .poll(async () =>
+        frame.locator("body").evaluate(() => ({
+          id: document.activeElement?.id,
+          tag: document.activeElement?.tagName.toLowerCase(),
+        })),
+      )
+      .toEqual({ id: "back-svg", tag: "svg" });
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    // Card 4: bare <video> without controls after <hr id="answer">
+    await page.keyboard.press("3");
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expect(frame.locator("#qa")).toContainText("Bare video answer prompt");
+    await page.keyboard.press("Space");
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect
+      .poll(async () =>
+        frame.locator("body").evaluate(() => ({
+          id: document.activeElement?.id,
+          tag: document.activeElement?.tagName,
+        })),
+      )
+      .toEqual({ id: "back-video", tag: "VIDEO" });
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+  });
+
+  test("does not re-insert stale hint text into study-live-status on later reveals, ratings, or undo", async ({
+    mount,
+    page,
+  }) => {
+    const component = await mount("components/active-review/HintThenClearAnnouncementLiveRegion");
+    const iframe = component.locator("iframe");
+    const frame = component.frameLocator("iframe");
+    const liveStatus = component.getByTestId("study-live-status");
+
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expect(frame.locator("#qa")).toContainText("Largest planet");
+
+    await liveStatus.evaluate((el) => {
+      const state = window as unknown as { __liveAnnouncements?: string[] };
+      state.__liveAnnouncements = [];
+      const observer = new MutationObserver(() => {
+        const text = el.textContent?.trim() ?? "";
+        if (text) {
+          state.__liveAnnouncements?.push(text);
+        }
+      });
+      observer.observe(el, { childList: true, subtree: true, characterData: true });
+    });
+
+    // Reveal Hint 1 on Card 1
+    await page.keyboard.press("h");
+    await expect(liveStatus).toHaveText("Revealed Hint 1.");
+
+    // Reveal Card 1 (clears announcement while in flight, then announces reveal)
+    await page.keyboard.press("Space");
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect(liveStatus).toHaveText("Answer revealed.");
+
+    // Rate Card 1 Good -> advances to Card 2 (no hint)
+    await page.keyboard.press("3");
+    await expect(frame.locator("#qa")).toContainText("Red planet");
+    await expect(liveStatus).toHaveText("Rated Good. Next interval: 10m.");
+
+    // Reveal Card 2 and Undo -> hint text must never reappear
+    await page.keyboard.press("Space");
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect(liveStatus).toHaveText("Answer revealed.");
+
+    await page.keyboard.press("Control+z");
+    await expect(frame.locator("#qa")).toContainText("Largest planet");
+    await expect(liveStatus).toHaveText("Good rating undone.");
+
+    const announcements = await page.evaluate(
+      () => (window as unknown as { __liveAnnouncements?: string[] }).__liveAnnouncements ?? [],
     );
-    expect(activeTestId).toBe("study-revealed-focus-anchor");
+    expect(announcements.filter((entry) => entry.includes("Hint 1"))).toEqual(["Revealed Hint 1."]);
   });
 });
