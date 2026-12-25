@@ -13,10 +13,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { AutomaticTimezoneNotice } from "../components/automatic-timezone-notice";
-import {
-  type AutomaticTimezoneCheckContext,
-  useAutomaticTimezoneSync,
-} from "../lib/automatic-timezone";
+import { useAutomaticTimezoneSync } from "../lib/automatic-timezone";
 import { createOfflineBrowser } from "./browse";
 import { enqueuePendingChanges } from "./browser-pending-queue";
 import { OfflineDeckHierarchyEditor } from "./deck-hierarchy-editor";
@@ -413,8 +410,6 @@ function OfflineRoutes({
   const onStudyRoute = path === "/app/study" && Boolean(studyDeckId);
   const [inactiveStudyDeckId, setInactiveStudyDeckId] = useState<string | null>(null);
   const studySessionActive = onStudyRoute && inactiveStudyDeckId !== studyDeckId;
-  const replicaRef = useRef(replica);
-  replicaRef.current = replica;
 
   const handleStudySessionActiveChange = useCallback(
     (active: boolean) => {
@@ -423,25 +418,18 @@ function OfflineRoutes({
     [studyDeckId],
   );
 
-  const checkAutomaticTimezone = useCallback(
-    async ({ shouldDefer }: AutomaticTimezoneCheckContext): Promise<string | null> => {
-      if (shouldDefer()) return null;
-      const current = replicaRef.current;
-      if (!current.writesAllowed || current.sync.needsReseed) return null;
-      const saved = await enqueuePendingChanges(
-        { generation: current.generation },
-        planAutomaticTimezone(detectBrowserTimezone()),
-      );
-      return saved.status === "saved" ? (saved.result.updatedTimezone ?? null) : null;
-    },
-    [],
-  );
-
   const { notice: timezoneNotice, dismissNotice: dismissTimezoneNotice } = useAutomaticTimezoneSync(
     {
       enabled: replica.writesAllowed && !replica.sync.needsReseed,
       inStudySession: onStudyRoute && studySessionActive,
-      onCheck: checkAutomaticTimezone,
+      onCheck: async () => {
+        if (!replica.writesAllowed || replica.sync.needsReseed) return null;
+        const saved = await enqueuePendingChanges(
+          { generation: replica.generation },
+          planAutomaticTimezone(detectBrowserTimezone()),
+        );
+        return saved.status === "saved" ? (saved.result.updatedTimezone ?? null) : null;
+      },
     },
   );
 

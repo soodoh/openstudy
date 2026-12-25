@@ -1,9 +1,7 @@
-import { decideAutomaticTimezoneChange } from "@openstudy/scheduler";
 import {
   AppShell,
   type CommandPaletteDeckTarget,
   type CommandPaletteFilteredDeckTarget,
-  detectBrowserTimezone,
   useTheme,
 } from "@openstudy/ui";
 import {
@@ -15,17 +13,13 @@ import {
   useRouter,
   useRouterState,
 } from "@tanstack/react-router";
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo } from "react";
 import { renderAppRouterLink } from "../components/app-navigation";
 import { AutomaticTimezoneNotice } from "../components/automatic-timezone-notice";
 import { CollectionProvider, useCollection } from "../components/collection-context";
 import { TimezoneChoice } from "../components/timezone-choice";
-import {
-  type AutomaticTimezoneCheckContext,
-  useAutomaticTimezoneSync,
-} from "../lib/automatic-timezone";
+import { useOnlineAutomaticTimezoneSync } from "../lib/automatic-timezone";
 import { getHttpErrorStatus } from "../lib/http-error";
-import { createOperationId } from "../lib/operation-id";
 import { readOfflineIdentity } from "../offline/identity";
 import { signOutPath } from "../offline/navigation";
 import { hasPendingCollectionPreferences } from "../offline/pending-kinds/settings";
@@ -39,7 +33,7 @@ import {
 } from "../offline/use-offline-session";
 import { getServerAuthState } from "../server/auth-fns";
 import { getCollectionOverviewFn } from "../server/collection-fns";
-import type { ActiveSessionInfo, CollectionOverviewData } from "../server/runtime-registry";
+import type { ActiveSessionInfo } from "../server/runtime-registry";
 
 export const Route = createFileRoute("/app")({
   headers: () => ({ "cache-control": "no-store" }),
@@ -124,92 +118,26 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
     contextualPaletteActions,
   } = useCollection();
   const { preference: themePreference, setPreference: setThemePreference } = useTheme();
-  const overviewRef = useRef(overview);
-  overviewRef.current = overview;
-  const replicaRevisionRef = useRef(replica?.snapshot.collection.revision ?? -1);
-  replicaRevisionRef.current = replica?.snapshot.collection.revision ?? -1;
 
   const effectiveDistractionFree =
     activePath === "/app/study" ? (distractionFree ?? ssrStudyDistractionFree) : false;
 
-  const checkAutomaticTimezone = useCallback(
-    async ({
-      trigger,
-      shouldDefer,
-      isEligible,
-    }: AutomaticTimezoneCheckContext): Promise<string | null> => {
-      const ownsLiveSession = () => identityOwnsSession(readOfflineIdentity(), session.user.id);
-      if (!ownsLiveSession() || shouldDefer()) return null;
-      const detected = detectBrowserTimezone();
-      if (!detected) return null;
-      const replicaAhead =
-        replicaRevisionRef.current > (overviewRef.current?.collection.revision ?? -1);
-      const currentOverview =
-        trigger === "open" && !replicaAhead
-          ? overviewRef.current
-          : ((await refreshOverview().catch(() => null)) ?? overviewRef.current);
-      if (!ownsLiveSession() || shouldDefer()) return null;
-      if (
-        !currentOverview ||
-        currentOverview.collection.userId !== session.user.id ||
-        currentOverview.timezoneAwaitingChoice ||
-        !currentOverview.collection.timezoneAutomatic
-      ) {
-        return null;
-      }
-      const decision = decideAutomaticTimezoneChange(
-        Date.now(),
-        currentOverview.collection,
-        detected,
-      );
-      if (decision.status !== "apply") return null;
-
-      const response = await fetch("/api/collection/preferences", {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({
-          timezone: decision.timezone,
-          automaticUpdate: true,
-          operationId: createOperationId(),
-        }),
-      });
-      if (!response.ok || !ownsLiveSession()) return null;
-      const body = (await response.json().catch(() => null)) as {
-        collection?: { readonly timezone?: string };
-        overview?: CollectionOverviewData;
-      } | null;
-      if (!ownsLiveSession()) return null;
-      if (body?.overview && body.overview.collection.userId === session.user.id) {
-        setOverview(body.overview);
-      }
-      if (
-        body?.collection?.timezone === decision.timezone &&
-        currentOverview.collection.timezone !== decision.timezone
-      ) {
-        if (isEligible()) {
-          // Refresh loader-backed routes (Stats, Browser, caught-up Study) to the new Study Day,
-          // never mid-session so active study state and Edit-in-Review are not reset.
-          void router.invalidate();
-        }
-        return decision.timezone;
-      }
-      return null;
-    },
-    [refreshOverview, router, session.user.id, setOverview],
-  );
-
-  const { notice: timezoneNotice, dismissNotice: dismissTimezoneNotice } = useAutomaticTimezoneSync(
-    {
+  const { notice: timezoneNotice, dismissNotice: dismissTimezoneNotice } =
+    useOnlineAutomaticTimezoneSync({
       enabled:
         Boolean(overview) &&
         tabOwnsSession &&
         loadedReplica !== undefined &&
         !hasPendingPreferences,
       inStudySession: effectiveDistractionFree,
-      onCheck: checkAutomaticTimezone,
-    },
-  );
+      userId: session.user.id,
+      overview,
+      replicaRevision: replica?.snapshot.collection.revision ?? null,
+      ownsLiveSession: () => identityOwnsSession(readOfflineIdentity(), session.user.id),
+      refreshOverview,
+      commitOverview: setOverview,
+      invalidateRoutes: () => router.invalidate(),
+    });
 
   const paletteDecks = useMemo<readonly CommandPaletteDeckTarget[]>(
     () =>

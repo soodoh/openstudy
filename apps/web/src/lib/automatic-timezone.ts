@@ -1,59 +1,17 @@
 import { decideAutomaticTimezoneChange } from "@openstudy/scheduler";
-import type { AutomaticTimezonePreview } from "@openstudy/ui";
+import { detectBrowserTimezone } from "@openstudy/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { CollectionOverviewData } from "../server/runtime-registry";
+import { createOperationId as defaultCreateOperationId } from "./operation-id";
 
 export const AUTOMATIC_TIMEZONE_NOTICE_MS = 8_000;
 
 export type AutomaticTimezoneTrigger = "open" | "return" | "session-end";
 
-export interface AutomaticTimezoneCheckContext {
-  readonly trigger: AutomaticTimezoneTrigger;
-  /**
-   * True when a study session started, syncing became disabled, or the runner was disposed while
-   * an async step was in flight. Calling this records the check as deferred so it runs once study
-   * ends and syncing is enabled again.
-   */
-  readonly shouldDefer: () => boolean;
-  /**
-   * Non-mutating check for whether the runner is still active and outside a study session, used
-   * to guard post-commit UI side effects such as `router.invalidate()`.
-   */
-  readonly isEligible: () => boolean;
-}
-
-/**
- * Resolves the zone Automatic mode will use for Settings without moving the Study Day backwards.
- */
-export function resolveAutomaticTimezonePreview({
-  currentTimezone,
-  detectedTimezone,
-  dayRolloverHour,
-  now = Date.now(),
-}: {
-  readonly currentTimezone: string;
-  readonly detectedTimezone: string | null;
-  readonly dayRolloverHour: number;
-  readonly now?: number;
-}): AutomaticTimezonePreview {
-  const decision = decideAutomaticTimezoneChange(
-    now,
-    { timezone: currentTimezone, dayRolloverHour },
-    detectedTimezone,
-  );
-  switch (decision.status) {
-    case "apply":
-      return { timezone: decision.timezone };
-    case "wait":
-      return { timezone: currentTimezone, waitingFor: decision.timezone };
-    case "unchanged":
-    case "invalid":
-      return { timezone: currentTimezone };
-    default: {
-      const exhaustive: never = decision;
-      throw new Error(`Unhandled automatic timezone decision: ${String(exhaustive)}`);
-    }
-  }
-}
+export type AutomaticTimezoneFetch = (
+  input: string | URL | Request,
+  init?: RequestInit,
+) => Promise<Response>;
 
 export interface AutomaticTimezoneRunner {
   syncState(next: { readonly enabled: boolean; readonly inStudySession: boolean }): void;
@@ -62,16 +20,81 @@ export interface AutomaticTimezoneRunner {
   dispose(): void;
 }
 
+export interface AutomaticTimezoneNoticeState {
+  readonly notice: string | null;
+  readonly dismissNotice: () => void;
+}
+
+export interface AutomaticTimezoneRunnerOptions {
+  /** Atomic check (no async pre-commit phase); returns applied IANA zone or null. */
+  readonly onCheck: () => Promise<string | null>;
+  readonly onNotice: (timezone: string) => void;
+  readonly isVisible?: () => boolean;
+}
+
+export interface OnlineAutomaticTimezoneRunnerOptions {
+  readonly userId: string;
+  readonly getOverview: () => CollectionOverviewData | null;
+  readonly getReplicaRevision?: () => number | null | undefined;
+  readonly ownsLiveSession: () => boolean;
+  readonly refreshOverview: () => Promise<CollectionOverviewData | null>;
+  readonly commitOverview: (overview: CollectionOverviewData) => void;
+  readonly invalidateRoutes: () => Promise<void> | void;
+  readonly onNotice: (timezone: string) => void;
+  readonly detectTimezone?: () => string | null;
+  readonly fetch?: AutomaticTimezoneFetch;
+  readonly now?: () => number;
+  readonly createOperationId?: () => string | undefined;
+  readonly isVisible?: () => boolean;
+}
+
+export interface UseAutomaticTimezoneSyncOptions {
+  /** True once Collection state is loaded and writable for the active User. */
+  readonly enabled: boolean;
+  /** True while an active study session is underway; defers updates until it ends. */
+  readonly inStudySession: boolean;
+  /**
+   * Atomic check run on app open, return to foreground, or study session end.
+   * Returns the newly applied IANA time zone when it updated, or null when unchanged.
+   */
+  readonly onCheck: () => Promise<string | null>;
+}
+
+export interface UseOnlineAutomaticTimezoneSyncOptions {
+  readonly enabled: boolean;
+  readonly inStudySession: boolean;
+  readonly userId: string;
+  readonly overview: CollectionOverviewData | null;
+  readonly replicaRevision?: number | null;
+  readonly ownsLiveSession: () => boolean;
+  readonly refreshOverview: () => Promise<CollectionOverviewData | null>;
+  readonly commitOverview: (overview: CollectionOverviewData) => void;
+  readonly invalidateRoutes: () => Promise<void> | void;
+}
+
+interface LifecycleCheckContext {
+  readonly trigger: AutomaticTimezoneTrigger;
+  readonly shouldDefer: () => boolean;
+  readonly isEligible: () => boolean;
+  readonly isDisposed: () => boolean;
+}
+
+const defaultIsVisible = () =>
+  typeof document === "undefined" || document.visibilityState === "visible";
+
+const defaultFetch: AutomaticTimezoneFetch = (input, init) => globalThis.fetch(input, init);
+
 /**
- * Pure lifecycle state machine behind `useAutomaticTimezoneSync`: coordinates open, return, and
- * post-session deferral without dropping triggers arriving mid-flight or applying mid-session.
+ * Pure lifecycle state machine shared by atomic (offline) and two-phase (online) automatic time
+ * zone runners: coordinates open, return, and post-session deferral without dropping triggers
+ * arriving mid-flight or applying mid-session.
  */
-export function createAutomaticTimezoneRunner({
+function createLifecycleRunner({
   onCheck,
   onNotice,
-  isVisible = () => typeof document === "undefined" || document.visibilityState === "visible",
+  isVisible = defaultIsVisible,
 }: {
-  readonly onCheck: (context: AutomaticTimezoneCheckContext) => Promise<string | null>;
+  readonly onCheck: (context: LifecycleCheckContext) => Promise<string | null>;
   readonly onNotice: (timezone: string) => void;
   readonly isVisible?: () => boolean;
 }): AutomaticTimezoneRunner {
@@ -83,6 +106,7 @@ export function createAutomaticTimezoneRunner({
   let deferredTrigger: AutomaticTimezoneTrigger = "return";
   let inFlight = false;
 
+  const isDisposed = (): boolean => disposed;
   const isEligible = (): boolean => !disposed && enabled && !inStudySession;
 
   const markDeferred = (trigger: AutomaticTimezoneTrigger) => {
@@ -122,7 +146,10 @@ export function createAutomaticTimezoneRunner({
     };
 
     void Promise.resolve()
-      .then(() => onCheck({ trigger, shouldDefer, isEligible }))
+      .then(() => {
+        if (shouldDefer()) return null;
+        return onCheck({ trigger, shouldDefer, isEligible, isDisposed });
+      })
       .then((updatedTimezone) => {
         if (updatedTimezone && isEligible()) {
           onNotice(updatedTimezone);
@@ -167,40 +194,134 @@ export function createAutomaticTimezoneRunner({
   };
 }
 
-export interface UseAutomaticTimezoneSyncOptions {
-  /** True once Collection state is loaded and writable for the active User. */
-  readonly enabled: boolean;
-  /** True while an active study session is underway; defers updates until it ends. */
-  readonly inStudySession: boolean;
-  /**
-   * Runs when the app opens, returns from background, or finishes a study session.
-   * Returns the newly applied IANA time zone when it updated, or null when unchanged.
-   */
-  readonly onCheck: (context: AutomaticTimezoneCheckContext) => Promise<string | null>;
-}
-
-export interface AutomaticTimezoneNoticeState {
-  readonly notice: string | null;
-  readonly dismissNotice: () => void;
+/**
+ * Coordinates atomic automatic time zone checks (such as offline Pending Change planning) on open,
+ * return, and post-session transitions without exposing lifecycle predicates to callers.
+ */
+export function createAutomaticTimezoneRunner({
+  onCheck,
+  onNotice,
+  isVisible,
+}: AutomaticTimezoneRunnerOptions): AutomaticTimezoneRunner {
+  return createLifecycleRunner({
+    onCheck: () => onCheck(),
+    onNotice,
+    isVisible,
+  });
 }
 
 /**
- * Drives Automatic time zone checks strictly on app open, return to foreground, or study session
- * end (ADR-0015). Never polls and never reacts to Collection pulls or overview updates, so an
- * untouched background tab on another device cannot switch the zone back.
+ * Coordinates the full online automatic time zone flow (ADR-0015): session ownership checks,
+ * replica-ahead overview refresh with fallback, monotonic Study Day evaluation, preferences PATCH,
+ * overview commit, and post-commit route invalidation & notice suppression during study.
  */
-export function useAutomaticTimezoneSync({
+export function createOnlineAutomaticTimezoneRunner({
+  userId,
+  getOverview,
+  getReplicaRevision,
+  ownsLiveSession,
+  refreshOverview,
+  commitOverview,
+  invalidateRoutes,
+  onNotice,
+  detectTimezone = detectBrowserTimezone,
+  fetch: fetchImpl = defaultFetch,
+  now = Date.now,
+  createOperationId = defaultCreateOperationId,
+  isVisible,
+}: OnlineAutomaticTimezoneRunnerOptions): AutomaticTimezoneRunner {
+  return createLifecycleRunner({
+    isVisible,
+    onNotice,
+    onCheck: async ({ trigger, shouldDefer, isEligible, isDisposed }) => {
+      if (!ownsLiveSession()) return null;
+      const detected = detectTimezone();
+      if (!detected) return null;
+
+      const initialOverview = getOverview();
+      const replicaAhead =
+        (getReplicaRevision?.() ?? -1) > (initialOverview?.collection.revision ?? -1);
+      const currentOverview =
+        trigger === "open" && !replicaAhead
+          ? initialOverview
+          : ((await refreshOverview().catch(() => null)) ?? getOverview());
+
+      if (!ownsLiveSession() || shouldDefer()) return null;
+      if (
+        !currentOverview ||
+        currentOverview.collection.userId !== userId ||
+        currentOverview.timezoneAwaitingChoice ||
+        !currentOverview.collection.timezoneAutomatic
+      ) {
+        return null;
+      }
+
+      const decision = decideAutomaticTimezoneChange(now(), currentOverview.collection, detected);
+      if (decision.status !== "apply") return null;
+
+      const response = await fetchImpl("/api/collection/preferences", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          timezone: decision.timezone,
+          automaticUpdate: true,
+          operationId: createOperationId(),
+        }),
+      });
+      if (!response.ok || isDisposed() || !ownsLiveSession()) return null;
+
+      const body = (await response.json().catch(() => null)) as {
+        collection?: { readonly userId?: string; readonly timezone?: string };
+        overview?: CollectionOverviewData;
+      } | null;
+      if (isDisposed() || !ownsLiveSession()) return null;
+      if (
+        (body?.overview && body.overview.collection.userId !== userId) ||
+        (body?.collection?.userId !== undefined && body.collection.userId !== userId)
+      ) {
+        return null;
+      }
+
+      if (body?.overview) {
+        commitOverview(body.overview);
+      }
+
+      if (
+        body?.collection?.timezone === decision.timezone &&
+        currentOverview.collection.timezone !== decision.timezone &&
+        isEligible()
+      ) {
+        // Refresh loader-backed routes (Stats, Browser, caught-up Study) to the new Study Day,
+        // never mid-session so active study state and Edit-in-Review are not reset.
+        try {
+          void Promise.resolve(invalidateRoutes()).catch(() => undefined);
+        } catch {
+          // Best-effort route refresh after preferences already committed.
+        }
+        return decision.timezone;
+      }
+      return null;
+    },
+  });
+}
+
+function useAutomaticTimezoneLifecycle({
   enabled,
   inStudySession,
-  onCheck,
-}: UseAutomaticTimezoneSyncOptions): AutomaticTimezoneNoticeState {
+  createRunner,
+}: {
+  readonly enabled: boolean;
+  readonly inStudySession: boolean;
+  readonly createRunner: (onNotice: (timezone: string) => void) => AutomaticTimezoneRunner;
+}): AutomaticTimezoneNoticeState {
   const [notice, setNotice] = useState<string | null>(null);
-  const onCheckRef = useRef(onCheck);
   const wasHiddenRef = useRef(false);
   const wasBlurredRef = useRef(false);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  onCheckRef.current = onCheck;
+  const runnerRef = useRef<AutomaticTimezoneRunner | null>(null);
+  const stateRef = useRef({ enabled, inStudySession });
+  stateRef.current = { enabled, inStudySession };
 
   const clearNoticeTimer = useCallback(() => {
     if (noticeTimerRef.current !== null) {
@@ -226,22 +347,22 @@ export function useAutomaticTimezoneSync({
     [clearNoticeTimer],
   );
 
-  const runnerRef = useRef<AutomaticTimezoneRunner | null>(null);
-
   useEffect(() => {
-    const runner = createAutomaticTimezoneRunner({
-      onCheck: (context) => onCheckRef.current(context),
-      onNotice: showNotice,
-    });
+    const runner = createRunner(showNotice);
     runnerRef.current = runner;
+    wasBlurredRef.current = false;
+    wasHiddenRef.current =
+      typeof document !== "undefined" && document.visibilityState !== "visible";
+    runner.syncState(stateRef.current);
     return () => {
       runner.dispose();
       if (runnerRef.current === runner) {
         runnerRef.current = null;
       }
       clearNoticeTimer();
+      setNotice(null);
     };
-  }, [clearNoticeTimer, showNotice]);
+  }, [clearNoticeTimer, createRunner, showNotice]);
 
   useEffect(() => {
     if (typeof document !== "undefined" && document.visibilityState !== "visible") {
@@ -302,4 +423,66 @@ export function useAutomaticTimezoneSync({
   }, []);
 
   return { notice, dismissNotice };
+}
+
+/**
+ * Drives atomic Automatic time zone checks strictly on app open, return to foreground, or study
+ * session end (ADR-0015). Never polls and never reacts to Collection pulls or overview updates.
+ */
+export function useAutomaticTimezoneSync({
+  enabled,
+  inStudySession,
+  onCheck,
+}: UseAutomaticTimezoneSyncOptions): AutomaticTimezoneNoticeState {
+  const onCheckRef = useRef(onCheck);
+  onCheckRef.current = onCheck;
+
+  const createRunner = useCallback(
+    (onNotice: (timezone: string) => void) =>
+      createAutomaticTimezoneRunner({
+        onCheck: () => onCheckRef.current(),
+        onNotice,
+      }),
+    [],
+  );
+
+  return useAutomaticTimezoneLifecycle({
+    enabled,
+    inStudySession,
+    createRunner,
+  });
+}
+
+/**
+ * Drives the online Automatic time zone flow strictly on app open, return to foreground, or study
+ * session end (ADR-0015), scoped to `userId` with fresh render options via a single ref.
+ */
+export function useOnlineAutomaticTimezoneSync(
+  options: UseOnlineAutomaticTimezoneSyncOptions,
+): AutomaticTimezoneNoticeState {
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+
+  const { enabled, inStudySession, userId } = options;
+
+  const createRunner = useCallback(
+    (onNotice: (timezone: string) => void) =>
+      createOnlineAutomaticTimezoneRunner({
+        userId,
+        getOverview: () => optionsRef.current.overview,
+        getReplicaRevision: () => optionsRef.current.replicaRevision,
+        ownsLiveSession: () => optionsRef.current.ownsLiveSession(),
+        refreshOverview: () => optionsRef.current.refreshOverview(),
+        commitOverview: (overview) => optionsRef.current.commitOverview(overview),
+        invalidateRoutes: () => optionsRef.current.invalidateRoutes(),
+        onNotice,
+      }),
+    [userId],
+  );
+
+  return useAutomaticTimezoneLifecycle({
+    enabled,
+    inStudySession,
+    createRunner,
+  });
 }

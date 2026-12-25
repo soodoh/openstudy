@@ -183,12 +183,18 @@ export function InteractiveDeckOverrides() {
   );
 }
 
-export function InteractiveStudyDaySettings() {
-  const [prefs, setPrefs] = useState<CollectionPreferences>({
+export function InteractiveStudyDaySettings({
+  initialPreferences = {
     timezone: "UTC",
     timezoneAutomatic: true,
     dayRolloverHour: 4,
-  });
+  },
+  now,
+}: {
+  readonly initialPreferences?: CollectionPreferences;
+  readonly now?: number;
+} = {}) {
+  const [prefs, setPrefs] = useState<CollectionPreferences>(initialPreferences);
   const [status, setStatus] = useState<string | null>(null);
 
   return (
@@ -199,6 +205,7 @@ export function InteractiveStudyDaySettings() {
       <StudyDaySettingsCard
         preferences={prefs}
         currentStudyDay="2026-06-15"
+        now={now}
         statusMessage={status}
         onSave={(next: CollectionPreferences) => {
           setPrefs(next);

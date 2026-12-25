@@ -21,7 +21,6 @@ import {
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import { useCollection } from "../../components/collection-context";
-import { resolveAutomaticTimezonePreview } from "../../lib/automatic-timezone";
 import { ApiError, refreshOnStaleBaseRevision } from "../../lib/http-error";
 import { createOperationId } from "../../lib/operation-id";
 import { formatPageTitle } from "../../lib/page-title";
@@ -252,7 +251,6 @@ function SettingsPage() {
       <StudyDaySettingsCard
         preferences={studyDayPrefs}
         currentStudyDay={activeOverview?.studyDay}
-        resolveAutomaticTimezone={resolveAutomaticTimezonePreview}
         busy={savingStudyDay}
         statusMessage={studyDayStatus}
         errorMessage={studyDayError}
