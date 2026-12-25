@@ -20,10 +20,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import { useCollection } from "../../components/collection-context";
 import { createOperationId } from "../../lib/operation-id";
+import { formatPageTitle } from "../../lib/page-title";
 import type { CollectionOverviewData } from "../../server/runtime-registry";
 import { Route as AppRoute } from "../app";
 
 export const Route = createFileRoute("/app/settings")({
+  head: () => ({ meta: [{ title: formatPageTitle("Settings") }] }),
   component: SettingsPage,
 });
 

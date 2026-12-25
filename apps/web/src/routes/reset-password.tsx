@@ -1,6 +1,7 @@
 import { Button } from "@openstudy/ui";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
+import { formatPageTitle } from "../lib/page-title";
 import { getServerAuthState } from "../server/auth-fns";
 
 interface ResetPasswordSearch {
@@ -15,6 +16,7 @@ export const Route = createFileRoute("/reset-password")({
     const { metadata } = await getServerAuthState();
     return { metadata };
   },
+  head: () => ({ meta: [{ title: formatPageTitle("Reset password") }] }),
   component: ResetPasswordPage,
 });
 

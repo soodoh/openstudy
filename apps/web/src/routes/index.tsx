@@ -3,8 +3,10 @@ import { MATURE_INTERVAL_DAYS } from "@openstudy/scheduler";
 import { Button } from "@openstudy/ui";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
+import { formatPageTitle } from "../lib/page-title";
 
 export const Route = createFileRoute("/")({
+  head: () => ({ meta: [{ title: formatPageTitle("Home") }] }),
   component: HomePage,
 });
 

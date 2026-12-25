@@ -58,6 +58,16 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await expect(iframe).toHaveAttribute("title", "Card front");
     await expect(frame.locator("#card-prompt")).toContainText("ATP");
 
+    // Non-Type-in front places programmatic reading focus on #qa without an iframe focus ring;
+    // pressing Tab into an interactive control (Hint 1) restores the visible iframe focus ring.
+    await expect
+      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+      .toBe("qa");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+    await page.keyboard.press("Tab");
+    await expect(frame.locator("[data-openstudy-hint-toggle]").nth(0)).toBeFocused();
+    await expect(iframe).toHaveAttribute("data-frame-focused", "true");
+
     // Focus inside opaque iframe and press H twice to reveal Hint 1 then Hint 2 sequentially
     await frame.locator("#card-prompt").click();
     await frame.locator("#card-prompt").press("h");
@@ -98,12 +108,14 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await expect(iframe).toHaveAttribute("title", "Card back");
     await expect(frame.locator("#card-answer")).toContainText("Mitochondria");
 
-    // Focus is off individual rating buttons (on reveal anchor) so Space rates Good,
+    // Focus moves to the answer content inside the iframe (off rating buttons) so Space rates Good,
     // and Tab traverses Again -> Hard -> Good -> Easy directly.
-    const focusedTestIdAfterReveal = await page.evaluate(() =>
-      document.activeElement?.getAttribute("data-testid"),
-    );
-    expect(focusedTestIdAfterReveal).toBe("study-revealed-focus-anchor");
+    await expect(component.getByTestId("study-revealed-focus-anchor")).toHaveCount(0);
+    await expect
+      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+      .toBe("card-answer");
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
 
     await page.keyboard.press("Tab");
     expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe(

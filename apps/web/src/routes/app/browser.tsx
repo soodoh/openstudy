@@ -36,6 +36,7 @@ import {
   uploadCollectionMediaFile,
 } from "../../lib/note-editor-client";
 import { createOperationId } from "../../lib/operation-id";
+import { formatPageTitle } from "../../lib/page-title";
 import { getCollectionBrowserFn } from "../../server/collection-fns";
 import type {
   BrowserBulkActionData,
@@ -60,6 +61,7 @@ export const Route = createFileRoute("/app/browser")({
       throw error;
     }
   },
+  head: () => ({ meta: [{ title: formatPageTitle("Browser") }] }),
   component: BrowserPage,
 });
 

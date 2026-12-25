@@ -79,8 +79,8 @@ export function ActiveReviewToastBanner({
 
   return (
     <div
-      role={toast.tone === "info" ? "status" : "alert"}
-      aria-live={toast.tone === "info" ? "polite" : "assertive"}
+      role={toast.tone === "info" ? undefined : "alert"}
+      aria-live={toast.tone === "info" ? undefined : "assertive"}
       data-testid="study-toast"
       data-toast-tone={toast.tone}
       className={cn(
@@ -128,7 +128,6 @@ export interface ActiveReviewCaughtUpProps {
   readonly totalCardsInDeck: number;
   readonly busy: boolean;
   readonly topUndo: ActiveReviewUndoSummary | null;
-  readonly liveAnnouncement: string | null;
   readonly toastBanner: ReactNode;
   readonly caughtUpContent?: ReactNode;
   readonly onExit: () => void;
@@ -142,7 +141,6 @@ export function ActiveReviewCaughtUp({
   totalCardsInDeck,
   busy,
   topUndo,
-  liveAnnouncement,
   toastBanner,
   caughtUpContent,
   onExit,
@@ -152,9 +150,6 @@ export function ActiveReviewCaughtUp({
   if (caughtUpContent) {
     return (
       <div className="mx-auto max-w-3xl space-y-4">
-        <div className="sr-only" role="status" aria-live="polite">
-          {liveAnnouncement ?? ""}
-        </div>
         {toastBanner}
         {caughtUpContent}
       </div>
@@ -163,10 +158,6 @@ export function ActiveReviewCaughtUp({
 
   return (
     <section aria-labelledby="study-caught-up-heading" className="mx-auto max-w-2xl space-y-5">
-      <div className="sr-only" role="status" aria-live="polite">
-        {liveAnnouncement ?? ""}
-      </div>
-
       {toastBanner}
 
       <div className="rounded-2xl border border-border bg-card p-6 text-card-foreground shadow-xs sm:p-8">
@@ -329,7 +320,6 @@ export interface ActiveReviewDockProps {
   readonly autoplayMuted: boolean;
   readonly onAutoplayMutedChange: (muted: boolean) => void;
   readonly audioDockRef: RefObject<AudioPlayerDockHandle | null>;
-  readonly revealedFocusRef: RefObject<HTMLDivElement | null>;
   readonly onTriggerReveal: (explicitSubmission?: string) => void;
   readonly onTriggerRate: (rating: ReviewRating) => void;
 }
@@ -347,7 +337,6 @@ export function ActiveReviewDock({
   autoplayMuted,
   onAutoplayMutedChange,
   audioDockRef,
-  revealedFocusRef,
   onTriggerReveal,
   onTriggerRate,
 }: ActiveReviewDockProps) {
@@ -381,48 +370,40 @@ export function ActiveReviewDock({
             </Button>
           </div>
         ) : reveal ? (
-          <div>
-            <div
-              ref={revealedFocusRef}
-              tabIndex={-1}
-              data-testid="study-revealed-focus-anchor"
-              className="sr-only outline-none"
-            />
-            <fieldset className="grid grid-cols-2 gap-2 border-0 p-0 sm:grid-cols-4 sm:gap-3">
-              <legend className="sr-only">Rate your recall</legend>
-              {RATING_BUTTONS.map((btn) => {
-                const preview = reveal.ratingPreviews[btn.rating];
-                return (
-                  <button
-                    key={btn.rating}
-                    type="button"
-                    disabled={busy}
-                    data-testid={`rate-button-${btn.rating}`}
-                    onClick={() => onTriggerRate(btn.rating)}
-                    className={cn(
-                      "flex min-h-12 flex-col items-center justify-center rounded-xl border px-3 py-2 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
-                      btn.toneClass,
-                    )}
-                  >
-                    <span className="flex items-center gap-1.5 text-sm font-semibold">
-                      <span>{btn.label}</span>
-                      <kbd className="hidden rounded border border-current/25 px-1 font-mono text-[10px] sm:inline">
-                        {btn.keyHint}
-                      </kbd>
+          <fieldset className="grid grid-cols-2 gap-2 border-0 p-0 sm:grid-cols-4 sm:gap-3">
+            <legend className="sr-only">Rate your recall</legend>
+            {RATING_BUTTONS.map((btn) => {
+              const preview = reveal.ratingPreviews[btn.rating];
+              return (
+                <button
+                  key={btn.rating}
+                  type="button"
+                  disabled={busy}
+                  data-testid={`rate-button-${btn.rating}`}
+                  onClick={() => onTriggerRate(btn.rating)}
+                  className={cn(
+                    "flex min-h-12 flex-col items-center justify-center rounded-xl border px-3 py-2 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+                    btn.toneClass,
+                  )}
+                >
+                  <span className="flex items-center gap-1.5 text-sm font-semibold">
+                    <span>{btn.label}</span>
+                    <kbd className="hidden rounded border border-current/25 px-1 font-mono text-[10px] sm:inline">
+                      {btn.keyHint}
+                    </kbd>
+                  </span>
+                  {showNextIntervals ? (
+                    <span
+                      data-testid={`rate-interval-${btn.rating}`}
+                      className="mt-0.5 font-mono text-xs"
+                    >
+                      {preview.label}
                     </span>
-                    {showNextIntervals ? (
-                      <span
-                        data-testid={`rate-interval-${btn.rating}`}
-                        className="mt-0.5 font-mono text-xs"
-                      >
-                        {preview.label}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </fieldset>
-          </div>
+                  ) : null}
+                </button>
+              );
+            })}
+          </fieldset>
         ) : null}
       </div>
     </footer>

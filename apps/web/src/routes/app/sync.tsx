@@ -1,6 +1,7 @@
 import { Button } from "@openstudy/ui";
 import { createFileRoute } from "@tanstack/react-router";
 import { useContext, useEffect, useState } from "react";
+import { formatPageTitle } from "../../lib/page-title";
 import { DeckMediaPanel } from "../../offline/deck-media-panel";
 import { OfflineCollectionBusyError } from "../../offline/editor-lock";
 import { removeOfflineCollection, seedOfflineCollection } from "../../offline/replica";
@@ -14,7 +15,10 @@ import { useDeckMediaActions } from "../../offline/use-deck-media-actions";
 import { OfflineReplicaContext } from "../../offline/use-offline-replica";
 import { OfflineSessionContext, useConnection } from "../../offline/use-offline-session";
 
-export const Route = createFileRoute("/app/sync")({ component: SyncHub });
+export const Route = createFileRoute("/app/sync")({
+  head: () => ({ meta: [{ title: formatPageTitle("Sync Hub") }] }),
+  component: SyncHub,
+});
 
 function SyncHub() {
   const { session } = Route.useRouteContext();
