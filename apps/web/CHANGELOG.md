@@ -1,5 +1,11 @@
 # openstudy
 
+## 0.3.31
+
+### Patch Changes
+
+- 6bfc3b4: Trap keyboard focus inside the Delete Filtered Deck, Create/Delete Deck Preset, and mobile Browser Filter Sidebar dialogs, support Escape dismissal (ignored while submitting or deleting), and restore focus to the triggering button when closed.
+
 ## 0.3.30
 
 ### Patch Changes
