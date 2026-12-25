@@ -1379,6 +1379,35 @@ describe("checkWorkspaceBoundaries", () => {
       "packages/ui/src/components/form.test.tsx": `<form><input type="password" /></form>\n`,
       "packages/ui/src/components/form.spec.tsx": `<form><input type="password" /></form>\n`,
       "apps/web/src/routes/form.test.tsx": `<form><input type="password" /></form>\n`,
+      "apps/web/src/routes/review-regressions.tsx": [
+        `export function ReviewRegressions({ show, x }: { show: boolean; x: string }) {`,
+        `  return (`,
+        `    <div>`,
+        `      <p>Don't</p><form><input type="password" /></form><p>it's</p>`,
+        `      <form onSubmit={(e) => /^\\d{2}$/.test(x)}>`,
+        `        <input type={/['"]/.test(x) ? "text" : "password"} />`,
+        `      </form>`,
+        `      <form method="get">`,
+        `        {show && (`,
+        `          <button title="line1`,
+        `<input type='password' />`,
+        `line2">Info</button>`,
+        `        )}`,
+        `      </form>`,
+        `      <form>`,
+        `        {show && <span>Don't <input type="password" /> it's</span>}`,
+        `      </form>`,
+        `      {/* a:// <form><input type="password" /></form> */}`,
+        `    </div>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/colon-comment.tsx": [
+        `export function f() {`,
+        `  a:// <form><input type="password" /></form>`,
+        `  return 1;`,
+        `}`,
+      ].join("\n"),
     });
 
     const violations = await checkWorkspaceBoundaries(root);
@@ -1408,6 +1437,21 @@ describe("checkWorkspaceBoundaries", () => {
         packageName: "openstudy",
         file: "apps/web/src/routes/multi-form.tsx",
         reason: expect.stringMatching(/^Line 7: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/review-regressions.tsx",
+        reason: expect.stringMatching(/^Line 15: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/review-regressions.tsx",
+        reason: expect.stringMatching(/^Line 4: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/review-regressions.tsx",
+        reason: expect.stringMatching(/^Line 5: .*method="post".*GET query strings/),
       },
       {
         packageName: "openstudy",
