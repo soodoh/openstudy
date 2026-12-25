@@ -20,6 +20,8 @@
     "test": "bun test"
   },
   "devDependencies": {
+    "@babel/parser": "7.29.17",
+    "@babel/types": "7.29.17",
     "@playwright/test": "1.65.2",
     "@types/bun": "1.4.5",
     "typescript": "7.0.2"

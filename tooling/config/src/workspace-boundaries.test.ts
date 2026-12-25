@@ -1160,6 +1160,103 @@ describe("checkWorkspaceBoundaries", () => {
     expect(violations[0]?.reason).toContain("aria-modal");
   });
 
+  test("flags string-named exports/imports, computed member access, and string/computed keys for useModalFocusTrap without double-reporting", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["packages/*"],
+      }),
+      "packages/ui/package.json": JSON.stringify({
+        name: "@openstudy/ui",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "packages/ui/src/lib/reexport-string.ts": [
+        `export { "useModalFocusTrap" as trap } from "./focus-trap";`,
+        `export { type "useModalFocusTrap" as typeTrap } from "./focus-trap";`,
+        `export * as "useModalFocusTrap" from "./focus-trap";`,
+      ].join("\n"),
+      "packages/ui/src/lib/import-string.ts": [
+        `import { "useModalFocusTrap" as importedTrap } from "./focus-trap";`,
+        `export const x = importedTrap;`,
+      ].join("\n"),
+      "packages/ui/src/lib/computed-and-keys.ts": [
+        `import * as ft from "./focus-trap";`,
+        `export async function run(containerRef: unknown, obj: Record<string, Record<string, unknown>>) {`,
+        `  ft["useModalFocusTrap"]({ open: true, containerRef });`,
+        `  ft?.["useModalFocusTrap"]({ open: true, containerRef });`,
+        `  ft[\`useModalFocusTrap\`]({ open: true, containerRef });`,
+        `  ft[("useModalFocusTrap" as const)]({ open: true, containerRef });`,
+        `  const { "useModalFocusTrap": strKeyTrap } = ft;`,
+        `  const { ["useModalFocusTrap"]: computedTrap } = await import("./focus-trap");`,
+        `  const { [\`useModalFocusTrap\`]: templateTrap } = ft;`,
+        `  const { useModalFocusTrap } = ft;`,
+        `  const { useModalFocusTrap: renamed } = ft;`,
+        `  ft.useModalFocusTrap({ open: true, containerRef });`,
+        `  const { "useModalFocusTrap": { "aria-modal": m } } = obj;`,
+        `  const plain = { "useModalFocusTrap": strKeyTrap };`,
+        `  const methodObj = { "useModalFocusTrap"() {}, ["useModalFocusTrap"]() {} };`,
+        `  class Holder { "useModalFocusTrap" = 1; ["useModalFocusTrap"]() {} }`,
+        `  interface Shape { "useModalFocusTrap": () => void; ["useModalFocusTrap"](): void; }`,
+        `  type TrapType = (typeof ft)["useModalFocusTrap"];`,
+        `  type TplTrap = (typeof ft)[\`useModalFocusTrap\`];`,
+        `  type ParenTrap = (typeof ft)[("useModalFocusTrap")];`,
+        `  enum TrapEnum { "useModalFocusTrap" = 1 }`,
+        `  const msg = "Do not use useModalFocusTrap directly";`,
+        `  return { strKeyTrap, computedTrap, templateTrap, useModalFocusTrap, renamed, m, plain, methodObj, Holder, TrapEnum, msg } as unknown as Shape & TrapType & TplTrap & ParenTrap;`,
+        `}`,
+      ].join("\n"),
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    const summary = violations
+      .map(({ file, reason }) => ({
+        file,
+        kind: reason.includes("aria-modal")
+          ? "aria-modal"
+          : reason.includes("useModalFocusTrap")
+            ? "useModalFocusTrap"
+            : reason,
+        line: Number(reason.match(/^Line (\d+):/)?.[1] ?? 0),
+      }))
+      .sort(
+        (a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.kind.localeCompare(b.kind),
+      );
+
+    expect(summary).toEqual([
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 3, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 4, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 5, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 6, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 7, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 8, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 9, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 10, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 11, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 12, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 13, kind: "aria-modal" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 13, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 14, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 15, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 15, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 16, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 16, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 17, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 17, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 18, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 19, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 20, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 21, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 23, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/import-string.ts", line: 1, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/reexport-string.ts", line: 1, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/reexport-string.ts", line: 2, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/reexport-string.ts", line: 3, kind: "useModalFocusTrap" },
+    ]);
+  });
+
   test("rejects the bare text-destructive class in apps and packages TypeScript sources", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({
@@ -2048,9 +2145,9 @@ describe("checkWorkspaceBoundaries", () => {
         `// <form><input type="password" /></form>`,
         `type Maybe = (<Item>(item: Item) => void) | null;`,
         `// <form><input type="password" /></form>`,
-        `type Union = null | <Item>(item: Item) => void;`,
+        `type Union = null | (<Item>(item: Item) => void);`,
         `// <form><input type="password" /></form>`,
-        `type Inter = Base & <Item>(item: Item) => void;`,
+        `type Inter = Base & (<Item>(item: Item) => void);`,
         `// <form><input type="password" /></form>`,
         `type Callable = { <Item>(item: Item): void };`,
         `// <form><input type="password" /></form>`,
@@ -2238,6 +2335,119 @@ describe("checkWorkspaceBoundaries", () => {
     const repoRoot = resolve(import.meta.dir, "../../..");
     const violations = await checkWorkspaceBoundaries(repoRoot);
     expect(violations).toEqual([]);
+  });
+
+  test("handles regex after closing paren, JSX apostrophe in input type comma expr, TS generic call signature in object type, and role satisfies", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/routes/regex-after-paren.tsx": [
+        `export function RegexAfterParen(cond: boolean, x: string) {`,
+        `  if (cond) /["'\`]/.test(x); return <form><input type="password" name="password" /></form>;`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/comma-expr-apostrophe.tsx": [
+        `export function CommaExprApostrophe(toast: (node: unknown) => void) {`,
+        `  return (`,
+        `    <form>`,
+        `      <input type={(toast(<span>Don't</span>), "password")} />`,
+        `    </form>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/callable-object-type.tsx": [
+        `type CallableWithComma = { label: string, <Item>(x: Item): void };`,
+        `// <form><input type="password" /></form>`,
+        `type CallableWithNewline = {`,
+        `  label: string`,
+        `  <Item>(x: Item): void`,
+        `};`,
+        `// <form><input type="password" /></form>`,
+        `export function Page(Item: (props: { children: string }) => unknown) {`,
+        `  return <Item>ok</Item>;`,
+        `}`,
+        `export type Unused = CallableWithComma | CallableWithNewline;`,
+      ].join("\n"),
+      "apps/web/src/routes/role-satisfies.tsx": [
+        `export function RoleSatisfies() {`,
+        `  return <div role={("dialog" as const) satisfies string} />;`,
+        `}`,
+      ].join("\n"),
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    violations.sort((a, b) => a.file.localeCompare(b.file) || a.reason.localeCompare(b.reason));
+    expect(violations).toEqual([
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/comma-expr-apostrophe.tsx",
+        reason: expect.stringMatching(/^Line 3: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/regex-after-paren.tsx",
+        reason: expect.stringMatching(/^Line 2: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/role-satisfies.tsx",
+        reason: expect.stringMatching(/^Line 2: Renders JSX role="dialog" on <div>/),
+      },
+    ]);
+  });
+
+  test("preserves code after MIME accept='...audio/*...' while still stripping line and block comments", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["packages/*"],
+      }),
+      "packages/ui/package.json": JSON.stringify({
+        name: "@openstudy/ui",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "packages/ui/src/components/media-picker.tsx": [
+        `// IgnoredLineRevlog`,
+        `/* IgnoredBlockCramDeck */`,
+        `export function MediaPicker() {`,
+        `  return (`,
+        `    <div>`,
+        `      <input type="file" accept="image/png,audio/*,video/*" />`,
+        `      <span data-label="ok">AfterAcceptWorkspace</span>`,
+        `      {/* IgnoredTrailingEmptyCard */}`,
+        `    </div>`,
+        `  );`,
+        `}`,
+        `export const keepLine = "AfterMimeRecycleBin";`,
+        `/* IgnoredFinalLeech: StuckCard */`,
+      ].join("\n"),
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations).toEqual([
+      {
+        packageName: "@openstudy/ui",
+        file: "packages/ui/src/components/media-picker.tsx",
+        reason: expect.stringContaining('"AfterAcceptWorkspace"'),
+      },
+      {
+        packageName: "@openstudy/ui",
+        file: "packages/ui/src/components/media-picker.tsx",
+        reason: expect.stringContaining('"AfterMimeRecycleBin"'),
+      },
+    ]);
   });
 });
 
