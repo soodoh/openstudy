@@ -1,5 +1,11 @@
 # openstudy
 
+## 0.3.33
+
+### Patch Changes
+
+- 85c2542: Restore focus to the triggering control (such as **Save Note**) after confirming an Orphaned Card save when the Note Editor stays open, instead of dropping focus before disabled form controls re-enable.
+
 ## 0.3.32
 
 ### Patch Changes
