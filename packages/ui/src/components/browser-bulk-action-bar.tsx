@@ -20,12 +20,16 @@ export interface BrowserBulkActionBarProps {
   readonly onClearSelection: () => void;
   readonly onExitMobileSelectMode: () => void;
   readonly onSelectAll: () => void;
-  readonly onChangeHomeDeck: (targetDeckId: string) => Promise<void> | void;
-  readonly onSetCardState: (action: BulkCardStateAction) => Promise<void> | void;
+  readonly onChangeHomeDeck: (
+    targetDeckId: string,
+  ) => Promise<boolean> | Promise<void> | boolean | void;
+  readonly onSetCardState: (
+    action: BulkCardStateAction,
+  ) => Promise<boolean> | Promise<void> | boolean | void;
   readonly onUpdateTags: (input: {
     readonly addTags: readonly string[];
     readonly removeTags: readonly string[];
-  }) => Promise<void> | void;
+  }) => Promise<boolean> | Promise<void> | boolean | void;
   readonly onOpenSetDueDate: () => void;
   readonly onOpenResetCards: () => void;
   readonly onOpenChangeNoteType: () => void;
@@ -104,8 +108,10 @@ export function BrowserBulkActionBar({
 
   const handleApplyDeck = async () => {
     if (!selectedDeckId || busy) return;
-    setActivePopover(null);
-    await onChangeHomeDeck(selectedDeckId);
+    const ok = await onChangeHomeDeck(selectedDeckId);
+    if (ok !== false) {
+      setActivePopover(null);
+    }
   };
 
   const handleApplyTags = async (event: React.FormEvent) => {
@@ -115,10 +121,12 @@ export function BrowserBulkActionBar({
     if ((addTags.length === 0 && removeTags.length === 0) || busy) {
       return;
     }
-    setActivePopover(null);
-    setAddTagsInput("");
-    setRemoveTagsInput("");
-    await onUpdateTags({ addTags, removeTags });
+    const ok = await onUpdateTags({ addTags, removeTags });
+    if (ok !== false) {
+      setActivePopover(null);
+      setAddTagsInput("");
+      setRemoveTagsInput("");
+    }
   };
 
   const renderInlinePopover = () => {

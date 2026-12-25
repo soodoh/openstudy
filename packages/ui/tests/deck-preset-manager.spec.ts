@@ -58,6 +58,62 @@ test.describe("DeckPresetManager, DeckOverridesDialog & StudyDaySettingsCard", (
     await expect(component.getByTestId("preset-item-preset-default")).toContainText("3 Decks");
   });
 
+  test("traps Tab/Shift+Tab inside Create and Delete Deck Preset dialogs, dismisses on Escape, and restores trigger focus (#314)", async ({
+    mount,
+    page,
+  }) => {
+    const component = await mount("components/deck-preset-manager/InteractivePresetManager");
+
+    // CreateDeckPresetDialog
+    const newPresetTrigger = component.getByRole("button", { name: "New Preset" });
+    await newPresetTrigger.click();
+    const createDialog = component.getByRole("dialog", { name: "Create Deck Preset" });
+    await expect(createDialog).toBeVisible();
+
+    const closeBtn = createDialog.getByRole("button", { name: "Close dialog" });
+    const nameInput = createDialog.getByLabel("Preset name");
+    const createCancelBtn = createDialog.getByRole("button", { name: "Cancel" });
+    const createSubmitBtn = createDialog.getByRole("button", { name: "Create Preset" });
+
+    await expect(closeBtn).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(nameInput).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(createCancelBtn).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(createSubmitBtn).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(closeBtn).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(createSubmitBtn).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(createDialog).toHaveCount(0);
+    await expect(newPresetTrigger).toBeFocused();
+
+    // DeleteDeckPresetDialog
+    await component.getByTestId("preset-item-preset-intensive").click();
+    const deleteTrigger = component.getByRole("button", { name: "Delete" });
+    await deleteTrigger.click();
+    const deleteDialog = component.getByRole("dialog", { name: "Delete Deck Preset" });
+    await expect(deleteDialog).toBeVisible();
+
+    const deleteCancelBtn = deleteDialog.getByRole("button", { name: "Cancel" });
+    const deleteConfirmBtn = deleteDialog.getByRole("button", { name: "Delete Preset" });
+
+    await expect(deleteCancelBtn).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(deleteConfirmBtn).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(deleteCancelBtn).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(deleteConfirmBtn).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(deleteDialog).toHaveCount(0);
+    await expect(deleteTrigger).toBeFocused();
+  });
+
   test("DeckOverridesDialog switches preset, applies preset to subdecks, and saves today-only & retention overrides", async ({
     mount,
   }) => {

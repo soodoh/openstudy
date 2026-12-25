@@ -832,6 +832,51 @@ async function checkUiComponentLineLimits(
   }
 }
 
+const ARIA_MODAL_TRUE_ATTR =
+  /(?<![[-\w])aria-modal(?:\s*=\s*(?:"true"|'true'|\{\s*(?:true|"true"|'true')\s*\})|(?=\s|\/?>))/g;
+const USE_MODAL_FOCUS_TRAP_CALL = /(?<!\.)\buseModalFocusTrap\s*\(/g;
+
+/**
+ * Every modal dialog rendered with `aria-modal="true"` in `@openstudy/ui` or `openstudy` must wire
+ * `useModalFocusTrap` so Tab trapping, Escape dismissal, trigger focus restoration, and
+ * `ActiveReview` / `CardStage` focus coordination (`hasOpenModal()` / `subscribeModalStackEmpty`)
+ * stay consistent across the app. Match `aria-modal="true"` rather than `role="dialog"` so
+ * `document.querySelector('[role="dialog"]')` checks in non-dialog modules do not false-positive.
+ */
+async function checkModalFocusTraps(
+  repoRoot: string,
+  pkgDir: string,
+  pkg: PackageJson,
+  violations: BoundaryViolation[],
+): Promise<void> {
+  const packageName = pkg.name ?? relative(repoRoot, pkgDir);
+  const tsxGlob = new Bun.Glob("src/**/*.tsx");
+
+  for await (const match of tsxGlob.scan({ cwd: pkgDir })) {
+    if (
+      match.endsWith(".story.tsx") ||
+      match.endsWith(".test.tsx") ||
+      match.endsWith(".spec.tsx")
+    ) {
+      continue;
+    }
+    const fullPath = join(pkgDir, match);
+    const codeOnly = stripComments(await Bun.file(fullPath).text());
+    const modalCount = [...codeOnly.matchAll(ARIA_MODAL_TRUE_ATTR)].length;
+    if (modalCount === 0) {
+      continue;
+    }
+    const trapCallCount = [...codeOnly.matchAll(USE_MODAL_FOCUS_TRAP_CALL)].length;
+    if (modalCount > trapCallCount) {
+      violations.push({
+        packageName,
+        file: relative(repoRoot, fullPath),
+        reason: `File renders ${modalCount} aria-modal="true" dialog(s) but calls useModalFocusTrap() ${trapCallCount} time(s); wire useModalFocusTrap into every modal dialog for Tab trapping, Escape dismissal, and focus restoration (packages/ui/src/lib/focus-trap.ts, CODING_STANDARDS.md)`,
+      });
+    }
+  }
+}
+
 async function checkLandingApp(
   repoRoot: string,
   pkgDir: string,
@@ -1337,6 +1382,7 @@ export async function checkWorkspaceBoundaries(repoRoot: string): Promise<Bounda
 
       if (pkg.name === "@openstudy/ui") {
         await checkUiComponentLineLimits(repoRoot, pkgDir, pkg, violations);
+        await checkModalFocusTraps(repoRoot, pkgDir, pkg, violations);
       }
 
       if (pkg.name === "@openstudy/landing") {
@@ -1345,6 +1391,7 @@ export async function checkWorkspaceBoundaries(repoRoot: string): Promise<Bounda
 
       if (pkg.name === "openstudy") {
         await checkWebApp(repoRoot, pkgDir, pkg, violations);
+        await checkModalFocusTraps(repoRoot, pkgDir, pkg, violations);
       }
     }
   }

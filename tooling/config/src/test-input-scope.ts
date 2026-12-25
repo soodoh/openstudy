@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { citedFiles, listScannableFiles } from "./docs-links";
@@ -107,7 +108,12 @@ function listFilesInChecksScope(root: string, pathspecs: readonly string[]): Set
   if (result.exitCode !== 0) {
     throw new Error(`git ls-files failed in ${root}: ${result.stderr.toString()}`);
   }
-  return new Set(result.stdout.toString().split("\0").filter(Boolean));
+  return new Set(
+    result.stdout
+      .toString()
+      .split("\0")
+      .filter((file) => Boolean(file) && existsSync(join(root, file))),
+  );
 }
 
 export async function checkTestInputScope(root: string): Promise<TestInputScopeViolation[]> {

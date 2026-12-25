@@ -21,7 +21,12 @@ import {
   unburyDeckApi,
 } from "../../lib/deck-client";
 import { emptyFilteredDeckApi, rebuildFilteredDeckApi } from "../../lib/filtered-deck-client";
-import { getHttpErrorStatus, isStaleBaseRevisionError } from "../../lib/http-error";
+import {
+  getHttpErrorStatus,
+  isStaleBaseRevisionError,
+  refreshOnStaleBaseRevision,
+  STALE_COLLECTION_MESSAGE,
+} from "../../lib/http-error";
 import {
   readLastActiveStudyTargetFromStorage,
   writeLastActiveStudyTarget,
@@ -38,8 +43,6 @@ import { formatPageTitle } from "../../lib/page-title";
 import { useStudySessionController } from "../../lib/study-session-controller";
 import { getStudySessionFn } from "../../server/collection-fns";
 import type { StudySessionData } from "../../server/runtime-registry";
-
-const STALE_COLLECTION_MESSAGE = "Your Collection changed elsewhere. Please try again.";
 
 function getStudyPageTitle(session: StudySessionData | null, hasLoaderData: boolean): string {
   const page = session
@@ -328,7 +331,10 @@ function ActiveStudyPage() {
       }
       setCaughtUpBusy(true);
       try {
-        const res = await run(currentSession.deckId, controller.getSnapshot().observedRevision);
+        const res = await refreshOnStaleBaseRevision(
+          () => run(currentSession.deckId, controller.getSnapshot().observedRevision),
+          refreshCaughtUpAfterStale,
+        );
         if (res.overview) {
           setOverview(res.overview);
           controller.syncOverviewRevision(res.overview.collection.revision);
@@ -339,12 +345,6 @@ function ActiveStudyPage() {
           tone: "info",
           announce: true,
         });
-      } catch (error) {
-        if (isStaleBaseRevisionError(error)) {
-          await refreshCaughtUpAfterStale();
-          throw new Error(STALE_COLLECTION_MESSAGE);
-        }
-        throw error;
       } finally {
         setCaughtUpBusy(false);
       }

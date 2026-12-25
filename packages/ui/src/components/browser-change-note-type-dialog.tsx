@@ -1,6 +1,7 @@
 import type { NoteFieldDefinition, NoteTypeKind, OrphanedCardImpactEntry } from "@openstudy/domain";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useModalFocusTrap } from "../lib/focus-trap";
+import { useOrphanConfirmationGuard } from "../lib/use-orphan-confirmation-guard";
 import { Button } from "./button";
 import { AlertTriangleIcon } from "./icons";
 
@@ -140,42 +141,58 @@ export function BrowserChangeNoteTypeDialog({
   const [preview, setPreview] = useState<BrowserChangeNoteTypePreviewResult | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [confirmOrphansChecked, setConfirmOrphansChecked] = useState(false);
+  const {
+    confirmed: confirmOrphansChecked,
+    setConfirmed: setConfirmOrphansChecked,
+    reset: resetOrphanConfirmation,
+    syncOrphanedCards,
+  } = useOrphanConfirmationGuard();
 
   const targetNoteType = useMemo(
     () => noteTypes.find((nt) => nt.id === targetNoteTypeId) ?? null,
     [noteTypes, targetNoteTypeId],
   );
 
-  // Reset mappings when modal opens or target Note Type changes
+  const sourceNoteTypeId = sourceNoteType?.id ?? null;
+  const latestSourceRef = useRef<BrowserNoteTypeOption | null>(sourceNoteType);
+  latestSourceRef.current = sourceNoteType;
+  const latestTargetChoicesRef = useRef<readonly BrowserNoteTypeOption[]>(targetChoices);
+  latestTargetChoicesRef.current = targetChoices;
+
+  // Reset mappings only when the modal opens or the source Note Type ID changes,
+  // preserving target Note Type and field/template mappings across parent overview refreshes.
   useEffect(() => {
-    if (!open || !sourceNoteType) {
+    const currentSource = latestSourceRef.current;
+    if (!open || !sourceNoteTypeId || !currentSource) {
       return;
     }
-    const defaultTarget = targetChoices[0] ?? null;
+    const defaultTarget = latestTargetChoicesRef.current[0] ?? null;
     if (defaultTarget) {
       setTargetNoteTypeId(defaultTarget.id);
-      setFieldMapping(buildInitialFieldMapping(sourceNoteType, defaultTarget));
-      setTemplateMapping(buildInitialTemplateMapping(sourceNoteType, defaultTarget));
+      setFieldMapping(buildInitialFieldMapping(currentSource, defaultTarget));
+      setTemplateMapping(buildInitialTemplateMapping(currentSource, defaultTarget));
     } else {
       setTargetNoteTypeId("");
       setFieldMapping({});
       setTemplateMapping({});
     }
-    setConfirmOrphansChecked(false);
+    resetOrphanConfirmation();
     setPreview(null);
     setPreviewError(null);
-  }, [open, sourceNoteType, targetChoices]);
+  }, [open, sourceNoteTypeId, resetOrphanConfirmation]);
 
   // Trigger live ADR-0005 preview whenever mapping changes
   useEffect(() => {
     if (!open || hasMixedSources || !sourceNoteType || !targetNoteType || noteIds.length === 0) {
+      setPreview(null);
+      setPreviewError(null);
+      setPreviewLoading(false);
+      resetOrphanConfirmation();
       return;
     }
     let cancelled = false;
     setPreviewLoading(true);
     setPreviewError(null);
-    setConfirmOrphansChecked(false);
 
     void onPreview({
       noteIds,
@@ -185,11 +202,14 @@ export function BrowserChangeNoteTypeDialog({
     })
       .then((res) => {
         if (!cancelled) {
+          syncOrphanedCards(res.compatible ? res.orphanedCards : null);
           setPreview(res);
         }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
+          setPreview(null);
+          resetOrphanConfirmation();
           setPreviewError(err instanceof Error ? err.message : "Could not load preview.");
         }
       })
@@ -211,6 +231,8 @@ export function BrowserChangeNoteTypeDialog({
     fieldMapping,
     templateMapping,
     onPreview,
+    resetOrphanConfirmation,
+    syncOrphanedCards,
   ]);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -230,6 +252,7 @@ export function BrowserChangeNoteTypeDialog({
 
   const handleSelectTarget = (nextId: string) => {
     setTargetNoteTypeId(nextId);
+    resetOrphanConfirmation();
     const nextTarget = noteTypes.find((nt) => nt.id === nextId);
     if (sourceNoteType && nextTarget) {
       setFieldMapping(buildInitialFieldMapping(sourceNoteType, nextTarget));
@@ -238,6 +261,7 @@ export function BrowserChangeNoteTypeDialog({
   };
 
   const handleTemplateMappingChange = (sourceTplId: string, nextTargetTplId: string | null) => {
+    resetOrphanConfirmation();
     setTemplateMapping((prev) => {
       const next: Record<string, string | null> = { ...prev };
       // Enforce 1-to-1 target template mapping
@@ -257,7 +281,10 @@ export function BrowserChangeNoteTypeDialog({
   const canSubmit =
     !busy &&
     !previewLoading &&
+    !previewError &&
     !hasMixedSources &&
+    noteIds.length > 0 &&
+    sourceNoteType !== null &&
     targetNoteType !== null &&
     preview?.compatible === true &&
     (!hasOrphans || confirmOrphansChecked);
@@ -363,6 +390,7 @@ export function BrowserChangeNoteTypeDialog({
                               disabled={busy}
                               onChange={(event) => {
                                 const val = event.target.value;
+                                resetOrphanConfirmation();
                                 setFieldMapping((prev) => ({
                                   ...prev,
                                   [targetField.name]: val === "" ? null : val,

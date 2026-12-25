@@ -1,6 +1,7 @@
 import type { OrphanedCardImpactEntry } from "@openstudy/domain";
 import { useEffect, useRef, useState } from "react";
 import { useModalFocusTrap } from "../lib/focus-trap";
+import { useOrphanConfirmationGuard } from "../lib/use-orphan-confirmation-guard";
 import { Button } from "./button";
 import { AlertTriangleIcon } from "./icons";
 
@@ -74,7 +75,12 @@ export function BrowserFindReplaceDialog({
   const [preview, setPreview] = useState<BrowserFindReplacePreviewResult | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [confirmOrphansChecked, setConfirmOrphansChecked] = useState(false);
+  const {
+    confirmed: confirmOrphansChecked,
+    setConfirmed: setConfirmOrphansChecked,
+    reset: resetOrphanConfirmation,
+    syncOrphanedCards,
+  } = useOrphanConfirmationGuard();
 
   useEffect(() => {
     if (open) {
@@ -85,20 +91,23 @@ export function BrowserFindReplaceDialog({
       setCaseSensitive(false);
       setPreview(null);
       setPreviewError(null);
-      setConfirmOrphansChecked(false);
+      resetOrphanConfirmation();
     }
-  }, [open]);
+  }, [open, resetOrphanConfirmation]);
 
   // Fetch available field names on open & live preview whenever inputs change
   useEffect(() => {
     if (!open || noteIds.length === 0) {
+      setPreview(null);
+      setPreviewError(null);
+      setPreviewLoading(false);
+      resetOrphanConfirmation();
       return;
     }
 
     let cancelled = false;
     setPreviewLoading(true);
     setPreviewError(null);
-    setConfirmOrphansChecked(false);
 
     const timer = setTimeout(() => {
       void onPreview({
@@ -112,11 +121,15 @@ export function BrowserFindReplaceDialog({
         .then((res) => {
           if (!cancelled) {
             setAvailableFields(res.availableFields);
-            setPreview(find.length > 0 ? res : null);
+            const nextPreview = find.length > 0 ? res : null;
+            syncOrphanedCards(nextPreview?.ok === true ? nextPreview.orphanedCards : null);
+            setPreview(nextPreview);
           }
         })
         .catch((err: unknown) => {
           if (!cancelled) {
+            setPreview(null);
+            resetOrphanConfirmation();
             setPreviewError(err instanceof Error ? err.message : "Could not load match preview.");
           }
         })
@@ -131,7 +144,18 @@ export function BrowserFindReplaceDialog({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [open, noteIds, find, replace, fieldName, useRegex, caseSensitive, onPreview]);
+  }, [
+    open,
+    noteIds,
+    find,
+    replace,
+    fieldName,
+    useRegex,
+    caseSensitive,
+    onPreview,
+    resetOrphanConfirmation,
+    syncOrphanedCards,
+  ]);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useModalFocusTrap({
@@ -152,6 +176,8 @@ export function BrowserFindReplaceDialog({
   const canSubmit =
     !busy &&
     !previewLoading &&
+    !previewError &&
+    noteIds.length > 0 &&
     find.length > 0 &&
     preview?.ok === true &&
     preview.totalMatchCount > 0 &&
@@ -197,7 +223,10 @@ export function BrowserFindReplaceDialog({
                 disabled={busy}
                 placeholder={useRegex ? "e.g. \\b(ATP|GTP)\\b" : "Text to find"}
                 data-testid="find-replace-find-input"
-                onChange={(event) => setFind(event.target.value)}
+                onChange={(event) => {
+                  resetOrphanConfirmation();
+                  setFind(event.target.value);
+                }}
                 className="min-h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
             </div>
@@ -213,7 +242,10 @@ export function BrowserFindReplaceDialog({
                 disabled={busy}
                 placeholder={useRegex ? "e.g. <b>$1</b>" : "Replacement text"}
                 data-testid="find-replace-replace-input"
-                onChange={(event) => setReplace(event.target.value)}
+                onChange={(event) => {
+                  resetOrphanConfirmation();
+                  setReplace(event.target.value);
+                }}
                 className="min-h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
             </div>
@@ -229,7 +261,10 @@ export function BrowserFindReplaceDialog({
                 value={fieldName}
                 disabled={busy}
                 data-testid="find-replace-field-select"
-                onChange={(event) => setFieldName(event.target.value)}
+                onChange={(event) => {
+                  resetOrphanConfirmation();
+                  setFieldName(event.target.value);
+                }}
                 className="min-h-9 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
               >
                 <option value="">All Fields</option>
@@ -247,7 +282,10 @@ export function BrowserFindReplaceDialog({
                 checked={useRegex}
                 disabled={busy}
                 data-testid="find-replace-regex-toggle"
-                onChange={(event) => setUseRegex(event.target.checked)}
+                onChange={(event) => {
+                  resetOrphanConfirmation();
+                  setUseRegex(event.target.checked);
+                }}
                 className="h-4 w-4 rounded border-input"
               />
               <span>Regular expression</span>
@@ -259,7 +297,10 @@ export function BrowserFindReplaceDialog({
                 checked={caseSensitive}
                 disabled={busy}
                 data-testid="find-replace-case-toggle"
-                onChange={(event) => setCaseSensitive(event.target.checked)}
+                onChange={(event) => {
+                  resetOrphanConfirmation();
+                  setCaseSensitive(event.target.checked);
+                }}
                 className="h-4 w-4 rounded border-input"
               />
               <span>Case sensitive</span>

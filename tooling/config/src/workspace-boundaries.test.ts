@@ -807,6 +807,115 @@ describe("checkWorkspaceBoundaries", () => {
     expect(violations[0]?.reason).toContain("1000-line cohesion ceiling");
   });
 
+  test("requires useModalFocusTrap calls to match aria-modal dialogs in UI and web TSX files", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*", "packages/*"],
+      }),
+      "packages/ui/package.json": JSON.stringify({
+        name: "@openstudy/ui",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "packages/ui/src/components/compliant-single.tsx": [
+        `export function CompliantSingle() {`,
+        `  useModalFocusTrap({ open: true, containerRef });`,
+        `  return <div role="dialog" aria-modal="true" />;`,
+        `}`,
+      ].join("\n"),
+      "packages/ui/src/components/compliant-multi.tsx": [
+        `export function CompliantMulti() {`,
+        `  useModalFocusTrap({ open: a, containerRef: refA });`,
+        `  useModalFocusTrap({ open: b, containerRef: refB });`,
+        `  useModalFocusTrap({ open: c, containerRef: refC });`,
+        `  return (`,
+        `    <>`,
+        `      <div role="dialog" aria-modal="true" />`,
+        `      <div role="dialog" aria-modal="true" />`,
+        `      <div role="alertdialog" aria-modal="true" />`,
+        `    </>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "packages/ui/src/components/selector-only.tsx": [
+        `// aria-modal="true" in a comment does not count`,
+        `export function isOpen() {`,
+        `  return Boolean(document.querySelector('[role="alertdialog"], [role="dialog"], [aria-modal="true"]'));`,
+        `}`,
+      ].join("\n"),
+      "packages/ui/src/components/non-modal.tsx": `export const x = <><div role="dialog" aria-modal="false" /><div data-aria-modal="true" /></>;\n`,
+      "packages/ui/src/components/shorthand-modal.tsx": `export const S = () => <div role="dialog" aria-modal />;\n`,
+      "packages/ui/src/components/modal.story.tsx": `export const S = () => <div role="dialog" aria-modal="true" />;\n`,
+      "packages/ui/src/components/modal.test.tsx": `export const T = () => <div role="dialog" aria-modal="true" />;\n`,
+      "packages/ui/src/components/modal.spec.tsx": `export const P = () => <div role="dialog" aria-modal="true" />;\n`,
+      "packages/ui/src/components/untrapped-alert.tsx": [
+        `// Mentioning useModalFocusTrap( in a comment does not count`,
+        `export function UntrappedAlert() {`,
+        `  foo.useModalFocusTrap({ open: true, containerRef });`,
+        `  return <div role="alertdialog" aria-modal="true" />;`,
+        `}`,
+      ].join("\n"),
+      "packages/ui/src/components/partial-multi.tsx": [
+        `export function PartialMulti() {`,
+        `  useModalFocusTrap({ open: true, containerRef });`,
+        `  return <><div aria-modal="true" /><div aria-modal="true" /></>;`,
+        `}`,
+      ].join("\n"),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/components/compliant-web.tsx": [
+        `export function CompliantWeb() {`,
+        `  useModalFocusTrap({ open: true, containerRef });`,
+        `  return <div role="dialog" aria-modal="true" />;`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/untrapped-web.tsx": [
+        `export function UntrappedWeb() {`,
+        `  return <div role="dialog" aria-modal={true} />;`,
+        `}`,
+      ].join("\n"),
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    violations.sort((a, b) => a.file.localeCompare(b.file));
+    expect(violations).toEqual([
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/untrapped-web.tsx",
+        reason: expect.stringContaining(
+          '1 aria-modal="true" dialog(s) but calls useModalFocusTrap() 0 time(s)',
+        ),
+      },
+      {
+        packageName: "@openstudy/ui",
+        file: "packages/ui/src/components/partial-multi.tsx",
+        reason: expect.stringContaining(
+          '2 aria-modal="true" dialog(s) but calls useModalFocusTrap() 1 time(s)',
+        ),
+      },
+      {
+        packageName: "@openstudy/ui",
+        file: "packages/ui/src/components/shorthand-modal.tsx",
+        reason: expect.stringContaining(
+          '1 aria-modal="true" dialog(s) but calls useModalFocusTrap() 0 time(s)',
+        ),
+      },
+      {
+        packageName: "@openstudy/ui",
+        file: "packages/ui/src/components/untrapped-alert.tsx",
+        reason: expect.stringContaining(
+          '1 aria-modal="true" dialog(s) but calls useModalFocusTrap() 0 time(s)',
+        ),
+      },
+    ]);
+  });
+
   test("rejects the bare text-destructive class in apps and packages TypeScript sources", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({

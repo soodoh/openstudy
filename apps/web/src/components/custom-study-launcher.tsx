@@ -11,6 +11,7 @@ import {
   previewFilteredDeckApi,
   updateFilteredDeckApi,
 } from "../lib/filtered-deck-client";
+import { refreshOnStaleBaseRevision } from "../lib/http-error";
 import type { CollectionOverviewData } from "../server/runtime-registry";
 import { useCollection } from "./collection-context";
 
@@ -31,23 +32,27 @@ export function CustomStudyLauncher({
   onLimitsUpdated,
 }: CustomStudyLauncherProps) {
   const navigate = useNavigate();
-  const { setOverview } = useCollection();
+  const { setOverview, refreshOverview } = useCollection();
 
   const handleIncreaseTodayLimits = useCallback(
     async (payload: CustomStudyIncreaseLimitsPayload) => {
       if (!overview) {
         throw new Error("Collection overview is not loaded yet.");
       }
-      const res = await setDeckTodayLimitsApi({
-        deckId: payload.deckId,
-        limits: {
-          studyDay: overview.studyDay,
-          newPerDay: payload.newPerDay,
-          reviewsPerDay: payload.reviewsPerDay,
-        },
-        baseRevision: overview.collection.revision,
-        fallbackError: "Could not increase today's daily limits.",
-      });
+      const res = await refreshOnStaleBaseRevision(
+        () =>
+          setDeckTodayLimitsApi({
+            deckId: payload.deckId,
+            limits: {
+              studyDay: overview.studyDay,
+              newPerDay: payload.newPerDay,
+              reviewsPerDay: payload.reviewsPerDay,
+            },
+            baseRevision: overview.collection.revision,
+            fallbackError: "Could not increase today's daily limits.",
+          }),
+        refreshOverview,
+      );
       if (res.overview) {
         setOverview(res.overview);
       }
@@ -60,7 +65,7 @@ export function CustomStudyLauncher({
         search: { deckId: payload.deckId },
       });
     },
-    [overview, setOverview, onLimitsUpdated, navigate],
+    [overview, setOverview, refreshOverview, onLimitsUpdated, navigate],
   );
 
   const handleCreateOrRebuildFilteredDeck = useCallback(
@@ -70,27 +75,36 @@ export function CustomStudyLauncher({
       }
       let targetFilteredDeckId: string;
       if (payload.rebuildFilteredDeckId) {
-        const res = await updateFilteredDeckApi({
-          filteredDeckId: payload.rebuildFilteredDeckId,
-          filters: payload.filters,
-          reschedule: payload.reschedule,
-          cramDelays: payload.cramDelays,
-          rebuildNow: true,
-          baseRevision: overview.collection.revision,
-        });
+        const rebuildFilteredDeckId = payload.rebuildFilteredDeckId;
+        const res = await refreshOnStaleBaseRevision(
+          () =>
+            updateFilteredDeckApi({
+              filteredDeckId: rebuildFilteredDeckId,
+              filters: payload.filters,
+              reschedule: payload.reschedule,
+              cramDelays: payload.cramDelays,
+              rebuildNow: true,
+              baseRevision: overview.collection.revision,
+            }),
+          refreshOverview,
+        );
         if (res.overview) {
           setOverview(res.overview);
         }
         targetFilteredDeckId = res.filteredDeckId;
       } else {
-        const res = await createFilteredDeckApi({
-          name: payload.name,
-          filters: payload.filters,
-          reschedule: payload.reschedule,
-          cramDelays: payload.cramDelays,
-          buildNow: true,
-          baseRevision: overview.collection.revision,
-        });
+        const res = await refreshOnStaleBaseRevision(
+          () =>
+            createFilteredDeckApi({
+              name: payload.name,
+              filters: payload.filters,
+              reschedule: payload.reschedule,
+              cramDelays: payload.cramDelays,
+              buildNow: true,
+              baseRevision: overview.collection.revision,
+            }),
+          refreshOverview,
+        );
         if (res.overview) {
           setOverview(res.overview);
         }
@@ -102,7 +116,7 @@ export function CustomStudyLauncher({
         search: { filteredDeckId: targetFilteredDeckId },
       });
     },
-    [overview, setOverview, navigate],
+    [overview, setOverview, refreshOverview, navigate],
   );
 
   if (!overview) {

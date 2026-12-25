@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { createTempTree, removeTempTrees } from "./temp-tree";
 import {
   checkTestInputScope,
@@ -41,6 +42,7 @@ interface FixtureOptions {
   readonly appPaths?: string;
   readonly checksOnlyPaths?: string;
   readonly extraFiles?: Record<string, string>;
+  readonly deleteFiles?: readonly string[];
 }
 
 async function checkFixture(options: FixtureOptions = {}): Promise<string[]> {
@@ -84,6 +86,10 @@ async function checkFixture(options: FixtureOptions = {}): Promise<string[]> {
     if (res.exitCode !== 0) {
       throw new Error(`git ${args.join(" ")} failed: ${res.stderr.toString()}`);
     }
+  }
+
+  for (const relPath of options.deleteFiles ?? []) {
+    rmSync(join(root, relPath));
   }
 
   return (await checkTestInputScope(root)).map(formatTestInputScopeViolation);
@@ -218,6 +224,19 @@ describe("checkTestInputScope", () => {
     ).toEqual([
       "notes/todo.md is missing from CI Checks scope (APP_PATHS + CHECKS_ONLY_PATHS in tooling/config/scripts/ci-gate.sh)",
       "ops/policy.txt is missing from CI Checks scope (APP_PATHS + CHECKS_ONLY_PATHS in tooling/config/scripts/ci-gate.sh)",
+    ]);
+  });
+
+  test("excludes tracked files deleted from the working tree without staging", async () => {
+    expect(
+      await checkFixture({
+        extraFiles: {
+          "apps/web/src/removed.ts": "// See docs/self-hosting.md\n",
+        },
+        deleteFiles: ["apps/web/src/removed.ts", "LICENSE"],
+      }),
+    ).toEqual([
+      "LICENSE is missing from CI Checks scope (APP_PATHS + CHECKS_ONLY_PATHS in tooling/config/scripts/ci-gate.sh)",
     ]);
   });
 });

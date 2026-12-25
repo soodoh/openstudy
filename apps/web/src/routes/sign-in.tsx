@@ -184,7 +184,7 @@ function SignInPage() {
           </Button>
         </div>
       ) : (
-        <form onSubmit={handleLocalSignIn} className="space-y-4">
+        <form method="post" onSubmit={handleLocalSignIn} className="space-y-4">
           <div className="space-y-1.5">
             <label htmlFor="sign-in-email" className="block text-sm font-medium">
               Email

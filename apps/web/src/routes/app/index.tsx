@@ -27,7 +27,12 @@ import {
   rebuildFilteredDeckApi,
   updateFilteredDeckApi,
 } from "../../lib/filtered-deck-client";
-import { getHttpErrorStatus } from "../../lib/http-error";
+import {
+  getHttpErrorStatus,
+  isStaleBaseRevisionError,
+  refreshOnStaleBaseRevision,
+  STALE_COLLECTION_MESSAGE,
+} from "../../lib/http-error";
 import { formatPageTitle } from "../../lib/page-title";
 import {
   deckMediaBadge,
@@ -60,7 +65,12 @@ export const Route = createFileRoute("/app/")({
 function DecksIndexPage() {
   const loaderData = Route.useLoaderData();
   const navigate = useNavigate();
-  const { overview: collectionOverview, setOverview, openAddNote } = useCollection();
+  const {
+    overview: collectionOverview,
+    setOverview,
+    refreshOverview,
+    openAddNote,
+  } = useCollection();
   const media = useDeckMedia(useContext(OfflineReplicaContext));
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -77,6 +87,18 @@ function DecksIndexPage() {
   }, [loaderData.overview, setOverview]);
 
   const activeOverview = collectionOverview ?? loaderData.overview;
+
+  const handleInlineActionError = useCallback(
+    async (error: unknown, fallbackError: string) => {
+      if (isStaleBaseRevisionError(error)) {
+        await refreshOverview().catch(() => null);
+        setStatusMessage(STALE_COLLECTION_MESSAGE);
+        return;
+      }
+      setErrorMessage(error instanceof Error ? error.message : fallbackError);
+    },
+    [refreshOverview],
+  );
 
   const handleSelectDeck = useCallback(
     (deckId: string) => {
@@ -197,13 +219,17 @@ function DecksIndexPage() {
       setStatusMessage(null);
       setBusy(true);
       try {
-        const res = await patchDeckApi({
-          deckId,
-          presetId,
-          overrides,
-          baseRevision: activeOverview.collection.revision,
-          fallbackError: "Could not save Deck Preset & overrides.",
-        });
+        const res = await refreshOnStaleBaseRevision(
+          () =>
+            patchDeckApi({
+              deckId,
+              presetId,
+              overrides,
+              baseRevision: activeOverview.collection.revision,
+              fallbackError: "Could not save Deck Preset & overrides.",
+            }),
+          refreshOverview,
+        );
         if (res.overview) {
           setOverview(res.overview);
         }
@@ -212,7 +238,7 @@ function DecksIndexPage() {
         setBusy(false);
       }
     },
-    [activeOverview.collection.revision, setOverview],
+    [activeOverview.collection.revision, refreshOverview, setOverview],
   );
 
   const handleUpdateExamDeadline = useCallback(
@@ -227,12 +253,16 @@ function DecksIndexPage() {
       setStatusMessage(null);
       setBusy(true);
       try {
-        const res = await patchDeckApi({
-          deckId,
-          overrides: { examDeadline },
-          baseRevision: activeOverview.collection.revision,
-          fallbackError: "Could not update Exam Deadline.",
-        });
+        const res = await refreshOnStaleBaseRevision(
+          () =>
+            patchDeckApi({
+              deckId,
+              overrides: { examDeadline },
+              baseRevision: activeOverview.collection.revision,
+              fallbackError: "Could not update Exam Deadline.",
+            }),
+          refreshOverview,
+        );
         if (res.overview) {
           setOverview(res.overview);
         }
@@ -245,7 +275,7 @@ function DecksIndexPage() {
         setBusy(false);
       }
     },
-    [activeOverview.collection.revision, setOverview],
+    [activeOverview.collection.revision, refreshOverview, setOverview],
   );
 
   const handleUnburyDeck = useCallback(
@@ -269,12 +299,12 @@ function DecksIndexPage() {
             : "No buried Cards to unbury.",
         );
       } catch (error) {
-        setErrorMessage(error instanceof Error ? error.message : "Could not unbury Deck subtree.");
+        await handleInlineActionError(error, "Could not unbury Deck subtree.");
       } finally {
         setBusy(false);
       }
     },
-    [activeOverview.collection.revision, setOverview],
+    [activeOverview.collection.revision, handleInlineActionError, setOverview],
   );
 
   const handleApplyPresetToSubdecks = useCallback(
@@ -283,12 +313,16 @@ function DecksIndexPage() {
       setStatusMessage(null);
       setBusy(true);
       try {
-        const res = await applyPresetToSubdecksApi({
-          deckId,
-          presetId,
-          baseRevision: activeOverview.collection.revision,
-          fallbackError: "Could not apply preset to subdecks.",
-        });
+        const res = await refreshOnStaleBaseRevision(
+          () =>
+            applyPresetToSubdecksApi({
+              deckId,
+              presetId,
+              baseRevision: activeOverview.collection.revision,
+              fallbackError: "Could not apply preset to subdecks.",
+            }),
+          refreshOverview,
+        );
         if (res.overview) {
           setOverview(res.overview);
         }
@@ -300,7 +334,7 @@ function DecksIndexPage() {
         setBusy(false);
       }
     },
-    [activeOverview.collection.revision, setOverview],
+    [activeOverview.collection.revision, refreshOverview, setOverview],
   );
 
   const handleTrashDeck = useCallback(
@@ -341,15 +375,20 @@ function DecksIndexPage() {
       setBusy(true);
       try {
         if (payload.filteredDeckId) {
-          const res = await updateFilteredDeckApi({
-            filteredDeckId: payload.filteredDeckId,
-            name: payload.name,
-            filters: payload.filters,
-            reschedule: payload.reschedule,
-            cramDelays: payload.cramDelays,
-            rebuildNow: payload.rebuildNow,
-            baseRevision: activeOverview.collection.revision,
-          });
+          const filteredDeckId = payload.filteredDeckId;
+          const res = await refreshOnStaleBaseRevision(
+            () =>
+              updateFilteredDeckApi({
+                filteredDeckId,
+                name: payload.name,
+                filters: payload.filters,
+                reschedule: payload.reschedule,
+                cramDelays: payload.cramDelays,
+                rebuildNow: payload.rebuildNow,
+                baseRevision: activeOverview.collection.revision,
+              }),
+            refreshOverview,
+          );
           if (res.overview) {
             setOverview(res.overview);
           }
@@ -357,14 +396,18 @@ function DecksIndexPage() {
             `Updated Filtered Deck "${payload.name}" (${res.pulledCount} ${res.pulledCount === 1 ? "Card" : "Cards"}).`,
           );
         } else {
-          const res = await createFilteredDeckApi({
-            name: payload.name,
-            filters: payload.filters,
-            reschedule: payload.reschedule,
-            cramDelays: payload.cramDelays,
-            buildNow: true,
-            baseRevision: activeOverview.collection.revision,
-          });
+          const res = await refreshOnStaleBaseRevision(
+            () =>
+              createFilteredDeckApi({
+                name: payload.name,
+                filters: payload.filters,
+                reschedule: payload.reschedule,
+                cramDelays: payload.cramDelays,
+                buildNow: true,
+                baseRevision: activeOverview.collection.revision,
+              }),
+            refreshOverview,
+          );
           if (res.overview) {
             setOverview(res.overview);
           }
@@ -376,7 +419,7 @@ function DecksIndexPage() {
         setBusy(false);
       }
     },
-    [activeOverview.collection.revision, setOverview],
+    [activeOverview.collection.revision, refreshOverview, setOverview],
   );
 
   const handleRebuildFilteredDeck = useCallback(
@@ -396,12 +439,12 @@ function DecksIndexPage() {
           `Rebuilt Filtered Deck (${res.pulledCount} ${res.pulledCount === 1 ? "Card" : "Cards"}).`,
         );
       } catch (err) {
-        setErrorMessage(err instanceof Error ? err.message : "Could not rebuild Filtered Deck.");
+        await handleInlineActionError(err, "Could not rebuild Filtered Deck.");
       } finally {
         setBusy(false);
       }
     },
-    [activeOverview.collection.revision, setOverview],
+    [activeOverview.collection.revision, handleInlineActionError, setOverview],
   );
 
   const handleEmptyFilteredDeck = useCallback(
@@ -418,12 +461,12 @@ function DecksIndexPage() {
           `Emptied Filtered Deck (returned ${res.returnedCount} ${res.returnedCount === 1 ? "Card" : "Cards"} to Home Decks).`,
         );
       } catch (err) {
-        setErrorMessage(err instanceof Error ? err.message : "Could not empty Filtered Deck.");
+        await handleInlineActionError(err, "Could not empty Filtered Deck.");
       } finally {
         setBusy(false);
       }
     },
-    [activeOverview.collection.revision, setOverview],
+    [activeOverview.collection.revision, handleInlineActionError, setOverview],
   );
 
   const handleDeleteFilteredDeck = useCallback(
@@ -440,12 +483,12 @@ function DecksIndexPage() {
           `Deleted Filtered Deck (returned ${res.returnedCount} ${res.returnedCount === 1 ? "Card" : "Cards"} to Home Decks).`,
         );
       } catch (err) {
-        setErrorMessage(err instanceof Error ? err.message : "Could not delete Filtered Deck.");
+        await handleInlineActionError(err, "Could not delete Filtered Deck.");
       } finally {
         setBusy(false);
       }
     },
-    [activeOverview.collection.revision, setOverview],
+    [activeOverview.collection.revision, handleInlineActionError, setOverview],
   );
 
   if (activeOverview.decks.length === 0) {

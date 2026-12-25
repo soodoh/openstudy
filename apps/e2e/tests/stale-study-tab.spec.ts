@@ -59,6 +59,10 @@ async function startSignedInStudyHarness(browser: Browser) {
     if (!basic) {
       throw new Error("Basic Note Type not found");
     }
+    const basicReversed = noteTypes.find(({ builtInKind }) => builtInKind === "basic_reversed");
+    if (!basicReversed) {
+      throw new Error("Basic (and reversed card) Note Type not found");
+    }
     const cloze = noteTypes.find(({ builtInKind }) => builtInKind === "cloze");
     if (!cloze) {
       throw new Error("Cloze Note Type not found");
@@ -79,6 +83,21 @@ async function startSignedInStudyHarness(browser: Browser) {
           noteTypeId: basic.id,
           fields: { Front: front, Back: back },
           tags,
+          operationId: `${id}-create`,
+        },
+      });
+      expect(created.status()).toBe(201);
+    };
+
+    const createReversedNote = async (id: string, front: string, back: string) => {
+      const created = await activeContext.request.post(`${server.origin}/api/collection/notes`, {
+        headers,
+        data: {
+          id,
+          deckId: defaultDeckId,
+          noteTypeId: basicReversed.id,
+          fields: { Front: front, Back: back },
+          tags: [],
           operationId: `${id}-create`,
         },
       });
@@ -132,6 +151,7 @@ async function startSignedInStudyHarness(browser: Browser) {
       defaultDeckId,
       studyDay,
       createNote,
+      createReversedNote,
       createClozeNote,
       getActiveCardId,
       addNoteInSecondTab,
@@ -1063,6 +1083,1072 @@ test("caught-up Unbury is not reverted by a delayed mount overview response (#33
     await expect(harness.page.getByTestId("study-toast")).toContainText(
       "Updated today-only limits",
     );
+
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("Custom Study launcher from caught-up /app/study recovers from stale revisions without reloading (#311)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    await harness.createNote("cs-note-1", "Custom Study question 1", "Answer 1", ["cs-tag"]);
+    await harness.createNote("cs-note-2", "Custom Study question 2", "Answer 2", ["cs-tag"]);
+
+    const setZeroLimits = async (opId: string) => {
+      const res = await harness.context.request.patch(
+        `${harness.server.origin}/api/collection/decks/${harness.defaultDeckId}`,
+        {
+          headers: harness.headers,
+          data: {
+            overrides: {
+              todayDailyLimits: {
+                studyDay: harness.studyDay,
+                newPerDay: 0,
+                reviewsPerDay: 0,
+              },
+            },
+            operationId: opId,
+          },
+        },
+      );
+      expect(res.status()).toBe(200);
+    };
+
+    await setZeroLimits("cs-zero-limits-1");
+
+    const deckPatchStatuses: number[] = [];
+    const fdCreateStatuses: number[] = [];
+    const fdPatchStatuses: number[] = [];
+    harness.page.on("response", (response) => {
+      const pathname = new URL(response.url()).pathname;
+      const method = response.request().method();
+      if (method === "PATCH" && pathname === `/api/collection/decks/${harness.defaultDeckId}`) {
+        deckPatchStatuses.push(response.status());
+      }
+      if (method === "POST" && pathname === "/api/collection/filtered-decks") {
+        fdCreateStatuses.push(response.status());
+      }
+      if (method === "PATCH" && pathname.startsWith("/api/collection/filtered-decks/")) {
+        fdPatchStatuses.push(response.status());
+      }
+    });
+
+    // 1. Increase today's limits from caught-up /app/study hits 409, refreshes, preserves input, then retries cleanly.
+    await gotoCaughtUpStudy(
+      harness.page,
+      `${harness.server.origin}/app/study?deckId=${harness.defaultDeckId}`,
+    );
+    await expect(harness.page.getByTestId("deck-overview-screen")).toBeVisible();
+    await harness.page.getByTestId("open-custom-study-button").click();
+    const csDialog = harness.page.getByTestId("custom-study-dialog");
+    await expect(csDialog).toBeVisible();
+    await csDialog.getByTestId("custom-study-extra-new").fill("5");
+
+    await harness.addNoteInSecondTab("Added before CS limits", "Back");
+    await csDialog.getByTestId("custom-study-submit").click();
+    const csAlert = csDialog.getByRole("alert");
+    await expect(csAlert).toBeVisible();
+    await expect(csAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(csAlert).not.toContainText(/revision|\d/i);
+    await expect(csDialog.getByTestId("custom-study-extra-new")).toHaveValue("5");
+
+    await csDialog.getByTestId("custom-study-submit").click();
+    await expect(csDialog).toHaveCount(0);
+    await expect(harness.page.frameLocator("iframe").locator("#qa")).toContainText(
+      "Custom Study question 1",
+    );
+
+    // 2. Create Filtered Deck from caught-up /app/study hits 409, refreshes, preserves form, then retries cleanly.
+    await setZeroLimits("cs-zero-limits-2");
+    await gotoCaughtUpStudy(
+      harness.page,
+      `${harness.server.origin}/app/study?deckId=${harness.defaultDeckId}`,
+    );
+    await harness.page.getByTestId("open-custom-study-button").click();
+    await expect(csDialog).toBeVisible();
+    await csDialog.getByTestId("custom-study-preset-study_by_state_or_tag").click();
+    await csDialog.getByTestId("custom-study-card-state").selectOption("all");
+    await csDialog.getByTestId("custom-study-fd-name").fill("Stale Custom FD");
+
+    await harness.addNoteInSecondTab("Added before CS create FD", "Back");
+    await csDialog.getByTestId("custom-study-submit").click();
+    await expect(csAlert).toBeVisible();
+    await expect(csAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(csAlert).not.toContainText(/revision|\d/i);
+    await expect(csDialog.getByTestId("custom-study-fd-name")).toHaveValue("Stale Custom FD");
+
+    await csDialog.getByTestId("custom-study-submit").click();
+    await expect(csDialog).toHaveCount(0);
+    await expect(harness.page).toHaveURL(/\/app\/study\?filteredDeckId=/);
+
+    // 3. Rebuild existing Filtered Deck from caught-up /app/study hits 409, refreshes, then retries cleanly.
+    await gotoCaughtUpStudy(
+      harness.page,
+      `${harness.server.origin}/app/study?deckId=${harness.defaultDeckId}`,
+    );
+    await harness.page.getByTestId("open-custom-study-button").click();
+    await expect(csDialog).toBeVisible();
+    await csDialog.getByTestId("custom-study-preset-study_by_state_or_tag").click();
+    await csDialog.getByTestId("custom-study-card-state").selectOption("all");
+    const targetSelect = csDialog.getByTestId("custom-study-target-filtered-deck");
+    await expect(targetSelect).toBeVisible();
+    const existingFdOption = await targetSelect
+      .locator("option", { hasText: "Rebuild existing: Stale Custom FD" })
+      .getAttribute("value");
+    expect(existingFdOption).toBeTruthy();
+    await targetSelect.selectOption(existingFdOption ?? "");
+
+    await harness.addNoteInSecondTab("Added before CS rebuild FD", "Back");
+    await csDialog.getByTestId("custom-study-submit").click();
+    await expect(csAlert).toBeVisible();
+    await expect(csAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(csAlert).not.toContainText(/revision|\d/i);
+
+    await csDialog.getByTestId("custom-study-submit").click();
+    await expect(csDialog).toHaveCount(0);
+    await expect(harness.page).toHaveURL(/\/app\/study\?filteredDeckId=/);
+
+    expect(deckPatchStatuses).toEqual([409, 200]);
+    expect(fdCreateStatuses).toEqual([409, 201]);
+    expect(fdPatchStatuses).toEqual([409, 200]);
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("Deck Overview route (/app/decks/$deckId) recovers from stale revisions without reloading (#311)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    await harness.createNote("deck-overview-note", "Deck overview buried Q", "Answer");
+    const cardId = await harness.getActiveCardId();
+    const buried = await harness.context.request.post(`${harness.server.origin}/api/study/action`, {
+      headers: harness.headers,
+      data: {
+        deckId: harness.defaultDeckId,
+        cardId,
+        action: "bury_card",
+        operationId: "bury-for-deck-overview-route",
+      },
+    });
+    expect(buried.status()).toBe(200);
+
+    const deckPatchStatuses: number[] = [];
+    const unburyStatuses: number[] = [];
+    harness.page.on("response", (response) => {
+      const pathname = new URL(response.url()).pathname;
+      const method = response.request().method();
+      if (method === "PATCH" && pathname === `/api/collection/decks/${harness.defaultDeckId}`) {
+        deckPatchStatuses.push(response.status());
+      }
+      if (
+        method === "POST" &&
+        pathname === `/api/collection/decks/${harness.defaultDeckId}/unbury`
+      ) {
+        unburyStatuses.push(response.status());
+      }
+    });
+
+    await harness.page.goto(`${harness.server.origin}/app/decks/${harness.defaultDeckId}`);
+    await expect(harness.page.getByTestId("deck-overview-screen")).toBeVisible();
+    await expect(harness.page.getByTestId("deck-overview-buried-count")).toHaveText("1");
+
+    const statusBanner = harness.page.getByTestId("deck-overview-status");
+    const limitsForm = harness.page.getByTestId("deck-overview-today-limits");
+    const targetDate = addStudyDays(harness.studyDay, 30);
+
+    // 1. Save today's limits
+    await limitsForm.getByLabel("New cards today").fill("25");
+    await harness.addNoteInSecondTab("Deck route before save limits", "Back");
+    await limitsForm.getByRole("button", { name: "Save today's limits" }).click();
+    const limitsAlert = limitsForm.getByRole("alert");
+    await expect(limitsAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(limitsAlert).not.toContainText(/revision|\d/i);
+    await expect(limitsForm.getByLabel("New cards today")).toHaveValue("25");
+
+    await limitsForm.getByRole("button", { name: "Save today's limits" }).click();
+    await expect(statusBanner).toContainText("Updated today-only limits");
+
+    // 2. Reset today's limits
+    await harness.addNoteInSecondTab("Deck route before reset limits", "Back");
+    await limitsForm.getByRole("button", { name: "Reset today's limits" }).click();
+    await expect(limitsAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(limitsAlert).not.toContainText(/revision|\d/i);
+
+    await limitsForm.getByRole("button", { name: "Reset today's limits" }).click();
+    await expect(statusBanner).toContainText("Reset today-only daily limits.");
+
+    // 3. Save Exam Deadline
+    await harness.page.getByTestId("deck-overview-manage-exam-deadline").click();
+    const examDialog = harness.page.getByRole("dialog", { name: "Exam Deadline" });
+    await examDialog.getByLabel("Target date").fill(targetDate);
+    await examDialog.getByLabel("Lead-time margin (days)").fill("3");
+    await harness.addNoteInSecondTab("Deck route before exam deadline", "Back");
+    await examDialog.getByRole("button", { name: "Set Exam Deadline" }).click();
+    const examError = examDialog.getByTestId("exam-deadline-dialog-error");
+    await expect(examError).toContainText("Your Collection changed elsewhere.");
+    await expect(examError).not.toContainText(/revision|\d/i);
+    await expect(examDialog.getByLabel("Target date")).toHaveValue(targetDate);
+
+    await examDialog.getByRole("button", { name: "Set Exam Deadline" }).click();
+    await expect(examDialog).toHaveCount(0);
+    await expect(statusBanner).toContainText(`Saved Exam Deadline (${targetDate}).`);
+
+    // 4. Unbury
+    await harness.addNoteInSecondTab("Deck route before unbury", "Back");
+    const unburyButton = harness.page.getByTestId("deck-overview-unbury-button");
+    await unburyButton.click();
+    await expect(statusBanner).toContainText("Your Collection changed elsewhere.");
+    await expect(statusBanner).not.toContainText(/revision|\d/i);
+    await expect(harness.page.getByTestId("deck-overview-error")).toHaveCount(0);
+    await expect(unburyButton).toBeVisible();
+
+    await unburyButton.click();
+    await expect(statusBanner).toContainText("Unburied 1 Card.");
+    await expect(harness.page.getByTestId("deck-overview-buried-count")).toHaveText("0");
+
+    expect(deckPatchStatuses).toEqual([409, 200, 409, 200, 409, 200]);
+    expect(unburyStatuses).toEqual([409, 200]);
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("Decks index route (/app) Deck and Filtered Deck mutations recover from stale revisions (#311)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    // Create a subdeck under Default so "Apply preset to subdecks" is available.
+    const subdeckRes = await harness.context.request.post(
+      `${harness.server.origin}/api/collection/decks`,
+      {
+        headers: harness.headers,
+        data: {
+          name: "Subdeck",
+          parentDeckId: harness.defaultDeckId,
+          operationId: "create-index-subdeck",
+        },
+      },
+    );
+    expect(subdeckRes.status()).toBe(201);
+
+    await harness.createNote("idx-buried-note", "Buried index Q", "Answer", ["idx-fd"]);
+    const buriedCardId = await harness.getActiveCardId();
+    const buried = await harness.context.request.post(`${harness.server.origin}/api/study/action`, {
+      headers: harness.headers,
+      data: {
+        deckId: harness.defaultDeckId,
+        cardId: buriedCardId,
+        action: "bury_card",
+        operationId: "bury-index-card",
+      },
+    });
+    expect(buried.status()).toBe(200);
+    await harness.createNote("idx-active-note", "Active index Q", "Answer", ["idx-fd"]);
+
+    const deckPatchStatuses: number[] = [];
+    const applyPresetStatuses: number[] = [];
+    const unburyStatuses: number[] = [];
+    const fdCreateStatuses: number[] = [];
+    const fdPatchStatuses: number[] = [];
+    const fdRebuildStatuses: number[] = [];
+    const fdEmptyStatuses: number[] = [];
+    const fdDeleteStatuses: number[] = [];
+
+    harness.page.on("response", (response) => {
+      const pathname = new URL(response.url()).pathname;
+      const method = response.request().method();
+      if (method === "PATCH" && pathname === `/api/collection/decks/${harness.defaultDeckId}`) {
+        deckPatchStatuses.push(response.status());
+      } else if (
+        method === "POST" &&
+        pathname === `/api/collection/decks/${harness.defaultDeckId}/apply-preset`
+      ) {
+        applyPresetStatuses.push(response.status());
+      } else if (
+        method === "POST" &&
+        pathname === `/api/collection/decks/${harness.defaultDeckId}/unbury`
+      ) {
+        unburyStatuses.push(response.status());
+      } else if (method === "POST" && pathname === "/api/collection/filtered-decks") {
+        fdCreateStatuses.push(response.status());
+      } else if (method === "PATCH" && pathname.startsWith("/api/collection/filtered-decks/")) {
+        fdPatchStatuses.push(response.status());
+      } else if (
+        method === "POST" &&
+        pathname.startsWith("/api/collection/filtered-decks/") &&
+        pathname.endsWith("/rebuild")
+      ) {
+        fdRebuildStatuses.push(response.status());
+      } else if (
+        method === "POST" &&
+        pathname.startsWith("/api/collection/filtered-decks/") &&
+        pathname.endsWith("/empty")
+      ) {
+        fdEmptyStatuses.push(response.status());
+      } else if (method === "DELETE" && pathname.startsWith("/api/collection/filtered-decks/")) {
+        fdDeleteStatuses.push(response.status());
+      }
+    });
+
+    await harness.page.goto(`${harness.server.origin}/app`);
+    const defaultRow = harness.page.getByTestId(`deck-row-${harness.defaultDeckId}`);
+    await expect(defaultRow).toBeVisible();
+    const statusBanner = harness.page.getByRole("status").first();
+
+    const openDefaultMenu = async () => {
+      await defaultRow.getByRole("button", { name: "Actions for Default" }).click();
+    };
+
+    // 1. Apply preset to subdecks & Save Deck Preset overrides
+    await openDefaultMenu();
+    await harness.page.getByRole("menuitem", { name: "Preset & overrides" }).click();
+    const overridesDialog = harness.page.getByRole("dialog", { name: "Deck Preset & Overrides" });
+    await expect(overridesDialog).toBeVisible();
+
+    await harness.addNoteInSecondTab("Index before apply preset", "Back");
+    await overridesDialog.getByRole("button", { name: "Apply preset to subdecks" }).click();
+    const overridesError = overridesDialog.getByTestId("deck-overrides-error");
+    await expect(overridesError).toContainText("Your Collection changed elsewhere.");
+    await expect(overridesError).not.toContainText(/revision|\d/i);
+
+    await overridesDialog.getByRole("button", { name: "Apply preset to subdecks" }).click();
+    await expect(overridesDialog.getByTestId("deck-overrides-status")).toContainText("Applied");
+
+    await overridesDialog.getByLabel("Override duration").selectOption("permanent");
+    await overridesDialog.getByLabel("New cards / day override").fill("15");
+    await harness.addNoteInSecondTab("Index before save overrides", "Back");
+    await overridesDialog.getByRole("button", { name: "Save Deck settings" }).click();
+    await expect(overridesError).toContainText("Your Collection changed elsewhere.");
+    await expect(overridesError).not.toContainText(/revision|\d/i);
+    await expect(overridesDialog.getByLabel("New cards / day override")).toHaveValue("15");
+
+    await overridesDialog.getByRole("button", { name: "Save Deck settings" }).click();
+    await expect(overridesDialog).toHaveCount(0);
+    await expect(statusBanner).toContainText("Updated Deck Preset & overrides.");
+
+    // 2. Exam Deadline from /app
+    const targetDate = addStudyDays(harness.studyDay, 21);
+    await openDefaultMenu();
+    await harness.page.getByRole("menuitem", { name: "Exam Deadline" }).click();
+    const examDialog = harness.page.getByRole("dialog", { name: "Exam Deadline" });
+    await examDialog.getByLabel("Target date").fill(targetDate);
+    await harness.addNoteInSecondTab("Index before exam deadline", "Back");
+    await examDialog.getByRole("button", { name: "Set Exam Deadline" }).click();
+    const examError = examDialog.getByTestId("exam-deadline-dialog-error");
+    await expect(examError).toContainText("Your Collection changed elsewhere.");
+    await expect(examError).not.toContainText(/revision|\d/i);
+
+    await examDialog.getByRole("button", { name: "Set Exam Deadline" }).click();
+    await expect(examDialog).toHaveCount(0);
+    await expect(statusBanner).toContainText(`Saved Exam Deadline (${targetDate}).`);
+
+    // 3. Unbury Deck from /app
+    await harness.addNoteInSecondTab("Index before unbury", "Back");
+    await openDefaultMenu();
+    await harness.page.getByRole("menuitem", { name: /Unbury/ }).click();
+    await expect(statusBanner).toContainText("Your Collection changed elsewhere.");
+    await expect(statusBanner).not.toContainText(/revision|\d/i);
+
+    await openDefaultMenu();
+    await harness.page.getByRole("menuitem", { name: /Unbury/ }).click();
+    await expect(statusBanner).toContainText("Unburied 1 Card.");
+
+    // 4. Create, Edit, Rebuild, Empty, and Delete Filtered Deck on /app
+    await harness.page.getByTestId("new-filtered-deck-button").click();
+    const fdDialog = harness.page.getByTestId("filtered-deck-builder-dialog");
+    await fdDialog.getByTestId("filtered-deck-name-input").fill("Index Stale FD");
+    await fdDialog.getByTestId("filtered-deck-filter-0-search").fill("tag:idx-fd");
+    await harness.addNoteInSecondTab("Index before create FD", "Back");
+    await fdDialog.getByTestId("filtered-deck-submit").click();
+    const fdDialogAlert = fdDialog.getByRole("alert");
+    await expect(fdDialogAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(fdDialogAlert).not.toContainText(/revision|\d/i);
+    await expect(fdDialog.getByTestId("filtered-deck-name-input")).toHaveValue("Index Stale FD");
+
+    await fdDialog.getByTestId("filtered-deck-submit").click();
+    await expect(fdDialog).toHaveCount(0);
+    const fdRow = harness.page.locator('[data-testid^="filtered-deck-row-"]').first();
+    await expect(fdRow).toContainText("Index Stale FD");
+
+    // Edit Filtered Deck
+    await fdRow.locator('[data-testid^="filtered-deck-edit-"]').click();
+    await expect(fdDialog).toBeVisible();
+    await fdDialog.getByTestId("filtered-deck-name-input").fill("Index Stale FD Edited");
+    await harness.addNoteInSecondTab("Index before edit FD", "Back");
+    await fdDialog.getByTestId("filtered-deck-submit").click();
+    await expect(fdDialogAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(fdDialogAlert).not.toContainText(/revision|\d/i);
+    await expect(fdDialog.getByTestId("filtered-deck-name-input")).toHaveValue(
+      "Index Stale FD Edited",
+    );
+
+    await fdDialog.getByTestId("filtered-deck-submit").click();
+    await expect(fdDialog).toHaveCount(0);
+    await expect(fdRow).toContainText("Index Stale FD Edited");
+
+    // Rebuild Filtered Deck
+    await harness.addNoteInSecondTab("Index before rebuild FD", "Back");
+    await fdRow.locator('[data-testid^="filtered-deck-rebuild-"]').click();
+    await expect(statusBanner).toContainText("Your Collection changed elsewhere.");
+    await expect(statusBanner).not.toContainText(/revision|\d/i);
+
+    await fdRow.locator('[data-testid^="filtered-deck-rebuild-"]').click();
+    await expect(statusBanner).toContainText("Rebuilt Filtered Deck");
+
+    // Empty Filtered Deck
+    await harness.addNoteInSecondTab("Index before empty FD", "Back");
+    await fdRow.locator('[data-testid^="filtered-deck-empty-"]').click();
+    await expect(statusBanner).toContainText("Your Collection changed elsewhere.");
+    await expect(statusBanner).not.toContainText(/revision|\d/i);
+
+    await fdRow.locator('[data-testid^="filtered-deck-empty-"]').click();
+    await expect(statusBanner).toContainText("Emptied Filtered Deck");
+
+    // Delete Filtered Deck
+    await fdRow.locator('[data-testid^="filtered-deck-delete-"]').click();
+    await harness.addNoteInSecondTab("Index before delete FD", "Back");
+    await harness.page.getByTestId("confirm-delete-filtered-deck-button").click();
+    await expect(statusBanner).toContainText("Your Collection changed elsewhere.");
+    await expect(statusBanner).not.toContainText(/revision|\d/i);
+    await expect(fdRow).toBeVisible();
+
+    await fdRow.locator('[data-testid^="filtered-deck-delete-"]').click();
+    await harness.page.getByTestId("confirm-delete-filtered-deck-button").click();
+    await expect(statusBanner).toContainText("Deleted Filtered Deck");
+    await expect(harness.page.getByTestId("filtered-decks-empty")).toBeVisible();
+
+    expect(applyPresetStatuses).toEqual([409, 200]);
+    expect(deckPatchStatuses).toEqual([409, 200, 409, 200]);
+    expect(unburyStatuses).toEqual([409, 200]);
+    expect(fdCreateStatuses).toEqual([409, 201]);
+    expect(fdPatchStatuses).toEqual([409, 200]);
+    expect(fdRebuildStatuses).toEqual([409, 200]);
+    expect(fdEmptyStatuses).toEqual([409, 200]);
+    expect(fdDeleteStatuses).toEqual([409, 200]);
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("Browser route (/app/browser) Note edit, bulk actions, and Save as Filtered Deck recover from stale revisions (#311)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    await harness.createNote("browser-note", "Browser original", "Browser answer", ["b-tag"]);
+    await harness.createNote("browser-bulk-note", "Bulk target", "Bulk answer", ["b-tag"]);
+    await harness.createReversedNote("browser-convert-note", "Convert front", "Convert back");
+
+    const browserRes = (await (
+      await harness.context.request.get(
+        `${harness.server.origin}/api/collection/browser?mode=cards`,
+      )
+    ).json()) as {
+      browser: { cards: readonly { cardId: string; noteId: string }[] };
+    };
+    const editCardId = browserRes.browser.cards.find((c) => c.noteId === "browser-note")?.cardId;
+    const bulkCardId = browserRes.browser.cards.find(
+      (c) => c.noteId === "browser-bulk-note",
+    )?.cardId;
+    expect(editCardId).toBeTruthy();
+    expect(bulkCardId).toBeTruthy();
+
+    const notePatchStatuses: number[] = [];
+    const bulkStatuses: number[] = [];
+    const fdCreateStatuses: number[] = [];
+    harness.page.on("response", (response) => {
+      const pathname = new URL(response.url()).pathname;
+      const method = response.request().method();
+      if (method === "PATCH" && pathname === "/api/collection/notes/browser-note") {
+        notePatchStatuses.push(response.status());
+      } else if (method === "POST" && pathname === "/api/collection/browser/bulk") {
+        bulkStatuses.push(response.status());
+      } else if (method === "POST" && pathname === "/api/collection/filtered-decks") {
+        fdCreateStatuses.push(response.status());
+      }
+    });
+
+    await harness.page.goto(`${harness.server.origin}/app/browser`);
+    const editRow = harness.page.getByTestId(`browser-card-row-${editCardId}`);
+    await expect(editRow).toBeVisible();
+    await editRow.click();
+
+    const notePanel = harness.page.getByTestId("browser-inspector-note-panel");
+    const frontInput = notePanel.getByRole("textbox", { name: "Front", exact: true });
+    await expect(frontInput).toBeVisible();
+
+    // 1. Unrelated Collection change: keeps NoteEditor mounted with draft intact and retries cleanly.
+    await frontInput.fill("Browser local draft");
+    await harness.addNoteInSecondTab("Browser unrelated note", "Back");
+    await notePanel.getByRole("button", { name: "Save Note" }).click();
+
+    const noteAlert = notePanel.getByRole("alert");
+    await expect(noteAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(noteAlert).not.toContainText(/revision|\d/i);
+    await expect(frontInput).toContainText("Browser local draft");
+
+    await notePanel.getByRole("button", { name: "Save Note" }).click();
+    await expect(harness.page.getByTestId("browser-inspector-save-status")).toHaveText(
+      "Saved Note changes.",
+    );
+
+    // 2. Concurrent edit to the same Note: refuses silent overwrite, preserves draft, and reopen reloads latest.
+    await frontInput.fill("Conflicting browser draft");
+    const externalEdit = await harness.context.request.patch(
+      `${harness.server.origin}/api/collection/notes/browser-note`,
+      {
+        headers: harness.headers,
+        data: {
+          fields: { Front: "Other tab browser edit", Back: "Browser answer" },
+          tags: ["b-tag"],
+          confirmOrphanCards: false,
+          operationId: "other-tab-browser-edit",
+        },
+      },
+    );
+    expect(externalEdit.status()).toBe(200);
+
+    await notePanel.getByRole("button", { name: "Save Note" }).click();
+    await expect(noteAlert).toContainText("This Note changed elsewhere.");
+    await expect(noteAlert).not.toContainText(/revision|\d/i);
+    await expect(frontInput).toContainText("Conflicting browser draft");
+
+    // Retrying still refuses to overwrite the other tab's edit.
+    await notePanel.getByRole("button", { name: "Save Note" }).click();
+    await expect(noteAlert).toContainText("This Note changed elsewhere.");
+    const serverDetail = (await (
+      await harness.context.request.get(
+        `${harness.server.origin}/api/collection/notes/browser-note`,
+      )
+    ).json()) as { noteDetail: { note: { fields: { Front: string } } } };
+    expect(serverDetail.noteDetail.note.fields.Front).toBe("Other tab browser edit");
+
+    // Hiding and reopening via the desktop layout toggle also reloads the latest version.
+    await harness.page.getByTestId("browser-inspector-layout-hide").click();
+    await harness.page.getByTestId("browser-inspector-layout-right").click();
+    await expect(frontInput).toContainText("Other tab browser edit");
+
+    // 3. Same Note moved to Trash elsewhere: refuses save and preserves draft.
+    await frontInput.fill("Draft before browser trash");
+    const trashed = await harness.context.request.delete(
+      `${harness.server.origin}/api/collection/notes/browser-note`,
+      {
+        headers: harness.headers,
+        data: { operationId: "other-tab-browser-trash" },
+      },
+    );
+    expect(trashed.status()).toBe(200);
+
+    await notePanel.getByRole("button", { name: "Save Note" }).click();
+    await expect(noteAlert).toContainText("moved to Trash or removed elsewhere");
+    await expect(noteAlert).not.toContainText(/revision|\d/i);
+    await expect(frontInput).toContainText("Draft before browser trash");
+
+    // 4. Bulk action recovers from stale revision and succeeds on retry.
+    await harness.page.getByTestId(`browser-select-row-${bulkCardId}`).check();
+    await harness.addNoteInSecondTab("Browser before bulk", "Back");
+    await harness.page.getByTestId("bulk-desktop-suspend").click();
+    const browserToast = harness.page.getByTestId("browser-toast");
+    await expect(browserToast).toContainText("Your Collection changed elsewhere.");
+    await expect(browserToast).not.toContainText(/revision|\d/i);
+
+    await harness.page.getByTestId("bulk-desktop-suspend").click();
+    await expect(browserToast).toContainText(/Suspended|Updated/i);
+
+    // 4b. Change Note Type bulk dialog preserves non-default target, custom mapping, and orphan confirmation across 409 refresh.
+    await harness.page.getByTestId("browser-mode-notes").click();
+    await harness.page.getByTestId("browser-select-row-browser-convert-note").check();
+    await harness.page.getByTestId("bulk-desktop-change-note-type").click();
+    const changeNtDialog = harness.page.getByTestId("change-note-type-dialog");
+    await expect(changeNtDialog).toBeVisible();
+    const targetSelect = changeNtDialog.getByTestId("change-note-type-target-select");
+    const nonDefaultTarget = await targetSelect
+      .locator("option", { hasText: "Basic (type in the answer)" })
+      .getAttribute("value");
+    expect(nonDefaultTarget).toBeTruthy();
+    await targetSelect.selectOption(nonDefaultTarget ?? "");
+    const firstFieldMap = changeNtDialog
+      .locator('[data-testid^="change-note-type-field-map-"]')
+      .first();
+    await firstFieldMap.selectOption("Back");
+    const confirmOrphans = changeNtDialog.getByTestId("change-note-type-confirm-orphans");
+    await expect(confirmOrphans).toBeVisible();
+    await confirmOrphans.check();
+    const submitChangeNt = changeNtDialog.getByTestId("change-note-type-submit");
+    await expect(submitChangeNt).toBeEnabled();
+
+    await harness.addNoteInSecondTab("Browser before change note type", "Back");
+    await submitChangeNt.click();
+    const changeNtAlert = changeNtDialog.getByRole("alert").last();
+    await expect(changeNtAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(changeNtAlert).not.toContainText(/revision|\d/i);
+    await expect(targetSelect).toHaveValue(nonDefaultTarget ?? "");
+    await expect(firstFieldMap).toHaveValue("Back");
+    await expect(confirmOrphans).toBeChecked();
+    await expect(submitChangeNt).toBeEnabled();
+
+    await submitChangeNt.click();
+    await expect(changeNtDialog).toHaveCount(0);
+    await expect(browserToast).toContainText(/Changed Note Type/i);
+
+    // 5. Save as Filtered Deck recovers from stale revision, preserves dialog name, and succeeds on retry.
+    await harness.page.getByTestId("browser-save-filtered-deck").click();
+    const fdDialog = harness.page.getByTestId("filtered-deck-builder-dialog");
+    await fdDialog.getByTestId("filtered-deck-name-input").fill("Browser Stale FD");
+    await harness.addNoteInSecondTab("Browser before save FD", "Back");
+    await fdDialog.getByTestId("filtered-deck-submit").click();
+    const fdAlert = fdDialog.getByRole("alert");
+    await expect(fdAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(fdAlert).not.toContainText(/revision|\d/i);
+    await expect(fdDialog.getByTestId("filtered-deck-name-input")).toHaveValue("Browser Stale FD");
+
+    await fdDialog.getByTestId("filtered-deck-submit").click();
+    await expect(fdDialog).toHaveCount(0);
+    await expect(harness.page.getByTestId("browser-saved-filtered-deck-banner")).toContainText(
+      "Browser Stale FD",
+    );
+
+    expect(notePatchStatuses).toEqual([409, 200, 409, 409, 409]);
+    expect(bulkStatuses).toEqual([409, 200, 409, 200]);
+    expect(fdCreateStatuses).toEqual([409, 201]);
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("Trash route (/app/trash) Restore, Purge, and Edit Orphaned Note recover from stale revisions (#311)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    await harness.createNote("trash-restore-note", "Restore me", "Answer");
+    await harness.createNote("trash-purge-note", "Purge me", "Answer");
+    await harness.createClozeNote("trash-orphan-note", "{{c1::Alpha}} and {{c2::Beta}}");
+    await harness.createClozeNote("trash-orphan-conflict", "{{c1::Gamma}} and {{c2::Delta}}");
+
+    const trashNote = async (id: string) => {
+      const res = await harness.context.request.delete(
+        `${harness.server.origin}/api/collection/notes/${id}`,
+        { headers: harness.headers, data: { operationId: `trash-${id}` } },
+      );
+      expect(res.status()).toBe(200);
+    };
+    await trashNote("trash-restore-note");
+    await trashNote("trash-purge-note");
+
+    const orphanCloze1 = async (id: string, text: string) => {
+      const res = await harness.context.request.patch(
+        `${harness.server.origin}/api/collection/notes/${id}`,
+        {
+          headers: harness.headers,
+          data: {
+            fields: { Text: text, "Back Extra": "" },
+            tags: [],
+            confirmOrphanCards: true,
+            operationId: `orphan-${id}`,
+          },
+        },
+      );
+      expect(res.status()).toBe(200);
+    };
+    await orphanCloze1("trash-orphan-note", "Alpha and {{c2::Beta}}");
+    await orphanCloze1("trash-orphan-conflict", "Gamma and {{c2::Delta}}");
+
+    const restoreStatuses: number[] = [];
+    const purgeStatuses: number[] = [];
+    const orphanPatchStatuses: number[] = [];
+    const conflictPatchStatuses: number[] = [];
+    harness.page.on("response", (response) => {
+      const pathname = new URL(response.url()).pathname;
+      const method = response.request().method();
+      if (method === "POST" && pathname === "/api/collection/trash/restore") {
+        restoreStatuses.push(response.status());
+      } else if (method === "POST" && pathname === "/api/collection/trash/purge") {
+        purgeStatuses.push(response.status());
+      } else if (method === "PATCH" && pathname === "/api/collection/notes/trash-orphan-note") {
+        orphanPatchStatuses.push(response.status());
+      } else if (method === "PATCH" && pathname === "/api/collection/notes/trash-orphan-conflict") {
+        conflictPatchStatuses.push(response.status());
+      }
+    });
+
+    await harness.page.goto(`${harness.server.origin}/app/trash`);
+    const trashStatus = harness.page.getByTestId("trash-status");
+
+    // 1. Direct Restore hits 409, refreshes Trash without unhandled rejection, then succeeds on retry.
+    const restoreRow = harness.page.getByTestId("trash-item-note-trash-restore-note");
+    await expect(restoreRow).toBeVisible();
+    await harness.addNoteInSecondTab("Trash before restore", "Back");
+    await restoreRow.getByRole("button", { name: "Restore" }).click();
+    await expect(trashStatus).toContainText("Your Collection changed elsewhere.");
+    await expect(trashStatus).not.toContainText(/revision|\d/i);
+    await expect(harness.page.getByTestId("trash-error")).toHaveCount(0);
+    await expect(restoreRow).toBeVisible();
+
+    await restoreRow.getByRole("button", { name: "Restore" }).click();
+    await expect(trashStatus).toContainText("Restored 1 item from Trash.");
+    await expect(restoreRow).toHaveCount(0);
+
+    // 2. Permanent Purge dialog hits 409, keeps confirmation modal open with plain-language alert, then succeeds.
+    const purgeRow = harness.page.getByTestId("trash-item-note-trash-purge-note");
+    await expect(purgeRow).toBeVisible();
+    await purgeRow.getByRole("button", { name: "Delete permanently" }).click();
+    const purgeDialog = harness.page.getByRole("dialog", { name: "Delete Permanently" });
+    await expect(purgeDialog).toBeVisible();
+
+    await harness.addNoteInSecondTab("Trash before purge", "Back");
+    await purgeDialog.getByRole("button", { name: "Delete permanently" }).click();
+    const purgeAlert = purgeDialog.getByRole("alert");
+    await expect(purgeAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(purgeAlert).not.toContainText(/revision|\d/i);
+
+    await purgeDialog.getByRole("button", { name: "Delete permanently" }).click();
+    await expect(purgeDialog).toHaveCount(0);
+    await expect(purgeRow).toHaveCount(0);
+
+    // 3. Edit Orphaned Note (unrelated change): refreshes revision, keeps draft, then succeeds on retry.
+    await harness.page.getByTestId("trash-tab-orphaned_cards").click();
+    const orphanRow = harness.page
+      .locator('[data-testid^="trash-item-orphaned_card-"]', { hasText: "Alpha" })
+      .first();
+    await expect(orphanRow).toBeVisible();
+    await orphanRow.getByRole("button", { name: "Edit Note to restore" }).click();
+
+    const editDialog = harness.page.getByRole("dialog", {
+      name: "Edit Note to Restore Orphaned Card",
+    });
+    const textInput = editDialog.getByRole("textbox", { name: "Text", exact: true });
+    await expect(textInput).toBeVisible();
+    await textInput.fill("{{c1::Alpha}} and {{c2::Beta}}");
+
+    await harness.addNoteInSecondTab("Trash before orphan save", "Back");
+    await editDialog.getByRole("button", { name: "Save Note" }).click();
+    const editAlert = editDialog.getByRole("alert");
+    await expect(editAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(editAlert).not.toContainText(/revision|\d/i);
+    await expect(textInput).toContainText("{{c1::Alpha}} and {{c2::Beta}}");
+
+    await editDialog.getByRole("button", { name: "Save Note" }).click();
+    await expect(editDialog).toHaveCount(0);
+    await expect(trashStatus).toContainText("Updated Note.");
+    await expect(orphanRow).toHaveCount(0);
+
+    // 4. Edit Orphaned Note (concurrent edit to same Note): refuses silent overwrite and keeps draft.
+    const conflictRow = harness.page
+      .locator('[data-testid^="trash-item-orphaned_card-"]', { hasText: "Gamma" })
+      .first();
+    await expect(conflictRow).toBeVisible();
+    await conflictRow.getByRole("button", { name: "Edit Note to restore" }).click();
+    await expect(editDialog).toBeVisible();
+    await textInput.fill("{{c1::Local Gamma}} and {{c2::Delta}}");
+
+    const externalOrphanEdit = await harness.context.request.patch(
+      `${harness.server.origin}/api/collection/notes/trash-orphan-conflict`,
+      {
+        headers: harness.headers,
+        data: {
+          fields: { Text: "Other tab Gamma and {{c2::Delta}}", "Back Extra": "" },
+          tags: [],
+          confirmOrphanCards: false,
+          operationId: "other-tab-orphan-edit",
+        },
+      },
+    );
+    expect(externalOrphanEdit.status()).toBe(200);
+
+    await editDialog.getByRole("button", { name: "Save Note" }).click();
+    await expect(editAlert).toContainText("This Note changed elsewhere.");
+    await expect(editAlert).not.toContainText(/revision|\d/i);
+    await expect(textInput).toContainText("{{c1::Local Gamma}}");
+
+    await editDialog.getByRole("button", { name: "Save Note" }).click();
+    await expect(editAlert).toContainText("This Note changed elsewhere.");
+
+    expect(restoreStatuses).toEqual([409, 200]);
+    expect(purgeStatuses).toEqual([409, 200]);
+    expect(orphanPatchStatuses).toEqual([409, 200]);
+    expect(conflictPatchStatuses).toEqual([409, 409]);
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("Browser bulk dialogs clear orphan confirmation on preview failure, close when 409 prunes selection, and preserve Tags popover draft (#311)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    await harness.createReversedNote("orphan-err-note", "Rev Front", "Rev Back");
+    await harness.createClozeNote("fr-orphan-err-note", "{{c1::Alpha}} and {{c2::Beta}}");
+    await harness.createNote("pruned-sel-note", "Pruned question", "Pruned answer");
+    await harness.createNote("tags-draft-note", "Tags question", "Tags answer");
+
+    const browserRes = (await (
+      await harness.context.request.get(
+        `${harness.server.origin}/api/collection/browser?mode=cards`,
+      )
+    ).json()) as {
+      browser: { cards: readonly { cardId: string; noteId: string }[] };
+    };
+    const prunedCardId = browserRes.browser.cards.find(
+      (c) => c.noteId === "pruned-sel-note",
+    )?.cardId;
+    const tagsCardId = browserRes.browser.cards.find((c) => c.noteId === "tags-draft-note")?.cardId;
+    expect(prunedCardId).toBeTruthy();
+    expect(tagsCardId).toBeTruthy();
+
+    const bulkStatuses: number[] = [];
+    harness.page.on("response", (response) => {
+      if (
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/api/collection/browser/bulk"
+      ) {
+        bulkStatuses.push(response.status());
+      }
+    });
+
+    await harness.page.goto(`${harness.server.origin}/app/browser`);
+
+    // 1. Change Note Type: preview refresh failure after 409 clears orphan confirmation and disables Submit.
+    await harness.page.getByTestId("browser-mode-notes").click();
+    await harness.page.getByTestId("browser-select-row-orphan-err-note").check();
+    await harness.page.getByTestId("bulk-desktop-change-note-type").click();
+    const changeNtDialog = harness.page.getByTestId("change-note-type-dialog");
+    await expect(changeNtDialog).toBeVisible();
+    const confirmNtOrphans = changeNtDialog.getByTestId("change-note-type-confirm-orphans");
+    await expect(confirmNtOrphans).toBeVisible();
+    await confirmNtOrphans.check();
+    const submitNt = changeNtDialog.getByTestId("change-note-type-submit");
+    await expect(submitNt).toBeEnabled();
+
+    const failChangeNtPreviewRoute = async (route: Parameters<Parameters<Page["route"]>[1]>[0]) => {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Transient preview error." }),
+      });
+    };
+    await harness.page.route(
+      "**/api/collection/browser/change-note-type-preview",
+      failChangeNtPreviewRoute,
+    );
+
+    await harness.addNoteInSecondTab("Unrelated before NT preview fail", "Back");
+    await submitNt.click();
+    await expect(changeNtDialog).toContainText("Transient preview error.");
+    await expect(confirmNtOrphans).toHaveCount(0);
+    await expect(submitNt).toBeDisabled();
+    await harness.page.unroute(
+      "**/api/collection/browser/change-note-type-preview",
+      failChangeNtPreviewRoute,
+    );
+    await changeNtDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(changeNtDialog).toHaveCount(0);
+
+    // 2. Find & Replace: preview refresh failure after 409 clears orphan confirmation and disables Submit.
+    await harness.page.getByTestId("bulk-clear-selection").click();
+    await harness.page.getByTestId("browser-select-row-fr-orphan-err-note").check();
+    await harness.page.getByTestId("bulk-desktop-find-replace").click();
+    const frDialog = harness.page.getByTestId("find-replace-dialog");
+    await expect(frDialog).toBeVisible();
+    await frDialog.getByTestId("find-replace-find-input").fill("{{c1::Alpha}}");
+    await frDialog.getByTestId("find-replace-replace-input").fill("Alpha");
+    const confirmFrOrphans = frDialog.getByTestId("find-replace-confirm-orphans");
+    await expect(confirmFrOrphans).toBeVisible();
+    await confirmFrOrphans.check();
+    const submitFr = frDialog.getByTestId("find-replace-submit");
+    await expect(submitFr).toBeEnabled();
+
+    const failFrPreviewRoute = async (route: Parameters<Parameters<Page["route"]>[1]>[0]) => {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Transient find-replace preview error." }),
+      });
+    };
+    await harness.page.route("**/api/collection/browser/find-replace-preview", failFrPreviewRoute);
+
+    await harness.addNoteInSecondTab("Unrelated before FR preview fail", "Back");
+    await submitFr.click();
+    await expect(frDialog).toContainText("Transient find-replace preview error.");
+    await expect(confirmFrOrphans).toHaveCount(0);
+    await expect(submitFr).toBeDisabled();
+    await harness.page.unroute(
+      "**/api/collection/browser/find-replace-preview",
+      failFrPreviewRoute,
+    );
+    await frDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(frDialog).toHaveCount(0);
+
+    // 3. Bulk dialog closes cleanly when a 409 refresh prunes all selected rows (no 400 retry possible).
+    await harness.page.getByTestId("browser-mode-cards").click();
+    await harness.page.getByTestId(`browser-select-row-${prunedCardId}`).check();
+    await harness.page.getByTestId("bulk-desktop-set-due-date").click();
+    const dueDialog = harness.page.getByTestId("set-due-date-dialog");
+    await expect(dueDialog).toBeVisible();
+
+    const trashed = await harness.context.request.delete(
+      `${harness.server.origin}/api/collection/notes/pruned-sel-note`,
+      { headers: harness.headers, data: { operationId: "trash-pruned-sel-note" } },
+    );
+    expect(trashed.status()).toBe(200);
+
+    await dueDialog.getByTestId("set-due-date-confirm").click();
+    await expect(dueDialog).toHaveCount(0);
+    const browserToast = harness.page.getByTestId("browser-toast");
+    await expect(browserToast).toContainText("no longer available");
+    await expect(browserToast).not.toContainText(/revision|\d/i);
+
+    // 4. Tags popover preserves typed draft on 409 and succeeds on immediate retry.
+    await harness.page.getByTestId(`browser-select-row-${tagsCardId}`).check();
+    await harness.page.getByTestId("bulk-desktop-tags").click();
+    const tagsPanel = harness.page.getByTestId("bulk-tags-panel");
+    await expect(tagsPanel).toBeVisible();
+    await tagsPanel.getByTestId("bulk-add-tags-input").fill("retry-tag");
+
+    await harness.addNoteInSecondTab("Unrelated before bulk tags", "Back");
+    await tagsPanel.getByTestId("bulk-tags-apply").click();
+    await expect(browserToast).toContainText("Your Collection changed elsewhere.");
+    await expect(tagsPanel).toBeVisible();
+    await expect(tagsPanel.getByTestId("bulk-add-tags-input")).toHaveValue("retry-tag");
+
+    await tagsPanel.getByTestId("bulk-tags-apply").click();
+    await expect(tagsPanel).toHaveCount(0);
+    await expect(browserToast).toContainText(/Updated Tags/i);
+
+    // Confirm zero 400 validation errors were ever triggered.
+    expect(bulkStatuses).toEqual([409, 409, 409, 409, 200]);
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("Browser Inspector ignores late async saves after switching Notes and reloads after mobile Escape (#311)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    await harness.createNote("switch-note-a", "Switch Note A", "Answer A");
+    await harness.createNote("switch-note-b", "Switch Note B", "Answer B");
+
+    const browserRes = (await (
+      await harness.context.request.get(
+        `${harness.server.origin}/api/collection/browser?mode=cards`,
+      )
+    ).json()) as {
+      browser: { cards: readonly { cardId: string; noteId: string }[] };
+    };
+    const cardAId = browserRes.browser.cards.find((c) => c.noteId === "switch-note-a")?.cardId;
+    const cardBId = browserRes.browser.cards.find((c) => c.noteId === "switch-note-b")?.cardId;
+    expect(cardAId).toBeTruthy();
+    expect(cardBId).toBeTruthy();
+
+    await harness.page.goto(`${harness.server.origin}/app/browser`);
+    const rowA = harness.page.getByTestId(`browser-card-row-${cardAId}`);
+    const rowB = harness.page.getByTestId(`browser-card-row-${cardBId}`);
+    await expect(rowA).toBeVisible();
+    await rowA.click();
+
+    const notePanel = harness.page.getByTestId("browser-inspector-note-panel");
+    const frontInput = notePanel.getByRole("textbox", { name: "Front", exact: true });
+    await expect(frontInput).toContainText("Switch Note A");
+
+    // 1. Late 409 recovery response for Note A must not clobber Note B after switching rows.
+    await frontInput.fill("Edited Note A");
+    await harness.addNoteInSecondTab("Advance rev before async switch", "Back");
+
+    let markRecoveryGetStarted!: () => void;
+    const recoveryGetStarted = new Promise<void>((resolve) => {
+      markRecoveryGetStarted = resolve;
+    });
+    let releaseRecoveryGet!: () => void;
+    const recoveryGetReleased = new Promise<void>((resolve) => {
+      releaseRecoveryGet = resolve;
+    });
+    let interceptedRecoveryGet = false;
+
+    await harness.page.route("**/api/collection/notes/switch-note-a", async (route) => {
+      if (route.request().method() === "GET" && !interceptedRecoveryGet) {
+        interceptedRecoveryGet = true;
+        const response = await route.fetch();
+        const body = await response.text();
+        markRecoveryGetStarted();
+        await recoveryGetReleased;
+        await route.fulfill({ response, body });
+        return;
+      }
+      await route.continue();
+    });
+
+    await notePanel.getByRole("button", { name: "Save Note" }).click();
+    await recoveryGetStarted;
+
+    // Switch to Note B while Note A's 409 recovery GET is still in flight.
+    await rowB.click();
+    await expect(frontInput).toContainText("Switch Note B");
+
+    // Release Note A's delayed recovery response and confirm Note B stays loaded.
+    releaseRecoveryGet();
+    await harness.page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await expect(frontInput).toContainText("Switch Note B");
+    await expect(harness.page.getByTestId("browser-inspector-save-status")).toHaveCount(0);
+
+    // 2. Mobile viewport: pressing Escape closes conflicted Inspector and reopening reloads latest Note.
+    await harness.page.setViewportSize({ width: 390, height: 844 });
+    await harness.page.goto(`${harness.server.origin}/app/browser`);
+    const mobileRowB = harness.page.getByTestId(`browser-card-row-${cardBId}`);
+    await expect(mobileRowB).toBeVisible();
+    await mobileRowB.click();
+
+    const inspector = harness.page.getByTestId("browser-inspector");
+    await expect(inspector).toHaveAttribute("data-mobile-open", "true");
+    const mobileNotePanel = harness.page.getByTestId("browser-inspector-note-panel");
+    const mobileFront = mobileNotePanel.getByRole("textbox", { name: "Front", exact: true });
+    await expect(mobileFront).toContainText("Switch Note B");
+
+    await mobileFront.fill("Mobile local draft");
+    const externalEdit = await harness.context.request.patch(
+      `${harness.server.origin}/api/collection/notes/switch-note-b`,
+      {
+        headers: harness.headers,
+        data: {
+          fields: { Front: "Mobile other tab edit", Back: "Answer B" },
+          tags: [],
+          confirmOrphanCards: false,
+          operationId: "mobile-other-tab-edit",
+        },
+      },
+    );
+    expect(externalEdit.status()).toBe(200);
+
+    await mobileNotePanel.getByRole("button", { name: "Save Note" }).click();
+    await expect(mobileNotePanel.getByRole("alert")).toContainText("This Note changed elsewhere.");
+
+    await harness.page.keyboard.press("Escape");
+    await expect(inspector).toHaveCount(0);
+
+    // Reopening the same Note reloads the latest server version.
+    await mobileRowB.click();
+    await expect(inspector).toHaveAttribute("data-mobile-open", "true");
+    await expect(mobileFront).toContainText("Mobile other tab edit");
 
     harness.guard.assertClean();
   } finally {

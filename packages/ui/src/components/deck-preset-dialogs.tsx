@@ -1,5 +1,6 @@
 import type { DeckPreset } from "@openstudy/domain";
-import type { FormEvent } from "react";
+import { type FormEvent, useRef } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { Button } from "./button";
 import { XIcon } from "./icons";
 
@@ -20,6 +21,18 @@ export function CreateDeckPresetDialog({
   onClose,
   onSubmit,
 }: CreateDeckPresetDialogProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalFocusTrap({
+    open,
+    containerRef: dialogRef,
+    onClose: () => {
+      if (!submitting) {
+        onClose();
+      }
+    },
+  });
+
   if (!open) {
     return null;
   }
@@ -36,8 +49,10 @@ export function CreateDeckPresetDialog({
         className="fixed inset-0 bg-black/50"
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
+        tabIndex={-1}
         aria-labelledby="create-preset-title"
         className="relative z-10 w-full max-w-md rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
       >
@@ -103,6 +118,18 @@ export function DeleteDeckPresetDialog({
   onClose,
   onConfirm,
 }: DeleteDeckPresetDialogProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalFocusTrap({
+    open: open && preset !== null && !preset.isDefault,
+    containerRef: dialogRef,
+    onClose: () => {
+      if (!submitting) {
+        onClose();
+      }
+    },
+  });
+
   if (!open || !preset || preset.isDefault) {
     return null;
   }
@@ -119,8 +146,10 @@ export function DeleteDeckPresetDialog({
         className="fixed inset-0 bg-black/50"
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
+        tabIndex={-1}
         aria-labelledby="delete-preset-title"
         className="relative z-10 w-full max-w-md rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
       >

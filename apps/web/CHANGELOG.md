@@ -1,5 +1,36 @@
 # openstudy
 
+## 0.3.32
+
+### Patch Changes
+
+- a5a9e22: Fix offline Reviews failing with a spurious sync conflict after an offline switch from a fixed time zone to Automatic converges with another device's manual time zone edit and another device later moves automatically.
+
+## 0.3.31
+
+### Patch Changes
+
+- 6bfc3b4: Trap keyboard focus inside the Delete Filtered Deck, Create/Delete Deck Preset, and mobile Browser Filter Sidebar dialogs, support Escape dismissal (ignored while submitting or deleting), and restore focus to the triggering button when closed.
+
+## 0.3.30
+
+### Patch Changes
+
+- 76b5081: Recover Custom Study, Decks, Deck Overview, Browser, and Trash actions from stale Collection revisions (`409 STALE_BASE_REVISION`) by refreshing revision/Note state and showing a plain-language notice so retries succeed without reloading.
+
+## 0.3.29
+
+### Patch Changes
+
+- b108ddf: Fix the sign-in and invitation forms using GET when submitted before page scripts finish loading, preventing plaintext passwords from appearing in URL query strings.
+
+## 0.3.28
+
+### Patch Changes
+
+- 35ad27c: Fix the reset-password forms dropping or ignoring email and password fields entered before page scripts finish loading.
+- bde1189: Prevent an out-of-order Collection overview refresh response from overwriting a newer overview (for example, keeping unburied Cards visible when clicking Unbury while the caught-up study view's mount refresh is still in flight).
+
 ## 0.3.27
 
 ### Patch Changes

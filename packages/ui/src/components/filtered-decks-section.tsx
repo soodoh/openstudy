@@ -1,5 +1,6 @@
 import type { FilteredDeck } from "@openstudy/domain";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 import { EditIcon, PlusIcon, StudyIcon, SyncIcon, TrashIcon } from "./icons";
@@ -38,6 +39,18 @@ export function FilteredDecksSection({
 }: FilteredDecksSectionProps) {
   const [confirmDeleteDeck, setConfirmDeleteDeck] = useState<FilteredDeckSectionItem | null>(null);
   const [workingId, setWorkingId] = useState<string | null>(null);
+  const deleteDialogRef = useRef<HTMLDivElement | null>(null);
+  const isDeletingConfirmTarget = confirmDeleteDeck !== null && workingId === confirmDeleteDeck.id;
+
+  useModalFocusTrap({
+    open: confirmDeleteDeck !== null,
+    containerRef: deleteDialogRef,
+    onClose: () => {
+      if (!isDeletingConfirmTarget) {
+        setConfirmDeleteDeck(null);
+      }
+    },
+  });
 
   async function runAction(id: string, fn: () => Promise<void> | void) {
     setWorkingId(id);
@@ -220,8 +233,10 @@ export function FilteredDecksSection({
 
       {confirmDeleteDeck ? (
         <div
+          ref={deleteDialogRef}
           role="dialog"
           aria-modal="true"
+          tabIndex={-1}
           aria-labelledby="delete-filtered-deck-title"
           data-testid="delete-filtered-deck-confirm"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
