@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -8,12 +8,12 @@ import {
   validateReleaseWorkflow,
 } from "./release-contracts";
 import {
-  computeReleaseMetadata,
-  containerImageExists,
-  extractReleaseNotes,
-  findVersionCommit,
-  githubReleaseExists,
-  resolveReleaseDecision,
+  DEFAULT_IMAGE_NAME,
+  formatReleaseOutputs,
+  type ReleaseChangesetsAdapter,
+  type ReleaseGitHubAdapter,
+  type ReleaseRegistryAdapter,
+  runRelease,
 } from "./release-pipeline";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
@@ -29,195 +29,32 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-const IMAGE = "ghcr.io/soodoh/openstudy";
-const SHA = "abcdef1234567890abcdef1234567890abcdef12";
+const IMAGE = DEFAULT_IMAGE_NAME;
+const FIXED_CREATED = "2026-12-24T18:00:00.000Z";
 
-describe("resolveReleaseDecision", () => {
-  const RELEASE_SHA = "1111111111111111111111111111111111111111";
-  const HEAD_SHA = "2222222222222222222222222222222222222222";
+interface TestGitRepo {
+  readonly dir: string;
+  readonly originDir: string;
+  readonly head: () => string;
+  readonly originHead: () => string;
+  readonly commitSubject: (ref?: string) => string;
+  readonly writeFiles: (updates: Record<string, string>) => Promise<void>;
+  readonly commit: (message: string, updates?: Record<string, string>) => Promise<string>;
+}
 
-  function unexpected(label: string) {
-    return async () => {
-      throw new Error(`Unexpected call to ${label}`);
-    };
-  }
-
-  test("publishes a fresh bumped version at HEAD with edge and release creation", async () => {
-    const decision = await resolveReleaseDecision({
-      pending: true,
-      changed: true,
-      beforeVersion: "0.3.14",
-      afterVersion: "0.3.15",
-      headSha: HEAD_SHA,
-      hasGitHubRelease: unexpected("hasGitHubRelease"),
-      hasContainerImage: unexpected("hasContainerImage"),
-      findVersionCommit: unexpected("findVersionCommit"),
-    });
-
-    expect(decision).toEqual({
-      version: "0.3.15",
-      sha: HEAD_SHA,
-      includeEdge: true,
-      createRelease: true,
-    });
-  });
-
-  test("publishes edge-only when pending changesets produced no version bump", async () => {
-    const unchanged = await resolveReleaseDecision({
-      pending: true,
-      changed: false,
-      beforeVersion: "0.3.14",
-      afterVersion: "0.3.14",
-      headSha: HEAD_SHA,
-      hasGitHubRelease: unexpected("hasGitHubRelease"),
-      hasContainerImage: unexpected("hasContainerImage"),
-      findVersionCommit: unexpected("findVersionCommit"),
-    });
-    const sameVersion = await resolveReleaseDecision({
-      pending: true,
-      changed: true,
-      beforeVersion: "0.3.14",
-      afterVersion: "0.3.14",
-      headSha: HEAD_SHA,
-      hasGitHubRelease: unexpected("hasGitHubRelease"),
-      hasContainerImage: unexpected("hasContainerImage"),
-      findVersionCommit: unexpected("findVersionCommit"),
-    });
-
-    const expected = { version: "", sha: HEAD_SHA, includeEdge: true, createRelease: false };
-    expect(unchanged).toEqual(expected);
-    expect(sameVersion).toEqual(expected);
-  });
-
-  test("publishes edge-only for placeholder version 0.0.0 without remote lookups", async () => {
-    const decision = await resolveReleaseDecision({
-      pending: false,
-      changed: false,
-      beforeVersion: "0.0.0",
-      afterVersion: "0.0.0",
-      headSha: HEAD_SHA,
-      hasGitHubRelease: unexpected("hasGitHubRelease"),
-      hasContainerImage: unexpected("hasContainerImage"),
-      findVersionCommit: unexpected("findVersionCommit"),
-    });
-
-    expect(decision).toEqual({
-      version: "",
-      sha: HEAD_SHA,
-      includeEdge: true,
-      createRelease: false,
-    });
-  });
-
-  test("publishes edge-only when no changesets are pending and both release and image exist", async () => {
-    const decision = await resolveReleaseDecision({
-      pending: false,
-      changed: false,
-      beforeVersion: "0.3.14",
-      afterVersion: "0.3.14",
-      headSha: HEAD_SHA,
-      hasGitHubRelease: async (version) => version === "0.3.14",
-      hasContainerImage: async (version) => version === "0.3.14",
-      findVersionCommit: unexpected("findVersionCommit"),
-    });
-
-    expect(decision).toEqual({
-      version: "",
-      sha: HEAD_SHA,
-      includeEdge: true,
-      createRelease: false,
-    });
-  });
-
-  test("recovers a missing GitHub Release at HEAD with edge and release creation", async () => {
-    const decision = await resolveReleaseDecision({
-      pending: false,
-      changed: false,
-      beforeVersion: "0.3.15",
-      afterVersion: "0.3.15",
-      headSha: RELEASE_SHA,
-      hasGitHubRelease: async () => false,
-      hasContainerImage: unexpected("hasContainerImage"),
-      findVersionCommit: async () => RELEASE_SHA,
-    });
-
-    expect(decision).toEqual({
-      version: "0.3.15",
-      sha: RELEASE_SHA,
-      includeEdge: true,
-      createRelease: true,
-    });
-  });
-
-  test("recovers a missing GitHub Release behind HEAD without moving edge backwards", async () => {
-    const decision = await resolveReleaseDecision({
-      pending: false,
-      changed: false,
-      beforeVersion: "0.3.15",
-      afterVersion: "0.3.15",
-      headSha: HEAD_SHA,
-      hasGitHubRelease: async () => false,
-      hasContainerImage: unexpected("hasContainerImage"),
-      findVersionCommit: async () => RELEASE_SHA,
-    });
-
-    expect(decision).toEqual({
-      version: "0.3.15",
-      sha: RELEASE_SHA,
-      includeEdge: false,
-      createRelease: true,
-    });
-  });
-
-  test("recovers a missing container image after GitHub Release already exists without recreating the release", async () => {
-    const atHead = await resolveReleaseDecision({
-      pending: false,
-      changed: false,
-      beforeVersion: "0.3.15",
-      afterVersion: "0.3.15",
-      headSha: RELEASE_SHA,
-      hasGitHubRelease: async () => true,
-      hasContainerImage: async () => false,
-      findVersionCommit: async () => RELEASE_SHA,
-    });
-    const behindHead = await resolveReleaseDecision({
-      pending: false,
-      changed: false,
-      beforeVersion: "0.3.15",
-      afterVersion: "0.3.15",
-      headSha: HEAD_SHA,
-      hasGitHubRelease: async () => true,
-      hasContainerImage: async () => false,
-      findVersionCommit: async () => RELEASE_SHA,
-    });
-
-    expect(atHead).toEqual({
-      version: "0.3.15",
-      sha: RELEASE_SHA,
-      includeEdge: true,
-      createRelease: false,
-    });
-    expect(behindHead).toEqual({
-      version: "0.3.15",
-      sha: RELEASE_SHA,
-      includeEdge: false,
-      createRelease: false,
-    });
-  });
-});
-
-async function createGitRepo(
+async function createGitRepoWithOrigin(
   prefix: string,
   files: Record<string, string>,
-): Promise<{
-  dir: string;
-  head: () => string;
-  commit: (message: string, updates?: Record<string, string>) => Promise<string>;
-}> {
-  const dir = await createTempDir(prefix);
-  const runGit = (args: string[]) => {
+): Promise<TestGitRepo> {
+  const root = await createTempDir(prefix);
+  const originDir = join(root, "origin.git");
+  const dir = join(root, "work");
+  await mkdir(originDir, { recursive: true });
+  await mkdir(dir, { recursive: true });
+
+  const runGit = (cwd: string, args: string[]) => {
     const proc = Bun.spawnSync(["git", ...args], {
-      cwd: dir,
+      cwd,
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -226,6 +63,7 @@ async function createGitRepo(
     }
     return proc.stdout.toString().trim();
   };
+
   const writeFiles = async (updates: Record<string, string>) => {
     for (const [relPath, content] of Object.entries(updates)) {
       const fullPath = join(dir, relPath);
@@ -234,276 +72,453 @@ async function createGitRepo(
     }
   };
 
-  runGit(["init", "-b", "main"]);
-  runGit(["config", "user.name", "OpenStudy Test"]);
-  runGit(["config", "user.email", "test@openstudy.invalid"]);
+  runGit(originDir, ["init", "--bare", "-b", "main"]);
+  runGit(dir, ["init", "-b", "main"]);
+  runGit(dir, ["config", "user.name", "OpenStudy Test"]);
+  runGit(dir, ["config", "user.email", "test@openstudy.invalid"]);
+  runGit(dir, ["remote", "add", "origin", originDir]);
   await writeFiles(files);
-  runGit(["add", "."]);
-  runGit(["commit", "-m", "chore: initial"]);
+  runGit(dir, ["add", "."]);
+  runGit(dir, ["commit", "-m", "chore: initial"]);
+  runGit(dir, ["push", "-u", "origin", "main"]);
+
   return {
     dir,
-    head: () => runGit(["rev-parse", "HEAD"]),
+    originDir,
+    head: () => runGit(dir, ["rev-parse", "HEAD"]),
+    originHead: () => runGit(originDir, ["rev-parse", "refs/heads/main"]),
+    commitSubject: (ref = "HEAD") => runGit(dir, ["log", "-1", "--format=%s", ref]),
+    writeFiles,
     async commit(message, updates = {}) {
       await writeFiles(updates);
-      runGit(["add", "."]);
-      runGit(["commit", "-m", message]);
-      return runGit(["rev-parse", "HEAD"]);
+      runGit(dir, ["add", "."]);
+      runGit(dir, ["commit", "-m", message]);
+      runGit(dir, ["push", "origin", "HEAD:main"]);
+      return runGit(dir, ["rev-parse", "HEAD"]);
     },
   };
 }
 
-describe("release recovery lookups", () => {
-  test("findVersionCommit returns the release commit when it is HEAD or behind later commits", async () => {
-    const repo = await createGitRepo("openstudy-release-lookup-test-", {
-      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
-      "README.md": "v0.3.14\n",
-    });
-    const releaseSha = await repo.commit("chore: release", {
-      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.15" }),
-    });
-    expect(findVersionCommit(repo.dir, "0.3.15")).toBe(releaseSha);
+function createSpyAdapters(overrides?: {
+  pending?: boolean;
+  onVersionPackages?: () => Promise<void>;
+  hasRelease?: (version: string) => Promise<boolean>;
+  hasImage?: (tag: string) => Promise<boolean>;
+}) {
+  const calls: {
+    hasPending: number;
+    versionPackages: number;
+    hasRelease: string[];
+    createRelease: Array<{ version: string; targetSha: string; notes: string }>;
+    hasImage: string[];
+  } = {
+    hasPending: 0,
+    versionPackages: 0,
+    hasRelease: [],
+    createRelease: [],
+    hasImage: [],
+  };
 
-    await repo.commit("chore: update docs", { "README.md": "docs\n" });
-    await repo.commit("chore: update package metadata", {
-      "apps/web/package.json": JSON.stringify({
-        name: "openstudy",
-        version: "0.3.15",
-        private: true,
-      }),
+  const changesets: ReleaseChangesetsAdapter = {
+    async hasPending() {
+      calls.hasPending += 1;
+      return overrides?.pending ?? false;
+    },
+    async versionPackages() {
+      calls.versionPackages += 1;
+      if (overrides?.onVersionPackages) {
+        await overrides.onVersionPackages();
+      }
+    },
+  };
+
+  const github: ReleaseGitHubAdapter = {
+    async hasRelease(version) {
+      calls.hasRelease.push(version);
+      if (!overrides?.hasRelease) {
+        throw new Error(`Unexpected call to hasRelease(${version})`);
+      }
+      return overrides.hasRelease(version);
+    },
+    async createRelease(input) {
+      calls.createRelease.push(input);
+    },
+  };
+
+  const registry: ReleaseRegistryAdapter = {
+    async hasImage(tag) {
+      calls.hasImage.push(tag);
+      if (!overrides?.hasImage) {
+        throw new Error(`Unexpected call to hasImage(${tag})`);
+      }
+      return overrides.hasImage(tag);
+    },
+  };
+
+  return { calls, changesets, github, registry };
+}
+
+describe("formatReleaseOutputs", () => {
+  test("formats the 6 GITHUB_OUTPUT lines in order", () => {
+    const sha = "abcdef1234567890abcdef1234567890abcdef12";
+    const lines = formatReleaseOutputs({
+      published: true,
+      sha,
+      shortSha: "abcdef1",
+      version: "0.4.2",
+      created: FIXED_CREATED,
+      tags: [
+        `${IMAGE}:edge`,
+        `${IMAGE}:sha-abcdef1`,
+        `${IMAGE}:0.4.2`,
+        `${IMAGE}:0.4`,
+        `${IMAGE}:latest`,
+      ],
     });
-    expect(findVersionCommit(repo.dir, "0.3.15")).toBe(releaseSha);
-    expect(() => findVersionCommit(repo.dir, "9.9.9")).toThrow(/9\.9\.9/);
+
+    expect(lines).toEqual([
+      "published=true",
+      `sha=${sha}`,
+      "short_sha=abcdef1",
+      "version=0.4.2",
+      `created=${FIXED_CREATED}`,
+      `tags_json=${JSON.stringify([
+        `${IMAGE}:edge`,
+        `${IMAGE}:sha-abcdef1`,
+        `${IMAGE}:0.4.2`,
+        `${IMAGE}:0.4`,
+        `${IMAGE}:latest`,
+      ])}`,
+    ]);
   });
 
-  test("githubReleaseExists distinguishes existing release, HTTP 404, and API errors", async () => {
-    const binDir = await createTempDir("openstudy-fake-gh-");
-    const ghPath = join(binDir, "gh");
-    await Bun.write(
-      ghPath,
-      `#!/bin/sh
-case "$1:$2" in
-  api:repos/soodoh/openstudy/releases/tags/v0.3.14)
-    echo '{"tag_name":"v0.3.14"}'
-    exit 0
-    ;;
-  api:repos/soodoh/openstudy/releases/tags/v0.3.15)
-    echo 'gh: Not Found (HTTP 404)' >&2
-    exit 1
-    ;;
-  *)
-    echo 'gh: Bad Gateway (HTTP 502)' >&2
-    exit 1
-    ;;
-esac
-`,
-    );
-    Bun.spawnSync(["chmod", "+x", ghPath]);
-    const pathWithFakeGh = `${binDir}:${process.env.PATH ?? ""}`;
+  test("rejects newline characters in created or image tags so GITHUB_OUTPUT framing cannot be broken", () => {
+    const base = {
+      published: false,
+      sha: "abcdef1234567890abcdef1234567890abcdef12",
+      shortSha: "abcdef1",
+      version: "edge-abcdef1",
+      created: FIXED_CREATED,
+      tags: [`${IMAGE}:edge`, `${IMAGE}:sha-abcdef1`],
+    };
 
-    expect(
-      githubReleaseExists({
-        repo: "soodoh/openstudy",
-        version: "0.3.14",
-        env: { ...process.env, PATH: pathWithFakeGh },
-      }),
-    ).toBe(true);
-    expect(
-      githubReleaseExists({
-        repo: "soodoh/openstudy",
-        version: "0.3.15",
-        env: { ...process.env, PATH: pathWithFakeGh },
-      }),
-    ).toBe(false);
     expect(() =>
-      githubReleaseExists({
-        repo: "soodoh/openstudy",
-        version: "0.3.16",
-        env: { ...process.env, PATH: pathWithFakeGh },
-      }),
-    ).toThrow(/502/);
+      formatReleaseOutputs({ ...base, created: `${FIXED_CREATED}\ninjected=true` }),
+    ).toThrow(/newline/i);
+    expect(() => formatReleaseOutputs({ ...base, tags: [`${IMAGE}\ninjected=true:edge`] })).toThrow(
+      /newline/i,
+    );
   });
+});
 
-  test("containerImageExists exchanges a pull token and distinguishes 200, 404, and registry errors", async () => {
-    const seen: {
-      auth?: string | null;
-      accept?: string | null;
-      method?: string;
-      scope?: string | null;
-    } = {};
-    const server = Bun.serve({
-      port: 0,
-      fetch(req) {
-        const url = new URL(req.url);
-        if (url.pathname === "/token") {
-          seen.auth = req.headers.get("authorization");
-          seen.scope = url.searchParams.get("scope");
-          return Response.json({ token: "pull-tok" });
-        }
-        if (url.pathname.startsWith("/v2/soodoh/openstudy/manifests/")) {
-          seen.method = req.method;
-          seen.accept = req.headers.get("accept");
-          if (req.headers.get("authorization") !== "Bearer pull-tok") {
-            return new Response(null, { status: 401 });
-          }
-          const tag = url.pathname.split("/").at(-1);
-          if (tag === "0.3.14") return new Response(null, { status: 200 });
-          if (tag === "0.3.15") return new Response(null, { status: 404 });
-          return new Response(null, { status: 500 });
-        }
-        return new Response(null, { status: 404 });
+describe("runRelease: fresh release state machine", () => {
+  test.each([
+    {
+      label: "0.y.z stable release omits major-only :0 tag",
+      from: "0.4.1",
+      to: "0.4.2",
+      expectedVersionTags: [`${IMAGE}:0.4.2`, `${IMAGE}:0.4`, `${IMAGE}:latest`],
+      forbiddenTags: [`${IMAGE}:0`],
+    },
+    {
+      label: "1.y.z stable release emits x.y.z, x.y, and latest",
+      from: "1.2.2",
+      to: "1.2.3",
+      expectedVersionTags: [`${IMAGE}:1.2.3`, `${IMAGE}:1.2`, `${IMAGE}:latest`],
+      forbiddenTags: [`${IMAGE}:1`],
+    },
+    {
+      label: "prerelease emits only the prerelease tag without moving latest or minor",
+      from: "0.9.0",
+      to: "1.0.0-rc.1",
+      expectedVersionTags: [`${IMAGE}:1.0.0-rc.1`],
+      forbiddenTags: [`${IMAGE}:latest`, `${IMAGE}:1.0`, `${IMAGE}:1`],
+    },
+  ])(
+    "commits, pushes, creates GitHub Release, and emits tags for $label",
+    async ({ from, to, expectedVersionTags, forbiddenTags }) => {
+      const repo = await createGitRepoWithOrigin("openstudy-fresh-release-", {
+        "apps/web/package.json": JSON.stringify({ name: "openstudy", version: from }),
+        "apps/web/CHANGELOG.md": `# openstudy\n\n## ${from}\n\n- Prior release.\n`,
+      });
+      const initialSha = repo.head();
+      const spy = createSpyAdapters({
+        pending: true,
+        async onVersionPackages() {
+          await repo.writeFiles({
+            "apps/web/package.json": JSON.stringify({ name: "openstudy", version: to }),
+            "apps/web/CHANGELOG.md": `# openstudy\n\n## ${to}\n\n### Patch Changes\n\n- Fresh bump to ${to}.\n\n## ${from}\n\n- Prior release.\n`,
+          });
+        },
+      });
+
+      const result = await runRelease({
+        repoRoot: repo.dir,
+        env: process.env,
+        created: FIXED_CREATED,
+        changesets: spy.changesets,
+        github: spy.github,
+        registry: spy.registry,
+      });
+
+      const pushedSha = repo.originHead();
+      expect(pushedSha).not.toBe(initialSha);
+      expect(repo.head()).toBe(pushedSha);
+      expect(repo.commitSubject()).toBe("chore: release");
+      expect(spy.calls.hasRelease).toEqual([]);
+      expect(spy.calls.hasImage).toEqual([]);
+      expect(spy.calls.createRelease).toEqual([
+        {
+          version: to,
+          targetSha: pushedSha,
+          notes: `### Patch Changes\n\n- Fresh bump to ${to}.\n`,
+        },
+      ]);
+
+      const shortSha = pushedSha.slice(0, 7);
+      expect(result).toEqual({
+        outcome: "fresh-release",
+        createdRelease: true,
+        metadata: {
+          published: true,
+          sha: pushedSha,
+          shortSha,
+          version: to,
+          created: FIXED_CREATED,
+          tags: [`${IMAGE}:edge`, `${IMAGE}:sha-${shortSha}`, ...expectedVersionTags],
+        },
+      });
+      for (const forbidden of forbiddenTags) {
+        expect(result.metadata.tags).not.toContain(forbidden);
+      }
+    },
+  );
+
+  test("returns edge-only when pending changesets produce no file changes or no version bump", async () => {
+    const noFilesRepo = await createGitRepoWithOrigin("openstudy-pending-noop-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
+    });
+    const noFilesSpy = createSpyAdapters({ pending: true });
+    const noFilesResult = await runRelease({
+      repoRoot: noFilesRepo.dir,
+      env: process.env,
+      created: FIXED_CREATED,
+      changesets: noFilesSpy.changesets,
+      github: noFilesSpy.github,
+      registry: noFilesSpy.registry,
+    });
+    const noFilesSha = noFilesRepo.head();
+    expect(noFilesResult).toEqual({
+      outcome: "edge-only",
+      createdRelease: false,
+      metadata: {
+        published: false,
+        sha: noFilesSha,
+        shortSha: noFilesSha.slice(0, 7),
+        version: `edge-${noFilesSha.slice(0, 7)}`,
+        created: FIXED_CREATED,
+        tags: [`${IMAGE}:edge`, `${IMAGE}:sha-${noFilesSha.slice(0, 7)}`],
       },
     });
-    try {
-      const origin = `http://127.0.0.1:${server.port}`;
-      expect(
-        await containerImageExists({
-          image: "ghcr.io/Soodoh/OpenStudy",
-          tag: "0.3.14",
-          actor: "octocat",
-          token: "gh-tok",
-          registryUrl: origin,
-        }),
-      ).toBe(true);
-      expect(seen.scope).toBe("repository:soodoh/openstudy:pull");
-      expect(seen.auth).toBe(`Basic ${btoa("octocat:gh-tok")}`);
-      expect(seen.method).toBe("HEAD");
-      expect(seen.accept).toContain("application/vnd.oci.image.index.v1+json");
+    expect(noFilesSpy.calls.createRelease).toEqual([]);
+    expect(noFilesSpy.calls.hasRelease).toEqual([]);
+    expect(noFilesSpy.calls.hasImage).toEqual([]);
 
-      expect(
-        await containerImageExists({
-          image: IMAGE,
-          tag: "0.3.15",
-          actor: "octocat",
-          token: "gh-tok",
-          registryUrl: origin,
-        }),
-      ).toBe(false);
+    const sameVersionRepo = await createGitRepoWithOrigin("openstudy-pending-same-version-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
+      ".changeset/empty.md": "---\n---\n\nEmpty changeset.\n",
+    });
+    const sameVersionSpy = createSpyAdapters({
+      pending: true,
+      async onVersionPackages() {
+        await rm(join(sameVersionRepo.dir, ".changeset/empty.md"));
+      },
+    });
+    const sameVersionResult = await runRelease({
+      repoRoot: sameVersionRepo.dir,
+      env: process.env,
+      created: FIXED_CREATED,
+      changesets: sameVersionSpy.changesets,
+      github: sameVersionSpy.github,
+      registry: sameVersionSpy.registry,
+    });
+    const newSha = sameVersionRepo.originHead();
+    expect(sameVersionRepo.head()).toBe(newSha);
+    expect(sameVersionResult).toEqual({
+      outcome: "edge-only",
+      createdRelease: false,
+      metadata: {
+        published: false,
+        sha: newSha,
+        shortSha: newSha.slice(0, 7),
+        version: `edge-${newSha.slice(0, 7)}`,
+        created: FIXED_CREATED,
+        tags: [`${IMAGE}:edge`, `${IMAGE}:sha-${newSha.slice(0, 7)}`],
+      },
+    });
+    expect(sameVersionSpy.calls.createRelease).toEqual([]);
+    expect(sameVersionSpy.calls.hasRelease).toEqual([]);
+    expect(sameVersionSpy.calls.hasImage).toEqual([]);
+  });
 
-      await expect(
-        containerImageExists({
-          image: IMAGE,
-          tag: "0.3.16",
-          actor: "octocat",
-          token: "gh-tok",
-          registryUrl: origin,
-        }),
-      ).rejects.toThrow(/500/);
-    } finally {
-      server.stop(true);
-    }
+  test("rejects newline characters in image or created before mutating git", async () => {
+    const repo = await createGitRepoWithOrigin("openstudy-invalid-meta-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.0.0" }),
+    });
+    const spy = createSpyAdapters({ pending: false });
+
+    await expect(
+      runRelease({
+        repoRoot: repo.dir,
+        env: process.env,
+        image: `${IMAGE}\nevil=true`,
+        changesets: spy.changesets,
+        github: spy.github,
+        registry: spy.registry,
+      }),
+    ).rejects.toThrow(/newline/i);
+
+    await expect(
+      runRelease({
+        repoRoot: repo.dir,
+        env: process.env,
+        created: `${FIXED_CREATED}\nevil=true`,
+        changesets: spy.changesets,
+        github: spy.github,
+        registry: spy.registry,
+      }),
+    ).rejects.toThrow(/newline/i);
+  });
+
+  test("rejects missing apps/web/package.json version before calling hasPending", async () => {
+    const repo = await createGitRepoWithOrigin("openstudy-missing-version-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "" }),
+    });
+    const spy = createSpyAdapters({ pending: true });
+
+    await expect(
+      runRelease({
+        repoRoot: repo.dir,
+        env: process.env,
+        changesets: spy.changesets,
+        github: spy.github,
+        registry: spy.registry,
+      }),
+    ).rejects.toThrow(/apps\/web\/package\.json/);
+    expect(spy.calls.hasPending).toBe(0);
   });
 });
 
-describe("computeReleaseMetadata", () => {
-  test("tags a regular push to main with edge and sha-<short> only", () => {
-    const meta = computeReleaseMetadata({ image: IMAGE, sha: SHA, releaseVersion: "" });
-
-    expect(meta.published).toBe(false);
-    expect(meta.sha).toBe(SHA);
-    expect(meta.shortSha).toBe("abcdef1");
-    expect(meta.version).toBe("edge-abcdef1");
-    expect(meta.tags).toEqual([`${IMAGE}:edge`, `${IMAGE}:sha-abcdef1`]);
-  });
-
-  test("tags a 0.y.z stable release with x.y.z, x.y, latest, edge, and sha-<short> while omitting major-only 0", () => {
-    const meta = computeReleaseMetadata({
-      image: IMAGE,
-      sha: SHA,
-      releaseVersion: "0.4.2",
+describe("runRelease: pre-push validation aborts and push failure", () => {
+  test.each([
+    {
+      label: "missing apps/web/CHANGELOG.md",
+      toVersion: "1.1.0",
+      changelog: null,
+      expectedError: /apps\/web\/CHANGELOG\.md/,
+    },
+    {
+      label: "missing ## <version> heading",
+      toVersion: "2.0.0",
+      changelog: "# openstudy\n\n## 1.0.0\n\n- Old.\n",
+      expectedError: /apps\/web\/CHANGELOG\.md has no "## 2\.0\.0" entry/,
+    },
+    {
+      label: "version prefix mismatch (1.0.0 vs 1.0.0-rc.1)",
+      toVersion: "1.0.0",
+      changelog: "# openstudy\n\n## 1.0.0-rc.1\n\n- RC.\n\n## 1.0.1\n\n- Next.\n",
+      expectedError: /apps\/web\/CHANGELOG\.md has no "## 1\.0\.0" entry/,
+    },
+    {
+      label: "empty changelog entry",
+      toVersion: "1.1.0",
+      changelog: "# openstudy\n\n## 1.1.0\n\n## 1.0.0\n\n- Stable.\n",
+      expectedError: /The "## 1\.1\.0" entry in apps\/web\/CHANGELOG\.md is empty/,
+    },
+    {
+      label: "invalid SemVer version",
+      toVersion: "v1.2",
+      changelog: "# openstudy\n\n## v1.2\n\n- Bad.\n",
+      expectedError: /SemVer/i,
+    },
+    {
+      label: "placeholder 0.0.0 bump",
+      toVersion: "0.0.0",
+      changelog: "# openstudy\n\n## 0.0.0\n\n- Placeholder.\n",
+      expectedError: /0\.0\.0/,
+    },
+  ])("aborts before commit or push on $label", async ({ toVersion, changelog, expectedError }) => {
+    const repo = await createGitRepoWithOrigin("openstudy-prepush-abort-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.8.0" }),
+    });
+    const initialSha = repo.head();
+    const spy = createSpyAdapters({
+      pending: true,
+      async onVersionPackages() {
+        const updates: Record<string, string> = {
+          "apps/web/package.json": JSON.stringify({ name: "openstudy", version: toVersion }),
+        };
+        if (changelog !== null) {
+          updates["apps/web/CHANGELOG.md"] = changelog;
+        }
+        await repo.writeFiles(updates);
+      },
     });
 
-    expect(meta.published).toBe(true);
-    expect(meta.version).toBe("0.4.2");
-    expect(meta.tags).toEqual([
-      `${IMAGE}:edge`,
-      `${IMAGE}:sha-abcdef1`,
-      `${IMAGE}:0.4.2`,
-      `${IMAGE}:0.4`,
-      `${IMAGE}:latest`,
-    ]);
-    expect(meta.tags).not.toContain(`${IMAGE}:0`);
-  });
-
-  test("tags a 1.y.z stable release with x.y.z, x.y, latest, edge, and sha-<short>", () => {
-    const meta = computeReleaseMetadata({
-      image: IMAGE,
-      sha: SHA,
-      releaseVersion: "1.2.3",
-    });
-
-    expect(meta.published).toBe(true);
-    expect(meta.version).toBe("1.2.3");
-    expect(meta.tags).toEqual([
-      `${IMAGE}:edge`,
-      `${IMAGE}:sha-abcdef1`,
-      `${IMAGE}:1.2.3`,
-      `${IMAGE}:1.2`,
-      `${IMAGE}:latest`,
-    ]);
-  });
-
-  test("tags a prerelease with the prerelease tag without moving latest or minor tags", () => {
-    const meta = computeReleaseMetadata({
-      image: IMAGE,
-      sha: SHA,
-      releaseVersion: "1.0.0-rc.1",
-    });
-
-    expect(meta.published).toBe(true);
-    expect(meta.version).toBe("1.0.0-rc.1");
-    expect(meta.tags).toEqual([`${IMAGE}:edge`, `${IMAGE}:sha-abcdef1`, `${IMAGE}:1.0.0-rc.1`]);
-    expect(meta.tags).not.toContain(`${IMAGE}:latest`);
-    expect(meta.tags).not.toContain(`${IMAGE}:1.0`);
-    expect(meta.tags).not.toContain(`${IMAGE}:1`);
-  });
-
-  test("omits edge when recovering a release commit behind main's tip", () => {
-    const meta = computeReleaseMetadata({
-      image: IMAGE,
-      sha: SHA,
-      releaseVersion: "0.4.2",
-      includeEdge: false,
-    });
-
-    expect(meta.published).toBe(true);
-    expect(meta.version).toBe("0.4.2");
-    expect(meta.tags).toEqual([
-      `${IMAGE}:sha-abcdef1`,
-      `${IMAGE}:0.4.2`,
-      `${IMAGE}:0.4`,
-      `${IMAGE}:latest`,
-    ]);
-    expect(meta.tags).not.toContain(`${IMAGE}:edge`);
-  });
-
-  test("rejects invalid git SHAs and invalid semver versions", () => {
-    expect(() =>
-      computeReleaseMetadata({
-        image: IMAGE,
-        sha: "not-a-sha!",
+    await expect(
+      runRelease({
+        repoRoot: repo.dir,
+        env: process.env,
+        created: FIXED_CREATED,
+        changesets: spy.changesets,
+        github: spy.github,
+        registry: spy.registry,
       }),
-    ).toThrow(/SHA/i);
+    ).rejects.toThrow(expectedError);
 
-    expect(() =>
-      computeReleaseMetadata({
-        image: IMAGE,
-        sha: SHA,
-        releaseVersion: "0.0.0",
-      }),
-    ).toThrow(/0\.0\.0/);
+    expect(repo.head()).toBe(initialSha);
+    expect(repo.originHead()).toBe(initialSha);
+    expect(spy.calls.createRelease).toEqual([]);
+  });
 
-    expect(() =>
-      computeReleaseMetadata({
-        image: IMAGE,
-        sha: SHA,
-        releaseVersion: "v1.2",
+  test("aborts without creating GitHub Release when pushing to origin fails", async () => {
+    const repo = await createGitRepoWithOrigin("openstudy-push-reject-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
+      "apps/web/CHANGELOG.md": "# openstudy\n\n## 0.3.14\n\n- Old.\n",
+    });
+    const initialOriginSha = repo.originHead();
+    const hookPath = join(repo.originDir, "hooks", "pre-receive");
+    await Bun.write(hookPath, "#!/bin/sh\necho 'remote rejected push' >&2\nexit 1\n");
+    Bun.spawnSync(["chmod", "+x", hookPath]);
+
+    const spy = createSpyAdapters({
+      pending: true,
+      async onVersionPackages() {
+        await repo.writeFiles({
+          "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.15" }),
+          "apps/web/CHANGELOG.md": "# openstudy\n\n## 0.3.15\n\n- New.\n\n## 0.3.14\n\n- Old.\n",
+        });
+      },
+    });
+
+    await expect(
+      runRelease({
+        repoRoot: repo.dir,
+        env: process.env,
+        created: FIXED_CREATED,
+        changesets: spy.changesets,
+        github: spy.github,
+        registry: spy.registry,
       }),
-    ).toThrow(/semver/i);
+    ).rejects.toThrow(/git push/);
+
+    expect(repo.originHead()).toBe(initialOriginSha);
+    expect(spy.calls.createRelease).toEqual([]);
   });
 });
 
-describe("extractReleaseNotes", () => {
-  const CHANGELOG = `# openstudy
+describe("runRelease: changelog extraction fidelity", () => {
+  const SAMPLE_CHANGELOG = `# openstudy
 
 ## 1.0.0-rc.1
 
@@ -526,228 +541,979 @@ describe("extractReleaseNotes", () => {
 - Oldest entry.
 `;
 
-  test("returns one version's entry, up to the next version heading", () => {
-    expect(extractReleaseNotes(CHANGELOG, "1.0.0")).toBe(
-      "### Major Changes\n\n- Stable release.\n\n  ## Indented headings belong to their entry\n",
-    );
+  test.each([
+    {
+      label: "preserves indented ## subheadings and stops at next unindented ##",
+      version: "1.0.0",
+      expected:
+        "### Major Changes\n\n- Stable release.\n\n  ## Indented headings belong to their entry\n",
+    },
+    {
+      label: "distinguishes prerelease from stable",
+      version: "1.0.0-rc.1",
+      expected: "### Patch Changes\n\n- Release candidate fix.\n",
+    },
+    {
+      label: "reads the last entry to EOF",
+      version: "0.9.0",
+      expected: "### Minor Changes\n\n- Oldest entry.\n",
+    },
+  ])("$label", async ({ version, expected }) => {
+    const repo = await createGitRepoWithOrigin("openstudy-changelog-fidelity-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.1.0" }),
+    });
+    const spy = createSpyAdapters({
+      pending: true,
+      async onVersionPackages() {
+        await repo.writeFiles({
+          "apps/web/package.json": JSON.stringify({ name: "openstudy", version }),
+          "apps/web/CHANGELOG.md": SAMPLE_CHANGELOG,
+        });
+      },
+    });
+
+    await runRelease({
+      repoRoot: repo.dir,
+      env: process.env,
+      created: FIXED_CREATED,
+      changesets: spy.changesets,
+      github: spy.github,
+      registry: spy.registry,
+    });
+
+    expect(spy.calls.createRelease[0]?.notes).toBe(expected);
   });
 
-  test("tells a prerelease apart from its stable version", () => {
-    expect(extractReleaseNotes(CHANGELOG, "1.0.0-rc.1")).toBe(
-      "### Patch Changes\n\n- Release candidate fix.\n",
-    );
-  });
+  test("matches committed apps/web/CHANGELOG.md 0.3.13 boundary and 0.2.0 upgrade notes", async () => {
+    const committedChangelog = await readFile(join(REPO_ROOT, "apps/web/CHANGELOG.md"), "utf8");
 
-  test("reads the last entry to the end of the file", () => {
-    expect(extractReleaseNotes(CHANGELOG, "0.9.0")).toBe("### Minor Changes\n\n- Oldest entry.\n");
-  });
+    const repo313 = await createGitRepoWithOrigin("openstudy-changelog-0313-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.12" }),
+    });
+    const spy313 = createSpyAdapters({
+      pending: true,
+      async onVersionPackages() {
+        await repo313.writeFiles({
+          "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.13" }),
+          "apps/web/CHANGELOG.md": committedChangelog,
+        });
+      },
+    });
+    await runRelease({
+      repoRoot: repo313.dir,
+      env: process.env,
+      created: FIXED_CREATED,
+      changesets: spy313.changesets,
+      github: spy313.github,
+      registry: spy313.registry,
+    });
+    const notes313 = spy313.calls.createRelease[0]?.notes ?? "";
+    expect(notes313).toStartWith("### Patch Changes\n\n- 94129b8:");
+    expect(notes313).not.toContain("b36dcf7");
 
-  test("rejects a version without an entry, including a prefix of one that has one", () => {
-    for (const version of ["2.0.0", "1.0", "0.9"]) {
-      expect(() => extractReleaseNotes(CHANGELOG, version)).toThrow(
-        `apps/web/CHANGELOG.md has no "## ${version}" entry`,
-      );
-    }
-  });
-
-  test("rejects an empty entry", () => {
-    expect(() => extractReleaseNotes("## 1.1.0\n\n## 1.0.0\n\n- Stable.\n", "1.1.0")).toThrow(
-      'The "## 1.1.0" entry in apps/web/CHANGELOG.md is empty',
-    );
-  });
-
-  test("stops the committed 0.3.13 entry before the 0.3.12 one", async () => {
-    const changelog = await readFile(join(REPO_ROOT, "apps/web/CHANGELOG.md"), "utf8");
-
-    const notes = extractReleaseNotes(changelog, "0.3.13");
-
-    expect(notes).toStartWith("### Patch Changes\n\n- 94129b8:");
-    expect(notes).not.toContain("b36dcf7");
-  });
-
-  test("carries the 0.2.0 upgrade notes from the committed changelog", async () => {
-    const changelog = await readFile(join(REPO_ROOT, "apps/web/CHANGELOG.md"), "utf8");
-
-    const notes = extractReleaseNotes(changelog, "0.2.0");
-
-    expect(notes).toStartWith("### Minor Changes\n");
-    expect(notes).toContain("**Upgrade notes (from 0.1.0)**");
-    expect(notes).toContain("Card templates can no longer navigate their frame");
-    expect(notes).not.toContain("## 0.1.0");
+    const repo020 = await createGitRepoWithOrigin("openstudy-changelog-020-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.1.0" }),
+    });
+    const spy020 = createSpyAdapters({
+      pending: true,
+      async onVersionPackages() {
+        await repo020.writeFiles({
+          "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.2.0" }),
+          "apps/web/CHANGELOG.md": committedChangelog,
+        });
+      },
+    });
+    await runRelease({
+      repoRoot: repo020.dir,
+      env: process.env,
+      created: FIXED_CREATED,
+      changesets: spy020.changesets,
+      github: spy020.github,
+      registry: spy020.registry,
+    });
+    const notes020 = spy020.calls.createRelease[0]?.notes ?? "";
+    expect(notes020).toStartWith("### Minor Changes\n");
+    expect(notes020).toContain("**Upgrade notes (from 0.1.0)**");
+    expect(notes020).toContain("Card templates can no longer navigate their frame");
+    expect(notes020).not.toContain("## 0.1.0");
   });
 });
 
-describe("detect-release.ts and compute-release-metadata.ts, as the Release job runs them", () => {
-  const DETECT_SCRIPT = join(REPO_ROOT, "tooling/config/scripts/detect-release.ts");
-  const META_SCRIPT = join(REPO_ROOT, "tooling/config/scripts/compute-release-metadata.ts");
-
-  function runScript(script: string, cwd: string, env: Record<string, string | undefined>) {
-    const proc = Bun.spawnSync([process.execPath, script], {
-      cwd,
-      env: { ...process.env, ...env },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    return {
-      exitCode: proc.exitCode,
-      stdout: proc.stdout.toString(),
-      stderr: proc.stderr.toString(),
-    };
-  }
-
-  test("detect-release.ts writes outputs for fresh bump, edge-only, and missing-release recovery", async () => {
-    const placeholderRepo = await createGitRepo("openstudy-detect-placeholder-test-", {
+describe("runRelease: no-pending and interrupted-release recovery", () => {
+  test("returns edge-only for placeholder 0.0.0 without remote lookups or GitHub tokens", async () => {
+    const repo = await createGitRepoWithOrigin("openstudy-placeholder-000-", {
       "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.0.0" }),
     });
-    const placeholderOutput = join(placeholderRepo.dir, "github-output.txt");
-    const placeholder = runScript(DETECT_SCRIPT, placeholderRepo.dir, {
-      PENDING: "false",
-      CHANGED: "",
-      BEFORE_VERSION: "0.0.0",
-      GITHUB_OUTPUT: placeholderOutput,
-    });
-    expect(placeholder.exitCode).toBe(0);
-    expect(await readFile(placeholderOutput, "utf8")).toBe(
-      `version=\nsha=${placeholderRepo.head()}\ninclude_edge=true\ncreate_release=false\n`,
-    );
+    const headSha = repo.head();
+    const spy = createSpyAdapters({ pending: false });
 
-    const repo = await createGitRepo("openstudy-detect-release-test-", {
+    // Omit github/registry overrides AND omit githubToken/githubRepo to prove zero remote calls.
+    const result = await runRelease({
+      repoRoot: repo.dir,
+      env: { PATH: process.env.PATH },
+      created: FIXED_CREATED,
+      changesets: spy.changesets,
+    });
+
+    expect(result).toEqual({
+      outcome: "edge-only",
+      createdRelease: false,
+      metadata: {
+        published: false,
+        sha: headSha,
+        shortSha: headSha.slice(0, 7),
+        version: `edge-${headSha.slice(0, 7)}`,
+        created: FIXED_CREATED,
+        tags: [`${IMAGE}:edge`, `${IMAGE}:sha-${headSha.slice(0, 7)}`],
+      },
+    });
+  });
+
+  test("returns edge-only at HEAD when both GitHub Release and GHCR image exist", async () => {
+    const repo = await createGitRepoWithOrigin("openstudy-already-published-", {
       "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
+    });
+    const headSha = repo.head();
+    const spy = createSpyAdapters({
+      pending: false,
+      hasRelease: async (version) => version === "0.3.14",
+      hasImage: async (tag) => tag === "0.3.14",
+    });
+
+    const result = await runRelease({
+      repoRoot: repo.dir,
+      env: process.env,
+      created: FIXED_CREATED,
+      changesets: spy.changesets,
+      github: spy.github,
+      registry: spy.registry,
+    });
+
+    expect(spy.calls.hasRelease).toEqual(["0.3.14"]);
+    expect(spy.calls.hasImage).toEqual(["0.3.14"]);
+    expect(spy.calls.createRelease).toEqual([]);
+    expect(result).toEqual({
+      outcome: "edge-only",
+      createdRelease: false,
+      metadata: {
+        published: false,
+        sha: headSha,
+        shortSha: headSha.slice(0, 7),
+        version: `edge-${headSha.slice(0, 7)}`,
+        created: FIXED_CREATED,
+        tags: [`${IMAGE}:edge`, `${IMAGE}:sha-${headSha.slice(0, 7)}`],
+      },
+    });
+  });
+
+  test("recovers a missing GitHub Release at HEAD and behind later commits without querying GHCR", async () => {
+    const repo = await createGitRepoWithOrigin("openstudy-recover-release-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
+      "apps/web/CHANGELOG.md": "# openstudy\n\n## 0.3.14\n\n- Previous.\n",
+      "README.md": "initial\n",
     });
     const releaseSha = await repo.commit("chore: release", {
       "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.15" }),
+      "apps/web/CHANGELOG.md":
+        "# openstudy\n\n## 0.3.15\n\n- Recovered notes.\n\n## 0.3.14\n\n- Previous.\n",
     });
-    const outputFile = join(repo.dir, "github-output.txt");
 
-    const fresh = runScript(DETECT_SCRIPT, repo.dir, {
-      PENDING: "true",
-      CHANGED: "true",
-      BEFORE_VERSION: "0.3.14",
-      GITHUB_OUTPUT: outputFile,
+    const atHeadSpy = createSpyAdapters({
+      pending: false,
+      hasRelease: async () => false,
     });
-    expect(fresh.exitCode).toBe(0);
-    expect(await readFile(outputFile, "utf8")).toBe(
-      `version=0.3.15\nsha=${releaseSha}\ninclude_edge=true\ncreate_release=true\n`,
-    );
-
-    await Bun.write(outputFile, "");
-    const unchanged = runScript(DETECT_SCRIPT, repo.dir, {
-      PENDING: "true",
-      CHANGED: "false",
-      BEFORE_VERSION: "0.3.15",
-      GITHUB_OUTPUT: outputFile,
+    const atHead = await runRelease({
+      repoRoot: repo.dir,
+      env: process.env,
+      created: FIXED_CREATED,
+      changesets: atHeadSpy.changesets,
+      github: atHeadSpy.github,
+      registry: atHeadSpy.registry,
     });
-    expect(unchanged.exitCode).toBe(0);
-    expect(await readFile(outputFile, "utf8")).toBe(
-      `version=\nsha=${releaseSha}\ninclude_edge=true\ncreate_release=false\n`,
-    );
 
-    const binDir = await createTempDir("openstudy-detect-gh-");
-    const ghPath = join(binDir, "gh");
-    await Bun.write(ghPath, "#!/bin/sh\necho 'gh: Not Found (HTTP 404)' >&2\nexit 1\n");
-    Bun.spawnSync(["chmod", "+x", ghPath]);
-    const recoveryEnv = {
-      PENDING: "false",
-      CHANGED: "",
-      BEFORE_VERSION: "0.3.15",
-      GH_REPO: "soodoh/openstudy",
-      GH_TOKEN: "gh-tok",
-      GITHUB_ACTOR: "octocat",
-      IMAGE_NAME: IMAGE,
-      PATH: `${binDir}:${process.env.PATH ?? ""}`,
-      GITHUB_OUTPUT: outputFile,
-    };
+    expect(atHeadSpy.calls.hasImage).toEqual([]);
+    expect(atHeadSpy.calls.createRelease).toEqual([
+      {
+        version: "0.3.15",
+        targetSha: releaseSha,
+        notes: "- Recovered notes.\n",
+      },
+    ]);
+    expect(atHead).toEqual({
+      outcome: "recovered-release",
+      createdRelease: true,
+      metadata: {
+        published: true,
+        sha: releaseSha,
+        shortSha: releaseSha.slice(0, 7),
+        version: "0.3.15",
+        created: FIXED_CREATED,
+        tags: [
+          `${IMAGE}:edge`,
+          `${IMAGE}:sha-${releaseSha.slice(0, 7)}`,
+          `${IMAGE}:0.3.15`,
+          `${IMAGE}:0.3`,
+          `${IMAGE}:latest`,
+        ],
+      },
+    });
 
-    await Bun.write(outputFile, "");
-    const recoveredAtHead = runScript(DETECT_SCRIPT, repo.dir, recoveryEnv);
-    expect(recoveredAtHead.exitCode).toBe(0);
-    expect(await readFile(outputFile, "utf8")).toBe(
-      `version=0.3.15\nsha=${releaseSha}\ninclude_edge=true\ncreate_release=true\n`,
-    );
+    // Advance main with docs and non-bumping package.json metadata commits.
+    await repo.commit("docs: update readme", { "README.md": "updated\n" });
+    await repo.commit("chore: update package metadata", {
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        version: "0.3.15",
+        private: true,
+      }),
+    });
 
-    await repo.commit("docs: later commit", { "README.md": "after release\n" });
-    await Bun.write(outputFile, "");
-    const recoveredBehindHead = runScript(DETECT_SCRIPT, repo.dir, recoveryEnv);
-    expect(recoveredBehindHead.exitCode).toBe(0);
-    expect(await readFile(outputFile, "utf8")).toBe(
-      `version=0.3.15\nsha=${releaseSha}\ninclude_edge=false\ncreate_release=true\n`,
-    );
+    const behindSpy = createSpyAdapters({
+      pending: false,
+      hasRelease: async () => false,
+    });
+    const behind = await runRelease({
+      repoRoot: repo.dir,
+      env: process.env,
+      created: FIXED_CREATED,
+      changesets: behindSpy.changesets,
+      github: behindSpy.github,
+      registry: behindSpy.registry,
+    });
+
+    expect(behindSpy.calls.hasImage).toEqual([]);
+    expect(behindSpy.calls.createRelease).toEqual([
+      {
+        version: "0.3.15",
+        targetSha: releaseSha,
+        notes: "- Recovered notes.\n",
+      },
+    ]);
+    expect(behind).toEqual({
+      outcome: "recovered-release",
+      createdRelease: true,
+      metadata: {
+        published: true,
+        sha: releaseSha,
+        shortSha: releaseSha.slice(0, 7),
+        version: "0.3.15",
+        created: FIXED_CREATED,
+        tags: [
+          `${IMAGE}:sha-${releaseSha.slice(0, 7)}`,
+          `${IMAGE}:0.3.15`,
+          `${IMAGE}:0.3`,
+          `${IMAGE}:latest`,
+        ],
+      },
+    });
+    expect(behind.metadata.tags).not.toContain(`${IMAGE}:edge`);
   });
 
-  test("compute-release-metadata.ts honors INCLUDE_EDGE=false and rejects invalid values", async () => {
-    const dir = await createTempDir("openstudy-meta-script-test-");
-    const omitted = runScript(META_SCRIPT, dir, {
-      IMAGE_NAME: IMAGE,
-      RELEASE_SHA: SHA,
-      RELEASE_VERSION: "0.3.15",
-      INCLUDE_EDGE: "false",
-      GITHUB_OUTPUT: "",
+  test("aborts missing-release recovery before createRelease when changelog notes are missing", async () => {
+    const repo = await createGitRepoWithOrigin("openstudy-recover-missing-notes-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
     });
-    expect(omitted.exitCode).toBe(0);
-    expect(omitted.stdout).toContain(
-      `tags_json=${JSON.stringify([`${IMAGE}:sha-abcdef1`, `${IMAGE}:0.3.15`, `${IMAGE}:0.3`, `${IMAGE}:latest`])}`,
-    );
+    await repo.commit("chore: release", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.15" }),
+      "apps/web/CHANGELOG.md": "# openstudy\n\n## 0.3.14\n\n- Old.\n",
+    });
 
-    const invalid = runScript(META_SCRIPT, dir, {
-      IMAGE_NAME: IMAGE,
-      RELEASE_SHA: SHA,
-      RELEASE_VERSION: "0.3.15",
-      INCLUDE_EDGE: "no",
-      GITHUB_OUTPUT: "",
+    const spy = createSpyAdapters({
+      pending: false,
+      hasRelease: async () => false,
     });
-    expect(invalid.exitCode).not.toBe(0);
-    expect(invalid.stderr).toContain("INCLUDE_EDGE");
+
+    await expect(
+      runRelease({
+        repoRoot: repo.dir,
+        env: process.env,
+        created: FIXED_CREATED,
+        changesets: spy.changesets,
+        github: spy.github,
+        registry: spy.registry,
+      }),
+    ).rejects.toThrow(/apps\/web\/CHANGELOG\.md has no "## 0\.3\.15" entry/);
+    expect(spy.calls.createRelease).toEqual([]);
+  });
+
+  test("recovers a missing container image without reading CHANGELOG.md or recreating the GitHub Release", async () => {
+    const repo = await createGitRepoWithOrigin("openstudy-recover-image-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
+    });
+    // Intentionally omit apps/web/CHANGELOG.md to prove image-only recovery skips changelog extraction.
+    const releaseSha = await repo.commit("chore: release", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.15" }),
+    });
+
+    const atHeadSpy = createSpyAdapters({
+      pending: false,
+      hasRelease: async () => true,
+      hasImage: async () => false,
+    });
+    const atHead = await runRelease({
+      repoRoot: repo.dir,
+      env: process.env,
+      created: FIXED_CREATED,
+      changesets: atHeadSpy.changesets,
+      github: atHeadSpy.github,
+      registry: atHeadSpy.registry,
+    });
+
+    expect(atHeadSpy.calls.createRelease).toEqual([]);
+    expect(atHead).toEqual({
+      outcome: "recovered-image",
+      createdRelease: false,
+      metadata: {
+        published: true,
+        sha: releaseSha,
+        shortSha: releaseSha.slice(0, 7),
+        version: "0.3.15",
+        created: FIXED_CREATED,
+        tags: [
+          `${IMAGE}:edge`,
+          `${IMAGE}:sha-${releaseSha.slice(0, 7)}`,
+          `${IMAGE}:0.3.15`,
+          `${IMAGE}:0.3`,
+          `${IMAGE}:latest`,
+        ],
+      },
+    });
+
+    await repo.commit("docs: after release", { "README.md": "later\n" });
+
+    const behindSpy = createSpyAdapters({
+      pending: false,
+      hasRelease: async () => true,
+      hasImage: async () => false,
+    });
+    const behind = await runRelease({
+      repoRoot: repo.dir,
+      env: process.env,
+      created: FIXED_CREATED,
+      changesets: behindSpy.changesets,
+      github: behindSpy.github,
+      registry: behindSpy.registry,
+    });
+
+    expect(behindSpy.calls.createRelease).toEqual([]);
+    expect(behind).toEqual({
+      outcome: "recovered-image",
+      createdRelease: false,
+      metadata: {
+        published: true,
+        sha: releaseSha,
+        shortSha: releaseSha.slice(0, 7),
+        version: "0.3.15",
+        created: FIXED_CREATED,
+        tags: [
+          `${IMAGE}:sha-${releaseSha.slice(0, 7)}`,
+          `${IMAGE}:0.3.15`,
+          `${IMAGE}:0.3`,
+          `${IMAGE}:latest`,
+        ],
+      },
+    });
+    expect(behind.metadata.tags).not.toContain(`${IMAGE}:edge`);
+  });
+
+  test("fails recovery when no first-parent commit introduced the working-tree version", async () => {
+    const repo = await createGitRepoWithOrigin("openstudy-recover-uncommitted-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
+    });
+    await repo.writeFiles({
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "9.9.9" }),
+    });
+    const spy = createSpyAdapters({
+      pending: false,
+      hasRelease: async () => false,
+    });
+
+    await expect(
+      runRelease({
+        repoRoot: repo.dir,
+        env: process.env,
+        created: FIXED_CREATED,
+        changesets: spy.changesets,
+        github: spy.github,
+        registry: spy.registry,
+      }),
+    ).rejects.toThrow(/9\.9\.9/);
+    expect(spy.calls.createRelease).toEqual([]);
   });
 });
 
-describe("extract-release-notes.ts, as the Release job runs it", () => {
-  const SCRIPT = join(REPO_ROOT, "tooling/config/scripts/extract-release-notes.ts");
+describe("runRelease: production adapters and secret isolation", () => {
+  test("production gh adapter handles gh api (200 / HTTP 404 / HTTP 502) and gh release create flags, notes file, and cleanup", async () => {
+    const binDir = await createTempDir("openstudy-prod-gh-");
+    const captureDir = await createTempDir("openstudy-prod-gh-capture-");
+    const ghPath = join(binDir, "gh");
+    const argsFile = join(captureDir, "create-args.txt");
+    const notesCopyFile = join(captureDir, "captured-notes.md");
+    const notesPathFile = join(captureDir, "notes-path.txt");
+    const envFile = join(captureDir, "gh-env.txt");
 
-  async function runFromRepoRoot(files: Record<string, string>) {
-    const repoDir = await createTempDir("openstudy-release-notes-test-");
-    for (const [relPath, content] of Object.entries(files)) {
-      await Bun.write(join(repoDir, relPath), content);
+    await Bun.write(
+      ghPath,
+      `#!/bin/sh
+if [ "$1" = "api" ]; then
+  printf 'api:%s:%s\\n' "$GH_TOKEN" "$GH_REPO" >> "${envFile}"
+  case "$2" in
+    repos/soodoh/openstudy/releases/tags/v0.3.14)
+      echo '{"tag_name":"v0.3.14"}'
+      exit 0
+      ;;
+    repos/soodoh/openstudy/releases/tags/v0.3.15)
+      echo 'gh: Not Found (HTTP 404)' >&2
+      exit 1
+      ;;
+    *)
+      echo 'gh: Bad Gateway (HTTP 502)' >&2
+      exit 1
+      ;;
+  esac
+fi
+if [ "$1" = "release" ] && [ "$2" = "create" ]; then
+  printf 'create:%s:%s\\n' "$GH_TOKEN" "$GH_REPO" >> "${envFile}"
+  printf '%s\\n' "$@" > "${argsFile}"
+  prev=""
+  for arg in "$@"; do
+    if [ "$prev" = "--notes-file" ]; then
+      printf '%s' "$arg" > "${notesPathFile}"
+      cp "$arg" "${notesCopyFile}"
+    fi
+    prev="$arg"
+  done
+  exit 0
+fi
+exit 2
+`,
+    );
+    Bun.spawnSync(["chmod", "+x", ghPath]);
+    const envWithFakeGh = { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` };
+
+    // 1. Existing release (200) -> proceeds to registry check -> edge-only.
+    const existingRepo = await createGitRepoWithOrigin("openstudy-gh-200-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
+    });
+    const existingSpy = createSpyAdapters({
+      pending: false,
+      hasImage: async () => true,
+    });
+    const existingRes = await runRelease({
+      repoRoot: existingRepo.dir,
+      env: envWithFakeGh,
+      created: FIXED_CREATED,
+      githubRepo: "soodoh/openstudy",
+      githubToken: "gh-secret-tok",
+      changesets: existingSpy.changesets,
+      registry: existingSpy.registry,
+    });
+    expect(existingRes.outcome).toBe("edge-only");
+    expect(existingSpy.calls.hasImage).toEqual(["0.3.14"]);
+
+    // 2. Missing release (HTTP 404) -> recovers and calls gh release create with exact flags and notes.
+    const missingRepo = await createGitRepoWithOrigin("openstudy-gh-404-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
+    });
+    const releaseSha = await missingRepo.commit("chore: release", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.15" }),
+      "apps/web/CHANGELOG.md":
+        "# openstudy\n\n## 0.3.15\n\n### Patch Changes\n\n- Fixed recovery.\n",
+    });
+    const missingSpy = createSpyAdapters({ pending: false });
+    const recovered = await runRelease({
+      repoRoot: missingRepo.dir,
+      env: envWithFakeGh,
+      created: FIXED_CREATED,
+      githubRepo: "soodoh/openstudy",
+      githubToken: "gh-secret-tok",
+      changesets: missingSpy.changesets,
+      registry: missingSpy.registry,
+    });
+    expect(recovered.outcome).toBe("recovered-release");
+    expect(recovered.createdRelease).toBe(true);
+
+    const recordedArgs = (await readFile(argsFile, "utf8")).trim().split("\n");
+    const recordedNotesPath = await readFile(notesPathFile, "utf8");
+    expect(recordedArgs).toEqual([
+      "release",
+      "create",
+      "v0.3.15",
+      "--repo",
+      "soodoh/openstudy",
+      "--target",
+      releaseSha,
+      "--notes-file",
+      recordedNotesPath,
+      "--generate-notes",
+    ]);
+    expect(await readFile(notesCopyFile, "utf8")).toBe("### Patch Changes\n\n- Fixed recovery.\n");
+    expect(await Bun.file(recordedNotesPath).exists()).toBe(false);
+    expect(await readFile(envFile, "utf8")).toContain("api:gh-secret-tok:soodoh/openstudy\n");
+    expect(await readFile(envFile, "utf8")).toContain("create:gh-secret-tok:soodoh/openstudy\n");
+
+    // 3. API failure (HTTP 502) throws.
+    const errorRepo = await createGitRepoWithOrigin("openstudy-gh-502-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.16" }),
+    });
+    const errorSpy = createSpyAdapters({ pending: false });
+    await expect(
+      runRelease({
+        repoRoot: errorRepo.dir,
+        env: envWithFakeGh,
+        created: FIXED_CREATED,
+        githubRepo: "soodoh/openstudy",
+        githubToken: "gh-secret-tok",
+        changesets: errorSpy.changesets,
+        registry: errorSpy.registry,
+      }),
+    ).rejects.toThrow(/502/);
+  });
+
+  test("production GHCR adapter normalizes repo, exchanges Basic auth pull token, sends manifest Accept header, and handles 200 / 404 / 500", async () => {
+    const seen: {
+      auth?: string | null;
+      accept?: string | null;
+      method?: string;
+      scope?: string | null;
+      service?: string | null;
+    } = {};
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === "/token") {
+          seen.auth = req.headers.get("authorization");
+          seen.scope = url.searchParams.get("scope");
+          seen.service = url.searchParams.get("service");
+          return Response.json({ token: "pull-tok" });
+        }
+        if (url.pathname.startsWith("/v2/soodoh/openstudy/manifests/")) {
+          seen.method = req.method;
+          seen.accept = req.headers.get("accept");
+          if (req.headers.get("authorization") !== "Bearer pull-tok") {
+            return new Response(null, { status: 401 });
+          }
+          const tag = url.pathname.split("/").at(-1);
+          if (tag === "0.3.14") return new Response(null, { status: 200 });
+          if (tag === "0.3.15") return new Response(null, { status: 404 });
+          return new Response(null, { status: 500 });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+
+    try {
+      const origin = `http://127.0.0.1:${server.port}`;
+
+      // 200 -> image exists -> edge-only
+      const repo200 = await createGitRepoWithOrigin("openstudy-ghcr-200-", {
+        "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
+      });
+      const spy200 = createSpyAdapters({ pending: false, hasRelease: async () => true });
+      const res200 = await runRelease({
+        repoRoot: repo200.dir,
+        env: process.env,
+        image: "ghcr.io/Soodoh/OpenStudy",
+        created: FIXED_CREATED,
+        githubActor: "octocat",
+        githubToken: "gh-tok",
+        registryUrl: origin,
+        changesets: spy200.changesets,
+        github: spy200.github,
+      });
+      expect(res200.outcome).toBe("edge-only");
+      expect(seen.service).toBe("ghcr.io");
+      expect(seen.scope).toBe("repository:soodoh/openstudy:pull");
+      expect(seen.auth).toBe(`Basic ${btoa("octocat:gh-tok")}`);
+      expect(seen.method).toBe("HEAD");
+      expect(seen.accept).toContain("application/vnd.oci.image.index.v1+json");
+      expect(seen.accept).toContain("application/vnd.docker.distribution.manifest.list.v2+json");
+
+      // 404 -> image missing -> recovered-image
+      const repo404 = await createGitRepoWithOrigin("openstudy-ghcr-404-", {
+        "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
+      });
+      const releaseSha = await repo404.commit("chore: release", {
+        "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.15" }),
+      });
+      const spy404 = createSpyAdapters({ pending: false, hasRelease: async () => true });
+      const res404 = await runRelease({
+        repoRoot: repo404.dir,
+        env: process.env,
+        image: IMAGE,
+        created: FIXED_CREATED,
+        githubActor: "octocat",
+        githubToken: "gh-tok",
+        registryUrl: origin,
+        changesets: spy404.changesets,
+        github: spy404.github,
+      });
+      expect(res404.outcome).toBe("recovered-image");
+      expect(res404.metadata.sha).toBe(releaseSha);
+      expect(res404.metadata.version).toBe("0.3.15");
+
+      // 500 -> throws
+      const repo500 = await createGitRepoWithOrigin("openstudy-ghcr-500-", {
+        "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.16" }),
+      });
+      const spy500 = createSpyAdapters({ pending: false, hasRelease: async () => true });
+      await expect(
+        runRelease({
+          repoRoot: repo500.dir,
+          env: process.env,
+          image: IMAGE,
+          created: FIXED_CREATED,
+          githubActor: "octocat",
+          githubToken: "gh-tok",
+          registryUrl: origin,
+          changesets: spy500.changesets,
+          github: spy500.github,
+        }),
+      ).rejects.toThrow(/500/);
+    } finally {
+      server.stop(true);
     }
-    const proc = Bun.spawnSync([process.execPath, SCRIPT], {
-      cwd: repoDir,
+  });
+
+  test("scrubs GH_TOKEN and GITHUB_TOKEN from changeset status, version-packages, and git while passing GH_TOKEN only to gh and GHCR", async () => {
+    const realGit = Bun.which("git");
+    const realBunx = Bun.which("bunx");
+    if (!realGit || !realBunx) {
+      throw new Error("Expected git and bunx on PATH.");
+    }
+
+    const binDir = await createTempDir("openstudy-scrub-bin-");
+    const logDir = await createTempDir("openstudy-scrub-log-");
+    const logFile = join(logDir, "env-audit.log");
+    const statusPathFile = join(logDir, "status-path.txt");
+
+    const writeWrapper = async (name: string, body: string) => {
+      const fullPath = join(binDir, name);
+      await Bun.write(fullPath, body);
+      Bun.spawnSync(["chmod", "+x", fullPath]);
+    };
+
+    await writeWrapper(
+      "git",
+      `#!/bin/sh
+printf 'git:%s:%s\\n' "\${GH_TOKEN+set}" "\${GITHUB_TOKEN+set}" >> "${logFile}"
+exec "${realGit}" "$@"
+`,
+    );
+    await writeWrapper(
+      "bunx",
+      `#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    --output=*) printf '%s' "\${arg#--output=}" > "${statusPathFile}" ;;
+  esac
+done
+printf 'bunx:%s:%s\\n' "\${GH_TOKEN+set}" "\${GITHUB_TOKEN+set}" >> "${logFile}"
+exec "${realBunx}" "$@"
+`,
+    );
+    await writeWrapper(
+      "gh",
+      `#!/bin/sh
+printf 'gh:%s:%s:%s:%s\\n' "$1" "$GH_TOKEN" "\${GITHUB_TOKEN+set}" "$GH_REPO" >> "${logFile}"
+if [ "$1" = "api" ]; then
+  echo '{"tag_name":"v0.2.0"}'
+  exit 0
+fi
+exit 0
+`,
+    );
+
+    const realConfig = await readFile(join(REPO_ROOT, ".changeset", "config.json"), "utf8");
+    const repo = await createGitRepoWithOrigin("openstudy-scrub-repo-", {
+      ".gitignore": "node_modules/\n",
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        packageManager: "bun@1.4.5",
+        workspaces: ["apps/*"],
+        scripts: {
+          "version-packages": `sh -c 'printf "version-packages:%s:%s\\n" "\${GH_TOKEN+set}" "\${GITHUB_TOKEN+set}" >> "${logFile}"' && bunx --bun changeset version`,
+        },
+      }),
+      "bun.lock": "{}\n",
+      ".changeset/config.json": realConfig,
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        version: "0.1.0",
+        private: true,
+      }),
+    });
+    await symlink(join(REPO_ROOT, "node_modules"), join(repo.dir, "node_modules"));
+    await repo.commit("feat: add release changeset", {
+      ".changeset/bump.md": `---\n"openstudy": minor\n---\n\nMinor feature.\n`,
+    });
+
+    const dirtyEnv = {
+      ...process.env,
+      PATH: `${binDir}:${process.env.PATH ?? ""}`,
+      GH_TOKEN: "top-secret-gh-token",
+      GITHUB_TOKEN: "top-secret-github-token",
+    };
+
+    // 1. Fresh release path exercises bunx (changeset status), version-packages, git, and gh release create.
+    const fresh = await runRelease({
+      repoRoot: repo.dir,
+      env: dirtyEnv,
+      created: FIXED_CREATED,
+      githubRepo: "soodoh/openstudy",
+      githubToken: "top-secret-gh-token",
+      githubActor: "octocat",
+    });
+    expect(fresh.outcome).toBe("fresh-release");
+    const recordedStatusPath = await readFile(statusPathFile, "utf8");
+    expect(await Bun.file(recordedStatusPath).exists()).toBe(false);
+
+    // 2. No-pending path exercises bunx (changeset status), git, gh api, and GHCR token exchange.
+    const ghcrAuth: { header: string | null } = { header: null };
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === "/token") {
+          ghcrAuth.header = req.headers.get("authorization");
+          return Response.json({ token: "pull-tok" });
+        }
+        return new Response(null, { status: 200 });
+      },
+    });
+    try {
+      const noPending = await runRelease({
+        repoRoot: repo.dir,
+        env: dirtyEnv,
+        created: FIXED_CREATED,
+        githubRepo: "soodoh/openstudy",
+        githubToken: "top-secret-gh-token",
+        githubActor: "octocat",
+        registryUrl: `http://127.0.0.1:${server.port}`,
+      });
+      expect(noPending.outcome).toBe("edge-only");
+    } finally {
+      server.stop(true);
+    }
+
+    const lines = (await readFile(logFile, "utf8")).trim().split("\n");
+    const gitLines = lines.filter((line) => line.startsWith("git:"));
+    const bunxLines = lines.filter((line) => line.startsWith("bunx:"));
+    const versionLines = lines.filter((line) => line.startsWith("version-packages:"));
+    const ghLines = lines.filter((line) => line.startsWith("gh:"));
+
+    expect(gitLines.length).toBeGreaterThan(0);
+    expect(bunxLines.length).toBeGreaterThan(0);
+    expect(versionLines).toEqual(["version-packages::"]);
+    for (const line of gitLines) {
+      expect(line).toBe("git::");
+    }
+    for (const line of bunxLines) {
+      expect(line).toBe("bunx::");
+    }
+    expect(ghLines).toEqual([
+      "gh:release:top-secret-gh-token::soodoh/openstudy",
+      "gh:api:top-secret-gh-token::soodoh/openstudy",
+    ]);
+    expect(ghcrAuth.header).toBe(`Basic ${btoa("octocat:top-secret-gh-token")}`);
+  });
+
+  test("cleans up temp files when changeset status returns invalid JSON or gh release create fails", async () => {
+    const binDir = await createTempDir("openstudy-cleanup-err-bin-");
+    const captureDir = await createTempDir("openstudy-cleanup-err-cap-");
+    const statusPathFile = join(captureDir, "status-path.txt");
+    const notesPathFile = join(captureDir, "notes-path.txt");
+
+    const bunxPath = join(binDir, "bunx");
+    await Bun.write(
+      bunxPath,
+      `#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    --output=*)
+      printf '%s' "\${arg#--output=}" > "${statusPathFile}"
+      printf '{}' > "\${arg#--output=}"
+      ;;
+  esac
+done
+exit 0
+`,
+    );
+    Bun.spawnSync(["chmod", "+x", bunxPath]);
+
+    const ghPath = join(binDir, "gh");
+    await Bun.write(
+      ghPath,
+      `#!/bin/sh
+if [ "$1" = "api" ]; then
+  echo 'gh: Not Found (HTTP 404)' >&2
+  exit 1
+fi
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--notes-file" ]; then
+    printf '%s' "$arg" > "${notesPathFile}"
+  fi
+  prev="$arg"
+done
+echo 'gh: release creation failed' >&2
+exit 1
+`,
+    );
+    Bun.spawnSync(["chmod", "+x", ghPath]);
+
+    const repo = await createGitRepoWithOrigin("openstudy-cleanup-err-repo-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
+      "apps/web/CHANGELOG.md": "# openstudy\n\n## 0.3.14\n\n- Entry.\n",
+    });
+
+    await expect(
+      runRelease({
+        repoRoot: repo.dir,
+        env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+        created: FIXED_CREATED,
+      }),
+    ).rejects.toThrow(/releases array/);
+    expect(await Bun.file(await readFile(statusPathFile, "utf8")).exists()).toBe(false);
+
+    const spy = createSpyAdapters({ pending: false });
+    await expect(
+      runRelease({
+        repoRoot: repo.dir,
+        env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+        created: FIXED_CREATED,
+        githubRepo: "soodoh/openstudy",
+        githubToken: "gh-secret",
+        changesets: spy.changesets,
+        registry: spy.registry,
+      }),
+    ).rejects.toThrow(/gh release create/);
+    expect(await Bun.file(await readFile(notesPathFile, "utf8")).exists()).toBe(false);
+  });
+});
+
+describe("run-release.ts, as the Release job runs it", () => {
+  const SCRIPT = join(REPO_ROOT, "tooling/config/scripts/run-release.ts");
+
+  async function writeFakeBunxNoPending(binDir: string): Promise<void> {
+    const bunxPath = join(binDir, "bunx");
+    await Bun.write(
+      bunxPath,
+      `#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    --output=*) printf '{"changesets":[],"releases":[]}' > "\${arg#--output=}" ;;
+  esac
+done
+exit 0
+`,
+    );
+    Bun.spawnSync(["chmod", "+x", bunxPath]);
+  }
+
+  test("appends the 6 formatted outputs to GITHUB_OUTPUT and logs a summary, or prints only the 6 lines to stdout when unset", async () => {
+    const binDir = await createTempDir("openstudy-run-release-bin-");
+    await writeFakeBunxNoPending(binDir);
+
+    const repo = await createGitRepoWithOrigin("openstudy-run-release-cli-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.0.0" }),
+    });
+    const headSha = repo.head();
+    const shortSha = headSha.slice(0, 7);
+    const outputFile = join(repo.dir, "github-output.txt");
+    const baseEnv = {
+      ...process.env,
+      PATH: `${binDir}:${process.env.PATH ?? ""}`,
+      IMAGE_NAME: IMAGE,
+    };
+
+    const withOutput = Bun.spawnSync([process.execPath, SCRIPT], {
+      cwd: repo.dir,
+      env: { ...baseEnv, GITHUB_OUTPUT: outputFile },
       stdout: "pipe",
       stderr: "pipe",
     });
-    return {
-      exitCode: proc.exitCode,
-      stdout: proc.stdout.toString(),
-      stderr: proc.stderr.toString(),
-    };
-  }
+    expect(withOutput.exitCode).toBe(0);
+    expect(withOutput.stderr.toString()).toBe("");
+    expect(withOutput.stdout.toString().trim()).toContain("edge-only");
 
-  const PACKAGE_JSON = JSON.stringify({ name: "openstudy", version: "1.1.0" });
+    const fileLines = (await readFile(outputFile, "utf8")).trim().split("\n");
+    expect(fileLines).toHaveLength(6);
+    expect(fileLines[0]).toBe("published=false");
+    expect(fileLines[1]).toBe(`sha=${headSha}`);
+    expect(fileLines[2]).toBe(`short_sha=${shortSha}`);
+    expect(fileLines[3]).toBe(`version=edge-${shortSha}`);
+    expect(fileLines[4]).toMatch(/^created=\d{4}-\d{2}-\d{2}T/);
+    expect(fileLines[5]).toBe(
+      `tags_json=${JSON.stringify([`${IMAGE}:edge`, `${IMAGE}:sha-${shortSha}`])}`,
+    );
 
-  test("prints the entry for the version in apps/web/package.json", async () => {
-    const result = await runFromRepoRoot({
-      "apps/web/package.json": PACKAGE_JSON,
-      "apps/web/CHANGELOG.md": "# openstudy\n\n## 1.1.0\n\n- New.\n\n## 1.0.0\n\n- Old.\n",
+    const withoutOutput = Bun.spawnSync([process.execPath, SCRIPT], {
+      cwd: repo.dir,
+      env: { ...baseEnv, GITHUB_OUTPUT: "" },
+      stdout: "pipe",
+      stderr: "pipe",
     });
+    expect(withoutOutput.exitCode).toBe(0);
+    expect(withoutOutput.stderr.toString()).toBe("");
 
-    expect(result).toEqual({ exitCode: 0, stdout: "- New.\n", stderr: "" });
+    const stdoutLines = withoutOutput.stdout.toString().trim().split("\n");
+    expect(stdoutLines).toHaveLength(6);
+    expect(stdoutLines[0]).toBe("published=false");
+    expect(stdoutLines[1]).toBe(`sha=${headSha}`);
+    expect(stdoutLines[2]).toBe(`short_sha=${shortSha}`);
+    expect(stdoutLines[3]).toBe(`version=edge-${shortSha}`);
+    expect(stdoutLines[4]).toMatch(/^created=\d{4}-\d{2}-\d{2}T/);
+    expect(stdoutLines[5]).toBe(
+      `tags_json=${JSON.stringify([`${IMAGE}:edge`, `${IMAGE}:sha-${shortSha}`])}`,
+    );
   });
 
-  test("fails and names the version when the changelog has no entry for it", async () => {
-    const result = await runFromRepoRoot({
-      "apps/web/package.json": PACKAGE_JSON,
-      "apps/web/CHANGELOG.md": "# openstudy\n\n## 1.0.0\n\n- Old.\n",
+  test("ignores REGISTRY_URL from the environment so GH_TOKEN cannot be redirected", async () => {
+    const binDir = await createTempDir("openstudy-run-release-reg-bin-");
+    await writeFakeBunxNoPending(binDir);
+    const ghPath = join(binDir, "gh");
+    await Bun.write(ghPath, '#!/bin/sh\necho \'{"tag_name":"v0.3.14"}\'\nexit 0\n');
+    Bun.spawnSync(["chmod", "+x", ghPath]);
+
+    let decoyHits = 0;
+    const decoyServer = Bun.serve({
+      port: 0,
+      fetch() {
+        decoyHits += 1;
+        return Response.json({ token: "decoy" });
+      },
     });
 
-    expect(result.exitCode).not.toBe(0);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toContain('apps/web/CHANGELOG.md has no "## 1.1.0" entry');
-  });
+    try {
+      const repo = await createGitRepoWithOrigin("openstudy-run-release-reg-", {
+        "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
+      });
 
-  test("fails and names the changelog when it is missing", async () => {
-    const result = await runFromRepoRoot({ "apps/web/package.json": PACKAGE_JSON });
+      const proc = Bun.spawnSync([process.execPath, SCRIPT], {
+        cwd: repo.dir,
+        env: {
+          ...process.env,
+          PATH: `${binDir}:${process.env.PATH ?? ""}`,
+          IMAGE_NAME: "127.0.0.1:1/soodoh/openstudy",
+          GH_REPO: "soodoh/openstudy",
+          GH_TOKEN: "gh-secret",
+          GITHUB_ACTOR: "octocat",
+          REGISTRY_URL: `http://127.0.0.1:${decoyServer.port}`,
+          GITHUB_OUTPUT: "",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
 
-    expect(result.exitCode).not.toBe(0);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("apps/web/CHANGELOG.md");
+      expect(proc.exitCode).not.toBe(0);
+      expect(proc.stderr.toString()).toContain("127.0.0.1:1");
+      expect(decoyHits).toBe(0);
+    } finally {
+      decoyServer.stop(true);
+    }
   });
 });
 
@@ -757,7 +1523,6 @@ describe("pin-previous-release.ts, as the Release job runs it", () => {
   const OLD_DIGEST = `sha256:${"a".repeat(64)}`;
   const NEW_DIGEST = `sha256:${"b".repeat(64)}`;
 
-  /** The committed pin file, with a fixed release in place of whichever one it names today. */
   async function committedPinAt(tag: string, digest: string): Promise<string> {
     const committed = await readFile(join(REPO_ROOT, PIN_PATH), "utf8");
     return committed
@@ -787,7 +1552,6 @@ describe("pin-previous-release.ts, as the Release job runs it", () => {
     ["0.4.0", "0.4.1"],
     ["0.9.0", "0.10.0"],
     ["0.10.0", "1.0.0"],
-    // A rebuilt image keeps the version and changes the digest.
     ["0.4.1", "0.4.1"],
   ])("moves the pin from %s to the %s release and its digest", async (from, to) => {
     const result = await pin(await committedPinAt(from, OLD_DIGEST), to, NEW_DIGEST);
@@ -851,146 +1615,97 @@ describe("Changesets configuration & versioning", () => {
     expect(violations).toEqual([]);
   });
 
-  test("versions only openstudy and writes apps/web/CHANGELOG.md", async () => {
-    // Add a minor changeset for openstudy and run `changeset version`, as the Release job does.
-    const repoDir = await versionWorkspaceFixture({
-      webVersion: "0.0.0",
-      changeset: `---\n"openstudy": minor\n---\n\nAdd deployable multi-arch container image.\n`,
+  test("versions only openstudy, commits and pushes, and writes apps/web/CHANGELOG.md via real @changesets/cli", async () => {
+    const realConfig = await readFile(join(REPO_ROOT, ".changeset", "config.json"), "utf8");
+    const repo = await createGitRepoWithOrigin("openstudy-changesets-e2e-", {
+      ".gitignore": "node_modules/\n",
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        packageManager: "bun@1.4.5",
+        workspaces: ["apps/*", "packages/*", "tooling/*"],
+        scripts: { "version-packages": "bunx --bun changeset version" },
+      }),
+      "bun.lock": "{}\n",
+      ".changeset/config.json": realConfig,
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        version: "0.0.0",
+        private: true,
+      }),
+      "apps/landing/package.json": JSON.stringify({
+        name: "@openstudy/landing",
+        version: "0.0.0",
+        private: true,
+      }),
+      "apps/e2e/package.json": JSON.stringify({
+        name: "@openstudy/e2e",
+        version: "0.0.0",
+        private: true,
+      }),
+      "tooling/config/package.json": JSON.stringify({
+        name: "@openstudy/config",
+        version: "0.0.0",
+        private: true,
+      }),
+      "packages/domain/package.json": JSON.stringify({
+        name: "@openstudy/domain",
+        version: "0.0.0",
+        private: true,
+      }),
+    });
+    await symlink(join(REPO_ROOT, "node_modules"), join(repo.dir, "node_modules"));
+    await repo.commit("feat: add container release changeset", {
+      ".changeset/release.md": `---\n"openstudy": minor\n---\n\nAdd deployable multi-arch container image.\n`,
     });
 
-    const webPkg = JSON.parse(await readFile(join(repoDir, "apps/web/package.json"), "utf8")) as {
+    const spy = createSpyAdapters();
+    const result = await runRelease({
+      repoRoot: repo.dir,
+      env: process.env,
+      created: FIXED_CREATED,
+      github: spy.github,
+      registry: spy.registry,
+    });
+
+    const webPkg = JSON.parse(await readFile(join(repo.dir, "apps/web/package.json"), "utf8")) as {
       version: string;
     };
     const landingPkg = JSON.parse(
-      await readFile(join(repoDir, "apps/landing/package.json"), "utf8"),
+      await readFile(join(repo.dir, "apps/landing/package.json"), "utf8"),
     ) as { version: string };
     const domainPkg = JSON.parse(
-      await readFile(join(repoDir, "packages/domain/package.json"), "utf8"),
+      await readFile(join(repo.dir, "packages/domain/package.json"), "utf8"),
     ) as { version: string };
     expect(webPkg.version).toBe("0.1.0");
     expect(landingPkg.version).toBe("0.0.0");
     expect(domainPkg.version).toBe("0.0.0");
 
-    const changelog = await readFile(join(repoDir, "apps/web/CHANGELOG.md"), "utf8");
-    expect(changelog).toContain("## 0.1.0");
-    expect(changelog).toContain("Add deployable multi-arch container image.");
-  });
-
-  test("releases a minor changeset on the 0.1.0 baseline as 0.2.0, tagged 0.2.0, 0.2, and latest", async () => {
-    const repoDir = await versionWorkspaceFixture({
-      webVersion: "0.1.0",
-      changeset: `---\n"openstudy": minor\n---\n\nNext 0.x minor release.\n`,
-    });
-    const { version } = JSON.parse(
-      await readFile(join(repoDir, "apps/web/package.json"), "utf8"),
-    ) as { version: string };
-
-    const meta = computeReleaseMetadata({ image: IMAGE, sha: SHA, releaseVersion: version });
-
-    expect(meta.published).toBe(true);
-    expect(meta.version).toBe("0.2.0");
-    const versionTags = meta.tags.filter(
-      (tag) => tag !== `${IMAGE}:edge` && tag !== `${IMAGE}:sha-${SHA.slice(0, 7)}`,
+    const pushedSha = repo.originHead();
+    expect(result.outcome).toBe("fresh-release");
+    expect(result.metadata.version).toBe("0.1.0");
+    expect(result.metadata.sha).toBe(pushedSha);
+    expect(result.metadata.tags).toEqual([
+      `${IMAGE}:edge`,
+      `${IMAGE}:sha-${pushedSha.slice(0, 7)}`,
+      `${IMAGE}:0.1.0`,
+      `${IMAGE}:0.1`,
+      `${IMAGE}:latest`,
+    ]);
+    expect(spy.calls.createRelease).toHaveLength(1);
+    expect(spy.calls.createRelease[0]?.version).toBe("0.1.0");
+    expect(spy.calls.createRelease[0]?.targetSha).toBe(pushedSha);
+    expect(spy.calls.createRelease[0]?.notes).toContain(
+      "Add deployable multi-arch container image.",
     );
-    expect(versionTags).toEqual([`${IMAGE}:0.2.0`, `${IMAGE}:0.2`, `${IMAGE}:latest`]);
   });
 });
 
-/** A throwaway git workspace shaped like this repo, with `changeset version` already run on it. */
-async function versionWorkspaceFixture({
-  webVersion,
-  changeset,
-}: {
-  readonly webVersion: string;
-  readonly changeset: string;
-}): Promise<string> {
-  const repoDir = await createTempDir("openstudy-changesets-test-");
-  const realConfig = await readFile(join(REPO_ROOT, ".changeset", "config.json"), "utf8");
-
-  const files: Record<string, string> = {
-    "package.json": JSON.stringify({
-      name: "openstudy-workspace",
-      private: true,
-      packageManager: "bun@1.4.5",
-      workspaces: ["apps/*", "packages/*", "tooling/*"],
-    }),
-    "bun.lock": "{}\n",
-    ".changeset/config.json": realConfig,
-    "apps/web/package.json": JSON.stringify({
-      name: "openstudy",
-      version: webVersion,
-      private: true,
-    }),
-    "apps/landing/package.json": JSON.stringify({
-      name: "@openstudy/landing",
-      version: "0.0.0",
-      private: true,
-    }),
-    "apps/e2e/package.json": JSON.stringify({
-      name: "@openstudy/e2e",
-      version: "0.0.0",
-      private: true,
-    }),
-    "tooling/config/package.json": JSON.stringify({
-      name: "@openstudy/config",
-      version: "0.0.0",
-      private: true,
-    }),
-    "packages/domain/package.json": JSON.stringify({
-      name: "@openstudy/domain",
-      version: "0.0.0",
-      private: true,
-    }),
-  };
-
-  for (const [relPath, content] of Object.entries(files)) {
-    const fullPath = join(repoDir, relPath);
-    await mkdir(join(fullPath, ".."), { recursive: true });
-    await Bun.write(fullPath, content);
-  }
-
-  const runGit = (args: string[]) => {
-    const proc = Bun.spawnSync(["git", ...args], {
-      cwd: repoDir,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    if (proc.exitCode !== 0) {
-      throw new Error(`git ${args.join(" ")} failed: ${proc.stderr.toString()}`);
-    }
-    return proc.stdout.toString().trim();
-  };
-
-  runGit(["init", "-b", "main"]);
-  runGit(["config", "user.name", "OpenStudy Test"]);
-  runGit(["config", "user.email", "test@openstudy.invalid"]);
-  runGit(["add", "."]);
-  runGit(["commit", "-m", "chore: initial fixture"]);
-
-  const changesetBin = join(REPO_ROOT, "node_modules", ".bin", "changeset");
-
-  await Bun.write(join(repoDir, ".changeset", "release.md"), changeset);
-
-  const versionProc = Bun.spawnSync([process.execPath, changesetBin, "version"], {
-    cwd: repoDir,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (versionProc.exitCode !== 0) {
-    throw new Error(`changeset version failed: ${versionProc.stderr.toString()}`);
-  }
-  return repoDir;
-}
-
 describe("GHCR release workflow validation", () => {
-  test("validates .github/workflows/release.yml parses cleanly and enforces direct-push versioning, native multi-arch, and manifest merge rules", async () => {
+  test("validates .github/workflows/release.yml parses cleanly and enforces single-step release pipeline, native multi-arch, and manifest merge rules", async () => {
     const violations = await validateReleaseWorkflow(REPO_ROOT);
     expect(violations).toEqual([]);
   });
-
-  const EXTRACT =
-    'bun tooling/config/scripts/extract-release-notes.ts > "$RUNNER_TEMP/release-notes.md"';
-  const NOTES_FLAG = ' --notes-file "$RUNNER_TEMP/release-notes.md"';
 
   /** Validates a copy of the committed release.yml with `find` replaced. */
   async function validateEditedWorkflow(find: string, replacement: string): Promise<string[]> {
@@ -1005,26 +1720,81 @@ describe("GHCR release workflow validation", () => {
   }
 
   test.each([
-    ["omits the changelog notes", NOTES_FLAG, ""],
-    ["reads notes from another file", NOTES_FLAG, ' --notes-file "$RUNNER_TEMP/other.md"'],
-    ["omits the pull request list", " --generate-notes\n", "\n"],
-  ])("rejects a GitHub Release that %s", async (_label, find, replacement) => {
-    expect(await validateEditedWorkflow(find, replacement)).toEqual([
-      expect.stringContaining("--notes-file"),
-    ]);
-  });
-
-  test.each([
-    ["never extracts the changelog entry", EXTRACT, "echo skipped"],
-    ["ignores a failed extraction", EXTRACT, `${EXTRACT} || true`],
     [
-      "continues after a failed extraction step",
-      `run: ${EXTRACT}`,
-      `continue-on-error: true\n        run: ${EXTRACT}`,
+      "runs without the release environment",
+      "    environment:\n      name: release\n      deployment: false\n    # Only after CI passed",
+      "    environment:\n      name: other\n      deployment: false\n    # Only after CI passed",
+      "environment",
     ],
-  ])("rejects a release job that %s", async (_label, find, replacement) => {
+    [
+      "drops packages: read permission",
+      "    permissions:\n      contents: write\n      packages: read",
+      "    permissions:\n      contents: write",
+      "packages: read",
+    ],
+    [
+      "uses a shallow checkout",
+      "          fetch-depth: 0",
+      "          fetch-depth: 1",
+      "fetch-depth: 0",
+    ],
+    [
+      "skips run-release.ts",
+      "run: bun tooling/config/scripts/run-release.ts",
+      "run: echo skipped",
+      "run-release.ts",
+    ],
+    [
+      "swallows a failed run-release.ts command",
+      "run: bun tooling/config/scripts/run-release.ts",
+      "run: bun tooling/config/scripts/run-release.ts || true",
+      "run-release.ts",
+    ],
+    [
+      "continues after a failed run-release.ts step",
+      "run: bun tooling/config/scripts/run-release.ts",
+      "continue-on-error: true\n        run: bun tooling/config/scripts/run-release.ts",
+      "run-release.ts",
+    ],
+    [
+      "omits GH_TOKEN from run-release.ts",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions expression syntax
+      "          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n",
+      "",
+      "GH_TOKEN",
+    ],
+    [
+      "omits GH_REPO from run-release.ts",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions expression syntax
+      "          GH_REPO: ${{ github.repository }}\n",
+      "",
+      "GH_REPO",
+    ],
+    [
+      "omits GITHUB_ACTOR from run-release.ts",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions expression syntax
+      "          GITHUB_ACTOR: ${{ github.actor }}\n",
+      "",
+      "GITHUB_ACTOR",
+    ],
+    [
+      "omits IMAGE_NAME from run-release.ts",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions expression syntax
+      "          IMAGE_NAME: ${{ env.IMAGE_NAME }}\n",
+      "",
+      "IMAGE_NAME",
+    ],
+    [
+      "unwires a release job output from the run-release.ts step",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions expression syntax
+      "      published: ${{ steps.release.outputs.published }}",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions expression syntax
+      "      published: ${{ steps.other.outputs.published }}",
+      "published",
+    ],
+  ])("rejects a release job that %s", async (_label, find, replacement, expected) => {
     expect(await validateEditedWorkflow(find, replacement)).toEqual([
-      expect.stringContaining("extract-release-notes.ts"),
+      expect.stringContaining(expected),
     ]);
   });
 
@@ -1064,80 +1834,6 @@ describe("GHCR release workflow validation", () => {
     expect(
       await validateEditedWorkflow("    outputs:\n      digest:", "    outputs:\n      other:"),
     ).toEqual([expect.stringContaining("digest")]);
-  });
-
-  test("rejects a release job that extracts the entry only after pushing the release", async () => {
-    const committed = await readFile(join(REPO_ROOT, ".github/workflows/release.yml"), "utf8");
-    const nextStep = "      - name: Compute container release metadata and tags";
-    const extractedLate = committed
-      .replace(EXTRACT, () => "echo skipped")
-      .replace(nextStep, () => `      - run: ${EXTRACT}\n\n${nextStep}`);
-
-    expect(await validateEditedWorkflow(committed, extractedLate)).toEqual([
-      expect.stringContaining("before pushing"),
-    ]);
-  });
-
-  test.each([
-    [
-      "drops packages: read permission",
-      "    permissions:\n      contents: write\n      packages: read",
-      "    permissions:\n      contents: write",
-      "packages: read",
-    ],
-    [
-      "uses a shallow checkout",
-      "          fetch-depth: 0",
-      "          fetch-depth: 1",
-      "fetch-depth: 0",
-    ],
-    [
-      "skips detect-release.ts",
-      "run: bun tooling/config/scripts/detect-release.ts",
-      "run: echo skipped",
-      "detect-release.ts",
-    ],
-    [
-      "ignores a failed detect-release.ts step",
-      "run: bun tooling/config/scripts/detect-release.ts",
-      "continue-on-error: true\n        run: bun tooling/config/scripts/detect-release.ts",
-      "detect-release.ts",
-    ],
-    [
-      "drops recovery release notes extraction",
-      `      - name: Extract release notes for recovery\n        if: steps.version.outputs.create_release == 'true' && steps.commit.outputs.changed != 'true'\n        run: ${EXTRACT}\n\n`,
-      "",
-      "recovery",
-    ],
-    [
-      "continues after a failed recovery extraction step",
-      `      - name: Extract release notes for recovery\n        if: steps.version.outputs.create_release == 'true' && steps.commit.outputs.changed != 'true'\n        run: ${EXTRACT}`,
-      `      - name: Extract release notes for recovery\n        if: steps.version.outputs.create_release == 'true' && steps.commit.outputs.changed != 'true'\n        continue-on-error: true\n        run: ${EXTRACT}`,
-      "extract-release-notes.ts",
-    ],
-    [
-      "guards Create GitHub Release with version instead of create_release",
-      "      - name: Create GitHub Release\n        if: steps.version.outputs.create_release == 'true'",
-      "      - name: Create GitHub Release\n        if: steps.version.outputs.version != ''",
-      "create_release",
-    ],
-    [
-      "drops INCLUDE_EDGE from metadata computation",
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions expression syntax
-      "          INCLUDE_EDGE: ${{ steps.version.outputs.include_edge }}\n",
-      "",
-      "INCLUDE_EDGE",
-    ],
-    [
-      "removes compute-release-metadata.ts",
-      "run: bun tooling/config/scripts/compute-release-metadata.ts",
-      "run: echo skipped",
-      "compute-release-metadata.ts",
-    ],
-  ])("rejects a release job that %s", async (_label, find, replacement, expected) => {
-    expect(await validateEditedWorkflow(find, replacement)).toEqual([
-      expect.stringContaining(expected),
-    ]);
   });
 });
 

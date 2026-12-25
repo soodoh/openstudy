@@ -47,12 +47,12 @@ jobs:
       contents: write
       packages: read
     outputs:
-      published: ${{ steps.meta.outputs.published }}
-      sha: ${{ steps.meta.outputs.sha }}
-      short_sha: ${{ steps.meta.outputs.short_sha }}
-      version: ${{ steps.meta.outputs.version }}
-      created: ${{ steps.meta.outputs.created }}
-      tags_json: ${{ steps.meta.outputs.tags_json }}
+      published: ${{ steps.release.outputs.published }}
+      sha: ${{ steps.release.outputs.sha }}
+      short_sha: ${{ steps.release.outputs.short_sha }}
+      version: ${{ steps.release.outputs.version }}
+      created: ${{ steps.release.outputs.created }}
+      tags_json: ${{ steps.release.outputs.tags_json }}
 
     steps:
       - name: Checkout repository
@@ -75,73 +75,14 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Check for pending changesets
-        id: changesets
-        run: |
-          bunx --bun changeset status --output="$RUNNER_TEMP/changeset-status.json"
-          echo "pending=$(jq '.releases | length > 0' "$RUNNER_TEMP/changeset-status.json")" >> "$GITHUB_OUTPUT"
-          echo "before_version=$(jq -r .version apps/web/package.json)" >> "$GITHUB_OUTPUT"
-
-      - name: Version packages
-        if: steps.changesets.outputs.pending == 'true'
-        run: bun run version-packages
-
-      # The entry becomes the GitHub Release notes. Extracting it before the push means a missing
-      # entry fails the run before anything is pushed, so a later run can still release the version.
-      - name: Extract release notes
-        if: steps.changesets.outputs.pending == 'true'
-        run: bun tooling/config/scripts/extract-release-notes.ts > "$RUNNER_TEMP/release-notes.md"
-
-      - name: Commit and push release
-        id: commit
-        if: steps.changesets.outputs.pending == 'true'
-        run: |
-          if [[ -n "$(git status --porcelain)" ]]; then
-            git add -A
-            git commit -m "chore: release"
-            git push origin HEAD:main
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No changes to commit"
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      # Only a pushed version bump or an unpublished release (e.g. after a run failed following
-      # `chore: release`) publishes a version; recovering behind main's tip leaves :edge put.
-      - name: Detect released version
-        id: version
+      - name: Run release pipeline
+        id: release
         env:
-          PENDING: ${{ steps.changesets.outputs.pending }}
-          CHANGED: ${{ steps.commit.outputs.changed }}
-          BEFORE_VERSION: ${{ steps.changesets.outputs.before_version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           GITHUB_ACTOR: ${{ github.actor }}
           IMAGE_NAME: ${{ env.IMAGE_NAME }}
-        run: bun tooling/config/scripts/detect-release.ts
-
-      - name: Extract release notes for recovery
-        if: steps.version.outputs.create_release == 'true' && steps.commit.outputs.changed != 'true'
-        run: bun tooling/config/scripts/extract-release-notes.ts > "$RUNNER_TEMP/release-notes.md"
-
-      - name: Create GitHub Release
-        if: steps.version.outputs.create_release == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ steps.version.outputs.version }}
-          TARGET_SHA: ${{ steps.version.outputs.sha }}
-        # --generate-notes appends the merged PR list after the changelog entry.
-        run: gh release create "v${VERSION}" --target "$TARGET_SHA" --notes-file "$RUNNER_TEMP/release-notes.md" --generate-notes
-
-      - name: Compute container release metadata and tags
-        id: meta
-        env:
-          IMAGE_NAME: ${{ env.IMAGE_NAME }}
-          RELEASE_SHA: ${{ steps.version.outputs.sha }}
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          INCLUDE_EDGE: ${{ steps.version.outputs.include_edge }}
-        run: bun tooling/config/scripts/compute-release-metadata.ts
+        run: bun tooling/config/scripts/run-release.ts
 
   build:
     name: Build (${{ matrix.platform }})
