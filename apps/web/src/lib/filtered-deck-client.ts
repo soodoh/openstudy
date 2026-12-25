@@ -27,6 +27,40 @@ export async function previewFilteredDeckApi(
   return body.preview;
 }
 
+interface FilteredDeckMutationResponseBody {
+  readonly filteredDeckId?: string;
+  readonly pulledCount?: number;
+  readonly returnedCount?: number;
+  readonly overview?: CollectionOverviewData;
+  readonly code?: string;
+  readonly error?: string;
+}
+
+async function sendFilteredDeckMutation(
+  path: string,
+  method: "POST" | "PATCH" | "DELETE",
+  payload: Record<string, unknown>,
+  fallbackError: string,
+): Promise<FilteredDeckMutationResponseBody | null> {
+  const response = await fetch(path, {
+    method,
+    headers: { "content-type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify({
+      ...payload,
+      operationId: createOperationId(),
+    }),
+  });
+  const body = (await response.json().catch(() => null)) as FilteredDeckMutationResponseBody | null;
+  if (!response.ok) {
+    throw new ApiError(body?.error ?? fallbackError, {
+      status: response.status,
+      code: body?.code,
+    });
+  }
+  return body;
+}
+
 export async function createFilteredDeckApi(input: {
   readonly name: string;
   readonly filters: readonly FilteredDeckFilter[];
@@ -39,28 +73,24 @@ export async function createFilteredDeckApi(input: {
   readonly pulledCount: number;
   readonly overview?: CollectionOverviewData;
 }> {
-  const response = await fetch("/api/collection/filtered-decks", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    credentials: "same-origin",
-    body: JSON.stringify({
+  const body = await sendFilteredDeckMutation(
+    "/api/collection/filtered-decks",
+    "POST",
+    {
       name: input.name,
       filters: input.filters,
       reschedule: input.reschedule,
       cramDelays: input.cramDelays,
       buildNow: input.buildNow ?? true,
       baseRevision: input.baseRevision ?? null,
-      operationId: createOperationId(),
-    }),
-  });
-  const body = (await response.json().catch(() => null)) as {
-    filteredDeckId?: string;
-    pulledCount?: number;
-    overview?: CollectionOverviewData;
-    error?: string;
-  } | null;
-  if (!response.ok || !body?.filteredDeckId) {
-    throw new Error(body?.error ?? "Could not create Filtered Deck.");
+    },
+    "Could not create Filtered Deck.",
+  );
+  if (!body?.filteredDeckId) {
+    throw new ApiError(body?.error ?? "Could not create Filtered Deck.", {
+      status: 500,
+      code: body?.code,
+    });
   }
   return {
     filteredDeckId: body.filteredDeckId,
@@ -82,31 +112,24 @@ export async function updateFilteredDeckApi(input: {
   readonly pulledCount: number;
   readonly overview?: CollectionOverviewData;
 }> {
-  const response = await fetch(
+  const body = await sendFilteredDeckMutation(
     `/api/collection/filtered-decks/${encodeURIComponent(input.filteredDeckId)}`,
+    "PATCH",
     {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({
-        name: input.name,
-        filters: input.filters,
-        reschedule: input.reschedule,
-        cramDelays: input.cramDelays,
-        rebuildNow: input.rebuildNow ?? true,
-        baseRevision: input.baseRevision ?? null,
-        operationId: createOperationId(),
-      }),
+      name: input.name,
+      filters: input.filters,
+      reschedule: input.reschedule,
+      cramDelays: input.cramDelays,
+      rebuildNow: input.rebuildNow ?? true,
+      baseRevision: input.baseRevision ?? null,
     },
+    "Could not update Filtered Deck.",
   );
-  const body = (await response.json().catch(() => null)) as {
-    filteredDeckId?: string;
-    pulledCount?: number;
-    overview?: CollectionOverviewData;
-    error?: string;
-  } | null;
-  if (!response.ok || !body?.filteredDeckId) {
-    throw new Error(body?.error ?? "Could not update Filtered Deck.");
+  if (!body?.filteredDeckId) {
+    throw new ApiError(body?.error ?? "Could not update Filtered Deck.", {
+      status: 500,
+      code: body?.code,
+    });
   }
   return {
     filteredDeckId: body.filteredDeckId,
@@ -122,30 +145,12 @@ export async function rebuildFilteredDeckApi(
   readonly pulledCount: number;
   readonly overview?: CollectionOverviewData;
 }> {
-  const response = await fetch(
+  const body = await sendFilteredDeckMutation(
     `/api/collection/filtered-decks/${encodeURIComponent(filteredDeckId)}/rebuild`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({
-        baseRevision: baseRevision ?? null,
-        operationId: createOperationId(),
-      }),
-    },
+    "POST",
+    { baseRevision: baseRevision ?? null },
+    "Could not rebuild Filtered Deck.",
   );
-  const body = (await response.json().catch(() => null)) as {
-    pulledCount?: number;
-    overview?: CollectionOverviewData;
-    code?: string;
-    error?: string;
-  } | null;
-  if (!response.ok) {
-    throw new ApiError(body?.error ?? "Could not rebuild Filtered Deck.", {
-      status: response.status,
-      code: body?.code,
-    });
-  }
   return {
     pulledCount: body?.pulledCount ?? 0,
     overview: body?.overview,
@@ -159,30 +164,12 @@ export async function emptyFilteredDeckApi(
   readonly returnedCount: number;
   readonly overview?: CollectionOverviewData;
 }> {
-  const response = await fetch(
+  const body = await sendFilteredDeckMutation(
     `/api/collection/filtered-decks/${encodeURIComponent(filteredDeckId)}/empty`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({
-        baseRevision: baseRevision ?? null,
-        operationId: createOperationId(),
-      }),
-    },
+    "POST",
+    { baseRevision: baseRevision ?? null },
+    "Could not empty Filtered Deck.",
   );
-  const body = (await response.json().catch(() => null)) as {
-    returnedCount?: number;
-    overview?: CollectionOverviewData;
-    code?: string;
-    error?: string;
-  } | null;
-  if (!response.ok) {
-    throw new ApiError(body?.error ?? "Could not empty Filtered Deck.", {
-      status: response.status,
-      code: body?.code,
-    });
-  }
   return {
     returnedCount: body?.returnedCount ?? 0,
     overview: body?.overview,
@@ -196,26 +183,12 @@ export async function deleteFilteredDeckApi(
   readonly returnedCount: number;
   readonly overview?: CollectionOverviewData;
 }> {
-  const response = await fetch(
+  const body = await sendFilteredDeckMutation(
     `/api/collection/filtered-decks/${encodeURIComponent(filteredDeckId)}`,
-    {
-      method: "DELETE",
-      headers: { "content-type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({
-        baseRevision: baseRevision ?? null,
-        operationId: createOperationId(),
-      }),
-    },
+    "DELETE",
+    { baseRevision: baseRevision ?? null },
+    "Could not delete Filtered Deck.",
   );
-  const body = (await response.json().catch(() => null)) as {
-    returnedCount?: number;
-    overview?: CollectionOverviewData;
-    error?: string;
-  } | null;
-  if (!response.ok) {
-    throw new Error(body?.error ?? "Could not delete Filtered Deck.");
-  }
   return {
     returnedCount: body?.returnedCount ?? 0,
     overview: body?.overview,

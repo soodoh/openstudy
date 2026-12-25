@@ -39,6 +39,23 @@ export function isStaleRevisionResponse(
   return response.status === 409 && body?.code === "STALE_BASE_REVISION";
 }
 
+export const STALE_COLLECTION_MESSAGE = "Your Collection changed elsewhere. Please try again.";
+
 export function isStaleBaseRevisionError(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.code === "STALE_BASE_REVISION";
+}
+
+export async function refreshOnStaleBaseRevision<T>(
+  run: () => Promise<T>,
+  refresh: () => Promise<unknown>,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (isStaleBaseRevisionError(error)) {
+      await refresh().catch(() => null);
+      throw new Error(STALE_COLLECTION_MESSAGE);
+    }
+    throw error;
+  }
 }

@@ -13,8 +13,12 @@ import type {
   StudySessionData,
   StudyUndoEntry,
 } from "../server/runtime-registry";
-import { ApiError, isStaleBaseRevisionError } from "./http-error";
-import type { FetchNoteDetailResult, PatchCollectionNoteResult } from "./note-editor-client";
+import { ApiError, isStaleBaseRevisionError, STALE_COLLECTION_MESSAGE } from "./http-error";
+import {
+  type FetchNoteDetailResult,
+  type PatchCollectionNoteResult,
+  resolveStaleNoteRefresh,
+} from "./note-editor-client";
 import { createOperationId as defaultCreateOperationId } from "./operation-id";
 import {
   httpStudySessionTransport,
@@ -27,13 +31,8 @@ import {
 export const STUDY_UNDO_STACK_LIMIT = 30;
 
 const CARD_NOT_DUE_MESSAGE = "This card is no longer due.";
-const STALE_COLLECTION_MESSAGE = "Your Collection changed elsewhere. Please try again.";
 const STALE_SESSION_REFRESHED_MESSAGE =
   "Your Collection changed elsewhere. Your session has been refreshed.";
-const STALE_NOTE_CHANGED_MESSAGE =
-  "This Note changed elsewhere. Close and reopen the editor to load the latest version.";
-const STALE_NOTE_MISSING_MESSAGE =
-  "This Note was moved to Trash or removed elsewhere. Close the editor to continue.";
 
 export interface StudyAnnouncement {
   readonly id: number;
@@ -209,28 +208,6 @@ function admittedCardIdForStaleRecovery(
       throw new Error(`Unhandled stale session reason: ${String(exhaustive)}`);
     }
   }
-}
-
-function hasNoteContentChanged(previous: NoteDetailData, current: NoteDetailData): boolean {
-  if (previous.note.noteTypeId !== current.note.noteTypeId) {
-    return true;
-  }
-  const prevFields = previous.note.fields;
-  const nextFields = current.note.fields;
-  const prevKeys = Object.keys(prevFields);
-  const nextKeys = Object.keys(nextFields);
-  if (prevKeys.length !== nextKeys.length) {
-    return true;
-  }
-  for (const key of prevKeys) {
-    if (!Object.hasOwn(nextFields, key) || prevFields[key] !== nextFields[key]) {
-      return true;
-    }
-  }
-  if (previous.note.tags.length !== current.note.tags.length) {
-    return true;
-  }
-  return previous.note.tags.some((tag, index) => tag !== current.note.tags[index]);
 }
 
 async function fetchNoteDetailStatus(
@@ -1130,36 +1107,17 @@ export function createStudySessionController(options: {
           observedRevision = maxRevision(observedRevision, detailResult.noteDetail.revision);
         }
 
-        if (
-          detailResult.status === "not_found" ||
-          (detailResult.status === "ok" && detailResult.noteDetail.note.trashedAt !== null)
-        ) {
-          if (!disposed && epoch === sessionEpoch) {
-            emit();
-          }
-          throw new Error(STALE_NOTE_MISSING_MESSAGE);
-        }
-        if (detailResult.status === "error") {
-          if (!disposed && epoch === sessionEpoch) {
-            emit();
-          }
-          throw new Error(STALE_COLLECTION_MESSAGE);
-        }
-        if (hasNoteContentChanged(detail, detailResult.noteDetail)) {
-          if (!disposed && epoch === sessionEpoch) {
-            emit();
-          }
-          throw new Error(STALE_NOTE_CHANGED_MESSAGE);
-        }
-
-        if (!disposed && epoch === sessionEpoch) {
+        const resolution = resolveStaleNoteRefresh(detail, detailResult);
+        if (resolution.status === "refreshed" && !disposed && epoch === sessionEpoch) {
           editNote = {
             ...editNote,
-            detail: detailResult.noteDetail,
+            detail: resolution.noteDetail,
           };
+        }
+        if (!disposed && epoch === sessionEpoch) {
           emit();
         }
-        throw new Error(STALE_COLLECTION_MESSAGE);
+        throw new Error(resolution.message);
       }
 
       if (patchResult.status === "orphan_confirmation_required") {
