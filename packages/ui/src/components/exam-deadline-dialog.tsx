@@ -150,7 +150,7 @@ export function ExamDeadlineDialog({
 
   return (
     <Modal
-      open={open && Boolean(deck)}
+      open
       onClose={onClose}
       dismissible={!submitting}
       ariaLabelledBy="exam-deadline-dialog-title"

@@ -2,4 +2,4 @@
 "openstudy": patch
 ---
 
-Migrate Deck, Filtered Deck, Deck Preset, Exam Deadline, Note Type Editor, and Trash dialogs onto the shared modal shell: separate backdrop click-to-dismiss buttons from dialog panels on Custom Study, Filtered Deck Builder, and Delete Filtered Deck dialogs, and block `Escape`, backdrop clicks, and Cancel buttons while Note Type Editor create, delete, or Orphaned Card saves are in flight.
+Allow clicking outside the **Custom Study**, **Filtered Deck Builder**, and **Delete Filtered Deck** dialogs to dismiss them (separated from the dialog panel and blocked while submitting), and prevent `Escape`, backdrop clicks, and **Cancel** from closing **Note Type Editor** create, delete, or **Orphaned Card** confirmation dialogs while a save is in flight.

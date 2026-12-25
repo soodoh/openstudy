@@ -221,7 +221,7 @@ export function FilteredDecksSection({
 
       {confirmDeleteDeck ? (
         <Modal
-          open={Boolean(confirmDeleteDeck)}
+          open
           onClose={() => setConfirmDeleteDeck(null)}
           dismissible={workingId !== confirmDeleteDeck.id}
           ariaLabelledBy="delete-filtered-deck-title"

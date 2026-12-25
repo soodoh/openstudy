@@ -171,25 +171,29 @@ test.describe("NoteTypeEditor browser stories", () => {
       deferMutations: true,
     });
 
+    const assertBlockedWhileBusy = async (
+      dialog: ReturnType<typeof component.getByTestId>,
+      backdropName: string,
+      gate: { started: Promise<void>; release: () => void },
+    ) => {
+      await gate.started;
+      const backdrop = component.getByRole("button", { name: backdropName });
+      await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+      await expect(backdrop).toBeDisabled();
+      await backdrop.click({ force: true });
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeVisible();
+      gate.release();
+      await expect(dialog).toHaveCount(0);
+    };
+
     // 1. Create Note Type dialog
     await component.getByTestId("create-note-type-button").click();
     const createDialog = component.getByTestId("create-note-type-dialog");
     await expect(createDialog).toBeVisible();
     await createDialog.getByTestId("new-note-type-name-input").fill("Busy Created");
     await createDialog.getByTestId("confirm-create-note-type-button").click();
-    await createGate.started;
-
-    const createBackdrop = component.getByRole("button", {
-      name: "Close create Note Type backdrop",
-    });
-    await expect(createDialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
-    await expect(createBackdrop).toBeDisabled();
-    await createBackdrop.click({ force: true });
-    await page.keyboard.press("Escape");
-    await expect(createDialog).toBeVisible();
-
-    createGate.release();
-    await expect(createDialog).toHaveCount(0);
+    await assertBlockedWhileBusy(createDialog, "Close create Note Type backdrop", createGate);
     await expect(component.getByTestId("story-last-action")).toHaveText("created:Busy Created");
 
     // 2. Delete Note Type dialog (using the newly created unreferenced Note Type)
@@ -197,19 +201,7 @@ test.describe("NoteTypeEditor browser stories", () => {
     const deleteDialog = component.getByTestId("delete-note-type-dialog");
     await expect(deleteDialog).toBeVisible();
     await deleteDialog.getByTestId("confirm-delete-note-type-button").click();
-    await deleteGate.started;
-
-    const deleteBackdrop = component.getByRole("button", {
-      name: "Close delete Note Type backdrop",
-    });
-    await expect(deleteDialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
-    await expect(deleteBackdrop).toBeDisabled();
-    await deleteBackdrop.click({ force: true });
-    await page.keyboard.press("Escape");
-    await expect(deleteDialog).toBeVisible();
-
-    deleteGate.release();
-    await expect(deleteDialog).toHaveCount(0);
+    await assertBlockedWhileBusy(deleteDialog, "Close delete Note Type backdrop", deleteGate);
 
     // 3. Orphaned Card confirmation dialog
     await component
@@ -223,19 +215,11 @@ test.describe("NoteTypeEditor browser stories", () => {
     const orphanDialog = component.getByTestId("orphan-confirmation-modal");
     await expect(orphanDialog).toBeVisible();
     await orphanDialog.getByTestId("confirm-orphan-save-button").click();
-    await orphanGate.started;
-
-    const orphanBackdrop = component.getByRole("button", {
-      name: "Close Orphaned Card confirmation backdrop",
-    });
-    await expect(orphanDialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
-    await expect(orphanBackdrop).toBeDisabled();
-    await orphanBackdrop.click({ force: true });
-    await page.keyboard.press("Escape");
-    await expect(orphanDialog).toBeVisible();
-
-    orphanGate.release();
-    await expect(orphanDialog).toHaveCount(0);
+    await assertBlockedWhileBusy(
+      orphanDialog,
+      "Close Orphaned Card confirmation backdrop",
+      orphanGate,
+    );
     await expect(component.getByTestId("story-last-action")).toContainText("confirmed=true:tpls=1");
   });
 });

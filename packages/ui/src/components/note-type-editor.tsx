@@ -1654,63 +1654,65 @@ export function NoteTypeEditor({
       </div>
 
       {/* Create Note Type Dialog */}
-      <Modal
-        open={createDialogOpen}
-        onClose={() => setCreateDialogOpen(false)}
-        dismissible={!busy}
-        ariaLabel="Create Note Type"
-        backdropLabel="Close create Note Type backdrop"
-        data-testid="create-note-type-dialog"
-        className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
-      >
-        <h2 className="text-base font-semibold">Create Note Type</h2>
-        <form onSubmit={(event) => void handleCreateSubmit(event)} className="space-y-4">
-          <label className="block space-y-1 text-xs">
-            <span className="font-medium text-foreground">Name</span>
-            <input
-              type="text"
-              data-testid="new-note-type-name-input"
-              value={newNoteTypeName}
-              maxLength={120}
-              placeholder="e.g. Vocabulary, Medical Cloze"
-              onChange={(event) => setNewNoteTypeName(event.target.value)}
-              className="min-h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          </label>
+      {createDialogOpen ? (
+        <Modal
+          open
+          onClose={() => setCreateDialogOpen(false)}
+          dismissible={!busy}
+          ariaLabel="Create Note Type"
+          backdropLabel="Close create Note Type backdrop"
+          data-testid="create-note-type-dialog"
+          className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+        >
+          <h2 className="text-base font-semibold">Create Note Type</h2>
+          <form onSubmit={(event) => void handleCreateSubmit(event)} className="space-y-4">
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-foreground">Name</span>
+              <input
+                type="text"
+                data-testid="new-note-type-name-input"
+                value={newNoteTypeName}
+                maxLength={120}
+                placeholder="e.g. Vocabulary, Medical Cloze"
+                onChange={(event) => setNewNoteTypeName(event.target.value)}
+                className="min-h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+            </label>
 
-          <label className="block space-y-1 text-xs">
-            <span className="font-medium text-foreground">Kind</span>
-            <select
-              data-testid="new-note-type-kind-select"
-              value={newNoteTypeKind}
-              onChange={(event) => setNewNoteTypeKind(event.target.value as "standard" | "cloze")}
-              className="min-h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="standard">Standard (Front / Back templates)</option>
-              <option value="cloze">Cloze ({"{{c1::...}}"} deletions)</option>
-            </select>
-          </label>
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-foreground">Kind</span>
+              <select
+                data-testid="new-note-type-kind-select"
+                value={newNoteTypeKind}
+                onChange={(event) => setNewNoteTypeKind(event.target.value as "standard" | "cloze")}
+                className="min-h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <option value="standard">Standard (Front / Back templates)</option>
+                <option value="cloze">Cloze ({"{{c1::...}}"} deletions)</option>
+              </select>
+            </label>
 
-          <div className="flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={() => setCreateDialogOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" data-testid="confirm-create-note-type-button" disabled={busy}>
-              {busy ? "Creating…" : "Create Note Type"}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => setCreateDialogOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" data-testid="confirm-create-note-type-button" disabled={busy}>
+                {busy ? "Creating…" : "Create Note Type"}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
 
       {/* Delete Note Type Confirmation Dialog */}
-      {selectedNoteType ? (
+      {deleteConfirmOpen && selectedNoteType ? (
         <Modal
-          open={deleteConfirmOpen}
+          open
           onClose={() => setDeleteConfirmOpen(false)}
           dismissible={!busy}
           ariaLabel="Delete Note Type"
@@ -1749,7 +1751,7 @@ export function NoteTypeEditor({
       {/* Save-time Orphaned Card Impact Confirmation Modal (ADR-0005) */}
       {pendingOrphanImpact ? (
         <Modal
-          open={Boolean(pendingOrphanImpact)}
+          open
           onClose={() => setPendingOrphanImpact(null)}
           dismissible={!busy}
           ariaLabel="Confirm Orphaned Cards"

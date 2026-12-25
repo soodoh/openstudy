@@ -114,7 +114,7 @@ export function DeleteDeckPresetDialog({
 
   return (
     <Modal
-      open={open && Boolean(preset) && !preset.isDefault}
+      open
       onClose={onClose}
       dismissible={!submitting}
       ariaLabelledBy="delete-preset-title"

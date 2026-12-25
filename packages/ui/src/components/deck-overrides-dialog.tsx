@@ -237,7 +237,7 @@ export function DeckOverridesDialog({
 
   return (
     <Modal
-      open={open && Boolean(deck)}
+      open
       onClose={onClose}
       dismissible={!busy}
       ariaLabelledBy="deck-overrides-title"
