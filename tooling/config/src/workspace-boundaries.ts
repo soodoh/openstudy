@@ -892,6 +892,7 @@ interface JsxOpeningTag {
   readonly attrs: readonly JsxAttribute[];
   readonly exprRanges: readonly Range[];
   readonly selfClosing: boolean;
+  readonly hasTypeArgs: boolean;
   readonly end: number;
 }
 
@@ -921,12 +922,12 @@ function skipBlockComment(source: string, start: number): number {
   return close === -1 ? source.length : close + 2;
 }
 
-const REGEX_PRECEDING_CHAR = new Set("([,{;:?!=&|^~+-*%}");
+const REGEX_PRECEDING_CHAR = new Set("([,{;:?=&|^~+-*%}");
 const REGEX_PRECEDING_KEYWORD =
-  /\b(?:return|typeof|void|delete|in|instanceof|case|throw|new|yield|await|of)$/;
-const JSX_PRECEDING_CHAR = new Set("([,{;:?!=&|^~+-*%}");
-const JSX_PRECEDING_KEYWORD = /\b(?:return|yield|await|throw|else|default|case|void|typeof)$/;
-const TS_TYPE_ALIAS_PREFIX = /\btype\s+[A-Za-z_]\w*\s*=$/;
+  /(?<![\w$#])(?:return|typeof|void|delete|in|instanceof|case|throw|new|yield|await|of|else)$/;
+const JSX_PRECEDING_CHAR = new Set("([,{;:?=&|^~+-*%}");
+const JSX_PRECEDING_KEYWORD =
+  /(?<![\w$#])(?:return|yield|await|throw|else|default|case|void|typeof)$/;
 const JS_TAIL_LIMIT = 24;
 
 function appendJsTail(tail: string, chunk: string): string {
@@ -943,11 +944,25 @@ function canStartWithPrecedingToken(
   if (trimmed === "") {
     return true;
   }
+  if (trimmed.endsWith("++") || trimmed.endsWith("--")) {
+    return false;
+  }
   const lastChar = trimmed[trimmed.length - 1] as string;
+  if (lastChar === "!") {
+    return canStartWithPrecedingToken(trimmed.slice(0, -1), chars, keywords);
+  }
   if (lastChar === ">") {
     return trimmed[trimmed.length - 2] === "=";
   }
-  return chars.has(lastChar) || keywords.test(trimmed);
+  if (chars.has(lastChar)) {
+    return true;
+  }
+  const keywordMatch = keywords.exec(trimmed);
+  if (!keywordMatch) {
+    return false;
+  }
+  const beforeKeyword = trimmed.slice(0, keywordMatch.index).trimEnd();
+  return !(beforeKeyword.endsWith(".") && !beforeKeyword.endsWith("..."));
 }
 
 function canStartRegexLiteral(tail: string): boolean {
@@ -958,24 +973,93 @@ function canStartJsx(tail: string): boolean {
   return canStartWithPrecedingToken(tail, JSX_PRECEDING_CHAR, JSX_PRECEDING_KEYWORD);
 }
 
+function skipBalancedParens(source: string, start: number): number | null {
+  let i = skipTagWhitespaceAndComments(source, start);
+  if (source[i] !== "(") {
+    return null;
+  }
+  let depth = 1;
+  let jsTail = "(";
+  i++;
+
+  while (i < source.length) {
+    const char = source[i] as string;
+    if (char === "`") {
+      const end = skipTemplateLiteral(source, i);
+      if (end <= i + 1 || source[end - 1] !== "`") {
+        return null;
+      }
+      jsTail = '"';
+      i = end;
+      continue;
+    }
+    const skipped = skipJsLiteralOrComment(source, i);
+    if (skipped) {
+      if (!skipped.isComment && (skipped.next <= i + 1 || source[skipped.next - 1] !== char)) {
+        return null;
+      }
+      jsTail = skipped.isComment ? appendJsTail(jsTail, " ") : '"';
+      i = skipped.next;
+      continue;
+    }
+    const regexEnd = trySkipRegexLiteral(source, i, jsTail);
+    if (regexEnd !== null) {
+      jsTail = '"';
+      i = regexEnd;
+      continue;
+    }
+    if (char === "(") {
+      depth++;
+    } else if (char === ")") {
+      depth--;
+      if (depth === 0) {
+        return i + 1;
+      }
+    }
+    jsTail = appendJsTail(jsTail, char);
+    i++;
+  }
+  return null;
+}
+
 function isTypeScriptGenericTag(tag: JsxOpeningTag, source: string, tail: string): boolean {
-  if (tag.selfClosing) {
+  if (tag.selfClosing || tag.hasTypeArgs || tag.name === "") {
     return false;
   }
-  const extendsConstraint =
-    tag.attrs.length >= 2 &&
-    tag.attrs[0]?.name === "extends" &&
-    tag.attrs[0].value.kind === "boolean" &&
-    tag.attrs[1]?.value.kind === "boolean";
-  if (extendsConstraint) {
+  const isConstPrefixed = tag.name === "const";
+  if (isConstPrefixed && tag.attrs[0]?.value.kind !== "boolean") {
+    return false;
+  }
+  const attrs = isConstPrefixed ? tag.attrs.slice(1) : tag.attrs;
+  const hasExtendsConstraint =
+    attrs.length >= 2 &&
+    attrs[0]?.name === "extends" &&
+    attrs.slice(0, -1).every((attr) => attr.value.kind === "boolean");
+  const isBareTypeParam = attrs.length === 0;
+  if (!hasExtendsConstraint && !isBareTypeParam) {
+    return false;
+  }
+
+  const parenEnd = skipBalancedParens(source, tag.end);
+  if (parenEnd === null) {
+    return false;
+  }
+  const afterParens = skipTagWhitespaceAndComments(source, parenEnd);
+  if (source[afterParens] === "=" && source[afterParens + 1] === ">") {
     return true;
   }
-  return (
-    tag.attrs.length === 0 &&
-    /^[A-Z]/.test(tag.name) &&
-    TS_TYPE_ALIAS_PREFIX.test(tail.trimEnd()) &&
-    /^\s*\(/.test(source.slice(tag.end))
-  );
+  if (source[afterParens] === ":") {
+    if (hasExtendsConstraint) {
+      return true;
+    }
+    const trimmedTail = tail.trimEnd();
+    const lastChar = trimmedTail[trimmedTail.length - 1];
+    return (
+      (isConstPrefixed || /^[A-Z]/.test(tag.name)) &&
+      (lastChar === "{" || lastChar === ";" || lastChar === "}")
+    );
+  }
+  return false;
 }
 
 function hasClosingTagAhead(source: string, fromIndex: number, tagName: string): boolean {
@@ -1090,9 +1174,6 @@ function skipJsLiteralOrComment(
   if (char === '"' || char === "'") {
     return { next: skipQuotedString(source, index), isComment: false };
   }
-  if (char === "`") {
-    return { next: skipTemplateLiteral(source, index), isComment: false };
-  }
   return null;
 }
 
@@ -1107,7 +1188,7 @@ function readBracedExpression(
   start: number,
 ): { readonly end: number; readonly raw: string } | null {
   const stack: FormScanContext[] = [{ kind: "expr", braceDepth: 1, jsTail: "" }];
-  const result = scanTsxRange(source, start, source.length, stack, null, true);
+  const result = scanTsxRange(source, start, source.length, stack, { kind: "braced-expr" });
   if (!result.closed) {
     return null;
   }
@@ -1135,6 +1216,109 @@ function skipTagWhitespaceAndComments(source: string, start: number): number {
   return i;
 }
 
+function skipTypeArguments(source: string, start: number): number | null {
+  if (source[start] !== "<") {
+    return null;
+  }
+  let angleDepth = 1;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let hasContent = false;
+
+  for (let i = start + 1; i < source.length; i++) {
+    const char = source[i] as string;
+    if (char === "/" && source[i + 1] === "/") {
+      i = skipLineComment(source, i) - 1;
+      continue;
+    }
+    if (char === "/" && source[i + 1] === "*") {
+      i = skipBlockComment(source, i) - 1;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      hasContent = true;
+      const end = skipQuotedString(source, i);
+      if (end <= i + 1 || source[end - 1] !== char) {
+        return null;
+      }
+      i = end - 1;
+      continue;
+    }
+    if (char === "`") {
+      hasContent = true;
+      const end = skipTemplateLiteral(source, i);
+      if (end <= i + 1 || source[end - 1] !== "`") {
+        return null;
+      }
+      i = end - 1;
+      continue;
+    }
+    if (char === "=" && source[i + 1] === ">") {
+      hasContent = true;
+      i++;
+      continue;
+    }
+    if (char === "(") {
+      hasContent = true;
+      parenDepth++;
+      continue;
+    }
+    if (char === ")") {
+      if (parenDepth === 0) {
+        return null;
+      }
+      parenDepth--;
+      continue;
+    }
+    if (char === "[") {
+      hasContent = true;
+      bracketDepth++;
+      continue;
+    }
+    if (char === "]") {
+      if (bracketDepth === 0) {
+        return null;
+      }
+      bracketDepth--;
+      continue;
+    }
+    if (char === "{") {
+      hasContent = true;
+      braceDepth++;
+      continue;
+    }
+    if (char === "}") {
+      if (braceDepth === 0) {
+        return null;
+      }
+      braceDepth--;
+      continue;
+    }
+    if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
+      if (char === ";") {
+        return null;
+      }
+      if (char === "<") {
+        hasContent = true;
+        angleDepth++;
+        continue;
+      }
+      if (char === ">") {
+        angleDepth--;
+        if (angleDepth === 0) {
+          return hasContent ? i + 1 : null;
+        }
+        continue;
+      }
+    }
+    if (!/\s/.test(char)) {
+      hasContent = true;
+    }
+  }
+  return null;
+}
+
 function readJsxOpeningOrFragment(source: string, start: number): JsxOpeningTag | null {
   if (source[start] !== "<") {
     return null;
@@ -1146,6 +1330,7 @@ function readJsxOpeningOrFragment(source: string, start: number): JsxOpeningTag 
       attrs: [],
       exprRanges: [],
       selfClosing: false,
+      hasTypeArgs: false,
       end: start + fragmentMatch[0].length,
     };
   }
@@ -1162,6 +1347,15 @@ function readJsxOpeningTag(source: string, start: number): JsxOpeningTag | null 
   }
   const name = nameMatch[0];
   let i = start + 1 + name.length;
+  let hasTypeArgs = false;
+  if (source[i] === "<") {
+    const typeArgsEnd = skipTypeArguments(source, i);
+    if (typeArgsEnd === null) {
+      return null;
+    }
+    hasTypeArgs = true;
+    i = typeArgsEnd;
+  }
   const boundary = source[i];
   if (boundary !== undefined && !/[\s/>]/.test(boundary)) {
     return null;
@@ -1175,14 +1369,14 @@ function readJsxOpeningTag(source: string, start: number): JsxOpeningTag | null 
       return null;
     }
     if (source[i] === ">") {
-      return { name, attrs, exprRanges, selfClosing: false, end: i + 1 };
+      return { name, attrs, exprRanges, selfClosing: false, hasTypeArgs, end: i + 1 };
     }
     if (source[i] === "/" && source[i + 1] === ">") {
-      return { name, attrs, exprRanges, selfClosing: true, end: i + 2 };
+      return { name, attrs, exprRanges, selfClosing: true, hasTypeArgs, end: i + 2 };
     }
     if (source[i] === "{") {
       const spread = readBracedExpression(source, i + 1);
-      if (!spread) {
+      if (!spread?.raw.trimStart().startsWith("...")) {
         return null;
       }
       exprRanges.push([i + 1, spread.end - 1]);
@@ -1371,6 +1565,10 @@ function handleClosingJsxTag(
   return index + match[0].length;
 }
 
+type TsxScanMode =
+  | { readonly kind: "violations"; readonly violationLines: number[] }
+  | { readonly kind: "braced-expr" };
+
 function handleOpeningTag(
   tag: JsxOpeningTag,
   source: string,
@@ -1388,7 +1586,7 @@ function handleOpeningTag(
     };
     stack.push(formEntry);
     if (violationLines !== null) {
-      scanTagExprRanges(tag, source, stack, violationLines);
+      scanExprRanges(tag.exprRanges, source, stack, violationLines);
     }
     if (tag.selfClosing) {
       recordFormViolationIfNeeded(stack.pop(), violationLines);
@@ -1404,7 +1602,7 @@ function handleOpeningTag(
   }
 
   if (violationLines !== null) {
-    scanTagExprRanges(tag, source, stack, violationLines);
+    scanExprRanges(tag.exprRanges, source, stack, violationLines);
   }
 
   if (!tag.selfClosing && hasClosingTagAhead(source, tag.end, tag.name)) {
@@ -1418,21 +1616,13 @@ function scanExprRanges(
   stack: FormScanContext[],
   violationLines: number[],
 ): void {
+  const mode: TsxScanMode = { kind: "violations", violationLines };
   for (const [exprStart, exprEnd] of exprRanges) {
     const savedDepth = stack.length;
     stack.push({ kind: "expr", braceDepth: 1, jsTail: "" });
-    scanTsxRange(source, exprStart, exprEnd, stack, violationLines, false);
+    scanTsxRange(source, exprStart, exprEnd, stack, mode);
     flushStackToDepth(stack, savedDepth, violationLines);
   }
-}
-
-function scanTagExprRanges(
-  tag: JsxOpeningTag,
-  source: string,
-  stack: FormScanContext[],
-  violationLines: number[],
-): void {
-  scanExprRanges(tag.exprRanges, source, stack, violationLines);
 }
 
 function scanTsxRange(
@@ -1440,12 +1630,19 @@ function scanTsxRange(
   start: number,
   limit: number,
   stack: FormScanContext[],
-  violationLines: number[] | null,
-  stopWhenStackEmpty: boolean,
+  mode: TsxScanMode,
 ): { readonly end: number; readonly raw: string; readonly closed: boolean } {
+  const collectRaw = mode.kind === "braced-expr";
+  const violationLines = mode.kind === "violations" ? mode.violationLines : null;
   let raw = "";
   let topLevelTail = "";
   let i = start;
+
+  const appendRaw = (chunk: string) => {
+    if (collectRaw) {
+      raw += chunk;
+    }
+  };
 
   while (i < limit) {
     const top = stack[stack.length - 1];
@@ -1465,9 +1662,7 @@ function scanTsxRange(
         if (violationLines !== null && exprRanges.length > 0) {
           scanExprRanges(exprRanges, source, stack, violationLines);
         }
-        if (stopWhenStackEmpty) {
-          raw += source.slice(i, end);
-        }
+        appendRaw(source.slice(i, end));
         setTail('"');
         i = end;
         continue;
@@ -1475,9 +1670,7 @@ function scanTsxRange(
 
       const skipped = skipJsLiteralOrComment(source, i);
       if (skipped) {
-        if (stopWhenStackEmpty) {
-          raw += skipped.isComment ? " " : source.slice(i, skipped.next);
-        }
+        appendRaw(skipped.isComment ? " " : source.slice(i, skipped.next));
         setTail(skipped.isComment ? appendJsTail(currentTail, " ") : '"');
         i = skipped.next;
         continue;
@@ -1485,9 +1678,7 @@ function scanTsxRange(
 
       const regexEnd = trySkipRegexLiteral(source, i, currentTail);
       if (regexEnd !== null) {
-        if (stopWhenStackEmpty) {
-          raw += source.slice(i, regexEnd);
-        }
+        appendRaw(source.slice(i, regexEnd));
         setTail('"');
         i = regexEnd;
         continue;
@@ -1496,9 +1687,7 @@ function scanTsxRange(
       const char = source[i] as string;
       if (top && char === "{") {
         top.braceDepth++;
-        if (stopWhenStackEmpty) {
-          raw += char;
-        }
+        appendRaw(char);
         setTail(appendJsTail(currentTail, char));
         i++;
         continue;
@@ -1507,24 +1696,20 @@ function scanTsxRange(
         top.braceDepth--;
         if (top.braceDepth === 0) {
           stack.pop();
-          if (stopWhenStackEmpty && stack.length === 0) {
+          if (collectRaw && stack.length === 0) {
             return { end: i + 1, raw, closed: true };
           }
         } else {
           setTail(appendJsTail(currentTail, char));
         }
-        if (stopWhenStackEmpty) {
-          raw += char;
-        }
+        appendRaw(char);
         i++;
         continue;
       }
       if (char === "<" && canStartJsx(currentTail)) {
         const tag = readJsxOpeningOrFragment(source, i);
         if (tag && !isTypeScriptGenericTag(tag, source, currentTail)) {
-          if (stopWhenStackEmpty) {
-            raw += source.slice(i, tag.end);
-          }
+          appendRaw(source.slice(i, tag.end));
           handleOpeningTag(tag, source, i, stack, violationLines);
           setTail(")");
           i = tag.end;
@@ -1532,9 +1717,7 @@ function scanTsxRange(
         }
       }
 
-      if (stopWhenStackEmpty) {
-        raw += char;
-      }
+      appendRaw(char);
       setTail(appendJsTail(currentTail, char));
       i++;
       continue;
@@ -1543,18 +1726,14 @@ function scanTsxRange(
     const char = source[i] as string;
     if (char === "{") {
       stack.push({ kind: "expr", braceDepth: 1, jsTail: "" });
-      if (stopWhenStackEmpty) {
-        raw += char;
-      }
+      appendRaw(char);
       i++;
       continue;
     }
     if (char === "<") {
       const closingEnd = handleClosingJsxTag(source, i, stack, violationLines);
       if (closingEnd !== null) {
-        if (stopWhenStackEmpty) {
-          raw += source.slice(i, closingEnd);
-        }
+        appendRaw(source.slice(i, closingEnd));
         const nextTop = stack[stack.length - 1];
         if (nextTop?.kind === "expr") {
           nextTop.jsTail = ")";
@@ -1564,17 +1743,13 @@ function scanTsxRange(
       }
       const tag = readJsxOpeningOrFragment(source, i);
       if (tag) {
-        if (stopWhenStackEmpty) {
-          raw += source.slice(i, tag.end);
-        }
+        appendRaw(source.slice(i, tag.end));
         handleOpeningTag(tag, source, i, stack, violationLines);
         i = tag.end;
         continue;
       }
     }
-    if (stopWhenStackEmpty) {
-      raw += char;
-    }
+    appendRaw(char);
     i++;
   }
 
@@ -1584,7 +1759,7 @@ function scanTsxRange(
 function scanPasswordFormViolationLines(source: string): number[] {
   const violationLines: number[] = [];
   const stack: FormScanContext[] = [];
-  scanTsxRange(source, 0, source.length, stack, violationLines, false);
+  scanTsxRange(source, 0, source.length, stack, { kind: "violations", violationLines });
   flushStackToDepth(stack, 0, violationLines);
   return violationLines;
 }
