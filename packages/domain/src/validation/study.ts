@@ -15,6 +15,7 @@ import {
   isNonNegativeInt,
   isValidEntityId,
   isValidStudyDay,
+  MAX_PENDING_CHANGE_DEPENDENCIES,
   pushPrefixedIssues,
   type ValidationIssue,
   type ValidationResult,
@@ -75,7 +76,7 @@ export function isOfflineRatingPayload(value: unknown): value is OfflineRatingPa
     p.buriedSiblingIds.every(isValidEntityId) &&
     (p.dayLoad === undefined || isRatingDayLoad(p.dayLoad)) &&
     Array.isArray(p.dependsOn) &&
-    p.dependsOn.length <= 50 &&
+    p.dependsOn.length <= MAX_PENDING_CHANGE_DEPENDENCIES &&
     p.dependsOn.every(isValidEntityId)
   );
 }

@@ -3,6 +3,7 @@ import { TrashManager, type TrashRestorePayload } from "@openstudy/ui";
 import { useMemo, useState } from "react";
 import { enqueuePendingChanges } from "./browser-pending-queue";
 import { planTrashChanges } from "./pending-plans";
+import { unavailableMessage } from "./pending-queue";
 import type { OfflineReplicaView } from "./replica";
 import { buildOfflineTrash } from "./trash-view";
 
@@ -32,7 +33,7 @@ export async function enqueueOfflineTrashAction(
     if (result.status === "stale") {
       return "This item changed on this device. Review it, or resolve earlier changes in Sync Hub, and try again.";
     }
-    if (result.status !== "saved") return notSaved;
+    if (result.status !== "saved") return unavailableMessage(result) ?? notSaved;
   } catch {
     return notSaved;
   }

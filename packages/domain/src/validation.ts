@@ -39,6 +39,7 @@ export {
   isValidEntityId,
   isValidIanaTimezone,
   isValidStudyDay,
+  MAX_PENDING_CHANGE_DEPENDENCIES,
   type ValidationIssue,
   type ValidationResult,
 } from "./validation/primitives";

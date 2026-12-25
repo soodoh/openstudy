@@ -97,6 +97,10 @@ class FakeInstance {
   loseNextAnswer = false;
   /** The next upload answers this rejection instead of applying. */
   rejectNext: { readonly status: number; readonly body: object } | undefined;
+  /** The most Pending Changes a reseed may submit; Instances up to 0.3.13 answer 400 above 50. */
+  reseedLimit = Number.POSITIVE_INFINITY;
+  /** The status of a reseed over `reseedLimit`. */
+  reseedRefusal = 400;
   /** Runs once, while the next request of that kind is in flight, before the Instance answers. */
   readonly before: {
     [K in Request["kind"]]?: (request: Extract<Request, { kind: K }>) => unknown;
@@ -163,6 +167,8 @@ class FakeInstance {
       const { pending } = body as { readonly pending: readonly SupportedPendingChange[] };
       const operationIds = pending.map(({ operationId }) => operationId);
       await this.received({ kind: "snapshot", operationIds });
+      if (operationIds.length > this.reseedLimit)
+        return json({ error: "Refused." }, { status: this.reseedRefusal });
       const recovery: CollectionReseed = {
         snapshot: snapshotAt(this.revision),
         sameInstanceHistory: true,
@@ -266,6 +272,85 @@ test("a reseed in the middle of a pass keeps the Pending Changes it did not subm
   expect(after.snapshot.cursor.revision).toBe(fixtureRevision + 2);
   expect(after.sync.pending).toEqual([]);
   expect(after.sync.verified.map(({ id }) => id)).toEqual([dependent.id, change.id]);
+});
+
+describe("a reseed of more than 50 Pending Changes", () => {
+  const queued = Array.from(
+    { length: 120 },
+    (_, index): OfflinePendingChange => ({
+      ...change,
+      id: `change-${index}`,
+      edit: { ...change.edit, operationId: `change-${index}` },
+    }),
+  );
+  const ids = queued.map(({ id }) => id);
+  const submitted = () =>
+    instance.requests.flatMap((request) =>
+      request.kind === "snapshot" ? [request.operationIds.length] : [],
+    );
+
+  beforeEach(async () => {
+    await seedReadyReplica(host, fixtureSnapshot, {
+      pending: queued,
+      verified: [],
+      needsReseed: true,
+    });
+    // The Instance already applied them all, but the device never saw the receipts.
+    for (const { edit } of queued) await instance.transport.postChange(userId, edit);
+    instance.requests.length = 0;
+  });
+
+  test("submits them all at once to an Instance that accepts them", async () => {
+    expect(await loop.sync(userId)).toBe(true);
+    expect(submitted()).toEqual([120]);
+    expect((await current()).sync.pending).toEqual([]);
+  });
+
+  test.each([
+    ["an older Instance that accepts 50", 400],
+    ["a proxy that refuses the body size", 413],
+  ])("submits batches to %s, and verifies each change", async (_name, status) => {
+    instance.reseedLimit = 50;
+    instance.reseedRefusal = status;
+    expect(await loop.sync(userId)).toBe(true);
+    expect(submitted()).toEqual([120, 50, 50, 20]);
+    const batches = instance.requests.flatMap((request) =>
+      request.kind === "snapshot" && request.operationIds.length <= 50 ? request.operationIds : [],
+    );
+    expect(batches).toEqual(ids);
+    const { sync, snapshot } = await current();
+    expect(sync.pending).toEqual([]);
+    expect(sync.needsReseed).toBe(false);
+    expect(snapshot.cursor.revision).toBe(instance.revision);
+  });
+
+  test("keeps the replica when the Collection changes between batches, and recovers on the next pass", async () => {
+    instance.reseedLimit = 50;
+    instance.before.snapshot = () => {
+      // After the refused request, the next one is the first batch; change the Collection after it.
+      instance.before.snapshot = () => {
+        instance.before.snapshot = () => {
+          instance.revision++;
+        };
+      };
+    };
+    expect(await loop.sync(userId)).toBe(false);
+    const kept = await current();
+    expect(kept.sync.needsReseed).toBe(true);
+    expect(kept.sync.pending.map(({ id }) => id)).toEqual(ids);
+    expect(kept.snapshot).toEqual(fixtureSnapshot);
+
+    expect(await loop.sync(userId)).toBe(true);
+    expect((await current()).sync.pending).toEqual([]);
+  });
+
+  test("a temporary refusal is retried later, not split", async () => {
+    instance.reseedLimit = 50;
+    instance.reseedRefusal = 503;
+    expect(await loop.sync(userId)).toBe(false);
+    expect(submitted()).toEqual([120]);
+    expect((await current()).sync.needsReseed).toBe(true);
+  });
 });
 
 describe("a grant change while an upload is in flight", () => {

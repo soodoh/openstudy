@@ -1,5 +1,9 @@
-import { isSupportedPendingChange, MAX_PENDING_CHANGES } from "@openstudy/domain";
-import { pendingMediaUploadAssetId } from "./local-media-assets";
+import {
+  isSupportedPendingChange,
+  MAX_PENDING_CHANGE_DEPENDENCIES,
+  MAX_PENDING_CHANGES,
+} from "@openstudy/domain";
+import { pendingMediaUploadAssetId, queuePlacesUsed } from "./local-media-assets";
 import {
   type Dependencies,
   type DependencyRead,
@@ -40,6 +44,25 @@ export interface PlanningView extends OfflineReplicaView {
   ): Dependencies;
 }
 
+/** Why a save was refused, when reconnecting to sync the queue lets the User save it. */
+export type UnavailableReason =
+  /** The save would leave more than `MAX_PENDING_CHANGES`. */
+  | "queue-full"
+  /** The change read more than `MAX_PENDING_CHANGE_DEPENDENCIES` earlier Pending Changes. */
+  | "too-many-dependencies";
+
+const UNAVAILABLE_REASON_MESSAGES = {
+  "queue-full": `Not saved. This device can hold up to ${MAX_PENDING_CHANGES} Pending Changes. Reconnect to sync them and clear the queue, or resolve held ones in Sync Hub, then try again.`,
+  "too-many-dependencies": `Not saved. This change depends on more than ${MAX_PENDING_CHANGE_DEPENDENCIES} Pending Changes. Reconnect to sync them, then try again.`,
+} satisfies Record<UnavailableReason, string>;
+
+/** What to tell the User when a refused save names a reason; otherwise the caller's own message. */
+export function unavailableMessage(result: EnqueueResult<unknown> | null): string | undefined {
+  return result?.status === "unavailable" && result.reason
+    ? UNAVAILABLE_REASON_MESSAGES[result.reason]
+    : undefined;
+}
+
 export type PendingPlan<R> =
   | {
       readonly status: "planned";
@@ -72,7 +95,7 @@ export type EnqueueResult<R> =
   | { readonly status: "saved"; readonly result: R }
   | StaleResult
   | { readonly status: "invalid"; readonly message: string }
-  | { readonly status: "unavailable" };
+  | { readonly status: "unavailable"; readonly reason?: UnavailableReason };
 
 export type StagedChanges<R> =
   | Exclude<EnqueueResult<R>, { status: "saved" }>
@@ -87,11 +110,14 @@ export type StagedChanges<R> =
     };
 
 const unavailable = { status: "unavailable" } as const;
+const queueFull = { status: "unavailable", reason: "queue-full" } as const;
+const tooManyDependencies = { status: "unavailable", reason: "too-many-dependencies" } as const;
 
 /**
  * The pure part of a save: the checkpoint, the replica gates, the plan, and the records. Order:
  * checkpoint (`stale`); writes allowed, no reseed pending, a sync epoch and room in the queue
- * (`unavailable`); the plan; room for every planned change and a supported envelope for each.
+ * (`unavailable`); the plan; room for every planned change, and dependencies and an envelope the
+ * Instance accepts for each.
  */
 export function stagePendingChanges<R>(
   view: OfflineReplicaView,
@@ -102,13 +128,10 @@ export function stagePendingChanges<R>(
   if (!matchesCheckpoint(view, expected)) return { status: "stale" };
   const { snapshot, sync, writesAllowed } = view;
   const recovering = planner.duringReceiptRecovery === true && sync.awaitingReviewReceipt === true;
-  if (
-    !writesAllowed ||
-    (sync.needsReseed && !recovering) ||
-    !snapshot.cursor.syncEpoch ||
-    sync.pending.length >= MAX_PENDING_CHANGES
-  )
+  if (!writesAllowed || (sync.needsReseed && !recovering) || !snapshot.cursor.syncEpoch)
     return unavailable;
+  const room = MAX_PENDING_CHANGES - queuePlacesUsed(sync);
+  if (room <= 0) return queueFull;
   const withChanges = (changes: readonly PlannedChange[]): OfflineSyncLedger => ({
     ...sync,
     pending: [...sync.pending, ...changes.map((change) => pendingEntry(change, now))],
@@ -121,11 +144,10 @@ export function stagePendingChanges<R>(
       dependenciesFor(withChanges(after), reads, { skipped }),
   });
   if (plan.status !== "planned") return plan;
-  if (
-    sync.pending.length + plan.changes.length > MAX_PENDING_CHANGES ||
-    !plan.changes.every(({ edit }) => isSupportedPendingChange(edit))
-  )
-    return unavailable;
+  if (plan.changes.length > room) return queueFull;
+  if (plan.changes.some(({ requires }) => requires.length > MAX_PENDING_CHANGE_DEPENDENCIES))
+    return tooManyDependencies;
+  if (!plan.changes.every(({ edit }) => isSupportedPendingChange(edit))) return unavailable;
   const entries = plan.changes.map((change) => pendingEntry(change, now));
   const bytes = plan.bytes ?? new Map<string, Blob>();
   const uploads = new Set(entries.flatMap((entry) => pendingMediaUploadAssetId(entry) ?? []));

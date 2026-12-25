@@ -14,6 +14,7 @@ import {
   type CollectionSnapshot,
   DOMAIN_COMMAND_SCHEMA_VERSION,
   type DomainCommand,
+  MAX_PENDING_CHANGES,
   offlineCommandEnvelope,
   type PendingNoteAuthoring,
   type PendingNoteChange,
@@ -1052,6 +1053,17 @@ test("expired cursors reseed at a fresh checkpoint, verifying retained receipts 
     replayable: [],
     snapshot: { cursor: { revision: cursor.revision + 501 } },
   });
+});
+
+test("a recovery request submits at most as many Pending Changes as a device queues", async () => {
+  const { db, cursor } = await setup();
+  const recover = (count: number) =>
+    reseedUserCollection(collectionOf(db, "learner"), origin, {
+      ...cursor,
+      pending: Array.from({ length: count }, () => ({})),
+    });
+  expect(recover(MAX_PENDING_CHANGES)).toMatchObject({ ok: true });
+  expect(recover(MAX_PENDING_CHANGES + 1)).toMatchObject({ ok: false, status: 400 });
 });
 
 test("an Instance restart preserves history, but a restored history rejects the same numeric revision and verifies only surviving receipts", async () => {

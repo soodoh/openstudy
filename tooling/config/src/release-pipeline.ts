@@ -77,3 +77,57 @@ export function computeReleaseMetadata(input: ComputeReleaseMetadataInput): Rele
     tags,
   };
 }
+
+/**
+ * The body of `version`'s entry in `apps/web/CHANGELOG.md`, which becomes the GitHub Release
+ * notes. Changesets indents everything inside an entry, so only a version heading starts a
+ * line with "## ".
+ */
+export function extractReleaseNotes(changelog: string, version: string): string {
+  const lines = changelog.split("\n");
+  const heading = lines.findIndex((line) => line.trimEnd() === `## ${version}`);
+  if (heading === -1) {
+    throw new Error(`apps/web/CHANGELOG.md has no "## ${version}" entry.`);
+  }
+
+  const next = lines.findIndex((line, index) => index > heading && line.startsWith("## "));
+  const notes = lines
+    .slice(heading + 1, next === -1 ? lines.length : next)
+    .join("\n")
+    .trim();
+  if (!notes) {
+    throw new Error(`The "## ${version}" entry in apps/web/CHANGELOG.md is empty.`);
+  }
+  return `${notes}\n`;
+}
+
+const PINNED_TAG_RE = /\btag: "([^"]*)",/;
+const PINNED_DIGEST_RE = /\bdigest: "sha256:[^"]*",/;
+
+/**
+ * `source`, the text of `container-smoke/previous-release.ts`, moved to a published release.
+ * A prerelease, or a release older than the pinned one (an old run re-run), changes nothing.
+ */
+export function pinPreviousRelease(source: string, version: string, digest: string): string {
+  const match = SEMVER_RE.exec(version);
+  if (!match) {
+    throw new Error(`Invalid SemVer release version "${version}".`);
+  }
+  if (!/^sha256:[0-9a-f]{64}$/.test(digest)) {
+    throw new Error(`Invalid image digest "${digest}".`);
+  }
+
+  const pinnedTag = PINNED_TAG_RE.exec(source)?.[1];
+  if (!pinnedTag || !PINNED_DIGEST_RE.test(source)) {
+    throw new Error("previous-release.ts has no tag and digest to move.");
+  }
+  const prerelease = match[4];
+  if (prerelease || Bun.semver.order(version, pinnedTag) < 0) {
+    return source;
+  }
+
+  const stableVersion = `${match[1]}.${match[2]}.${match[3]}`;
+  return source
+    .replace(PINNED_TAG_RE, () => `tag: "${stableVersion}",`)
+    .replace(PINNED_DIGEST_RE, () => `digest: "${digest}",`);
+}
