@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "./button";
 import { CardStage } from "./card-stage";
 import { Modal } from "./modal";
@@ -338,5 +339,180 @@ export function CardStageIframeModal({ useProvider = true }: { readonly useProvi
     <ShortcutRegistryProvider isMacOverride={false}>
       <CardStageIframeModalInner />
     </ShortcutRegistryProvider>
+  );
+}
+
+export function DeferredRafTopmostGuard() {
+  const [siblingAOpen, setSiblingAOpen] = useState(false);
+  const [siblingBOpen, setSiblingBOpen] = useState(false);
+  const [siblingStealCount, setSiblingStealCount] = useState(0);
+  const siblingBOpenRef = useRef(false);
+
+  const [outerAOpen, setOuterAOpen] = useState(false);
+  const [nestedBOpen, setNestedBOpen] = useState(false);
+  const [nestedStealCount, setNestedStealCount] = useState(0);
+  const nestedBOpenRef = useRef(false);
+  const outerPreferredRef = useRef<HTMLButtonElement | null>(null);
+
+  const closeSiblingB = useCallback(() => {
+    siblingBOpenRef.current = false;
+    setSiblingBOpen(false);
+  }, []);
+
+  const closeSiblingA = useCallback(() => {
+    siblingBOpenRef.current = false;
+    setSiblingBOpen(false);
+    setSiblingAOpen(false);
+  }, []);
+
+  const closeNestedB = useCallback(() => {
+    nestedBOpenRef.current = false;
+    setNestedBOpen(false);
+  }, []);
+
+  const closeOuterA = useCallback(() => {
+    nestedBOpenRef.current = false;
+    setNestedBOpen(false);
+    setOuterAOpen(false);
+  }, []);
+
+  return (
+    <div className="space-y-4 p-6">
+      <div className="space-y-1 text-sm text-muted-foreground">
+        <div>
+          Sibling focus steal count:{" "}
+          <strong data-testid="sibling-focus-steal-count">{siblingStealCount}</strong>
+        </div>
+        <div>
+          Nested focus steal count:{" "}
+          <strong data-testid="nested-focus-steal-count">{nestedStealCount}</strong>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-3">
+        <Button
+          type="button"
+          onClick={() => {
+            setSiblingStealCount(0);
+            siblingBOpenRef.current = false;
+            flushSync(() => setSiblingAOpen(true));
+            siblingBOpenRef.current = true;
+            flushSync(() => setSiblingBOpen(true));
+          }}
+        >
+          Open sibling A then B before rAF
+        </Button>
+        <Button
+          type="button"
+          onClick={() => {
+            setNestedStealCount(0);
+            nestedBOpenRef.current = false;
+            flushSync(() => setOuterAOpen(true));
+            nestedBOpenRef.current = true;
+            flushSync(() => setNestedBOpen(true));
+          }}
+        >
+          Open outer (initialFocusRef) then nested before rAF
+        </Button>
+      </div>
+
+      <Modal
+        open={siblingAOpen}
+        onClose={closeSiblingA}
+        ariaLabel="Sibling modal A"
+        data-testid="sibling-modal-a"
+        className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+      >
+        <h2 className="text-base font-semibold">Sibling modal A</h2>
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onFocus={() => {
+              if (siblingBOpenRef.current) {
+                setSiblingStealCount((count) => count + 1);
+              }
+            }}
+          >
+            Sibling A action
+          </Button>
+          <Button type="button" variant="outline" onClick={closeSiblingA}>
+            Close sibling A
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={siblingBOpen}
+        onClose={closeSiblingB}
+        ariaLabel="Sibling overlay B"
+        data-testid="sibling-modal-b"
+        overlayClassName="z-[60]"
+        className="w-full max-w-sm space-y-4 rounded-xl border border-amber-500/40 bg-card p-5 text-card-foreground shadow-2xl"
+      >
+        <h2 className="text-base font-semibold">Sibling overlay B</h2>
+        <div className="flex gap-2">
+          <Button type="button">Sibling B action</Button>
+          <Button type="button" variant="outline" onClick={closeSiblingB}>
+            Close sibling B
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={outerAOpen}
+        onClose={closeOuterA}
+        initialFocusRef={outerPreferredRef}
+        ariaLabel="Outer modal with initialFocusRef"
+        data-testid="nested-outer-modal"
+        className="w-full max-w-lg space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+      >
+        <h2 className="text-base font-semibold">Outer modal with initialFocusRef</h2>
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onFocus={() => {
+              if (nestedBOpenRef.current) {
+                setNestedStealCount((count) => count + 1);
+              }
+            }}
+          >
+            Outer first action
+          </Button>
+          <Button
+            ref={outerPreferredRef}
+            type="button"
+            onFocus={() => {
+              if (nestedBOpenRef.current) {
+                setNestedStealCount((count) => count + 1);
+              }
+            }}
+          >
+            Outer preferred target
+          </Button>
+          <Button type="button" variant="outline" onClick={closeOuterA}>
+            Close outer modal
+          </Button>
+        </div>
+
+        <Modal
+          open={nestedBOpen}
+          role="alertdialog"
+          onClose={closeNestedB}
+          ariaLabel="Nested modal B"
+          data-testid="nested-inner-modal"
+          className="w-full max-w-sm space-y-4 rounded-xl border border-amber-500/40 bg-card p-5 text-card-foreground shadow-2xl"
+        >
+          <h3 className="text-base font-semibold">Nested modal B</h3>
+          <div className="flex gap-2">
+            <Button type="button">Nested B action</Button>
+            <Button type="button" variant="outline" onClick={closeNestedB}>
+              Close nested B
+            </Button>
+          </div>
+        </Modal>
+      </Modal>
+    </div>
   );
 }
