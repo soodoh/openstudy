@@ -456,6 +456,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
     const lastSentBackRef = useRef<{ html: string; css: string } | null>(null);
     const lastSentMediaUrlsRef = useRef<Record<string, string>>({});
     const mathJaxSentRef = useRef(false);
+    const pendingInitialFrontFocusRef = useRef(false);
 
     // Establish nonce-checked MessageChannel handshake once per Card mount.
     useEffect(() => {
@@ -475,6 +476,24 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           if (typeof msg.height === "number" && Number.isFinite(msg.height) && msg.height > 0) {
             setContentHeight(msg.height);
             callbacks.onHeightChange?.(msg.height);
+          }
+          if (msg.type === "mounted" && pendingInitialFrontFocusRef.current) {
+            pendingInitialFrontFocusRef.current = false;
+            const iframe = iframeRef.current;
+            const port = portRef.current;
+            if (
+              !closed &&
+              !callbacks.autoFocusTypeInput &&
+              callbacks.side === "front" &&
+              callbacks.autoFocusFront &&
+              port &&
+              iframe?.isConnected &&
+              canDelegateReadingFocus(iframe)
+            ) {
+              iframe.focus({ preventScroll: true });
+              const focusMsg: CardSandboxHostMessage = { type: "focusReadingTarget" };
+              port.postMessage(focusMsg);
+            }
           }
         } else if (msg.type === "backRendered") {
           if (typeof msg.height === "number" && Number.isFinite(msg.height) && msg.height > 0) {
@@ -565,14 +584,14 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         const props = latestPropsRef.current;
         const hostTheme = readHostTheme(props.explicitTheme);
         const rewrittenFrontHtml = rewriteWithMediaUrls(props.frontHtml, props.mediaUrls);
-        const shouldAutoFocusFront =
+        // Wait until the iframe confirms `mounted` over MessageChannel before delegating focus:
+        // calling `iframe.focus()` before `openstudy:init` runs focuses the iframe while `port`
+        // is still null, so shortcuts pressed in that window are dropped instead of forwarded.
+        pendingInitialFrontFocusRef.current =
           !props.autoFocusTypeInput &&
           props.side === "front" &&
           Boolean(props.autoFocusFront) &&
           canDelegateReadingFocus(iframe);
-        if (shouldAutoFocusFront) {
-          iframe.focus({ preventScroll: true });
-        }
         const initialMessage: CardSandboxHostMessage = {
           type: "renderFront",
           html: rewrittenFrontHtml,
@@ -580,7 +599,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           resolvedTheme: hostTheme.resolvedTheme,
           themeTokens: hostTheme.themeTokens,
           autoFocusTypeInput: props.autoFocusTypeInput,
-          autoFocusFront: shouldAutoFocusFront,
+          autoFocusFront: false,
           swipeEnabled: props.swipeGesturesEnabled,
           hasMath: containsMathJax(rewrittenFrontHtml),
           ...(props.mediaBlobs ? { mediaBlobs: props.mediaBlobs } : {}),
@@ -600,6 +619,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
 
       return () => {
         closed = true;
+        pendingInitialFrontFocusRef.current = false;
         window.removeEventListener("message", handleWindowMessage);
         if (portRef.current) {
           try {
@@ -623,6 +643,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       }
 
       if (side === "back") {
+        pendingInitialFrontFocusRef.current = false;
         if (typeof backHtml === "string") {
           const effectiveCss = backCss ?? css;
           if (
