@@ -980,6 +980,24 @@ function skipRegexLiteral(source: string, start: number): number {
   return start + 1;
 }
 
+function trySkipRegexLiteral(
+  source: string,
+  slashIndex: number,
+  precedingText: string = source,
+  precedingIndex: number = slashIndex,
+): number | null {
+  if (
+    source[slashIndex] !== "/" ||
+    source[slashIndex + 1] === "/" ||
+    source[slashIndex + 1] === "*" ||
+    !canStartRegexLiteral(precedingText, precedingIndex)
+  ) {
+    return null;
+  }
+  const end = skipRegexLiteral(source, slashIndex);
+  return end > slashIndex + 1 ? end : null;
+}
+
 function skipQuotedString(source: string, start: number, allowUnclosedSingleLine: boolean): number {
   const quote = source[start] as string;
   if (
@@ -1009,6 +1027,7 @@ function skipTemplateLiteral(
   source: string,
   start: number,
   allowUnclosedSingleLine: boolean,
+  onExpression?: (raw: string) => void,
 ): number {
   for (let i = start + 1; i < source.length; i++) {
     const char = source[i] as string;
@@ -1024,6 +1043,7 @@ function skipTemplateLiteral(
       if (!expr) {
         return allowUnclosedSingleLine ? start + 1 : source.length;
       }
+      onExpression?.(expr.raw);
       i = expr.end - 1;
     }
   }
@@ -1070,20 +1090,13 @@ function readBracedExpression(
       i = skipped.next;
       continue;
     }
-    const char = source[i] as string;
-    if (
-      char === "/" &&
-      source[i + 1] !== "/" &&
-      source[i + 1] !== "*" &&
-      canStartRegexLiteral(raw, raw.length)
-    ) {
-      const end = skipRegexLiteral(source, i);
-      if (end > i + 1) {
-        raw += source.slice(i, end);
-        i = end;
-        continue;
-      }
+    const regexEnd = trySkipRegexLiteral(source, i, raw, raw.length);
+    if (regexEnd !== null) {
+      raw += source.slice(i, regexEnd);
+      i = regexEnd;
+      continue;
     }
+    const char = source[i] as string;
     if (char === "{") {
       depth++;
     } else if (char === "}") {
@@ -1190,32 +1203,34 @@ function readJsxOpeningTag(source: string, start: number): JsxOpeningTag | null 
   return null;
 }
 
-function hasPostMethod(attrs: readonly JsxAttribute[]): boolean {
-  let methodAttr: JsxAttribute | undefined;
+function findLastAttrValue(attrs: readonly JsxAttribute[], name: string): JsxAttributeValue | null {
+  let found: JsxAttributeValue | null = null;
   for (const attr of attrs) {
-    if (attr.name === "method") {
-      methodAttr = attr;
+    if (attr.name === name) {
+      found = attr.value;
     }
   }
-  if (!methodAttr || methodAttr.value.kind === "boolean") {
+  return found;
+}
+
+function hasPostMethod(attrs: readonly JsxAttribute[]): boolean {
+  const value = findLastAttrValue(attrs, "method");
+  if (!value || value.kind === "boolean") {
     return false;
   }
-  if (methodAttr.value.kind === "string") {
-    return methodAttr.value.value.toLowerCase() === "post";
-  }
-  return EXPRESSION_POST_METHOD.test(methodAttr.value.raw.trim());
+  return value.kind === "string"
+    ? value.value.toLowerCase() === "post"
+    : EXPRESSION_POST_METHOD.test(value.raw.trim());
 }
 
 function expressionContainsPasswordLiteral(raw: string): boolean {
   for (let i = 0; i < raw.length; i++) {
-    const char = raw[i] as string;
-    if (char === "/" && raw[i + 1] !== "/" && raw[i + 1] !== "*" && canStartRegexLiteral(raw, i)) {
-      const end = skipRegexLiteral(raw, i);
-      if (end > i + 1) {
-        i = end - 1;
-        continue;
-      }
+    const regexEnd = trySkipRegexLiteral(raw, i);
+    if (regexEnd !== null) {
+      i = regexEnd - 1;
+      continue;
     }
+    const char = raw[i] as string;
     if (char === '"' || char === "'") {
       const end = skipQuotedString(raw, i, false);
       if (raw[end - 1] === char && raw.slice(i + 1, end - 1).toLowerCase() === "password") {
@@ -1223,57 +1238,36 @@ function expressionContainsPasswordLiteral(raw: string): boolean {
       }
       i = end - 1;
     } else if (char === "`") {
-      let literal = "";
       let interpolated = false;
-      let j = i + 1;
-      for (; j < raw.length; j++) {
-        const inner = raw[j] as string;
-        if (inner === "\\") {
-          literal += raw.slice(j, j + 2);
-          j++;
-          continue;
+      let matched = false;
+      const end = skipTemplateLiteral(raw, i, false, (nestedRaw) => {
+        interpolated = true;
+        if (expressionContainsPasswordLiteral(nestedRaw)) {
+          matched = true;
         }
-        if (inner === "`") {
-          break;
-        }
-        if (inner === "$" && raw[j + 1] === "{") {
-          interpolated = true;
-          const nested = readBracedExpression(raw, j + 2);
-          if (!nested) {
-            j = raw.length;
-            break;
-          }
-          if (expressionContainsPasswordLiteral(nested.raw)) {
-            return true;
-          }
-          j = nested.end - 1;
-          continue;
-        }
-        literal += inner;
-      }
-      if (!interpolated && literal.toLowerCase() === "password") {
+      });
+      if (
+        matched ||
+        (!interpolated &&
+          raw[end - 1] === "`" &&
+          raw.slice(i + 1, end - 1).toLowerCase() === "password")
+      ) {
         return true;
       }
-      i = j;
+      i = end - 1;
     }
   }
   return false;
 }
 
 function isPasswordInputType(attrs: readonly JsxAttribute[]): boolean {
-  let typeAttr: JsxAttribute | undefined;
-  for (const attr of attrs) {
-    if (attr.name === "type") {
-      typeAttr = attr;
-    }
-  }
-  if (!typeAttr || typeAttr.value.kind === "boolean") {
+  const value = findLastAttrValue(attrs, "type");
+  if (!value || value.kind === "boolean") {
     return false;
   }
-  if (typeAttr.value.kind === "string") {
-    return typeAttr.value.value.toLowerCase() === "password";
-  }
-  return expressionContainsPasswordLiteral(typeAttr.value.raw);
+  return value.kind === "string"
+    ? value.value.toLowerCase() === "password"
+    : expressionContainsPasswordLiteral(value.raw);
 }
 
 type FormScanContext =
@@ -1297,6 +1291,27 @@ function findInnermostForm(
   return undefined;
 }
 
+function applyOpeningTag(
+  tag: JsxOpeningTag,
+  source: string,
+  tagStart: number,
+  stack: FormScanContext[],
+): void {
+  if (tag.name === "form" && !tag.selfClosing) {
+    stack.push({
+      kind: "form",
+      line: lineNumberAt(source, tagStart),
+      hasPostMethod: hasPostMethod(tag.attrs),
+      hasPasswordInput: false,
+    });
+  } else if (tag.name === "input" && isPasswordInputType(tag.attrs)) {
+    const form = findInnermostForm(stack);
+    if (form) {
+      form.hasPasswordInput = true;
+    }
+  }
+}
+
 function scanPasswordFormViolationLines(source: string): number[] {
   const violationLines: number[] = [];
   const stack: FormScanContext[] = [];
@@ -1317,12 +1332,7 @@ function scanPasswordFormViolationLines(source: string): number[] {
       if (source.startsWith("<form", i)) {
         const tag = readJsxOpeningTag(source, i);
         if (tag && tag.name === "form" && !tag.selfClosing) {
-          stack.push({
-            kind: "form",
-            line: lineNumberAt(source, i),
-            hasPostMethod: hasPostMethod(tag.attrs),
-            hasPasswordInput: false,
-          });
+          applyOpeningTag(tag, source, i, stack);
           i = tag.end;
           continue;
         }
@@ -1341,17 +1351,10 @@ function scanPasswordFormViolationLines(source: string): number[] {
         i = skipped.next;
         continue;
       }
-      if (
-        source[i] === "/" &&
-        source[i + 1] !== "/" &&
-        source[i + 1] !== "*" &&
-        canStartRegexLiteral(source, i)
-      ) {
-        const end = skipRegexLiteral(source, i);
-        if (end > i + 1) {
-          i = end;
-          continue;
-        }
+      const regexEnd = trySkipRegexLiteral(source, i);
+      if (regexEnd !== null) {
+        i = regexEnd;
+        continue;
       }
       if (source[i] === "{") {
         top.braceDepth++;
@@ -1374,19 +1377,7 @@ function scanPasswordFormViolationLines(source: string): number[] {
             tag.name === "input" ||
             tag.attrs.some((attr) => attr.value.kind !== "boolean"))
         ) {
-          if (tag.name === "form" && !tag.selfClosing) {
-            stack.push({
-              kind: "form",
-              line: lineNumberAt(source, i),
-              hasPostMethod: hasPostMethod(tag.attrs),
-              hasPasswordInput: false,
-            });
-          } else if (tag.name === "input" && isPasswordInputType(tag.attrs)) {
-            const form = findInnermostForm(stack);
-            if (form) {
-              form.hasPasswordInput = true;
-            }
-          }
+          applyOpeningTag(tag, source, i, stack);
           i = tag.end;
           continue;
         }
@@ -1412,16 +1403,7 @@ function scanPasswordFormViolationLines(source: string): number[] {
       }
       const tag = readJsxOpeningTag(source, i);
       if (tag) {
-        if (tag.name === "form" && !tag.selfClosing) {
-          stack.push({
-            kind: "form",
-            line: lineNumberAt(source, i),
-            hasPostMethod: hasPostMethod(tag.attrs),
-            hasPasswordInput: false,
-          });
-        } else if (tag.name === "input" && isPasswordInputType(tag.attrs)) {
-          top.hasPasswordInput = true;
-        }
+        applyOpeningTag(tag, source, i, stack);
         i = tag.end;
         continue;
       }
