@@ -5,4 +5,7 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [tailwindcss(), react(), openstudyMathJaxVitePlugin({ resolveFrom: import.meta.url })],
+  optimizeDeps: {
+    entries: ["playwright/gallery/index.html", "src/**/*.story.{tsx,jsx}"],
+  },
 });
