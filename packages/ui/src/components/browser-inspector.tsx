@@ -1,6 +1,6 @@
 import { resolveCardTemplateName } from "@openstudy/card-runtime";
 import type { BrowserInspectorPosition, CardQueueState } from "@openstudy/domain";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/utils";
 import type { BrowserInspectorCallbacks, BrowserNoteDetailSnapshot } from "./browser-types";
 import { type CardInfoDetails, CardSchedulingInfoPanel } from "./card-scheduling-info-panel";
@@ -59,8 +59,13 @@ export function BrowserInspector({
   const selectedCardId = selection?.cardId ?? null;
   const shouldRender = visibleOnDesktop || (mobileOpen && selection !== null);
 
+  const inspectorSessionRef = useRef(0);
+  const activeInspectorRef = useRef({ noteId: selectedNoteId, open: shouldRender });
+  activeInspectorRef.current = { noteId: selectedNoteId, open: shouldRender };
+
   // Load Note detail whenever the selected Note changes or the Inspector reopens
   useEffect(() => {
+    inspectorSessionRef.current += 1;
     if (!shouldRender || !selectedNoteId) {
       setNoteDetail(null);
       setNoteError(null);
@@ -174,23 +179,35 @@ export function BrowserInspector({
       if (!noteDetail) {
         throw new Error("No Note loaded.");
       }
+      const savedNoteId = noteDetail.note.id;
+      const saveSession = inspectorSessionRef.current;
+      const isStillCurrent = () =>
+        activeInspectorRef.current.open &&
+        activeInspectorRef.current.noteId === savedNoteId &&
+        inspectorSessionRef.current === saveSession;
+
       setSaveNotice(null);
       const result = await callbacks.onSaveNote(noteDetail, payload);
       if (result.status === "orphan_confirmation_required") {
         return result;
       }
       if (result.status === "stale_refreshed") {
-        setNoteDetail(result.refreshedDetail);
+        if (isStillCurrent()) {
+          setNoteDetail((prev) => (prev?.note.id === savedNoteId ? result.refreshedDetail : prev));
+        }
         throw new Error(result.message);
       }
       if (result.status === "conflict") {
         throw new Error(result.message);
       }
-      if (result.updatedDetail) {
-        setNoteDetail(result.updatedDetail);
-        setEditorVersion((v) => v + 1);
+      if (isStillCurrent()) {
+        const updatedDetail = result.updatedDetail;
+        if (updatedDetail) {
+          setNoteDetail((prev) => (prev?.note.id === savedNoteId ? updatedDetail : prev));
+          setEditorVersion((v) => v + 1);
+        }
+        setSaveNotice("Saved Note changes.");
       }
-      setSaveNotice("Saved Note changes.");
       return result;
     },
     [noteDetail, callbacks.onSaveNote],

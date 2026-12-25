@@ -1884,3 +1884,274 @@ test("Trash route (/app/trash) Restore, Purge, and Edit Orphaned Note recover fr
     await harness.stop();
   }
 });
+
+test("Browser bulk dialogs clear orphan confirmation on preview failure, close when 409 prunes selection, and preserve Tags popover draft (#311)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    await harness.createReversedNote("orphan-err-note", "Rev Front", "Rev Back");
+    await harness.createClozeNote("fr-orphan-err-note", "{{c1::Alpha}} and {{c2::Beta}}");
+    await harness.createNote("pruned-sel-note", "Pruned question", "Pruned answer");
+    await harness.createNote("tags-draft-note", "Tags question", "Tags answer");
+
+    const browserRes = (await (
+      await harness.context.request.get(
+        `${harness.server.origin}/api/collection/browser?mode=cards`,
+      )
+    ).json()) as {
+      browser: { cards: readonly { cardId: string; noteId: string }[] };
+    };
+    const prunedCardId = browserRes.browser.cards.find(
+      (c) => c.noteId === "pruned-sel-note",
+    )?.cardId;
+    const tagsCardId = browserRes.browser.cards.find((c) => c.noteId === "tags-draft-note")?.cardId;
+    expect(prunedCardId).toBeTruthy();
+    expect(tagsCardId).toBeTruthy();
+
+    const bulkStatuses: number[] = [];
+    harness.page.on("response", (response) => {
+      if (
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/api/collection/browser/bulk"
+      ) {
+        bulkStatuses.push(response.status());
+      }
+    });
+
+    await harness.page.goto(`${harness.server.origin}/app/browser`);
+
+    // 1. Change Note Type: preview refresh failure after 409 clears orphan confirmation and disables Submit.
+    await harness.page.getByTestId("browser-mode-notes").click();
+    await harness.page.getByTestId("browser-select-row-orphan-err-note").check();
+    await harness.page.getByTestId("bulk-desktop-change-note-type").click();
+    const changeNtDialog = harness.page.getByTestId("change-note-type-dialog");
+    await expect(changeNtDialog).toBeVisible();
+    const confirmNtOrphans = changeNtDialog.getByTestId("change-note-type-confirm-orphans");
+    await expect(confirmNtOrphans).toBeVisible();
+    await confirmNtOrphans.check();
+    const submitNt = changeNtDialog.getByTestId("change-note-type-submit");
+    await expect(submitNt).toBeEnabled();
+
+    const failChangeNtPreviewRoute = async (route: Parameters<Parameters<Page["route"]>[1]>[0]) => {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Transient preview error." }),
+      });
+    };
+    await harness.page.route(
+      "**/api/collection/browser/change-note-type-preview",
+      failChangeNtPreviewRoute,
+    );
+
+    await harness.addNoteInSecondTab("Unrelated before NT preview fail", "Back");
+    await submitNt.click();
+    await expect(changeNtDialog).toContainText("Transient preview error.");
+    await expect(confirmNtOrphans).toHaveCount(0);
+    await expect(submitNt).toBeDisabled();
+    await harness.page.unroute(
+      "**/api/collection/browser/change-note-type-preview",
+      failChangeNtPreviewRoute,
+    );
+    await changeNtDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(changeNtDialog).toHaveCount(0);
+
+    // 2. Find & Replace: preview refresh failure after 409 clears orphan confirmation and disables Submit.
+    await harness.page.getByTestId("bulk-clear-selection").click();
+    await harness.page.getByTestId("browser-select-row-fr-orphan-err-note").check();
+    await harness.page.getByTestId("bulk-desktop-find-replace").click();
+    const frDialog = harness.page.getByTestId("find-replace-dialog");
+    await expect(frDialog).toBeVisible();
+    await frDialog.getByTestId("find-replace-find-input").fill("{{c1::Alpha}}");
+    await frDialog.getByTestId("find-replace-replace-input").fill("Alpha");
+    const confirmFrOrphans = frDialog.getByTestId("find-replace-confirm-orphans");
+    await expect(confirmFrOrphans).toBeVisible();
+    await confirmFrOrphans.check();
+    const submitFr = frDialog.getByTestId("find-replace-submit");
+    await expect(submitFr).toBeEnabled();
+
+    const failFrPreviewRoute = async (route: Parameters<Parameters<Page["route"]>[1]>[0]) => {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Transient find-replace preview error." }),
+      });
+    };
+    await harness.page.route("**/api/collection/browser/find-replace-preview", failFrPreviewRoute);
+
+    await harness.addNoteInSecondTab("Unrelated before FR preview fail", "Back");
+    await submitFr.click();
+    await expect(frDialog).toContainText("Transient find-replace preview error.");
+    await expect(confirmFrOrphans).toHaveCount(0);
+    await expect(submitFr).toBeDisabled();
+    await harness.page.unroute(
+      "**/api/collection/browser/find-replace-preview",
+      failFrPreviewRoute,
+    );
+    await frDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(frDialog).toHaveCount(0);
+
+    // 3. Bulk dialog closes cleanly when a 409 refresh prunes all selected rows (no 400 retry possible).
+    await harness.page.getByTestId("browser-mode-cards").click();
+    await harness.page.getByTestId(`browser-select-row-${prunedCardId}`).check();
+    await harness.page.getByTestId("bulk-desktop-set-due-date").click();
+    const dueDialog = harness.page.getByTestId("set-due-date-dialog");
+    await expect(dueDialog).toBeVisible();
+
+    const trashed = await harness.context.request.delete(
+      `${harness.server.origin}/api/collection/notes/pruned-sel-note`,
+      { headers: harness.headers, data: { operationId: "trash-pruned-sel-note" } },
+    );
+    expect(trashed.status()).toBe(200);
+
+    await dueDialog.getByTestId("set-due-date-confirm").click();
+    await expect(dueDialog).toHaveCount(0);
+    const browserToast = harness.page.getByTestId("browser-toast");
+    await expect(browserToast).toContainText("no longer available");
+    await expect(browserToast).not.toContainText(/revision|\d/i);
+
+    // 4. Tags popover preserves typed draft on 409 and succeeds on immediate retry.
+    await harness.page.getByTestId(`browser-select-row-${tagsCardId}`).check();
+    await harness.page.getByTestId("bulk-desktop-tags").click();
+    const tagsPanel = harness.page.getByTestId("bulk-tags-panel");
+    await expect(tagsPanel).toBeVisible();
+    await tagsPanel.getByTestId("bulk-add-tags-input").fill("retry-tag");
+
+    await harness.addNoteInSecondTab("Unrelated before bulk tags", "Back");
+    await tagsPanel.getByTestId("bulk-tags-apply").click();
+    await expect(browserToast).toContainText("Your Collection changed elsewhere.");
+    await expect(tagsPanel).toBeVisible();
+    await expect(tagsPanel.getByTestId("bulk-add-tags-input")).toHaveValue("retry-tag");
+
+    await tagsPanel.getByTestId("bulk-tags-apply").click();
+    await expect(tagsPanel).toHaveCount(0);
+    await expect(browserToast).toContainText(/Updated Tags/i);
+
+    // Confirm zero 400 validation errors were ever triggered.
+    expect(bulkStatuses).toEqual([409, 409, 409, 409, 200]);
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("Browser Inspector ignores late async saves after switching Notes and reloads after mobile Escape (#311)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    await harness.createNote("switch-note-a", "Switch Note A", "Answer A");
+    await harness.createNote("switch-note-b", "Switch Note B", "Answer B");
+
+    const browserRes = (await (
+      await harness.context.request.get(
+        `${harness.server.origin}/api/collection/browser?mode=cards`,
+      )
+    ).json()) as {
+      browser: { cards: readonly { cardId: string; noteId: string }[] };
+    };
+    const cardAId = browserRes.browser.cards.find((c) => c.noteId === "switch-note-a")?.cardId;
+    const cardBId = browserRes.browser.cards.find((c) => c.noteId === "switch-note-b")?.cardId;
+    expect(cardAId).toBeTruthy();
+    expect(cardBId).toBeTruthy();
+
+    await harness.page.goto(`${harness.server.origin}/app/browser`);
+    const rowA = harness.page.getByTestId(`browser-card-row-${cardAId}`);
+    const rowB = harness.page.getByTestId(`browser-card-row-${cardBId}`);
+    await expect(rowA).toBeVisible();
+    await rowA.click();
+
+    const notePanel = harness.page.getByTestId("browser-inspector-note-panel");
+    const frontInput = notePanel.getByRole("textbox", { name: "Front", exact: true });
+    await expect(frontInput).toContainText("Switch Note A");
+
+    // 1. Late 409 recovery response for Note A must not clobber Note B after switching rows.
+    await frontInput.fill("Edited Note A");
+    await harness.addNoteInSecondTab("Advance rev before async switch", "Back");
+
+    let markRecoveryGetStarted!: () => void;
+    const recoveryGetStarted = new Promise<void>((resolve) => {
+      markRecoveryGetStarted = resolve;
+    });
+    let releaseRecoveryGet!: () => void;
+    const recoveryGetReleased = new Promise<void>((resolve) => {
+      releaseRecoveryGet = resolve;
+    });
+    let interceptedRecoveryGet = false;
+
+    await harness.page.route("**/api/collection/notes/switch-note-a", async (route) => {
+      if (route.request().method() === "GET" && !interceptedRecoveryGet) {
+        interceptedRecoveryGet = true;
+        const response = await route.fetch();
+        const body = await response.text();
+        markRecoveryGetStarted();
+        await recoveryGetReleased;
+        await route.fulfill({ response, body });
+        return;
+      }
+      await route.continue();
+    });
+
+    await notePanel.getByRole("button", { name: "Save Note" }).click();
+    await recoveryGetStarted;
+
+    // Switch to Note B while Note A's 409 recovery GET is still in flight.
+    await rowB.click();
+    await expect(frontInput).toContainText("Switch Note B");
+
+    // Release Note A's delayed recovery response and confirm Note B stays loaded.
+    releaseRecoveryGet();
+    await harness.page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await expect(frontInput).toContainText("Switch Note B");
+    await expect(harness.page.getByTestId("browser-inspector-save-status")).toHaveCount(0);
+
+    // 2. Mobile viewport: pressing Escape closes conflicted Inspector and reopening reloads latest Note.
+    await harness.page.setViewportSize({ width: 390, height: 844 });
+    await harness.page.goto(`${harness.server.origin}/app/browser`);
+    const mobileRowB = harness.page.getByTestId(`browser-card-row-${cardBId}`);
+    await expect(mobileRowB).toBeVisible();
+    await mobileRowB.click();
+
+    const inspector = harness.page.getByTestId("browser-inspector");
+    await expect(inspector).toHaveAttribute("data-mobile-open", "true");
+    const mobileNotePanel = harness.page.getByTestId("browser-inspector-note-panel");
+    const mobileFront = mobileNotePanel.getByRole("textbox", { name: "Front", exact: true });
+    await expect(mobileFront).toContainText("Switch Note B");
+
+    await mobileFront.fill("Mobile local draft");
+    const externalEdit = await harness.context.request.patch(
+      `${harness.server.origin}/api/collection/notes/switch-note-b`,
+      {
+        headers: harness.headers,
+        data: {
+          fields: { Front: "Mobile other tab edit", Back: "Answer B" },
+          tags: [],
+          confirmOrphanCards: false,
+          operationId: "mobile-other-tab-edit",
+        },
+      },
+    );
+    expect(externalEdit.status()).toBe(200);
+
+    await mobileNotePanel.getByRole("button", { name: "Save Note" }).click();
+    await expect(mobileNotePanel.getByRole("alert")).toContainText("This Note changed elsewhere.");
+
+    await harness.page.keyboard.press("Escape");
+    await expect(inspector).toHaveCount(0);
+
+    // Reopening the same Note reloads the latest server version.
+    await mobileRowB.click();
+    await expect(inspector).toHaveAttribute("data-mobile-open", "true");
+    await expect(mobileFront).toContainText("Mobile other tab edit");
+
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});

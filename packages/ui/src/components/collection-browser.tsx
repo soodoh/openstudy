@@ -265,6 +265,7 @@ export function CollectionBrowser({
           }
           if (isMobileViewport && mobileInspectorOpen) {
             setMobileInspectorOpen(false);
+            setInspectorVisible(false);
             return true;
           }
           if (selectedRowIds.size > 0) {
@@ -429,14 +430,28 @@ export function CollectionBrowser({
     setToast({ id: `toast-${Date.now()}`, message, tone });
   }, []);
 
+  // Close any open bulk dialog if a refresh (e.g. after 409) pruned all selected rows
+  useEffect(() => {
+    if (bulkDialog !== null && !bulkBusy && selectionSummary.selectedCount === 0) {
+      setBulkDialog(null);
+      setBulkDialogError(null);
+      showToast(
+        "Your Collection changed elsewhere and the selected items are no longer available.",
+        "info",
+      );
+    }
+  }, [bulkDialog, bulkBusy, selectionSummary.selectedCount, showToast]);
+
   const runImmediateBulk = useCallback(
-    async (fn: () => Promise<{ readonly summary: string }>) => {
+    async (fn: () => Promise<{ readonly summary: string }>): Promise<boolean> => {
       setBulkBusy(true);
       try {
         const res = await fn();
         showToast(res.summary, "info");
+        return true;
       } catch (err) {
         showToast(err instanceof Error ? err.message : "Bulk action failed.", "error");
+        return false;
       } finally {
         setBulkBusy(false);
       }

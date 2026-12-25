@@ -1,6 +1,7 @@
 import type { NoteFieldDefinition, NoteTypeKind, OrphanedCardImpactEntry } from "@openstudy/domain";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useModalFocusTrap } from "../lib/focus-trap";
+import { useOrphanConfirmationGuard } from "../lib/use-orphan-confirmation-guard";
 import { Button } from "./button";
 import { AlertTriangleIcon } from "./icons";
 
@@ -140,8 +141,12 @@ export function BrowserChangeNoteTypeDialog({
   const [preview, setPreview] = useState<BrowserChangeNoteTypePreviewResult | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [confirmOrphansChecked, setConfirmOrphansChecked] = useState(false);
-  const prevOrphanSignatureRef = useRef<string>("");
+  const {
+    confirmed: confirmOrphansChecked,
+    setConfirmed: setConfirmOrphansChecked,
+    reset: resetOrphanConfirmation,
+    syncOrphanedCards,
+  } = useOrphanConfirmationGuard();
 
   const targetNoteType = useMemo(
     () => noteTypes.find((nt) => nt.id === targetNoteTypeId) ?? null,
@@ -171,15 +176,18 @@ export function BrowserChangeNoteTypeDialog({
       setFieldMapping({});
       setTemplateMapping({});
     }
-    setConfirmOrphansChecked(false);
-    prevOrphanSignatureRef.current = "";
+    resetOrphanConfirmation();
     setPreview(null);
     setPreviewError(null);
-  }, [open, sourceNoteTypeId]);
+  }, [open, sourceNoteTypeId, resetOrphanConfirmation]);
 
   // Trigger live ADR-0005 preview whenever mapping changes
   useEffect(() => {
     if (!open || hasMixedSources || !sourceNoteType || !targetNoteType || noteIds.length === 0) {
+      setPreview(null);
+      setPreviewError(null);
+      setPreviewLoading(false);
+      resetOrphanConfirmation();
       return;
     }
     let cancelled = false;
@@ -194,21 +202,14 @@ export function BrowserChangeNoteTypeDialog({
     })
       .then((res) => {
         if (!cancelled) {
-          const nextOrphanSignature = res.compatible
-            ? [...res.orphanedCards]
-                .map((card) => card.cardId)
-                .sort()
-                .join(",")
-            : "";
-          if (nextOrphanSignature !== prevOrphanSignatureRef.current) {
-            prevOrphanSignatureRef.current = nextOrphanSignature;
-            setConfirmOrphansChecked(false);
-          }
+          syncOrphanedCards(res.compatible ? res.orphanedCards : null);
           setPreview(res);
         }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
+          setPreview(null);
+          resetOrphanConfirmation();
           setPreviewError(err instanceof Error ? err.message : "Could not load preview.");
         }
       })
@@ -230,6 +231,8 @@ export function BrowserChangeNoteTypeDialog({
     fieldMapping,
     templateMapping,
     onPreview,
+    resetOrphanConfirmation,
+    syncOrphanedCards,
   ]);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -249,8 +252,7 @@ export function BrowserChangeNoteTypeDialog({
 
   const handleSelectTarget = (nextId: string) => {
     setTargetNoteTypeId(nextId);
-    setConfirmOrphansChecked(false);
-    prevOrphanSignatureRef.current = "";
+    resetOrphanConfirmation();
     const nextTarget = noteTypes.find((nt) => nt.id === nextId);
     if (sourceNoteType && nextTarget) {
       setFieldMapping(buildInitialFieldMapping(sourceNoteType, nextTarget));
@@ -259,8 +261,7 @@ export function BrowserChangeNoteTypeDialog({
   };
 
   const handleTemplateMappingChange = (sourceTplId: string, nextTargetTplId: string | null) => {
-    setConfirmOrphansChecked(false);
-    prevOrphanSignatureRef.current = "";
+    resetOrphanConfirmation();
     setTemplateMapping((prev) => {
       const next: Record<string, string | null> = { ...prev };
       // Enforce 1-to-1 target template mapping
@@ -280,7 +281,10 @@ export function BrowserChangeNoteTypeDialog({
   const canSubmit =
     !busy &&
     !previewLoading &&
+    !previewError &&
     !hasMixedSources &&
+    noteIds.length > 0 &&
+    sourceNoteType !== null &&
     targetNoteType !== null &&
     preview?.compatible === true &&
     (!hasOrphans || confirmOrphansChecked);
@@ -386,8 +390,7 @@ export function BrowserChangeNoteTypeDialog({
                               disabled={busy}
                               onChange={(event) => {
                                 const val = event.target.value;
-                                setConfirmOrphansChecked(false);
-                                prevOrphanSignatureRef.current = "";
+                                resetOrphanConfirmation();
                                 setFieldMapping((prev) => ({
                                   ...prev,
                                   [targetField.name]: val === "" ? null : val,
