@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { checkModalSeam, checkPasswordFormMethods, stripComments } from "./ts-source-analysis";
 
 export interface BoundaryViolation {
   packageName: string;
@@ -221,18 +222,13 @@ function scanSourceImports(filePath: string, source: string): string[] {
   return transpiler.scanImports(source).map((imp) => imp.path);
 }
 
-function stripComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/[^\n]*/g, "$1");
-}
-
 interface ServerFnBlock {
   readonly name: string;
   readonly text: string;
 }
 
 /** Each `export const x = createServerFn...` block, up to the next one, with comments removed. */
-function listServerFnBlocks(source: string): ServerFnBlock[] {
-  const stripped = stripComments(source);
+function listServerFnBlocks(stripped: string): ServerFnBlock[] {
   const matches = [...stripped.matchAll(/export\s+const\s+(\w+)\s*=\s*createServerFn\b/g)];
   const blocks: ServerFnBlock[] = [];
   for (let i = 0; i < matches.length; i++) {
@@ -259,17 +255,17 @@ function setsHttpErrorStatus(block: ServerFnBlock): boolean {
   return /\b(?:withSessionCollection\s*[(<]|refuse\s*\(\s*[45]\d\d)/.test(block.text);
 }
 
-function findStatusSettingServerFns(source: string): Set<string> {
+function findStatusSettingServerFns(stripped: string): Set<string> {
   return new Set(
-    listServerFnBlocks(source)
+    listServerFnBlocks(stripped)
       .filter(setsHttpErrorStatus)
       .map(({ name }) => name),
   );
 }
 
 /** A `*-fns.ts` file calls `setResponseStatus` itself instead of going through `refuse`. */
-function findDirectStatusCalls(source: string): boolean {
-  return /\bsetResponseStatus\s*\(/.test(stripComments(source));
+function findDirectStatusCalls(stripped: string): boolean {
+  return /\bsetResponseStatus\s*\(/.test(stripped);
 }
 
 type RefusalKind = "unauthenticated" | "forbidden" | "not_found";
@@ -353,9 +349,9 @@ function rangesAfter(text: string, opener: RegExp, stopAtComma: boolean): readon
  * and a loader never writes `unauthenticated`: `withAdmittedSession` and `withSessionCollection`
  * answer it. Type declarations (`readonly status: "..."`) are not bodies.
  */
-function findSilentRefusalServerFns(source: string): SilentRefusal[] {
+function findSilentRefusalServerFns(stripped: string): SilentRefusal[] {
   const found = new Map<string, SilentRefusal>();
-  for (const { name, text } of listServerFnBlocks(source)) {
+  for (const { name, text } of listServerFnBlocks(stripped)) {
     const refuseCalls = rangesAfter(text, /\brefuse\s*\(/g, false).map(([from, to]) => ({
       range: [from, to] as const,
       // The literal status code the call passes; `null` for anything else (a constant, a spread).
@@ -751,7 +747,7 @@ async function checkPurePackage(
     }
 
     if (packageName === "@openstudy/scheduler") {
-      const codeOnly = stripComments(source);
+      const codeOnly = stripComments(source, fullPath);
       for (const rule of SCHEDULER_FORBIDDEN_RUNTIME_PATTERNS) {
         if (rule.pattern.test(codeOnly)) {
           violations.push({
@@ -786,7 +782,7 @@ async function checkGlossaryAvoidTerms(
       continue;
     }
     const fullPath = join(pkgDir, match);
-    const codeOnly = stripComments(await Bun.file(fullPath).text());
+    const codeOnly = stripComments(await Bun.file(fullPath).text(), fullPath);
     for (const rule of FORBIDDEN_GLOSSARY_PATTERNS) {
       const hit = codeOnly.match(rule.pattern);
       if (hit) {
@@ -827,1190 +823,6 @@ async function checkUiComponentLineLimits(
         packageName,
         file: relative(repoRoot, fullPath),
         reason: `UI component has ${lineCount} lines, exceeding the ${ceiling}-line cohesion ceiling (CODING_STANDARDS.md — extract focused subcomponents or pure helpers under src/lib/)`,
-      });
-    }
-  }
-}
-
-const MODAL_COMPONENT_PATH = "packages/ui/src/components/modal.tsx";
-const FOCUS_TRAP_MODULE_PATH = "packages/ui/src/lib/focus-trap.ts";
-const RAW_ARIA_MODAL = /(?<![[-\w])aria-modal(?![-\w])/g;
-const USE_MODAL_FOCUS_TRAP_REF = /\buseModalFocusTrap\b/g;
-const EXPRESSION_DIALOG_ROLE =
-  /^(?:"(dialog|alertdialog)"|'(dialog|alertdialog)'|`(dialog|alertdialog)`)$/;
-
-function extractDialogRoleFromExpression(raw: string): string | null {
-  let expr = raw.trim();
-  while (expr.startsWith("(") && expr.endsWith(")")) {
-    expr = expr.slice(1, -1).trim();
-  }
-  expr = expr.replace(/\s+as\s+const$/, "").trim();
-  while (expr.startsWith("(") && expr.endsWith(")")) {
-    expr = expr.slice(1, -1).trim();
-  }
-  const match = EXPRESSION_DIALOG_ROLE.exec(expr);
-  return match ? (match[1] ?? match[2] ?? match[3] ?? null) : null;
-}
-
-function isSkippedModalSeamFile(relInPkg: string): boolean {
-  return (
-    relInPkg.endsWith(".test.ts") ||
-    relInPkg.endsWith(".test.tsx") ||
-    relInPkg.endsWith(".spec.ts") ||
-    relInPkg.endsWith(".spec.tsx") ||
-    relInPkg.endsWith(".story.ts") ||
-    relInPkg.endsWith(".story.tsx") ||
-    relInPkg === "src/routeTree.gen.ts" ||
-    relInPkg.endsWith("/routeTree.gen.ts")
-  );
-}
-
-/**
- * Scans non-comment JS/TS code segments in `.ts` files without invoking `scanTsxRange` or
- * `skipTemplateLiteral` (which delegates `${...}` back into `scanTsxRange` and would treat TS
- * generics as JSX).
- */
-function scanTsRange(
-  source: string,
-  start: number,
-  onSegment: (from: number, to: number) => void,
-  stopAtClosingBrace: boolean,
-): number {
-  let i = start;
-  let segStart = start;
-  let braceDepth = 0;
-  let jsTail = "";
-
-  const flush = (end: number) => {
-    if (end > segStart) {
-      onSegment(segStart, end);
-    }
-  };
-
-  while (i < source.length) {
-    const char = source[i] as string;
-    const skipped = skipJsLiteralOrComment(source, i);
-    if (skipped) {
-      if (skipped.isComment) {
-        flush(i);
-        i = skipped.next;
-        segStart = i;
-        jsTail = appendJsTail(jsTail, " ");
-      } else {
-        i = skipped.next;
-        jsTail = '"';
-      }
-      continue;
-    }
-    const regexEnd = trySkipRegexLiteral(source, i, jsTail);
-    if (regexEnd !== null) {
-      i = regexEnd;
-      jsTail = '"';
-      continue;
-    }
-    if (char === "`") {
-      i++;
-      while (i < source.length) {
-        const tc = source[i] as string;
-        if (tc === "\\") {
-          i += source[i + 1] === "\r" && source[i + 2] === "\n" ? 3 : 2;
-          continue;
-        }
-        if (tc === "`") {
-          i++;
-          break;
-        }
-        if (tc === "$" && source[i + 1] === "{") {
-          flush(i);
-          i = scanTsRange(source, i + 2, onSegment, true);
-          segStart = i;
-          continue;
-        }
-        i++;
-      }
-      jsTail = '"';
-      continue;
-    }
-    if (stopAtClosingBrace) {
-      if (char === "{") {
-        braceDepth++;
-      } else if (char === "}") {
-        if (braceDepth === 0) {
-          flush(i);
-          return i + 1;
-        }
-        braceDepth--;
-      }
-    }
-    jsTail = appendJsTail(jsTail, char);
-    i++;
-  }
-  flush(i);
-  return i;
-}
-
-/**
- * Enforces `Modal` (`packages/ui/src/components/modal.tsx`) as the sole modal overlay seam across
- * `@openstudy/ui` and every workspace under `apps/*`. Rejects raw `aria-modal`, JSX
- * `role="dialog"` / `role="alertdialog"` on non-`<Modal>` tags, and `useModalFocusTrap`
- * calls/references outside `modal.tsx` (plus its own definition in `focus-trap.ts`), while
- * ignoring comments, CSS attribute selectors, JSX prose, and test/spec/story/generated files.
- */
-async function checkModalSeam(
-  repoRoot: string,
-  pkgDir: string,
-  pkg: PackageJson,
-  violations: BoundaryViolation[],
-): Promise<void> {
-  const packageName = pkg.name ?? relative(repoRoot, pkgDir);
-  const sourceGlob = new Bun.Glob("src/**/*.{ts,tsx}");
-
-  for await (const match of sourceGlob.scan({ cwd: pkgDir })) {
-    const normalizedMatch = match.replaceAll("\\", "/");
-    if (isSkippedModalSeamFile(normalizedMatch)) {
-      continue;
-    }
-    const fullPath = join(pkgDir, match);
-    const repoRel = relative(repoRoot, fullPath).replaceAll("\\", "/");
-    if (repoRel === MODAL_COMPONENT_PATH) {
-      continue;
-    }
-    const allowFocusTrapRef = repoRel === FOCUS_TRAP_MODULE_PATH;
-    const source = await Bun.file(fullPath).text();
-
-    const record = (reason: string) => {
-      violations.push({ packageName, file: repoRel, reason });
-    };
-    const recordRawAriaModal = (line: number) => {
-      record(
-        `Line ${line}: Uses raw aria-modal outside ${MODAL_COMPONENT_PATH}; render Modal from @openstudy/ui instead (CODING_STANDARDS.md)`,
-      );
-    };
-
-    const onCodeSegment = (start: number, end: number) => {
-      const slice = source.slice(start, end);
-      for (const hit of slice.matchAll(RAW_ARIA_MODAL)) {
-        recordRawAriaModal(lineNumberAt(source, start + hit.index));
-      }
-      if (!allowFocusTrapRef) {
-        for (const hit of slice.matchAll(USE_MODAL_FOCUS_TRAP_REF)) {
-          const line = lineNumberAt(source, start + hit.index);
-          record(
-            `Line ${line}: References useModalFocusTrap outside ${MODAL_COMPONENT_PATH} and ${FOCUS_TRAP_MODULE_PATH}; render Modal from @openstudy/ui instead (CODING_STANDARDS.md)`,
-          );
-        }
-      }
-    };
-
-    if (normalizedMatch.endsWith(".tsx")) {
-      const onOpeningTag = (tag: JsxOpeningTag, tagStart: number) => {
-        const line = lineNumberAt(source, tagStart);
-        for (const attr of tag.attrs) {
-          if (attr.name === "aria-modal") {
-            recordRawAriaModal(line);
-          } else if (attr.name === "role" && tag.name !== "Modal") {
-            let dialogRole: string | null = null;
-            if (
-              attr.value.kind === "string" &&
-              (attr.value.value === "dialog" || attr.value.value === "alertdialog")
-            ) {
-              dialogRole = attr.value.value;
-            } else if (attr.value.kind === "expression") {
-              dialogRole = extractDialogRoleFromExpression(attr.value.raw);
-            }
-            if (dialogRole !== null) {
-              record(
-                `Line ${line}: Renders JSX role="${dialogRole}" on <${tag.name}> outside ${MODAL_COMPONENT_PATH}; render Modal from @openstudy/ui instead (CODING_STANDARDS.md)`,
-              );
-            }
-          }
-        }
-      };
-
-      const stack: FormScanContext[] = [];
-      scanTsxRange(source, 0, source.length, stack, {
-        kind: "modal-seam",
-        scanner: { onOpeningTag, onCodeSegment },
-      });
-    } else {
-      scanTsRange(source, 0, onCodeSegment, false);
-    }
-  }
-}
-
-type JsxAttributeValue =
-  | { readonly kind: "boolean" }
-  | { readonly kind: "string"; readonly value: string }
-  | { readonly kind: "expression"; readonly raw: string };
-
-interface JsxAttribute {
-  readonly name: string;
-  readonly value: JsxAttributeValue;
-}
-
-interface JsxOpeningTag {
-  readonly name: string;
-  readonly attrs: readonly JsxAttribute[];
-  readonly exprRanges: readonly Range[];
-  readonly selfClosing: boolean;
-  readonly hasTypeArgs: boolean;
-  readonly end: number;
-}
-
-const JSX_TAG_NAME = /^[A-Za-z_][\w.:-]*/;
-const JSX_ATTR_NAME = /^[A-Za-z_:][\w.:-]*/;
-const JSX_FRAGMENT_OPEN = /^<\s*>/;
-const CLOSING_JSX_TAG = /^<\/([A-Za-z_][\w.:-]*)?\s*>/;
-const EXPRESSION_POST_METHOD = /^(?:"post"|'post'|`post`)$/i;
-
-function lineNumberAt(source: string, index: number): number {
-  let line = 1;
-  for (let i = 0; i < index; i++) {
-    if (source.charCodeAt(i) === 10) {
-      line++;
-    }
-  }
-  return line;
-}
-
-function skipLineComment(source: string, start: number): number {
-  const newline = source.indexOf("\n", start + 2);
-  return newline === -1 ? source.length : newline;
-}
-
-function skipBlockComment(source: string, start: number): number {
-  const close = source.indexOf("*/", start + 2);
-  return close === -1 ? source.length : close + 2;
-}
-
-const REGEX_PRECEDING_CHAR = new Set("([,{;:?=&|^~+-*%}");
-const REGEX_PRECEDING_KEYWORD =
-  /(?<![\w$#])(?:return|typeof|void|delete|in|instanceof|case|throw|new|yield|await|of|else)$/;
-const JSX_PRECEDING_CHAR = new Set("([,{;:?=&|^~+-*%}");
-const JSX_PRECEDING_KEYWORD =
-  /(?<![\w$#])(?:return|yield|await|throw|else|default|case|void|typeof)$/;
-const JS_TAIL_LIMIT = 24;
-
-function appendJsTail(tail: string, chunk: string): string {
-  const normalized = /^\s+$/.test(chunk) ? (/\s$/.test(tail) ? tail : `${tail} `) : tail + chunk;
-  return normalized.length > JS_TAIL_LIMIT ? normalized.slice(-JS_TAIL_LIMIT) : normalized;
-}
-
-function canStartWithPrecedingToken(
-  tail: string,
-  chars: ReadonlySet<string>,
-  keywords: RegExp,
-): boolean {
-  const trimmed = tail.trimEnd();
-  if (trimmed === "") {
-    return true;
-  }
-  if (trimmed.endsWith("++") || trimmed.endsWith("--")) {
-    return false;
-  }
-  const lastChar = trimmed[trimmed.length - 1] as string;
-  if (lastChar === "!") {
-    return canStartWithPrecedingToken(trimmed.slice(0, -1), chars, keywords);
-  }
-  if (lastChar === ">") {
-    return trimmed[trimmed.length - 2] === "=";
-  }
-  if (chars.has(lastChar)) {
-    return true;
-  }
-  const keywordMatch = keywords.exec(trimmed);
-  if (!keywordMatch) {
-    return false;
-  }
-  const beforeKeyword = trimmed.slice(0, keywordMatch.index).trimEnd();
-  return !(beforeKeyword.endsWith(".") && !beforeKeyword.endsWith("..."));
-}
-
-function canStartRegexLiteral(tail: string): boolean {
-  return canStartWithPrecedingToken(tail, REGEX_PRECEDING_CHAR, REGEX_PRECEDING_KEYWORD);
-}
-
-function canStartJsx(tail: string): boolean {
-  return canStartWithPrecedingToken(tail, JSX_PRECEDING_CHAR, JSX_PRECEDING_KEYWORD);
-}
-
-function skipBalancedParens(source: string, start: number): number | null {
-  let i = skipTagWhitespaceAndComments(source, start);
-  if (source[i] !== "(") {
-    return null;
-  }
-  let depth = 1;
-  let jsTail = "(";
-  i++;
-
-  while (i < source.length) {
-    const char = source[i] as string;
-    if (char === "`") {
-      const end = skipTemplateLiteral(source, i);
-      if (end <= i + 1 || source[end - 1] !== "`") {
-        return null;
-      }
-      jsTail = '"';
-      i = end;
-      continue;
-    }
-    const skipped = skipJsLiteralOrComment(source, i);
-    if (skipped) {
-      if (!skipped.isComment && (skipped.next <= i + 1 || source[skipped.next - 1] !== char)) {
-        return null;
-      }
-      jsTail = skipped.isComment ? appendJsTail(jsTail, " ") : '"';
-      i = skipped.next;
-      continue;
-    }
-    const regexEnd = trySkipRegexLiteral(source, i, jsTail);
-    if (regexEnd !== null) {
-      jsTail = '"';
-      i = regexEnd;
-      continue;
-    }
-    if (char === "(") {
-      depth++;
-    } else if (char === ")") {
-      depth--;
-      if (depth === 0) {
-        return i + 1;
-      }
-    }
-    jsTail = appendJsTail(jsTail, char);
-    i++;
-  }
-  return null;
-}
-
-function isTypeScriptGenericTag(tag: JsxOpeningTag, source: string, tail: string): boolean {
-  if (tag.selfClosing || tag.hasTypeArgs || tag.name === "") {
-    return false;
-  }
-  const isConstPrefixed = tag.name === "const";
-  if (isConstPrefixed && tag.attrs[0]?.value.kind !== "boolean") {
-    return false;
-  }
-  const attrs = isConstPrefixed ? tag.attrs.slice(1) : tag.attrs;
-  const hasExtendsConstraint =
-    attrs.length >= 2 &&
-    attrs[0]?.name === "extends" &&
-    attrs.slice(0, -1).every((attr) => attr.value.kind === "boolean");
-  const isBareTypeParam = attrs.length === 0;
-  if (!hasExtendsConstraint && !isBareTypeParam) {
-    return false;
-  }
-
-  const parenEnd = skipBalancedParens(source, tag.end);
-  if (parenEnd === null) {
-    return false;
-  }
-  const afterParens = skipTagWhitespaceAndComments(source, parenEnd);
-  if (source[afterParens] === "=" && source[afterParens + 1] === ">") {
-    return true;
-  }
-  if (source[afterParens] === ":") {
-    if (hasExtendsConstraint) {
-      return true;
-    }
-    const trimmedTail = tail.trimEnd();
-    const lastChar = trimmedTail[trimmedTail.length - 1];
-    return (
-      (isConstPrefixed || /^[A-Z]/.test(tag.name)) &&
-      (lastChar === "{" || lastChar === ";" || lastChar === "}")
-    );
-  }
-  return false;
-}
-
-function hasClosingTagAhead(source: string, fromIndex: number, tagName: string): boolean {
-  const needle = tagName === "" ? "</" : `</${tagName}`;
-  if (source.indexOf(needle, fromIndex) === -1) {
-    return false;
-  }
-  const escaped = tagName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`</${escaped}\\s*>`).test(source.slice(fromIndex));
-}
-
-function skipRegexLiteral(source: string, start: number): number {
-  let inCharClass = false;
-  for (let i = start + 1; i < source.length; i++) {
-    const char = source[i] as string;
-    if (char === "\\") {
-      if (source[i + 1] === "\n" || source[i + 1] === "\r") {
-        return start + 1;
-      }
-      i++;
-      continue;
-    }
-    if (char === "\n" || char === "\r") {
-      return start + 1;
-    }
-    if (char === "[") {
-      inCharClass = true;
-    } else if (char === "]") {
-      inCharClass = false;
-    } else if (char === "/" && !inCharClass) {
-      let end = i + 1;
-      while (end < source.length && /[a-z]/i.test(source[end] as string)) {
-        end++;
-      }
-      return end;
-    }
-  }
-  return start + 1;
-}
-
-function trySkipRegexLiteral(source: string, slashIndex: number, tail: string): number | null {
-  if (
-    source[slashIndex] !== "/" ||
-    source[slashIndex + 1] === "/" ||
-    source[slashIndex + 1] === "*" ||
-    !canStartRegexLiteral(tail)
-  ) {
-    return null;
-  }
-  const end = skipRegexLiteral(source, slashIndex);
-  return end > slashIndex + 1 ? end : null;
-}
-
-function skipQuotedString(source: string, start: number): number {
-  const quote = source[start] as string;
-  for (let i = start + 1; i < source.length; i++) {
-    const char = source[i] as string;
-    if (char === "\\") {
-      i += source[i + 1] === "\r" && source[i + 2] === "\n" ? 2 : 1;
-      continue;
-    }
-    if (char === "\n" || char === "\r") {
-      return i;
-    }
-    if (char === quote) {
-      return i + 1;
-    }
-  }
-  return source.length;
-}
-
-function skipTemplateLiteral(
-  source: string,
-  start: number,
-  onExpression?: (raw: string) => void,
-  exprRanges?: Range[],
-): number {
-  for (let i = start + 1; i < source.length; i++) {
-    const char = source[i] as string;
-    if (char === "\\") {
-      i += source[i + 1] === "\r" && source[i + 2] === "\n" ? 2 : 1;
-      continue;
-    }
-    if (char === "`") {
-      return i + 1;
-    }
-    if (char === "$" && source[i + 1] === "{") {
-      const expr = readBracedExpression(source, i + 2);
-      if (!expr) {
-        return source.length;
-      }
-      exprRanges?.push([i + 2, expr.end - 1]);
-      onExpression?.(expr.raw);
-      i = expr.end - 1;
-    }
-  }
-  return source.length;
-}
-
-function skipJsLiteralOrComment(
-  source: string,
-  index: number,
-): { readonly next: number; readonly isComment: boolean } | null {
-  const char = source[index];
-  const nextChar = source[index + 1];
-  if (char === "/" && nextChar === "/") {
-    return { next: skipLineComment(source, index), isComment: true };
-  }
-  if (char === "/" && nextChar === "*") {
-    return { next: skipBlockComment(source, index), isComment: true };
-  }
-  if (char === '"' || char === "'") {
-    return { next: skipQuotedString(source, index), isComment: false };
-  }
-  return null;
-}
-
-/**
- * Reads a `{...}` JSX expression starting immediately after `{`, returning its end offset
- * (just after the matching `}`) and its text with JS comments replaced by spaces. Uses the
- * shared TSX scanner so JSX children inside the expression (contractions, URLs, `//`, `/*`)
- * are never lexed as JS strings or comments.
- */
-function readBracedExpression(
-  source: string,
-  start: number,
-): { readonly end: number; readonly raw: string } | null {
-  const stack: FormScanContext[] = [{ kind: "expr", braceDepth: 1, jsTail: "" }];
-  const result = scanTsxRange(source, start, source.length, stack, { kind: "braced-expr" });
-  if (!result.closed) {
-    return null;
-  }
-  return { end: result.end, raw: result.raw };
-}
-
-function skipTagWhitespaceAndComments(source: string, start: number): number {
-  let i = start;
-  while (i < source.length) {
-    const char = source[i] as string;
-    if (/\s/.test(char)) {
-      i++;
-      continue;
-    }
-    if (char === "/" && source[i + 1] === "/") {
-      i = skipLineComment(source, i);
-      continue;
-    }
-    if (char === "/" && source[i + 1] === "*") {
-      i = skipBlockComment(source, i);
-      continue;
-    }
-    break;
-  }
-  return i;
-}
-
-function skipTypeArguments(source: string, start: number): number | null {
-  if (source[start] !== "<") {
-    return null;
-  }
-  let angleDepth = 1;
-  let parenDepth = 0;
-  let bracketDepth = 0;
-  let braceDepth = 0;
-  let hasContent = false;
-
-  for (let i = start + 1; i < source.length; i++) {
-    const char = source[i] as string;
-    if (char === "/" && source[i + 1] === "/") {
-      i = skipLineComment(source, i) - 1;
-      continue;
-    }
-    if (char === "/" && source[i + 1] === "*") {
-      i = skipBlockComment(source, i) - 1;
-      continue;
-    }
-    if (char === '"' || char === "'") {
-      hasContent = true;
-      const end = skipQuotedString(source, i);
-      if (end <= i + 1 || source[end - 1] !== char) {
-        return null;
-      }
-      i = end - 1;
-      continue;
-    }
-    if (char === "`") {
-      hasContent = true;
-      const end = skipTemplateLiteral(source, i);
-      if (end <= i + 1 || source[end - 1] !== "`") {
-        return null;
-      }
-      i = end - 1;
-      continue;
-    }
-    if (char === "=" && source[i + 1] === ">") {
-      hasContent = true;
-      i++;
-      continue;
-    }
-    if (char === "(") {
-      hasContent = true;
-      parenDepth++;
-      continue;
-    }
-    if (char === ")") {
-      if (parenDepth === 0) {
-        return null;
-      }
-      parenDepth--;
-      continue;
-    }
-    if (char === "[") {
-      hasContent = true;
-      bracketDepth++;
-      continue;
-    }
-    if (char === "]") {
-      if (bracketDepth === 0) {
-        return null;
-      }
-      bracketDepth--;
-      continue;
-    }
-    if (char === "{") {
-      hasContent = true;
-      braceDepth++;
-      continue;
-    }
-    if (char === "}") {
-      if (braceDepth === 0) {
-        return null;
-      }
-      braceDepth--;
-      continue;
-    }
-    if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
-      if (char === ";") {
-        return null;
-      }
-      if (char === "<") {
-        hasContent = true;
-        angleDepth++;
-        continue;
-      }
-      if (char === ">") {
-        angleDepth--;
-        if (angleDepth === 0) {
-          return hasContent ? i + 1 : null;
-        }
-        continue;
-      }
-    }
-    if (!/\s/.test(char)) {
-      hasContent = true;
-    }
-  }
-  return null;
-}
-
-function readJsxOpeningOrFragment(source: string, start: number): JsxOpeningTag | null {
-  if (source[start] !== "<") {
-    return null;
-  }
-  const fragmentMatch = JSX_FRAGMENT_OPEN.exec(source.slice(start));
-  if (fragmentMatch) {
-    return {
-      name: "",
-      attrs: [],
-      exprRanges: [],
-      selfClosing: false,
-      hasTypeArgs: false,
-      end: start + fragmentMatch[0].length,
-    };
-  }
-  return readJsxOpeningTag(source, start);
-}
-
-function readJsxOpeningTag(source: string, start: number): JsxOpeningTag | null {
-  if (source[start] !== "<") {
-    return null;
-  }
-  const nameMatch = JSX_TAG_NAME.exec(source.slice(start + 1));
-  if (!nameMatch) {
-    return null;
-  }
-  const name = nameMatch[0];
-  let i = start + 1 + name.length;
-  let hasTypeArgs = false;
-  if (source[i] === "<") {
-    const typeArgsEnd = skipTypeArguments(source, i);
-    if (typeArgsEnd === null) {
-      return null;
-    }
-    hasTypeArgs = true;
-    i = typeArgsEnd;
-  }
-  const boundary = source[i];
-  if (boundary !== undefined && !/[\s/>]/.test(boundary)) {
-    return null;
-  }
-
-  const attrs: JsxAttribute[] = [];
-  const exprRanges: Range[] = [];
-  while (i < source.length) {
-    i = skipTagWhitespaceAndComments(source, i);
-    if (i >= source.length) {
-      return null;
-    }
-    if (source[i] === ">") {
-      return { name, attrs, exprRanges, selfClosing: false, hasTypeArgs, end: i + 1 };
-    }
-    if (source[i] === "/" && source[i + 1] === ">") {
-      return { name, attrs, exprRanges, selfClosing: true, hasTypeArgs, end: i + 2 };
-    }
-    if (source[i] === "{") {
-      const spread = readBracedExpression(source, i + 1);
-      if (!spread?.raw.trimStart().startsWith("...")) {
-        return null;
-      }
-      exprRanges.push([i + 1, spread.end - 1]);
-      i = spread.end;
-      continue;
-    }
-    const attrMatch = JSX_ATTR_NAME.exec(source.slice(i));
-    if (!attrMatch) {
-      return null;
-    }
-    const attrName = attrMatch[0];
-    i = skipTagWhitespaceAndComments(source, i + attrName.length);
-    if (source[i] !== "=") {
-      attrs.push({ name: attrName, value: { kind: "boolean" } });
-      continue;
-    }
-    i = skipTagWhitespaceAndComments(source, i + 1);
-    const valueStart = source[i];
-    if (valueStart === '"' || valueStart === "'") {
-      const close = source.indexOf(valueStart, i + 1);
-      if (close === -1) {
-        return null;
-      }
-      attrs.push({
-        name: attrName,
-        value: { kind: "string", value: source.slice(i + 1, close) },
-      });
-      i = close + 1;
-    } else if (valueStart === "{") {
-      const expr = readBracedExpression(source, i + 1);
-      if (!expr) {
-        return null;
-      }
-      attrs.push({ name: attrName, value: { kind: "expression", raw: expr.raw } });
-      exprRanges.push([i + 1, expr.end - 1]);
-      i = expr.end;
-    } else {
-      return null;
-    }
-  }
-  return null;
-}
-
-function findLastAttrValue(attrs: readonly JsxAttribute[], name: string): JsxAttributeValue | null {
-  let found: JsxAttributeValue | null = null;
-  for (const attr of attrs) {
-    if (attr.name === name) {
-      found = attr.value;
-    }
-  }
-  return found;
-}
-
-function hasPostMethod(attrs: readonly JsxAttribute[]): boolean {
-  const value = findLastAttrValue(attrs, "method");
-  if (!value || value.kind === "boolean") {
-    return false;
-  }
-  return value.kind === "string"
-    ? value.value.toLowerCase() === "post"
-    : EXPRESSION_POST_METHOD.test(value.raw.trim());
-}
-
-function expressionContainsPasswordLiteral(raw: string): boolean {
-  let jsTail = "";
-  for (let i = 0; i < raw.length; i++) {
-    const regexEnd = trySkipRegexLiteral(raw, i, jsTail);
-    if (regexEnd !== null) {
-      jsTail = '"';
-      i = regexEnd - 1;
-      continue;
-    }
-    const char = raw[i] as string;
-    if (char === '"' || char === "'") {
-      const end = skipQuotedString(raw, i);
-      if (raw[end - 1] === char && raw.slice(i + 1, end - 1).toLowerCase() === "password") {
-        return true;
-      }
-      jsTail = '"';
-      i = end - 1;
-      continue;
-    }
-    if (char === "`") {
-      let interpolated = false;
-      let matched = false;
-      const end = skipTemplateLiteral(raw, i, (nestedRaw) => {
-        interpolated = true;
-        if (expressionContainsPasswordLiteral(nestedRaw)) {
-          matched = true;
-        }
-      });
-      if (
-        matched ||
-        (!interpolated &&
-          raw[end - 1] === "`" &&
-          raw.slice(i + 1, end - 1).toLowerCase() === "password")
-      ) {
-        return true;
-      }
-      jsTail = '"';
-      i = end - 1;
-      continue;
-    }
-    jsTail = appendJsTail(jsTail, char);
-  }
-  return false;
-}
-
-function isPasswordInputType(attrs: readonly JsxAttribute[]): boolean {
-  const value = findLastAttrValue(attrs, "type");
-  if (!value || value.kind === "boolean") {
-    return false;
-  }
-  return value.kind === "string"
-    ? value.value.toLowerCase() === "password"
-    : expressionContainsPasswordLiteral(value.raw);
-}
-
-type FormScanContext =
-  | {
-      readonly kind: "form";
-      readonly tagName: "form";
-      readonly line: number;
-      readonly hasPostMethod: boolean;
-      hasPasswordInput: boolean;
-    }
-  | { readonly kind: "jsx"; readonly tagName: string }
-  | { readonly kind: "expr"; braceDepth: number; jsTail: string };
-
-function findInnermostForm(
-  stack: readonly FormScanContext[],
-): Extract<FormScanContext, { kind: "form" }> | undefined {
-  for (let i = stack.length - 1; i >= 0; i--) {
-    const entry = stack[i];
-    if (entry?.kind === "form") {
-      return entry;
-    }
-  }
-  return undefined;
-}
-
-function recordFormViolationIfNeeded(
-  entry: FormScanContext | undefined,
-  violationLines: number[] | null,
-): void {
-  if (violationLines && entry?.kind === "form" && entry.hasPasswordInput && !entry.hasPostMethod) {
-    violationLines.push(entry.line);
-  }
-}
-
-function flushStackToDepth(
-  stack: FormScanContext[],
-  targetDepth: number,
-  violationLines: number[] | null,
-): void {
-  while (stack.length > targetDepth) {
-    recordFormViolationIfNeeded(stack.pop(), violationLines);
-  }
-}
-
-function handleClosingJsxTag(
-  source: string,
-  index: number,
-  stack: FormScanContext[],
-  violationLines: number[] | null,
-): number | null {
-  const match = CLOSING_JSX_TAG.exec(source.slice(index));
-  if (!match) {
-    return null;
-  }
-  const closingName = match[1] ?? "";
-  let matchIndex = -1;
-  for (let j = stack.length - 1; j >= 0; j--) {
-    const entry = stack[j];
-    if (!entry || entry.kind === "expr") {
-      break;
-    }
-    if (entry.tagName === closingName) {
-      matchIndex = j;
-      break;
-    }
-  }
-  if (matchIndex !== -1) {
-    flushStackToDepth(stack, matchIndex, violationLines);
-  }
-  return index + match[0].length;
-}
-
-interface ModalSeamScanner {
-  readonly onOpeningTag: (tag: JsxOpeningTag, tagStart: number) => void;
-  readonly onCodeSegment: (start: number, end: number) => void;
-}
-
-type TsxScanMode =
-  | { readonly kind: "violations"; readonly violationLines: number[] }
-  | { readonly kind: "modal-seam"; readonly scanner: ModalSeamScanner }
-  | { readonly kind: "braced-expr" };
-
-function handleOpeningTag(
-  tag: JsxOpeningTag,
-  source: string,
-  tagStart: number,
-  stack: FormScanContext[],
-  mode: TsxScanMode,
-): void {
-  if (mode.kind === "modal-seam") {
-    mode.scanner.onOpeningTag(tag, tagStart);
-    scanExprRanges(tag.exprRanges, source, stack, mode);
-    if (!tag.selfClosing && hasClosingTagAhead(source, tag.end, tag.name)) {
-      stack.push({ kind: "jsx", tagName: tag.name });
-    }
-    return;
-  }
-
-  const violationLines = mode.kind === "violations" ? mode.violationLines : null;
-  if (tag.name === "form") {
-    const formEntry: FormScanContext = {
-      kind: "form",
-      tagName: "form",
-      line: lineNumberAt(source, tagStart),
-      hasPostMethod: hasPostMethod(tag.attrs),
-      hasPasswordInput: false,
-    };
-    stack.push(formEntry);
-    if (violationLines !== null) {
-      scanExprRanges(tag.exprRanges, source, stack, mode);
-    }
-    if (tag.selfClosing) {
-      recordFormViolationIfNeeded(stack.pop(), violationLines);
-    }
-    return;
-  }
-
-  if (tag.name === "input" && violationLines !== null && isPasswordInputType(tag.attrs)) {
-    const form = findInnermostForm(stack);
-    if (form) {
-      form.hasPasswordInput = true;
-    }
-  }
-
-  if (violationLines !== null) {
-    scanExprRanges(tag.exprRanges, source, stack, mode);
-  }
-
-  if (!tag.selfClosing && hasClosingTagAhead(source, tag.end, tag.name)) {
-    stack.push({ kind: "jsx", tagName: tag.name });
-  }
-}
-
-function scanExprRanges(
-  exprRanges: readonly Range[],
-  source: string,
-  stack: FormScanContext[],
-  mode: TsxScanMode,
-): void {
-  const violationLines = mode.kind === "violations" ? mode.violationLines : null;
-  for (const [exprStart, exprEnd] of exprRanges) {
-    const savedDepth = stack.length;
-    stack.push({ kind: "expr", braceDepth: 1, jsTail: "" });
-    scanTsxRange(source, exprStart, exprEnd, stack, mode);
-    flushStackToDepth(stack, savedDepth, violationLines);
-  }
-}
-
-function scanTsxRange(
-  source: string,
-  start: number,
-  limit: number,
-  stack: FormScanContext[],
-  mode: TsxScanMode,
-): { readonly end: number; readonly raw: string; readonly closed: boolean } {
-  const collectRaw = mode.kind === "braced-expr";
-  const violationLines = mode.kind === "violations" ? mode.violationLines : null;
-  const modalSeam = mode.kind === "modal-seam" ? mode.scanner : null;
-  let raw = "";
-  let topLevelTail = "";
-  let segStart: number | null = modalSeam ? start : null;
-  let i = start;
-
-  const appendRaw = (chunk: string) => {
-    if (collectRaw) {
-      raw += chunk;
-    }
-  };
-
-  const flushSegment = (end: number) => {
-    if (modalSeam && segStart !== null && end > segStart) {
-      modalSeam.onCodeSegment(segStart, end);
-    }
-    segStart = null;
-  };
-
-  const ensureSegment = (pos: number) => {
-    if (modalSeam && segStart === null) {
-      segStart = pos;
-    }
-  };
-
-  while (i < limit) {
-    const top = stack[stack.length - 1];
-    if (!top || top.kind === "expr") {
-      const currentTail = top ? top.jsTail : topLevelTail;
-      const setTail = (nextTail: string) => {
-        if (top) {
-          top.jsTail = nextTail;
-        } else {
-          topLevelTail = nextTail;
-        }
-      };
-
-      if (source[i] === "`") {
-        flushSegment(i);
-        const exprRanges: Range[] = [];
-        const end = skipTemplateLiteral(source, i, undefined, exprRanges);
-        if (modalSeam) {
-          let cursor = i;
-          for (const [exprStart, exprEnd] of exprRanges) {
-            if (exprStart - 2 > cursor) {
-              modalSeam.onCodeSegment(cursor, exprStart - 2);
-            }
-            cursor = exprEnd + 1;
-          }
-          if (end > cursor) {
-            modalSeam.onCodeSegment(cursor, end);
-          }
-        }
-        if ((violationLines !== null || modalSeam !== null) && exprRanges.length > 0) {
-          scanExprRanges(exprRanges, source, stack, mode);
-        }
-        appendRaw(source.slice(i, end));
-        setTail('"');
-        i = end;
-        continue;
-      }
-
-      const skipped = skipJsLiteralOrComment(source, i);
-      if (skipped) {
-        if (skipped.isComment) {
-          flushSegment(i);
-        } else {
-          ensureSegment(i);
-        }
-        appendRaw(skipped.isComment ? " " : source.slice(i, skipped.next));
-        setTail(skipped.isComment ? appendJsTail(currentTail, " ") : '"');
-        i = skipped.next;
-        continue;
-      }
-
-      const regexEnd = trySkipRegexLiteral(source, i, currentTail);
-      if (regexEnd !== null) {
-        ensureSegment(i);
-        appendRaw(source.slice(i, regexEnd));
-        setTail('"');
-        i = regexEnd;
-        continue;
-      }
-
-      const char = source[i] as string;
-      if (top && char === "{") {
-        ensureSegment(i);
-        top.braceDepth++;
-        appendRaw(char);
-        setTail(appendJsTail(currentTail, char));
-        i++;
-        continue;
-      }
-      if (top && char === "}") {
-        top.braceDepth--;
-        if (top.braceDepth === 0) {
-          flushSegment(i);
-          stack.pop();
-          if (collectRaw && stack.length === 0) {
-            return { end: i + 1, raw, closed: true };
-          }
-        } else {
-          ensureSegment(i);
-          setTail(appendJsTail(currentTail, char));
-        }
-        appendRaw(char);
-        i++;
-        continue;
-      }
-      if (char === "<" && canStartJsx(currentTail)) {
-        const tag = readJsxOpeningOrFragment(source, i);
-        if (tag && !isTypeScriptGenericTag(tag, source, currentTail)) {
-          flushSegment(i);
-          appendRaw(source.slice(i, tag.end));
-          handleOpeningTag(tag, source, i, stack, mode);
-          setTail(")");
-          i = tag.end;
-          continue;
-        }
-      }
-
-      ensureSegment(i);
-      appendRaw(char);
-      setTail(appendJsTail(currentTail, char));
-      i++;
-      continue;
-    }
-
-    flushSegment(i);
-    const char = source[i] as string;
-    if (char === "{") {
-      stack.push({ kind: "expr", braceDepth: 1, jsTail: "" });
-      appendRaw(char);
-      i++;
-      continue;
-    }
-    if (char === "<") {
-      const closingEnd = handleClosingJsxTag(source, i, stack, violationLines);
-      if (closingEnd !== null) {
-        appendRaw(source.slice(i, closingEnd));
-        const nextTop = stack[stack.length - 1];
-        if (nextTop?.kind === "expr") {
-          nextTop.jsTail = ")";
-        }
-        i = closingEnd;
-        continue;
-      }
-      const tag = readJsxOpeningOrFragment(source, i);
-      if (tag) {
-        appendRaw(source.slice(i, tag.end));
-        handleOpeningTag(tag, source, i, stack, mode);
-        i = tag.end;
-        continue;
-      }
-    }
-    appendRaw(char);
-    i++;
-  }
-
-  flushSegment(limit);
-  return { end: i, raw, closed: false };
-}
-
-function scanPasswordFormViolationLines(source: string): number[] {
-  const violationLines: number[] = [];
-  const stack: FormScanContext[] = [];
-  scanTsxRange(source, 0, source.length, stack, { kind: "violations", violationLines });
-  flushStackToDepth(stack, 0, violationLines);
-  return violationLines;
-}
-
-/**
- * Every HTML `<form>` containing a password `<input>` in `@openstudy/ui` or `openstudy` must
- * declare `method="post"`. HTML forms default to `method="get"`, so submitting an SSR form with
- * named password inputs before hydration leaks plaintext passwords into the GET query string.
- */
-async function checkPasswordFormMethods(
-  repoRoot: string,
-  pkgDir: string,
-  pkg: PackageJson,
-  violations: BoundaryViolation[],
-): Promise<void> {
-  const packageName = pkg.name ?? relative(repoRoot, pkgDir);
-  const tsxGlob = new Bun.Glob("src/**/*.tsx");
-
-  for await (const match of tsxGlob.scan({ cwd: pkgDir })) {
-    if (
-      match.endsWith(".story.tsx") ||
-      match.endsWith(".test.tsx") ||
-      match.endsWith(".spec.tsx")
-    ) {
-      continue;
-    }
-    const fullPath = join(pkgDir, match);
-    const source = await Bun.file(fullPath).text();
-    for (const line of scanPasswordFormViolationLines(source)) {
-      violations.push({
-        packageName,
-        file: relative(repoRoot, fullPath),
-        reason: `Line ${line}: <form> contains a password <input> without method="post"; omitting method="post" leaks plaintext passwords into GET query strings on pre-hydration submit`,
       });
     }
   }
@@ -2242,8 +1054,8 @@ function isRouteReachableServerModule(module: string): boolean {
 }
 
 /** Every module specifier a source names, including type-only imports and re-exports. */
-function scanImportSpecifiers(source: string): string[] {
-  const code = stripComments(source);
+function scanImportSpecifiers(source: string, filePath: string): string[] {
+  const code = stripComments(source, filePath);
   const specifiers: string[] = [];
   for (const [, specifier] of code.matchAll(
     /(?:^|[;\s])(?:import|export)\b[^;"'`]*?\bfrom\s*["']([^"']+)["']/g,
@@ -2265,9 +1077,10 @@ async function findRouteReachableServerLeaks(
   const seen = new Set(pending);
   while (pending.length > 0) {
     const module = pending.pop() as string;
-    const file = Bun.file(join(pkgDir, `${module}.ts`));
+    const filePath = join(pkgDir, `${module}.ts`);
+    const file = Bun.file(filePath);
     if (!(await file.exists())) continue;
-    for (const specifier of scanImportSpecifiers(await file.text())) {
+    for (const specifier of scanImportSpecifiers(await file.text(), filePath)) {
       if (!specifier.startsWith(".")) continue;
       const target = relative(pkgDir, resolve(dirname(join(pkgDir, module)), specifier))
         .replaceAll("\\", "/")
@@ -2306,21 +1119,22 @@ async function checkWebApp(
   for await (const match of serverFnsGlob.scan({ cwd: pkgDir })) {
     const fullPath = join(pkgDir, match);
     const source = await Bun.file(fullPath).text();
-    for (const refusal of findSilentRefusalServerFns(source)) {
+    const stripped = stripComments(source, fullPath);
+    for (const refusal of findSilentRefusalServerFns(stripped)) {
       violations.push({
         packageName,
         file: relative(repoRoot, fullPath),
         reason: silentRefusalReason(refusal),
       });
     }
-    if (findDirectStatusCalls(source)) {
+    if (findDirectStatusCalls(stripped)) {
       violations.push({
         packageName,
         file: relative(repoRoot, fullPath),
         reason: `Server functions must not call setResponseStatus: set a 403/404 through refuse(status, body) or withSessionCollection from src/server/server-fn-session (docs/web-runtime/startup.md)`,
       });
     }
-    const statusFns = findStatusSettingServerFns(source);
+    const statusFns = findStatusSettingServerFns(stripped);
     if (statusFns.size > 0) {
       const withoutExt = match.replace(/\.ts$/, "");
       statusServerFnsByTarget.set(match, statusFns);
@@ -2520,12 +1334,12 @@ export async function checkWorkspaceBoundaries(repoRoot: string): Promise<Bounda
       }
 
       if (pkg.name === "@openstudy/ui" || match.replaceAll("\\", "/").startsWith("apps/")) {
-        await checkModalSeam(repoRoot, pkgDir, pkg, violations);
+        await checkModalSeam(repoRoot, pkgDir, pkg.name ?? relative(repoRoot, pkgDir), violations);
       }
 
       if (pkg.name === "@openstudy/ui") {
         await checkUiComponentLineLimits(repoRoot, pkgDir, pkg, violations);
-        await checkPasswordFormMethods(repoRoot, pkgDir, pkg, violations);
+        await checkPasswordFormMethods(repoRoot, pkgDir, pkg.name, violations);
       }
 
       if (pkg.name === "@openstudy/landing") {
@@ -2534,7 +1348,7 @@ export async function checkWorkspaceBoundaries(repoRoot: string): Promise<Bounda
 
       if (pkg.name === "openstudy") {
         await checkWebApp(repoRoot, pkgDir, pkg, violations);
-        await checkPasswordFormMethods(repoRoot, pkgDir, pkg, violations);
+        await checkPasswordFormMethods(repoRoot, pkgDir, pkg.name, violations);
       }
     }
   }

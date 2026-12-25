@@ -2048,9 +2048,9 @@ describe("checkWorkspaceBoundaries", () => {
         `// <form><input type="password" /></form>`,
         `type Maybe = (<Item>(item: Item) => void) | null;`,
         `// <form><input type="password" /></form>`,
-        `type Union = null | <Item>(item: Item) => void;`,
+        `type Union = null | (<Item>(item: Item) => void);`,
         `// <form><input type="password" /></form>`,
-        `type Inter = Base & <Item>(item: Item) => void;`,
+        `type Inter = Base & (<Item>(item: Item) => void);`,
         `// <form><input type="password" /></form>`,
         `type Callable = { <Item>(item: Item): void };`,
         `// <form><input type="password" /></form>`,
@@ -2238,6 +2238,119 @@ describe("checkWorkspaceBoundaries", () => {
     const repoRoot = resolve(import.meta.dir, "../../..");
     const violations = await checkWorkspaceBoundaries(repoRoot);
     expect(violations).toEqual([]);
+  });
+
+  test("handles regex after closing paren, JSX apostrophe in input type comma expr, TS generic call signature in object type, and role satisfies", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["apps/*"],
+      }),
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "apps/web/src/routes/regex-after-paren.tsx": [
+        `export function RegexAfterParen(cond: boolean, x: string) {`,
+        `  if (cond) /["'\`]/.test(x); return <form><input type="password" name="password" /></form>;`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/comma-expr-apostrophe.tsx": [
+        `export function CommaExprApostrophe(toast: (node: unknown) => void) {`,
+        `  return (`,
+        `    <form>`,
+        `      <input type={(toast(<span>Don't</span>), "password")} />`,
+        `    </form>`,
+        `  );`,
+        `}`,
+      ].join("\n"),
+      "apps/web/src/routes/callable-object-type.tsx": [
+        `type CallableWithComma = { label: string, <Item>(x: Item): void };`,
+        `// <form><input type="password" /></form>`,
+        `type CallableWithNewline = {`,
+        `  label: string`,
+        `  <Item>(x: Item): void`,
+        `};`,
+        `// <form><input type="password" /></form>`,
+        `export function Page(Item: (props: { children: string }) => unknown) {`,
+        `  return <Item>ok</Item>;`,
+        `}`,
+        `export type Unused = CallableWithComma | CallableWithNewline;`,
+      ].join("\n"),
+      "apps/web/src/routes/role-satisfies.tsx": [
+        `export function RoleSatisfies() {`,
+        `  return <div role={("dialog" as const) satisfies string} />;`,
+        `}`,
+      ].join("\n"),
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    violations.sort((a, b) => a.file.localeCompare(b.file) || a.reason.localeCompare(b.reason));
+    expect(violations).toEqual([
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/comma-expr-apostrophe.tsx",
+        reason: expect.stringMatching(/^Line 3: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/regex-after-paren.tsx",
+        reason: expect.stringMatching(/^Line 2: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/role-satisfies.tsx",
+        reason: expect.stringMatching(/^Line 2: Renders JSX role="dialog" on <div>/),
+      },
+    ]);
+  });
+
+  test("preserves code after MIME accept='...audio/*...' while still stripping line and block comments", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["packages/*"],
+      }),
+      "packages/ui/package.json": JSON.stringify({
+        name: "@openstudy/ui",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "packages/ui/src/components/media-picker.tsx": [
+        `// IgnoredLineRevlog`,
+        `/* IgnoredBlockCramDeck */`,
+        `export function MediaPicker() {`,
+        `  return (`,
+        `    <div>`,
+        `      <input type="file" accept="image/png,audio/*,video/*" />`,
+        `      <span data-label="ok">AfterAcceptWorkspace</span>`,
+        `      {/* IgnoredTrailingEmptyCard */}`,
+        `    </div>`,
+        `  );`,
+        `}`,
+        `export const keepLine = "AfterMimeRecycleBin";`,
+        `/* IgnoredFinalLeech: StuckCard */`,
+      ].join("\n"),
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    expect(violations).toEqual([
+      {
+        packageName: "@openstudy/ui",
+        file: "packages/ui/src/components/media-picker.tsx",
+        reason: expect.stringContaining('"AfterAcceptWorkspace"'),
+      },
+      {
+        packageName: "@openstudy/ui",
+        file: "packages/ui/src/components/media-picker.tsx",
+        reason: expect.stringContaining('"AfterMimeRecycleBin"'),
+      },
+    ]);
   });
 });
 

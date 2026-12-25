@@ -53,7 +53,7 @@
     },
     "apps/web": {
       "name": "openstudy",
-      "version": "0.3.37",
+      "version": "0.3.38",
       "dependencies": {
         "@openstudy/anki-interop": "workspace:*",
         "@openstudy/card-runtime": "workspace:*",
@@ -200,6 +200,8 @@
       "name": "@openstudy/config",
       "version": "0.0.0",
       "devDependencies": {
+        "@babel/parser": "7.29.17",
+        "@babel/types": "7.29.17",
         "@playwright/test": "1.65.2",
         "@types/bun": "1.4.5",
         "typescript": "7.0.2",
