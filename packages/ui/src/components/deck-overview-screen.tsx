@@ -5,7 +5,7 @@ import {
   type ExamDeadline,
   type StudyDay,
 } from "@openstudy/domain";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 import { ExamDeadlineDialog, type ExamDeadlineInheritedInfo } from "./exam-deadline-dialog";
@@ -135,12 +135,39 @@ export function DeckOverviewScreen({
   const [unburying, setUnburying] = useState(false);
   const [examDialogOpen, setExamDialogOpen] = useState(false);
 
+  const prevLimitsSyncRef = useRef({
+    deckId: deck.id,
+    studyDay: currentStudyDay,
+    newPerDay: derivedLimits.newPerDay,
+    reviewsPerDay: derivedLimits.reviewsPerDay,
+  });
+
   useEffect(() => {
-    const next = deriveTodayLimitsInputs(deck.overrides, currentStudyDay);
-    setNewLimitInput(next.newPerDay);
-    setReviewsLimitInput(next.reviewsPerDay);
-    setLimitsError(null);
-  }, [deck.overrides, currentStudyDay]);
+    const prev = prevLimitsSyncRef.current;
+    const switchedDeckOrDay = prev.deckId !== deck.id || prev.studyDay !== currentStudyDay;
+    if (switchedDeckOrDay) {
+      setLimitsError(null);
+      setNewLimitInput(derivedLimits.newPerDay);
+      setReviewsLimitInput(derivedLimits.reviewsPerDay);
+    } else {
+      if (prev.newPerDay !== derivedLimits.newPerDay) {
+        setNewLimitInput((current) =>
+          current === prev.newPerDay ? derivedLimits.newPerDay : current,
+        );
+      }
+      if (prev.reviewsPerDay !== derivedLimits.reviewsPerDay) {
+        setReviewsLimitInput((current) =>
+          current === prev.reviewsPerDay ? derivedLimits.reviewsPerDay : current,
+        );
+      }
+    }
+    prevLimitsSyncRef.current = {
+      deckId: deck.id,
+      studyDay: currentStudyDay,
+      newPerDay: derivedLimits.newPerDay,
+      reviewsPerDay: derivedLimits.reviewsPerDay,
+    };
+  }, [deck.id, currentStudyDay, derivedLimits.newPerDay, derivedLimits.reviewsPerDay]);
 
   const totalDue = deck.counts.newCount + deck.counts.learnCount + deck.counts.dueCount;
   const isCaughtUp = totalDue === 0;

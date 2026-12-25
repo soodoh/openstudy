@@ -15,6 +15,7 @@ import type {
   TrashOverviewData,
   UploadMediaAssetData,
 } from "../server/runtime-registry";
+import { ApiError } from "./http-error";
 import { createOperationId } from "./operation-id";
 
 export const NOTE_EDITOR_CUSTOM_FIELD_EDITORS: NoteEditorCustomFieldRegistry = {
@@ -153,6 +154,31 @@ export function extractOrphanedCardsForEditor(
     });
 }
 
+export type FetchNoteDetailResult =
+  | { readonly status: "ok"; readonly noteDetail: NoteDetailData }
+  | { readonly status: "not_found" }
+  | { readonly status: "error" };
+
+export async function fetchCollectionNoteDetailApi(noteId: string): Promise<FetchNoteDetailResult> {
+  try {
+    const response = await fetch(`/api/collection/notes/${encodeURIComponent(noteId)}`, {
+      credentials: "same-origin",
+    });
+    if (response.status === 404) {
+      return { status: "not_found" };
+    }
+    const body = (await response.json().catch(() => null)) as {
+      noteDetail?: NoteDetailData;
+    } | null;
+    if (!response.ok || !body?.noteDetail) {
+      return { status: "error" };
+    }
+    return { status: "ok", noteDetail: body.noteDetail };
+  } catch {
+    return { status: "error" };
+  }
+}
+
 export async function patchCollectionNoteApi(input: {
   readonly noteId: string;
   readonly fields: Readonly<Record<string, string>>;
@@ -192,7 +218,10 @@ export async function patchCollectionNoteApi(input: {
   }
 
   if (!response.ok) {
-    throw new Error(body?.error ?? "Could not save Note changes.");
+    throw new ApiError(body?.error ?? "Could not save Note changes.", {
+      status: response.status,
+      code: body?.code,
+    });
   }
 
   return {
