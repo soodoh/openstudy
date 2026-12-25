@@ -126,6 +126,32 @@ test.describe("CollectionBrowser browser stories", () => {
     await expect(component.getByTestId("browser-card-row-card-mito-1")).toBeVisible();
   });
 
+  test("traps Tab/Shift+Tab inside the mobile Filter Sidebar dialog, dismisses on Escape, and restores trigger focus (#314)", async ({
+    mount,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const component = await mount("components/collection-browser/InteractiveBrowser");
+
+    const openTrigger = component.getByTestId("browser-open-sidebar-mobile");
+    await openTrigger.click();
+    const mobileSidebar = component.getByTestId("browser-filter-sidebar-mobile");
+    await expect(mobileSidebar).toBeVisible();
+
+    const closeBtn = mobileSidebar.getByRole("button", { name: "Close Filters" });
+    const trashLink = mobileSidebar.getByTestId("browser-sidebar-trash-link");
+    await expect(closeBtn).toBeFocused();
+
+    await page.keyboard.press("Shift+Tab");
+    await expect(trashLink).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(closeBtn).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(mobileSidebar).toHaveCount(0);
+    await expect(openTrigger).toBeFocused();
+  });
+
   test("executes desktop Cards-mode & Notes-mode bulk actions including partial-Sibling warning, Change Note Type orphan confirmation, and Find & Replace live preview", async ({
     mount,
     page,

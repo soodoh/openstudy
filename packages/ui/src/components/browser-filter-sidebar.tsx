@@ -5,7 +5,8 @@ import {
   setExclusiveSearchFilterChip,
   toggleSearchFilterChip,
 } from "@openstudy/domain";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { useModalFocusTrap } from "../lib/focus-trap";
 import { cn } from "../lib/utils";
 import {
   BROWSER_QUICK_STATES,
@@ -54,6 +55,13 @@ export function BrowserFilterSidebar({
 }: BrowserFilterSidebarProps) {
   const [collapsedDeckPaths, setCollapsedDeckPaths] = useState<Set<string>>(() => new Set());
   const [collapsedTagPaths, setCollapsedTagPaths] = useState<Set<string>>(() => new Set());
+  const mobileDialogRef = useRef<HTMLElement | null>(null);
+
+  useModalFocusTrap({
+    open: mobileOpen,
+    containerRef: mobileDialogRef,
+    onClose: onCloseMobile,
+  });
 
   const activeFilters = useMemo(() => {
     const decks = new Set<string>();
@@ -419,9 +427,11 @@ export function BrowserFilterSidebar({
             className="fixed inset-0 bg-black/50"
           />
           <aside
+            ref={mobileDialogRef}
             role="dialog"
             aria-modal="true"
             aria-label="Filter Sidebar"
+            tabIndex={-1}
             data-testid="browser-filter-sidebar-mobile"
             className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-border bg-card shadow-2xl"
           >
