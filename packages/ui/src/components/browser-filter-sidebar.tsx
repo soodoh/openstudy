@@ -5,7 +5,7 @@ import {
   setExclusiveSearchFilterChip,
   toggleSearchFilterChip,
 } from "@openstudy/domain";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useModalFocusTrap } from "../lib/focus-trap";
 import { cn } from "../lib/utils";
 import {
@@ -55,10 +55,34 @@ export function BrowserFilterSidebar({
 }: BrowserFilterSidebarProps) {
   const [collapsedDeckPaths, setCollapsedDeckPaths] = useState<Set<string>>(() => new Set());
   const [collapsedTagPaths, setCollapsedTagPaths] = useState<Set<string>>(() => new Set());
+  const [isDesktopViewport, setIsDesktopViewport] = useState(false);
   const mobileDialogRef = useRef<HTMLElement | null>(null);
+  const onCloseMobileRef = useRef(onCloseMobile);
+  onCloseMobileRef.current = onCloseMobile;
+
+  useEffect(() => {
+    if (!mobileOpen || typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mediaQuery = window.matchMedia("(min-width: 1024px)");
+    const syncViewport = (matches: boolean) => {
+      setIsDesktopViewport(matches);
+      if (matches) {
+        onCloseMobileRef.current();
+      }
+    };
+    syncViewport(mediaQuery.matches);
+    const handleChange = (event: MediaQueryListEvent) => {
+      syncViewport(event.matches);
+    };
+    mediaQuery.addEventListener("change", handleChange);
+    return () => {
+      mediaQuery.removeEventListener("change", handleChange);
+    };
+  }, [mobileOpen]);
 
   useModalFocusTrap({
-    open: mobileOpen,
+    open: mobileOpen && !isDesktopViewport,
     containerRef: mobileDialogRef,
     onClose: onCloseMobile,
   });

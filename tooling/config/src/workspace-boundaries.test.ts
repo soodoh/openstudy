@@ -846,7 +846,8 @@ describe("checkWorkspaceBoundaries", () => {
         `  return Boolean(document.querySelector('[role="alertdialog"], [role="dialog"], [aria-modal="true"]'));`,
         `}`,
       ].join("\n"),
-      "packages/ui/src/components/non-modal.tsx": `export const x = <div role="dialog" aria-modal="false" />;\n`,
+      "packages/ui/src/components/non-modal.tsx": `export const x = <><div role="dialog" aria-modal="false" /><div data-aria-modal="true" /></>;\n`,
+      "packages/ui/src/components/shorthand-modal.tsx": `export const S = () => <div role="dialog" aria-modal />;\n`,
       "packages/ui/src/components/modal.story.tsx": `export const S = () => <div role="dialog" aria-modal="true" />;\n`,
       "packages/ui/src/components/modal.test.tsx": `export const T = () => <div role="dialog" aria-modal="true" />;\n`,
       "packages/ui/src/components/modal.spec.tsx": `export const P = () => <div role="dialog" aria-modal="true" />;\n`,
@@ -896,6 +897,13 @@ describe("checkWorkspaceBoundaries", () => {
         file: "packages/ui/src/components/partial-multi.tsx",
         reason: expect.stringContaining(
           '2 aria-modal="true" dialog(s) but calls useModalFocusTrap() 1 time(s)',
+        ),
+      },
+      {
+        packageName: "@openstudy/ui",
+        file: "packages/ui/src/components/shorthand-modal.tsx",
+        reason: expect.stringContaining(
+          '1 aria-modal="true" dialog(s) but calls useModalFocusTrap() 0 time(s)',
         ),
       },
       {

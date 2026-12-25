@@ -833,7 +833,7 @@ async function checkUiComponentLineLimits(
 }
 
 const ARIA_MODAL_TRUE_ATTR =
-  /(?<!\[)\baria-modal\s*=\s*(?:"true"|'true'|\{\s*(?:true|"true"|'true')\s*\})/g;
+  /(?<![[-\w])aria-modal(?:\s*=\s*(?:"true"|'true'|\{\s*(?:true|"true"|'true')\s*\})|(?=\s|\/?>))/g;
 const USE_MODAL_FOCUS_TRAP_CALL = /(?<!\.)\buseModalFocusTrap\s*\(/g;
 
 /**
