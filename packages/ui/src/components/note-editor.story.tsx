@@ -244,6 +244,50 @@ export function EditWithOrphanConfirmation() {
   );
 }
 
+export function EditWithOrphanConfirmationError() {
+  return (
+    <div className="mx-auto max-w-5xl p-4">
+      <NoteEditor
+        mode="edit"
+        noteTypes={STORY_NOTE_TYPES}
+        decks={STORY_DECKS}
+        initialNote={{
+          id: "note-edit-error-1",
+          noteTypeId: "nt-cloze",
+          deckId: "deck-sci",
+          fields: {
+            Text: "<p>{{c1::Paris}} is the capital of {{c2::France}}</p>",
+            "Back Extra": "<p>European geography</p>",
+          },
+          tags: ["geo::europe"],
+        }}
+        onSubmit={async (payload) => {
+          const hasC1 = (payload.fields.Text ?? "").includes("c1::");
+          if (!hasC1 && !payload.confirmOrphanCards) {
+            return {
+              status: "orphan_confirmation_required",
+              impact: {
+                kind: "orphan_cards_confirmation_required",
+                affectedCount: 1,
+                affectedCards: [
+                  {
+                    cardId: "card-c1",
+                    noteId: "note-edit-error-1",
+                    generationKey: "c1",
+                    templateName: "Cloze 1",
+                    deckId: "deck-sci",
+                  },
+                ],
+              },
+            };
+          }
+          throw new Error("Simulated save failure after confirmation.");
+        }}
+      />
+    </div>
+  );
+}
+
 const RATING_PREVIEWS = {
   1: {
     rating: 1 as const,
