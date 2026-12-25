@@ -102,6 +102,9 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
     } = {
       updatedAt: now,
     };
+    let deferredTimezoneChange:
+      | { readonly by: "automatic-deferred"; readonly from: string; readonly timezone: string }
+      | undefined;
     if (payload.timezone !== undefined) {
       if (payload.timezoneAutomatic === true) {
         const currentRow = connection.db
@@ -132,6 +135,12 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
               updates.timezoneAwaitingChoice = false;
               break;
             case "wait":
+              deferredTimezoneChange = {
+                by: "automatic-deferred",
+                from: currentRow.timezone,
+                timezone: decision.timezone,
+              };
+              break;
             case "unchanged":
             case "invalid":
               break;
@@ -197,7 +206,9 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
               ? { by: "server-move", timezone: updates.timezone }
               : { by: "user" },
           }
-        : {}),
+        : deferredTimezoneChange
+          ? { timezoneChange: deferredTimezoneChange }
+          : {}),
     });
     return [collectionId];
   },

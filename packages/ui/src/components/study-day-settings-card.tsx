@@ -74,17 +74,20 @@ export function StudyDaySettingsCard({
       ? parsedHourPreview
       : preferences.dayRolloverHour;
 
-  const automaticPreview: AutomaticTimezonePreview = resolveAutomaticTimezone
-    ? resolveAutomaticTimezone({
-        currentTimezone: preferences.timezone,
-        detectedTimezone,
-        dayRolloverHour: rolloverHourForPreview,
-      })
-    : {
-        timezone: preferences.timezoneAutomatic
-          ? preferences.timezone
-          : (detectedTimezone ?? preferences.timezone),
-      };
+  const previewFor = (detected: string | null, rolloverHour: number): AutomaticTimezonePreview =>
+    resolveAutomaticTimezone
+      ? resolveAutomaticTimezone({
+          currentTimezone: preferences.timezone,
+          detectedTimezone: detected,
+          dayRolloverHour: rolloverHour,
+        })
+      : {
+          timezone: preferences.timezoneAutomatic
+            ? preferences.timezone
+            : (detected ?? preferences.timezone),
+        };
+
+  const automaticPreview = previewFor(detectedTimezone, rolloverHourForPreview);
 
   const automaticDescription = preferences.timezoneAutomatic
     ? automaticPreview.waitingFor
@@ -109,17 +112,7 @@ export function StudyDaySettingsCard({
     if (automatic) {
       const freshDetected = detectBrowserTimezone();
       setDetectedTimezone(freshDetected);
-      const freshPreview: AutomaticTimezonePreview = resolveAutomaticTimezone
-        ? resolveAutomaticTimezone({
-            currentTimezone: preferences.timezone,
-            detectedTimezone: freshDetected,
-            dayRolloverHour: parsedHour,
-          })
-        : {
-            timezone: preferences.timezoneAutomatic
-              ? preferences.timezone
-              : (freshDetected ?? preferences.timezone),
-          };
+      const freshPreview = previewFor(freshDetected, parsedHour);
       const nextTimezone = preferences.timezoneAutomatic
         ? preferences.timezone
         : freshPreview.timezone;

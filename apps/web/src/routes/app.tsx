@@ -74,6 +74,18 @@ export const Route = createFileRoute("/app")({
   component: AuthenticatedAppLayout,
 });
 
+function identityOwnsSession(
+  identity: ReturnType<typeof readOfflineIdentity> | undefined,
+  userId: string,
+): boolean {
+  return (
+    identity !== undefined &&
+    !identity.signedOut &&
+    !identity.locked &&
+    (!identity.userId || identity.userId === userId)
+  );
+}
+
 function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessionInfo }) {
   const { activePath, ssrStudyDistractionFree } = useRouterState({
     select: (state) => {
@@ -93,11 +105,7 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
   const navigate = useNavigate();
   const router = useRouter();
   const identity = useOfflineIdentity();
-  const tabOwnsSession =
-    identity !== undefined &&
-    !identity.signedOut &&
-    !identity.locked &&
-    (!identity.userId || identity.userId === session.user.id);
+  const tabOwnsSession = identityOwnsSession(identity, session.user.id);
   const offlineSession = useOfflineSession(identity, { expectedUserId: session.user.id });
   const loadedReplica = useOfflineReplica(session.user.id);
   const replica = loadedReplica?.grant === identity?.grant ? loadedReplica : null;
@@ -125,11 +133,12 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
     activePath === "/app/study" ? (distractionFree ?? ssrStudyDistractionFree) : false;
 
   const checkAutomaticTimezone = useCallback(
-    async ({ trigger, shouldDefer }: AutomaticTimezoneCheckContext): Promise<string | null> => {
-      const ownsLiveSession = () => {
-        const live = readOfflineIdentity();
-        return !live.signedOut && !live.locked && (!live.userId || live.userId === session.user.id);
-      };
+    async ({
+      trigger,
+      shouldDefer,
+      isEligible,
+    }: AutomaticTimezoneCheckContext): Promise<string | null> => {
+      const ownsLiveSession = () => identityOwnsSession(readOfflineIdentity(), session.user.id);
       if (!ownsLiveSession() || shouldDefer()) return null;
       const detected = detectBrowserTimezone();
       if (!detected) return null;
@@ -165,20 +174,24 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
           operationId: createOperationId(),
         }),
       });
-      if (!response.ok) return null;
+      if (!response.ok || !ownsLiveSession()) return null;
       const body = (await response.json().catch(() => null)) as {
         collection?: { readonly timezone?: string };
         overview?: CollectionOverviewData;
       } | null;
-      if (body?.overview) {
+      if (!ownsLiveSession()) return null;
+      if (body?.overview && body.overview.collection.userId === session.user.id) {
         setOverview(body.overview);
       }
       if (
         body?.collection?.timezone === decision.timezone &&
         currentOverview.collection.timezone !== decision.timezone
       ) {
-        // Refresh loader-backed routes (Stats, Browser, caught-up Study) to the new Study Day.
-        void router.invalidate();
+        if (isEligible()) {
+          // Refresh loader-backed routes (Stats, Browser, caught-up Study) to the new Study Day,
+          // never mid-session so active study state and Edit-in-Review are not reset.
+          void router.invalidate();
+        }
         return decision.timezone;
       }
       return null;

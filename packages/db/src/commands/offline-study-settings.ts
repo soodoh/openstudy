@@ -117,7 +117,29 @@ function applyChange(
         ...(pinningAfterNonUserMove ? { timezone: change.after.timezone } : {}),
       };
       if (!Object.keys(changes).length) return unchanged([ctx.collectionId]);
-      return presetHandlers["collection.update_preferences"](ctx, changes);
+      // Always enforce automatic Study Day monotonicity when the device enables/keeps Automatic
+      // alongside a timezone change, even if another device already enabled Automatic.
+      const payload =
+        change.after.timezoneAutomatic === true && changes.timezone !== undefined
+          ? { ...changes, timezoneAutomatic: true }
+          : changes;
+      const ids = presetHandlers["collection.update_preferences"](ctx, payload);
+      if (
+        change.after.timezoneAutomatic === true &&
+        !row.timezoneAwaitingChoice &&
+        payload.timezone === current.timezone &&
+        change.before.timezone !== change.after.timezone
+      ) {
+        ctx.recordReplicaChanges({
+          collection: true,
+          timezoneChange: {
+            by: "automatic-deferred",
+            from: change.before.timezone,
+            timezone: change.after.timezone,
+          },
+        });
+      }
+      return ids;
     }
     case "deck_preset_create":
       return presetHandlers["deck_preset.create"](ctx, { id: change.presetId, ...change.after });

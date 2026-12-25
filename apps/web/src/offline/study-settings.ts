@@ -1,4 +1,5 @@
 import {
+  assertsFixedTimezone,
   type Collection,
   type CollectionPreferences,
   type CollectionSnapshot,
@@ -11,7 +12,6 @@ import {
   mergeDeckOverrides,
   type OfflineCollectionPreferences,
   type OfflineStudySettingsChange,
-  pinsFixedTimezone,
   sameSettingsValue,
   validateCollectionPreferences,
   validateDeckOverrides,
@@ -193,9 +193,11 @@ function collectionPreferenceKeys(
   after: OfflineCollectionPreferences,
 ): (keyof OfflineCollectionPreferences)[] {
   const keys = changedKeys(before, after);
-  return pinsFixedTimezone(before, after) && !keys.includes("timezone")
-    ? ["timezone", ...keys]
-    : keys;
+  if (!assertsFixedTimezone(before, after)) return keys;
+  const coupled: (keyof OfflineCollectionPreferences)[] = [...keys];
+  if (!coupled.includes("timezone")) coupled.unshift("timezone");
+  if (!coupled.includes("timezoneAutomatic")) coupled.push("timezoneAutomatic");
+  return coupled;
 }
 
 /** Keys a change writes; dependents must upload after a change that wrote what they read. */
@@ -210,13 +212,7 @@ export function settingsAccess(change: OfflineStudySettingsChange): {
       const writes = collectionPreferenceKeys(change.before, change.after).map(
         (key) => `collection.${key}`,
       );
-      const reads =
-        writes.includes("collection.timezone") &&
-        change.after.timezoneAutomatic === false &&
-        !writes.includes("collection.timezoneAutomatic")
-          ? [...writes, "collection.timezoneAutomatic"]
-          : writes;
-      return { reads, writes };
+      return { reads: writes, writes };
     }
     case "deck_preset_create":
       return { reads: [], writes: [`preset:${change.presetId}#`] };

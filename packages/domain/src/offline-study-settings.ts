@@ -131,6 +131,23 @@ export function pinsFixedTimezone(
   return beforeAutomatic && !afterAutomatic;
 }
 
+/**
+ * Whether an offline Collection preferences change asserts a fixed time zone — either by
+ * switching from Automatic to Fixed (`pinsFixedTimezone`) or by editing `timezone` while in
+ * Fixed mode. Both cases assert `timezone` and `timezoneAutomatic: false` together.
+ */
+export function assertsFixedTimezone(
+  before: OfflineCollectionPreferences,
+  after: OfflineCollectionPreferences,
+): boolean {
+  if (pinsFixedTimezone(before, after)) return true;
+  const includeAutomatic =
+    before.timezoneAutomatic !== undefined || after.timezoneAutomatic !== undefined;
+  if (!includeAutomatic) return false;
+  const afterAutomatic = after.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
+  return !afterAutomatic && !sameSettingsValue(before.timezone, after.timezone);
+}
+
 export function mergeOfflineCollectionPreferences(
   before: OfflineCollectionPreferences,
   after: OfflineCollectionPreferences,
@@ -138,7 +155,7 @@ export function mergeOfflineCollectionPreferences(
 ): OfflineSettingsMerge<CollectionPreferences> {
   const includeAutomatic =
     before.timezoneAutomatic !== undefined || after.timezoneAutomatic !== undefined;
-  const pinningFixedZone = pinsFixedTimezone(before, after);
+  const fixedTimezoneAsserted = assertsFixedTimezone(before, after);
   const pick = ({
     timezone,
     timezoneAutomatic,
@@ -155,26 +172,35 @@ export function mergeOfflineCollectionPreferences(
     pick(after),
     pick(current),
   ) as OfflineSettingsMerge<CollectionPreferences>;
-  if (!pinningFixedZone) return result;
-  // Switching from Automatic to Fixed explicitly pins `after.timezone`, even when it matched
-  // `before.timezone` on the device; reject if another User changed the zone concurrently.
+  if (!fixedTimezoneAsserted) return result;
+  const conflicts = result.ok ? [] : [...result.fields];
+  const extraChanges: { timezone?: string; timezoneAutomatic?: boolean } = {};
+  const beforeAutomatic = before.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
+  const afterAutomatic = after.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
+  // Asserting a fixed time zone couples both `timezone` and `timezoneAutomatic: false`, even
+  // when one matched `before` on the device; reject if the Instance diverged on either.
   if (
     !sameSettingsValue(current.timezone, before.timezone) &&
     !sameSettingsValue(current.timezone, after.timezone)
   ) {
-    if (!result.ok) {
-      return result.fields.includes("timezone")
-        ? result
-        : { ok: false, fields: ["timezone", ...result.fields] };
-    }
-    return { ok: false, fields: ["timezone"] };
+    if (!conflicts.includes("timezone")) conflicts.unshift("timezone");
+  } else if (!sameSettingsValue(current.timezone, after.timezone)) {
+    extraChanges.timezone = after.timezone;
   }
-  if (!result.ok) return result;
+  if (
+    !sameSettingsValue(current.timezoneAutomatic, beforeAutomatic) &&
+    !sameSettingsValue(current.timezoneAutomatic, afterAutomatic)
+  ) {
+    if (!conflicts.includes("timezoneAutomatic")) conflicts.push("timezoneAutomatic");
+  } else if (!sameSettingsValue(current.timezoneAutomatic, afterAutomatic)) {
+    extraChanges.timezoneAutomatic = afterAutomatic;
+  }
+  if (conflicts.length) return { ok: false, fields: conflicts };
   return {
     ok: true,
     changes: {
-      ...result.changes,
-      ...(sameSettingsValue(current.timezone, after.timezone) ? {} : { timezone: after.timezone }),
+      ...(result.ok ? result.changes : {}),
+      ...extraChanges,
     },
   };
 }

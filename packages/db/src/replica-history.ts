@@ -331,6 +331,7 @@ export function timezoneMovedWithoutUserSinceCheckpoint(
   const receipts = connection.db
     .select({
       operationId: commandReceipts.operationId,
+      commandType: commandReceipts.commandType,
       json: commandReceipts.replicaChangesJson,
     })
     .from(commandReceipts)
@@ -348,14 +349,15 @@ export function timezoneMovedWithoutUserSinceCheckpoint(
   let lastTo: string | null = null;
   let matchedAutomaticDependency = false;
   let sawUserChange = false;
-  for (const { operationId, json } of receipts) {
+  for (const { operationId, commandType, json } of receipts) {
     const changes = parseReplicaChanges(json);
     if (!changes) return false;
     const tc = changes.timezoneChange;
     if (!tc) continue;
+    const accountedDependency = deps.has(operationId) && isDeviceAuthoredCommand(commandType);
     switch (tc.by) {
       case "user":
-        if (deps.has(operationId)) {
+        if (accountedDependency) {
           firstFrom = null;
           lastTo = null;
           matchedAutomaticDependency = false;
@@ -375,13 +377,13 @@ export function timezoneMovedWithoutUserSinceCheckpoint(
           if (firstFrom === null) firstFrom = tc.from;
           lastTo = tc.timezone;
         }
-        if (deps.has(operationId) && tc.timezone === device) {
+        if (accountedDependency && tc.timezone === device) {
           matchedAutomaticDependency = true;
           sawUserChange = false;
         }
         break;
       case "automatic-deferred":
-        if (deps.has(operationId) && tc.timezone === device) {
+        if (accountedDependency && tc.timezone === device) {
           if (!sawUserChange) {
             matchedAutomaticDependency = true;
           } else if (allowDeferredAfterUserChange) {

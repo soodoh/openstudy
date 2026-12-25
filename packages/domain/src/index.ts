@@ -283,6 +283,7 @@ export {
   type Tag,
 } from "./models";
 export {
+  assertsFixedTimezone,
   mergeOfflineCollectionPreferences,
   mergeOfflineDeckPresetSettings,
   mergeOfflineDeckSettings,

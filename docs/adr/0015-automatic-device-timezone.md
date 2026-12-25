@@ -21,6 +21,6 @@ Each **Collection** persists `timezoneAutomatic` (defaulting to `true` for new *
 - Flying east can advance the **Study Day** immediately and skip a calendar date (streak protection across skipped dates is out of scope).
 - Privacy-focused browsers that always report `UTC` will follow `UTC` under **Automatic**; Settings explicitly notes that those browsers should choose a fixed time zone instead.
 - Public REST API (`/api/v1`) endpoints do not expose or mutate time zone preferences.
-- Existing **Collections** that have not yet answered first-sign-in time zone selection (`timezone_awaiting_choice = 1`) still block study and refuse automatic updates until the **User** confirms their initial choice (which preselects **Automatic** with the detected browser zone).
+- **Collections** that have not yet answered first-sign-in time zone selection (`timezone_awaiting_choice = 1`) still block study and refuse automatic updates until the **User** confirms their initial choice (which preselects **Automatic** with the detected browser zone).
 
 Decision details: [Add an Automatic time zone that follows the User's device](https://github.com/soodoh/openstudy/issues/285).

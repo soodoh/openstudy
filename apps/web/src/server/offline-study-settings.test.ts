@@ -1166,3 +1166,234 @@ test("pinning Fixed on an offline auto-moved zone succeeds without spurious conf
     timezoneAutomatic: false,
   });
 });
+
+test("offline Fixed -> Automatic deferred on reconnect still verifies dependent ratings and follow-up edits", async () => {
+  const fixture = setup({ timezone: "Asia/Tokyo" });
+  const { db, snapshot, collectionId, online } = fixture;
+  online({
+    type: "collection.update_preferences",
+    payload: { timezone: "Asia/Tokyo", timezoneAutomatic: false },
+  });
+  const card = await newCard(fixture);
+  const seed = snapshot();
+  // 2050-01-16T14:00:00Z: Tokyo is 23:00 Jan 16 (2050-01-16), LA is 06:00 Jan 16 (2050-01-16).
+  const offlineAt = Date.UTC(2050, 0, 16, 14);
+  // 2050-01-16T20:00:00Z: Tokyo is 05:00 Jan 17 (2050-01-17), LA is 12:00 Jan 16 (2050-01-16).
+  const reconnectAt = Date.UTC(2050, 0, 16, 20);
+
+  const enableAutoLa = offline(seed, {
+    kind: "collection_preferences",
+    before: { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 4 },
+    after: { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+  });
+  const onLa = {
+    ...seed,
+    collection: {
+      ...seed.collection,
+      timezone: "America/Los_Angeles",
+      timezoneAutomatic: true,
+    },
+  };
+  const rating = offlineRating(onLa, card, offlineAt, [enableAutoLa.operationId]);
+  const followUpPin = offline(
+    seed,
+    {
+      kind: "collection_preferences",
+      before: { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+      after: { timezone: "Europe/Berlin", timezoneAutomatic: false, dayRolloverHour: 4 },
+    },
+    [enableAutoLa.operationId],
+  );
+
+  // On reconnect, Fixed -> Automatic waits instead of moving backwards from Jan 17 to Jan 16,
+  // while recording automatic-deferred so dependent ratings and follow-up edits succeed.
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), enableAutoLa, reconnectAt),
+  ).toMatchObject({ ok: true });
+  expect(snapshot().collection).toMatchObject({
+    timezone: "Asia/Tokyo",
+    timezoneAutomatic: true,
+  });
+
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), rating, reconnectAt + 10_000),
+  ).toMatchObject({ ok: true });
+  expect(loadCardReviewHistory(db, collectionId, card)).toMatchObject([{ studyDay: "2050-01-16" }]);
+
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), followUpPin, reconnectAt + 20_000),
+  ).toMatchObject({ ok: true });
+  expect(snapshot().collection).toMatchObject({
+    timezone: "Europe/Berlin",
+    timezoneAutomatic: false,
+  });
+});
+
+test("offline Fixed -> Automatic still enforces monotonicity when another device already enabled Automatic", async () => {
+  const fixture = setup({ timezone: "Asia/Tokyo" });
+  const { db, snapshot, collectionId, online } = fixture;
+  online({
+    type: "collection.update_preferences",
+    payload: { timezone: "Asia/Tokyo", timezoneAutomatic: false },
+  });
+  const card = await newCard(fixture);
+  const seed = snapshot();
+  const offlineAt = Date.UTC(2050, 0, 16, 14);
+  const reconnectAt = Date.UTC(2050, 0, 16, 20);
+
+  const enableAutoLa = offline(seed, {
+    kind: "collection_preferences",
+    before: { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 4 },
+    after: { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+  });
+  const onLa = {
+    ...seed,
+    collection: {
+      ...seed.collection,
+      timezone: "America/Los_Angeles",
+      timezoneAutomatic: true,
+    },
+  };
+  const rating = offlineRating(onLa, card, offlineAt, [enableAutoLa.operationId]);
+
+  // Device B enables Automatic online in Tokyo before Device A reconnects.
+  online({
+    type: "collection.update_preferences",
+    payload: { timezone: "Asia/Tokyo", timezoneAutomatic: true },
+  });
+
+  // Device A's switch to Automatic LA must still enforce monotonicity (staying on Tokyo Jan 17)
+  // and verify its dependent rating stamped on LA Jan 16.
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), enableAutoLa, reconnectAt),
+  ).toMatchObject({ ok: true });
+  expect(snapshot().collection).toMatchObject({
+    timezone: "Asia/Tokyo",
+    timezoneAutomatic: true,
+  });
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), rating, reconnectAt + 10_000),
+  ).toMatchObject({ ok: true });
+  expect(loadCardReviewHistory(db, collectionId, card)).toMatchObject([{ studyDay: "2050-01-16" }]);
+});
+
+test("offline Fixed -> Fixed timezone edit conflicts when another device enabled Automatic instead of dropping Fixed mode", () => {
+  const { db, snapshot, online } = setup({ timezone: "Asia/Tokyo" });
+  online({
+    type: "collection.update_preferences",
+    payload: { timezone: "Asia/Tokyo", timezoneAutomatic: false },
+  });
+  const seed = snapshot();
+  const reconnectAt = Date.UTC(2050, 0, 16, 20);
+
+  const editFixedLa = offline(seed, {
+    kind: "collection_preferences",
+    before: { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 4 },
+    after: { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
+  });
+
+  // Device B enables Automatic in Tokyo while Device A is offline.
+  online({
+    type: "collection.update_preferences",
+    payload: { timezone: "Asia/Tokyo", timezoneAutomatic: true },
+  });
+
+  // Must conflict on timezoneAutomatic rather than writing LA onto an Automatic Collection.
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), editFixedLa, reconnectAt),
+  ).toMatchObject({
+    ok: false,
+    status: 409,
+    code: "OFFLINE_SETTINGS_CONFLICT",
+    error: expect.stringContaining("timezoneAutomatic"),
+  });
+  expect(snapshot().collection).toMatchObject({
+    timezone: "Asia/Tokyo",
+    timezoneAutomatic: true,
+  });
+
+  // Reapplying after Sync Hub rebase ("Apply mine") pins Fixed Los Angeles cleanly.
+  const currentSeed = snapshot();
+  const rebased = offline(currentSeed, {
+    kind: "collection_preferences",
+    before: { timezone: "Asia/Tokyo", timezoneAutomatic: true, dayRolloverHour: 4 },
+    after: { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
+  });
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), rebased, reconnectAt + 10_000),
+  ).toMatchObject({ ok: true });
+  expect(snapshot().collection).toMatchObject({
+    timezone: "America/Los_Angeles",
+    timezoneAutomatic: false,
+  });
+});
+
+test("offline Fixed -> Automatic whose target already matched via automatic move still verifies ratings after a later automatic move", async () => {
+  const fixture = setup({ timezone: "Asia/Tokyo" });
+  const { db, snapshot, collectionId, online } = fixture;
+  online({
+    type: "collection.update_preferences",
+    payload: { timezone: "Asia/Tokyo", timezoneAutomatic: false },
+  });
+  const card = await newCard(fixture);
+  const seed = snapshot();
+  // 2050-01-16T14:00:00Z: Tokyo (23:00) and LA (06:00) are both on Study Day 2050-01-16.
+  const at = Date.UTC(2050, 0, 16, 14);
+
+  const enableAutoLa = offline(seed, {
+    kind: "collection_preferences",
+    before: { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 4 },
+    after: { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+  });
+  const onLa = {
+    ...seed,
+    collection: {
+      ...seed.collection,
+      timezone: "America/Los_Angeles",
+      timezoneAutomatic: true,
+    },
+  };
+  const rating = offlineRating(onLa, card, at, [enableAutoLa.operationId]);
+
+  // Another device enables Automatic and auto-moves Tokyo -> LA (same Study Day 2050-01-16).
+  online({
+    type: "collection.update_preferences",
+    payload: { timezone: "Asia/Tokyo", timezoneAutomatic: true },
+  });
+  executeCollectionCommand(
+    db,
+    {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      collectionId,
+      operationId: crypto.randomUUID(),
+      command: {
+        type: "collection.update_preferences",
+        payload: { timezone: "America/Los_Angeles", automaticUpdate: true },
+      },
+    },
+    { actorUserId: "learner", now: at + 10_000 },
+  );
+
+  // Device A uploads enableAutoLa (settling on LA), then a third device auto-moves to Kiritimati.
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), enableAutoLa, at + 20_000),
+  ).toMatchObject({ ok: true });
+  executeCollectionCommand(
+    db,
+    {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      collectionId,
+      operationId: crypto.randomUUID(),
+      command: {
+        type: "collection.update_preferences",
+        payload: { timezone: "Pacific/Kiritimati", automaticUpdate: true },
+      },
+    },
+    { actorUserId: "learner", now: at + 30_000 },
+  );
+
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), rating, at + 40_000)).toMatchObject({
+    ok: true,
+  });
+  expect(loadCardReviewHistory(db, collectionId, card)).toMatchObject([{ studyDay: "2050-01-16" }]);
+});

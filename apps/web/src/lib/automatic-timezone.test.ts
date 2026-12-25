@@ -158,4 +158,75 @@ describe("createAutomaticTimezoneRunner", () => {
     expect(triggers).toEqual(["open", "session-end"]);
     expect(notices).toEqual(["Asia/Tokyo"]);
   });
+
+  test("isEligible reflects study entry mid-PATCH without queueing a duplicate check, and suppresses post-commit invalidation and notices", async () => {
+    const patchGate = Promise.withResolvers<void>();
+    const notices: string[] = [];
+    let invalidations = 0;
+    let checkCalls = 0;
+
+    const runner = createAutomaticTimezoneRunner({
+      isVisible: () => true,
+      onNotice: (tz) => notices.push(tz),
+      onCheck: async ({ shouldDefer, isEligible }) => {
+        checkCalls += 1;
+        if (shouldDefer()) return null;
+        await patchGate.promise;
+        if (isEligible()) {
+          invalidations += 1;
+        }
+        return "Asia/Tokyo";
+      },
+    });
+
+    runner.syncState({ enabled: true, inStudySession: false });
+    await Promise.resolve();
+    expect(checkCalls).toBe(1);
+
+    // User enters a study session while PATCH is already in flight.
+    runner.syncState({ enabled: true, inStudySession: true });
+    patchGate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    // Neither invalidation nor notice runs during the active study session.
+    expect(invalidations).toBe(0);
+    expect(notices).toEqual([]);
+    expect(checkCalls).toBe(1);
+  });
+
+  test("dispose suppresses post-unmount notices, eligibility, and deferred follow-up checks", async () => {
+    const gate = Promise.withResolvers<void>();
+    const notices: string[] = [];
+    const eligibleAfterResolve: boolean[] = [];
+    let checkCalls = 0;
+
+    const runner = createAutomaticTimezoneRunner({
+      isVisible: () => true,
+      onNotice: (tz) => notices.push(tz),
+      onCheck: async ({ isEligible }) => {
+        checkCalls += 1;
+        await gate.promise;
+        eligibleAfterResolve.push(isEligible());
+        return "Asia/Tokyo";
+      },
+    });
+
+    runner.syncState({ enabled: true, inStudySession: false });
+    await Promise.resolve();
+    // Queue a deferred return trigger while in flight, then dispose (unmount).
+    runner.trigger("return");
+    runner.dispose();
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(eligibleAfterResolve).toEqual([false]);
+    expect(notices).toEqual([]);
+    expect(checkCalls).toBe(1);
+
+    // Later state updates or triggers after dispose are ignored.
+    runner.syncState({ enabled: true, inStudySession: false });
+    runner.trigger("return");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(checkCalls).toBe(1);
+  });
 });

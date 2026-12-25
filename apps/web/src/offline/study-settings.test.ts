@@ -273,6 +273,118 @@ test("Automatic -> Fixed on the displayed zone pins timezone in overlay, Sync Hu
   });
 });
 
+test("Fixed -> Fixed timezone edit preserves Fixed mode in overlay, Sync Hub descriptions, and rebase", () => {
+  const fixedTokyo: CollectionSnapshot = {
+    ...snapshot,
+    collection: {
+      ...snapshot.collection,
+      timezone: "Asia/Tokyo",
+      timezoneAutomatic: false,
+    },
+  };
+  const fixedLaChange = planOfflineStudySettings(
+    fixedTokyo,
+    {
+      kind: "collection_preferences",
+      after: { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
+    },
+    nextId,
+  );
+  expect(fixedLaChange).not.toBeNull();
+  if (!fixedLaChange) return;
+
+  // Even after pulling Automatic Tokyo, local overlay stays on Fixed Los Angeles.
+  const pulledAutoTokyo: CollectionSnapshot = {
+    ...fixedTokyo,
+    collection: { ...fixedTokyo.collection, timezone: "Asia/Tokyo", timezoneAutomatic: true },
+  };
+  const entry: OfflinePendingChange = {
+    id: "fixed-la",
+    requires: [],
+    releasesDependents: true,
+    authoredAt: 100,
+    edit: {
+      version: OFFLINE_STUDY_SETTINGS_VERSION,
+      operationId: "fixed-la",
+      collectionId,
+      baseRevision: 1,
+      syncEpoch: "epoch",
+      command: {
+        type: "study_settings.offline_change",
+        payload: { change: fixedLaChange, dependsOn: [] },
+      },
+    },
+  };
+  const overlay = projectPendingReplica(pulledAutoTokyo, {
+    pending: [entry],
+    verified: [],
+  }).snapshot;
+  expect(overlay.collection).toMatchObject({
+    timezone: "America/Los_Angeles",
+    timezoneAutomatic: false,
+  });
+
+  // Sync Hub displays both timezone and timezoneAutomatic and rebases into Fixed Los Angeles.
+  const autoParis: CollectionSnapshot = {
+    ...fixedTokyo,
+    collection: { ...fixedTokyo.collection, timezone: "Europe/Paris", timezoneAutomatic: true },
+  };
+  expect(describeStudySettingsChange(fixedLaChange)).toEqual([
+    { label: "timezone", value: "America/Los_Angeles" },
+    { label: "timezoneAutomatic", value: false },
+  ]);
+  expect(instanceStudySettings(autoParis, fixedLaChange)).toEqual([
+    { label: "timezone", value: "Europe/Paris" },
+    { label: "timezoneAutomatic", value: true },
+  ]);
+  expect(rebaseStudySettingsChange(autoParis, fixedLaChange)).toEqual({
+    kind: "collection_preferences",
+    before: { timezone: "Europe/Paris", timezoneAutomatic: true, dayRolloverHour: 4 },
+    after: { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
+  });
+  expect(rebaseStudySettingsChange(pulledAutoTokyo, fixedLaChange)).toEqual({
+    kind: "collection_preferences",
+    before: { timezone: "Asia/Tokyo", timezoneAutomatic: true, dayRolloverHour: 4 },
+    after: { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
+  });
+
+  // A rollover-only edit in Fixed mode does NOT assert timezoneAutomatic or overwrite Automatic.
+  const rolloverOnly = planOfflineStudySettings(
+    fixedTokyo,
+    {
+      kind: "collection_preferences",
+      after: { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 5 },
+    },
+    nextId,
+  );
+  expect(rolloverOnly).not.toBeNull();
+  if (!rolloverOnly) return;
+  expect(describeStudySettingsChange(rolloverOnly)).toEqual([
+    { label: "dayRolloverHour", value: 5 },
+  ]);
+  const rolloverEntry: OfflinePendingChange = {
+    id: "rollover-only",
+    requires: [],
+    releasesDependents: true,
+    authoredAt: 100,
+    edit: {
+      version: OFFLINE_STUDY_SETTINGS_VERSION,
+      operationId: "rollover-only",
+      collectionId,
+      baseRevision: 1,
+      syncEpoch: "epoch",
+      command: {
+        type: "study_settings.offline_change",
+        payload: { change: rolloverOnly, dependsOn: [] },
+      },
+    },
+  };
+  expect(
+    projectPendingReplica(pulledAutoTokyo, { pending: [rolloverEntry], verified: [] }).snapshot
+      .collection,
+  ).toMatchObject({ timezone: "Asia/Tokyo", timezoneAutomatic: true, dayRolloverHour: 5 });
+});
+
 test("hasPendingCollectionPreferences ignores Unsupported Pending Changes safely without throwing", () => {
   const unsupported = {
     id: "future-v8",
