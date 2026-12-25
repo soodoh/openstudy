@@ -468,17 +468,33 @@ export function useOnlineAutomaticTimezoneSync(
   const { enabled, inStudySession, userId } = options;
 
   const createRunner = useCallback(
-    (onNotice: (timezone: string) => void) =>
-      createOnlineAutomaticTimezoneRunner({
+    (onNotice: (timezone: string) => void) => {
+      const isSameUser = () => optionsRef.current.userId === userId;
+      return createOnlineAutomaticTimezoneRunner({
         userId,
-        getOverview: () => optionsRef.current.overview,
-        getReplicaRevision: () => optionsRef.current.replicaRevision,
-        ownsLiveSession: () => optionsRef.current.ownsLiveSession(),
-        refreshOverview: () => optionsRef.current.refreshOverview(),
-        commitOverview: (overview) => optionsRef.current.commitOverview(overview),
-        invalidateRoutes: () => optionsRef.current.invalidateRoutes(),
-        onNotice,
-      }),
+        getOverview: () => (isSameUser() ? optionsRef.current.overview : null),
+        getReplicaRevision: () => (isSameUser() ? optionsRef.current.replicaRevision : null),
+        ownsLiveSession: () => isSameUser() && optionsRef.current.ownsLiveSession(),
+        refreshOverview: () =>
+          isSameUser() ? optionsRef.current.refreshOverview() : Promise.resolve(null),
+        commitOverview: (overview) => {
+          if (isSameUser()) {
+            optionsRef.current.commitOverview(overview);
+          }
+        },
+        invalidateRoutes: () => {
+          if (isSameUser()) {
+            return optionsRef.current.invalidateRoutes();
+          }
+          return undefined;
+        },
+        onNotice: (timezone) => {
+          if (isSameUser()) {
+            onNotice(timezone);
+          }
+        },
+      });
+    },
     [userId],
   );
 

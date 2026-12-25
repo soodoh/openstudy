@@ -154,7 +154,7 @@ describe("createOnlineAutomaticTimezoneRunner", () => {
   });
 
   test("refreshes overview on replicaAhead open, return, and session-end, falling back to latest getOverview on rejected or null refresh", async () => {
-    let current = makeOverview({ timezone: "America/Los_Angeles", revision: 5 });
+    let current = makeOverview({ timezone: "Asia/Tokyo", revision: 5 });
     const updated = makeOverview({ timezone: "Asia/Tokyo", revision: 8 });
     let replicaRevision = 6;
     let refreshMode: "ok" | "reject" | "null" = "ok";
@@ -167,8 +167,8 @@ describe("createOnlineAutomaticTimezoneRunner", () => {
       refreshOverview: async () => {
         refreshLog.push(refreshMode);
         if (refreshMode === "ok") {
-          current = makeOverview({ timezone: "America/Los_Angeles", revision: 6 });
-          return current;
+          // Refreshed overview (LA) must supersede initialOverview (Tokyo) so PATCH runs.
+          return makeOverview({ timezone: "America/Los_Angeles", revision: 6 });
         }
         if (refreshMode === "reject") {
           // Overview updates while refresh fails; fallback must read fresh getOverview().
@@ -185,10 +185,11 @@ describe("createOnlineAutomaticTimezoneRunner", () => {
       createOperationId: () => "op-refresh",
     });
 
-    // 1. replicaAhead on "open" triggers refreshOverview().
+    // 1. replicaAhead on "open" triggers refreshOverview() and uses its returned overview over initialOverview.
     harness.runner.syncState({ enabled: true, inStudySession: false });
     await flushAsync();
     expect(refreshLog).toEqual(["ok"]);
+    expect(harness.requests).toHaveLength(1);
     expect(harness.notices).toEqual(["Asia/Tokyo"]);
 
     // 2. "return" always refreshes even when replica is not ahead; rejected refresh falls back to latest getOverview().
@@ -198,6 +199,7 @@ describe("createOnlineAutomaticTimezoneRunner", () => {
     harness.runner.trigger("return");
     await flushAsync();
     expect(refreshLog).toEqual(["ok", "reject"]);
+    expect(harness.requests).toHaveLength(2);
     expect(harness.notices).toEqual(["Asia/Tokyo", "Asia/Tokyo"]);
 
     // 3. "session-end" refreshes; null refresh falls back to latest getOverview().
@@ -207,52 +209,98 @@ describe("createOnlineAutomaticTimezoneRunner", () => {
     harness.runner.syncState({ enabled: true, inStudySession: false });
     await flushAsync();
     expect(refreshLog).toEqual(["ok", "reject", "null"]);
+    expect(harness.requests).toHaveLength(3);
     expect(harness.notices).toEqual(["Asia/Tokyo", "Asia/Tokyo", "Asia/Tokyo"]);
     expect(harness.commits).toEqual([updated, updated, updated]);
   });
 
-  test("aborts before PATCH if study starts while refreshOverview is in flight, then flushes on session-end", async () => {
-    const refreshGate = Promise.withResolvers<CollectionOverviewData | null>();
-    const initial = makeOverview({ timezone: "America/Los_Angeles", revision: 1 });
-    const updated = makeOverview({ timezone: "Asia/Tokyo", revision: 2 });
-    let firstRefresh = true;
+  test("aborts before PATCH if study starts or syncing disables while refreshOverview is in flight, then flushes once eligible", async () => {
+    // 1. Study session starts mid-refresh -> aborts before PATCH and flushes on session-end.
+    {
+      const refreshGate = Promise.withResolvers<CollectionOverviewData | null>();
+      const initial = makeOverview({ timezone: "America/Los_Angeles", revision: 1 });
+      const updated = makeOverview({ timezone: "Asia/Tokyo", revision: 2 });
+      let firstRefresh = true;
 
-    const harness = createOnlineHarness({
-      initialOverview: initial,
-      updatedOverview: updated,
-      getReplicaRevision: () => 2,
-      refreshOverview: async () => {
-        if (firstRefresh) {
-          firstRefresh = false;
-          return refreshGate.promise;
-        }
-        return initial;
-      },
-    });
+      const harness = createOnlineHarness({
+        initialOverview: initial,
+        updatedOverview: updated,
+        getReplicaRevision: () => 2,
+        refreshOverview: async () => {
+          if (firstRefresh) {
+            firstRefresh = false;
+            return refreshGate.promise;
+          }
+          return initial;
+        },
+      });
 
-    harness.runner.syncState({ enabled: true, inStudySession: false });
-    await Promise.resolve();
-    expect(harness.refreshCalls).toBe(1);
+      harness.runner.syncState({ enabled: true, inStudySession: false });
+      await Promise.resolve();
+      expect(harness.refreshCalls).toBe(1);
 
-    // Study session starts while refresh is still in flight.
-    harness.runner.syncState({ enabled: true, inStudySession: true });
-    refreshGate.resolve(initial);
-    await flushAsync();
+      harness.runner.syncState({ enabled: true, inStudySession: true });
+      refreshGate.resolve(initial);
+      await flushAsync();
 
-    expect(harness.requests).toHaveLength(0);
-    expect(harness.commits).toEqual([]);
-    expect(harness.invalidations).toBe(0);
-    expect(harness.notices).toEqual([]);
+      expect(harness.requests).toHaveLength(0);
+      expect(harness.commits).toEqual([]);
+      expect(harness.invalidations).toBe(0);
+      expect(harness.notices).toEqual([]);
 
-    // Ending the study session flushes the deferred check.
-    harness.runner.syncState({ enabled: true, inStudySession: false });
-    await flushAsync();
+      harness.runner.syncState({ enabled: true, inStudySession: false });
+      await flushAsync();
 
-    expect(harness.refreshCalls).toBe(2);
-    expect(harness.requests).toHaveLength(1);
-    expect(harness.commits).toEqual([updated]);
-    expect(harness.invalidations).toBe(1);
-    expect(harness.notices).toEqual(["Asia/Tokyo"]);
+      expect(harness.refreshCalls).toBe(2);
+      expect(harness.requests).toHaveLength(1);
+      expect(harness.commits).toEqual([updated]);
+      expect(harness.invalidations).toBe(1);
+      expect(harness.notices).toEqual(["Asia/Tokyo"]);
+    }
+
+    // 2. Syncing disables mid-refresh while session is still owned -> aborts before PATCH and flushes once re-enabled.
+    {
+      const refreshGate = Promise.withResolvers<CollectionOverviewData | null>();
+      const initial = makeOverview({ timezone: "America/Los_Angeles", revision: 1 });
+      const updated = makeOverview({ timezone: "Asia/Tokyo", revision: 2 });
+      let firstRefresh = true;
+
+      const harness = createOnlineHarness({
+        initialOverview: initial,
+        updatedOverview: updated,
+        getReplicaRevision: () => 2,
+        ownsLiveSession: () => true,
+        refreshOverview: async () => {
+          if (firstRefresh) {
+            firstRefresh = false;
+            return refreshGate.promise;
+          }
+          return initial;
+        },
+      });
+
+      harness.runner.syncState({ enabled: true, inStudySession: false });
+      await Promise.resolve();
+      expect(harness.refreshCalls).toBe(1);
+
+      harness.runner.syncState({ enabled: false, inStudySession: false });
+      refreshGate.resolve(initial);
+      await flushAsync();
+
+      expect(harness.requests).toHaveLength(0);
+      expect(harness.commits).toEqual([]);
+      expect(harness.invalidations).toBe(0);
+      expect(harness.notices).toEqual([]);
+
+      harness.runner.syncState({ enabled: true, inStudySession: false });
+      await flushAsync();
+
+      expect(harness.refreshCalls).toBe(2);
+      expect(harness.requests).toHaveLength(1);
+      expect(harness.commits).toEqual([updated]);
+      expect(harness.invalidations).toBe(1);
+      expect(harness.notices).toEqual(["Asia/Tokyo"]);
+    }
   });
 
   test("commits overview when study starts or syncing disables mid-PATCH, suppresses invalidation and notice, and does not queue a duplicate retry", async () => {
