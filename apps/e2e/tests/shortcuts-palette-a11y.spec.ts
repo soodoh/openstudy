@@ -401,13 +401,15 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
       .toBe("qa");
     await expect(iframe).toHaveAttribute("data-frame-focused", "false");
 
-    // Focus inside opaque iframe and press H to reveal hint
-    await frame.locator("#qa").click();
+    // Press H from inside the opaque iframe to reveal hint (must announce even after Card 1's rating announcement)
+    await frame.locator("#qa").click({ position: { x: 4, y: 4 } });
+    await expect(frame.locator("[data-openstudy-hint-content]")).toBeHidden();
     await frame.locator("#qa").press("h");
     await expect(frame.locator("[data-openstudy-hint-content]")).toBeVisible();
     await expect(frame.locator("[data-openstudy-hint-content]")).toContainText(
       "Roman king of gods",
     );
+    await expect(liveStatus).toHaveText("Revealed Show Hint.");
     await liveStatus.evaluate((el) => {
       const state = window as unknown as { __postHintAnnouncements?: string[] };
       state.__postHintAnnouncements = [];
@@ -424,6 +426,19 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await frame.locator("#qa").press("Space");
     await expect(iframe).toHaveAttribute("title", "Card back");
     await expect(frame.locator("#qa")).toContainText("Jupiter");
+    await expect
+      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+      .toBe("answer");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    // Opening and closing global ? Cheat Sheet on a revealed Card restores silent reading focus to #answer
+    await page.keyboard.press("?");
+    await expect(cheatSheet).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(cheatSheet).toHaveCount(0);
+    await expect
+      .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
+      .toBe(true);
     await expect
       .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
       .toBe("answer");
@@ -499,7 +514,7 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     );
 
     // Set Due Date via Cmd/Ctrl+Shift+D from inside iframe -> confirm -> Undo via Cmd/Ctrl+Z
-    await frame.locator("#qa").click();
+    await frame.locator("#qa").click({ position: { x: 4, y: 4 } });
     await frame.locator("#qa").press("Control+Shift+D");
     const dueDialog = page.getByTestId("set-due-date-dialog");
     await expect(dueDialog).toBeVisible();
@@ -515,7 +530,7 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await expect(frame.locator("#qa")).toContainText("Largest planet");
 
     // Reset Card via Cmd/Ctrl+Alt+N from inside iframe -> confirm -> Undo via Cmd/Ctrl+Z
-    await frame.locator("#qa").click();
+    await frame.locator("#qa").click({ position: { x: 4, y: 4 } });
     await frame.locator("#qa").press("Control+Alt+n");
     const resetDialog = page.getByTestId("reset-cards-dialog");
     await expect(resetDialog).toBeVisible();
@@ -532,12 +547,15 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await page.keyboard.press("4");
     await expect(liveStatus).toContainText(/Rated Easy\./);
 
-    // Earlier hint text must never be re-inserted into study-live-status when subsequent requests clear it
+    // Earlier hint text must never be re-inserted into study-live-status on subsequent reveals, actions, or ratings
     const postHintAnnouncements = await page.evaluate(
       () =>
         (window as unknown as { __postHintAnnouncements?: string[] }).__postHintAnnouncements ?? [],
     );
-    expect(postHintAnnouncements.some((entry) => entry.includes("Revealed Hint"))).toBe(false);
+    expect(
+      postHintAnnouncements.filter((entry) => entry.includes("Show Hint")),
+      `Observed post-hint announcements: ${JSON.stringify(postHintAnnouncements)}`,
+    ).toEqual([]);
 
     // Card 3: Image Occlusion — reveal via Space, focus inside iframe, press G to toggle masks!
     await expect(frame.locator("[data-openstudy-io-stage]")).toHaveAttribute(

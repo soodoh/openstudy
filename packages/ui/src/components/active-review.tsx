@@ -1,6 +1,13 @@
 import type { AudioCue } from "@openstudy/card-runtime";
 import type { ReviewRating } from "@openstudy/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createReviewLiveStatusState,
+  pushInternalReviewLiveStatus,
+  type ReviewLiveStatusInput,
+  type ReviewLiveStatusState,
+  syncReviewLiveStatus,
+} from "../lib/review-live-status";
 import { isSwipeSuppressedDomTarget } from "../lib/review-swipe";
 import { cn } from "../lib/utils";
 import {
@@ -16,7 +23,6 @@ import type { AudioPlayerDockHandle } from "./audio-player-dock";
 import { CardInfoDialog } from "./card-info-dialog";
 import {
   CardStage,
-  type CardStageBackRenderedEvent,
   type CardStageHandle,
   type CardStageHintRevealedEvent,
   type CardStageMediaErrorEvent,
@@ -31,6 +37,7 @@ export type {
   ActiveReviewCardAction,
   ActiveReviewCardFront,
   ActiveReviewCounts,
+  ActiveReviewLiveAnnouncement,
   ActiveReviewProps,
   ActiveReviewRatingPreview,
   ActiveReviewRatingPreviews,
@@ -57,7 +64,6 @@ export function ActiveReview({
   undoStack,
   toast = null,
   liveAnnouncement = null,
-  liveAnnouncementKey = null,
   showRemainingCounts = true,
   showNextIntervals = true,
   defaultShowReviewTimer = false,
@@ -97,7 +103,6 @@ export function ActiveReview({
   const [showReviewTimer, setShowReviewTimer] = useState(defaultShowReviewTimer);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [typedAnswer, setTypedAnswer] = useState("");
-  const [internalLiveStatus, setInternalLiveStatus] = useState<string | null>(null);
   const [internalMediaAlert, setInternalMediaAlert] = useState<string | null>(null);
   const [waitingRemainingSeconds, setWaitingRemainingSeconds] = useState<number>(() =>
     nextWaitingLearningDueAt !== null
@@ -107,10 +112,27 @@ export function ActiveReview({
 
   const [autoplayMuted, setAutoplayMuted] = useState(!defaultAutoplayAudio);
 
+  const activeCardIdentity = card ? `${card.cardId}:${card.seed}` : null;
+  const liveStatusInput: ReviewLiveStatusInput = {
+    hostAnnouncement: liveAnnouncement,
+    cardIdentity: activeCardIdentity,
+    status,
+  };
+  const [liveStatusState, setLiveStatusState] = useState<ReviewLiveStatusState>(() =>
+    createReviewLiveStatusState(liveStatusInput),
+  );
+  const liveStatus = syncReviewLiveStatus(liveStatusState, liveStatusInput);
+  if (liveStatus !== liveStatusState) {
+    setLiveStatusState(liveStatus);
+  }
+
+  const pushInternalLiveStatus = useCallback((message: string) => {
+    setLiveStatusState((prev) => pushInternalReviewLiveStatus(prev, message));
+  }, []);
+
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const stageLandmarkRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
-  const answerScrollRafRef = useRef<number | null>(null);
   const cardStageRef = useRef<CardStageHandle | null>(null);
   const audioDockRef = useRef<AudioPlayerDockHandle | null>(null);
   const cardStartedAtRef = useRef<number>(Date.now());
@@ -193,17 +215,13 @@ export function ActiveReview({
     stageLandmarkRef,
     cardStageRef,
     onCommitRating: triggerRate,
-    onLiveStatus: setInternalLiveStatus,
+    onLiveStatus: pushInternalLiveStatus,
   });
 
   // Reset per-card elapsed timer, typed input, swipe state, and IO zoom state whenever a Card loads.
   // CardStage moves reading focus directly into the opaque iframe (#qa on Front, #typeans for Type-in)
   // so screen readers land on the question instead of announcing the host landmark.
-  const activeCardIdentity = card ? `${card.cardId}:${card.seed}` : null;
-  const hasTypeIn = Boolean(card?.hasTypeIn);
   const prevCardIdentityRef = useRef<string | null>(null);
-  const prevModalOrMenuOpenRef = useRef(modalOrMenuOpen);
-  const restoreReadingFocusRafRef = useRef<number | null>(null);
   useEffect(() => {
     if (prevCardIdentityRef.current === activeCardIdentity) {
       return;
@@ -214,78 +232,9 @@ export function ActiveReview({
     setTypedAnswer("");
     typedAnswerRef.current = "";
     setMenuOpen(false);
-    setInternalLiveStatus(null);
     setInternalMediaAlert(null);
     resetCardInteractionState();
   }, [activeCardIdentity, resetCardInteractionState]);
-
-  // Clear stale internal announcements (hint reveals, cancelled swipes) once the host takes over
-  // or explicitly clears the polite live region.
-  useEffect(() => {
-    if (liveAnnouncement !== null || liveAnnouncementKey !== null) {
-      setInternalLiveStatus(null);
-    }
-  }, [liveAnnouncement, liveAnnouncementKey]);
-
-  // Restore silent reading focus inside the Card iframe when a study modal or menu closes without
-  // returning focus to a specific host control (e.g. a dialog opened from the unmounted Card
-  // actions menu leaves activeElement on <body>, or shortcut-opened dialogs return to the iframe).
-  useEffect(() => {
-    const wasOpen = prevModalOrMenuOpenRef.current;
-    prevModalOrMenuOpenRef.current = modalOrMenuOpen;
-
-    if (restoreReadingFocusRafRef.current !== null && typeof window !== "undefined") {
-      window.cancelAnimationFrame(restoreReadingFocusRafRef.current);
-      restoreReadingFocusRafRef.current = null;
-    }
-
-    if (
-      !wasOpen ||
-      modalOrMenuOpen ||
-      status !== "active" ||
-      !activeCardIdentity ||
-      (!isRevealed && hasTypeIn) ||
-      typeof window === "undefined"
-    ) {
-      return;
-    }
-
-    // Run after useModalFocusTrap's rAF focus restoration so mounted host triggers (such as the
-    // header Edit Note button or a rating button) retain focus.
-    restoreReadingFocusRafRef.current = window.requestAnimationFrame(() => {
-      restoreReadingFocusRafRef.current = null;
-      const active = document.activeElement;
-      const iframe = stageLandmarkRef.current?.querySelector("iframe") ?? null;
-      if (
-        !active ||
-        active === document.body ||
-        active === document.documentElement ||
-        (iframe !== null && active === iframe)
-      ) {
-        cardStageRef.current?.focusReadingTarget();
-      }
-    });
-  }, [modalOrMenuOpen, status, activeCardIdentity, isRevealed, hasTypeIn]);
-
-  useEffect(() => {
-    return () => {
-      if (restoreReadingFocusRafRef.current !== null && typeof window !== "undefined") {
-        window.cancelAnimationFrame(restoreReadingFocusRafRef.current);
-        restoreReadingFocusRafRef.current = null;
-      }
-    };
-  }, []);
-
-  // Cancel any pending answer-anchor scroll frame on card change or unmount
-  useEffect(() => {
-    void activeCardIdentity;
-    return () => {
-      if (answerScrollRafRef.current !== null && typeof window !== "undefined") {
-        window.cancelAnimationFrame(answerScrollRafRef.current);
-        answerScrollRafRef.current = null;
-      }
-    };
-  }, [activeCardIdentity]);
 
   // Tick opt-in elapsed timer every second while a card is active
   useEffect(() => {
@@ -359,70 +308,20 @@ export function ActiveReview({
     [card, isRevealed, busy, onReveal],
   );
 
-  const handleHintRevealed = useCallback((event: CardStageHintRevealedEvent) => {
-    setInternalLiveStatus(
-      event.remainingHidden > 0
-        ? `Revealed ${event.label}. ${event.remainingHidden} ${event.remainingHidden === 1 ? "hint" : "hints"} remaining.`
-        : `Revealed ${event.label}.`,
-    );
-  }, []);
+  const handleHintRevealed = useCallback(
+    (event: CardStageHintRevealedEvent) => {
+      pushInternalLiveStatus(
+        event.remainingHidden > 0
+          ? `Revealed ${event.label}. ${event.remainingHidden} ${event.remainingHidden === 1 ? "hint" : "hints"} remaining.`
+          : `Revealed ${event.label}.`,
+      );
+    },
+    [pushInternalLiveStatus],
+  );
 
-  const handleBackRendered = useCallback((event: CardStageBackRenderedEvent) => {
-    if (!event.hasAnswerAnchor || event.answerOffsetTop === null || typeof window === "undefined") {
-      return;
-    }
-
-    if (answerScrollRafRef.current !== null) {
-      window.cancelAnimationFrame(answerScrollRafRef.current);
-    }
-
-    const answerOffsetTop = event.answerOffsetTop;
-    answerScrollRafRef.current = window.requestAnimationFrame(() => {
-      answerScrollRafRef.current = null;
-      const iframe = stageLandmarkRef.current?.querySelector("iframe");
-      if (!iframe) {
-        return;
-      }
-
-      const prefersReducedMotion =
-        typeof window.matchMedia === "function" &&
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const behavior: ScrollBehavior = prefersReducedMotion ? "auto" : "smooth";
-      const headerHeight = headerRef.current?.getBoundingClientRect().height ?? 56;
-      const headerOffset = headerHeight + 16;
-      const iframeRect = iframe.getBoundingClientRect();
-
-      let scrollContainer: HTMLElement | null = iframe.parentElement;
-      while (scrollContainer && scrollContainer !== document.documentElement) {
-        const style = window.getComputedStyle(scrollContainer);
-        const overflowY = style.overflowY;
-        if (
-          (overflowY === "auto" || overflowY === "scroll") &&
-          scrollContainer.scrollHeight > scrollContainer.clientHeight + 1
-        ) {
-          break;
-        }
-        scrollContainer = scrollContainer.parentElement;
-      }
-
-      if (scrollContainer && scrollContainer !== document.documentElement) {
-        const containerRect = scrollContainer.getBoundingClientRect();
-        const targetTop = Math.max(
-          0,
-          scrollContainer.scrollTop +
-            (iframeRect.top - containerRect.top) +
-            answerOffsetTop -
-            headerOffset,
-        );
-        scrollContainer.scrollTo({ top: targetTop, behavior });
-      } else {
-        const targetTop = Math.max(
-          0,
-          window.scrollY + iframeRect.top + answerOffsetTop - headerOffset,
-        );
-        window.scrollTo({ top: targetTop, behavior });
-      }
-    });
+  const getAnswerScrollOffsetTop = useCallback(() => {
+    const headerHeight = headerRef.current?.getBoundingClientRect().height ?? 56;
+    return headerHeight + 16;
   }, []);
 
   const handleCardMediaError = useCallback(
@@ -469,11 +368,6 @@ export function ActiveReview({
     onRegisterContextualActions,
   });
 
-  const effectiveLiveAnnouncement =
-    status === "caught_up"
-      ? (liveAnnouncement ?? "")
-      : (liveAnnouncement ?? internalLiveStatus ?? "");
-
   const toastBanner = (
     <ActiveReviewToastBanner
       toast={toast}
@@ -509,7 +403,7 @@ export function ActiveReview({
         aria-atomic="true"
         data-testid="study-live-status"
       >
-        <span key={liveAnnouncementKey ?? "default"}>{effectiveLiveAnnouncement}</span>
+        <span key={liveStatus.seq}>{liveStatus.text}</span>
       </div>
       {status === "caught_up" ? (
         <ActiveReviewCaughtUp
@@ -671,8 +565,9 @@ export function ActiveReview({
                     allowedMediaOrigin={allowedMediaOrigin}
                     mediaUrls={mediaUrls}
                     autoFocusTypeInput={card.hasTypeIn && !isRevealed}
-                    autoFocusFront={!card.hasTypeIn && !isRevealed && !modalOrMenuOpen}
-                    focusAnswerOnReveal={!modalOrMenuOpen}
+                    autoFocusFront={!card.hasTypeIn && !isRevealed && !menuOpen}
+                    focusAnswerOnReveal={!menuOpen}
+                    answerScrollOffsetTop={getAnswerScrollOffsetTop}
                     swipeGesturesEnabled={swipeGesturesEnabled}
                     minHeight={keyboardOpen ? 120 : 220}
                     onTypeInputChange={(value) => {
@@ -690,7 +585,6 @@ export function ActiveReview({
                     onPlayAudio={({ index }) => {
                       audioDockRef.current?.playIndex(index);
                     }}
-                    onBackRendered={handleBackRendered}
                     onHintRevealed={handleHintRevealed}
                     onMediaError={handleCardMediaError}
                     onIoInteractionChange={handleIoInteractionChange}

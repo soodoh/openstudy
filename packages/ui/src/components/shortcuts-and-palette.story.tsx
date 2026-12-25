@@ -5,6 +5,7 @@ import type { ThemePreference } from "../lib/theme";
 import {
   ActiveReview,
   type ActiveReviewCardFront,
+  type ActiveReviewLiveAnnouncement,
   type ActiveReviewRatingPreviews,
   type ActiveReviewRevealState,
   type ActiveReviewUndoSummary,
@@ -146,7 +147,16 @@ function IntegratedShellAndStudy({ isMacOverride }: { readonly isMacOverride: bo
   const [contextualActions, setContextualActions] = useState<readonly CommandPaletteItem[]>([]);
   const [revealed, setRevealed] = useState(false);
   const [undoStack, setUndoStack] = useState<readonly ActiveReviewUndoSummary[]>([]);
-  const [liveStatus, setLiveStatus] = useState<string | null>(null);
+  const [liveAnnouncement, setLiveAnnouncement] = useState<ActiveReviewLiveAnnouncement | null>(
+    null,
+  );
+
+  const announce = (message: string) => {
+    setLiveAnnouncement((prev) => ({
+      id: (typeof prev?.id === "number" ? prev.id : 0) + 1,
+      message,
+    }));
+  };
 
   const renderLink = ({ to, children, onClick, ...rest }: AppShellLinkProps) => (
     <a
@@ -211,11 +221,11 @@ function IntegratedShellAndStudy({ isMacOverride }: { readonly isMacOverride: bo
             nextWaitingLearningDueAt={null}
             waitingLearningCount={0}
             undoStack={undoStack}
-            liveAnnouncement={liveStatus}
+            liveAnnouncement={liveAnnouncement}
             onExit={() => setActivePath("/app")}
             onReveal={() => {
               setRevealed(true);
-              setLiveStatus("Answer revealed.");
+              announce("Answer revealed.");
             }}
             onRate={({ rating }: { readonly rating: ReviewRating }) => {
               setUndoStack((prev) => [
@@ -223,7 +233,7 @@ function IntegratedShellAndStudy({ isMacOverride }: { readonly isMacOverride: bo
                 { id: `u-${prev.length + 1}`, label: "Undo rating" },
               ]);
               setRevealed(false);
-              setLiveStatus(`Rated ${rating}. Next interval: ${RATING_PREVIEWS[rating].label}.`);
+              announce(`Rated ${rating}. Next interval: ${RATING_PREVIEWS[rating].label}.`);
               setLastEvent(`rate:${rating}`);
             }}
             onCardAction={(action) => {
@@ -239,7 +249,7 @@ function IntegratedShellAndStudy({ isMacOverride }: { readonly isMacOverride: bo
             }}
             onUndo={() => {
               setUndoStack((prev) => prev.slice(0, -1));
-              setLiveStatus("Undone.");
+              announce("Undone.");
               setLastEvent("undo");
             }}
             onStudyEarly={() => {}}

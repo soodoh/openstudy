@@ -7,6 +7,7 @@ import {
 import {
   ActiveReview,
   type ActiveReviewCardAction,
+  type ActiveReviewLiveAnnouncement,
   type ActiveReviewToast,
   AllCaughtUpScreen,
   Button,
@@ -204,10 +205,9 @@ function ActiveStudyPage() {
   const [undoStack, setUndoStack] = useState<readonly StudyUndoEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<ActiveReviewToast | null>(null);
-  const [liveAnnouncementState, setLiveAnnouncementState] = useState<{
-    readonly id: number;
-    readonly message: string;
-  } | null>(null);
+  const [liveAnnouncement, setLiveAnnouncement] = useState<ActiveReviewLiveAnnouncement | null>(
+    null,
+  );
   const liveAnnouncementSeqRef = useRef(0);
   const [cardInfoOpen, setCardInfoOpen] = useState(false);
   const [cardInfo, setCardInfo] = useState<CardInfoDetails | null>(null);
@@ -258,13 +258,7 @@ function ActiveStudyPage() {
 
   const announce = useCallback((message: string) => {
     liveAnnouncementSeqRef.current += 1;
-    setLiveAnnouncementState({ id: liveAnnouncementSeqRef.current, message });
-  }, []);
-
-  const clearAnnouncement = useCallback(() => {
-    setLiveAnnouncementState((prev) =>
-      prev ? { id: prev.id, message: "" } : { id: 0, message: "" },
-    );
+    setLiveAnnouncement({ id: liveAnnouncementSeqRef.current, message });
   }, []);
 
   const showInfoToast = useCallback(
@@ -492,7 +486,6 @@ function ActiveStudyPage() {
         return;
       }
       lastSubmittedAnswerRef.current = input.submittedAnswer;
-      clearAnnouncement();
       setBusy(true);
       try {
         const response = await fetch("/api/study/reveal", {
@@ -545,7 +538,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, getSessionTargetBody, announce, clearAnnouncement],
+    [session, getSessionTargetBody, announce],
   );
 
   const handleRate = useCallback(
@@ -558,7 +551,6 @@ function ActiveStudyPage() {
       if (!session) {
         return;
       }
-      clearAnnouncement();
       setBusy(true);
       try {
         const response = await fetch("/api/study/rate", {
@@ -653,7 +645,6 @@ function ActiveStudyPage() {
       clearReveal,
       reveal,
       announce,
-      clearAnnouncement,
     ],
   );
 
@@ -670,7 +661,6 @@ function ActiveStudyPage() {
       if (!session?.card) {
         return;
       }
-      clearAnnouncement();
       setBusy(true);
       try {
         const response = await fetch("/api/study/action", {
@@ -723,7 +713,6 @@ function ActiveStudyPage() {
       recoverStaleSession,
       clearReveal,
       showInfoToast,
-      clearAnnouncement,
     ],
   );
 
@@ -769,7 +758,6 @@ function ActiveStudyPage() {
       return;
     }
 
-    clearAnnouncement();
     setBusy(true);
     try {
       const response = await fetch("/api/study/undo", {
@@ -820,7 +808,6 @@ function ActiveStudyPage() {
     recoverStaleSession,
     clearReveal,
     showInfoToast,
-    clearAnnouncement,
   ]);
 
   const fetchStudySession = useCallback(
@@ -1489,8 +1476,7 @@ function ActiveStudyPage() {
         busy={busy}
         undoStack={undoStack}
         toast={toast}
-        liveAnnouncement={liveAnnouncementState?.message ?? null}
-        liveAnnouncementKey={liveAnnouncementState?.id ?? null}
+        liveAnnouncement={liveAnnouncement}
         showRemainingCounts={studyPrefs.showRemainingCounts}
         showNextIntervals={studyPrefs.showNextIntervals}
         defaultShowReviewTimer={studyPrefs.showReviewTimer}
