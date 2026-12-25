@@ -52,7 +52,11 @@ function readDomDispatchContext(target: EventTarget | null): ShortcutDispatchCon
   };
 }
 
-function consumeExternalModalEscape(event: ShortcutKeyEventLike): ShortcutDispatchResult | null {
+function dispatchExternalToManager(
+  manager: ShortcutManager | null,
+  event: ShortcutKeyEventLike,
+  overrides?: Partial<ShortcutDispatchContext>,
+): ShortcutDispatchResult {
   if (event.key === "Escape" && (dismissTopmostModalOnEscape() || hasOpenModal())) {
     return {
       handled: true,
@@ -61,7 +65,22 @@ function consumeExternalModalEscape(event: ShortcutKeyEventLike): ShortcutDispat
       shouldPreventDefault: true,
     };
   }
-  return null;
+  if (!manager) {
+    return {
+      handled: false,
+      matchedId: null,
+      pendingChord: false,
+      shouldPreventDefault: false,
+    };
+  }
+  const domCtx = readDomDispatchContext(null);
+  return manager.dispatch(event, {
+    ...domCtx,
+    // External events from inside the opaque card iframe have already filtered editable controls
+    isEditable: false,
+    fromIframe: true,
+    ...overrides,
+  });
 }
 
 export interface ShortcutRegistryProviderProps {
@@ -89,20 +108,7 @@ export function ShortcutRegistryProvider({
     (
       event: ShortcutKeyEventLike,
       overrides?: Partial<ShortcutDispatchContext>,
-    ): ShortcutDispatchResult => {
-      const consumedEscape = consumeExternalModalEscape(event);
-      if (consumedEscape) {
-        return consumedEscape;
-      }
-      const domCtx = readDomDispatchContext(null);
-      return manager.dispatch(event, {
-        ...domCtx,
-        // External events from inside the opaque card iframe have already filtered editable controls
-        isEditable: false,
-        fromIframe: true,
-        ...overrides,
-      });
-    },
+    ): ShortcutDispatchResult => dispatchExternalToManager(manager, event, overrides),
     [manager],
   );
 
@@ -247,31 +253,10 @@ export function useShortcutBindings(
     (
       event: ShortcutKeyEventLike,
       overrides?: Partial<ShortcutDispatchContext>,
-    ): ShortcutDispatchResult => {
-      if (context) {
-        return context.dispatchExternalShortcut(event, overrides);
-      }
-      const consumedEscape = consumeExternalModalEscape(event);
-      if (consumedEscape) {
-        return consumedEscape;
-      }
-      const localManager = fallbackManagerRef.current;
-      if (!localManager) {
-        return {
-          handled: false,
-          matchedId: null,
-          pendingChord: false,
-          shouldPreventDefault: false,
-        };
-      }
-      const domCtx = readDomDispatchContext(null);
-      return localManager.dispatch(event, {
-        ...domCtx,
-        isEditable: false,
-        fromIframe: true,
-        ...overrides,
-      });
-    },
+    ): ShortcutDispatchResult =>
+      context
+        ? context.dispatchExternalShortcut(event, overrides)
+        : dispatchExternalToManager(fallbackManagerRef.current, event, overrides),
     [context],
   );
 

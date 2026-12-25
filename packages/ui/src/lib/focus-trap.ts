@@ -86,6 +86,17 @@ function focusContainer(container: HTMLElement): void {
   container.focus();
 }
 
+function focusLatestConnectedTarget(candidates: readonly ModalFocusTarget[]): boolean {
+  for (let i = candidates.length - 1; i >= 0; i -= 1) {
+    const target = candidates[i];
+    if (target?.isConnected) {
+      target.focus();
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Tracks active modal dialogs, orders Escape/Tab dispatch to the topmost modal, and coordinates
  * nested microtask focus restoration and empty-stack single-frame restoration.
@@ -127,14 +138,9 @@ export function createModalFocusStack(options?: ModalFocusStackOptions): ModalFo
       if (!shouldRestore) {
         return;
       }
-      for (let i = candidates.length - 1; i >= 0; i -= 1) {
-        const target = candidates[i];
-        if (target?.isConnected) {
-          target.focus();
-          return;
-        }
+      if (!focusLatestConnectedTarget(candidates)) {
+        entries[entries.length - 1]?.fallbackFocus?.();
       }
-      entries[entries.length - 1]?.fallbackFocus?.();
     });
   };
 
@@ -151,13 +157,7 @@ export function createModalFocusStack(options?: ModalFocusStackOptions): ModalFo
         return;
       }
       const candidates = pendingRestoreTargets.splice(0, pendingRestoreTargets.length);
-      for (let i = candidates.length - 1; i >= 0; i -= 1) {
-        const target = candidates[i];
-        if (target?.isConnected) {
-          target.focus();
-          break;
-        }
-      }
+      focusLatestConnectedTarget(candidates);
       if (entries.length > 0) {
         return;
       }
