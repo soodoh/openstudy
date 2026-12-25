@@ -116,86 +116,53 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     const iframe = component.locator("iframe");
     const frame = component.frameLocator("iframe");
     const liveStatus = component.getByTestId("study-live-status");
+    const cheatSheet = page.getByTestId("shortcut-cheat-sheet-dialog");
+    const palette = page.getByTestId("command-palette-dialog");
+
+    const expectSilentReadingFocus = async (targetId: string) => {
+      await expect
+        .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
+        .toBe(true);
+      await expect
+        .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+        .toBe(targetId);
+      await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+    };
+
+    const openAndDismissRestoresFocus = async (
+      shortcut: string,
+      dialog: ReturnType<typeof page.getByTestId>,
+      targetId: string,
+    ) => {
+      await page.keyboard.press(shortcut);
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expectSilentReadingFocus(targetId);
+    };
 
     await expect(iframe).toHaveAttribute("title", "Card front");
-    await expect
-      .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
-      .toBe(true);
-    await expect
-      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
-      .toBe("qa");
-    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+    await expectSilentReadingFocus("qa");
 
-    // Front: opening and closing ? Cheat Sheet restores silent reading focus to #qa
-    await page.keyboard.press("?");
-    const cheatSheet = page.getByTestId("shortcut-cheat-sheet-dialog");
-    await expect(cheatSheet).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(cheatSheet).toHaveCount(0);
-    await expect
-      .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
-      .toBe(true);
-    await expect
-      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
-      .toBe("qa");
-    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
-
-    // Front: opening and closing Cmd/Ctrl+K Command Palette restores silent reading focus to #qa
-    await page.keyboard.press("Control+k");
-    const palette = page.getByTestId("command-palette-dialog");
-    await expect(palette).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(palette).toHaveCount(0);
-    await expect
-      .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
-      .toBe(true);
-    await expect
-      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
-      .toBe("qa");
-    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+    // Front: opening and closing ? Cheat Sheet and Cmd/Ctrl+K Command Palette restores silent reading focus
+    await openAndDismissRestoresFocus("?", cheatSheet, "qa");
+    await openAndDismissRestoresFocus("Control+k", palette, "qa");
 
     // Reveal Back -> silent reading focus lands on #card-answer and host announces reveal
     await page.keyboard.press("Space");
     await expect(iframe).toHaveAttribute("title", "Card back");
     await expect(liveStatus).toHaveText("Answer revealed.");
-    await expect
-      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
-      .toBe("card-answer");
-    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+    await expectSilentReadingFocus("card-answer");
 
-    // Back: opening and closing ? Cheat Sheet restores silent reading focus to #card-answer
-    await page.keyboard.press("?");
-    await expect(cheatSheet).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(cheatSheet).toHaveCount(0);
-    await expect
-      .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
-      .toBe(true);
-    await expect
-      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
-      .toBe("card-answer");
-    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
-
-    // Back: opening and closing Cmd/Ctrl+K Command Palette restores silent reading focus to #card-answer
-    await page.keyboard.press("Control+k");
-    await expect(palette).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(palette).toHaveCount(0);
-    await expect
-      .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
-      .toBe(true);
-    await expect
-      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
-      .toBe("card-answer");
-    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+    // Back: opening and closing ? Cheat Sheet and Cmd/Ctrl+K Command Palette restores silent reading focus
+    await openAndDismissRestoresFocus("?", cheatSheet, "card-answer");
+    await openAndDismissRestoresFocus("Control+k", palette, "card-answer");
 
     // Rate Good (host announcement) -> pressing H on Front still announces the revealed hint
     await page.keyboard.press("3");
     await expect(iframe).toHaveAttribute("title", "Card front");
     await expect(liveStatus).toHaveText("Rated 3. Next interval: 10m.");
-    await expect
-      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
-      .toBe("qa");
+    await expectSilentReadingFocus("qa");
 
     await page.keyboard.press("h");
     await expect(frame.locator("[data-openstudy-hint-content]").nth(0)).toBeVisible();
