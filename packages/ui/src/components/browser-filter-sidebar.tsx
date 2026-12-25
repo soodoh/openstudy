@@ -6,7 +6,6 @@ import {
   toggleSearchFilterChip,
 } from "@openstudy/domain";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useModalFocusTrap } from "../lib/focus-trap";
 import { cn } from "../lib/utils";
 import {
   BROWSER_QUICK_STATES,
@@ -15,6 +14,7 @@ import {
   type BrowserTagFacetItem,
 } from "./browser-types";
 import { ChevronDownIcon, ChevronRightIcon, TrashIcon, XIcon } from "./icons";
+import { Modal } from "./modal";
 
 export interface BrowserFilterSidebarProps {
   readonly mode: BrowserMode;
@@ -56,12 +56,15 @@ export function BrowserFilterSidebar({
   const [collapsedDeckPaths, setCollapsedDeckPaths] = useState<Set<string>>(() => new Set());
   const [collapsedTagPaths, setCollapsedTagPaths] = useState<Set<string>>(() => new Set());
   const [isDesktopViewport, setIsDesktopViewport] = useState(false);
-  const mobileDialogRef = useRef<HTMLElement | null>(null);
   const onCloseMobileRef = useRef(onCloseMobile);
   onCloseMobileRef.current = onCloseMobile;
 
   useEffect(() => {
-    if (!mobileOpen || typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    if (!mobileOpen) {
+      setIsDesktopViewport(false);
+      return;
+    }
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
       return;
     }
     const mediaQuery = window.matchMedia("(min-width: 1024px)");
@@ -80,12 +83,6 @@ export function BrowserFilterSidebar({
       mediaQuery.removeEventListener("change", handleChange);
     };
   }, [mobileOpen]);
-
-  useModalFocusTrap({
-    open: mobileOpen && !isDesktopViewport,
-    containerRef: mobileDialogRef,
-    onClose: onCloseMobile,
-  });
 
   const activeFilters = useMemo(() => {
     const decks = new Set<string>();
@@ -441,39 +438,29 @@ export function BrowserFilterSidebar({
       ) : null}
 
       {/* Mobile slide-over Filter Sidebar */}
-      {mobileOpen ? (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
+      <Modal
+        open={mobileOpen && !isDesktopViewport}
+        onClose={onCloseMobile}
+        placement="drawer-left"
+        overlayClassName="z-40 lg:hidden"
+        ariaLabel="Filter Sidebar"
+        backdropLabel="Close Filter Sidebar backdrop"
+        data-testid="browser-filter-sidebar-mobile"
+        className="flex h-full w-72 max-w-[85vw] flex-col border-r border-border bg-card shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-border px-4 py-3">
+          <span className="text-sm font-semibold">Filters</span>
           <button
             type="button"
-            tabIndex={-1}
-            aria-label="Close Filter Sidebar backdrop"
+            aria-label="Close Filters"
             onClick={onCloseMobile}
-            className="fixed inset-0 bg-black/50"
-          />
-          <aside
-            ref={mobileDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Filter Sidebar"
-            tabIndex={-1}
-            data-testid="browser-filter-sidebar-mobile"
-            className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-border bg-card shadow-2xl"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
           >
-            <div className="flex items-center justify-between border-b border-border px-4 py-3">
-              <span className="text-sm font-semibold">Filters</span>
-              <button
-                type="button"
-                aria-label="Close Filters"
-                onClick={onCloseMobile}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-              >
-                <XIcon className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto">{sidebarBody}</div>
-          </aside>
+            <XIcon className="h-4 w-4" />
+          </button>
         </div>
-      ) : null}
+        <div className="flex-1 overflow-y-auto">{sidebarBody}</div>
+      </Modal>
     </>
   );
 }
