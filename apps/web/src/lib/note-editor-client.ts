@@ -15,7 +15,7 @@ import type {
   TrashOverviewData,
   UploadMediaAssetData,
 } from "../server/runtime-registry";
-import { ApiError, STALE_COLLECTION_MESSAGE } from "./http-error";
+import { ApiError, isStaleBaseRevisionError, STALE_COLLECTION_MESSAGE } from "./http-error";
 import { createOperationId } from "./operation-id";
 
 export const NOTE_EDITOR_CUSTOM_FIELD_EDITORS: NoteEditorCustomFieldRegistry = {
@@ -300,4 +300,56 @@ export async function patchCollectionNoteApi(input: {
     trash: body?.trash,
     overview: body?.overview,
   };
+}
+
+export type PatchCollectionNoteWithStaleRecoveryResult =
+  | PatchCollectionNoteResult
+  | {
+      readonly status: "stale_refreshed";
+      readonly message: string;
+      readonly noteDetail: NoteDetailData;
+    }
+  | {
+      readonly status: "stale_conflict";
+      readonly message: string;
+    };
+
+export async function patchCollectionNoteWithStaleRecovery(input: {
+  readonly currentDetail: NoteDetailData;
+  readonly fields: Readonly<Record<string, string>>;
+  readonly tags: readonly string[];
+  readonly defaultDeckId?: string;
+  readonly confirmOrphanCards: boolean;
+  readonly refreshCollection?: () => Promise<unknown>;
+}): Promise<PatchCollectionNoteWithStaleRecoveryResult> {
+  try {
+    return await patchCollectionNoteApi({
+      noteId: input.currentDetail.note.id,
+      fields: input.fields,
+      tags: input.tags,
+      defaultDeckId: input.defaultDeckId,
+      confirmOrphanCards: input.confirmOrphanCards,
+      baseRevision: input.currentDetail.revision,
+    });
+  } catch (error) {
+    if (!isStaleBaseRevisionError(error)) {
+      throw error;
+    }
+    const [detailResult] = await Promise.all([
+      fetchCollectionNoteDetailApi(input.currentDetail.note.id),
+      input.refreshCollection ? input.refreshCollection().catch(() => null) : Promise.resolve(null),
+    ]);
+    const resolution = resolveStaleNoteRefresh(input.currentDetail, detailResult);
+    if (resolution.status === "refreshed") {
+      return {
+        status: "stale_refreshed",
+        message: resolution.message,
+        noteDetail: resolution.noteDetail,
+      };
+    }
+    return {
+      status: "stale_conflict",
+      message: resolution.message,
+    };
+  }
 }

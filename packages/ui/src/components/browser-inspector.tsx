@@ -175,19 +175,15 @@ export function BrowserInspector({
         throw new Error("No Note loaded.");
       }
       setSaveNotice(null);
-      const result = await callbacks.onSaveNote(
-        noteDetail.note.id,
-        payload,
-        noteDetail.revision,
-        noteDetail,
-      );
+      const result = await callbacks.onSaveNote(noteDetail, payload);
       if (result.status === "orphan_confirmation_required") {
         return result;
       }
+      if (result.status === "stale_refreshed") {
+        setNoteDetail(result.refreshedDetail);
+        throw new Error(result.message);
+      }
       if (result.status === "conflict") {
-        if (result.refreshedDetail) {
-          setNoteDetail(result.refreshedDetail);
-        }
         throw new Error(result.message);
       }
       if (result.updatedDetail) {

@@ -188,9 +188,13 @@ export const BROWSER_QUICK_STATES: readonly {
 export type BrowserSaveNoteResult =
   | (NoteEditorSubmitResult & { readonly updatedDetail?: BrowserNoteDetailSnapshot })
   | {
+      readonly status: "stale_refreshed";
+      readonly message: string;
+      readonly refreshedDetail: BrowserNoteDetailSnapshot;
+    }
+  | {
       readonly status: "conflict";
       readonly message: string;
-      readonly refreshedDetail?: BrowserNoteDetailSnapshot;
     };
 
 export interface BrowserInspectorCallbacks {
@@ -200,10 +204,8 @@ export interface BrowserInspectorCallbacks {
   readonly onLoadNoteDetail: (noteId: string) => Promise<BrowserNoteDetailSnapshot>;
   readonly onLoadCardInfo: (cardId: string) => Promise<CardInfoDetails>;
   readonly onSaveNote: (
-    noteId: string,
-    payload: NoteEditorSubmitPayload,
-    baseRevision: number,
     currentDetail: BrowserNoteDetailSnapshot,
+    payload: NoteEditorSubmitPayload,
   ) => Promise<BrowserSaveNoteResult>;
   readonly onCheckDuplicate?: (
     noteTypeId: string,

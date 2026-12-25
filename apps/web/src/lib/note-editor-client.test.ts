@@ -6,6 +6,7 @@ import {
   getCollectionNoteDetailApi,
   hasNoteContentChanged,
   patchCollectionNoteApi,
+  patchCollectionNoteWithStaleRecovery,
   resolveStaleNoteRefresh,
   STALE_NOTE_CHANGED_MESSAGE,
   STALE_NOTE_MISSING_MESSAGE,
@@ -293,5 +294,81 @@ describe("hasNoteContentChanged and resolveStaleNoteRefresh", () => {
       status: "conflict",
       message: STALE_COLLECTION_MESSAGE,
     });
+  });
+
+  test("patchCollectionNoteWithStaleRecovery refreshes on unrelated 409, conflicts on concurrent edit, and rethrows non-stale errors", async () => {
+    const previous = makeNoteDetail({ revision: 3 });
+    const unchangedNext = makeNoteDetail({ revision: 4 });
+    const refreshCollection = mock(async () => undefined);
+
+    stubFetch((_url, init) => {
+      if (init?.method === "PATCH") {
+        return new Response(
+          JSON.stringify({
+            code: "STALE_BASE_REVISION",
+            error: "Expected Collection revision 3, but current revision is 4.",
+          }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ noteDetail: unchangedNext }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    expect(
+      await patchCollectionNoteWithStaleRecovery({
+        currentDetail: previous,
+        fields: { Front: "Draft", Back: "Answer" },
+        tags: ["biology"],
+        confirmOrphanCards: false,
+        refreshCollection,
+      }),
+    ).toEqual({
+      status: "stale_refreshed",
+      message: STALE_COLLECTION_MESSAGE,
+      noteDetail: unchangedNext,
+    });
+    expect(refreshCollection).toHaveBeenCalledTimes(1);
+
+    const editedNext = makeNoteDetail({
+      revision: 4,
+      fields: { Front: "Other tab edit", Back: "Answer" },
+    });
+    stubFetch((_url, init) => {
+      if (init?.method === "PATCH") {
+        return new Response(JSON.stringify({ code: "STALE_BASE_REVISION", error: "Stale." }), {
+          status: 409,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ noteDetail: editedNext }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    expect(
+      await patchCollectionNoteWithStaleRecovery({
+        currentDetail: previous,
+        fields: { Front: "Draft", Back: "Answer" },
+        tags: ["biology"],
+        confirmOrphanCards: false,
+      }),
+    ).toEqual({
+      status: "stale_conflict",
+      message: STALE_NOTE_CHANGED_MESSAGE,
+    });
+
+    stubFetch(() => new Response(JSON.stringify({ error: "Validation failed" }), { status: 400 }));
+    await expect(
+      patchCollectionNoteWithStaleRecovery({
+        currentDetail: previous,
+        fields: { Front: "Draft", Back: "Answer" },
+        tags: ["biology"],
+        confirmOrphanCards: false,
+      }),
+    ).rejects.toThrow("Validation failed");
   });
 });

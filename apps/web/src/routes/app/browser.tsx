@@ -29,20 +29,16 @@ import { useCollection } from "../../components/collection-context";
 import { createFilteredDeckApi, previewFilteredDeckApi } from "../../lib/filtered-deck-client";
 import {
   getHttpErrorStatus,
-  isStaleBaseRevisionError,
   isStaleRevisionResponse,
   refreshOnStaleBaseRevision,
   STALE_COLLECTION_MESSAGE,
 } from "../../lib/http-error";
 import {
   checkCollectionNoteDuplicateApi,
-  fetchCollectionNoteDetailApi,
   getCollectionNoteDetailApi,
   NOTE_EDITOR_CUSTOM_FIELD_EDITORS,
-  type PatchCollectionNoteResult,
-  patchCollectionNoteApi,
+  patchCollectionNoteWithStaleRecovery,
   resolveCollectionMediaUrls,
-  resolveStaleNoteRefresh,
   uploadCollectionMediaFile,
 } from "../../lib/note-editor-client";
 import { createOperationId } from "../../lib/operation-id";
@@ -288,45 +284,33 @@ function BrowserPage() {
 
   const handleSaveNote = useCallback(
     async (
-      noteId: string,
-      payload: NoteEditorSubmitPayload,
-      baseRevision: number,
       currentDetail: BrowserNoteDetailSnapshot,
+      payload: NoteEditorSubmitPayload,
     ): Promise<BrowserSaveNoteResult> => {
-      let result: PatchCollectionNoteResult;
-      try {
-        result = await patchCollectionNoteApi({
-          noteId,
-          fields: payload.fields,
-          tags: payload.tags,
-          defaultDeckId: payload.deckId,
-          confirmOrphanCards: payload.confirmOrphanCards,
-          baseRevision,
-        });
-      } catch (err) {
-        if (!isStaleBaseRevisionError(err)) {
-          throw err;
-        }
-        const [detailResult] = await Promise.all([
-          fetchCollectionNoteDetailApi(noteId),
-          refreshBrowserAfterStale(),
-        ]);
-        const resolution = resolveStaleNoteRefresh(currentDetail, detailResult);
-        if (resolution.status === "refreshed") {
-          return {
-            status: "conflict",
-            message: resolution.message,
-            refreshedDetail: resolution.noteDetail,
-          };
-        }
-        return {
-          status: "conflict",
-          message: resolution.message,
-        };
-      }
+      const result = await patchCollectionNoteWithStaleRecovery({
+        currentDetail,
+        fields: payload.fields,
+        tags: payload.tags,
+        defaultDeckId: payload.deckId,
+        confirmOrphanCards: payload.confirmOrphanCards,
+        refreshCollection: refreshBrowserAfterStale,
+      });
 
       if (result.status === "orphan_confirmation_required") {
         return result;
+      }
+      if (result.status === "stale_refreshed") {
+        return {
+          status: "stale_refreshed",
+          message: result.message,
+          refreshedDetail: result.noteDetail,
+        };
+      }
+      if (result.status === "stale_conflict") {
+        return {
+          status: "conflict",
+          message: result.message,
+        };
       }
 
       if (result.overview) {
