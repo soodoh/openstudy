@@ -11,11 +11,11 @@ import {
   parseSearchQuery,
   type SearchDiagnostic,
 } from "@openstudy/domain";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { useModalFocusTrap } from "../lib/focus-trap";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 import { AlertTriangleIcon, PlusIcon, XIcon } from "./icons";
+import { Modal } from "./modal";
 
 export interface FilteredDeckBuilderPreviewFilter {
   readonly search: string;
@@ -131,17 +131,6 @@ export function FilteredDeckBuilderDialog({
       setGoodMinutes(String(DEFAULT_FILTERED_DECK_CRAM_DELAYS.goodMinutes));
     }
   }, [open, mode, initialFilteredDeck, initialSearch, initialName]);
-
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-  useModalFocusTrap({
-    open,
-    containerRef: dialogRef,
-    onClose: () => {
-      if (!submitting) {
-        onClose();
-      }
-    },
-  });
 
   const parsedFilter1 = useMemo(() => parseSearchQuery(filter1.search), [filter1.search]);
   const parsedFilter2 = useMemo(
@@ -413,262 +402,253 @@ export function FilteredDeckBuilderDialog({
   };
 
   return (
-    <div
-      ref={dialogRef}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="filtered-deck-builder-heading"
+    <Modal
+      open={open}
+      onClose={onClose}
+      dismissible={!submitting}
+      ariaLabelledBy="filtered-deck-builder-heading"
+      backdropLabel="Close Filtered Deck Builder backdrop"
       data-testid="filtered-deck-builder-dialog"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-xl sm:p-6"
     >
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-xl sm:p-6">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 id="filtered-deck-builder-heading" className="text-lg font-semibold tracking-tight">
-              {mode === "edit" ? "Edit Filtered Deck" : "New Filtered Deck"}
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Pull Cards matching 1–2 structured search filters. Suspended, buried, trashed, and
-              already-filtered Cards are excluded automatically.
-            </p>
-          </div>
-          <button
-            type="button"
-            aria-label="Close Filtered Deck Builder"
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 id="filtered-deck-builder-heading" className="text-lg font-semibold tracking-tight">
+            {mode === "edit" ? "Edit Filtered Deck" : "New Filtered Deck"}
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Pull Cards matching 1–2 structured search filters. Suspended, buried, trashed, and
+            already-filtered Cards are excluded automatically.
+          </p>
+        </div>
+        <button
+          type="button"
+          aria-label="Close Filtered Deck Builder"
+          disabled={submitting}
+          onClick={onClose}
+          className="inline-flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+        >
+          <XIcon className="h-4 w-4" />
+        </button>
+      </div>
+
+      <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+        <div className="space-y-1">
+          <label htmlFor="filtered-deck-name-input" className="block text-sm font-medium">
+            Name
+          </label>
+          <input
+            id="filtered-deck-name-input"
+            type="text"
+            required
             disabled={submitting}
-            onClick={onClose}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-          >
-            <XIcon className="h-4 w-4" />
-          </button>
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Biology Exam Review"
+            data-testid="filtered-deck-name-input"
+            className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-          <div className="space-y-1">
-            <label htmlFor="filtered-deck-name-input" className="block text-sm font-medium">
-              Name
-            </label>
-            <input
-              id="filtered-deck-name-input"
-              type="text"
-              required
-              disabled={submitting}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Biology Exam Review"
-              data-testid="filtered-deck-name-input"
-              className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          </div>
+        {renderFilterBlock(0, filter1, setFilter1, parsedFilter1.diagnostics, preview?.filters[0])}
 
-          {renderFilterBlock(
-            0,
-            filter1,
-            setFilter1,
-            parsedFilter1.diagnostics,
-            preview?.filters[0],
-          )}
-
-          {hasFilter2 ? (
-            <div className="space-y-2">
-              {renderFilterBlock(
-                1,
-                filter2,
-                setFilter2,
-                parsedFilter2.diagnostics,
-                preview?.filters[1],
-              )}
-              <button
-                type="button"
-                disabled={submitting}
-                data-testid="filtered-deck-toggle-filter-2"
-                onClick={() => setHasFilter2(false)}
-                className="text-xs font-medium text-muted-foreground hover:text-foreground"
-              >
-                Remove second filter
-              </button>
-            </div>
-          ) : (
-            <Button
+        {hasFilter2 ? (
+          <div className="space-y-2">
+            {renderFilterBlock(
+              1,
+              filter2,
+              setFilter2,
+              parsedFilter2.diagnostics,
+              preview?.filters[1],
+            )}
+            <button
               type="button"
-              variant="outline"
-              size="sm"
               disabled={submitting}
               data-testid="filtered-deck-toggle-filter-2"
-              onClick={() => setHasFilter2(true)}
-              className="min-h-10"
+              onClick={() => setHasFilter2(false)}
+              className="text-xs font-medium text-muted-foreground hover:text-foreground"
             >
-              <PlusIcon className="h-3.5 w-3.5" />
-              <span>Add second filter</span>
-            </Button>
-          )}
+              Remove second filter
+            </button>
+          </div>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={submitting}
+            data-testid="filtered-deck-toggle-filter-2"
+            onClick={() => setHasFilter2(true)}
+            className="min-h-10"
+          >
+            <PlusIcon className="h-3.5 w-3.5" />
+            <span>Add second filter</span>
+          </Button>
+        )}
 
-          {/* Live matched-card count preview */}
-          {onPreview ? (
-            <div
-              data-testid="filtered-deck-preview-total"
-              className="flex items-center justify-between rounded-xl border border-border bg-secondary/40 px-4 py-2.5 text-sm"
+        {/* Live matched-card count preview */}
+        {onPreview ? (
+          <div
+            data-testid="filtered-deck-preview-total"
+            className="flex items-center justify-between rounded-xl border border-border bg-secondary/40 px-4 py-2.5 text-sm"
+          >
+            <span className="text-muted-foreground">Live matched Cards preview</span>
+            <span className="font-mono font-semibold tabular-nums">
+              {previewLoading
+                ? "Checking..."
+                : preview?.valid
+                  ? `${preview.totalSelectedCount} ${preview.totalSelectedCount === 1 ? "Card" : "Cards"}`
+                  : "Fix query syntax"}
+            </span>
+          </div>
+        ) : null}
+
+        {/* Mode selector: Reschedule vs Cram */}
+        <fieldset className="space-y-2 border-0 p-0">
+          <legend className="text-sm font-medium">Scheduling Mode</legend>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <label
+              data-testid="filtered-deck-mode-reschedule"
+              className={cn(
+                "flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-sm transition-colors",
+                reschedule ? "border-primary bg-primary/5" : "border-border bg-background/50",
+              )}
             >
-              <span className="text-muted-foreground">Live matched Cards preview</span>
-              <span className="font-mono font-semibold tabular-nums">
-                {previewLoading
-                  ? "Checking..."
-                  : preview?.valid
-                    ? `${preview.totalSelectedCount} ${preview.totalSelectedCount === 1 ? "Card" : "Cards"}`
-                    : "Fix query syntax"}
+              <input
+                type="radio"
+                name="filtered-deck-mode"
+                checked={reschedule}
+                onChange={() => setReschedule(true)}
+                className="mt-1"
+              />
+              <span>
+                <span className="block font-semibold">Reschedule</span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">
+                  Uses each Card&apos;s Home Deck preset, updates daily limits &amp; Sibling burial,
+                  and returns completed Cards home.
+                </span>
               </span>
-            </div>
-          ) : null}
+            </label>
 
-          {/* Mode selector: Reschedule vs Cram */}
-          <fieldset className="space-y-2 border-0 p-0">
-            <legend className="text-sm font-medium">Scheduling Mode</legend>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <label
-                data-testid="filtered-deck-mode-reschedule"
-                className={cn(
-                  "flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-sm transition-colors",
-                  reschedule ? "border-primary bg-primary/5" : "border-border bg-background/50",
-                )}
-              >
-                <input
-                  type="radio"
-                  name="filtered-deck-mode"
-                  checked={reschedule}
-                  onChange={() => setReschedule(true)}
-                  className="mt-1"
-                />
-                <span>
-                  <span className="block font-semibold">Reschedule</span>
-                  <span className="mt-0.5 block text-xs text-muted-foreground">
-                    Uses each Card&apos;s Home Deck preset, updates daily limits &amp; Sibling
-                    burial, and returns completed Cards home.
-                  </span>
-                </span>
-              </label>
-
-              <label
-                data-testid="filtered-deck-mode-cram"
-                className={cn(
-                  "flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-sm transition-colors",
-                  !reschedule
-                    ? "border-amber-500 bg-amber-500/10"
-                    : "border-border bg-background/50",
-                )}
-              >
-                <input
-                  type="radio"
-                  name="filtered-deck-mode"
-                  checked={!reschedule}
-                  onChange={() => setReschedule(false)}
-                  className="mt-1"
-                />
-                <span>
-                  <span className="block font-semibold">Cram / Preview</span>
-                  <span className="mt-0.5 block text-xs text-muted-foreground">
-                    Temporary drill with repeat delays; Easy exits to Home Deck. Never alters FSRS,
-                    lapses, limits, or Siblings.
-                  </span>
-                </span>
-              </label>
-            </div>
-          </fieldset>
-
-          {!reschedule ? (
-            <div
-              data-testid="filtered-deck-cram-delays"
-              className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5"
+            <label
+              data-testid="filtered-deck-mode-cram"
+              className={cn(
+                "flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-sm transition-colors",
+                !reschedule ? "border-amber-500 bg-amber-500/10" : "border-border bg-background/50",
+              )}
             >
-              <p className="text-xs font-semibold text-foreground">
-                Cram repeat delays (minutes) — Easy exits Card back to Home Deck
-              </p>
-              <div className="grid grid-cols-3 gap-3">
-                <div className="space-y-1">
-                  <label htmlFor="cram-delay-again" className="block text-xs text-muted-foreground">
-                    Again (min)
-                  </label>
-                  <input
-                    id="cram-delay-again"
-                    type="number"
-                    min={0.5}
-                    max={1440}
-                    step="any"
-                    value={againMinutes}
-                    onChange={(e) => setAgainMinutes(e.target.value)}
-                    data-testid="filtered-deck-cram-again"
-                    className="min-h-10 w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="cram-delay-hard" className="block text-xs text-muted-foreground">
-                    Hard (min)
-                  </label>
-                  <input
-                    id="cram-delay-hard"
-                    type="number"
-                    min={0.5}
-                    max={1440}
-                    step="any"
-                    value={hardMinutes}
-                    onChange={(e) => setHardMinutes(e.target.value)}
-                    data-testid="filtered-deck-cram-hard"
-                    className="min-h-10 w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="cram-delay-good" className="block text-xs text-muted-foreground">
-                    Good (min)
-                  </label>
-                  <input
-                    id="cram-delay-good"
-                    type="number"
-                    min={0.5}
-                    max={1440}
-                    step="any"
-                    value={goodMinutes}
-                    onChange={(e) => setGoodMinutes(e.target.value)}
-                    data-testid="filtered-deck-cram-good"
-                    className="min-h-10 w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm"
-                  />
-                </div>
+              <input
+                type="radio"
+                name="filtered-deck-mode"
+                checked={!reschedule}
+                onChange={() => setReschedule(false)}
+                className="mt-1"
+              />
+              <span>
+                <span className="block font-semibold">Cram / Preview</span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">
+                  Temporary drill with repeat delays; Easy exits to Home Deck. Never alters FSRS,
+                  lapses, limits, or Siblings.
+                </span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        {!reschedule ? (
+          <div
+            data-testid="filtered-deck-cram-delays"
+            className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5"
+          >
+            <p className="text-xs font-semibold text-foreground">
+              Cram repeat delays (minutes) — Easy exits Card back to Home Deck
+            </p>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label htmlFor="cram-delay-again" className="block text-xs text-muted-foreground">
+                  Again (min)
+                </label>
+                <input
+                  id="cram-delay-again"
+                  type="number"
+                  min={0.5}
+                  max={1440}
+                  step="any"
+                  value={againMinutes}
+                  onChange={(e) => setAgainMinutes(e.target.value)}
+                  data-testid="filtered-deck-cram-again"
+                  className="min-h-10 w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="cram-delay-hard" className="block text-xs text-muted-foreground">
+                  Hard (min)
+                </label>
+                <input
+                  id="cram-delay-hard"
+                  type="number"
+                  min={0.5}
+                  max={1440}
+                  step="any"
+                  value={hardMinutes}
+                  onChange={(e) => setHardMinutes(e.target.value)}
+                  data-testid="filtered-deck-cram-hard"
+                  className="min-h-10 w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="cram-delay-good" className="block text-xs text-muted-foreground">
+                  Good (min)
+                </label>
+                <input
+                  id="cram-delay-good"
+                  type="number"
+                  min={0.5}
+                  max={1440}
+                  step="any"
+                  value={goodMinutes}
+                  onChange={(e) => setGoodMinutes(e.target.value)}
+                  data-testid="filtered-deck-cram-good"
+                  className="min-h-10 w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm"
+                />
               </div>
             </div>
-          ) : null}
-
-          {submitError ? (
-            <div
-              role="alert"
-              className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-text"
-            >
-              {submitError}
-            </div>
-          ) : null}
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={submitting}
-              onClick={onClose}
-              className="min-h-11"
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              disabled={
-                submitting ||
-                parsedFilter1.diagnostics.length > 0 ||
-                parsedFilter2.diagnostics.length > 0
-              }
-              data-testid="filtered-deck-submit"
-              className="min-h-11"
-            >
-              {submitting ? "Building..." : mode === "edit" ? "Save & Rebuild" : "Create & Build"}
-            </Button>
           </div>
-        </form>
-      </div>
-    </div>
+        ) : null}
+
+        {submitError ? (
+          <div
+            role="alert"
+            className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-text"
+          >
+            {submitError}
+          </div>
+        ) : null}
+
+        <div className="flex justify-end gap-2 pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={submitting}
+            onClick={onClose}
+            className="min-h-11"
+          >
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            disabled={
+              submitting ||
+              parsedFilter1.diagnostics.length > 0 ||
+              parsedFilter2.diagnostics.length > 0
+            }
+            data-testid="filtered-deck-submit"
+            className="min-h-11"
+          >
+            {submitting ? "Building..." : mode === "edit" ? "Save & Rebuild" : "Create & Build"}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }

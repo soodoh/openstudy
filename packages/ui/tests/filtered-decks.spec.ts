@@ -168,5 +168,52 @@ test.describe("Filtered Decks, Builder Dialog, Custom Study & Cram Active Review
     await page.keyboard.press("Escape");
     await expect(confirmDialog).toHaveCount(0);
     await expect(deleteTrigger).toBeFocused();
+
+    // Backdrop button is separated from the dialog panel and dismisses on click
+    await deleteTrigger.click();
+    await expect(confirmDialog).toBeVisible();
+    const deleteBackdrop = component.getByRole("button", {
+      name: "Close delete Filtered Deck backdrop",
+    });
+    await expect(confirmDialog.locator(":scope > button")).toHaveCount(0);
+    await expect(deleteBackdrop).toHaveAttribute("tabindex", "-1");
+    await deleteBackdrop.click({ position: { x: 8, y: 8 } });
+    await expect(confirmDialog).toHaveCount(0);
+    await expect(deleteTrigger).toBeFocused();
+  });
+
+  test("separates Custom Study and Filtered Deck Builder dialog panels from guarded backdrop buttons (#351)", async ({
+    mount,
+  }) => {
+    const assertSeparatedBackdropDismisses = async (
+      root: Awaited<ReturnType<typeof mount>>,
+      dialogTestId: string,
+      backdropLabel: string,
+    ) => {
+      const dialog = root.getByTestId(dialogTestId);
+      await expect(dialog).toBeVisible();
+      const backdrop = root.getByRole("button", { name: backdropLabel });
+      await expect(dialog.locator(":scope > button")).toHaveCount(0);
+      await expect(backdrop).toHaveAttribute("tabindex", "-1");
+      await backdrop.click({ position: { x: 8, y: 8 } });
+      await expect(dialog).toHaveCount(0);
+    };
+
+    const lifecycle = await mount("components/filtered-decks/FilteredDecksLifecycleStory");
+    const newBuilderTrigger = lifecycle.getByTestId("new-filtered-deck-button");
+    await newBuilderTrigger.click();
+    await assertSeparatedBackdropDismisses(
+      lifecycle,
+      "filtered-deck-builder-dialog",
+      "Close Filtered Deck Builder backdrop",
+    );
+    await expect(newBuilderTrigger).toBeFocused();
+
+    const customStudy = await mount("components/filtered-decks/CustomStudyPresetsStory");
+    await assertSeparatedBackdropDismisses(
+      customStudy,
+      "custom-study-dialog",
+      "Close Custom Study backdrop",
+    );
   });
 });

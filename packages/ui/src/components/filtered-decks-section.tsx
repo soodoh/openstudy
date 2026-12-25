@@ -1,9 +1,9 @@
 import type { FilteredDeck } from "@openstudy/domain";
-import { useRef, useState } from "react";
-import { useModalFocusTrap } from "../lib/focus-trap";
+import { useState } from "react";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 import { EditIcon, PlusIcon, StudyIcon, SyncIcon, TrashIcon } from "./icons";
+import { Modal } from "./modal";
 
 export interface FilteredDeckSectionItem extends FilteredDeck {
   readonly counts: {
@@ -39,18 +39,6 @@ export function FilteredDecksSection({
 }: FilteredDecksSectionProps) {
   const [confirmDeleteDeck, setConfirmDeleteDeck] = useState<FilteredDeckSectionItem | null>(null);
   const [workingId, setWorkingId] = useState<string | null>(null);
-  const deleteDialogRef = useRef<HTMLDivElement | null>(null);
-  const isDeletingConfirmTarget = confirmDeleteDeck !== null && workingId === confirmDeleteDeck.id;
-
-  useModalFocusTrap({
-    open: confirmDeleteDeck !== null,
-    containerRef: deleteDialogRef,
-    onClose: () => {
-      if (!isDeletingConfirmTarget) {
-        setConfirmDeleteDeck(null);
-      }
-    },
-  });
 
   async function runAction(id: string, fn: () => Promise<void> | void) {
     setWorkingId(id);
@@ -232,54 +220,52 @@ export function FilteredDecksSection({
       )}
 
       {confirmDeleteDeck ? (
-        <div
-          ref={deleteDialogRef}
-          role="dialog"
-          aria-modal="true"
-          tabIndex={-1}
-          aria-labelledby="delete-filtered-deck-title"
+        <Modal
+          open
+          onClose={() => setConfirmDeleteDeck(null)}
+          dismissible={workingId !== confirmDeleteDeck.id}
+          ariaLabelledBy="delete-filtered-deck-title"
+          backdropLabel="Close delete Filtered Deck backdrop"
           data-testid="delete-filtered-deck-confirm"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
         >
-          <div className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl">
-            <h3 id="delete-filtered-deck-title" className="text-base font-semibold">
-              Delete Filtered Deck &ldquo;{confirmDeleteDeck.name}&rdquo;?
-            </h3>
-            <p className="text-sm text-muted-foreground">
-              All {confirmDeleteDeck.totalCards} pulled{" "}
-              {confirmDeleteDeck.totalCards === 1 ? "Card" : "Cards"} will return losslessly to{" "}
-              {confirmDeleteDeck.totalCards === 1 ? "its Home Deck" : "their Home Decks"} with
-              scheduling intact.
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={workingId === confirmDeleteDeck.id}
-                onClick={() => setConfirmDeleteDeck(null)}
-                className="min-h-11"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                disabled={workingId === confirmDeleteDeck.id}
-                data-testid="confirm-delete-filtered-deck-button"
-                onClick={() => {
-                  const targetId = confirmDeleteDeck.id;
-                  void runAction(targetId, async () => {
-                    await onDeleteFilteredDeck(targetId);
-                    setConfirmDeleteDeck(null);
-                  });
-                }}
-                className="min-h-11"
-              >
-                Delete Filtered Deck
-              </Button>
-            </div>
+          <h3 id="delete-filtered-deck-title" className="text-base font-semibold">
+            Delete Filtered Deck &ldquo;{confirmDeleteDeck.name}&rdquo;?
+          </h3>
+          <p className="text-sm text-muted-foreground">
+            All {confirmDeleteDeck.totalCards} pulled{" "}
+            {confirmDeleteDeck.totalCards === 1 ? "Card" : "Cards"} will return losslessly to{" "}
+            {confirmDeleteDeck.totalCards === 1 ? "its Home Deck" : "their Home Decks"} with
+            scheduling intact.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={workingId === confirmDeleteDeck.id}
+              onClick={() => setConfirmDeleteDeck(null)}
+              className="min-h-11"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={workingId === confirmDeleteDeck.id}
+              data-testid="confirm-delete-filtered-deck-button"
+              onClick={() => {
+                const targetId = confirmDeleteDeck.id;
+                void runAction(targetId, async () => {
+                  await onDeleteFilteredDeck(targetId);
+                  setConfirmDeleteDeck(null);
+                });
+              }}
+              className="min-h-11"
+            >
+              Delete Filtered Deck
+            </Button>
           </div>
-        </div>
+        </Modal>
       ) : null}
     </section>
   );

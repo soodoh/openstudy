@@ -91,6 +91,15 @@ test.describe("DeckPresetManager, DeckOverridesDialog & StudyDaySettingsCard", (
     await expect(createDialog).toHaveCount(0);
     await expect(newPresetTrigger).toBeFocused();
 
+    // Backdrop dismissal on CreateDeckPresetDialog
+    await newPresetTrigger.click();
+    await expect(createDialog).toBeVisible();
+    await component
+      .getByRole("button", { name: "Close create preset dialog backdrop" })
+      .click({ position: { x: 8, y: 8 } });
+    await expect(createDialog).toHaveCount(0);
+    await expect(newPresetTrigger).toBeFocused();
+
     // DeleteDeckPresetDialog
     await component.getByTestId("preset-item-preset-intensive").click();
     const deleteTrigger = component.getByRole("button", { name: "Delete" });
@@ -110,6 +119,15 @@ test.describe("DeckPresetManager, DeckOverridesDialog & StudyDaySettingsCard", (
     await expect(deleteConfirmBtn).toBeFocused();
 
     await page.keyboard.press("Escape");
+    await expect(deleteDialog).toHaveCount(0);
+    await expect(deleteTrigger).toBeFocused();
+
+    // Backdrop dismissal on DeleteDeckPresetDialog
+    await deleteTrigger.click();
+    await expect(deleteDialog).toBeVisible();
+    await component
+      .getByRole("button", { name: "Close delete preset dialog backdrop" })
+      .click({ position: { x: 8, y: 8 } });
     await expect(deleteDialog).toHaveCount(0);
     await expect(deleteTrigger).toBeFocused();
   });
