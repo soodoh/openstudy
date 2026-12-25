@@ -369,16 +369,21 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
             const port = portRef.current;
             if (
               !closed &&
-              !callbacks.autoFocusTypeInput &&
               callbacks.side === "front" &&
-              callbacks.autoFocusFront &&
               port &&
               iframe?.isConnected &&
               canDelegateReadingFocus(iframe)
             ) {
-              iframe.focus({ preventScroll: true });
-              const focusMsg: CardSandboxHostMessage = { type: "focusReadingTarget" };
-              port.postMessage(focusMsg);
+              const focusType = callbacks.autoFocusTypeInput
+                ? "focusTypeInput"
+                : callbacks.autoFocusFront
+                  ? "focusReadingTarget"
+                  : null;
+              if (focusType) {
+                iframe.focus({ preventScroll: true });
+                const focusMsg: CardSandboxHostMessage = { type: focusType };
+                port.postMessage(focusMsg);
+              }
             }
           }
         } else if (msg.type === "backRendered") {
@@ -501,11 +506,12 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         const rewrittenFrontHtml = rewriteWithMediaUrls(props.frontHtml, props.mediaUrls);
         // Wait until the iframe confirms `mounted` over MessageChannel before delegating focus:
         // calling `iframe.focus()` before `openstudy:init` runs focuses the iframe while `port`
-        // is still null, so shortcuts pressed in that window are dropped instead of forwarded.
+        // is still null, so shortcuts pressed in that window are dropped instead of forwarded,
+        // and calling `input.focus()` inside the opaque iframe without host delegation triggers
+        // Chromium's `focus-without-user-activation` Permissions Policy error.
         pendingInitialFrontFocusRef.current =
-          !props.autoFocusTypeInput &&
           props.side === "front" &&
-          Boolean(props.autoFocusFront) &&
+          Boolean(props.autoFocusTypeInput || props.autoFocusFront) &&
           canDelegateReadingFocus(iframe);
         const initialMessage: CardSandboxHostMessage = {
           type: "renderFront",
@@ -513,7 +519,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           css: rewriteWithMediaUrls(props.css, props.mediaUrls),
           resolvedTheme: hostTheme.resolvedTheme,
           themeTokens: hostTheme.themeTokens,
-          autoFocusTypeInput: props.autoFocusTypeInput,
+          autoFocusTypeInput: false,
           autoFocusFront: false,
           swipeEnabled: props.swipeGesturesEnabled,
           hasMath: containsMathJax(rewrittenFrontHtml),
@@ -648,13 +654,17 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         const latestMediaUrls = latestPropsRef.current.mediaUrls;
         const hostTheme = readHostTheme(explicitTheme);
         const rewrittenFrontHtml = rewriteWithMediaUrls(frontHtml, latestMediaUrls);
+        const iframe = iframeRef.current;
+        const canFocus = Boolean(iframe?.isConnected) && canDelegateReadingFocus(iframe);
+        const shouldAutoFocusTypeInput = autoFocusTypeInput && canFocus;
         const shouldAutoFocusFront =
           wasShowingBack &&
           !autoFocusTypeInput &&
           Boolean(latestPropsRef.current.autoFocusFront) &&
-          canDelegateReadingFocus(iframeRef.current);
-        if (shouldAutoFocusFront) {
-          iframeRef.current?.focus({ preventScroll: true });
+          canFocus;
+        if (shouldAutoFocusTypeInput || shouldAutoFocusFront) {
+          pendingInitialFrontFocusRef.current = false;
+          iframe?.focus({ preventScroll: true });
         }
         const msg: CardSandboxHostMessage = {
           type: "renderFront",
@@ -662,7 +672,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           css: rewriteWithMediaUrls(css, latestMediaUrls),
           resolvedTheme: hostTheme.resolvedTheme,
           themeTokens: hostTheme.themeTokens,
-          autoFocusTypeInput,
+          autoFocusTypeInput: shouldAutoFocusTypeInput,
           autoFocusFront: shouldAutoFocusFront,
           swipeEnabled: latestPropsRef.current.swipeGesturesEnabled,
           hasMath: containsMathJax(rewrittenFrontHtml),
