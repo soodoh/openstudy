@@ -620,6 +620,7 @@ export function NoteTypeEditor({
           : `Saved changes to "${trimmedName}".`,
       );
     } catch (error) {
+      setPendingOrphanImpact(null);
       setErrorMessage(error instanceof Error ? error.message : "Could not save Note Type changes.");
     } finally {
       setBusy(false);
