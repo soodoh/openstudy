@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { DEFAULT_IMAGE_NAME } from "./release-pipeline";
 
 interface ChangesetsConfigFile {
   readonly baseBranch?: string;
@@ -55,7 +56,7 @@ interface WorkflowDocument {
   readonly jobs?: Record<string, WorkflowJob>;
 }
 
-const EXPECTED_IMAGE = "ghcr.io/soodoh/openstudy";
+const EXPECTED_IMAGE = DEFAULT_IMAGE_NAME;
 const REQUIRED_OCI_LABELS = [
   "org.opencontainers.image.title=",
   "org.opencontainers.image.source=",
@@ -65,22 +66,34 @@ const REQUIRED_OCI_LABELS = [
   "org.opencontainers.image.created=",
 ];
 
-const EXTRACT_RELEASE_NOTES =
-  'bun tooling/config/scripts/extract-release-notes.ts > "$RUNNER_TEMP/release-notes.md"';
-const DETECT_RELEASE = "bun tooling/config/scripts/detect-release.ts";
+const RUN_RELEASE = "bun tooling/config/scripts/run-release.ts";
 const PIN_PREVIOUS_RELEASE = "bun tooling/config/scripts/pin-previous-release.ts";
 const MERGE_DIGEST_EXPR = /^\$\{\{\s*needs\.merge-manifest\.outputs\.digest\s*\}\}$/;
 const RELEASE_VERSION_EXPR = /^\$\{\{\s*needs\.release\.outputs\.version\s*\}\}$/;
-const INCLUDE_EDGE_EXPR = /^\$\{\{\s*steps\.version\.outputs\.include_edge\s*\}\}$/;
-const CREATE_RELEASE_GUARD = "steps.version.outputs.create_release == 'true'";
-const CREATE_GITHUB_RELEASE =
-  /gh release create "v\$\{?VERSION\}?".* --notes-file "\$RUNNER_TEMP\/release-notes\.md" --generate-notes/;
+const REQUIRED_RELEASE_ENV: Readonly<Record<string, RegExp>> = {
+  GH_TOKEN: /^\$\{\{\s*secrets\.GITHUB_TOKEN\s*\}\}$/,
+  GH_REPO: /^\$\{\{\s*github\.repository\s*\}\}$/,
+  GITHUB_ACTOR: /^\$\{\{\s*github\.actor\s*\}\}$/,
+  IMAGE_NAME: /^\$\{\{\s*env\.IMAGE_NAME\s*\}\}$/,
+};
+const REQUIRED_RELEASE_OUTPUTS = [
+  "published",
+  "version",
+  "tags_json",
+  "sha",
+  "short_sha",
+  "created",
+] as const;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 function matchesGlobPattern(pattern: string, value: string): boolean {
   if (pattern === value) {
     return true;
   }
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
+  const escaped = escapeRegExp(pattern).replaceAll("\\*", ".*");
   return new RegExp(`^${escaped}$`).test(value);
 }
 
@@ -213,6 +226,9 @@ export async function validateReleaseWorkflow(repoRoot: string): Promise<string[
   if (!releaseJob) {
     violations.push('release.yml must define a "release" job');
   } else {
+    if (releaseJob.environment?.name !== "release") {
+      violations.push('release job must run in environment "release" for RELEASE_DEPLOY_KEY');
+    }
     const guard = releaseJob.if ?? "";
     if (
       !guard.includes("github.event.workflow_run.conclusion == 'success'") ||
@@ -252,87 +268,45 @@ export async function validateReleaseWorkflow(repoRoot: string): Promise<string[
       );
     }
 
-    const runs = steps.map((step) => step.run ?? "").join("\n");
-    if (!runs.includes("changeset status")) {
-      violations.push('release job must check pending changesets with "changeset status"');
-    }
-    if (!runs.includes("bun run version-packages")) {
-      violations.push('release job must version with "bun run version-packages"');
-    }
-    if (!runs.includes('git commit -m "chore: release"')) {
-      violations.push('release job must commit versions as "chore: release"');
-    }
-    if (!runs.includes("git push")) {
-      violations.push("release job must push the release commit");
-    }
-    // Matching the whole line, and refusing continue-on-error, keeps a missing changelog entry
-    // from being swallowed.
-    const lines = runs.split("\n");
-    const extraction = lines.indexOf(EXTRACT_RELEASE_NOTES);
-    const versioning = lines.findIndex((line) => line.includes("bun run version-packages"));
-    const push = lines.findIndex((line) => line.includes("git push"));
-    const extractSteps = steps.filter((step) => step.run?.includes(EXTRACT_RELEASE_NOTES));
-    if (extraction === -1 || extractSteps.some((step) => step["continue-on-error"])) {
-      violations.push(
-        `release job must fail unless this line succeeds: ${EXTRACT_RELEASE_NOTES} (extract-release-notes.ts)`,
-      );
-    } else if (extraction < versioning || extraction > push) {
-      violations.push(
-        "release job must run extract-release-notes.ts after versioning and before pushing the release",
-      );
-    }
-    const detectIndex = steps.findIndex((step) => step.run?.includes(DETECT_RELEASE));
-    const detectStep = detectIndex === -1 ? undefined : steps[detectIndex];
-    if (!detectStep || detectStep["continue-on-error"]) {
-      violations.push(`release job must fail unless ${DETECT_RELEASE} succeeds`);
-    }
-    const createReleaseIndex = steps.findIndex((step) =>
-      CREATE_GITHUB_RELEASE.test(step.run ?? ""),
+    const runReleaseSteps = steps.filter(
+      (step) => typeof step.run === "string" && step.run.includes(RUN_RELEASE),
     );
-    if (!CREATE_GITHUB_RELEASE.test(runs)) {
+    const runReleaseStep = runReleaseSteps.length === 1 ? runReleaseSteps[0] : undefined;
+    if (
+      !runReleaseStep ||
+      runReleaseStep.run?.trim() !== RUN_RELEASE ||
+      releaseJob["continue-on-error"] ||
+      runReleaseStep["continue-on-error"] ||
+      runReleaseStep.if !== undefined
+    ) {
       violations.push(
-        'release job must create the GitHub Release v<version> with gh release create --notes-file "$RUNNER_TEMP/release-notes.md" --generate-notes',
+        `release job must run a single unconditional, non-continue-on-error step executing "${RUN_RELEASE}"`,
       );
     } else {
-      const createReleaseStep = steps[createReleaseIndex];
-      if (!String(createReleaseStep?.if ?? "").includes(CREATE_RELEASE_GUARD)) {
-        violations.push(
-          `release job Create GitHub Release step must guard with "${CREATE_RELEASE_GUARD}" so image-only recovery skips release creation`,
-        );
+      if (!runReleaseStep.id) {
+        violations.push(`release job "${RUN_RELEASE}" step must define an id for job outputs`);
       }
-      if (detectIndex !== -1) {
-        const hasRecoveryExtract = steps.some(
-          (step, index) =>
-            index > detectIndex &&
-            index < createReleaseIndex &&
-            step.run?.includes(EXTRACT_RELEASE_NOTES) &&
-            String(step.if ?? "").includes(CREATE_RELEASE_GUARD),
-        );
-        if (!hasRecoveryExtract) {
-          violations.push(
-            `release job must extract release notes for recovery between ${DETECT_RELEASE} and Create GitHub Release`,
-          );
+      for (const [envKey, pattern] of Object.entries(REQUIRED_RELEASE_ENV)) {
+        if (!pattern.test(String(runReleaseStep.env?.[envKey] ?? ""))) {
+          violations.push(`release job "${RUN_RELEASE}" step must pass ${envKey}`);
         }
       }
     }
-    const metaStep = steps.find((step) =>
-      step.run?.includes("bun tooling/config/scripts/compute-release-metadata.ts"),
-    );
-    if (!metaStep || !INCLUDE_EDGE_EXPR.test(String(metaStep.env?.INCLUDE_EDGE ?? ""))) {
-      violations.push(
-        "release job must run compute-release-metadata.ts with steps.version.outputs.include_edge as INCLUDE_EDGE",
-      );
-    }
 
-    for (const requiredOutput of [
-      "published",
-      "version",
-      "tags_json",
-      "sha",
-      "short_sha",
-      "created",
-    ]) {
-      if (!releaseJob.outputs?.[requiredOutput]) {
+    const releaseStepId = runReleaseStep?.id;
+    const escapedStepId = releaseStepId ? escapeRegExp(releaseStepId) : undefined;
+    for (const requiredOutput of REQUIRED_RELEASE_OUTPUTS) {
+      const outputValue = String(releaseJob.outputs?.[requiredOutput] ?? "");
+      if (escapedStepId) {
+        const expectedExpr = new RegExp(
+          `^\\$\\{\\{\\s*steps\\.${escapedStepId}\\.outputs\\.${requiredOutput}\\s*\\}\\}$`,
+        );
+        if (!expectedExpr.test(outputValue)) {
+          violations.push(
+            `release job must wire output "${requiredOutput}" to steps.${releaseStepId}.outputs.${requiredOutput}`,
+          );
+        }
+      } else if (!outputValue) {
         violations.push(`release job must expose output "${requiredOutput}"`);
       }
     }
