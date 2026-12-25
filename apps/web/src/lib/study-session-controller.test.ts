@@ -1742,6 +1742,92 @@ describe("study-session-controller", () => {
     expect(overviewRefreshCount).toBe(0);
   });
 
+  test("saveEditNote emits updated observedRevision and editNote.detail before loadSession so transient reload failures keep snapshots and retries in sync", async () => {
+    const savedDetail = makeNoteDetail({
+      revision: 6,
+      note: {
+        ...makeNoteDetail().note,
+        fields: { Front: "Saved draft", Back: "Answer 1" },
+      },
+    });
+    const savedOverview = { collection: { revision: 6 } } as CollectionOverviewData;
+    let loadShouldFail = true;
+
+    const { transport, calls } = createFakeTransport({
+      getNoteDetail: async () => makeNoteDetail({ revision: 5 }),
+      patchNote: async (input) => ({
+        status: "saved",
+        noteId: input.noteId,
+        noteDetail:
+          input.baseRevision === 5
+            ? savedDetail
+            : makeNoteDetail({ revision: (input.baseRevision ?? 6) + 1 }),
+        overview:
+          input.baseRevision === 5
+            ? savedOverview
+            : ({
+                collection: { revision: (input.baseRevision ?? 6) + 1 },
+              } as CollectionOverviewData),
+      }),
+      loadSession: async () => {
+        if (loadShouldFail) {
+          throw new Error("Transient 503");
+        }
+        return makeSession({
+          collectionRevision: 7,
+          card: makeCardFront({ cardId: "card-1", noteId: "note-1", seed: "seed-1" }),
+        });
+      },
+    });
+
+    const controller = createStudySessionController({
+      initialSession: makeSession({
+        collectionRevision: 5,
+        card: makeCardFront({ cardId: "card-1", noteId: "note-1", seed: "seed-1" }),
+      }),
+      transport,
+      onOverviewUpdated: (ov) => {
+        controller.syncOverviewRevision(ov.collection.revision);
+      },
+    });
+
+    await controller.openEditNote();
+    expect(controller.getSnapshot().observedRevision).toBe(5);
+    expect(controller.getSnapshot().editNote.detail?.revision).toBe(5);
+
+    await expect(
+      controller.saveEditNote({
+        mode: "edit",
+        noteTypeId: "nt-basic",
+        deckId: "deck-1",
+        fields: { Front: "Saved draft", Back: "Answer 1" },
+        tags: ["bio"],
+        confirmOrphanCards: false,
+      }),
+    ).rejects.toThrow("Transient 503");
+
+    // Snapshot observedRevision and editNote.detail must already reflect revision 6
+    controller.syncOverviewRevision(6);
+    expect(controller.getSnapshot().observedRevision).toBe(6);
+    expect(controller.getSnapshot().editNote.open).toBe(true);
+    expect(controller.getSnapshot().editNote.detail).toEqual(savedDetail);
+
+    // Retrying Save sends baseRevision: 6 (not stale 5) and succeeds cleanly once reload recovers
+    loadShouldFail = false;
+    const retryRes = await controller.saveEditNote({
+      mode: "edit",
+      noteTypeId: "nt-basic",
+      deckId: "deck-1",
+      fields: { Front: "Saved draft", Back: "Answer 1" },
+      tags: ["bio"],
+      confirmOrphanCards: false,
+    });
+    expect(calls.patchNote.at(-1)?.baseRevision).toBe(6);
+    expect(retryRes).toEqual({ status: "saved", noteId: "note-1", cardCount: 1 });
+    expect(controller.getSnapshot().editNote.open).toBe(false);
+    expect(controller.getSnapshot().observedRevision).toBe(7);
+  });
+
   test("useStudySessionController renders deterministically under SSR StrictMode via useSyncExternalStore", () => {
     const { transport } = createFakeTransport();
     const initialSession = makeSession({ collectionRevision: 7 });

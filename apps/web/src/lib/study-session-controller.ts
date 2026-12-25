@@ -1,4 +1,4 @@
-import { RATING_LABELS, type ReviewRating } from "@openstudy/domain";
+import { type LeechAction, RATING_LABELS, type ReviewRating } from "@openstudy/domain";
 import type {
   ActiveReviewToast,
   NoteEditorSubmitPayload,
@@ -97,6 +97,11 @@ export interface StudySessionController {
   }): void;
   dismissToast(): void;
 }
+
+const LEECH_ACTION_MESSAGES: Readonly<Record<LeechAction, string>> = {
+  suspend: 'Card reached Leech threshold: tagged "leech" and auto-suspended.',
+  tag_only: 'Card reached Leech threshold and tagged "leech".',
+};
 
 const ACTION_FEEDBACK: Readonly<
   Record<
@@ -714,12 +719,12 @@ export function createStudySessionController(options: {
 
           if (rateData.leechTriggered) {
             setAnnouncement(ratingMessage);
+            const leechMessage = rateData.leechActionApplied
+              ? LEECH_ACTION_MESSAGES[rateData.leechActionApplied]
+              : LEECH_ACTION_MESSAGES.tag_only;
             toast = {
               id: `leech-${now()}`,
-              message:
-                rateData.leechActionApplied === "suspend"
-                  ? 'Card reached Leech threshold: tagged "leech" and auto-suspended.'
-                  : 'Card reached Leech threshold and tagged "leech".',
+              message: leechMessage,
               tone: "warning",
               canUndo: true,
             };
@@ -1172,10 +1177,39 @@ export function createStudySessionController(options: {
         };
       }
 
-      observedRevision = maxRevision(
+      const nextObserved = maxRevision(
         observedRevision,
         maxRevision(patchResult.overview?.collection.revision, patchResult.noteDetail?.revision),
       );
+      const observedChanged = nextObserved !== observedRevision;
+      observedRevision = nextObserved;
+
+      let editNoteChanged = false;
+      if (editNote.open && patchResult.noteDetail) {
+        editNote = {
+          ...editNote,
+          detail: patchResult.noteDetail,
+        };
+        editNoteChanged = true;
+      } else if (
+        editNote.open &&
+        editNote.detail &&
+        nextObserved !== undefined &&
+        nextObserved > editNote.detail.revision
+      ) {
+        editNote = {
+          ...editNote,
+          detail: {
+            ...editNote.detail,
+            revision: nextObserved,
+          },
+        };
+        editNoteChanged = true;
+      }
+
+      if (observedChanged || editNoteChanged) {
+        emit();
+      }
 
       if (patchResult.overview) {
         options.onOverviewUpdated?.(patchResult.overview);
