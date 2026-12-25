@@ -117,15 +117,7 @@ test("shows Card Counts, Future Due, and FSRS distributions offline like the Ins
     online.set(path, await panelText(page));
   }
   await page.goto(`${origin}/app/sync`);
-  // The Sync Hub pulls once the download creates a replica generation. "Ready offline" can show
-  // before that pull is sent, so wait for its response (armed before Download) and keep it out of
-  // the Stats and Study request check below.
-  const postDownloadPull = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === "/api/collection/sync" &&
-      response.request().method() === "GET",
-  );
-  await Promise.all([postDownloadPull, downloadOfflineCollection(page)]);
+  await downloadOfflineCollection(page);
 
   const statsRequests: string[] = [];
   context.on("request", (request) => {

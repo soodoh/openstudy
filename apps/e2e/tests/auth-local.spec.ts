@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
@@ -277,6 +277,35 @@ test.describe("first local Admin time zone", () => {
   });
 });
 
+/** Navigates to `/reset-password` with JS assets held until pre-hydration inputs are filled. */
+async function fillResetPasswordBeforeHydration(
+  page: Page,
+  url: string,
+  fillBeforeHydration: () => Promise<void>,
+): Promise<void> {
+  const filled = Promise.withResolvers<void>();
+  await page.route("**/assets/*.js", async (route) => {
+    await filled.promise;
+    await route.continue();
+  });
+  try {
+    await page.goto(url, { waitUntil: "commit" });
+    await expect(page.getByRole("heading", { name: "Reset password" })).toBeVisible();
+    await fillBeforeHydration();
+    filled.resolve();
+    await page.waitForLoadState("load");
+  } finally {
+    filled.resolve();
+    await page.unroute("**/assets/*.js");
+  }
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+}
+
 test.describe("local email verification and SMTP password reset E2E", () => {
   let smtp: SmtpTestStub;
   let server: ManagedHttpsOpenStudyServer;
@@ -414,7 +443,57 @@ test.describe("local email verification and SMTP password reset E2E", () => {
     await expect(reusePage.getByRole("alert")).toContainText("invalid or has already been used");
     await reuseContext.close();
 
-    // 8. Sign out and complete an emailed password reset end-to-end
+    // 8. Sign out and complete an emailed password reset end-to-end, including values entered
+    // before client scripts finish loading. Submitting either form before hydration must use POST
+    // so entered values never leak into the URL query string (and ?token=... stays intact).
+    const preHydrationSubmitContext = await browser.newContext({ ignoreHTTPSErrors: true });
+    const preHydrationSubmitPage = await preHydrationSubmitContext.newPage();
+    const releasePreHydrationScripts = Promise.withResolvers<void>();
+    await preHydrationSubmitPage.route("**/assets/*.js", async (route) => {
+      await releasePreHydrationScripts.promise;
+      await route.continue();
+    });
+    try {
+      await preHydrationSubmitPage.goto(`${server.origin}/reset-password`, { waitUntil: "commit" });
+      await expect(
+        preHydrationSubmitPage.getByRole("heading", { name: "Reset password" }),
+      ).toBeVisible();
+      await preHydrationSubmitPage.getByLabel("Email").fill("prehydrate@openstudy.test");
+      const nativeEmailSubmit = preHydrationSubmitPage.waitForRequest(
+        (request) =>
+          request.isNavigationRequest() && new URL(request.url()).pathname === "/reset-password",
+      );
+      await preHydrationSubmitPage.getByRole("button", { name: "Send reset link" }).click();
+      const emailSubmitRequest = await nativeEmailSubmit;
+      expect(emailSubmitRequest.method()).toBe("POST");
+      expect(new URL(emailSubmitRequest.url()).search).toBe("");
+
+      await preHydrationSubmitPage.goto(
+        `${server.origin}/reset-password?token=prehydration-post-check`,
+        { waitUntil: "commit" },
+      );
+      await expect(
+        preHydrationSubmitPage.getByRole("heading", { name: "Reset password" }),
+      ).toBeVisible();
+      await preHydrationSubmitPage
+        .getByLabel("New password", { exact: true })
+        .fill("secret-prehydration-password");
+      await preHydrationSubmitPage
+        .getByLabel("Confirm new password", { exact: true })
+        .fill("secret-prehydration-password");
+      const nativeResetSubmit = preHydrationSubmitPage.waitForRequest(
+        (request) =>
+          request.isNavigationRequest() && new URL(request.url()).pathname === "/reset-password",
+      );
+      await preHydrationSubmitPage.getByRole("button", { name: "Update password" }).click();
+      const resetSubmitRequest = await nativeResetSubmit;
+      expect(resetSubmitRequest.method()).toBe("POST");
+      expect(new URL(resetSubmitRequest.url()).search).toBe("?token=prehydration-post-check");
+    } finally {
+      releasePreHydrationScripts.resolve();
+      await preHydrationSubmitContext.close();
+    }
+
     await learnerPage.goto(`${server.origin}/sign-out`);
     await expect(learnerPage).toHaveURL(`${server.origin}/sign-in`);
     await expect(learnerPage.getByRole("heading", { name: "Sign in" })).toBeVisible();
@@ -422,11 +501,24 @@ test.describe("local email verification and SMTP password reset E2E", () => {
     await expect(learnerPage).toHaveURL(`${server.origin}/reset-password`);
     await expect(learnerPage.getByRole("heading", { name: "Reset password" })).toBeVisible();
 
-    await learnerPage.getByLabel("Email").fill("verified-learner@openstudy.test");
+    await fillResetPasswordBeforeHydration(learnerPage, `${server.origin}/reset-password`, () =>
+      learnerPage.getByLabel("Email").fill("verified-learner@openstudy.test"),
+    );
+    await expect(learnerPage.getByLabel("Email")).toHaveValue("verified-learner@openstudy.test");
+    const requestResetPost = learnerPage.waitForRequest(
+      (request) =>
+        request.url() === `${server.origin}/api/auth/request-password-reset` &&
+        request.method() === "POST",
+    );
     await learnerPage.getByRole("button", { name: "Send reset link" }).click();
+    expect((await requestResetPost).postDataJSON()).toEqual({
+      email: "verified-learner@openstudy.test",
+      redirectTo: `${server.origin}/reset-password`,
+    });
     await expect(learnerPage.getByRole("status")).toContainText(
       "If an active User with a verified email exists, a password reset link has been sent.",
     );
+    await expect(learnerPage.getByLabel("Email")).toHaveValue("verified-learner@openstudy.test");
 
     const resetEmail = await smtp.waitForMessage(
       (msg) =>
@@ -438,17 +530,79 @@ test.describe("local email verification and SMTP password reset E2E", () => {
     const resetUrl = resetUrlMatch?.[0] ?? "";
     expect(new URL(resetUrl).origin).toBe(server.origin);
 
-    await learnerPage.goto(resetUrl);
+    // Entering New password before hydration survives post-hydration input, client validation
+    // errors, and server errors without wiping either field.
+    const partialPassword = "  learner-partial-password-123  ";
+    await fillResetPasswordBeforeHydration(
+      learnerPage,
+      `${server.origin}/reset-password?token=invalid-prehydration-token`,
+      () => learnerPage.getByLabel("New password", { exact: true }).fill(partialPassword),
+    );
+    await learnerPage
+      .getByLabel("Confirm new password", { exact: true })
+      .fill("different-reset-password");
+    await expect(learnerPage.getByLabel("New password", { exact: true })).toHaveValue(
+      partialPassword,
+    );
+    await learnerPage.getByRole("button", { name: "Update password" }).click();
+    await expect(learnerPage.getByRole("alert")).toContainText("Passwords do not match.");
+    await expect(learnerPage.getByLabel("New password", { exact: true })).toHaveValue(
+      partialPassword,
+    );
+    await expect(learnerPage.getByLabel("Confirm new password", { exact: true })).toHaveValue(
+      "different-reset-password",
+    );
+
+    await learnerPage.getByLabel("Confirm new password", { exact: true }).fill(partialPassword);
+    const invalidResetPost = learnerPage.waitForRequest(
+      (request) =>
+        request.url() === `${server.origin}/api/auth/reset-password` && request.method() === "POST",
+    );
+    await learnerPage.getByRole("button", { name: "Update password" }).click();
+    expect((await invalidResetPost).postDataJSON()).toEqual({
+      token: "invalid-prehydration-token",
+      newPassword: partialPassword,
+    });
+    await expect(learnerPage.getByRole("alert")).toContainText(
+      "Reset token is invalid or expired.",
+    );
+    await expect(learnerPage.getByLabel("New password", { exact: true })).toHaveValue(
+      partialPassword,
+    );
+    await expect(learnerPage.getByLabel("Confirm new password", { exact: true })).toHaveValue(
+      partialPassword,
+    );
+
+    // Entering both password fields before hydration preserves them, passes validation, and
+    // submits the entered password with the query token.
+    await fillResetPasswordBeforeHydration(learnerPage, resetUrl, async () => {
+      await learnerPage
+        .getByLabel("New password", { exact: true })
+        .fill("learner-reset-password-456");
+      await learnerPage
+        .getByLabel("Confirm new password", { exact: true })
+        .fill("learner-reset-password-456");
+    });
     await expect(learnerPage).toHaveURL(
       new RegExp(`^${server.origin.replaceAll(".", "\\.")}/reset-password\\?token=`),
     );
-    await learnerPage
-      .getByLabel("New password", { exact: true })
-      .fill("learner-reset-password-456");
-    await learnerPage
-      .getByLabel("Confirm new password", { exact: true })
-      .fill("learner-reset-password-456");
+    await expect(learnerPage.getByLabel("New password", { exact: true })).toHaveValue(
+      "learner-reset-password-456",
+    );
+    await expect(learnerPage.getByLabel("Confirm new password", { exact: true })).toHaveValue(
+      "learner-reset-password-456",
+    );
+    const resetPageToken = new URL(learnerPage.url()).searchParams.get("token");
+    expect(resetPageToken).toBeTruthy();
+    const completeResetPost = learnerPage.waitForRequest(
+      (request) =>
+        request.url() === `${server.origin}/api/auth/reset-password` && request.method() === "POST",
+    );
     await learnerPage.getByRole("button", { name: "Update password" }).click();
+    expect((await completeResetPost).postDataJSON()).toEqual({
+      token: resetPageToken,
+      newPassword: "learner-reset-password-456",
+    });
     await expect(learnerPage.getByRole("status")).toContainText("Password updated");
 
     // 9. Sign in with the reset password succeeds
