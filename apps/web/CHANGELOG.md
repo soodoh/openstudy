@@ -1,5 +1,11 @@
 # openstudy
 
+## 0.3.20
+
+### Patch Changes
+
+- 54d2425: Fix the sign-in form dropping an email address or password entered before page scripts finish loading.
+
 ## 0.3.19
 
 ### Patch Changes
