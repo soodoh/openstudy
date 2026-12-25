@@ -15,6 +15,7 @@ import {
   executeCollectionCommand,
   filteredDecks,
   getCollectionOverview,
+  listFilteredDeckSummaries,
   migrateDatabase,
   type OpenStudyDatabase,
   openDatabase,
@@ -576,6 +577,130 @@ describe("@openstudy/db Filtered Decks — migration, lifecycle & Browser search
       expect(conn.db.select().from(cards).where(eq(cards.filteredDeckId, "fd-2f")).all()).toEqual(
         [],
       );
+    } finally {
+      conn.close();
+    }
+  });
+
+  test("listFilteredDeckSummaries counts buried and suspended pulled Cards while excluding trashed Cards and zeroing after Empty", () => {
+    const { conn, collectionId, defaultPresetId, basicNoteTypeId, basicTemplateId } =
+      createTestDb();
+    try {
+      createDeck(conn, collectionId, "deck-held", "Held", defaultPresetId);
+      createNoteWithCard(conn, collectionId, basicNoteTypeId, basicTemplateId, {
+        noteId: "n-held-buried",
+        cardId: "c-held-buried",
+        deckId: "deck-held",
+        front: "Buried card",
+        tags: ["fd-match"],
+      });
+      createNoteWithCard(conn, collectionId, basicNoteTypeId, basicTemplateId, {
+        noteId: "n-held-suspended",
+        cardId: "c-held-suspended",
+        deckId: "deck-held",
+        front: "Suspended card",
+        tags: ["fd-match"],
+      });
+      createNoteWithCard(conn, collectionId, basicNoteTypeId, basicTemplateId, {
+        noteId: "n-held-trashed",
+        cardId: "c-held-trashed",
+        deckId: "deck-held",
+        front: "Trashed card",
+        tags: ["fd-match"],
+      });
+
+      const created = executeCollectionCommand(
+        conn,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "op-fd-held-create",
+          collectionId,
+          command: {
+            type: "filtered_deck.create",
+            payload: {
+              id: "fd-held",
+              name: "Held Only",
+              filters: [{ search: "tag:fd-match", limit: 10, order: "order_due" }],
+              reschedule: true,
+              buildNow: true,
+            },
+          },
+        },
+        { now: BASE_NOW },
+      );
+      expect(created.ok).toBe(true);
+
+      expect(
+        executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: "op-fd-held-bury",
+            collectionId,
+            command: {
+              type: "card.bury",
+              payload: { cardId: "c-held-buried", scope: "card" },
+            },
+          },
+          { now: BASE_NOW },
+        ).ok,
+      ).toBe(true);
+      expect(
+        executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: "op-fd-held-suspend",
+            collectionId,
+            command: {
+              type: "card.suspend",
+              payload: { cardId: "c-held-suspended", scope: "card" },
+            },
+          },
+          { now: BASE_NOW },
+        ).ok,
+      ).toBe(true);
+      expect(
+        executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: "op-fd-held-trash",
+            collectionId,
+            command: { type: "card.trash", payload: { id: "c-held-trashed" } },
+          },
+          { now: BASE_NOW },
+        ).ok,
+      ).toBe(true);
+
+      const summaries = listFilteredDeckSummaries(conn, collectionId, BASE_NOW);
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0]).toMatchObject({
+        id: "fd-held",
+        totalCards: 2,
+        counts: { newCount: 0, learnCount: 0, dueCount: 0, totalDue: 0 },
+        waitingLearningCount: 0,
+      });
+
+      expect(
+        executeCollectionCommand(
+          conn,
+          {
+            schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+            operationId: "op-fd-held-empty",
+            collectionId,
+            command: { type: "filtered_deck.empty", payload: { id: "fd-held" } },
+          },
+          { now: BASE_NOW + 1000 },
+        ).ok,
+      ).toBe(true);
+
+      expect(listFilteredDeckSummaries(conn, collectionId, BASE_NOW + 1000)[0]).toMatchObject({
+        id: "fd-held",
+        totalCards: 0,
+        counts: { newCount: 0, learnCount: 0, dueCount: 0, totalDue: 0 },
+        waitingLearningCount: 0,
+      });
     } finally {
       conn.close();
     }
