@@ -1,5 +1,12 @@
 # openstudy
 
+## 0.3.28
+
+### Patch Changes
+
+- 35ad27c: Fix the reset-password forms dropping or ignoring email and password fields entered before page scripts finish loading.
+- bde1189: Prevent an out-of-order Collection overview refresh response from overwriting a newer overview (for example, keeping unburied Cards visible when clicking Unbury while the caught-up study view's mount refresh is still in flight).
+
 ## 0.3.27
 
 ### Patch Changes
