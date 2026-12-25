@@ -2,13 +2,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DOMAIN_COMMAND_SCHEMA_VERSION } from "@openstudy/domain";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import {
   account,
   checkDatabaseReadiness,
   DEFAULT_MIGRATIONS_FOLDER,
-  ensureUserCollectionSeeded,
+  executeCollectionCommand,
   getCollectionByUserId,
+  getCollectionOverview,
   instanceMetadata,
   invitation,
   loadMigrationManifest,
@@ -64,11 +66,37 @@ function createMigrationsCopyWithExtra(suffix: string, sqlBody: string): string 
   return migrationsDir;
 }
 
-/** Inserts through raw SQL: the current `user` model has columns a legacy schema lacks. */
+/** Inserts through raw SQL: the current models have columns a legacy schema lacks. */
 function insertLegacyUser(conn: ReturnType<typeof openDatabase>): void {
   conn.sqlite.run(
     "INSERT INTO user (id, name, email, created_at, updated_at) VALUES ('legacy-user', 'Legacy User', 'legacy@example.test', 1000, 1000)",
   );
+}
+
+/** A Collection on the default time zone with only the rows these tests need, as `insertLegacyUser`. */
+function insertLegacyCollection(conn: ReturnType<typeof openDatabase>) {
+  const ids = {
+    collectionId: "legacy-collection",
+    defaultDeckId: "legacy-deck",
+    clozeNoteTypeId: "legacy-cloze",
+  };
+  conn.sqlite.run(
+    "INSERT INTO collections (id, user_id, created_at, updated_at) VALUES (?, 'legacy-user', 1000, 1000)",
+    [ids.collectionId],
+  );
+  conn.sqlite.run(
+    "INSERT INTO deck_presets (id, collection_id, name, is_default, config_json, created_at, updated_at) VALUES ('legacy-preset', ?, 'Default', 1, '{}', 1000, 1000)",
+    [ids.collectionId],
+  );
+  conn.sqlite.run(
+    "INSERT INTO decks (id, collection_id, name, preset_id, is_default, created_at, updated_at) VALUES (?, ?, 'Default', 'legacy-preset', 1, 1000, 1000)",
+    [ids.defaultDeckId, ids.collectionId],
+  );
+  conn.sqlite.run(
+    "INSERT INTO note_types (id, collection_id, name, kind, built_in_kind, css, fields_json, created_at, updated_at) VALUES (?, ?, 'Cloze', 'cloze', 'cloze', '', '[]', 1000, 1000)",
+    [ids.clozeNoteTypeId, ids.collectionId],
+  );
+  return ids;
 }
 
 afterEach(() => {
@@ -144,7 +172,7 @@ describe("@openstudy/db migrations & schema compatibility", () => {
       );
       conn.sqlite.exec("PRAGMA user_version = 8");
       insertLegacyUser(conn);
-      ensureUserCollectionSeeded(conn, "legacy-user", { now: 1000 });
+      insertLegacyCollection(conn);
       const prior = getCollectionByUserId(conn, "legacy-user");
       if (!prior) throw new Error("Expected legacy Collection");
       conn.sqlite.run(
@@ -156,6 +184,8 @@ describe("@openstudy/db migrations & schema compatibility", () => {
 
       expect(migrateDatabase(conn).appliedCount).toBe(SUPPORTED_SCHEMA_VERSION - 8);
       expect(getCollectionByUserId(conn, "legacy-user")).toEqual(prior);
+      // Existing Users aren't asked to choose a time zone.
+      expect(getCollectionOverview(conn, prior.id)?.timezoneAwaitingChoice).toBe(false);
       expect(loadReviewById(conn, prior.id, "native-detached-review")).toMatchObject({
         cardId: null,
         rating: 3,
@@ -182,6 +212,137 @@ describe("@openstudy/db migrations & schema compatibility", () => {
     }
   });
 
+  /** Migrates to the schema before the time zone move, with one Collection on `timezone`. */
+  function preMoveInstance(timezone: string) {
+    const legacyFolder = join(createTempDir(), "drizzle");
+    cpSync(DEFAULT_MIGRATIONS_FOLDER, legacyFolder, { recursive: true });
+    const journalPath = join(legacyFolder, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries: unknown[] };
+    journal.entries = journal.entries.slice(0, 22);
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const conn = openDatabase({ dataDir: createTempDir() });
+    migrate(conn.db, { migrationsFolder: legacyFolder });
+    conn.sqlite.run(
+      "INSERT INTO instance_metadata(id, schema_version, created_at, updated_at) VALUES (1, 22, 1000, 1000)",
+    );
+    conn.sqlite.exec("PRAGMA user_version = 22");
+    insertLegacyUser(conn);
+    const { collectionId } = insertLegacyCollection(conn);
+    conn.sqlite.run("UPDATE collections SET timezone = ?", [timezone]);
+    const save = (timezone: string, operationId: string = crypto.randomUUID()) =>
+      executeCollectionCommand(conn, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId,
+        collectionId,
+        command: { type: "collection.update_preferences", payload: { timezone } },
+      });
+    return {
+      conn,
+      collectionId,
+      save,
+      collection: () => getCollectionByUserId(conn, "legacy-user"),
+    };
+  }
+
+  test("an upgrade moves a Collection on UTC to the server's time zone once", () => {
+    const { conn, save, collection } = preMoveInstance("UTC");
+    try {
+      migrateDatabase(conn, { serverTimezone: "America/Los_Angeles" });
+      // A new revision, so browsers and offline replicas pull the change.
+      expect(collection()).toMatchObject({ timezone: "America/Los_Angeles", revision: 1 });
+      const moveReceipt = conn.sqlite
+        .query<{ operation_id: string; replica_changes_json: string }, []>(
+          "SELECT operation_id, replica_changes_json FROM command_receipts WHERE resulting_revision = 1",
+        )
+        .get();
+      expect(moveReceipt?.operation_id).toMatch(/^server-timezone-move:[0-9a-f-]{36}$/);
+      expect(JSON.parse(moveReceipt?.replica_changes_json ?? "null")).toMatchObject({
+        collection: true,
+        timezoneChange: { by: "server-move", timezone: "America/Los_Angeles" },
+      });
+
+      expect(save("UTC").ok).toBe(true);
+      migrateDatabase(conn, { serverTimezone: "America/Los_Angeles" });
+      expect(collection()).toMatchObject({ timezone: "UTC", revision: 2 });
+    } finally {
+      conn.close();
+    }
+  });
+
+  test("an upgrade still moves a UTC Collection that already used the predictable move operation ID", () => {
+    const mismatched = preMoveInstance("UTC");
+    try {
+      migrateDatabase(mismatched.conn);
+      expect(
+        executeCollectionCommand(mismatched.conn, {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: "server-timezone-move:America/Los_Angeles",
+          collectionId: mismatched.collectionId,
+          command: { type: "collection.update_preferences", payload: { dayRolloverHour: 5 } },
+        }).ok,
+      ).toBe(true);
+      mismatched.conn.sqlite.run("UPDATE instance_metadata SET schema_version = 22");
+      migrateDatabase(mismatched.conn, { serverTimezone: "America/Los_Angeles" });
+      expect(mismatched.collection()).toMatchObject({
+        timezone: "America/Los_Angeles",
+        dayRolloverHour: 5,
+        revision: 2,
+      });
+    } finally {
+      mismatched.conn.close();
+    }
+
+    const replayed = preMoveInstance("UTC");
+    try {
+      migrateDatabase(replayed.conn);
+      expect(
+        replayed.save("America/Los_Angeles", "server-timezone-move:America/Los_Angeles").ok,
+      ).toBe(true);
+      expect(replayed.save("UTC").ok).toBe(true);
+      replayed.conn.sqlite.run("UPDATE instance_metadata SET schema_version = 22");
+      migrateDatabase(replayed.conn, { serverTimezone: "America/Los_Angeles" });
+      expect(replayed.collection()).toMatchObject({
+        timezone: "America/Los_Angeles",
+        revision: 3,
+      });
+    } finally {
+      replayed.conn.close();
+    }
+  });
+
+  test("an upgrade leaves UTC in place without a usable server time zone, and other time zones always", () => {
+    for (const [timezone, serverTimezone] of [
+      ["UTC", undefined],
+      ["UTC", ""],
+      ["UTC", "Mars/Olympus_Mons"],
+      ["UTC", "UTC"],
+      ["UTC", "Etc/UTC"],
+      ["Asia/Tokyo", "America/Los_Angeles"],
+    ] as const) {
+      const { conn, collection } = preMoveInstance(timezone);
+      try {
+        migrateDatabase(conn, { serverTimezone });
+        expect(collection()).toMatchObject({ timezone, revision: 0 });
+        expect(checkDatabaseReadiness(conn)).toEqual({ ok: true });
+        // Setting TZ after the upgrade is too late: UTC may be a choice by then.
+        migrateDatabase(conn, { serverTimezone: "Europe/Paris" });
+        expect(collection()).toMatchObject({ timezone, revision: 0 });
+      } finally {
+        conn.close();
+      }
+    }
+  });
+
+  test("the offline migration CLI moves Collections to its own TZ", () => {
+    const { conn, collection } = preMoveInstance("UTC");
+    try {
+      runOfflineMigration({ OPENSTUDY_DATA_DIR: conn.paths.dataDir, TZ: "Europe/Paris" });
+      expect(collection()).toMatchObject({ timezone: "Europe/Paris" });
+    } finally {
+      conn.close();
+    }
+  });
+
   test("backfills surviving Anki Card generation keys without treating legacy observations as complete", () => {
     const legacyFolder = join(createTempDir(), "drizzle");
     cpSync(DEFAULT_MIGRATIONS_FOLDER, legacyFolder, { recursive: true });
@@ -197,11 +358,7 @@ describe("@openstudy/db migrations & schema compatibility", () => {
       );
       conn.sqlite.exec("PRAGMA user_version = 11");
       insertLegacyUser(conn);
-      const { collectionId, defaultDeckId, clozeNoteTypeId } = ensureUserCollectionSeeded(
-        conn,
-        "legacy-user",
-        { now: 1000 },
-      );
+      const { collectionId, defaultDeckId, clozeNoteTypeId } = insertLegacyCollection(conn);
       conn.sqlite.run(
         "INSERT INTO notes (id, collection_id, note_type_id, fields_json, created_at, updated_at) VALUES ('note', ?, ?, '{}', 1000, 1000)",
         [collectionId, clozeNoteTypeId],

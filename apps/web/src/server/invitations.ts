@@ -1,6 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { ensureUserCollectionSeeded, type OpenStudyDatabase } from "@openstudy/db";
-import { DEFAULT_TIMEZONE, isValidIanaTimezone } from "@openstudy/domain";
 import type {
   AdminInvitationStatus,
   AdminInvitationSummary,
@@ -205,10 +204,6 @@ export function redeemLocalInvitationRecord(
     return { ok: false, status: 400, error: "Display name must be between 1 and 120 characters." };
   }
 
-  const trimmedTimezone = input.timezone?.trim();
-  const resolvedTimezone =
-    trimmedTimezone && isValidIanaTimezone(trimmedTimezone) ? trimmedTimezone : DEFAULT_TIMEZONE;
-
   const tokenHash = hashInvitationToken(trimmedToken);
 
   const runTx = connection.sqlite.transaction((): RedeemLocalInvitationResult => {
@@ -266,7 +261,7 @@ export function redeemLocalInvitationRecord(
       throw new Error("INVITATION_CONCURRENT_REDEEM");
     }
 
-    ensureUserCollectionSeeded(connection, userId, { now, timezone: resolvedTimezone });
+    ensureUserCollectionSeeded(connection, userId, { now, timezone: input.timezone?.trim() });
 
     return {
       ok: true,

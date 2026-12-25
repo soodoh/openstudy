@@ -68,3 +68,4 @@
   - The online command handler then performs the write, so Default Deck Preset protection, reassignment to the Default on delete, and atomic apply-to-subdecks are unchanged.
   - Sync Hub keeps rejected settings with the attempted and Instance values; "Apply mine" reapplies the attempted fields over the current Instance values with a new operation ID.
   - Existing Reviews keep their stamped Study Days.
+  - The upgrade's one-time move from UTC to the server's `TZ` is not a User's change, so ratings and Study Day settings a device made on UTC before pulling it don't conflict with it (`movedFromUtcSinceCheckpoint` in [`replica-history.ts`](../../packages/db/src/replica-history.ts)): such ratings are verified and stamped on UTC, and a time zone chosen offline replaces the moved one. A change that needs its exact revision (a V1 edit, a queued Sync Hub resolution) is held for the User, as after any other new revision.

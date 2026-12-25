@@ -7,7 +7,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
-import { pinSafeStudyDayRollover } from "./study-day-rollover";
+import { chooseTimezone, pinSafeStudyDayRollover } from "./study-day-rollover";
 
 function openServerSqliteReadonly(dataDir: string): Database {
   return new Database(join(dataDir, "openstudy.db"), { readonly: true });
@@ -75,6 +75,7 @@ test.describe("TipTap WYSIWYG Note Editor, media paste/drop & Edit-in-Review E2E
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await chooseTimezone(page);
     await pinSafeStudyDayRollover(context.request, server.origin);
 
     // 1. Open + Add Note, format with TipTap (Bold, Sup, Table, MathJax), paste PNG + drop WAV, toggle Raw HTML & save via Ctrl+Enter

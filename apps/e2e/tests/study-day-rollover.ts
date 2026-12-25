@@ -1,5 +1,17 @@
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
+
+/**
+ * Answer the time zone choice a new OIDC User or local Admin gets at their first sign-in. UTC by
+ * default, so a spec's Study Days don't depend on the machine that runs it. A spec that calls
+ * `pinSafeStudyDayRollover` first and then opens a page never sees the choice.
+ */
+export async function chooseTimezone(page: Page, timezone = "UTC"): Promise<void> {
+  await expect(page.getByRole("heading", { name: "Choose your time zone" })).toBeVisible();
+  await page.getByLabel("Timezone (IANA)").fill(timezone);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { name: "Choose your time zone" })).toHaveCount(0);
+}
 
 /**
  * A rollover hour whose next occurrence is at least 11 hours from now (UTC), so a Good rating's

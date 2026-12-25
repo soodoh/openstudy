@@ -9,7 +9,10 @@ export function runOfflineMigration(
   const dataDir = env.OPENSTUDY_DATA_DIR === undefined ? DEFAULT_DATA_DIR : env.OPENSTUDY_DATA_DIR;
   const connection = openDatabase({ dataDir });
   try {
-    return migrateDatabase(connection, { migrationsFolder: options?.migrationsFolder });
+    return migrateDatabase(connection, {
+      migrationsFolder: options?.migrationsFolder,
+      serverTimezone: env.TZ,
+    });
   } finally {
     connection.close();
   }

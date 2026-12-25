@@ -56,6 +56,7 @@ async function seedIsolatedOfflineLearner(
       {
         name: "Mobile Learner",
         password: credentials.password,
+        timezone: "UTC",
       },
     );
     expect(redeemed.ok()).toBe(true);

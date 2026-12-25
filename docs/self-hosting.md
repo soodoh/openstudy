@@ -68,13 +68,15 @@ OPENSTUDY_CADDY_GLOBAL_OPTIONS="email ops@example.com"
 
 Other optional inputs are documented at the top of each reference file: `OPENSTUDY_HTTP_PORT` and `OPENSTUDY_SECRETS_DIR` in `compose.yaml`, and `OPENSTUDY_CADDY_IMAGE` and `OPENSTUDY_CADDYFILE` in `compose.caddy.yaml`.
 
-Settings that go into the container itself (OIDC, SMTP, operator limits) need a `compose.local.yaml`, because `.env` values only fill in the Compose files. All settings are read at startup; after changing one, run `docker compose up -d` to recreate the container.
+Settings that go into the container itself (`TZ`, OIDC, SMTP, operator limits) need a `compose.local.yaml`, because `.env` values only fill in the Compose files. All settings are read at startup; after changing one, run `docker compose up -d` to recreate the container.
 
 ```yaml
 # compose.local.yaml
 services:
   openstudy:
     environment:
+      # The server's time zone, read once by the upgrade that adds the time zone choice (see Upgrades)
+      TZ: America/New_York
       # OIDC (with OPENSTUDY_AUTH_MODE=oidc in .env)
       OPENSTUDY_OIDC_ISSUER: https://id.example.com
       OPENSTUDY_OIDC_CLIENT_ID: openstudy
@@ -453,11 +455,19 @@ OpenStudy supports upgrading only from the immediately preceding published relea
 
 What carries across an adjacent upgrade: browser sessions stay signed in, PATs keep working, and browsers continue syncing without a reseed. Upgrading from 0.1.0: media links signed by 0.1.0 are rejected after the upgrade because media links are now bound to the browser session; open pages fetch new ones.
 
+**Set `TZ` before upgrading to the release that adds the time zone choice** (its release notes say so). Earlier releases put some Users on UTC without telling them. The first start of that release moves every Collection still on UTC to the container's `TZ` (an IANA name such as `America/New_York`, set in `compose.local.yaml` as [above](#deployment-directory)). Browsers and offline devices pick up the change at their next sync and keep their Pending Changes.
+
+- If `TZ` is unset, invalid, or UTC, those Collections stay on UTC and startup continues as usual.
+- The move happens only during that upgrade. Setting or changing `TZ` later does nothing, and a User who then picks UTC in Settings keeps it.
+- `TZ` has no other effect. Each User's Study Day follows the time zone in their own Settings, which new Users choose when they redeem an invitation or first sign in.
+
 **Manual migrations.** To migrate as a separate offline step, add `AUTO_MIGRATE: "false"` to `environment` in `compose.local.yaml`, stop the Instance, and run:
 
 ```sh
 docker compose run --rm --no-deps openstudy bun run db:migrate
 ```
+
+This reads `TZ` from the same `environment`, so set it before running the command.
 
 Startup then checks the schema and refuses to start if it does not match the image. A manual migration never bypasses that check.
 

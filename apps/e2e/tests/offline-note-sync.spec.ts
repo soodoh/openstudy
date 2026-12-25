@@ -842,6 +842,7 @@ test("sync rejects another User, unsupported commands, and an operation ID reuse
         await postOfflineRequest(other.request, origin, `/api/invitations/${token}`, {
           name: "Private Sync Learner",
           password: credentials.password,
+          timezone: "UTC",
         })
       ).ok(),
     ).toBe(true);

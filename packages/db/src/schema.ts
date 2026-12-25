@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 22;
+export const SUPPORTED_SCHEMA_VERSION = 23;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -195,6 +195,10 @@ export const collections = sqliteTable(
       .unique()
       .references(() => user.id, { onDelete: "cascade" }),
     timezone: text("timezone").notNull().default("UTC"),
+    /** Seeded on the default time zone. Until the User saves one, no Review can be recorded. */
+    timezoneAwaitingChoice: integer("timezone_awaiting_choice", { mode: "boolean" })
+      .notNull()
+      .default(false),
     dayRolloverHour: integer("day_rollover_hour").notNull().default(4),
     trashRetentionDays: integer("trash_retention_days").notNull().default(30),
     unusedMediaCleanupEnabled: integer("unused_media_cleanup_enabled", { mode: "boolean" })

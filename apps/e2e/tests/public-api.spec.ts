@@ -4,6 +4,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { chooseTimezone } from "./study-day-rollover";
 
 test.describe("Public API tracer: GET /api/v1/decks/{id} (#104)", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -52,6 +53,7 @@ test.describe("Public API tracer: GET /api/v1/decks/{id} (#104)", () => {
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await chooseTimezone(page);
 
     const sessionHeaders = { origin: server.origin, "content-type": "application/json" };
     const createdDeck = await context.request.post(`${server.origin}/api/collection/decks`, {

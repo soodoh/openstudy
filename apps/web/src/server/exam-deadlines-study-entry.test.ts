@@ -69,7 +69,7 @@ describe("Exam Deadlines service, subtree Unbury & smart mobile Study tab entry 
   it("unburies buried Cards across a Deck subtree and preserves existing overrides when updating Exam Deadline", async () => {
     const db = setupDb();
     insertUser(db, "u1", "u1@example.com");
-    const seeded = ensureUserCollectionSeeded(db, "u1");
+    const seeded = ensureUserCollectionSeeded(db, "u1", { timezone: "UTC" });
     const now = Date.UTC(2026, 5, 1, 12, 0, 0);
 
     // Create Biology -> Genetics
@@ -173,7 +173,7 @@ describe("Exam Deadlines service, subtree Unbury & smart mobile Study tab entry 
   it("smart Study tab entry resumes last active due Deck, falls back to first due Deck, or returns Collection-wide caught_up", async () => {
     const db = setupDb();
     insertUser(db, "u1", "u1@example.com");
-    const seeded = ensureUserCollectionSeeded(db, "u1");
+    const seeded = ensureUserCollectionSeeded(db, "u1", { timezone: "UTC" });
     const now = Date.UTC(2026, 5, 1, 12, 0, 0);
 
     // Create two Decks: Alpha and Beta

@@ -5,7 +5,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
-import { pinSafeStudyDayRollover } from "./study-day-rollover";
+import { chooseTimezone, pinSafeStudyDayRollover } from "./study-day-rollover";
 
 test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.1 AA Study Accessibility E2E (#57)", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -55,6 +55,8 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await expect(page).toHaveTitle("Choose your time zone · OpenStudy");
+    await chooseTimezone(page);
     await expect(page).toHaveTitle("Decks · OpenStudy");
 
     // Keep Study Day rollover far away so intraday steps never roll over mid-test

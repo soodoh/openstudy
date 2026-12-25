@@ -1,4 +1,5 @@
 import {
+  DEFAULT_TIMEZONE,
   mergeOfflineCollectionPreferences,
   mergeOfflineDeckPresetSettings,
   mergeOfflineDeckSettings,
@@ -7,7 +8,7 @@ import {
   sameSettingsValue,
 } from "@openstudy/domain";
 import { and, eq, inArray } from "drizzle-orm";
-import { requireVerifiedDependencies } from "../replica-history";
+import { movedFromUtcSinceCheckpoint, requireVerifiedDependencies } from "../replica-history";
 import { mapCollectionRow, mapDeckPresetRow, mapDeckRow } from "../row-mappers";
 import { collections, deckPresets, decks } from "../schema";
 import { collectionPresetCommandHandlers } from "./collection-presets";
@@ -64,10 +65,24 @@ function applyChange(ctx: CommandExecutionContext, change: OfflineStudySettingsC
         .where(eq(collections.id, ctx.collectionId))
         .get();
       if (!row) throw new CommandExecutionError("COLLECTION_NOT_FOUND", "Collection not found.");
-      const changes = merged(
-        mergeOfflineCollectionPreferences(change.before, change.after, mapCollectionRow(row)),
+      const current = mapCollectionRow(row);
+      const merges = merged(
+        mergeOfflineCollectionPreferences(
+          change.before,
+          change.after,
+          movedFromUtcSinceCheckpoint(ctx, {
+            device: change.before.timezone,
+            current: current.timezone,
+          })
+            ? { ...current, timezone: DEFAULT_TIMEZONE }
+            : current,
+        ),
         "Study Day settings",
       );
+      // The form always shows a time zone, so saving any of it chooses that one.
+      const changes = row.timezoneAwaitingChoice
+        ? { timezone: current.timezone, ...merges }
+        : merges;
       if (!Object.keys(changes).length) return unchanged([ctx.collectionId]);
       return presetHandlers["collection.update_preferences"](ctx, changes);
     }
