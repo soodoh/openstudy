@@ -188,6 +188,12 @@ export {
 } from "./components/filtered-decks-section";
 export { ImageOcclusionFieldEditor } from "./components/image-occlusion-field-editor";
 export {
+  Modal,
+  type ModalPlacement,
+  type ModalProps,
+  type ModalRole,
+} from "./components/modal";
+export {
   NoteEditor,
   type NoteEditorCustomFieldRegistry,
   type NoteEditorDeckOption,

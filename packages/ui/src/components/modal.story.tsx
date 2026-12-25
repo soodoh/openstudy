@@ -1,0 +1,342 @@
+import { useCallback, useMemo, useRef, useState } from "react";
+import { Button } from "./button";
+import { CardStage } from "./card-stage";
+import { Modal } from "./modal";
+import { ShortcutRegistryProvider, useShortcutBindings } from "./shortcut-provider";
+
+function FocusTrapAndBusyModalInner() {
+  const [defaultOpen, setDefaultOpen] = useState(false);
+  const [preferredOpen, setPreferredOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [underlyingEscapeCount, setUnderlyingEscapeCount] = useState(0);
+  const preferredButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  useShortcutBindings(
+    useMemo(
+      () => [
+        {
+          id: "global.escape" as const,
+          handler: () => {
+            setUnderlyingEscapeCount((count) => count + 1);
+            return true;
+          },
+        },
+      ],
+      [],
+    ),
+  );
+
+  const handleStartBusy = useCallback(async () => {
+    setBusy(true);
+    try {
+      await fetch("/__story/modal-busy", { method: "POST" });
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  return (
+    <div className="space-y-4 p-6">
+      <div className="text-sm text-muted-foreground">
+        Underlying escape count:{" "}
+        <strong data-testid="underlying-escape-count">{underlyingEscapeCount}</strong>
+      </div>
+      <div className="flex flex-wrap gap-3">
+        <Button type="button" onClick={() => setDefaultOpen(true)}>
+          Open default modal
+        </Button>
+        <Button type="button" onClick={() => setPreferredOpen(true)}>
+          Open modal with initialFocusRef
+        </Button>
+      </div>
+
+      <Modal
+        open={defaultOpen}
+        onClose={() => setDefaultOpen(false)}
+        ariaLabel="Default focus modal"
+        data-testid="default-focus-modal"
+        className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+      >
+        <h2 className="text-base font-semibold">Default focus modal</h2>
+        <div className="flex gap-2">
+          <Button type="button" variant="outline">
+            First action
+          </Button>
+          <Button type="button" variant="outline" onClick={() => setDefaultOpen(false)}>
+            Second action
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={preferredOpen}
+        onClose={() => setPreferredOpen(false)}
+        dismissible={!busy}
+        initialFocusRef={preferredButtonRef}
+        ariaLabel="Preferred focus and busy modal"
+        backdropLabel="Close busy modal backdrop"
+        data-testid="busy-modal"
+        className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+      >
+        <h2 className="text-base font-semibold">Busy guard modal</h2>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" disabled={busy}>
+            First button
+          </Button>
+          <Button
+            ref={preferredButtonRef}
+            type="button"
+            disabled={busy}
+            onClick={() => void handleStartBusy()}
+          >
+            {busy ? "Working..." : "Start busy"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() => setPreferredOpen(false)}
+          >
+            Close modal
+          </Button>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+export function FocusTrapAndBusyModal() {
+  return (
+    <ShortcutRegistryProvider isMacOverride={false}>
+      <FocusTrapAndBusyModalInner />
+    </ShortcutRegistryProvider>
+  );
+}
+
+export function StackedDialogAndAlertDialog() {
+  const [outerOpen, setOuterOpen] = useState(false);
+  const [innerMode, setInnerMode] = useState<null | "auto" | "explicit" | "disconnect">(null);
+  const [showDisconnectTrigger, setShowDisconnectTrigger] = useState(true);
+  const explicitReturnRef = useRef<HTMLButtonElement | null>(null);
+
+  return (
+    <div className="p-6">
+      <Button
+        type="button"
+        onClick={() => {
+          setShowDisconnectTrigger(true);
+          setOuterOpen(true);
+        }}
+      >
+        Open outer dialog
+      </Button>
+
+      <Modal
+        open={outerOpen}
+        onClose={() => setOuterOpen(false)}
+        ariaLabel="Outer dialog"
+        backdropLabel="Close outer dialog backdrop"
+        data-testid="outer-dialog"
+        className="w-full max-w-lg space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+      >
+        <h2 className="text-base font-semibold">Outer dialog</h2>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" onClick={() => setInnerMode("auto")}>
+            Open inner (auto trigger)
+          </Button>
+          <Button type="button" variant="outline" onClick={() => setInnerMode("explicit")}>
+            Open inner (explicit returnFocusRef)
+          </Button>
+          <Button ref={explicitReturnRef} type="button" variant="outline">
+            Custom return target
+          </Button>
+          {showDisconnectTrigger ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setInnerMode("disconnect");
+                setShowDisconnectTrigger(false);
+              }}
+            >
+              Open inner (disconnect trigger)
+            </Button>
+          ) : null}
+          <Button type="button" onClick={() => setOuterOpen(false)}>
+            Close outer
+          </Button>
+        </div>
+
+        <Modal
+          open={innerMode !== null}
+          role="alertdialog"
+          ariaLabelledBy="stacked-alert-title"
+          returnFocusRef={innerMode === "explicit" ? explicitReturnRef : undefined}
+          onClose={() => setInnerMode(null)}
+          backdropLabel="Cancel nested confirmation"
+          data-testid="inner-alertdialog"
+          className="w-full max-w-sm space-y-4 rounded-xl border border-amber-500/40 bg-card p-5 text-card-foreground shadow-2xl"
+        >
+          <h3 id="stacked-alert-title" className="text-base font-semibold">
+            Confirm nested action
+          </h3>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setInnerMode(null)}>
+              Keep editing
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                setInnerMode(null);
+                setOuterOpen(false);
+              }}
+            >
+              Confirm and close both
+            </Button>
+          </div>
+        </Modal>
+      </Modal>
+    </div>
+  );
+}
+
+export function BackdropSemantics() {
+  const [interactiveOpen, setInteractiveOpen] = useState(false);
+  const [staticOpen, setStaticOpen] = useState(false);
+
+  return (
+    <div className="flex flex-wrap gap-3 p-6">
+      <Button type="button" onClick={() => setInteractiveOpen(true)}>
+        Open interactive backdrop modal
+      </Button>
+      <Button type="button" onClick={() => setStaticOpen(true)}>
+        Open static backdrop modal
+      </Button>
+
+      <Modal
+        open={interactiveOpen}
+        onClose={() => setInteractiveOpen(false)}
+        ariaLabel="Interactive backdrop dialog"
+        backdropLabel="Dismiss interactive modal backdrop"
+        data-testid="interactive-backdrop-modal"
+        className="w-full max-w-sm space-y-3 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+      >
+        <h2 className="text-base font-semibold">Interactive backdrop</h2>
+        <div className="flex gap-2">
+          <Button type="button" variant="outline">
+            Button A
+          </Button>
+          <Button type="button" variant="outline">
+            Button B
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={staticOpen}
+        onClose={() => setStaticOpen(false)}
+        closeOnBackdrop={false}
+        ariaLabel="Static backdrop dialog"
+        data-testid="static-backdrop-modal"
+        className="w-full max-w-sm space-y-3 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+      >
+        <h2 className="text-base font-semibold">Static backdrop</h2>
+        <Button type="button" onClick={() => setStaticOpen(false)}>
+          Done
+        </Button>
+      </Modal>
+    </div>
+  );
+}
+
+function CardStageIframeModalInner() {
+  const [modalOpen, setModalOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [underlyingEscapeCount, setUnderlyingEscapeCount] = useState(0);
+
+  const { dispatchExternalShortcut } = useShortcutBindings(
+    useMemo(
+      () => [
+        {
+          id: "global.cheat_sheet" as const,
+          handler: () => {
+            setModalOpen(true);
+            return true;
+          },
+        },
+        {
+          id: "global.escape" as const,
+          handler: () => {
+            setUnderlyingEscapeCount((count) => count + 1);
+            return true;
+          },
+        },
+      ],
+      [],
+    ),
+  );
+
+  const handleStartBusy = useCallback(async () => {
+    setBusy(true);
+    try {
+      await fetch("/__story/iframe-modal-busy", { method: "POST" });
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  return (
+    <div className="space-y-4 p-6">
+      <div className="text-sm text-muted-foreground">
+        Iframe underlying escape count:{" "}
+        <strong data-testid="iframe-underlying-escape-count">{underlyingEscapeCount}</strong>
+      </div>
+      <CardStage
+        cardKey="modal-iframe-card"
+        side="front"
+        autoFocusFront
+        frontHtml='<div id="card-prompt">ATP synthesis prompt</div>'
+        css=""
+        onShortcut={(event) => {
+          dispatchExternalShortcut(event);
+        }}
+      />
+
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        dismissible={!busy}
+        ariaLabel="Iframe coordination modal"
+        data-testid="iframe-modal"
+        className="w-full max-w-sm space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+      >
+        <h2 className="text-base font-semibold">Iframe coordination modal</h2>
+        <div className="flex gap-2">
+          <Button type="button" disabled={busy} onClick={() => void handleStartBusy()}>
+            {busy ? "Saving..." : "Start busy"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() => setModalOpen(false)}
+          >
+            Close
+          </Button>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+export function CardStageIframeModal({ useProvider = true }: { readonly useProvider?: boolean }) {
+  if (!useProvider) {
+    return <CardStageIframeModalInner />;
+  }
+  return (
+    <ShortcutRegistryProvider isMacOverride={false}>
+      <CardStageIframeModalInner />
+    </ShortcutRegistryProvider>
+  );
+}

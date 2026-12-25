@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { dismissTopmostModalOnEscape } from "../lib/focus-trap";
+import { dismissTopmostModalOnEscape, hasOpenModal } from "../lib/focus-trap";
 import {
   createShortcutManager,
   detectMacPlatform,
@@ -52,6 +52,37 @@ function readDomDispatchContext(target: EventTarget | null): ShortcutDispatchCon
   };
 }
 
+function dispatchExternalToManager(
+  manager: ShortcutManager | null,
+  event: ShortcutKeyEventLike,
+  overrides?: Partial<ShortcutDispatchContext>,
+): ShortcutDispatchResult {
+  if (event.key === "Escape" && (dismissTopmostModalOnEscape() || hasOpenModal())) {
+    return {
+      handled: true,
+      matchedId: "global.escape",
+      pendingChord: false,
+      shouldPreventDefault: true,
+    };
+  }
+  if (!manager) {
+    return {
+      handled: false,
+      matchedId: null,
+      pendingChord: false,
+      shouldPreventDefault: false,
+    };
+  }
+  const domCtx = readDomDispatchContext(null);
+  return manager.dispatch(event, {
+    ...domCtx,
+    // External events from inside the opaque card iframe have already filtered editable controls
+    isEditable: false,
+    fromIframe: true,
+    ...overrides,
+  });
+}
+
 export interface ShortcutRegistryProviderProps {
   readonly children: ReactNode;
   /** Optional platform override for deterministic tests / stories. */
@@ -77,24 +108,7 @@ export function ShortcutRegistryProvider({
     (
       event: ShortcutKeyEventLike,
       overrides?: Partial<ShortcutDispatchContext>,
-    ): ShortcutDispatchResult => {
-      if (event.key === "Escape" && dismissTopmostModalOnEscape()) {
-        return {
-          handled: true,
-          matchedId: "global.escape",
-          pendingChord: false,
-          shouldPreventDefault: true,
-        };
-      }
-      const domCtx = readDomDispatchContext(null);
-      return manager.dispatch(event, {
-        ...domCtx,
-        // External events from inside the opaque card iframe have already filtered editable controls
-        isEditable: false,
-        fromIframe: true,
-        ...overrides,
-      });
-    },
+    ): ShortcutDispatchResult => dispatchExternalToManager(manager, event, overrides),
     [manager],
   );
 
@@ -239,27 +253,10 @@ export function useShortcutBindings(
     (
       event: ShortcutKeyEventLike,
       overrides?: Partial<ShortcutDispatchContext>,
-    ): ShortcutDispatchResult => {
-      if (context) {
-        return context.dispatchExternalShortcut(event, overrides);
-      }
-      const localManager = fallbackManagerRef.current;
-      if (!localManager) {
-        return {
-          handled: false,
-          matchedId: null,
-          pendingChord: false,
-          shouldPreventDefault: false,
-        };
-      }
-      const domCtx = readDomDispatchContext(null);
-      return localManager.dispatch(event, {
-        ...domCtx,
-        isEditable: false,
-        fromIframe: true,
-        ...overrides,
-      });
-    },
+    ): ShortcutDispatchResult =>
+      context
+        ? context.dispatchExternalShortcut(event, overrides)
+        : dispatchExternalToManager(fallbackManagerRef.current, event, overrides),
     [context],
   );
 
