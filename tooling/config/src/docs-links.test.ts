@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   checkDocLinks,
@@ -24,6 +25,20 @@ const ALLOWED_CITATIONS: ReadonlyArray<{ file: string; target: string }> = [
 
 async function check(files: Record<string, string>) {
   return checkDocLinks(await createTempTree("openstudy-docs-links-", files), Object.keys(files));
+}
+
+function runGit(cwd: string, ...args: string[]): void {
+  const res = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  if (res.exitCode !== 0) {
+    throw new Error(`git ${args.join(" ")} failed: ${res.stderr.toString()}`);
+  }
+}
+
+async function createTempGitRepo(files: Record<string, string>): Promise<string> {
+  const root = await createTempTree("openstudy-docs-links-git-", files);
+  runGit(root, "init", "-q");
+  runGit(root, "add", ".");
+  return root;
 }
 
 afterEach(removeTempTrees);
@@ -220,6 +235,45 @@ describe("checkDocLinks", () => {
         "AGENTS.md": "docs/gone.md and docs/gone.md and [again](docs/gone.md)\n",
       }),
     ).toEqual([{ file: "AGENTS.md", target: "docs/gone.md", kind: "missing-file" }]);
+  });
+});
+
+describe("listScannableFiles", () => {
+  test("skips tracked files deleted from the working tree without staging", async () => {
+    const root = await createTempGitRepo({
+      "docs/a.md": "# A\n",
+      "docs/removed.md": "# Removed\n",
+      "src/a.ts": "// See docs/a.md and docs/removed.md\n",
+      "src/removed.ts": "// See docs/a.md\n",
+    });
+    rmSync(join(root, "docs/removed.md"));
+    rmSync(join(root, "src/removed.ts"));
+
+    const files = listScannableFiles(root);
+    expect(files).toEqual(["docs/a.md", "src/a.ts"]);
+    expect(checkDocLinks(root, files)).toEqual([
+      { file: "src/a.ts", target: "docs/removed.md", kind: "missing-file" },
+    ]);
+  });
+
+  test("includes non-ignored untracked files and skips ignored ones", async () => {
+    const root = await createTempGitRepo({
+      ".gitignore": "ignored/\n",
+      "docs/a.md": "# A\n",
+    });
+    mkdirSync(join(root, "src"), { recursive: true });
+    mkdirSync(join(root, "ignored"), { recursive: true });
+    writeFileSync(join(root, "src/new.ts"), "// See docs/missing.md\n");
+    writeFileSync(join(root, "src/new.tsx"), "// See docs/a.md\n");
+    writeFileSync(join(root, "docs/new.md"), "See [gone](missing.md)\n");
+    writeFileSync(join(root, "ignored/skip.ts"), "// See docs/missing.md\n");
+
+    const files = listScannableFiles(root);
+    expect(files.sort()).toEqual(["docs/a.md", "docs/new.md", "src/new.ts", "src/new.tsx"]);
+    expect(checkDocLinks(root, files)).toEqual([
+      { file: "docs/new.md", target: "missing.md", kind: "missing-file" },
+      { file: "src/new.ts", target: "docs/missing.md", kind: "missing-file" },
+    ]);
   });
 });
 
