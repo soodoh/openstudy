@@ -1499,6 +1499,7 @@ function ActiveStudyPage() {
               type="button"
               variant="outline"
               disabled={busy}
+              data-testid="filtered-deck-caught-up-empty"
               onClick={() => void handleEmptyActiveFilteredDeck()}
               className="min-h-11"
             >
