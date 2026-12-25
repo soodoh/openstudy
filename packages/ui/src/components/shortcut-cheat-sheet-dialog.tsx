@@ -1,5 +1,4 @@
 import { Fragment, useMemo, useRef } from "react";
-import { useModalFocusTrap } from "../lib/focus-trap";
 import {
   formatShortcutBinding,
   getShortcutDefinitionsByScope,
@@ -7,6 +6,7 @@ import {
   type ShortcutBinding,
 } from "../lib/shortcuts";
 import { KeyboardIcon, XIcon } from "./icons";
+import { Modal } from "./modal";
 import { useMacPlatform, useShortcutBindings } from "./shortcut-provider";
 
 export interface ShortcutCheatSheetDialogProps {
@@ -76,15 +76,7 @@ export function ShortcutCheatSheetDialog({
   const detectedIsMac = useMacPlatform();
   const isMac = explicitIsMac ?? detectedIsMac;
 
-  const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-
-  useModalFocusTrap({
-    open,
-    containerRef: dialogRef,
-    initialFocusRef: closeBtnRef,
-    onClose,
-  });
 
   // Allow pressing `?` again to toggle the cheat sheet closed
   useShortcutBindings(
@@ -106,89 +98,75 @@ export function ShortcutCheatSheetDialog({
 
   const grouped = useMemo(() => getShortcutDefinitionsByScope(), []);
 
-  if (!open) {
-    return null;
-  }
-
   return (
-    <div
-      data-testid="shortcut-cheat-sheet-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6"
+    <Modal
+      open={open}
+      onClose={onClose}
+      ariaLabelledBy="shortcut-cheat-sheet-title"
+      initialFocusRef={closeBtnRef}
+      overlayClassName="p-3 sm:p-6"
+      backdropLabel="Close Keyboard Shortcuts backdrop"
+      data-testid="shortcut-cheat-sheet-dialog"
+      data-platform={isMac ? "mac" : "non-mac"}
+      className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
     >
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-label="Close Keyboard Shortcuts backdrop"
-        onClick={onClose}
-        className="fixed inset-0 bg-black/50"
-      />
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="shortcut-cheat-sheet-title"
-        data-testid="shortcut-cheat-sheet-dialog"
-        data-platform={isMac ? "mac" : "non-mac"}
-        className="relative z-10 flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
-      >
-        <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <KeyboardIcon className="h-5 w-5 text-muted-foreground" />
-            <div>
-              <h2 id="shortcut-cheat-sheet-title" className="text-lg font-semibold tracking-tight">
-                Keyboard Shortcuts
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                Single-key shortcuts pause automatically while typing in text fields.
-              </p>
-            </div>
+      <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
+        <div className="flex items-center gap-2.5">
+          <KeyboardIcon className="h-5 w-5 text-muted-foreground" />
+          <div>
+            <h2 id="shortcut-cheat-sheet-title" className="text-lg font-semibold tracking-tight">
+              Keyboard Shortcuts
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              Single-key shortcuts pause automatically while typing in text fields.
+            </p>
           </div>
-          <button
-            ref={closeBtnRef}
-            type="button"
-            aria-label="Close Keyboard Shortcuts"
-            onClick={onClose}
-            className="inline-flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <XIcon className="h-4 w-4" />
-          </button>
         </div>
-
-        <div className="grid flex-1 grid-cols-1 gap-6 overflow-y-auto px-5 py-5 md:grid-cols-2">
-          {SHORTCUT_SCOPES.map((scopeMeta) => {
-            const defs = grouped[scopeMeta.scope];
-            return (
-              <section
-                key={scopeMeta.scope}
-                aria-labelledby={`shortcut-scope-${scopeMeta.scope}`}
-                data-testid={`shortcut-scope-${scopeMeta.scope}`}
-                className="space-y-2.5"
-              >
-                <div className="border-b border-border pb-1.5">
-                  <h3
-                    id={`shortcut-scope-${scopeMeta.scope}`}
-                    className="text-xs font-semibold uppercase tracking-wide text-muted-foreground"
-                  >
-                    {scopeMeta.label}
-                  </h3>
-                </div>
-                <ul className="divide-y divide-border/60">
-                  {defs.map((def) => (
-                    <li
-                      key={def.id}
-                      data-testid={`shortcut-row-${def.id}`}
-                      className="flex items-center justify-between gap-3 py-2 text-sm"
-                    >
-                      <span className="min-w-0 flex-1 text-foreground">{def.label}</span>
-                      <ShortcutKeycaps bindings={def.bindings} isMac={isMac} />
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            );
-          })}
-        </div>
+        <button
+          ref={closeBtnRef}
+          type="button"
+          aria-label="Close Keyboard Shortcuts"
+          onClick={onClose}
+          className="inline-flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <XIcon className="h-4 w-4" />
+        </button>
       </div>
-    </div>
+
+      <div className="grid flex-1 grid-cols-1 gap-6 overflow-y-auto px-5 py-5 md:grid-cols-2">
+        {SHORTCUT_SCOPES.map((scopeMeta) => {
+          const defs = grouped[scopeMeta.scope];
+          return (
+            <section
+              key={scopeMeta.scope}
+              aria-labelledby={`shortcut-scope-${scopeMeta.scope}`}
+              data-testid={`shortcut-scope-${scopeMeta.scope}`}
+              className="space-y-2.5"
+            >
+              <div className="border-b border-border pb-1.5">
+                <h3
+                  id={`shortcut-scope-${scopeMeta.scope}`}
+                  className="text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+                >
+                  {scopeMeta.label}
+                </h3>
+              </div>
+              <ul className="divide-y divide-border/60">
+                {defs.map((def) => (
+                  <li
+                    key={def.id}
+                    data-testid={`shortcut-row-${def.id}`}
+                    className="flex items-center justify-between gap-3 py-2 text-sm"
+                  >
+                    <span className="min-w-0 flex-1 text-foreground">{def.label}</span>
+                    <ShortcutKeycaps bindings={def.bindings} isMac={isMac} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+      </div>
+    </Modal>
   );
 }
