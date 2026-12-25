@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  assertsFixedTimezone,
+  assertedCollectionPreferenceKeys,
   BUILTIN_NOTE_TYPES,
   CLOZE_BUILTIN_NOTE_TYPE,
   createInitialSchedulingState,
@@ -22,7 +22,6 @@ import {
   isValidStudyDay,
   mergeOfflineCollectionPreferences,
   normalizeCollectionUiPreferences,
-  pinsFixedTimezone,
   STANDARD_BUILTIN_NOTE_TYPES,
   validateAttemptInput,
   validateCleanupPreferences,
@@ -1501,59 +1500,107 @@ describe("@openstudy/domain validators", () => {
     ).toBe(false);
   });
 
-  test("pinsFixedTimezone, assertsFixedTimezone, and mergeOfflineCollectionPreferences enforce fixed-zone pinning", () => {
+  test("assertedCollectionPreferenceKeys returns asserted keys in canonical order with fixed-zone coupling", () => {
+    // Automatic -> Fixed asserts both timezone and timezoneAutomatic, even on the displayed zone.
     expect(
-      pinsFixedTimezone(
+      assertedCollectionPreferenceKeys(
         { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
         { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
       ),
-    ).toBe(true);
+    ).toEqual(["timezone", "timezoneAutomatic"]);
     expect(
-      pinsFixedTimezone(
-        { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
+      assertedCollectionPreferenceKeys(
         { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+        { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 4 },
       ),
-    ).toBe(false);
-    expect(
-      pinsFixedTimezone(
-        { timezone: "UTC", dayRolloverHour: 4 },
-        { timezone: "Asia/Tokyo", dayRolloverHour: 4 },
-      ),
-    ).toBe(false);
+    ).toEqual(["timezone", "timezoneAutomatic"]);
 
-    // assertsFixedTimezone covers both Automatic -> Fixed and Fixed -> Fixed timezone edits,
-    // while leaving Fixed rollover-only edits, switches to Automatic, and legacy 2-key edits out.
+    // Fixed -> Fixed zone edit asserts both timezone and timezoneAutomatic; rollover-only does not.
     expect(
-      assertsFixedTimezone(
-        { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
-        { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
-      ),
-    ).toBe(true);
-    expect(
-      assertsFixedTimezone(
+      assertedCollectionPreferenceKeys(
         { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 4 },
         { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
       ),
-    ).toBe(true);
+    ).toEqual(["timezone", "timezoneAutomatic"]);
     expect(
-      assertsFixedTimezone(
+      assertedCollectionPreferenceKeys(
         { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 4 },
         { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 5 },
       ),
-    ).toBe(false);
+    ).toEqual(["dayRolloverHour"]);
+
+    // Fixed -> Automatic asserts only keys whose values changed (same zone vs changed zone).
     expect(
-      assertsFixedTimezone(
+      assertedCollectionPreferenceKeys(
+        { timezone: "UTC", timezoneAutomatic: false, dayRolloverHour: 4 },
+        { timezone: "UTC", timezoneAutomatic: true, dayRolloverHour: 4 },
+      ),
+    ).toEqual(["timezoneAutomatic"]);
+    expect(
+      assertedCollectionPreferenceKeys(
         { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 4 },
         { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
       ),
-    ).toBe(false);
+    ).toEqual(["timezone", "timezoneAutomatic"]);
+
+    // Automatic -> Automatic zone move asserts only timezone.
     expect(
-      assertsFixedTimezone(
+      assertedCollectionPreferenceKeys(
+        { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+        { timezone: "Asia/Tokyo", timezoneAutomatic: true, dayRolloverHour: 4 },
+      ),
+    ).toEqual(["timezone"]);
+
+    // Legacy 2-key edits never return timezoneAutomatic or trigger fixed-zone coupling.
+    expect(
+      assertedCollectionPreferenceKeys(
         { timezone: "UTC", dayRolloverHour: 4 },
         { timezone: "Asia/Tokyo", dayRolloverHour: 4 },
       ),
-    ).toBe(false);
+    ).toEqual(["timezone"]);
+    expect(
+      assertedCollectionPreferenceKeys(
+        { timezone: "UTC", dayRolloverHour: 4 },
+        { timezone: "UTC", dayRolloverHour: 6 },
+      ),
+    ).toEqual(["dayRolloverHour"]);
 
+    // Combined fixed zone + rollover preserves canonical ordering.
+    expect(
+      assertedCollectionPreferenceKeys(
+        { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 4 },
+        { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 6 },
+      ),
+    ).toEqual(["timezone", "timezoneAutomatic", "dayRolloverHour"]);
+    expect(
+      assertedCollectionPreferenceKeys(
+        { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+        { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 6 },
+      ),
+    ).toEqual(["timezone", "timezoneAutomatic", "dayRolloverHour"]);
+
+    // No-ops (including omitted timezoneAutomatic matching the default) return [].
+    expect(
+      assertedCollectionPreferenceKeys(
+        { timezone: "UTC", timezoneAutomatic: true, dayRolloverHour: 4 },
+        { timezone: "UTC", timezoneAutomatic: true, dayRolloverHour: 4 },
+      ),
+    ).toEqual([]);
+    expect(
+      assertedCollectionPreferenceKeys(
+        { timezone: "UTC", dayRolloverHour: 4 },
+        { timezone: "UTC", dayRolloverHour: 4 },
+      ),
+    ).toEqual([]);
+    expect(
+      assertedCollectionPreferenceKeys(
+        { timezone: "UTC", dayRolloverHour: 4 },
+        { timezone: "UTC", timezoneAutomatic: true, dayRolloverHour: 4 },
+      ),
+    ).toEqual([]);
+  });
+
+  test("mergeOfflineCollectionPreferences enforces fixed-zone coupling and non-User timezone moves", () => {
     // Pinning Automatic -> Fixed on the displayed zone succeeds when Instance matches.
     expect(
       mergeOfflineCollectionPreferences(
@@ -1627,5 +1674,58 @@ describe("@openstudy/domain validators", () => {
         { timezone: "UTC", timezoneAutomatic: false, dayRolloverHour: 6 },
       ),
     ).toEqual({ ok: true, changes: { timezoneAutomatic: true } });
+
+    // timezoneMovedWithoutUser: Automatic -> Fixed pinning after a non-User move emits both fields.
+    expect(
+      mergeOfflineCollectionPreferences(
+        { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+        { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
+        { timezone: "Asia/Tokyo", timezoneAutomatic: true, dayRolloverHour: 4 },
+        { timezoneMovedWithoutUser: true },
+      ),
+    ).toEqual({
+      ok: true,
+      changes: { timezone: "America/Los_Angeles", timezoneAutomatic: false },
+    });
+
+    // timezoneMovedWithoutUser: legacy 2-key choice converging on a server-move zone still emits timezone.
+    expect(
+      mergeOfflineCollectionPreferences(
+        { timezone: "UTC", dayRolloverHour: 4 },
+        { timezone: "America/Los_Angeles", dayRolloverHour: 4 },
+        { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+        { timezoneMovedWithoutUser: true },
+      ),
+    ).toEqual({ ok: true, changes: { timezone: "America/Los_Angeles" } });
+
+    // timezoneMovedWithoutUser: rollover-only edit omits timezone so the non-User move stands.
+    expect(
+      mergeOfflineCollectionPreferences(
+        { timezone: "UTC", dayRolloverHour: 4 },
+        { timezone: "UTC", dayRolloverHour: 6 },
+        { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+        { timezoneMovedWithoutUser: true },
+      ),
+    ).toEqual({ ok: true, changes: { dayRolloverHour: 6 } });
+
+    // timezoneMovedWithoutUser: Fixed -> Automatic converging on an auto-moved zone still emits timezone.
+    expect(
+      mergeOfflineCollectionPreferences(
+        { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 4 },
+        { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+        { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+        { timezoneMovedWithoutUser: true },
+      ),
+    ).toEqual({ ok: true, changes: { timezone: "America/Los_Angeles" } });
+
+    // timezoneMovedWithoutUser: Fixed -> Fixed edit still conflicts on timezoneAutomatic when another device enabled Automatic and auto-moved.
+    expect(
+      mergeOfflineCollectionPreferences(
+        { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 4 },
+        { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
+        { timezone: "Europe/Paris", timezoneAutomatic: true, dayRolloverHour: 4 },
+        { timezoneMovedWithoutUser: true },
+      ),
+    ).toEqual({ ok: false, fields: ["timezoneAutomatic"] });
   });
 });
