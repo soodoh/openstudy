@@ -211,4 +211,83 @@ export function InteractiveStudyDaySettings() {
   );
 }
 
+const STALE_STORY_MESSAGE = "Your Collection changed elsewhere. Please try again.";
+
+function clonePresets(items: readonly DeckPreset[]): DeckPreset[] {
+  return items.map((preset) => ({
+    ...preset,
+    config: {
+      ...preset.config,
+      fsrsWeights: [...preset.config.fsrsWeights],
+      learningStepsMinutes: [...preset.config.learningStepsMinutes],
+      relearningStepsMinutes: [...preset.config.relearningStepsMinutes],
+      easyDays: { ...preset.config.easyDays },
+    },
+  }));
+}
+
+export function InteractiveStalePresetManager() {
+  const [presets, setPresets] = useState<DeckPreset[]>(INITIAL_PRESETS);
+  const [decks, setDecks] = useState<DeckPresetAssignedDeck[]>(INITIAL_DECKS);
+  const [failNextCreate, setFailNextCreate] = useState(true);
+  const [failNextUpdate, setFailNextUpdate] = useState(true);
+  const [failNextDelete, setFailNextDelete] = useState(true);
+  const [counter, setCounter] = useState(1);
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-4 p-4">
+      <DeckPresetManager
+        presets={presets}
+        decks={decks}
+        onCreatePreset={async ({ name, config }) => {
+          if (failNextCreate) {
+            setFailNextCreate(false);
+            setPresets((prev) => clonePresets(prev));
+            throw new Error(STALE_STORY_MESSAGE);
+          }
+          const nextId = `preset-stale-new-${counter}`;
+          setCounter((c) => c + 1);
+          setPresets((prev) => [
+            ...prev,
+            {
+              id: nextId,
+              collectionId: "col-1",
+              name,
+              isDefault: false,
+              config,
+              createdAt: 1_700_000_002_000 + counter,
+              updatedAt: 1_700_000_002_000 + counter,
+            },
+          ]);
+          return { presetId: nextId };
+        }}
+        onUpdatePreset={async ({ presetId, name, config }) => {
+          if (failNextUpdate) {
+            setFailNextUpdate(false);
+            setPresets((prev) => clonePresets(prev));
+            throw new Error(STALE_STORY_MESSAGE);
+          }
+          setPresets((prev) =>
+            prev.map((p) =>
+              p.id === presetId ? { ...p, name, config, updatedAt: p.updatedAt + 1 } : p,
+            ),
+          );
+        }}
+        onDeletePreset={async ({ presetId }) => {
+          if (failNextDelete) {
+            setFailNextDelete(false);
+            setPresets((prev) => clonePresets(prev));
+            throw new Error(STALE_STORY_MESSAGE);
+          }
+          const defaultId = presets.find((p) => p.isDefault)?.id ?? "preset-default";
+          setDecks((prev) =>
+            prev.map((d) => (d.presetId === presetId ? { ...d, presetId: defaultId } : d)),
+          );
+          setPresets((prev) => prev.filter((p) => p.id !== presetId));
+        }}
+      />
+    </div>
+  );
+}
+
 export type _UnusedConfig = DeckPresetConfig;

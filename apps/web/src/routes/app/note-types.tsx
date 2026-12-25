@@ -9,7 +9,11 @@ import {
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useCollection } from "../../components/collection-context";
-import { getHttpErrorStatus } from "../../lib/http-error";
+import {
+  getHttpErrorStatus,
+  isStaleRevisionResponse,
+  STALE_COLLECTION_MESSAGE,
+} from "../../lib/http-error";
 import { useSignedMediaUrlRefresh } from "../../lib/media-capability-refresh";
 import { createOperationId } from "../../lib/operation-id";
 import { formatPageTitle } from "../../lib/page-title";
@@ -37,7 +41,7 @@ export const Route = createFileRoute("/app/note-types")({
 
 function NoteTypesPage() {
   const loaderData = Route.useLoaderData();
-  const { overview, setOverview } = useCollection();
+  const { overview, setOverview, refreshOverview } = useCollection();
 
   const [noteTypesOverview, setNoteTypesOverview] = useState<NoteTypesOverviewData>(
     loaderData.overview,
@@ -48,6 +52,29 @@ function NoteTypesPage() {
   }, [loaderData.overview]);
 
   const currentRevision = Math.max(noteTypesOverview.revision, overview?.collection.revision ?? 0);
+
+  const refreshNoteTypesState = useCallback(async (): Promise<void> => {
+    const fetchFreshNoteTypes = async (): Promise<NoteTypesOverviewData | null> => {
+      const response = await fetch("/api/collection/note-types", {
+        credentials: "same-origin",
+      });
+      if (!response.ok) {
+        return null;
+      }
+      const body = (await response.json().catch(() => null)) as {
+        overview?: NoteTypesOverviewData;
+      } | null;
+      return body?.overview ?? null;
+    };
+
+    const [freshNoteTypes] = await Promise.all([
+      fetchFreshNoteTypes().catch(() => null),
+      refreshOverview().catch(() => null),
+    ]);
+    if (freshNoteTypes) {
+      setNoteTypesOverview(freshNoteTypes);
+    }
+  }, [refreshOverview]);
 
   const mediaAssetIds = useMemo(
     () => Object.keys(noteTypesOverview.mediaUrls),
@@ -139,6 +166,15 @@ function NoteTypesPage() {
         };
       }
 
+      if (isStaleRevisionResponse(response, body)) {
+        await refreshNoteTypesState();
+        return {
+          ok: false,
+          code: body?.code,
+          error: STALE_COLLECTION_MESSAGE,
+        };
+      }
+
       if (!response.ok) {
         return {
           ok: false,
@@ -155,7 +191,7 @@ function NoteTypesPage() {
       }
       return { ok: true };
     },
-    [currentRevision, setOverview],
+    [currentRevision, refreshNoteTypesState, setOverview],
   );
 
   const handleDeleteNoteType = useCallback(
@@ -170,10 +206,16 @@ function NoteTypesPage() {
         }),
       });
       const body = (await response.json().catch(() => null)) as {
+        code?: string;
         error?: string;
         noteTypesOverview?: NoteTypesOverviewData;
         overview?: CollectionOverviewData;
       } | null;
+
+      if (isStaleRevisionResponse(response, body)) {
+        await refreshNoteTypesState();
+        throw new Error(STALE_COLLECTION_MESSAGE);
+      }
 
       if (!response.ok) {
         throw new Error(body?.error ?? "Could not delete Note Type.");
@@ -186,7 +228,7 @@ function NoteTypesPage() {
         setOverview(body.overview);
       }
     },
-    [currentRevision, setOverview],
+    [currentRevision, refreshNoteTypesState, setOverview],
   );
 
   const handleUploadStaticMediaAsset = useCallback(

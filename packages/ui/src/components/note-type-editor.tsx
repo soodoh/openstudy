@@ -608,6 +608,7 @@ export function NoteTypeEditor({
           setPendingOrphanImpact(result.impact);
           return;
         }
+        setPendingOrphanImpact(null);
         setErrorMessage(result.error);
         return;
       }

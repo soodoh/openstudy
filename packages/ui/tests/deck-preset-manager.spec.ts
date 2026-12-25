@@ -178,4 +178,62 @@ test.describe("DeckPresetManager, DeckOverridesDialog & StudyDaySettingsCard", (
       '"timezoneAutomatic":true,"dayRolloverHour":5',
     );
   });
+
+  test("preserves drafts and shows stale-refresh errors inside the form and dialogs on unchanged preset refreshes (#348)", async ({
+    mount,
+  }) => {
+    const component = await mount("components/deck-preset-manager/InteractiveStalePresetManager");
+
+    // 1. Update fails once while parent supplies cloned preset objects with identical data.
+    await component.getByLabel("Preset name").fill("Renamed Draft");
+    await component.getByLabel("Desired retention (0.70–0.99)").fill("0.92");
+    await component.getByRole("button", { name: "Save Preset" }).click();
+
+    await expect(component.getByTestId("deck-presets-error")).toContainText(
+      "Your Collection changed elsewhere. Please try again.",
+    );
+    await expect(component.getByLabel("Preset name")).toHaveValue("Renamed Draft");
+    await expect(component.getByLabel("Desired retention (0.70–0.99)")).toHaveValue("0.92");
+
+    await component.getByRole("button", { name: "Save Preset" }).click();
+    await expect(component.getByTestId("deck-presets-status")).toContainText(
+      'Saved Deck Preset "Renamed Draft".',
+    );
+
+    // 2. Create dialog keeps name and renders error inside the open dialog on failure.
+    await component.getByRole("button", { name: "New Preset" }).click();
+    const createDialog = component.getByRole("dialog", { name: "Create Deck Preset" });
+    await createDialog.getByLabel("Preset name").fill("Exam Sprint");
+    await createDialog.getByRole("button", { name: "Create Preset" }).click();
+
+    await expect(createDialog).toBeVisible();
+    await expect(createDialog.getByRole("alert")).toContainText(
+      "Your Collection changed elsewhere. Please try again.",
+    );
+    await expect(component.getByTestId("deck-presets-error")).toHaveCount(0);
+    await expect(createDialog.getByLabel("Preset name")).toHaveValue("Exam Sprint");
+
+    await createDialog.getByRole("button", { name: "Create Preset" }).click();
+    await expect(createDialog).toHaveCount(0);
+    await expect(component.getByTestId("deck-presets-status")).toContainText(
+      'Created Deck Preset "Exam Sprint".',
+    );
+
+    // 3. Delete dialog keeps open and renders error inside the dialog on failure.
+    await component.getByRole("button", { name: "Delete" }).click();
+    const deleteDialog = component.getByRole("dialog", { name: "Delete Deck Preset" });
+    await deleteDialog.getByRole("button", { name: "Delete Preset" }).click();
+
+    await expect(deleteDialog).toBeVisible();
+    await expect(deleteDialog.getByRole("alert")).toContainText(
+      "Your Collection changed elsewhere. Please try again.",
+    );
+    await expect(component.getByTestId("deck-presets-error")).toHaveCount(0);
+
+    await deleteDialog.getByRole("button", { name: "Delete Preset" }).click();
+    await expect(deleteDialog).toHaveCount(0);
+    await expect(component.getByTestId("deck-presets-status")).toContainText(
+      'Deleted Deck Preset "Exam Sprint".',
+    );
+  });
 });

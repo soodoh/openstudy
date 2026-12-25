@@ -8,6 +8,7 @@ export interface CreateDeckPresetDialogProps {
   readonly open: boolean;
   readonly name: string;
   readonly submitting: boolean;
+  readonly errorMessage?: string | null;
   readonly onNameChange: (value: string) => void;
   readonly onClose: () => void;
   readonly onSubmit: (event: FormEvent<HTMLFormElement>) => void;
@@ -17,6 +18,7 @@ export function CreateDeckPresetDialog({
   open,
   name,
   submitting,
+  errorMessage = null,
   onNameChange,
   onClose,
   onSubmit,
@@ -85,6 +87,15 @@ export function CreateDeckPresetDialog({
               className="w-full min-h-11 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           </div>
+          {errorMessage ? (
+            <div
+              role="alert"
+              data-testid="create-preset-error"
+              className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive-text"
+            >
+              {errorMessage}
+            </div>
+          ) : null}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" disabled={submitting} onClick={onClose}>
               Cancel
@@ -105,6 +116,7 @@ export interface DeleteDeckPresetDialogProps {
   readonly defaultPresetName: string;
   readonly assignedDeckCount: number;
   readonly submitting: boolean;
+  readonly errorMessage?: string | null;
   readonly onClose: () => void;
   readonly onConfirm: () => void;
 }
@@ -115,6 +127,7 @@ export function DeleteDeckPresetDialog({
   defaultPresetName,
   assignedDeckCount,
   submitting,
+  errorMessage = null,
   onClose,
   onConfirm,
 }: DeleteDeckPresetDialogProps) {
@@ -167,6 +180,15 @@ export function DeleteDeckPresetDialog({
             ? "No active Decks are currently assigned to this preset."
             : `${assignedDeckCount} ${assignedDeckCount === 1 ? "Deck" : "Decks"} will be reassigned to the ${defaultPresetName} Deck Preset.`}
         </p>
+        {errorMessage ? (
+          <div
+            role="alert"
+            data-testid="delete-preset-error"
+            className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive-text"
+          >
+            {errorMessage}
+          </div>
+        ) : null}
         <div className="mt-5 flex justify-end gap-2">
           <Button type="button" variant="outline" disabled={submitting} onClick={onClose}>
             Cancel

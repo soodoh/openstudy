@@ -5,7 +5,7 @@ import {
   type RescheduleMode,
   validateDeckPresetConfig,
 } from "@openstudy/domain";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   didSchedulingParametersChange,
   formatFsrsWeightsInput,
@@ -93,7 +93,9 @@ export function DeckPresetManager({
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [newPresetName, setNewPresetName] = useState("");
+  const [createDialogError, setCreateDialogError] = useState<string | null>(null);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteDialogError, setDeleteDialogError] = useState<string | null>(null);
   const [rescheduleDialogOpen, setRescheduleDialogOpen] = useState(false);
   const [rescheduleDefaultMode, setRescheduleDefaultMode] =
     useState<RescheduleMode>("memory_state");
@@ -116,21 +118,31 @@ export function DeckPresetManager({
     [presets],
   );
 
-  // Synchronize form state whenever selectedPreset changes
+  const selectedPresetSyncKey = selectedPreset
+    ? `${selectedPreset.id}:${selectedPreset.updatedAt}:${selectedPreset.name}:${JSON.stringify(selectedPreset.config)}`
+    : "";
+  const syncedPresetKeyRef = useRef<string>(selectedPresetSyncKey);
+
+  // Synchronize form state only when the selected preset's identity or saved data changes,
+  // so unrelated Collection refreshes keep unsaved drafts and error banners intact.
   useEffect(() => {
     if (!selectedPreset) {
+      syncedPresetKeyRef.current = "";
       return;
     }
     if (selectedPreset.id !== selectedPresetId) {
       setSelectedPresetId(selectedPreset.id);
     }
+    if (syncedPresetKeyRef.current === selectedPresetSyncKey) {
+      return;
+    }
+    syncedPresetKeyRef.current = selectedPresetSyncKey;
     setNameInput(selectedPreset.name);
     setConfig(selectedPreset.config);
     setFsrsWeightsText(formatFsrsWeightsInput(selectedPreset.config.fsrsWeights));
     setLearningStepsText(formatStepsMinutesInput(selectedPreset.config.learningStepsMinutes));
     setRelearningStepsText(formatStepsMinutesInput(selectedPreset.config.relearningStepsMinutes));
-    setErrorMessage(null);
-  }, [selectedPreset, selectedPresetId]);
+  }, [selectedPreset, selectedPresetId, selectedPresetSyncKey]);
 
   const hasUnsavedChanges = useMemo(() => {
     if (!selectedPreset) {
@@ -233,10 +245,11 @@ export function DeckPresetManager({
     event.preventDefault();
     const trimmed = newPresetName.trim();
     if (!trimmed) {
-      setErrorMessage("Preset name is required.");
+      setCreateDialogError("Preset name is required.");
       return;
     }
     setSubmitting(true);
+    setCreateDialogError(null);
     setErrorMessage(null);
     setStatusMessage(null);
     try {
@@ -246,11 +259,12 @@ export function DeckPresetManager({
       });
       setCreateModalOpen(false);
       setNewPresetName("");
+      setCreateDialogError(null);
       setSelectedPresetId(created.presetId);
       setOfferRescheduleMode(null);
       setStatusMessage(`Created Deck Preset "${trimmed}".`);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Could not create Deck Preset.");
+      setCreateDialogError(err instanceof Error ? err.message : "Could not create Deck Preset.");
     } finally {
       setSubmitting(false);
     }
@@ -287,6 +301,7 @@ export function DeckPresetManager({
       return;
     }
     setSubmitting(true);
+    setDeleteDialogError(null);
     setErrorMessage(null);
     setStatusMessage(null);
     try {
@@ -294,6 +309,7 @@ export function DeckPresetManager({
       const reassignedCount = assignedDeckCount;
       await onDeletePreset({ presetId: selectedPreset.id });
       setDeleteModalOpen(false);
+      setDeleteDialogError(null);
       setOfferRescheduleMode(null);
       if (defaultPreset) {
         setSelectedPresetId(defaultPreset.id);
@@ -304,7 +320,7 @@ export function DeckPresetManager({
           : `Deleted Deck Preset "${deletedName}".`,
       );
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Could not delete Deck Preset.");
+      setDeleteDialogError(err instanceof Error ? err.message : "Could not delete Deck Preset.");
     } finally {
       setSubmitting(false);
     }
@@ -343,6 +359,7 @@ export function DeckPresetManager({
           disabled={isDisabled}
           onClick={() => {
             setNewPresetName("");
+            setCreateDialogError(null);
             setCreateModalOpen(true);
           }}
         >
@@ -402,6 +419,7 @@ export function DeckPresetManager({
           onSelectPreset={(presetId) => {
             setSelectedPresetId(presetId);
             setOfferRescheduleMode(null);
+            setErrorMessage(null);
           }}
         />
 
@@ -471,7 +489,10 @@ export function DeckPresetManager({
                       ? "Cannot delete the Default Deck Preset"
                       : "Delete Deck Preset"
                   }
-                  onClick={() => setDeleteModalOpen(true)}
+                  onClick={() => {
+                    setDeleteDialogError(null);
+                    setDeleteModalOpen(true);
+                  }}
                 >
                   <TrashIcon className="h-4 w-4" />
                   <span>Delete</span>
@@ -508,8 +529,12 @@ export function DeckPresetManager({
         open={createModalOpen}
         name={newPresetName}
         submitting={submitting}
+        errorMessage={createDialogError}
         onNameChange={setNewPresetName}
-        onClose={() => setCreateModalOpen(false)}
+        onClose={() => {
+          setCreateModalOpen(false);
+          setCreateDialogError(null);
+        }}
         onSubmit={handleCreateNewPreset}
       />
 
@@ -519,7 +544,11 @@ export function DeckPresetManager({
         defaultPresetName={defaultPreset?.name ?? "Default"}
         assignedDeckCount={assignedDeckCount}
         submitting={submitting}
-        onClose={() => setDeleteModalOpen(false)}
+        errorMessage={deleteDialogError}
+        onClose={() => {
+          setDeleteModalOpen(false);
+          setDeleteDialogError(null);
+        }}
         onConfirm={() => void handleConfirmDelete()}
       />
 

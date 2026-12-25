@@ -143,3 +143,39 @@ export function InteractiveCleanupSettings() {
     </div>
   );
 }
+
+export function InteractiveStaleCleanupSettings() {
+  const [prefs, setPrefs] = useState<CleanupPreferences>(DEFAULT_CLEANUP_PREFERENCES);
+  const [failNextSave, setFailNextSave] = useState(true);
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-4 p-6">
+      <output
+        data-testid="saved-cleanup-prefs"
+        className="block font-mono text-xs text-muted-foreground"
+      >
+        {JSON.stringify(prefs)}
+      </output>
+      <CleanupSettingsCard
+        preferences={{ ...prefs }}
+        timezone="UTC"
+        statusMessage={status}
+        errorMessage={error}
+        onSave={(next) => {
+          setStatus(null);
+          setError(null);
+          if (failNextSave) {
+            setFailNextSave(false);
+            setPrefs((prev) => ({ ...prev }));
+            setError("Your Collection changed elsewhere. Please try again.");
+            return;
+          }
+          setPrefs(next);
+          setStatus("Saved cleanup settings.");
+        }}
+      />
+    </div>
+  );
+}
