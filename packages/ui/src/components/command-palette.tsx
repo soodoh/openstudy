@@ -5,11 +5,11 @@ import {
   type CommandPaletteItem,
   filterCommandPaletteItems,
 } from "../lib/command-palette";
-import { useModalFocusTrap } from "../lib/focus-trap";
 import { getShortcutDefinition } from "../lib/shortcuts";
 import type { ThemePreference } from "../lib/theme";
 import { cn } from "../lib/utils";
 import { BrowserIcon, XIcon } from "./icons";
+import { Modal } from "./modal";
 import { ShortcutKeycaps } from "./shortcut-cheat-sheet-dialog";
 import { useMacPlatform } from "./shortcut-provider";
 
@@ -77,19 +77,11 @@ function CommandPaletteDialog({
   const isMac = explicitIsMac ?? detectedIsMac;
 
   const listboxId = useId();
-  const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
-
-  useModalFocusTrap({
-    open,
-    containerRef: dialogRef,
-    initialFocusRef: inputRef,
-    onClose,
-  });
 
   const allItems = useMemo<readonly CommandPaletteItem[]>(() => {
     const items: CommandPaletteItem[] = [];
@@ -387,152 +379,137 @@ function CommandPaletteDialog({
     }
   };
 
-  if (!open) {
-    return null;
-  }
-
   let runningIndex = 0;
 
   return (
-    <div
-      data-testid="command-palette-backdrop"
-      className="fixed inset-0 z-50 flex items-start justify-center p-3 pt-[10vh] sm:p-6 sm:pt-[12vh]"
+    <Modal
+      open={open}
+      onClose={onClose}
+      placement="top"
+      overlayClassName="overflow-y-visible pt-[10vh] sm:pt-[12vh]"
+      ariaLabel="Command Palette"
+      initialFocusRef={inputRef}
+      backdropLabel="Close Command Palette backdrop"
+      data-testid="command-palette-dialog"
+      className="flex max-h-[75vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
     >
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-label="Close Command Palette backdrop"
-        onClick={onClose}
-        className="fixed inset-0 bg-black/50"
-      />
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Command Palette"
-        data-testid="command-palette-dialog"
-        className="relative z-10 flex max-h-[75vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
-      >
-        <div className="flex items-center gap-2.5 border-b border-border px-4 py-3">
-          <BrowserIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <input
-            ref={inputRef}
-            type="text"
-            role="combobox"
-            aria-expanded="true"
-            aria-autocomplete="list"
-            aria-controls={listboxId}
-            aria-activedescendant={activeItem ? `${listboxId}-opt-${activeItem.id}` : undefined}
-            aria-label="Type a command or search Decks"
-            data-testid="command-palette-input"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setActiveIndex(0);
-            }}
-            onKeyDown={handleInputKeyDown}
-            placeholder="Jump to a Deck, route, theme, or action…"
-            className="min-h-10 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
-          />
-          {query.length > 0 ? (
-            <button
-              type="button"
-              aria-label="Clear Command Palette search"
-              onClick={() => {
-                setQuery("");
-                setActiveIndex(0);
-                inputRef.current?.focus();
-              }}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <XIcon className="h-4 w-4" />
-            </button>
-          ) : null}
+      <div className="flex items-center gap-2.5 border-b border-border px-4 py-3">
+        <BrowserIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <input
+          ref={inputRef}
+          type="text"
+          role="combobox"
+          aria-expanded="true"
+          aria-autocomplete="list"
+          aria-controls={listboxId}
+          aria-activedescendant={activeItem ? `${listboxId}-opt-${activeItem.id}` : undefined}
+          aria-label="Type a command or search Decks"
+          data-testid="command-palette-input"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setActiveIndex(0);
+          }}
+          onKeyDown={handleInputKeyDown}
+          placeholder="Jump to a Deck, route, theme, or action…"
+          className="min-h-10 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+        />
+        {query.length > 0 ? (
           <button
             type="button"
-            aria-label="Close Command Palette"
-            onClick={onClose}
-            className="inline-flex min-h-8 items-center rounded border border-border bg-muted px-2 font-mono text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label="Clear Command Palette search"
+            onClick={() => {
+              setQuery("");
+              setActiveIndex(0);
+              inputRef.current?.focus();
+            }}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            Esc
+            <XIcon className="h-4 w-4" />
           </button>
-        </div>
-
-        <div
-          ref={listRef}
-          id={listboxId}
-          role="listbox"
-          aria-label="Command Palette results"
-          data-testid="command-palette-listbox"
-          className="flex-1 overflow-y-auto p-2"
+        ) : null}
+        <button
+          type="button"
+          aria-label="Close Command Palette"
+          onClick={onClose}
+          className="inline-flex min-h-8 items-center rounded border border-border bg-muted px-2 font-mono text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {orderedItems.length === 0 ? (
-            <p
-              data-testid="command-palette-empty"
-              className="py-10 text-center text-sm text-muted-foreground"
-            >
-              No matching commands or Decks.
-            </p>
-          ) : (
-            groupedSections.map((section) => (
-              <div key={section.group} className="mb-2 last:mb-0">
-                <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  {section.label}
-                </div>
-                {section.items.map((item) => {
-                  const itemIndex = runningIndex++;
-                  const isActive = itemIndex === activeIndex;
-                  const shortcutDef = item.shortcutId
-                    ? getShortcutDefinition(item.shortcutId)
-                    : null;
-
-                  return (
-                    <button
-                      key={item.id}
-                      id={`${listboxId}-opt-${item.id}`}
-                      type="button"
-                      role="option"
-                      aria-selected={isActive}
-                      data-palette-index={itemIndex}
-                      data-testid={`command-palette-item-${item.id}`}
-                      onMouseEnter={() => setActiveIndex(itemIndex)}
-                      onClick={() => executeItem(item)}
-                      className={cn(
-                        "flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        isActive
-                          ? "bg-accent text-accent-foreground"
-                          : "text-foreground hover:bg-accent/60",
-                      )}
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium">{item.label}</span>
-                        {item.subtitle ? (
-                          <span className="block truncate text-xs text-muted-foreground">
-                            {item.subtitle}
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="flex shrink-0 items-center gap-2">
-                        {item.badge ? (
-                          <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-[11px] font-medium text-secondary-foreground">
-                            {item.badge}
-                          </span>
-                        ) : null}
-                        {shortcutDef ? (
-                          <ShortcutKeycaps
-                            bindings={shortcutDef.bindings.slice(0, 1)}
-                            isMac={isMac}
-                          />
-                        ) : null}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ))
-          )}
-        </div>
+          Esc
+        </button>
       </div>
-    </div>
+
+      <div
+        ref={listRef}
+        id={listboxId}
+        role="listbox"
+        aria-label="Command Palette results"
+        data-testid="command-palette-listbox"
+        className="flex-1 overflow-y-auto p-2"
+      >
+        {orderedItems.length === 0 ? (
+          <p
+            data-testid="command-palette-empty"
+            className="py-10 text-center text-sm text-muted-foreground"
+          >
+            No matching commands or Decks.
+          </p>
+        ) : (
+          groupedSections.map((section) => (
+            <div key={section.group} className="mb-2 last:mb-0">
+              <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                {section.label}
+              </div>
+              {section.items.map((item) => {
+                const itemIndex = runningIndex++;
+                const isActive = itemIndex === activeIndex;
+                const shortcutDef = item.shortcutId ? getShortcutDefinition(item.shortcutId) : null;
+
+                return (
+                  <button
+                    key={item.id}
+                    id={`${listboxId}-opt-${item.id}`}
+                    type="button"
+                    role="option"
+                    aria-selected={isActive}
+                    data-palette-index={itemIndex}
+                    data-testid={`command-palette-item-${item.id}`}
+                    onMouseEnter={() => setActiveIndex(itemIndex)}
+                    onClick={() => executeItem(item)}
+                    className={cn(
+                      "flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      isActive
+                        ? "bg-accent text-accent-foreground"
+                        : "text-foreground hover:bg-accent/60",
+                    )}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">{item.label}</span>
+                      {item.subtitle ? (
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {item.subtitle}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      {item.badge ? (
+                        <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-[11px] font-medium text-secondary-foreground">
+                          {item.badge}
+                        </span>
+                      ) : null}
+                      {shortcutDef ? (
+                        <ShortcutKeycaps
+                          bindings={shortcutDef.bindings.slice(0, 1)}
+                          isMac={isMac}
+                        />
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ))
+        )}
+      </div>
+    </Modal>
   );
 }

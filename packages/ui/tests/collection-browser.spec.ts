@@ -150,6 +150,56 @@ test.describe("CollectionBrowser browser stories", () => {
     await page.keyboard.press("Escape");
     await expect(mobileSidebar).toHaveCount(0);
     await expect(openTrigger).toBeFocused();
+
+    // Backdrop click also dismisses and restores trigger focus
+    await openTrigger.click();
+    await expect(mobileSidebar).toBeVisible();
+    await page
+      .getByRole("button", { name: "Close Filter Sidebar backdrop" })
+      .click({ position: { x: 350, y: 400 } });
+    await expect(mobileSidebar).toHaveCount(0);
+    await expect(openTrigger).toBeFocused();
+  });
+
+  test("omits backdrop buttons from Tab order and retains backdrop blur across all 5 Browser bulk-action dialogs", async ({
+    mount,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 900 });
+    const component = await mount("components/collection-browser/InteractiveBrowser");
+
+    const expectBackdropExcluded = async (dialogTestId: string) => {
+      const dialog = page.getByTestId(dialogTestId);
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toHaveAttribute("tabindex", "-1");
+      const backdrop = page.getByRole("button", { name: /^Close dialog( backdrop)?$/ });
+      await expect(backdrop).toHaveAttribute("tabindex", "-1");
+      await expect(backdrop).toHaveClass(/backdrop-blur-xs/);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+    };
+
+    // Cards-mode bulk-action dialogs
+    await component.getByTestId("browser-select-row-card-chloro-1").check();
+
+    await component.getByTestId("bulk-desktop-set-due-date").click();
+    await expectBackdropExcluded("set-due-date-dialog");
+
+    await component.getByTestId("bulk-desktop-reset").click();
+    await expectBackdropExcluded("reset-cards-dialog");
+
+    await component.getByTestId("bulk-desktop-trash").click();
+    await expectBackdropExcluded("browser-trash-confirm-dialog");
+
+    // Notes-mode bulk-action dialogs
+    await component.getByTestId("browser-mode-notes").click();
+    await component.getByTestId("browser-select-row-note-chloro").check();
+
+    await component.getByTestId("bulk-desktop-find-replace").click();
+    await expectBackdropExcluded("find-replace-dialog");
+
+    await component.getByTestId("bulk-desktop-change-note-type").click();
+    await expectBackdropExcluded("change-note-type-dialog");
   });
 
   test("closes the mobile Filter Sidebar on resize to desktop and preserves Tab and modal focus restoration (#314)", async ({
@@ -207,6 +257,12 @@ test.describe("CollectionBrowser browser stories", () => {
     await page.keyboard.press("Escape");
     await expect(dueDialog).toHaveCount(0);
     await expect(setDueDateBtn).toBeFocused();
+
+    // Resizing back to mobile and reopening the Filter Sidebar traps focus immediately
+    await page.setViewportSize({ width: 390, height: 844 });
+    await component.getByTestId("browser-open-sidebar-mobile").click();
+    await expect(mobileSidebar).toBeVisible();
+    await expect(mobileSidebar.getByRole("button", { name: "Close Filters" })).toBeFocused();
   });
 
   test("executes desktop Cards-mode & Notes-mode bulk actions including partial-Sibling warning, Change Note Type orphan confirmation, and Find & Replace live preview", async ({
