@@ -1,5 +1,17 @@
 # openstudy
 
+## 0.3.22
+
+### Patch Changes
+
+- 53d2911: Show **Empty to Home Decks** on the caught-up Filtered Deck screen when buried or suspended Cards are still pulled into the Filtered Deck, so Users can return them to their Home Decks directly from study.
+
+## 0.3.21
+
+### Patch Changes
+
+- 64a0920: Recover automatically on caught-up study actions and the Edit Note drawer during review when the Collection changes in another tab or device. Unbury, saving or resetting today-only daily limits, saving an Exam Deadline, rebuilding or emptying a Filtered Deck, and saving Note edits now refresh stale revisions and show a plain-language notice without revision numbers so the User can retry without reloading, keeping typed limit inputs and Note drafts intact while refusing to overwrite a Note that changed or was moved to Trash elsewhere.
+
 ## 0.3.20
 
 ### Patch Changes
