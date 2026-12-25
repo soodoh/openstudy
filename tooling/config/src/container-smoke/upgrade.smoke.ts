@@ -91,6 +91,11 @@ describe(`adjacent-release upgrade from ${PREVIOUS_RELEASE.tag}`, () => {
       .map((cookie) => cookie.split(";")[0]?.trim())
       .join("; ");
     const { user } = await browser.json<{ user: { id: string } }>("/api/session");
+    // Complete the first-sign-in time zone choice required before recording Reviews (since 0.3.18).
+    await browser.json("/api/collection/preferences", {
+      method: "PATCH",
+      body: { timezone: "UTC", operationId: crypto.randomUUID() },
+    });
 
     const { secret } = await browser.json<{ secret: string }>(
       "/api/personal-access-tokens",
