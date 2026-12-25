@@ -2317,7 +2317,7 @@ test("Note Types route (/app/note-types) update, orphan confirmation, and delete
     const nameInput = harness.page.getByTestId("note-type-name-input");
     await expect(nameInput).toBeVisible();
 
-    // 1. Update Note Type hits 409, keeps draft and shows plain-language error, then succeeds.
+    // 1. Update Note Type hits 409, keeps unsaved form edits and shows plain-language error, then succeeds.
     await harness.page
       .getByTestId("note-type-list")
       .getByRole("button", { name: /Basic \(and reversed card\)/ })

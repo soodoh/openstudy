@@ -179,25 +179,25 @@ test.describe("DeckPresetManager, DeckOverridesDialog & StudyDaySettingsCard", (
     );
   });
 
-  test("preserves drafts and shows stale-refresh errors inside the form and dialogs on unchanged preset refreshes (#348)", async ({
+  test("preserves unsaved form edits and shows stale-refresh errors inside the form and dialogs on unchanged preset refreshes (#348)", async ({
     mount,
   }) => {
     const component = await mount("components/deck-preset-manager/InteractiveStalePresetManager");
 
     // 1. Update fails once while parent supplies cloned preset objects with identical data.
-    await component.getByLabel("Preset name").fill("Renamed Draft");
+    await component.getByLabel("Preset name").fill("Renamed Preset");
     await component.getByLabel("Desired retention (0.70–0.99)").fill("0.92");
     await component.getByRole("button", { name: "Save Preset" }).click();
 
     await expect(component.getByTestId("deck-presets-error")).toContainText(
       "Your Collection changed elsewhere. Please try again.",
     );
-    await expect(component.getByLabel("Preset name")).toHaveValue("Renamed Draft");
+    await expect(component.getByLabel("Preset name")).toHaveValue("Renamed Preset");
     await expect(component.getByLabel("Desired retention (0.70–0.99)")).toHaveValue("0.92");
 
     await component.getByRole("button", { name: "Save Preset" }).click();
     await expect(component.getByTestId("deck-presets-status")).toContainText(
-      'Saved Deck Preset "Renamed Draft".',
+      'Saved Deck Preset "Renamed Preset".',
     );
 
     // 2. Create dialog keeps name and renders error inside the open dialog on failure.

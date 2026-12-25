@@ -124,7 +124,7 @@ export function DeckPresetManager({
   const syncedPresetKeyRef = useRef<string>(selectedPresetSyncKey);
 
   // Synchronize form state only when the selected preset's identity or saved data changes,
-  // so unrelated Collection refreshes keep unsaved drafts and error banners intact.
+  // so unrelated Collection refreshes keep unsaved form edits and error banners intact.
   useEffect(() => {
     if (!selectedPreset) {
       syncedPresetKeyRef.current = "";
