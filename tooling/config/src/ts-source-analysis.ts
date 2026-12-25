@@ -117,14 +117,27 @@ function unwrapTypeWrappers(
   }
 }
 
-function extractStaticStringLiteral(node: Expression | JSXEmptyExpression): string | null {
-  const inner = unwrapTypeWrappers(node);
-  if (isStringLiteral(inner)) {
-    return inner.value;
+function readSimpleStringValue(node: Node): string | null {
+  if (isStringLiteral(node)) {
+    return node.value;
   }
-  if (isTemplateLiteral(inner) && inner.expressions.length === 0 && inner.quasis.length === 1) {
-    const quasi = inner.quasis[0];
+  if (isTemplateLiteral(node) && node.expressions.length === 0 && node.quasis.length === 1) {
+    const quasi = node.quasis[0];
     return quasi ? (quasi.value.cooked ?? quasi.value.raw) : null;
+  }
+  return null;
+}
+
+function extractStaticStringLiteral(node: Expression | JSXEmptyExpression): string | null {
+  return readSimpleStringValue(unwrapTypeWrappers(node));
+}
+
+function extractStaticJsxAttributeString(value: JSXAttribute["value"]): string | null {
+  if (isStringLiteral(value)) {
+    return value.value;
+  }
+  if (isJSXExpressionContainer(value)) {
+    return extractStaticStringLiteral(value.expression);
   }
   return null;
 }
@@ -132,12 +145,7 @@ function extractStaticStringLiteral(node: Expression | JSXEmptyExpression): stri
 function extractDialogRoleFromAttribute(
   value: JSXAttribute["value"],
 ): "dialog" | "alertdialog" | null {
-  let raw: string | null = null;
-  if (isStringLiteral(value)) {
-    raw = value.value;
-  } else if (isJSXExpressionContainer(value)) {
-    raw = extractStaticStringLiteral(value.expression);
-  }
+  const raw = extractStaticJsxAttributeString(value);
   return raw === "dialog" || raw === "alertdialog" ? raw : null;
 }
 
@@ -312,16 +320,9 @@ function findLastJsxAttribute(attributes: readonly Node[], name: string): JSXAtt
 
 function hasPostMethod(attributes: readonly Node[]): boolean {
   const attr = findLastJsxAttribute(attributes, "method");
-  if (!attr?.value) {
-    return false;
-  }
-  if (isStringLiteral(attr.value)) {
-    return attr.value.value.toLowerCase() === "post";
-  }
-  if (isJSXExpressionContainer(attr.value)) {
-    return extractStaticStringLiteral(attr.value.expression)?.toLowerCase() === "post";
-  }
-  return false;
+  return attr?.value
+    ? extractStaticJsxAttributeString(attr.value)?.toLowerCase() === "post"
+    : false;
 }
 
 function expressionContainsPasswordLiteral(root: Node): boolean {
@@ -331,16 +332,7 @@ function expressionContainsPasswordLiteral(root: Node): boolean {
       if (matched) {
         return false;
       }
-      if (isStringLiteral(node) && node.value.toLowerCase() === "password") {
-        matched = true;
-        return false;
-      }
-      if (
-        isTemplateLiteral(node) &&
-        node.expressions.length === 0 &&
-        node.quasis.length === 1 &&
-        (node.quasis[0]?.value.cooked ?? node.quasis[0]?.value.raw)?.toLowerCase() === "password"
-      ) {
+      if (readSimpleStringValue(node)?.toLowerCase() === "password") {
         matched = true;
         return false;
       }
