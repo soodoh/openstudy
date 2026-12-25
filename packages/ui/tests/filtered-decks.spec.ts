@@ -12,8 +12,13 @@ test.describe("Filtered Decks, Builder Dialog, Custom Study & Cram Active Review
     // Empty and Rebuild inline actions
     await component.getByTestId("filtered-deck-empty-fd-1").click();
     await expect(component.getByTestId("filtered-deck-remaining-fd-1")).toHaveText("0 Cards");
+    await expect(component.getByTestId("filtered-deck-study-fd-1")).toBeDisabled();
+    await expect(component.getByTestId("filtered-deck-empty-fd-1")).toBeDisabled();
     await component.getByTestId("filtered-deck-rebuild-fd-1").click();
     await expect(component.getByTestId("filtered-deck-remaining-fd-1")).toHaveText("7 Cards");
+    await expect(component.getByTestId("filtered-deck-held-fd-1")).toHaveCount(0);
+    await expect(component.getByTestId("filtered-deck-study-fd-1")).toBeEnabled();
+    await expect(component.getByTestId("filtered-deck-empty-fd-1")).toBeEnabled();
 
     // Open New Filtered Deck builder
     await component.getByTestId("new-filtered-deck-button").click();
@@ -94,5 +99,47 @@ test.describe("Filtered Decks, Builder Dialog, Custom Study & Cram Active Review
     await expect(component.getByTestId("rate-interval-2")).toHaveText("6m");
     await expect(component.getByTestId("rate-interval-3")).toHaveText("12m");
     await expect(component.getByTestId("rate-interval-4")).toHaveText("Exit");
+  });
+
+  test("keeps Empty enabled, disables Study, distinguishes held Cards, and reports 1 pulled Card on Delete when only buried or suspended Cards remain (#324)", async ({
+    mount,
+  }) => {
+    const component = await mount("components/filtered-decks/HeldFilteredDeckStory");
+
+    // Buried/suspended-only row
+    await expect(component.getByTestId("filtered-deck-remaining-fd-held")).toHaveText("1 Card");
+    await expect(component.getByTestId("filtered-deck-held-fd-held")).toHaveText(
+      "0 ready · 1 buried or suspended",
+    );
+    await expect(component.getByTestId("filtered-deck-study-fd-held")).toBeDisabled();
+    await expect(component.getByTestId("filtered-deck-empty-fd-held")).toBeEnabled();
+
+    await component.getByTestId("filtered-deck-delete-fd-held").click();
+    const confirmDialog = component.getByTestId("delete-filtered-deck-confirm");
+    await expect(confirmDialog).toContainText(
+      "All 1 pulled Card will return losslessly to its Home Deck with scheduling intact.",
+    );
+    await confirmDialog.getByRole("button", { name: "Cancel" }).click();
+
+    // Waiting intraday learning row remains eligible (Study enabled, no held indicator)
+    await expect(component.getByTestId("filtered-deck-remaining-fd-waiting")).toHaveText("1 Card");
+    await expect(component.getByTestId("filtered-deck-held-fd-waiting")).toHaveCount(0);
+    await expect(component.getByTestId("filtered-deck-study-fd-waiting")).toBeEnabled();
+    await expect(component.getByTestId("filtered-deck-empty-fd-waiting")).toBeEnabled();
+
+    // Mixed ready + waiting + held row
+    await expect(component.getByTestId("filtered-deck-remaining-fd-mixed")).toHaveText("3 Cards");
+    await expect(component.getByTestId("filtered-deck-held-fd-mixed")).toHaveText(
+      "2 ready · 1 buried or suspended",
+    );
+    await expect(component.getByTestId("filtered-deck-study-fd-mixed")).toBeEnabled();
+    await expect(component.getByTestId("filtered-deck-empty-fd-mixed")).toBeEnabled();
+
+    // Empty clears pulled count, held indicator, and button enablement
+    await component.getByTestId("filtered-deck-empty-fd-held").click();
+    await expect(component.getByTestId("filtered-deck-remaining-fd-held")).toHaveText("0 Cards");
+    await expect(component.getByTestId("filtered-deck-held-fd-held")).toHaveCount(0);
+    await expect(component.getByTestId("filtered-deck-study-fd-held")).toBeDisabled();
+    await expect(component.getByTestId("filtered-deck-empty-fd-held")).toBeDisabled();
   });
 });

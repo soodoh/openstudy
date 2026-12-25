@@ -90,6 +90,8 @@ export function FilteredDecksSection({
           <ul className="divide-y divide-border" aria-label="Filtered Decks">
             {filteredDecks.map((fd) => {
               const rowBusy = busy || workingId === fd.id;
+              const eligibleCount = fd.counts.totalDue + (fd.waitingLearningCount ?? 0);
+              const heldCount = Math.max(0, fd.totalCards - eligibleCount);
               const filterSummary = fd.filters
                 .map((f, idx) =>
                   fd.filters.length > 1
@@ -130,6 +132,14 @@ export function FilteredDecksSection({
                       >
                         {fd.totalCards} {fd.totalCards === 1 ? "Card" : "Cards"}
                       </span>
+                      {heldCount > 0 ? (
+                        <span
+                          data-testid={`filtered-deck-held-${fd.id}`}
+                          className="rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground"
+                        >
+                          {eligibleCount} ready · {heldCount} buried or suspended
+                        </span>
+                      ) : null}
                     </div>
                     <p
                       className="truncate font-mono text-xs text-muted-foreground"
@@ -143,7 +153,7 @@ export function FilteredDecksSection({
                     <Button
                       type="button"
                       size="sm"
-                      disabled={rowBusy || fd.totalCards === 0}
+                      disabled={rowBusy || eligibleCount === 0}
                       data-testid={`filtered-deck-study-${fd.id}`}
                       onClick={() => onStudyFilteredDeck(fd.id)}
                       className="min-h-10"
