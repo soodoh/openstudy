@@ -30,6 +30,8 @@ export interface SeedUserOptions {
   readonly password?: string;
   /** False leaves the time zone unchosen, as a first OIDC or local Admin sign-in does. Default UTC. */
   readonly choseTimezone?: boolean;
+  /** Study Day rollover hour (0-23). Defaults to `(new Date().getUTCHours() + 12) % 24`. */
+  readonly dayRolloverHour?: number;
 }
 
 export interface PublicApiRequestOptions {
@@ -176,11 +178,10 @@ export function createPublicApiHarnessTracker(prefix = "openstudy-public-api-tes
               )
               .run(crypto.randomUUID(), id, id, passwordHash, now.getTime(), now.getTime());
           }
-          ensureUserCollectionSeeded(
-            conn,
-            id,
-            options.choseTimezone === false ? {} : { timezone: "UTC" },
-          );
+          ensureUserCollectionSeeded(conn, id, {
+            ...(options.choseTimezone === false ? {} : { timezone: "UTC" }),
+            dayRolloverHour: options.dayRolloverHour ?? (new Date().getUTCHours() + 12) % 24,
+          });
         } finally {
           conn.close();
         }

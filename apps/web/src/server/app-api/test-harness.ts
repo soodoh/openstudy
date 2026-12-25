@@ -37,6 +37,7 @@ export interface AppApiHarness extends PublicApiHarness {
     readonly role?: "admin" | "user";
     readonly email?: string;
     readonly choseTimezone?: boolean;
+    readonly dayRolloverHour?: number;
   }): Promise<{ readonly userId: string; readonly cookie: string }>;
 }
 
