@@ -17,6 +17,7 @@ import {
   buildFilteredDeckQueue,
   buildStudyQueue,
   computeDeckSubtreeCounts,
+  isCardBuried,
   resolveEffectiveDeckConfig,
   summarizeDailyUsageFromReviews,
 } from "@openstudy/scheduler";
@@ -294,8 +295,7 @@ export async function getStudySession(
           activeDeckIds.has(candidate.deckId) &&
           candidate.scheduling.filteredDeckId === fd.id &&
           !candidate.scheduling.suspended &&
-          (candidate.scheduling.buriedUntilDay === null ||
-            candidate.scheduling.buriedUntilDay < snapshot.studyDay),
+          !isCardBuried(candidate.scheduling, snapshot.studyDay),
       );
     };
 
@@ -354,8 +354,7 @@ export async function getStudySession(
           subtreeDeckIds.has(preferredCard.deckId) &&
           !preferredCard.scheduling.suspended &&
           preferredCard.scheduling.filteredDeckId === null &&
-          (preferredCard.scheduling.buriedUntilDay === null ||
-            preferredCard.scheduling.buriedUntilDay < snapshot.studyDay)
+          !isCardBuried(preferredCard.scheduling, snapshot.studyDay)
         ) {
           chosenCardId = preferredCard.id;
         }
@@ -364,11 +363,6 @@ export async function getStudySession(
       const candidate = cardsById.get(options.admittedCardId);
       if (
         candidate &&
-        candidate.trashedAt === null &&
-        !candidate.scheduling.suspended &&
-        candidate.scheduling.filteredDeckId === null &&
-        (candidate.scheduling.buriedUntilDay === null ||
-          candidate.scheduling.buriedUntilDay < snapshot.studyDay) &&
         ratingDecksAvailable(snapshot, candidate, targetDeck.id) &&
         isRatingAdmitted({
           snapshot,

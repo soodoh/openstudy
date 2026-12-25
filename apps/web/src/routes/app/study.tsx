@@ -77,6 +77,25 @@ type StaleSessionReason =
   | { readonly kind: "action" }
   | { readonly kind: "undo" };
 
+function admittedCardIdForStaleRecovery(
+  current: StudySessionData,
+  reason: StaleSessionReason,
+): string | undefined {
+  switch (reason.kind) {
+    case "rate":
+      return reason.cardId;
+    case "action":
+      return current.card?.cardId;
+    case "card_not_due":
+    case "undo":
+      return undefined;
+    default: {
+      const exhaustive: never = reason;
+      throw new Error(`Unhandled stale session reason: ${String(exhaustive)}`);
+    }
+  }
+}
+
 const ACTION_TOAST_MESSAGES: Readonly<Record<ActiveReviewCardAction, string>> = {
   bury_card: "Buried Card until tomorrow.",
   bury_note: "Buried Note's Cards until tomorrow.",
@@ -402,12 +421,7 @@ function ActiveStudyPage() {
 
   const recoverStaleSession = useCallback(
     async (current: StudySessionData, reason: StaleSessionReason): Promise<void> => {
-      const admittedCardId =
-        reason.kind === "rate"
-          ? reason.cardId
-          : reason.kind === "action"
-            ? current.card?.cardId
-            : undefined;
+      const admittedCardId = admittedCardIdForStaleRecovery(current, reason);
       const nextSession = await fetchSessionForTarget(
         current,
         admittedCardId ? { admittedCardId } : undefined,
@@ -590,8 +604,7 @@ function ActiveStudyPage() {
         const intervalLabel = reveal?.ratingPreviews[input.rating]?.label;
         pushUndoEntry(rateData.undoEntry);
         setSession(rateData.nextSession);
-        setReveal(null);
-        lastSubmittedAnswerRef.current = undefined;
+        clearReveal();
         const ratingMessage = intervalLabel
           ? `Rated ${RATING_LABELS[input.rating]}. Next interval: ${intervalLabel}.`
           : `Rated ${RATING_LABELS[input.rating]}.`;
@@ -637,14 +650,23 @@ function ActiveStudyPage() {
       observedRevision,
       pushUndoEntry,
       recoverStaleSession,
+      clearReveal,
       reveal,
       announce,
       clearAnnouncement,
     ],
   );
 
-  const handleCardAction = useCallback(
-    async (action: ActiveReviewCardAction) => {
+  const runStudyCardAction = useCallback(
+    async (options: {
+      readonly payload:
+        | { readonly action: ActiveReviewCardAction }
+        | { readonly action: "set_due_date"; readonly setDueDate: SetDueDateDialogSubmitPayload }
+        | { readonly action: "reset_card"; readonly resetCard: ResetCardsDialogSubmitPayload };
+      readonly toastIdPrefix: string;
+      readonly toastMessage: string;
+      readonly fallbackError: string;
+    }) => {
       if (!session?.card) {
         return;
       }
@@ -658,7 +680,7 @@ function ActiveStudyPage() {
           body: JSON.stringify({
             ...getSessionTargetBody(session),
             cardId: session.card.cardId,
-            action,
+            ...options.payload,
             studyEarly: session.studyEarly,
             baseRevision: observedRevision,
             operationId: createOperationId(),
@@ -676,18 +698,17 @@ function ActiveStudyPage() {
         }
 
         if (!response.ok || !body?.result) {
-          throw new Error(body?.error ?? "Could not apply Card action.");
+          throw new Error(body?.error ?? options.fallbackError);
         }
 
         pushUndoEntry(body.result.undoEntry);
         setSession(body.result.nextSession);
-        setReveal(null);
-        lastSubmittedAnswerRef.current = undefined;
-        showInfoToast("act", ACTION_TOAST_MESSAGES[action], { canUndo: true });
+        clearReveal();
+        showInfoToast(options.toastIdPrefix, options.toastMessage, { canUndo: true });
       } catch (error) {
         setToast({
           id: `err-${Date.now()}`,
-          message: error instanceof Error ? error.message : "Could not apply Card action.",
+          message: error instanceof Error ? error.message : options.fallbackError,
           tone: "error",
         });
       } finally {
@@ -700,135 +721,43 @@ function ActiveStudyPage() {
       observedRevision,
       pushUndoEntry,
       recoverStaleSession,
+      clearReveal,
       showInfoToast,
       clearAnnouncement,
     ],
+  );
+
+  const handleCardAction = useCallback(
+    (action: ActiveReviewCardAction) =>
+      runStudyCardAction({
+        payload: { action },
+        toastIdPrefix: "act",
+        toastMessage: ACTION_TOAST_MESSAGES[action],
+        fallbackError: "Could not apply Card action.",
+      }),
+    [runStudyCardAction],
   );
 
   const handleSetDueDate = useCallback(
-    async (payload: SetDueDateDialogSubmitPayload) => {
-      if (!session?.card) {
-        return;
-      }
-      clearAnnouncement();
-      setBusy(true);
-      try {
-        const response = await fetch("/api/study/action", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            ...getSessionTargetBody(session),
-            cardId: session.card.cardId,
-            action: "set_due_date",
-            setDueDate: payload,
-            studyEarly: session.studyEarly,
-            baseRevision: observedRevision,
-            operationId: createOperationId(),
-          }),
-        });
-        const body = (await response.json().catch(() => null)) as {
-          result?: StudyCardActionData;
-          error?: string;
-          code?: string;
-        } | null;
-
-        if (isStaleRevisionConflict(response, body)) {
-          await recoverStaleSession(session, { kind: "action" });
-          return;
-        }
-
-        if (!response.ok || !body?.result) {
-          throw new Error(body?.error ?? "Could not set Card due date.");
-        }
-
-        pushUndoEntry(body.result.undoEntry);
-        setSession(body.result.nextSession);
-        setReveal(null);
-        lastSubmittedAnswerRef.current = undefined;
-        showInfoToast("due", "Updated Card due date.", { canUndo: true });
-      } catch (error) {
-        setToast({
-          id: `err-${Date.now()}`,
-          message: error instanceof Error ? error.message : "Could not set Card due date.",
-          tone: "error",
-        });
-      } finally {
-        setBusy(false);
-      }
-    },
-    [
-      session,
-      getSessionTargetBody,
-      observedRevision,
-      pushUndoEntry,
-      recoverStaleSession,
-      showInfoToast,
-      clearAnnouncement,
-    ],
+    (payload: SetDueDateDialogSubmitPayload) =>
+      runStudyCardAction({
+        payload: { action: "set_due_date", setDueDate: payload },
+        toastIdPrefix: "due",
+        toastMessage: "Updated Card due date.",
+        fallbackError: "Could not set Card due date.",
+      }),
+    [runStudyCardAction],
   );
 
   const handleResetCard = useCallback(
-    async (payload: ResetCardsDialogSubmitPayload) => {
-      if (!session?.card) {
-        return;
-      }
-      clearAnnouncement();
-      setBusy(true);
-      try {
-        const response = await fetch("/api/study/action", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            ...getSessionTargetBody(session),
-            cardId: session.card.cardId,
-            action: "reset_card",
-            resetCard: payload,
-            studyEarly: session.studyEarly,
-            baseRevision: observedRevision,
-            operationId: createOperationId(),
-          }),
-        });
-        const body = (await response.json().catch(() => null)) as {
-          result?: StudyCardActionData;
-          error?: string;
-          code?: string;
-        } | null;
-
-        if (isStaleRevisionConflict(response, body)) {
-          await recoverStaleSession(session, { kind: "action" });
-          return;
-        }
-
-        if (!response.ok || !body?.result) {
-          throw new Error(body?.error ?? "Could not reset Card.");
-        }
-
-        pushUndoEntry(body.result.undoEntry);
-        setSession(body.result.nextSession);
-        setReveal(null);
-        lastSubmittedAnswerRef.current = undefined;
-        showInfoToast("reset", "Reset Card to New.", { canUndo: true });
-      } catch (error) {
-        setToast({
-          id: `err-${Date.now()}`,
-          message: error instanceof Error ? error.message : "Could not reset Card.",
-          tone: "error",
-        });
-      } finally {
-        setBusy(false);
-      }
-    },
-    [
-      session,
-      getSessionTargetBody,
-      observedRevision,
-      pushUndoEntry,
-      recoverStaleSession,
-      showInfoToast,
-      clearAnnouncement,
-    ],
+    (payload: ResetCardsDialogSubmitPayload) =>
+      runStudyCardAction({
+        payload: { action: "reset_card", resetCard: payload },
+        toastIdPrefix: "reset",
+        toastMessage: "Reset Card to New.",
+        fallbackError: "Could not reset Card.",
+      }),
+    [runStudyCardAction],
   );
 
   const handleUndo = useCallback(async () => {
@@ -872,8 +801,7 @@ function ActiveStudyPage() {
 
       setUndoStack((prev) => prev.slice(0, -1));
       setSession(body.undo.nextSession);
-      setReveal(null);
-      lastSubmittedAnswerRef.current = undefined;
+      clearReveal();
       showInfoToast("undo", formatUndoneMessage(topEntry.label), { canUndo: false });
     } catch (error) {
       setToast({
@@ -890,6 +818,7 @@ function ActiveStudyPage() {
     observedRevision,
     undoStack,
     recoverStaleSession,
+    clearReveal,
     showInfoToast,
     clearAnnouncement,
   ]);
@@ -903,8 +832,7 @@ function ActiveStudyPage() {
       try {
         const nextSession = await fetchSessionForTarget(session, { studyEarly, overrideDeckId });
         setSession(nextSession);
-        setReveal(null);
-        lastSubmittedAnswerRef.current = undefined;
+        clearReveal();
       } catch (error) {
         setToast({
           id: `err-${Date.now()}`,
@@ -915,7 +843,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, fetchSessionForTarget],
+    [session, fetchSessionForTarget, clearReveal],
   );
 
   const handleUnburyFromCaughtUp = useCallback(async () => {
