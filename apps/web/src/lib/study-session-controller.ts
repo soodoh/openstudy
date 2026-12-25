@@ -1155,6 +1155,9 @@ export function createStudySessionController(options: {
         if (!isStaleBaseRevisionError(error)) {
           throw error;
         }
+        if (disposed || epoch !== sessionEpoch) {
+          throw new Error(STALE_COLLECTION_MESSAGE);
+        }
 
         const [detailResult, , nextSession] = await Promise.all([
           fetchNoteDetailStatus(transport, detail.note.id),
@@ -1350,12 +1353,11 @@ export function useStudySessionController(options: {
       onOverviewRefreshNeeded: () => latestOptionsRef.current.onOverviewRefreshNeeded?.(),
     }),
   );
-  const disposedRef = useRef(false);
+  const disposedControllerRef = useRef<StudySessionController | null>(null);
   const lastInitialSessionRef = useRef(options.initialSession);
 
   useEffect(() => {
-    if (disposedRef.current) {
-      disposedRef.current = false;
+    if (disposedControllerRef.current === controller) {
       const latest = latestOptionsRef.current;
       lastInitialSessionRef.current = latest.initialSession;
       setController(
@@ -1367,9 +1369,10 @@ export function useStudySessionController(options: {
           onOverviewRefreshNeeded: () => latestOptionsRef.current.onOverviewRefreshNeeded?.(),
         }),
       );
+      return;
     }
     return () => {
-      disposedRef.current = true;
+      disposedControllerRef.current = controller;
       controller.dispose();
     };
   }, [controller]);

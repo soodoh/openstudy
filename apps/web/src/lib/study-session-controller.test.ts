@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { StudyDay } from "@openstudy/domain";
+import { createElement, StrictMode } from "react";
+import { renderToString } from "react-dom/server";
 import type {
   CollectionOverviewData,
   NoteDetailData,
@@ -10,7 +12,6 @@ import type {
   StudyCardInfoData,
   StudyRatingPreviews,
   StudySessionData,
-  StudyUndoEntry,
   UndoStudyActionData,
 } from "../server/runtime-registry";
 import { ApiError } from "./http-error";
@@ -20,6 +21,7 @@ import {
   createStudySessionController,
   STUDY_UNDO_STACK_LIMIT,
   type StudySessionSnapshot,
+  useStudySessionController,
 } from "./study-session-controller";
 
 const STUDY_DAY = "2026-12-24" as StudyDay;
@@ -1693,6 +1695,93 @@ describe("study-session-controller", () => {
     expect(controller.getSnapshot().editNote.open).toBe(false);
     expect(controller.getSnapshot().toast?.message).toBe("Saved Note changes.");
   });
+
+  test("saveEditNote 409 catch skips recovery fetches when sessionEpoch changed or controller was disposed", async () => {
+    const patchDeferred = createDeferred<PatchCollectionNoteResult>();
+    let overviewRefreshCount = 0;
+    const { transport, calls } = createFakeTransport({
+      patchNote: () => patchDeferred.promise,
+    });
+
+    const controller = createStudySessionController({
+      initialSession: makeSession({ collectionRevision: 5 }),
+      transport,
+      onOverviewRefreshNeeded: () => {
+        overviewRefreshCount += 1;
+      },
+    });
+
+    await controller.openEditNote();
+    const noteDetailCallsBeforeSave = calls.getNoteDetail.length;
+    const savePromise = controller.saveEditNote({
+      mode: "edit",
+      noteTypeId: "nt-basic",
+      deckId: "deck-1",
+      fields: { Front: "Draft", Back: "Answer 1" },
+      tags: ["bio"],
+      confirmOrphanCards: false,
+    });
+
+    // Navigate away while patchNote is in flight
+    controller.syncRouteSession(
+      makeSession({
+        scope: "deck",
+        deckId: "deck-2",
+        collectionRevision: 9,
+      }),
+    );
+
+    patchDeferred.reject(
+      new ApiError("Stale revision", { status: 409, code: "STALE_BASE_REVISION" }),
+    );
+    await expect(savePromise).rejects.toThrow(
+      "Your Collection changed elsewhere. Please try again.",
+    );
+    expect(calls.getNoteDetail).toHaveLength(noteDetailCallsBeforeSave);
+    expect(calls.loadSession).toHaveLength(0);
+    expect(overviewRefreshCount).toBe(0);
+  });
+
+  test("useStudySessionController renders deterministically under SSR StrictMode via useSyncExternalStore", () => {
+    const { transport } = createFakeTransport();
+    const initialSession = makeSession({ collectionRevision: 7 });
+
+    const html1 = renderToString(
+      createElement(
+        StrictMode,
+        null,
+        createElement(StudyControllerProbe, {
+          initialSession,
+          overviewRevision: 9,
+          transport,
+        }),
+      ),
+    );
+    const html2 = renderToString(
+      createElement(
+        StrictMode,
+        null,
+        createElement(StudyControllerProbe, {
+          initialSession,
+          overviewRevision: 9,
+          transport,
+        }),
+      ),
+    );
+    expect(html1).toBe("<div>deck-1:9:0</div>");
+    expect(html2).toBe(html1);
+  });
 });
 
-export type { CollectionOverviewData, StudyUndoEntry };
+function StudyControllerProbe(props: {
+  readonly initialSession: StudySessionData | null;
+  readonly overviewRevision?: number;
+  readonly transport: StudySessionTransport;
+}) {
+  const { state } = useStudySessionController(props);
+  return createElement(
+    "div",
+    null,
+    `${state.session?.deckId}:${state.observedRevision}:${state.undoStack.length}`,
+  );
+}
