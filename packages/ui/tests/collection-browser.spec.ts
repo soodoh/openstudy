@@ -126,6 +126,89 @@ test.describe("CollectionBrowser browser stories", () => {
     await expect(component.getByTestId("browser-card-row-card-mito-1")).toBeVisible();
   });
 
+  test("traps Tab/Shift+Tab inside the mobile Filter Sidebar dialog, dismisses on Escape, and restores trigger focus (#314)", async ({
+    mount,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const component = await mount("components/collection-browser/InteractiveBrowser");
+
+    const openTrigger = component.getByTestId("browser-open-sidebar-mobile");
+    await openTrigger.click();
+    const mobileSidebar = component.getByTestId("browser-filter-sidebar-mobile");
+    await expect(mobileSidebar).toBeVisible();
+
+    const closeBtn = mobileSidebar.getByRole("button", { name: "Close Filters" });
+    const trashLink = mobileSidebar.getByTestId("browser-sidebar-trash-link");
+    await expect(closeBtn).toBeFocused();
+
+    await page.keyboard.press("Shift+Tab");
+    await expect(trashLink).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(closeBtn).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(mobileSidebar).toHaveCount(0);
+    await expect(openTrigger).toBeFocused();
+  });
+
+  test("closes the mobile Filter Sidebar on resize to desktop and preserves Tab and modal focus restoration (#314)", async ({
+    mount,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const component = await mount("components/collection-browser/InteractiveBrowser");
+
+    await component.getByTestId("browser-open-sidebar-mobile").click();
+    const mobileSidebar = component.getByTestId("browser-filter-sidebar-mobile");
+    await expect(mobileSidebar).toBeVisible();
+    await expect(mobileSidebar.getByRole("button", { name: "Close Filters" })).toBeFocused();
+
+    // Resize to desktop (>= 1024px) without closing first
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(mobileSidebar).toHaveCount(0);
+
+    // Desktop Tab navigation moves focus normally across visible elements (not deadlocked)
+    await page.keyboard.press("Tab");
+    const firstFocused = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body) return null;
+      const rect = el.getBoundingClientRect();
+      return {
+        tag: el.tagName,
+        visible: rect.width > 0 && rect.height > 0,
+        testId: el.getAttribute("data-testid"),
+        label: el.getAttribute("aria-label") ?? el.textContent?.trim() ?? "",
+      };
+    });
+    expect(firstFocused?.visible).toBe(true);
+
+    await page.keyboard.press("Tab");
+    const secondFocused = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body) return null;
+      const rect = el.getBoundingClientRect();
+      return {
+        tag: el.tagName,
+        visible: rect.width > 0 && rect.height > 0,
+        testId: el.getAttribute("data-testid"),
+        label: el.getAttribute("aria-label") ?? el.textContent?.trim() ?? "",
+      };
+    });
+    expect(secondFocused?.visible).toBe(true);
+    expect(secondFocused).not.toEqual(firstFocused);
+
+    // Subsequent desktop modal restores focus to its trigger when dismissed
+    await component.getByTestId("browser-select-row-card-chloro-1").check();
+    const setDueDateBtn = component.getByTestId("bulk-desktop-set-due-date");
+    await setDueDateBtn.click();
+    const dueDialog = page.getByTestId("set-due-date-dialog");
+    await expect(dueDialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dueDialog).toHaveCount(0);
+    await expect(setDueDateBtn).toBeFocused();
+  });
+
   test("executes desktop Cards-mode & Notes-mode bulk actions including partial-Sibling warning, Change Note Type orphan confirmation, and Find & Replace live preview", async ({
     mount,
     page,
