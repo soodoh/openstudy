@@ -183,8 +183,11 @@ describe("@openstudy/db migrations & schema compatibility", () => {
       );
 
       expect(migrateDatabase(conn).appliedCount).toBe(SUPPORTED_SCHEMA_VERSION - 8);
-      expect(getCollectionByUserId(conn, "legacy-user")).toEqual(prior);
-      // Existing Users aren't asked to choose a time zone.
+      expect(getCollectionByUserId(conn, "legacy-user")).toEqual({
+        ...prior,
+        timezoneAutomatic: true,
+      });
+      // Existing Users aren't asked to choose a time zone, and switch to Automatic.
       expect(getCollectionOverview(conn, prior.id)?.timezoneAwaitingChoice).toBe(false);
       expect(loadReviewById(conn, prior.id, "native-detached-review")).toMatchObject({
         cardId: null,
@@ -264,6 +267,36 @@ describe("@openstudy/db migrations & schema compatibility", () => {
       expect(save("UTC").ok).toBe(true);
       migrateDatabase(conn, { serverTimezone: "America/Los_Angeles" });
       expect(collection()).toMatchObject({ timezone: "UTC", revision: 2 });
+    } finally {
+      conn.close();
+    }
+  });
+
+  test("upgrading from schema 23 switches existing Collections to Automatic while keeping their time zone", () => {
+    const legacyFolder = join(createTempDir(), "drizzle");
+    cpSync(DEFAULT_MIGRATIONS_FOLDER, legacyFolder, { recursive: true });
+    const journalPath = join(legacyFolder, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries: unknown[] };
+    journal.entries = journal.entries.slice(0, 23);
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const conn = openDatabase({ dataDir: createTempDir() });
+    try {
+      migrate(conn.db, { migrationsFolder: legacyFolder });
+      conn.sqlite.run(
+        "INSERT INTO instance_metadata(id, schema_version, created_at, updated_at) VALUES (1, 23, 1000, 1000)",
+      );
+      conn.sqlite.exec("PRAGMA user_version = 23");
+      insertLegacyUser(conn);
+      const { collectionId } = insertLegacyCollection(conn);
+      conn.sqlite.run("UPDATE collections SET timezone = 'America/New_York' WHERE id = ?", [
+        collectionId,
+      ]);
+
+      expect(migrateDatabase(conn).appliedCount).toBe(SUPPORTED_SCHEMA_VERSION - 23);
+      expect(getCollectionByUserId(conn, "legacy-user")).toMatchObject({
+        timezone: "America/New_York",
+        timezoneAutomatic: true,
+      });
     } finally {
       conn.close();
     }

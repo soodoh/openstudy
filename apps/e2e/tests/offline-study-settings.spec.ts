@@ -10,7 +10,7 @@ import {
 test.use({ ignoreHTTPSErrors: true });
 
 interface SnapshotRows {
-  collection: { timezone: string; dayRolloverHour: number };
+  collection: { timezone: string; timezoneAutomatic: boolean; dayRolloverHour: number };
   decks: Array<{ id: string; presetId: string; overrides: Record<string, unknown> }>;
   deckPresets: Array<{
     id: string;

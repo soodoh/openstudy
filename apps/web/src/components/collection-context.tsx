@@ -50,6 +50,124 @@ export function useCollection(): CollectionContextValue {
   return ctx;
 }
 
+export type OverviewFetch = (
+  input: string | URL | Request,
+  init?: RequestInit,
+) => Promise<Response>;
+
+export interface CollectionOverviewController {
+  readonly getOverview: () => CollectionOverviewData | null;
+  readonly setOverview: (next: CollectionOverviewData) => CollectionOverviewData;
+  readonly refreshOverview: () => Promise<CollectionOverviewData | null>;
+  readonly ensureOverview: () => Promise<CollectionOverviewData | null>;
+}
+
+export interface CollectionOverviewControllerOptions {
+  readonly initialOverview: CollectionOverviewData | null;
+  readonly onChange: (overview: CollectionOverviewData) => void;
+  readonly fetch?: OverviewFetch;
+}
+
+function isOlderRevisionForSameCollection(
+  current: CollectionOverviewData,
+  next: CollectionOverviewData,
+): boolean {
+  return (
+    current.collection.id === next.collection.id &&
+    next.collection.revision < current.collection.revision
+  );
+}
+
+export function createCollectionOverviewController(
+  options: CollectionOverviewControllerOptions,
+): CollectionOverviewController {
+  let current = options.initialOverview;
+  let epoch = 0;
+  let inFlightRefresh: Promise<CollectionOverviewData | null> | null = null;
+
+  const setOverview = (next: CollectionOverviewData): CollectionOverviewData => {
+    if (current !== null && isOlderRevisionForSameCollection(current, next)) {
+      return current;
+    }
+    epoch += 1;
+    inFlightRefresh = null;
+    current = next;
+    options.onChange(next);
+    return next;
+  };
+
+  const refreshOverview = (): Promise<CollectionOverviewData | null> => {
+    const requestEpoch = ++epoch;
+
+    const run = (async (): Promise<CollectionOverviewData | null> => {
+      try {
+        const response = await (options.fetch
+          ? options.fetch("/api/collection/overview", { credentials: "same-origin" })
+          : fetch("/api/collection/overview", { credentials: "same-origin" }));
+        if (requestEpoch !== epoch) {
+          return current;
+        }
+        if (!response.ok) {
+          return null;
+        }
+
+        const payload = (await response.json()) as { overview?: CollectionOverviewData };
+        if (requestEpoch !== epoch) {
+          return current;
+        }
+        if (!payload.overview) {
+          return null;
+        }
+        if (current !== null && isOlderRevisionForSameCollection(current, payload.overview)) {
+          return current;
+        }
+
+        current = payload.overview;
+        options.onChange(payload.overview);
+        return payload.overview;
+      } catch (error) {
+        if (requestEpoch !== epoch) {
+          return current;
+        }
+        throw error;
+      }
+    })();
+
+    inFlightRefresh = run;
+    const clearInFlight = () => {
+      if (inFlightRefresh === run) {
+        inFlightRefresh = null;
+      }
+    };
+    void run.then(clearInFlight, clearInFlight);
+    return run;
+  };
+
+  const ensureOverview = async (): Promise<CollectionOverviewData | null> => {
+    if (current !== null) {
+      return current;
+    }
+    let loaded = await refreshOverview();
+    while (!loaded) {
+      if (current !== null) {
+        return current;
+      }
+      if (!inFlightRefresh) {
+        return null;
+      }
+      loaded = await inFlightRefresh;
+    }
+    return loaded;
+  };
+
+  return {
+    getOverview: () => current,
+    setOverview,
+    refreshOverview,
+    ensureOverview,
+  };
+}
+
 export function CollectionProvider({
   initialOverview,
   children,
@@ -68,31 +186,32 @@ export function CollectionProvider({
     readonly CommandPaletteItem[]
   >([]);
   const composerDialogRef = useRef<HTMLDivElement | null>(null);
+  const lastInitialOverviewRef = useRef(initialOverview);
+  const controllerRef = useRef<CollectionOverviewController | null>(null);
+  if (!controllerRef.current) {
+    controllerRef.current = createCollectionOverviewController({
+      initialOverview,
+      onChange: setOverviewState,
+    });
+  }
+  const controller = controllerRef.current;
+
+  const setOverview = useCallback(
+    (next: CollectionOverviewData) => {
+      controller.setOverview(next);
+    },
+    [controller],
+  );
 
   useEffect(() => {
-    if (initialOverview) {
-      setOverviewState(initialOverview);
+    if (!initialOverview || initialOverview === lastInitialOverviewRef.current) {
+      return;
     }
-  }, [initialOverview]);
+    lastInitialOverviewRef.current = initialOverview;
+    setOverview(initialOverview);
+  }, [initialOverview, setOverview]);
 
-  const setOverview = useCallback((next: CollectionOverviewData) => {
-    setOverviewState(next);
-  }, []);
-
-  const refreshOverview = useCallback(async (): Promise<CollectionOverviewData | null> => {
-    const response = await fetch("/api/collection/overview", {
-      credentials: "same-origin",
-    });
-    if (!response.ok) {
-      return null;
-    }
-    const payload = (await response.json()) as { overview?: CollectionOverviewData };
-    if (payload.overview) {
-      setOverviewState(payload.overview);
-      return payload.overview;
-    }
-    return null;
-  }, []);
+  const refreshOverview = useCallback(() => controller.refreshOverview(), [controller]);
 
   const openAddNote = useCallback(
     (options?: OpenAddNoteOptions) => {
@@ -101,9 +220,10 @@ export function CollectionProvider({
       setComposerNoteTypeId(options?.noteTypeId);
       setComposerOpen(true);
 
-      if (!overview) {
+      if (!controller.getOverview()) {
         setLoadingOverview(true);
-        void refreshOverview()
+        void controller
+          .ensureOverview()
           .then((loaded) => {
             if (!loaded) {
               setComposerLoadError("Could not load your Collection.");
@@ -117,7 +237,7 @@ export function CollectionProvider({
           });
       }
     },
-    [overview, refreshOverview],
+    [controller],
   );
 
   useModalFocusTrap({
@@ -153,19 +273,21 @@ export function CollectionProvider({
       }
 
       if (body.overview) {
-        setOverviewState(body.overview);
+        setOverview(body.overview);
       } else {
         void refreshOverview();
       }
 
-      const targetDeck = (body.overview ?? overview)?.decks.find((d) => d.id === payload.deckId);
+      const targetDeck = (body.overview ?? controller.getOverview())?.decks.find(
+        (d) => d.id === payload.deckId,
+      );
       return {
         noteId: body.note.noteId,
         cardCount: body.note.generatedCards.length,
         deckPath: targetDeck?.path ?? "Default",
       };
     },
-    [overview, refreshOverview],
+    [controller, refreshOverview, setOverview],
   );
 
   const value = useMemo<CollectionContextValue>(

@@ -1,11 +1,11 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 
 /**
- * Runs synchronously before paint in the browser and falls back to `useEffect` during SSR
- * so React does not emit `useLayoutEffect` warnings on the server.
+ * Runs synchronously before paint in browser environments and falls back to `useEffect` during SSR
+ * so React never emits `useLayoutEffect` server warnings.
  */
 export const useIsomorphicLayoutEffect =
-  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+  typeof document !== "undefined" ? useLayoutEffect : useEffect;
 
 const FOCUSABLE_SELECTOR = [
   'a[href]:not([tabindex="-1"])',

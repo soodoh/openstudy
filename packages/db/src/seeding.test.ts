@@ -339,12 +339,12 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
 });
 
 describe("choosing the Collection time zone", () => {
-  function setup(options?: { readonly timezone?: string }) {
+  function setup(options?: { readonly timezone?: string; readonly timezoneAutomatic?: boolean }) {
     const conn = openDatabase({ dataDir: createTempDir() });
     migrateDatabase(conn);
     insertUser(conn, "usr-tz", "tz@example.com");
     const seed = ensureUserCollectionSeeded(conn, "usr-tz", options);
-    const run = (command: DomainCommand) =>
+    const run = (command: DomainCommand, now?: number) =>
       executeCollectionCommand(
         conn,
         {
@@ -353,7 +353,7 @@ describe("choosing the Collection time zone", () => {
           collectionId: seed.collectionId,
           command,
         },
-        { actorUserId: "usr-tz" },
+        { actorUserId: "usr-tz", ...(now !== undefined ? { now } : {}) },
       );
     return {
       ...seed,
@@ -368,6 +368,7 @@ describe("choosing the Collection time zone", () => {
         const overview = getCollectionOverview(conn, seed.collectionId);
         return {
           timezone: overview?.collection.timezone,
+          automatic: overview?.collection.timezoneAutomatic,
           awaiting: overview?.timezoneAwaitingChoice,
         };
       },
@@ -375,14 +376,21 @@ describe("choosing the Collection time zone", () => {
     };
   }
 
-  test("a Collection seeded with a time zone, UTC included, awaits no choice; without a valid one it does", () => {
-    for (const [timezone, expected] of [
-      ["Europe/Paris", { timezone: "Europe/Paris", awaiting: false }],
-      ["UTC", { timezone: "UTC", awaiting: false }],
-      ["Mars/Olympus_Mons", { timezone: "UTC", awaiting: true }],
-      [undefined, { timezone: "UTC", awaiting: true }],
+  test("a Collection seeded with a time zone, UTC included, awaits no choice; without a valid one it does, and Automatic defaults on", () => {
+    for (const [options, expected] of [
+      [
+        { timezone: "Europe/Paris" },
+        { timezone: "Europe/Paris", automatic: true, awaiting: false },
+      ],
+      [
+        { timezone: "Europe/Paris", timezoneAutomatic: false },
+        { timezone: "Europe/Paris", automatic: false, awaiting: false },
+      ],
+      [{ timezone: "UTC" }, { timezone: "UTC", automatic: true, awaiting: false }],
+      [{ timezone: "Mars/Olympus_Mons" }, { timezone: "UTC", automatic: true, awaiting: true }],
+      [undefined, { timezone: "UTC", automatic: true, awaiting: true }],
     ] as const) {
-      const collection = setup({ timezone });
+      const collection = setup(options);
       try {
         expect(collection.state()).toEqual(expected);
       } finally {
@@ -446,7 +454,22 @@ describe("choosing the Collection time zone", () => {
         },
       ];
       run({ type: "collection.update_preferences", payload: { trashRetentionDays: 10 } });
-      expect(collection.state()).toEqual({ timezone: "UTC", awaiting: true });
+      expect(collection.state()).toEqual({ timezone: "UTC", automatic: true, awaiting: true });
+      // An automatic update is refused while timezoneAwaitingChoice is set and never advances revision.
+      expect(
+        run(
+          {
+            type: "collection.update_preferences",
+            payload: { timezone: "Asia/Tokyo", automaticUpdate: true },
+          },
+          Date.UTC(2026, 0, 15, 20, 0, 0),
+        ),
+      ).toMatchObject({
+        ok: false,
+        code: "INVARIANT_VIOLATION",
+        message: "Choose your time zone before studying.",
+      });
+      expect(collection.state()).toEqual({ timezone: "UTC", automatic: true, awaiting: true });
       for (const command of recording) {
         expect(run(command)).toMatchObject({
           ok: false,
@@ -457,8 +480,130 @@ describe("choosing the Collection time zone", () => {
 
       run({ type: "collection.update_preferences", payload: { timezone: "UTC" } });
 
-      expect(collection.state()).toEqual({ timezone: "UTC", awaiting: false });
+      expect(collection.state()).toEqual({ timezone: "UTC", automatic: true, awaiting: false });
       expect(run(rate)).toMatchObject({ ok: true });
+    } finally {
+      collection.close();
+    }
+  });
+
+  test("automatic time zone command moves forward, waits on backward Study Day, and ignores fixed Collections", () => {
+    const collection = setup({ timezone: "America/Los_Angeles", timezoneAutomatic: true });
+    try {
+      // LA -> Tokyo at 2026-01-15T20:00:00Z moves Study Day 2026-01-15 -> 2026-01-16: applies immediately.
+      expect(
+        collection.run(
+          {
+            type: "collection.update_preferences",
+            payload: { timezone: "Asia/Tokyo", automaticUpdate: true },
+          },
+          Date.UTC(2026, 0, 15, 20, 0, 0),
+        ).ok,
+      ).toBe(true);
+      expect(collection.state()).toEqual({
+        timezone: "Asia/Tokyo",
+        automatic: true,
+        awaiting: false,
+      });
+
+      // Tokyo -> LA at 2026-01-15T20:00:00Z would move Study Day 2026-01-16 -> 2026-01-15: waits.
+      expect(
+        collection.run(
+          {
+            type: "collection.update_preferences",
+            payload: { timezone: "America/Los_Angeles", automaticUpdate: true },
+          },
+          Date.UTC(2026, 0, 15, 20, 0, 0),
+        ).ok,
+      ).toBe(true);
+      expect(collection.state()).toEqual({
+        timezone: "Asia/Tokyo",
+        automatic: true,
+        awaiting: false,
+      });
+
+      // Once LA catches up at 2026-01-16T12:00:00Z (04:00 LA / 21:00 Tokyo, both 2026-01-16): applies.
+      expect(
+        collection.run(
+          {
+            type: "collection.update_preferences",
+            payload: { timezone: "America/Los_Angeles", automaticUpdate: true },
+          },
+          Date.UTC(2026, 0, 16, 12, 0, 0),
+        ).ok,
+      ).toBe(true);
+      expect(collection.state()).toEqual({
+        timezone: "America/Los_Angeles",
+        automatic: true,
+        awaiting: false,
+      });
+
+      // Switching to a fixed zone stops automatic changes.
+      expect(
+        collection.run({
+          type: "collection.update_preferences",
+          payload: { timezone: "America/Los_Angeles", timezoneAutomatic: false },
+        }).ok,
+      ).toBe(true);
+      expect(
+        collection.run(
+          {
+            type: "collection.update_preferences",
+            payload: { timezone: "Asia/Tokyo", automaticUpdate: true },
+          },
+          Date.UTC(2026, 0, 16, 20, 0, 0),
+        ).ok,
+      ).toBe(true);
+      expect(collection.state()).toEqual({
+        timezone: "America/Los_Angeles",
+        automatic: false,
+        awaiting: false,
+      });
+
+      // Switching Fixed -> Automatic enforces Study Day monotonicity on the server command seam.
+      expect(
+        collection.run({
+          type: "collection.update_preferences",
+          payload: { timezone: "Asia/Tokyo", timezoneAutomatic: false },
+        }).ok,
+      ).toBe(true);
+      // At 2026-01-15T20:00:00Z, Tokyo is on 2026-01-16 while LA is on 2026-01-15: keep Tokyo.
+      expect(
+        collection.run(
+          {
+            type: "collection.update_preferences",
+            payload: { timezone: "America/Los_Angeles", timezoneAutomatic: true },
+          },
+          Date.UTC(2026, 0, 15, 20, 0, 0),
+        ).ok,
+      ).toBe(true);
+      expect(collection.state()).toEqual({
+        timezone: "Asia/Tokyo",
+        automatic: true,
+        awaiting: false,
+      });
+
+      // Fixed LA -> Automatic with forward Tokyo applies Tokyo right away.
+      expect(
+        collection.run({
+          type: "collection.update_preferences",
+          payload: { timezone: "America/Los_Angeles", timezoneAutomatic: false },
+        }).ok,
+      ).toBe(true);
+      expect(
+        collection.run(
+          {
+            type: "collection.update_preferences",
+            payload: { timezone: "Asia/Tokyo", timezoneAutomatic: true },
+          },
+          Date.UTC(2026, 0, 15, 20, 0, 0),
+        ).ok,
+      ).toBe(true);
+      expect(collection.state()).toEqual({
+        timezone: "Asia/Tokyo",
+        automatic: true,
+        awaiting: false,
+      });
     } finally {
       collection.close();
     }

@@ -85,11 +85,21 @@ test.describe("DeckPresetManager, DeckOverridesDialog & StudyDaySettingsCard", (
     );
   });
 
-  test("StudyDaySettingsCard validates IANA timezone and saves timezone & dayRolloverHour", async ({
+  test("StudyDaySettingsCard offers Automatic with zone in use, explains UTC browsers, validates fixed IANA timezone, and saves", async ({
     mount,
   }) => {
     const component = await mount("components/deck-preset-manager/InteractiveStudyDaySettings");
 
+    // Starts on Automatic showing the zone in use and explaining browsers that always report UTC
+    await expect(component.getByRole("radio", { name: /Automatic/i })).toBeChecked();
+    await expect(component.getByText(/Zone in use: UTC/i)).toBeVisible();
+    await expect(
+      component.getByText(/browsers that always report UTC need a fixed time zone/i),
+    ).toBeVisible();
+    await expect(component.getByLabel("Timezone (IANA)")).toHaveCount(0);
+
+    // Switch to Fixed time zone -> validates invalid zone and saves fixed zone + rollover hour
+    await component.getByRole("radio", { name: /Fixed time zone/i }).check();
     await component.getByLabel("Timezone (IANA)").fill("Not/A_Zone");
     await component.getByRole("button", { name: "Save Study Day settings" }).click();
     await expect(component.getByTestId("study-day-settings-error")).toContainText(
@@ -102,7 +112,14 @@ test.describe("DeckPresetManager, DeckOverridesDialog & StudyDaySettingsCard", (
 
     await expect(component.getByTestId("study-day-settings-status")).toContainText("Asia/Tokyo");
     await expect(component.getByTestId("study-day-saved-json")).toContainText(
-      '"timezone":"Asia/Tokyo","dayRolloverHour":5',
+      '"timezone":"Asia/Tokyo","timezoneAutomatic":false,"dayRolloverHour":5',
+    );
+
+    // Switch back to Automatic and save
+    await component.getByRole("radio", { name: /Automatic/i }).check();
+    await component.getByRole("button", { name: "Save Study Day settings" }).click();
+    await expect(component.getByTestId("study-day-saved-json")).toContainText(
+      '"timezoneAutomatic":true,"dayRolloverHour":5',
     );
   });
 });

@@ -2,6 +2,7 @@ export type StudyDay = string;
 
 export interface CollectionPreferences {
   readonly timezone: string;
+  readonly timezoneAutomatic: boolean;
   readonly dayRolloverHour: number;
 }
 

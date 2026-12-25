@@ -379,4 +379,21 @@ test.describe("TipTap WYSIWYG NoteEditor, Media Paste/Drop, Cloze Shortcuts & Ed
     await expect(drawer).toBeVisible();
     await expect(textEditor).toBeFocused();
   });
+
+  test("restores focus to the triggering element on Escape when NoteEditorOrphanDialog omits returnFocusRef", async ({
+    mount,
+    page,
+  }) => {
+    const component = await mount("components/note-editor/OrphanDialogWithoutReturnFocusRef");
+    const triggerButton = component.getByRole("button", { name: "Open Orphan Confirmation" });
+    await triggerButton.click();
+
+    const orphanDialog = component.getByTestId("orphan-confirmation-dialog");
+    await expect(orphanDialog).toBeVisible();
+    await expect(orphanDialog.getByRole("button", { name: "Keep editing" })).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(orphanDialog).toHaveCount(0);
+    await expect(triggerButton).toBeFocused();
+  });
 });

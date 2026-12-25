@@ -1,5 +1,23 @@
 # openstudy
 
+## 0.3.27
+
+### Patch Changes
+
+- 6de4577: Fix a race where pressing `Escape` immediately after opening a dialog (such as `Card Info` from inside the Card view) could be ignored and leave the dialog open.
+
+## 0.3.26
+
+### Patch Changes
+
+- 8ad7b5d: Add an Automatic time zone option (default for new and upgraded Collections) that follows the User's device on app open, return, or study session end without moving the Study Day backwards, while keeping a fixed IANA time zone option in Settings (recommended for privacy-focused browsers that always report UTC).
+
+## 0.3.25
+
+### Patch Changes
+
+- 2c57127: Fix Type-in card answer-input auto-focus in Chromium so the input reliably receives focus on card load, card advance, and front updates without logging `focus-without-user-activation` Permissions Policy console errors or stealing focus from open dialogs.
+
 ## 0.3.24
 
 ### Patch Changes

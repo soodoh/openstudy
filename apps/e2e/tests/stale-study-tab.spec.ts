@@ -943,3 +943,129 @@ test("Edit-in-Review closes Orphaned Card dialog and surfaces plain-language not
     await harness.stop();
   }
 });
+
+test("caught-up Unbury is not reverted by a delayed mount overview response (#331)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    await harness.createNote("delayed-overview-note", "Delayed question", "Delayed answer");
+    const cardId = await harness.getActiveCardId();
+    const buried = await harness.context.request.post(`${harness.server.origin}/api/study/action`, {
+      headers: harness.headers,
+      data: {
+        deckId: harness.defaultDeckId,
+        cardId,
+        action: "bury_card",
+        operationId: "bury-for-delayed-overview",
+      },
+    });
+    expect(buried.status()).toBe(200);
+
+    let markOverviewFetched!: () => void;
+    const overviewFetched = new Promise<void>((resolve) => {
+      markOverviewFetched = resolve;
+    });
+    let releaseDelayedOverview!: () => void;
+    const delayedOverviewReleased = new Promise<void>((resolve) => {
+      releaseDelayedOverview = resolve;
+    });
+    let intercepted = false;
+    let capturedOverviewRevision = -1;
+    let capturedBuriedCount = -1;
+
+    await harness.page.route("**/api/collection/overview", async (route) => {
+      if (route.request().method() !== "GET" || intercepted) {
+        await route.continue();
+        return;
+      }
+      intercepted = true;
+      const response = await route.fetch();
+      const payload = (await response.json()) as {
+        overview: {
+          collection: { revision: number };
+          decks: { id: string; buriedCount: number }[];
+        };
+      };
+      capturedOverviewRevision = payload.overview.collection.revision;
+      capturedBuriedCount =
+        payload.overview.decks.find(({ id }) => id === harness.defaultDeckId)?.buriedCount ?? -1;
+      markOverviewFetched();
+      await delayedOverviewReleased;
+      await route.fulfill({ response, body: JSON.stringify(payload) });
+    });
+
+    const delayedOverviewResponse = harness.page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        new URL(response.url()).pathname === "/api/collection/overview",
+    );
+
+    await harness.page.goto(`${harness.server.origin}/app/study?deckId=${harness.defaultDeckId}`);
+    await overviewFetched;
+    expect(capturedBuriedCount).toBe(1);
+    await expect(harness.page.getByTestId("deck-overview-screen")).toBeVisible();
+    await expect(harness.page.getByTestId("deck-overview-buried-count")).toHaveText("1");
+
+    const unburyResponsePromise = harness.page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname ===
+          `/api/collection/decks/${harness.defaultDeckId}/unbury`,
+    );
+    await harness.page.getByTestId("deck-overview-unbury-button").click();
+    const unburyResponse = await unburyResponsePromise;
+    expect(unburyResponse.status()).toBe(200);
+    const unburyBody = (await unburyResponse.json()) as {
+      overview: { collection: { revision: number } };
+    };
+    const postUnburyRevision = unburyBody.overview.collection.revision;
+    expect(postUnburyRevision).toBeGreaterThan(capturedOverviewRevision);
+
+    await expect(harness.page.getByTestId("deck-overview-buried-count")).toHaveText("0");
+    await expect(harness.page.getByTestId("deck-overview-study-now")).toBeVisible();
+    await expect(harness.page.getByTestId("deck-overview-unbury-button")).toHaveCount(0);
+
+    // Release the older pre-unbury mount response and allow React to process it.
+    releaseDelayedOverview();
+    expect((await delayedOverviewResponse).status()).toBe(200);
+    await harness.page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+
+    await expect(harness.page.getByTestId("deck-overview-buried-count")).toHaveText("0");
+    await expect(harness.page.getByTestId("deck-overview-study-now")).toBeVisible();
+    await expect(harness.page.getByTestId("deck-overview-unbury-button")).toHaveCount(0);
+
+    // Confirm observedRevision did not regress to the delayed mount revision.
+    const limitsForm = harness.page.getByTestId("deck-overview-today-limits");
+    await limitsForm.getByLabel("New cards today").fill("25");
+    const patchRequestPromise = harness.page.waitForRequest(
+      (request) =>
+        request.method() === "PATCH" &&
+        new URL(request.url()).pathname === `/api/collection/decks/${harness.defaultDeckId}`,
+    );
+    const patchResponsePromise = harness.page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        new URL(response.url()).pathname === `/api/collection/decks/${harness.defaultDeckId}`,
+    );
+    await limitsForm.getByRole("button", { name: "Save today's limits" }).click();
+    const patchRequest = await patchRequestPromise;
+    const patchResponse = await patchResponsePromise;
+    expect((patchRequest.postDataJSON() as { baseRevision: number }).baseRevision).toBe(
+      postUnburyRevision,
+    );
+    expect(patchResponse.status()).toBe(200);
+    await expect(harness.page.getByTestId("study-toast")).toContainText(
+      "Updated today-only limits",
+    );
+
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});

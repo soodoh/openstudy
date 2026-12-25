@@ -57,6 +57,7 @@ async function seedIsolatedOfflineLearner(
         name: "Mobile Learner",
         password: credentials.password,
         timezone: "UTC",
+        timezoneAutomatic: false,
       },
     );
     expect(redeemed.ok()).toBe(true);
@@ -70,6 +71,7 @@ async function seedIsolatedOfflineLearner(
         headers: { origin },
         data: {
           timezone: "UTC",
+          timezoneAutomatic: false,
           dayRolloverHour: 4,
           operationId: `visual-rollover-${crypto.randomUUID()}`,
         },
