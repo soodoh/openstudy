@@ -71,13 +71,29 @@ test.describe("local invite-only auth E2E", () => {
     const adminPassword = "e2e-local-admin-password-001";
     createLocalAdmin(server, { email: "admin@openstudy.test", name: "E2E Admin", adminPassword });
 
-    // 3. Admin signs in via /sign-in browser route
+    // 3. Admin signs in via /sign-in browser route, including values entered before scripts arrive
     const adminContext = await browser.newContext({ ignoreHTTPSErrors: true });
     const adminPage = await adminContext.newPage();
-    await adminPage.goto(`${server.origin}/sign-in`);
+    const signInFormFilled = Promise.withResolvers<void>();
+    await adminPage.route("**/assets/*.js", async (route) => {
+      await signInFormFilled.promise;
+      await route.continue();
+    });
+    await adminPage.goto(`${server.origin}/sign-in`, { waitUntil: "commit" });
     await expect(adminPage.getByRole("heading", { name: "Sign in" })).toBeVisible();
     await adminPage.getByLabel("Email").fill("admin@openstudy.test");
     await adminPage.getByLabel("Password").fill(adminPassword);
+    signInFormFilled.resolve();
+    await adminPage.waitForLoadState("load");
+    await adminPage.unroute("**/assets/*.js");
+    await adminPage.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await expect(adminPage.getByLabel("Email")).toHaveValue("admin@openstudy.test");
+    await expect(adminPage.getByLabel("Password")).toHaveValue(adminPassword);
     await adminPage.getByRole("button", { name: "Sign in" }).click();
 
     await expect(adminPage).toHaveURL(`${server.origin}/app`);

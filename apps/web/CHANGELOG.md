@@ -1,5 +1,18 @@
 # openstudy
 
+## 0.3.20
+
+### Patch Changes
+
+- 54d2425: Fix the sign-in form dropping an email address or password entered before page scripts finish loading.
+
+## 0.3.19
+
+### Patch Changes
+
+- 9f69612: Recover automatically on the study page when the Collection changes in another tab or device after a Card is loaded or revealed. Rating, Bury, Suspend, Set Due Date, Reset Card, and Undo now refresh the study session and show a plain-language notice without revision numbers so the User can retry without reloading, keeping the undo entry on a failed Undo and showing "This card is no longer due." when a Card was answered elsewhere.
+- 88a5c80: Fix study polite live-region announcements and modal-close reading focus restoration. Hint reveals (`H`) and cancelled swipes now announce reliably after prior reveal, rating, Card action, or Undo announcements without shadowing or stale resurfacing, and closing global dialogs (`?` Shortcut Cheat Sheet, `Cmd/Ctrl+K` Command Palette, Add Note, or Custom Study) during study restores silent reading focus inside the Card without leaving a focus ring stranded on the iframe.
+
 ## 0.3.18
 
 ### Patch Changes
