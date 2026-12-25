@@ -17,7 +17,7 @@ import {
   ThemeSwitcher,
   useTheme,
 } from "@openstudy/ui";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import { useCollection } from "../../components/collection-context";
 import { createOperationId } from "../../lib/operation-id";
@@ -32,6 +32,7 @@ export const Route = createFileRoute("/app/settings")({
 
 function SettingsPage() {
   const { session, metadata, initialOverview } = AppRoute.useLoaderData();
+  const router = useRouter();
   const { overview, setOverview } = useCollection();
   const { preference, resolvedTheme } = useTheme();
   const [savingStudyDay, setSavingStudyDay] = useState(false);
@@ -202,6 +203,11 @@ function SettingsPage() {
         error?: string;
       } | null;
       if (!response.ok) {
+        if (response.status === 409) {
+          setVerificationStatus(body?.error ?? "Your email address is already verified.");
+          void router.invalidate();
+          return;
+        }
         setVerificationError(body?.error ?? "Could not send verification email.");
         return;
       }
@@ -213,7 +219,7 @@ function SettingsPage() {
     } finally {
       setSendingVerification(false);
     }
-  }, [session.user.email]);
+  }, [router, session.user.email]);
 
   return (
     <div className="space-y-8">

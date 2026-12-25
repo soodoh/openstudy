@@ -16,7 +16,7 @@ import {
 } from "./cleanup-scheduler";
 import { type InstanceConfig, loadInstanceConfig } from "./config";
 import { serveSignedMediaAsset } from "./media-service";
-import { notReadyResponse } from "./not-ready";
+import { NOT_READY_QUERY, notReadyResponse } from "./not-ready";
 import { getOfflineGrantCookieUpdate } from "./offline-grant";
 import { createPublicApi, type PublicApi } from "./public-api";
 import { publicApiNotReadyResponse } from "./public-api/problem";
@@ -267,12 +267,7 @@ export function createInstanceRuntime(
 
     verifyEmail(token: string): VerifyEmailResult {
       if (!admitsTraffic(state)) {
-        return {
-          ok: false,
-          status: 503,
-          reason: "unavailable",
-          error: "Instance not ready",
-        };
+        return { ...NOT_READY_QUERY, reason: "unavailable" };
       }
       return state.authService.verifyEmail(token);
     },

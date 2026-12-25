@@ -6,7 +6,7 @@ import type {
   CollectionReseed,
   CollectionSnapshot,
 } from "@openstudy/domain";
-import { notReadyResponse } from "./not-ready";
+import { NOT_READY_QUERY, notReadyResponse } from "./not-ready";
 import { publicApiNotReadyResponse } from "./public-api/problem";
 import type { AnkiExportResult } from "./runtime-types/anki-export";
 import type {
@@ -351,12 +351,7 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   getOfflineGrantCookieUpdate: () => null,
   previewInvitation: () => ({ valid: false, reason: "unsupported_mode" }),
   redeemInvitation: async () => notReadyResponse(),
-  verifyEmail: () => ({
-    ok: false,
-    status: 503,
-    reason: "unavailable",
-    error: "Instance not ready",
-  }),
+  verifyEmail: () => ({ ...NOT_READY_QUERY, reason: "unavailable" }),
   allowsOfflineNoteEdits: () => false,
   serveSignedMediaRequest: async () => notReadyResponse(),
 };

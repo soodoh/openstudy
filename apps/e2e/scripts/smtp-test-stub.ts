@@ -18,7 +18,6 @@ export interface SmtpTestStub {
     timeoutMs?: number,
   ): Promise<CapturedSmtpMessage>;
   setRejectNextSend(reject: boolean): void;
-  clearMessages(): void;
   stop(): Promise<void>;
 }
 
@@ -218,9 +217,6 @@ export async function startSmtpTestStub(options?: {
     },
     setRejectNextSend(reject: boolean): void {
       rejectNextSend = reject;
-    },
-    clearMessages(): void {
-      messages.length = 0;
     },
     async stop(): Promise<void> {
       for (const waiter of waiters.splice(0)) {

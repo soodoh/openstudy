@@ -30,6 +30,13 @@ test.describe("OIDC auth E2E", () => {
         clientSecret: stub.clientSecret,
         extraCaCertPath: stub.certPath,
       },
+      // Configure SMTP too so E2E confirms OIDC hides email-verification controls regardless of SMTP
+      smtp: {
+        host: "127.0.0.1",
+        port: 2525,
+        from: "noreply@openstudy.test",
+        tlsMode: "none",
+      },
     });
   });
 

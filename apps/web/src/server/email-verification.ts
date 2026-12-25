@@ -119,6 +119,12 @@ export interface CreateEmailVerificationServiceOptions {
 }
 
 const UNAVAILABLE_ERROR = "Email verification is not available on this Instance.";
+const INVALID_VERIFICATION_LINK: VerifyEmailResult = Object.freeze({
+  ok: false,
+  status: 404,
+  reason: "invalid",
+  error: "This verification link is invalid or has already been used.",
+});
 
 export function createEmailVerificationService(
   options: CreateEmailVerificationServiceOptions,
@@ -221,12 +227,7 @@ export function createEmailVerificationService(
 
       const trimmed = token.trim();
       if (!trimmed) {
-        return {
-          ok: false,
-          status: 404,
-          reason: "invalid",
-          error: "This verification link is invalid or has already been used.",
-        };
+        return INVALID_VERIFICATION_LINK;
       }
 
       const identifier = buildIdentifier(trimmed);
@@ -240,12 +241,7 @@ export function createEmailVerificationService(
           .get(identifier);
 
         if (!row) {
-          return {
-            ok: false,
-            status: 404,
-            reason: "invalid",
-            error: "This verification link is invalid or has already been used.",
-          };
+          return INVALID_VERIFICATION_LINK;
         }
 
         if (row.expires_at <= now) {
@@ -262,12 +258,7 @@ export function createEmailVerificationService(
         const liveUser = readVerificationUser(database, row.value);
         if (!liveUser) {
           database.sqlite.query("DELETE FROM verification WHERE id = ?").run(row.id);
-          return {
-            ok: false,
-            status: 404,
-            reason: "invalid",
-            error: "This verification link is invalid or has already been used.",
-          };
+          return INVALID_VERIFICATION_LINK;
         }
 
         if (liveUser.disabled_at !== null) {
@@ -283,12 +274,7 @@ export function createEmailVerificationService(
           .query("DELETE FROM verification WHERE id = ? AND expires_at > ?")
           .run(row.id, now);
         if (claim.changes !== 1) {
-          return {
-            ok: false,
-            status: 404,
-            reason: "invalid",
-            error: "This verification link is invalid or has already been used.",
-          };
+          return INVALID_VERIFICATION_LINK;
         }
 
         // Remove any other outstanding verification tokens for this User once verified.

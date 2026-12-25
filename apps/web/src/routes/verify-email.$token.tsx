@@ -39,11 +39,12 @@ function verifyEmailOnce(token: string): Promise<VerifyClientOutcome> {
         message: body?.error ?? "This verification link is invalid or has expired.",
       };
     } catch {
-      inFlightVerifications.delete(token);
       return {
         status: "error",
         message: "Unable to reach the OpenStudy server. Please try again.",
       };
+    } finally {
+      inFlightVerifications.delete(token);
     }
   })();
 
@@ -66,6 +67,7 @@ function VerifyEmailPage() {
   useEffect(() => {
     if (!available) return;
     let cancelled = false;
+    setState({ status: "verifying" });
     void verifyEmailOnce(token).then((outcome) => {
       if (cancelled) return;
       setState(outcome);
