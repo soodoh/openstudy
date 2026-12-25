@@ -23,6 +23,10 @@ import { mapCollectionRow, parseJsonSafe } from "./row-mappers";
 import { cardTemplates, collections, deckPresets, decks, noteTypes } from "./schema";
 
 export interface SeedUserCollectionOptions {
+  /**
+   * The time zone the User chose for the new Collection. Without a valid one it starts on UTC and
+   * awaits the User's choice at their first sign-in.
+   */
   readonly timezone?: string;
   readonly dayRolloverHour?: number;
   readonly now?: number;
@@ -39,11 +43,13 @@ export interface SeedUserCollectionResult {
   readonly builtInNoteTypeIds: Readonly<Record<SeededBuiltInNoteTypeKind, string>>;
 }
 
-function resolveTimezone(raw?: string): string {
-  if (raw && isValidIanaTimezone(raw)) {
-    return raw;
-  }
-  return DEFAULT_TIMEZONE;
+function resolveTimezone(raw?: string): {
+  readonly timezone: string;
+  readonly timezoneAwaitingChoice: boolean;
+} {
+  return raw && isValidIanaTimezone(raw)
+    ? { timezone: raw, timezoneAwaitingChoice: false }
+    : { timezone: DEFAULT_TIMEZONE, timezoneAwaitingChoice: true };
 }
 
 function resolveRolloverHour(raw?: number): number {
@@ -125,7 +131,7 @@ export function ensureUserCollectionSeeded(
     const isNewCollection = !col;
     if (!col) {
       const collectionId = randomUUID();
-      const timezone = resolveTimezone(options?.timezone);
+      const { timezone, timezoneAwaitingChoice } = resolveTimezone(options?.timezone);
       const dayRolloverHour = resolveRolloverHour(options?.dayRolloverHour);
 
       connection.db
@@ -134,6 +140,7 @@ export function ensureUserCollectionSeeded(
           id: collectionId,
           userId,
           timezone,
+          timezoneAwaitingChoice,
           dayRolloverHour,
           trashRetentionDays: DEFAULT_TRASH_RETENTION_DAYS,
           unusedMediaCleanupEnabled: DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED,
@@ -151,6 +158,7 @@ export function ensureUserCollectionSeeded(
         id: collectionId,
         userId,
         timezone,
+        timezoneAwaitingChoice,
         dayRolloverHour,
         trashRetentionDays: DEFAULT_TRASH_RETENTION_DAYS,
         unusedMediaCleanupEnabled: DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED,

@@ -3,7 +3,7 @@ import {
   PUBLIC_API_TEST_ORIGIN,
   type PublicApiHarness,
 } from "../public-api/test-harness";
-import { createInstanceRuntime } from "../runtime";
+import { type CreateInstanceRuntimeOptions, createInstanceRuntime } from "../runtime";
 import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "../runtime-registry";
 import { APP_API_OPERATIONS, type AppApiPath, appApiHandlers } from "./index";
 import type { AppApiMethod } from "./operation";
@@ -36,6 +36,7 @@ export interface AppApiHarness extends PublicApiHarness {
   signedInUser(options?: {
     readonly role?: "admin" | "user";
     readonly email?: string;
+    readonly choseTimezone?: boolean;
   }): Promise<{ readonly userId: string; readonly cookie: string }>;
 }
 
@@ -86,8 +87,11 @@ export function createAppApiHarnessTracker(prefix = "openstudy-app-api-test-") {
   const harnesses = createPublicApiHarnessTracker(prefix);
   const previous = (globalThis as GlobalHolder)[GLOBAL_RUNTIME_KEY];
 
-  async function start(env: Record<string, string> = {}): Promise<AppApiHarness> {
-    const harness = await harnesses.start(env);
+  async function start(
+    env: Record<string, string> = {},
+    runtimeOptions?: CreateInstanceRuntimeOptions,
+  ): Promise<AppApiHarness> {
+    const harness = await harnesses.start(env, runtimeOptions);
     registerGlobalInstanceRuntime(harness.runtime);
     return {
       ...harness,
@@ -113,7 +117,7 @@ export function createAppApiHarnessTracker(prefix = "openstudy-app-api-test-") {
         passwordCount += 1;
         const password = `app-api-test-password-${passwordCount}`;
         const email = options.email ?? `app-api-${passwordCount}@example.com`;
-        const userId = await harness.seedUser({ email, password, role: options.role });
+        const userId = await harness.seedUser({ ...options, email, password });
         return { userId, cookie: await harness.signIn(email, password) };
       },
     };

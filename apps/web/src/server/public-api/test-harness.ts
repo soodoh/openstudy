@@ -1,8 +1,17 @@
 import { join } from "node:path";
-import { openDatabase, session as sessionTable, user as userTable } from "@openstudy/db";
+import {
+  ensureUserCollectionSeeded,
+  openDatabase,
+  session as sessionTable,
+  user as userTable,
+} from "@openstudy/db";
 import type { ApiScope } from "@openstudy/domain";
 import { hashPassword } from "better-auth/crypto";
-import { createInstanceRuntime, type InstanceRuntime } from "../runtime";
+import {
+  type CreateInstanceRuntimeOptions,
+  createInstanceRuntime,
+  type InstanceRuntime,
+} from "../runtime";
 import type { SessionUserHandle } from "../runtime-registry";
 import { asUser, createTempDirTracker, createValidLocalEnv } from "../test-helpers";
 import {
@@ -19,6 +28,8 @@ export interface SeedUserOptions {
   readonly role?: "admin" | "user";
   /** Seeds a local credential so the User can sign in for a browser session. */
   readonly password?: string;
+  /** False leaves the time zone unchosen, as a first OIDC or local Admin sign-in does. Default UTC. */
+  readonly choseTimezone?: boolean;
 }
 
 export interface PublicApiRequestOptions {
@@ -98,9 +109,12 @@ export function createPublicApiHarnessTracker(prefix = "openstudy-public-api-tes
   const tempDirs = createTempDirTracker(prefix);
   const runtimes: InstanceRuntime[] = [];
 
-  async function start(env: Record<string, string> = {}): Promise<PublicApiHarness> {
+  async function start(
+    env: Record<string, string> = {},
+    runtimeOptions?: CreateInstanceRuntimeOptions,
+  ): Promise<PublicApiHarness> {
     const dir = tempDirs.create();
-    const runtime = createInstanceRuntime();
+    const runtime = createInstanceRuntime(runtimeOptions);
     runtimes.push(runtime);
     runtime.bootstrap(createValidLocalEnv(dir, env));
     const dataDir = join(dir, "data");
@@ -162,6 +176,11 @@ export function createPublicApiHarnessTracker(prefix = "openstudy-public-api-tes
               )
               .run(crypto.randomUUID(), id, id, passwordHash, now.getTime(), now.getTime());
           }
+          ensureUserCollectionSeeded(
+            conn,
+            id,
+            options.choseTimezone === false ? {} : { timezone: "UTC" },
+          );
         } finally {
           conn.close();
         }

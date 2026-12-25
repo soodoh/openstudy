@@ -178,11 +178,54 @@ describe("study routes", () => {
     );
   });
 
-  test("the session answers the study view for the default Deck", async () => {
+  test("the session answers the study view for the default Deck and forwards admittedCardId", async () => {
     const harness = await tracker.start();
-    const { cookie } = await harness.signedInUser();
+    const { userId, cookie } = await harness.signedInUser();
     const response = await harness.call("GET", "/api/study/session", { cookie });
     expect(response.status).toBe(200);
     expect(Object.keys((await response.json()) as object)).toEqual(["session"]);
+
+    const collection = harness.actAs(userId).collection;
+    const overview = collection.getCollectionOverview();
+    if (!overview.ok) throw new Error(overview.error);
+    const basic = overview.data.noteTypes.find((noteType) => noteType.builtInKind === "basic");
+    if (!basic) throw new Error("Expected Basic");
+    const first = await collection.createStandardNote({
+      id: crypto.randomUUID(),
+      noteTypeId: basic.id,
+      deckId: overview.data.defaultDeckId,
+      fields: { Front: "First", Back: "A" },
+      tags: [],
+    });
+    if (!first.ok) throw new Error(first.error);
+    const firstCardId = first.data.generatedCards[0]?.id;
+    if (!firstCardId) throw new Error("Expected first card");
+    const rated = await harness.call("POST", "/api/study/rate", {
+      cookie,
+      json: {
+        deckId: overview.data.defaultDeckId,
+        cardId: firstCardId,
+        rating: 3,
+        durationMs: 1_000,
+        operationId: "op-admitted-param-learn-ahead",
+      },
+    });
+    expect(rated.status).toBe(201);
+    const second = await collection.createStandardNote({
+      id: crypto.randomUUID(),
+      noteTypeId: basic.id,
+      deckId: overview.data.defaultDeckId,
+      fields: { Front: "Second", Back: "B" },
+      tags: [],
+    });
+    if (!second.ok) throw new Error(second.error);
+    const pinned = await harness.call(
+      "GET",
+      `/api/study/session?deckId=${encodeURIComponent(overview.data.defaultDeckId)}&admittedCardId=${encodeURIComponent(firstCardId)}`,
+      { cookie },
+    );
+    expect(pinned.status).toBe(200);
+    const pinnedBody = (await pinned.json()) as { session: { card: { cardId: string } | null } };
+    expect(pinnedBody.session.card?.cardId).toBe(firstCardId);
   });
 });

@@ -264,6 +264,12 @@ export {
 } from "./components/theme-provider";
 export { ThemeSwitcher, type ThemeSwitcherProps } from "./components/theme-switcher";
 export {
+  TimezoneField,
+  type TimezoneFieldProps,
+  timezoneInputError,
+  usePreselectedTimezone,
+} from "./components/timezone-field";
+export {
   type TrashFilterTab,
   TrashManager,
   type TrashManagerActiveDeckOption,

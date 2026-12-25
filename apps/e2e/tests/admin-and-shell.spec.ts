@@ -4,6 +4,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { chooseTimezone } from "./study-day-rollover";
 
 test.describe("Instance Admin management, adaptive App Shell & 3-way no-flash theming E2E", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -54,6 +55,7 @@ test.describe("Instance Admin management, adaptive App Shell & 3-way no-flash th
     await adminPage.getByRole("button", { name: "Sign in" }).click();
 
     await expect(adminPage).toHaveURL(`${server.origin}/app`);
+    await chooseTimezone(adminPage);
     await expect(adminPage.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
     await expect(adminPage.getByRole("button", { name: /Study Default/i })).toBeVisible();
 

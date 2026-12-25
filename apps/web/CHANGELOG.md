@@ -1,5 +1,19 @@
 # openstudy
 
+## 0.3.18
+
+### Patch Changes
+
+- c646bd8: New Users now choose their time zone, preselected from their browser, when they redeem an invitation or first sign in with OIDC or as the first local Instance Admin. Before, OIDC Users and the first Admin silently started on UTC, so their Due Cards, daily limits and streaks could roll over mid-evening. Nothing can be studied until a time zone is saved.
+
+  **Before upgrading, set `TZ`** in the container's `environment` to your IANA time zone, for example `America/New_York`. This upgrade moves existing Collections that are still on UTC to it, once. If `TZ` is unset, invalid or UTC, they stay on UTC. You can change your time zone in Settings at any time.
+
+## 0.3.17
+
+### Patch Changes
+
+- aa91ba5: Let local-mode Users verify their email address from Settings when SMTP is configured, using rate-limited, expiring, single-use links built from `OPENSTUDY_ORIGIN`, so emailed password resets can be sent. `restore-prep` now invalidates outstanding email-verification links alongside password-reset links.
+
 ## 0.3.16
 
 ### Patch Changes

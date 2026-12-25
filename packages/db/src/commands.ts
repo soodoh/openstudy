@@ -21,11 +21,12 @@ import { offlineStudySettingsHandlers } from "./commands/offline-study-settings"
 import { offlineTrashHandlers } from "./commands/offline-trash";
 import { offlineUndoHandlers } from "./commands/offline-undo";
 import { ratingCommandHandlers } from "./commands/rating";
-import { checkpointRulesFor, replicaRecorderFor } from "./commands/registry";
+import { checkpointRulesFor, recordsReviews, replicaRecorderFor } from "./commands/registry";
 import {
   type CommandExecutionContext,
   CommandExecutionError,
   type CommandHandlerMap,
+  TIMEZONE_CHOICE_REQUIRED,
 } from "./commands/shared";
 import { studyCommandHandlers } from "./commands/study";
 import { trashCommandHandlers } from "./commands/trash";
@@ -41,6 +42,8 @@ export interface ExecuteCommandOptions {
   readonly offlineSyncEpoch?: string;
   /** Staged Anki imports only: do not synthesize Sibling Cards absent from the archive. */
   readonly importNoteCardsOnly?: boolean;
+  /** Upgrade migration only: marks a one-time UTC-to-TZ move in receipt metadata. */
+  readonly serverTimezoneMove?: boolean;
 }
 
 const HANDLERS: CommandHandlerMap = {
@@ -159,6 +162,7 @@ export function executeCollectionCommand(
         id: collections.id,
         userId: collections.userId,
         revision: collections.revision,
+        timezoneAwaitingChoice: collections.timezoneAwaitingChoice,
       })
       .from(collections)
       .where(eq(collections.id, envelope.collectionId))
@@ -212,6 +216,15 @@ export function executeCollectionCommand(
       };
     }
 
+    if (col.timezoneAwaitingChoice && recordsReviews(envelope.command.type)) {
+      return {
+        ok: false,
+        code: "INVARIANT_VIOLATION",
+        message: TIMEZONE_CHOICE_REQUIRED,
+        currentRevision: col.revision,
+      };
+    }
+
     // 3. Apply mutation atomically
     let reviewOutcome:
       | Pick<
@@ -228,6 +241,7 @@ export function executeCollectionCommand(
         baseRevision,
         currentRevision: col.revision,
         importNoteCardsOnly: options?.importNoteCardsOnly,
+        serverTimezoneMove: options?.serverTimezoneMove,
         recordReviewOutcome: (outcome) => {
           reviewOutcome = outcome;
         },

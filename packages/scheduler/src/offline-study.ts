@@ -66,6 +66,18 @@ export function offlineStudyRules(
   });
 }
 
+/** Reads the time zone recorded by `offlineStudyRules`, or undefined if missing or unreadable. */
+export function offlineStudyRulesTimezone(rules: string): string | undefined {
+  try {
+    const parsed = JSON.parse(rules) as { studyDayContext?: { timezone?: unknown } } | null;
+    return typeof parsed?.studyDayContext?.timezone === "string"
+      ? parsed.studyDayContext.timezone
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 class ObservedDayLoad extends Map<StudyDay, number> {
   readonly used = new Map<StudyDay, number>();
 

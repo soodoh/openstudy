@@ -5,6 +5,7 @@ import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
+import { chooseTimezone } from "./study-day-rollover";
 
 /**
  * A hostile Note Type template must not reach the network or the app (ADR-0010), and signed
@@ -323,6 +324,7 @@ test.describe("Card sandbox zero-exfiltration & media capability revocation (#13
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
     const page = await context.newPage();
     await signIn(page, server.origin, ADMIN_EMAIL, ADMIN_PASSWORD);
+    await chooseTimezone(page);
     const basic = await readBasicNoteType(page, server.origin);
 
     const updateRes = await page.request.patch(
@@ -463,6 +465,7 @@ test.describe("Card sandbox zero-exfiltration & media capability revocation (#13
     const adminContext = await browser.newContext({ ignoreHTTPSErrors: true });
     const adminPage = await adminContext.newPage();
     await signIn(adminPage, server.origin, ADMIN_EMAIL, ADMIN_PASSWORD);
+    await chooseTimezone(adminPage);
 
     const inviteRes = await adminPage.request.post(`${server.origin}/api/admin/invitations`, {
       headers: { origin: server.origin },

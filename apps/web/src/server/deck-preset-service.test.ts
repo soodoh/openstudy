@@ -68,7 +68,7 @@ function insertUser(db: OpenStudyDatabase, id: string, email: string) {
       updatedAt: now,
     })
     .run();
-  return ensureUserCollectionSeeded(db, id);
+  return ensureUserCollectionSeeded(db, id, { timezone: "UTC" });
 }
 
 describe("deck-preset-service", () => {

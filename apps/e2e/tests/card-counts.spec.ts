@@ -6,6 +6,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { chooseTimezone } from "./study-day-rollover";
 
 async function seedCardCounts(server: ManagedHttpsOpenStudyServer, request: APIRequestContext) {
   const headers = { origin: server.origin };
@@ -88,6 +89,7 @@ test("Card Counts shows totals, Scheduling State, and shares for the selected St
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await chooseTimezone(page);
     await seedCardCounts(server, context.request);
     await page.goto(`${server.origin}/app/stats`);
 

@@ -12,6 +12,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { chooseTimezone } from "./study-day-rollover";
 
 const test = base.extend<{ server: ManagedHttpsOpenStudyServer }>({
   // biome-ignore lint/correctness/noEmptyPattern: Playwright requires fixture parameter destructuring even with no dependencies.
@@ -66,6 +67,7 @@ test.describe("Anki Import (#61, #62, #63, #64, #66)", () => {
       await page.getByLabel("Password").fill(password);
       await page.getByRole("button", { name: "Sign in" }).click();
       await expect(page).toHaveURL(`${server.origin}/app`);
+      await chooseTimezone(page);
       await page.goto(`${server.origin}/app/import-export`);
       const file = {
         name: "import.colpkg",
@@ -272,6 +274,7 @@ test.describe("Anki Import (#61, #62, #63, #64, #66)", () => {
       await page.getByLabel("Password").fill(password);
       await page.getByRole("button", { name: "Sign in" }).click();
       await expect(page).toHaveURL(`${server.origin}/app`);
+      await chooseTimezone(page);
       await page.goto(`${server.origin}/app/import-export`);
       const input = (later: boolean) => ({
         name: "schedule.colpkg",
@@ -354,6 +357,7 @@ test.describe("Anki Import (#61, #62, #63, #64, #66)", () => {
       await page.getByLabel("Password").fill(password);
       await page.getByRole("button", { name: "Sign in" }).click();
       await expect(page).toHaveURL(`${server.origin}/app`);
+      await chooseTimezone(page);
       await page.goto(`${server.origin}/app/import-export`);
       const input = page.getByLabel("Anki archive");
       const mode = page.getByLabel("Import mode");

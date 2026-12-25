@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { migrateDatabase, openDatabase, user as userTable } from "@openstudy/db";
+import {
+  ensureUserCollectionSeeded,
+  migrateDatabase,
+  openDatabase,
+  user as userTable,
+} from "@openstudy/db";
 import { hashPassword } from "better-auth/crypto";
 import { runAdminCli } from "./admin-cli";
 import { OIDC_PROVIDER_ID } from "./auth";
@@ -25,6 +30,14 @@ afterEach(() => {
   }
   tempDirs.cleanup();
 });
+
+/** The User's time zone, and whether they still have to choose it before studying. */
+function timezoneState(runtime: InstanceRuntime, userId: string) {
+  const overview = asUser(runtime, userId).collection.getCollectionOverview();
+  if (!overview.ok) throw new Error(overview.error);
+  const { collection, timezoneAwaitingChoice } = overview.data;
+  return { timezone: collection.timezone, awaiting: timezoneAwaitingChoice };
+}
 
 function collectCookieJar(responses: Response[]): string {
   const jar = new Map<string, string>();
@@ -184,6 +197,7 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     const adminId = adminSession.user.id;
 
     const adminSeed = assertSeededCollection(dataDir, adminId);
+    expect(timezoneState(runtime, adminId)).toEqual({ timezone: "UTC", awaiting: true });
 
     // 2. Invite & redeem a second User -> must seed an isolated Collection
     const invite = await asUser(runtime, adminId).admin.createInvitation({
@@ -285,12 +299,17 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     if (!firstSession) throw new Error("Expected active OIDC session");
     const firstSeed = assertSeededCollection(join(dir, "data"), firstSession.user.id);
 
+    const userId = firstSession.user.id;
+    expect(timezoneState(runtime, userId)).toEqual({ timezone: "UTC", awaiting: true });
+    asUser(runtime, userId).collection.updateCollectionPreferences({ timezone: "Asia/Tokyo" });
+
     // Second OIDC sign-in must stay idempotent with the exact same Collection IDs
     const secondSession = await signInOidc();
     expect(secondSession?.user.id).toBe(firstSession.user.id);
     const secondSeed = assertSeededCollection(join(dir, "data"), firstSession.user.id);
     expect(secondSeed.collectionId).toBe(firstSeed.collectionId);
     expect(secondSeed.defaultDeckId).toBe(firstSeed.defaultDeckId);
+    expect(timezoneState(runtime, userId)).toEqual({ timezone: "Asia/Tokyo", awaiting: false });
   });
 
   test("seeds a pre-existing unseeded User on first sign-in", async () => {
@@ -345,7 +364,39 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     assertSeededCollection(join(dir, "data"), userId);
   });
 
-  test("propagates valid browser IANA timezone on invitation redemption and falls back to UTC when invalid or omitted", async () => {
+  test("the first start after the upgrade moves a Collection on UTC to the container's TZ", () => {
+    const dir = tempDirs.create();
+    const env = createValidLocalEnv(dir);
+    const runtime = createInstanceRuntime();
+    runtimes.push(runtime);
+    runtime.bootstrap(env);
+    runtime.close();
+    const conn = openDatabase({ dataDir: join(dir, "data") });
+    try {
+      conn.db
+        .insert(userTable)
+        .values({
+          id: "usr-utc",
+          name: "UTC User",
+          email: "utc@example.com",
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .run();
+      ensureUserCollectionSeeded(conn, "usr-utc", { timezone: "UTC" });
+      conn.sqlite.run("UPDATE instance_metadata SET schema_version = 22");
+    } finally {
+      conn.close();
+    }
+
+    runtime.bootstrap({ ...env, TZ: "America/Los_Angeles" });
+    expect(timezoneState(runtime, "usr-utc")).toEqual({
+      timezone: "America/Los_Angeles",
+      awaiting: false,
+    });
+  });
+
+  test("keeps the time zone chosen at invitation redemption, and asks at the first sign-in when it was invalid or omitted", async () => {
     const dir = tempDirs.create();
     const env = createValidLocalEnv(dir);
     const dataDir = join(dir, "data");
@@ -403,11 +454,12 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     });
     expect(redeemTokyo.status).toBe(201);
     const tokyoBody = (await redeemTokyo.json()) as { user: { id: string } };
-    expect(asUser(runtime, tokyoBody.user.id).collection.getUserCollection()?.timezone).toBe(
-      "Asia/Tokyo",
-    );
+    expect(timezoneState(runtime, tokyoBody.user.id)).toEqual({
+      timezone: "Asia/Tokyo",
+      awaiting: false,
+    });
 
-    // 2. Invalid timezone -> falls back cleanly to "UTC"
+    // 2. Invalid timezone -> redemption still works, on "UTC" until the User chooses
     const inviteInvalid = await asUser(runtime, adminSession.user.id).admin.createInvitation({
       email: "invalid-tz@example.com",
       expiresInHours: 24,
@@ -424,11 +476,12 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     });
     expect(redeemInvalid.status).toBe(201);
     const invalidBody = (await redeemInvalid.json()) as { user: { id: string } };
-    expect(asUser(runtime, invalidBody.user.id).collection.getUserCollection()?.timezone).toBe(
-      "UTC",
-    );
+    expect(timezoneState(runtime, invalidBody.user.id)).toEqual({
+      timezone: "UTC",
+      awaiting: true,
+    });
 
-    // 3. Omitted timezone -> falls back cleanly to "UTC"
+    // 3. Omitted timezone (an invitation page opened before the upgrade) -> the same
     const inviteOmitted = await asUser(runtime, adminSession.user.id).admin.createInvitation({
       email: "omitted-tz@example.com",
       expiresInHours: 24,
@@ -444,8 +497,9 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     });
     expect(redeemOmitted.status).toBe(201);
     const omittedBody = (await redeemOmitted.json()) as { user: { id: string } };
-    expect(asUser(runtime, omittedBody.user.id).collection.getUserCollection()?.timezone).toBe(
-      "UTC",
-    );
+    expect(timezoneState(runtime, omittedBody.user.id)).toEqual({
+      timezone: "UTC",
+      awaiting: true,
+    });
   });
 });

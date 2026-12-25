@@ -328,9 +328,30 @@ describe("OIDC authentication (ADR-0001)", () => {
     restoreFns.push(stub.installScopedFetchTls());
 
     const dir = tempDirs.create();
-    const runtime = createInstanceRuntime();
+    const runtime = createInstanceRuntime({
+      sendMail: async () => {
+        throw new Error("SMTP must not be used in OIDC mode");
+      },
+    });
     runtimes.push(runtime);
-    runtime.bootstrap(createOidcEnv(dir, stub));
+    runtime.bootstrap({
+      ...createOidcEnv(dir, stub),
+      OPENSTUDY_SMTP_HOST: "mail.example.com",
+      OPENSTUDY_SMTP_PORT: "587",
+      OPENSTUDY_SMTP_FROM: "noreply@example.com",
+    });
+
+    // Email verification and password reset are unavailable in OIDC mode even with SMTP configured
+    expect(runtime.getAuthMetadata()).toEqual({
+      mode: "oidc",
+      passwordResetEnabled: false,
+      emailVerificationEnabled: false,
+    });
+    expect(runtime.verifyEmail("any-token")).toMatchObject({
+      ok: false,
+      status: 404,
+      reason: "unavailable",
+    });
 
     // Local email/password sign-in fallback MUST be blocked
     const localSignIn = await runtime.handleAuthRequest(
@@ -374,11 +395,15 @@ describe("OIDC authentication (ADR-0001)", () => {
     );
     expect(linkSocial.status).toBe(403);
 
-    // Sign in via OIDC, disable user, then verify OIDC cannot sign in OR recreate the user
+    // Sign in via OIDC, verify email verification request is rejected, then disable user and verify OIDC cannot sign in OR recreate the user
     const first = await runOidcFlow(runtime);
-    const active = await runtime.getActiveSession(new Headers({ cookie: first.cookieHeader }));
-    expect(active).not.toBeNull();
-    const userId = active?.user.id ?? "";
+    const admission = await runtime.admit(new Headers({ cookie: first.cookieHeader }));
+    if (admission.status !== "admitted") throw new Error(admission.status);
+    expect(await admission.account.requestEmailVerification()).toMatchObject({
+      ok: false,
+      status: 404,
+    });
+    const userId = admission.session.user.id;
 
     const conn = openDatabase({ dataDir: join(dir, "data") });
     try {

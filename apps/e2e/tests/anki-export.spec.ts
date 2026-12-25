@@ -8,6 +8,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { chooseTimezone } from "./study-day-rollover";
 
 test.describe("Anki Export (#67, #68)", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -50,6 +51,7 @@ test.describe("Anki Export (#67, #68)", () => {
       await page.getByLabel("Password").fill(password);
       await page.getByRole("button", { name: "Sign in" }).click();
       await expect(page).toHaveURL(`${server.origin}/app`);
+      await chooseTimezone(page);
       await page.goto(`${server.origin}/app/import-export`);
       await page.getByLabel("Anki archive").setInputFiles({
         name: "seed.apkg",

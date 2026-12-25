@@ -6,6 +6,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { chooseTimezone } from "./study-day-rollover";
 
 test.describe("PAT management on the API Tokens page (#103)", () => {
   let server: ManagedHttpsOpenStudyServer;
@@ -54,6 +55,7 @@ test.describe("PAT management on the API Tokens page (#103)", () => {
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(`${server.origin}/app`);
+    await chooseTimezone(page);
 
     await page.goto(`${server.origin}/app/tokens`);
     await expect(page.getByRole("heading", { name: "API Tokens" })).toBeVisible();

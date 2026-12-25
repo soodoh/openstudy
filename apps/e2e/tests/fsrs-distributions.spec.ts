@@ -6,6 +6,7 @@ import {
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
+import { chooseTimezone } from "./study-day-rollover";
 
 async function seedMemoryStates(server: ManagedHttpsOpenStudyServer, request: APIRequestContext) {
   const response = await request.get(`${server.origin}/api/collection/overview`);
@@ -83,6 +84,7 @@ test("Stats includes suspended Cards in FSRS distributions only when selected (#
       await page.getByLabel("Password").fill(password);
       await page.getByRole("button", { name: "Sign in" }).click();
       await expect(page).toHaveURL(`${server.origin}/app`);
+      await chooseTimezone(page);
       await seedMemoryStates(server, context.request);
       await page.goto(`${server.origin}/app/stats`);
 

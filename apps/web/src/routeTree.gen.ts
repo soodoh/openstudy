@@ -14,6 +14,7 @@ import { Route as AppRouteImport } from './routes/app'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignOutRouteImport } from './routes/sign-out'
+import { Route as ApiEmailVerificationRouteImport } from './routes/api/email-verification'
 import { Route as ApiInvitationsRouteImport } from './routes/api/invitations'
 import { Route as ApiMediaRouteImport } from './routes/api/media'
 import { Route as ApiPersonalAccessTokensRouteImport } from './routes/api/personal-access-tokens'
@@ -34,6 +35,7 @@ import { Route as AppUserRouteImport } from './routes/app/user'
 import { Route as HealthLiveRouteImport } from './routes/health.live'
 import { Route as HealthReadyRouteImport } from './routes/health.ready'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
+import { Route as VerifyEmailTokenRouteImport } from './routes/verify-email.$token'
 import { Route as ApiAdminInvitationsRouteImport } from './routes/api/admin/invitations'
 import { Route as ApiAdminUsersRouteImport } from './routes/api/admin/users'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
@@ -50,6 +52,7 @@ import { Route as ApiCollectionPreferencesRouteImport } from './routes/api/colle
 import { Route as ApiCollectionSnapshotRouteImport } from './routes/api/collection/snapshot'
 import { Route as ApiCollectionSyncRouteImport } from './routes/api/collection/sync'
 import { Route as ApiCollectionTrashRouteImport } from './routes/api/collection/trash'
+import { Route as ApiEmailVerificationTokenRouteImport } from './routes/api/email-verification.$token'
 import { Route as ApiInvitationsTokenRouteImport } from './routes/api/invitations.$token'
 import { Route as ApiMediaMediaAssetIdRouteImport } from './routes/api/media.$mediaAssetId'
 import { Route as ApiMediaSignRouteImport } from './routes/api/media.sign'
@@ -108,6 +111,11 @@ const SignInRoute = SignInRouteImport.update({
 const SignOutRoute = SignOutRouteImport.update({
   id: '/sign-out',
   path: '/sign-out',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiEmailVerificationRoute = ApiEmailVerificationRouteImport.update({
+  id: '/api/email-verification',
+  path: '/api/email-verification',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiInvitationsRoute = ApiInvitationsRouteImport.update({
@@ -210,6 +218,11 @@ const InviteTokenRoute = InviteTokenRouteImport.update({
   path: '/invite/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const VerifyEmailTokenRoute = VerifyEmailTokenRouteImport.update({
+  id: '/verify-email/$token',
+  path: '/verify-email/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAdminInvitationsRoute = ApiAdminInvitationsRouteImport.update({
   id: '/api/admin/invitations',
   path: '/api/admin/invitations',
@@ -293,6 +306,12 @@ const ApiCollectionTrashRoute = ApiCollectionTrashRouteImport.update({
   path: '/api/collection/trash',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiEmailVerificationTokenRoute =
+  ApiEmailVerificationTokenRouteImport.update({
+    id: '/$token',
+    path: '/$token',
+    getParentRoute: () => ApiEmailVerificationRoute,
+  } as any)
 const ApiInvitationsTokenRoute = ApiInvitationsTokenRouteImport.update({
   id: '/$token',
   path: '/$token',
@@ -490,6 +509,7 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-out': typeof SignOutRoute
+  '/api/email-verification': typeof ApiEmailVerificationRouteWithChildren
   '/api/invitations': typeof ApiInvitationsRouteWithChildren
   '/api/media': typeof ApiMediaRouteWithChildren
   '/api/personal-access-tokens': typeof ApiPersonalAccessTokensRouteWithChildren
@@ -509,6 +529,7 @@ export interface FileRoutesByFullPath {
   '/health/live': typeof HealthLiveRoute
   '/health/ready': typeof HealthReadyRoute
   '/invite/$token': typeof InviteTokenRoute
+  '/verify-email/$token': typeof VerifyEmailTokenRoute
   '/app/': typeof AppIndexRoute
   '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
@@ -526,6 +547,7 @@ export interface FileRoutesByFullPath {
   '/api/collection/snapshot': typeof ApiCollectionSnapshotRoute
   '/api/collection/sync': typeof ApiCollectionSyncRouteWithChildren
   '/api/collection/trash': typeof ApiCollectionTrashRouteWithChildren
+  '/api/email-verification/$token': typeof ApiEmailVerificationTokenRoute
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
   '/api/media/$mediaAssetId': typeof ApiMediaMediaAssetIdRoute
   '/api/media/sign': typeof ApiMediaSignRoute
@@ -566,6 +588,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-out': typeof SignOutRoute
+  '/api/email-verification': typeof ApiEmailVerificationRouteWithChildren
   '/api/invitations': typeof ApiInvitationsRouteWithChildren
   '/api/media': typeof ApiMediaRouteWithChildren
   '/api/personal-access-tokens': typeof ApiPersonalAccessTokensRouteWithChildren
@@ -585,6 +608,7 @@ export interface FileRoutesByTo {
   '/health/live': typeof HealthLiveRoute
   '/health/ready': typeof HealthReadyRoute
   '/invite/$token': typeof InviteTokenRoute
+  '/verify-email/$token': typeof VerifyEmailTokenRoute
   '/app': typeof AppIndexRoute
   '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
@@ -602,6 +626,7 @@ export interface FileRoutesByTo {
   '/api/collection/snapshot': typeof ApiCollectionSnapshotRoute
   '/api/collection/sync': typeof ApiCollectionSyncRouteWithChildren
   '/api/collection/trash': typeof ApiCollectionTrashRouteWithChildren
+  '/api/email-verification/$token': typeof ApiEmailVerificationTokenRoute
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
   '/api/media/$mediaAssetId': typeof ApiMediaMediaAssetIdRoute
   '/api/media/sign': typeof ApiMediaSignRoute
@@ -644,6 +669,7 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-out': typeof SignOutRoute
+  '/api/email-verification': typeof ApiEmailVerificationRouteWithChildren
   '/api/invitations': typeof ApiInvitationsRouteWithChildren
   '/api/media': typeof ApiMediaRouteWithChildren
   '/api/personal-access-tokens': typeof ApiPersonalAccessTokensRouteWithChildren
@@ -663,6 +689,7 @@ export interface FileRoutesById {
   '/health/live': typeof HealthLiveRoute
   '/health/ready': typeof HealthReadyRoute
   '/invite/$token': typeof InviteTokenRoute
+  '/verify-email/$token': typeof VerifyEmailTokenRoute
   '/app/': typeof AppIndexRoute
   '/api/admin/invitations': typeof ApiAdminInvitationsRouteWithChildren
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
@@ -680,6 +707,7 @@ export interface FileRoutesById {
   '/api/collection/snapshot': typeof ApiCollectionSnapshotRoute
   '/api/collection/sync': typeof ApiCollectionSyncRouteWithChildren
   '/api/collection/trash': typeof ApiCollectionTrashRouteWithChildren
+  '/api/email-verification/$token': typeof ApiEmailVerificationTokenRoute
   '/api/invitations/$token': typeof ApiInvitationsTokenRoute
   '/api/media/$mediaAssetId': typeof ApiMediaMediaAssetIdRoute
   '/api/media/sign': typeof ApiMediaSignRoute
@@ -723,6 +751,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/sign-in'
     | '/sign-out'
+    | '/api/email-verification'
     | '/api/invitations'
     | '/api/media'
     | '/api/personal-access-tokens'
@@ -742,6 +771,7 @@ export interface FileRouteTypes {
     | '/health/live'
     | '/health/ready'
     | '/invite/$token'
+    | '/verify-email/$token'
     | '/app/'
     | '/api/admin/invitations'
     | '/api/admin/users'
@@ -759,6 +789,7 @@ export interface FileRouteTypes {
     | '/api/collection/snapshot'
     | '/api/collection/sync'
     | '/api/collection/trash'
+    | '/api/email-verification/$token'
     | '/api/invitations/$token'
     | '/api/media/$mediaAssetId'
     | '/api/media/sign'
@@ -799,6 +830,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/sign-in'
     | '/sign-out'
+    | '/api/email-verification'
     | '/api/invitations'
     | '/api/media'
     | '/api/personal-access-tokens'
@@ -818,6 +850,7 @@ export interface FileRouteTypes {
     | '/health/live'
     | '/health/ready'
     | '/invite/$token'
+    | '/verify-email/$token'
     | '/app'
     | '/api/admin/invitations'
     | '/api/admin/users'
@@ -835,6 +868,7 @@ export interface FileRouteTypes {
     | '/api/collection/snapshot'
     | '/api/collection/sync'
     | '/api/collection/trash'
+    | '/api/email-verification/$token'
     | '/api/invitations/$token'
     | '/api/media/$mediaAssetId'
     | '/api/media/sign'
@@ -876,6 +910,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/sign-in'
     | '/sign-out'
+    | '/api/email-verification'
     | '/api/invitations'
     | '/api/media'
     | '/api/personal-access-tokens'
@@ -895,6 +930,7 @@ export interface FileRouteTypes {
     | '/health/live'
     | '/health/ready'
     | '/invite/$token'
+    | '/verify-email/$token'
     | '/app/'
     | '/api/admin/invitations'
     | '/api/admin/users'
@@ -912,6 +948,7 @@ export interface FileRouteTypes {
     | '/api/collection/snapshot'
     | '/api/collection/sync'
     | '/api/collection/trash'
+    | '/api/email-verification/$token'
     | '/api/invitations/$token'
     | '/api/media/$mediaAssetId'
     | '/api/media/sign'
@@ -954,6 +991,7 @@ export interface RootRouteChildren {
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignInRoute: typeof SignInRoute
   SignOutRoute: typeof SignOutRoute
+  ApiEmailVerificationRoute: typeof ApiEmailVerificationRouteWithChildren
   ApiInvitationsRoute: typeof ApiInvitationsRouteWithChildren
   ApiMediaRoute: typeof ApiMediaRouteWithChildren
   ApiPersonalAccessTokensRoute: typeof ApiPersonalAccessTokensRouteWithChildren
@@ -961,6 +999,7 @@ export interface RootRouteChildren {
   HealthLiveRoute: typeof HealthLiveRoute
   HealthReadyRoute: typeof HealthReadyRoute
   InviteTokenRoute: typeof InviteTokenRoute
+  VerifyEmailTokenRoute: typeof VerifyEmailTokenRoute
   ApiAdminInvitationsRoute: typeof ApiAdminInvitationsRouteWithChildren
   ApiAdminUsersRoute: typeof ApiAdminUsersRouteWithChildren
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
@@ -1021,6 +1060,13 @@ declare module '@tanstack/react-router' {
       path: '/sign-out'
       fullPath: '/sign-out'
       preLoaderRoute: typeof SignOutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/email-verification': {
+      id: '/api/email-verification'
+      path: '/api/email-verification'
+      fullPath: '/api/email-verification'
+      preLoaderRoute: typeof ApiEmailVerificationRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/invitations': {
@@ -1163,6 +1209,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InviteTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/verify-email/$token': {
+      id: '/verify-email/$token'
+      path: '/verify-email/$token'
+      fullPath: '/verify-email/$token'
+      preLoaderRoute: typeof VerifyEmailTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/admin/invitations': {
       id: '/api/admin/invitations'
       path: '/api/admin/invitations'
@@ -1274,6 +1327,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/collection/trash'
       preLoaderRoute: typeof ApiCollectionTrashRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/api/email-verification/$token': {
+      id: '/api/email-verification/$token'
+      path: '/$token'
+      fullPath: '/api/email-verification/$token'
+      preLoaderRoute: typeof ApiEmailVerificationTokenRouteImport
+      parentRoute: typeof ApiEmailVerificationRoute
     }
     '/api/invitations/$token': {
       id: '/api/invitations/$token'
@@ -1552,6 +1612,17 @@ const AppRouteChildren: AppRouteChildren = {
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
+interface ApiEmailVerificationRouteChildren {
+  ApiEmailVerificationTokenRoute: typeof ApiEmailVerificationTokenRoute
+}
+
+const ApiEmailVerificationRouteChildren: ApiEmailVerificationRouteChildren = {
+  ApiEmailVerificationTokenRoute: ApiEmailVerificationTokenRoute,
+}
+
+const ApiEmailVerificationRouteWithChildren =
+  ApiEmailVerificationRoute._addFileChildren(ApiEmailVerificationRouteChildren)
+
 interface ApiInvitationsRouteChildren {
   ApiInvitationsTokenRoute: typeof ApiInvitationsTokenRoute
 }
@@ -1791,6 +1862,7 @@ const rootRouteChildren: RootRouteChildren = {
   ResetPasswordRoute: ResetPasswordRoute,
   SignInRoute: SignInRoute,
   SignOutRoute: SignOutRoute,
+  ApiEmailVerificationRoute: ApiEmailVerificationRouteWithChildren,
   ApiInvitationsRoute: ApiInvitationsRouteWithChildren,
   ApiMediaRoute: ApiMediaRouteWithChildren,
   ApiPersonalAccessTokensRoute: ApiPersonalAccessTokensRouteWithChildren,
@@ -1798,6 +1870,7 @@ const rootRouteChildren: RootRouteChildren = {
   HealthLiveRoute: HealthLiveRoute,
   HealthReadyRoute: HealthReadyRoute,
   InviteTokenRoute: InviteTokenRoute,
+  VerifyEmailTokenRoute: VerifyEmailTokenRoute,
   ApiAdminInvitationsRoute: ApiAdminInvitationsRouteWithChildren,
   ApiAdminUsersRoute: ApiAdminUsersRouteWithChildren,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
