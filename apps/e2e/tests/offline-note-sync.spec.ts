@@ -843,6 +843,7 @@ test("sync rejects another User, unsupported commands, and an operation ID reuse
           name: "Private Sync Learner",
           password: credentials.password,
           timezone: "UTC",
+          timezoneAutomatic: false,
         })
       ).ok(),
     ).toBe(true);

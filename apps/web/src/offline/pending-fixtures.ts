@@ -112,6 +112,7 @@ export const fixtureSnapshot: CollectionSnapshot = {
     id: collectionId,
     userId: "learner",
     timezone: "UTC",
+    timezoneAutomatic: true,
     dayRolloverHour: 4,
     trashRetentionDays: 30,
     unusedMediaCleanupEnabled: true,
@@ -286,8 +287,8 @@ export const PENDING_FIXTURES = {
       payload: {
         change: {
           kind: "collection_preferences",
-          before: { timezone: "UTC", dayRolloverHour: 4 },
-          after: { timezone: "UTC", dayRolloverHour: 5 },
+          before: { timezone: "UTC", timezoneAutomatic: true, dayRolloverHour: 4 },
+          after: { timezone: "UTC", timezoneAutomatic: true, dayRolloverHour: 5 },
         },
         dependsOn: [],
       },

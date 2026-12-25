@@ -1,7 +1,8 @@
 import { type Deck, type DeckTreeNode, isOfflineAuthorableNoteType } from "@openstudy/domain";
-import { type NoteEditorInitialNote, syncHubLabel } from "@openstudy/ui";
+import { detectBrowserTimezone, type NoteEditorInitialNote, syncHubLabel } from "@openstudy/ui";
 import {
   type MouseEvent,
+  useCallback,
   useDeferredValue,
   useEffect,
   useId,
@@ -11,7 +12,13 @@ import {
   useState,
 } from "react";
 import { createRoot } from "react-dom/client";
+import { AutomaticTimezoneNotice } from "../components/automatic-timezone-notice";
+import {
+  type AutomaticTimezoneCheckContext,
+  useAutomaticTimezoneSync,
+} from "../lib/automatic-timezone";
 import { createOfflineBrowser } from "./browse";
+import { enqueuePendingChanges } from "./browser-pending-queue";
 import { OfflineDeckHierarchyEditor } from "./deck-hierarchy-editor";
 import {
   deckMediaBadge,
@@ -25,7 +32,11 @@ import { readOfflineIdentity } from "./identity";
 import { offlineShellPath, requestsOfflineShell, signOutPath } from "./navigation";
 import { OfflineNoteAuthorEditor } from "./note-author-editor";
 import { OfflineNoteChangeEditor, type OfflineNoteSelection } from "./note-change-editor";
-import { noteEditorPendingKeys, type OfflineNoteEditorCheckpoint } from "./pending-plans";
+import {
+  noteEditorPendingKeys,
+  type OfflineNoteEditorCheckpoint,
+  planAutomaticTimezone,
+} from "./pending-plans";
 import {
   displayOfflineSnapshot,
   type OfflineReplicaView,
@@ -399,6 +410,41 @@ function OfflineRoutes({
   const [navigation, setNavigation] = useState(() => readOfflineLocation(false));
   const { path, studyDeckId } = navigation;
   const isDecks = path === "" || path === "/app";
+  const onStudyRoute = path === "/app/study" && Boolean(studyDeckId);
+  const [inactiveStudyDeckId, setInactiveStudyDeckId] = useState<string | null>(null);
+  const studySessionActive = onStudyRoute && inactiveStudyDeckId !== studyDeckId;
+  const replicaRef = useRef(replica);
+  replicaRef.current = replica;
+
+  const handleStudySessionActiveChange = useCallback(
+    (active: boolean) => {
+      setInactiveStudyDeckId(active ? null : studyDeckId);
+    },
+    [studyDeckId],
+  );
+
+  const checkAutomaticTimezone = useCallback(
+    async ({ shouldDefer }: AutomaticTimezoneCheckContext): Promise<string | null> => {
+      if (shouldDefer()) return null;
+      const current = replicaRef.current;
+      if (!current.writesAllowed || current.sync.needsReseed) return null;
+      const saved = await enqueuePendingChanges(
+        { generation: current.generation },
+        planAutomaticTimezone(detectBrowserTimezone()),
+      );
+      return saved.status === "saved" ? (saved.result.updatedTimezone ?? null) : null;
+    },
+    [],
+  );
+
+  const { notice: timezoneNotice, dismissNotice: dismissTimezoneNotice } = useAutomaticTimezoneSync(
+    {
+      enabled: replica.writesAllowed && !replica.sync.needsReseed,
+      inStudySession: onStudyRoute && studySessionActive,
+      onCheck: checkAutomaticTimezone,
+    },
+  );
+
   const media = useDeckMedia(isDecks || path === "/app/sync" ? replica : null);
   const studyDeckName = studyDeckId ? browser.deckPaths.get(studyDeckId) : undefined;
   useLayoutEffect(() => {
@@ -522,6 +568,11 @@ function OfflineRoutes({
         {session === "expired" ? <span>Session expired</span> : null}
         {!unsaved ? <a href={signOutPath(offlineShellPath(path || "/app"))}>Sign out</a> : null}
       </nav>
+      <AutomaticTimezoneNotice
+        notice={timezoneNotice}
+        onDismiss={dismissTimezoneNotice}
+        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-sm"
+      />
       {session === "expired" && (isDecks || deckId) ? <SessionExpiryNotice /> : null}
       {path !== "/app/sync" ? <OfflineSyncSummary replica={replica} /> : null}
       {unsaved ? (
@@ -581,7 +632,12 @@ function OfflineRoutes({
           >
             Back to Deck
           </a>
-          <OfflineStudy key={studyDeckId} replica={replica} deckId={studyDeckId} />
+          <OfflineStudy
+            key={studyDeckId}
+            replica={replica}
+            deckId={studyDeckId}
+            onSessionActiveChange={handleStudySessionActiveChange}
+          />
         </>
       ) : path === "/app/stats" ? (
         <>

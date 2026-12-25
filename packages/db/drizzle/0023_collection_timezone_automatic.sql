@@ -1,0 +1,1 @@
+ALTER TABLE `collections` ADD `timezone_automatic` integer DEFAULT true NOT NULL;

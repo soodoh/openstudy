@@ -69,15 +69,21 @@ export function CollectionProvider({
   >([]);
   const composerDialogRef = useRef<HTMLDivElement | null>(null);
 
+  const setOverview = useCallback((next: CollectionOverviewData) => {
+    setOverviewState((prev) =>
+      prev &&
+      prev.collection.id === next.collection.id &&
+      next.collection.revision < prev.collection.revision
+        ? prev
+        : next,
+    );
+  }, []);
+
   useEffect(() => {
     if (initialOverview) {
-      setOverviewState(initialOverview);
+      setOverview(initialOverview);
     }
-  }, [initialOverview]);
-
-  const setOverview = useCallback((next: CollectionOverviewData) => {
-    setOverviewState(next);
-  }, []);
+  }, [initialOverview, setOverview]);
 
   const refreshOverview = useCallback(async (): Promise<CollectionOverviewData | null> => {
     const response = await fetch("/api/collection/overview", {
@@ -88,11 +94,11 @@ export function CollectionProvider({
     }
     const payload = (await response.json()) as { overview?: CollectionOverviewData };
     if (payload.overview) {
-      setOverviewState(payload.overview);
+      setOverview(payload.overview);
       return payload.overview;
     }
     return null;
-  }, []);
+  }, [setOverview]);
 
   const openAddNote = useCallback(
     (options?: OpenAddNoteOptions) => {
@@ -153,7 +159,7 @@ export function CollectionProvider({
       }
 
       if (body.overview) {
-        setOverviewState(body.overview);
+        setOverview(body.overview);
       } else {
         void refreshOverview();
       }
@@ -165,7 +171,7 @@ export function CollectionProvider({
         deckPath: targetDeck?.path ?? "Default",
       };
     },
-    [overview, refreshOverview],
+    [overview, refreshOverview, setOverview],
   );
 
   const value = useMemo<CollectionContextValue>(

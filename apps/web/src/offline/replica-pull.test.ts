@@ -46,6 +46,7 @@ const collection: CollectionSnapshot["collection"] = {
   id: collectionId,
   userId: "learner",
   timezone: "UTC",
+  timezoneAutomatic: true,
   dayRolloverHour: 4,
   trashRetentionDays: 30,
   unusedMediaCleanupEnabled: true,

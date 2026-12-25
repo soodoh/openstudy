@@ -137,8 +137,10 @@ export {
   summarizeFsrsDistributions,
 } from "./stats-summaries";
 export {
+  type AutomaticTimezoneDecision,
   addStudyDays,
   compareStudyDays,
+  decideAutomaticTimezoneChange,
   diffStudyDays,
   getStudyDay,
   getStudyDayStartAt,

@@ -31,12 +31,16 @@ afterEach(() => {
   tempDirs.cleanup();
 });
 
-/** The User's time zone, and whether they still have to choose it before studying. */
+/** The User's time zone, Automatic mode, and whether they still have to choose it before studying. */
 function timezoneState(runtime: InstanceRuntime, userId: string) {
   const overview = asUser(runtime, userId).collection.getCollectionOverview();
   if (!overview.ok) throw new Error(overview.error);
   const { collection, timezoneAwaitingChoice } = overview.data;
-  return { timezone: collection.timezone, awaiting: timezoneAwaitingChoice };
+  return {
+    timezone: collection.timezone,
+    automatic: collection.timezoneAutomatic,
+    awaiting: timezoneAwaitingChoice,
+  };
 }
 
 function collectCookieJar(responses: Response[]): string {
@@ -197,7 +201,11 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     const adminId = adminSession.user.id;
 
     const adminSeed = assertSeededCollection(dataDir, adminId);
-    expect(timezoneState(runtime, adminId)).toEqual({ timezone: "UTC", awaiting: true });
+    expect(timezoneState(runtime, adminId)).toEqual({
+      timezone: "UTC",
+      automatic: true,
+      awaiting: true,
+    });
 
     // 2. Invite & redeem a second User -> must seed an isolated Collection
     const invite = await asUser(runtime, adminId).admin.createInvitation({
@@ -300,7 +308,11 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     const firstSeed = assertSeededCollection(join(dir, "data"), firstSession.user.id);
 
     const userId = firstSession.user.id;
-    expect(timezoneState(runtime, userId)).toEqual({ timezone: "UTC", awaiting: true });
+    expect(timezoneState(runtime, userId)).toEqual({
+      timezone: "UTC",
+      automatic: true,
+      awaiting: true,
+    });
     asUser(runtime, userId).collection.updateCollectionPreferences({ timezone: "Asia/Tokyo" });
 
     // Second OIDC sign-in must stay idempotent with the exact same Collection IDs
@@ -309,7 +321,11 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     const secondSeed = assertSeededCollection(join(dir, "data"), firstSession.user.id);
     expect(secondSeed.collectionId).toBe(firstSeed.collectionId);
     expect(secondSeed.defaultDeckId).toBe(firstSeed.defaultDeckId);
-    expect(timezoneState(runtime, userId)).toEqual({ timezone: "Asia/Tokyo", awaiting: false });
+    expect(timezoneState(runtime, userId)).toEqual({
+      timezone: "Asia/Tokyo",
+      automatic: true,
+      awaiting: false,
+    });
   });
 
   test("seeds a pre-existing unseeded User on first sign-in", async () => {
@@ -392,6 +408,7 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     runtime.bootstrap({ ...env, TZ: "America/Los_Angeles" });
     expect(timezoneState(runtime, "usr-utc")).toEqual({
       timezone: "America/Los_Angeles",
+      automatic: true,
       awaiting: false,
     });
   });
@@ -456,6 +473,31 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     const tokyoBody = (await redeemTokyo.json()) as { user: { id: string } };
     expect(timezoneState(runtime, tokyoBody.user.id)).toEqual({
       timezone: "Asia/Tokyo",
+      automatic: true,
+      awaiting: false,
+    });
+
+    // 1b. Explicit fixed timezone on invitation redemption
+    const inviteFixed = await asUser(runtime, adminSession.user.id).admin.createInvitation({
+      email: "fixed-tz@example.com",
+      expiresInHours: 24,
+    });
+    expect(inviteFixed.ok).toBe(true);
+    if (!inviteFixed.ok) throw new Error(inviteFixed.error);
+
+    const redeemFixed = await runtime.redeemInvitation({
+      token: inviteFixed.token,
+      name: "Fixed TZ Learner",
+      password: "fixed-tz-password-123",
+      timezone: "Asia/Seoul",
+      timezoneAutomatic: false,
+      headers: new Headers({ "user-agent": "test-agent" }),
+    });
+    expect(redeemFixed.status).toBe(201);
+    const fixedBody = (await redeemFixed.json()) as { user: { id: string } };
+    expect(timezoneState(runtime, fixedBody.user.id)).toEqual({
+      timezone: "Asia/Seoul",
+      automatic: false,
       awaiting: false,
     });
 
@@ -478,6 +520,7 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     const invalidBody = (await redeemInvalid.json()) as { user: { id: string } };
     expect(timezoneState(runtime, invalidBody.user.id)).toEqual({
       timezone: "UTC",
+      automatic: true,
       awaiting: true,
     });
 
@@ -499,6 +542,7 @@ describe("per-User Default Collection seeding & runtime command seam", () => {
     const omittedBody = (await redeemOmitted.json()) as { user: { id: string } };
     expect(timezoneState(runtime, omittedBody.user.id)).toEqual({
       timezone: "UTC",
+      automatic: true,
       awaiting: true,
     });
   });

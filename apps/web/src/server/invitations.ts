@@ -193,6 +193,7 @@ export function redeemLocalInvitationRecord(
     readonly name: string;
     readonly passwordHash: string;
     readonly timezone?: string;
+    readonly timezoneAutomatic?: boolean;
   },
 ): RedeemLocalInvitationResult {
   const trimmedToken = input.token.trim();
@@ -261,7 +262,11 @@ export function redeemLocalInvitationRecord(
       throw new Error("INVITATION_CONCURRENT_REDEEM");
     }
 
-    ensureUserCollectionSeeded(connection, userId, { now, timezone: input.timezone?.trim() });
+    ensureUserCollectionSeeded(connection, userId, {
+      now,
+      timezone: input.timezone?.trim(),
+      timezoneAutomatic: input.timezoneAutomatic,
+    });
 
     return {
       ok: true,
