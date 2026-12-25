@@ -1,6 +1,6 @@
 import type { OrphanConfirmationImpact } from "@openstudy/domain";
-import { type RefObject, useEffect, useRef } from "react";
-import { useModalFocusTrap } from "../lib/focus-trap";
+import { type RefObject, useRef } from "react";
+import { useIsomorphicLayoutEffect, useModalFocusTrap } from "../lib/focus-trap";
 import { Button } from "./button";
 import { AlertTriangleIcon } from "./icons";
 
@@ -28,7 +28,7 @@ export function NoteEditorOrphanDialog({
   // Capture focus before useModalFocusTrap moves it into the dialog, and restore it on unmount
   // when still connected because createModalFocusStack drops nested restore targets while an outer
   // modal (such as EditNoteDrawer) remains open.
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const previouslyFocused =
       returnFocusRef?.current ??
       (document.activeElement instanceof HTMLElement ? document.activeElement : null);
