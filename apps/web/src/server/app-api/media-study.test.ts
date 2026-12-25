@@ -186,6 +186,12 @@ describe("study routes", () => {
     expect(Object.keys((await response.json()) as object)).toEqual(["session"]);
 
     const collection = harness.actAs(userId).collection;
+    // Keep the 10-minute Good step intraday (learn_ahead) even near the default 04:00 UTC rollover.
+    const rollover = await collection.updateCollectionPreferences({
+      dayRolloverHour: (new Date().getUTCHours() + 12) % 24,
+      operationId: "op-admitted-param-rollover",
+    });
+    if (!rollover.ok) throw new Error(rollover.error);
     const overview = collection.getCollectionOverview();
     if (!overview.ok) throw new Error(overview.error);
     const basic = overview.data.noteTypes.find((noteType) => noteType.builtInKind === "basic");

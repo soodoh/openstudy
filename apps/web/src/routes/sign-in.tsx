@@ -61,8 +61,6 @@ function SignInPage() {
   const hasOfflineCollection = useLocalGrant(offlineIdentity?.grant);
   const navigate = useNavigate();
 
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -76,14 +74,17 @@ function SignInPage() {
     event.preventDefault();
     setFormError(null);
     setSubmitting(true);
+    const formData = new FormData(event.currentTarget);
+    const email = formData.get("email");
+    const password = formData.get("password");
     try {
       const response = await fetch("/api/auth/sign-in/email", {
         method: "POST",
         headers: { "content-type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({
-          email: email.trim(),
-          password,
+          email: typeof email === "string" ? email.trim() : "",
+          password: typeof password === "string" ? password : "",
         }),
       });
       if (!response.ok) {
@@ -194,8 +195,6 @@ function SignInPage() {
               type="email"
               required
               autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs focus:outline-none focus:ring-2 focus:ring-ring"
             />
           </div>
@@ -210,8 +209,6 @@ function SignInPage() {
               type="password"
               required
               autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs focus:outline-none focus:ring-2 focus:ring-ring"
             />
           </div>
