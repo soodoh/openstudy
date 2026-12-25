@@ -283,7 +283,9 @@ export {
   type Tag,
 } from "./models";
 export {
-  assertsFixedTimezone,
+  assertedCollectionPreferenceKeys,
+  type CollectionPreferenceKey,
+  type MergeCollectionPreferencesOptions,
   mergeOfflineCollectionPreferences,
   mergeOfflineDeckPresetSettings,
   mergeOfflineDeckSettings,
@@ -293,7 +295,6 @@ export {
   type OfflineSettingsMerge,
   type OfflineStudySettingsChange,
   type OfflineStudySettingsPayload,
-  pinsFixedTimezone,
   sameSettingsValue,
 } from "./offline-study-settings";
 export {
