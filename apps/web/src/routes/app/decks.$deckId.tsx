@@ -5,7 +5,12 @@ import { useCallback, useEffect, useState } from "react";
 import { useCollection } from "../../components/collection-context";
 import { CustomStudyLauncher } from "../../components/custom-study-launcher";
 import { patchDeckApi, setDeckTodayLimitsApi, unburyDeckApi } from "../../lib/deck-client";
-import { getHttpErrorStatus } from "../../lib/http-error";
+import {
+  getHttpErrorStatus,
+  isStaleBaseRevisionError,
+  refreshOnStaleBaseRevision,
+  STALE_COLLECTION_MESSAGE,
+} from "../../lib/http-error";
 import { formatPageTitle } from "../../lib/page-title";
 import { getCollectionOverviewFn } from "../../server/collection-fns";
 
@@ -36,7 +41,12 @@ function DeckOverviewPage() {
   const { deckId } = Route.useParams();
   const loaderData = Route.useLoaderData();
   const navigate = useNavigate();
-  const { overview: collectionOverview, setOverview, openAddNote } = useCollection();
+  const {
+    overview: collectionOverview,
+    setOverview,
+    refreshOverview,
+    openAddNote,
+  } = useCollection();
 
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -82,11 +92,16 @@ function DeckOverviewPage() {
           : "No buried Cards to unbury.",
       );
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "Could not unbury Cards.");
+      if (isStaleBaseRevisionError(error)) {
+        await refreshOverview().catch(() => null);
+        setStatusMessage(STALE_COLLECTION_MESSAGE);
+      } else {
+        setErrorMessage(error instanceof Error ? error.message : "Could not unbury Cards.");
+      }
     } finally {
       setBusy(false);
     }
-  }, [activeOverview.collection.revision, deckId, setOverview]);
+  }, [activeOverview.collection.revision, deckId, refreshOverview, setOverview]);
 
   const handleSaveTodayLimits = useCallback(
     async ({
@@ -100,16 +115,20 @@ function DeckOverviewPage() {
       setStatusMessage(null);
       setBusy(true);
       try {
-        const res = await setDeckTodayLimitsApi({
-          deckId,
-          limits: {
-            studyDay: activeOverview.studyDay,
-            newPerDay,
-            reviewsPerDay,
-          },
-          baseRevision: activeOverview.collection.revision,
-          fallbackError: "Could not save today's daily limits.",
-        });
+        const res = await refreshOnStaleBaseRevision(
+          () =>
+            setDeckTodayLimitsApi({
+              deckId,
+              limits: {
+                studyDay: activeOverview.studyDay,
+                newPerDay,
+                reviewsPerDay,
+              },
+              baseRevision: activeOverview.collection.revision,
+              fallbackError: "Could not save today's daily limits.",
+            }),
+          refreshOverview,
+        );
         if (res.overview) {
           setOverview(res.overview);
         }
@@ -118,7 +137,13 @@ function DeckOverviewPage() {
         setBusy(false);
       }
     },
-    [activeOverview.collection.revision, activeOverview.studyDay, deckId, setOverview],
+    [
+      activeOverview.collection.revision,
+      activeOverview.studyDay,
+      deckId,
+      refreshOverview,
+      setOverview,
+    ],
   );
 
   const handleClearTodayLimits = useCallback(async () => {
@@ -126,12 +151,16 @@ function DeckOverviewPage() {
     setStatusMessage(null);
     setBusy(true);
     try {
-      const res = await setDeckTodayLimitsApi({
-        deckId,
-        limits: null,
-        baseRevision: activeOverview.collection.revision,
-        fallbackError: "Could not reset today's daily limits.",
-      });
+      const res = await refreshOnStaleBaseRevision(
+        () =>
+          setDeckTodayLimitsApi({
+            deckId,
+            limits: null,
+            baseRevision: activeOverview.collection.revision,
+            fallbackError: "Could not reset today's daily limits.",
+          }),
+        refreshOverview,
+      );
       if (res.overview) {
         setOverview(res.overview);
       }
@@ -139,7 +168,7 @@ function DeckOverviewPage() {
     } finally {
       setBusy(false);
     }
-  }, [activeOverview.collection.revision, deckId, setOverview]);
+  }, [activeOverview.collection.revision, deckId, refreshOverview, setOverview]);
 
   const handleSaveExamDeadline = useCallback(
     async (examDeadline: ExamDeadline | null) => {
@@ -147,12 +176,16 @@ function DeckOverviewPage() {
       setStatusMessage(null);
       setBusy(true);
       try {
-        const res = await patchDeckApi({
-          deckId,
-          overrides: { examDeadline },
-          baseRevision: activeOverview.collection.revision,
-          fallbackError: "Could not save Exam Deadline.",
-        });
+        const res = await refreshOnStaleBaseRevision(
+          () =>
+            patchDeckApi({
+              deckId,
+              overrides: { examDeadline },
+              baseRevision: activeOverview.collection.revision,
+              fallbackError: "Could not save Exam Deadline.",
+            }),
+          refreshOverview,
+        );
         if (res.overview) {
           setOverview(res.overview);
         }
@@ -165,7 +198,7 @@ function DeckOverviewPage() {
         setBusy(false);
       }
     },
-    [activeOverview.collection.revision, deckId, setOverview],
+    [activeOverview.collection.revision, deckId, refreshOverview, setOverview],
   );
 
   if (!deck) {

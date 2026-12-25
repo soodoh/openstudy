@@ -1,9 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import {
   ApiError,
   getHttpErrorStatus,
   isStaleBaseRevisionError,
   isStaleRevisionResponse,
+  refreshOnStaleBaseRevision,
+  STALE_COLLECTION_MESSAGE,
 } from "./http-error";
 
 describe("getHttpErrorStatus", () => {
@@ -65,5 +67,48 @@ describe("ApiError and stale-revision helpers", () => {
       isStaleRevisionResponse(new Response(null, { status: 400 }), { code: "STALE_BASE_REVISION" }),
     ).toBe(false);
     expect(isStaleRevisionResponse(new Response(null, { status: 409 }), null)).toBe(false);
+  });
+
+  test("refreshOnStaleBaseRevision refreshes and throws plain-language message on 409 STALE_BASE_REVISION", async () => {
+    const refresh = mock(async () => undefined);
+    await expect(
+      refreshOnStaleBaseRevision(async () => {
+        throw new ApiError("Expected Collection revision 2, but current revision is 3.", {
+          status: 409,
+          code: "STALE_BASE_REVISION",
+        });
+      }, refresh),
+    ).rejects.toThrow(STALE_COLLECTION_MESSAGE);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(STALE_COLLECTION_MESSAGE).not.toMatch(/revision|\d/i);
+  });
+
+  test("refreshOnStaleBaseRevision still throws plain-language message if refresh fails", async () => {
+    const refresh = mock(async () => {
+      throw new Error("network down");
+    });
+    await expect(
+      refreshOnStaleBaseRevision(async () => {
+        throw new ApiError("Expected Collection revision 2, but current revision is 3.", {
+          status: 409,
+          code: "STALE_BASE_REVISION",
+        });
+      }, refresh),
+    ).rejects.toThrow(STALE_COLLECTION_MESSAGE);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  test("refreshOnStaleBaseRevision rethrows non-stale errors without refreshing and returns success values", async () => {
+    const refresh = mock(async () => undefined);
+    expect(await refreshOnStaleBaseRevision(async () => "ok", refresh)).toBe("ok");
+    expect(refresh).toHaveBeenCalledTimes(0);
+
+    const boom = new ApiError("Server failure", { status: 500 });
+    await expect(
+      refreshOnStaleBaseRevision(async () => {
+        throw boom;
+      }, refresh),
+    ).rejects.toBe(boom);
+    expect(refresh).toHaveBeenCalledTimes(0);
   });
 });

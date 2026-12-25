@@ -131,7 +131,7 @@ export function ResetCardsDialog({
           <Button
             type="button"
             variant="destructive"
-            disabled={busy}
+            disabled={busy || cardCount <= 0}
             data-testid="reset-cards-confirm"
             onClick={() => void onConfirm({ restoreNewPosition, resetCounts })}
           >

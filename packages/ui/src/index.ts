@@ -86,6 +86,7 @@ export {
   type BrowserNoteDetailSnapshot,
   type BrowserNoteRowItem,
   type BrowserNoteTypeFacetItem,
+  type BrowserSaveNoteResult,
   type BrowserSidebarFacets,
   type BrowserTagFacetItem,
   type CollectionBrowserProps,

@@ -15,24 +15,29 @@ import {
   type BrowserFindReplacePreviewResult,
   type BrowserNoteDetailSnapshot,
   type BrowserNoteTypeOption,
+  type BrowserSaveNoteResult,
   Button,
   type CardInfoDetails,
   CollectionBrowser,
   FilteredDeckBuilderDialog,
   type FilteredDeckBuilderSubmitPayload,
   type NoteEditorSubmitPayload,
-  type NoteEditorSubmitResult,
 } from "@openstudy/ui";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCollection } from "../../components/collection-context";
 import { createFilteredDeckApi, previewFilteredDeckApi } from "../../lib/filtered-deck-client";
-import { getHttpErrorStatus } from "../../lib/http-error";
+import {
+  getHttpErrorStatus,
+  isStaleRevisionResponse,
+  refreshOnStaleBaseRevision,
+  STALE_COLLECTION_MESSAGE,
+} from "../../lib/http-error";
 import {
   checkCollectionNoteDuplicateApi,
   getCollectionNoteDetailApi,
   NOTE_EDITOR_CUSTOM_FIELD_EDITORS,
-  patchCollectionNoteApi,
+  patchCollectionNoteWithStaleRecovery,
   resolveCollectionMediaUrls,
   uploadCollectionMediaFile,
 } from "../../lib/note-editor-client";
@@ -68,7 +73,7 @@ export const Route = createFileRoute("/app/browser")({
 function BrowserPage() {
   const loaderData = Route.useLoaderData();
   const navigate = useNavigate();
-  const { overview, setOverview, openAddNote } = useCollection();
+  const { overview, setOverview, refreshOverview, openAddNote } = useCollection();
 
   const [browserData, setBrowserData] = useState<CollectionBrowserData>(loaderData.browser);
   const [mode, setMode] = useState<BrowserMode>(loaderData.browser.mode);
@@ -258,26 +263,58 @@ function BrowserPage() {
     [],
   );
 
+  const refreshBrowserAfterStale = useCallback(async () => {
+    await Promise.all([
+      refreshOverview()
+        .then((next) => {
+          if (next) {
+            lastOverviewRevRef.current = next.collection.revision;
+          }
+          return next;
+        })
+        .catch(() => null),
+      liveValid ? fetchBrowser({ mode, query, sortBy, sortDirection }) : Promise.resolve(),
+    ]);
+  }, [refreshOverview, liveValid, fetchBrowser, mode, query, sortBy, sortDirection]);
+
+  const currentBrowserRevision =
+    overview?.collection.revision !== undefined
+      ? Math.max(overview.collection.revision, browserData.revision)
+      : browserData.revision;
+
   const handleSaveNote = useCallback(
     async (
-      noteId: string,
+      currentDetail: BrowserNoteDetailSnapshot,
       payload: NoteEditorSubmitPayload,
-      baseRevision: number,
-    ): Promise<NoteEditorSubmitResult & { readonly updatedDetail?: BrowserNoteDetailSnapshot }> => {
-      const result = await patchCollectionNoteApi({
-        noteId,
+    ): Promise<BrowserSaveNoteResult> => {
+      const result = await patchCollectionNoteWithStaleRecovery({
+        currentDetail,
         fields: payload.fields,
         tags: payload.tags,
         defaultDeckId: payload.deckId,
         confirmOrphanCards: payload.confirmOrphanCards,
-        baseRevision,
+        refreshCollection: refreshBrowserAfterStale,
       });
 
       if (result.status === "orphan_confirmation_required") {
         return result;
       }
+      if (result.status === "stale_refreshed") {
+        return {
+          status: "stale_refreshed",
+          message: result.message,
+          refreshedDetail: result.noteDetail,
+        };
+      }
+      if (result.status === "stale_conflict") {
+        return {
+          status: "conflict",
+          message: result.message,
+        };
+      }
 
       if (result.overview) {
+        lastOverviewRevRef.current = result.overview.collection.revision;
         setOverview(result.overview);
       }
 
@@ -292,7 +329,16 @@ function BrowserPage() {
         updatedDetail: result.noteDetail,
       };
     },
-    [setOverview, liveValid, fetchBrowser, mode, query, sortBy, sortDirection],
+    [
+      refreshBrowserAfterStale,
+      setOverview,
+      liveValid,
+      fetchBrowser,
+      mode,
+      query,
+      sortBy,
+      sortDirection,
+    ],
   );
 
   const deckOptions = useMemo(() => {
@@ -343,20 +389,26 @@ function BrowserPage() {
         body: JSON.stringify({
           ...payload,
           operationId: createOperationId(),
-          baseRevision: overview?.collection.revision ?? browserData.revision,
+          baseRevision: currentBrowserRevision,
         }),
       });
       const body = (await response.json().catch(() => null)) as {
         result?: BrowserBulkActionData;
         overview?: CollectionOverviewData;
+        code?: string;
         error?: string;
       } | null;
 
       if (!response.ok || !body?.result) {
+        if (isStaleRevisionResponse(response, body)) {
+          await refreshBrowserAfterStale();
+          throw new Error(STALE_COLLECTION_MESSAGE);
+        }
         throw new Error(body?.error ?? "Bulk action failed.");
       }
 
       if (body.overview) {
+        lastOverviewRevRef.current = body.overview.collection.revision;
         setOverview(body.overview);
       }
 
@@ -367,8 +419,8 @@ function BrowserPage() {
       return { summary: body.result.summary };
     },
     [
-      overview?.collection.revision,
-      browserData.revision,
+      currentBrowserRevision,
+      refreshBrowserAfterStale,
       setOverview,
       liveValid,
       fetchBrowser,
@@ -497,15 +549,20 @@ function BrowserPage() {
 
   const handleCreateFilteredDeckFromBrowser = useCallback(
     async (payload: FilteredDeckBuilderSubmitPayload) => {
-      const res = await createFilteredDeckApi({
-        name: payload.name,
-        filters: payload.filters,
-        reschedule: payload.reschedule,
-        cramDelays: payload.cramDelays,
-        buildNow: true,
-        baseRevision: overview?.collection.revision ?? null,
-      });
+      const res = await refreshOnStaleBaseRevision(
+        () =>
+          createFilteredDeckApi({
+            name: payload.name,
+            filters: payload.filters,
+            reschedule: payload.reschedule,
+            cramDelays: payload.cramDelays,
+            buildNow: true,
+            baseRevision: currentBrowserRevision,
+          }),
+        refreshBrowserAfterStale,
+      );
       if (res.overview) {
+        lastOverviewRevRef.current = res.overview.collection.revision;
         setOverview(res.overview);
       }
       setSavedFilteredDeckNotice({
@@ -518,7 +575,8 @@ function BrowserPage() {
       }
     },
     [
-      overview?.collection.revision,
+      currentBrowserRevision,
+      refreshBrowserAfterStale,
       setOverview,
       liveValid,
       fetchBrowser,

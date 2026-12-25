@@ -127,7 +127,7 @@ export function BrowserTrashConfirmDialog({
           <Button
             type="button"
             variant="destructive"
-            disabled={busy}
+            disabled={busy || selectedRowCount <= 0 || affectedNoteCount <= 0}
             data-testid="browser-trash-confirm"
             onClick={() => void onConfirm()}
           >

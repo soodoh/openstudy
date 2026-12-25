@@ -862,7 +862,8 @@ export function InteractiveBrowser() {
           existingTags: ["science::biology", "science::plants", "leech"],
           onLoadNoteDetail,
           onLoadCardInfo,
-          onSaveNote: async (noteId, payload) => {
+          onSaveNote: async (currentDetail, payload) => {
+            const noteId = currentDetail.note.id;
             setNoteFieldsById((prev) => ({ ...prev, [noteId]: { ...payload.fields } }));
             const updatedDetail = await onLoadNoteDetail(noteId);
             return {
@@ -966,7 +967,11 @@ export function VirtualizedLargeBrowser() {
             createdAt: 0,
             reviews: [],
           }),
-          onSaveNote: async (noteId) => ({ status: "saved", noteId, cardCount: 1 }),
+          onSaveNote: async (currentDetail) => ({
+            status: "saved",
+            noteId: currentDetail.note.id,
+            cardCount: 1,
+          }),
         }}
       />
     </div>

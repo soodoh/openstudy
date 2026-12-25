@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { ApiError, isStaleBaseRevisionError } from "./http-error";
+import type { NoteDetailData } from "../server/runtime-registry";
+import { ApiError, isStaleBaseRevisionError, STALE_COLLECTION_MESSAGE } from "./http-error";
 import {
   fetchCollectionNoteDetailApi,
   getCollectionNoteDetailApi,
+  hasNoteContentChanged,
   patchCollectionNoteApi,
+  patchCollectionNoteWithStaleRecovery,
+  resolveStaleNoteRefresh,
+  STALE_NOTE_CHANGED_MESSAGE,
+  STALE_NOTE_MISSING_MESSAGE,
 } from "./note-editor-client";
 
 const originalFetch = globalThis.fetch;
@@ -213,5 +219,156 @@ describe("getCollectionNoteDetailApi", () => {
     }
     expect(defaultFallbackError).toBeInstanceOf(ApiError);
     expect((defaultFallbackError as ApiError).message).toBe("Could not load Note.");
+  });
+});
+
+function makeNoteDetail(overrides?: {
+  revision?: number;
+  noteTypeId?: string;
+  fields?: Readonly<Record<string, string>>;
+  tags?: readonly string[];
+  trashedAt?: number | null;
+}): NoteDetailData {
+  return {
+    revision: overrides?.revision ?? 3,
+    note: {
+      id: "note-1",
+      collectionId: "col-1",
+      noteTypeId: overrides?.noteTypeId ?? "nt-basic",
+      fields: overrides?.fields ?? { Front: "Question", Back: "Answer" },
+      tags: overrides?.tags ?? ["biology"],
+      sortFieldNormalized: "question",
+      createdAt: 1000,
+      updatedAt: 1000,
+      trashedAt: overrides?.trashedAt ?? null,
+    },
+    noteType: {} as NoteDetailData["noteType"],
+    cards: [],
+  };
+}
+
+describe("hasNoteContentChanged and resolveStaleNoteRefresh", () => {
+  test("detects unchanged content vs field, tag, or Note Type edits", () => {
+    const base = makeNoteDetail({ revision: 3 });
+    expect(hasNoteContentChanged(base, makeNoteDetail({ revision: 4 }))).toBe(false);
+    expect(
+      hasNoteContentChanged(base, makeNoteDetail({ fields: { Front: "Edited", Back: "Answer" } })),
+    ).toBe(true);
+    expect(hasNoteContentChanged(base, makeNoteDetail({ fields: { Front: "Question" } }))).toBe(
+      true,
+    );
+    expect(hasNoteContentChanged(base, makeNoteDetail({ tags: ["biology", "exam"] }))).toBe(true);
+    expect(hasNoteContentChanged(base, makeNoteDetail({ noteTypeId: "nt-cloze" }))).toBe(true);
+  });
+
+  test("resolveStaleNoteRefresh refreshes on unrelated change and reports conflict on edit, trash, missing, or fetch error", () => {
+    const previous = makeNoteDetail({ revision: 3 });
+    const unchangedNext = makeNoteDetail({ revision: 4 });
+    expect(resolveStaleNoteRefresh(previous, { status: "ok", noteDetail: unchangedNext })).toEqual({
+      status: "refreshed",
+      noteDetail: unchangedNext,
+      message: STALE_COLLECTION_MESSAGE,
+    });
+
+    const editedNext = makeNoteDetail({
+      revision: 4,
+      fields: { Front: "Other tab edit", Back: "Answer" },
+    });
+    expect(resolveStaleNoteRefresh(previous, { status: "ok", noteDetail: editedNext })).toEqual({
+      status: "conflict",
+      message: STALE_NOTE_CHANGED_MESSAGE,
+    });
+
+    const trashedNext = makeNoteDetail({ revision: 4, trashedAt: 2000 });
+    expect(resolveStaleNoteRefresh(previous, { status: "ok", noteDetail: trashedNext })).toEqual({
+      status: "conflict",
+      message: STALE_NOTE_MISSING_MESSAGE,
+    });
+
+    expect(resolveStaleNoteRefresh(previous, { status: "not_found" })).toEqual({
+      status: "conflict",
+      message: STALE_NOTE_MISSING_MESSAGE,
+    });
+
+    expect(resolveStaleNoteRefresh(previous, { status: "error" })).toEqual({
+      status: "conflict",
+      message: STALE_COLLECTION_MESSAGE,
+    });
+  });
+
+  test("patchCollectionNoteWithStaleRecovery refreshes on unrelated 409, conflicts on concurrent edit, and rethrows non-stale errors", async () => {
+    const previous = makeNoteDetail({ revision: 3 });
+    const unchangedNext = makeNoteDetail({ revision: 4 });
+    const refreshCollection = mock(async () => undefined);
+
+    stubFetch((_url, init) => {
+      if (init?.method === "PATCH") {
+        return new Response(
+          JSON.stringify({
+            code: "STALE_BASE_REVISION",
+            error: "Expected Collection revision 3, but current revision is 4.",
+          }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ noteDetail: unchangedNext }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    expect(
+      await patchCollectionNoteWithStaleRecovery({
+        currentDetail: previous,
+        fields: { Front: "Draft", Back: "Answer" },
+        tags: ["biology"],
+        confirmOrphanCards: false,
+        refreshCollection,
+      }),
+    ).toEqual({
+      status: "stale_refreshed",
+      message: STALE_COLLECTION_MESSAGE,
+      noteDetail: unchangedNext,
+    });
+    expect(refreshCollection).toHaveBeenCalledTimes(1);
+
+    const editedNext = makeNoteDetail({
+      revision: 4,
+      fields: { Front: "Other tab edit", Back: "Answer" },
+    });
+    stubFetch((_url, init) => {
+      if (init?.method === "PATCH") {
+        return new Response(JSON.stringify({ code: "STALE_BASE_REVISION", error: "Stale." }), {
+          status: 409,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ noteDetail: editedNext }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    expect(
+      await patchCollectionNoteWithStaleRecovery({
+        currentDetail: previous,
+        fields: { Front: "Draft", Back: "Answer" },
+        tags: ["biology"],
+        confirmOrphanCards: false,
+      }),
+    ).toEqual({
+      status: "stale_conflict",
+      message: STALE_NOTE_CHANGED_MESSAGE,
+    });
+
+    stubFetch(() => new Response(JSON.stringify({ error: "Validation failed" }), { status: 400 }));
+    await expect(
+      patchCollectionNoteWithStaleRecovery({
+        currentDetail: previous,
+        fields: { Front: "Draft", Back: "Answer" },
+        tags: ["biology"],
+        confirmOrphanCards: false,
+      }),
+    ).rejects.toThrow("Validation failed");
   });
 });
