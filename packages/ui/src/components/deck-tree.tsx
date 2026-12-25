@@ -7,7 +7,6 @@ import {
   wouldCreateDeckCycle,
 } from "@openstudy/domain";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { useModalFocusTrap } from "../lib/focus-trap";
 import { cn } from "../lib/utils";
 import { type AppShellLinkProps, defaultAppShellRenderLink } from "./app-shell";
 import { Button } from "./button";
@@ -24,6 +23,7 @@ import {
   TrashIcon,
   XIcon,
 } from "./icons";
+import { Modal } from "./modal";
 import { type ShortcutBindingSpec, useShortcutBindings } from "./shortcut-provider";
 import {
   formatCountdownLabel,
@@ -148,7 +148,6 @@ export function DeckTree({
 
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const modalDialogRef = useRef<HTMLDivElement | null>(null);
 
   const decksById = useMemo(() => new Map(decks.map((deck) => [deck.id, deck])), [decks]);
 
@@ -167,17 +166,6 @@ export function DeckTree({
       document.removeEventListener("mousedown", handlePointerDown);
     };
   }, [openMenuDeckId]);
-
-  useModalFocusTrap({
-    open: modal.kind !== "closed",
-    containerRef: modalDialogRef,
-    onClose: () => {
-      if (!submittingModal) {
-        setModal({ kind: "closed" });
-        setModalError(null);
-      }
-    },
-  });
 
   // A flat tree needs no expand/collapse column; on phones that width goes to Deck names.
   const hasNestedDecks = decks.some((deck) => deck.hasChildren);
@@ -940,186 +928,177 @@ export function DeckTree({
 
       {/* Deck management dialog (Create / Create Subdeck / Rename / Move) */}
       {modal.kind !== "closed" ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="Close dialog backdrop"
-            onClick={closeModal}
-            className="fixed inset-0 bg-black/50"
-          />
-          <div
-            ref={modalDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="deck-modal-title"
-            className="relative z-10 w-full max-w-md rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 id="deck-modal-title" className="text-lg font-semibold">
-                {modal.kind === "create"
-                  ? modal.parentDeckId
-                    ? "Create Subdeck"
-                    : "Create Deck"
-                  : modal.kind === "rename"
-                    ? "Rename Deck"
-                    : modal.kind === "move"
-                      ? "Move Deck"
-                      : "Delete Deck to Trash"}
-              </h2>
-              <button
-                type="button"
-                aria-label="Close dialog"
-                onClick={closeModal}
-                disabled={submittingModal}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <XIcon className="h-4 w-4" />
-              </button>
-            </div>
+        <Modal
+          open
+          onClose={closeModal}
+          dismissible={!submittingModal}
+          ariaLabelledBy="deck-modal-title"
+          className="w-full max-w-md rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 id="deck-modal-title" className="text-lg font-semibold">
+              {modal.kind === "create"
+                ? modal.parentDeckId
+                  ? "Create Subdeck"
+                  : "Create Deck"
+                : modal.kind === "rename"
+                  ? "Rename Deck"
+                  : modal.kind === "move"
+                    ? "Move Deck"
+                    : "Delete Deck to Trash"}
+            </h2>
+            <button
+              type="button"
+              aria-label="Close dialog"
+              onClick={closeModal}
+              disabled={submittingModal}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <XIcon className="h-4 w-4" />
+            </button>
+          </div>
 
-            <form onSubmit={handleModalSubmit} className="mt-4 space-y-4">
-              {modal.kind === "create" ? (
-                <>
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="deck-name-input"
-                      className="block text-sm font-medium text-foreground"
-                    >
-                      Deck name
-                    </label>
-                    <input
-                      id="deck-name-input"
-                      type="text"
-                      value={nameInput}
-                      onChange={(event) => setNameInput(event.target.value)}
-                      placeholder="e.g. Japanese"
-                      required
-                      className="w-full min-h-11 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="create-deck-parent"
-                      className="block text-sm font-medium text-foreground"
-                    >
-                      Parent Deck
-                    </label>
-                    <select
-                      id="create-deck-parent"
-                      value={parentSelectValue}
-                      onChange={(event) => setParentSelectValue(event.target.value)}
-                      className="w-full min-h-11 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <option value={TOP_LEVEL_VALUE}>Top level (no parent)</option>
-                      {decks.map((candidate) => (
-                        <option key={candidate.id} value={candidate.id}>
-                          {candidate.path}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </>
-              ) : null}
-
-              {modal.kind === "rename" ? (
+          <form onSubmit={handleModalSubmit} className="mt-4 space-y-4">
+            {modal.kind === "create" ? (
+              <>
                 <div className="space-y-1.5">
-                  <p className="text-xs text-muted-foreground">
-                    Current path: <span className="font-mono">{modal.deck.path}</span>
-                  </p>
                   <label
-                    htmlFor="deck-rename-input"
+                    htmlFor="deck-name-input"
                     className="block text-sm font-medium text-foreground"
                   >
                     Deck name
                   </label>
                   <input
-                    id="deck-rename-input"
+                    id="deck-name-input"
                     type="text"
                     value={nameInput}
                     onChange={(event) => setNameInput(event.target.value)}
+                    placeholder="e.g. Japanese"
                     required
                     className="w-full min-h-11 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                 </div>
-              ) : null}
-
-              {modal.kind === "move" ? (
                 <div className="space-y-1.5">
-                  <p className="text-xs text-muted-foreground">
-                    Moving <span className="font-semibold text-foreground">{modal.deck.path}</span>.
-                    Itself and its subdecks are excluded to prevent cycles.
-                  </p>
                   <label
-                    htmlFor="move-deck-parent"
+                    htmlFor="create-deck-parent"
                     className="block text-sm font-medium text-foreground"
                   >
                     Parent Deck
                   </label>
                   <select
-                    id="move-deck-parent"
+                    id="create-deck-parent"
                     value={parentSelectValue}
                     onChange={(event) => setParentSelectValue(event.target.value)}
                     className="w-full min-h-11 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <option value={TOP_LEVEL_VALUE}>Top level (no parent)</option>
-                    {moveCandidateParents.map((candidate) => (
+                    {decks.map((candidate) => (
                       <option key={candidate.id} value={candidate.id}>
                         {candidate.path}
                       </option>
                     ))}
                   </select>
                 </div>
-              ) : null}
+              </>
+            ) : null}
 
-              {modal.kind === "trash" ? (
-                <div className="space-y-2 text-sm text-muted-foreground">
-                  <p>
-                    Move <span className="font-semibold text-foreground">{modal.deck.path}</span>
-                    {modal.deck.hasChildren ? " and all of its subdecks" : ""} to Trash?
-                  </p>
-                  <p>
-                    Contained Cards will move to Trash and can be restored before permanent purge.
-                    Notes with surviving sibling Cards in other Decks remain active.
-                  </p>
-                </div>
-              ) : null}
-
-              {modalError ? (
-                <div
-                  role="alert"
-                  className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
+            {modal.kind === "rename" ? (
+              <div className="space-y-1.5">
+                <p className="text-xs text-muted-foreground">
+                  Current path: <span className="font-mono">{modal.deck.path}</span>
+                </p>
+                <label
+                  htmlFor="deck-rename-input"
+                  className="block text-sm font-medium text-foreground"
                 >
-                  {modalError}
-                </div>
-              ) : null}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={closeModal}
-                  disabled={submittingModal}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  variant={modal.kind === "trash" ? "destructive" : "default"}
-                  disabled={submittingModal}
-                >
-                  {modal.kind === "create"
-                    ? "Create Deck"
-                    : modal.kind === "rename"
-                      ? "Save name"
-                      : modal.kind === "move"
-                        ? "Move Deck"
-                        : "Delete to Trash"}
-                </Button>
+                  Deck name
+                </label>
+                <input
+                  id="deck-rename-input"
+                  type="text"
+                  value={nameInput}
+                  onChange={(event) => setNameInput(event.target.value)}
+                  required
+                  className="w-full min-h-11 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
               </div>
-            </form>
-          </div>
-        </div>
+            ) : null}
+
+            {modal.kind === "move" ? (
+              <div className="space-y-1.5">
+                <p className="text-xs text-muted-foreground">
+                  Moving <span className="font-semibold text-foreground">{modal.deck.path}</span>.
+                  Itself and its subdecks are excluded to prevent cycles.
+                </p>
+                <label
+                  htmlFor="move-deck-parent"
+                  className="block text-sm font-medium text-foreground"
+                >
+                  Parent Deck
+                </label>
+                <select
+                  id="move-deck-parent"
+                  value={parentSelectValue}
+                  onChange={(event) => setParentSelectValue(event.target.value)}
+                  className="w-full min-h-11 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <option value={TOP_LEVEL_VALUE}>Top level (no parent)</option>
+                  {moveCandidateParents.map((candidate) => (
+                    <option key={candidate.id} value={candidate.id}>
+                      {candidate.path}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+
+            {modal.kind === "trash" ? (
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p>
+                  Move <span className="font-semibold text-foreground">{modal.deck.path}</span>
+                  {modal.deck.hasChildren ? " and all of its subdecks" : ""} to Trash?
+                </p>
+                <p>
+                  Contained Cards will move to Trash and can be restored before permanent purge.
+                  Notes with surviving sibling Cards in other Decks remain active.
+                </p>
+              </div>
+            ) : null}
+
+            {modalError ? (
+              <div
+                role="alert"
+                className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
+              >
+                {modalError}
+              </div>
+            ) : null}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={closeModal}
+                disabled={submittingModal}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant={modal.kind === "trash" ? "destructive" : "default"}
+                disabled={submittingModal}
+              >
+                {modal.kind === "create"
+                  ? "Create Deck"
+                  : modal.kind === "rename"
+                    ? "Save name"
+                    : modal.kind === "move"
+                      ? "Move Deck"
+                      : "Delete to Trash"}
+              </Button>
+            </div>
+          </form>
+        </Modal>
       ) : null}
 
       {onUpdateDeckOverrides && presets && presets.length > 0 && activeOverridesDeck ? (

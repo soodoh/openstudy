@@ -12,9 +12,9 @@ import {
   type OrphanConfirmationImpact,
 } from "@openstudy/domain";
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { useModalFocusTrap } from "../lib/focus-trap";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
+import { Modal } from "./modal";
 import { NoteTypeLivePreview, type NoteTypePreviewSampleNote } from "./note-type-editor-preview";
 
 export type NoteTypeEditorSampleNote = NoteTypePreviewSampleNote;
@@ -359,25 +359,6 @@ export function NoteTypeEditor({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const createDialogRef = useRef<HTMLDivElement | null>(null);
-  const deleteDialogRef = useRef<HTMLDivElement | null>(null);
-  const orphanDialogRef = useRef<HTMLDivElement | null>(null);
-
-  useModalFocusTrap({
-    open: createDialogOpen,
-    containerRef: createDialogRef,
-    onClose: () => setCreateDialogOpen(false),
-  });
-  useModalFocusTrap({
-    open: deleteConfirmOpen && Boolean(selectedNoteType),
-    containerRef: deleteDialogRef,
-    onClose: () => setDeleteConfirmOpen(false),
-  });
-  useModalFocusTrap({
-    open: Boolean(pendingOrphanImpact),
-    containerRef: orphanDialogRef,
-    onClose: () => setPendingOrphanImpact(null),
-  });
 
   const isDirty = useMemo(() => {
     if (!selectedNoteType) {
@@ -1673,181 +1654,166 @@ export function NoteTypeEditor({
       </div>
 
       {/* Create Note Type Dialog */}
-      {createDialogOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="Close create Note Type backdrop"
-            onClick={() => setCreateDialogOpen(false)}
-            className="fixed inset-0 bg-black/50"
-          />
-          <div
-            ref={createDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Create Note Type"
-            data-testid="create-note-type-dialog"
-            className="relative z-10 w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
-          >
-            <h2 className="text-base font-semibold">Create Note Type</h2>
-            <form onSubmit={(event) => void handleCreateSubmit(event)} className="space-y-4">
-              <label className="block space-y-1 text-xs">
-                <span className="font-medium text-foreground">Name</span>
-                <input
-                  type="text"
-                  data-testid="new-note-type-name-input"
-                  value={newNoteTypeName}
-                  maxLength={120}
-                  placeholder="e.g. Vocabulary, Medical Cloze"
-                  onChange={(event) => setNewNoteTypeName(event.target.value)}
-                  className="min-h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                />
-              </label>
+      <Modal
+        open={createDialogOpen}
+        onClose={() => setCreateDialogOpen(false)}
+        dismissible={!busy}
+        ariaLabel="Create Note Type"
+        backdropLabel="Close create Note Type backdrop"
+        data-testid="create-note-type-dialog"
+        className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+      >
+        <h2 className="text-base font-semibold">Create Note Type</h2>
+        <form onSubmit={(event) => void handleCreateSubmit(event)} className="space-y-4">
+          <label className="block space-y-1 text-xs">
+            <span className="font-medium text-foreground">Name</span>
+            <input
+              type="text"
+              data-testid="new-note-type-name-input"
+              value={newNoteTypeName}
+              maxLength={120}
+              placeholder="e.g. Vocabulary, Medical Cloze"
+              onChange={(event) => setNewNoteTypeName(event.target.value)}
+              className="min-h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </label>
 
-              <label className="block space-y-1 text-xs">
-                <span className="font-medium text-foreground">Kind</span>
-                <select
-                  data-testid="new-note-type-kind-select"
-                  value={newNoteTypeKind}
-                  onChange={(event) =>
-                    setNewNoteTypeKind(event.target.value as "standard" | "cloze")
-                  }
-                  className="min-h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <option value="standard">Standard (Front / Back templates)</option>
-                  <option value="cloze">Cloze ({"{{c1::...}}"} deletions)</option>
-                </select>
-              </label>
+          <label className="block space-y-1 text-xs">
+            <span className="font-medium text-foreground">Kind</span>
+            <select
+              data-testid="new-note-type-kind-select"
+              value={newNoteTypeKind}
+              onChange={(event) => setNewNoteTypeKind(event.target.value as "standard" | "cloze")}
+              className="min-h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <option value="standard">Standard (Front / Back templates)</option>
+              <option value="cloze">Cloze ({"{{c1::...}}"} deletions)</option>
+            </select>
+          </label>
 
-              <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" onClick={() => setCreateDialogOpen(false)}>
-                  Cancel
-                </Button>
-                <Button type="submit" data-testid="confirm-create-note-type-button" disabled={busy}>
-                  {busy ? "Creating…" : "Create Note Type"}
-                </Button>
-              </div>
-            </form>
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setCreateDialogOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" data-testid="confirm-create-note-type-button" disabled={busy}>
+              {busy ? "Creating…" : "Create Note Type"}
+            </Button>
           </div>
-        </div>
-      ) : null}
+        </form>
+      </Modal>
 
       {/* Delete Note Type Confirmation Dialog */}
-      {deleteConfirmOpen && selectedNoteType ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="Close delete Note Type backdrop"
-            onClick={() => setDeleteConfirmOpen(false)}
-            className="fixed inset-0 bg-black/50"
-          />
-          <div
-            ref={deleteDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Delete Note Type"
-            data-testid="delete-note-type-dialog"
-            className="relative z-10 w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
-          >
-            <h2 className="text-base font-semibold">
-              Delete &ldquo;{selectedNoteType.name}&rdquo;?
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              {selectedUsage.activeNoteCount + selectedUsage.trashedNoteCount > 0
-                ? `This Note Type is currently referenced by ${selectedUsage.activeNoteCount} active and ${selectedUsage.trashedNoteCount} trashed Note(s). Deleting a referenced Note Type is blocked until all referencing Notes are permanently purged from Trash.`
-                : "This permanently removes the Note Type and its Card Templates from your Collection."}
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setDeleteConfirmOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                data-testid="confirm-delete-note-type-button"
-                disabled={busy}
-                onClick={() => void handleDeleteConfirm()}
-              >
-                {busy ? "Deleting…" : "Delete Note Type"}
-              </Button>
-            </div>
+      {selectedNoteType ? (
+        <Modal
+          open={deleteConfirmOpen}
+          onClose={() => setDeleteConfirmOpen(false)}
+          dismissible={!busy}
+          ariaLabel="Delete Note Type"
+          backdropLabel="Close delete Note Type backdrop"
+          data-testid="delete-note-type-dialog"
+          className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+        >
+          <h2 className="text-base font-semibold">Delete &ldquo;{selectedNoteType.name}&rdquo;?</h2>
+          <p className="text-sm text-muted-foreground">
+            {selectedUsage.activeNoteCount + selectedUsage.trashedNoteCount > 0
+              ? `This Note Type is currently referenced by ${selectedUsage.activeNoteCount} active and ${selectedUsage.trashedNoteCount} trashed Note(s). Deleting a referenced Note Type is blocked until all referencing Notes are permanently purged from Trash.`
+              : "This permanently removes the Note Type and its Card Templates from your Collection."}
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setDeleteConfirmOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              data-testid="confirm-delete-note-type-button"
+              disabled={busy}
+              onClick={() => void handleDeleteConfirm()}
+            >
+              {busy ? "Deleting…" : "Delete Note Type"}
+            </Button>
           </div>
-        </div>
+        </Modal>
       ) : null}
 
       {/* Save-time Orphaned Card Impact Confirmation Modal (ADR-0005) */}
       {pendingOrphanImpact ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="Close Orphaned Card confirmation backdrop"
-            onClick={() => setPendingOrphanImpact(null)}
-            className="fixed inset-0 bg-black/50"
-          />
-          <div
-            ref={orphanDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Confirm Orphaned Cards"
-            data-testid="orphan-confirmation-modal"
-            className="relative z-10 w-full max-w-lg space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
-          >
-            <div className="space-y-1">
-              <h2 className="text-base font-semibold text-foreground">
-                Move {pendingOrphanImpact.affectedCount} Orphaned{" "}
-                {pendingOrphanImpact.affectedCount === 1 ? "Card" : "Cards"} to Trash?
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                This update stops generating{" "}
-                <strong className="text-foreground">{pendingOrphanImpact.affectedCount}</strong>{" "}
-                active {pendingOrphanImpact.affectedCount === 1 ? "Card" : "Cards"}. Confirming will
-                move them to Trash as Orphaned Cards. If you restore the template condition before
-                they are purged, their Scheduling State will be reactivated intact.
-              </p>
-            </div>
-
-            <div className="max-h-48 overflow-y-auto rounded-lg border border-border bg-muted/40 p-2.5">
-              <ul className="space-y-1 text-xs">
-                {pendingOrphanImpact.affectedCards.slice(0, 12).map((entry) => (
-                  <li
-                    key={entry.cardId}
-                    className="flex items-center justify-between gap-2 rounded bg-background px-2 py-1"
-                  >
-                    <span className="font-medium text-foreground">{entry.templateName}</span>
-                    <span className="font-mono text-[11px] text-muted-foreground">
-                      Note {entry.noteId.slice(0, 8)}
-                    </span>
-                  </li>
-                ))}
-                {pendingOrphanImpact.affectedCount > 12 ? (
-                  <li className="px-2 py-1 text-muted-foreground">
-                    …and {pendingOrphanImpact.affectedCount - 12} more Orphaned Cards
-                  </li>
-                ) : null}
-              </ul>
-            </div>
-
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setPendingOrphanImpact(null)}>
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                data-testid="confirm-orphan-save-button"
-                disabled={busy}
-                onClick={() => void submitSave(true)}
-              >
-                {busy
-                  ? "Saving…"
-                  : `Move ${pendingOrphanImpact.affectedCount} Orphaned ${pendingOrphanImpact.affectedCount === 1 ? "Card" : "Cards"} to Trash`}
-              </Button>
-            </div>
+        <Modal
+          open={Boolean(pendingOrphanImpact)}
+          onClose={() => setPendingOrphanImpact(null)}
+          dismissible={!busy}
+          ariaLabel="Confirm Orphaned Cards"
+          backdropLabel="Close Orphaned Card confirmation backdrop"
+          data-testid="orphan-confirmation-modal"
+          className="w-full max-w-lg space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+        >
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold text-foreground">
+              Move {pendingOrphanImpact.affectedCount} Orphaned{" "}
+              {pendingOrphanImpact.affectedCount === 1 ? "Card" : "Cards"} to Trash?
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              This update stops generating{" "}
+              <strong className="text-foreground">{pendingOrphanImpact.affectedCount}</strong>{" "}
+              active {pendingOrphanImpact.affectedCount === 1 ? "Card" : "Cards"}. Confirming will
+              move them to Trash as Orphaned Cards. If you restore the template condition before
+              they are purged, their Scheduling State will be reactivated intact.
+            </p>
           </div>
-        </div>
+
+          <div className="max-h-48 overflow-y-auto rounded-lg border border-border bg-muted/40 p-2.5">
+            <ul className="space-y-1 text-xs">
+              {pendingOrphanImpact.affectedCards.slice(0, 12).map((entry) => (
+                <li
+                  key={entry.cardId}
+                  className="flex items-center justify-between gap-2 rounded bg-background px-2 py-1"
+                >
+                  <span className="font-medium text-foreground">{entry.templateName}</span>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    Note {entry.noteId.slice(0, 8)}
+                  </span>
+                </li>
+              ))}
+              {pendingOrphanImpact.affectedCount > 12 ? (
+                <li className="px-2 py-1 text-muted-foreground">
+                  …and {pendingOrphanImpact.affectedCount - 12} more Orphaned Cards
+                </li>
+              ) : null}
+            </ul>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setPendingOrphanImpact(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              data-testid="confirm-orphan-save-button"
+              disabled={busy}
+              onClick={() => void submitSave(true)}
+            >
+              {busy
+                ? "Saving…"
+                : `Move ${pendingOrphanImpact.affectedCount} Orphaned ${pendingOrphanImpact.affectedCount === 1 ? "Card" : "Cards"} to Trash`}
+            </Button>
+          </div>
+        </Modal>
       ) : null}
     </div>
   );

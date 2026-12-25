@@ -11,12 +11,12 @@ import {
   resolveEffectiveDailyLimits,
   type StudyDay,
 } from "@openstudy/domain";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { useModalFocusTrap } from "../lib/focus-trap";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 import type { FilteredDeckBuilderPreview } from "./filtered-deck-builder-dialog";
 import { XIcon } from "./icons";
+import { Modal } from "./modal";
 
 export interface CustomStudyDeckOption {
   readonly id: string;
@@ -165,17 +165,6 @@ export function CustomStudyDialog({
     setError(null);
     setPreview(null);
   }, [open, initialDeckId]);
-
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-  useModalFocusTrap({
-    open,
-    containerRef: dialogRef,
-    onClose: () => {
-      if (!submitting) {
-        onClose();
-      }
-    },
-  });
 
   const activeDeck = useMemo(
     () =>
@@ -369,215 +358,250 @@ export function CustomStudyDialog({
   }
 
   return (
-    <div
-      ref={dialogRef}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="custom-study-dialog-heading"
+    <Modal
+      open={open}
+      onClose={onClose}
+      dismissible={!submitting}
+      ariaLabelledBy="custom-study-dialog-heading"
+      backdropLabel="Close Custom Study backdrop"
       data-testid="custom-study-dialog"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-xl sm:p-6"
     >
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-xl sm:p-6">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 id="custom-study-dialog-heading" className="text-lg font-semibold tracking-tight">
-              Custom Study
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Extend today&apos;s limits or launch a focused Filtered Deck session without changing
-              any Card&apos;s Home Deck.
-            </p>
-          </div>
-          <button
-            type="button"
-            aria-label="Close Custom Study"
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 id="custom-study-dialog-heading" className="text-lg font-semibold tracking-tight">
+            Custom Study
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Extend today&apos;s limits or launch a focused Filtered Deck session without changing
+            any Card&apos;s Home Deck.
+          </p>
+        </div>
+        <button
+          type="button"
+          aria-label="Close Custom Study"
+          disabled={submitting}
+          onClick={onClose}
+          className="inline-flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+        >
+          <XIcon className="h-4 w-4" />
+        </button>
+      </div>
+
+      <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+        {/* Deck scope selector */}
+        <div className="space-y-1">
+          <label htmlFor="custom-study-deck-select" className="block text-xs font-medium">
+            Target Deck
+          </label>
+          <select
+            id="custom-study-deck-select"
             disabled={submitting}
-            onClick={onClose}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+            value={preset === "increase_today_limits" ? (activeDeck?.id ?? "") : selectedDeckId}
+            onChange={(e) => setSelectedDeckId(e.target.value)}
+            data-testid="custom-study-deck-select"
+            className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
           >
-            <XIcon className="h-4 w-4" />
-          </button>
+            {preset !== "increase_today_limits" ? (
+              <option value="">Entire Collection</option>
+            ) : null}
+            {decks.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.path}
+              </option>
+            ))}
+          </select>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-          {/* Deck scope selector */}
-          <div className="space-y-1">
-            <label htmlFor="custom-study-deck-select" className="block text-xs font-medium">
-              Target Deck
-            </label>
-            <select
-              id="custom-study-deck-select"
-              disabled={submitting}
-              value={preset === "increase_today_limits" ? (activeDeck?.id ?? "") : selectedDeckId}
-              onChange={(e) => setSelectedDeckId(e.target.value)}
-              data-testid="custom-study-deck-select"
-              className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-            >
-              {preset !== "increase_today_limits" ? (
-                <option value="">Entire Collection</option>
-              ) : null}
-              {decks.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.path}
-                </option>
-              ))}
-            </select>
+        {/* 5 Preset Radio Cards */}
+        <fieldset className="space-y-2 border-0 p-0">
+          <legend className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Choose a preset
+          </legend>
+          <div className="space-y-1.5">
+            {PRESET_OPTIONS.map((opt) => (
+              <label
+                key={opt.kind}
+                data-testid={`custom-study-preset-${opt.kind}`}
+                className={cn(
+                  "flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 text-sm transition-colors",
+                  preset === opt.kind
+                    ? "border-primary bg-primary/5"
+                    : "border-border bg-background/40 hover:bg-accent/40",
+                )}
+              >
+                <input
+                  type="radio"
+                  name="custom-study-preset"
+                  checked={preset === opt.kind}
+                  onChange={() => {
+                    setPreset(opt.kind);
+                    setRescheduleOverride(null);
+                    setError(null);
+                  }}
+                  className="mt-1"
+                />
+                <span>
+                  <span className="block font-medium text-foreground">{opt.title}</span>
+                  <span className="block text-xs text-muted-foreground">{opt.description}</span>
+                </span>
+              </label>
+            ))}
           </div>
+        </fieldset>
 
-          {/* 5 Preset Radio Cards */}
-          <fieldset className="space-y-2 border-0 p-0">
-            <legend className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Choose a preset
-            </legend>
-            <div className="space-y-1.5">
-              {PRESET_OPTIONS.map((opt) => (
-                <label
-                  key={opt.kind}
-                  data-testid={`custom-study-preset-${opt.kind}`}
-                  className={cn(
-                    "flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 text-sm transition-colors",
-                    preset === opt.kind
-                      ? "border-primary bg-primary/5"
-                      : "border-border bg-background/40 hover:bg-accent/40",
-                  )}
-                >
+        {/* Preset-specific configuration panel */}
+        <div className="space-y-3 rounded-xl border border-border bg-background/60 p-4">
+          {preset === "increase_today_limits" ? (
+            <div className="space-y-3">
+              <p className="text-xs text-muted-foreground">
+                Current effective limits for{" "}
+                <span className="font-semibold text-foreground">{activeDeck?.path ?? "Deck"}</span>{" "}
+                on <span className="font-mono">{currentStudyDay}</span>:{" "}
+                <span className="font-mono font-semibold text-foreground">
+                  {effectiveLimits.newPerDay} new
+                </span>{" "}
+                ·{" "}
+                <span className="font-mono font-semibold text-foreground">
+                  {effectiveLimits.reviewsPerDay} reviews
+                </span>
+                .
+              </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label htmlFor="custom-study-extra-new" className="block text-xs font-medium">
+                    Increase today&apos;s New cards by
+                  </label>
                   <input
-                    type="radio"
-                    name="custom-study-preset"
-                    checked={preset === opt.kind}
-                    onChange={() => {
-                      setPreset(opt.kind);
-                      setRescheduleOverride(null);
-                      setError(null);
-                    }}
-                    className="mt-1"
+                    id="custom-study-extra-new"
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={extraNew}
+                    onChange={(e) => setExtraNew(e.target.value)}
+                    data-testid="custom-study-extra-new"
+                    className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                   />
-                  <span>
-                    <span className="block font-medium text-foreground">{opt.title}</span>
-                    <span className="block text-xs text-muted-foreground">{opt.description}</span>
-                  </span>
-                </label>
-              ))}
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="custom-study-extra-reviews" className="block text-xs font-medium">
+                    Increase today&apos;s Reviews by
+                  </label>
+                  <input
+                    id="custom-study-extra-reviews"
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={extraReviews}
+                    onChange={(e) => setExtraReviews(e.target.value)}
+                    data-testid="custom-study-extra-reviews"
+                    className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
             </div>
-          </fieldset>
-
-          {/* Preset-specific configuration panel */}
-          <div className="space-y-3 rounded-xl border border-border bg-background/60 p-4">
-            {preset === "increase_today_limits" ? (
-              <div className="space-y-3">
-                <p className="text-xs text-muted-foreground">
-                  Current effective limits for{" "}
-                  <span className="font-semibold text-foreground">
-                    {activeDeck?.path ?? "Deck"}
-                  </span>{" "}
-                  on <span className="font-mono">{currentStudyDay}</span>:{" "}
-                  <span className="font-mono font-semibold text-foreground">
-                    {effectiveLimits.newPerDay} new
-                  </span>{" "}
-                  ·{" "}
-                  <span className="font-mono font-semibold text-foreground">
-                    {effectiveLimits.reviewsPerDay} reviews
-                  </span>
-                  .
-                </p>
+          ) : (
+            <div className="space-y-3">
+              {preset === "review_forgotten" || preset === "review_ahead" ? (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1">
-                    <label htmlFor="custom-study-extra-new" className="block text-xs font-medium">
-                      Increase today&apos;s New cards by
+                    <label htmlFor="custom-study-days" className="block text-xs font-medium">
+                      {preset === "review_forgotten"
+                        ? "Forgotten within last (days)"
+                        : "Review ahead by (days)"}
                     </label>
                     <input
-                      id="custom-study-extra-new"
+                      id="custom-study-days"
                       type="number"
-                      min={0}
+                      min={1}
+                      max={365}
                       step={1}
-                      value={extraNew}
-                      onChange={(e) => setExtraNew(e.target.value)}
-                      data-testid="custom-study-extra-new"
+                      value={daysInput}
+                      onChange={(e) => setDaysInput(e.target.value)}
+                      data-testid="custom-study-days"
                       className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label
-                      htmlFor="custom-study-extra-reviews"
-                      className="block text-xs font-medium"
-                    >
-                      Increase today&apos;s Reviews by
+                    <label htmlFor="custom-study-limit" className="block text-xs font-medium">
+                      Max Cards
                     </label>
                     <input
-                      id="custom-study-extra-reviews"
+                      id="custom-study-limit"
                       type="number"
-                      min={0}
+                      min={1}
+                      max={9999}
                       step={1}
-                      value={extraReviews}
-                      onChange={(e) => setExtraReviews(e.target.value)}
-                      data-testid="custom-study-extra-reviews"
+                      value={limitInput}
+                      onChange={(e) => setLimitInput(e.target.value)}
+                      data-testid="custom-study-limit"
                       className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                     />
                   </div>
                 </div>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {preset === "review_forgotten" || preset === "review_ahead" ? (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div className="space-y-1">
-                      <label htmlFor="custom-study-days" className="block text-xs font-medium">
-                        {preset === "review_forgotten"
-                          ? "Forgotten within last (days)"
-                          : "Review ahead by (days)"}
-                      </label>
-                      <input
-                        id="custom-study-days"
-                        type="number"
-                        min={1}
-                        max={365}
-                        step={1}
-                        value={daysInput}
-                        onChange={(e) => setDaysInput(e.target.value)}
-                        data-testid="custom-study-days"
-                        className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label htmlFor="custom-study-limit" className="block text-xs font-medium">
-                        Max Cards
-                      </label>
-                      <input
-                        id="custom-study-limit"
-                        type="number"
-                        min={1}
-                        max={9999}
-                        step={1}
-                        value={limitInput}
-                        onChange={(e) => setLimitInput(e.target.value)}
-                        data-testid="custom-study-limit"
-                        className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                      />
-                    </div>
-                  </div>
-                ) : null}
+              ) : null}
 
-                {preset === "preview_new" ? (
+              {preset === "preview_new" ? (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label htmlFor="custom-study-added-days" className="block text-xs font-medium">
+                      Added within last (days, optional)
+                    </label>
+                    <input
+                      id="custom-study-added-days"
+                      type="number"
+                      min={1}
+                      max={365}
+                      step={1}
+                      placeholder="All new Cards"
+                      value={previewAddedDays}
+                      onChange={(e) => setPreviewAddedDays(e.target.value)}
+                      data-testid="custom-study-added-days"
+                      className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="custom-study-limit" className="block text-xs font-medium">
+                      Max Cards
+                    </label>
+                    <input
+                      id="custom-study-limit"
+                      type="number"
+                      min={1}
+                      max={9999}
+                      step={1}
+                      value={limitInput}
+                      onChange={(e) => setLimitInput(e.target.value)}
+                      data-testid="custom-study-limit"
+                      className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              {preset === "study_by_state_or_tag" ? (
+                <div className="space-y-3">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="space-y-1">
                       <label
-                        htmlFor="custom-study-added-days"
+                        htmlFor="custom-study-card-state"
                         className="block text-xs font-medium"
                       >
-                        Added within last (days, optional)
+                        Card state
                       </label>
-                      <input
-                        id="custom-study-added-days"
-                        type="number"
-                        min={1}
-                        max={365}
-                        step={1}
-                        placeholder="All new Cards"
-                        value={previewAddedDays}
-                        onChange={(e) => setPreviewAddedDays(e.target.value)}
-                        data-testid="custom-study-added-days"
+                      <select
+                        id="custom-study-card-state"
+                        value={cardState}
+                        onChange={(e) => setCardState(e.target.value as CustomStudyCardStateFilter)}
+                        data-testid="custom-study-card-state"
                         className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                      />
+                      >
+                        <option value="due">Due cards only</option>
+                        <option value="new">New cards only</option>
+                        <option value="review">Review cards</option>
+                        <option value="learn">Learning cards</option>
+                        <option value="all">All active cards (Cram)</option>
+                      </select>
                     </div>
                     <div className="space-y-1">
                       <label htmlFor="custom-study-limit" className="block text-xs font-medium">
@@ -596,211 +620,165 @@ export function CustomStudyDialog({
                       />
                     </div>
                   </div>
-                ) : null}
 
-                {preset === "study_by_state_or_tag" ? (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div className="space-y-1">
-                        <label
-                          htmlFor="custom-study-card-state"
-                          className="block text-xs font-medium"
-                        >
-                          Card state
-                        </label>
-                        <select
-                          id="custom-study-card-state"
-                          value={cardState}
-                          onChange={(e) =>
-                            setCardState(e.target.value as CustomStudyCardStateFilter)
-                          }
-                          data-testid="custom-study-card-state"
-                          className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                        >
-                          <option value="due">Due cards only</option>
-                          <option value="new">New cards only</option>
-                          <option value="review">Review cards</option>
-                          <option value="learn">Learning cards</option>
-                          <option value="all">All active cards (Cram)</option>
-                        </select>
-                      </div>
-                      <div className="space-y-1">
-                        <label htmlFor="custom-study-limit" className="block text-xs font-medium">
-                          Max Cards
-                        </label>
-                        <input
-                          id="custom-study-limit"
-                          type="number"
-                          min={1}
-                          max={9999}
-                          step={1}
-                          value={limitInput}
-                          onChange={(e) => setLimitInput(e.target.value)}
-                          data-testid="custom-study-limit"
-                          className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                        />
+                  {existingTags.length > 0 ? (
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-medium">Filter by Tags (optional)</p>
+                      <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-border bg-background p-2">
+                        {existingTags.map((tag) => {
+                          const inc = includeTags.includes(tag);
+                          const exc = excludeTags.includes(tag);
+                          return (
+                            <div
+                              key={tag}
+                              className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-xs"
+                            >
+                              <button
+                                type="button"
+                                data-testid={`custom-study-tag-include-${tag}`}
+                                onClick={() => toggleTagSelection(tag, "include")}
+                                className={cn(
+                                  "rounded px-1 font-medium",
+                                  inc ? "bg-primary text-primary-foreground" : "text-foreground",
+                                )}
+                              >
+                                +{tag}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Exclude tag ${tag}`}
+                                data-testid={`custom-study-tag-exclude-${tag}`}
+                                onClick={() => toggleTagSelection(tag, "exclude")}
+                                className={cn(
+                                  "rounded px-1 font-mono",
+                                  exc
+                                    ? "bg-destructive text-destructive-foreground"
+                                    : "text-muted-foreground hover:text-destructive-text",
+                                )}
+                              >
+                                -
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
+                  ) : null}
 
-                    {existingTags.length > 0 ? (
-                      <div className="space-y-1.5">
-                        <p className="text-xs font-medium">Filter by Tags (optional)</p>
-                        <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-border bg-background p-2">
-                          {existingTags.map((tag) => {
-                            const inc = includeTags.includes(tag);
-                            const exc = excludeTags.includes(tag);
-                            return (
-                              <div
-                                key={tag}
-                                className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-xs"
-                              >
-                                <button
-                                  type="button"
-                                  data-testid={`custom-study-tag-include-${tag}`}
-                                  onClick={() => toggleTagSelection(tag, "include")}
-                                  className={cn(
-                                    "rounded px-1 font-medium",
-                                    inc ? "bg-primary text-primary-foreground" : "text-foreground",
-                                  )}
-                                >
-                                  +{tag}
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label={`Exclude tag ${tag}`}
-                                  data-testid={`custom-study-tag-exclude-${tag}`}
-                                  onClick={() => toggleTagSelection(tag, "exclude")}
-                                  className={cn(
-                                    "rounded px-1 font-mono",
-                                    exc
-                                      ? "bg-destructive text-destructive-foreground"
-                                      : "text-muted-foreground hover:text-destructive-text",
-                                  )}
-                                >
-                                  -
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ) : null}
-
-                    <label className="flex items-center gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={filteredDeckSpec?.reschedule ?? false}
-                        onChange={(e) => setRescheduleOverride(e.target.checked)}
-                        data-testid="custom-study-reschedule-toggle"
-                      />
-                      <span>
-                        Reschedule Cards based on my answers (uncheck for Cram / Preview mode)
-                      </span>
-                    </label>
-                  </div>
-                ) : null}
-
-                {/* Rebuild existing Filtered Deck vs Create new */}
-                {existingFilteredDecks.length > 0 ? (
-                  <div className="space-y-1">
-                    <label htmlFor="custom-study-target-fd" className="block text-xs font-medium">
-                      Filtered Deck destination
-                    </label>
-                    <select
-                      id="custom-study-target-fd"
-                      value={targetExistingId}
-                      onChange={(e) => setTargetExistingId(e.target.value)}
-                      data-testid="custom-study-target-filtered-deck"
-                      className="min-h-10 w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm"
-                    >
-                      <option value="__new__">
-                        Create new Filtered Deck ({filteredDeckSpec?.defaultName})
-                      </option>
-                      {existingFilteredDecks.map((fd) => (
-                        <option key={fd.id} value={fd.id}>
-                          Rebuild existing: {fd.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    <label htmlFor="custom-study-fd-name" className="block text-xs font-medium">
-                      Filtered Deck name
-                    </label>
+                  <label className="flex items-center gap-2 text-xs">
                     <input
-                      id="custom-study-fd-name"
-                      type="text"
-                      value={customName}
-                      placeholder={filteredDeckSpec?.defaultName ?? "Custom Study"}
-                      onChange={(e) => setCustomName(e.target.value)}
-                      data-testid="custom-study-fd-name"
-                      className="min-h-10 w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm"
+                      type="checkbox"
+                      checked={filteredDeckSpec?.reschedule ?? false}
+                      onChange={(e) => setRescheduleOverride(e.target.checked)}
+                      data-testid="custom-study-reschedule-toggle"
                     />
-                  </div>
-                )}
-
-                {/* Generated query & live count preview */}
-                {filteredDeckSpec ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-xs">
-                    <span className="truncate font-mono text-muted-foreground">
-                      {filteredDeckSpec.filters[0]?.search || "(all active Cards)"} ·{" "}
-                      <strong>{filteredDeckSpec.reschedule ? "Reschedule" : "Cram"}</strong>
+                    <span>
+                      Reschedule Cards based on my answers (uncheck for Cram / Preview mode)
                     </span>
-                    {onPreview ? (
-                      <span
-                        data-testid="custom-study-preview-count"
-                        className="font-mono font-semibold text-foreground"
-                      >
-                        {previewLoading
-                          ? "Checking..."
-                          : preview?.valid
-                            ? `${preview.totalSelectedCount} ${preview.totalSelectedCount === 1 ? "Card" : "Cards"}`
-                            : "—"}
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-            )}
-          </div>
+                  </label>
+                </div>
+              ) : null}
 
-          {error ? (
-            <div
-              role="alert"
-              className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-text"
-            >
-              {error}
+              {/* Rebuild existing Filtered Deck vs Create new */}
+              {existingFilteredDecks.length > 0 ? (
+                <div className="space-y-1">
+                  <label htmlFor="custom-study-target-fd" className="block text-xs font-medium">
+                    Filtered Deck destination
+                  </label>
+                  <select
+                    id="custom-study-target-fd"
+                    value={targetExistingId}
+                    onChange={(e) => setTargetExistingId(e.target.value)}
+                    data-testid="custom-study-target-filtered-deck"
+                    className="min-h-10 w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm"
+                  >
+                    <option value="__new__">
+                      Create new Filtered Deck ({filteredDeckSpec?.defaultName})
+                    </option>
+                    {existingFilteredDecks.map((fd) => (
+                      <option key={fd.id} value={fd.id}>
+                        Rebuild existing: {fd.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <label htmlFor="custom-study-fd-name" className="block text-xs font-medium">
+                    Filtered Deck name
+                  </label>
+                  <input
+                    id="custom-study-fd-name"
+                    type="text"
+                    value={customName}
+                    placeholder={filteredDeckSpec?.defaultName ?? "Custom Study"}
+                    onChange={(e) => setCustomName(e.target.value)}
+                    data-testid="custom-study-fd-name"
+                    className="min-h-10 w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm"
+                  />
+                </div>
+              )}
+
+              {/* Generated query & live count preview */}
+              {filteredDeckSpec ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-xs">
+                  <span className="truncate font-mono text-muted-foreground">
+                    {filteredDeckSpec.filters[0]?.search || "(all active Cards)"} ·{" "}
+                    <strong>{filteredDeckSpec.reschedule ? "Reschedule" : "Cram"}</strong>
+                  </span>
+                  {onPreview ? (
+                    <span
+                      data-testid="custom-study-preview-count"
+                      className="font-mono font-semibold text-foreground"
+                    >
+                      {previewLoading
+                        ? "Checking..."
+                        : preview?.valid
+                          ? `${preview.totalSelectedCount} ${preview.totalSelectedCount === 1 ? "Card" : "Cards"}`
+                          : "—"}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
-          ) : null}
+          )}
+        </div>
 
-          <div className="flex justify-end gap-2 pt-1">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={submitting}
-              onClick={onClose}
-              className="min-h-11"
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              disabled={submitting}
-              data-testid="custom-study-submit"
-              className="min-h-11"
-            >
-              {submitting
-                ? "Starting..."
-                : preset === "increase_today_limits"
-                  ? "Update Limits & Study"
-                  : targetExistingId && targetExistingId !== "__new__"
-                    ? "Rebuild & Study"
-                    : "Build & Study"}
-            </Button>
+        {error ? (
+          <div
+            role="alert"
+            className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-text"
+          >
+            {error}
           </div>
-        </form>
-      </div>
-    </div>
+        ) : null}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={submitting}
+            onClick={onClose}
+            className="min-h-11"
+          >
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            disabled={submitting}
+            data-testid="custom-study-submit"
+            className="min-h-11"
+          >
+            {submitting
+              ? "Starting..."
+              : preset === "increase_today_limits"
+                ? "Update Limits & Study"
+                : targetExistingId && targetExistingId !== "__new__"
+                  ? "Rebuild & Study"
+                  : "Build & Study"}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }

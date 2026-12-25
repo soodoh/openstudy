@@ -1,8 +1,8 @@
 import type { RescheduleMode, StudyDay } from "@openstudy/domain";
-import { useEffect, useRef, useState } from "react";
-import { useModalFocusTrap } from "../lib/focus-trap";
+import { useEffect, useState } from "react";
 import { Button } from "./button";
 import { XIcon } from "./icons";
+import { Modal } from "./modal";
 import { ScrollRegion } from "./scroll-region";
 
 export interface DeckPresetRescheduleSampleRow {
@@ -108,17 +108,6 @@ export function DeckPresetRescheduleDialog({
     };
   }, [open, presetId, mode, onPreview]);
 
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-  useModalFocusTrap({
-    open,
-    containerRef: dialogRef,
-    onClose: () => {
-      if (!applying) {
-        onClose();
-      }
-    },
-  });
-
   if (!open) {
     return null;
   }
@@ -137,237 +126,226 @@ export function DeckPresetRescheduleDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-label="Close reschedule dialog backdrop"
-        onClick={() => {
-          if (!applying) onClose();
-        }}
-        className="fixed inset-0 bg-black/50"
-      />
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="reschedule-dialog-title"
-        className="relative z-10 flex max-h-[90vh] w-full max-w-2xl flex-col rounded-xl border border-border bg-card text-card-foreground shadow-xl"
-      >
-        <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
-          <div>
-            <h2 id="reschedule-dialog-title" className="text-lg font-semibold">
-              Reschedule Cards — {presetName}
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              Opt-in bulk reschedule for active Cards assigned to this Deck Preset. Every updated
-              Card records a <span className="font-mono">rescheduled</span> Review entry.
-            </p>
-          </div>
-          <button
-            type="button"
-            aria-label="Close dialog"
-            disabled={applying}
-            onClick={onClose}
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <XIcon className="h-4 w-4" />
-          </button>
+    <Modal
+      open={open}
+      onClose={onClose}
+      dismissible={!applying}
+      ariaLabelledBy="reschedule-dialog-title"
+      backdropLabel="Close reschedule dialog backdrop"
+      className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-xl border border-border bg-card text-card-foreground shadow-xl"
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
+        <div>
+          <h2 id="reschedule-dialog-title" className="text-lg font-semibold">
+            Reschedule Cards — {presetName}
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            Opt-in bulk reschedule for active Cards assigned to this Deck Preset. Every updated Card
+            records a <span className="font-mono">rescheduled</span> Review entry.
+          </p>
         </div>
+        <button
+          type="button"
+          aria-label="Close dialog"
+          disabled={applying}
+          onClick={onClose}
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <XIcon className="h-4 w-4" />
+        </button>
+      </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-          {hasUnsavedChanges ? (
-            <div
-              role="alert"
-              className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-sm text-foreground"
-            >
-              You have unsaved edits on this Deck Preset. Save the preset first so rescheduling uses
-              your updated parameters.
-            </div>
-          ) : null}
+      <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+        {hasUnsavedChanges ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-sm text-foreground"
+          >
+            You have unsaved edits on this Deck Preset. Save the preset first so rescheduling uses
+            your updated parameters.
+          </div>
+        ) : null}
 
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-foreground">Rescheduling strategy</legend>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-background/60 p-3 text-sm">
-                <input
-                  type="radio"
-                  name="reschedule-mode"
-                  value="memory_state"
-                  checked={mode === "memory_state"}
-                  disabled={applying}
-                  onChange={() => setMode("memory_state")}
-                  className="mt-0.5 accent-primary"
-                />
-                <span>
-                  <span className="block font-medium text-foreground">
-                    Recompute from memory state
-                  </span>
-                  <span className="block text-xs text-muted-foreground">
-                    Uses current Stability, Difficulty, and last Review date. Best for desired
-                    retention, max interval, Easy Days, or Exam Deadline changes.
-                  </span>
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium text-foreground">Rescheduling strategy</legend>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-background/60 p-3 text-sm">
+              <input
+                type="radio"
+                name="reschedule-mode"
+                value="memory_state"
+                checked={mode === "memory_state"}
+                disabled={applying}
+                onChange={() => setMode("memory_state")}
+                className="mt-0.5 accent-primary"
+              />
+              <span>
+                <span className="block font-medium text-foreground">
+                  Recompute from memory state
                 </span>
-              </label>
-
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-background/60 p-3 text-sm">
-                <input
-                  type="radio"
-                  name="reschedule-mode"
-                  value="replay_history"
-                  checked={mode === "replay_history"}
-                  disabled={applying}
-                  onChange={() => setMode("replay_history")}
-                  className="mt-0.5 accent-primary"
-                />
-                <span>
-                  <span className="block font-medium text-foreground">Replay Review history</span>
-                  <span className="block text-xs text-muted-foreground">
-                    Replays non-undone rating Reviews with current FSRS weights to recompute memory
-                    state and due dates.
-                  </span>
+                <span className="block text-xs text-muted-foreground">
+                  Uses current Stability, Difficulty, and last Review date. Best for desired
+                  retention, max interval, Easy Days, or Exam Deadline changes.
                 </span>
-              </label>
-            </div>
-          </fieldset>
+              </span>
+            </label>
 
-          {loadingPreview ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">
-              Calculating affected Cards...
-            </p>
-          ) : preview ? (
-            <div className="space-y-4" data-testid="reschedule-preview-summary">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className="rounded-lg border border-border bg-background/60 p-3">
-                  <div className="text-xs text-muted-foreground">Cards moving</div>
-                  <div
-                    data-testid="reschedule-affected-count"
-                    className="mt-1 font-mono text-xl font-semibold text-foreground"
-                  >
-                    {preview.affectedCount}
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    of {preview.totalEvaluatedCount} eligible
-                  </div>
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-background/60 p-3 text-sm">
+              <input
+                type="radio"
+                name="reschedule-mode"
+                value="replay_history"
+                checked={mode === "replay_history"}
+                disabled={applying}
+                onChange={() => setMode("replay_history")}
+                className="mt-0.5 accent-primary"
+              />
+              <span>
+                <span className="block font-medium text-foreground">Replay Review history</span>
+                <span className="block text-xs text-muted-foreground">
+                  Replays non-undone rating Reviews with current FSRS weights to recompute memory
+                  state and due dates.
+                </span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        {loadingPreview ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">
+            Calculating affected Cards...
+          </p>
+        ) : preview ? (
+          <div className="space-y-4" data-testid="reschedule-preview-summary">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-lg border border-border bg-background/60 p-3">
+                <div className="text-xs text-muted-foreground">Cards moving</div>
+                <div
+                  data-testid="reschedule-affected-count"
+                  className="mt-1 font-mono text-xl font-semibold text-foreground"
+                >
+                  {preview.affectedCount}
                 </div>
-
-                <div className="rounded-lg border border-border bg-background/60 p-3">
-                  <div className="text-xs text-muted-foreground">Moved earlier</div>
-                  <div className="mt-1 font-mono text-xl font-semibold text-foreground">
-                    {preview.movedEarlierCount}
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    {preview.becameDueTodayOrOverdueCount} now due today/overdue
-                  </div>
-                </div>
-
-                <div className="rounded-lg border border-border bg-background/60 p-3">
-                  <div className="text-xs text-muted-foreground">Moved later</div>
-                  <div className="mt-1 font-mono text-xl font-semibold text-foreground">
-                    {preview.movedLaterCount}
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    {preview.unchangedDueDateCount} same due date
-                  </div>
-                </div>
-
-                <div className="rounded-lg border border-border bg-background/60 p-3">
-                  <div className="text-xs text-muted-foreground">Average shift</div>
-                  <div className="mt-1 font-mono text-xl font-semibold text-foreground">
-                    {preview.averageShiftDays > 0
-                      ? `+${preview.averageShiftDays}d`
-                      : `${preview.averageShiftDays}d`}
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    Study Day {preview.studyDay}
-                  </div>
+                <div className="text-[11px] text-muted-foreground">
+                  of {preview.totalEvaluatedCount} eligible
                 </div>
               </div>
 
-              {preview.affectedCount === 0 ? (
-                <p className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-                  No active Cards under this Deck Preset need rescheduling under the selected
-                  strategy.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    Sample due-date impact ({preview.sampleChanges.length} of{" "}
-                    {preview.affectedCount})
-                  </h3>
-                  <ScrollRegion
-                    aria-label="Sample due-date impact"
-                    className="rounded-lg border border-border"
-                  >
-                    <table className="w-full text-left text-xs">
-                      <thead className="border-b border-border bg-muted/40 text-muted-foreground">
-                        <tr>
-                          <th className="px-3 py-2 font-medium">Card</th>
-                          <th className="px-3 py-2 font-medium">Deck</th>
-                          <th className="px-3 py-2 font-medium">Current due</th>
-                          <th className="px-3 py-2 font-medium">New due</th>
-                          <th className="px-3 py-2 text-right font-medium">Shift</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border">
-                        {preview.sampleChanges.map((row) => (
-                          <tr key={row.cardId}>
-                            <td className="max-w-[180px] truncate px-3 py-2 font-medium text-foreground">
-                              {row.notePreview}
-                            </td>
-                            <td className="max-w-[150px] truncate px-3 py-2 text-muted-foreground">
-                              {row.deckPath}
-                            </td>
-                            <td className="px-3 py-2 font-mono text-muted-foreground">
-                              {row.oldDueDay ?? "—"}
-                            </td>
-                            <td className="px-3 py-2 font-mono text-foreground">
-                              {row.newDueDay ?? "—"}
-                            </td>
-                            <td className="px-3 py-2 text-right font-mono text-foreground">
-                              {formatShiftDays(row.shiftDays)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </ScrollRegion>
+              <div className="rounded-lg border border-border bg-background/60 p-3">
+                <div className="text-xs text-muted-foreground">Moved earlier</div>
+                <div className="mt-1 font-mono text-xl font-semibold text-foreground">
+                  {preview.movedEarlierCount}
                 </div>
-              )}
-            </div>
-          ) : null}
+                <div className="text-[11px] text-muted-foreground">
+                  {preview.becameDueTodayOrOverdueCount} now due today/overdue
+                </div>
+              </div>
 
-          {error ? (
-            <div
-              role="alert"
-              className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive-text"
-            >
-              {error}
-            </div>
-          ) : null}
-        </div>
+              <div className="rounded-lg border border-border bg-background/60 p-3">
+                <div className="text-xs text-muted-foreground">Moved later</div>
+                <div className="mt-1 font-mono text-xl font-semibold text-foreground">
+                  {preview.movedLaterCount}
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  {preview.unchangedDueDateCount} same due date
+                </div>
+              </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3.5">
-          <Button type="button" variant="outline" disabled={applying} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            disabled={
-              applying ||
-              loadingPreview ||
-              hasUnsavedChanges ||
-              !preview ||
-              preview.affectedCount === 0
-            }
-            onClick={() => void handleConfirmApply()}
+              <div className="rounded-lg border border-border bg-background/60 p-3">
+                <div className="text-xs text-muted-foreground">Average shift</div>
+                <div className="mt-1 font-mono text-xl font-semibold text-foreground">
+                  {preview.averageShiftDays > 0
+                    ? `+${preview.averageShiftDays}d`
+                    : `${preview.averageShiftDays}d`}
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  Study Day {preview.studyDay}
+                </div>
+              </div>
+            </div>
+
+            {preview.affectedCount === 0 ? (
+              <p className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+                No active Cards under this Deck Preset need rescheduling under the selected
+                strategy.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Sample due-date impact ({preview.sampleChanges.length} of {preview.affectedCount})
+                </h3>
+                <ScrollRegion
+                  aria-label="Sample due-date impact"
+                  className="rounded-lg border border-border"
+                >
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-border bg-muted/40 text-muted-foreground">
+                      <tr>
+                        <th className="px-3 py-2 font-medium">Card</th>
+                        <th className="px-3 py-2 font-medium">Deck</th>
+                        <th className="px-3 py-2 font-medium">Current due</th>
+                        <th className="px-3 py-2 font-medium">New due</th>
+                        <th className="px-3 py-2 text-right font-medium">Shift</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {preview.sampleChanges.map((row) => (
+                        <tr key={row.cardId}>
+                          <td className="max-w-[180px] truncate px-3 py-2 font-medium text-foreground">
+                            {row.notePreview}
+                          </td>
+                          <td className="max-w-[150px] truncate px-3 py-2 text-muted-foreground">
+                            {row.deckPath}
+                          </td>
+                          <td className="px-3 py-2 font-mono text-muted-foreground">
+                            {row.oldDueDay ?? "—"}
+                          </td>
+                          <td className="px-3 py-2 font-mono text-foreground">
+                            {row.newDueDay ?? "—"}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-foreground">
+                            {formatShiftDays(row.shiftDays)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </ScrollRegion>
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {error ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive-text"
           >
-            {applying
-              ? "Rescheduling..."
-              : `Reschedule ${preview?.affectedCount ?? 0} ${preview?.affectedCount === 1 ? "Card" : "Cards"}`}
-          </Button>
-        </div>
+            {error}
+          </div>
+        ) : null}
       </div>
-    </div>
+
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3.5">
+        <Button type="button" variant="outline" disabled={applying} onClick={onClose}>
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          disabled={
+            applying ||
+            loadingPreview ||
+            hasUnsavedChanges ||
+            !preview ||
+            preview.affectedCount === 0
+          }
+          onClick={() => void handleConfirmApply()}
+        >
+          {applying
+            ? "Rescheduling..."
+            : `Reschedule ${preview?.affectedCount ?? 0} ${preview?.affectedCount === 1 ? "Card" : "Cards"}`}
+        </Button>
+      </div>
+    </Modal>
   );
 }

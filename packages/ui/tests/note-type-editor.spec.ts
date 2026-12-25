@@ -144,4 +144,98 @@ test.describe("NoteTypeEditor browser stories", () => {
     await component.getByTestId("preview-theme-light").click();
     await expect(frontFrame.locator("body.card.nightMode")).toHaveCount(0);
   });
+
+  test("blocks Escape, backdrop click, and Cancel across Create, Delete, and Orphaned Card dialogs while busy (#351)", async ({
+    mount,
+    page,
+  }) => {
+    const deferred = async (pattern: string) => {
+      let release: () => void = () => {};
+      const started = new Promise<void>((resolve) => {
+        void page.route(pattern, async (route) => {
+          resolve();
+          await new Promise<void>((done) => {
+            release = done;
+          });
+          await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+        });
+      });
+      return { started, release: () => release() };
+    };
+
+    const createGate = await deferred("**/__story/note-type-create");
+    const orphanGate = await deferred("**/__story/note-type-orphan-save");
+    const deleteGate = await deferred("**/__story/note-type-delete");
+
+    const component = await mount("components/note-type-editor/InteractiveNoteTypeEditor", {
+      deferMutations: true,
+    });
+
+    // 1. Create Note Type dialog
+    await component.getByTestId("create-note-type-button").click();
+    const createDialog = component.getByTestId("create-note-type-dialog");
+    await expect(createDialog).toBeVisible();
+    await createDialog.getByTestId("new-note-type-name-input").fill("Busy Created");
+    await createDialog.getByTestId("confirm-create-note-type-button").click();
+    await createGate.started;
+
+    const createBackdrop = component.getByRole("button", {
+      name: "Close create Note Type backdrop",
+    });
+    await expect(createDialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await expect(createBackdrop).toBeDisabled();
+    await createBackdrop.click({ force: true });
+    await page.keyboard.press("Escape");
+    await expect(createDialog).toBeVisible();
+
+    createGate.release();
+    await expect(createDialog).toHaveCount(0);
+    await expect(component.getByTestId("story-last-action")).toHaveText("created:Busy Created");
+
+    // 2. Delete Note Type dialog (using the newly created unreferenced Note Type)
+    await component.getByTestId("delete-note-type-button").click();
+    const deleteDialog = component.getByTestId("delete-note-type-dialog");
+    await expect(deleteDialog).toBeVisible();
+    await deleteDialog.getByTestId("confirm-delete-note-type-button").click();
+    await deleteGate.started;
+
+    const deleteBackdrop = component.getByRole("button", {
+      name: "Close delete Note Type backdrop",
+    });
+    await expect(deleteDialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await expect(deleteBackdrop).toBeDisabled();
+    await deleteBackdrop.click({ force: true });
+    await page.keyboard.press("Escape");
+    await expect(deleteDialog).toBeVisible();
+
+    deleteGate.release();
+    await expect(deleteDialog).toHaveCount(0);
+
+    // 3. Orphaned Card confirmation dialog
+    await component
+      .getByTestId("note-type-list")
+      .getByRole("button", { name: /Basic \(and reversed card\)/ })
+      .click();
+    await component.getByTestId("template-tab-1").click();
+    await component.getByTestId("remove-template-button").click();
+    await component.getByTestId("save-note-type-button").click();
+
+    const orphanDialog = component.getByTestId("orphan-confirmation-modal");
+    await expect(orphanDialog).toBeVisible();
+    await orphanDialog.getByTestId("confirm-orphan-save-button").click();
+    await orphanGate.started;
+
+    const orphanBackdrop = component.getByRole("button", {
+      name: "Close Orphaned Card confirmation backdrop",
+    });
+    await expect(orphanDialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await expect(orphanBackdrop).toBeDisabled();
+    await orphanBackdrop.click({ force: true });
+    await page.keyboard.press("Escape");
+    await expect(orphanDialog).toBeVisible();
+
+    orphanGate.release();
+    await expect(orphanDialog).toHaveCount(0);
+    await expect(component.getByTestId("story-last-action")).toContainText("confirmed=true:tpls=1");
+  });
 });

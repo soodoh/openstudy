@@ -1,9 +1,9 @@
 import type { CardTrashReason } from "@openstudy/domain";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { useModalFocusTrap } from "../lib/focus-trap";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 import { AlertTriangleIcon, TrashIcon, UndoIcon, XIcon } from "./icons";
+import { Modal } from "./modal";
 
 export type TrashFilterTab = "all" | "notes" | "decks" | "orphaned_cards";
 
@@ -249,18 +249,6 @@ export function TrashManager({
       return changed ? next : prev;
     });
   }, [items]);
-
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-  useModalFocusTrap({
-    open: dialog.kind !== "closed",
-    containerRef: dialogRef,
-    onClose: () => {
-      if (!submittingDialog) {
-        setDialog({ kind: "closed" });
-        setDialogError(null);
-      }
-    },
-  });
 
   const tabCounts = useMemo(() => {
     let notesCount = 0;
@@ -735,120 +723,109 @@ export function TrashManager({
 
       {/* Restore Home Deck Picker & Permanent Purge Confirmation Modals */}
       {dialog.kind !== "closed" ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="Close dialog backdrop"
-            onClick={closeDialog}
-            className="fixed inset-0 bg-black/50"
-          />
-          <div
-            ref={dialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="trash-dialog-title"
-            className="relative z-10 w-full max-w-md rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 id="trash-dialog-title" className="text-lg font-semibold">
-                {dialog.kind === "restore_picker"
-                  ? "Choose Target Home Deck"
-                  : dialog.emptyAll
-                    ? "Empty Trash Permanently"
-                    : "Delete Permanently"}
-              </h2>
-              <button
+        <Modal
+          open
+          onClose={closeDialog}
+          dismissible={!submittingDialog}
+          ariaLabelledBy="trash-dialog-title"
+          className="w-full max-w-md rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 id="trash-dialog-title" className="text-lg font-semibold">
+              {dialog.kind === "restore_picker"
+                ? "Choose Target Home Deck"
+                : dialog.emptyAll
+                  ? "Empty Trash Permanently"
+                  : "Delete Permanently"}
+            </h2>
+            <button
+              type="button"
+              aria-label="Close dialog"
+              onClick={closeDialog}
+              disabled={submittingDialog}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <XIcon className="h-4 w-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleDialogSubmit} className="mt-4 space-y-4">
+            {dialog.kind === "restore_picker" ? (
+              <div className="space-y-3">
+                <p className="text-sm text-muted-foreground">
+                  The original Home Deck for one or more selected items is still in Trash. Choose an
+                  active Home Deck to restore them into:
+                </p>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="trash-target-deck-select"
+                    className="block text-sm font-medium text-foreground"
+                  >
+                    Target Home Deck
+                  </label>
+                  <select
+                    id="trash-target-deck-select"
+                    value={dialog.targetDeckId}
+                    onChange={(event) => setDialog({ ...dialog, targetDeckId: event.target.value })}
+                    className="w-full min-h-11 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {activeDecks.map((deck) => (
+                      <option key={deck.id} value={deck.id}>
+                        {deck.path}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3 text-sm text-muted-foreground">
+                <div className="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-destructive-text">
+                  <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                  <p>
+                    {dialog.emptyAll
+                      ? `Permanently delete all ${dialog.items.length} items in Trash? This action cannot be undone.`
+                      : `Permanently delete ${dialog.items.length} ${dialog.items.length === 1 ? "item" : "items"}? This action cannot be undone.`}
+                  </p>
+                </div>
+                <p>
+                  Historical Reviews and Attempts remain permanently preserved for your lifetime
+                  study statistics.
+                </p>
+              </div>
+            )}
+
+            {dialogError ? (
+              <div
+                role="alert"
+                className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
+              >
+                {dialogError}
+              </div>
+            ) : null}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
                 type="button"
-                aria-label="Close dialog"
+                variant="outline"
                 onClick={closeDialog}
                 disabled={submittingDialog}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <XIcon className="h-4 w-4" />
-              </button>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant={dialog.kind === "confirm_purge" ? "destructive" : "default"}
+                disabled={submittingDialog}
+              >
+                {dialog.kind === "restore_picker"
+                  ? "Restore to Deck"
+                  : dialog.emptyAll
+                    ? "Empty Trash"
+                    : "Delete permanently"}
+              </Button>
             </div>
-
-            <form onSubmit={handleDialogSubmit} className="mt-4 space-y-4">
-              {dialog.kind === "restore_picker" ? (
-                <div className="space-y-3">
-                  <p className="text-sm text-muted-foreground">
-                    The original Home Deck for one or more selected items is still in Trash. Choose
-                    an active Home Deck to restore them into:
-                  </p>
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="trash-target-deck-select"
-                      className="block text-sm font-medium text-foreground"
-                    >
-                      Target Home Deck
-                    </label>
-                    <select
-                      id="trash-target-deck-select"
-                      value={dialog.targetDeckId}
-                      onChange={(event) =>
-                        setDialog({ ...dialog, targetDeckId: event.target.value })
-                      }
-                      className="w-full min-h-11 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      {activeDecks.map((deck) => (
-                        <option key={deck.id} value={deck.id}>
-                          {deck.path}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-3 text-sm text-muted-foreground">
-                  <div className="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-destructive-text">
-                    <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
-                    <p>
-                      {dialog.emptyAll
-                        ? `Permanently delete all ${dialog.items.length} items in Trash? This action cannot be undone.`
-                        : `Permanently delete ${dialog.items.length} ${dialog.items.length === 1 ? "item" : "items"}? This action cannot be undone.`}
-                    </p>
-                  </div>
-                  <p>
-                    Historical Reviews and Attempts remain permanently preserved for your lifetime
-                    study statistics.
-                  </p>
-                </div>
-              )}
-
-              {dialogError ? (
-                <div
-                  role="alert"
-                  className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
-                >
-                  {dialogError}
-                </div>
-              ) : null}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={closeDialog}
-                  disabled={submittingDialog}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  variant={dialog.kind === "confirm_purge" ? "destructive" : "default"}
-                  disabled={submittingDialog}
-                >
-                  {dialog.kind === "restore_picker"
-                    ? "Restore to Deck"
-                    : dialog.emptyAll
-                      ? "Empty Trash"
-                      : "Delete permanently"}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
+          </form>
+        </Modal>
       ) : null}
     </section>
   );

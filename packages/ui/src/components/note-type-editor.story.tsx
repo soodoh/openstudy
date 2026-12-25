@@ -183,7 +183,11 @@ const INITIAL_MEDIA: readonly MediaAsset[] = [
   },
 ];
 
-export function InteractiveNoteTypeEditor() {
+export function InteractiveNoteTypeEditor({
+  deferMutations = false,
+}: {
+  readonly deferMutations?: boolean;
+} = {}) {
   const [noteTypes, setNoteTypes] = useState<readonly NoteType[]>(INITIAL_NOTE_TYPES);
   const [usageByNoteTypeId, setUsageByNoteTypeId] =
     useState<Readonly<Record<string, NoteTypeEditorUsageSummary>>>(INITIAL_USAGE);
@@ -194,6 +198,9 @@ export function InteractiveNoteTypeEditor() {
   const [lastSavedSummary, setLastSavedSummary] = useState<string>("none");
 
   const handleCreate = async (payload: NoteTypeCreatePayload) => {
+    if (deferMutations) {
+      await fetch("/__story/note-type-create", { method: "POST" });
+    }
     const id = `nt-custom-${Date.now()}`;
     const created: NoteType = {
       id,
@@ -266,6 +273,10 @@ export function InteractiveNoteTypeEditor() {
       };
     }
 
+    if (deferMutations && payload.confirmOrphanCards) {
+      await fetch("/__story/note-type-orphan-save", { method: "POST" });
+    }
+
     const updatedAt = Date.now();
     setNoteTypes((prev) =>
       prev.map((nt) =>
@@ -291,6 +302,9 @@ export function InteractiveNoteTypeEditor() {
   };
 
   const handleDelete = async (noteTypeId: string) => {
+    if (deferMutations) {
+      await fetch("/__story/note-type-delete", { method: "POST" });
+    }
     const usage = usageByNoteTypeId[noteTypeId];
     if ((usage?.activeNoteCount ?? 0) + (usage?.trashedNoteCount ?? 0) > 0) {
       throw new Error("Cannot delete Note Type while active or trashed Notes still reference it.");

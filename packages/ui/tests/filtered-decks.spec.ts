@@ -168,5 +168,38 @@ test.describe("Filtered Decks, Builder Dialog, Custom Study & Cram Active Review
     await page.keyboard.press("Escape");
     await expect(confirmDialog).toHaveCount(0);
     await expect(deleteTrigger).toBeFocused();
+
+    // Backdrop button is separated from the dialog panel and dismisses on click
+    await deleteTrigger.click();
+    await expect(confirmDialog).toBeVisible();
+    const deleteBackdrop = confirmDialog.locator("..").locator(":scope > button");
+    await expect(deleteBackdrop).toHaveCount(1);
+    await expect(confirmDialog.locator(":scope > button")).toHaveCount(0);
+    await deleteBackdrop.click({ position: { x: 8, y: 8 } });
+    await expect(confirmDialog).toHaveCount(0);
+    await expect(deleteTrigger).toBeFocused();
+  });
+
+  test("separates Custom Study and Filtered Deck Builder dialog panels from guarded backdrop buttons (#351)", async ({
+    mount,
+  }) => {
+    const lifecycle = await mount("components/filtered-decks/FilteredDecksLifecycleStory");
+    const newBuilderTrigger = lifecycle.getByTestId("new-filtered-deck-button");
+    await newBuilderTrigger.click();
+    const builderDialog = lifecycle.getByTestId("filtered-deck-builder-dialog");
+    await expect(builderDialog).toBeVisible();
+    const builderBackdrop = builderDialog.locator("..").locator(":scope > button");
+    await expect(builderBackdrop).toHaveCount(1);
+    await builderBackdrop.click({ position: { x: 8, y: 8 } });
+    await expect(builderDialog).toHaveCount(0);
+    await expect(newBuilderTrigger).toBeFocused();
+
+    const customStudy = await mount("components/filtered-decks/CustomStudyPresetsStory");
+    const customStudyDialog = customStudy.getByTestId("custom-study-dialog");
+    await expect(customStudyDialog).toBeVisible();
+    const customStudyBackdrop = customStudyDialog.locator("..").locator(":scope > button");
+    await expect(customStudyBackdrop).toHaveCount(1);
+    await customStudyBackdrop.click({ position: { x: 8, y: 8 } });
+    await expect(customStudyDialog).toHaveCount(0);
   });
 });
