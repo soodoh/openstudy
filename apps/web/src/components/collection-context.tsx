@@ -57,9 +57,9 @@ export type OverviewFetch = (
 
 export interface CollectionOverviewController {
   readonly getOverview: () => CollectionOverviewData | null;
-  readonly getInFlightRefresh: () => Promise<CollectionOverviewData | null> | null;
   readonly setOverview: (next: CollectionOverviewData) => CollectionOverviewData;
   readonly refreshOverview: () => Promise<CollectionOverviewData | null>;
+  readonly ensureOverview: () => Promise<CollectionOverviewData | null>;
 }
 
 export interface CollectionOverviewControllerOptions {
@@ -100,71 +100,71 @@ export function createCollectionOverviewController(
     const requestEpoch = ++epoch;
 
     const run = (async (): Promise<CollectionOverviewData | null> => {
-      let response: Response;
       try {
-        response = await (options.fetch
+        const response = await (options.fetch
           ? options.fetch("/api/collection/overview", { credentials: "same-origin" })
           : fetch("/api/collection/overview", { credentials: "same-origin" }));
+        if (requestEpoch !== epoch) {
+          return current;
+        }
+        if (!response.ok) {
+          return null;
+        }
+
+        const payload = (await response.json()) as { overview?: CollectionOverviewData };
+        if (requestEpoch !== epoch) {
+          return current;
+        }
+        if (!payload.overview) {
+          return null;
+        }
+        if (current !== null && isOlderRevisionForSameCollection(current, payload.overview)) {
+          return current;
+        }
+
+        current = payload.overview;
+        options.onChange(payload.overview);
+        return payload.overview;
       } catch (error) {
         if (requestEpoch !== epoch) {
           return current;
         }
         throw error;
       }
-
-      if (requestEpoch !== epoch) {
-        return current;
-      }
-      if (!response.ok) {
-        return null;
-      }
-
-      let payload: { overview?: CollectionOverviewData };
-      try {
-        payload = (await response.json()) as { overview?: CollectionOverviewData };
-      } catch (error) {
-        if (requestEpoch !== epoch) {
-          return current;
-        }
-        throw error;
-      }
-
-      if (requestEpoch !== epoch) {
-        return current;
-      }
-      if (!payload.overview) {
-        return null;
-      }
-      if (current !== null && isOlderRevisionForSameCollection(current, payload.overview)) {
-        return current;
-      }
-
-      current = payload.overview;
-      options.onChange(payload.overview);
-      return payload.overview;
     })();
 
     inFlightRefresh = run;
-    void run.then(
-      () => {
-        if (inFlightRefresh === run) {
-          inFlightRefresh = null;
-        }
-      },
-      () => {
-        if (inFlightRefresh === run) {
-          inFlightRefresh = null;
-        }
-      },
-    );
+    const clearInFlight = () => {
+      if (inFlightRefresh === run) {
+        inFlightRefresh = null;
+      }
+    };
+    void run.then(clearInFlight, clearInFlight);
     return run;
+  };
+
+  const ensureOverview = async (): Promise<CollectionOverviewData | null> => {
+    if (current !== null) {
+      return current;
+    }
+    let loaded = await refreshOverview();
+    while (!loaded) {
+      if (current !== null) {
+        return current;
+      }
+      if (!inFlightRefresh) {
+        return null;
+      }
+      loaded = await inFlightRefresh;
+    }
+    return loaded;
   };
 
   return {
     getOverview: () => current,
-    getInFlightRefresh: () => inFlightRefresh,
     setOverview,
     refreshOverview,
+    ensureOverview,
   };
 }
 
@@ -222,33 +222,22 @@ export function CollectionProvider({
 
       if (!controller.getOverview()) {
         setLoadingOverview(true);
-        void (async () => {
-          try {
-            let loaded = await refreshOverview();
-            while (!loaded) {
-              const currentOverview = controller.getOverview();
-              if (currentOverview) {
-                loaded = currentOverview;
-                break;
-              }
-              const nextRefresh = controller.getInFlightRefresh();
-              if (!nextRefresh) {
-                break;
-              }
-              loaded = await nextRefresh;
-            }
+        void controller
+          .ensureOverview()
+          .then((loaded) => {
             if (!loaded) {
               setComposerLoadError("Could not load your Collection.");
             }
-          } catch {
+          })
+          .catch(() => {
             setComposerLoadError("Could not load your Collection.");
-          } finally {
+          })
+          .finally(() => {
             setLoadingOverview(false);
-          }
-        })();
+          });
       }
     },
-    [controller, refreshOverview],
+    [controller],
   );
 
   useModalFocusTrap({

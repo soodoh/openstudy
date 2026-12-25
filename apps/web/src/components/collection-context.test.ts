@@ -204,7 +204,7 @@ describe("createCollectionOverviewController", () => {
     await expect(controller.refreshOverview()).rejects.toThrow("offline");
   });
 
-  test("tracks the latest in-flight refresh while overview is still null", async () => {
+  test("ensureOverview() waits for a superseding refresh while overview is still null", async () => {
     const first = createDeferred<Response>();
     const second = createDeferred<Response>();
     const loaded = makeOverview("col-1", 3);
@@ -217,16 +217,14 @@ describe("createCollectionOverviewController", () => {
       fetch: () => pending[index++] as Promise<Response>,
     });
 
-    const firstRefresh = controller.refreshOverview();
+    const ensured = controller.ensureOverview();
     const secondRefresh = controller.refreshOverview();
-    expect(controller.getInFlightRefresh()).toBe(secondRefresh);
 
     first.reject(new Error("superseded failure"));
-    expect(await firstRefresh).toBeNull();
-    expect(controller.getInFlightRefresh()).toBe(secondRefresh);
-
     second.resolve(jsonOverviewResponse(loaded));
+
     expect(await secondRefresh).toEqual(loaded);
-    expect(controller.getInFlightRefresh()).toBeNull();
+    expect(await ensured).toEqual(loaded);
+    expect(controller.getOverview()).toEqual(loaded);
   });
 });
