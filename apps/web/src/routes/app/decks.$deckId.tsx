@@ -4,11 +4,10 @@ import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-ro
 import { useCallback, useEffect, useState } from "react";
 import { useCollection } from "../../components/collection-context";
 import { CustomStudyLauncher } from "../../components/custom-study-launcher";
+import { patchDeckApi, setDeckTodayLimitsApi, unburyDeckApi } from "../../lib/deck-client";
 import { getHttpErrorStatus } from "../../lib/http-error";
-import { createOperationId } from "../../lib/operation-id";
 import { formatPageTitle } from "../../lib/page-title";
 import { getCollectionOverviewFn } from "../../server/collection-fns";
-import type { CollectionOverviewData } from "../../server/runtime-registry";
 
 export const Route = createFileRoute("/app/decks/$deckId")({
   loader: async () => {
@@ -68,27 +67,15 @@ function DeckOverviewPage() {
     setStatusMessage(null);
     setBusy(true);
     try {
-      const response = await fetch(`/api/collection/decks/${encodeURIComponent(deckId)}/unbury`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({
-          baseRevision: activeOverview.collection.revision,
-          operationId: createOperationId(),
-        }),
+      const res = await unburyDeckApi({
+        deckId,
+        baseRevision: activeOverview.collection.revision,
+        fallbackError: "Could not unbury Cards.",
       });
-      const body = (await response.json().catch(() => null)) as {
-        unburiedCardIds?: readonly string[];
-        overview?: CollectionOverviewData;
-        error?: string;
-      } | null;
-      if (!response.ok) {
-        throw new Error(body?.error ?? "Could not unbury Cards.");
+      if (res.overview) {
+        setOverview(res.overview);
       }
-      if (body?.overview) {
-        setOverview(body.overview);
-      }
-      const count = body?.unburiedCardIds?.length ?? 0;
+      const count = res.unburiedCardIds.length;
       setStatusMessage(
         count > 0
           ? `Unburied ${count} ${count === 1 ? "Card" : "Cards"}. Ready to study!`
@@ -113,31 +100,18 @@ function DeckOverviewPage() {
       setStatusMessage(null);
       setBusy(true);
       try {
-        const response = await fetch(`/api/collection/decks/${encodeURIComponent(deckId)}`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            overrides: {
-              todayDailyLimits: {
-                ...(newPerDay !== null ? { newPerDay } : {}),
-                ...(reviewsPerDay !== null ? { reviewsPerDay } : {}),
-                studyDay: activeOverview.studyDay,
-              },
-            },
-            baseRevision: activeOverview.collection.revision,
-            operationId: createOperationId(),
-          }),
+        const res = await setDeckTodayLimitsApi({
+          deckId,
+          limits: {
+            studyDay: activeOverview.studyDay,
+            newPerDay,
+            reviewsPerDay,
+          },
+          baseRevision: activeOverview.collection.revision,
+          fallbackError: "Could not save today's daily limits.",
         });
-        const body = (await response.json().catch(() => null)) as {
-          overview?: CollectionOverviewData;
-          error?: string;
-        } | null;
-        if (!response.ok) {
-          throw new Error(body?.error ?? "Could not save today's daily limits.");
-        }
-        if (body?.overview) {
-          setOverview(body.overview);
+        if (res.overview) {
+          setOverview(res.overview);
         }
         setStatusMessage(`Updated today-only limits for ${activeOverview.studyDay}.`);
       } finally {
@@ -152,27 +126,14 @@ function DeckOverviewPage() {
     setStatusMessage(null);
     setBusy(true);
     try {
-      const response = await fetch(`/api/collection/decks/${encodeURIComponent(deckId)}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({
-          overrides: {
-            todayDailyLimits: null,
-          },
-          baseRevision: activeOverview.collection.revision,
-          operationId: createOperationId(),
-        }),
+      const res = await setDeckTodayLimitsApi({
+        deckId,
+        limits: null,
+        baseRevision: activeOverview.collection.revision,
+        fallbackError: "Could not reset today's daily limits.",
       });
-      const body = (await response.json().catch(() => null)) as {
-        overview?: CollectionOverviewData;
-        error?: string;
-      } | null;
-      if (!response.ok) {
-        throw new Error(body?.error ?? "Could not reset today's daily limits.");
-      }
-      if (body?.overview) {
-        setOverview(body.overview);
+      if (res.overview) {
+        setOverview(res.overview);
       }
       setStatusMessage("Reset today-only daily limits.");
     } finally {
@@ -186,25 +147,14 @@ function DeckOverviewPage() {
       setStatusMessage(null);
       setBusy(true);
       try {
-        const response = await fetch(`/api/collection/decks/${encodeURIComponent(deckId)}`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            overrides: { examDeadline },
-            baseRevision: activeOverview.collection.revision,
-            operationId: createOperationId(),
-          }),
+        const res = await patchDeckApi({
+          deckId,
+          overrides: { examDeadline },
+          baseRevision: activeOverview.collection.revision,
+          fallbackError: "Could not save Exam Deadline.",
         });
-        const body = (await response.json().catch(() => null)) as {
-          overview?: CollectionOverviewData;
-          error?: string;
-        } | null;
-        if (!response.ok) {
-          throw new Error(body?.error ?? "Could not save Exam Deadline.");
-        }
-        if (body?.overview) {
-          setOverview(body.overview);
+        if (res.overview) {
+          setOverview(res.overview);
         }
         setStatusMessage(
           examDeadline
