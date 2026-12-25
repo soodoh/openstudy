@@ -1,4 +1,11 @@
-import { type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
+
+/**
+ * Runs synchronously before paint in browser environments and falls back to `useEffect` during SSR
+ * so React never emits `useLayoutEffect` server warnings.
+ */
+export const useIsomorphicLayoutEffect =
+  typeof document !== "undefined" ? useLayoutEffect : useEffect;
 
 const FOCUSABLE_SELECTOR = [
   'a[href]:not([tabindex="-1"])',
@@ -239,7 +246,7 @@ export function useModalFocusTrap({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!open || typeof document === "undefined") {
       return;
     }
