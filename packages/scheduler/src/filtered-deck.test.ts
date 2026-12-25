@@ -367,4 +367,70 @@ describe("@openstudy/scheduler Filtered Deck queue & review execution", () => {
     expect(undoCram.restoredScheduling.filteredDeckId).toBe(fd.id);
     expect(undoCram.restoredScheduling.filteredCramDueAt).toBe(NOW + 2 * 60_000);
   });
+
+  test("totalCardsInFilteredDeck counts buried, suspended, and waiting pulled Cards while excluding trashed Cards and trashed Home Decks", () => {
+    const fd = makeFilteredDeck({ id: "fd-held", reschedule: true });
+
+    const buried = makeCard("c-buried", "d1", {
+      state: "new",
+      filteredDeckId: fd.id,
+      filteredOrder: 0,
+      buriedUntilDay: "2026-07-10",
+      buryKind: "manual",
+    });
+    const suspended = makeCard("c-suspended", "d1", {
+      state: "review",
+      dueDay: "2026-07-10",
+      filteredDeckId: fd.id,
+      filteredOrder: 1,
+      suspended: true,
+    });
+    const waiting = makeCard("c-waiting", "d1", {
+      state: "learning",
+      dueAt: NOW + 60 * 60_000,
+      dueDay: "2026-07-10",
+      filteredDeckId: fd.id,
+      filteredOrder: 2,
+    });
+    const trashed: SchedulerCardInput = {
+      ...makeCard("c-trashed", "d1", {
+        state: "new",
+        filteredDeckId: fd.id,
+        filteredOrder: 3,
+      }),
+      trashedAt: NOW,
+    };
+    const trashedHomeDeck = makeCard("c-trashed-deck", "d-trashed", {
+      state: "new",
+      filteredDeckId: fd.id,
+      filteredOrder: 4,
+    });
+
+    const queue = buildFilteredDeckQueue({
+      filteredDeck: fd,
+      cards: [buried, suspended, waiting, trashed, trashedHomeDeck],
+      activeDeckIds: new Set(["d1"]),
+      now: NOW,
+      studyDayContext: STUDY_CTX,
+      learnAheadMinutes: 20,
+    });
+
+    expect(queue.totalCardsInFilteredDeck).toBe(3);
+    expect(queue.items).toEqual([]);
+    expect(queue.nextCardId).toBeNull();
+    expect(queue.counts).toEqual({ newCount: 0, learnCount: 0, dueCount: 0, totalDue: 0 });
+    expect(queue.waitingLearningCardIds).toEqual(["c-waiting"]);
+
+    const onlyHeldQueue = buildFilteredDeckQueue({
+      filteredDeck: fd,
+      cards: [buried, suspended, trashed, trashedHomeDeck],
+      activeDeckIds: new Set(["d1"]),
+      now: NOW,
+      studyDayContext: STUDY_CTX,
+    });
+
+    expect(onlyHeldQueue.totalCardsInFilteredDeck).toBe(2);
+    expect(onlyHeldQueue.counts.totalDue).toBe(0);
+    expect(onlyHeldQueue.waitingLearningCardIds).toEqual([]);
+  });
 });

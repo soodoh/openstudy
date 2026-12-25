@@ -851,3 +851,59 @@ export function MathJaxLifecycleTransitions() {
     </div>
   );
 }
+
+export function TypeInFocusDelegation() {
+  const [cardVersion, setCardVersion] = useState(1);
+  const [promptVersion, setPromptVersion] = useState(1);
+  const [side, setSide] = useState<CardStageSide>("front");
+  const [dialogOpen, setDialogOpen] = useState(false);
+
+  const frontHtml = `<p>Type prompt ${promptVersion}</p><div class="openstudy-type-box"><input id="typeans" type="text" data-openstudy-type-input /></div>`;
+  const backHtml = `<p>Type prompt ${promptVersion}</p><hr id="answer"><code id="typeans">Paris</code>`;
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4 p-6">
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => setSide("back")} size="sm" variant="outline">
+          Show Back
+        </Button>
+        <Button onClick={() => setSide("front")} size="sm" variant="outline">
+          Show Front
+        </Button>
+        <Button onClick={() => setPromptVersion((v) => v + 1)} size="sm" variant="outline">
+          Update Front
+        </Button>
+        <Button onClick={() => setCardVersion((v) => v + 1)} size="sm" variant="outline">
+          Remount Card
+        </Button>
+        <Button onClick={() => setDialogOpen((open) => !open)} size="sm" variant="outline">
+          {dialogOpen ? "Close Dialog" : "Open Dialog"}
+        </Button>
+      </div>
+      {dialogOpen ? (
+        <div
+          aria-label="Test dialog"
+          className="flex flex-wrap gap-2 rounded border p-3"
+          role="dialog"
+        >
+          <Button onClick={() => setSide("front")} size="sm" variant="secondary">
+            Dialog Show Front
+          </Button>
+          <Button onClick={() => setPromptVersion((v) => v + 1)} size="sm" variant="secondary">
+            Dialog Update Front
+          </Button>
+          <Button onClick={() => setCardVersion((v) => v + 1)} size="sm" variant="secondary">
+            Dialog Remount Card
+          </Button>
+        </div>
+      ) : null}
+      <CardStage
+        autoFocusTypeInput={side === "front"}
+        backHtml={side === "back" ? backHtml : null}
+        cardKey={`type-in-focus-${cardVersion}`}
+        frontHtml={frontHtml}
+        side={side}
+      />
+    </div>
+  );
+}

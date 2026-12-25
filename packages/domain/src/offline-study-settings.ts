@@ -1,4 +1,15 @@
+import { DEFAULT_TIMEZONE_AUTOMATIC } from "./defaults";
 import type { CollectionPreferences, DeckOverrides, DeckPresetConfig } from "./models";
+
+/**
+ * Study Day preferences carried in an offline settings change. Older replicas omit
+ * `timezoneAutomatic` and merge only `timezone` and `dayRolloverHour`.
+ */
+export interface OfflineCollectionPreferences {
+  readonly timezone: string;
+  readonly timezoneAutomatic?: boolean;
+  readonly dayRolloverHour: number;
+}
 
 export interface OfflineDeckPresetSettings {
   readonly name: string;
@@ -18,8 +29,10 @@ export interface OfflineDeckSettings {
 export type OfflineStudySettingsChange =
   | {
       readonly kind: "collection_preferences";
-      readonly before: CollectionPreferences;
-      readonly after: CollectionPreferences;
+      readonly before: OfflineCollectionPreferences;
+      readonly after: OfflineCollectionPreferences;
+      /** True when queued automatically by device time zone following rather than in Settings. */
+      readonly automatic?: true;
     }
   | {
       readonly kind: "deck_preset_create";
@@ -102,20 +115,94 @@ function mergeFields(
   return conflicts.length ? { ok: false, fields: conflicts } : { ok: true, changes };
 }
 
+/**
+ * Whether an offline Collection preferences change switches from Automatic to Fixed, which
+ * explicitly pins `after.timezone` even when `before.timezone === after.timezone`.
+ */
+export function pinsFixedTimezone(
+  before: OfflineCollectionPreferences,
+  after: OfflineCollectionPreferences,
+): boolean {
+  const includeAutomatic =
+    before.timezoneAutomatic !== undefined || after.timezoneAutomatic !== undefined;
+  if (!includeAutomatic) return false;
+  const beforeAutomatic = before.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
+  const afterAutomatic = after.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
+  return beforeAutomatic && !afterAutomatic;
+}
+
+/**
+ * Whether an offline Collection preferences change asserts a fixed time zone — either by
+ * switching from Automatic to Fixed (`pinsFixedTimezone`) or by editing `timezone` while in
+ * Fixed mode. Both cases assert `timezone` and `timezoneAutomatic: false` together.
+ */
+export function assertsFixedTimezone(
+  before: OfflineCollectionPreferences,
+  after: OfflineCollectionPreferences,
+): boolean {
+  if (pinsFixedTimezone(before, after)) return true;
+  const includeAutomatic =
+    before.timezoneAutomatic !== undefined || after.timezoneAutomatic !== undefined;
+  if (!includeAutomatic) return false;
+  const afterAutomatic = after.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
+  return !afterAutomatic && !sameSettingsValue(before.timezone, after.timezone);
+}
+
 export function mergeOfflineCollectionPreferences(
-  before: CollectionPreferences,
-  after: CollectionPreferences,
+  before: OfflineCollectionPreferences,
+  after: OfflineCollectionPreferences,
   current: CollectionPreferences,
 ): OfflineSettingsMerge<CollectionPreferences> {
-  const pick = ({ timezone, dayRolloverHour }: CollectionPreferences) => ({
+  const includeAutomatic =
+    before.timezoneAutomatic !== undefined || after.timezoneAutomatic !== undefined;
+  const fixedTimezoneAsserted = assertsFixedTimezone(before, after);
+  const pick = ({
     timezone,
+    timezoneAutomatic,
+    dayRolloverHour,
+  }: OfflineCollectionPreferences) => ({
+    timezone,
+    ...(includeAutomatic
+      ? { timezoneAutomatic: timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC }
+      : {}),
     dayRolloverHour,
   });
-  return mergeFields(
+  const result = mergeFields(
     pick(before),
     pick(after),
     pick(current),
   ) as OfflineSettingsMerge<CollectionPreferences>;
+  if (!fixedTimezoneAsserted) return result;
+  const conflicts = result.ok ? [] : [...result.fields];
+  const extraChanges: { timezone?: string; timezoneAutomatic?: boolean } = {};
+  const beforeAutomatic = before.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
+  const afterAutomatic = after.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
+  // Asserting a fixed time zone couples both `timezone` and `timezoneAutomatic: false`, even
+  // when one matched `before` on the device; reject if the Instance diverged on either.
+  if (
+    !sameSettingsValue(current.timezone, before.timezone) &&
+    !sameSettingsValue(current.timezone, after.timezone)
+  ) {
+    if (!conflicts.includes("timezone")) conflicts.unshift("timezone");
+  } else if (!sameSettingsValue(current.timezone, after.timezone)) {
+    extraChanges.timezone = after.timezone;
+  }
+  if (
+    !sameSettingsValue(current.timezoneAutomatic, beforeAutomatic) &&
+    !sameSettingsValue(current.timezoneAutomatic, afterAutomatic)
+  ) {
+    if (!conflicts.includes("timezoneAutomatic")) conflicts.push("timezoneAutomatic");
+  } else if (!sameSettingsValue(current.timezoneAutomatic, afterAutomatic)) {
+    extraChanges.timezoneAutomatic = afterAutomatic;
+  }
+  if (conflicts.length) return { ok: false, fields: conflicts };
+  return {
+    ok: true,
+    changes: {
+      ...(result.ok ? result.changes : {}),
+      ...extraChanges,
+    },
+  };
 }
 
 function presetFields({ name, config }: OfflineDeckPresetSettings): Record<string, unknown> {

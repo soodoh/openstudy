@@ -409,6 +409,10 @@ export function updateCollectionPreferences(
 ): CollectionMutationResult<{ readonly collection: Collection }> {
   const payload = {
     ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+    ...(input.timezoneAutomatic !== undefined
+      ? { timezoneAutomatic: input.timezoneAutomatic }
+      : {}),
+    ...(input.automaticUpdate !== undefined ? { automaticUpdate: input.automaticUpdate } : {}),
     ...(input.dayRolloverHour !== undefined ? { dayRolloverHour: input.dayRolloverHour } : {}),
     ...(input.trashRetentionDays !== undefined
       ? { trashRetentionDays: input.trashRetentionDays }

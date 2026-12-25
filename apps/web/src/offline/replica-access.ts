@@ -2,6 +2,7 @@ import {
   COLLECTION_SNAPSHOT_VERSION,
   type CollectionCursor,
   type CollectionSnapshot,
+  DEFAULT_TIMEZONE_AUTOMATIC,
 } from "@openstudy/domain";
 import { isStorageQuotaError, type ReplicaDownloadedMediaStore } from "./downloaded-media-store";
 import { type OfflineBrowserIdentity, readOfflineIdentity } from "./identity";
@@ -140,6 +141,16 @@ export function createReplicaAccess(host: ReplicaHost): ReplicaAccess {
             resolve(null);
             return;
           }
+          const normalizedSnapshot: CollectionSnapshot =
+            snapshot.collection.timezoneAutomatic === undefined
+              ? {
+                  ...snapshot,
+                  collection: {
+                    ...snapshot.collection,
+                    timezoneAutomatic: DEFAULT_TIMEZONE_AUTOMATIC,
+                  },
+                }
+              : snapshot;
           resolve(
             work(
               store,
@@ -148,7 +159,7 @@ export function createReplicaAccess(host: ReplicaHost): ReplicaAccess {
                 replicaId: current.replicaId ?? current.generation,
                 grant: current.grant,
                 writesAllowed: current.writesAllowed === true && host.canLock(),
-                snapshot,
+                snapshot: normalizedSnapshot,
                 sync,
               },
               current,

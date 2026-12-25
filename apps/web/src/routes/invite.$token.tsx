@@ -1,4 +1,11 @@
-import { Button, TimezoneField, timezoneInputError, usePreselectedTimezone } from "@openstudy/ui";
+import {
+  Button,
+  formatInitialAutomaticTimezoneDescription,
+  resolveInitialTimezoneChoice,
+  TimezoneModeField,
+  timezoneInputError,
+  usePreselectedTimezone,
+} from "@openstudy/ui";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { formatPageTitle } from "../lib/page-title";
@@ -46,7 +53,8 @@ function InviteRedemptionPage() {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [timezone, setTimezone] = usePreselectedTimezone("invite-timezone");
+  const { automatic, setAutomatic, timezone, setTimezone, detectedTimezone } =
+    usePreselectedTimezone("invite-timezone");
   const formRef = useRef<HTMLFormElement>(null);
 
   // Keep what the User or a password manager entered before hydration: the first re-render would
@@ -97,8 +105,11 @@ function InviteRedemptionPage() {
       return;
     }
 
-    const chosenTimezone = timezone.trim();
-    const timezoneError = timezoneInputError(chosenTimezone);
+    const { timezone: chosenTimezone, error: timezoneError } = resolveInitialTimezoneChoice({
+      automatic,
+      detectedTimezone,
+      timezone,
+    });
     if (timezoneError) {
       setError(timezoneError);
       return;
@@ -114,6 +125,7 @@ function InviteRedemptionPage() {
           name: name.trim(),
           password,
           timezone: chosenTimezone,
+          timezoneAutomatic: automatic,
         }),
       });
       if (!response.ok) {
@@ -215,8 +227,15 @@ function InviteRedemptionPage() {
           />
         </div>
 
-        <TimezoneField
+        <TimezoneModeField
           id="invite-timezone"
+          automatic={automatic}
+          onAutomaticChange={(nextAutomatic) => {
+            setAutomatic(nextAutomatic);
+            setError((current) =>
+              current && current === timezoneInputError(timezone.trim()) ? null : current,
+            );
+          }}
           value={timezone}
           onChange={(next) => {
             setTimezone(next);
@@ -224,6 +243,7 @@ function InviteRedemptionPage() {
               current && current === timezoneInputError(timezone.trim()) ? null : current,
             );
           }}
+          automaticDescription={formatInitialAutomaticTimezoneDescription(detectedTimezone)}
           disabled={submitting}
           hint="Decides when your Study Day starts. You can change it later in Settings."
         />

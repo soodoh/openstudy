@@ -7,13 +7,13 @@ import { eq, sql } from "drizzle-orm";
 import { openDatabase } from "./client";
 import { migrateDatabase } from "./migrations";
 import {
-  movedFromUtcSinceCheckpoint,
   noteEdit,
   openChangesSince,
   openOfflineBase,
   type ReplicaChanges,
   readReplicaHistory,
   requireVerifiedDependencies,
+  timezoneMovedWithoutUserSinceCheckpoint,
 } from "./replica-history";
 import { collections, commandReceipts, user } from "./schema";
 import { ensureUserCollectionSeeded } from "./seeding";
@@ -565,6 +565,8 @@ describe("Note edit format", () => {
   test("malformed timezoneChange metadata makes the history unreadable", () => {
     for (const timezoneChange of [
       { by: "server-move" },
+      { by: "automatic", timezone: "Asia/Tokyo" },
+      { by: "automatic-deferred", from: "UTC" },
       { by: "user", timezone: "UTC" },
       { by: "other" },
     ]) {
@@ -579,31 +581,100 @@ describe("Note edit format", () => {
   });
 });
 
-describe("movedFromUtcSinceCheckpoint", () => {
+describe("timezoneMovedWithoutUserSinceCheckpoint", () => {
+  test("tracks chains of automatic moves and deferred automatic dependencies until an external user write", () => {
+    const { receipt, ctx } = setup();
+    receipt("auto-1", "collection.update_preferences", {
+      collection: true,
+      timezoneChange: { by: "automatic", from: "America/Los_Angeles", timezone: "Europe/London" },
+    });
+    receipt("auto-2", "collection.update_preferences", {
+      collection: true,
+      timezoneChange: { by: "automatic", from: "Europe/London", timezone: "Asia/Tokyo" },
+    });
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
+        device: "America/Los_Angeles",
+        current: "Asia/Tokyo",
+      }),
+    ).toBe(true);
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
+        device: "Europe/Paris",
+        current: "Asia/Tokyo",
+      }),
+    ).toBe(false);
+
+    receipt("deferred", "study_settings.offline_change", {
+      timezoneChange: {
+        by: "automatic-deferred",
+        from: "America/Los_Angeles",
+        timezone: "Europe/Paris",
+      },
+    });
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
+        device: "Europe/Paris",
+        current: "Asia/Tokyo",
+        dependsOn: ["deferred"],
+      }),
+    ).toBe(true);
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
+        device: "Europe/Paris",
+        current: "Asia/Tokyo",
+      }),
+    ).toBe(false);
+
+    receipt("manual", "collection.update_preferences", {
+      collection: true,
+      timezoneChange: { by: "user" },
+    });
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
+        device: "America/Los_Angeles",
+        current: "Asia/Tokyo",
+      }),
+    ).toBe(false);
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
+        device: "Europe/Paris",
+        current: "Asia/Tokyo",
+        dependsOn: ["deferred"],
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("timezoneMovedWithoutUserSinceCheckpoint (server-move and automatic dependencies)", () => {
   test("stays true across non-timezone preference edits and ends on any later User timezone write", () => {
     const { receipt, ctx, revision } = setup();
     const moveArg = { device: "UTC", current: "America/Los_Angeles" };
-    expect(movedFromUtcSinceCheckpoint(ctx(), moveArg)).toBe(false);
+    expect(timezoneMovedWithoutUserSinceCheckpoint(ctx(), moveArg)).toBe(false);
 
     receipt("move", "collection.update_preferences", {
       collection: true,
       timezoneChange: { by: "server-move", timezone: "America/Los_Angeles" },
     });
-    expect(movedFromUtcSinceCheckpoint(ctx(), moveArg)).toBe(true);
-    expect(movedFromUtcSinceCheckpoint(ctx(null), moveArg)).toBe(false);
-    expect(movedFromUtcSinceCheckpoint(ctx(revision()), moveArg)).toBe(false);
-    expect(movedFromUtcSinceCheckpoint(ctx(), { ...moveArg, device: "Europe/Paris" })).toBe(false);
-    expect(movedFromUtcSinceCheckpoint(ctx(), { ...moveArg, current: "Asia/Tokyo" })).toBe(false);
+    expect(timezoneMovedWithoutUserSinceCheckpoint(ctx(), moveArg)).toBe(true);
+    expect(timezoneMovedWithoutUserSinceCheckpoint(ctx(null), moveArg)).toBe(false);
+    expect(timezoneMovedWithoutUserSinceCheckpoint(ctx(revision()), moveArg)).toBe(false);
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), { ...moveArg, device: "Europe/Paris" }),
+    ).toBe(false);
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), { ...moveArg, current: "Asia/Tokyo" }),
+    ).toBe(false);
 
     receipt("rollover", "collection.update_preferences", { collection: true });
     receipt("preset", "study_settings.offline_change", { deckPresetIds: ["preset-1"] });
-    expect(movedFromUtcSinceCheckpoint(ctx(), moveArg)).toBe(true);
+    expect(timezoneMovedWithoutUserSinceCheckpoint(ctx(), moveArg)).toBe(true);
 
     receipt("user-choice", "study_settings.offline_change", {
       collection: true,
       timezoneChange: { by: "user" },
     });
-    expect(movedFromUtcSinceCheckpoint(ctx(), moveArg)).toBe(false);
+    expect(timezoneMovedWithoutUserSinceCheckpoint(ctx(), moveArg)).toBe(false);
   });
 
   test("fails closed when a preference receipt after the checkpoint is unreadable", () => {
@@ -614,7 +685,120 @@ describe("movedFromUtcSinceCheckpoint", () => {
     });
     receipt("corrupt", "collection.update_preferences", "not json");
     expect(
-      movedFromUtcSinceCheckpoint(ctx(), { device: "UTC", current: "America/Los_Angeles" }),
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
+        device: "UTC",
+        current: "America/Los_Angeles",
+      }),
     ).toBe(false);
+  });
+
+  test("deferred automatic dependency clears a prior external User change only for rating verification, never for settings merges", () => {
+    const { receipt, ctx } = setup();
+    receipt("user-fixed", "collection.update_preferences", {
+      collection: true,
+      timezoneChange: { by: "user" },
+    });
+    receipt("auto-dep", "study_settings.offline_change", {
+      timezoneChange: {
+        by: "automatic-deferred",
+        from: "America/Los_Angeles",
+        timezone: "Asia/Tokyo",
+      },
+    });
+    // Default (settings merge): must NOT mask the external User's fixed timezone.
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
+        device: "Asia/Tokyo",
+        current: "Europe/Paris",
+        dependsOn: ["auto-dep"],
+      }),
+    ).toBe(false);
+    // Read-only rating verification (ADR-0014): allows the Review's recorded Study Day.
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
+        device: "Asia/Tokyo",
+        current: "Europe/Paris",
+        dependsOn: ["auto-dep"],
+        allowDeferredAfterUserChange: true,
+      }),
+    ).toBe(true);
+
+    receipt("later-user", "collection.update_preferences", {
+      collection: true,
+      timezoneChange: { by: "user" },
+    });
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
+        device: "Asia/Tokyo",
+        current: "Europe/Berlin",
+        dependsOn: ["auto-dep"],
+        allowDeferredAfterUserChange: true,
+      }),
+    ).toBe(false);
+  });
+
+  test("naming an online collection.update_preferences receipt in dependsOn never clears sawUserChange or matches an automatic dependency", () => {
+    const { receipt, ctx } = setup();
+    receipt("online-user", "collection.update_preferences", {
+      collection: true,
+      timezoneChange: { by: "user" },
+    });
+    receipt("online-auto", "collection.update_preferences", {
+      collection: true,
+      timezoneChange: { by: "automatic", from: "Europe/Paris", timezone: "Asia/Tokyo" },
+    });
+    receipt("online-deferred", "collection.update_preferences", {
+      collection: true,
+      timezoneChange: {
+        by: "automatic-deferred",
+        from: "Europe/Paris",
+        timezone: "America/Los_Angeles",
+      },
+    });
+
+    // Naming the online user receipt in dependsOn must NOT reset sawUserChange.
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
+        device: "Europe/Paris",
+        current: "Asia/Tokyo",
+        dependsOn: ["online-user"],
+      }),
+    ).toBe(false);
+
+    // Naming the online automatic receipt in dependsOn must NOT match or clear sawUserChange.
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
+        device: "Asia/Tokyo",
+        current: "Asia/Tokyo",
+        dependsOn: ["online-auto"],
+      }),
+    ).toBe(false);
+
+    // Naming the online automatic-deferred receipt in dependsOn must NOT match, even for ratings.
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
+        device: "America/Los_Angeles",
+        current: "Asia/Tokyo",
+        dependsOn: ["online-deferred"],
+        allowDeferredAfterUserChange: true,
+      }),
+    ).toBe(false);
+
+    // By contrast, a verified device-authored study_settings.offline_change receipt IS accounted for.
+    receipt("offline-user", "study_settings.offline_change", {
+      collection: true,
+      timezoneChange: { by: "user" },
+    });
+    receipt("auto-after-offline", "collection.update_preferences", {
+      collection: true,
+      timezoneChange: { by: "automatic", from: "Europe/Berlin", timezone: "Asia/Tokyo" },
+    });
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
+        device: "Europe/Berlin",
+        current: "Asia/Tokyo",
+        dependsOn: ["offline-user"],
+      }),
+    ).toBe(true);
   });
 });

@@ -984,6 +984,7 @@ export function createAuthService(
         name: input.name,
         passwordHash,
         timezone: input.timezone,
+        timezoneAutomatic: input.timezoneAutomatic,
       });
 
       if (!redeemed.ok) {

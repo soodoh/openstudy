@@ -216,7 +216,12 @@ export function executeCollectionCommand(
       };
     }
 
-    if (col.timezoneAwaitingChoice && recordsReviews(envelope.command.type)) {
+    if (
+      col.timezoneAwaitingChoice &&
+      (recordsReviews(envelope.command.type) ||
+        (envelope.command.type === "collection.update_preferences" &&
+          envelope.command.payload.automaticUpdate === true))
+    ) {
       return {
         ok: false,
         code: "INVARIANT_VIOLATION",

@@ -62,6 +62,8 @@ export const ACCOUNT_OPERATIONS = [
         name: body.name as string,
         password: body.password as string,
         timezone: typeof body.timezone === "string" ? body.timezone : undefined,
+        timezoneAutomatic:
+          typeof body.timezoneAutomatic === "boolean" ? body.timezoneAutomatic : undefined,
         headers: request.request.headers,
       };
     },

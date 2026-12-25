@@ -16,6 +16,7 @@ import type {
 } from "./models";
 
 export const DEFAULT_TIMEZONE = "UTC";
+export const DEFAULT_TIMEZONE_AUTOMATIC = true;
 export const DEFAULT_DAY_ROLLOVER_HOUR = 4;
 export const DEFAULT_TRASH_RETENTION_DAYS = 30;
 export const DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED = true;

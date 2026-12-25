@@ -1,5 +1,23 @@
 # openstudy
 
+## 0.3.25
+
+### Patch Changes
+
+- 2c57127: Fix Type-in card answer-input auto-focus in Chromium so the input reliably receives focus on card load, card advance, and front updates without logging `focus-without-user-activation` Permissions Policy console errors or stealing focus from open dialogs.
+
+## 0.3.24
+
+### Patch Changes
+
+- 7dfdb60: Count buried and suspended pulled Cards in the Filtered Decks section on `/app`, keep **Empty** enabled and report the true pulled Card count in the Delete confirmation dialog when no eligible Cards remain, and disable **Study** while showing how many pulled Cards are eligible versus buried or suspended.
+
+## 0.3.23
+
+### Patch Changes
+
+- 8112010: Trap keyboard focus and handle `Escape` in the Orphaned Card confirmation dialog shown when editing a Note. Focus now moves to **Keep editing** when the dialog opens, `Tab` and `Shift+Tab` cycle inside the dialog, `Escape` is ignored while saving (with `Tab` staying on the dialog), and cancelling returns focus to the triggering editor control even when the Note Editor is inside the Edit Note drawer or another modal.
+
 ## 0.3.22
 
 ### Patch Changes

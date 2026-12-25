@@ -132,7 +132,7 @@ test.describe("OIDC auth E2E", () => {
     await impostorContext.close();
   });
 
-  test("a new OIDC User chooses a time zone preselected from the browser, or UTC when it has none, and keeps it", async ({
+  test("a new OIDC User preselects Automatic from the browser (or UTC fallback), follows later devices in Automatic mode, and stays pinned when choosing a fixed zone", async ({
     browser,
   }) => {
     async function signIn(sub: string, timezoneId?: string) {
@@ -156,22 +156,52 @@ test.describe("OIDC auth E2E", () => {
       return page;
     }
 
-    for (const [sub, timezoneId, preselected] of [
-      ["e2e-sub-tz", "America/Los_Angeles", "America/Los_Angeles"],
-      ["e2e-sub-no-tz", undefined, "UTC"],
-    ] as const) {
-      const page = await signIn(sub, timezoneId);
-      await expect(page.getByRole("heading", { name: "Choose your time zone" })).toBeVisible();
-      await expect(page.getByLabel("Timezone (IANA)")).toHaveValue(preselected);
-      await page.getByRole("button", { name: "Continue" }).click();
-      await expect(page.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
-      await page.context().close();
+    // 1. Preselected Automatic with a detected browser zone follows a later forward device.
+    const autoPage = await signIn("e2e-sub-tz", "America/Los_Angeles");
+    await expect(autoPage.getByRole("heading", { name: "Choose your time zone" })).toBeVisible();
+    await expect(autoPage.getByRole("radio", { name: "Automatic" })).toBeChecked();
+    await expect(autoPage.getByText("detected: America/Los_Angeles")).toBeVisible();
+    await autoPage.getByRole("button", { name: "Continue" }).click();
+    await expect(autoPage.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
+    await autoPage.context().close();
 
-      const later = await signIn(sub, "Asia/Tokyo");
-      await expect(later.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
-      await later.goto(`${server.origin}/app/settings`);
-      await expect(later.getByLabel("Timezone (IANA)")).toHaveValue(preselected);
-      await later.context().close();
-    }
+    const laterAuto = await signIn("e2e-sub-tz", "Asia/Tokyo");
+    await expect(laterAuto.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
+    await expect(laterAuto.getByTestId("automatic-timezone-notice")).toContainText("Asia/Tokyo");
+    await laterAuto.goto(`${server.origin}/app/settings`);
+    await expect(laterAuto.getByRole("radio", { name: "Automatic" })).toBeChecked();
+    await expect(laterAuto.getByText("Zone in use: Asia/Tokyo.")).toBeVisible();
+    await laterAuto.context().close();
+
+    // 2. When the browser reports an invalid zone, Automatic falls back to UTC and invalid zones
+    //    do not change it later.
+    const noTzPage = await signIn("e2e-sub-no-tz", undefined);
+    await expect(noTzPage.getByRole("heading", { name: "Choose your time zone" })).toBeVisible();
+    await expect(noTzPage.getByRole("radio", { name: "Automatic" })).toBeChecked();
+    await expect(
+      noTzPage.getByText("starting on UTC until a browser zone is available"),
+    ).toBeVisible();
+    await noTzPage.getByRole("button", { name: "Continue" }).click();
+    await expect(noTzPage.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
+    await noTzPage.goto(`${server.origin}/app/settings`);
+    await expect(noTzPage.getByText("Zone in use: UTC.")).toBeVisible();
+    await noTzPage.context().close();
+
+    // 3. Choosing a fixed time zone keeps that zone even on a later sign-in from another zone.
+    const fixedPage = await signIn("e2e-sub-fixed", "America/Los_Angeles");
+    await expect(fixedPage.getByRole("heading", { name: "Choose your time zone" })).toBeVisible();
+    await fixedPage.getByRole("radio", { name: "Fixed time zone" }).check();
+    await expect(fixedPage.getByLabel("Timezone (IANA)")).toHaveValue("America/Los_Angeles");
+    await fixedPage.getByRole("button", { name: "Continue" }).click();
+    await expect(fixedPage.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
+    await fixedPage.context().close();
+
+    const laterFixed = await signIn("e2e-sub-fixed", "Asia/Tokyo");
+    await expect(laterFixed.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
+    await expect(laterFixed.getByTestId("automatic-timezone-notice")).toHaveCount(0);
+    await laterFixed.goto(`${server.origin}/app/settings`);
+    await expect(laterFixed.getByRole("radio", { name: "Fixed time zone" })).toBeChecked();
+    await expect(laterFixed.getByLabel("Timezone (IANA)")).toHaveValue("America/Los_Angeles");
+    await laterFixed.context().close();
   });
 });

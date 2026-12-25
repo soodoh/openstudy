@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const SUPPORTED_SCHEMA_VERSION = 23;
+export const SUPPORTED_SCHEMA_VERSION = 24;
 
 export type InstanceAuthMode = "local" | "oidc";
 export type UserRole = "user" | "admin";
@@ -195,6 +195,8 @@ export const collections = sqliteTable(
       .unique()
       .references(() => user.id, { onDelete: "cascade" }),
     timezone: text("timezone").notNull().default("UTC"),
+    /** Follow the device's time zone on app open or return, outside study sessions (ADR-0015). */
+    timezoneAutomatic: integer("timezone_automatic", { mode: "boolean" }).notNull().default(true),
     /** Seeded on the default time zone. Until the User saves one, no Review can be recorded. */
     timezoneAwaitingChoice: integer("timezone_awaiting_choice", { mode: "boolean" })
       .notNull()

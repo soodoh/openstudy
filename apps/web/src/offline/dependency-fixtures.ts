@@ -23,6 +23,7 @@ import { buildMediaUpload } from "./pending-kinds/media-upload";
 import { projectPendingSnapshot } from "./pending-overlay";
 import {
   noteEditorPendingKeys,
+  planAutomaticTimezone,
   planDeckChange,
   planNoteAuthoring,
   planNoteChange,
@@ -350,7 +351,7 @@ export const WRITERS = {
   "v8-collection": saveOn(() =>
     planStudySettings({
       kind: "collection_preferences",
-      after: { timezone: "UTC", dayRolloverHour: 5 },
+      after: { timezone: "UTC", timezoneAutomatic: true, dayRolloverHour: 5 },
     }),
   ),
   "v9-upload": () => {
@@ -496,9 +497,11 @@ export const READERS = {
       kind: "collection_preferences",
       after: {
         timezone: "UTC",
+        timezoneAutomatic: true,
         dayRolloverHour: local(view).collection.dayRolloverHour === 6 ? 7 : 6,
       },
     }),
+  "automatic-timezone": () => planAutomaticTimezone("Asia/Tokyo"),
   rating: (view) => rate(view),
   undo,
 } satisfies Record<string, (view: OfflineReplicaView) => PendingPlanner<unknown>>;

@@ -1,10 +1,12 @@
 import {
   canonicalizeTagKey,
+  DEFAULT_TIMEZONE_AUTOMATIC,
   type OfflineNoteChange,
   type OfflineTrashChange,
 } from "@openstudy/domain";
 import {
   buildScheduleContextForCard,
+  decideAutomaticTimezoneChange,
   offlineCardPrecondition,
   offlineStudyRules,
   planOfflineRating,
@@ -20,6 +22,7 @@ import {
 } from "./note-authoring";
 import { applyOfflineTrashChange } from "./offline-trash";
 import {
+  automaticTimezoneReads,
   deckPlacementReads,
   deckReads,
   entriesRead,
@@ -115,6 +118,45 @@ export function planStudySettings(
         [{ edit, requires: deps.requires }],
         change.kind === "deck_preset_create" ? { presetId: change.presetId } : {},
       );
+    },
+  };
+}
+
+/**
+ * Automatic device time zone update, queued through the existing study-settings change only when
+ * Automatic is enabled and the Study Day would not move backwards (ADR-0015).
+ */
+export function planAutomaticTimezone(
+  deviceTimezone: string | null | undefined,
+): PendingPlanner<{ readonly updatedTimezone?: string }> {
+  return {
+    plan(view) {
+      const shown = local(view);
+      const { collection } = shown;
+      if ((collection.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC) === false) {
+        return planned([], {});
+      }
+      const decision = decideAutomaticTimezoneChange(view.now, collection, deviceTimezone);
+      if (decision.status !== "apply") return planned([], {});
+      const change = planOfflineStudySettings(
+        shown,
+        {
+          kind: "collection_preferences",
+          after: {
+            timezone: decision.timezone,
+            timezoneAutomatic: true,
+            dayRolloverHour: collection.dayRolloverHour,
+          },
+          automatic: true,
+        },
+        () => createOperationId() ?? "",
+      );
+      if (!change) return planned([], {});
+      const deps = view.dependencies(automaticTimezoneReads());
+      if (deps.status !== "ok") return deps;
+      const edit = buildStudySettingsChange(view.snapshot.cursor, change);
+      if (!edit) return unavailable;
+      return planned([{ edit, requires: deps.requires }], { updatedTimezone: decision.timezone });
     },
   };
 }
