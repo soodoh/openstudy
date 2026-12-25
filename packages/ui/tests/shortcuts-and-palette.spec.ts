@@ -46,6 +46,67 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await expect(macSheet).toHaveCount(0);
   });
 
+  test("defers initial iframe focus delegation until after mounted arrives over MessageChannel so early shortcuts are never dropped", async ({
+    mount,
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const events: string[] = [];
+      (window as unknown as { __cardFocusOrder: string[] }).__cardFocusOrder = events;
+
+      const originalFocus = HTMLIFrameElement.prototype.focus;
+      HTMLIFrameElement.prototype.focus = function (...args) {
+        events.push("iframe.focus");
+        return originalFocus.apply(this, args);
+      };
+
+      const onmessageDesc = Object.getOwnPropertyDescriptor(MessagePort.prototype, "onmessage");
+      if (onmessageDesc?.set && onmessageDesc.get) {
+        Object.defineProperty(MessagePort.prototype, "onmessage", {
+          configurable: true,
+          enumerable: onmessageDesc.enumerable,
+          get() {
+            return onmessageDesc.get?.call(this);
+          },
+          set(handler) {
+            if (typeof handler !== "function") {
+              onmessageDesc.set?.call(this, handler);
+              return;
+            }
+            onmessageDesc.set?.call(this, function (this: MessagePort, event: MessageEvent) {
+              const type = (event.data as { type?: string } | null)?.type;
+              if (type === "mounted") {
+                events.push("mounted");
+              }
+              return handler.call(this, event);
+            });
+          },
+        });
+      }
+    });
+
+    await page.setViewportSize({ width: 1280, height: 860 });
+    const component = await mount("components/shortcuts-and-palette/StudyShellNonMac");
+    const iframe = component.locator("iframe");
+    const frame = component.frameLocator("iframe");
+
+    await expect
+      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+      .toBe("qa");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    const order = await page.evaluate(
+      () => (window as unknown as { __cardFocusOrder: string[] }).__cardFocusOrder,
+    );
+    const mountedIndex = order.indexOf("mounted");
+    const focusIndex = order.indexOf("iframe.focus");
+    expect(mountedIndex).toBeGreaterThanOrEqual(0);
+    expect(focusIndex).toBeGreaterThan(mountedIndex);
+
+    await page.keyboard.press("?");
+    await expect(page.getByTestId("shortcut-cheat-sheet-dialog")).toBeVisible();
+  });
+
   test("forwards H (sequential hint reveal), Cmd/Ctrl+K Command Palette, Set Due Date, Reset Card, and g-chords from inside the opaque card iframe", async ({
     mount,
     page,

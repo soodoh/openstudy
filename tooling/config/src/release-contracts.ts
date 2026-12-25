@@ -11,6 +11,7 @@ interface ChangesetsConfigFile {
 interface WorkflowStep {
   readonly id?: string;
   readonly name?: string;
+  readonly if?: string;
   readonly uses?: string;
   readonly run?: string;
   readonly with?: Record<string, unknown>;
@@ -66,9 +67,12 @@ const REQUIRED_OCI_LABELS = [
 
 const EXTRACT_RELEASE_NOTES =
   'bun tooling/config/scripts/extract-release-notes.ts > "$RUNNER_TEMP/release-notes.md"';
+const DETECT_RELEASE = "bun tooling/config/scripts/detect-release.ts";
 const PIN_PREVIOUS_RELEASE = "bun tooling/config/scripts/pin-previous-release.ts";
 const MERGE_DIGEST_EXPR = /^\$\{\{\s*needs\.merge-manifest\.outputs\.digest\s*\}\}$/;
 const RELEASE_VERSION_EXPR = /^\$\{\{\s*needs\.release\.outputs\.version\s*\}\}$/;
+const INCLUDE_EDGE_EXPR = /^\$\{\{\s*steps\.version\.outputs\.include_edge\s*\}\}$/;
+const CREATE_RELEASE_GUARD = "steps.version.outputs.create_release == 'true'";
 const CREATE_GITHUB_RELEASE =
   /gh release create "v\$\{?VERSION\}?".* --notes-file "\$RUNNER_TEMP\/release-notes\.md" --generate-notes/;
 
@@ -227,6 +231,9 @@ export async function validateReleaseWorkflow(repoRoot: string): Promise<string[
     if (releaseJob.permissions?.contents !== "write") {
       violations.push('release job must request "contents: write"');
     }
+    if (releaseJob.permissions?.packages !== "read") {
+      violations.push('release job must request "packages: read" to check published image tags');
+    }
 
     const steps = releaseJob.steps ?? [];
     if (steps.some((step) => step.uses?.startsWith("changesets/action@"))) {
@@ -237,6 +244,11 @@ export async function validateReleaseWorkflow(repoRoot: string): Promise<string[
     if (!String(checkoutStep?.with?.["ssh-key"] ?? "").includes("secrets.RELEASE_DEPLOY_KEY")) {
       violations.push(
         "release job checkout must use ssh-key: secrets.RELEASE_DEPLOY_KEY so its push bypasses the ruleset",
+      );
+    }
+    if (checkoutStep?.with?.["fetch-depth"] !== 0) {
+      violations.push(
+        "release job checkout must set fetch-depth: 0 to locate the release commit during recovery",
       );
     }
 
@@ -259,8 +271,8 @@ export async function validateReleaseWorkflow(repoRoot: string): Promise<string[
     const extraction = lines.indexOf(EXTRACT_RELEASE_NOTES);
     const versioning = lines.findIndex((line) => line.includes("bun run version-packages"));
     const push = lines.findIndex((line) => line.includes("git push"));
-    const extractStep = steps.find((step) => step.run?.includes(EXTRACT_RELEASE_NOTES));
-    if (extraction === -1 || extractStep?.["continue-on-error"]) {
+    const extractSteps = steps.filter((step) => step.run?.includes(EXTRACT_RELEASE_NOTES));
+    if (extraction === -1 || extractSteps.some((step) => step["continue-on-error"])) {
       violations.push(
         `release job must fail unless this line succeeds: ${EXTRACT_RELEASE_NOTES} (extract-release-notes.ts)`,
       );
@@ -269,9 +281,46 @@ export async function validateReleaseWorkflow(repoRoot: string): Promise<string[
         "release job must run extract-release-notes.ts after versioning and before pushing the release",
       );
     }
+    const detectIndex = steps.findIndex((step) => step.run?.includes(DETECT_RELEASE));
+    const detectStep = detectIndex === -1 ? undefined : steps[detectIndex];
+    if (!detectStep || detectStep["continue-on-error"]) {
+      violations.push(`release job must fail unless ${DETECT_RELEASE} succeeds`);
+    }
+    const createReleaseIndex = steps.findIndex((step) =>
+      CREATE_GITHUB_RELEASE.test(step.run ?? ""),
+    );
     if (!CREATE_GITHUB_RELEASE.test(runs)) {
       violations.push(
         'release job must create the GitHub Release v<version> with gh release create --notes-file "$RUNNER_TEMP/release-notes.md" --generate-notes',
+      );
+    } else {
+      const createReleaseStep = steps[createReleaseIndex];
+      if (!String(createReleaseStep?.if ?? "").includes(CREATE_RELEASE_GUARD)) {
+        violations.push(
+          `release job Create GitHub Release step must guard with "${CREATE_RELEASE_GUARD}" so image-only recovery skips release creation`,
+        );
+      }
+      if (detectIndex !== -1) {
+        const hasRecoveryExtract = steps.some(
+          (step, index) =>
+            index > detectIndex &&
+            index < createReleaseIndex &&
+            step.run?.includes(EXTRACT_RELEASE_NOTES) &&
+            String(step.if ?? "").includes(CREATE_RELEASE_GUARD),
+        );
+        if (!hasRecoveryExtract) {
+          violations.push(
+            `release job must extract release notes for recovery between ${DETECT_RELEASE} and Create GitHub Release`,
+          );
+        }
+      }
+    }
+    const metaStep = steps.find((step) =>
+      step.run?.includes("bun tooling/config/scripts/compute-release-metadata.ts"),
+    );
+    if (!metaStep || !INCLUDE_EDGE_EXPR.test(String(metaStep.env?.INCLUDE_EDGE ?? ""))) {
+      violations.push(
+        "release job must run compute-release-metadata.ts with steps.version.outputs.include_edge as INCLUDE_EDGE",
       );
     }
 
