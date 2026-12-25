@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { createModalFocusStack, type ModalFocusTarget } from "./focus-trap";
+import { createElement, useRef } from "react";
+import { renderToString } from "react-dom/server";
+import { NoteEditorOrphanDialog } from "../components/note-editor-orphan-dialog";
+import { createModalFocusStack, type ModalFocusTarget, useModalFocusTrap } from "./focus-trap";
+
+function SampleModal() {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useModalFocusTrap({ open: true, containerRef: ref });
+  return createElement("div", { ref, role: "dialog" }, "Hello");
+}
 
 function createTestScheduler() {
   let nextFrameId = 1;
@@ -330,5 +339,46 @@ describe("createModalFocusStack", () => {
 
     expect(stack.hasOpenModal()).toBe(true);
     expect(events).toEqual(["focus:reentrant-trigger"]);
+  });
+});
+
+describe("SSR safety", () => {
+  test("renders useModalFocusTrap and NoteEditorOrphanDialog without useLayoutEffect warnings", () => {
+    const errors: unknown[][] = [];
+    const originalConsoleError = console.error;
+    console.error = (...args: unknown[]) => {
+      errors.push(args);
+    };
+
+    try {
+      const modalHtml = renderToString(createElement(SampleModal));
+      const orphanHtml = renderToString(
+        createElement(NoteEditorOrphanDialog, {
+          idPrefix: "ssr-test",
+          impact: {
+            kind: "orphan_cards_confirmation_required",
+            affectedCount: 1,
+            affectedCards: [
+              {
+                cardId: "card-1",
+                noteId: "note-1",
+                generationKey: "c1",
+                templateName: "Cloze 1",
+                deckId: "deck-1",
+              },
+            ],
+          },
+          submitting: false,
+          onCancel: () => {},
+          onConfirm: () => {},
+        }),
+      );
+
+      expect(modalHtml).toContain('role="dialog"');
+      expect(orphanHtml).toContain('role="alertdialog"');
+      expect(errors).toEqual([]);
+    } finally {
+      console.error = originalConsoleError;
+    }
   });
 });

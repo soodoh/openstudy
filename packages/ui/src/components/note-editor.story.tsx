@@ -12,6 +12,7 @@ import {
 } from "./active-review";
 import { EditNoteDrawer } from "./edit-note-drawer";
 import { NoteEditor, type NoteEditorDeckOption, type NoteEditorSubmitPayload } from "./note-editor";
+import { NoteEditorOrphanDialog } from "./note-editor-orphan-dialog";
 import type { NoteEditorUploadedMedia } from "./rich-text-field-editor";
 
 const STORY_NOTE_TYPES: readonly NoteType[] = [
@@ -563,6 +564,39 @@ export function EditNoteDrawerPendingOrphanConfirm() {
           }}
         />
       </EditNoteDrawer>
+    </div>
+  );
+}
+
+export function OrphanDialogWithoutReturnFocusRef() {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="p-4">
+      <button type="button" onClick={() => setOpen(true)}>
+        Open Orphan Confirmation
+      </button>
+      {open ? (
+        <NoteEditorOrphanDialog
+          idPrefix="story-no-ref"
+          impact={{
+            kind: "orphan_cards_confirmation_required",
+            affectedCount: 1,
+            affectedCards: [
+              {
+                cardId: "card-c1",
+                noteId: "note-1",
+                generationKey: "c1",
+                templateName: "Cloze 1",
+                deckId: "deck-sci",
+              },
+            ],
+          }}
+          submitting={false}
+          onCancel={() => setOpen(false)}
+          onConfirm={() => setOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }
