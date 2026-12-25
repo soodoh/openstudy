@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import { validateExternalHref } from "../lib/card-sandbox";
+import { useIsomorphicLayoutEffect } from "../lib/focus-trap";
 import {
   classifyUploadableMediaFile,
   findCurrentClozeOrdinal,
@@ -261,8 +262,9 @@ export function RichTextFieldEditor({
     },
   });
 
-  // Sync disabled state onto TipTap editor without firing a spurious onUpdate
-  useEffect(() => {
+  // Sync disabled state onto TipTap editor before passive unmount cleanups (such as
+  // NoteEditorOrphanDialog focus restoration) run, without firing a spurious onUpdate.
+  useIsomorphicLayoutEffect(() => {
     if (editor) {
       editor.setEditable(!disabled, false);
     }

@@ -218,6 +218,46 @@ test.describe("TipTap WYSIWYG NoteEditor, Media Paste/Drop, Cloze Shortcuts & Ed
     await expect(saveButton).toBeFocused();
   });
 
+  test("restores focus to TipTap editor after confirming Orphaned Card save triggered via Ctrl+Enter while NoteEditor stays mounted", async ({
+    mount,
+  }) => {
+    const component = await mount("components/note-editor/EditWithOrphanConfirmation");
+
+    const textEditor = component.getByLabel("Text", { exact: true });
+    await textEditor.fill("Paris is the capital of {{c2::France}}");
+    await textEditor.press("Control+Enter");
+
+    const orphanDialog = component.getByTestId("orphan-confirmation-dialog");
+    await expect(orphanDialog).toBeVisible();
+    await expect(orphanDialog).toContainText("Cloze 1");
+
+    await orphanDialog.getByRole("button", { name: "Confirm & move to Trash" }).click();
+    await expect(orphanDialog).toHaveCount(0);
+    await expect(component.getByTestId("orphan-confirmed-count")).toHaveText("1");
+    await expect(textEditor).toBeFocused();
+  });
+
+  test("restores focus to TipTap editor when confirmed Orphaned Card save triggered via Ctrl+Enter throws an error", async ({
+    mount,
+  }) => {
+    const component = await mount("components/note-editor/EditWithOrphanConfirmationError");
+
+    const textEditor = component.getByLabel("Text", { exact: true });
+    await textEditor.fill("Paris is the capital of {{c2::France}}");
+    await textEditor.press("Control+Enter");
+
+    const orphanDialog = component.getByTestId("orphan-confirmation-dialog");
+    await expect(orphanDialog).toBeVisible();
+    await expect(orphanDialog).toContainText("Cloze 1");
+
+    await orphanDialog.getByRole("button", { name: "Confirm & move to Trash" }).click();
+    await expect(orphanDialog).toHaveCount(0);
+    await expect(component.getByRole("alert")).toContainText(
+      "Simulated save failure after confirmation.",
+    );
+    await expect(textEditor).toBeFocused();
+  });
+
   test("opens Edit-in-Review drawer via E shortcut without resetting session, live-refreshes active Card, and advances cleanly if orphaned", async ({
     mount,
     page,
