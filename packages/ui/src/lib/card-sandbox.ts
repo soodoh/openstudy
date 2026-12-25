@@ -998,7 +998,6 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   }
 
   window.addEventListener("pagehide", revokeAllBlobUrls);
-  window.addEventListener("unload", revokeAllBlobUrls);
 
   function registerMediaBlobs(blobs) {
     if (!blobs || typeof blobs !== "object") return;
