@@ -79,7 +79,7 @@ services:
       OPENSTUDY_OIDC_ISSUER: https://id.example.com
       OPENSTUDY_OIDC_CLIENT_ID: openstudy
       OPENSTUDY_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
-      # SMTP, for password-reset emails (optional)
+      # SMTP, for email verification and password-reset emails (optional)
       OPENSTUDY_SMTP_HOST: smtp.example.com
       OPENSTUDY_SMTP_PORT: "587"
       OPENSTUDY_SMTP_TLS_MODE: starttls
@@ -97,7 +97,7 @@ secrets:
     file: ${OPENSTUDY_SECRETS_DIR:-./secrets}/smtp_password
 ```
 
-Keep only the blocks you use. `OPENSTUDY_SMTP_TLS_MODE` is `starttls` (default), `smtps`, or `none`, and `OPENSTUDY_SMTP_PORT` defaults to `587`. The operator limits are `OPENSTUDY_MAX_UPLOAD_BYTES` (web uploads, default 25 MiB), `OPENSTUDY_API_MAX_UPLOAD_BYTES` (API uploads, default 50 MiB), `OPENSTUDY_MAX_API_BODY_BYTES` (API JSON bodies, default 2 MiB), `OPENSTUDY_API_RATE_LIMIT_PER_MIN` (default 120), and `OPENSTUDY_API_UPLOAD_RATE_LIMIT_PER_MIN` (default 10).
+Keep only the blocks you use. `OPENSTUDY_SMTP_TLS_MODE` is `starttls` (default), `smtps`, or `none`, and `OPENSTUDY_SMTP_PORT` defaults to `587`. When SMTP is configured in local mode, each User must verify their email address from **Settings** before emailed password resets work (creating an admin with `create-local-admin` or redeeming an invitation does not verify the address). If a User is locked out before verifying their address, reset their password with `bun run admin reset-local-password --user-id <exact-user-id>`. The operator limits are `OPENSTUDY_MAX_UPLOAD_BYTES` (web uploads, default 25 MiB), `OPENSTUDY_API_MAX_UPLOAD_BYTES` (API uploads, default 50 MiB), `OPENSTUDY_MAX_API_BODY_BYTES` (API JSON bodies, default 2 MiB), `OPENSTUDY_API_RATE_LIMIT_PER_MIN` (default 120), and `OPENSTUDY_API_UPLOAD_RATE_LIMIT_PER_MIN` (default 10).
 
 Never put a secret in `.env`, `compose.local.yaml`, or any environment variable. OpenStudy refuses to start when it sees a raw secret variable such as `OPENSTUDY_BETTER_AUTH_SECRET`; every secret is a file named by a `*_FILE` variable.
 
@@ -174,7 +174,7 @@ docker compose ps
 docker compose exec openstudy bun run admin create-local-admin --email you@example.com --name "Your Name"
 ```
 
-Sign in at the origin. Invite other Users from the Admin page.
+Sign in at the origin. Invite other Users from the Admin page. If SMTP is configured, verify your email address from **Settings** and ask invited Users to do the same so emailed password resets work; a User who is locked out before verifying needs `bun run admin reset-local-password --user-id <exact-user-id>`.
 
 **OIDC mode.** Register OpenStudy at your IdP as a confidential client with the redirect URI `https://study.example.com/api/auth/callback/oidc` (your origin + `/api/auth/callback/oidc`). Sign in once through the IdP, then find your User ID and promote it:
 
@@ -365,7 +365,7 @@ docker compose run --rm --no-deps openstudy bun run admin restore-prep --require
 Restore prep, in one transaction:
 
 - starts a new Instance sync history, so browsers holding offline data reseed instead of trusting their old position;
-- ends every restored browser session, revokes every PAT, revokes outstanding invitations, and invalidates password-reset links;
+- ends every restored browser session, revokes every PAT, revokes outstanding invitations, and invalidates password-reset and email-verification links;
 - flags the chosen Users so they cannot sign in until their password is reset (local mode only);
 - puts the Instance in a **restore hold**: until it is lifted, startup aborts and `/health/ready` answers `503`.
 
@@ -378,6 +378,7 @@ It prints what it did and the access state to reconcile:
 [openstudy:admin] Revoked 2 personal access tokens; Users must create replacement tokens.
 [openstudy:admin] Revoked 1 outstanding invitations; re-invite anyone who has not signed up.
 [openstudy:admin] Invalidated 0 password-reset links.
+[openstudy:admin] Invalidated 0 email-verification links.
 [openstudy:admin] The Instance is now held out of traffic: startup and readiness fail until the hold is lifted.
 [openstudy:admin] Reconcile access against the state just before the restore:
 [openstudy:admin] Sign-in mode: local
@@ -499,7 +500,7 @@ Verify with only yourself able to reach the Instance. For example, allow only yo
 
 ### After a restore
 
-- [ ] Old credentials are rejected: a browser signed in before the restore is signed out, a PAT created before the restore gets `401` (`curl -i -H "Authorization: Bearer <old-token>" https://study.example.com/api/v1/decks`), and old invitation and reset links no longer work.
+- [ ] Old credentials are rejected: a browser signed in before the restore is signed out, a PAT created before the restore gets `401` (`curl -i -H "Authorization: Bearer <old-token>" https://study.example.com/api/v1/decks`), and old invitation, email-verification, and reset links no longer work.
 - [ ] Users flagged for a password reset cannot sign in until they reset it.
 - [ ] A returning browser with offline data reseeds without losing its Pending Changes.
 

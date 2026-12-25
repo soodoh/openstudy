@@ -3,7 +3,7 @@ import {
   PUBLIC_API_TEST_ORIGIN,
   type PublicApiHarness,
 } from "../public-api/test-harness";
-import { createInstanceRuntime } from "../runtime";
+import { type CreateInstanceRuntimeOptions, createInstanceRuntime } from "../runtime";
 import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "../runtime-registry";
 import { APP_API_OPERATIONS, type AppApiPath, appApiHandlers } from "./index";
 import type { AppApiMethod } from "./operation";
@@ -86,8 +86,11 @@ export function createAppApiHarnessTracker(prefix = "openstudy-app-api-test-") {
   const harnesses = createPublicApiHarnessTracker(prefix);
   const previous = (globalThis as GlobalHolder)[GLOBAL_RUNTIME_KEY];
 
-  async function start(env: Record<string, string> = {}): Promise<AppApiHarness> {
-    const harness = await harnesses.start(env);
+  async function start(
+    env: Record<string, string> = {},
+    runtimeOptions?: CreateInstanceRuntimeOptions,
+  ): Promise<AppApiHarness> {
+    const harness = await harnesses.start(env, runtimeOptions);
     registerGlobalInstanceRuntime(harness.runtime);
     return {
       ...harness,

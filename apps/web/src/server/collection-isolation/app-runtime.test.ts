@@ -446,6 +446,7 @@ const ACCOUNT_METHODS: Record<keyof AccountHandle, string> = {
   createPersonalAccessToken: "creates the caller's own PAT",
   listPersonalAccessTokens: "lists the caller's own PATs",
   revokePersonalAccessToken: "covered by personal-access-tokens.test.ts",
+  requestEmailVerification: "sends a verification email to the bound User's own address",
   getOfflineGrantCookieUpdate: "the bound User's own offline browser grant",
 };
 
@@ -472,6 +473,7 @@ const INSTANCE_WIDE_METHODS: Record<keyof InstanceRuntimeHandle, string> = {
   getOfflineGrantCookieUpdate: "refreshes or locks the request's own offline grant; issues none",
   previewInvitation: "Instance administration; no Collection data",
   redeemInvitation: "Instance administration; no Collection data",
+  verifyEmail: "verifies a local User's email by single-use token; no Collection data",
   allowsOfflineNoteEdits: "Instance setting; no Collection data",
   serveSignedMediaRequest: "covered by media.test.ts",
 };

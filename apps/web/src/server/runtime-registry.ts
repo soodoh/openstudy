@@ -6,7 +6,7 @@ import type {
   CollectionReseed,
   CollectionSnapshot,
 } from "@openstudy/domain";
-import { notReadyResponse } from "./not-ready";
+import { NOT_READY_QUERY, notReadyResponse } from "./not-ready";
 import { publicApiNotReadyResponse } from "./public-api/problem";
 import type { AnkiExportResult } from "./runtime-types/anki-export";
 import type {
@@ -26,7 +26,9 @@ import type {
   InvitationPreview,
   ReadinessProbeTarget,
   RedeemInvitationInput,
+  RequestEmailVerificationResult,
   RuntimeUserRole,
+  VerifyEmailResult,
 } from "./runtime-types/auth-admin";
 import type {
   BrowserBulkActionData,
@@ -262,11 +264,12 @@ export interface CollectionHandle {
   ): CollectionMutationResult<{ readonly mediaAssetId: string }>;
 }
 
-/** The bound User's own account: Personal Access Tokens and this browser's offline grant. */
+/** The bound User's own account: Personal Access Tokens, email verification, and this browser's offline grant. */
 export interface AccountHandle {
   createPersonalAccessToken(input: CreatePersonalAccessTokenInput): CreatePersonalAccessTokenResult;
   listPersonalAccessTokens(): ListPersonalAccessTokensResult;
   revokePersonalAccessToken(tokenId: string): RevokePersonalAccessTokenResult;
+  requestEmailVerification(): Promise<RequestEmailVerificationResult>;
   /** Refreshes or locks this browser's offline grant, or issues one for the bound User. */
   getOfflineGrantCookieUpdate(headers: Headers): string | null;
 }
@@ -321,6 +324,7 @@ export interface InstanceRuntimeHandle extends ReadinessProbeTarget {
   getOfflineGrantCookieUpdate(headers: Headers): string | null;
   previewInvitation(token: string): InvitationPreview;
   redeemInvitation(input: RedeemInvitationInput): Promise<Response>;
+  verifyEmail(token: string): VerifyEmailResult;
   allowsOfflineNoteEdits(): boolean;
   serveSignedMediaRequest(mediaAssetId: string, request: Request): Promise<Response>;
 }
@@ -334,7 +338,11 @@ type GlobalWithRuntime = typeof globalThis & {
 const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   checkReadiness: () => ({ ready: false }),
   admit: async () => ({ status: "not_ready" }),
-  getAuthMetadata: () => ({ mode: "local", passwordResetEnabled: false }),
+  getAuthMetadata: () => ({
+    mode: "local",
+    passwordResetEnabled: false,
+    emailVerificationEnabled: false,
+  }),
   isTrustedRequestOrigin: () => false,
   isAdmittingTraffic: () => false,
   handleAuthRequest: async () => notReadyResponse(),
@@ -343,6 +351,7 @@ const UNREADY_RUNTIME: InstanceRuntimeHandle = {
   getOfflineGrantCookieUpdate: () => null,
   previewInvitation: () => ({ valid: false, reason: "unsupported_mode" }),
   redeemInvitation: async () => notReadyResponse(),
+  verifyEmail: () => ({ ...NOT_READY_QUERY, reason: "unavailable" }),
   allowsOfflineNoteEdits: () => false,
   serveSignedMediaRequest: async () => notReadyResponse(),
 };
