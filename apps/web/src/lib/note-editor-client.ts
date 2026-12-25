@@ -15,6 +15,7 @@ import type {
   TrashOverviewData,
   UploadMediaAssetData,
 } from "../server/runtime-registry";
+import { ApiError } from "./http-error";
 import { createOperationId } from "./operation-id";
 
 export const NOTE_EDITOR_CUSTOM_FIELD_EDITORS: NoteEditorCustomFieldRegistry = {
@@ -153,6 +154,44 @@ export function extractOrphanedCardsForEditor(
     });
 }
 
+export type FetchNoteDetailResult =
+  | { readonly status: "ok"; readonly noteDetail: NoteDetailData }
+  | { readonly status: "not_found" }
+  | { readonly status: "error" };
+
+export async function getCollectionNoteDetailApi(
+  noteId: string,
+  options?: { readonly signal?: AbortSignal; readonly fallbackError?: string },
+): Promise<NoteDetailData> {
+  const response = await fetch(`/api/collection/notes/${encodeURIComponent(noteId)}`, {
+    credentials: "same-origin",
+    ...(options?.signal ? { signal: options.signal } : {}),
+  });
+  const body = (await response.json().catch(() => null)) as {
+    noteDetail?: NoteDetailData;
+    code?: string;
+    error?: string;
+  } | null;
+  if (!response.ok || !body?.noteDetail) {
+    throw new ApiError(body?.error ?? options?.fallbackError ?? "Could not load Note.", {
+      status: response.status,
+      code: body?.code,
+    });
+  }
+  return body.noteDetail;
+}
+
+export async function fetchCollectionNoteDetailApi(noteId: string): Promise<FetchNoteDetailResult> {
+  try {
+    return { status: "ok", noteDetail: await getCollectionNoteDetailApi(noteId) };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      return { status: "not_found" };
+    }
+    return { status: "error" };
+  }
+}
+
 export async function patchCollectionNoteApi(input: {
   readonly noteId: string;
   readonly fields: Readonly<Record<string, string>>;
@@ -192,7 +231,10 @@ export async function patchCollectionNoteApi(input: {
   }
 
   if (!response.ok) {
-    throw new Error(body?.error ?? "Could not save Note changes.");
+    throw new ApiError(body?.error ?? "Could not save Note changes.", {
+      status: response.status,
+      code: body?.code,
+    });
   }
 
   return {

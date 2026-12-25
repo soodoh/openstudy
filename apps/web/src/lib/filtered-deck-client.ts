@@ -1,6 +1,7 @@
-import type { FilteredDeckCramDelays, FilteredDeckFilter, StudyDay } from "@openstudy/domain";
+import type { FilteredDeckCramDelays, FilteredDeckFilter } from "@openstudy/domain";
 import type { FilteredDeckBuilderPreview } from "@openstudy/ui";
 import type { CollectionOverviewData } from "../server/runtime-registry";
+import { ApiError } from "./http-error";
 import { createOperationId } from "./operation-id";
 
 export async function previewFilteredDeckApi(
@@ -136,10 +137,14 @@ export async function rebuildFilteredDeckApi(
   const body = (await response.json().catch(() => null)) as {
     pulledCount?: number;
     overview?: CollectionOverviewData;
+    code?: string;
     error?: string;
   } | null;
   if (!response.ok) {
-    throw new Error(body?.error ?? "Could not rebuild Filtered Deck.");
+    throw new ApiError(body?.error ?? "Could not rebuild Filtered Deck.", {
+      status: response.status,
+      code: body?.code,
+    });
   }
   return {
     pulledCount: body?.pulledCount ?? 0,
@@ -169,10 +174,14 @@ export async function emptyFilteredDeckApi(
   const body = (await response.json().catch(() => null)) as {
     returnedCount?: number;
     overview?: CollectionOverviewData;
+    code?: string;
     error?: string;
   } | null;
   if (!response.ok) {
-    throw new Error(body?.error ?? "Could not empty Filtered Deck.");
+    throw new ApiError(body?.error ?? "Could not empty Filtered Deck.", {
+      status: response.status,
+      code: body?.code,
+    });
   }
   return {
     returnedCount: body?.returnedCount ?? 0,
@@ -211,37 +220,4 @@ export async function deleteFilteredDeckApi(
     returnedCount: body?.returnedCount ?? 0,
     overview: body?.overview,
   };
-}
-
-export async function increaseDeckTodayLimitsApi(input: {
-  readonly deckId: string;
-  readonly studyDay: StudyDay;
-  readonly newPerDay: number;
-  readonly reviewsPerDay: number;
-  readonly baseRevision?: number | null;
-}): Promise<{ readonly overview?: CollectionOverviewData }> {
-  const response = await fetch(`/api/collection/decks/${encodeURIComponent(input.deckId)}`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json" },
-    credentials: "same-origin",
-    body: JSON.stringify({
-      overrides: {
-        todayDailyLimits: {
-          newPerDay: input.newPerDay,
-          reviewsPerDay: input.reviewsPerDay,
-          studyDay: input.studyDay,
-        },
-      },
-      baseRevision: input.baseRevision ?? null,
-      operationId: createOperationId(),
-    }),
-  });
-  const body = (await response.json().catch(() => null)) as {
-    overview?: CollectionOverviewData;
-    error?: string;
-  } | null;
-  if (!response.ok) {
-    throw new Error(body?.error ?? "Could not increase today's daily limits.");
-  }
-  return { overview: body?.overview };
 }

@@ -269,4 +269,112 @@ test.describe("TipTap WYSIWYG NoteEditor, Media Paste/Drop, Cloze Shortcuts & Ed
     await expect(videoEl).toHaveAttribute("src", "data:video/mp4;base64,AAAA");
     await expect(component.getByTestId("audio-player-dock")).toHaveCount(0);
   });
+
+  test("traps Tab/Shift+Tab focus inside Orphaned Card confirmation dialog in EditInReviewDrawer, dismisses only the dialog on Escape, and restores focus to the editor", async ({
+    mount,
+    page,
+  }) => {
+    const component = await mount("components/note-editor/EditInReviewDrawer");
+
+    await component.getByTestId("study-edit-note-button").click();
+    const drawer = component.getByTestId("edit-note-drawer");
+    await expect(drawer).toBeVisible();
+
+    const textEditor = drawer.getByLabel("Text", { exact: true });
+    await textEditor.fill("Mitochondria powers every {{c2::eukaryotic cell}}.");
+    const saveButton = drawer.getByRole("button", { name: "Save Note" });
+    await saveButton.click();
+
+    const orphanDialog = drawer.getByTestId("orphan-confirmation-dialog");
+    await expect(orphanDialog).toBeVisible();
+
+    const keepEditingButton = orphanDialog.getByRole("button", { name: "Keep editing" });
+    const confirmButton = orphanDialog.getByRole("button", { name: "Confirm & move to Trash" });
+
+    // Focus enters alertdialog on the safe Cancel/Keep editing button
+    await expect(keepEditingButton).toBeFocused();
+
+    // Tab cycles forward and wraps back to Keep editing
+    await page.keyboard.press("Tab");
+    await expect(confirmButton).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(keepEditingButton).toBeFocused();
+
+    // Shift+Tab wraps backward to Confirm & move to Trash
+    await page.keyboard.press("Shift+Tab");
+    await expect(confirmButton).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(keepEditingButton).toBeFocused();
+
+    // Escape closes only the orphan dialog and restores focus to the triggering Save Note button
+    await page.keyboard.press("Escape");
+    await expect(orphanDialog).toHaveCount(0);
+    await expect(drawer).toBeVisible();
+    await expect(saveButton).toBeFocused();
+
+    // Triggering save via Ctrl+Enter in the editor restores focus to the editor on Escape
+    await textEditor.focus();
+    await textEditor.press("Control+Enter");
+    await expect(orphanDialog).toBeVisible();
+    await expect(keepEditingButton).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(orphanDialog).toHaveCount(0);
+    await expect(drawer).toBeVisible();
+    await expect(textEditor).toBeFocused();
+  });
+
+  test("ignores Escape and traps Tab inside Orphaned Card confirmation dialog while submitting, then dismisses and restores focus after submitting ends", async ({
+    mount,
+    page,
+  }) => {
+    let releaseConfirm: () => void = () => {};
+    const confirmStarted = new Promise<void>((resolve) => {
+      void page.route("**/__story/orphan-confirm", async (route) => {
+        resolve();
+        await new Promise<void>((done) => {
+          releaseConfirm = done;
+        });
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ repeatOrphanConfirmation: true }),
+        });
+      });
+    });
+
+    const component = await mount("components/note-editor/EditNoteDrawerPendingOrphanConfirm");
+    const drawer = component.getByTestId("edit-note-drawer");
+    await expect(drawer).toBeVisible();
+
+    const textEditor = drawer.getByLabel("Text", { exact: true });
+    await textEditor.fill("Paris is the capital of {{c2::France}}");
+    await textEditor.press("Control+Enter");
+
+    const orphanDialog = drawer.getByTestId("orphan-confirmation-dialog");
+    const keepEditingButton = orphanDialog.getByRole("button", { name: "Keep editing" });
+    const confirmButton = orphanDialog.getByRole("button", { name: "Confirm & move to Trash" });
+    await expect(keepEditingButton).toBeFocused();
+
+    await confirmButton.click();
+    await confirmStarted;
+    await expect(orphanDialog.getByRole("button", { name: "Saving..." })).toBeDisabled();
+
+    // Escape is a no-op while submitting and must not close either the dialog or the drawer
+    await page.keyboard.press("Escape");
+    await expect(orphanDialog).toBeVisible();
+    await expect(drawer).toBeVisible();
+
+    // Tab while all buttons are disabled keeps focus on the dialog instead of leaking behind it
+    await page.keyboard.press("Tab");
+    await expect(orphanDialog).toBeFocused();
+
+    // Releasing the request flips submitting back to false while keeping the dialog mounted;
+    // Escape must still dismiss it and restore focus to the original Text editor trigger.
+    releaseConfirm();
+    await expect(keepEditingButton).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(orphanDialog).toHaveCount(0);
+    await expect(drawer).toBeVisible();
+    await expect(textEditor).toBeFocused();
+  });
 });

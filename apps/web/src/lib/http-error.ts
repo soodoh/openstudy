@@ -16,3 +16,29 @@ export function getHttpErrorStatus(error: unknown): number | null {
   }
   return null;
 }
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string | null;
+
+  constructor(
+    message: string,
+    options: { readonly status: number; readonly code?: string | null },
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = options.status;
+    this.code = options.code ?? null;
+  }
+}
+
+export function isStaleRevisionResponse(
+  response: Response,
+  body: { readonly code?: string } | null,
+): boolean {
+  return response.status === 409 && body?.code === "STALE_BASE_REVISION";
+}
+
+export function isStaleBaseRevisionError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === "STALE_BASE_REVISION";
+}

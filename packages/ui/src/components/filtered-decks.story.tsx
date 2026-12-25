@@ -95,13 +95,31 @@ export function FilteredDecksLifecycleStory() {
         onStudyFilteredDeck={(id) => setLastAction(`study:${id}`)}
         onRebuildFilteredDeck={(id) => {
           setFilteredDecks((prev) =>
-            prev.map((fd) => (fd.id === id ? { ...fd, totalCards: 7 } : fd)),
+            prev.map((fd) =>
+              fd.id === id
+                ? {
+                    ...fd,
+                    counts: { newCount: 0, learnCount: 1, dueCount: 6, totalDue: 7 },
+                    totalCards: 7,
+                    waitingLearningCount: 0,
+                  }
+                : fd,
+            ),
           );
           setLastAction(`rebuild:${id}`);
         }}
         onEmptyFilteredDeck={(id) => {
           setFilteredDecks((prev) =>
-            prev.map((fd) => (fd.id === id ? { ...fd, totalCards: 0 } : fd)),
+            prev.map((fd) =>
+              fd.id === id
+                ? {
+                    ...fd,
+                    counts: { newCount: 0, learnCount: 0, dueCount: 0, totalDue: 0 },
+                    totalCards: 0,
+                    waitingLearningCount: 0,
+                  }
+                : fd,
+            ),
           );
           setLastAction(`empty:${id}`);
         }}
@@ -301,6 +319,82 @@ export function FilteredCramActiveReviewStory() {
         onStudyEarly={() => undefined}
         onOpenCardInfo={() => undefined}
         onCloseCardInfo={() => undefined}
+      />
+    </div>
+  );
+}
+
+export function HeldFilteredDeckStory() {
+  const [filteredDecks, setFilteredDecks] = useState<FilteredDeckSectionItem[]>([
+    {
+      id: "fd-held",
+      collectionId: "col-1",
+      name: "Held Only",
+      filters: [{ search: "tag:fd-match", limit: 10, order: "order_due" }],
+      reschedule: true,
+      cramDelays: DEFAULT_FILTERED_DECK_CRAM_DELAYS,
+      lastBuiltAt: 1_700_000_000_000,
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_000_000,
+      counts: { newCount: 0, learnCount: 0, dueCount: 0, totalDue: 0 },
+      totalCards: 1,
+      waitingLearningCount: 0,
+    },
+    {
+      id: "fd-waiting",
+      collectionId: "col-1",
+      name: "Waiting Only",
+      filters: [{ search: "tag:fd-waiting", limit: 10, order: "order_due" }],
+      reschedule: true,
+      cramDelays: DEFAULT_FILTERED_DECK_CRAM_DELAYS,
+      lastBuiltAt: 1_700_000_000_000,
+      createdAt: 1_700_000_001_000,
+      updatedAt: 1_700_000_001_000,
+      counts: { newCount: 0, learnCount: 0, dueCount: 0, totalDue: 0 },
+      totalCards: 1,
+      waitingLearningCount: 1,
+    },
+    {
+      id: "fd-mixed",
+      collectionId: "col-1",
+      name: "Mixed Held",
+      filters: [{ search: "tag:fd-mixed", limit: 10, order: "order_due" }],
+      reschedule: true,
+      cramDelays: DEFAULT_FILTERED_DECK_CRAM_DELAYS,
+      lastBuiltAt: 1_700_000_000_000,
+      createdAt: 1_700_000_002_000,
+      updatedAt: 1_700_000_002_000,
+      counts: { newCount: 0, learnCount: 1, dueCount: 0, totalDue: 1 },
+      totalCards: 3,
+      waitingLearningCount: 1,
+    },
+  ]);
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-4 p-4">
+      <FilteredDecksSection
+        filteredDecks={filteredDecks}
+        onNewFilteredDeck={() => undefined}
+        onStudyFilteredDeck={() => undefined}
+        onRebuildFilteredDeck={() => undefined}
+        onEmptyFilteredDeck={(id) => {
+          setFilteredDecks((prev) =>
+            prev.map((fd) =>
+              fd.id === id
+                ? {
+                    ...fd,
+                    counts: { newCount: 0, learnCount: 0, dueCount: 0, totalDue: 0 },
+                    totalCards: 0,
+                    waitingLearningCount: 0,
+                  }
+                : fd,
+            ),
+          );
+        }}
+        onEditFilteredDeck={() => undefined}
+        onDeleteFilteredDeck={(id) => {
+          setFilteredDecks((prev) => prev.filter((fd) => fd.id !== id));
+        }}
       />
     </div>
   );

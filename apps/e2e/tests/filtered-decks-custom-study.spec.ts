@@ -305,4 +305,149 @@ test.describe("Materialised Filtered Decks (Reschedule & Cram) & Custom Study E2
     errorGuard.assertClean();
     await context.close();
   });
+
+  test("keeps Empty enabled, disables Study, distinguishes held Cards, and reports 1 pulled Card on Delete when only buried or suspended Cards remain (#324)", async ({
+    browser,
+  }) => {
+    const password = "e2e-filtered-decks-held-password-001";
+    const bootstrapProc = Bun.spawnSync(
+      [
+        "bun",
+        server.adminScriptPath,
+        "create-local-admin",
+        "--email",
+        "filtered-held@openstudy.test",
+        "--name",
+        "Filtered Held Learner",
+        "--password-stdin",
+      ],
+      {
+        env: { PATH: process.env.PATH ?? "", OPENSTUDY_DATA_DIR: server.dataDir },
+        stdin: Buffer.from(`${password}\n`),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(bootstrapProc.exitCode).toBe(0);
+
+    const context = await browser.newContext({
+      ignoreHTTPSErrors: true,
+      viewport: { width: 1280, height: 860 },
+    });
+    const page = await context.newPage();
+    const errorGuard = attachPageErrorGuard(page);
+
+    await page.goto(`${server.origin}/sign-in`);
+    await page.getByLabel("Email").fill("filtered-held@openstudy.test");
+    await page.getByLabel("Password").fill(password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(`${server.origin}/app`);
+    await pinSafeStudyDayRollover(context.request, server.origin);
+
+    const overviewRes = await context.request.get(`${server.origin}/api/collection/overview`);
+    expect(overviewRes.status()).toBe(200);
+    const overviewJson = (await overviewRes.json()) as {
+      overview: {
+        defaultDeckId: string;
+        noteTypes: Array<{ id: string; builtInKind: string | null }>;
+      };
+    };
+    const basicNt = overviewJson.overview.noteTypes.find((nt) => nt.builtInKind === "basic");
+    if (!basicNt) throw new Error("Expected Basic Note Type");
+
+    const createHeldScenario = async (tag: string, action: "bury_card" | "suspend_card") => {
+      const noteRes = await context.request.post(`${server.origin}/api/collection/notes`, {
+        headers: { origin: server.origin },
+        data: {
+          noteTypeId: basicNt.id,
+          deckId: overviewJson.overview.defaultDeckId,
+          fields: { Front: `Held ${tag}`, Back: "Answer" },
+          tags: [tag],
+        },
+      });
+      expect(noteRes.status()).toBe(201);
+      const noteBody = (await noteRes.json()) as {
+        note: { generatedCards: Array<{ id: string }> };
+      };
+      const cardId = noteBody.note.generatedCards[0]?.id;
+      if (!cardId) throw new Error(`Expected generated Card ID for ${tag}`);
+
+      const fdRes = await context.request.post(`${server.origin}/api/collection/filtered-decks`, {
+        headers: { origin: server.origin },
+        data: {
+          name: `Held ${tag}`,
+          filters: [{ search: `tag:${tag}`, limit: 10, order: "order_added" }],
+          reschedule: true,
+          cramDelays: { againMinutes: 1, hardMinutes: 10, goodMinutes: 15 },
+          buildNow: true,
+          operationId: `create-${tag}`,
+        },
+      });
+      expect(fdRes.status()).toBe(201);
+      const fdBody = (await fdRes.json()) as { filteredDeckId: string; pulledCount: number };
+      expect(fdBody.pulledCount).toBe(1);
+
+      const actionRes = await context.request.post(`${server.origin}/api/study/action`, {
+        headers: { origin: server.origin },
+        data: {
+          filteredDeckId: fdBody.filteredDeckId,
+          cardId,
+          action,
+          operationId: `action-${tag}`,
+        },
+      });
+      expect(actionRes.status()).toBe(200);
+
+      await page.goto(`${server.origin}/app`);
+      await expect(page.getByTestId(`filtered-deck-remaining-${fdBody.filteredDeckId}`)).toHaveText(
+        "1 Card",
+      );
+      await expect(page.getByTestId(`filtered-deck-held-${fdBody.filteredDeckId}`)).toHaveText(
+        "0 eligible · 1 buried or suspended",
+      );
+      await expect(page.getByTestId(`filtered-deck-study-${fdBody.filteredDeckId}`)).toBeDisabled();
+      await expect(page.getByTestId(`filtered-deck-empty-${fdBody.filteredDeckId}`)).toBeEnabled();
+
+      await page.getByTestId(`filtered-deck-delete-${fdBody.filteredDeckId}`).click();
+      const confirmDialog = page.getByTestId("delete-filtered-deck-confirm");
+      await expect(confirmDialog).toContainText(
+        "All 1 pulled Card will return losslessly to its Home Deck with scheduling intact.",
+      );
+      await confirmDialog.getByRole("button", { name: "Cancel" }).click();
+
+      await page.getByTestId(`filtered-deck-empty-${fdBody.filteredDeckId}`).click();
+      await expect(page.getByTestId(`filtered-deck-remaining-${fdBody.filteredDeckId}`)).toHaveText(
+        "0 Cards",
+      );
+      await expect(page.getByTestId(`filtered-deck-held-${fdBody.filteredDeckId}`)).toHaveCount(0);
+      await expect(page.getByTestId(`filtered-deck-study-${fdBody.filteredDeckId}`)).toBeDisabled();
+      await expect(page.getByTestId(`filtered-deck-empty-${fdBody.filteredDeckId}`)).toBeDisabled();
+
+      const infoRes = await context.request.get(
+        `${server.origin}/api/study/cards/${encodeURIComponent(cardId)}/info`,
+      );
+      expect(infoRes.status()).toBe(200);
+      const infoJson = (await infoRes.json()) as {
+        cardInfo: {
+          scheduling: {
+            filteredDeckId: string | null;
+            buriedUntilDay: string | null;
+            suspended: boolean;
+          };
+        };
+      };
+      expect(infoJson.cardInfo.scheduling.filteredDeckId).toBeNull();
+      if (action === "bury_card") {
+        expect(infoJson.cardInfo.scheduling.buriedUntilDay).not.toBeNull();
+      } else {
+        expect(infoJson.cardInfo.scheduling.suspended).toBe(true);
+      }
+    };
+
+    await createHeldScenario("fd-match", "bury_card");
+    await createHeldScenario("fd-suspend", "suspend_card");
+
+    errorGuard.assertClean();
+    await context.close();
+  });
 });

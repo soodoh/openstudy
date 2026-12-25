@@ -282,6 +282,7 @@ export async function getStudySession(
     deckName = fd.name;
     deckPath = fd.name;
     counts = fdQueue.counts;
+    // Includes buried and suspended pulled Cards so Empty to Home Decks stays reachable.
     totalCardsInDeck = fdQueue.totalCardsInFilteredDeck;
     nextWaitingLearningDueAt = fdQueue.nextWaitingLearningDueAt;
     waitingLearningCount = fdQueue.waitingLearningCardIds.length;
