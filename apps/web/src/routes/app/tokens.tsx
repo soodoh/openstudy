@@ -9,6 +9,7 @@ import {
 import { Button } from "@openstudy/ui";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
+import { formatPageTitle } from "../../lib/page-title";
 import {
   getPersonalAccessTokensPageData,
   type PersonalAccessTokensPageData,
@@ -24,6 +25,7 @@ export const Route = createFileRoute("/app/tokens")({
     if (data.status === "unauthenticated") throw redirect({ to: "/sign-in" });
     return data;
   },
+  head: () => ({ meta: [{ title: formatPageTitle("API Tokens") }] }),
   component: PersonalAccessTokensPage,
 });
 

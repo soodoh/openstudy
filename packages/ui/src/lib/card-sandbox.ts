@@ -177,6 +177,7 @@ export type CardSandboxHostMessage =
       readonly resolvedTheme: ResolvedTheme;
       readonly themeTokens: CardSandboxThemeTokens;
       readonly autoFocusTypeInput: boolean;
+      readonly autoFocusFront?: boolean;
       readonly swipeEnabled?: boolean;
       readonly hasMath?: boolean;
       readonly mediaBlobs?: CardSandboxMediaBlobs;
@@ -187,6 +188,7 @@ export type CardSandboxHostMessage =
       readonly css?: string;
       readonly hasMath?: boolean;
       readonly scrollToAnswerInternally?: boolean;
+      readonly focusOnReveal?: boolean;
       readonly mediaBlobs?: CardSandboxMediaBlobs;
     }
   | {
@@ -200,6 +202,9 @@ export type CardSandboxHostMessage =
     }
   | {
       readonly type: "focusTypeInput";
+    }
+  | {
+      readonly type: "focusReadingTarget";
     }
   | {
       readonly type: "scrollTypeInputIntoView";
@@ -268,6 +273,10 @@ export type CardSandboxFrameMessage =
       readonly type: "ioInteractionState";
       readonly zoomed: boolean;
       readonly panning: boolean;
+    }
+  | {
+      readonly type: "readingFocusChange";
+      readonly active: boolean;
     }
   | {
       readonly type: "swipeGesture";
@@ -340,6 +349,9 @@ html {
 #qa {
   width: 100%;
   box-sizing: border-box;
+}
+[data-openstudy-reading-focus]:focus {
+  outline: none;
 }
 hr#answer {
   border: 0;
@@ -791,6 +803,9 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   var swipeEnabled = false;
   var lastReportedIoZoomed = false;
   var lastReportedIoPanning = false;
+  var activeReadingFocusEl = null;
+  var isRefocusingReadingTarget = false;
+  var readingFocusReported = false;
   var iframeSwipe = {
     activePointerId: null,
     pointers: new Set(),
@@ -1469,7 +1484,222 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
   }
 
+  function isInteractiveElement(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (isEditableTarget(el)) return true;
+    var tag = el.tagName;
+    if (tag === "BUTTON" || tag === "A" || tag === "DETAILS" || tag === "SUMMARY") {
+      return true;
+    }
+    if ((tag === "AUDIO" || tag === "VIDEO") && el.hasAttribute("controls")) {
+      return true;
+    }
+    var role = el.getAttribute("role");
+    if (
+      role === "button" ||
+      role === "link" ||
+      role === "textbox" ||
+      role === "checkbox" ||
+      role === "radio" ||
+      role === "switch" ||
+      role === "slider" ||
+      role === "combobox" ||
+      role === "listbox" ||
+      role === "menuitem" ||
+      role === "tab"
+    ) {
+      return true;
+    }
+    if (el.hasAttribute("tabindex")) {
+      var ti = Number(el.getAttribute("tabindex"));
+      if (Number.isFinite(ti) && ti >= 0) return true;
+    }
+    return false;
+  }
+
+  function isElementRendered(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.hidden || el.getAttribute("aria-hidden") === "true") return false;
+    if (typeof window.getComputedStyle === "function") {
+      var style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+    }
+    if (typeof el.getClientRects === "function" && el.getClientRects().length === 0) {
+      return false;
+    }
+    return true;
+  }
+
+  var READABLE_MEDIA_SELECTOR = "img,svg,video,audio,code,math,mjx-container";
+
+  function hasReadableContent(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if ((el.textContent || "").trim().length > 0) return true;
+    return Boolean(
+      (typeof el.matches === "function" && el.matches(READABLE_MEDIA_SELECTOR)) ||
+        el.querySelector(READABLE_MEDIA_SELECTOR)
+    );
+  }
+
+  function findFirstVisibleCloze(container) {
+    if (!container) return null;
+    var selectors = [".cloze[data-ordinal]", ".cloze"];
+    for (var s = 0; s < selectors.length; s += 1) {
+      var nodes = container.querySelectorAll(selectors[s]);
+      for (var i = 0; i < nodes.length; i += 1) {
+        var node = nodes[i];
+        if (isElementRendered(node) && !isInteractiveElement(node) && hasReadableContent(node)) {
+          return node;
+        }
+      }
+    }
+    return null;
+  }
+
+  function stripReadingFocusAttrs(el) {
+    if (!el) return;
+    el.removeAttribute("data-openstudy-reading-focus");
+    if (el.getAttribute("data-openstudy-added-tabindex") === "true") {
+      el.removeAttribute("tabindex");
+      el.removeAttribute("data-openstudy-added-tabindex");
+    }
+  }
+
+  function reportReadingFocus(active) {
+    var next = Boolean(active);
+    if (next === readingFocusReported) return;
+    readingFocusReported = next;
+    if (port) {
+      port.postMessage({ type: "readingFocusChange", active: next });
+    }
+  }
+
+  function clearReadingFocus(notify) {
+    if (!activeReadingFocusEl) {
+      if (notify) reportReadingFocus(false);
+      return;
+    }
+    var prev = activeReadingFocusEl;
+    activeReadingFocusEl = null;
+    stripReadingFocusAttrs(prev);
+    if (notify) reportReadingFocus(false);
+  }
+
+  function syncReadingFocusAfterRender() {
+    if (
+      activeReadingFocusEl &&
+      (!activeReadingFocusEl.isConnected || document.activeElement !== activeReadingFocusEl)
+    ) {
+      clearReadingFocus(true);
+    }
+  }
+
+  function focusReadingTarget(candidates, options) {
+    var list = Array.isArray(candidates) ? candidates : [candidates];
+    var forceRefocus = Boolean(options && options.forceRefocus);
+    for (var i = 0; i < list.length; i += 1) {
+      var el = list[i];
+      if (!el || typeof el.focus !== "function" || !el.isConnected || !isElementRendered(el)) {
+        continue;
+      }
+      if (activeReadingFocusEl && activeReadingFocusEl !== el) {
+        clearReadingFocus(false);
+      }
+      if (!el.hasAttribute("tabindex") && !isInteractiveElement(el)) {
+        el.setAttribute("tabindex", "-1");
+        el.setAttribute("data-openstudy-added-tabindex", "true");
+      }
+      el.setAttribute("data-openstudy-reading-focus", "true");
+      activeReadingFocusEl = el;
+      if (forceRefocus && document.activeElement === el) {
+        isRefocusingReadingTarget = true;
+        try {
+          if (typeof el.blur === "function") el.blur();
+        } finally {
+          isRefocusingReadingTarget = false;
+        }
+      }
+      try {
+        el.focus({ preventScroll: true });
+      } catch (_) {
+        el.focus();
+      }
+      if (document.activeElement === el) {
+        reportReadingFocus(true);
+        return true;
+      }
+      clearReadingFocus(false);
+    }
+    clearReadingFocus(true);
+    return false;
+  }
+
+  function findFirstReadableSibling(startNode) {
+    var node = startNode;
+    while (node) {
+      if (node.nodeType === 3) {
+        if ((node.textContent || "").trim().length > 0) {
+          return { kind: "text" };
+        }
+        node = node.nextSibling;
+        continue;
+      }
+      if (node.nodeType === 8) {
+        node = node.nextSibling;
+        continue;
+      }
+      if (node.nodeType === 1) {
+        var tag = node.tagName;
+        if (tag === "BR" || tag === "SCRIPT" || tag === "STYLE" || tag === "TEMPLATE") {
+          node = node.nextSibling;
+          continue;
+        }
+        if (!isElementRendered(node)) {
+          node = node.nextSibling;
+          continue;
+        }
+        if (isInteractiveElement(node)) {
+          return { kind: "interactive" };
+        }
+        if (hasReadableContent(node)) {
+          return { kind: "element", el: node };
+        }
+      }
+      node = node.nextSibling;
+    }
+    return { kind: "none" };
+  }
+
+  function findRevealFocusTargets() {
+    var ioStage = getActiveIoStage();
+    var anchor = document.getElementById("answer");
+    if (!anchor) {
+      return [findFirstVisibleCloze(qaEl), ioStage, qaEl];
+    }
+    if (anchor.tagName !== "HR") {
+      if (isElementRendered(anchor) && !isInteractiveElement(anchor)) {
+        return [anchor, qaEl];
+      }
+      var afterAnchor = findFirstReadableSibling(anchor.nextSibling);
+      if (afterAnchor.kind === "element") {
+        return [afterAnchor.el, qaEl];
+      }
+      return [ioStage, qaEl];
+    }
+    var following = findFirstReadableSibling(anchor.nextSibling);
+    if (following.kind === "element") {
+      return [following.el, anchor, qaEl];
+    }
+    if (following.kind === "text" || following.kind === "interactive") {
+      return [anchor, qaEl];
+    }
+    // Nothing readable follows <hr id="answer"> (e.g. Image Occlusion with empty Back Extra/Comments):
+    // target the content above it instead of the trailing separator.
+    return [ioStage, qaEl];
+  }
+
   function focusTypeInput() {
+    clearReadingFocus(true);
     var input = document.querySelector("[data-openstudy-type-input]");
     if (input && typeof input.focus === "function") {
       input.focus();
@@ -1857,6 +2087,23 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     });
   }
 
+  document.addEventListener("focusin", function (event) {
+    if (isRefocusingReadingTarget) return;
+    if (activeReadingFocusEl && event.target !== activeReadingFocusEl) {
+      clearReadingFocus(true);
+    }
+  });
+  document.addEventListener("focusout", function (event) {
+    if (isRefocusingReadingTarget) return;
+    if (
+      activeReadingFocusEl &&
+      event.target === activeReadingFocusEl &&
+      event.relatedTarget !== activeReadingFocusEl
+    ) {
+      clearReadingFocus(true);
+    }
+  });
+
   document.addEventListener("keydown", function (event) {
     if (!port || event.defaultPrevented) return;
     var target = event.target;
@@ -1966,6 +2213,10 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       reportIoInteractionState();
       if (msg.autoFocusTypeInput) {
         focusTypeInput();
+      } else if (msg.autoFocusFront) {
+        focusReadingTarget([qaEl], { forceRefocus: false });
+      } else {
+        syncReadingFocusAfterRender();
       }
       var frontHeight = measureHeight();
       lastReportedHeight = frontHeight;
@@ -1984,6 +2235,11 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       lastReportedHeight = backHeight;
       var scrollInternally = msg.scrollToAnswerInternally !== false;
       var anchorInfo = scrollToAnswerAnchor(scrollInternally);
+      if (msg.focusOnReveal) {
+        focusReadingTarget(findRevealFocusTargets(), { forceRefocus: true });
+      } else {
+        syncReadingFocusAfterRender();
+      }
       port.postMessage({
         type: "backRendered",
         height: backHeight,
@@ -2017,6 +2273,12 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       reportHeight(false);
     } else if (msg.type === "focusTypeInput") {
       focusTypeInput();
+    } else if (msg.type === "focusReadingTarget") {
+      if (activeSide === "back") {
+        focusReadingTarget(findRevealFocusTargets(), { forceRefocus: false });
+      } else if (activeSide === "front") {
+        focusReadingTarget([qaEl], { forceRefocus: false });
+      }
     }
   }
 

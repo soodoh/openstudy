@@ -1,11 +1,25 @@
 import { Button } from "@openstudy/ui";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
+import { formatPageTitle } from "../lib/page-title";
 import { getInvitationPreviewFn } from "../server/auth-fns";
 import type { InvitationInvalidReason } from "../server/runtime-registry";
 
 export const Route = createFileRoute("/invite/$token")({
   loader: async ({ params }) => getInvitationPreviewFn({ data: params.token }),
+  head: ({ loaderData }) => ({
+    meta: [
+      {
+        title: formatPageTitle(
+          !loaderData
+            ? "Invitation"
+            : loaderData.metadata.mode === "local" && loaderData.preview.valid
+              ? "Accept invitation"
+              : "Invitation unavailable",
+        ),
+      },
+    ],
+  }),
   component: InviteRedemptionPage,
 });
 

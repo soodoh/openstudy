@@ -1,6 +1,7 @@
 import { Button } from "@openstudy/ui";
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
+import { formatPageTitle } from "../lib/page-title";
 import { offlineDecksPath } from "../offline/navigation";
 import { notifyReplicaChanged } from "../offline/replica";
 import { OfflineAccessLocked } from "../offline/sign-out";
@@ -49,6 +50,7 @@ export const Route = createFileRoute("/sign-in")({
     return { metadata: authState.metadata };
   },
   loader: ({ context }) => ({ metadata: context.metadata }),
+  head: () => ({ meta: [{ title: formatPageTitle("Sign in") }] }),
   component: SignInPage,
 });
 

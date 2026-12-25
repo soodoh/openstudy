@@ -7,7 +7,14 @@ import {
   validateDockerfile,
   validateReleaseWorkflow,
 } from "./release-contracts";
-import { computeReleaseMetadata, extractReleaseNotes } from "./release-pipeline";
+import {
+  computeReleaseMetadata,
+  containerImageExists,
+  extractReleaseNotes,
+  findVersionCommit,
+  githubReleaseExists,
+  resolveReleaseDecision,
+} from "./release-pipeline";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const tempDirs: string[] = [];
@@ -24,6 +31,368 @@ afterEach(async () => {
 
 const IMAGE = "ghcr.io/soodoh/openstudy";
 const SHA = "abcdef1234567890abcdef1234567890abcdef12";
+
+describe("resolveReleaseDecision", () => {
+  const RELEASE_SHA = "1111111111111111111111111111111111111111";
+  const HEAD_SHA = "2222222222222222222222222222222222222222";
+
+  function unexpected(label: string) {
+    return async () => {
+      throw new Error(`Unexpected call to ${label}`);
+    };
+  }
+
+  test("publishes a fresh bumped version at HEAD with edge and release creation", async () => {
+    const decision = await resolveReleaseDecision({
+      pending: true,
+      changed: true,
+      beforeVersion: "0.3.14",
+      afterVersion: "0.3.15",
+      headSha: HEAD_SHA,
+      hasGitHubRelease: unexpected("hasGitHubRelease"),
+      hasContainerImage: unexpected("hasContainerImage"),
+      findVersionCommit: unexpected("findVersionCommit"),
+    });
+
+    expect(decision).toEqual({
+      version: "0.3.15",
+      sha: HEAD_SHA,
+      includeEdge: true,
+      createRelease: true,
+    });
+  });
+
+  test("publishes edge-only when pending changesets produced no version bump", async () => {
+    const unchanged = await resolveReleaseDecision({
+      pending: true,
+      changed: false,
+      beforeVersion: "0.3.14",
+      afterVersion: "0.3.14",
+      headSha: HEAD_SHA,
+      hasGitHubRelease: unexpected("hasGitHubRelease"),
+      hasContainerImage: unexpected("hasContainerImage"),
+      findVersionCommit: unexpected("findVersionCommit"),
+    });
+    const sameVersion = await resolveReleaseDecision({
+      pending: true,
+      changed: true,
+      beforeVersion: "0.3.14",
+      afterVersion: "0.3.14",
+      headSha: HEAD_SHA,
+      hasGitHubRelease: unexpected("hasGitHubRelease"),
+      hasContainerImage: unexpected("hasContainerImage"),
+      findVersionCommit: unexpected("findVersionCommit"),
+    });
+
+    const expected = { version: "", sha: HEAD_SHA, includeEdge: true, createRelease: false };
+    expect(unchanged).toEqual(expected);
+    expect(sameVersion).toEqual(expected);
+  });
+
+  test("publishes edge-only for placeholder version 0.0.0 without remote lookups", async () => {
+    const decision = await resolveReleaseDecision({
+      pending: false,
+      changed: false,
+      beforeVersion: "0.0.0",
+      afterVersion: "0.0.0",
+      headSha: HEAD_SHA,
+      hasGitHubRelease: unexpected("hasGitHubRelease"),
+      hasContainerImage: unexpected("hasContainerImage"),
+      findVersionCommit: unexpected("findVersionCommit"),
+    });
+
+    expect(decision).toEqual({
+      version: "",
+      sha: HEAD_SHA,
+      includeEdge: true,
+      createRelease: false,
+    });
+  });
+
+  test("publishes edge-only when no changesets are pending and both release and image exist", async () => {
+    const decision = await resolveReleaseDecision({
+      pending: false,
+      changed: false,
+      beforeVersion: "0.3.14",
+      afterVersion: "0.3.14",
+      headSha: HEAD_SHA,
+      hasGitHubRelease: async (version) => version === "0.3.14",
+      hasContainerImage: async (version) => version === "0.3.14",
+      findVersionCommit: unexpected("findVersionCommit"),
+    });
+
+    expect(decision).toEqual({
+      version: "",
+      sha: HEAD_SHA,
+      includeEdge: true,
+      createRelease: false,
+    });
+  });
+
+  test("recovers a missing GitHub Release at HEAD with edge and release creation", async () => {
+    const decision = await resolveReleaseDecision({
+      pending: false,
+      changed: false,
+      beforeVersion: "0.3.15",
+      afterVersion: "0.3.15",
+      headSha: RELEASE_SHA,
+      hasGitHubRelease: async () => false,
+      hasContainerImage: unexpected("hasContainerImage"),
+      findVersionCommit: async () => RELEASE_SHA,
+    });
+
+    expect(decision).toEqual({
+      version: "0.3.15",
+      sha: RELEASE_SHA,
+      includeEdge: true,
+      createRelease: true,
+    });
+  });
+
+  test("recovers a missing GitHub Release behind HEAD without moving edge backwards", async () => {
+    const decision = await resolveReleaseDecision({
+      pending: false,
+      changed: false,
+      beforeVersion: "0.3.15",
+      afterVersion: "0.3.15",
+      headSha: HEAD_SHA,
+      hasGitHubRelease: async () => false,
+      hasContainerImage: unexpected("hasContainerImage"),
+      findVersionCommit: async () => RELEASE_SHA,
+    });
+
+    expect(decision).toEqual({
+      version: "0.3.15",
+      sha: RELEASE_SHA,
+      includeEdge: false,
+      createRelease: true,
+    });
+  });
+
+  test("recovers a missing container image after GitHub Release already exists without recreating the release", async () => {
+    const atHead = await resolveReleaseDecision({
+      pending: false,
+      changed: false,
+      beforeVersion: "0.3.15",
+      afterVersion: "0.3.15",
+      headSha: RELEASE_SHA,
+      hasGitHubRelease: async () => true,
+      hasContainerImage: async () => false,
+      findVersionCommit: async () => RELEASE_SHA,
+    });
+    const behindHead = await resolveReleaseDecision({
+      pending: false,
+      changed: false,
+      beforeVersion: "0.3.15",
+      afterVersion: "0.3.15",
+      headSha: HEAD_SHA,
+      hasGitHubRelease: async () => true,
+      hasContainerImage: async () => false,
+      findVersionCommit: async () => RELEASE_SHA,
+    });
+
+    expect(atHead).toEqual({
+      version: "0.3.15",
+      sha: RELEASE_SHA,
+      includeEdge: true,
+      createRelease: false,
+    });
+    expect(behindHead).toEqual({
+      version: "0.3.15",
+      sha: RELEASE_SHA,
+      includeEdge: false,
+      createRelease: false,
+    });
+  });
+});
+
+async function createGitRepo(
+  prefix: string,
+  files: Record<string, string>,
+): Promise<{
+  dir: string;
+  head: () => string;
+  commit: (message: string, updates?: Record<string, string>) => Promise<string>;
+}> {
+  const dir = await createTempDir(prefix);
+  const runGit = (args: string[]) => {
+    const proc = Bun.spawnSync(["git", ...args], {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (proc.exitCode !== 0) {
+      throw new Error(`git ${args.join(" ")} failed: ${proc.stderr.toString()}`);
+    }
+    return proc.stdout.toString().trim();
+  };
+  const writeFiles = async (updates: Record<string, string>) => {
+    for (const [relPath, content] of Object.entries(updates)) {
+      const fullPath = join(dir, relPath);
+      await mkdir(join(fullPath, ".."), { recursive: true });
+      await Bun.write(fullPath, content);
+    }
+  };
+
+  runGit(["init", "-b", "main"]);
+  runGit(["config", "user.name", "OpenStudy Test"]);
+  runGit(["config", "user.email", "test@openstudy.invalid"]);
+  await writeFiles(files);
+  runGit(["add", "."]);
+  runGit(["commit", "-m", "chore: initial"]);
+  return {
+    dir,
+    head: () => runGit(["rev-parse", "HEAD"]),
+    async commit(message, updates = {}) {
+      await writeFiles(updates);
+      runGit(["add", "."]);
+      runGit(["commit", "-m", message]);
+      return runGit(["rev-parse", "HEAD"]);
+    },
+  };
+}
+
+describe("release recovery lookups", () => {
+  test("findVersionCommit returns the release commit when it is HEAD or behind later commits", async () => {
+    const repo = await createGitRepo("openstudy-release-lookup-test-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
+      "README.md": "v0.3.14\n",
+    });
+    const releaseSha = await repo.commit("chore: release", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.15" }),
+    });
+    expect(findVersionCommit(repo.dir, "0.3.15")).toBe(releaseSha);
+
+    await repo.commit("chore: update docs", { "README.md": "docs\n" });
+    await repo.commit("chore: update package metadata", {
+      "apps/web/package.json": JSON.stringify({
+        name: "openstudy",
+        version: "0.3.15",
+        private: true,
+      }),
+    });
+    expect(findVersionCommit(repo.dir, "0.3.15")).toBe(releaseSha);
+    expect(() => findVersionCommit(repo.dir, "9.9.9")).toThrow(/9\.9\.9/);
+  });
+
+  test("githubReleaseExists distinguishes existing release, HTTP 404, and API errors", async () => {
+    const binDir = await createTempDir("openstudy-fake-gh-");
+    const ghPath = join(binDir, "gh");
+    await Bun.write(
+      ghPath,
+      `#!/bin/sh
+case "$1:$2" in
+  api:repos/soodoh/openstudy/releases/tags/v0.3.14)
+    echo '{"tag_name":"v0.3.14"}'
+    exit 0
+    ;;
+  api:repos/soodoh/openstudy/releases/tags/v0.3.15)
+    echo 'gh: Not Found (HTTP 404)' >&2
+    exit 1
+    ;;
+  *)
+    echo 'gh: Bad Gateway (HTTP 502)' >&2
+    exit 1
+    ;;
+esac
+`,
+    );
+    Bun.spawnSync(["chmod", "+x", ghPath]);
+    const pathWithFakeGh = `${binDir}:${process.env.PATH ?? ""}`;
+
+    expect(
+      githubReleaseExists({
+        repo: "soodoh/openstudy",
+        version: "0.3.14",
+        env: { ...process.env, PATH: pathWithFakeGh },
+      }),
+    ).toBe(true);
+    expect(
+      githubReleaseExists({
+        repo: "soodoh/openstudy",
+        version: "0.3.15",
+        env: { ...process.env, PATH: pathWithFakeGh },
+      }),
+    ).toBe(false);
+    expect(() =>
+      githubReleaseExists({
+        repo: "soodoh/openstudy",
+        version: "0.3.16",
+        env: { ...process.env, PATH: pathWithFakeGh },
+      }),
+    ).toThrow(/502/);
+  });
+
+  test("containerImageExists exchanges a pull token and distinguishes 200, 404, and registry errors", async () => {
+    const seen: {
+      auth?: string | null;
+      accept?: string | null;
+      method?: string;
+      scope?: string | null;
+    } = {};
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === "/token") {
+          seen.auth = req.headers.get("authorization");
+          seen.scope = url.searchParams.get("scope");
+          return Response.json({ token: "pull-tok" });
+        }
+        if (url.pathname.startsWith("/v2/soodoh/openstudy/manifests/")) {
+          seen.method = req.method;
+          seen.accept = req.headers.get("accept");
+          if (req.headers.get("authorization") !== "Bearer pull-tok") {
+            return new Response(null, { status: 401 });
+          }
+          const tag = url.pathname.split("/").at(-1);
+          if (tag === "0.3.14") return new Response(null, { status: 200 });
+          if (tag === "0.3.15") return new Response(null, { status: 404 });
+          return new Response(null, { status: 500 });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+    try {
+      const origin = `http://127.0.0.1:${server.port}`;
+      expect(
+        await containerImageExists({
+          image: "ghcr.io/Soodoh/OpenStudy",
+          tag: "0.3.14",
+          actor: "octocat",
+          token: "gh-tok",
+          registryUrl: origin,
+        }),
+      ).toBe(true);
+      expect(seen.scope).toBe("repository:soodoh/openstudy:pull");
+      expect(seen.auth).toBe(`Basic ${btoa("octocat:gh-tok")}`);
+      expect(seen.method).toBe("HEAD");
+      expect(seen.accept).toContain("application/vnd.oci.image.index.v1+json");
+
+      expect(
+        await containerImageExists({
+          image: IMAGE,
+          tag: "0.3.15",
+          actor: "octocat",
+          token: "gh-tok",
+          registryUrl: origin,
+        }),
+      ).toBe(false);
+
+      await expect(
+        containerImageExists({
+          image: IMAGE,
+          tag: "0.3.16",
+          actor: "octocat",
+          token: "gh-tok",
+          registryUrl: origin,
+        }),
+      ).rejects.toThrow(/500/);
+    } finally {
+      server.stop(true);
+    }
+  });
+});
 
 describe("computeReleaseMetadata", () => {
   test("tags a regular push to main with edge and sha-<short> only", () => {
@@ -86,6 +455,25 @@ describe("computeReleaseMetadata", () => {
     expect(meta.tags).not.toContain(`${IMAGE}:latest`);
     expect(meta.tags).not.toContain(`${IMAGE}:1.0`);
     expect(meta.tags).not.toContain(`${IMAGE}:1`);
+  });
+
+  test("omits edge when recovering a release commit behind main's tip", () => {
+    const meta = computeReleaseMetadata({
+      image: IMAGE,
+      sha: SHA,
+      releaseVersion: "0.4.2",
+      includeEdge: false,
+    });
+
+    expect(meta.published).toBe(true);
+    expect(meta.version).toBe("0.4.2");
+    expect(meta.tags).toEqual([
+      `${IMAGE}:sha-abcdef1`,
+      `${IMAGE}:0.4.2`,
+      `${IMAGE}:0.4`,
+      `${IMAGE}:latest`,
+    ]);
+    expect(meta.tags).not.toContain(`${IMAGE}:edge`);
   });
 
   test("rejects invalid git SHAs and invalid semver versions", () => {
@@ -186,6 +574,129 @@ describe("extractReleaseNotes", () => {
     expect(notes).toContain("**Upgrade notes (from 0.1.0)**");
     expect(notes).toContain("Card templates can no longer navigate their frame");
     expect(notes).not.toContain("## 0.1.0");
+  });
+});
+
+describe("detect-release.ts and compute-release-metadata.ts, as the Release job runs them", () => {
+  const DETECT_SCRIPT = join(REPO_ROOT, "tooling/config/scripts/detect-release.ts");
+  const META_SCRIPT = join(REPO_ROOT, "tooling/config/scripts/compute-release-metadata.ts");
+
+  function runScript(script: string, cwd: string, env: Record<string, string | undefined>) {
+    const proc = Bun.spawnSync([process.execPath, script], {
+      cwd,
+      env: { ...process.env, ...env },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return {
+      exitCode: proc.exitCode,
+      stdout: proc.stdout.toString(),
+      stderr: proc.stderr.toString(),
+    };
+  }
+
+  test("detect-release.ts writes outputs for fresh bump, edge-only, and missing-release recovery", async () => {
+    const placeholderRepo = await createGitRepo("openstudy-detect-placeholder-test-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.0.0" }),
+    });
+    const placeholderOutput = join(placeholderRepo.dir, "github-output.txt");
+    const placeholder = runScript(DETECT_SCRIPT, placeholderRepo.dir, {
+      PENDING: "false",
+      CHANGED: "",
+      BEFORE_VERSION: "0.0.0",
+      GITHUB_OUTPUT: placeholderOutput,
+    });
+    expect(placeholder.exitCode).toBe(0);
+    expect(await readFile(placeholderOutput, "utf8")).toBe(
+      `version=\nsha=${placeholderRepo.head()}\ninclude_edge=true\ncreate_release=false\n`,
+    );
+
+    const repo = await createGitRepo("openstudy-detect-release-test-", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.14" }),
+    });
+    const releaseSha = await repo.commit("chore: release", {
+      "apps/web/package.json": JSON.stringify({ name: "openstudy", version: "0.3.15" }),
+    });
+    const outputFile = join(repo.dir, "github-output.txt");
+
+    const fresh = runScript(DETECT_SCRIPT, repo.dir, {
+      PENDING: "true",
+      CHANGED: "true",
+      BEFORE_VERSION: "0.3.14",
+      GITHUB_OUTPUT: outputFile,
+    });
+    expect(fresh.exitCode).toBe(0);
+    expect(await readFile(outputFile, "utf8")).toBe(
+      `version=0.3.15\nsha=${releaseSha}\ninclude_edge=true\ncreate_release=true\n`,
+    );
+
+    await Bun.write(outputFile, "");
+    const unchanged = runScript(DETECT_SCRIPT, repo.dir, {
+      PENDING: "true",
+      CHANGED: "false",
+      BEFORE_VERSION: "0.3.15",
+      GITHUB_OUTPUT: outputFile,
+    });
+    expect(unchanged.exitCode).toBe(0);
+    expect(await readFile(outputFile, "utf8")).toBe(
+      `version=\nsha=${releaseSha}\ninclude_edge=true\ncreate_release=false\n`,
+    );
+
+    const binDir = await createTempDir("openstudy-detect-gh-");
+    const ghPath = join(binDir, "gh");
+    await Bun.write(ghPath, "#!/bin/sh\necho 'gh: Not Found (HTTP 404)' >&2\nexit 1\n");
+    Bun.spawnSync(["chmod", "+x", ghPath]);
+    const recoveryEnv = {
+      PENDING: "false",
+      CHANGED: "",
+      BEFORE_VERSION: "0.3.15",
+      GH_REPO: "soodoh/openstudy",
+      GH_TOKEN: "gh-tok",
+      GITHUB_ACTOR: "octocat",
+      IMAGE_NAME: IMAGE,
+      PATH: `${binDir}:${process.env.PATH ?? ""}`,
+      GITHUB_OUTPUT: outputFile,
+    };
+
+    await Bun.write(outputFile, "");
+    const recoveredAtHead = runScript(DETECT_SCRIPT, repo.dir, recoveryEnv);
+    expect(recoveredAtHead.exitCode).toBe(0);
+    expect(await readFile(outputFile, "utf8")).toBe(
+      `version=0.3.15\nsha=${releaseSha}\ninclude_edge=true\ncreate_release=true\n`,
+    );
+
+    await repo.commit("docs: later commit", { "README.md": "after release\n" });
+    await Bun.write(outputFile, "");
+    const recoveredBehindHead = runScript(DETECT_SCRIPT, repo.dir, recoveryEnv);
+    expect(recoveredBehindHead.exitCode).toBe(0);
+    expect(await readFile(outputFile, "utf8")).toBe(
+      `version=0.3.15\nsha=${releaseSha}\ninclude_edge=false\ncreate_release=true\n`,
+    );
+  });
+
+  test("compute-release-metadata.ts honors INCLUDE_EDGE=false and rejects invalid values", async () => {
+    const dir = await createTempDir("openstudy-meta-script-test-");
+    const omitted = runScript(META_SCRIPT, dir, {
+      IMAGE_NAME: IMAGE,
+      RELEASE_SHA: SHA,
+      RELEASE_VERSION: "0.3.15",
+      INCLUDE_EDGE: "false",
+      GITHUB_OUTPUT: "",
+    });
+    expect(omitted.exitCode).toBe(0);
+    expect(omitted.stdout).toContain(
+      `tags_json=${JSON.stringify([`${IMAGE}:sha-abcdef1`, `${IMAGE}:0.3.15`, `${IMAGE}:0.3`, `${IMAGE}:latest`])}`,
+    );
+
+    const invalid = runScript(META_SCRIPT, dir, {
+      IMAGE_NAME: IMAGE,
+      RELEASE_SHA: SHA,
+      RELEASE_VERSION: "0.3.15",
+      INCLUDE_EDGE: "no",
+      GITHUB_OUTPUT: "",
+    });
+    expect(invalid.exitCode).not.toBe(0);
+    expect(invalid.stderr).toContain("INCLUDE_EDGE");
   });
 });
 
@@ -564,6 +1075,68 @@ describe("GHCR release workflow validation", () => {
 
     expect(await validateEditedWorkflow(committed, extractedLate)).toEqual([
       expect.stringContaining("before pushing"),
+    ]);
+  });
+
+  test.each([
+    [
+      "drops packages: read permission",
+      "    permissions:\n      contents: write\n      packages: read",
+      "    permissions:\n      contents: write",
+      "packages: read",
+    ],
+    [
+      "uses a shallow checkout",
+      "          fetch-depth: 0",
+      "          fetch-depth: 1",
+      "fetch-depth: 0",
+    ],
+    [
+      "skips detect-release.ts",
+      "run: bun tooling/config/scripts/detect-release.ts",
+      "run: echo skipped",
+      "detect-release.ts",
+    ],
+    [
+      "ignores a failed detect-release.ts step",
+      "run: bun tooling/config/scripts/detect-release.ts",
+      "continue-on-error: true\n        run: bun tooling/config/scripts/detect-release.ts",
+      "detect-release.ts",
+    ],
+    [
+      "drops recovery release notes extraction",
+      `      - name: Extract release notes for recovery\n        if: steps.version.outputs.create_release == 'true' && steps.commit.outputs.changed != 'true'\n        run: ${EXTRACT}\n\n`,
+      "",
+      "recovery",
+    ],
+    [
+      "continues after a failed recovery extraction step",
+      `      - name: Extract release notes for recovery\n        if: steps.version.outputs.create_release == 'true' && steps.commit.outputs.changed != 'true'\n        run: ${EXTRACT}`,
+      `      - name: Extract release notes for recovery\n        if: steps.version.outputs.create_release == 'true' && steps.commit.outputs.changed != 'true'\n        continue-on-error: true\n        run: ${EXTRACT}`,
+      "extract-release-notes.ts",
+    ],
+    [
+      "guards Create GitHub Release with version instead of create_release",
+      "      - name: Create GitHub Release\n        if: steps.version.outputs.create_release == 'true'",
+      "      - name: Create GitHub Release\n        if: steps.version.outputs.version != ''",
+      "create_release",
+    ],
+    [
+      "drops INCLUDE_EDGE from metadata computation",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions expression syntax
+      "          INCLUDE_EDGE: ${{ steps.version.outputs.include_edge }}\n",
+      "",
+      "INCLUDE_EDGE",
+    ],
+    [
+      "removes compute-release-metadata.ts",
+      "run: bun tooling/config/scripts/compute-release-metadata.ts",
+      "run: echo skipped",
+      "compute-release-metadata.ts",
+    ],
+  ])("rejects a release job that %s", async (_label, find, replacement, expected) => {
+    expect(await validateEditedWorkflow(find, replacement)).toEqual([
+      expect.stringContaining(expected),
     ]);
   });
 });

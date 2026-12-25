@@ -6,6 +6,7 @@ import { useCollection } from "../../components/collection-context";
 import { CustomStudyLauncher } from "../../components/custom-study-launcher";
 import { getHttpErrorStatus } from "../../lib/http-error";
 import { createOperationId } from "../../lib/operation-id";
+import { formatPageTitle } from "../../lib/page-title";
 import { getCollectionOverviewFn } from "../../server/collection-fns";
 import type { CollectionOverviewData } from "../../server/runtime-registry";
 
@@ -23,6 +24,11 @@ export const Route = createFileRoute("/app/decks/$deckId")({
       }
       throw error;
     }
+  },
+  head: ({ loaderData, params }) => {
+    const deck = loaderData?.overview.decks.find((d) => d.id === params.deckId);
+    const page = deck ? deck.path : loaderData ? "Deck not found" : "Deck";
+    return { meta: [{ title: formatPageTitle(page) }] };
   },
   component: DeckOverviewPage,
 });
