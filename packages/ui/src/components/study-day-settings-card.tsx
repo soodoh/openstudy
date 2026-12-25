@@ -1,11 +1,22 @@
 import type { CollectionPreferences, StudyDay } from "@openstudy/domain";
 import { type FormEvent, useEffect, useState } from "react";
 import { Button } from "./button";
-import { TimezoneField, timezoneInputError } from "./timezone-field";
+import { detectBrowserTimezone, TimezoneModeField, timezoneInputError } from "./timezone-field";
+
+export interface AutomaticTimezonePreview {
+  readonly timezone: string;
+  /** Present when the detected device zone is waiting for its Study Day to catch up. */
+  readonly waitingFor?: string;
+}
 
 export interface StudyDaySettingsCardProps {
   readonly preferences: CollectionPreferences;
   readonly currentStudyDay?: StudyDay;
+  readonly resolveAutomaticTimezone?: (input: {
+    readonly currentTimezone: string;
+    readonly detectedTimezone: string | null;
+    readonly dayRolloverHour: number;
+  }) => AutomaticTimezonePreview;
   readonly busy?: boolean;
   readonly statusMessage?: string | null;
   readonly errorMessage?: string | null;
@@ -20,23 +31,98 @@ const ROLLOVER_HOUR_OPTIONS = Array.from({ length: 24 }, (_, hour) => ({
 export function StudyDaySettingsCard({
   preferences,
   currentStudyDay,
+  resolveAutomaticTimezone,
   busy = false,
   statusMessage = null,
   errorMessage = null,
   onSave,
 }: StudyDaySettingsCardProps) {
+  const [automatic, setAutomatic] = useState(preferences.timezoneAutomatic);
   const [timezone, setTimezone] = useState(preferences.timezone);
   const [dayRolloverHour, setDayRolloverHour] = useState(String(preferences.dayRolloverHour));
+  const [detectedTimezone, setDetectedTimezone] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
+    setAutomatic(preferences.timezoneAutomatic);
     setTimezone(preferences.timezone);
     setDayRolloverHour(String(preferences.dayRolloverHour));
-  }, [preferences]);
+  }, [preferences.timezone, preferences.timezoneAutomatic, preferences.dayRolloverHour]);
+
+  useEffect(() => {
+    const refreshDetected = () => {
+      setDetectedTimezone(detectBrowserTimezone());
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        refreshDetected();
+      }
+    };
+    refreshDetected();
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", refreshDetected);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", refreshDetected);
+    };
+  }, []);
+
+  const parsedHourPreview = Number.parseInt(dayRolloverHour, 10);
+  const rolloverHourForPreview =
+    Number.isInteger(parsedHourPreview) && parsedHourPreview >= 0 && parsedHourPreview <= 23
+      ? parsedHourPreview
+      : preferences.dayRolloverHour;
+
+  const previewFor = (detected: string | null, rolloverHour: number): AutomaticTimezonePreview =>
+    resolveAutomaticTimezone
+      ? resolveAutomaticTimezone({
+          currentTimezone: preferences.timezone,
+          detectedTimezone: detected,
+          dayRolloverHour: rolloverHour,
+        })
+      : {
+          timezone: preferences.timezoneAutomatic
+            ? preferences.timezone
+            : (detected ?? preferences.timezone),
+        };
+
+  const automaticPreview = previewFor(detectedTimezone, rolloverHourForPreview);
+
+  const automaticDescription = preferences.timezoneAutomatic
+    ? automaticPreview.waitingFor
+      ? `Follows your device's time zone. Zone in use: ${preferences.timezone} (waiting for ${automaticPreview.waitingFor} to catch up).`
+      : `Follows your device's time zone. Zone in use: ${preferences.timezone}.`
+    : automaticPreview.waitingFor
+      ? `Follows your device's time zone. Zone in use: ${preferences.timezone} (will switch to ${automaticPreview.waitingFor} once its Study Day catches up).`
+      : automaticPreview.timezone !== preferences.timezone
+        ? `Follows your device's time zone. Will switch from ${preferences.timezone} to ${automaticPreview.timezone}.`
+        : `Follows your device's time zone. Zone in use: ${preferences.timezone}.`;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLocalError(null);
+
+    const parsedHour = Number.parseInt(dayRolloverHour, 10);
+    if (!Number.isInteger(parsedHour) || parsedHour < 0 || parsedHour > 23) {
+      setLocalError("Study Day rollover hour must be between 00:00 and 23:00.");
+      return;
+    }
+
+    if (automatic) {
+      const freshDetected = detectBrowserTimezone();
+      setDetectedTimezone(freshDetected);
+      const freshPreview = previewFor(freshDetected, parsedHour);
+      const nextTimezone = preferences.timezoneAutomatic
+        ? preferences.timezone
+        : freshPreview.timezone;
+      await onSave({
+        timezone: nextTimezone,
+        timezoneAutomatic: true,
+        dayRolloverHour: parsedHour,
+      });
+      return;
+    }
 
     const trimmedTimezone = timezone.trim();
     const timezoneError = timezoneInputError(trimmedTimezone);
@@ -45,14 +131,9 @@ export function StudyDaySettingsCard({
       return;
     }
 
-    const parsedHour = Number.parseInt(dayRolloverHour, 10);
-    if (!Number.isInteger(parsedHour) || parsedHour < 0 || parsedHour > 23) {
-      setLocalError("Study Day rollover hour must be between 00:00 and 23:00.");
-      return;
-    }
-
     await onSave({
       timezone: trimmedTimezone,
+      timezoneAutomatic: false,
       dayRolloverHour: parsedHour,
     });
   }
@@ -92,15 +173,21 @@ export function StudyDaySettingsCard({
 
       <form onSubmit={handleSubmit} className="space-y-5">
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-          <TimezoneField
+          <TimezoneModeField
             id="study-day-timezone"
+            automatic={automatic}
+            onAutomaticChange={(nextAutomatic) => {
+              setAutomatic(nextAutomatic);
+              setLocalError(null);
+            }}
             value={timezone}
             onChange={(next) => {
               setTimezone(next);
               setLocalError(null);
             }}
+            automaticDescription={automaticDescription}
+            hint="Automatic updates when you open or return to the app, never during a study session, and never moves your Study Day backwards. Privacy-focused browsers that always report UTC need a fixed time zone."
             disabled={busy}
-            hint="Used for Study Day rollover, daily limits, and weekday Easy Days scheduling."
           />
 
           <div className="space-y-1.5">

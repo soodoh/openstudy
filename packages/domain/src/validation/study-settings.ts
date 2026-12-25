@@ -1,4 +1,6 @@
+import { DEFAULT_TIMEZONE_AUTOMATIC } from "../defaults";
 import type {
+  OfflineCollectionPreferences,
   OfflineDeckPresetSettings,
   OfflineDeckSettings,
   OfflineStudySettingsPayload,
@@ -49,9 +51,15 @@ function isDeckSettings(value: unknown): value is OfflineDeckSettings {
   );
 }
 
-function isPreferences(value: unknown): boolean {
+function isPreferences(value: unknown): value is OfflineCollectionPreferences {
+  if (hasKeys(value, ["timezone", "dayRolloverHour"])) {
+    return validateCollectionPreferences({
+      ...(value as { timezone: string; dayRolloverHour: number }),
+      timezoneAutomatic: DEFAULT_TIMEZONE_AUTOMATIC,
+    }).ok;
+  }
   return (
-    hasKeys(value, ["timezone", "dayRolloverHour"]) &&
+    hasKeys(value, ["timezone", "timezoneAutomatic", "dayRolloverHour"]) &&
     validateCollectionPreferences(value as never).ok
   );
 }
@@ -79,12 +87,22 @@ export function isOfflineStudySettingsPayload(
   const { change } = value;
   if (!isRecord(change)) return false;
   switch (change.kind) {
-    case "collection_preferences":
+    case "collection_preferences": {
+      if (hasKeys(change, ["kind", "before", "after"])) {
+        return isPreferences(change.before) && isPreferences(change.after);
+      }
+      const raw: Record<string, unknown> = change;
       return (
-        hasKeys(change, ["kind", "before", "after"]) &&
-        isPreferences(change.before) &&
-        isPreferences(change.after)
+        hasKeys(raw, ["kind", "before", "after", "automatic"]) &&
+        raw.automatic === true &&
+        isPreferences(raw.before) &&
+        isPreferences(raw.after) &&
+        raw.before.timezoneAutomatic === true &&
+        raw.after.timezoneAutomatic === true &&
+        raw.before.dayRolloverHour === raw.after.dayRolloverHour &&
+        raw.before.timezone !== raw.after.timezone
       );
+    }
     case "deck_preset_create":
       return (
         hasKeys(change, ["kind", "presetId", "after"]) &&

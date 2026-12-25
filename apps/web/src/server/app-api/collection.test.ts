@@ -113,6 +113,50 @@ describe("preferences and commands", () => {
     expect(await overview()).toMatchObject({ collection: { timezone: "America/Los_Angeles" } });
   });
 
+  test("preferences PATCH toggles timezoneAutomatic and handles automaticUpdate updates", async () => {
+    const { harness, cookie } = await signedIn();
+    // Default is Automatic on UTC; moving to Pacific/Kiritimati (UTC+14) never moves Study Day backwards.
+    const autoForward = await harness.call("PATCH", "/api/collection/preferences", {
+      cookie,
+      json: { timezone: "Pacific/Kiritimati", automaticUpdate: true },
+    });
+    expect(autoForward.status).toBe(200);
+    expect(await autoForward.json()).toMatchObject({
+      collection: { timezone: "Pacific/Kiritimati", timezoneAutomatic: true },
+    });
+
+    // Switching to a fixed zone stops subsequent automatic updates.
+    const fixed = await harness.call("PATCH", "/api/collection/preferences", {
+      cookie,
+      json: { timezone: "America/Los_Angeles", timezoneAutomatic: false },
+    });
+    expect(fixed.status).toBe(200);
+    expect(await fixed.json()).toMatchObject({
+      collection: { timezone: "America/Los_Angeles", timezoneAutomatic: false },
+    });
+
+    const ignoredAuto = await harness.call("PATCH", "/api/collection/preferences", {
+      cookie,
+      json: { timezone: "Pacific/Kiritimati", automaticUpdate: true },
+    });
+    expect(ignoredAuto.status).toBe(200);
+    expect(await ignoredAuto.json()).toMatchObject({
+      collection: { timezone: "America/Los_Angeles", timezoneAutomatic: false },
+    });
+
+    // Non-true automaticUpdate is rejected as invalid instead of being coerced to a manual edit.
+    const invalidAuto = await harness.call("PATCH", "/api/collection/preferences", {
+      cookie,
+      json: { timezone: "Pacific/Kiritimati", automaticUpdate: false },
+    });
+    expect(invalidAuto.status).toBe(400);
+    expect(
+      await harness.call("GET", "/api/collection/overview", { cookie }).then((r) => r.json()),
+    ).toMatchObject({
+      overview: { collection: { timezone: "America/Los_Angeles", timezoneAutomatic: false } },
+    });
+  });
+
   test("no route accepts a raw domain command", () => {
     expect(matchAppApiPath("/api/collection/commands")).toBeNull();
   });

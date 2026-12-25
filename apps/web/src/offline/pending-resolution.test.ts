@@ -140,8 +140,8 @@ describe("Apply mine", () => {
     expect(ledger?.pending[0]?.edit.command.payload).toEqual({
       change: {
         kind: "collection_preferences",
-        before: { timezone: "Europe/Paris", dayRolloverHour: 4 },
-        after: { timezone: "Europe/Paris", dayRolloverHour: 5 },
+        before: { timezone: "Europe/Paris", timezoneAutomatic: true, dayRolloverHour: 4 },
+        after: { timezone: "Europe/Paris", timezoneAutomatic: true, dayRolloverHour: 5 },
       },
       dependsOn: [],
     });
@@ -509,4 +509,146 @@ describe("Sync Hub descriptions", () => {
       expect(pendingQueueStatus(ledger, entry)).toBe("unsupported");
     },
   );
+
+  test("conflicted Automatic -> Fixed pin offers Apply mine and reapplies the pinned timezone", () => {
+    const pinEntry = inConflict({
+      ...PENDING_FIXTURES[OFFLINE_STUDY_SETTINGS_VERSION],
+      id: "pin-la",
+      edit: {
+        ...PENDING_FIXTURES[OFFLINE_STUDY_SETTINGS_VERSION].edit,
+        ...checkpoint("pin-la"),
+        command: {
+          type: "study_settings.offline_change",
+          payload: {
+            change: {
+              kind: "collection_preferences",
+              before: {
+                timezone: "America/Los_Angeles",
+                timezoneAutomatic: true,
+                dayRolloverHour: 4,
+              },
+              after: {
+                timezone: "America/Los_Angeles",
+                timezoneAutomatic: false,
+                dayRolloverHour: 4,
+              },
+            },
+            dependsOn: [],
+          },
+        },
+      },
+    });
+    const fixedParisSnapshot = {
+      ...fixtureSnapshot,
+      collection: {
+        ...fixtureSnapshot.collection,
+        timezone: "Europe/Paris",
+        timezoneAutomatic: false,
+      },
+    };
+    const conflictView = view(pinEntry, { snapshot: fixedParisSnapshot });
+    expect(resolutionOptions({ ...conflictView, online: true }, pinEntry).apply).toBe(true);
+    expect(describePendingChange(conflictView, pinEntry)).toMatchObject({
+      attempt: {
+        shape: "study-settings",
+        rows: [
+          { label: "timezone", value: "America/Los_Angeles" },
+          { label: "timezoneAutomatic", value: false },
+        ],
+      },
+      instance: {
+        shape: "study-settings",
+        rows: [
+          { label: "timezone", value: "Europe/Paris" },
+          { label: "timezoneAutomatic", value: false },
+        ],
+      },
+    });
+    const rebased = resolvePendingChange(conflictView, pinEntry, { kind: "apply" });
+    expect(rebased?.pending[0]?.edit).toMatchObject({
+      command: {
+        payload: {
+          change: {
+            before: { timezone: "Europe/Paris", timezoneAutomatic: false, dayRolloverHour: 4 },
+            after: {
+              timezone: "America/Los_Angeles",
+              timezoneAutomatic: false,
+              dayRolloverHour: 4,
+            },
+          },
+        },
+      },
+    });
+  });
+
+  test("conflicted Fixed -> Fixed timezone edit over an Automatic Instance preserves Fixed mode in Sync Hub and Apply mine", () => {
+    const fixedEditEntry = inConflict({
+      ...PENDING_FIXTURES[OFFLINE_STUDY_SETTINGS_VERSION],
+      id: "fixed-la",
+      edit: {
+        ...PENDING_FIXTURES[OFFLINE_STUDY_SETTINGS_VERSION].edit,
+        ...checkpoint("fixed-la"),
+        command: {
+          type: "study_settings.offline_change",
+          payload: {
+            change: {
+              kind: "collection_preferences",
+              before: {
+                timezone: "Asia/Tokyo",
+                timezoneAutomatic: false,
+                dayRolloverHour: 4,
+              },
+              after: {
+                timezone: "America/Los_Angeles",
+                timezoneAutomatic: false,
+                dayRolloverHour: 4,
+              },
+            },
+            dependsOn: [],
+          },
+        },
+      },
+    });
+    const autoParisSnapshot = {
+      ...fixtureSnapshot,
+      collection: {
+        ...fixtureSnapshot.collection,
+        timezone: "Europe/Paris",
+        timezoneAutomatic: true,
+      },
+    };
+    const conflictView = view(fixedEditEntry, { snapshot: autoParisSnapshot });
+    expect(resolutionOptions({ ...conflictView, online: true }, fixedEditEntry).apply).toBe(true);
+    expect(describePendingChange(conflictView, fixedEditEntry)).toMatchObject({
+      attempt: {
+        shape: "study-settings",
+        rows: [
+          { label: "timezone", value: "America/Los_Angeles" },
+          { label: "timezoneAutomatic", value: false },
+        ],
+      },
+      instance: {
+        shape: "study-settings",
+        rows: [
+          { label: "timezone", value: "Europe/Paris" },
+          { label: "timezoneAutomatic", value: true },
+        ],
+      },
+    });
+    const rebased = resolvePendingChange(conflictView, fixedEditEntry, { kind: "apply" });
+    expect(rebased?.pending[0]?.edit).toMatchObject({
+      command: {
+        payload: {
+          change: {
+            before: { timezone: "Europe/Paris", timezoneAutomatic: true, dayRolloverHour: 4 },
+            after: {
+              timezone: "America/Los_Angeles",
+              timezoneAutomatic: false,
+              dayRolloverHour: 4,
+            },
+          },
+        },
+      },
+    });
+  });
 });

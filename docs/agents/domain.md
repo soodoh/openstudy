@@ -59,7 +59,7 @@ Use this index during exploration instead of crawling GitHub issues to locate se
 | Auth, OIDC & Instance Admin            | `docs/adr/0001-bind-oidc-users-to-issuer-and-subject.md` | `#7`                                 |
 | Monorepo, Pure-Bun Testing & Releases  | `docs/adr/0002-pure-bun-testing-stack.md`                | `#8`                                 |
 | Core Domain Model & Glossary           | `GLOSSARY.md`, `docs/adr/0003..0005`                     | `#9`                                 |
-| Scheduler, Study Day, Fuzz & Undo      | `docs/adr/0006`, `docs/adr/0007`                         | `#10`                                |
+| Scheduler, Study Day, Fuzz & Undo      | `docs/adr/0006`, `docs/adr/0007`, `docs/adr/0015`        | `#10`                                |
 | Storage, Local Volume & Media          | `docs/adr/0008`                                          | `#11`                                |
 | Offline Replica & Command Sync         | `docs/adr/0009`                                          | `#12`, `#18`                         |
 | Card Runtime, Sandbox & Rich Authoring | `docs/adr/0010`, `docs/adr/0011`                         | `#13`                                |

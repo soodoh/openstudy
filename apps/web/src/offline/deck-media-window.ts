@@ -1,16 +1,20 @@
 import { resolveCardMediaAssetIds } from "@openstudy/card-runtime";
 import {
-  type CollectionPreferences,
   type CollectionSnapshot,
   getDeckAncestorIds,
   resolveDeckPath,
   type SchedulingState,
   type StudyDay,
 } from "@openstudy/domain";
-import { addStudyDays, getStudyDay, isCardBuried } from "@openstudy/scheduler";
+import {
+  addStudyDays,
+  getStudyDay,
+  isCardBuried,
+  type StudyDayContext,
+} from "@openstudy/scheduler";
 
 type WindowSnapshot = Pick<CollectionSnapshot, "decks" | "cards" | "notes" | "noteTypes"> & {
-  readonly collection: CollectionPreferences;
+  readonly collection: StudyDayContext;
 };
 
 export interface DeckMediaWindow {
@@ -18,7 +22,7 @@ export interface DeckMediaWindow {
   readonly assetsByCard: ReadonlyMap<string, readonly string[]>;
 }
 
-function withinWindow(state: SchedulingState, lastDay: StudyDay, context: CollectionPreferences) {
+function withinWindow(state: SchedulingState, lastDay: StudyDay, context: StudyDayContext) {
   if (state.suspended || state.filteredDeckId !== null || isCardBuried(state, lastDay))
     return false;
   switch (state.state) {

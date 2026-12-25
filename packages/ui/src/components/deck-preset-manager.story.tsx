@@ -186,6 +186,7 @@ export function InteractiveDeckOverrides() {
 export function InteractiveStudyDaySettings() {
   const [prefs, setPrefs] = useState<CollectionPreferences>({
     timezone: "UTC",
+    timezoneAutomatic: true,
     dayRolloverHour: 4,
   });
   const [status, setStatus] = useState<string | null>(null);
@@ -201,7 +202,9 @@ export function InteractiveStudyDaySettings() {
         statusMessage={status}
         onSave={(next: CollectionPreferences) => {
           setPrefs(next);
-          setStatus(`Saved ${next.timezone} (${next.dayRolloverHour}:00).`);
+          setStatus(
+            `Saved ${next.timezoneAutomatic ? `Automatic (${next.timezone})` : next.timezone} (${next.dayRolloverHour}:00).`,
+          );
         }}
       />
     </div>

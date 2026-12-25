@@ -14,8 +14,23 @@ import {
   studySettingsDeckIds,
   studySettingsLabel,
 } from "../study-settings";
+import type { OfflinePendingChange } from "../sync-ledger";
 import { always, conflict, footprint, pendingCheckpoint, sendDependencies, text } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
+
+/** Whether `pending` holds any supported offline Collection Study Day preferences change. */
+export function hasPendingCollectionPreferences(
+  pending: readonly OfflinePendingChange[] | undefined,
+): boolean {
+  return (
+    pending?.some(
+      ({ edit }) =>
+        isSupportedPendingChange(edit) &&
+        edit.version === OFFLINE_STUDY_SETTINGS_VERSION &&
+        edit.command.payload.change.kind === "collection_preferences",
+    ) ?? false
+  );
+}
 
 /** A new settings change saved against `cursor`; null when it cannot be saved. */
 export function buildStudySettingsChange(

@@ -1,4 +1,10 @@
-import { Button, TimezoneField, timezoneInputError, usePreselectedTimezone } from "@openstudy/ui";
+import {
+  Button,
+  formatInitialAutomaticTimezoneDescription,
+  resolveInitialTimezoneChoice,
+  TimezoneModeField,
+  usePreselectedTimezone,
+} from "@openstudy/ui";
 import { useRouter } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { createOperationId } from "../lib/operation-id";
@@ -20,7 +26,8 @@ export function TimezoneChoice({
   readonly revision: number;
 }) {
   const router = useRouter();
-  const [timezone, setTimezone] = usePreselectedTimezone(FIELD_ID);
+  const { automatic, setAutomatic, timezone, setTimezone, detectedTimezone } =
+    usePreselectedTimezone(FIELD_ID);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -35,8 +42,11 @@ export function TimezoneChoice({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const chosen = timezone.trim();
-    const invalid = timezoneInputError(chosen);
+    const { timezone: chosen, error: invalid } = resolveInitialTimezoneChoice({
+      automatic,
+      detectedTimezone,
+      timezone,
+    });
     setError(invalid);
     if (invalid) return;
     setSaving(true);
@@ -47,6 +57,7 @@ export function TimezoneChoice({
         credentials: "same-origin",
         body: JSON.stringify({
           timezone: chosen,
+          timezoneAutomatic: automatic,
           baseRevision: revision,
           operationId: createOperationId(),
         }),
@@ -68,6 +79,8 @@ export function TimezoneChoice({
     }
   }
 
+  const automaticDescription = formatInitialAutomaticTimezoneDescription(detectedTimezone);
+
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-6 px-6 py-16">
       <div className="space-y-2">
@@ -88,15 +101,21 @@ export function TimezoneChoice({
       ) : null}
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        <TimezoneField
+        <TimezoneModeField
           id={FIELD_ID}
+          automatic={automatic}
+          onAutomaticChange={(nextAutomatic) => {
+            setAutomatic(nextAutomatic);
+            setError(null);
+          }}
           value={timezone}
           onChange={(next) => {
             setTimezone(next);
             setError(null);
           }}
-          disabled={saving}
+          automaticDescription={automaticDescription}
           hint="You can change it later in Settings."
+          disabled={saving}
         />
         <Button type="submit" className="w-full" disabled={saving}>
           {saving ? "Saving…" : "Continue"}

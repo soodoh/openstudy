@@ -33,6 +33,7 @@ async function inviteLearner(
     name: label,
     password: credentials.password,
     timezone: "UTC",
+    timezoneAutomatic: false,
   });
   expect(redeemed.ok()).toBe(true);
   return credentials;

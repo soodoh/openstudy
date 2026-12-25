@@ -1,7 +1,18 @@
-import type { CollectionPreferences, EasyDaysWeights, StudyDay } from "@openstudy/domain";
+import {
+  type CollectionPreferences,
+  type EasyDaysWeights,
+  isValidIanaTimezone,
+  type StudyDay,
+} from "@openstudy/domain";
 
-export type StudyDayContext = CollectionPreferences;
+export type StudyDayContext = Pick<CollectionPreferences, "timezone" | "dayRolloverHour">;
 export type WeekdayKey = keyof EasyDaysWeights;
+
+export type AutomaticTimezoneDecision =
+  | { readonly status: "invalid" }
+  | { readonly status: "unchanged" }
+  | { readonly status: "apply"; readonly timezone: string }
+  | { readonly status: "wait"; readonly timezone: string };
 
 const MS_PER_HOUR = 3_600_000;
 const MS_PER_DAY = 86_400_000;
@@ -180,4 +191,32 @@ export function getStudyDayStartAt(studyDay: StudyDay, context: StudyDayContext)
     }
   }
   return low;
+}
+
+/**
+ * Decides whether Automatic time zone following can switch from `current` to `deviceTimezone` at
+ * `now` without moving the Study Day backwards (ADR-0015).
+ */
+export function decideAutomaticTimezoneChange(
+  now: number,
+  current: StudyDayContext,
+  deviceTimezone: string | null | undefined,
+): AutomaticTimezoneDecision {
+  const candidate = typeof deviceTimezone === "string" ? deviceTimezone.trim() : "";
+  if (!candidate || !isValidIanaTimezone(candidate)) {
+    return { status: "invalid" };
+  }
+  if (candidate === current.timezone) {
+    return { status: "unchanged" };
+  }
+  const currentStudyDay = getStudyDay(now, current);
+  const nextContext: StudyDayContext = {
+    timezone: candidate,
+    dayRolloverHour: current.dayRolloverHour,
+  };
+  const nextStudyDay = getStudyDay(now, nextContext);
+  if (compareStudyDays(nextStudyDay, currentStudyDay) < 0) {
+    return { status: "wait", timezone: candidate };
+  }
+  return { status: "apply", timezone: candidate };
 }

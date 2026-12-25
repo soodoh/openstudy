@@ -255,9 +255,11 @@ function OfflineCard({
 export function OfflineStudy({
   replica,
   deckId,
+  onSessionActiveChange,
 }: {
   readonly replica: OfflineReplicaView;
   readonly deckId: string;
+  readonly onSessionActiveChange?: (active: boolean) => void;
 }) {
   const [studyEarly, setStudyEarly] = useState(false);
   const [now, setNow] = useState(Date.now);
@@ -294,7 +296,19 @@ export function OfflineStudy({
   }, [replica, deckId, now, studyEarly, skipped]);
   const waitingAt = study?.queue.nextWaitingLearningDueAt;
   const studyDay = study?.queue.studyDay;
-  const collection = replica.snapshot.collection;
+  const collection = study?.snapshot.collection ?? replica.snapshot.collection;
+  const sessionActive = Boolean(
+    replica.snapshot.studyUsage?.byCardId &&
+      replica.writesAllowed &&
+      study &&
+      (study.studyCard || study.queue.waitingLearningCardIds.length > 0),
+  );
+  useEffect(() => {
+    onSessionActiveChange?.(sessionActive);
+    return () => {
+      onSessionActiveChange?.(false);
+    };
+  }, [onSessionActiveChange, sessionActive]);
   useEffect(() => {
     if (!studyDay) return;
     const rollover = getStudyDayStartAt(addStudyDays(studyDay, 1), collection);

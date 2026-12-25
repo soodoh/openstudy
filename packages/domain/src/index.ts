@@ -134,6 +134,7 @@ export {
   DEFAULT_STANDARD_CARD_CSS,
   DEFAULT_STUDY_PREFERENCES,
   DEFAULT_TIMEZONE,
+  DEFAULT_TIMEZONE_AUTOMATIC,
   DEFAULT_TRASH_RETENTION_DAYS,
   DEFAULT_UNUSED_MEDIA_CLEANUP_ENABLED,
   DEFAULT_UNUSED_MEDIA_CLEANUP_HOUR,
@@ -282,14 +283,17 @@ export {
   type Tag,
 } from "./models";
 export {
+  assertsFixedTimezone,
   mergeOfflineCollectionPreferences,
   mergeOfflineDeckPresetSettings,
   mergeOfflineDeckSettings,
+  type OfflineCollectionPreferences,
   type OfflineDeckPresetSettings,
   type OfflineDeckSettings,
   type OfflineSettingsMerge,
   type OfflineStudySettingsChange,
   type OfflineStudySettingsPayload,
+  pinsFixedTimezone,
   sameSettingsValue,
 } from "./offline-study-settings";
 export {

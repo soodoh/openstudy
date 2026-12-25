@@ -505,6 +505,7 @@ export type UpdateCollectionPreferencesRequest = Partial<
   CollectionPreferences & CleanupPreferences
 > & {
   readonly uiPreferences?: CollectionUiPreferencesPatch;
+  readonly automaticUpdate?: true;
   readonly operationId?: string;
   readonly baseRevision?: number | null;
 };

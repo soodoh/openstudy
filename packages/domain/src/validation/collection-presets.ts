@@ -56,6 +56,9 @@ export function validateCollectionPreferences(
   if (!isValidIanaTimezone(input.timezone)) {
     issues.push({ path: "timezone", message: "Must be a valid IANA timezone identifier." });
   }
+  if (typeof input.timezoneAutomatic !== "boolean") {
+    issues.push({ path: "timezoneAutomatic", message: "Must be a boolean." });
+  }
   if (
     typeof input.dayRolloverHour !== "number" ||
     !Number.isInteger(input.dayRolloverHour) ||
@@ -404,6 +407,41 @@ export const collectionPresetCommandValidators: CommandValidatorMap<
         message: "Must be a valid IANA timezone.",
       });
     }
+    if (payload.timezoneAutomatic !== undefined && typeof payload.timezoneAutomatic !== "boolean") {
+      issues.push({
+        path: "command.payload.timezoneAutomatic",
+        message: "Must be a boolean.",
+      });
+    }
+    if (payload.automaticUpdate !== undefined) {
+      if (payload.automaticUpdate !== true) {
+        issues.push({
+          path: "command.payload.automaticUpdate",
+          message: "Must be true when provided.",
+        });
+      } else {
+        if (payload.timezone === undefined) {
+          issues.push({
+            path: "command.payload.timezone",
+            message: "Automatic time zone updates require a timezone.",
+          });
+        }
+        if (
+          payload.timezoneAutomatic !== undefined ||
+          payload.dayRolloverHour !== undefined ||
+          payload.trashRetentionDays !== undefined ||
+          payload.unusedMediaCleanupEnabled !== undefined ||
+          payload.unusedMediaCleanupHour !== undefined ||
+          payload.unusedMediaGraceHours !== undefined ||
+          payload.uiPreferences !== undefined
+        ) {
+          issues.push({
+            path: "command.payload.automaticUpdate",
+            message: "Automatic time zone updates may only specify timezone.",
+          });
+        }
+      }
+    }
     if (
       payload.dayRolloverHour !== undefined &&
       (typeof payload.dayRolloverHour !== "number" ||
@@ -469,6 +507,7 @@ export const collectionPresetCommandValidators: CommandValidatorMap<
     }
     if (
       payload.timezone === undefined &&
+      payload.timezoneAutomatic === undefined &&
       payload.dayRolloverHour === undefined &&
       payload.trashRetentionDays === undefined &&
       payload.unusedMediaCleanupEnabled === undefined &&
