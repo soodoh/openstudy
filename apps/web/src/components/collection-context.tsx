@@ -159,7 +159,7 @@ export function CollectionProvider({
       }
 
       if (body.overview) {
-        setOverviewState(body.overview);
+        setOverview(body.overview);
       } else {
         void refreshOverview();
       }
@@ -171,7 +171,7 @@ export function CollectionProvider({
         deckPath: targetDeck?.path ?? "Default",
       };
     },
-    [overview, refreshOverview],
+    [overview, refreshOverview, setOverview],
   );
 
   const value = useMemo<CollectionContextValue>(

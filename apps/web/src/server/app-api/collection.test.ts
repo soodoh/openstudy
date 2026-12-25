@@ -143,6 +143,18 @@ describe("preferences and commands", () => {
     expect(await ignoredAuto.json()).toMatchObject({
       collection: { timezone: "America/Los_Angeles", timezoneAutomatic: false },
     });
+
+    // Non-true automaticUpdate is rejected as invalid instead of being coerced to a manual edit.
+    const invalidAuto = await harness.call("PATCH", "/api/collection/preferences", {
+      cookie,
+      json: { timezone: "Pacific/Kiritimati", automaticUpdate: false },
+    });
+    expect(invalidAuto.status).toBe(400);
+    expect(
+      await harness.call("GET", "/api/collection/overview", { cookie }).then((r) => r.json()),
+    ).toMatchObject({
+      overview: { collection: { timezone: "America/Los_Angeles", timezoneAutomatic: false } },
+    });
   });
 
   test("no route accepts a raw domain command", () => {

@@ -14,19 +14,20 @@ import {
   studySettingsDeckIds,
   studySettingsLabel,
 } from "../study-settings";
+import type { OfflinePendingChange } from "../sync-ledger";
 import { always, conflict, footprint, pendingCheckpoint, sendDependencies, text } from "./shared";
 import type { PendingEdit, PendingKind } from "./types";
 
-/** Whether `pending` holds any queued offline Collection Study Day preferences change. */
+/** Whether `pending` holds any supported offline Collection Study Day preferences change. */
 export function hasPendingCollectionPreferences(
-  pending: readonly { readonly edit: { readonly version: number } }[] | undefined,
+  pending: readonly OfflinePendingChange[] | undefined,
 ): boolean {
   return (
     pending?.some(
       ({ edit }) =>
+        isSupportedPendingChange(edit) &&
         edit.version === OFFLINE_STUDY_SETTINGS_VERSION &&
-        (edit as PendingStudySettingsChange).command.payload.change.kind ===
-          "collection_preferences",
+        edit.command.payload.change.kind === "collection_preferences",
     ) ?? false
   );
 }

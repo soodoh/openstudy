@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { resolveAutomaticTimezonePreview } from "./automatic-timezone";
+import {
+  type AutomaticTimezoneCheckContext,
+  createAutomaticTimezoneRunner,
+  resolveAutomaticTimezonePreview,
+} from "./automatic-timezone";
 
 describe("resolveAutomaticTimezonePreview", () => {
   test("previews the detected zone when moving forward or keeping the same Study Day", () => {
@@ -49,5 +53,109 @@ describe("resolveAutomaticTimezonePreview", () => {
         now,
       }),
     ).toEqual({ timezone: "America/New_York" });
+  });
+});
+
+describe("createAutomaticTimezoneRunner", () => {
+  test("aborts an in-flight check before PATCH if study begins mid-flight, then flushes on session end", async () => {
+    const gate = Promise.withResolvers<void>();
+    const triggers: string[] = [];
+    const notices: string[] = [];
+    let patches = 0;
+
+    const runner = createAutomaticTimezoneRunner({
+      isVisible: () => true,
+      onNotice: (tz) => notices.push(tz),
+      onCheck: async ({ trigger, shouldDefer }: AutomaticTimezoneCheckContext) => {
+        triggers.push(trigger);
+        if (triggers.length === 1) {
+          await gate.promise;
+          if (shouldDefer()) return null;
+        }
+        patches += 1;
+        return "Asia/Tokyo";
+      },
+    });
+
+    // Open starts check #1, which pauses on async overview refresh.
+    runner.syncState({ enabled: true, inStudySession: false });
+    await Promise.resolve();
+    expect(triggers).toEqual(["open"]);
+
+    // User clicks into a study session before overview refresh resolves.
+    runner.syncState({ enabled: true, inStudySession: true });
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    // Must NOT patch or show notice while studying.
+    expect(patches).toBe(0);
+    expect(notices).toEqual([]);
+
+    // Once the study session ends, the deferred check runs and notifies.
+    runner.syncState({ enabled: true, inStudySession: false });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(triggers).toEqual(["open", "session-end"]);
+    expect(patches).toBe(1);
+    expect(notices).toEqual(["Asia/Tokyo"]);
+  });
+
+  test("queues a follow-up check instead of dropping triggers arriving while in flight", async () => {
+    const gate = Promise.withResolvers<void>();
+    const triggers: string[] = [];
+    const notices: string[] = [];
+
+    const runner = createAutomaticTimezoneRunner({
+      isVisible: () => true,
+      onNotice: (tz) => notices.push(tz),
+      onCheck: async ({ trigger }) => {
+        triggers.push(trigger);
+        if (triggers.length === 1) {
+          await gate.promise;
+          return null;
+        }
+        return "Asia/Tokyo";
+      },
+    });
+
+    runner.syncState({ enabled: true, inStudySession: false });
+    await Promise.resolve();
+    // A return trigger arrives while the initial check is still in flight.
+    runner.trigger("return");
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(triggers).toEqual(["open", "return"]);
+    expect(notices).toEqual(["Asia/Tokyo"]);
+  });
+
+  test("flushes a post-session check when enabled was false at session end and later becomes true", async () => {
+    const triggers: string[] = [];
+    const notices: string[] = [];
+
+    const runner = createAutomaticTimezoneRunner({
+      isVisible: () => true,
+      onNotice: (tz) => notices.push(tz),
+      onCheck: async ({ trigger }) => {
+        triggers.push(trigger);
+        return trigger === "session-end" ? "Asia/Tokyo" : null;
+      },
+    });
+
+    runner.syncState({ enabled: true, inStudySession: false });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(triggers).toEqual(["open"]);
+
+    // Enter study, temporarily disable (e.g. pending offline preferences), end study while disabled.
+    runner.syncState({ enabled: true, inStudySession: true });
+    runner.syncState({ enabled: false, inStudySession: true });
+    runner.syncState({ enabled: false, inStudySession: false });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(triggers).toEqual(["open"]);
+
+    // Re-enable once pending preferences sync -> flushes deferred session-end check.
+    runner.syncState({ enabled: true, inStudySession: false });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(triggers).toEqual(["open", "session-end"]);
+    expect(notices).toEqual(["Asia/Tokyo"]);
   });
 });

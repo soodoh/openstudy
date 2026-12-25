@@ -8,8 +8,15 @@ import {
   OFFLINE_STUDY_SETTINGS_VERSION,
   type OfflineStudySettingsChange,
 } from "@openstudy/domain";
+import { hasPendingCollectionPreferences } from "./pending-kinds/settings";
 import { projectPendingReplica } from "./pending-overlay";
-import { type OfflineStudySettingsIntent, planOfflineStudySettings } from "./study-settings";
+import {
+  describeStudySettingsChange,
+  instanceStudySettings,
+  type OfflineStudySettingsIntent,
+  planOfflineStudySettings,
+  rebaseStudySettingsChange,
+} from "./study-settings";
 import type { OfflinePendingChange, OfflineSyncLedger } from "./sync-ledger";
 
 const collectionId = "collection";
@@ -196,4 +203,90 @@ test("plans and projects an automatic time zone change in the local overlay", ()
   });
   const local = projectPendingReplica(snapshot, ledger).snapshot;
   expect(local.collection).toMatchObject({ timezone: "Asia/Tokyo", timezoneAutomatic: true });
+});
+
+test("Automatic -> Fixed on the displayed zone pins timezone in overlay, Sync Hub descriptions, and rebase", () => {
+  const laSnapshot: CollectionSnapshot = {
+    ...snapshot,
+    collection: {
+      ...snapshot.collection,
+      timezone: "America/Los_Angeles",
+      timezoneAutomatic: true,
+    },
+  };
+  const pinChange = planOfflineStudySettings(
+    laSnapshot,
+    {
+      kind: "collection_preferences",
+      after: { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
+    },
+    nextId,
+  );
+  expect(pinChange).not.toBeNull();
+  if (!pinChange) return;
+
+  // Even if a pull advances canonical to Tokyo, local overlay stays pinned to Fixed Los Angeles.
+  const pulledTokyo: CollectionSnapshot = {
+    ...laSnapshot,
+    collection: { ...laSnapshot.collection, timezone: "Asia/Tokyo", timezoneAutomatic: true },
+  };
+  const entry: OfflinePendingChange = {
+    id: "pin-la",
+    requires: [],
+    releasesDependents: true,
+    authoredAt: 100,
+    edit: {
+      version: OFFLINE_STUDY_SETTINGS_VERSION,
+      operationId: "pin-la",
+      collectionId,
+      baseRevision: 1,
+      syncEpoch: "epoch",
+      command: {
+        type: "study_settings.offline_change",
+        payload: { change: pinChange, dependsOn: [] },
+      },
+    },
+  };
+  const overlay = projectPendingReplica(pulledTokyo, { pending: [entry], verified: [] }).snapshot;
+  expect(overlay.collection).toMatchObject({
+    timezone: "America/Los_Angeles",
+    timezoneAutomatic: false,
+  });
+
+  // Sync Hub displays both timezone and timezoneAutomatic and can rebase "Apply mine" over Paris.
+  const fixedParis: CollectionSnapshot = {
+    ...laSnapshot,
+    collection: { ...laSnapshot.collection, timezone: "Europe/Paris", timezoneAutomatic: false },
+  };
+  expect(describeStudySettingsChange(pinChange)).toEqual([
+    { label: "timezone", value: "America/Los_Angeles" },
+    { label: "timezoneAutomatic", value: false },
+  ]);
+  expect(instanceStudySettings(fixedParis, pinChange)).toEqual([
+    { label: "timezone", value: "Europe/Paris" },
+    { label: "timezoneAutomatic", value: false },
+  ]);
+  expect(rebaseStudySettingsChange(fixedParis, pinChange)).toEqual({
+    kind: "collection_preferences",
+    before: { timezone: "Europe/Paris", timezoneAutomatic: false, dayRolloverHour: 4 },
+    after: { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
+  });
+});
+
+test("hasPendingCollectionPreferences ignores Unsupported Pending Changes safely without throwing", () => {
+  const unsupported = {
+    id: "future-v8",
+    requires: [],
+    releasesDependents: true,
+    authoredAt: 100,
+    edit: {
+      version: OFFLINE_STUDY_SETTINGS_VERSION,
+      operationId: "future-v8",
+      collectionId,
+      baseRevision: 1,
+      syncEpoch: "epoch",
+      command: { type: "study_settings.future_change", payload: {} },
+    },
+  } as unknown as OfflinePendingChange;
+  expect(hasPendingCollectionPreferences([unsupported])).toBe(false);
 });

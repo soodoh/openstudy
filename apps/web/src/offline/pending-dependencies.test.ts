@@ -619,22 +619,79 @@ describe("chains of local changes", () => {
     ).toBe("auto-tz");
   });
 
-  test("a rating does not depend on a timezoneAutomatic toggle that keeps the same zone and rollover", () => {
+  test("a Fixed -> Automatic same-zone toggle does not block ratings, while an Automatic -> Fixed pin chains on timezone", () => {
+    const fixedSnapshot = {
+      ...dependencySnapshot,
+      collection: {
+        ...dependencySnapshot.collection,
+        timezone: "UTC",
+        timezoneAutomatic: false,
+      },
+    };
+    // Fixed -> Automatic keeping UTC writes only timezoneAutomatic, so a rating does not wait.
     expect(
       after(
         [
           [
-            "toggle-auto",
+            "enable-auto",
             () =>
               planStudySettings({
                 kind: "collection_preferences",
-                after: { timezone: "UTC", timezoneAutomatic: false, dayRolloverHour: 4 },
+                after: { timezone: "UTC", timezoneAutomatic: true, dayRolloverHour: 4 },
               }),
           ],
         ],
         (view) => rate(view),
+        fixedSnapshot,
       ),
     ).toBe("");
+
+    // Automatic -> Fixed pinning depends on an earlier auto-move, and a later fixed zone edit
+    // depends on that pin.
+    const laSnapshot = {
+      ...dependencySnapshot,
+      collection: {
+        ...dependencySnapshot.collection,
+        timezone: "America/Los_Angeles",
+        timezoneAutomatic: true,
+      },
+      studyUsage: {
+        studyDay: getStudyDay(NOW, { timezone: "America/Los_Angeles", dayRolloverHour: 4 }),
+        byCardId: {},
+      },
+    };
+    expect(
+      after(
+        [["auto-tz", () => planAutomaticTimezone("Asia/Tokyo")]],
+        () =>
+          planStudySettings({
+            kind: "collection_preferences",
+            after: { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 4 },
+          }),
+        laSnapshot,
+      ),
+    ).toBe("auto-tz");
+    expect(
+      after(
+        [
+          ["auto-tz", () => planAutomaticTimezone("Asia/Tokyo")],
+          [
+            "pin-fixed",
+            () =>
+              planStudySettings({
+                kind: "collection_preferences",
+                after: { timezone: "Asia/Tokyo", timezoneAutomatic: false, dayRolloverHour: 4 },
+              }),
+          ],
+        ],
+        () =>
+          planStudySettings({
+            kind: "collection_preferences",
+            after: { timezone: "Europe/Paris", timezoneAutomatic: false, dayRolloverHour: 4 },
+          }),
+        laSnapshot,
+      ),
+    ).toBe("auto-tz pin-fixed");
   });
 
   test("a rating waits for Deck changes that place its Home Deck, not for renames", () => {

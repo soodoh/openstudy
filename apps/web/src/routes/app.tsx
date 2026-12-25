@@ -12,6 +12,7 @@ import {
   Outlet,
   redirect,
   useNavigate,
+  useRouter,
   useRouterState,
 } from "@tanstack/react-router";
 import { useCallback, useMemo, useRef } from "react";
@@ -19,9 +20,13 @@ import { renderAppRouterLink } from "../components/app-navigation";
 import { AutomaticTimezoneNotice } from "../components/automatic-timezone-notice";
 import { CollectionProvider, useCollection } from "../components/collection-context";
 import { TimezoneChoice } from "../components/timezone-choice";
-import { type AutomaticTimezoneTrigger, useAutomaticTimezoneSync } from "../lib/automatic-timezone";
+import {
+  type AutomaticTimezoneCheckContext,
+  useAutomaticTimezoneSync,
+} from "../lib/automatic-timezone";
 import { getHttpErrorStatus } from "../lib/http-error";
 import { createOperationId } from "../lib/operation-id";
+import { readOfflineIdentity } from "../offline/identity";
 import { signOutPath } from "../offline/navigation";
 import { hasPendingCollectionPreferences } from "../offline/pending-kinds/settings";
 import { OfflineAccessLocked } from "../offline/sign-out";
@@ -86,7 +91,13 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
     },
   });
   const navigate = useNavigate();
+  const router = useRouter();
   const identity = useOfflineIdentity();
+  const tabOwnsSession =
+    identity !== undefined &&
+    !identity.signedOut &&
+    !identity.locked &&
+    (!identity.userId || identity.userId === session.user.id);
   const offlineSession = useOfflineSession(identity, { expectedUserId: session.user.id });
   const loadedReplica = useOfflineReplica(session.user.id);
   const replica = loadedReplica?.grant === identity?.grant ? loadedReplica : null;
@@ -114,7 +125,12 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
     activePath === "/app/study" ? (distractionFree ?? ssrStudyDistractionFree) : false;
 
   const checkAutomaticTimezone = useCallback(
-    async (trigger: AutomaticTimezoneTrigger): Promise<string | null> => {
+    async ({ trigger, shouldDefer }: AutomaticTimezoneCheckContext): Promise<string | null> => {
+      const ownsLiveSession = () => {
+        const live = readOfflineIdentity();
+        return !live.signedOut && !live.locked && (!live.userId || live.userId === session.user.id);
+      };
+      if (!ownsLiveSession() || shouldDefer()) return null;
       const detected = detectBrowserTimezone();
       if (!detected) return null;
       const replicaAhead =
@@ -123,8 +139,10 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
         trigger === "open" && !replicaAhead
           ? overviewRef.current
           : ((await refreshOverview().catch(() => null)) ?? overviewRef.current);
+      if (!ownsLiveSession() || shouldDefer()) return null;
       if (
         !currentOverview ||
+        currentOverview.collection.userId !== session.user.id ||
         currentOverview.timezoneAwaitingChoice ||
         !currentOverview.collection.timezoneAutomatic
       ) {
@@ -159,18 +177,20 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
         body?.collection?.timezone === decision.timezone &&
         currentOverview.collection.timezone !== decision.timezone
       ) {
+        // Refresh loader-backed routes (Stats, Browser, caught-up Study) to the new Study Day.
+        void router.invalidate();
         return decision.timezone;
       }
       return null;
     },
-    [refreshOverview, setOverview],
+    [refreshOverview, router, session.user.id, setOverview],
   );
 
   const { notice: timezoneNotice, dismissNotice: dismissTimezoneNotice } = useAutomaticTimezoneSync(
     {
       enabled:
         Boolean(overview) &&
-        identity !== undefined &&
+        tabOwnsSession &&
         loadedReplica !== undefined &&
         !hasPendingPreferences,
       inStudySession: effectiveDistractionFree,

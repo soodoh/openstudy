@@ -31,7 +31,9 @@ export const COLLECTION_OPERATIONS = [
         ...(typeof body.timezoneAutomatic === "boolean"
           ? { timezoneAutomatic: body.timezoneAutomatic }
           : {}),
-        ...(body.automaticUpdate === true ? { automaticUpdate: true as const } : {}),
+        ...(body.automaticUpdate !== undefined
+          ? { automaticUpdate: body.automaticUpdate as true }
+          : {}),
         ...(typeof body.dayRolloverHour === "number"
           ? { dayRolloverHour: body.dayRolloverHour }
           : {}),

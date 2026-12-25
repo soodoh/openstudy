@@ -50,7 +50,22 @@ export function StudyDaySettingsCard({
   }, [preferences.timezone, preferences.timezoneAutomatic, preferences.dayRolloverHour]);
 
   useEffect(() => {
-    setDetectedTimezone(detectBrowserTimezone());
+    const refreshDetected = () => {
+      setDetectedTimezone(detectBrowserTimezone());
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        refreshDetected();
+      }
+    };
+    refreshDetected();
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", refreshDetected);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", refreshDetected);
+    };
   }, []);
 
   const parsedHourPreview = Number.parseInt(dayRolloverHour, 10);
@@ -92,9 +107,22 @@ export function StudyDaySettingsCard({
     }
 
     if (automatic) {
+      const freshDetected = detectBrowserTimezone();
+      setDetectedTimezone(freshDetected);
+      const freshPreview: AutomaticTimezonePreview = resolveAutomaticTimezone
+        ? resolveAutomaticTimezone({
+            currentTimezone: preferences.timezone,
+            detectedTimezone: freshDetected,
+            dayRolloverHour: parsedHour,
+          })
+        : {
+            timezone: preferences.timezoneAutomatic
+              ? preferences.timezone
+              : (freshDetected ?? preferences.timezone),
+          };
       const nextTimezone = preferences.timezoneAutomatic
         ? preferences.timezone
-        : automaticPreview.timezone;
+        : freshPreview.timezone;
       await onSave({
         timezone: nextTimezone,
         timezoneAutomatic: true,

@@ -13,7 +13,10 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { AutomaticTimezoneNotice } from "../components/automatic-timezone-notice";
-import { useAutomaticTimezoneSync } from "../lib/automatic-timezone";
+import {
+  type AutomaticTimezoneCheckContext,
+  useAutomaticTimezoneSync,
+} from "../lib/automatic-timezone";
 import { createOfflineBrowser } from "./browse";
 import { enqueuePendingChanges } from "./browser-pending-queue";
 import { OfflineDeckHierarchyEditor } from "./deck-hierarchy-editor";
@@ -420,15 +423,19 @@ function OfflineRoutes({
     [studyDeckId],
   );
 
-  const checkAutomaticTimezone = useCallback(async (): Promise<string | null> => {
-    const current = replicaRef.current;
-    if (!current.writesAllowed || current.sync.needsReseed) return null;
-    const saved = await enqueuePendingChanges(
-      { generation: current.generation },
-      planAutomaticTimezone(detectBrowserTimezone()),
-    );
-    return saved.status === "saved" ? (saved.result.updatedTimezone ?? null) : null;
-  }, []);
+  const checkAutomaticTimezone = useCallback(
+    async ({ shouldDefer }: AutomaticTimezoneCheckContext): Promise<string | null> => {
+      if (shouldDefer()) return null;
+      const current = replicaRef.current;
+      if (!current.writesAllowed || current.sync.needsReseed) return null;
+      const saved = await enqueuePendingChanges(
+        { generation: current.generation },
+        planAutomaticTimezone(detectBrowserTimezone()),
+      );
+      return saved.status === "saved" ? (saved.result.updatedTimezone ?? null) : null;
+    },
+    [],
+  );
 
   const { notice: timezoneNotice, dismissNotice: dismissTimezoneNotice } = useAutomaticTimezoneSync(
     {

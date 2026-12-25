@@ -292,6 +292,7 @@ export {
   type OfflineSettingsMerge,
   type OfflineStudySettingsChange,
   type OfflineStudySettingsPayload,
+  pinsFixedTimezone,
   sameSettingsValue,
 } from "./offline-study-settings";
 export {

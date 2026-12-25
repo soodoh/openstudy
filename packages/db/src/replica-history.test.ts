@@ -692,7 +692,7 @@ describe("timezoneMovedWithoutUserSinceCheckpoint (server-move and automatic dep
     ).toBe(false);
   });
 
-  test("allows a rating whose automatic dependency settled after a prior User change, unless a later User change followed it", () => {
+  test("deferred automatic dependency clears a prior external User change only for rating verification, never for settings merges", () => {
     const { receipt, ctx } = setup();
     receipt("user-fixed", "collection.update_preferences", {
       collection: true,
@@ -705,11 +705,21 @@ describe("timezoneMovedWithoutUserSinceCheckpoint (server-move and automatic dep
         timezone: "Asia/Tokyo",
       },
     });
+    // Default (settings merge): must NOT mask the external User's fixed timezone.
     expect(
       timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
         device: "Asia/Tokyo",
-        current: "Europe/London",
+        current: "Europe/Paris",
         dependsOn: ["auto-dep"],
+      }),
+    ).toBe(false);
+    // Read-only rating verification (ADR-0014): allows the Review's recorded Study Day.
+    expect(
+      timezoneMovedWithoutUserSinceCheckpoint(ctx(), {
+        device: "Asia/Tokyo",
+        current: "Europe/Paris",
+        dependsOn: ["auto-dep"],
+        allowDeferredAfterUserChange: true,
       }),
     ).toBe(true);
 
@@ -722,6 +732,7 @@ describe("timezoneMovedWithoutUserSinceCheckpoint (server-move and automatic dep
         device: "Asia/Tokyo",
         current: "Europe/Berlin",
         dependsOn: ["auto-dep"],
+        allowDeferredAfterUserChange: true,
       }),
     ).toBe(false);
   });

@@ -115,6 +115,22 @@ function mergeFields(
   return conflicts.length ? { ok: false, fields: conflicts } : { ok: true, changes };
 }
 
+/**
+ * Whether an offline Collection preferences change switches from Automatic to Fixed, which
+ * explicitly pins `after.timezone` even when `before.timezone === after.timezone`.
+ */
+export function pinsFixedTimezone(
+  before: OfflineCollectionPreferences,
+  after: OfflineCollectionPreferences,
+): boolean {
+  const includeAutomatic =
+    before.timezoneAutomatic !== undefined || after.timezoneAutomatic !== undefined;
+  if (!includeAutomatic) return false;
+  const beforeAutomatic = before.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
+  const afterAutomatic = after.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
+  return beforeAutomatic && !afterAutomatic;
+}
+
 export function mergeOfflineCollectionPreferences(
   before: OfflineCollectionPreferences,
   after: OfflineCollectionPreferences,
@@ -122,9 +138,7 @@ export function mergeOfflineCollectionPreferences(
 ): OfflineSettingsMerge<CollectionPreferences> {
   const includeAutomatic =
     before.timezoneAutomatic !== undefined || after.timezoneAutomatic !== undefined;
-  const beforeAutomatic = before.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
-  const afterAutomatic = after.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
-  const pinningFixedZone = includeAutomatic && beforeAutomatic && !afterAutomatic;
+  const pinningFixedZone = pinsFixedTimezone(before, after);
   const pick = ({
     timezone,
     timezoneAutomatic,

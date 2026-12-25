@@ -6,6 +6,16 @@ export const AUTOMATIC_TIMEZONE_NOTICE_MS = 8_000;
 
 export type AutomaticTimezoneTrigger = "open" | "return" | "session-end";
 
+export interface AutomaticTimezoneCheckContext {
+  readonly trigger: AutomaticTimezoneTrigger;
+  /**
+   * True when a study session started or syncing became disabled while an async step was in
+   * flight. Calling this records the check as deferred so it runs once study ends and syncing is
+   * enabled again.
+   */
+  readonly shouldDefer: () => boolean;
+}
+
 /**
  * Resolves the zone Automatic mode will use for Settings without moving the Study Day backwards.
  */
@@ -40,8 +50,108 @@ export function resolveAutomaticTimezonePreview({
   }
 }
 
+export interface AutomaticTimezoneRunner {
+  syncState(next: { readonly enabled: boolean; readonly inStudySession: boolean }): void;
+  trigger(trigger: AutomaticTimezoneTrigger): void;
+  isInitialized(): boolean;
+}
+
+/**
+ * Pure lifecycle state machine behind `useAutomaticTimezoneSync`: coordinates open, return, and
+ * post-session deferral without dropping triggers arriving mid-flight or applying mid-session.
+ */
+export function createAutomaticTimezoneRunner({
+  onCheck,
+  onNotice,
+  isVisible = () => typeof document === "undefined" || document.visibilityState === "visible",
+}: {
+  readonly onCheck: (context: AutomaticTimezoneCheckContext) => Promise<string | null>;
+  readonly onNotice: (timezone: string) => void;
+  readonly isVisible?: () => boolean;
+}): AutomaticTimezoneRunner {
+  let enabled = false;
+  let inStudySession = false;
+  let initialized = false;
+  let deferred = false;
+  let deferredTrigger: AutomaticTimezoneTrigger = "return";
+  let inFlight = false;
+
+  const markDeferred = (trigger: AutomaticTimezoneTrigger) => {
+    deferred = true;
+    deferredTrigger = trigger;
+  };
+
+  const run = (trigger: AutomaticTimezoneTrigger) => {
+    if (!enabled) {
+      if (trigger === "session-end") markDeferred("session-end");
+      return;
+    }
+    if (!isVisible()) {
+      markDeferred(trigger);
+      return;
+    }
+    if (inStudySession) {
+      markDeferred(trigger === "open" ? "session-end" : trigger);
+      return;
+    }
+    if (inFlight) {
+      markDeferred(trigger);
+      return;
+    }
+    inFlight = true;
+    initialized = true;
+    deferred = false;
+
+    const shouldDefer = (): boolean => {
+      if (inStudySession || !enabled) {
+        markDeferred(inStudySession ? "session-end" : trigger);
+        return true;
+      }
+      return false;
+    };
+
+    void Promise.resolve()
+      .then(() => onCheck({ trigger, shouldDefer }))
+      .then((updatedTimezone) => {
+        if (updatedTimezone && !inStudySession && enabled) {
+          onNotice(updatedTimezone);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        inFlight = false;
+        if (deferred && enabled && !inStudySession && isVisible()) {
+          run(deferredTrigger);
+        }
+      });
+  };
+
+  return {
+    syncState(next) {
+      const wasStudying = inStudySession;
+      enabled = next.enabled;
+      inStudySession = next.inStudySession;
+      if (wasStudying && !inStudySession) {
+        markDeferred("session-end");
+      }
+      if (!enabled) return;
+      if (!inStudySession && deferred) {
+        run(deferredTrigger);
+      } else if (!initialized) {
+        run("open");
+      }
+    },
+    trigger(kind) {
+      run(kind);
+    },
+    isInitialized() {
+      return initialized;
+    },
+  };
+}
+
 export interface UseAutomaticTimezoneSyncOptions {
-  /** True once Collection state is loaded and writable. */
+  /** True once Collection state is loaded and writable for the active User. */
   readonly enabled: boolean;
   /** True while an active study session is underway; defers updates until it ends. */
   readonly inStudySession: boolean;
@@ -49,7 +159,7 @@ export interface UseAutomaticTimezoneSyncOptions {
    * Runs when the app opens, returns from background, or finishes a study session.
    * Returns the newly applied IANA time zone when it updated, or null when unchanged.
    */
-  readonly onCheck: (trigger: AutomaticTimezoneTrigger) => Promise<string | null>;
+  readonly onCheck: (context: AutomaticTimezoneCheckContext) => Promise<string | null>;
 }
 
 export interface AutomaticTimezoneNoticeState {
@@ -68,19 +178,11 @@ export function useAutomaticTimezoneSync({
   onCheck,
 }: UseAutomaticTimezoneSyncOptions): AutomaticTimezoneNoticeState {
   const [notice, setNotice] = useState<string | null>(null);
-  const enabledRef = useRef(enabled);
-  const inStudySessionRef = useRef(inStudySession);
   const onCheckRef = useRef(onCheck);
-  const initializedRef = useRef(false);
   const wasHiddenRef = useRef(false);
   const wasBlurredRef = useRef(false);
-  const deferredRef = useRef(false);
-  const inFlightRef = useRef(false);
-  const prevInStudySessionRef = useRef(inStudySession);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  enabledRef.current = enabled;
-  inStudySessionRef.current = inStudySession;
   onCheckRef.current = onCheck;
 
   const clearNoticeTimer = useCallback(() => {
@@ -107,57 +209,20 @@ export function useAutomaticTimezoneSync({
     [clearNoticeTimer],
   );
 
-  const runCheck = useCallback(
-    (trigger: AutomaticTimezoneTrigger) => {
-      if (!enabledRef.current) return;
-      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
-        wasHiddenRef.current = true;
-        return;
-      }
-      if (inStudySessionRef.current) {
-        deferredRef.current = true;
-        return;
-      }
-      if (inFlightRef.current) return;
-      inFlightRef.current = true;
-      initializedRef.current = true;
-      deferredRef.current = false;
-      void onCheckRef
-        .current(trigger)
-        .then((updatedTimezone) => {
-          if (updatedTimezone) {
-            showNotice(updatedTimezone);
-          }
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          inFlightRef.current = false;
-        });
-    },
-    [showNotice],
-  );
+  const runnerRef = useRef<AutomaticTimezoneRunner | null>(null);
+  if (runnerRef.current === null) {
+    runnerRef.current = createAutomaticTimezoneRunner({
+      onCheck: (context) => onCheckRef.current(context),
+      onNotice: showNotice,
+    });
+  }
 
-  // Initial open check once enabled (waits for visibility if opened in a background tab).
   useEffect(() => {
-    if (!enabled || initializedRef.current) return;
     if (typeof document !== "undefined" && document.visibilityState !== "visible") {
       wasHiddenRef.current = true;
-      return;
     }
-    runCheck("open");
-  }, [enabled, runCheck]);
-
-  // Apply deferred or mid-session zone changes once a study session ends (and once enabled).
-  useEffect(() => {
-    const wasStudying = prevInStudySessionRef.current;
-    prevInStudySessionRef.current = inStudySession;
-    if (wasStudying && !inStudySession) {
-      deferredRef.current = true;
-    }
-    if (enabled && !inStudySession && deferredRef.current) {
-      runCheck("session-end");
-    }
-  }, [enabled, inStudySession, runCheck]);
+    runnerRef.current?.syncState({ enabled, inStudySession });
+  }, [enabled, inStudySession]);
 
   // Return-to-app lifecycle listeners (visibilitychange, bfcache pageshow, real window blur->focus).
   useEffect(() => {
@@ -168,10 +233,11 @@ export function useAutomaticTimezoneSync({
         wasHiddenRef.current = true;
         return;
       }
-      if (wasHiddenRef.current || !initializedRef.current) {
+      const runner = runnerRef.current;
+      if (runner && (wasHiddenRef.current || !runner.isInitialized())) {
         wasHiddenRef.current = false;
         wasBlurredRef.current = false;
-        runCheck("return");
+        runner.trigger("return");
       }
     };
 
@@ -179,7 +245,7 @@ export function useAutomaticTimezoneSync({
       if (event.persisted && document.visibilityState === "visible") {
         wasHiddenRef.current = false;
         wasBlurredRef.current = false;
-        runCheck("return");
+        runnerRef.current?.trigger("return");
       }
     };
 
@@ -193,7 +259,7 @@ export function useAutomaticTimezoneSync({
     const handleFocus = () => {
       if (wasBlurredRef.current && document.visibilityState === "visible") {
         wasBlurredRef.current = false;
-        runCheck("return");
+        runnerRef.current?.trigger("return");
       }
     };
 
@@ -207,7 +273,7 @@ export function useAutomaticTimezoneSync({
       window.removeEventListener("blur", handleBlur);
       window.removeEventListener("focus", handleFocus);
     };
-  }, [runCheck]);
+  }, []);
 
   useEffect(() => clearNoticeTimer, [clearNoticeTimer]);
 

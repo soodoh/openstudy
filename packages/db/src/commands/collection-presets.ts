@@ -9,11 +9,68 @@ import { computeBulkReschedulePlanForCollection } from "../preset-queries";
 import { parseJsonSafe } from "../row-mappers";
 import { cards, collections, deckPresets, decks, reviews } from "../schema";
 import {
+  type CommandExecutionContext,
   CommandExecutionError,
   type CommandHandlerMap,
   captureReviewTransition,
   schedulingColumns,
 } from "./shared";
+
+export function applyAutomaticTimezoneUpdate(
+  ctx: Pick<
+    CommandExecutionContext,
+    "connection" | "collectionId" | "now" | "recordReplicaChanges"
+  >,
+  targetTimezone: string | undefined,
+  currentRow?: {
+    readonly timezone: string;
+    readonly timezoneAutomatic: boolean;
+    readonly timezoneAwaitingChoice: boolean;
+    readonly dayRolloverHour: number;
+  },
+): "applied" | "deferred" {
+  const row =
+    currentRow ??
+    ctx.connection.db
+      .select({
+        timezone: collections.timezone,
+        timezoneAutomatic: collections.timezoneAutomatic,
+        timezoneAwaitingChoice: collections.timezoneAwaitingChoice,
+        dayRolloverHour: collections.dayRolloverHour,
+      })
+      .from(collections)
+      .where(eq(collections.id, ctx.collectionId))
+      .get();
+  if (!row?.timezoneAutomatic || row.timezoneAwaitingChoice) {
+    return "deferred";
+  }
+  const decision = decideAutomaticTimezoneChange(ctx.now, row, targetTimezone);
+  switch (decision.status) {
+    case "apply":
+      ctx.connection.db
+        .update(collections)
+        .set({ timezone: decision.timezone, updatedAt: ctx.now })
+        .where(eq(collections.id, ctx.collectionId))
+        .run();
+      ctx.recordReplicaChanges({
+        collection: true,
+        timezoneChange: {
+          by: "automatic",
+          from: row.timezone,
+          timezone: decision.timezone,
+        },
+      });
+      return "applied";
+    case "wait":
+    case "unchanged":
+    case "invalid":
+      return "deferred";
+    default: {
+      const exhaustive: never = decision;
+      throw new Error(`Unhandled automatic timezone decision: ${String(exhaustive)}`);
+    }
+  }
+}
 
 export const collectionPresetCommandHandlers: CommandHandlerMap<
   | "collection.update_preferences"
@@ -22,52 +79,13 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
   | "deck_preset.delete"
   | "deck_preset.reschedule_cards"
 > = {
-  "collection.update_preferences"(
-    { connection, collectionId, now, serverTimezoneMove, recordReplicaChanges },
-    payload,
-  ) {
+  "collection.update_preferences"(ctx, payload) {
+    const { connection, collectionId, now, serverTimezoneMove, recordReplicaChanges } = ctx;
     if (payload.automaticUpdate) {
-      const currentRow = connection.db
-        .select({
-          timezone: collections.timezone,
-          timezoneAutomatic: collections.timezoneAutomatic,
-          timezoneAwaitingChoice: collections.timezoneAwaitingChoice,
-          dayRolloverHour: collections.dayRolloverHour,
-        })
-        .from(collections)
-        .where(eq(collections.id, collectionId))
-        .get();
-      if (!currentRow?.timezoneAutomatic || currentRow.timezoneAwaitingChoice) {
+      if (applyAutomaticTimezoneUpdate(ctx, payload.timezone) !== "applied") {
         recordReplicaChanges({});
-        return [collectionId];
       }
-      const decision = decideAutomaticTimezoneChange(now, currentRow, payload.timezone);
-      switch (decision.status) {
-        case "apply":
-          connection.db
-            .update(collections)
-            .set({ timezone: decision.timezone, updatedAt: now })
-            .where(eq(collections.id, collectionId))
-            .run();
-          recordReplicaChanges({
-            collection: true,
-            timezoneChange: {
-              by: "automatic",
-              from: currentRow.timezone,
-              timezone: decision.timezone,
-            },
-          });
-          return [collectionId];
-        case "wait":
-        case "unchanged":
-        case "invalid":
-          recordReplicaChanges({});
-          return [collectionId];
-        default: {
-          const exhaustive: never = decision;
-          throw new Error(`Unhandled automatic timezone decision: ${String(exhaustive)}`);
-        }
-      }
+      return [collectionId];
     }
 
     const updates: {
@@ -85,8 +103,48 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
       updatedAt: now,
     };
     if (payload.timezone !== undefined) {
-      updates.timezone = payload.timezone;
-      updates.timezoneAwaitingChoice = false;
+      if (payload.timezoneAutomatic === true) {
+        const currentRow = connection.db
+          .select({
+            timezone: collections.timezone,
+            timezoneAwaitingChoice: collections.timezoneAwaitingChoice,
+            dayRolloverHour: collections.dayRolloverHour,
+          })
+          .from(collections)
+          .where(eq(collections.id, collectionId))
+          .get();
+        if (!currentRow || currentRow.timezoneAwaitingChoice) {
+          updates.timezone = payload.timezone;
+          updates.timezoneAwaitingChoice = false;
+        } else {
+          // Enabling Automatic on an active Collection must never move the Study Day backwards.
+          const decision = decideAutomaticTimezoneChange(
+            now,
+            {
+              timezone: currentRow.timezone,
+              dayRolloverHour: payload.dayRolloverHour ?? currentRow.dayRolloverHour,
+            },
+            payload.timezone,
+          );
+          switch (decision.status) {
+            case "apply":
+              updates.timezone = decision.timezone;
+              updates.timezoneAwaitingChoice = false;
+              break;
+            case "wait":
+            case "unchanged":
+            case "invalid":
+              break;
+            default: {
+              const exhaustive: never = decision;
+              throw new Error(`Unhandled automatic timezone decision: ${String(exhaustive)}`);
+            }
+          }
+        }
+      } else {
+        updates.timezone = payload.timezone;
+        updates.timezoneAwaitingChoice = false;
+      }
     }
     if (payload.timezoneAutomatic !== undefined) {
       updates.timezoneAutomatic = payload.timezoneAutomatic;
@@ -133,10 +191,10 @@ export const collectionPresetCommandHandlers: CommandHandlerMap<
     connection.db.update(collections).set(updates).where(eq(collections.id, collectionId)).run();
     recordReplicaChanges({
       collection: true,
-      ...(payload.timezone !== undefined
+      ...(updates.timezone !== undefined
         ? {
             timezoneChange: serverTimezoneMove
-              ? { by: "server-move", timezone: payload.timezone }
+              ? { by: "server-move", timezone: updates.timezone }
               : { by: "user" },
           }
         : {}),

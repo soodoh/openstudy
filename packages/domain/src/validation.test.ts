@@ -19,7 +19,9 @@ import {
   FSRS_6_DEFAULT_WEIGHTS,
   isValidIanaTimezone,
   isValidStudyDay,
+  mergeOfflineCollectionPreferences,
   normalizeCollectionUiPreferences,
+  pinsFixedTimezone,
   STANDARD_BUILTIN_NOTE_TYPES,
   validateAttemptInput,
   validateCleanupPreferences,
@@ -1496,5 +1498,53 @@ describe("@openstudy/domain validators", () => {
         automatic: false,
       }).ok,
     ).toBe(false);
+  });
+
+  test("pinsFixedTimezone and mergeOfflineCollectionPreferences enforce fixed-zone pinning", () => {
+    expect(
+      pinsFixedTimezone(
+        { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+        { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
+      ),
+    ).toBe(true);
+    expect(
+      pinsFixedTimezone(
+        { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
+        { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+      ),
+    ).toBe(false);
+    expect(
+      pinsFixedTimezone(
+        { timezone: "UTC", dayRolloverHour: 4 },
+        { timezone: "Asia/Tokyo", dayRolloverHour: 4 },
+      ),
+    ).toBe(false);
+
+    // Pinning Automatic -> Fixed on the displayed zone succeeds when Instance matches.
+    expect(
+      mergeOfflineCollectionPreferences(
+        { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+        { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
+        { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+      ),
+    ).toEqual({ ok: true, changes: { timezoneAutomatic: false } });
+
+    // Pinning Automatic -> Fixed conflicts on timezone when another User moved the zone.
+    expect(
+      mergeOfflineCollectionPreferences(
+        { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+        { timezone: "America/Los_Angeles", timezoneAutomatic: false, dayRolloverHour: 4 },
+        { timezone: "Europe/Paris", timezoneAutomatic: false, dayRolloverHour: 4 },
+      ),
+    ).toEqual({ ok: false, fields: ["timezone"] });
+
+    // Switching Fixed -> Automatic on the same zone merges independently with a rollover edit.
+    expect(
+      mergeOfflineCollectionPreferences(
+        { timezone: "UTC", timezoneAutomatic: false, dayRolloverHour: 4 },
+        { timezone: "UTC", timezoneAutomatic: true, dayRolloverHour: 4 },
+        { timezone: "UTC", timezoneAutomatic: false, dayRolloverHour: 6 },
+      ),
+    ).toEqual({ ok: true, changes: { timezoneAutomatic: true } });
   });
 });

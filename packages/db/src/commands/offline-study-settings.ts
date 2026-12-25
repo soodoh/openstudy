@@ -4,9 +4,9 @@ import {
   mergeOfflineDeckSettings,
   type OfflineSettingsMerge,
   type OfflineStudySettingsChange,
+  pinsFixedTimezone,
   sameSettingsValue,
 } from "@openstudy/domain";
-import { decideAutomaticTimezoneChange } from "@openstudy/scheduler";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   requireVerifiedDependencies,
@@ -14,7 +14,10 @@ import {
 } from "../replica-history";
 import { mapCollectionRow, mapDeckPresetRow, mapDeckRow } from "../row-mappers";
 import { collections, deckPresets, decks } from "../schema";
-import { collectionPresetCommandHandlers } from "./collection-presets";
+import {
+  applyAutomaticTimezoneUpdate,
+  collectionPresetCommandHandlers,
+} from "./collection-presets";
 import { deckCommandHandlers } from "./decks";
 import {
   type CommandExecutionContext,
@@ -74,7 +77,7 @@ function applyChange(
       if (!row) throw new CommandExecutionError("COLLECTION_NOT_FOUND", "Collection not found.");
       const current = mapCollectionRow(row);
       if (change.automatic) {
-        const recordDeferred = () => {
+        if (applyAutomaticTimezoneUpdate(ctx, change.after.timezone, row) !== "applied") {
           // Record the device's queued target so ratings queued after this automatic change still
           // verify on their recorded Study Day even when the Instance keeps another zone or moves
           // automatically again before those ratings upload.
@@ -85,27 +88,8 @@ function applyChange(
               timezone: change.after.timezone,
             },
           });
-          return [ctx.collectionId];
-        };
-        if (!row.timezoneAutomatic || row.timezoneAwaitingChoice) {
-          return recordDeferred();
         }
-        const decision = decideAutomaticTimezoneChange(ctx.now, current, change.after.timezone);
-        switch (decision.status) {
-          case "apply":
-            return presetHandlers["collection.update_preferences"](ctx, {
-              timezone: decision.timezone,
-              automaticUpdate: true,
-            });
-          case "wait":
-          case "unchanged":
-          case "invalid":
-            return recordDeferred();
-          default: {
-            const exhaustive: never = decision;
-            throw new Error(`Unhandled automatic timezone decision: ${String(exhaustive)}`);
-          }
-        }
+        return [ctx.collectionId];
       }
       const serverMovedWithoutUser =
         current.timezone !== change.before.timezone &&
@@ -124,8 +108,7 @@ function applyChange(
       );
       const pinningAfterNonUserMove =
         serverMovedWithoutUser &&
-        change.before.timezoneAutomatic !== false &&
-        change.after.timezoneAutomatic === false &&
+        pinsFixedTimezone(change.before, change.after) &&
         current.timezone !== change.after.timezone;
       // The form always shows a time zone, so saving any of it chooses that one.
       const changes = {

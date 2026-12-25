@@ -52,6 +52,7 @@ function nonUserMovedRatingTimezone(
     device,
     current: row.timezone,
     dependsOn,
+    allowDeferredAfterUserChange: true,
   })
     ? device
     : undefined;

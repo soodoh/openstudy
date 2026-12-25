@@ -1075,3 +1075,94 @@ test("switching offline from Automatic to Fixed on the displayed zone pins that 
     timezoneAutomatic: false,
   });
 });
+
+test("an offline manual timezone edit behind a deferred automatic move still conflicts with an external User's fixed timezone", () => {
+  const { db, snapshot, online } = setup({ timezone: "America/Los_Angeles" });
+  const seed = snapshot();
+  const at = Date.UTC(2050, 0, 2, 20);
+  const autoTokyo = offline(seed, {
+    kind: "collection_preferences",
+    before: { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+    after: { timezone: "Asia/Tokyo", timezoneAutomatic: true, dayRolloverHour: 4 },
+    automatic: true,
+  });
+  const setFixedBerlin = offline(
+    seed,
+    {
+      kind: "collection_preferences",
+      before: { timezone: "Asia/Tokyo", timezoneAutomatic: true, dayRolloverHour: 4 },
+      after: { timezone: "Europe/Berlin", timezoneAutomatic: false, dayRolloverHour: 4 },
+    },
+    [autoTokyo.operationId],
+  );
+
+  // Another device explicitly pinned Fixed Europe/Paris before this device reconnected.
+  online({
+    type: "collection.update_preferences",
+    payload: { timezone: "Europe/Paris", timezoneAutomatic: false },
+  });
+
+  // The automatic move settles cleanly without overwriting Europe/Paris.
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), autoTokyo, at)).toMatchObject({
+    ok: true,
+  });
+  // The dependent manual edit MUST conflict instead of silently overwriting Fixed Europe/Paris.
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), setFixedBerlin, at + 60_000),
+  ).toMatchObject({
+    ok: false,
+    code: "OFFLINE_SETTINGS_CONFLICT",
+  });
+  expect(snapshot().collection).toMatchObject({
+    timezone: "Europe/Paris",
+    timezoneAutomatic: false,
+  });
+});
+
+test("pinning Fixed on an offline auto-moved zone succeeds without spurious conflict when another device auto-moved ahead", () => {
+  const { db, snapshot, collectionId } = setup({ timezone: "America/Los_Angeles" });
+  const seed = snapshot();
+  // 2050-01-02T16:00:00Z: Auckland (UTC+13) is 2050-01-03 05:00 (2050-01-03);
+  // London (UTC+0) is 2050-01-02 16:00 (2050-01-02); LA (UTC-8) is 2050-01-02 08:00 (2050-01-02).
+  const at = Date.UTC(2050, 0, 2, 16);
+  const autoLondon = offline(seed, {
+    kind: "collection_preferences",
+    before: { timezone: "America/Los_Angeles", timezoneAutomatic: true, dayRolloverHour: 4 },
+    after: { timezone: "Europe/London", timezoneAutomatic: true, dayRolloverHour: 4 },
+    automatic: true,
+  });
+  const pinLondon = offline(
+    seed,
+    {
+      kind: "collection_preferences",
+      before: { timezone: "Europe/London", timezoneAutomatic: true, dayRolloverHour: 4 },
+      after: { timezone: "Europe/London", timezoneAutomatic: false, dayRolloverHour: 4 },
+    },
+    [autoLondon.operationId],
+  );
+
+  executeCollectionCommand(
+    db,
+    {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      collectionId,
+      operationId: crypto.randomUUID(),
+      command: {
+        type: "collection.update_preferences",
+        payload: { timezone: "Pacific/Auckland", automaticUpdate: true },
+      },
+    },
+    { actorUserId: "learner", now: at },
+  );
+
+  expect(
+    applyUserOfflineChange(collectionOf(db, "learner"), autoLondon, at + 30_000),
+  ).toMatchObject({ ok: true });
+  expect(applyUserOfflineChange(collectionOf(db, "learner"), pinLondon, at + 60_000)).toMatchObject(
+    { ok: true },
+  );
+  expect(snapshot().collection).toMatchObject({
+    timezone: "Europe/London",
+    timezoneAutomatic: false,
+  });
+});

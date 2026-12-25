@@ -313,10 +313,18 @@ export function timezoneMovedWithoutUserSinceCheckpoint(
     device,
     current,
     dependsOn = [],
+    allowDeferredAfterUserChange = false,
   }: {
     readonly device: unknown;
     readonly current: string;
     readonly dependsOn?: readonly string[];
+    /**
+     * Only true for read-only Review Study Day verification (ADR-0014): a rating queued behind a
+     * deferred automatic move still verifies on its recorded Study Day even if another device made
+     * a manual timezone change first. Manual settings merges keep this false so an external User
+     * timezone change still produces an offline conflict.
+     */
+    readonly allowDeferredAfterUserChange?: boolean;
   },
 ): boolean {
   if (typeof device !== "string" || baseRevision === null) return false;
@@ -374,8 +382,12 @@ export function timezoneMovedWithoutUserSinceCheckpoint(
         break;
       case "automatic-deferred":
         if (deps.has(operationId) && tc.timezone === device) {
-          matchedAutomaticDependency = true;
-          sawUserChange = false;
+          if (!sawUserChange) {
+            matchedAutomaticDependency = true;
+          } else if (allowDeferredAfterUserChange) {
+            matchedAutomaticDependency = true;
+            sawUserChange = false;
+          }
         }
         break;
       default: {

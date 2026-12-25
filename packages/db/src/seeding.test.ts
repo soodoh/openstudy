@@ -559,6 +559,51 @@ describe("choosing the Collection time zone", () => {
         automatic: false,
         awaiting: false,
       });
+
+      // Switching Fixed -> Automatic enforces Study Day monotonicity on the server command seam.
+      expect(
+        collection.run({
+          type: "collection.update_preferences",
+          payload: { timezone: "Asia/Tokyo", timezoneAutomatic: false },
+        }).ok,
+      ).toBe(true);
+      // At 2026-01-15T20:00:00Z, Tokyo is on 2026-01-16 while LA is on 2026-01-15: keep Tokyo.
+      expect(
+        collection.run(
+          {
+            type: "collection.update_preferences",
+            payload: { timezone: "America/Los_Angeles", timezoneAutomatic: true },
+          },
+          Date.UTC(2026, 0, 15, 20, 0, 0),
+        ).ok,
+      ).toBe(true);
+      expect(collection.state()).toEqual({
+        timezone: "Asia/Tokyo",
+        automatic: true,
+        awaiting: false,
+      });
+
+      // Fixed LA -> Automatic with forward Tokyo applies Tokyo right away.
+      expect(
+        collection.run({
+          type: "collection.update_preferences",
+          payload: { timezone: "America/Los_Angeles", timezoneAutomatic: false },
+        }).ok,
+      ).toBe(true);
+      expect(
+        collection.run(
+          {
+            type: "collection.update_preferences",
+            payload: { timezone: "Asia/Tokyo", timezoneAutomatic: true },
+          },
+          Date.UTC(2026, 0, 15, 20, 0, 0),
+        ).ok,
+      ).toBe(true);
+      expect(collection.state()).toEqual({
+        timezone: "Asia/Tokyo",
+        automatic: true,
+        awaiting: false,
+      });
     } finally {
       collection.close();
     }
