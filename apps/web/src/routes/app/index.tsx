@@ -13,6 +13,13 @@ import { renderAppRouterLink } from "../../components/app-navigation";
 import { useCollection } from "../../components/collection-context";
 import { CustomStudyLauncher } from "../../components/custom-study-launcher";
 import {
+  applyPresetToSubdecksApi,
+  createDeckApi,
+  patchDeckApi,
+  trashDeckApi,
+  unburyDeckApi,
+} from "../../lib/deck-client";
+import {
   createFilteredDeckApi,
   deleteFilteredDeckApi,
   emptyFilteredDeckApi,
@@ -21,7 +28,6 @@ import {
   updateFilteredDeckApi,
 } from "../../lib/filtered-deck-client";
 import { getHttpErrorStatus } from "../../lib/http-error";
-import { createOperationId } from "../../lib/operation-id";
 import { formatPageTitle } from "../../lib/page-title";
 import {
   deckMediaBadge,
@@ -31,7 +37,6 @@ import {
 import { useDeckMedia } from "../../offline/use-deck-media";
 import { OfflineReplicaContext } from "../../offline/use-offline-replica";
 import { getCollectionOverviewFn } from "../../server/collection-fns";
-import type { CollectionOverviewData } from "../../server/runtime-registry";
 
 export const Route = createFileRoute("/app/")({
   loader: async () => {
@@ -116,26 +121,9 @@ function DecksIndexPage() {
       setStatusMessage(null);
       setBusy(true);
       try {
-        const response = await fetch("/api/collection/decks", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            name,
-            parentDeckId,
-            operationId: createOperationId(),
-          }),
-        });
-        const body = (await response.json().catch(() => null)) as {
-          overview?: CollectionOverviewData;
-          error?: string;
-        } | null;
-
-        if (!response.ok) {
-          throw new Error(body?.error ?? "Could not create Deck.");
-        }
-        if (body?.overview) {
-          setOverview(body.overview);
+        const res = await createDeckApi({ name, parentDeckId });
+        if (res.overview) {
+          setOverview(res.overview);
         }
         setStatusMessage(`Created Deck "${name}".`);
       } finally {
@@ -151,25 +139,13 @@ function DecksIndexPage() {
       setStatusMessage(null);
       setBusy(true);
       try {
-        const response = await fetch(`/api/collection/decks/${encodeURIComponent(deckId)}`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            name,
-            operationId: createOperationId(),
-          }),
+        const res = await patchDeckApi({
+          deckId,
+          name,
+          fallbackError: "Could not rename Deck.",
         });
-        const body = (await response.json().catch(() => null)) as {
-          overview?: CollectionOverviewData;
-          error?: string;
-        } | null;
-
-        if (!response.ok) {
-          throw new Error(body?.error ?? "Could not rename Deck.");
-        }
-        if (body?.overview) {
-          setOverview(body.overview);
+        if (res.overview) {
+          setOverview(res.overview);
         }
         setStatusMessage(`Renamed Deck to "${name}".`);
       } finally {
@@ -191,25 +167,13 @@ function DecksIndexPage() {
       setStatusMessage(null);
       setBusy(true);
       try {
-        const response = await fetch(`/api/collection/decks/${encodeURIComponent(deckId)}`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            parentDeckId,
-            operationId: createOperationId(),
-          }),
+        const res = await patchDeckApi({
+          deckId,
+          parentDeckId,
+          fallbackError: "Could not move Deck.",
         });
-        const body = (await response.json().catch(() => null)) as {
-          overview?: CollectionOverviewData;
-          error?: string;
-        } | null;
-
-        if (!response.ok) {
-          throw new Error(body?.error ?? "Could not move Deck.");
-        }
-        if (body?.overview) {
-          setOverview(body.overview);
+        if (res.overview) {
+          setOverview(res.overview);
         }
         setStatusMessage("Moved Deck.");
       } finally {
@@ -233,27 +197,15 @@ function DecksIndexPage() {
       setStatusMessage(null);
       setBusy(true);
       try {
-        const response = await fetch(`/api/collection/decks/${encodeURIComponent(deckId)}`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            presetId,
-            overrides,
-            baseRevision: activeOverview.collection.revision,
-            operationId: createOperationId(),
-          }),
+        const res = await patchDeckApi({
+          deckId,
+          presetId,
+          overrides,
+          baseRevision: activeOverview.collection.revision,
+          fallbackError: "Could not save Deck Preset & overrides.",
         });
-        const body = (await response.json().catch(() => null)) as {
-          overview?: CollectionOverviewData;
-          error?: string;
-        } | null;
-
-        if (!response.ok) {
-          throw new Error(body?.error ?? "Could not save Deck Preset & overrides.");
-        }
-        if (body?.overview) {
-          setOverview(body.overview);
+        if (res.overview) {
+          setOverview(res.overview);
         }
         setStatusMessage("Updated Deck Preset & overrides.");
       } finally {
@@ -275,26 +227,14 @@ function DecksIndexPage() {
       setStatusMessage(null);
       setBusy(true);
       try {
-        const response = await fetch(`/api/collection/decks/${encodeURIComponent(deckId)}`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            overrides: { examDeadline },
-            baseRevision: activeOverview.collection.revision,
-            operationId: createOperationId(),
-          }),
+        const res = await patchDeckApi({
+          deckId,
+          overrides: { examDeadline },
+          baseRevision: activeOverview.collection.revision,
+          fallbackError: "Could not update Exam Deadline.",
         });
-        const body = (await response.json().catch(() => null)) as {
-          overview?: CollectionOverviewData;
-          error?: string;
-        } | null;
-
-        if (!response.ok) {
-          throw new Error(body?.error ?? "Could not update Exam Deadline.");
-        }
-        if (body?.overview) {
-          setOverview(body.overview);
+        if (res.overview) {
+          setOverview(res.overview);
         }
         setStatusMessage(
           examDeadline
@@ -314,28 +254,15 @@ function DecksIndexPage() {
       setStatusMessage(null);
       setBusy(true);
       try {
-        const response = await fetch(`/api/collection/decks/${encodeURIComponent(deckId)}/unbury`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            baseRevision: activeOverview.collection.revision,
-            operationId: createOperationId(),
-          }),
+        const res = await unburyDeckApi({
+          deckId,
+          baseRevision: activeOverview.collection.revision,
+          fallbackError: "Could not unbury Deck subtree.",
         });
-        const body = (await response.json().catch(() => null)) as {
-          unburiedCardIds?: readonly string[];
-          overview?: CollectionOverviewData;
-          error?: string;
-        } | null;
-
-        if (!response.ok) {
-          throw new Error(body?.error ?? "Could not unbury Deck subtree.");
+        if (res.overview) {
+          setOverview(res.overview);
         }
-        if (body?.overview) {
-          setOverview(body.overview);
-        }
-        const count = body?.unburiedCardIds?.length ?? 0;
+        const count = res.unburiedCardIds.length;
         setStatusMessage(
           count > 0
             ? `Unburied ${count} ${count === 1 ? "Card" : "Cards"}.`
@@ -356,32 +283,16 @@ function DecksIndexPage() {
       setStatusMessage(null);
       setBusy(true);
       try {
-        const response = await fetch(
-          `/api/collection/decks/${encodeURIComponent(deckId)}/apply-preset`,
-          {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            credentials: "same-origin",
-            body: JSON.stringify({
-              presetId,
-              baseRevision: activeOverview.collection.revision,
-              operationId: createOperationId(),
-            }),
-          },
-        );
-        const body = (await response.json().catch(() => null)) as {
-          updatedDeckIds?: readonly string[];
-          overview?: CollectionOverviewData;
-          error?: string;
-        } | null;
-
-        if (!response.ok) {
-          throw new Error(body?.error ?? "Could not apply preset to subdecks.");
+        const res = await applyPresetToSubdecksApi({
+          deckId,
+          presetId,
+          baseRevision: activeOverview.collection.revision,
+          fallbackError: "Could not apply preset to subdecks.",
+        });
+        if (res.overview) {
+          setOverview(res.overview);
         }
-        if (body?.overview) {
-          setOverview(body.overview);
-        }
-        const count = body?.updatedDeckIds?.length ?? 1;
+        const count = res.updatedDeckIds?.length ?? 1;
         setStatusMessage(
           `Applied preset to ${count} ${count === 1 ? "Deck" : "Decks"} in subtree.`,
         );
@@ -398,24 +309,12 @@ function DecksIndexPage() {
       setStatusMessage(null);
       setBusy(true);
       try {
-        const response = await fetch(`/api/collection/decks/${encodeURIComponent(deckId)}`, {
-          method: "DELETE",
-          headers: { "content-type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            operationId: createOperationId(),
-          }),
+        const res = await trashDeckApi({
+          deckId,
+          fallbackError: "Could not move Deck to Trash.",
         });
-        const body = (await response.json().catch(() => null)) as {
-          overview?: CollectionOverviewData;
-          error?: string;
-        } | null;
-
-        if (!response.ok) {
-          throw new Error(body?.error ?? "Could not move Deck to Trash.");
-        }
-        if (body?.overview) {
-          setOverview(body.overview);
+        if (res.overview) {
+          setOverview(res.overview);
         }
         setStatusMessage("Moved Deck to Trash.");
       } finally {

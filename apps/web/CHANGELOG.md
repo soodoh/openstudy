@@ -1,5 +1,17 @@
 # openstudy
 
+## 0.3.23
+
+### Patch Changes
+
+- 8112010: Trap keyboard focus and handle `Escape` in the Orphaned Card confirmation dialog shown when editing a Note. Focus now moves to **Keep editing** when the dialog opens, `Tab` and `Shift+Tab` cycle inside the dialog, `Escape` is ignored while saving (with `Tab` staying on the dialog), and cancelling returns focus to the triggering editor control even when the Note Editor is inside the Edit Note drawer or another modal.
+
+## 0.3.22
+
+### Patch Changes
+
+- 53d2911: Show **Empty to Home Decks** on the caught-up Filtered Deck screen when buried or suspended Cards are still pulled into the Filtered Deck, so Users can return them to their Home Decks directly from study.
+
 ## 0.3.21
 
 ### Patch Changes

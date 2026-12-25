@@ -159,22 +159,35 @@ export type FetchNoteDetailResult =
   | { readonly status: "not_found" }
   | { readonly status: "error" };
 
+export async function getCollectionNoteDetailApi(
+  noteId: string,
+  options?: { readonly signal?: AbortSignal; readonly fallbackError?: string },
+): Promise<NoteDetailData> {
+  const response = await fetch(`/api/collection/notes/${encodeURIComponent(noteId)}`, {
+    credentials: "same-origin",
+    ...(options?.signal ? { signal: options.signal } : {}),
+  });
+  const body = (await response.json().catch(() => null)) as {
+    noteDetail?: NoteDetailData;
+    code?: string;
+    error?: string;
+  } | null;
+  if (!response.ok || !body?.noteDetail) {
+    throw new ApiError(body?.error ?? options?.fallbackError ?? "Could not load Note.", {
+      status: response.status,
+      code: body?.code,
+    });
+  }
+  return body.noteDetail;
+}
+
 export async function fetchCollectionNoteDetailApi(noteId: string): Promise<FetchNoteDetailResult> {
   try {
-    const response = await fetch(`/api/collection/notes/${encodeURIComponent(noteId)}`, {
-      credentials: "same-origin",
-    });
-    if (response.status === 404) {
+    return { status: "ok", noteDetail: await getCollectionNoteDetailApi(noteId) };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
       return { status: "not_found" };
     }
-    const body = (await response.json().catch(() => null)) as {
-      noteDetail?: NoteDetailData;
-    } | null;
-    if (!response.ok || !body?.noteDetail) {
-      return { status: "error" };
-    }
-    return { status: "ok", noteDetail: body.noteDetail };
-  } catch {
     return { status: "error" };
   }
 }

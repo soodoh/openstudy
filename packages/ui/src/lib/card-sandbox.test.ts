@@ -101,6 +101,7 @@ describe("card-sandbox protocol & security helpers", () => {
     expect(srcdoc).toContain("typesetPromise");
     expect(srcdoc).toContain(`skipHtmlTags: ${JSON.stringify(MATHJAX_SKIP_HTML_TAGS)}`);
     expect(srcdoc).toContain("pagehide");
+    expect(srcdoc).not.toContain('addEventListener("unload"');
     expect(srcdoc).toContain("mjx-container");
     expect(srcdoc).not.toContain("cdn.jsdelivr.net");
     expect(srcdoc).not.toContain("cdnjs.cloudflare.com");
