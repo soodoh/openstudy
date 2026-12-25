@@ -331,6 +331,10 @@ export function useModalFocusTrap({
     });
 
     const focusInitialTarget = () => {
+      // Only the topmost active modal may claim initial focus on the deferred rAF pass.
+      if (!activeModalStack.isTopmost(token)) {
+        return;
+      }
       const container = containerRef.current;
       if (!container) {
         return;

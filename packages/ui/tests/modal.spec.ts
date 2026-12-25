@@ -1,4 +1,15 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
+
+async function waitForTwoAnimationFrames(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => resolve());
+        });
+      }),
+  );
+}
 
 test.describe("Modal shell, focus trap, busy guards, stacking & iframe coordination", () => {
   test("manages default & initialFocusRef placement, Tab/Shift+Tab wrap, busy Escape absorption, disabled-controls Tab fallback, and trigger restoration", async ({
@@ -298,6 +309,44 @@ test.describe("Modal shell, focus trap, busy guards, stacking & iframe coordinat
       // With stack empty, iframe-forwarded Escape now reaches the underlying global.escape handler
       await page.keyboard.press("Escape");
       await expect(component.getByTestId("iframe-underlying-escape-count")).toHaveText("1");
+    });
+  }
+
+  for (const scenario of [
+    {
+      name: "skips deferred rAF focus pass when a sibling overlay opens before the first modal's frame fires",
+      triggerName: "Open sibling A then B before rAF",
+      firstModalId: "sibling-modal-a",
+      secondModalId: "sibling-modal-b",
+      secondActionName: "Sibling B action",
+      stealCountId: "sibling-focus-steal-count",
+    },
+    {
+      name: "skips deferred rAF focus pass when a nested modal opens before an outer modal with initialFocusRef runs its frame",
+      triggerName: "Open outer (initialFocusRef) then nested before rAF",
+      firstModalId: "nested-outer-modal",
+      secondModalId: "nested-inner-modal",
+      secondActionName: "Nested B action",
+      stealCountId: "nested-focus-steal-count",
+    },
+  ] as const) {
+    test(scenario.name, async ({ mount, page }) => {
+      const component = await mount("components/modal/DeferredRafTopmostGuard");
+      await component.getByRole("button", { name: scenario.triggerName }).click();
+      await waitForTwoAnimationFrames(page);
+
+      const firstModal = component.getByTestId(scenario.firstModalId);
+      const secondModal = component.getByTestId(scenario.secondModalId);
+      await expect(firstModal).toBeVisible();
+      await expect(secondModal).toBeVisible();
+      await expect(
+        secondModal.getByRole("button", { name: scenario.secondActionName }),
+      ).toBeFocused();
+      await expect(component.getByTestId(scenario.stealCountId)).toHaveText("0");
+
+      await page.keyboard.press("Escape");
+      await expect(secondModal).toHaveCount(0);
+      await expect(firstModal).toBeVisible();
     });
   }
 });

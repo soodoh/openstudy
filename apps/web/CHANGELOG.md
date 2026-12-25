@@ -1,5 +1,12 @@
 # openstudy
 
+## 0.3.35
+
+### Patch Changes
+
+- 3a39510: Restore keyboard focus reliably when closing stacked dialogs (such as **Orphaned Card** confirmations inside the **Edit Note** drawer or **Trash** editor), keep `Tab` focus trapped when all modal buttons disable during saves, and prevent `Escape` from leaking behind busy dialogs or out of study card frames.
+- b3f0427: Restore focus to the TipTap rich text field after confirming an Orphaned Card save (or when that save fails) triggered with `Ctrl+Enter` / `Cmd+Enter`, instead of dropping focus to the document body.
+
 ## 0.3.34
 
 ### Patch Changes
