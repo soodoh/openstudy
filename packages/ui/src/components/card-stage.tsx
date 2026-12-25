@@ -374,13 +374,14 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
               iframe?.isConnected &&
               canDelegateReadingFocus(iframe)
             ) {
-              if (callbacks.autoFocusTypeInput) {
+              const focusType = callbacks.autoFocusTypeInput
+                ? "focusTypeInput"
+                : callbacks.autoFocusFront
+                  ? "focusReadingTarget"
+                  : null;
+              if (focusType) {
                 iframe.focus({ preventScroll: true });
-                const focusMsg: CardSandboxHostMessage = { type: "focusTypeInput" };
-                port.postMessage(focusMsg);
-              } else if (callbacks.autoFocusFront) {
-                iframe.focus({ preventScroll: true });
-                const focusMsg: CardSandboxHostMessage = { type: "focusReadingTarget" };
+                const focusMsg: CardSandboxHostMessage = { type: focusType };
                 port.postMessage(focusMsg);
               }
             }

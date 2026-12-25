@@ -32,6 +32,20 @@ function trackPolicyViolations(page: import("@playwright/test").Page): string[] 
   return violations;
 }
 
+async function expectTypeInputFocused(
+  page: import("@playwright/test").Page,
+  iframe: import("@playwright/test").Locator,
+  frame: import("@playwright/test").FrameLocator,
+): Promise<void> {
+  await expect
+    .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
+    .toBe(true);
+  await expect
+    .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+    .toBe("typeans");
+  await expect(iframe).toHaveAttribute("data-frame-focused", "true");
+}
+
 test.describe("CardStage universal opaque-iframe sandbox", () => {
   test("renders all 4 Standard built-in Note Types with strict Front/Back separation and Type-in diff grading", async ({
     mount,
@@ -73,13 +87,7 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
     // 4. Basic (type in the answer) — Front hides expected answer, focuses input via host delegation, Enter submits and renders colored diff
     await component.getByRole("button", { name: "Type-in" }).click();
     await expect(frame.locator("input#typeans")).toBeVisible();
-    await expect
-      .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
-      .toBe(true);
-    await expect
-      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
-      .toBe("typeans");
-    await expect(iframe).toHaveAttribute("data-frame-focused", "true");
+    await expectTypeInputFocused(page, iframe, frame);
     // Verify expected answer "Paris" is NOT leaked anywhere in the front iframe DOM/HTML
     const frontBodyHtml = await frame.locator("body").innerHTML();
     expect(frontBodyHtml).not.toContain("Paris");
@@ -407,13 +415,7 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
     await expect(iframe).toHaveAttribute("title", "Card front");
     await expect(frame.locator("#qa .cloze")).toHaveText("[coffee]");
     await expect(frame.locator("input#typeans")).toBeVisible();
-    await expect
-      .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
-      .toBe(true);
-    await expect
-      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
-      .toBe("typeans");
-    await expect(iframe).toHaveAttribute("data-frame-focused", "true");
+    await expectTypeInputFocused(page, iframe, frame);
 
     // Expected cloze answer strictly absent from front iframe HTML
     const frontHtml = await frame.locator("body").innerHTML();
@@ -431,13 +433,7 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
     await component.getByRole("button", { name: "Next Cloze Card" }).click();
     await expect(iframe).toHaveAttribute("title", "Card front");
     await expect(frame.locator("#qa .cloze")).toHaveText("[...]");
-    await expect
-      .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
-      .toBe(true);
-    await expect
-      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
-      .toBe("typeans");
-    await expect(iframe).toHaveAttribute("data-frame-focused", "true");
+    await expectTypeInputFocused(page, iframe, frame);
     await frame.locator("input#typeans").fill("Sao Paulx");
     await frame.locator("input#typeans").press("Enter");
     await expect(component.getByTestId("cloze-grade-outcome")).toHaveText("mismatch");
@@ -745,31 +741,21 @@ test.describe("CardStage universal opaque-iframe sandbox", () => {
     const iframe = component.locator("iframe");
     const frame = component.frameLocator("iframe");
 
-    const expectTypeInputFocused = async () => {
-      await expect
-        .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
-        .toBe(true);
-      await expect
-        .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
-        .toBe("typeans");
-      await expect(iframe).toHaveAttribute("data-frame-focused", "true");
-    };
-
     // Initial mount with no user activation focuses #typeans via host delegation
     await expect(frame.locator("#qa")).toContainText("Type prompt 1");
-    await expectTypeInputFocused();
+    await expectTypeInputFocused(page, iframe, frame);
 
     // Returning from Back to Front re-focuses #typeans via host delegation
     await component.getByRole("button", { name: "Show Back" }).click();
     await expect(iframe).toHaveAttribute("title", "Card back");
     await component.getByRole("button", { name: "Show Front" }).click();
     await expect(iframe).toHaveAttribute("title", "Card front");
-    await expectTypeInputFocused();
+    await expectTypeInputFocused(page, iframe, frame);
 
     // Updating frontHtml while on Front re-focuses #typeans via host delegation
     await component.getByRole("button", { name: "Update Front" }).click();
     await expect(frame.locator("#qa")).toContainText("Type prompt 2");
-    await expectTypeInputFocused();
+    await expectTypeInputFocused(page, iframe, frame);
 
     // With an open dialog, remounting and updating Front must not steal focus from the dialog
     await component.getByRole("button", { name: "Show Back" }).click();
