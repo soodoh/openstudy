@@ -57,6 +57,7 @@ export function ActiveReview({
   undoStack,
   toast = null,
   liveAnnouncement = null,
+  liveAnnouncementKey = null,
   showRemainingCounts = true,
   showNextIntervals = true,
   defaultShowReviewTimer = false,
@@ -445,7 +446,7 @@ export function ActiveReview({
         aria-atomic="true"
         data-testid="study-live-status"
       >
-        {effectiveLiveAnnouncement}
+        <span key={liveAnnouncementKey ?? "default"}>{effectiveLiveAnnouncement}</span>
       </div>
       {status === "caught_up" ? (
         <ActiveReviewCaughtUp

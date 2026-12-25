@@ -416,6 +416,17 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
       .toBe("answer");
     await expect(iframe).toHaveAttribute("data-frame-focused", "false");
 
+    // Opening and closing Card Info on a revealed Card restores focus to the answer without showing the iframe ring
+    await page.keyboard.press("i");
+    const infoDialog = page.getByRole("dialog", { name: "Card Info" });
+    await expect(infoDialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(infoDialog).toHaveCount(0);
+    await expect
+      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+      .toBe("answer");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
     await page.keyboard.press("Tab");
     expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe(
       "rate-button-1",

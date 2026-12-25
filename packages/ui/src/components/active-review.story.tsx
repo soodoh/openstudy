@@ -424,3 +424,255 @@ export function TallAnswerAnchorScroll() {
     </ThemeProvider>
   );
 }
+
+export function ClozeRevealFocus() {
+  const [revealed, setRevealed] = useState(false);
+
+  const card: ActiveReviewCardFront = {
+    cardId: "card-cloze-focus-1",
+    noteId: "note-cloze-focus-1",
+    homeDeckPath: "Biology",
+    noteTypeName: "Cloze",
+    templateName: "Cloze",
+    seed: "card-cloze-focus-1:0",
+    frontHtml:
+      'The powerhouse of the cell is the <span class="cloze" data-ordinal="1">[organelle]</span>.',
+    css: ".cloze { font-weight: 700; }",
+    frontAudio: [],
+    hasTypeIn: false,
+    maxAnswerSeconds: 60,
+  };
+
+  return (
+    <ThemeProvider>
+      <ActiveReview
+        deckName="Biology"
+        deckPath="Biology"
+        status="active"
+        counts={{ newCount: 1, learnCount: 0, dueCount: 0, totalDue: 1 }}
+        totalCardsInDeck={1}
+        nextWaitingLearningDueAt={null}
+        waitingLearningCount={0}
+        card={card}
+        reveal={
+          revealed
+            ? {
+                cardId: card.cardId,
+                backHtml:
+                  'The powerhouse of the cell is the <span class="cloze" data-ordinal="1">mitochondria</span>.<br>\nProduces ATP.',
+                backCss: card.css,
+                backAudio: [],
+                attemptId: null,
+                gradingResult: null,
+                ratingPreviews: SAMPLE_PREVIEWS,
+              }
+            : null
+        }
+        undoStack={[]}
+        liveAnnouncement={revealed ? "Answer revealed." : null}
+        liveAnnouncementKey={revealed ? 1 : null}
+        onExit={() => {}}
+        onReveal={() => setRevealed(true)}
+        onRate={() => {}}
+        onStudyEarly={() => {}}
+        onCardAction={() => {}}
+        onUndo={() => {}}
+        onOpenCardInfo={() => {}}
+        onCloseCardInfo={() => {}}
+      />
+    </ThemeProvider>
+  );
+}
+
+export function HiddenAnswerRevealFocus() {
+  const [index, setIndex] = useState(0);
+  const [revealed, setRevealed] = useState(false);
+
+  const items: ReadonlyArray<{
+    readonly card: ActiveReviewCardFront;
+    readonly backHtml: string;
+  }> = [
+    {
+      card: {
+        cardId: "card-hidden-hr-1",
+        noteId: "note-hidden-hr-1",
+        homeDeckPath: "Custom",
+        noteTypeName: "Custom",
+        templateName: "Card 1",
+        seed: "card-hidden-hr-1:0",
+        frontHtml: "<div>Prompt with hidden separator</div>",
+        css: "#answer { display: none; }",
+        hasTypeIn: false,
+        maxAnswerSeconds: 60,
+      },
+      backHtml: '<div>Prompt with hidden separator</div><hr id="answer">Plain text back',
+    },
+    {
+      card: {
+        cardId: "card-hidden-sibling-2",
+        noteId: "note-hidden-sibling-2",
+        homeDeckPath: "Custom",
+        noteTypeName: "Custom",
+        templateName: "Card 1",
+        seed: "card-hidden-sibling-2:0",
+        frontHtml: "<div>Prompt with hidden sibling</div>",
+        css: "",
+        hasTypeIn: false,
+        maxAnswerSeconds: 60,
+      },
+      backHtml:
+        '<div>Prompt with hidden sibling</div><hr id="answer"><div style="display:none">Hidden</div><div id="visible-answer">Visible answer</div>',
+    },
+  ];
+
+  const active = items[index] ?? null;
+
+  return (
+    <ThemeProvider>
+      <ActiveReview
+        deckName="Custom"
+        deckPath="Custom"
+        status={active ? "active" : "caught_up"}
+        counts={{
+          newCount: Math.max(0, items.length - index),
+          learnCount: 0,
+          dueCount: 0,
+          totalDue: Math.max(0, items.length - index),
+        }}
+        totalCardsInDeck={items.length}
+        nextWaitingLearningDueAt={null}
+        waitingLearningCount={0}
+        card={active?.card ?? null}
+        reveal={
+          active && revealed
+            ? {
+                cardId: active.card.cardId,
+                backHtml: active.backHtml,
+                backCss: active.card.css,
+                attemptId: null,
+                gradingResult: null,
+                ratingPreviews: SAMPLE_PREVIEWS,
+              }
+            : null
+        }
+        undoStack={[]}
+        onExit={() => {}}
+        onReveal={() => setRevealed(true)}
+        onRate={() => {
+          setRevealed(false);
+          setIndex((i) => i + 1);
+        }}
+        onStudyEarly={() => {}}
+        onCardAction={() => {}}
+        onUndo={() => {}}
+        onOpenCardInfo={() => {}}
+        onCloseCardInfo={() => {}}
+      />
+    </ThemeProvider>
+  );
+}
+
+export function ImageOcclusionNoExtrasRevealFocus() {
+  const [revealed, setRevealed] = useState(false);
+
+  const ioMarkup = (side: "front" | "back") =>
+    `<div class="openstudy-io-stage" data-openstudy-io-stage data-openstudy-io-asset-id="io-img-1" data-openstudy-io-side="${side}" data-openstudy-io-reveal-mode="hide-all-guess-one" data-openstudy-io-active-group="g1" data-openstudy-io-masks-toggled="false" data-openstudy-io-zoom="1"><div class="openstudy-io-viewport" data-openstudy-io-viewport><div class="openstudy-io-canvas" data-openstudy-io-canvas><svg viewBox="0 0 120 80" width="120" height="80" aria-label="Diagram"><rect width="120" height="80" fill="#cbd5e1"></rect></svg></div></div></div>`;
+
+  const card: ActiveReviewCardFront = {
+    cardId: "card-io-focus-1",
+    noteId: "note-io-focus-1",
+    homeDeckPath: "Anatomy",
+    noteTypeName: "Image Occlusion",
+    templateName: "Image Occlusion",
+    seed: "card-io-focus-1:0",
+    frontHtml: ioMarkup("front"),
+    css: "",
+    hasTypeIn: false,
+    maxAnswerSeconds: 60,
+  };
+
+  return (
+    <ThemeProvider>
+      <ActiveReview
+        deckName="Anatomy"
+        deckPath="Anatomy"
+        status="active"
+        counts={{ newCount: 1, learnCount: 0, dueCount: 0, totalDue: 1 }}
+        totalCardsInDeck={1}
+        nextWaitingLearningDueAt={null}
+        waitingLearningCount={0}
+        card={card}
+        reveal={
+          revealed
+            ? {
+                cardId: card.cardId,
+                backHtml: `${ioMarkup("back")}\n<hr id="answer">\n`,
+                backCss: "",
+                attemptId: null,
+                gradingResult: null,
+                ratingPreviews: SAMPLE_PREVIEWS,
+              }
+            : null
+        }
+        undoStack={[]}
+        onExit={() => {}}
+        onReveal={() => setRevealed(true)}
+        onRate={() => {}}
+        onStudyEarly={() => {}}
+        onCardAction={() => {}}
+        onUndo={() => {}}
+        onOpenCardInfo={() => {}}
+        onCloseCardInfo={() => {}}
+      />
+    </ThemeProvider>
+  );
+}
+
+export function RepeatedUndoLiveRegion() {
+  const [undoStack, setUndoStack] = useState<readonly ActiveReviewUndoSummary[]>([
+    { id: "u-1", label: "Undo rating (Good)" },
+    { id: "u-2", label: "Undo rating (Good)" },
+  ]);
+  const [announcement, setAnnouncement] = useState<{
+    readonly id: number;
+    readonly message: string;
+  } | null>(null);
+
+  return (
+    <ThemeProvider>
+      <ActiveReview
+        deckName="Languages::French"
+        deckPath="Languages::French"
+        status="active"
+        counts={{
+          newCount: Math.max(0, 2 - undoStack.length),
+          learnCount: 0,
+          dueCount: 0,
+          totalDue: 1,
+        }}
+        totalCardsInDeck={2}
+        card={BASIC_CARD}
+        reveal={null}
+        nextWaitingLearningDueAt={null}
+        waitingLearningCount={0}
+        undoStack={undoStack}
+        liveAnnouncement={announcement?.message ?? null}
+        liveAnnouncementKey={announcement?.id ?? null}
+        onExit={() => {}}
+        onReveal={() => {}}
+        onRate={() => {}}
+        onCardAction={() => {}}
+        onUndo={() => {
+          setUndoStack((prev) => prev.slice(0, -1));
+          setAnnouncement((prev) => ({
+            id: (prev?.id ?? 0) + 1,
+            message: "Good rating undone.",
+          }));
+        }}
+        onStudyEarly={() => {}}
+        onOpenCardInfo={() => {}}
+        onCloseCardInfo={() => {}}
+      />
+    </ThemeProvider>
+  );
+}

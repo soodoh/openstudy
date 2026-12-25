@@ -164,7 +164,11 @@ function ActiveStudyPage() {
   const [undoStack, setUndoStack] = useState<readonly StudyUndoEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<ActiveReviewToast | null>(null);
-  const [liveAnnouncement, setLiveAnnouncement] = useState<string | null>(null);
+  const [liveAnnouncementState, setLiveAnnouncementState] = useState<{
+    readonly id: number;
+    readonly message: string;
+  } | null>(null);
+  const liveAnnouncementSeqRef = useRef(0);
   const [cardInfoOpen, setCardInfoOpen] = useState(false);
   const [cardInfo, setCardInfo] = useState<CardInfoDetails | null>(null);
   const [cardInfoLoading, setCardInfoLoading] = useState(false);
@@ -212,9 +216,18 @@ function ActiveStudyPage() {
     }
   }, [session]);
 
+  const announce = useCallback((message: string) => {
+    liveAnnouncementSeqRef.current += 1;
+    setLiveAnnouncementState({ id: liveAnnouncementSeqRef.current, message });
+  }, []);
+
+  const clearAnnouncement = useCallback(() => {
+    setLiveAnnouncementState(null);
+  }, []);
+
   const showInfoToast = useCallback(
     (idPrefix: string, message: string, options?: { readonly canUndo?: boolean }) => {
-      setLiveAnnouncement(message);
+      announce(message);
       setToast({
         id: `${idPrefix}-${Date.now()}`,
         message,
@@ -222,7 +235,7 @@ function ActiveStudyPage() {
         ...(options?.canUndo !== undefined ? { canUndo: options.canUndo } : {}),
       });
     },
-    [],
+    [announce],
   );
 
   // Remember the last active studied Deck or Filtered Deck for smart mobile Study tab resume
@@ -286,6 +299,7 @@ function ActiveStudyPage() {
         return;
       }
       lastSubmittedAnswerRef.current = input.submittedAnswer;
+      clearAnnouncement();
       setBusy(true);
       try {
         const response = await fetch("/api/study/reveal", {
@@ -317,16 +331,16 @@ function ActiveStudyPage() {
         if (body.reveal.gradingResult) {
           const grading = body.reveal.gradingResult;
           if (grading.passed) {
-            setLiveAnnouncement("Answer revealed. Type-in exact match.");
+            announce("Answer revealed. Type-in exact match.");
           } else {
             const submitted = grading.submitted.trim() || "(empty)";
             const expected = grading.expected.trim();
-            setLiveAnnouncement(
+            announce(
               `Answer revealed. Type-in mismatch: typed "${submitted}", expected "${expected}".`,
             );
           }
         } else {
-          setLiveAnnouncement("Answer revealed.");
+          announce("Answer revealed.");
         }
       } catch (error) {
         setToast({
@@ -338,7 +352,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, getSessionTargetBody],
+    [session, getSessionTargetBody, announce, clearAnnouncement],
   );
 
   const handleRate = useCallback(
@@ -351,6 +365,7 @@ function ActiveStudyPage() {
       if (!session) {
         return;
       }
+      clearAnnouncement();
       setBusy(true);
       try {
         const response = await fetch("/api/study/rate", {
@@ -416,7 +431,7 @@ function ActiveStudyPage() {
           : `Rated ${RATING_LABELS[input.rating]}.`;
 
         if (rateData.leechTriggered) {
-          setLiveAnnouncement(ratingMessage);
+          announce(ratingMessage);
           setToast({
             id: `leech-${Date.now()}`,
             message:
@@ -429,7 +444,7 @@ function ActiveStudyPage() {
         } else if (rateData.buriedSiblingIds.length > 0) {
           const count = rateData.buriedSiblingIds.length;
           const siblingMessage = `Buried ${count} sibling ${count === 1 ? "Card" : "Cards"} until tomorrow.`;
-          setLiveAnnouncement(`${ratingMessage} ${siblingMessage}`);
+          announce(`${ratingMessage} ${siblingMessage}`);
           setToast({
             id: `sib-${Date.now()}`,
             message: siblingMessage,
@@ -437,7 +452,7 @@ function ActiveStudyPage() {
             canUndo: false,
           });
         } else {
-          setLiveAnnouncement(ratingMessage);
+          announce(ratingMessage);
           setToast(null);
         }
       } catch (error) {
@@ -450,7 +465,16 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, getSessionTargetBody, observedRevision, pushUndoEntry, reveal, showInfoToast],
+    [
+      session,
+      getSessionTargetBody,
+      observedRevision,
+      pushUndoEntry,
+      reveal,
+      showInfoToast,
+      announce,
+      clearAnnouncement,
+    ],
   );
 
   const handleCardAction = useCallback(
@@ -458,6 +482,7 @@ function ActiveStudyPage() {
       if (!session?.card) {
         return;
       }
+      clearAnnouncement();
       setBusy(true);
       try {
         const response = await fetch("/api/study/action", {
@@ -497,7 +522,14 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, getSessionTargetBody, observedRevision, pushUndoEntry, showInfoToast],
+    [
+      session,
+      getSessionTargetBody,
+      observedRevision,
+      pushUndoEntry,
+      showInfoToast,
+      clearAnnouncement,
+    ],
   );
 
   const handleSetDueDate = useCallback(
@@ -505,6 +537,7 @@ function ActiveStudyPage() {
       if (!session?.card) {
         return;
       }
+      clearAnnouncement();
       setBusy(true);
       try {
         const response = await fetch("/api/study/action", {
@@ -545,7 +578,14 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, getSessionTargetBody, observedRevision, pushUndoEntry, showInfoToast],
+    [
+      session,
+      getSessionTargetBody,
+      observedRevision,
+      pushUndoEntry,
+      showInfoToast,
+      clearAnnouncement,
+    ],
   );
 
   const handleResetCard = useCallback(
@@ -553,6 +593,7 @@ function ActiveStudyPage() {
       if (!session?.card) {
         return;
       }
+      clearAnnouncement();
       setBusy(true);
       try {
         const response = await fetch("/api/study/action", {
@@ -593,7 +634,14 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session, getSessionTargetBody, observedRevision, pushUndoEntry, showInfoToast],
+    [
+      session,
+      getSessionTargetBody,
+      observedRevision,
+      pushUndoEntry,
+      showInfoToast,
+      clearAnnouncement,
+    ],
   );
 
   const handleUndo = useCallback(async () => {
@@ -605,6 +653,7 @@ function ActiveStudyPage() {
       return;
     }
 
+    clearAnnouncement();
     setBusy(true);
     try {
       const response = await fetch("/api/study/undo", {
@@ -642,7 +691,14 @@ function ActiveStudyPage() {
     } finally {
       setBusy(false);
     }
-  }, [session, getSessionTargetBody, observedRevision, undoStack, showInfoToast]);
+  }, [
+    session,
+    getSessionTargetBody,
+    observedRevision,
+    undoStack,
+    showInfoToast,
+    clearAnnouncement,
+  ]);
 
   const fetchStudySession = useCallback(
     async (studyEarly: boolean, overrideDeckId?: string) => {
@@ -1331,7 +1387,8 @@ function ActiveStudyPage() {
         busy={busy}
         undoStack={undoStack}
         toast={toast}
-        liveAnnouncement={liveAnnouncement}
+        liveAnnouncement={liveAnnouncementState?.message ?? null}
+        liveAnnouncementKey={liveAnnouncementState?.id ?? null}
         showRemainingCounts={studyPrefs.showRemainingCounts}
         showNextIntervals={studyPrefs.showNextIntervals}
         defaultShowReviewTimer={studyPrefs.showReviewTimer}

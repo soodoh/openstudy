@@ -184,9 +184,15 @@ describe("card-sandbox protocol & security helpers", () => {
     expect(srcdoc).toContain("autoFocusFront");
     expect(srcdoc).toContain("focusOnReveal");
     expect(srcdoc).toContain("readingFocusChange");
-    expect(srcdoc).toContain("findRevealFocusTarget");
+    expect(srcdoc).toContain("findRevealFocusTargets");
+    expect(srcdoc).toContain("findFirstVisibleCloze");
+    expect(srcdoc).toContain("isElementRendered");
+    expect(srcdoc).toContain("hasReadableContent");
     expect(srcdoc).toContain("focusReadingTarget");
     expect(srcdoc).toContain("syncReadingFocusAfterRender");
+    expect(srcdoc).toContain("pendingRestoreReadingFocusEl");
+    expect(srcdoc).toContain("isRefocusingReadingTarget");
+    expect(srcdoc).toContain('window.addEventListener("focus"');
     expect(srcdoc).toContain("document.activeElement === el");
     expect(srcdoc).toContain('getAttribute("aria-hidden") === "true"');
     expect(srcdoc).toContain("focusout");

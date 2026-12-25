@@ -801,6 +801,8 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   var lastReportedIoZoomed = false;
   var lastReportedIoPanning = false;
   var activeReadingFocusEl = null;
+  var pendingRestoreReadingFocusEl = null;
+  var isRefocusingReadingTarget = false;
   var readingFocusReported = false;
   var iframeSwipe = {
     activePointerId: null,
@@ -1513,12 +1515,64 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     return false;
   }
 
+  function isElementRendered(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.hidden || el.getAttribute("aria-hidden") === "true") return false;
+    if (typeof window.getComputedStyle === "function") {
+      var style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+    }
+    if (typeof el.getClientRects === "function" && el.getClientRects().length === 0) {
+      return false;
+    }
+    return true;
+  }
+
+  function hasReadableContent(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if ((el.textContent || "").trim().length > 0) return true;
+    return Boolean(el.querySelector("img,svg,video,audio,code,math,mjx-container"));
+  }
+
+  function findFirstVisibleCloze(container) {
+    if (!container) return null;
+    var selectors = [".cloze[data-ordinal]", ".cloze"];
+    for (var s = 0; s < selectors.length; s += 1) {
+      var nodes = container.querySelectorAll(selectors[s]);
+      for (var i = 0; i < nodes.length; i += 1) {
+        var node = nodes[i];
+        if (isElementRendered(node) && !isInteractiveElement(node) && hasReadableContent(node)) {
+          return node;
+        }
+      }
+    }
+    return null;
+  }
+
+  function stripReadingFocusAttrs(el) {
+    if (!el) return;
+    el.removeAttribute("data-openstudy-reading-focus");
+    if (el.getAttribute("data-openstudy-added-tabindex") === "true") {
+      el.removeAttribute("tabindex");
+      el.removeAttribute("data-openstudy-added-tabindex");
+    }
+  }
+
   function reportReadingFocus(active) {
     var next = Boolean(active);
     if (next === readingFocusReported) return;
     readingFocusReported = next;
     if (port) {
       port.postMessage({ type: "readingFocusChange", active: next });
+    }
+  }
+
+  function clearPendingReadingFocus() {
+    if (!pendingRestoreReadingFocusEl) return;
+    var pending = pendingRestoreReadingFocusEl;
+    pendingRestoreReadingFocusEl = null;
+    if (pending !== activeReadingFocusEl) {
+      stripReadingFocusAttrs(pending);
     }
   }
 
@@ -1529,11 +1583,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
     var prev = activeReadingFocusEl;
     activeReadingFocusEl = null;
-    prev.removeAttribute("data-openstudy-reading-focus");
-    if (prev.getAttribute("data-openstudy-added-tabindex") === "true") {
-      prev.removeAttribute("tabindex");
-      prev.removeAttribute("data-openstudy-added-tabindex");
-    }
+    stripReadingFocusAttrs(prev);
     if (notify) reportReadingFocus(false);
   }
 
@@ -1544,47 +1594,61 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     ) {
       clearReadingFocus(true);
     }
+    if (
+      pendingRestoreReadingFocusEl &&
+      (!pendingRestoreReadingFocusEl.isConnected || !isElementRendered(pendingRestoreReadingFocusEl))
+    ) {
+      clearPendingReadingFocus();
+    }
   }
 
-  function focusReadingTarget(el) {
-    if (!el || typeof el.focus !== "function") {
-      clearReadingFocus(true);
-      return;
-    }
-    if (activeReadingFocusEl && activeReadingFocusEl !== el) {
+  function focusReadingTarget(candidates, options) {
+    var list = Array.isArray(candidates) ? candidates : [candidates];
+    var forceRefocus = Boolean(options && options.forceRefocus);
+    clearPendingReadingFocus();
+    for (var i = 0; i < list.length; i += 1) {
+      var el = list[i];
+      if (!el || typeof el.focus !== "function" || !el.isConnected || !isElementRendered(el)) {
+        continue;
+      }
+      if (activeReadingFocusEl && activeReadingFocusEl !== el) {
+        clearReadingFocus(false);
+      }
+      if (!el.hasAttribute("tabindex") && !isInteractiveElement(el)) {
+        el.setAttribute("tabindex", "-1");
+        el.setAttribute("data-openstudy-added-tabindex", "true");
+      }
+      el.setAttribute("data-openstudy-reading-focus", "true");
+      activeReadingFocusEl = el;
+      if (forceRefocus && document.activeElement === el) {
+        isRefocusingReadingTarget = true;
+        try {
+          if (typeof el.blur === "function") el.blur();
+        } finally {
+          isRefocusingReadingTarget = false;
+        }
+      }
+      try {
+        el.focus({ preventScroll: true });
+      } catch (_) {
+        el.focus();
+      }
+      if (document.activeElement === el) {
+        reportReadingFocus(true);
+        return true;
+      }
       clearReadingFocus(false);
     }
-    if (!el.hasAttribute("tabindex") && !isInteractiveElement(el)) {
-      el.setAttribute("tabindex", "-1");
-      el.setAttribute("data-openstudy-added-tabindex", "true");
-    }
-    el.setAttribute("data-openstudy-reading-focus", "true");
-    activeReadingFocusEl = el;
-    try {
-      el.focus({ preventScroll: true });
-    } catch (_) {
-      el.focus();
-    }
-    if (document.activeElement === el) {
-      reportReadingFocus(true);
-    } else {
-      clearReadingFocus(true);
-    }
+    clearReadingFocus(true);
+    return false;
   }
 
-  function findRevealFocusTarget() {
-    var anchor = document.getElementById("answer");
-    if (!anchor) {
-      return qaEl;
-    }
-    if (anchor.tagName !== "HR") {
-      return isInteractiveElement(anchor) ? qaEl : anchor;
-    }
-    var node = anchor.nextSibling;
+  function findFirstReadableSibling(startNode) {
+    var node = startNode;
     while (node) {
       if (node.nodeType === 3) {
         if ((node.textContent || "").trim().length > 0) {
-          return anchor;
+          return { kind: "text" };
         }
         node = node.nextSibling;
         continue;
@@ -1599,21 +1663,52 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
           node = node.nextSibling;
           continue;
         }
-        if (node.hidden || node.getAttribute("aria-hidden") === "true") {
+        if (!isElementRendered(node)) {
           node = node.nextSibling;
           continue;
         }
         if (isInteractiveElement(node)) {
-          return anchor;
+          return { kind: "interactive" };
         }
-        return node;
+        if (hasReadableContent(node)) {
+          return { kind: "element", el: node };
+        }
       }
-      break;
+      node = node.nextSibling;
     }
-    return anchor;
+    return { kind: "none" };
+  }
+
+  function findRevealFocusTargets() {
+    var ioStage = getActiveIoStage();
+    var anchor = document.getElementById("answer");
+    if (!anchor) {
+      return [findFirstVisibleCloze(qaEl), ioStage, qaEl];
+    }
+    if (anchor.tagName !== "HR") {
+      if (isElementRendered(anchor) && !isInteractiveElement(anchor)) {
+        return [anchor, qaEl];
+      }
+      var afterAnchor = findFirstReadableSibling(anchor.nextSibling);
+      if (afterAnchor.kind === "element") {
+        return [afterAnchor.el, qaEl];
+      }
+      return [ioStage, qaEl];
+    }
+    var following = findFirstReadableSibling(anchor.nextSibling);
+    if (following.kind === "element") {
+      return [following.el, anchor, qaEl];
+    }
+    if (following.kind === "text" || following.kind === "interactive") {
+      return [anchor, qaEl];
+    }
+    // Nothing readable follows <hr id="answer"> (e.g. Image Occlusion with empty Back Extra/Comments):
+    // target the content above it instead of the trailing separator.
+    return [ioStage, qaEl];
   }
 
   function focusTypeInput() {
+    clearPendingReadingFocus();
     clearReadingFocus(true);
     var input = document.querySelector("[data-openstudy-type-input]");
     if (input && typeof input.focus === "function") {
@@ -2003,17 +2098,44 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   }
 
   document.addEventListener("focusin", function (event) {
+    if (isRefocusingReadingTarget) return;
     if (activeReadingFocusEl && event.target !== activeReadingFocusEl) {
       clearReadingFocus(true);
     }
+    if (pendingRestoreReadingFocusEl && event.target !== pendingRestoreReadingFocusEl) {
+      clearPendingReadingFocus();
+    }
   });
   document.addEventListener("focusout", function (event) {
+    if (isRefocusingReadingTarget) return;
     if (
       activeReadingFocusEl &&
       event.target === activeReadingFocusEl &&
       event.relatedTarget !== activeReadingFocusEl
     ) {
-      clearReadingFocus(true);
+      if (!event.relatedTarget) {
+        // Focus left the iframe (e.g. a host dialog or window blur); keep the target focusable
+        // so returning focus to the iframe restores the reader's position cleanly.
+        pendingRestoreReadingFocusEl = activeReadingFocusEl;
+        activeReadingFocusEl = null;
+        reportReadingFocus(false);
+      } else {
+        clearPendingReadingFocus();
+        clearReadingFocus(true);
+      }
+    }
+  });
+  window.addEventListener("focus", function () {
+    if (
+      pendingRestoreReadingFocusEl &&
+      pendingRestoreReadingFocusEl.isConnected &&
+      (!document.activeElement ||
+        document.activeElement === document.body ||
+        document.activeElement === document.documentElement)
+    ) {
+      var target = pendingRestoreReadingFocusEl;
+      pendingRestoreReadingFocusEl = null;
+      focusReadingTarget([target, qaEl], { forceRefocus: false });
     }
   });
 
@@ -2127,7 +2249,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       if (msg.autoFocusTypeInput) {
         focusTypeInput();
       } else if (msg.autoFocusFront) {
-        focusReadingTarget(qaEl);
+        focusReadingTarget([qaEl], { forceRefocus: false });
       } else {
         syncReadingFocusAfterRender();
       }
@@ -2149,7 +2271,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       var scrollInternally = msg.scrollToAnswerInternally !== false;
       var anchorInfo = scrollToAnswerAnchor(scrollInternally);
       if (msg.focusOnReveal) {
-        focusReadingTarget(findRevealFocusTarget());
+        focusReadingTarget(findRevealFocusTargets(), { forceRefocus: true });
       } else {
         syncReadingFocusAfterRender();
       }
