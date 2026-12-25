@@ -222,7 +222,9 @@ function ActiveStudyPage() {
   }, []);
 
   const clearAnnouncement = useCallback(() => {
-    setLiveAnnouncementState(null);
+    setLiveAnnouncementState((prev) =>
+      prev ? { id: prev.id, message: "" } : { id: 0, message: "" },
+    );
   }, []);
 
   const showInfoToast = useCallback(

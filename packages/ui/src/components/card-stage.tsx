@@ -75,6 +75,7 @@ export interface CardStageHandle {
   toggleIoMasks(): void;
   revealNextHint(): void;
   scrollTypeInputIntoView(): void;
+  focusReadingTarget(): void;
 }
 
 export interface CardStageBackRenderedEvent {
@@ -140,8 +141,10 @@ export interface CardStageProps {
    */
   readonly autoFocusFront?: boolean;
   /**
-   * Move programmatic reading focus to the answer anchor (`#answer`, its following content element,
-   * or `#qa` when no `#answer` exists) inside the opaque iframe when Back reveals.
+   * Move programmatic reading focus inside the opaque iframe when Back reveals: targets the first
+   * readable non-interactive sibling after `<hr id="answer">` (or `#answer` itself when rendered
+   * and followed by text or interactive content), or the first visible `.cloze` span,
+   * `.openstudy-io-stage`, or `#qa`.
    */
   readonly focusAnswerOnReveal?: boolean;
   /**
@@ -349,6 +352,16 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
             return;
           }
           const msg: CardSandboxHostMessage = { type: "scrollTypeInputIntoView" };
+          port.postMessage(msg);
+        },
+        focusReadingTarget() {
+          const port = portRef.current;
+          const iframe = iframeRef.current;
+          if (!port || !iframe?.isConnected || !canDelegateReadingFocus(iframe)) {
+            return;
+          }
+          iframe.focus({ preventScroll: true });
+          const msg: CardSandboxHostMessage = { type: "focusReadingTarget" };
           port.postMessage(msg);
         },
       }),

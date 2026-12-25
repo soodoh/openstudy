@@ -676,3 +676,255 @@ export function RepeatedUndoLiveRegion() {
     </ThemeProvider>
   );
 }
+
+const SAMPLE_BACK_IMAGE_URI =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='60'%3E%3Crect width='120' height='60' fill='%230f766e'/%3E%3C/svg%3E";
+
+export function BareMediaBackRevealFocus() {
+  const [index, setIndex] = useState(0);
+  const [revealed, setRevealed] = useState(false);
+
+  const items: ReadonlyArray<{
+    readonly card: ActiveReviewCardFront;
+    readonly backHtml: string;
+  }> = [
+    {
+      card: {
+        cardId: "card-bare-img-1",
+        noteId: "note-bare-img-1",
+        homeDeckPath: "Media",
+        noteTypeName: "Basic",
+        templateName: "Card 1",
+        seed: "card-bare-img-1:0",
+        frontHtml: "<div>Bare image answer prompt</div>",
+        css: "",
+        hasTypeIn: false,
+        maxAnswerSeconds: 60,
+      },
+      backHtml: `<div>Bare image answer prompt</div><hr id="answer"><img id="back-image" src="${SAMPLE_BACK_IMAGE_URI}" alt="Cell diagram" width="120" height="60">`,
+    },
+    {
+      card: {
+        cardId: "card-bare-img-caption-2",
+        noteId: "note-bare-img-caption-2",
+        homeDeckPath: "Media",
+        noteTypeName: "Basic",
+        templateName: "Card 1",
+        seed: "card-bare-img-caption-2:0",
+        frontHtml: "<div>Image with caption prompt</div>",
+        css: "",
+        hasTypeIn: false,
+        maxAnswerSeconds: 60,
+      },
+      backHtml: `<div>Image with caption prompt</div><hr id="answer"><img id="back-image-caption" src="${SAMPLE_BACK_IMAGE_URI}" alt="Diagram" width="120" height="60"><div>Caption text</div>`,
+    },
+    {
+      card: {
+        cardId: "card-bare-svg-3",
+        noteId: "note-bare-svg-3",
+        homeDeckPath: "Media",
+        noteTypeName: "Basic",
+        templateName: "Card 1",
+        seed: "card-bare-svg-3:0",
+        frontHtml: "<div>Bare SVG answer prompt</div>",
+        css: "",
+        hasTypeIn: false,
+        maxAnswerSeconds: 60,
+      },
+      backHtml:
+        '<div>Bare SVG answer prompt</div><hr id="answer"><svg id="back-svg" viewBox="0 0 80 40" width="80" height="40" aria-label="Triangle"><polygon points="40,4 76,36 4,36" fill="#0f766e"/></svg>',
+    },
+    {
+      card: {
+        cardId: "card-bare-video-4",
+        noteId: "note-bare-video-4",
+        homeDeckPath: "Media",
+        noteTypeName: "Basic",
+        templateName: "Card 1",
+        seed: "card-bare-video-4:0",
+        frontHtml: "<div>Bare video answer prompt</div>",
+        css: "",
+        hasTypeIn: false,
+        maxAnswerSeconds: 60,
+      },
+      backHtml:
+        '<div>Bare video answer prompt</div><hr id="answer"><video id="back-video" width="120" height="80"></video>',
+    },
+  ];
+
+  const active = items[index] ?? null;
+
+  return (
+    <ThemeProvider>
+      <ActiveReview
+        deckName="Media"
+        deckPath="Media"
+        status={active ? "active" : "caught_up"}
+        counts={{
+          newCount: Math.max(0, items.length - index),
+          learnCount: 0,
+          dueCount: 0,
+          totalDue: Math.max(0, items.length - index),
+        }}
+        totalCardsInDeck={items.length}
+        nextWaitingLearningDueAt={null}
+        waitingLearningCount={0}
+        card={active?.card ?? null}
+        reveal={
+          active && revealed
+            ? {
+                cardId: active.card.cardId,
+                backHtml: active.backHtml,
+                backCss: "",
+                attemptId: null,
+                gradingResult: null,
+                ratingPreviews: SAMPLE_PREVIEWS,
+              }
+            : null
+        }
+        undoStack={[]}
+        onExit={() => {}}
+        onReveal={() => setRevealed(true)}
+        onRate={() => {
+          setRevealed(false);
+          setIndex((i) => i + 1);
+        }}
+        onStudyEarly={() => {}}
+        onCardAction={() => {}}
+        onUndo={() => {}}
+        onOpenCardInfo={() => {}}
+        onCloseCardInfo={() => {}}
+      />
+    </ThemeProvider>
+  );
+}
+
+export function HintThenClearAnnouncementLiveRegion() {
+  const [index, setIndex] = useState(0);
+  const [revealed, setRevealed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [undoStack, setUndoStack] = useState<readonly ActiveReviewUndoSummary[]>([]);
+  const [announcement, setAnnouncement] = useState<{
+    readonly id: number;
+    readonly message: string;
+  } | null>(null);
+
+  const items: ReadonlyArray<{
+    readonly card: ActiveReviewCardFront;
+    readonly backHtml: string;
+  }> = [
+    {
+      card: {
+        cardId: "card-hint-clear-1",
+        noteId: "note-hint-clear-1",
+        homeDeckPath: "Astronomy",
+        noteTypeName: "Basic With Hint",
+        templateName: "Card 1",
+        seed: "card-hint-clear-1:0",
+        frontHtml:
+          '<div>Largest planet</div><span class="openstudy-hint" data-openstudy-hint><button type="button" class="hint" data-openstudy-hint-toggle aria-expanded="false">Hint 1</button><span class="openstudy-hint-content" data-openstudy-hint-content hidden>Roman king of gods</span></span>',
+        css: "",
+        hasTypeIn: false,
+        maxAnswerSeconds: 60,
+      },
+      backHtml: '<div>Largest planet</div><hr id="answer"><div>Jupiter</div>',
+    },
+    {
+      card: {
+        cardId: "card-hint-clear-2",
+        noteId: "note-hint-clear-2",
+        homeDeckPath: "Astronomy",
+        noteTypeName: "Basic",
+        templateName: "Card 1",
+        seed: "card-hint-clear-2:0",
+        frontHtml: "<div>Red planet</div>",
+        css: "",
+        hasTypeIn: false,
+        maxAnswerSeconds: 60,
+      },
+      backHtml: '<div>Red planet</div><hr id="answer"><div>Mars</div>',
+    },
+  ];
+
+  const active = items[index] ?? null;
+
+  const clearAnnouncement = () => {
+    setAnnouncement((prev) => (prev ? { id: prev.id, message: "" } : { id: 0, message: "" }));
+  };
+
+  const announce = (message: string) => {
+    setAnnouncement((prev) => ({ id: (prev?.id ?? 0) + 1, message }));
+  };
+
+  return (
+    <ThemeProvider>
+      <ActiveReview
+        deckName="Astronomy"
+        deckPath="Astronomy"
+        status={active ? "active" : "caught_up"}
+        counts={{
+          newCount: Math.max(0, items.length - index),
+          learnCount: 0,
+          dueCount: 0,
+          totalDue: Math.max(0, items.length - index),
+        }}
+        totalCardsInDeck={items.length}
+        nextWaitingLearningDueAt={null}
+        waitingLearningCount={0}
+        busy={busy}
+        card={active?.card ?? null}
+        reveal={
+          active && revealed
+            ? {
+                cardId: active.card.cardId,
+                backHtml: active.backHtml,
+                backCss: "",
+                attemptId: null,
+                gradingResult: null,
+                ratingPreviews: SAMPLE_PREVIEWS,
+              }
+            : null
+        }
+        undoStack={undoStack}
+        liveAnnouncement={announcement?.message ?? null}
+        liveAnnouncementKey={announcement?.id ?? null}
+        onExit={() => {}}
+        onReveal={async () => {
+          clearAnnouncement();
+          setBusy(true);
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          setRevealed(true);
+          announce("Answer revealed.");
+          setBusy(false);
+        }}
+        onRate={async () => {
+          clearAnnouncement();
+          setBusy(true);
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          setUndoStack((prev) => [
+            ...prev,
+            { id: `u-${prev.length + 1}`, label: "Undo rating (Good)" },
+          ]);
+          setRevealed(false);
+          setIndex((i) => i + 1);
+          announce("Rated Good. Next interval: 10m.");
+          setBusy(false);
+        }}
+        onStudyEarly={() => {}}
+        onCardAction={() => {}}
+        onUndo={async () => {
+          clearAnnouncement();
+          setBusy(true);
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          setUndoStack((prev) => prev.slice(0, -1));
+          setRevealed(false);
+          setIndex((i) => Math.max(0, i - 1));
+          announce("Good rating undone.");
+          setBusy(false);
+        }}
+        onOpenCardInfo={() => {}}
+        onCloseCardInfo={() => {}}
+      />
+    </ThemeProvider>
+  );
+}

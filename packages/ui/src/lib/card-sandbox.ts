@@ -204,6 +204,9 @@ export type CardSandboxHostMessage =
       readonly type: "focusTypeInput";
     }
   | {
+      readonly type: "focusReadingTarget";
+    }
+  | {
       readonly type: "scrollTypeInputIntoView";
     }
   | {
@@ -801,7 +804,6 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   var lastReportedIoZoomed = false;
   var lastReportedIoPanning = false;
   var activeReadingFocusEl = null;
-  var pendingRestoreReadingFocusEl = null;
   var isRefocusingReadingTarget = false;
   var readingFocusReported = false;
   var iframeSwipe = {
@@ -1528,10 +1530,15 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     return true;
   }
 
+  var READABLE_MEDIA_SELECTOR = "img,svg,video,audio,code,math,mjx-container";
+
   function hasReadableContent(el) {
     if (!el || el.nodeType !== 1) return false;
     if ((el.textContent || "").trim().length > 0) return true;
-    return Boolean(el.querySelector("img,svg,video,audio,code,math,mjx-container"));
+    return Boolean(
+      (typeof el.matches === "function" && el.matches(READABLE_MEDIA_SELECTOR)) ||
+        el.querySelector(READABLE_MEDIA_SELECTOR)
+    );
   }
 
   function findFirstVisibleCloze(container) {
@@ -1567,15 +1574,6 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
   }
 
-  function clearPendingReadingFocus() {
-    if (!pendingRestoreReadingFocusEl) return;
-    var pending = pendingRestoreReadingFocusEl;
-    pendingRestoreReadingFocusEl = null;
-    if (pending !== activeReadingFocusEl) {
-      stripReadingFocusAttrs(pending);
-    }
-  }
-
   function clearReadingFocus(notify) {
     if (!activeReadingFocusEl) {
       if (notify) reportReadingFocus(false);
@@ -1594,18 +1592,11 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     ) {
       clearReadingFocus(true);
     }
-    if (
-      pendingRestoreReadingFocusEl &&
-      (!pendingRestoreReadingFocusEl.isConnected || !isElementRendered(pendingRestoreReadingFocusEl))
-    ) {
-      clearPendingReadingFocus();
-    }
   }
 
   function focusReadingTarget(candidates, options) {
     var list = Array.isArray(candidates) ? candidates : [candidates];
     var forceRefocus = Boolean(options && options.forceRefocus);
-    clearPendingReadingFocus();
     for (var i = 0; i < list.length; i += 1) {
       var el = list[i];
       if (!el || typeof el.focus !== "function" || !el.isConnected || !isElementRendered(el)) {
@@ -1708,7 +1699,6 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   }
 
   function focusTypeInput() {
-    clearPendingReadingFocus();
     clearReadingFocus(true);
     var input = document.querySelector("[data-openstudy-type-input]");
     if (input && typeof input.focus === "function") {
@@ -2102,9 +2092,6 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     if (activeReadingFocusEl && event.target !== activeReadingFocusEl) {
       clearReadingFocus(true);
     }
-    if (pendingRestoreReadingFocusEl && event.target !== pendingRestoreReadingFocusEl) {
-      clearPendingReadingFocus();
-    }
   });
   document.addEventListener("focusout", function (event) {
     if (isRefocusingReadingTarget) return;
@@ -2113,29 +2100,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       event.target === activeReadingFocusEl &&
       event.relatedTarget !== activeReadingFocusEl
     ) {
-      if (!event.relatedTarget) {
-        // Focus left the iframe (e.g. a host dialog or window blur); keep the target focusable
-        // so returning focus to the iframe restores the reader's position cleanly.
-        pendingRestoreReadingFocusEl = activeReadingFocusEl;
-        activeReadingFocusEl = null;
-        reportReadingFocus(false);
-      } else {
-        clearPendingReadingFocus();
-        clearReadingFocus(true);
-      }
-    }
-  });
-  window.addEventListener("focus", function () {
-    if (
-      pendingRestoreReadingFocusEl &&
-      pendingRestoreReadingFocusEl.isConnected &&
-      (!document.activeElement ||
-        document.activeElement === document.body ||
-        document.activeElement === document.documentElement)
-    ) {
-      var target = pendingRestoreReadingFocusEl;
-      pendingRestoreReadingFocusEl = null;
-      focusReadingTarget([target, qaEl], { forceRefocus: false });
+      clearReadingFocus(true);
     }
   });
 
@@ -2308,6 +2273,12 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       reportHeight(false);
     } else if (msg.type === "focusTypeInput") {
       focusTypeInput();
+    } else if (msg.type === "focusReadingTarget") {
+      if (activeSide === "back") {
+        focusReadingTarget(findRevealFocusTargets(), { forceRefocus: false });
+      } else if (activeSide === "front") {
+        focusReadingTarget([qaEl], { forceRefocus: false });
+      }
     }
   }
 

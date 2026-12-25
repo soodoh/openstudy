@@ -406,6 +406,17 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await expect(frame.locator("[data-openstudy-hint-content]")).toContainText(
       "Roman king of gods",
     );
+    await liveStatus.evaluate((el) => {
+      const state = window as unknown as { __postHintAnnouncements?: string[] };
+      state.__postHintAnnouncements = [];
+      const observer = new MutationObserver(() => {
+        const text = el.textContent?.trim() ?? "";
+        if (text) {
+          state.__postHintAnnouncements?.push(text);
+        }
+      });
+      observer.observe(el, { childList: true, subtree: true, characterData: true });
+    });
 
     // Press Space from inside iframe to reveal back -> title updates to "Card back", focus moves to #answer inside iframe, Tab traverses 1->2->3->4
     await frame.locator("#qa").press("Space");
@@ -427,6 +438,47 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
       .toBe("answer");
     await expect(iframe).toHaveAttribute("data-frame-focused", "false");
 
+    // Opening Edit Note from the persistent header button returns focus to that button on Escape
+    const headerEditBtn = page.getByTestId("study-edit-note-button");
+    await headerEditBtn.click();
+    const editDrawer = page.getByTestId("edit-note-drawer");
+    await expect(editDrawer).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(editDrawer).toHaveCount(0);
+    await expect(headerEditBtn).toBeFocused();
+
+    // Opening Edit Note or Set Due Date from Card actions menu and closing restores focus to the answer
+    await page.getByRole("button", { name: "Card actions" }).click();
+    await page.getByRole("menuitem", { name: /Edit Note/i }).click();
+    await expect(editDrawer).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(editDrawer).toHaveCount(0);
+    await expect
+      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+      .toBe("answer");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    await page.getByRole("button", { name: "Card actions" }).click();
+    await page.getByTestId("study-menu-set-due-date").click();
+    const cancelDueDialog = page.getByTestId("set-due-date-dialog");
+    await expect(cancelDueDialog).toBeVisible();
+    await cancelDueDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(cancelDueDialog).toHaveCount(0);
+    await expect
+      .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+      .toBe("answer");
+    await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+
+    // Tab to Again then Shift+Tab back into the Card restores the visible iframe focus ring
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe(
+      "rate-button-1",
+    );
+    await page.keyboard.press("Shift+Tab");
+    await expect
+      .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
+      .toBe(true);
+    await expect(iframe).toHaveAttribute("data-frame-focused", "true");
     await page.keyboard.press("Tab");
     expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe(
       "rate-button-1",
@@ -476,6 +528,14 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await page.keyboard.press("Space");
     await expect(iframe).toHaveAttribute("title", "Card back");
     await page.keyboard.press("4");
+    await expect(liveStatus).toContainText(/Rated Easy\./);
+
+    // Earlier hint text must never be re-inserted into study-live-status when subsequent requests clear it
+    const postHintAnnouncements = await page.evaluate(
+      () =>
+        (window as unknown as { __postHintAnnouncements?: string[] }).__postHintAnnouncements ?? [],
+    );
+    expect(postHintAnnouncements.some((entry) => entry.includes("Revealed Hint"))).toBe(false);
 
     // Card 3: Image Occlusion — reveal via Space, focus inside iframe, press G to toggle masks!
     await expect(frame.locator("[data-openstudy-io-stage]")).toHaveAttribute(

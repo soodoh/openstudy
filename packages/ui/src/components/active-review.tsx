@@ -200,7 +200,10 @@ export function ActiveReview({
   // CardStage moves reading focus directly into the opaque iframe (#qa on Front, #typeans for Type-in)
   // so screen readers land on the question instead of announcing the host landmark.
   const activeCardIdentity = card ? `${card.cardId}:${card.seed}` : null;
+  const hasTypeIn = Boolean(card?.hasTypeIn);
   const prevCardIdentityRef = useRef<string | null>(null);
+  const prevModalOrMenuOpenRef = useRef(modalOrMenuOpen);
+  const restoreReadingFocusRafRef = useRef<number | null>(null);
   useEffect(() => {
     if (prevCardIdentityRef.current === activeCardIdentity) {
       return;
@@ -211,9 +214,67 @@ export function ActiveReview({
     setTypedAnswer("");
     typedAnswerRef.current = "";
     setMenuOpen(false);
+    setInternalLiveStatus(null);
     setInternalMediaAlert(null);
     resetCardInteractionState();
   }, [activeCardIdentity, resetCardInteractionState]);
+
+  // Clear stale internal announcements (hint reveals, cancelled swipes) once the host takes over
+  // or explicitly clears the polite live region.
+  useEffect(() => {
+    if (liveAnnouncement !== null || liveAnnouncementKey !== null) {
+      setInternalLiveStatus(null);
+    }
+  }, [liveAnnouncement, liveAnnouncementKey]);
+
+  // Restore silent reading focus inside the Card iframe when a study modal or menu closes without
+  // returning focus to a specific host control (e.g. a dialog opened from the unmounted Card
+  // actions menu leaves activeElement on <body>, or shortcut-opened dialogs return to the iframe).
+  useEffect(() => {
+    const wasOpen = prevModalOrMenuOpenRef.current;
+    prevModalOrMenuOpenRef.current = modalOrMenuOpen;
+
+    if (restoreReadingFocusRafRef.current !== null && typeof window !== "undefined") {
+      window.cancelAnimationFrame(restoreReadingFocusRafRef.current);
+      restoreReadingFocusRafRef.current = null;
+    }
+
+    if (
+      !wasOpen ||
+      modalOrMenuOpen ||
+      status !== "active" ||
+      !activeCardIdentity ||
+      (!isRevealed && hasTypeIn) ||
+      typeof window === "undefined"
+    ) {
+      return;
+    }
+
+    // Run after useModalFocusTrap's rAF focus restoration so mounted host triggers (such as the
+    // header Edit Note button or a rating button) retain focus.
+    restoreReadingFocusRafRef.current = window.requestAnimationFrame(() => {
+      restoreReadingFocusRafRef.current = null;
+      const active = document.activeElement;
+      const iframe = stageLandmarkRef.current?.querySelector("iframe") ?? null;
+      if (
+        !active ||
+        active === document.body ||
+        active === document.documentElement ||
+        (iframe !== null && active === iframe)
+      ) {
+        cardStageRef.current?.focusReadingTarget();
+      }
+    });
+  }, [modalOrMenuOpen, status, activeCardIdentity, isRevealed, hasTypeIn]);
+
+  useEffect(() => {
+    return () => {
+      if (restoreReadingFocusRafRef.current !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(restoreReadingFocusRafRef.current);
+        restoreReadingFocusRafRef.current = null;
+      }
+    };
+  }, []);
 
   // Cancel any pending answer-anchor scroll frame on card change or unmount
   useEffect(() => {
@@ -409,7 +470,9 @@ export function ActiveReview({
   });
 
   const effectiveLiveAnnouncement =
-    status === "caught_up" ? liveAnnouncement || "" : liveAnnouncement || internalLiveStatus || "";
+    status === "caught_up"
+      ? (liveAnnouncement ?? "")
+      : (liveAnnouncement ?? internalLiveStatus ?? "");
 
   const toastBanner = (
     <ActiveReviewToastBanner
