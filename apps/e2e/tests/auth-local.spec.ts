@@ -84,6 +84,9 @@ test.describe("local invite-only auth E2E", () => {
     await expect(adminPage.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
     await expect(adminPage.getByRole("button", { name: /User menu for E2E Admin/i })).toBeVisible();
 
+    await adminPage.goto(`${server.origin}/`);
+    await expect(adminPage).toHaveURL(`${server.origin}/app`);
+
     await adminPage.goto(`${server.origin}/app/settings`);
     await expect(adminPage.getByTestId("authenticated-user-role")).toHaveText("admin");
 

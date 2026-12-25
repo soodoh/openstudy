@@ -1,5 +1,12 @@
 # openstudy
 
+## 0.3.16
+
+### Patch Changes
+
+- ef17343: Remove the development hydration test button, counter, and internal scheduling constants from the public home page at `/`, style the **Sign in** link as a primary button, and redirect signed-in Users straight to `/app`.
+- ef17343: Defer initial `CardStage` reading-focus delegation until the sandboxed iframe finishes its `MessageChannel` handshake so keyboard shortcuts pressed while a Card loads are no longer dropped.
+
 ## 0.3.15
 
 ### Patch Changes

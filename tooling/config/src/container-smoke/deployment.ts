@@ -69,6 +69,140 @@ export function generateSecret(): string {
   return randomBytes(48).toString("base64url");
 }
 
+const LOCAL_DOCKER_HOST_SCHEME = /^(?:unix|npipe|fd):\/\//i;
+
+/** Whether `DOCKER_HOST` points at a remote daemon whose loopback is separate from this host's. */
+export function isRemoteDockerHost(dockerHost: string | undefined): boolean {
+  const trimmed = dockerHost?.trim() ?? "";
+  if (trimmed === "") return false;
+  return !LOCAL_DOCKER_HOST_SCHEME.test(trimmed);
+}
+
+export interface DeploymentRequestInit {
+  readonly method?: string;
+  readonly headers?: HeadersInit;
+  readonly body?: string;
+  readonly redirect?: RequestRedirect;
+  readonly timeoutMs?: number;
+}
+
+export interface HttpTarget {
+  readonly dockerHost: string | undefined;
+  readonly image: string;
+  readonly env?: Record<string, string | undefined>;
+}
+
+export interface HttpRequestDeps {
+  readonly fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+  readonly runCommand?: typeof runCommand;
+}
+
+const DEFAULT_REMOTE_REQUEST_TIMEOUT_MS = 30_000;
+const REMOTE_CONTAINER_OVERHEAD_MS = 10_000;
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+
+// Runs inside the daemon-side helper container so requests dial the daemon host's loopback
+// (127.0.0.1:<port>). Secrets (headers, cookies, body) travel strictly over stdin, never argv.
+const REMOTE_FETCH_SCRIPT = `
+const req = JSON.parse(await new Response(Bun.stdin.stream()).text());
+const init = {
+  method: req.method,
+  headers: req.headers,
+  redirect: req.redirect,
+  signal: AbortSignal.timeout(req.timeoutMs),
+};
+if (req.body !== undefined) init.body = req.body;
+const res = await fetch(req.url, init);
+const headers = [];
+for (const [name, value] of res.headers.entries()) {
+  if (name.toLowerCase() !== "set-cookie") headers.push([name, value]);
+}
+for (const cookie of res.headers.getSetCookie()) {
+  headers.push(["set-cookie", cookie]);
+}
+const body = Buffer.from(await res.arrayBuffer()).toString("base64");
+await Bun.write(Bun.stdout, JSON.stringify({ status: res.status, statusText: res.statusText, headers, body }));
+`.trim();
+
+interface RemoteResponsePayload {
+  readonly status: number;
+  readonly statusText: string;
+  readonly headers: ReadonlyArray<readonly [string, string]>;
+  readonly body: string;
+}
+
+export async function sendHttpRequest(
+  url: string,
+  init: DeploymentRequestInit,
+  target: HttpTarget,
+  deps: HttpRequestDeps = {},
+): Promise<Response> {
+  if (!isRemoteDockerHost(target.dockerHost)) {
+    return (deps.fetch ?? fetch)(url, {
+      method: init.method,
+      headers: init.headers,
+      body: init.body,
+      redirect: init.redirect,
+      ...(init.timeoutMs === undefined ? {} : { signal: AbortSignal.timeout(init.timeoutMs) }),
+    });
+  }
+
+  const method = init.method ?? "GET";
+  const timeoutMs = init.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS;
+  const result = await (deps.runCommand ?? runCommand)(
+    [
+      "docker",
+      "run",
+      "--rm",
+      "--interactive",
+      "--network",
+      "host",
+      "--entrypoint",
+      "bun",
+      target.image,
+      "-e",
+      REMOTE_FETCH_SCRIPT,
+    ],
+    {
+      env: target.env,
+      timeoutMs: timeoutMs + REMOTE_CONTAINER_OVERHEAD_MS,
+      stdin: JSON.stringify({
+        url,
+        method,
+        headers: [...new Headers(init.headers).entries()],
+        body: init.body,
+        redirect: init.redirect,
+        timeoutMs,
+      }),
+    },
+  );
+  if (result.exitCode !== 0) {
+    throw new Error(
+      `Remote request failed (exit ${result.exitCode}): ${result.stderr.trim() || result.stdout.trim()}`,
+    );
+  }
+
+  const payload = JSON.parse(result.stdout) as RemoteResponsePayload;
+  const headers = new Headers();
+  for (const [name, value] of payload.headers) {
+    headers.append(name, value);
+  }
+  // fetch() already decoded the response body before arrayBuffer(), so drop encoding metadata.
+  if (headers.has("content-encoding")) {
+    headers.delete("content-encoding");
+    headers.delete("content-length");
+  }
+  const body =
+    NULL_BODY_STATUSES.has(payload.status) || method.toUpperCase() === "HEAD"
+      ? null
+      : Buffer.from(payload.body, "base64");
+  return new Response(body, {
+    status: payload.status,
+    statusText: payload.statusText,
+    headers,
+  });
+}
+
 export async function runCommand(
   cmd: readonly string[],
   options: {
@@ -371,6 +505,28 @@ export class Deployment {
     return `http://${await this.publishedAddress(SERVICE, CONTAINER_PORT)}`;
   }
 
+  get isRemote(): boolean {
+    return isRemoteDockerHost(this.#env.DOCKER_HOST);
+  }
+
+  get proxyImage(): string {
+    return this.#env.OPENSTUDY_CADDY_IMAGE || "caddy:2.11";
+  }
+
+  /** Environment matching this deployment's `DOCKER_HOST` and TLS settings for daemon commands. */
+  get dockerEnv(): Record<string, string | undefined> {
+    return this.#env;
+  }
+
+  #httpTarget(): HttpTarget {
+    return { dockerHost: this.#env.DOCKER_HOST, image: this.#image, env: this.#env };
+  }
+
+  /** Sends an HTTP request to the app port, routing through the daemon when `DOCKER_HOST` is remote. */
+  async request(path: string, init: DeploymentRequestInit = {}): Promise<Response> {
+    return sendHttpRequest(`${await this.baseUrl()}${path}`, init, this.#httpTarget());
+  }
+
   /** Writes a file next to the client-side Compose files (removed by `down()`). */
   async writeClientFile(name: string, content: string): Promise<string> {
     const path = join(this.#clientDir, name);
@@ -381,11 +537,12 @@ export class Deployment {
   /** Polls a probe path until it answers 200, failing with the service logs after the deadline. */
   async waitForProbe(path: string, timeoutMs = 60_000): Promise<Response> {
     const url = `${await this.baseUrl()}${path}`;
+    const target = this.#httpTarget();
     const deadline = Date.now() + timeoutMs;
     let last = "no response";
     while (Date.now() < deadline) {
       try {
-        const response = await fetch(url, { signal: AbortSignal.timeout(2_000) });
+        const response = await sendHttpRequest(url, { timeoutMs: 2_000 }, target);
         if (response.ok) {
           return response;
         }
