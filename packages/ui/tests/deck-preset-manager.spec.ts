@@ -178,4 +178,127 @@ test.describe("DeckPresetManager, DeckOverridesDialog & StudyDaySettingsCard", (
       '"timezoneAutomatic":true,"dayRolloverHour":5',
     );
   });
+
+  test("preserves unsaved form edits and shows stale-refresh errors inside the form and dialogs on unchanged preset refreshes (#348)", async ({
+    mount,
+  }) => {
+    const component = await mount("components/deck-preset-manager/InteractiveStalePresetManager");
+
+    // 1. Update fails once while parent supplies cloned preset objects with identical data.
+    await component.getByLabel("Preset name").fill("Renamed Preset");
+    await component.getByLabel("Desired retention (0.70–0.99)").fill("0.92");
+    await component.getByRole("button", { name: "Save Preset" }).click();
+
+    await expect(component.getByTestId("deck-presets-error")).toContainText(
+      "Your Collection changed elsewhere. Please try again.",
+    );
+    await expect(component.getByLabel("Preset name")).toHaveValue("Renamed Preset");
+    await expect(component.getByLabel("Desired retention (0.70–0.99)")).toHaveValue("0.92");
+
+    await component.getByRole("button", { name: "Save Preset" }).click();
+    await expect(component.getByTestId("deck-presets-status")).toContainText(
+      'Saved Deck Preset "Renamed Preset".',
+    );
+
+    // 2. Create dialog keeps name and renders error inside the open dialog on failure.
+    await component.getByRole("button", { name: "New Preset" }).click();
+    const createDialog = component.getByRole("dialog", { name: "Create Deck Preset" });
+    await createDialog.getByLabel("Preset name").fill("Exam Sprint");
+    await createDialog.getByRole("button", { name: "Create Preset" }).click();
+
+    await expect(createDialog).toBeVisible();
+    await expect(createDialog.getByRole("alert")).toContainText(
+      "Your Collection changed elsewhere. Please try again.",
+    );
+    await expect(component.getByTestId("deck-presets-error")).toHaveCount(0);
+    await expect(createDialog.getByLabel("Preset name")).toHaveValue("Exam Sprint");
+
+    await createDialog.getByRole("button", { name: "Create Preset" }).click();
+    await expect(createDialog).toHaveCount(0);
+    await expect(component.getByTestId("deck-presets-status")).toContainText(
+      'Created Deck Preset "Exam Sprint".',
+    );
+
+    // 3. Delete dialog keeps open and renders error inside the dialog on failure.
+    await component.getByRole("button", { name: "Delete" }).click();
+    const deleteDialog = component.getByRole("dialog", { name: "Delete Deck Preset" });
+    await deleteDialog.getByRole("button", { name: "Delete Preset" }).click();
+
+    await expect(deleteDialog).toBeVisible();
+    await expect(deleteDialog.getByRole("alert")).toContainText(
+      "Your Collection changed elsewhere. Please try again.",
+    );
+    await expect(component.getByTestId("deck-presets-error")).toHaveCount(0);
+
+    await deleteDialog.getByRole("button", { name: "Delete Preset" }).click();
+    await expect(deleteDialog).toHaveCount(0);
+    await expect(component.getByTestId("deck-presets-status")).toContainText(
+      'Deleted Deck Preset "Exam Sprint".',
+    );
+  });
+
+  test("closes Delete and Reschedule dialogs with page-level error when refresh removes the targeted preset (#348)", async ({
+    mount,
+  }) => {
+    // 1. Default is presets[0]: Delete dialog closes with error and does not reopen when selecting another non-default preset.
+    const defaultFirst = await mount(
+      "components/deck-preset-manager/InteractiveDeletedTargetPresetManager",
+    );
+    await defaultFirst.getByTestId("preset-item-preset-intensive").click();
+    await defaultFirst.getByRole("button", { name: "Delete" }).click();
+    const deleteDialog = defaultFirst.getByRole("dialog", { name: "Delete Deck Preset" });
+    await expect(deleteDialog).toContainText("Exam Intensive");
+
+    await deleteDialog.getByRole("button", { name: "Delete Preset" }).click();
+    await expect(deleteDialog).toHaveCount(0);
+    await expect(defaultFirst.getByTestId("deck-presets-error")).toContainText(
+      "Your Collection changed elsewhere. Please try again.",
+    );
+
+    // Selecting another non-default preset must not resurrect a zombie Delete dialog.
+    await defaultFirst.getByTestId("preset-item-preset-other").click();
+    await expect(deleteDialog).toHaveCount(0);
+
+    // 2. Non-default is presets[0]: Delete dialog closes instead of retargeting to presets[0].
+    const nonDefaultFirst = await mount(
+      "components/deck-preset-manager/InteractiveDeletedTargetNonDefaultFirst",
+    );
+    await nonDefaultFirst.getByTestId("preset-item-preset-intensive").click();
+    await nonDefaultFirst.getByRole("button", { name: "Delete" }).click();
+    const retargetDeleteDialog = nonDefaultFirst.getByRole("dialog", {
+      name: "Delete Deck Preset",
+    });
+    await expect(retargetDeleteDialog).toContainText("Exam Intensive");
+
+    await retargetDeleteDialog.getByRole("button", { name: "Delete Preset" }).click();
+    await expect(retargetDeleteDialog).toHaveCount(0);
+    await expect(nonDefaultFirst.getByTestId("deck-presets-error")).toContainText(
+      "Your Collection changed elsewhere. Please try again.",
+    );
+  });
+
+  test("closes Reschedule dialog without retargeting preview when refresh removes the targeted preset (#348)", async ({
+    mount,
+  }) => {
+    for (const story of [
+      "components/deck-preset-manager/InteractiveDeletedTargetPresetManager",
+      "components/deck-preset-manager/InteractiveDeletedTargetSplitCommit",
+    ]) {
+      const component = await mount(story);
+      await component.getByTestId("preset-item-preset-intensive").click();
+      await component.getByRole("button", { name: "Reschedule cards" }).click();
+      const reschedDialog = component.getByRole("dialog", {
+        name: /Reschedule Cards — Exam Intensive/,
+      });
+      await expect(reschedDialog.getByTestId("reschedule-affected-count")).toHaveText("3");
+      await expect(component.getByTestId("story-preview-log")).toHaveText("preset-intensive");
+
+      await reschedDialog.getByRole("button", { name: "Reschedule 3 Cards" }).click();
+      await expect(reschedDialog).toHaveCount(0);
+      await expect(component.getByTestId("deck-presets-error")).toContainText(
+        "Your Collection changed elsewhere. Please try again.",
+      );
+      await expect(component.getByTestId("story-preview-log")).toHaveText("preset-intensive");
+    }
+  });
 });

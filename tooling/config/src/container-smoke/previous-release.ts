@@ -13,8 +13,8 @@ export interface PublishedRelease {
 
 export const PREVIOUS_RELEASE: PublishedRelease = {
   repository: "ghcr.io/soodoh/openstudy",
-  tag: "0.3.32",
-  digest: "sha256:4cd25f0540ee3655b88bd4ba916a12fa9a0f2e305181d166fff411da0739ef0d",
+  tag: "0.3.34",
+  digest: "sha256:04c1f28babf25f2c0d7891a50b9734b8c102ba271ed88ac74a84f11bd9476fc3",
 };
 
 /** `repository:tag@digest`: Docker resolves the digest, so a moved tag cannot change the image. */
