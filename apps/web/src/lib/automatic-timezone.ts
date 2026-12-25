@@ -39,7 +39,8 @@ export interface OnlineAutomaticTimezoneRunnerOptions {
   readonly ownsLiveSession: () => boolean;
   readonly refreshOverview: () => Promise<CollectionOverviewData | null>;
   readonly commitOverview: (overview: CollectionOverviewData) => void;
-  readonly invalidateRoutes: () => Promise<void> | void;
+  // biome-ignore lint/suspicious/noConfusingVoidType: Allows both sync void callbacks and async invalidators resolving to any value.
+  readonly invalidateRoutes: () => Promise<unknown> | void;
   readonly onNotice: (timezone: string) => void;
   readonly detectTimezone?: () => string | null;
   readonly fetch?: AutomaticTimezoneFetch;
@@ -69,7 +70,8 @@ export interface UseOnlineAutomaticTimezoneSyncOptions {
   readonly ownsLiveSession: () => boolean;
   readonly refreshOverview: () => Promise<CollectionOverviewData | null>;
   readonly commitOverview: (overview: CollectionOverviewData) => void;
-  readonly invalidateRoutes: () => Promise<void> | void;
+  // biome-ignore lint/suspicious/noConfusingVoidType: Allows both sync void callbacks and async invalidators resolving to any value.
+  readonly invalidateRoutes: () => Promise<unknown> | void;
 }
 
 interface LifecycleCheckContext {
