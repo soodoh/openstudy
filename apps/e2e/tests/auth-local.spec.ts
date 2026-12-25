@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Page, test } from "@playwright/test";
 import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
@@ -30,6 +30,42 @@ function createLocalAdmin(
     },
   );
   expect(exitCode).toBe(0);
+}
+
+/** Submits a route's SSR form before client scripts arrive and asserts a native POST with no query string. */
+async function expectPreHydrationPostSubmit(
+  browser: Browser,
+  options: {
+    readonly url: string;
+    readonly heading: string;
+    readonly fill: (page: Page) => Promise<void>;
+    readonly submitName: string;
+  },
+): Promise<void> {
+  const expectedPathname = new URL(options.url).pathname;
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  const page = await context.newPage();
+  const releaseScripts = Promise.withResolvers<void>();
+  await page.route("**/assets/*.js", async (route) => {
+    await releaseScripts.promise;
+    await route.continue();
+  });
+  try {
+    await page.goto(options.url, { waitUntil: "commit" });
+    await expect(page.getByRole("heading", { name: options.heading })).toBeVisible();
+    await options.fill(page);
+    const nativeSubmit = page.waitForRequest(
+      (request) =>
+        request.isNavigationRequest() && new URL(request.url()).pathname === expectedPathname,
+    );
+    await page.getByRole("button", { name: options.submitName }).click();
+    const submitRequest = await nativeSubmit;
+    expect(submitRequest.method()).toBe("POST");
+    expect(new URL(submitRequest.url()).search).toBe("");
+  } finally {
+    releaseScripts.resolve();
+    await context.close();
+  }
 }
 
 test.describe("local invite-only auth E2E", () => {
@@ -71,7 +107,18 @@ test.describe("local invite-only auth E2E", () => {
     const adminPassword = "e2e-local-admin-password-001";
     createLocalAdmin(server, { email: "admin@openstudy.test", name: "E2E Admin", adminPassword });
 
-    // 3. Admin signs in via /sign-in browser route, including values entered before scripts arrive
+    // 3. Submitting /sign-in before hydration must use POST so credentials never leak into the URL.
+    await expectPreHydrationPostSubmit(browser, {
+      url: `${server.origin}/sign-in`,
+      heading: "Sign in",
+      fill: async (page) => {
+        await page.getByLabel("Email").fill("prehydrate@openstudy.test");
+        await page.getByLabel("Password").fill("secret-prehydration-password");
+      },
+      submitName: "Sign in",
+    });
+
+    // Admin signs in via /sign-in browser route, including values entered before scripts arrive
     const adminContext = await browser.newContext({ ignoreHTTPSErrors: true });
     const adminPage = await adminContext.newPage();
     const signInFormFilled = Promise.withResolvers<void>();
@@ -126,7 +173,21 @@ test.describe("local invite-only auth E2E", () => {
     const inviteUrl = `${server.origin}${invitePayload.invitation.invitePath}`;
     await adminContext.close();
 
-    // 5. Invited user redeems invitation in a fresh browser context
+    // 5. Submitting /invite/$token before hydration must use POST so passwords never leak into the URL.
+    await expectPreHydrationPostSubmit(browser, {
+      url: inviteUrl,
+      heading: "Accept invitation",
+      fill: async (page) => {
+        await page.getByLabel("Display name").fill("Prehydrate Learner");
+        await page
+          .getByLabel("Password (minimum 12 characters)")
+          .fill("secret-prehydration-password");
+        await page.getByLabel("Confirm password").fill("secret-prehydration-password");
+      },
+      submitName: "Set password & sign in",
+    });
+
+    // Invited user redeems invitation in a fresh browser context
     const learnerContext = await browser.newContext({
       ignoreHTTPSErrors: true,
       timezoneId: "Asia/Tokyo",
