@@ -22,6 +22,7 @@ import {
   readBrowserGrant,
 } from "../offline/identity";
 import type { InstanceConfig } from "./config";
+import { createEmailVerificationService } from "./email-verification";
 import {
   createLocalInvitation,
   listLocalInvitations,
@@ -43,7 +44,9 @@ import type {
   CreateInvitationResult,
   InvitationPreview,
   RedeemInvitationInput,
+  RequestEmailVerificationResult,
   RuntimeUserRole,
+  VerifyEmailResult,
 } from "./runtime-registry";
 import { createSmtpMailSender, type MailSender } from "./smtp";
 
@@ -62,6 +65,8 @@ const DISABLED_BETTER_AUTH_PATHS = [
   "/account-info",
   "/delete-user",
   "/change-email",
+  "/send-verification-email",
+  "/verify-email",
 ];
 
 const OIDC_DISCOVERY_TIMEOUT_MS = 10_000;
@@ -224,6 +229,7 @@ function createOidcDiscoveryVerifier(expectedIssuer: string, discoveryUrl: strin
 
 export interface CreateAuthServiceOptions {
   readonly sendMail?: MailSender;
+  readonly now?: () => number;
 }
 
 export interface AuthService {
@@ -239,6 +245,8 @@ export interface AuthService {
   ): Promise<CreateInvitationResult>;
   listInvitations(adminUserId: string): Promise<AdminListInvitationsResult>;
   revokeInvitation(adminUserId: string, invitationId: string): Promise<AdminRevokeInvitationResult>;
+  requestEmailVerification(userId: string): Promise<RequestEmailVerificationResult>;
+  verifyEmail(token: string): VerifyEmailResult;
 }
 
 interface LiveUserRow {
@@ -312,6 +320,13 @@ export function createAuthService(
     !isOidcMode && config.smtp
       ? (options?.sendMail ?? createSmtpMailSender(config.smtp, config.secrets))
       : null;
+  const emailVerification = createEmailVerificationService({
+    database,
+    authMode: config.auth.mode,
+    origin: config.origin,
+    mailSender,
+    now: options?.now,
+  });
 
   const plugins = [];
   let verifyOidcDiscovery: (() => Promise<VerifiedOidcDiscovery | null>) | null = null;
@@ -797,9 +812,11 @@ export function createAuthService(
 
   return {
     getAuthMetadata(): AuthPublicMetadata {
+      const localMailEnabled = config.auth.mode === "local" && mailSender !== null;
       return {
         mode: config.auth.mode,
-        passwordResetEnabled: config.auth.mode === "local" && mailSender !== null,
+        passwordResetEnabled: localMailEnabled,
+        emailVerificationEnabled: localMailEnabled,
       };
     },
 
@@ -935,6 +952,14 @@ export function createAuthService(
         return denied;
       }
       return revokeLocalInvitation(database, invitationId);
+    },
+
+    requestEmailVerification(userId: string): Promise<RequestEmailVerificationResult> {
+      return emailVerification.requestEmailVerification(userId);
+    },
+
+    verifyEmail(token: string): VerifyEmailResult {
+      return emailVerification.verifyEmail(token);
     },
 
     async redeemInvitation(input: RedeemInvitationInput): Promise<Response> {

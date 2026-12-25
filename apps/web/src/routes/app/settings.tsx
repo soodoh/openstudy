@@ -10,6 +10,7 @@ import {
 } from "@openstudy/domain";
 import {
   BluetoothKeepAwakeSwitch,
+  Button,
   CleanupSettingsCard,
   StudyDaySettingsCard,
   StudyPreferencesSettingsCard,
@@ -42,6 +43,11 @@ function SettingsPage() {
   const [savingStudyPrefs, setSavingStudyPrefs] = useState(false);
   const [studyPrefsStatus, setStudyPrefsStatus] = useState<string | null>(null);
   const [studyPrefsError, setStudyPrefsError] = useState<string | null>(null);
+  const [sendingVerification, setSendingVerification] = useState(false);
+  const [verificationStatus, setVerificationStatus] = useState<string | null>(null);
+  const [verificationError, setVerificationError] = useState<string | null>(null);
+
+  const showEmailVerification = metadata.mode === "local" && metadata.emailVerificationEnabled;
 
   const activeOverview = overview ?? initialOverview;
   const activeCollection = activeOverview?.collection;
@@ -181,6 +187,34 @@ function SettingsPage() {
     [activeCollection?.revision, setOverview],
   );
 
+  const handleSendVerificationEmail = useCallback(async () => {
+    setSendingVerification(true);
+    setVerificationStatus(null);
+    setVerificationError(null);
+    try {
+      const response = await fetch("/api/email-verification", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      const body = (await response.json().catch(() => null)) as {
+        sent?: boolean;
+        email?: string;
+        error?: string;
+      } | null;
+      if (!response.ok) {
+        setVerificationError(body?.error ?? "Could not send verification email.");
+        return;
+      }
+      setVerificationStatus(
+        `Verification email sent to ${body?.email ?? session.user.email}. Open the link in that email to verify your address.`,
+      );
+    } catch {
+      setVerificationError("Unable to reach the OpenStudy server.");
+    } finally {
+      setSendingVerification(false);
+    }
+  }, [session.user.email]);
+
   return (
     <div className="space-y-8">
       <header className="space-y-1">
@@ -272,7 +306,21 @@ function SettingsPage() {
             <dt className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
               Email
             </dt>
-            <dd className="mt-1 text-card-foreground">{session.user.email}</dd>
+            <dd className="mt-1 flex flex-wrap items-center gap-2 text-card-foreground">
+              <span>{session.user.email}</span>
+              {showEmailVerification ? (
+                <span
+                  data-testid="email-verification-status"
+                  className={
+                    session.user.emailVerified
+                      ? "inline-flex rounded-md bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground"
+                      : "inline-flex rounded-md bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground"
+                  }
+                >
+                  {session.user.emailVerified ? "Verified" : "Unverified"}
+                </span>
+              ) : null}
+            </dd>
           </div>
           <div>
             <dt className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -303,6 +351,45 @@ function SettingsPage() {
             <dd className="mt-1 text-card-foreground uppercase">{metadata.mode}</dd>
           </div>
         </dl>
+
+        {showEmailVerification ? (
+          <div className="space-y-3 border-t border-border pt-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-sm text-muted-foreground">
+                {session.user.emailVerified
+                  ? "Your email address is verified. Emailed password resets are enabled for your User."
+                  : "Verify your email address so password reset emails can be sent if you forget your password."}
+              </p>
+              {!session.user.emailVerified ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-11 shrink-0"
+                  disabled={sendingVerification}
+                  onClick={handleSendVerificationEmail}
+                >
+                  {sendingVerification ? "Sending…" : "Send verification email"}
+                </Button>
+              ) : null}
+            </div>
+            {verificationStatus ? (
+              <div
+                role="status"
+                className="rounded-md border border-border bg-secondary px-4 py-3 text-sm text-secondary-foreground"
+              >
+                {verificationStatus}
+              </div>
+            ) : null}
+            {verificationError ? (
+              <div
+                role="alert"
+                className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive-text"
+              >
+                {verificationError}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </section>
     </div>
   );

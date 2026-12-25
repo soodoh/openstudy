@@ -3,6 +3,11 @@ import { join } from "node:path";
 import { openDatabase, user as userTable } from "@openstudy/db";
 import { hashPassword } from "better-auth/crypto";
 import { SESSION_ABSOLUTE_EXPIRY_SECONDS } from "./auth";
+import {
+  EMAIL_VERIFICATION_RATE_LIMIT_MAX_REQUESTS,
+  EMAIL_VERIFICATION_RATE_LIMIT_WINDOW_MS,
+  EMAIL_VERIFICATION_TTL_MS,
+} from "./email-verification";
 import { createInstanceRuntime, type InstanceRuntime } from "./runtime";
 import { asUser, createTempDirTracker, createValidLocalEnv } from "./test-helpers";
 
@@ -339,6 +344,7 @@ describe("local invite-only auth, sessions & SMTP password reset", () => {
     expect(runtimeNoSmtp.getAuthMetadata()).toEqual({
       mode: "local",
       passwordResetEnabled: false,
+      emailVerificationEnabled: false,
     });
 
     const disabledResetRes = await runtimeNoSmtp.handleAuthRequest(
@@ -376,6 +382,7 @@ describe("local invite-only auth, sessions & SMTP password reset", () => {
     expect(runtimeWithSmtp.getAuthMetadata()).toEqual({
       mode: "local",
       passwordResetEnabled: true,
+      emailVerificationEnabled: true,
     });
 
     await seedLocalAdmin(join(dirWithSmtp, "data"), {
@@ -578,5 +585,292 @@ describe("local invite-only auth, sessions & SMTP password reset", () => {
     } finally {
       conn.close();
     }
+  });
+
+  test("verifies a local User's email via single-use link built from OPENSTUDY_ORIGIN and unlocks emailed password reset", async () => {
+    const sentMessages: Array<{ to: string; subject: string; text: string }> = [];
+    const dir = tempDirs.create();
+    const env = createValidLocalEnv(dir, {
+      OPENSTUDY_SMTP_HOST: "mail.example.com",
+      OPENSTUDY_SMTP_PORT: "587",
+      OPENSTUDY_SMTP_FROM: "noreply@example.com",
+    });
+
+    const runtime = createInstanceRuntime({
+      sendMail: async (message) => {
+        sentMessages.push(message);
+      },
+    });
+    runtimes.push(runtime);
+    runtime.bootstrap(env);
+
+    // Built-in Better Auth email verification endpoints are disabled in favor of our single-use flow
+    for (const disabledPath of ["/api/auth/send-verification-email", "/api/auth/verify-email"]) {
+      const res = await runtime.handleAuthRequest(
+        new Request(`https://study.example.com${disabledPath}`, {
+          method: disabledPath.endsWith("verify-email") ? "GET" : "POST",
+          headers: { origin: "https://study.example.com", "content-type": "application/json" },
+          body: disabledPath.endsWith("verify-email")
+            ? undefined
+            : JSON.stringify({ email: "learner@example.com" }),
+        }),
+      );
+      expect(res.status, disabledPath).toBe(404);
+    }
+
+    const adminId = await seedLocalAdmin(join(dir, "data"), {
+      email: "admin@example.com",
+      password: "admin-super-secret-pass",
+    });
+
+    // Invite and redeem a local learner (starts unverified)
+    const invite = await asUser(runtime, adminId).admin.createInvitation({
+      email: "learner@example.com",
+      expiresInHours: 24,
+    });
+    if (!invite.ok) throw new Error(invite.error);
+
+    const redeemed = await runtime.redeemInvitation({
+      token: invite.token,
+      name: "Invited Learner",
+      password: "initial-learner-password-123",
+      headers: new Headers({ origin: "https://study.example.com" }),
+    });
+    expect(redeemed.status).toBe(201);
+    const cookie = extractCookieHeader(redeemed);
+
+    const beforeVerify = await runtime.getActiveSession(new Headers({ cookie }));
+    expect(beforeVerify?.user.emailVerified).toBe(false);
+
+    // Before verification: password reset sends no email and stays neutral (200)
+    const preReset = await runtime.handleAuthRequest(
+      new Request("https://study.example.com/api/auth/request-password-reset", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://study.example.com" },
+        body: JSON.stringify({
+          email: "learner@example.com",
+          redirectTo: "https://study.example.com/reset-password",
+        }),
+      }),
+    );
+    expect(preReset.status).toBe(200);
+    expect(sentMessages).toHaveLength(0);
+
+    // Request verification email as the signed-in learner
+    const admission = await runtime.admit(new Headers({ cookie }));
+    if (admission.status !== "admitted") throw new Error(admission.status);
+
+    const requested = await admission.account.requestEmailVerification();
+    expect(requested.ok).toBe(true);
+    if (!requested.ok) throw new Error(requested.error);
+    expect(requested.email).toBe("learner@example.com");
+    expect(sentMessages).toHaveLength(1);
+    expect(sentMessages[0]?.to).toBe("learner@example.com");
+
+    const linkMatch = sentMessages[0]?.text.match(/https?:\/\/\S+/);
+    expect(linkMatch?.[0]).toBeDefined();
+    const verificationUrl = new URL(linkMatch?.[0] ?? "");
+    expect(verificationUrl.origin).toBe("https://study.example.com");
+    const tokenMatch = verificationUrl.pathname.match(/^\/verify-email\/([A-Za-z0-9_-]+)$/);
+    expect(tokenMatch?.[1]).toBeDefined();
+    const token = tokenMatch?.[1] ?? "";
+
+    // Open/consume verification link -> marks email verified
+    const verified = runtime.verifyEmail(token);
+    expect(verified).toEqual({ ok: true });
+
+    const afterVerify = await runtime.getActiveSession(new Headers({ cookie }));
+    expect(afterVerify?.user.emailVerified).toBe(true);
+
+    // Single-use: reusing the link fails
+    expect(runtime.verifyEmail(token)).toMatchObject({
+      ok: false,
+      status: 404,
+      reason: "invalid",
+    });
+
+    // Already verified: requesting again returns 409 without sending mail
+    expect(await admission.account.requestEmailVerification()).toMatchObject({
+      ok: false,
+      status: 409,
+    });
+    expect(sentMessages).toHaveLength(1);
+
+    // Now emailed password reset works end-to-end
+    const postReset = await runtime.handleAuthRequest(
+      new Request("https://study.example.com/api/auth/request-password-reset", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://study.example.com" },
+        body: JSON.stringify({
+          email: "learner@example.com",
+          redirectTo: "https://study.example.com/reset-password",
+        }),
+      }),
+    );
+    expect(postReset.status).toBe(200);
+    expect(sentMessages).toHaveLength(2);
+    const resetToken = sentMessages[1]?.text.match(/reset-password\/([A-Za-z0-9_-]+)/)?.[1];
+    expect(resetToken).toBeDefined();
+
+    const completed = await runtime.handleAuthRequest(
+      new Request("https://study.example.com/api/auth/reset-password", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://study.example.com" },
+        body: JSON.stringify({
+          token: resetToken,
+          newPassword: "verified-new-password-456",
+        }),
+      }),
+    );
+    expect(completed.status).toBe(200);
+
+    const signInNew = await runtime.handleAuthRequest(
+      new Request("https://study.example.com/api/auth/sign-in/email", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://study.example.com" },
+        body: JSON.stringify({
+          email: "learner@example.com",
+          password: "verified-new-password-456",
+        }),
+      }),
+    );
+    expect(signInNew.status).toBe(200);
+  });
+
+  test("expires verification links, invalidates earlier links on verification, rate-limits per User, blocks disabled Users, surfaces send failures, and disables without SMTP", async () => {
+    let clock = Date.now();
+    const sentMessages: Array<{ to: string; subject: string; text: string }> = [];
+    let failNextSend = false;
+    const extractToken = (text: string | undefined): string => {
+      const match = text?.match(/\/verify-email\/([A-Za-z0-9_-]+)/);
+      if (!match?.[1]) throw new Error(`Missing verification token in: ${text}`);
+      return match[1];
+    };
+
+    // 1. Without SMTP configured -> both requesting and verifying return 404
+    const dirNoSmtp = tempDirs.create();
+    const runtimeNoSmtp = createInstanceRuntime();
+    runtimes.push(runtimeNoSmtp);
+    runtimeNoSmtp.bootstrap(createValidLocalEnv(dirNoSmtp));
+    const noSmtpUserId = await seedLocalAdmin(join(dirNoSmtp, "data"), {
+      email: "nosmtp@example.com",
+      password: "nosmtp-password-123",
+    });
+    expect(
+      await asUser(runtimeNoSmtp, noSmtpUserId).account.requestEmailVerification(),
+    ).toMatchObject({ ok: false, status: 404 });
+    expect(runtimeNoSmtp.verifyEmail("any-token")).toMatchObject({
+      ok: false,
+      status: 404,
+      reason: "unavailable",
+    });
+
+    // 2. With SMTP configured
+    const dir = tempDirs.create();
+    const runtime = createInstanceRuntime({
+      now: () => clock,
+      sendMail: async (message) => {
+        sentMessages.push(message);
+        if (failNextSend) {
+          failNextSend = false;
+          throw new Error("SMTP connection refused");
+        }
+      },
+    });
+    runtimes.push(runtime);
+    runtime.bootstrap(
+      createValidLocalEnv(dir, {
+        OPENSTUDY_SMTP_HOST: "mail.example.com",
+        OPENSTUDY_SMTP_PORT: "587",
+        OPENSTUDY_SMTP_FROM: "noreply@example.com",
+      }),
+    );
+
+    const aliceId = await seedLocalAdmin(join(dir, "data"), {
+      email: "alice@example.com",
+      password: "alice-password-123",
+    });
+    const bobId = await seedLocalAdmin(join(dir, "data"), {
+      email: "bob@example.com",
+      password: "bob-password-123",
+    });
+
+    // Send failure is surfaced (502) and does not leave a usable verification link behind
+    failNextSend = true;
+    const failedSend = await asUser(runtime, aliceId).account.requestEmailVerification();
+    expect(failedSend).toMatchObject({ ok: false, status: 502 });
+    const unsentToken = extractToken(sentMessages.at(-1)?.text);
+    expect(runtime.verifyEmail(unsentToken)).toMatchObject({
+      ok: false,
+      status: 404,
+      reason: "invalid",
+    });
+
+    // Advance past the rate-limit window so the failed attempt does not affect the burst test
+    clock += EMAIL_VERIFICATION_RATE_LIMIT_WINDOW_MS + 1_000;
+    sentMessages.length = 0;
+
+    // Rate limiting: per-User burst up to max succeeds, next returns 429 without sending mail
+    const aliceTokens: string[] = [];
+    for (let i = 0; i < EMAIL_VERIFICATION_RATE_LIMIT_MAX_REQUESTS; i += 1) {
+      const res = await asUser(runtime, aliceId).account.requestEmailVerification();
+      expect(res.ok, `attempt ${i + 1}`).toBe(true);
+      aliceTokens.push(extractToken(sentMessages.at(-1)?.text));
+    }
+    expect(sentMessages).toHaveLength(EMAIL_VERIFICATION_RATE_LIMIT_MAX_REQUESTS);
+
+    const throttled = await asUser(runtime, aliceId).account.requestEmailVerification();
+    expect(throttled.ok).toBe(false);
+    if (throttled.ok) throw new Error("Expected rate limit");
+    expect(throttled.status).toBe(429);
+    expect(throttled.retryAfterSeconds).toBeGreaterThan(0);
+    expect(sentMessages).toHaveLength(EMAIL_VERIFICATION_RATE_LIMIT_MAX_REQUESTS);
+
+    // Rate limit is per User: Bob is unaffected
+    const bobReq = await asUser(runtime, bobId).account.requestEmailVerification();
+    expect(bobReq.ok).toBe(true);
+    const bobToken = extractToken(sentMessages.at(-1)?.text);
+
+    // Disabled User cannot request or use a verification link
+    const conn = openDatabase({ dataDir: join(dir, "data") });
+    try {
+      conn.sqlite.query("UPDATE user SET disabled_at = ? WHERE id = ?").run(clock, bobId);
+      expect(await asUser(runtime, bobId).account.requestEmailVerification()).toMatchObject({
+        ok: false,
+        status: 403,
+      });
+      expect(runtime.verifyEmail(bobToken)).toMatchObject({
+        ok: false,
+        status: 403,
+        reason: "disabled",
+      });
+      // Re-enable Bob, then expire Bob's link
+      conn.sqlite.query("UPDATE user SET disabled_at = NULL WHERE id = ?").run(bobId);
+    } finally {
+      conn.close();
+    }
+
+    // Verifying Alice with her latest token succeeds and invalidates her earlier unused tokens
+    const firstAliceToken = aliceTokens[0] ?? "";
+    const latestAliceToken = aliceTokens.at(-1) ?? "";
+    expect(runtime.verifyEmail(latestAliceToken)).toEqual({ ok: true });
+    expect(runtime.verifyEmail(firstAliceToken)).toMatchObject({
+      ok: false,
+      status: 404,
+      reason: "invalid",
+    });
+
+    // Expired link fails with 410 expired
+    clock += EMAIL_VERIFICATION_TTL_MS + 1_000;
+    expect(runtime.verifyEmail(bobToken)).toMatchObject({
+      ok: false,
+      status: 410,
+      reason: "expired",
+    });
+
+    // After the rate-limit window has passed, Bob can request a fresh link and verify
+    const bobFresh = await asUser(runtime, bobId).account.requestEmailVerification();
+    expect(bobFresh.ok).toBe(true);
+    expect(runtime.verifyEmail(extractToken(sentMessages.at(-1)?.text))).toEqual({ ok: true });
   });
 });

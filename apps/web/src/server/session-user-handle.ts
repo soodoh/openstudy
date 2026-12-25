@@ -422,6 +422,9 @@ export const ACCOUNT_CAPABILITIES: CapabilityTable<AccountHandle> = {
   revokePersonalAccessToken: query((ctx, tokenId) =>
     revokePersonalAccessToken(ctx.database, ctx.actor.userId, tokenId),
   ),
+  requestEmailVerification: queryAsync((ctx) =>
+    ctx.authService.requestEmailVerification(ctx.actor.userId),
+  ),
   getOfflineGrantCookieUpdate: custom(null, (ctx, headers) =>
     getOfflineGrantCookieUpdate(ctx.database, ctx.config.secrets.getAppSigningKey(), headers, {
       activeUserId: ctx.actor.userId,

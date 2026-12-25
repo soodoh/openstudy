@@ -55,6 +55,9 @@ test.describe("OIDC auth E2E", () => {
     await alicePage.goto(`${server.origin}/app/settings`);
     // IdP admin claims MUST be ignored
     await expect(alicePage.getByTestId("authenticated-user-role")).toHaveText("user");
+    // Email verification controls must never appear in OIDC mode
+    await expect(alicePage.getByTestId("email-verification-status")).toHaveCount(0);
+    await expect(alicePage.getByRole("button", { name: "Send verification email" })).toHaveCount(0);
 
     const aliceUserId =
       (await alicePage.getByTestId("authenticated-user-id").textContent())?.trim() ?? "";
