@@ -1,7 +1,7 @@
-// The previous published release that the adjacent-release upgrade test (`upgrade.smoke.ts`)
-// starts from. This is the only place it is defined. After each stable release, move it to that
-// release's version tag and the digest of its multi-arch image index (`docker buildx imagetools
-// inspect ghcr.io/soodoh/openstudy:<version>`).
+// The latest published release, which the adjacent-release upgrade test (`upgrade.smoke.ts`)
+// starts from. This is the only place it is defined. After publishing a stable release, the
+// Release workflow runs `scripts/pin-previous-release.ts`, which rewrites `tag` and `digest`
+// (the digest of the multi-arch image index).
 
 export interface PublishedRelease {
   readonly repository: string;
@@ -13,8 +13,8 @@ export interface PublishedRelease {
 
 export const PREVIOUS_RELEASE: PublishedRelease = {
   repository: "ghcr.io/soodoh/openstudy",
-  tag: "0.1.0",
-  digest: "sha256:88f105c3f5a34eeb86a53550bf6f9804a1a223daba950ac0f61feeb3d86e930a",
+  tag: "0.3.14",
+  digest: "sha256:c5c2699f40d1b27e994845b28f176b3b5037f3aa7496a4576b5523f66d817882",
 };
 
 /** `repository:tag@digest`: Docker resolves the digest, so a moved tag cannot change the image. */
