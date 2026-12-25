@@ -55,6 +55,27 @@ import type {
 } from "../../server/runtime-registry";
 
 const STUDY_UNDO_STACK_LIMIT = 30;
+const CARD_NOT_DUE_MESSAGE = "This card is no longer due.";
+const STALE_COLLECTION_MESSAGE = "Your Collection changed elsewhere. Please try again.";
+const STALE_SESSION_REFRESHED_MESSAGE =
+  "Your Collection changed elsewhere. Your session has been refreshed.";
+
+function maxRevision(a: number | undefined, b: number | undefined): number | undefined {
+  return a !== undefined && b !== undefined ? Math.max(a, b) : (a ?? b);
+}
+
+function isStaleRevisionConflict(
+  response: Response,
+  body: { readonly code?: string } | null,
+): boolean {
+  return response.status === 409 && body?.code === "STALE_BASE_REVISION";
+}
+
+type StaleSessionReason =
+  | { readonly kind: "card_not_due" }
+  | { readonly kind: "rate"; readonly cardId: string }
+  | { readonly kind: "action" }
+  | { readonly kind: "undo" };
 
 const ACTION_TOAST_MESSAGES: Readonly<Record<ActiveReviewCardAction, string>> = {
   bury_card: "Buried Card until tomorrow.",
@@ -321,10 +342,119 @@ function ActiveStudyPage() {
     [],
   );
 
-  const observedRevision =
-    session?.collectionRevision !== undefined && overview?.collection.revision !== undefined
-      ? Math.max(session.collectionRevision, overview.collection.revision)
-      : (session?.collectionRevision ?? overview?.collection.revision);
+  const refreshRevealedCard = useCallback(
+    async (nextSession: StudySessionData, existingAttemptId: string | null): Promise<void> => {
+      if (!nextSession.card) {
+        setReveal(null);
+        lastSubmittedAnswerRef.current = undefined;
+        return;
+      }
+      try {
+        const revealResponse = await fetch("/api/study/reveal", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            ...getSessionTargetBody(nextSession),
+            cardId: nextSession.card.cardId,
+            seed: nextSession.card.seed,
+            submittedAnswer: lastSubmittedAnswerRef.current,
+            refreshOnly: true,
+            existingAttemptId,
+          }),
+        });
+        const revealBody = (await revealResponse.json().catch(() => null)) as {
+          reveal?: RevealStudyCardData;
+        } | null;
+        if (revealResponse.ok && revealBody?.reveal) {
+          setReveal(revealBody.reveal);
+          const revealRevision = revealBody.reveal.collectionRevision;
+          if (revealRevision !== undefined) {
+            setSession((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    collectionRevision: maxRevision(prev.collectionRevision, revealRevision),
+                  }
+                : prev,
+            );
+          }
+          return;
+        }
+      } catch {
+        // Fall through to clearing the reveal so stale previews cannot be rated.
+      }
+      setReveal(null);
+      lastSubmittedAnswerRef.current = undefined;
+    },
+    [getSessionTargetBody],
+  );
+
+  const recoverStaleSession = useCallback(
+    async (current: StudySessionData, reason: StaleSessionReason): Promise<void> => {
+      const nextSession = await fetchSessionForTarget(current);
+      setSession(nextSession);
+
+      const previousCard = current.card;
+      const sameCard = Boolean(
+        previousCard &&
+          nextSession.status === "active" &&
+          nextSession.card?.cardId === previousCard.cardId &&
+          nextSession.card?.seed === previousCard.seed,
+      );
+      const wasRevealed = Boolean(previousCard && reveal && reveal.cardId === previousCard.cardId);
+
+      const refreshOrClearReveal = async () => {
+        if (sameCard && wasRevealed) {
+          await refreshRevealedCard(nextSession, reveal?.attemptId ?? null);
+        } else {
+          setReveal(null);
+          lastSubmittedAnswerRef.current = undefined;
+        }
+      };
+
+      switch (reason.kind) {
+        case "card_not_due":
+          setReveal(null);
+          lastSubmittedAnswerRef.current = undefined;
+          showInfoToast("stale", CARD_NOT_DUE_MESSAGE, { canUndo: false });
+          return;
+        case "rate":
+          if (nextSession.status !== "active" || nextSession.card?.cardId !== reason.cardId) {
+            setReveal(null);
+            lastSubmittedAnswerRef.current = undefined;
+            showInfoToast("stale", CARD_NOT_DUE_MESSAGE, { canUndo: false });
+            return;
+          }
+          await refreshOrClearReveal();
+          showInfoToast(
+            "stale",
+            sameCard ? STALE_COLLECTION_MESSAGE : STALE_SESSION_REFRESHED_MESSAGE,
+            { canUndo: false },
+          );
+          return;
+        case "action":
+          await refreshOrClearReveal();
+          showInfoToast(
+            "stale",
+            sameCard ? STALE_COLLECTION_MESSAGE : STALE_SESSION_REFRESHED_MESSAGE,
+            { canUndo: false },
+          );
+          return;
+        case "undo":
+          await refreshOrClearReveal();
+          showInfoToast("stale", STALE_COLLECTION_MESSAGE, { canUndo: false });
+          return;
+        default: {
+          const exhaustive: never = reason;
+          throw new Error(`Unhandled stale session reason: ${String(exhaustive)}`);
+        }
+      }
+    },
+    [fetchSessionForTarget, refreshRevealedCard, reveal, showInfoToast],
+  );
+
+  const observedRevision = maxRevision(session?.collectionRevision, overview?.collection.revision);
 
   const handleReveal = useCallback(
     async (input: { readonly cardId: string; readonly submittedAnswer?: string }) => {
@@ -425,11 +555,14 @@ function ActiveStudyPage() {
         if (response.status === 409 && body?.code === "CARD_NOT_ELIGIBLE") {
           // A stale tab: another tab or device already answered this Card. Not an error, and
           // nothing was recorded, so there is nothing to undo.
-          const nextSession = await fetchSessionForTarget(session);
-          setSession(nextSession);
-          setReveal(null);
-          lastSubmittedAnswerRef.current = undefined;
-          showInfoToast("stale", "This card is no longer due.", { canUndo: false });
+          await recoverStaleSession(session, { kind: "card_not_due" });
+          return;
+        }
+
+        if (isStaleRevisionConflict(response, body)) {
+          // Collection changed elsewhere after this tab loaded or revealed the Card; refresh
+          // the session (and reveal, if still on the same Card) so the User can retry.
+          await recoverStaleSession(session, { kind: "rate", cardId: input.cardId });
           return;
         }
 
@@ -486,10 +619,9 @@ function ActiveStudyPage() {
       session,
       getSessionTargetBody,
       observedRevision,
-      fetchSessionForTarget,
       pushUndoEntry,
+      recoverStaleSession,
       reveal,
-      showInfoToast,
       announce,
       clearAnnouncement,
     ],
@@ -519,7 +651,13 @@ function ActiveStudyPage() {
         const body = (await response.json().catch(() => null)) as {
           result?: StudyCardActionData;
           error?: string;
+          code?: string;
         } | null;
+
+        if (isStaleRevisionConflict(response, body)) {
+          await recoverStaleSession(session, { kind: "action" });
+          return;
+        }
 
         if (!response.ok || !body?.result) {
           throw new Error(body?.error ?? "Could not apply Card action.");
@@ -545,6 +683,7 @@ function ActiveStudyPage() {
       getSessionTargetBody,
       observedRevision,
       pushUndoEntry,
+      recoverStaleSession,
       showInfoToast,
       clearAnnouncement,
     ],
@@ -575,7 +714,13 @@ function ActiveStudyPage() {
         const body = (await response.json().catch(() => null)) as {
           result?: StudyCardActionData;
           error?: string;
+          code?: string;
         } | null;
+
+        if (isStaleRevisionConflict(response, body)) {
+          await recoverStaleSession(session, { kind: "action" });
+          return;
+        }
 
         if (!response.ok || !body?.result) {
           throw new Error(body?.error ?? "Could not set Card due date.");
@@ -601,6 +746,7 @@ function ActiveStudyPage() {
       getSessionTargetBody,
       observedRevision,
       pushUndoEntry,
+      recoverStaleSession,
       showInfoToast,
       clearAnnouncement,
     ],
@@ -631,7 +777,13 @@ function ActiveStudyPage() {
         const body = (await response.json().catch(() => null)) as {
           result?: StudyCardActionData;
           error?: string;
+          code?: string;
         } | null;
+
+        if (isStaleRevisionConflict(response, body)) {
+          await recoverStaleSession(session, { kind: "action" });
+          return;
+        }
 
         if (!response.ok || !body?.result) {
           throw new Error(body?.error ?? "Could not reset Card.");
@@ -657,6 +809,7 @@ function ActiveStudyPage() {
       getSessionTargetBody,
       observedRevision,
       pushUndoEntry,
+      recoverStaleSession,
       showInfoToast,
       clearAnnouncement,
     ],
@@ -689,7 +842,13 @@ function ActiveStudyPage() {
       const body = (await response.json().catch(() => null)) as {
         undo?: UndoStudyActionData;
         error?: string;
+        code?: string;
       } | null;
+
+      if (isStaleRevisionConflict(response, body)) {
+        await recoverStaleSession(session, { kind: "undo" });
+        return;
+      }
 
       if (!response.ok || !body?.undo) {
         throw new Error(body?.error ?? "Could not undo last action.");
@@ -714,6 +873,7 @@ function ActiveStudyPage() {
     getSessionTargetBody,
     observedRevision,
     undoStack,
+    recoverStaleSession,
     showInfoToast,
     clearAnnouncement,
   ]);
