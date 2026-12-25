@@ -463,6 +463,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         return;
       }
       let closed = false;
+      let pendingAutoFocusFront = false;
 
       const handleFrameMessage = (event: MessageEvent<CardSandboxFrameMessage>) => {
         const msg = event.data;
@@ -475,6 +476,20 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           if (typeof msg.height === "number" && Number.isFinite(msg.height) && msg.height > 0) {
             setContentHeight(msg.height);
             callbacks.onHeightChange?.(msg.height);
+          }
+          if (msg.type === "mounted" && msg.side === "front" && pendingAutoFocusFront) {
+            pendingAutoFocusFront = false;
+            const iframe = iframeRef.current;
+            if (
+              iframe &&
+              !callbacks.autoFocusTypeInput &&
+              callbacks.side === "front" &&
+              callbacks.autoFocusFront &&
+              canDelegateReadingFocus(iframe)
+            ) {
+              iframe.focus({ preventScroll: true });
+              portRef.current?.postMessage({ type: "focusReadingTarget" });
+            }
           }
         } else if (msg.type === "backRendered") {
           if (typeof msg.height === "number" && Number.isFinite(msg.height) && msg.height > 0) {
@@ -565,14 +580,14 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
         const props = latestPropsRef.current;
         const hostTheme = readHostTheme(props.explicitTheme);
         const rewrittenFrontHtml = rewriteWithMediaUrls(props.frontHtml, props.mediaUrls);
-        const shouldAutoFocusFront =
+        // Defer iframe focus until the sandbox replies "mounted" so its MessageChannel port
+        // is guaranteed live before keystrokes route into the opaque iframe (otherwise keys
+        // pressed between iframe.focus() and openstudy:init are silently dropped).
+        pendingAutoFocusFront =
           !props.autoFocusTypeInput &&
           props.side === "front" &&
           Boolean(props.autoFocusFront) &&
           canDelegateReadingFocus(iframe);
-        if (shouldAutoFocusFront) {
-          iframe.focus({ preventScroll: true });
-        }
         const initialMessage: CardSandboxHostMessage = {
           type: "renderFront",
           html: rewrittenFrontHtml,
@@ -580,7 +595,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           resolvedTheme: hostTheme.resolvedTheme,
           themeTokens: hostTheme.themeTokens,
           autoFocusTypeInput: props.autoFocusTypeInput,
-          autoFocusFront: shouldAutoFocusFront,
+          autoFocusFront: false,
           swipeEnabled: props.swipeGesturesEnabled,
           hasMath: containsMathJax(rewrittenFrontHtml),
           ...(props.mediaBlobs ? { mediaBlobs: props.mediaBlobs } : {}),
