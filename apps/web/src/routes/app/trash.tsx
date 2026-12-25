@@ -15,6 +15,7 @@ import { getHttpErrorStatus } from "../../lib/http-error";
 import {
   checkCollectionNoteDuplicateApi,
   extractOrphanedCardsForEditor,
+  getCollectionNoteDetailApi,
   NOTE_EDITOR_CUSTOM_FIELD_EDITORS,
   patchCollectionNoteApi,
   resolveCollectionMediaUrls,
@@ -175,19 +176,12 @@ function TrashPage() {
     setErrorMessage(null);
     setBusy(true);
     try {
-      const response = await fetch(`/api/collection/notes/${encodeURIComponent(item.noteId)}`, {
-        credentials: "same-origin",
+      const noteDetail = await getCollectionNoteDetailApi(item.noteId, {
+        fallbackError: "Could not load Note for editing.",
       });
-      const body = (await response.json().catch(() => null)) as {
-        noteDetail?: NoteDetailData;
-        error?: string;
-      } | null;
-      if (!response.ok || !body?.noteDetail) {
-        throw new Error(body?.error ?? "Could not load Note for editing.");
-      }
 
       setEditModal({
-        noteDetail: body.noteDetail,
+        noteDetail,
         targetOrphan: item,
       });
     } catch (error) {

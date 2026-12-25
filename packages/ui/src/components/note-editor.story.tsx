@@ -503,3 +503,66 @@ export function EditInReviewPresignedVideoPreview() {
     </div>
   );
 }
+
+export function EditNoteDrawerPendingOrphanConfirm() {
+  const [open, setOpen] = useState(true);
+
+  return (
+    <div className="p-4">
+      <button type="button" onClick={() => setOpen(true)}>
+        Open Edit Note
+      </button>
+      <EditNoteDrawer open={open} onClose={() => setOpen(false)}>
+        <NoteEditor
+          mode="edit"
+          layout="stacked"
+          noteTypes={STORY_NOTE_TYPES}
+          decks={STORY_DECKS}
+          initialNote={{
+            id: "note-pending-orphan-1",
+            noteTypeId: "nt-cloze",
+            deckId: "deck-sci",
+            fields: {
+              Text: "<p>{{c1::Paris}} is the capital of {{c2::France}}</p>",
+              "Back Extra": "",
+            },
+            tags: [],
+          }}
+          onClose={() => setOpen(false)}
+          onSubmit={async (payload) => {
+            const hasC1 = (payload.fields.Text ?? "").includes("c1::");
+            if (!hasC1) {
+              const impact = {
+                kind: "orphan_cards_confirmation_required" as const,
+                affectedCount: 1,
+                affectedCards: [
+                  {
+                    cardId: "card-c1",
+                    noteId: "note-pending-orphan-1",
+                    generationKey: "c1",
+                    templateName: "Cloze 1",
+                    deckId: "deck-sci",
+                  },
+                ],
+              };
+              if (!payload.confirmOrphanCards) {
+                return { status: "orphan_confirmation_required", impact };
+              }
+              const response = await fetch("/__story/orphan-confirm", { method: "POST" });
+              const data = (await response.json()) as { repeatOrphanConfirmation?: boolean };
+              if (data.repeatOrphanConfirmation) {
+                return { status: "orphan_confirmation_required", impact };
+              }
+            }
+            setOpen(false);
+            return {
+              status: "saved",
+              noteId: "note-pending-orphan-1",
+              cardCount: hasC1 ? 2 : 1,
+            };
+          }}
+        />
+      </EditNoteDrawer>
+    </div>
+  );
+}

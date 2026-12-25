@@ -30,6 +30,7 @@ import { createFilteredDeckApi, previewFilteredDeckApi } from "../../lib/filtere
 import { getHttpErrorStatus } from "../../lib/http-error";
 import {
   checkCollectionNoteDuplicateApi,
+  getCollectionNoteDetailApi,
   NOTE_EDITOR_CUSTOM_FIELD_EDITORS,
   patchCollectionNoteApi,
   resolveCollectionMediaUrls,
@@ -37,13 +38,12 @@ import {
 } from "../../lib/note-editor-client";
 import { createOperationId } from "../../lib/operation-id";
 import { formatPageTitle } from "../../lib/page-title";
+import { getStudyCardInfoApi } from "../../lib/study-client";
 import { getCollectionBrowserFn } from "../../server/collection-fns";
 import type {
   BrowserBulkActionData,
   CollectionBrowserData,
   CollectionOverviewData,
-  NoteDetailData,
-  StudyCardInfoData,
 } from "../../server/runtime-registry";
 
 export const Route = createFileRoute("/app/browser")({
@@ -249,46 +249,14 @@ function BrowserPage() {
   );
 
   const handleLoadNoteDetail = useCallback(
-    async (noteId: string): Promise<BrowserNoteDetailSnapshot> => {
-      const response = await fetch(`/api/collection/notes/${encodeURIComponent(noteId)}`, {
-        credentials: "same-origin",
-      });
-      const body = (await response.json().catch(() => null)) as {
-        noteDetail?: NoteDetailData;
-        error?: string;
-      } | null;
-      if (!response.ok || !body?.noteDetail) {
-        throw new Error(body?.error ?? "Could not load Note.");
-      }
-      return body.noteDetail;
-    },
+    (noteId: string): Promise<BrowserNoteDetailSnapshot> => getCollectionNoteDetailApi(noteId),
     [],
   );
 
-  const handleLoadCardInfo = useCallback(async (cardId: string): Promise<CardInfoDetails> => {
-    const response = await fetch(`/api/study/cards/${encodeURIComponent(cardId)}/info`, {
-      credentials: "same-origin",
-    });
-    const body = (await response.json().catch(() => null)) as {
-      cardInfo?: StudyCardInfoData;
-      error?: string;
-    } | null;
-    if (!response.ok || !body?.cardInfo) {
-      throw new Error(body?.error ?? "Could not load Card Info.");
-    }
-    return {
-      cardId: body.cardInfo.cardId,
-      noteId: body.cardInfo.noteId,
-      homeDeckPath: body.cardInfo.homeDeckPath,
-      noteTypeName: body.cardInfo.noteTypeName,
-      templateName: body.cardInfo.templateName,
-      tags: body.cardInfo.tags,
-      scheduling: body.cardInfo.scheduling,
-      retrievability: body.cardInfo.retrievability,
-      createdAt: body.cardInfo.createdAt,
-      reviews: body.cardInfo.reviews,
-    };
-  }, []);
+  const handleLoadCardInfo = useCallback(
+    (cardId: string): Promise<CardInfoDetails> => getStudyCardInfoApi(cardId),
+    [],
+  );
 
   const handleSaveNote = useCallback(
     async (

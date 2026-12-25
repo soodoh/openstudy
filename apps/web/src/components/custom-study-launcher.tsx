@@ -5,9 +5,9 @@ import {
 } from "@openstudy/ui";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback } from "react";
+import { setDeckTodayLimitsApi } from "../lib/deck-client";
 import {
   createFilteredDeckApi,
-  increaseDeckTodayLimitsApi,
   previewFilteredDeckApi,
   updateFilteredDeckApi,
 } from "../lib/filtered-deck-client";
@@ -38,12 +38,15 @@ export function CustomStudyLauncher({
       if (!overview) {
         throw new Error("Collection overview is not loaded yet.");
       }
-      const res = await increaseDeckTodayLimitsApi({
+      const res = await setDeckTodayLimitsApi({
         deckId: payload.deckId,
-        studyDay: overview.studyDay,
-        newPerDay: payload.newPerDay,
-        reviewsPerDay: payload.reviewsPerDay,
+        limits: {
+          studyDay: overview.studyDay,
+          newPerDay: payload.newPerDay,
+          reviewsPerDay: payload.reviewsPerDay,
+        },
         baseRevision: overview.collection.revision,
+        fallbackError: "Could not increase today's daily limits.",
       });
       if (res.overview) {
         setOverview(res.overview);

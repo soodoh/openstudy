@@ -1,5 +1,11 @@
 # openstudy
 
+## 0.3.22
+
+### Patch Changes
+
+- 53d2911: Show **Empty to Home Decks** on the caught-up Filtered Deck screen when buried or suspended Cards are still pulled into the Filtered Deck, so Users can return them to their Home Decks directly from study.
+
 ## 0.3.21
 
 ### Patch Changes
