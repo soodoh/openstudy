@@ -7,6 +7,7 @@ import { eq, sql } from "drizzle-orm";
 import { openDatabase } from "./client";
 import { migrateDatabase } from "./migrations";
 import {
+  movedFromUtcSinceCheckpoint,
   noteEdit,
   openChangesSince,
   openOfflineBase,
@@ -559,5 +560,61 @@ describe("Note edit format", () => {
       }),
     );
     expect(errorCode(() => openOfflineBase(ctx(), []))).toBe("STALE_BASE_REVISION");
+  });
+
+  test("malformed timezoneChange metadata makes the history unreadable", () => {
+    for (const timezoneChange of [
+      { by: "server-move" },
+      { by: "user", timezone: "UTC" },
+      { by: "other" },
+    ]) {
+      const { receipt, ctx } = setup();
+      receipt(
+        "malformed-tz",
+        "collection.update_preferences",
+        JSON.stringify({ noteIds: [], cardIds: [], tagIds: [], collection: true, timezoneChange }),
+      );
+      expect(errorCode(() => openOfflineBase(ctx(), []))).toBe("STALE_BASE_REVISION");
+    }
+  });
+});
+
+describe("movedFromUtcSinceCheckpoint", () => {
+  test("stays true across non-timezone preference edits and ends on any later User timezone write", () => {
+    const { receipt, ctx, revision } = setup();
+    const moveArg = { device: "UTC", current: "America/Los_Angeles" };
+    expect(movedFromUtcSinceCheckpoint(ctx(), moveArg)).toBe(false);
+
+    receipt("move", "collection.update_preferences", {
+      collection: true,
+      timezoneChange: { by: "server-move", timezone: "America/Los_Angeles" },
+    });
+    expect(movedFromUtcSinceCheckpoint(ctx(), moveArg)).toBe(true);
+    expect(movedFromUtcSinceCheckpoint(ctx(null), moveArg)).toBe(false);
+    expect(movedFromUtcSinceCheckpoint(ctx(revision()), moveArg)).toBe(false);
+    expect(movedFromUtcSinceCheckpoint(ctx(), { ...moveArg, device: "Europe/Paris" })).toBe(false);
+    expect(movedFromUtcSinceCheckpoint(ctx(), { ...moveArg, current: "Asia/Tokyo" })).toBe(false);
+
+    receipt("rollover", "collection.update_preferences", { collection: true });
+    receipt("preset", "study_settings.offline_change", { deckPresetIds: ["preset-1"] });
+    expect(movedFromUtcSinceCheckpoint(ctx(), moveArg)).toBe(true);
+
+    receipt("user-choice", "study_settings.offline_change", {
+      collection: true,
+      timezoneChange: { by: "user" },
+    });
+    expect(movedFromUtcSinceCheckpoint(ctx(), moveArg)).toBe(false);
+  });
+
+  test("fails closed when a preference receipt after the checkpoint is unreadable", () => {
+    const { receipt, ctx } = setup();
+    receipt("move", "collection.update_preferences", {
+      collection: true,
+      timezoneChange: { by: "server-move", timezone: "America/Los_Angeles" },
+    });
+    receipt("corrupt", "collection.update_preferences", "not json");
+    expect(
+      movedFromUtcSinceCheckpoint(ctx(), { device: "UTC", current: "America/Los_Angeles" }),
+    ).toBe(false);
   });
 });

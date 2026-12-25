@@ -9,6 +9,7 @@ import {
   DEFAULT_DECK_PRESET_NAME,
   DEFAULT_TIMEZONE,
   DOMAIN_COMMAND_SCHEMA_VERSION,
+  type DomainCommand,
 } from "@openstudy/domain";
 import { eq } from "drizzle-orm";
 import {
@@ -18,6 +19,7 @@ import {
   decks,
   ensureUserCollectionSeeded,
   executeCollectionCommand,
+  getCollectionOverview,
   hasMissingBuiltInNoteTypes,
   migrateDatabase,
   noteTypes,
@@ -332,6 +334,133 @@ describe("@openstudy/db per-User Default Collection seeding", () => {
       expect(remaining.some((nt) => nt.builtInKind === "basic_type_in")).toBe(false);
     } finally {
       conn.close();
+    }
+  });
+});
+
+describe("choosing the Collection time zone", () => {
+  function setup(options?: { readonly timezone?: string }) {
+    const conn = openDatabase({ dataDir: createTempDir() });
+    migrateDatabase(conn);
+    insertUser(conn, "usr-tz", "tz@example.com");
+    const seed = ensureUserCollectionSeeded(conn, "usr-tz", options);
+    const run = (command: DomainCommand) =>
+      executeCollectionCommand(
+        conn,
+        {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: crypto.randomUUID(),
+          collectionId: seed.collectionId,
+          command,
+        },
+        { actorUserId: "usr-tz" },
+      );
+    return {
+      ...seed,
+      run,
+      templateId:
+        conn.db
+          .select({ id: cardTemplates.id })
+          .from(cardTemplates)
+          .where(eq(cardTemplates.noteTypeId, seed.standardNoteTypeIds.basic))
+          .get()?.id ?? "",
+      state() {
+        const overview = getCollectionOverview(conn, seed.collectionId);
+        return {
+          timezone: overview?.collection.timezone,
+          awaiting: overview?.timezoneAwaitingChoice,
+        };
+      },
+      close: () => conn.close(),
+    };
+  }
+
+  test("a Collection seeded with a time zone, UTC included, awaits no choice; without a valid one it does", () => {
+    for (const [timezone, expected] of [
+      ["Europe/Paris", { timezone: "Europe/Paris", awaiting: false }],
+      ["UTC", { timezone: "UTC", awaiting: false }],
+      ["Mars/Olympus_Mons", { timezone: "UTC", awaiting: true }],
+      [undefined, { timezone: "UTC", awaiting: true }],
+    ] as const) {
+      const collection = setup({ timezone });
+      try {
+        expect(collection.state()).toEqual(expected);
+      } finally {
+        collection.close();
+      }
+    }
+  });
+
+  test("no command records a Review until the User saves a time zone, even UTC", () => {
+    const collection = setup();
+    try {
+      const { run, standardNoteTypeIds, defaultDeckId, defaultPresetId, templateId } = collection;
+      const created = run({
+        type: "note.create",
+        payload: {
+          id: "note",
+          noteTypeId: standardNoteTypeIds.basic,
+          fields: { Front: "Question", Back: "Answer" },
+          tags: [],
+          cards: [{ id: "card", generationKey: templateId, deckId: defaultDeckId }],
+        },
+      });
+      if (!created.ok) throw new Error(created.message);
+      const cardId = "card";
+      const rate: DomainCommand = {
+        type: "review.rate",
+        payload: {
+          cardId,
+          targetDeckId: defaultDeckId,
+          rating: 3,
+          durationMs: 900,
+          attemptId: null,
+          filteredDeckId: null,
+          studyEarly: false,
+        },
+      };
+      const recording: DomainCommand[] = [
+        rate,
+        {
+          type: "card.set_due_date",
+          payload: {
+            cardIds: [cardId],
+            minOffsetDays: 1,
+            maxOffsetDays: 1,
+            updateInterval: false,
+            reviewIds: ["due"],
+          },
+        },
+        {
+          type: "card.reset",
+          payload: {
+            cardIds: [cardId],
+            restoreNewPosition: false,
+            resetCounts: true,
+            reviewIds: ["reset"],
+          },
+        },
+        {
+          type: "deck_preset.reschedule_cards",
+          payload: { presetId: defaultPresetId, mode: "memory_state" },
+        },
+      ];
+      run({ type: "collection.update_preferences", payload: { trashRetentionDays: 10 } });
+      expect(collection.state()).toEqual({ timezone: "UTC", awaiting: true });
+      for (const command of recording) {
+        expect(run(command)).toMatchObject({
+          ok: false,
+          code: "INVARIANT_VIOLATION",
+          message: "Choose your time zone before studying.",
+        });
+      }
+
+      run({ type: "collection.update_preferences", payload: { timezone: "UTC" } });
+
+      expect(collection.state()).toEqual({ timezone: "UTC", awaiting: false });
+      expect(run(rate)).toMatchObject({ ok: true });
+    } finally {
+      collection.close();
     }
   });
 });

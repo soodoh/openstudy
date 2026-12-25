@@ -79,6 +79,12 @@ export async function startHttpsOpenStudyServer(options: {
     clientSecret: string;
     extraCaCertPath: string;
   };
+  smtp?: {
+    host: string;
+    port: number;
+    from: string;
+    tlsMode?: "starttls" | "smtps" | "none";
+  };
   /** Overrides for the harness's own tests; specs leave this unset. */
   instance?: {
     /** Script run with `bun` instead of the built Instance's `start.ts`. */
@@ -193,6 +199,13 @@ export async function startHttpsOpenStudyServer(options: {
     env.OPENSTUDY_OIDC_CLIENT_ID = options.oidc.clientId;
     env.OPENSTUDY_OIDC_CLIENT_SECRET_FILE = oidcSecretFile;
     env.NODE_EXTRA_CA_CERTS = options.oidc.extraCaCertPath;
+  }
+
+  if (options.smtp) {
+    env.OPENSTUDY_SMTP_HOST = options.smtp.host;
+    env.OPENSTUDY_SMTP_PORT = String(options.smtp.port);
+    env.OPENSTUDY_SMTP_FROM = options.smtp.from;
+    env.OPENSTUDY_SMTP_TLS_MODE = options.smtp.tlsMode ?? "none";
   }
 
   Object.assign(env, options.instance?.env);

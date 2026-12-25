@@ -39,12 +39,18 @@ type Replay<T extends CommandType> = T extends PendingCommandType
   : { readonly replay?: never };
 
 export type CommandClassification<T extends CommandType = CommandType> = T extends CommandType
-  ? { readonly checkpoint: CommandCheckpoint; readonly replica: ReplicaTracking } & Replay<T>
+  ? {
+      readonly checkpoint: CommandCheckpoint;
+      readonly replica: ReplicaTracking;
+      /** Inserts Reviews, whose Study Day never changes: refused until a time zone is chosen. */
+      readonly recordsReviews?: true;
+    } & Replay<T>
   : never;
 
 export type CommandCatalog = { readonly [T in CommandType]: CommandClassification<T> };
 
 const online = { checkpoint: "online", replica: "tracked" } as const;
+const onlineReviews = { ...online, recordsReviews: true } as const;
 const onlineUntracked = { ...online, replica: "untracked" } as const;
 const offlineMerge = { checkpoint: "offline-merge", replica: "tracked" } as const;
 
@@ -68,7 +74,7 @@ export const COMMAND_CATALOG = {
   "deck_preset.create": online,
   "deck_preset.update": online,
   "deck_preset.delete": online,
-  "deck_preset.reschedule_cards": online,
+  "deck_preset.reschedule_cards": onlineReviews,
   // The Instance checks the saved settings values in the write transaction.
   "study_settings.offline_change": { ...offlineMerge, replay: "checkpoint-not-ahead" },
 
@@ -126,8 +132,8 @@ export const COMMAND_CATALOG = {
   // insert manual Reviews, which a pull recomputes from the Instance.
   "card.update_scheduling": online,
   "card.batch_update_scheduling": online,
-  "card.set_due_date": online,
-  "card.reset": online,
+  "card.set_due_date": onlineReviews,
+  "card.reset": onlineReviews,
   "card.bulk_change_home_deck": online,
   "card.bulk_set_state": online,
   // The study screen's Bury, Suspend and their Undo: the handler picks the Cards and plans their
@@ -138,12 +144,16 @@ export const COMMAND_CATALOG = {
   "card.unsuspend": online,
 
   "attempt.create": online,
-  "review.record": online,
-  "review.rate": online,
+  "review.record": onlineReviews,
+  "review.rate": onlineReviews,
   "review.undo": online,
   // The Instance verifies the Review or its inverse in the write transaction. A retained Review
   // ID prevents duplication if the rating receipt is missing.
-  "review.offline_rate": { ...offlineMerge, replay: "checkpoint-not-ahead" },
+  "review.offline_rate": {
+    ...offlineMerge,
+    recordsReviews: true,
+    replay: "checkpoint-not-ahead",
+  },
   "review.offline_undo": { ...offlineMerge, replay: "checkpoint-not-ahead" },
 
   // Offline uploads carry this command too; online uploads send it without a base revision. A

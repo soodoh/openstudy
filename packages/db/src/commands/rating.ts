@@ -53,8 +53,14 @@ export function loadRatingSubject(
   ctx: CommandExecutionContext,
   cardId: string,
   reviewedAt: number,
+  timezone?: string,
 ): RatingSubject | null {
-  const snapshot = loadCollectionStudySnapshot(ctx.connection, ctx.collectionId, reviewedAt);
+  const snapshot = loadCollectionStudySnapshot(
+    ctx.connection,
+    ctx.collectionId,
+    reviewedAt,
+    timezone,
+  );
   const detail = loadCardStudyDetail(ctx.connection, ctx.collectionId, cardId);
   if (!snapshot || !detail) return null;
   return { reviewedAt, snapshot, card: detail.card, note: detail.note, siblings: detail.siblings };

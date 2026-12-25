@@ -2075,8 +2075,10 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     }
   });
 
+  var pendingShortcuts = [];
+
   function forwardShortcut(event) {
-    port.postMessage({
+    var payload = {
       type: "shortcut",
       key: event.key,
       code: event.code,
@@ -2084,7 +2086,12 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
       metaKey: event.metaKey,
       shiftKey: event.shiftKey,
       altKey: event.altKey
-    });
+    };
+    if (port) {
+      port.postMessage(payload);
+    } else if (pendingShortcuts.length < 16) {
+      pendingShortcuts.push(payload);
+    }
   }
 
   document.addEventListener("focusin", function (event) {
@@ -2105,7 +2112,7 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
   });
 
   document.addEventListener("keydown", function (event) {
-    if (!port || event.defaultPrevented) return;
+    if (event.defaultPrevented) return;
     var target = event.target;
     var mod = Boolean(event.metaKey || event.ctrlKey);
     var lower = (event.key || "").toLowerCase();
@@ -2121,7 +2128,9 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     if (target && typeof target.matches === "function" && target.matches("[data-openstudy-type-input]")) {
       if (event.key === "Enter" && !mod && !event.altKey) {
         event.preventDefault();
-        port.postMessage({ type: "typeSubmit", value: target.value || "" });
+        if (port) {
+          port.postMessage({ type: "typeSubmit", value: target.value || "" });
+        }
       } else if (event.key === "Escape") {
         target.blur();
         forwardShortcut(event);
@@ -2302,6 +2311,9 @@ export function buildCardSandboxSrcdoc(options: BuildCardSandboxSrcdocOptions): 
     port.onmessage = onPortMessage;
     if (typeof port.start === "function") {
       port.start();
+    }
+    while (pendingShortcuts.length > 0) {
+      port.postMessage(pendingShortcuts.shift());
     }
     if (data.initialMessage) {
       onPortMessage({ data: data.initialMessage });

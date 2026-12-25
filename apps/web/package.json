@@ -1,6 +1,6 @@
 {
   "name": "openstudy",
-  "version": "0.3.15",
+  "version": "0.3.17",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",

@@ -65,7 +65,7 @@ function insertUser(db: OpenStudyDatabase, id: string, email: string) {
        VALUES (?, ?, ?, 1, 'user', NULL, ?, ?)`,
     )
     .run(id, `User ${id}`, email, now, now);
-  return ensureUserCollectionSeeded(db, id);
+  return ensureUserCollectionSeeded(db, id, { timezone: "UTC" });
 }
 
 const BASE_NOW = Date.UTC(2026, 5, 15, 10, 0, 0); // 2026-06-15 10:00 UTC -> studyDay "2026-06-15"

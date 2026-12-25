@@ -100,4 +100,35 @@ export const ACCOUNT_OPERATIONS = [
         jsonNoStore({ token: result.token }, 200),
       ),
   }),
+  customOp({
+    method: "POST",
+    path: "/api/email-verification",
+    gate: "browser_session",
+    parse: () => undefined,
+    async handle(caller) {
+      const result = await caller.account.requestEmailVerification();
+      if (result.ok) {
+        return jsonNoStore({ sent: true, email: result.email, expiresAt: result.expiresAt }, 200);
+      }
+      const headers = new Headers(API_JSON_NO_STORE_HEADERS);
+      if (result.retryAfterSeconds !== undefined) {
+        headers.set("retry-after", String(result.retryAfterSeconds));
+      }
+      return new Response(JSON.stringify({ error: result.error }), {
+        status: result.status,
+        headers,
+      });
+    },
+  }),
+  customOp({
+    method: "POST",
+    path: "/api/email-verification/$token",
+    gate: "none",
+    parse: (request) => request.params.token as string,
+    handle({ runtime }, token) {
+      const result = runtime.verifyEmail(token);
+      if (result.ok) return jsonNoStore({ verified: true }, 200);
+      return jsonNoStore({ error: result.error, reason: result.reason }, result.status);
+    },
+  }),
 ] as const;

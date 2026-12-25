@@ -52,7 +52,7 @@ function setupSeededUser(conn: ReturnType<typeof openDatabase>, id: string, emai
       updatedAt: now,
     })
     .run();
-  return ensureUserCollectionSeeded(conn, id);
+  return ensureUserCollectionSeeded(conn, id, { timezone: "UTC" });
 }
 
 describe("@openstudy/db Deck Presets, apply_preset_to_subdecks & bulk reschedule", () => {

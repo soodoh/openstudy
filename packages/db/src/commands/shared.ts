@@ -17,6 +17,8 @@ import { computeStudyDay } from "../deck-counts";
 import type { ReplicaChanges } from "../replica-history";
 import { cards, collections, decks, tags } from "../schema";
 
+export const TIMEZONE_CHOICE_REQUIRED = "Choose your time zone before studying.";
+
 export interface CommandExecutionContext {
   readonly connection: OpenStudyDatabase;
   readonly collectionId: string;
@@ -24,6 +26,7 @@ export interface CommandExecutionContext {
   readonly baseRevision: number | null;
   readonly currentRevision: number;
   readonly importNoteCardsOnly?: boolean;
+  readonly serverTimezoneMove?: boolean;
   readonly recordReviewOutcome: (
     outcome: Pick<
       DomainCommandReceipt,

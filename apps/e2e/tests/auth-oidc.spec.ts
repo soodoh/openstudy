@@ -4,6 +4,7 @@ import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
+import { chooseTimezone } from "./study-day-rollover";
 
 test.describe("OIDC auth E2E", () => {
   let stub: OidcTestStub;
@@ -30,6 +31,13 @@ test.describe("OIDC auth E2E", () => {
         clientSecret: stub.clientSecret,
         extraCaCertPath: stub.certPath,
       },
+      // Configure SMTP too so E2E confirms OIDC hides email-verification controls regardless of SMTP
+      smtp: {
+        host: "127.0.0.1",
+        port: 2525,
+        from: "noreply@openstudy.test",
+        tlsMode: "none",
+      },
     });
   });
 
@@ -51,10 +59,14 @@ test.describe("OIDC auth E2E", () => {
     // 2. Full browser redirect flow through HTTPS OIDC stub -> /app
     await alicePage.getByRole("button", { name: "Sign in with OIDC" }).click();
     await expect(alicePage).toHaveURL(`${server.origin}/app`);
+    await chooseTimezone(alicePage);
     await expect(alicePage.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
     await alicePage.goto(`${server.origin}/app/settings`);
     // IdP admin claims MUST be ignored
     await expect(alicePage.getByTestId("authenticated-user-role")).toHaveText("user");
+    // Email verification controls must never appear in OIDC mode
+    await expect(alicePage.getByTestId("email-verification-status")).toHaveCount(0);
+    await expect(alicePage.getByRole("button", { name: "Send verification email" })).toHaveCount(0);
 
     const aliceUserId =
       (await alicePage.getByTestId("authenticated-user-id").textContent())?.trim() ?? "";
@@ -118,5 +130,48 @@ test.describe("OIDC auth E2E", () => {
     const impostorSessionRes = await impostorContext.request.get(`${server.origin}/api/session`);
     expect(impostorSessionRes.status()).toBe(401);
     await impostorContext.close();
+  });
+
+  test("a new OIDC User chooses a time zone preselected from the browser, or UTC when it has none, and keeps it", async ({
+    browser,
+  }) => {
+    async function signIn(sub: string, timezoneId?: string) {
+      stub.setNextUser({ sub, email: `${sub}@idp.test`, name: sub, emailVerified: true });
+      const context = await browser.newContext({
+        ignoreHTTPSErrors: true,
+        ...(timezoneId ? { timezoneId } : {}),
+      });
+      const page = await context.newPage();
+      if (!timezoneId) {
+        await page.addInitScript(() => {
+          const original = Intl.DateTimeFormat.prototype.resolvedOptions;
+          Intl.DateTimeFormat.prototype.resolvedOptions = function () {
+            return { ...original.call(this), timeZone: "Etc/Unknown" };
+          };
+        });
+      }
+      await page.goto(`${server.origin}/sign-in`);
+      await page.getByRole("button", { name: "Sign in with OIDC" }).click();
+      await expect(page).toHaveURL(`${server.origin}/app`);
+      return page;
+    }
+
+    for (const [sub, timezoneId, preselected] of [
+      ["e2e-sub-tz", "America/Los_Angeles", "America/Los_Angeles"],
+      ["e2e-sub-no-tz", undefined, "UTC"],
+    ] as const) {
+      const page = await signIn(sub, timezoneId);
+      await expect(page.getByRole("heading", { name: "Choose your time zone" })).toBeVisible();
+      await expect(page.getByLabel("Timezone (IANA)")).toHaveValue(preselected);
+      await page.getByRole("button", { name: "Continue" }).click();
+      await expect(page.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
+      await page.context().close();
+
+      const later = await signIn(sub, "Asia/Tokyo");
+      await expect(later.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
+      await later.goto(`${server.origin}/app/settings`);
+      await expect(later.getByLabel("Timezone (IANA)")).toHaveValue(preselected);
+      await later.context().close();
+    }
   });
 });

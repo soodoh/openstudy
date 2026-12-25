@@ -1,5 +1,6 @@
 import { type OpenStudyDatabase, rotateInstanceSyncHistory } from "@openstudy/db";
 import { readInstanceAuthLock } from "./auth-lock";
+import { EMAIL_VERIFICATION_IDENTIFIER_PREFIX } from "./email-verification";
 import type { RuntimeAuthMode } from "./runtime-registry";
 
 interface ReconciliationUser {
@@ -35,6 +36,7 @@ export interface RestorePrepReport {
   readonly personalAccessTokensRevoked: number;
   readonly invitationsRevoked: number;
   readonly passwordResetLinksInvalidated: number;
+  readonly emailVerificationLinksInvalidated: number;
   readonly reconciliation: AccessReconciliation;
 }
 
@@ -100,6 +102,10 @@ export function prepareRestoredInstance(
     const passwordResetLinksInvalidated = connection.sqlite.run(
       "DELETE FROM verification WHERE identifier LIKE 'reset-password:%'",
     ).changes;
+    // OpenStudy keeps each email-verification link as a `verify-email:<hash>` verification row.
+    const emailVerificationLinksInvalidated = connection.sqlite
+      .query("DELETE FROM verification WHERE identifier LIKE ?")
+      .run(`${EMAIL_VERIFICATION_IDENTIFIER_PREFIX}%`).changes;
     if (setRestoreHold(connection, now) !== 1) {
       throw new Error("Instance metadata is not initialized; start the Instance once first.");
     }
@@ -108,6 +114,7 @@ export function prepareRestoredInstance(
       personalAccessTokensRevoked,
       invitationsRevoked,
       passwordResetLinksInvalidated,
+      emailVerificationLinksInvalidated,
       reconciliation: readAccessReconciliation(connection),
     };
   })();
@@ -232,6 +239,7 @@ export function formatRestorePrepReport(report: RestorePrepReport): string[] {
     `Revoked ${report.personalAccessTokensRevoked} personal access tokens; Users must create replacement tokens.`,
     `Revoked ${report.invitationsRevoked} outstanding invitations; re-invite anyone who has not signed up.`,
     `Invalidated ${report.passwordResetLinksInvalidated} password-reset links.`,
+    `Invalidated ${report.emailVerificationLinksInvalidated} email-verification links.`,
     "The Instance is now held out of traffic: startup and readiness fail until the hold is lifted.",
     "Reconcile access against the state just before the restore:",
     ...formatReconciliation(report.reconciliation),

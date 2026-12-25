@@ -1,6 +1,6 @@
-import { Button } from "@openstudy/ui";
+import { Button, TimezoneField, timezoneInputError, usePreselectedTimezone } from "@openstudy/ui";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { formatPageTitle } from "../lib/page-title";
 import { getInvitationPreviewFn } from "../server/auth-fns";
 import type { InvitationInvalidReason } from "../server/runtime-registry";
@@ -46,6 +46,19 @@ function InviteRedemptionPage() {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [timezone, setTimezone] = usePreselectedTimezone("invite-timezone");
+  const formRef = useRef<HTMLFormElement>(null);
+
+  // Keep what the User or a password manager entered before hydration: the first re-render would
+  // otherwise reset these controlled inputs to "".
+  useEffect(() => {
+    const entered = formRef.current ? new FormData(formRef.current) : null;
+    const value = (field: string) => String(entered?.get(field) ?? "");
+    setName(value("name"));
+    setPassword(value("password"));
+    setConfirmPassword(value("confirmPassword"));
+  }, []);
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -84,18 +97,15 @@ function InviteRedemptionPage() {
       return;
     }
 
+    const chosenTimezone = timezone.trim();
+    const timezoneError = timezoneInputError(chosenTimezone);
+    if (timezoneError) {
+      setError(timezoneError);
+      return;
+    }
+
     setSubmitting(true);
     try {
-      let timezone: string | undefined;
-      try {
-        const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        if (typeof detected === "string" && detected.trim().length > 0) {
-          timezone = detected.trim();
-        }
-      } catch {
-        timezone = undefined;
-      }
-
       const response = await fetch(`/api/invitations/${encodeURIComponent(token)}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -103,7 +113,7 @@ function InviteRedemptionPage() {
         body: JSON.stringify({
           name: name.trim(),
           password,
-          ...(timezone ? { timezone } : {}),
+          timezone: chosenTimezone,
         }),
       });
       if (!response.ok) {
@@ -141,7 +151,7 @@ function InviteRedemptionPage() {
         </div>
       ) : null}
 
-      <form onSubmit={handleRedeem} className="space-y-4">
+      <form ref={formRef} onSubmit={handleRedeem} className="space-y-4">
         <div className="space-y-1.5">
           <label htmlFor="invite-email" className="block text-sm font-medium">
             Invited email
@@ -204,6 +214,19 @@ function InviteRedemptionPage() {
             className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs focus:outline-none focus:ring-2 focus:ring-ring"
           />
         </div>
+
+        <TimezoneField
+          id="invite-timezone"
+          value={timezone}
+          onChange={(next) => {
+            setTimezone(next);
+            setError((current) =>
+              current && current === timezoneInputError(timezone.trim()) ? null : current,
+            );
+          }}
+          disabled={submitting}
+          hint="Decides when your Study Day starts. You can change it later in Settings."
+        />
 
         <Button type="submit" className="w-full" disabled={submitting}>
           {submitting ? "Activating access…" : "Set password & sign in"}

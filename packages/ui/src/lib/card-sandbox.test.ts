@@ -199,6 +199,7 @@ describe("card-sandbox protocol & security helpers", () => {
     expect(srcdoc).toContain("document.activeElement === el");
     expect(srcdoc).toContain('getAttribute("aria-hidden") === "true"');
     expect(srcdoc).toContain("focusout");
+    expect(srcdoc).toContain("pendingShortcuts");
 
     const scriptMatch = srcdoc.match(/<script>([\s\S]*?)<\/script>/);
     expect(scriptMatch?.[1]).toBeTruthy();

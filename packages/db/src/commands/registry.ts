@@ -26,6 +26,12 @@ export function checkpointRulesFor(type: CommandType): CheckpointRules {
   return checkpointRules[COMMAND_CATALOG[type].checkpoint];
 }
 
+/** Whether the command catalog declares that this command inserts Reviews. */
+export function recordsReviews(type: CommandType): boolean {
+  const entry = COMMAND_CATALOG[type];
+  return "recordsReviews" in entry && entry.recordsReviews === true;
+}
+
 /**
  * The `recordReplicaChanges` a handler receives. A command the catalog declares `untracked`
  * must never record: replicas reseed after it, and a recorded delta would mean the catalog no
