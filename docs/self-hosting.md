@@ -454,7 +454,7 @@ OpenStudy supports upgrading only from the immediately preceding published relea
 
 What carries across an adjacent upgrade: browser sessions stay signed in, PATs keep working, and browsers continue syncing without a reseed. Upgrading from 0.1.0: media links signed by 0.1.0 are rejected after the upgrade because media links are now bound to the browser session; open pages fetch new ones.
 
-**Set `TZ` before upgrading past 0.3.14.** Earlier releases put some Users on UTC without telling them. The first start of a newer release moves every Collection still on UTC to the container's `TZ` (an IANA name such as `America/New_York`, set in `compose.local.yaml` as [above](#deployment-directory)). Browsers and offline devices pick up the change at their next sync and keep their Pending Changes.
+**Set `TZ` before upgrading to the release that adds the time zone choice** (its release notes say so). Earlier releases put some Users on UTC without telling them. The first start of that release moves every Collection still on UTC to the container's `TZ` (an IANA name such as `America/New_York`, set in `compose.local.yaml` as [above](#deployment-directory)). Browsers and offline devices pick up the change at their next sync and keep their Pending Changes.
 
 - If `TZ` is unset, invalid, or UTC, those Collections stay on UTC and startup continues as usual.
 - The move happens only during that upgrade. Setting or changing `TZ` later does nothing, and a User who then picks UTC in Settings keeps it.
