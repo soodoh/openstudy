@@ -513,6 +513,11 @@ export class Deployment {
     return this.#env.OPENSTUDY_CADDY_IMAGE || "caddy:2.11";
   }
 
+  /** Environment matching this deployment's `DOCKER_HOST` and TLS settings for daemon commands. */
+  get dockerEnv(): Record<string, string | undefined> {
+    return this.#env;
+  }
+
   #httpTarget(): HttpTarget {
     return { dockerHost: this.#env.DOCKER_HOST, image: this.#image, env: this.#env };
   }

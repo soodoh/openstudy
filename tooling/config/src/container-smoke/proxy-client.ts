@@ -49,6 +49,8 @@ export interface ProxyCurlCommand {
   readonly stdin?: string;
 }
 
+const CURL_BASE_ARGS = ["--silent", "--show-error", "--include", "--max-time", "15"] as const;
+
 function formatCurlConfigValue(value: string): string {
   const escaped = value
     .replaceAll("\\", "\\\\")
@@ -77,37 +79,27 @@ export function buildProxyCurlCommand(
   const resolveEntry = `${hostname}:${port}:${ip}`;
   const headerEntries = Object.entries(request.headers ?? {});
   const url = `${scheme}://${hostname}:${port}${path}`;
+  const requestOptions: Array<readonly [string, string]> = [
+    ["cacert", target.isRemote ? REMOTE_CA_PATH : target.caFile],
+    ["resolve", resolveEntry],
+    ["request", method],
+    ...headerEntries.map(([name, value]) => ["header", `${name}: ${value}`] as const),
+    ...(request.body === undefined ? [] : ([["data-raw", request.body]] as const)),
+  ];
 
   if (!target.isRemote) {
     return {
       cmd: [
         "curl",
-        "--silent",
-        "--show-error",
-        "--include",
-        "--max-time",
-        "15",
-        "--cacert",
-        target.caFile,
-        "--resolve",
-        resolveEntry,
-        "--request",
-        method,
-        ...headerEntries.flatMap(([name, value]) => ["--header", `${name}: ${value}`]),
-        ...(request.body === undefined ? [] : ["--data-raw", request.body]),
+        ...CURL_BASE_ARGS,
+        ...requestOptions.flatMap(([name, value]) => [`--${name}`, value]),
         url,
       ],
     };
   }
 
   const configLines = [
-    `cacert = ${formatCurlConfigValue(REMOTE_CA_PATH)}`,
-    `resolve = ${formatCurlConfigValue(resolveEntry)}`,
-    `request = ${formatCurlConfigValue(method)}`,
-    ...headerEntries.map(
-      ([name, value]) => `header = ${formatCurlConfigValue(`${name}: ${value}`)}`,
-    ),
-    ...(request.body === undefined ? [] : [`data-raw = ${formatCurlConfigValue(request.body)}`]),
+    ...requestOptions.map(([name, value]) => `${name} = ${formatCurlConfigValue(value)}`),
     `url = ${formatCurlConfigValue(url)}`,
   ];
   return {
@@ -123,11 +115,7 @@ export function buildProxyCurlCommand(
       "--entrypoint",
       "curl",
       target.proxyImage,
-      "--silent",
-      "--show-error",
-      "--include",
-      "--max-time",
-      "15",
+      ...CURL_BASE_ARGS,
       "--config",
       "-",
     ],
@@ -137,9 +125,11 @@ export function buildProxyCurlCommand(
 
 export class ProxyClient {
   readonly #target: ProxyCurlTarget;
+  readonly #env: Record<string, string | undefined>;
 
-  private constructor(target: ProxyCurlTarget) {
+  private constructor(target: ProxyCurlTarget, env: Record<string, string | undefined>) {
     this.#target = target;
+    this.#env = env;
   }
 
   /** Resolves the proxy's published ports and trusts its local root certificate. */
@@ -168,18 +158,24 @@ export class ProxyClient {
     } else {
       caFile = await deployment.writeClientFile("caddy-root.crt", root.stdout);
     }
-    return new ProxyClient({
-      isRemote: deployment.isRemote,
-      proxyImage: deployment.proxyImage,
-      httpAddress,
-      httpsAddress,
-      caFile,
-    });
+    return new ProxyClient(
+      {
+        isRemote: deployment.isRemote,
+        proxyImage: deployment.proxyImage,
+        httpAddress,
+        httpsAddress,
+        caFile,
+      },
+      deployment.dockerEnv,
+    );
   }
 
   async request(path: string, request: ProxyRequest = {}): Promise<ProxyResponse> {
     const { cmd, stdin } = buildProxyCurlCommand(path, request, this.#target);
-    const result = await runCommand(cmd, { stdin });
+    const result = await runCommand(cmd, {
+      stdin,
+      ...(this.#target.isRemote ? { env: this.#env } : {}),
+    });
     const separator = result.stdout.indexOf("\r\n\r\n");
     const head = separator === -1 ? result.stdout : result.stdout.slice(0, separator);
     const [statusLine = "", ...headerLines] = head.split("\r\n");
