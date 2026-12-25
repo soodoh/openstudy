@@ -83,6 +83,26 @@ function commitPreferenceTransition(
   return [ctx.collectionId];
 }
 
+function appliedAutomaticTimezone(
+  now: number,
+  current: { readonly timezone: string; readonly dayRolloverHour: number },
+  targetTimezone: string | undefined,
+): string | undefined {
+  const decision = decideAutomaticTimezoneChange(now, current, targetTimezone);
+  switch (decision.status) {
+    case "apply":
+      return decision.timezone;
+    case "wait":
+    case "unchanged":
+    case "invalid":
+      return undefined;
+    default: {
+      const exhaustive: never = decision;
+      throw new Error(`Unhandled automatic timezone decision: ${String(exhaustive)}`);
+    }
+  }
+}
+
 function planAutomaticFollowTransition(
   now: number,
   row: CollectionPreferenceRow,
@@ -90,28 +110,19 @@ function planAutomaticFollowTransition(
   deferredChange?: { readonly from: string; readonly timezone: string },
 ): PlannedCollectionPreferenceTransition {
   if (row.timezoneAutomatic && !row.timezoneAwaitingChoice) {
-    const decision = decideAutomaticTimezoneChange(now, row, targetTimezone);
-    switch (decision.status) {
-      case "apply":
-        return {
-          updates: { timezone: decision.timezone },
-          replicaChanges: {
-            collection: true,
-            timezoneChange: {
-              by: "automatic",
-              from: row.timezone,
-              timezone: decision.timezone,
-            },
+    const appliedTimezone = appliedAutomaticTimezone(now, row, targetTimezone);
+    if (appliedTimezone !== undefined) {
+      return {
+        updates: { timezone: appliedTimezone },
+        replicaChanges: {
+          collection: true,
+          timezoneChange: {
+            by: "automatic",
+            from: row.timezone,
+            timezone: appliedTimezone,
           },
-        };
-      case "wait":
-      case "unchanged":
-      case "invalid":
-        break;
-      default: {
-        const exhaustive: never = decision;
-        throw new Error(`Unhandled automatic timezone decision: ${String(exhaustive)}`);
-      }
+        },
+      };
     }
   }
   return {
@@ -144,23 +155,11 @@ function resolveRequestedTimezone(
   if (!enforceAutomaticMonotonicity) {
     return requestedTimezone;
   }
-  const decision = decideAutomaticTimezoneChange(
+  return appliedAutomaticTimezone(
     now,
     { timezone: row.timezone, dayRolloverHour: nextDayRolloverHour },
     requestedTimezone,
   );
-  switch (decision.status) {
-    case "apply":
-      return decision.timezone;
-    case "wait":
-    case "unchanged":
-    case "invalid":
-      return undefined;
-    default: {
-      const exhaustive: never = decision;
-      throw new Error(`Unhandled automatic timezone decision: ${String(exhaustive)}`);
-    }
-  }
 }
 
 export function applyOnlineCollectionPreferences(

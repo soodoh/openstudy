@@ -193,9 +193,18 @@ function collectionPreferenceValue(
   prefs: OfflineCollectionPreferences,
   key: CollectionPreferenceKey,
 ): CollectionPreferences[CollectionPreferenceKey] {
-  return key === "timezoneAutomatic"
-    ? (prefs.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC)
-    : prefs[key];
+  switch (key) {
+    case "timezone":
+      return prefs.timezone;
+    case "timezoneAutomatic":
+      return prefs.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
+    case "dayRolloverHour":
+      return prefs.dayRolloverHour;
+    default: {
+      const exhaustive: never = key;
+      return exhaustive;
+    }
+  }
 }
 
 /** Keys a change writes; dependents must upload after a change that wrote what they read. */

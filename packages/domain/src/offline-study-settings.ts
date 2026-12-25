@@ -150,36 +150,19 @@ function normalizedPreferenceValue(
 }
 
 /**
- * Whether an offline Collection preferences change switches from Automatic to Fixed, which
- * explicitly pins `after.timezone` even when `before.timezone === after.timezone`.
- */
-function pinsFixedTimezone(
-  before: OfflineCollectionPreferences,
-  after: OfflineCollectionPreferences,
-): boolean {
-  const includeAutomatic =
-    before.timezoneAutomatic !== undefined || after.timezoneAutomatic !== undefined;
-  if (!includeAutomatic) return false;
-  const beforeAutomatic = before.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
-  const afterAutomatic = after.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
-  return beforeAutomatic && !afterAutomatic;
-}
-
-/**
- * Whether an offline Collection preferences change asserts a fixed time zone — either by
- * switching from Automatic to Fixed (`pinsFixedTimezone`) or by editing `timezone` while in
+ * Whether an offline Collection preferences change with `timezoneAutomatic` present asserts a
+ * fixed time zone — either by switching from Automatic to Fixed or by editing `timezone` while in
  * Fixed mode. Both cases assert `timezone` and `timezoneAutomatic: false` together.
  */
 function assertsFixedTimezone(
   before: OfflineCollectionPreferences,
   after: OfflineCollectionPreferences,
 ): boolean {
-  if (pinsFixedTimezone(before, after)) return true;
-  const includeAutomatic =
-    before.timezoneAutomatic !== undefined || after.timezoneAutomatic !== undefined;
-  if (!includeAutomatic) return false;
+  const beforeAutomatic = before.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
   const afterAutomatic = after.timezoneAutomatic ?? DEFAULT_TIMEZONE_AUTOMATIC;
-  return !afterAutomatic && !sameSettingsValue(before.timezone, after.timezone);
+  return (
+    !afterAutomatic && (beforeAutomatic || !sameSettingsValue(before.timezone, after.timezone))
+  );
 }
 
 /**
@@ -193,7 +176,7 @@ export function assertedCollectionPreferenceKeys(
 ): readonly CollectionPreferenceKey[] {
   const includeAutomatic =
     before.timezoneAutomatic !== undefined || after.timezoneAutomatic !== undefined;
-  const fixedTimezoneAsserted = assertsFixedTimezone(before, after);
+  const fixedTimezoneAsserted = includeAutomatic && assertsFixedTimezone(before, after);
   const keys: CollectionPreferenceKey[] = [];
   for (const key of COLLECTION_PREFERENCE_KEYS) {
     if (key === "timezoneAutomatic" && !includeAutomatic) continue;
