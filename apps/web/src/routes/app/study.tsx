@@ -290,6 +290,37 @@ function ActiveStudyPage() {
     return { deckId: current.deckId };
   }, []);
 
+  const fetchSessionForTarget = useCallback(
+    async (
+      current: StudySessionData,
+      options?: { readonly studyEarly?: boolean; readonly overrideDeckId?: string },
+    ): Promise<StudySessionData> => {
+      const params = new URLSearchParams();
+      if (options?.overrideDeckId) {
+        params.set("deckId", options.overrideDeckId);
+      } else if (current.scope === "filtered_deck" && current.filteredDeckId) {
+        params.set("filteredDeckId", current.filteredDeckId);
+      } else {
+        params.set("deckId", current.deckId);
+      }
+      if (options?.studyEarly ?? current.studyEarly) {
+        params.set("studyEarly", "1");
+      }
+      const response = await fetch(`/api/study/session?${params.toString()}`, {
+        credentials: "same-origin",
+      });
+      const body = (await response.json().catch(() => null)) as {
+        session?: StudySessionData;
+        error?: string;
+      } | null;
+      if (!response.ok || !body?.session) {
+        throw new Error(body?.error ?? "Could not load study session.");
+      }
+      return body.session;
+    },
+    [],
+  );
+
   const observedRevision =
     session?.collectionRevision !== undefined && overview?.collection.revision !== undefined
       ? Math.max(session.collectionRevision, overview.collection.revision)
@@ -394,24 +425,8 @@ function ActiveStudyPage() {
         if (response.status === 409 && body?.code === "CARD_NOT_ELIGIBLE") {
           // A stale tab: another tab or device already answered this Card. Not an error, and
           // nothing was recorded, so there is nothing to undo.
-          const target = getSessionTargetBody(session);
-          const params = new URLSearchParams(
-            "filteredDeckId" in target && target.filteredDeckId
-              ? { filteredDeckId: target.filteredDeckId }
-              : { deckId: session.deckId },
-          );
-          if (session.studyEarly) params.set("studyEarly", "1");
-          const nextResponse = await fetch(`/api/study/session?${params.toString()}`, {
-            credentials: "same-origin",
-          });
-          const nextBody = (await nextResponse.json().catch(() => null)) as {
-            session?: StudySessionData;
-            error?: string;
-          } | null;
-          if (!nextResponse.ok || !nextBody?.session) {
-            throw new Error(nextBody?.error ?? "Could not load study session.");
-          }
-          setSession(nextBody.session);
+          const nextSession = await fetchSessionForTarget(session);
+          setSession(nextSession);
           setReveal(null);
           lastSubmittedAnswerRef.current = undefined;
           showInfoToast("stale", "This card is no longer due.", { canUndo: false });
@@ -471,6 +486,7 @@ function ActiveStudyPage() {
       session,
       getSessionTargetBody,
       observedRevision,
+      fetchSessionForTarget,
       pushUndoEntry,
       reveal,
       showInfoToast,
@@ -709,28 +725,8 @@ function ActiveStudyPage() {
       }
       setBusy(true);
       try {
-        const params = new URLSearchParams();
-        if (overrideDeckId) {
-          params.set("deckId", overrideDeckId);
-        } else if (session.scope === "filtered_deck" && session.filteredDeckId) {
-          params.set("filteredDeckId", session.filteredDeckId);
-        } else {
-          params.set("deckId", session.deckId);
-        }
-        if (studyEarly) {
-          params.set("studyEarly", "1");
-        }
-        const response = await fetch(`/api/study/session?${params.toString()}`, {
-          credentials: "same-origin",
-        });
-        const body = (await response.json().catch(() => null)) as {
-          session?: StudySessionData;
-          error?: string;
-        } | null;
-        if (!response.ok || !body?.session) {
-          throw new Error(body?.error ?? "Could not load study session.");
-        }
-        setSession(body.session);
+        const nextSession = await fetchSessionForTarget(session, { studyEarly, overrideDeckId });
+        setSession(nextSession);
         setReveal(null);
         lastSubmittedAnswerRef.current = undefined;
       } catch (error) {
@@ -743,7 +739,7 @@ function ActiveStudyPage() {
         setBusy(false);
       }
     },
-    [session],
+    [session, fetchSessionForTarget],
   );
 
   const handleUnburyFromCaughtUp = useCallback(async () => {
