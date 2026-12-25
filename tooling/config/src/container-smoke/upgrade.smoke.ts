@@ -35,7 +35,7 @@ class Client {
     const headers: Record<string, string> = { origin: SMOKE_ORIGIN, ...init.headers };
     if (this.cookie && !headers.authorization) headers.cookie = this.cookie;
     if (init.body !== undefined) headers["content-type"] = "application/json";
-    return fetch(`${await this.deployment.baseUrl()}${path}`, {
+    return this.deployment.request(path, {
       method: init.method ?? (init.body === undefined ? "GET" : "POST"),
       headers,
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
