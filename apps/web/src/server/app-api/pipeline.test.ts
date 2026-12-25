@@ -162,6 +162,7 @@ const UNGATED_OPERATIONS: readonly string[] = [
   "GET /api/session",
   "GET /api/invitations/$token",
   "POST /api/invitations/$token",
+  "POST /api/email-verification/$token",
   "GET /api/media/$mediaAssetId",
   "HEAD /api/media/$mediaAssetId",
   "OPTIONS /api/media/$mediaAssetId",

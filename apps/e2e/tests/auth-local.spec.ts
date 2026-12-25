@@ -3,6 +3,7 @@ import {
   type ManagedHttpsOpenStudyServer,
   startHttpsOpenStudyServer,
 } from "../scripts/https-e2e-harness";
+import { type SmtpTestStub, startSmtpTestStub } from "../scripts/smtp-test-stub";
 import { chooseTimezone } from "./study-day-rollover";
 
 /** Creates the first local Admin with the host-only CLI. */
@@ -247,5 +248,194 @@ test.describe("first local Admin time zone", () => {
     await later.goto(`${server.origin}/app/settings`);
     await expect(later.getByLabel("Timezone (IANA)")).toHaveValue("UTC");
     for (const opened of [page, otherDevice, later]) await opened.context().close();
+  });
+});
+
+test.describe("local email verification and SMTP password reset E2E", () => {
+  let smtp: SmtpTestStub;
+  let server: ManagedHttpsOpenStudyServer;
+
+  test.beforeAll(async () => {
+    smtp = await startSmtpTestStub();
+    server = await startHttpsOpenStudyServer({
+      mode: "local",
+      smtp: {
+        host: smtp.host,
+        port: smtp.port,
+        from: smtp.from,
+        tlsMode: "none",
+      },
+    });
+  });
+
+  test.afterAll(async () => {
+    await server?.stop();
+    await smtp?.stop();
+  });
+
+  test("goes from invitation through Settings email verification (surfacing SMTP failure) to emailed password reset without mutating email_verified in SQLite", async ({
+    browser,
+  }) => {
+    // 1. Bootstrap local Admin via host CLI and invite a learner
+    const adminPassword = "e2e-smtp-admin-password-001";
+    const bootstrapProc = Bun.spawnSync(
+      [
+        "bun",
+        server.adminScriptPath,
+        "create-local-admin",
+        "--email",
+        "admin-smtp@openstudy.test",
+        "--name",
+        "SMTP Admin",
+        "--password-stdin",
+      ],
+      {
+        env: { PATH: process.env.PATH ?? "", OPENSTUDY_DATA_DIR: server.dataDir },
+        stdin: Buffer.from(`${adminPassword}\n`),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(bootstrapProc.exitCode).toBe(0);
+
+    const adminContext = await browser.newContext({ ignoreHTTPSErrors: true });
+    const adminPage = await adminContext.newPage();
+    await adminPage.goto(`${server.origin}/sign-in`);
+    await adminPage.getByLabel("Email").fill("admin-smtp@openstudy.test");
+    await adminPage.getByLabel("Password").fill(adminPassword);
+    await adminPage.getByRole("button", { name: "Sign in" }).click();
+    await expect(adminPage).toHaveURL(`${server.origin}/app`);
+
+    const inviteRes = await adminContext.request.post(`${server.origin}/api/invitations`, {
+      data: { email: "verified-learner@openstudy.test", expiresInHours: 24 },
+      headers: { origin: server.origin },
+    });
+    expect(inviteRes.status()).toBe(201);
+    const { invitation } = (await inviteRes.json()) as {
+      invitation: { inviteUrl: string };
+    };
+    await adminContext.close();
+
+    // 2. Redeem invitation as the learner (starts unverified)
+    const learnerContext = await browser.newContext({ ignoreHTTPSErrors: true });
+    const learnerPage = await learnerContext.newPage();
+    await learnerPage.goto(invitation.inviteUrl);
+    await learnerPage.getByLabel("Display name").fill("Verified Learner");
+    await learnerPage
+      .getByLabel("Password (minimum 12 characters)")
+      .fill("learner-initial-password-123");
+    await learnerPage.getByLabel("Confirm password").fill("learner-initial-password-123");
+    await learnerPage.getByRole("button", { name: "Set password & sign in" }).click();
+    await expect(learnerPage).toHaveURL(`${server.origin}/app`);
+
+    // 3. Before verification, password reset stays neutral and sends NO email
+    const resetProbeContext = await browser.newContext({ ignoreHTTPSErrors: true });
+    const resetProbePage = await resetProbeContext.newPage();
+    await resetProbePage.goto(`${server.origin}/reset-password`);
+    await resetProbePage.getByLabel("Email").fill("verified-learner@openstudy.test");
+    await resetProbePage.getByRole("button", { name: "Send reset link" }).click();
+    await expect(resetProbePage.getByRole("status")).toContainText(
+      "If an active User with a verified email exists, a password reset link has been sent.",
+    );
+    expect(smtp.messages).toHaveLength(0);
+    await resetProbeContext.close();
+
+    // 4. Settings shows Unverified; a send failure is shown to the signed-in User
+    await learnerPage.goto(`${server.origin}/app/settings`);
+    await expect(learnerPage.getByTestId("email-verification-status")).toHaveText("Unverified");
+
+    smtp.setRejectNextSend(true);
+    await learnerPage.getByRole("button", { name: "Send verification email" }).click();
+    await expect(learnerPage.getByRole("alert")).toContainText(
+      "Could not send the verification email",
+    );
+    expect(smtp.messages).toHaveLength(0);
+
+    // 5. Request verification email again -> arrives over SMTP with OPENSTUDY_ORIGIN link
+    await learnerPage.getByRole("button", { name: "Send verification email" }).click();
+    await expect(learnerPage.getByRole("status")).toContainText(
+      "Verification email sent to verified-learner@openstudy.test",
+    );
+
+    const verificationEmail = await smtp.waitForMessage(
+      (msg) =>
+        msg.rcptTo.includes("verified-learner@openstudy.test") &&
+        msg.subject.toLowerCase().includes("verify"),
+    );
+    const verificationUrlMatch = verificationEmail.text.match(/https?:\/\/\S+/);
+    expect(verificationUrlMatch?.[0]).toBeDefined();
+    const verificationUrl = verificationUrlMatch?.[0] ?? "";
+    expect(new URL(verificationUrl).origin).toBe(server.origin);
+    expect(new URL(verificationUrl).pathname).toMatch(/^\/verify-email\/[A-Za-z0-9_-]+$/);
+
+    // 6. Opening the link verifies the address; Settings reflects Verified
+    await learnerPage.goto(verificationUrl);
+    await expect(learnerPage.getByRole("heading", { name: "Email verified" })).toBeVisible();
+    await learnerPage.getByRole("link", { name: "Return to Settings" }).click();
+    await expect(learnerPage).toHaveURL(`${server.origin}/app/settings`);
+    await expect(learnerPage.getByTestId("email-verification-status")).toHaveText("Verified");
+    await expect(learnerPage.getByRole("button", { name: "Send verification email" })).toHaveCount(
+      0,
+    );
+
+    // 7. Reopening the single-use verification link in a fresh context is rejected
+    const reuseContext = await browser.newContext({ ignoreHTTPSErrors: true });
+    const reusePage = await reuseContext.newPage();
+    await reusePage.goto(verificationUrl);
+    await expect(
+      reusePage.getByRole("heading", { name: "Verification unavailable" }),
+    ).toBeVisible();
+    await expect(reusePage.getByRole("alert")).toContainText("invalid or has already been used");
+    await reuseContext.close();
+
+    // 8. Sign out and complete an emailed password reset end-to-end
+    await learnerPage.goto(`${server.origin}/sign-out`);
+    await expect(learnerPage).toHaveURL(`${server.origin}/sign-in`);
+    await expect(learnerPage.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await learnerPage.getByRole("link", { name: "Forgot password?" }).click();
+    await expect(learnerPage).toHaveURL(`${server.origin}/reset-password`);
+    await expect(learnerPage.getByRole("heading", { name: "Reset password" })).toBeVisible();
+
+    await learnerPage.getByLabel("Email").fill("verified-learner@openstudy.test");
+    await learnerPage.getByRole("button", { name: "Send reset link" }).click();
+    await expect(learnerPage.getByRole("status")).toContainText(
+      "If an active User with a verified email exists, a password reset link has been sent.",
+    );
+
+    const resetEmail = await smtp.waitForMessage(
+      (msg) =>
+        msg.rcptTo.includes("verified-learner@openstudy.test") &&
+        msg.subject.toLowerCase().includes("password reset"),
+    );
+    const resetUrlMatch = resetEmail.text.match(/https?:\/\/\S+/);
+    expect(resetUrlMatch?.[0]).toBeDefined();
+    const resetUrl = resetUrlMatch?.[0] ?? "";
+    expect(new URL(resetUrl).origin).toBe(server.origin);
+
+    await learnerPage.goto(resetUrl);
+    await expect(learnerPage).toHaveURL(
+      new RegExp(`^${server.origin.replaceAll(".", "\\.")}/reset-password\\?token=`),
+    );
+    await learnerPage
+      .getByLabel("New password", { exact: true })
+      .fill("learner-reset-password-456");
+    await learnerPage
+      .getByLabel("Confirm new password", { exact: true })
+      .fill("learner-reset-password-456");
+    await learnerPage.getByRole("button", { name: "Update password" }).click();
+    await expect(learnerPage.getByRole("status")).toContainText("Password updated");
+
+    // 9. Sign in with the reset password succeeds
+    await learnerPage.getByRole("link", { name: "Back to sign in" }).click();
+    await expect(learnerPage).toHaveURL(`${server.origin}/sign-in`);
+    await expect(learnerPage.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await learnerPage.getByLabel("Email").fill("verified-learner@openstudy.test");
+    await learnerPage.getByLabel("Password").fill("learner-reset-password-456");
+    await learnerPage.getByRole("button", { name: "Sign in" }).click();
+    await expect(learnerPage).toHaveURL(`${server.origin}/app`);
+    await expect(
+      learnerPage.getByRole("button", { name: /User menu for Verified Learner/i }),
+    ).toBeVisible();
+    await learnerContext.close();
   });
 });

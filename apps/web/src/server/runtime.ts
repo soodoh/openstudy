@@ -16,7 +16,7 @@ import {
 } from "./cleanup-scheduler";
 import { type InstanceConfig, loadInstanceConfig } from "./config";
 import { serveSignedMediaAsset } from "./media-service";
-import { notReadyResponse } from "./not-ready";
+import { NOT_READY_QUERY, notReadyResponse } from "./not-ready";
 import { getOfflineGrantCookieUpdate } from "./offline-grant";
 import { createPublicApi, type PublicApi } from "./public-api";
 import { publicApiNotReadyResponse } from "./public-api/problem";
@@ -31,6 +31,7 @@ import {
   type RedeemInvitationInput,
   registerGlobalInstanceRuntime,
   type SessionUserHandle,
+  type VerifyEmailResult,
 } from "./runtime-registry";
 import { bindSessionUser, type ReadyContext, type SessionActor } from "./session-user-handle";
 import type { MailSender } from "./smtp";
@@ -54,6 +55,7 @@ type RuntimeState =
 export interface CreateInstanceRuntimeOptions {
   readonly sendMail?: MailSender;
   readonly cleanupTickIntervalMs?: number;
+  readonly now?: () => number;
 }
 
 export interface BootstrapOptions {
@@ -142,6 +144,7 @@ export function createInstanceRuntime(
 
         const authService = createAuthService(database, config, {
           sendMail: runtimeOptions?.sendMail,
+          now: runtimeOptions?.now,
         });
 
         const cleanupScheduler = startInstanceCleanupScheduler(database, {
@@ -208,7 +211,11 @@ export function createInstanceRuntime(
 
     getAuthMetadata(): AuthPublicMetadata {
       if (!admitsTraffic(state)) {
-        return { mode: "local", passwordResetEnabled: false };
+        return {
+          mode: "local",
+          passwordResetEnabled: false,
+          emailVerificationEnabled: false,
+        };
       }
       return state.authService.getAuthMetadata();
     },
@@ -256,6 +263,13 @@ export function createInstanceRuntime(
     async redeemInvitation(input: RedeemInvitationInput): Promise<Response> {
       if (!admitsTraffic(state)) return notReadyResponse();
       return state.authService.redeemInvitation(input);
+    },
+
+    verifyEmail(token: string): VerifyEmailResult {
+      if (!admitsTraffic(state)) {
+        return { ...NOT_READY_QUERY, reason: "unavailable" };
+      }
+      return state.authService.verifyEmail(token);
     },
 
     allowsOfflineNoteEdits() {

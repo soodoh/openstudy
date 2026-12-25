@@ -7,7 +7,11 @@ import {
 } from "@openstudy/db";
 import type { ApiScope } from "@openstudy/domain";
 import { hashPassword } from "better-auth/crypto";
-import { createInstanceRuntime, type InstanceRuntime } from "../runtime";
+import {
+  type CreateInstanceRuntimeOptions,
+  createInstanceRuntime,
+  type InstanceRuntime,
+} from "../runtime";
 import type { SessionUserHandle } from "../runtime-registry";
 import { asUser, createTempDirTracker, createValidLocalEnv } from "../test-helpers";
 import {
@@ -105,9 +109,12 @@ export function createPublicApiHarnessTracker(prefix = "openstudy-public-api-tes
   const tempDirs = createTempDirTracker(prefix);
   const runtimes: InstanceRuntime[] = [];
 
-  async function start(env: Record<string, string> = {}): Promise<PublicApiHarness> {
+  async function start(
+    env: Record<string, string> = {},
+    runtimeOptions?: CreateInstanceRuntimeOptions,
+  ): Promise<PublicApiHarness> {
     const dir = tempDirs.create();
-    const runtime = createInstanceRuntime();
+    const runtime = createInstanceRuntime(runtimeOptions);
     runtimes.push(runtime);
     runtime.bootstrap(createValidLocalEnv(dir, env));
     const dataDir = join(dir, "data");

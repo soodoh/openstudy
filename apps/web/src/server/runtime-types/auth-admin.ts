@@ -12,6 +12,7 @@ export type RuntimeUserRole = "user" | "admin";
 export interface AuthPublicMetadata {
   readonly mode: RuntimeAuthMode;
   readonly passwordResetEnabled: boolean;
+  readonly emailVerificationEnabled: boolean;
 }
 
 export interface ActiveSessionUser {
@@ -147,3 +148,27 @@ export interface RedeemInvitationInput {
   readonly timezone?: string;
   readonly headers: Headers;
 }
+
+export type RequestEmailVerificationResult =
+  | {
+      readonly ok: true;
+      readonly email: string;
+      readonly expiresAt: string;
+    }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly error: string;
+      readonly retryAfterSeconds?: number;
+    };
+
+export type EmailVerificationInvalidReason = "invalid" | "expired" | "disabled" | "unavailable";
+
+export type VerifyEmailResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly reason: EmailVerificationInvalidReason;
+      readonly error: string;
+    };

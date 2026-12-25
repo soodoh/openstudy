@@ -839,4 +839,48 @@ describe("restore-prep", () => {
       restored.close();
     }
   });
+
+  test("invalidates outstanding email-verification links", async () => {
+    const smtpEnv = {
+      OPENSTUDY_SMTP_HOST: "mail.example.com",
+      OPENSTUDY_SMTP_PORT: "587",
+      OPENSTUDY_SMTP_FROM: "noreply@example.com",
+    };
+    const sent: string[] = [];
+    const sendMail = async ({ text }: { text: string }) => {
+      sent.push(text);
+    };
+    const {
+      env,
+      dataDir,
+      adminId,
+      runtime: preRestore,
+    } = await startWithAdmin(smtpEnv, { sendMail });
+
+    const requested = await asUser(preRestore, adminId).account.requestEmailVerification();
+    if (!requested.ok) throw new Error(requested.error);
+    const verifyToken = sent[0]?.match(/\/verify-email\/([A-Za-z0-9_-]+)/)?.[1];
+    if (!verifyToken) throw new Error("No verification link was sent");
+    preRestore.close();
+
+    const prep = await restorePrep(dataDir);
+    expect(prep.exitCode).toBe(0);
+    expect(prep.out.join("\n")).toContain("Invalidated 1 email-verification links.");
+    expect((await restorePrep(dataDir, "--complete")).exitCode).toBe(0);
+
+    const restored = createInstanceRuntime({ sendMail });
+    try {
+      restored.bootstrap({ ...env, ...smtpEnv });
+      expect(restored.verifyEmail(verifyToken)).toMatchObject({
+        ok: false,
+        status: 404,
+        reason: "invalid",
+      });
+      const freshCookie = await signIn(restored, ADMIN_EMAIL, ADMIN_PASSWORD);
+      const session = await restored.getActiveSession(new Headers({ cookie: freshCookie }));
+      expect(session?.user.emailVerified).toBe(false);
+    } finally {
+      restored.close();
+    }
+  });
 });

@@ -51,7 +51,12 @@ function spoofedRequest(path: string, init: RequestInit & { headers?: Record<str
   });
 }
 
-async function seedAdmin(dataDir: string, email: string, password: string): Promise<void> {
+async function seedAdmin(
+  dataDir: string,
+  email: string,
+  password: string,
+  emailVerified = true,
+): Promise<void> {
   const id = crypto.randomUUID();
   const passwordHash = await hashPassword(password);
   const conn = openDatabase({ dataDir });
@@ -63,7 +68,7 @@ async function seedAdmin(dataDir: string, email: string, password: string): Prom
         id,
         name: "Instance Admin",
         email,
-        emailVerified: true,
+        emailVerified,
         role: "admin",
         createdAt: now,
         updatedAt: now,
@@ -97,6 +102,7 @@ async function signIn(runtime: InstanceRuntime, email: string, password: string)
 
 async function startLocalInstance(options?: {
   readonly sentMail?: Array<{ to: string; text: string }>;
+  readonly adminEmailVerified?: boolean;
 }) {
   const dir = tempDirs.create();
   const runtime = createInstanceRuntime({
@@ -113,7 +119,12 @@ async function startLocalInstance(options?: {
     }),
   );
   registerGlobalInstanceRuntime(runtime);
-  await seedAdmin(join(dir, "data"), "admin@example.com", "admin-password-123456");
+  await seedAdmin(
+    join(dir, "data"),
+    "admin@example.com",
+    "admin-password-123456",
+    options?.adminEmailVerified ?? true,
+  );
   const adminCookie = await signIn(runtime, "admin@example.com", "admin-password-123456");
   return { runtime, adminCookie };
 }
@@ -135,6 +146,25 @@ describe("generated links use the configured origin", () => {
       invitation: { token: string; inviteUrl: string };
     };
     expect(invitation.inviteUrl).toBe(`${ORIGIN}/invite/${invitation.token}`);
+  });
+
+  test("an emailed verification link ignores a spoofed Host and forwarding headers", async () => {
+    const sentMail: Array<{ to: string; text: string }> = [];
+    const { adminCookie } = await startLocalInstance({ sentMail, adminEmailVerified: false });
+
+    const response = await callAppApi(
+      spoofedRequest("/api/email-verification", {
+        method: "POST",
+        headers: { cookie: adminCookie, origin: ORIGIN },
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(sentMail).toHaveLength(1);
+    const link = sentMail[0]?.text.match(/https?:\/\/\S+/)?.[0] ?? "";
+    expect(new URL(link).origin).toBe(ORIGIN);
+    expect(new URL(link).pathname).toMatch(/^\/verify-email\/[A-Za-z0-9_-]+$/);
+    expect(sentMail[0]?.text).not.toContain(SPOOFED_HOST);
   });
 });
 
