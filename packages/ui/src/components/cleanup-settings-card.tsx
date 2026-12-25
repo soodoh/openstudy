@@ -43,7 +43,12 @@ export function CleanupSettingsCard({
     setUnusedMediaCleanupEnabled(preferences.unusedMediaCleanupEnabled);
     setUnusedMediaCleanupHour(String(preferences.unusedMediaCleanupHour));
     setUnusedMediaGraceHours(String(preferences.unusedMediaGraceHours));
-  }, [preferences]);
+  }, [
+    preferences.trashRetentionDays,
+    preferences.unusedMediaCleanupEnabled,
+    preferences.unusedMediaCleanupHour,
+    preferences.unusedMediaGraceHours,
+  ]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

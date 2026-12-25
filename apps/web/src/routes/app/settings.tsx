@@ -22,6 +22,7 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import { useCollection } from "../../components/collection-context";
 import { resolveAutomaticTimezonePreview } from "../../lib/automatic-timezone";
+import { ApiError, refreshOnStaleBaseRevision } from "../../lib/http-error";
 import { createOperationId } from "../../lib/operation-id";
 import { formatPageTitle } from "../../lib/page-title";
 import type { CollectionOverviewData } from "../../server/runtime-registry";
@@ -35,7 +36,7 @@ export const Route = createFileRoute("/app/settings")({
 function SettingsPage() {
   const { session, metadata, initialOverview } = AppRoute.useLoaderData();
   const router = useRouter();
-  const { overview, setOverview } = useCollection();
+  const { overview, setOverview, refreshOverview } = useCollection();
   const { preference, resolvedTheme } = useTheme();
   const [savingStudyDay, setSavingStudyDay] = useState(false);
   const [studyDayStatus, setStudyDayStatus] = useState<string | null>(null);
@@ -76,33 +77,49 @@ function SettingsPage() {
       }
     : DEFAULT_CLEANUP_PREFERENCES;
 
-  const handleSaveStudyDay = useCallback(
-    async (next: CollectionPreferences) => {
-      setSavingStudyDay(true);
-      setStudyDayStatus(null);
-      setStudyDayError(null);
-      try {
+  const savePreferences = useCallback(
+    (payload: Record<string, unknown>, fallbackError: string) =>
+      refreshOnStaleBaseRevision(async () => {
         const response = await fetch("/api/collection/preferences", {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           credentials: "same-origin",
           body: JSON.stringify({
-            ...next,
+            ...payload,
             baseRevision: activeCollection?.revision,
             operationId: createOperationId(),
           }),
         });
         const body = (await response.json().catch(() => null)) as {
           overview?: CollectionOverviewData;
+          code?: string;
           error?: string;
         } | null;
         if (!response.ok) {
-          throw new Error(body?.error ?? "Could not save Study Day settings.");
+          throw new ApiError(body?.error ?? fallbackError, {
+            status: response.status,
+            code: body?.code,
+          });
         }
         if (body?.overview) {
           setOverview(body.overview);
         }
-        const savedCollection = body?.overview?.collection;
+        return body?.overview;
+      }, refreshOverview),
+    [activeCollection?.revision, refreshOverview, setOverview],
+  );
+
+  const handleSaveStudyDay = useCallback(
+    async (next: CollectionPreferences) => {
+      setSavingStudyDay(true);
+      setStudyDayStatus(null);
+      setStudyDayError(null);
+      try {
+        const updatedOverview = await savePreferences(
+          { ...next },
+          "Could not save Study Day settings.",
+        );
+        const savedCollection = updatedOverview?.collection;
         const zoneLabel =
           (savedCollection?.timezoneAutomatic ?? next.timezoneAutomatic)
             ? `Automatic · ${savedCollection?.timezone ?? next.timezone}`
@@ -118,7 +135,7 @@ function SettingsPage() {
         setSavingStudyDay(false);
       }
     },
-    [activeCollection?.revision, setOverview],
+    [savePreferences],
   );
 
   const handleUpdateStudyPreferences = useCallback(
@@ -127,26 +144,10 @@ function SettingsPage() {
       setStudyPrefsStatus(null);
       setStudyPrefsError(null);
       try {
-        const response = await fetch("/api/collection/preferences", {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            uiPreferences: { study: patch },
-            baseRevision: activeCollection?.revision,
-            operationId: createOperationId(),
-          }),
-        });
-        const body = (await response.json().catch(() => null)) as {
-          overview?: CollectionOverviewData;
-          error?: string;
-        } | null;
-        if (!response.ok) {
-          throw new Error(body?.error ?? "Could not save study preferences.");
-        }
-        if (body?.overview) {
-          setOverview(body.overview);
-        }
+        await savePreferences(
+          { uiPreferences: { study: patch } },
+          "Could not save study preferences.",
+        );
         setStudyPrefsStatus("Study preferences saved.");
       } catch (error) {
         setStudyPrefsError(
@@ -156,7 +157,7 @@ function SettingsPage() {
         setSavingStudyPrefs(false);
       }
     },
-    [activeCollection?.revision, setOverview],
+    [savePreferences],
   );
 
   const handleSaveCleanup = useCallback(
@@ -165,26 +166,7 @@ function SettingsPage() {
       setCleanupStatus(null);
       setCleanupError(null);
       try {
-        const response = await fetch("/api/collection/preferences", {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            ...next,
-            baseRevision: activeCollection?.revision,
-            operationId: createOperationId(),
-          }),
-        });
-        const body = (await response.json().catch(() => null)) as {
-          overview?: CollectionOverviewData;
-          error?: string;
-        } | null;
-        if (!response.ok) {
-          throw new Error(body?.error ?? "Could not save cleanup settings.");
-        }
-        if (body?.overview) {
-          setOverview(body.overview);
-        }
+        await savePreferences({ ...next }, "Could not save cleanup settings.");
         setCleanupStatus("Cleanup preferences saved.");
       } catch (error) {
         setCleanupError(
@@ -194,7 +176,7 @@ function SettingsPage() {
         setSavingCleanup(false);
       }
     },
-    [activeCollection?.revision, setOverview],
+    [savePreferences],
   );
 
   const handleSendVerificationEmail = useCallback(async () => {
