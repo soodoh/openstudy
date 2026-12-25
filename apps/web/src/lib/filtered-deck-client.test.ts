@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
-import { emptyFilteredDeckApi, rebuildFilteredDeckApi } from "./filtered-deck-client";
+import {
+  createFilteredDeckApi,
+  deleteFilteredDeckApi,
+  emptyFilteredDeckApi,
+  rebuildFilteredDeckApi,
+  updateFilteredDeckApi,
+} from "./filtered-deck-client";
 import { ApiError, isStaleBaseRevisionError } from "./http-error";
 
 const originalFetch = globalThis.fetch;
@@ -108,6 +114,139 @@ describe("filtered-deck-client stale revision decoding", () => {
 
     expect(await rebuildFilteredDeckApi("fd-1", 5)).toEqual({
       pulledCount: 7,
+      overview: undefined,
+    });
+  });
+
+  test("createFilteredDeckApi throws ApiError with status and code on 409 STALE_BASE_REVISION and fallback on non-JSON failure", async () => {
+    const sampleInput = {
+      name: "Exam Cram",
+      filters: [{ search: "is:due", limit: 20, order: "order_added" as const }],
+      reschedule: true,
+      cramDelays: { againMinutes: 1, hardMinutes: 10, goodMinutes: 15 },
+      baseRevision: 3,
+    };
+
+    stubFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            code: "STALE_BASE_REVISION",
+            error: "Expected Collection revision 3, but current revision is 4.",
+          }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        ),
+    );
+
+    let caught: unknown;
+    try {
+      await createFilteredDeckApi(sampleInput);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ApiError);
+    expect(isStaleBaseRevisionError(caught)).toBe(true);
+    expect((caught as ApiError).status).toBe(409);
+    expect((caught as ApiError).code).toBe("STALE_BASE_REVISION");
+
+    stubFetch(() => new Response("gateway error", { status: 502 }));
+    let fallback: unknown;
+    try {
+      await createFilteredDeckApi(sampleInput);
+    } catch (error) {
+      fallback = error;
+    }
+    expect(fallback).toBeInstanceOf(ApiError);
+    expect((fallback as ApiError).status).toBe(502);
+    expect((fallback as ApiError).code).toBeNull();
+    expect((fallback as ApiError).message).toBe("Could not create Filtered Deck.");
+  });
+
+  test("updateFilteredDeckApi throws ApiError with status and code on 409 STALE_BASE_REVISION and fallback on non-JSON failure", async () => {
+    const sampleInput = {
+      filteredDeckId: "fd-1",
+      name: "Updated Cram",
+      baseRevision: 4,
+    };
+
+    stubFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            code: "STALE_BASE_REVISION",
+            error: "Expected Collection revision 4, but current revision is 5.",
+          }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        ),
+    );
+
+    let caught: unknown;
+    try {
+      await updateFilteredDeckApi(sampleInput);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ApiError);
+    expect(isStaleBaseRevisionError(caught)).toBe(true);
+    expect((caught as ApiError).status).toBe(409);
+    expect((caught as ApiError).code).toBe("STALE_BASE_REVISION");
+
+    stubFetch(() => new Response("server error", { status: 500 }));
+    let fallback: unknown;
+    try {
+      await updateFilteredDeckApi(sampleInput);
+    } catch (error) {
+      fallback = error;
+    }
+    expect(fallback).toBeInstanceOf(ApiError);
+    expect((fallback as ApiError).status).toBe(500);
+    expect((fallback as ApiError).code).toBeNull();
+    expect((fallback as ApiError).message).toBe("Could not update Filtered Deck.");
+  });
+
+  test("deleteFilteredDeckApi throws ApiError with status and code on 409 STALE_BASE_REVISION and returns returnedCount on success", async () => {
+    stubFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            code: "STALE_BASE_REVISION",
+            error: "Expected Collection revision 6, but current revision is 7.",
+          }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        ),
+    );
+
+    let caught: unknown;
+    try {
+      await deleteFilteredDeckApi("fd-1", 6);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ApiError);
+    expect(isStaleBaseRevisionError(caught)).toBe(true);
+    expect((caught as ApiError).status).toBe(409);
+    expect((caught as ApiError).code).toBe("STALE_BASE_REVISION");
+
+    stubFetch(() => new Response("server error", { status: 503 }));
+    let fallback: unknown;
+    try {
+      await deleteFilteredDeckApi("fd-1", 6);
+    } catch (error) {
+      fallback = error;
+    }
+    expect(fallback).toBeInstanceOf(ApiError);
+    expect((fallback as ApiError).status).toBe(503);
+    expect((fallback as ApiError).message).toBe("Could not delete Filtered Deck.");
+
+    stubFetch(
+      () =>
+        new Response(JSON.stringify({ returnedCount: 2 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    expect(await deleteFilteredDeckApi("fd-1", 7)).toEqual({
+      returnedCount: 2,
       overview: undefined,
     });
   });

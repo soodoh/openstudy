@@ -57,10 +57,14 @@ export async function createFilteredDeckApi(input: {
     filteredDeckId?: string;
     pulledCount?: number;
     overview?: CollectionOverviewData;
+    code?: string;
     error?: string;
   } | null;
   if (!response.ok || !body?.filteredDeckId) {
-    throw new Error(body?.error ?? "Could not create Filtered Deck.");
+    throw new ApiError(body?.error ?? "Could not create Filtered Deck.", {
+      status: response.status,
+      code: body?.code,
+    });
   }
   return {
     filteredDeckId: body.filteredDeckId,
@@ -103,10 +107,14 @@ export async function updateFilteredDeckApi(input: {
     filteredDeckId?: string;
     pulledCount?: number;
     overview?: CollectionOverviewData;
+    code?: string;
     error?: string;
   } | null;
   if (!response.ok || !body?.filteredDeckId) {
-    throw new Error(body?.error ?? "Could not update Filtered Deck.");
+    throw new ApiError(body?.error ?? "Could not update Filtered Deck.", {
+      status: response.status,
+      code: body?.code,
+    });
   }
   return {
     filteredDeckId: body.filteredDeckId,
@@ -211,10 +219,14 @@ export async function deleteFilteredDeckApi(
   const body = (await response.json().catch(() => null)) as {
     returnedCount?: number;
     overview?: CollectionOverviewData;
+    code?: string;
     error?: string;
   } | null;
   if (!response.ok) {
-    throw new Error(body?.error ?? "Could not delete Filtered Deck.");
+    throw new ApiError(body?.error ?? "Could not delete Filtered Deck.", {
+      status: response.status,
+      code: body?.code,
+    });
   }
   return {
     returnedCount: body?.returnedCount ?? 0,

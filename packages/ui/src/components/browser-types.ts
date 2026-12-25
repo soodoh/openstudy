@@ -185,6 +185,14 @@ export const BROWSER_QUICK_STATES: readonly {
   { state: "filtered", label: "Filtered" },
 ];
 
+export type BrowserSaveNoteResult =
+  | (NoteEditorSubmitResult & { readonly updatedDetail?: BrowserNoteDetailSnapshot })
+  | {
+      readonly status: "conflict";
+      readonly message: string;
+      readonly refreshedDetail?: BrowserNoteDetailSnapshot;
+    };
+
 export interface BrowserInspectorCallbacks {
   readonly decks: readonly NoteEditorDeckOption[];
   readonly existingTags: readonly string[];
@@ -195,7 +203,8 @@ export interface BrowserInspectorCallbacks {
     noteId: string,
     payload: NoteEditorSubmitPayload,
     baseRevision: number,
-  ) => Promise<NoteEditorSubmitResult & { readonly updatedDetail?: BrowserNoteDetailSnapshot }>;
+    currentDetail: BrowserNoteDetailSnapshot,
+  ) => Promise<BrowserSaveNoteResult>;
   readonly onCheckDuplicate?: (
     noteTypeId: string,
     sortFieldValue: string,

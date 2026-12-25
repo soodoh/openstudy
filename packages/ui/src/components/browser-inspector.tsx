@@ -53,13 +53,15 @@ export function BrowserInspector({
   const [cardInfoLoading, setCardInfoLoading] = useState(false);
   const [cardInfoError, setCardInfoError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [editorVersion, setEditorVersion] = useState(0);
 
   const selectedNoteId = selection?.noteId ?? null;
   const selectedCardId = selection?.cardId ?? null;
+  const shouldRender = visibleOnDesktop || (mobileOpen && selection !== null);
 
-  // Load Note detail whenever the selected Note changes
+  // Load Note detail whenever the selected Note changes or the Inspector reopens
   useEffect(() => {
-    if (!selectedNoteId) {
+    if (!shouldRender || !selectedNoteId) {
       setNoteDetail(null);
       setNoteError(null);
       setSaveNotice(null);
@@ -76,6 +78,7 @@ export function BrowserInspector({
       .then((detail) => {
         if (!cancelled) {
           setNoteDetail(detail);
+          setEditorVersion((v) => v + 1);
         }
       })
       .catch((error) => {
@@ -92,7 +95,7 @@ export function BrowserInspector({
     return () => {
       cancelled = true;
     };
-  }, [selectedNoteId, callbacks.onLoadNoteDetail]);
+  }, [shouldRender, selectedNoteId, callbacks.onLoadNoteDetail]);
 
   const effectiveCardId = useMemo(() => {
     if (selectedCardId) {
@@ -172,12 +175,24 @@ export function BrowserInspector({
         throw new Error("No Note loaded.");
       }
       setSaveNotice(null);
-      const result = await callbacks.onSaveNote(noteDetail.note.id, payload, noteDetail.revision);
+      const result = await callbacks.onSaveNote(
+        noteDetail.note.id,
+        payload,
+        noteDetail.revision,
+        noteDetail,
+      );
       if (result.status === "orphan_confirmation_required") {
         return result;
       }
+      if (result.status === "conflict") {
+        if (result.refreshedDetail) {
+          setNoteDetail(result.refreshedDetail);
+        }
+        throw new Error(result.message);
+      }
       if (result.updatedDetail) {
         setNoteDetail(result.updatedDetail);
+        setEditorVersion((v) => v + 1);
       }
       setSaveNotice("Saved Note changes.");
       return result;
@@ -283,7 +298,7 @@ export function BrowserInspector({
                 </div>
               ) : null}
               <NoteEditor
-                key={`${noteDetail.note.id}-${noteDetail.revision}`}
+                key={`${noteDetail.note.id}-${editorVersion}`}
                 mode="edit"
                 heading="Edit Note"
                 subtitle={`${noteDetail.noteType.name} · ${noteDetail.cards.filter((c) => c.trashedAt === null).length} active ${noteDetail.cards.filter((c) => c.trashedAt === null).length === 1 ? "Card" : "Cards"}`}
@@ -446,7 +461,6 @@ export function BrowserInspector({
     </div>
   );
 
-  const shouldRender = visibleOnDesktop || (mobileOpen && selection !== null);
   if (!shouldRender) {
     return null;
   }
