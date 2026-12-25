@@ -1,5 +1,6 @@
 import {
   DEFAULT_STUDY_PREFERENCES,
+  type DeckOverrides,
   type ExamDeadline,
   RATING_LABELS,
   type ReviewRating,
@@ -853,6 +854,7 @@ function ActiveStudyPage() {
         const nextSession = await fetchSessionForTarget(session, { studyEarly, overrideDeckId });
         setSession(nextSession);
         clearReveal();
+        setToast((prev) => (prev?.id.startsWith("stale-") ? null : prev));
       } catch (error) {
         setToast({
           id: `err-${Date.now()}`,
@@ -948,7 +950,7 @@ function ActiveStudyPage() {
 
   const patchCaughtUpDeck = useCallback(
     async (
-      overrides: Record<string, unknown>,
+      overrides: DeckOverrides,
       fallbackError: string,
       successToast: { readonly idPrefix: string; readonly message: string },
     ) => {
@@ -1108,6 +1110,23 @@ function ActiveStudyPage() {
     });
   }, []);
 
+  const commitSessionAndSyncReveal = useCallback(
+    async (
+      nextSession: StudySessionData,
+      sameCard: boolean,
+      wasRevealed: boolean,
+      existingAttemptId: string | null,
+    ): Promise<void> => {
+      setSession(nextSession);
+      if (sameCard && wasRevealed && nextSession.card) {
+        await refreshRevealedCard(nextSession, existingAttemptId);
+      } else if (!sameCard) {
+        clearReveal();
+      }
+    },
+    [clearReveal, refreshRevealedCard],
+  );
+
   const handleSaveEditInReview = useCallback(
     async (payload: NoteEditorSubmitPayload): Promise<NoteEditorSubmitResult> => {
       if (!editNoteDetail) {
@@ -1150,13 +1169,12 @@ function ActiveStudyPage() {
         ]);
 
         if (nextSession) {
-          setSession(nextSession);
-          const sameCard = isSameActiveCard(targetSession, nextSession);
-          if (sameCard && wasRevealed) {
-            await refreshRevealedCard(nextSession, existingAttemptId);
-          } else if (!sameCard) {
-            clearReveal();
-          }
+          await commitSessionAndSyncReveal(
+            nextSession,
+            isSameActiveCard(targetSession, nextSession),
+            wasRevealed,
+            existingAttemptId,
+          );
         }
 
         if (
@@ -1209,13 +1227,12 @@ function ActiveStudyPage() {
             nextSession.card?.cardId === activeCardId,
         );
 
-        setSession(nextSession);
-
-        if (stayedOnSameCard && wasRevealed && nextSession.card) {
-          await refreshRevealedCard(nextSession, existingAttemptId);
-        } else if (!stayedOnSameCard) {
-          clearReveal();
-        }
+        await commitSessionAndSyncReveal(
+          nextSession,
+          stayedOnSameCard,
+          wasRevealed,
+          existingAttemptId,
+        );
       }
 
       setEditNoteOpen(false);
@@ -1249,8 +1266,7 @@ function ActiveStudyPage() {
       setOverview,
       refreshOverview,
       fetchSessionForTarget,
-      refreshRevealedCard,
-      clearReveal,
+      commitSessionAndSyncReveal,
       showInfoToast,
     ],
   );
@@ -1291,9 +1307,14 @@ function ActiveStudyPage() {
         if (res.overview) {
           setOverview(res.overview);
         }
+        showInfoToast(
+          "rebuild",
+          `Rebuilt Filtered Deck (${res.pulledCount} ${res.pulledCount === 1 ? "Card" : "Cards"}).`,
+          { canUndo: false },
+        );
         await fetchStudySession(false);
       }, "Could not rebuild Filtered Deck."),
-    [fetchStudySession, runCaughtUpFilteredDeckAction, setOverview],
+    [fetchStudySession, runCaughtUpFilteredDeckAction, setOverview, showInfoToast],
   );
 
   const handleEmptyActiveFilteredDeck = useCallback(

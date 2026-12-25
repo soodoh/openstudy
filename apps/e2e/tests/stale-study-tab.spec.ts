@@ -59,6 +59,10 @@ async function startSignedInStudyHarness(browser: Browser) {
     if (!basic) {
       throw new Error("Basic Note Type not found");
     }
+    const cloze = noteTypes.find(({ builtInKind }) => builtInKind === "cloze");
+    if (!cloze) {
+      throw new Error("Cloze Note Type not found");
+    }
 
     const activeContext = context;
     const createNote = async (
@@ -75,6 +79,21 @@ async function startSignedInStudyHarness(browser: Browser) {
           noteTypeId: basic.id,
           fields: { Front: front, Back: back },
           tags,
+          operationId: `${id}-create`,
+        },
+      });
+      expect(created.status()).toBe(201);
+    };
+
+    const createClozeNote = async (id: string, text: string, backExtra = "") => {
+      const created = await activeContext.request.post(`${server.origin}/api/collection/notes`, {
+        headers,
+        data: {
+          id,
+          deckId: defaultDeckId,
+          noteTypeId: cloze.id,
+          fields: { Text: text, "Back Extra": backExtra },
+          tags: [],
           operationId: `${id}-create`,
         },
       });
@@ -113,6 +132,7 @@ async function startSignedInStudyHarness(browser: Browser) {
       defaultDeckId,
       studyDay,
       createNote,
+      createClozeNote,
       getActiveCardId,
       addNoteInSecondTab,
       stop: async () => {
@@ -575,6 +595,9 @@ test("caught-up Filtered Deck Rebuild recovers from stale revisions without relo
 
     await harness.page.getByTestId("filtered-deck-caught-up-rebuild").click();
     await expect(harness.page.getByTestId("filtered-deck-caught-up")).toBeVisible();
+    await expect(toast).toHaveAttribute("data-toast-tone", "info");
+    await expect(toast).toContainText("Rebuilt Filtered Deck (");
+    await expect(toast).not.toContainText("Your Collection changed elsewhere.");
     await expect.poll(() => rebuildStatuses).toEqual([409, 200]);
     harness.guard.assertClean();
   } finally {
@@ -682,6 +705,123 @@ test("Edit-in-Review recovers from unrelated stale revisions and refuses overwri
     await expect(secondAlert).not.toContainText(/revision|\d/i);
 
     expect(patchStatuses).toEqual([409, 200, 409, 409, 409]);
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("Study Now clears a stale Unbury toast after another tab already unburied the Card (#304)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    await harness.createNote("unburied-elsewhere-note", "Unburied question", "Unburied answer");
+    const cardId = await harness.getActiveCardId();
+    const buried = await harness.context.request.post(`${harness.server.origin}/api/study/action`, {
+      headers: harness.headers,
+      data: {
+        deckId: harness.defaultDeckId,
+        cardId,
+        action: "bury_card",
+        operationId: "bury-before-other-tab-unbury",
+      },
+    });
+    expect(buried.status()).toBe(200);
+
+    await harness.page.goto(`${harness.server.origin}/app/study?deckId=${harness.defaultDeckId}`);
+    await expect(harness.page.getByTestId("deck-overview-screen")).toBeVisible();
+    const unburyButton = harness.page.getByTestId("deck-overview-unbury-button");
+    await expect(unburyButton).toBeVisible();
+
+    // Another tab unburies the Card, advancing the Collection revision.
+    const unburied = await harness.context.request.post(
+      `${harness.server.origin}/api/collection/decks/${harness.defaultDeckId}/unbury`,
+      {
+        headers: harness.headers,
+        data: { operationId: "other-tab-unbury" },
+      },
+    );
+    expect(unburied.status()).toBe(200);
+
+    await unburyButton.click();
+    const toast = harness.page.getByTestId("study-toast");
+    await expect(toast).toHaveAttribute("data-toast-tone", "info");
+    await expect(toast).toContainText("Your Collection changed elsewhere.");
+    await expect(unburyButton).toHaveCount(0);
+
+    const studyNowButton = harness.page.getByTestId("deck-overview-study-now");
+    await expect(studyNowButton).toBeVisible();
+    await studyNowButton.click();
+    await expect(harness.page.frameLocator("iframe").locator("#qa")).toContainText(
+      "Unburied question",
+    );
+    await expect(toast).toHaveCount(0);
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("Edit-in-Review closes Orphaned Card dialog and surfaces plain-language notice on stale revision (#304)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    await harness.createClozeNote(
+      "orphan-stale-note",
+      "{{c1::Paris}} is the capital of {{c2::France}}",
+    );
+
+    const patchStatuses: number[] = [];
+    harness.page.on("response", (response) => {
+      if (
+        response.request().method() === "PATCH" &&
+        new URL(response.url()).pathname === "/api/collection/notes/orphan-stale-note"
+      ) {
+        patchStatuses.push(response.status());
+      }
+    });
+
+    await harness.page.goto(`${harness.server.origin}/app/study?deckId=${harness.defaultDeckId}`);
+    await expect(harness.page.frameLocator("iframe").locator("#qa")).toContainText(
+      "is the capital of France",
+    );
+
+    await harness.page.getByRole("button", { name: "Card actions" }).click();
+    await harness.page.getByRole("menuitem", { name: /Edit Note/i }).click();
+    const drawer = harness.page.getByRole("dialog", { name: "Edit Note" });
+    const textInput = drawer.getByRole("textbox", { name: "Text", exact: true });
+    await expect(textInput).toBeVisible();
+
+    // Remove c1 to trigger ORPHAN_CONFIRMATION_REQUIRED.
+    await textInput.fill("Paris is the capital of {{c2::France}}");
+    await drawer.getByRole("button", { name: "Save Note" }).click();
+
+    const orphanDialog = drawer.getByTestId("orphan-confirmation-dialog");
+    await expect(orphanDialog).toBeVisible();
+    await expect(orphanDialog).toContainText("Cloze 1");
+
+    // Advance the Collection revision before confirming.
+    await harness.addNoteInSecondTab("Added before orphan confirm", "Back");
+    await orphanDialog.getByRole("button", { name: "Confirm & move to Trash" }).click();
+
+    await expect(orphanDialog).toHaveCount(0);
+    const alert = drawer.getByRole("alert");
+    await expect(alert).toBeVisible();
+    await expect(alert).toContainText("Your Collection changed elsewhere.");
+    await expect(alert).not.toContainText(/revision|\d/i);
+    await expect(textInput).toContainText("Paris is the capital of");
+
+    // Retry recomputes fresh orphan impact against the updated revision and succeeds on confirm.
+    await drawer.getByRole("button", { name: "Save Note" }).click();
+    await expect(orphanDialog).toBeVisible();
+    await orphanDialog.getByRole("button", { name: "Confirm & move to Trash" }).click();
+    await expect(drawer).toHaveCount(0);
+    await expect(harness.page.getByTestId("study-toast")).toContainText(
+      "Orphaned Card moved to Trash",
+    );
+    expect(patchStatuses).toEqual([409, 409, 409, 200]);
     harness.guard.assertClean();
   } finally {
     await harness.stop();
