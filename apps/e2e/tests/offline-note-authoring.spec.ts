@@ -344,7 +344,9 @@ test("a full Note edit cannot save against a conflicting quick field edit", asyn
 
   await page.locator("#unsaved-note-change").getByRole("button", { name: "Cancel" }).click();
   await context.setOffline(false);
-  await page.goto(`${origin}/app/sync?offline=1`);
+  // Register the route before the Service-Worker-served navigation: registering it after
+  // `page.goto` can leave Playwright's CDP Network/Fetch session missing every `/api/` request on
+  // the new document.
   await using merge = await holdNextOfflineRequest(
     page,
     "/api/collection/sync",
@@ -352,6 +354,7 @@ test("a full Note edit cannot save against a conflicting quick field edit", asyn
       request.method() === "POST" && request.postDataJSON()?.command?.payload?.resolution === true,
     "POST of the merged field resolution",
   );
+  await page.goto(`${origin}/app/sync?offline=1`);
   await page.getByLabel("Merged edit").fill("A different merged resolution");
   await page.getByRole("button", { name: "Apply merged edit" }).click();
   await merge.waitForRequest();
