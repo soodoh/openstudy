@@ -75,6 +75,7 @@ export interface GetStudySessionOptions {
   readonly lastActiveTarget?: StudyLastActiveTarget | null;
   readonly studyEarly?: boolean;
   readonly preferredCardId?: string;
+  readonly admittedCardId?: string;
   readonly now?: number;
 }
 

@@ -131,6 +131,7 @@ export const STUDY_OPERATIONS = [
               ),
         studyEarly: studyEarly === "1" || studyEarly === "true",
         preferredCardId: param("cardId"),
+        admittedCardId: param("admittedCardId"),
       };
     },
     run: (caller, input) => caller.collection.getStudySession(input),

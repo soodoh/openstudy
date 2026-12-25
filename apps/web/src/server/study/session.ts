@@ -1,8 +1,10 @@
 import { cardRuntime } from "@openstudy/card-runtime";
 import {
   type CollectionStudySnapshot,
+  isRatingAdmitted,
   loadCardStudyDetail,
   loadCollectionStudySnapshot,
+  ratingDecksAvailable,
 } from "@openstudy/db";
 import {
   buildDeckTree,
@@ -258,15 +260,16 @@ export async function getStudySession(
       snapshot.presets.find((p) => p.isDefault)?.config.learnAheadMinutes ??
       DEFAULT_DECK_PRESET_CONFIG.learnAheadMinutes;
     const activeDeckIds = new Set(snapshot.decks.map((d) => d.id));
+    const studyDayContext = {
+      timezone: snapshot.collection.timezone,
+      dayRolloverHour: snapshot.collection.dayRolloverHour,
+    };
     const fdQueue = buildFilteredDeckQueue({
       filteredDeck: fd,
       cards: snapshot.cards,
       activeDeckIds,
       now,
-      studyDayContext: {
-        timezone: snapshot.collection.timezone,
-        dayRolloverHour: snapshot.collection.dayRolloverHour,
-      },
+      studyDayContext,
       learnAheadMinutes: defaultLearnAhead,
       includeWaitingLearning: studyEarly,
     });
@@ -283,39 +286,42 @@ export async function getStudySession(
     waitingLearningCount = fdQueue.waitingLearningCardIds.length;
     chosenCardId = fdQueue.nextCardId;
 
+    const isEligibleInFilteredDeck = (cardId: string): boolean => {
+      const candidate = cardsById.get(cardId);
+      return Boolean(
+        candidate &&
+          candidate.trashedAt === null &&
+          activeDeckIds.has(candidate.deckId) &&
+          candidate.scheduling.filteredDeckId === fd.id &&
+          !candidate.scheduling.suspended &&
+          (candidate.scheduling.buriedUntilDay === null ||
+            candidate.scheduling.buriedUntilDay < snapshot.studyDay),
+      );
+    };
+
     if (options?.preferredCardId) {
       const preferredInQueue = fdQueue.items.some(
         (item) => item.cardId === options.preferredCardId,
       );
-      if (preferredInQueue) {
+      if (preferredInQueue || isEligibleInFilteredDeck(options.preferredCardId)) {
         chosenCardId = options.preferredCardId;
-      } else {
-        const preferredCard = cardsById.get(options.preferredCardId);
-        if (
-          preferredCard &&
-          preferredCard.trashedAt === null &&
-          activeDeckIds.has(preferredCard.deckId) &&
-          preferredCard.scheduling.filteredDeckId === fd.id &&
-          !preferredCard.scheduling.suspended &&
-          (preferredCard.scheduling.buriedUntilDay === null ||
-            preferredCard.scheduling.buriedUntilDay < snapshot.studyDay)
-        ) {
-          chosenCardId = preferredCard.id;
-        }
       }
+    } else if (options?.admittedCardId && isEligibleInFilteredDeck(options.admittedCardId)) {
+      chosenCardId = options.admittedCardId;
     }
   } else {
     const targetDeck = resolvedTarget.deck;
+    const studyDayContext = {
+      timezone: snapshot.collection.timezone,
+      dayRolloverHour: snapshot.collection.dayRolloverHour,
+    };
     const queue = buildStudyQueue({
       targetDeckId: targetDeck.id,
       decks: snapshot.decks,
       presets: snapshot.presets,
       cards: snapshot.cards,
       now,
-      studyDayContext: {
-        timezone: snapshot.collection.timezone,
-        dayRolloverHour: snapshot.collection.dayRolloverHour,
-      },
+      studyDayContext,
       dailyUsageByDeckId,
       includeWaitingLearning: studyEarly,
     });
@@ -350,6 +356,27 @@ export async function getStudySession(
         ) {
           chosenCardId = preferredCard.id;
         }
+      }
+    } else if (options?.admittedCardId) {
+      const candidate = cardsById.get(options.admittedCardId);
+      if (
+        candidate &&
+        candidate.trashedAt === null &&
+        !candidate.scheduling.suspended &&
+        candidate.scheduling.filteredDeckId === null &&
+        (candidate.scheduling.buriedUntilDay === null ||
+          candidate.scheduling.buriedUntilDay < snapshot.studyDay) &&
+        ratingDecksAvailable(snapshot, candidate, targetDeck.id) &&
+        isRatingAdmitted({
+          snapshot,
+          card: candidate,
+          targetDeckId: targetDeck.id,
+          studyEarly,
+          now,
+          studyDayContext,
+        })
+      ) {
+        chosenCardId = candidate.id;
       }
     }
   }

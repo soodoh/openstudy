@@ -1138,4 +1138,356 @@ describe("study-service", () => {
       .get();
     expect(attemptCount?.count).toBe(1);
   });
+
+  it("admittedCardId keeps eligible Cards across queue preemption and daily limits, and falls back otherwise", async () => {
+    const db = setupDb();
+    const seed = insertUser(db, "u1", "u1@example.com");
+    const ctx = collectionOf(db, "u1");
+    const createBasic = async (front: string, back: string, deckId = seed.defaultDeckId) => {
+      const created = await createCollectionNote(ctx, {
+        noteTypeId: seed.standardNoteTypeIds.basic,
+        deckId,
+        fields: { Front: front, Back: back },
+        tags: [],
+      });
+      if (!created.ok) throw new Error(created.error);
+      const cardId = created.data.generatedCards[0]?.id;
+      if (!cardId) throw new Error("Expected generated card");
+      return { noteId: created.data.noteId, cardId };
+    };
+
+    // Member 1: default preset — sole New Card rated Good enters learn_ahead; adding a new Note
+    // places interdayStream ahead of learnAheadItems, yet admittedCardId keeps the learn_ahead Card.
+    const first = await createBasic("Learn-ahead card", "Answer");
+    const ratedFirst = await rateStudyCard(ctx, {
+      deckId: seed.defaultDeckId,
+      cardId: first.cardId,
+      rating: 3,
+      durationMs: 1000,
+      now: BASE_NOW,
+    });
+    expect(ratedFirst.ok).toBe(true);
+    const second = await createBasic("Interday new card", "Answer");
+
+    const unpinnedLearnAhead = await getStudySession(ctx, {
+      deckId: seed.defaultDeckId,
+      now: BASE_NOW + 5_000,
+    });
+    expect(unpinnedLearnAhead.ok && unpinnedLearnAhead.data.card?.cardId).toBe(second.cardId);
+
+    const pinnedLearnAhead = await getStudySession(ctx, {
+      deckId: seed.defaultDeckId,
+      admittedCardId: first.cardId,
+      now: BASE_NOW + 5_000,
+    });
+    expect(pinnedLearnAhead.ok).toBe(true);
+    if (!pinnedLearnAhead.ok) throw new Error(pinnedLearnAhead.error);
+    expect(pinnedLearnAhead.data.status).toBe("active");
+    expect(pinnedLearnAhead.data.card?.cardId).toBe(first.cardId);
+
+    // Member 2: Card A rated Again (1m step) crosses now into intraday_due while Card B is held.
+    const ratedAgain = await rateStudyCard(ctx, {
+      deckId: seed.defaultDeckId,
+      cardId: first.cardId,
+      rating: 1,
+      durationMs: 1000,
+      now: BASE_NOW + 6_000,
+    });
+    expect(ratedAgain.ok).toBe(true);
+    const unpinnedIntraday = await getStudySession(ctx, {
+      deckId: seed.defaultDeckId,
+      now: BASE_NOW + 90_000,
+    });
+    expect(unpinnedIntraday.ok && unpinnedIntraday.data.card?.cardId).toBe(first.cardId);
+    const pinnedInterday = await getStudySession(ctx, {
+      deckId: seed.defaultDeckId,
+      admittedCardId: second.cardId,
+      now: BASE_NOW + 90_000,
+    });
+    expect(pinnedInterday.ok && pinnedInterday.data.card?.cardId).toBe(second.cardId);
+
+    // Member 3: newSortOrder: "random" — find a newly added Note that sorts ahead of targetCard.
+    const randomDeck = createCollectionDeck(ctx, {
+      id: "deck-random",
+      name: "Random Deck",
+      parentDeckId: null,
+    });
+    if (!randomDeck.ok) throw new Error(randomDeck.error);
+    const randomPreset = executeCollectionCommand(db, {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: "op-random-preset",
+      collectionId: seed.collectionId,
+      command: {
+        type: "deck_preset.create",
+        payload: {
+          id: "preset-random",
+          name: "Random New",
+          config: { ...DEFAULT_DECK_PRESET_CONFIG, newSortOrder: "random" },
+        },
+      },
+    });
+    expect(randomPreset.ok).toBe(true);
+    const assignRandom = executeCollectionCommand(db, {
+      schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+      operationId: "op-assign-random",
+      collectionId: seed.collectionId,
+      command: {
+        type: "deck.update",
+        payload: { id: "deck-random", presetId: "preset-random" },
+      },
+    });
+    expect(assignRandom.ok).toBe(true);
+
+    const r1 = await createBasic("Random 1", "Answer", "deck-random");
+    const r2 = await createBasic("Random 2", "Answer", "deck-random");
+    const unpinnedRandom = await getStudySession(ctx, { deckId: "deck-random", now: BASE_NOW });
+    expect(unpinnedRandom.ok).toBe(true);
+    if (!unpinnedRandom.ok) throw new Error(unpinnedRandom.error);
+    const randomTargetId = unpinnedRandom.data.card?.cardId === r1.cardId ? r2.cardId : r1.cardId;
+    expect(unpinnedRandom.data.card?.cardId).not.toBe(randomTargetId);
+    const pinnedRandom = await getStudySession(ctx, {
+      deckId: "deck-random",
+      admittedCardId: randomTargetId,
+      now: BASE_NOW,
+    });
+    expect(pinnedRandom.ok && pinnedRandom.data.card?.cardId).toBe(randomTargetId);
+
+    // Member 4: Filtered Deck (Cram & Reschedule) — repeat Card A crosses now into intraday_due
+    // while mainPool Card B is held; admittedCardId keeps Card B, while a removed Card falls back.
+    for (const mode of ["cram", "reschedule"] as const) {
+      const fdId = `fd-${mode}`;
+      const deckId = `deck-${mode}`;
+      const fdDeck = createCollectionDeck(ctx, { id: deckId, name: deckId, parentDeckId: null });
+      if (!fdDeck.ok) throw new Error(fdDeck.error);
+      const fdCardA = await createBasic(`${mode} A`, "Answer", deckId);
+      const fdCardB = await createBasic(`${mode} B`, "Answer", deckId);
+      const createdFd = executeCollectionCommand(db, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: `op-fd-create-${mode}`,
+        collectionId: seed.collectionId,
+        command: {
+          type: "filtered_deck.create",
+          payload: {
+            id: fdId,
+            name: `FD ${mode}`,
+            filters: [{ search: `deck:${deckId}`, limit: 10, order: "order_due" }],
+            reschedule: mode === "reschedule",
+            buildNow: false,
+          },
+        },
+      });
+      expect(createdFd.ok).toBe(true);
+      const putInFd = (
+        cardId: string,
+        opId: string,
+        filteredOrder: number,
+        scheduling = createInitialSchedulingState(0),
+      ) =>
+        executeCollectionCommand(db, {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: opId,
+          collectionId: seed.collectionId,
+          command: {
+            type: "card.update_scheduling",
+            payload: {
+              id: cardId,
+              scheduling: { ...scheduling, filteredDeckId: fdId, filteredOrder },
+            },
+          },
+        });
+      expect(
+        putInFd(
+          fdCardA.cardId,
+          `op-fd-a-${mode}`,
+          1,
+          mode === "cram"
+            ? { ...createInitialSchedulingState(0), filteredCramDueAt: BASE_NOW + 30_000 }
+            : {
+                ...createInitialSchedulingState(0),
+                state: "learning",
+                dueAt: BASE_NOW + 30_000,
+                dueDay: null,
+                stepIndex: 0,
+              },
+        ).ok,
+      ).toBe(true);
+      expect(putInFd(fdCardB.cardId, `op-fd-b-${mode}`, 0).ok).toBe(true);
+
+      // Before fdCardA crosses now, mainPool fdCardB (filteredOrder 0) is first.
+      const beforeFd = await getStudySession(ctx, {
+        filteredDeckId: fdId,
+        now: BASE_NOW,
+      });
+      expect(beforeFd.ok && beforeFd.data.card?.cardId).toBe(fdCardB.cardId);
+
+      // Once fdCardA crosses now into intraday_due, unpinned session returns fdCardA,
+      // while admittedCardId keeps fdCardB.
+      const unpinnedFd = await getStudySession(ctx, {
+        filteredDeckId: fdId,
+        now: BASE_NOW + 60_000,
+      });
+      expect(unpinnedFd.ok && unpinnedFd.data.card?.cardId).toBe(fdCardA.cardId);
+
+      const pinnedFd = await getStudySession(ctx, {
+        filteredDeckId: fdId,
+        admittedCardId: fdCardB.cardId,
+        now: BASE_NOW + 60_000,
+      });
+      expect(pinnedFd.ok && pinnedFd.data.card?.cardId).toBe(fdCardB.cardId);
+
+      // A Card removed from the Filtered Deck falls back to fdQueue.nextCardId.
+      expect(
+        executeCollectionCommand(db, {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: `op-fd-remove-b-${mode}`,
+          collectionId: seed.collectionId,
+          command: {
+            type: "card.update_scheduling",
+            payload: { id: fdCardB.cardId, scheduling: createInitialSchedulingState(1) },
+          },
+        }).ok,
+      ).toBe(true);
+      const removedFromFd = await getStudySession(ctx, {
+        filteredDeckId: fdId,
+        admittedCardId: fdCardB.cardId,
+        now: BASE_NOW + 60_000,
+      });
+      expect(removedFromFd.ok && removedFromFd.data.card?.cardId).toBe(fdCardA.cardId);
+    }
+
+    // Member 5: Daily limit hit by another tab — unpinned session is caught_up, while
+    // admittedCardId still selects the eligible Card (matching Rating Admission).
+    const capDeck = createCollectionDeck(ctx, {
+      id: "deck-cap",
+      name: "Capped Deck",
+      parentDeckId: null,
+    });
+    if (!capDeck.ok) throw new Error(capDeck.error);
+    expect(
+      executeCollectionCommand(db, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-cap-preset",
+        collectionId: seed.collectionId,
+        command: {
+          type: "deck_preset.create",
+          payload: {
+            id: "preset-cap",
+            name: "Cap 1",
+            config: { ...DEFAULT_DECK_PRESET_CONFIG, newPerDay: 1 },
+          },
+        },
+      }).ok,
+    ).toBe(true);
+    expect(
+      executeCollectionCommand(db, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-assign-cap",
+        collectionId: seed.collectionId,
+        command: { type: "deck.update", payload: { id: "deck-cap", presetId: "preset-cap" } },
+      }).ok,
+    ).toBe(true);
+    const capA = await createBasic("Cap A", "Answer", "deck-cap");
+    const capB = await createBasic("Cap B", "Answer", "deck-cap");
+    expect(
+      (
+        await rateStudyCard(ctx, {
+          deckId: "deck-cap",
+          cardId: capA.cardId,
+          rating: 4,
+          durationMs: 1000,
+          now: BASE_NOW,
+        })
+      ).ok,
+    ).toBe(true);
+    const unpinnedCap = await getStudySession(ctx, { deckId: "deck-cap", now: BASE_NOW + 1_000 });
+    expect(unpinnedCap.ok && unpinnedCap.data.status).toBe("caught_up");
+    const pinnedCap = await getStudySession(ctx, {
+      deckId: "deck-cap",
+      admittedCardId: capB.cardId,
+      now: BASE_NOW + 1_000,
+    });
+    expect(pinnedCap.ok).toBe(true);
+    if (!pinnedCap.ok) throw new Error(pinnedCap.error);
+    expect(pinnedCap.data.status).toBe("active");
+    expect(pinnedCap.data.card?.cardId).toBe(capB.cardId);
+
+    // Negative cases: not-yet-due, suspended, buried, trashed, and wrong-Deck Cards all fall back
+    // to queue.nextCardId instead of being forced onto screen like preferredCardId.
+    const negDeck = createCollectionDeck(ctx, {
+      id: "deck-neg",
+      name: "Neg Deck",
+      parentDeckId: null,
+    });
+    if (!negDeck.ok) throw new Error(negDeck.error);
+    const negDue = await createBasic("Neg due", "Answer", "deck-neg");
+    const negFuture = await createBasic("Neg future", "Answer", "deck-neg");
+    const negSuspended = await createBasic("Neg suspended", "Answer", "deck-neg");
+    const negBuried = await createBasic("Neg buried", "Answer", "deck-neg");
+    const negTrashed = await createBasic("Neg trashed", "Answer", "deck-neg");
+    expect(
+      executeCollectionCommand(db, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-neg-future",
+        collectionId: seed.collectionId,
+        command: {
+          type: "card.update_scheduling",
+          payload: {
+            id: negFuture.cardId,
+            scheduling: {
+              ...createInitialSchedulingState(0),
+              state: "review",
+              dueDay: "2026-06-20",
+            },
+          },
+        },
+      }).ok,
+    ).toBe(true);
+    expect(
+      (
+        await applyStudyCardAction(ctx, {
+          deckId: "deck-neg",
+          cardId: negSuspended.cardId,
+          action: "suspend_card",
+          now: BASE_NOW,
+        })
+      ).ok,
+    ).toBe(true);
+    expect(
+      (
+        await applyStudyCardAction(ctx, {
+          deckId: "deck-neg",
+          cardId: negBuried.cardId,
+          action: "bury_card",
+          now: BASE_NOW,
+        })
+      ).ok,
+    ).toBe(true);
+    expect(
+      (
+        await applyStudyCardAction(ctx, {
+          deckId: "deck-neg",
+          cardId: negTrashed.cardId,
+          action: "trash_note",
+          now: BASE_NOW,
+        })
+      ).ok,
+    ).toBe(true);
+
+    for (const ineligibleCardId of [
+      negFuture.cardId,
+      negSuspended.cardId,
+      negBuried.cardId,
+      negTrashed.cardId,
+      capB.cardId, // different Deck
+    ]) {
+      const res = await getStudySession(ctx, {
+        deckId: "deck-neg",
+        admittedCardId: ineligibleCardId,
+        now: BASE_NOW,
+      });
+      expect(res.ok).toBe(true);
+      if (!res.ok) throw new Error(res.error);
+      expect(res.data.card?.cardId).toBe(negDue.cardId);
+    }
+  });
 });

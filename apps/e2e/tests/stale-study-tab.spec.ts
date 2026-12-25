@@ -5,101 +5,118 @@ import { pinSafeStudyDayRollover } from "./study-day-rollover";
 
 async function startSignedInStudyHarness(browser: Browser) {
   const server = await startHttpsOpenStudyServer({ mode: "local" });
-  const password = "e2e-stale-study-tab-password-001";
-  const email = "stale@openstudy.test";
-  const admin = Bun.spawnSync(
-    [
-      "bun",
-      server.adminScriptPath,
-      "create-local-admin",
-      "--email",
-      email,
-      "--name",
-      "Stale Tab Learner",
-      "--password-stdin",
-    ],
-    {
-      env: { PATH: process.env.PATH ?? "", OPENSTUDY_DATA_DIR: server.dataDir },
-      stdin: Buffer.from(`${password}\n`),
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
-  if (admin.exitCode !== 0) {
-    await server.stop();
-    throw new Error(admin.stderr.toString());
-  }
-
-  const context = await browser.newContext({
-    ignoreHTTPSErrors: true,
-    viewport: { width: 1280, height: 900 },
-  });
-  const page = await context.newPage();
-  const guard = attachPageErrorGuard(page);
-  await page.goto(`${server.origin}/sign-in`);
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(`${server.origin}/app`);
-  await pinSafeStudyDayRollover(context.request, server.origin);
-
-  const headers = { origin: server.origin };
-  const overview = (await (
-    await context.request.get(`${server.origin}/api/collection/overview`)
-  ).json()) as {
-    overview: { defaultDeckId: string; noteTypes: { id: string; builtInKind: string | null }[] };
-  };
-  const { defaultDeckId, noteTypes } = overview.overview;
-  const basic = noteTypes.find(({ builtInKind }) => builtInKind === "basic");
-  if (!basic) {
-    await context.close();
-    await server.stop();
-    throw new Error("Basic Note Type not found");
-  }
-
-  const createNote = async (id: string, front: string, back: string) => {
-    const created = await context.request.post(`${server.origin}/api/collection/notes`, {
-      headers,
-      data: {
-        id,
-        deckId: defaultDeckId,
-        noteTypeId: basic.id,
-        fields: { Front: front, Back: back },
-        tags: [],
-        operationId: `${id}-create`,
+  let context: Awaited<ReturnType<Browser["newContext"]>> | null = null;
+  try {
+    const password = "e2e-stale-study-tab-password-001";
+    const email = "stale@openstudy.test";
+    const admin = Bun.spawnSync(
+      [
+        "bun",
+        server.adminScriptPath,
+        "create-local-admin",
+        "--email",
+        email,
+        "--name",
+        "Stale Tab Learner",
+        "--password-stdin",
+      ],
+      {
+        env: { PATH: process.env.PATH ?? "", OPENSTUDY_DATA_DIR: server.dataDir },
+        stdin: Buffer.from(`${password}\n`),
+        stdout: "pipe",
+        stderr: "pipe",
       },
+    );
+    if (admin.exitCode !== 0) {
+      throw new Error(admin.stderr.toString());
+    }
+
+    context = await browser.newContext({
+      ignoreHTTPSErrors: true,
+      viewport: { width: 1280, height: 900 },
     });
-    expect(created.status()).toBe(201);
-  };
+    const page = await context.newPage();
+    const guard = attachPageErrorGuard(page);
+    await page.goto(`${server.origin}/sign-in`);
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill(password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(`${server.origin}/app`);
+    await pinSafeStudyDayRollover(context.request, server.origin);
 
-  const addNoteInSecondTab = async (front: string, back: string) => {
-    const secondTab = await context.newPage();
-    const secondGuard = attachPageErrorGuard(secondTab);
-    await secondTab.goto(`${server.origin}/app`);
-    await secondTab.getByRole("button", { name: "Add Note" }).first().click();
-    const addDialog = secondTab.getByRole("dialog", { name: "Add Note" });
-    await addDialog.getByRole("textbox", { name: "Front", exact: true }).fill(front);
-    await addDialog.getByRole("textbox", { name: "Back", exact: true }).fill(back);
-    await addDialog.getByRole("button", { name: "Add Note", exact: true }).click();
-    await expect(addDialog.getByTestId("note-added-status")).toContainText("Added Note");
-    secondGuard.assertClean();
-    await secondTab.close();
-  };
+    const headers = { origin: server.origin };
+    const overview = (await (
+      await context.request.get(`${server.origin}/api/collection/overview`)
+    ).json()) as {
+      overview: { defaultDeckId: string; noteTypes: { id: string; builtInKind: string | null }[] };
+    };
+    const { defaultDeckId, noteTypes } = overview.overview;
+    const basic = noteTypes.find(({ builtInKind }) => builtInKind === "basic");
+    if (!basic) {
+      throw new Error("Basic Note Type not found");
+    }
 
-  return {
-    server,
-    context,
-    page,
-    guard,
-    headers,
-    defaultDeckId,
-    createNote,
-    addNoteInSecondTab,
-    stop: async () => {
+    const activeContext = context;
+    const createNote = async (id: string, front: string, back: string) => {
+      const created = await activeContext.request.post(`${server.origin}/api/collection/notes`, {
+        headers,
+        data: {
+          id,
+          deckId: defaultDeckId,
+          noteTypeId: basic.id,
+          fields: { Front: front, Back: back },
+          tags: [],
+          operationId: `${id}-create`,
+        },
+      });
+      expect(created.status()).toBe(201);
+    };
+
+    const getActiveCardId = async () => {
+      const session = (await (
+        await activeContext.request.get(
+          `${server.origin}/api/study/session?deckId=${defaultDeckId}`,
+        )
+      ).json()) as { session: { card: { cardId: string } } };
+      return session.session.card.cardId;
+    };
+
+    const addNoteInSecondTab = async (front: string, back: string) => {
+      const secondTab = await activeContext.newPage();
+      const secondGuard = attachPageErrorGuard(secondTab);
+      await secondTab.goto(`${server.origin}/app`);
+      await secondTab.getByRole("button", { name: "Add Note" }).first().click();
+      const addDialog = secondTab.getByRole("dialog", { name: "Add Note" });
+      await addDialog.getByRole("textbox", { name: "Front", exact: true }).fill(front);
+      await addDialog.getByRole("textbox", { name: "Back", exact: true }).fill(back);
+      await addDialog.getByRole("button", { name: "Add Note", exact: true }).click();
+      await expect(addDialog.getByTestId("note-added-status")).toContainText("Added Note");
+      secondGuard.assertClean();
+      await secondTab.close();
+    };
+
+    return {
+      server,
+      context: activeContext,
+      page,
+      guard,
+      headers,
+      defaultDeckId,
+      createNote,
+      getActiveCardId,
+      addNoteInSecondTab,
+      stop: async () => {
+        await activeContext.close();
+        await server.stop();
+      },
+    };
+  } catch (error) {
+    if (context) {
       await context.close();
-      await server.stop();
-    },
-  };
+    }
+    await server.stop();
+    throw error;
+  }
 }
 
 test("a study tab whose Card was answered elsewhere shows a notice and the next session (#155)", async ({
@@ -115,16 +132,12 @@ test("a study tab whose Card was answered elsewhere shows a notice and the next 
     );
 
     // Another tab answers the same Card first.
-    const session = (await (
-      await harness.context.request.get(
-        `${harness.server.origin}/api/study/session?deckId=${harness.defaultDeckId}`,
-      )
-    ).json()) as { session: { card: { cardId: string } } };
+    const cardId = await harness.getActiveCardId();
     const answered = await harness.context.request.post(`${harness.server.origin}/api/study/rate`, {
       headers: harness.headers,
       data: {
         deckId: harness.defaultDeckId,
-        cardId: session.session.card.cardId,
+        cardId,
         rating: 4,
         durationMs: 1000,
         operationId: "other-tab-rating",
@@ -154,12 +167,7 @@ test("rating recovers without reloading when another tab changes the Collection 
   const harness = await startSignedInStudyHarness(browser);
   try {
     await harness.createNote("first-note", "First question", "First answer");
-    const initialSession = (await (
-      await harness.context.request.get(
-        `${harness.server.origin}/api/study/session?deckId=${harness.defaultDeckId}`,
-      )
-    ).json()) as { session: { card: { cardId: string } } };
-    const firstCardId = initialSession.session.card.cardId;
+    const firstCardId = await harness.getActiveCardId();
 
     await harness.page.goto(`${harness.server.origin}/app/study?deckId=${harness.defaultDeckId}`);
     await expect(harness.page.frameLocator("iframe").locator("#qa")).toContainText(
@@ -210,12 +218,7 @@ test("rating a Card answered after reveal still shows no longer due without dupl
   const harness = await startSignedInStudyHarness(browser);
   try {
     await harness.createNote("race-note", "Race question", "Race answer");
-    const session = (await (
-      await harness.context.request.get(
-        `${harness.server.origin}/api/study/session?deckId=${harness.defaultDeckId}`,
-      )
-    ).json()) as { session: { card: { cardId: string } } };
-    const cardId = session.session.card.cardId;
+    const cardId = await harness.getActiveCardId();
 
     await harness.page.goto(`${harness.server.origin}/app/study?deckId=${harness.defaultDeckId}`);
     await expect(harness.page.frameLocator("iframe").locator("#qa")).toContainText("Race question");
@@ -327,6 +330,67 @@ test("Bury, Suspend, and Undo recover from a stale revision without reloading (#
 
     expect(actionStatuses).toEqual([409, 200, 409, 200]);
     expect(undoStatuses).toEqual([409, 200]);
+    harness.guard.assertClean();
+  } finally {
+    await harness.stop();
+  }
+});
+
+test("rating a revealed learn-ahead Card recovers when a Note added in another tab preempts the queue (#276)", async ({
+  browser,
+}) => {
+  const harness = await startSignedInStudyHarness(browser);
+  try {
+    await harness.createNote("learn-ahead-note", "Learn-ahead question", "Learn-ahead answer");
+    const cardId = await harness.getActiveCardId();
+
+    await harness.page.goto(`${harness.server.origin}/app/study?deckId=${harness.defaultDeckId}`);
+    await expect(harness.page.frameLocator("iframe").locator("#qa")).toContainText(
+      "Learn-ahead question",
+    );
+
+    // Rate the sole New Card Good so it enters learn_ahead (10m step under default preset).
+    await harness.page.getByRole("button", { name: "Show Answer" }).click();
+    await harness.page.getByTestId("rate-button-3").click();
+    await expect(harness.page.frameLocator("iframe").locator("#qa")).toContainText(
+      "Learn-ahead question",
+    );
+    await harness.page.getByRole("button", { name: "Show Answer" }).click();
+    await expect(harness.page.getByTestId("rate-button-3")).toBeVisible();
+
+    // Second tab adds a new Note, whose Card sorts ahead of learn_ahead in buildStudyQueue.
+    await harness.addNoteInSecondTab("Preempting new question", "Preempting answer");
+
+    const rateStatuses: number[] = [];
+    harness.page.on("response", (response) => {
+      if (new URL(response.url()).pathname === "/api/study/rate") {
+        rateStatuses.push(response.status());
+      }
+    });
+
+    await harness.page.getByTestId("rate-button-3").click();
+    const toast = harness.page.getByTestId("study-toast");
+    await expect(toast).toHaveAttribute("data-toast-tone", "info");
+    await expect(toast).not.toContainText("This card is no longer due.");
+    await expect(toast).not.toContainText(/revision|\d/i);
+    await expect(harness.page.frameLocator("iframe").locator("#qa")).toContainText(
+      "Learn-ahead question",
+    );
+
+    // Retrying rates the learn-ahead Card (not the preempting Note) and records one new Review.
+    await expect(harness.page.getByTestId("rate-button-3")).toBeEnabled();
+    await harness.page.getByTestId("rate-button-3").click();
+    await expect(harness.page.frameLocator("iframe").locator("#qa")).toContainText(
+      "Preempting new question",
+    );
+    expect(rateStatuses).toEqual([409, 201]);
+
+    const cardInfo = (await (
+      await harness.context.request.get(
+        `${harness.server.origin}/api/study/cards/${encodeURIComponent(cardId)}/info`,
+      )
+    ).json()) as { cardInfo: { reviews: readonly unknown[] } };
+    expect(cardInfo.cardInfo.reviews).toHaveLength(2);
     harness.guard.assertClean();
   } finally {
     await harness.stop();

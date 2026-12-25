@@ -311,10 +311,19 @@ function ActiveStudyPage() {
     return { deckId: current.deckId };
   }, []);
 
+  const clearReveal = useCallback(() => {
+    setReveal(null);
+    lastSubmittedAnswerRef.current = undefined;
+  }, []);
+
   const fetchSessionForTarget = useCallback(
     async (
       current: StudySessionData,
-      options?: { readonly studyEarly?: boolean; readonly overrideDeckId?: string },
+      options?: {
+        readonly studyEarly?: boolean;
+        readonly overrideDeckId?: string;
+        readonly admittedCardId?: string;
+      },
     ): Promise<StudySessionData> => {
       const params = new URLSearchParams();
       if (options?.overrideDeckId) {
@@ -326,6 +335,9 @@ function ActiveStudyPage() {
       }
       if (options?.studyEarly ?? current.studyEarly) {
         params.set("studyEarly", "1");
+      }
+      if (options?.admittedCardId) {
+        params.set("admittedCardId", options.admittedCardId);
       }
       const response = await fetch(`/api/study/session?${params.toString()}`, {
         credentials: "same-origin",
@@ -345,8 +357,7 @@ function ActiveStudyPage() {
   const refreshRevealedCard = useCallback(
     async (nextSession: StudySessionData, existingAttemptId: string | null): Promise<void> => {
       if (!nextSession.card) {
-        setReveal(null);
-        lastSubmittedAnswerRef.current = undefined;
+        clearReveal();
         return;
       }
       try {
@@ -384,15 +395,23 @@ function ActiveStudyPage() {
       } catch {
         // Fall through to clearing the reveal so stale previews cannot be rated.
       }
-      setReveal(null);
-      lastSubmittedAnswerRef.current = undefined;
+      clearReveal();
     },
-    [getSessionTargetBody],
+    [clearReveal, getSessionTargetBody],
   );
 
   const recoverStaleSession = useCallback(
     async (current: StudySessionData, reason: StaleSessionReason): Promise<void> => {
-      const nextSession = await fetchSessionForTarget(current);
+      const admittedCardId =
+        reason.kind === "rate"
+          ? reason.cardId
+          : reason.kind === "action"
+            ? current.card?.cardId
+            : undefined;
+      const nextSession = await fetchSessionForTarget(
+        current,
+        admittedCardId ? { admittedCardId } : undefined,
+      );
       setSession(nextSession);
 
       const previousCard = current.card;
@@ -408,21 +427,18 @@ function ActiveStudyPage() {
         if (sameCard && wasRevealed) {
           await refreshRevealedCard(nextSession, reveal?.attemptId ?? null);
         } else {
-          setReveal(null);
-          lastSubmittedAnswerRef.current = undefined;
+          clearReveal();
         }
       };
 
       switch (reason.kind) {
         case "card_not_due":
-          setReveal(null);
-          lastSubmittedAnswerRef.current = undefined;
+          clearReveal();
           showInfoToast("stale", CARD_NOT_DUE_MESSAGE, { canUndo: false });
           return;
         case "rate":
           if (nextSession.status !== "active" || nextSession.card?.cardId !== reason.cardId) {
-            setReveal(null);
-            lastSubmittedAnswerRef.current = undefined;
+            clearReveal();
             showInfoToast("stale", CARD_NOT_DUE_MESSAGE, { canUndo: false });
             return;
           }
@@ -451,7 +467,7 @@ function ActiveStudyPage() {
         }
       }
     },
-    [fetchSessionForTarget, refreshRevealedCard, reveal, showInfoToast],
+    [clearReveal, fetchSessionForTarget, refreshRevealedCard, reveal, showInfoToast],
   );
 
   const observedRevision = maxRevision(session?.collectionRevision, overview?.collection.revision);
