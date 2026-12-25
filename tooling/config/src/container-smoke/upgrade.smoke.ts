@@ -1,8 +1,10 @@
-// Adjacent-release upgrade test (#134): the latest published release and the image built from
-// this commit take turns on one data volume through the reference `deploy/compose.yaml`. Needs
-// Docker; run it with `bun run smoke:upgrade` (set OPENSTUDY_SMOKE_IMAGE to skip the build).
+// Adjacent-release upgrade test (#134) and fresh-instance seed test (#313): the latest
+// published release and the image built from this commit take turns on one data volume through
+// the reference `deploy/compose.yaml`, and a fresh volume running this build runs the same seed
+// flow. Needs Docker; run it with `bun run smoke:upgrade` (set OPENSTUDY_SMOKE_IMAGE to skip
+// the build).
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { Deployment, ensureSmokeImage, migrationsApplied, SMOKE_ORIGIN } from "./deployment";
 import { imageReference, PREVIOUS_RELEASE } from "./previous-release";
 
@@ -59,124 +61,164 @@ class Client {
 }
 
 let currentImage = "";
-let deployment: Deployment | undefined;
+const deployments: Deployment[] = [];
+
+async function deploy(image: string): Promise<Deployment> {
+  const deployment = await Deployment.create({ image });
+  deployments.push(deployment);
+  return deployment;
+}
+
+/**
+ * Starts a fresh deployment and seeds a local Admin with a session, time zone choice, PAT,
+ * Notes, Reviews, and an offline edit pushed against a replica checkpoint.
+ */
+async function seedVolume(deployment: Deployment) {
+  const browser = new Client(deployment);
+  await deployment.up();
+  await deployment.waitForProbe("/health/ready", 120_000);
+  await deployment.exec(
+    ["bun", "run", "admin", "create-local-admin", "--email", ADMIN_EMAIL, "--password-stdin"],
+    undefined,
+    { stdin: `${ADMIN_PASSWORD}\n` },
+  );
+  const signIn = await browser.request("/api/auth/sign-in/email", {
+    body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
+  });
+  expect(signIn.status).toBe(200);
+  browser.cookie = signIn.headers
+    .getSetCookie()
+    .map((cookie) => cookie.split(";")[0]?.trim())
+    .join("; ");
+  const { user } = await browser.json<{ user: { id: string } }>("/api/session");
+  // Complete the first-sign-in time zone choice required before recording Reviews (since 0.3.18).
+  await browser.json("/api/collection/preferences", {
+    method: "PATCH",
+    body: { timezone: "UTC", operationId: crypto.randomUUID() },
+  });
+
+  const { secret } = await browser.json<{ secret: string }>(
+    "/api/personal-access-tokens",
+    { body: { label: "upgrade", scopes: ["decks:read", "notes:write", "note-types:read"] } },
+    201,
+  );
+  const pat = { authorization: `Bearer ${secret}` };
+  const decks = await browser.json<{ items: { id: string }[] }>("/api/v1/decks", {
+    headers: pat,
+  });
+  const deckId = decks.items[0]?.id ?? "";
+  const noteTypes = await browser.json<{ items: { id: string; name: string }[] }>(
+    "/api/v1/note-types",
+    { headers: pat },
+  );
+  const basic = noteTypes.items.find(({ name }) => name === "Basic");
+  if (!basic) throw new Error("No Basic Note Type");
+  const notes: { id: string }[] = [];
+  for (const front of ["First question", "Second question", "Third question"]) {
+    notes.push(
+      await browser.json(
+        "/api/v1/notes",
+        {
+          body: {
+            homeDeckId: deckId,
+            noteTypeId: basic.id,
+            fields: { Front: front, Back: "Answer" },
+          },
+          headers: pat,
+        },
+        201,
+      ),
+    );
+  }
+  const editedNoteId = notes[2]?.id;
+  if (!editedNoteId) throw new Error("Expected three seeded Notes");
+
+  /** Rates the next Card in the Deck, as the online study screen does. */
+  const rateNextCard = async () => {
+    const { session } = await browser.json<{ session: { card: { cardId: string } | null } }>(
+      `/api/study/session?deckId=${deckId}`,
+    );
+    if (!session.card) throw new Error("Nothing to study");
+    const body = { deckId, cardId: session.card.cardId, rating: 3, durationMs: 1_000 };
+    await browser.json("/api/study/rate", { body }, 201);
+    return session.card.cardId;
+  };
+  await rateNextCard();
+
+  // The replica's checkpoint: the canonical snapshot it downloaded.
+  const snapshot = await browser.json<{ cursor: Cursor }>("/api/collection/snapshot");
+  const checkpoint = snapshot.cursor;
+
+  // More Reviews after the checkpoint, and an offline edit pushed at it whose response the
+  // replica never saw, so it sends the edit again after the upgrade.
+  const ratedAfterCheckpoint = await rateNextCard();
+  const offlineEdit = {
+    operationId: crypto.randomUUID(),
+    collectionId: checkpoint.collectionId,
+    baseRevision: checkpoint.revision,
+    syncEpoch: checkpoint.syncEpoch,
+    version: 2,
+    command: {
+      type: "note.offline_change",
+      payload: {
+        id: editedNoteId,
+        change: { kind: "field", fieldName: "Back", before: "Answer", value: "Edited offline" },
+        dependsOn: [],
+        resolution: false,
+      },
+    },
+  };
+  const syncHeaders = { [OFFLINE_SYNC_USER_HEADER]: user.id };
+  const push = async () =>
+    (
+      await browser.json<{ receipt: Receipt }>("/api/collection/sync", {
+        body: offlineEdit,
+        headers: syncHeaders,
+      })
+    ).receipt;
+  const editReceipt = await push();
+  expect(editReceipt.replayed).toBe(false);
+  const seededSnapshot = await browser.json<{ cursor: Cursor }>("/api/collection/snapshot");
+
+  return {
+    browser,
+    user,
+    pat,
+    checkpoint,
+    editedNoteId,
+    ratedAfterCheckpoint,
+    editReceipt,
+    push,
+    seededCursor: seededSnapshot.cursor,
+  };
+}
 
 beforeAll(async () => {
   currentImage = await ensureSmokeImage();
 });
 
-afterAll(async () => {
-  await deployment?.down();
+afterEach(async () => {
+  for (const deployment of deployments.splice(0)) {
+    await deployment.down();
+  }
 });
 
 describe(`adjacent-release upgrade from ${PREVIOUS_RELEASE.tag}`, () => {
   test("carries sessions, PATs, and replicas onto this build, and the previous image refuses a volume this build migrated", async () => {
-    deployment = await Deployment.create({ image: previousImage });
-    const browser = new Client(deployment);
+    const deployment = await deploy(previousImage);
 
     // --- The previous release: seed a User with a session, a PAT, Reviews, and a replica. ---
-    await deployment.up();
-    await deployment.waitForProbe("/health/ready", 120_000);
-    await deployment.exec(
-      ["bun", "run", "admin", "create-local-admin", "--email", ADMIN_EMAIL, "--password-stdin"],
-      undefined,
-      { stdin: `${ADMIN_PASSWORD}\n` },
-    );
-    const signIn = await browser.request("/api/auth/sign-in/email", {
-      body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
-    });
-    expect(signIn.status).toBe(200);
-    browser.cookie = signIn.headers
-      .getSetCookie()
-      .map((cookie) => cookie.split(";")[0]?.trim())
-      .join("; ");
-    const { user } = await browser.json<{ user: { id: string } }>("/api/session");
-    // Complete the first-sign-in time zone choice required before recording Reviews (since 0.3.18).
-    await browser.json("/api/collection/preferences", {
-      method: "PATCH",
-      body: { timezone: "UTC", operationId: crypto.randomUUID() },
-    });
-
-    const { secret } = await browser.json<{ secret: string }>(
-      "/api/personal-access-tokens",
-      { body: { label: "upgrade", scopes: ["decks:read", "notes:write", "note-types:read"] } },
-      201,
-    );
-    const pat = { authorization: `Bearer ${secret}` };
-    const decks = await browser.json<{ items: { id: string }[] }>("/api/v1/decks", {
-      headers: pat,
-    });
-    const deckId = decks.items[0]?.id ?? "";
-    const noteTypes = await browser.json<{ items: { id: string; name: string }[] }>(
-      "/api/v1/note-types",
-      { headers: pat },
-    );
-    const basic = noteTypes.items.find(({ name }) => name === "Basic");
-    if (!basic) throw new Error("No Basic Note Type");
-    const notes: { id: string }[] = [];
-    for (const front of ["First question", "Second question", "Third question"]) {
-      notes.push(
-        await browser.json(
-          "/api/v1/notes",
-          {
-            body: {
-              homeDeckId: deckId,
-              noteTypeId: basic.id,
-              fields: { Front: front, Back: "Answer" },
-            },
-            headers: pat,
-          },
-          201,
-        ),
-      );
-    }
-
-    /** Rates the next Card in the Deck, as the online study screen does. */
-    const rateNextCard = async () => {
-      const { session } = await browser.json<{ session: { card: { cardId: string } | null } }>(
-        `/api/study/session?deckId=${deckId}`,
-      );
-      if (!session.card) throw new Error("Nothing to study");
-      const body = { deckId, cardId: session.card.cardId, rating: 3, durationMs: 1_000 };
-      await browser.json("/api/study/rate", { body }, 201);
-      return session.card.cardId;
-    };
-    await rateNextCard();
-
-    // The replica's checkpoint: the canonical snapshot it downloaded.
-    const snapshot = await browser.json<{ cursor: Cursor }>("/api/collection/snapshot");
-    const checkpoint = snapshot.cursor;
-
-    // More Reviews after the checkpoint, and an offline edit pushed at it whose response the
-    // replica never saw, so it sends the edit again after the upgrade.
-    const ratedAfterCheckpoint = await rateNextCard();
-    const offlineEdit = {
-      operationId: crypto.randomUUID(),
-      collectionId: checkpoint.collectionId,
-      baseRevision: checkpoint.revision,
-      syncEpoch: checkpoint.syncEpoch,
-      version: 2,
-      command: {
-        type: "note.offline_change",
-        payload: {
-          id: notes[2]?.id,
-          change: { kind: "field", fieldName: "Back", before: "Answer", value: "Edited offline" },
-          dependsOn: [],
-          resolution: false,
-        },
-      },
-    };
-    const syncHeaders = { [OFFLINE_SYNC_USER_HEADER]: user.id };
-    const push = async () =>
-      (
-        await browser.json<{ receipt: Receipt }>("/api/collection/sync", {
-          body: offlineEdit,
-          headers: syncHeaders,
-        })
-      ).receipt;
-    const editReceipt = await push();
-    expect(editReceipt.replayed).toBe(false);
-    const beforeUpgrade = await browser.json<{ cursor: Cursor }>("/api/collection/snapshot");
+    const {
+      browser,
+      user,
+      pat,
+      checkpoint,
+      editedNoteId,
+      ratedAfterCheckpoint,
+      editReceipt,
+      push,
+      seededCursor,
+    } = await seedVolume(deployment);
 
     expect(await deployment.stop()).toBe(0);
 
@@ -201,14 +243,14 @@ describe(`adjacent-release upgrade from ${PREVIOUS_RELEASE.tag}`, () => {
       cards?: { upserts: { id: string }[] };
     }>(`/api/collection/sync?${pullFromCheckpoint}`);
     expect(pull.kind).toBe("changes");
-    expect(pull.cursor).toEqual(beforeUpgrade.cursor);
-    expect(pull.notes?.upserts.map(({ id }) => id)).toContain(notes[2]?.id ?? "");
+    expect(pull.cursor).toEqual(seededCursor);
+    expect(pull.notes?.upserts.map(({ id }) => id)).toContain(editedNoteId);
     expect(pull.cards?.upserts.map(({ id }) => id)).toContain(ratedAfterCheckpoint);
 
     // The replay answers with the original receipt and changes nothing.
     expect(await push()).toEqual({ ...editReceipt, replayed: true });
     expect((await browser.json<{ cursor: Cursor }>("/api/collection/snapshot")).cursor).toEqual(
-      beforeUpgrade.cursor,
+      seededCursor,
     );
 
     expect(await deployment.stop()).toBe(0);
@@ -225,5 +267,12 @@ describe(`adjacent-release upgrade from ${PREVIOUS_RELEASE.tag}`, () => {
       /Database (PRAGMA user_version|schema_version) \(\d+\) is newer than this OpenStudy build supports \(\d+\)\. Refusing to start; restore a pre-upgrade backup or run a newer OpenStudy image\./,
     );
     expect(output).not.toContain("Instance ready");
+  });
+});
+
+describe("fresh instance seed flow", () => {
+  test("seeds a fresh volume running this build", async () => {
+    const deployment = await deploy(currentImage);
+    await seedVolume(deployment);
   });
 });

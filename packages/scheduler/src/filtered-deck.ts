@@ -216,11 +216,13 @@ export function buildFilteredDeckQueue(
   const learnAheadCutoff = input.now + (input.learnAheadMinutes ?? 20) * MS_PER_MINUTE;
 
   const eligible: SchedulerCardInput[] = [];
+  let totalCardsInFilteredDeck = 0;
   for (const card of input.cards) {
     if (card.trashedAt !== null) continue;
     if (!input.activeDeckIds.has(card.deckId)) continue;
     const sched = card.scheduling;
     if (sched.filteredDeckId !== input.filteredDeck.id) continue;
+    totalCardsInFilteredDeck += 1;
     if (sched.suspended || isCardBuried(sched, currentStudyDay)) continue;
     eligible.push(card);
   }
@@ -335,7 +337,7 @@ export function buildFilteredDeckQueue(
       dueCount,
       totalDue: items.length,
     },
-    totalCardsInFilteredDeck: eligible.length,
+    totalCardsInFilteredDeck,
     nextWaitingLearningDueAt: nextWaitingDueAt,
     waitingLearningCardIds: waiting.map((c) => c.id),
   };

@@ -1,4 +1,4 @@
-import { type Browser, expect, test } from "@playwright/test";
+import { type Browser, expect, type Page, test } from "@playwright/test";
 import { startHttpsOpenStudyServer } from "../scripts/https-e2e-harness";
 import { attachPageErrorGuard } from "./page-error-guard";
 import { pinSafeStudyDayRollover } from "./study-day-rollover";
@@ -433,6 +433,21 @@ function addStudyDays(studyDay: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
+async function gotoCaughtUpStudy(page: Page, url: string) {
+  // ActiveStudyPage triggers a client mount GET /api/collection/overview whenever
+  // session.status === "caught_up"; wait for it before mutating from another tab
+  // so it cannot land after that mutation and silently update the page.
+  const [initialOverview] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        new URL(response.url()).pathname === "/api/collection/overview",
+    ),
+    page.goto(url),
+  ]);
+  expect(initialOverview.status()).toBe(200);
+}
+
 test("caught-up Deck Overview actions recover from stale revisions without reloading (#304)", async ({
   browser,
 }) => {
@@ -463,7 +478,10 @@ test("caught-up Deck Overview actions recover from stale revisions without reloa
       }
     });
 
-    await harness.page.goto(`${harness.server.origin}/app/study?deckId=${harness.defaultDeckId}`);
+    await gotoCaughtUpStudy(
+      harness.page,
+      `${harness.server.origin}/app/study?deckId=${harness.defaultDeckId}`,
+    );
     await expect(harness.page.getByTestId("deck-overview-screen")).toBeVisible();
     await expect(harness.page.getByTestId("deck-overview-buried-count")).toHaveText("1");
 
@@ -580,7 +598,8 @@ test("caught-up Filtered Deck Rebuild recovers from stale revisions without relo
       }
     });
 
-    await harness.page.goto(
+    await gotoCaughtUpStudy(
+      harness.page,
       `${harness.server.origin}/app/study?filteredDeckId=${encodeURIComponent(createdFd.filteredDeckId)}`,
     );
     await expect(harness.page.getByTestId("filtered-deck-caught-up")).toBeVisible();
@@ -655,7 +674,8 @@ test("caught-up Filtered Deck Empty to Home Decks stays reachable for buried Car
       }
     });
 
-    await harness.page.goto(
+    await gotoCaughtUpStudy(
+      harness.page,
       `${harness.server.origin}/app/study?filteredDeckId=${encodeURIComponent(createdFd.filteredDeckId)}`,
     );
     await expect(harness.page.getByTestId("filtered-deck-caught-up")).toBeVisible();
@@ -822,7 +842,10 @@ test("Study Now clears a stale Unbury toast after another tab already unburied t
     });
     expect(buried.status()).toBe(200);
 
-    await harness.page.goto(`${harness.server.origin}/app/study?deckId=${harness.defaultDeckId}`);
+    await gotoCaughtUpStudy(
+      harness.page,
+      `${harness.server.origin}/app/study?deckId=${harness.defaultDeckId}`,
+    );
     await expect(harness.page.getByTestId("deck-overview-screen")).toBeVisible();
     const unburyButton = harness.page.getByTestId("deck-overview-unbury-button");
     await expect(unburyButton).toBeVisible();
