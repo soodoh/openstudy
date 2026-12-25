@@ -3,7 +3,9 @@ name: Release
 # Runs after CI passes on a push to main. Pending changesets are versioned, committed as
 # `chore: release`, and pushed over SSH with the deploy key, which bypasses the ruleset. That
 # push runs CI and this workflow again, which finds nothing pending. Every run publishes the
-# container image for main's tip; a run that bumps the version also tags it with the version.
+# container image for main's tip; a run that bumps the version also tags it with the version,
+# then pushes a commit that moves CI's upgrade test to that release (which also runs CI and this
+# workflow again).
 on:
   workflow_run:
     workflows: ["CI"]
@@ -222,6 +224,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.merge.outputs.digest }}
 
     steps:
       - name: Download architecture digests
@@ -242,6 +246,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create and push multi-arch manifest list
+        id: merge
         env:
           IMAGE_NAME: ${{ env.IMAGE_NAME }}
           TAGS_JSON: ${{ needs.release.outputs.tags_json }}
@@ -289,3 +294,51 @@ jobs:
 
           docker buildx imagetools create "${args[@]}"
           docker buildx imagetools inspect "${IMAGE_NAME}:sha-${SHORT_SHA}"
+          digest=$(docker buildx imagetools inspect "${IMAGE_NAME}:sha-${SHORT_SHA}" --format '{{json .Manifest}}' | jq -er .digest)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  # CI's upgrade test starts from the latest release. Only now does that release's image exist.
+  pin-upgrade-test:
+    name: Pin Upgrade Test to Release
+    needs: [release, merge-manifest]
+    if: needs.release.outputs.published == 'true'
+    # For RELEASE_DEPLOY_KEY, as in the release job.
+    environment:
+      name: release
+      deployment: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Move the pin
+        env:
+          RELEASE_VERSION: ${{ needs.release.outputs.version }}
+          RELEASE_DIGEST: ${{ needs.merge-manifest.outputs.digest }}
+        run: bun tooling/config/scripts/pin-previous-release.ts
+
+      - name: Commit and push the pin
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          git add tooling/config/src/container-smoke/previous-release.ts
+          if git diff --cached --quiet; then
+            echo "Pin unchanged"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: pin the upgrade test to ${VERSION}"
+          git push origin HEAD:main
