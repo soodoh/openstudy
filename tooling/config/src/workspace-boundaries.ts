@@ -919,11 +919,12 @@ function skipBlockComment(source: string, start: number): number {
   return close === -1 ? source.length : close + 2;
 }
 
-const REGEX_PRECEDING_CHAR = new Set("([,{;:?!=&|^~+-*%<>");
+const REGEX_PRECEDING_CHAR = new Set("([,{;:?!=&|^~+-*%");
 const REGEX_PRECEDING_KEYWORD =
   /\b(?:return|typeof|void|delete|in|instanceof|case|throw|new|yield|await|of)$/;
 const URL_SCHEME_PREFIX = /[A-Za-z][A-Za-z0-9+.-]+:$/;
 const CONTRACTION_PREFIX = /[A-Za-z0-9_$]/;
+const ATTR_NAME_CHAR = /[A-Za-z0-9_:-]/;
 
 function isUrlSchemeSlashes(source: string, index: number): boolean {
   if (source[index] !== "/" || source[index + 1] !== "/" || source[index - 1] !== ":") {
@@ -944,11 +945,28 @@ function canStartRegexLiteral(text: string, slashIndex: number): boolean {
   if (end < 0) {
     return true;
   }
-  if (REGEX_PRECEDING_CHAR.has(text[end] as string)) {
+  const lastChar = text[end] as string;
+  if (lastChar === ">") {
+    return text[end - 1] === "=";
+  }
+  if (REGEX_PRECEDING_CHAR.has(lastChar)) {
     return true;
   }
   const wordStart = Math.max(0, end - 12);
   return REGEX_PRECEDING_KEYWORD.test(text.slice(wordStart, end + 1));
+}
+
+function isJsxStringAttrStart(source: string, quoteIndex: number): boolean {
+  let prev = quoteIndex - 1;
+  while (prev >= 0 && (source[prev] === " " || source[prev] === "\t")) {
+    prev--;
+  }
+  return (
+    source[prev] === "=" &&
+    prev > 0 &&
+    source[prev - 1] !== "=" &&
+    ATTR_NAME_CHAR.test(source[prev - 1] as string)
+  );
 }
 
 function skipRegexLiteral(source: string, start: number): number {
@@ -1348,6 +1366,17 @@ function scanPasswordFormViolationLines(source: string): number[] {
       }
       const skipped = skipJsLiteralOrComment(source, i, true);
       if (skipped) {
+        if (
+          (source[i] === '"' || source[i] === "'") &&
+          skipped.next === i + 1 &&
+          isJsxStringAttrStart(source, i)
+        ) {
+          const close = source.indexOf(source[i] as string, i + 1);
+          if (close !== -1) {
+            i = close + 1;
+            continue;
+          }
+        }
         i = skipped.next;
         continue;
       }
@@ -1369,14 +1398,9 @@ function scanPasswordFormViolationLines(source: string): number[] {
         i++;
         continue;
       }
-      if (source[i] === "<") {
+      if (source.startsWith("<form", i) || source.startsWith("<input", i)) {
         const tag = readJsxOpeningTag(source, i);
-        if (
-          tag &&
-          (tag.name === "form" ||
-            tag.name === "input" ||
-            tag.attrs.some((attr) => attr.value.kind !== "boolean"))
-        ) {
+        if (tag) {
           applyOpeningTag(tag, source, i, stack);
           i = tag.end;
           continue;

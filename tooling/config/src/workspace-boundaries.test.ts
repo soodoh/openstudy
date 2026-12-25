@@ -1379,8 +1379,8 @@ describe("checkWorkspaceBoundaries", () => {
       "packages/ui/src/components/form.test.tsx": `<form><input type="password" /></form>\n`,
       "packages/ui/src/components/form.spec.tsx": `<form><input type="password" /></form>\n`,
       "apps/web/src/routes/form.test.tsx": `<form><input type="password" /></form>\n`,
-      "apps/web/src/routes/review-regressions.tsx": [
-        `export function ReviewRegressions({ show, x }: { show: boolean; x: string }) {`,
+      "apps/web/src/routes/scanner-edge-cases.tsx": [
+        `export function ScannerEdgeCases({ show, x }: { show: boolean; x: string }) {`,
         `  return (`,
         `    <div>`,
         `      <p>Don't</p><form><input type="password" /></form><p>it's</p>`,
@@ -1397,6 +1397,14 @@ describe("checkWorkspaceBoundaries", () => {
         `      <form>`,
         `        {show && <span>Don't <input type="password" /> it's</span>}`,
         `      </form>`,
+        `      <form header={<span>a</span>}><input type="password" /></form>`,
+        `      <form>{show && <span>a</span>}<input type="password" /></form>`,
+        `      <form>{show && <span>/</span>}<input type="password" /></form>`,
+        `      <form>{show && <Field render={() => <input type="password" />} />}</form>`,
+        `      <form method="post"><input type={\`password\`} /></form>`,
+        `      <form><input type={\`password\`} /></form>`,
+        `      <form>{show && <button title="line1`,
+        `line2" onClick={() => <input type="password" />}>Info</button>}</form>`,
         `      {/* a:// <form><input type="password" /></form> */}`,
         `    </div>`,
         `  );`,
@@ -1440,17 +1448,47 @@ describe("checkWorkspaceBoundaries", () => {
       },
       {
         packageName: "openstudy",
-        file: "apps/web/src/routes/review-regressions.tsx",
+        file: "apps/web/src/routes/scanner-edge-cases.tsx",
         reason: expect.stringMatching(/^Line 15: .*method="post".*GET query strings/),
       },
       {
         packageName: "openstudy",
-        file: "apps/web/src/routes/review-regressions.tsx",
+        file: "apps/web/src/routes/scanner-edge-cases.tsx",
+        reason: expect.stringMatching(/^Line 18: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/scanner-edge-cases.tsx",
+        reason: expect.stringMatching(/^Line 19: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/scanner-edge-cases.tsx",
+        reason: expect.stringMatching(/^Line 20: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/scanner-edge-cases.tsx",
+        reason: expect.stringMatching(/^Line 21: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/scanner-edge-cases.tsx",
+        reason: expect.stringMatching(/^Line 23: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/scanner-edge-cases.tsx",
+        reason: expect.stringMatching(/^Line 24: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/scanner-edge-cases.tsx",
         reason: expect.stringMatching(/^Line 4: .*method="post".*GET query strings/),
       },
       {
         packageName: "openstudy",
-        file: "apps/web/src/routes/review-regressions.tsx",
+        file: "apps/web/src/routes/scanner-edge-cases.tsx",
         reason: expect.stringMatching(/^Line 5: .*method="post".*GET query strings/),
       },
       {
