@@ -172,7 +172,7 @@ test.describe("CollectionBrowser browser stories", () => {
       const dialog = page.getByTestId(dialogTestId);
       await expect(dialog).toBeVisible();
       await expect(dialog).toHaveAttribute("tabindex", "-1");
-      const backdrop = page.getByRole("button", { name: /^Close dialog( backdrop)?$/ });
+      const backdrop = page.getByRole("button", { name: "Close dialog backdrop" });
       await expect(backdrop).toHaveAttribute("tabindex", "-1");
       await expect(backdrop).toHaveClass(/backdrop-blur-xs/);
       await page.keyboard.press("Escape");
