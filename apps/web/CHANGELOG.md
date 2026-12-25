@@ -1,5 +1,11 @@
 # openstudy
 
+## 0.3.32
+
+### Patch Changes
+
+- a5a9e22: Fix offline Reviews failing with a spurious sync conflict after an offline switch from a fixed time zone to Automatic converges with another device's manual time zone edit and another device later moves automatically.
+
 ## 0.3.31
 
 ### Patch Changes
