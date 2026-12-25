@@ -832,47 +832,208 @@ async function checkUiComponentLineLimits(
   }
 }
 
-const ARIA_MODAL_TRUE_ATTR =
-  /(?<![[-\w])aria-modal(?:\s*=\s*(?:"true"|'true'|\{\s*(?:true|"true"|'true')\s*\})|(?=\s|\/?>))/g;
-const USE_MODAL_FOCUS_TRAP_CALL = /(?<!\.)\buseModalFocusTrap\s*\(/g;
+const MODAL_COMPONENT_PATH = "packages/ui/src/components/modal.tsx";
+const FOCUS_TRAP_MODULE_PATH = "packages/ui/src/lib/focus-trap.ts";
+const RAW_ARIA_MODAL = /(?<![[-\w])aria-modal(?![-\w])/g;
+const USE_MODAL_FOCUS_TRAP_REF = /\buseModalFocusTrap\b/g;
+const EXPRESSION_DIALOG_ROLE =
+  /^(?:"(dialog|alertdialog)"|'(dialog|alertdialog)'|`(dialog|alertdialog)`)$/;
+
+function extractDialogRoleFromExpression(raw: string): string | null {
+  let expr = raw.trim();
+  while (expr.startsWith("(") && expr.endsWith(")")) {
+    expr = expr.slice(1, -1).trim();
+  }
+  expr = expr.replace(/\s+as\s+const$/, "").trim();
+  while (expr.startsWith("(") && expr.endsWith(")")) {
+    expr = expr.slice(1, -1).trim();
+  }
+  const match = EXPRESSION_DIALOG_ROLE.exec(expr);
+  return match ? (match[1] ?? match[2] ?? match[3] ?? null) : null;
+}
+
+function isSkippedModalSeamFile(relInPkg: string): boolean {
+  return (
+    relInPkg.endsWith(".test.ts") ||
+    relInPkg.endsWith(".test.tsx") ||
+    relInPkg.endsWith(".spec.ts") ||
+    relInPkg.endsWith(".spec.tsx") ||
+    relInPkg.endsWith(".story.ts") ||
+    relInPkg.endsWith(".story.tsx") ||
+    relInPkg === "src/routeTree.gen.ts" ||
+    relInPkg.endsWith("/routeTree.gen.ts")
+  );
+}
 
 /**
- * Every modal dialog rendered with `aria-modal="true"` in `@openstudy/ui` or `openstudy` must wire
- * `useModalFocusTrap` so Tab trapping, Escape dismissal, trigger focus restoration, and
- * `ActiveReview` / `CardStage` focus coordination (`hasOpenModal()` / `subscribeModalStackEmpty`)
- * stay consistent across the app. Match `aria-modal="true"` rather than `role="dialog"` so
- * `document.querySelector('[role="dialog"]')` checks in non-dialog modules do not false-positive.
+ * Scans non-comment JS/TS code segments in `.ts` files without invoking `scanTsxRange` or
+ * `skipTemplateLiteral` (which delegates `${...}` back into `scanTsxRange` and would treat TS
+ * generics as JSX).
  */
-async function checkModalFocusTraps(
+function scanTsRange(
+  source: string,
+  start: number,
+  onSegment: (from: number, to: number) => void,
+  stopAtClosingBrace: boolean,
+): number {
+  let i = start;
+  let segStart = start;
+  let braceDepth = 0;
+  let jsTail = "";
+
+  const flush = (end: number) => {
+    if (end > segStart) {
+      onSegment(segStart, end);
+    }
+  };
+
+  while (i < source.length) {
+    const char = source[i] as string;
+    const skipped = skipJsLiteralOrComment(source, i);
+    if (skipped) {
+      if (skipped.isComment) {
+        flush(i);
+        i = skipped.next;
+        segStart = i;
+        jsTail = appendJsTail(jsTail, " ");
+      } else {
+        i = skipped.next;
+        jsTail = '"';
+      }
+      continue;
+    }
+    const regexEnd = trySkipRegexLiteral(source, i, jsTail);
+    if (regexEnd !== null) {
+      i = regexEnd;
+      jsTail = '"';
+      continue;
+    }
+    if (char === "`") {
+      i++;
+      while (i < source.length) {
+        const tc = source[i] as string;
+        if (tc === "\\") {
+          i += source[i + 1] === "\r" && source[i + 2] === "\n" ? 3 : 2;
+          continue;
+        }
+        if (tc === "`") {
+          i++;
+          break;
+        }
+        if (tc === "$" && source[i + 1] === "{") {
+          flush(i);
+          i = scanTsRange(source, i + 2, onSegment, true);
+          segStart = i;
+          continue;
+        }
+        i++;
+      }
+      jsTail = '"';
+      continue;
+    }
+    if (stopAtClosingBrace) {
+      if (char === "{") {
+        braceDepth++;
+      } else if (char === "}") {
+        if (braceDepth === 0) {
+          flush(i);
+          return i + 1;
+        }
+        braceDepth--;
+      }
+    }
+    jsTail = appendJsTail(jsTail, char);
+    i++;
+  }
+  flush(i);
+  return i;
+}
+
+/**
+ * Enforces `Modal` (`packages/ui/src/components/modal.tsx`) as the sole modal overlay seam across
+ * `@openstudy/ui` and every workspace under `apps/*`. Rejects raw `aria-modal`, JSX
+ * `role="dialog"` / `role="alertdialog"` on non-`<Modal>` tags, and `useModalFocusTrap`
+ * calls/references outside `modal.tsx` (plus its own definition in `focus-trap.ts`), while
+ * ignoring comments, CSS attribute selectors, JSX prose, and test/spec/story/generated files.
+ */
+async function checkModalSeam(
   repoRoot: string,
   pkgDir: string,
   pkg: PackageJson,
   violations: BoundaryViolation[],
 ): Promise<void> {
   const packageName = pkg.name ?? relative(repoRoot, pkgDir);
-  const tsxGlob = new Bun.Glob("src/**/*.tsx");
+  const sourceGlob = new Bun.Glob("src/**/*.{ts,tsx}");
 
-  for await (const match of tsxGlob.scan({ cwd: pkgDir })) {
-    if (
-      match.endsWith(".story.tsx") ||
-      match.endsWith(".test.tsx") ||
-      match.endsWith(".spec.tsx")
-    ) {
+  for await (const match of sourceGlob.scan({ cwd: pkgDir })) {
+    const normalizedMatch = match.replaceAll("\\", "/");
+    if (isSkippedModalSeamFile(normalizedMatch)) {
       continue;
     }
     const fullPath = join(pkgDir, match);
-    const codeOnly = stripComments(await Bun.file(fullPath).text());
-    const modalCount = [...codeOnly.matchAll(ARIA_MODAL_TRUE_ATTR)].length;
-    if (modalCount === 0) {
+    const repoRel = relative(repoRoot, fullPath).replaceAll("\\", "/");
+    if (repoRel === MODAL_COMPONENT_PATH) {
       continue;
     }
-    const trapCallCount = [...codeOnly.matchAll(USE_MODAL_FOCUS_TRAP_CALL)].length;
-    if (modalCount > trapCallCount) {
-      violations.push({
-        packageName,
-        file: relative(repoRoot, fullPath),
-        reason: `File renders ${modalCount} aria-modal="true" dialog(s) but calls useModalFocusTrap() ${trapCallCount} time(s); wire useModalFocusTrap into every modal dialog for Tab trapping, Escape dismissal, and focus restoration (packages/ui/src/lib/focus-trap.ts, CODING_STANDARDS.md)`,
+    const allowFocusTrapRef = repoRel === FOCUS_TRAP_MODULE_PATH;
+    const source = await Bun.file(fullPath).text();
+
+    const record = (reason: string) => {
+      violations.push({ packageName, file: repoRel, reason });
+    };
+    const recordRawAriaModal = (line: number) => {
+      record(
+        `Line ${line}: Uses raw aria-modal outside ${MODAL_COMPONENT_PATH}; render Modal from @openstudy/ui instead (CODING_STANDARDS.md)`,
+      );
+    };
+
+    const onCodeSegment = (start: number, end: number) => {
+      const slice = source.slice(start, end);
+      for (const hit of slice.matchAll(RAW_ARIA_MODAL)) {
+        recordRawAriaModal(lineNumberAt(source, start + hit.index));
+      }
+      if (!allowFocusTrapRef) {
+        for (const hit of slice.matchAll(USE_MODAL_FOCUS_TRAP_REF)) {
+          const line = lineNumberAt(source, start + hit.index);
+          record(
+            `Line ${line}: References useModalFocusTrap outside ${MODAL_COMPONENT_PATH} and ${FOCUS_TRAP_MODULE_PATH}; render Modal from @openstudy/ui instead (CODING_STANDARDS.md)`,
+          );
+        }
+      }
+    };
+
+    if (normalizedMatch.endsWith(".tsx")) {
+      const onOpeningTag = (tag: JsxOpeningTag, tagStart: number) => {
+        const line = lineNumberAt(source, tagStart);
+        for (const attr of tag.attrs) {
+          if (attr.name === "aria-modal") {
+            recordRawAriaModal(line);
+          } else if (attr.name === "role" && tag.name !== "Modal") {
+            let dialogRole: string | null = null;
+            if (
+              attr.value.kind === "string" &&
+              (attr.value.value === "dialog" || attr.value.value === "alertdialog")
+            ) {
+              dialogRole = attr.value.value;
+            } else if (attr.value.kind === "expression") {
+              dialogRole = extractDialogRoleFromExpression(attr.value.raw);
+            }
+            if (dialogRole !== null) {
+              record(
+                `Line ${line}: Renders JSX role="${dialogRole}" on <${tag.name}> outside ${MODAL_COMPONENT_PATH}; render Modal from @openstudy/ui instead (CODING_STANDARDS.md)`,
+              );
+            }
+          }
+        }
+      };
+
+      const stack: FormScanContext[] = [];
+      scanTsxRange(source, 0, source.length, stack, {
+        kind: "modal-seam",
+        scanner: { onOpeningTag, onCodeSegment },
       });
+    } else {
+      scanTsRange(source, 0, onCodeSegment, false);
     }
   }
 }
@@ -1565,8 +1726,14 @@ function handleClosingJsxTag(
   return index + match[0].length;
 }
 
+interface ModalSeamScanner {
+  readonly onOpeningTag: (tag: JsxOpeningTag, tagStart: number) => void;
+  readonly onCodeSegment: (start: number, end: number) => void;
+}
+
 type TsxScanMode =
   | { readonly kind: "violations"; readonly violationLines: number[] }
+  | { readonly kind: "modal-seam"; readonly scanner: ModalSeamScanner }
   | { readonly kind: "braced-expr" };
 
 function handleOpeningTag(
@@ -1574,8 +1741,18 @@ function handleOpeningTag(
   source: string,
   tagStart: number,
   stack: FormScanContext[],
-  violationLines: number[] | null,
+  mode: TsxScanMode,
 ): void {
+  if (mode.kind === "modal-seam") {
+    mode.scanner.onOpeningTag(tag, tagStart);
+    scanExprRanges(tag.exprRanges, source, stack, mode);
+    if (!tag.selfClosing && hasClosingTagAhead(source, tag.end, tag.name)) {
+      stack.push({ kind: "jsx", tagName: tag.name });
+    }
+    return;
+  }
+
+  const violationLines = mode.kind === "violations" ? mode.violationLines : null;
   if (tag.name === "form") {
     const formEntry: FormScanContext = {
       kind: "form",
@@ -1586,7 +1763,7 @@ function handleOpeningTag(
     };
     stack.push(formEntry);
     if (violationLines !== null) {
-      scanExprRanges(tag.exprRanges, source, stack, violationLines);
+      scanExprRanges(tag.exprRanges, source, stack, mode);
     }
     if (tag.selfClosing) {
       recordFormViolationIfNeeded(stack.pop(), violationLines);
@@ -1602,7 +1779,7 @@ function handleOpeningTag(
   }
 
   if (violationLines !== null) {
-    scanExprRanges(tag.exprRanges, source, stack, violationLines);
+    scanExprRanges(tag.exprRanges, source, stack, mode);
   }
 
   if (!tag.selfClosing && hasClosingTagAhead(source, tag.end, tag.name)) {
@@ -1614,9 +1791,9 @@ function scanExprRanges(
   exprRanges: readonly Range[],
   source: string,
   stack: FormScanContext[],
-  violationLines: number[],
+  mode: TsxScanMode,
 ): void {
-  const mode: TsxScanMode = { kind: "violations", violationLines };
+  const violationLines = mode.kind === "violations" ? mode.violationLines : null;
   for (const [exprStart, exprEnd] of exprRanges) {
     const savedDepth = stack.length;
     stack.push({ kind: "expr", braceDepth: 1, jsTail: "" });
@@ -1634,13 +1811,28 @@ function scanTsxRange(
 ): { readonly end: number; readonly raw: string; readonly closed: boolean } {
   const collectRaw = mode.kind === "braced-expr";
   const violationLines = mode.kind === "violations" ? mode.violationLines : null;
+  const modalSeam = mode.kind === "modal-seam" ? mode.scanner : null;
   let raw = "";
   let topLevelTail = "";
+  let segStart: number | null = modalSeam ? start : null;
   let i = start;
 
   const appendRaw = (chunk: string) => {
     if (collectRaw) {
       raw += chunk;
+    }
+  };
+
+  const flushSegment = (end: number) => {
+    if (modalSeam && segStart !== null && end > segStart) {
+      modalSeam.onCodeSegment(segStart, end);
+    }
+    segStart = null;
+  };
+
+  const ensureSegment = (pos: number) => {
+    if (modalSeam && segStart === null) {
+      segStart = pos;
     }
   };
 
@@ -1657,10 +1849,23 @@ function scanTsxRange(
       };
 
       if (source[i] === "`") {
+        flushSegment(i);
         const exprRanges: Range[] = [];
         const end = skipTemplateLiteral(source, i, undefined, exprRanges);
-        if (violationLines !== null && exprRanges.length > 0) {
-          scanExprRanges(exprRanges, source, stack, violationLines);
+        if (modalSeam) {
+          let cursor = i;
+          for (const [exprStart, exprEnd] of exprRanges) {
+            if (exprStart - 2 > cursor) {
+              modalSeam.onCodeSegment(cursor, exprStart - 2);
+            }
+            cursor = exprEnd + 1;
+          }
+          if (end > cursor) {
+            modalSeam.onCodeSegment(cursor, end);
+          }
+        }
+        if ((violationLines !== null || modalSeam !== null) && exprRanges.length > 0) {
+          scanExprRanges(exprRanges, source, stack, mode);
         }
         appendRaw(source.slice(i, end));
         setTail('"');
@@ -1670,6 +1875,11 @@ function scanTsxRange(
 
       const skipped = skipJsLiteralOrComment(source, i);
       if (skipped) {
+        if (skipped.isComment) {
+          flushSegment(i);
+        } else {
+          ensureSegment(i);
+        }
         appendRaw(skipped.isComment ? " " : source.slice(i, skipped.next));
         setTail(skipped.isComment ? appendJsTail(currentTail, " ") : '"');
         i = skipped.next;
@@ -1678,6 +1888,7 @@ function scanTsxRange(
 
       const regexEnd = trySkipRegexLiteral(source, i, currentTail);
       if (regexEnd !== null) {
+        ensureSegment(i);
         appendRaw(source.slice(i, regexEnd));
         setTail('"');
         i = regexEnd;
@@ -1686,6 +1897,7 @@ function scanTsxRange(
 
       const char = source[i] as string;
       if (top && char === "{") {
+        ensureSegment(i);
         top.braceDepth++;
         appendRaw(char);
         setTail(appendJsTail(currentTail, char));
@@ -1695,11 +1907,13 @@ function scanTsxRange(
       if (top && char === "}") {
         top.braceDepth--;
         if (top.braceDepth === 0) {
+          flushSegment(i);
           stack.pop();
           if (collectRaw && stack.length === 0) {
             return { end: i + 1, raw, closed: true };
           }
         } else {
+          ensureSegment(i);
           setTail(appendJsTail(currentTail, char));
         }
         appendRaw(char);
@@ -1709,20 +1923,23 @@ function scanTsxRange(
       if (char === "<" && canStartJsx(currentTail)) {
         const tag = readJsxOpeningOrFragment(source, i);
         if (tag && !isTypeScriptGenericTag(tag, source, currentTail)) {
+          flushSegment(i);
           appendRaw(source.slice(i, tag.end));
-          handleOpeningTag(tag, source, i, stack, violationLines);
+          handleOpeningTag(tag, source, i, stack, mode);
           setTail(")");
           i = tag.end;
           continue;
         }
       }
 
+      ensureSegment(i);
       appendRaw(char);
       setTail(appendJsTail(currentTail, char));
       i++;
       continue;
     }
 
+    flushSegment(i);
     const char = source[i] as string;
     if (char === "{") {
       stack.push({ kind: "expr", braceDepth: 1, jsTail: "" });
@@ -1744,7 +1961,7 @@ function scanTsxRange(
       const tag = readJsxOpeningOrFragment(source, i);
       if (tag) {
         appendRaw(source.slice(i, tag.end));
-        handleOpeningTag(tag, source, i, stack, violationLines);
+        handleOpeningTag(tag, source, i, stack, mode);
         i = tag.end;
         continue;
       }
@@ -1753,6 +1970,7 @@ function scanTsxRange(
     i++;
   }
 
+  flushSegment(limit);
   return { end: i, raw, closed: false };
 }
 
@@ -2301,9 +2519,12 @@ export async function checkWorkspaceBoundaries(repoRoot: string): Promise<Bounda
         await checkGlossaryAvoidTerms(repoRoot, pkgDir, pkg, violations);
       }
 
+      if (pkg.name === "@openstudy/ui" || match.replaceAll("\\", "/").startsWith("apps/")) {
+        await checkModalSeam(repoRoot, pkgDir, pkg, violations);
+      }
+
       if (pkg.name === "@openstudy/ui") {
         await checkUiComponentLineLimits(repoRoot, pkgDir, pkg, violations);
-        await checkModalFocusTraps(repoRoot, pkgDir, pkg, violations);
         await checkPasswordFormMethods(repoRoot, pkgDir, pkg, violations);
       }
 
@@ -2313,7 +2534,6 @@ export async function checkWorkspaceBoundaries(repoRoot: string): Promise<Bounda
 
       if (pkg.name === "openstudy") {
         await checkWebApp(repoRoot, pkgDir, pkg, violations);
-        await checkModalFocusTraps(repoRoot, pkgDir, pkg, violations);
         await checkPasswordFormMethods(repoRoot, pkgDir, pkg, violations);
       }
     }

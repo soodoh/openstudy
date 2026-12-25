@@ -354,11 +354,6 @@ export {
   weightFromEasyDayMode,
 } from "./lib/deck-preset-helpers";
 export {
-  getFocusableElements,
-  type UseModalFocusTrapOptions,
-  useModalFocusTrap,
-} from "./lib/focus-trap";
-export {
   createEllipseFromDrag,
   createHistory,
   createPolygonFromPoints,
