@@ -1626,6 +1626,24 @@ describe("checkWorkspaceBoundaries", () => {
         `line2">{String(FORM_RE)}</button>;`,
         `}`,
       ].join("\n"),
+      "apps/web/src/routes/template-and-generic-edge-cases.tsx": [
+        `type Renderer = <Item>(item: Item) => void;`,
+        `// <form><input type="password" /></form>`,
+        `export function Page() { return <Item>ok</Item>; }`,
+        `export function TemplateForms() {`,
+        `  const msg = \`\${render(<form><input type="password" /></form>)}\`;`,
+        `  return (`,
+        `    <>`,
+        `      {msg}`,
+        `      <form children={\`\${<input type="password" />}\`} />`,
+        `      <Box extends><p>Accepts image/*</p><form><input type="password" /></form></Box>`,
+        `      {(() => { if (true) { console.log(1); } /\`/.test(""); return <form><input type="password" /></form>; })()}`,
+        `      {void <form><input type="password" /></form>}`,
+        `    </>`,
+        `  );`,
+        `}`,
+        `export type UnusedRenderer = Renderer;`,
+      ].join("\n"),
     });
 
     const violations = await checkWorkspaceBoundaries(root);
@@ -1695,6 +1713,31 @@ describe("checkWorkspaceBoundaries", () => {
         packageName: "openstudy",
         file: "apps/web/src/routes/jsx-text-wildcard-and-quotes.tsx",
         reason: expect.stringMatching(/^Line 6: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/template-and-generic-edge-cases.tsx",
+        reason: expect.stringMatching(/^Line 10: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/template-and-generic-edge-cases.tsx",
+        reason: expect.stringMatching(/^Line 11: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/template-and-generic-edge-cases.tsx",
+        reason: expect.stringMatching(/^Line 12: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/template-and-generic-edge-cases.tsx",
+        reason: expect.stringMatching(/^Line 5: .*method="post".*GET query strings/),
+      },
+      {
+        packageName: "openstudy",
+        file: "apps/web/src/routes/template-and-generic-edge-cases.tsx",
+        reason: expect.stringMatching(/^Line 9: .*method="post".*GET query strings/),
       },
       {
         packageName: "openstudy",

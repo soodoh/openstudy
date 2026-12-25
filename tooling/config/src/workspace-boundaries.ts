@@ -921,11 +921,12 @@ function skipBlockComment(source: string, start: number): number {
   return close === -1 ? source.length : close + 2;
 }
 
-const REGEX_PRECEDING_CHAR = new Set("([,{;:?!=&|^~+-*%");
+const REGEX_PRECEDING_CHAR = new Set("([,{;:?!=&|^~+-*%}");
 const REGEX_PRECEDING_KEYWORD =
   /\b(?:return|typeof|void|delete|in|instanceof|case|throw|new|yield|await|of)$/;
 const JSX_PRECEDING_CHAR = new Set("([,{;:?!=&|^~+-*%}");
-const JSX_PRECEDING_KEYWORD = /\b(?:return|yield|await|throw|else|default|case)$/;
+const JSX_PRECEDING_KEYWORD = /\b(?:return|yield|await|throw|else|default|case|void|typeof)$/;
+const TS_TYPE_ALIAS_PREFIX = /\btype\s+[A-Za-z_]\w*\s*=$/;
 const JS_TAIL_LIMIT = 24;
 
 function appendJsTail(tail: string, chunk: string): string {
@@ -957,9 +958,23 @@ function canStartJsx(tail: string): boolean {
   return canStartWithPrecedingToken(tail, JSX_PRECEDING_CHAR, JSX_PRECEDING_KEYWORD);
 }
 
-function isTypeScriptGenericTag(tag: JsxOpeningTag): boolean {
+function isTypeScriptGenericTag(tag: JsxOpeningTag, source: string, tail: string): boolean {
+  if (tag.selfClosing) {
+    return false;
+  }
+  const extendsConstraint =
+    tag.attrs.length >= 2 &&
+    tag.attrs[0]?.name === "extends" &&
+    tag.attrs[0].value.kind === "boolean" &&
+    tag.attrs[1]?.value.kind === "boolean";
+  if (extendsConstraint) {
+    return true;
+  }
   return (
-    !tag.selfClosing && tag.attrs[0]?.name === "extends" && tag.attrs[0].value.kind === "boolean"
+    tag.attrs.length === 0 &&
+    /^[A-Z]/.test(tag.name) &&
+    TS_TYPE_ALIAS_PREFIX.test(tail.trimEnd()) &&
+    /^\s*\(/.test(source.slice(tag.end))
   );
 }
 
@@ -1036,6 +1051,7 @@ function skipTemplateLiteral(
   source: string,
   start: number,
   onExpression?: (raw: string) => void,
+  exprRanges?: Range[],
 ): number {
   for (let i = start + 1; i < source.length; i++) {
     const char = source[i] as string;
@@ -1051,6 +1067,7 @@ function skipTemplateLiteral(
       if (!expr) {
         return source.length;
       }
+      exprRanges?.push([i + 2, expr.end - 1]);
       onExpression?.(expr.raw);
       i = expr.end - 1;
     }
@@ -1395,18 +1412,27 @@ function handleOpeningTag(
   }
 }
 
+function scanExprRanges(
+  exprRanges: readonly Range[],
+  source: string,
+  stack: FormScanContext[],
+  violationLines: number[],
+): void {
+  for (const [exprStart, exprEnd] of exprRanges) {
+    const savedDepth = stack.length;
+    stack.push({ kind: "expr", braceDepth: 1, jsTail: "" });
+    scanTsxRange(source, exprStart, exprEnd, stack, violationLines, false);
+    flushStackToDepth(stack, savedDepth, violationLines);
+  }
+}
+
 function scanTagExprRanges(
   tag: JsxOpeningTag,
   source: string,
   stack: FormScanContext[],
   violationLines: number[],
 ): void {
-  for (const [exprStart, exprEnd] of tag.exprRanges) {
-    const savedDepth = stack.length;
-    stack.push({ kind: "expr", braceDepth: 1, jsTail: "" });
-    scanTsxRange(source, exprStart, exprEnd, stack, violationLines, false);
-    flushStackToDepth(stack, savedDepth, violationLines);
-  }
+  scanExprRanges(tag.exprRanges, source, stack, violationLines);
 }
 
 function scanTsxRange(
@@ -1432,6 +1458,20 @@ function scanTsxRange(
           topLevelTail = nextTail;
         }
       };
+
+      if (source[i] === "`") {
+        const exprRanges: Range[] = [];
+        const end = skipTemplateLiteral(source, i, undefined, exprRanges);
+        if (violationLines !== null && exprRanges.length > 0) {
+          scanExprRanges(exprRanges, source, stack, violationLines);
+        }
+        if (stopWhenStackEmpty) {
+          raw += source.slice(i, end);
+        }
+        setTail('"');
+        i = end;
+        continue;
+      }
 
       const skipped = skipJsLiteralOrComment(source, i);
       if (skipped) {
@@ -1481,7 +1521,7 @@ function scanTsxRange(
       }
       if (char === "<" && canStartJsx(currentTail)) {
         const tag = readJsxOpeningOrFragment(source, i);
-        if (tag && !isTypeScriptGenericTag(tag)) {
+        if (tag && !isTypeScriptGenericTag(tag, source, currentTail)) {
           if (stopWhenStackEmpty) {
             raw += source.slice(i, tag.end);
           }
