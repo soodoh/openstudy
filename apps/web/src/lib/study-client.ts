@@ -192,12 +192,7 @@ async function sendStudyMutation<TData, TKey extends string>(
 
 export const httpStudySessionTransport: StudySessionTransport = {
   async loadSession(input) {
-    const params = new URLSearchParams();
-    if (input.target.scope === "filtered_deck" && input.target.filteredDeckId) {
-      params.set("filteredDeckId", input.target.filteredDeckId);
-    } else {
-      params.set("deckId", input.target.deckId);
-    }
+    const params = new URLSearchParams(targetPayload(input.target));
     if (input.studyEarly) {
       params.set("studyEarly", "1");
     }

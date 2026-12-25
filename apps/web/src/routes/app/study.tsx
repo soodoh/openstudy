@@ -258,6 +258,28 @@ function ActiveStudyPage() {
     }
   }, [controller, refreshOverview]);
 
+  const handleCaughtUpToastError = useCallback(
+    async (error: unknown, fallbackError: string): Promise<void> => {
+      if (isStaleBaseRevisionError(error)) {
+        await refreshCaughtUpAfterStale();
+        controller.showFeedback({
+          idPrefix: "stale",
+          message: STALE_COLLECTION_MESSAGE,
+          tone: "info",
+          canUndo: false,
+          announce: true,
+        });
+        return;
+      }
+      controller.showFeedback({
+        idPrefix: "err",
+        message: error instanceof Error ? error.message : fallbackError,
+        tone: "error",
+      });
+    },
+    [controller, refreshCaughtUpAfterStale],
+  );
+
   const handleUnburyFromCaughtUp = useCallback(async () => {
     const currentSession = controller.getSnapshot().session;
     if (!currentSession) {
@@ -286,26 +308,11 @@ function ActiveStudyPage() {
         announce: true,
       });
     } catch (error) {
-      if (isStaleBaseRevisionError(error)) {
-        await refreshCaughtUpAfterStale();
-        controller.showFeedback({
-          idPrefix: "stale",
-          message: STALE_COLLECTION_MESSAGE,
-          tone: "info",
-          canUndo: false,
-          announce: true,
-        });
-        return;
-      }
-      controller.showFeedback({
-        idPrefix: "err",
-        message: error instanceof Error ? error.message : "Could not unbury Cards.",
-        tone: "error",
-      });
+      await handleCaughtUpToastError(error, "Could not unbury Cards.");
     } finally {
       setCaughtUpBusy(false);
     }
-  }, [controller, refreshCaughtUpAfterStale, setOverview]);
+  }, [controller, handleCaughtUpToastError, setOverview]);
 
   const runCaughtUpDeckMutation = useCallback(
     async (
@@ -419,27 +426,12 @@ function ActiveStudyPage() {
       try {
         await run(currentSession.filteredDeckId, controller.getSnapshot().observedRevision ?? null);
       } catch (error) {
-        if (isStaleBaseRevisionError(error)) {
-          await refreshCaughtUpAfterStale();
-          controller.showFeedback({
-            idPrefix: "stale",
-            message: STALE_COLLECTION_MESSAGE,
-            tone: "info",
-            canUndo: false,
-            announce: true,
-          });
-          return;
-        }
-        controller.showFeedback({
-          idPrefix: "err",
-          message: error instanceof Error ? error.message : fallbackError,
-          tone: "error",
-        });
+        await handleCaughtUpToastError(error, fallbackError);
       } finally {
         setCaughtUpBusy(false);
       }
     },
-    [controller, refreshCaughtUpAfterStale],
+    [controller, handleCaughtUpToastError],
   );
 
   const handleRebuildActiveFilteredDeck = useCallback(

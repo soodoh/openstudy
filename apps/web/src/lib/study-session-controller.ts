@@ -14,11 +14,12 @@ import type {
   StudyUndoEntry,
 } from "../server/runtime-registry";
 import { ApiError, isStaleBaseRevisionError } from "./http-error";
-import type { PatchCollectionNoteResult } from "./note-editor-client";
+import type { FetchNoteDetailResult, PatchCollectionNoteResult } from "./note-editor-client";
 import { createOperationId as defaultCreateOperationId } from "./operation-id";
 import {
   httpStudySessionTransport,
   type StudyCardActionInput,
+  type StudyMutationOutcome,
   type StudySessionTarget,
   type StudySessionTransport,
 } from "./study-client";
@@ -230,11 +231,7 @@ function hasNoteContentChanged(previous: NoteDetailData, current: NoteDetailData
 async function fetchNoteDetailStatus(
   transport: StudySessionTransport,
   noteId: string,
-): Promise<
-  | { readonly status: "ok"; readonly noteDetail: NoteDetailData }
-  | { readonly status: "not_found" }
-  | { readonly status: "error" }
-> {
+): Promise<FetchNoteDetailResult> {
   try {
     return { status: "ok", noteDetail: await transport.getNoteDetail(noteId) };
   } catch (error) {
@@ -518,6 +515,51 @@ export function createStudySessionController(options: {
     }
   };
 
+  const runBusyMutation = async <TData>(config: {
+    readonly currentSession: StudySessionData;
+    readonly staleReason: StaleSessionReason;
+    readonly fallbackError: string;
+    readonly execute: () => Promise<StudyMutationOutcome<TData>>;
+    readonly onOk: (data: TData) => void;
+  }): Promise<void> => {
+    const epoch = sessionEpoch;
+    busy = true;
+    emit();
+
+    try {
+      const outcome = await config.execute();
+      if (disposed || epoch !== sessionEpoch) {
+        return;
+      }
+
+      switch (outcome.status) {
+        case "card_not_eligible":
+          await recoverStaleSession(config.currentSession, { kind: "card_not_due" }, epoch);
+          return;
+        case "stale_base_revision":
+          await recoverStaleSession(config.currentSession, config.staleReason, epoch);
+          return;
+        case "ok":
+          config.onOk(outcome.data);
+          return;
+        default: {
+          const exhaustive: never = outcome;
+          throw new Error(`Unhandled study mutation outcome: ${String(exhaustive)}`);
+        }
+      }
+    } catch (error) {
+      if (disposed || epoch !== sessionEpoch) {
+        return;
+      }
+      setErrorToast(error, config.fallbackError);
+    } finally {
+      if (!disposed && epoch === sessionEpoch) {
+        busy = false;
+        emit();
+      }
+    }
+  };
+
   return {
     getSnapshot() {
       return snapshot;
@@ -639,96 +681,64 @@ export function createStudySessionController(options: {
         return;
       }
       const currentSession = session;
-      const epoch = sessionEpoch;
       const currentReveal = reveal;
-      busy = true;
-      emit();
+      await runBusyMutation({
+        currentSession,
+        staleReason: { kind: "rate", cardId: input.cardId },
+        fallbackError: "Could not record Review.",
+        execute: () =>
+          transport.rateCard({
+            target: targetFromSession(currentSession),
+            cardId: input.cardId,
+            rating: input.rating,
+            durationMs: input.durationMs,
+            attemptId: input.attemptId,
+            studyEarly: currentSession.studyEarly,
+            baseRevision: observedRevision,
+            operationId: createOperationId(),
+          }),
+        onOk: (rateData) => {
+          const intervalLabel =
+            currentReveal?.cardId === input.cardId
+              ? currentReveal.ratingPreviews[input.rating]?.label
+              : undefined;
+          pushUndoEntry(rateData.undoEntry);
+          abortStaleReadsForSessionTransition(currentSession, rateData.nextSession);
+          session = rateData.nextSession;
+          observedRevision = maxRevision(observedRevision, rateData.nextSession.collectionRevision);
+          clearReveal();
 
-      try {
-        const outcome = await transport.rateCard({
-          target: targetFromSession(currentSession),
-          cardId: input.cardId,
-          rating: input.rating,
-          durationMs: input.durationMs,
-          attemptId: input.attemptId,
-          studyEarly: currentSession.studyEarly,
-          baseRevision: observedRevision,
-          operationId: createOperationId(),
-        });
-        if (disposed || epoch !== sessionEpoch) {
-          return;
-        }
+          const ratingMessage = intervalLabel
+            ? `Rated ${RATING_LABELS[input.rating]}. Next interval: ${intervalLabel}.`
+            : `Rated ${RATING_LABELS[input.rating]}.`;
 
-        switch (outcome.status) {
-          case "card_not_eligible":
-            await recoverStaleSession(currentSession, { kind: "card_not_due" }, epoch);
-            return;
-          case "stale_base_revision":
-            await recoverStaleSession(
-              currentSession,
-              { kind: "rate", cardId: input.cardId },
-              epoch,
-            );
-            return;
-          case "ok":
-            break;
-          default: {
-            const exhaustive: never = outcome;
-            throw new Error(`Unhandled rate outcome: ${String(exhaustive)}`);
+          if (rateData.leechTriggered) {
+            setAnnouncement(ratingMessage);
+            toast = {
+              id: `leech-${now()}`,
+              message:
+                rateData.leechActionApplied === "suspend"
+                  ? 'Card reached Leech threshold: tagged "leech" and auto-suspended.'
+                  : 'Card reached Leech threshold and tagged "leech".',
+              tone: "warning",
+              canUndo: true,
+            };
+          } else if (rateData.buriedSiblingIds.length > 0) {
+            const count = rateData.buriedSiblingIds.length;
+            const siblingMessage = `Buried ${count} sibling ${count === 1 ? "Card" : "Cards"} until tomorrow.`;
+            setAnnouncement(`${ratingMessage} ${siblingMessage}`);
+            toast = {
+              id: `sib-${now()}`,
+              message: siblingMessage,
+              tone: "info",
+              canUndo: false,
+            };
+          } else {
+            setAnnouncement(ratingMessage);
+            toast = null;
           }
-        }
-
-        const rateData = outcome.data;
-        const intervalLabel =
-          currentReveal?.cardId === input.cardId
-            ? currentReveal.ratingPreviews[input.rating]?.label
-            : undefined;
-        pushUndoEntry(rateData.undoEntry);
-        abortStaleReadsForSessionTransition(currentSession, rateData.nextSession);
-        session = rateData.nextSession;
-        observedRevision = maxRevision(observedRevision, rateData.nextSession.collectionRevision);
-        clearReveal();
-
-        const ratingMessage = intervalLabel
-          ? `Rated ${RATING_LABELS[input.rating]}. Next interval: ${intervalLabel}.`
-          : `Rated ${RATING_LABELS[input.rating]}.`;
-
-        if (rateData.leechTriggered) {
-          setAnnouncement(ratingMessage);
-          toast = {
-            id: `leech-${now()}`,
-            message:
-              rateData.leechActionApplied === "suspend"
-                ? 'Card reached Leech threshold: tagged "leech" and auto-suspended.'
-                : 'Card reached Leech threshold and tagged "leech".',
-            tone: "warning",
-            canUndo: true,
-          };
-        } else if (rateData.buriedSiblingIds.length > 0) {
-          const count = rateData.buriedSiblingIds.length;
-          const siblingMessage = `Buried ${count} sibling ${count === 1 ? "Card" : "Cards"} until tomorrow.`;
-          setAnnouncement(`${ratingMessage} ${siblingMessage}`);
-          toast = {
-            id: `sib-${now()}`,
-            message: siblingMessage,
-            tone: "info",
-            canUndo: false,
-          };
-        } else {
-          setAnnouncement(ratingMessage);
-          toast = null;
-        }
-      } catch (error) {
-        if (disposed || epoch !== sessionEpoch) {
-          return;
-        }
-        setErrorToast(error, "Could not record Review.");
-      } finally {
-        if (!disposed && epoch === sessionEpoch) {
-          busy = false;
-          emit();
-        }
-      }
+        },
+      });
     },
 
     async applyCardAction(input) {
@@ -739,58 +749,31 @@ export function createStudySessionController(options: {
       }
       const activeCardId = activeCard.cardId;
       const feedback = ACTION_FEEDBACK[input.kind];
-      const epoch = sessionEpoch;
-      busy = true;
-      emit();
-
-      try {
-        const outcome = await transport.applyCardAction({
-          target: targetFromSession(currentSession),
-          cardId: activeCardId,
-          action: input,
-          studyEarly: currentSession.studyEarly,
-          baseRevision: observedRevision,
-          operationId: createOperationId(),
-        });
-        if (disposed || epoch !== sessionEpoch) {
-          return;
-        }
-
-        switch (outcome.status) {
-          case "card_not_eligible":
-            await recoverStaleSession(currentSession, { kind: "card_not_due" }, epoch);
-            return;
-          case "stale_base_revision":
-            await recoverStaleSession(currentSession, { kind: "action" }, epoch);
-            return;
-          case "ok":
-            break;
-          default: {
-            const exhaustive: never = outcome;
-            throw new Error(`Unhandled card action outcome: ${String(exhaustive)}`);
-          }
-        }
-
-        pushUndoEntry(outcome.data.undoEntry);
-        abortStaleReadsForSessionTransition(currentSession, outcome.data.nextSession);
-        session = outcome.data.nextSession;
-        observedRevision = maxRevision(
-          observedRevision,
-          outcome.data.nextSession.collectionRevision,
-        );
-        clearReveal();
-        setInfoToastAndAnnounce(feedback.toastIdPrefix, feedback.message, { canUndo: true });
-      } catch (error) {
-        if (disposed || epoch !== sessionEpoch) {
-          return;
-        }
-        setErrorToast(error, feedback.fallbackError);
-      } finally {
-        if (!disposed && epoch === sessionEpoch) {
-          busy = false;
-          emit();
-        }
-      }
+      await runBusyMutation({
+        currentSession,
+        staleReason: { kind: "action" },
+        fallbackError: feedback.fallbackError,
+        execute: () =>
+          transport.applyCardAction({
+            target: targetFromSession(currentSession),
+            cardId: activeCardId,
+            action: input,
+            studyEarly: currentSession.studyEarly,
+            baseRevision: observedRevision,
+            operationId: createOperationId(),
+          }),
+        onOk: (actionData) => {
+          pushUndoEntry(actionData.undoEntry);
+          abortStaleReadsForSessionTransition(currentSession, actionData.nextSession);
+          session = actionData.nextSession;
+          observedRevision = maxRevision(
+            observedRevision,
+            actionData.nextSession.collectionRevision,
+          );
+          clearReveal();
+          setInfoToastAndAnnounce(feedback.toastIdPrefix, feedback.message, { canUndo: true });
+        },
+      });
     },
 
     async undo() {
@@ -802,57 +785,27 @@ export function createStudySessionController(options: {
         return;
       }
       const currentSession = session;
-      const epoch = sessionEpoch;
-      busy = true;
-      emit();
-
-      try {
-        const outcome = await transport.undoAction({
-          target: targetFromSession(currentSession),
-          entry: topEntry,
-          studyEarly: currentSession.studyEarly,
-          baseRevision: observedRevision,
-          operationId: createOperationId(),
-        });
-        if (disposed || epoch !== sessionEpoch) {
-          return;
-        }
-
-        switch (outcome.status) {
-          case "card_not_eligible":
-            await recoverStaleSession(currentSession, { kind: "card_not_due" }, epoch);
-            return;
-          case "stale_base_revision":
-            await recoverStaleSession(currentSession, { kind: "undo" }, epoch);
-            return;
-          case "ok":
-            break;
-          default: {
-            const exhaustive: never = outcome;
-            throw new Error(`Unhandled undo outcome: ${String(exhaustive)}`);
-          }
-        }
-
-        undoStack = undoStack.slice(0, -1);
-        abortStaleReadsForSessionTransition(currentSession, outcome.data.nextSession);
-        session = outcome.data.nextSession;
-        observedRevision = maxRevision(
-          observedRevision,
-          outcome.data.nextSession.collectionRevision,
-        );
-        clearReveal();
-        setInfoToastAndAnnounce("undo", formatUndoneMessage(topEntry.label), { canUndo: false });
-      } catch (error) {
-        if (disposed || epoch !== sessionEpoch) {
-          return;
-        }
-        setErrorToast(error, "Could not undo last action.");
-      } finally {
-        if (!disposed && epoch === sessionEpoch) {
-          busy = false;
-          emit();
-        }
-      }
+      await runBusyMutation({
+        currentSession,
+        staleReason: { kind: "undo" },
+        fallbackError: "Could not undo last action.",
+        execute: () =>
+          transport.undoAction({
+            target: targetFromSession(currentSession),
+            entry: topEntry,
+            studyEarly: currentSession.studyEarly,
+            baseRevision: observedRevision,
+            operationId: createOperationId(),
+          }),
+        onOk: (undoData) => {
+          undoStack = undoStack.slice(0, -1);
+          abortStaleReadsForSessionTransition(currentSession, undoData.nextSession);
+          session = undoData.nextSession;
+          observedRevision = maxRevision(observedRevision, undoData.nextSession.collectionRevision);
+          clearReveal();
+          setInfoToastAndAnnounce("undo", formatUndoneMessage(topEntry.label), { canUndo: false });
+        },
+      });
     },
 
     async reloadSession(reloadOptions) {
@@ -956,30 +909,24 @@ export function createStudySessionController(options: {
       };
       emit();
 
+      const isStaleCardInfo = () =>
+        disposed ||
+        abortController.signal.aborted ||
+        epoch !== sessionEpoch ||
+        seq !== cardInfoSeq ||
+        !cardInfo.open ||
+        session?.card?.cardId !== activeCardId;
+
       try {
         const data = await transport.getCardInfo(activeCardId, { signal: abortController.signal });
-        if (
-          disposed ||
-          abortController.signal.aborted ||
-          epoch !== sessionEpoch ||
-          seq !== cardInfoSeq ||
-          !cardInfo.open ||
-          session?.card?.cardId !== activeCardId
-        ) {
+        if (isStaleCardInfo()) {
           return;
         }
         cardInfoAbort = null;
         cardInfo = { open: true, data, loading: false, error: null };
         emit();
       } catch (error) {
-        if (
-          disposed ||
-          abortController.signal.aborted ||
-          epoch !== sessionEpoch ||
-          seq !== cardInfoSeq ||
-          !cardInfo.open ||
-          session?.card?.cardId !== activeCardId
-        ) {
+        if (isStaleCardInfo()) {
           return;
         }
         cardInfoAbort = null;
@@ -1027,18 +974,19 @@ export function createStudySessionController(options: {
       };
       emit();
 
+      const isStaleEditNote = () =>
+        disposed ||
+        abortController.signal.aborted ||
+        epoch !== sessionEpoch ||
+        seq !== editNoteSeq ||
+        !editNote.open ||
+        session?.card?.noteId !== activeNoteId;
+
       try {
         const detail = await transport.getNoteDetail(activeNoteId, {
           signal: abortController.signal,
         });
-        if (
-          disposed ||
-          abortController.signal.aborted ||
-          epoch !== sessionEpoch ||
-          seq !== editNoteSeq ||
-          !editNote.open ||
-          session?.card?.noteId !== activeNoteId
-        ) {
+        if (isStaleEditNote()) {
           return;
         }
         editNoteAbort = null;
@@ -1046,14 +994,7 @@ export function createStudySessionController(options: {
         editNote = { open: true, detail, loading: false, error: null };
         emit();
       } catch (error) {
-        if (
-          disposed ||
-          abortController.signal.aborted ||
-          epoch !== sessionEpoch ||
-          seq !== editNoteSeq ||
-          !editNote.open ||
-          session?.card?.noteId !== activeNoteId
-        ) {
+        if (isStaleEditNote()) {
           return;
         }
         editNoteAbort = null;
@@ -1334,41 +1275,44 @@ export function createStudySessionController(options: {
   };
 }
 
-export function useStudySessionController(options: {
+interface UseStudySessionControllerOptions {
   readonly initialSession: StudySessionData | null;
   readonly overviewRevision?: number;
   readonly transport?: StudySessionTransport;
   readonly onOverviewUpdated?: (overview: CollectionOverviewData) => void;
   readonly onOverviewRefreshNeeded?: () => void;
-}): { readonly state: StudySessionSnapshot; readonly controller: StudySessionController } {
+}
+
+function createControllerFromHookOptions(latestOptionsRef: {
+  readonly current: UseStudySessionControllerOptions;
+}): StudySessionController {
+  const latest = latestOptionsRef.current;
+  return createStudySessionController({
+    initialSession: latest.initialSession,
+    initialOverviewRevision: latest.overviewRevision,
+    transport: latest.transport ?? httpStudySessionTransport,
+    onOverviewUpdated: (overview) => latestOptionsRef.current.onOverviewUpdated?.(overview),
+    onOverviewRefreshNeeded: () => latestOptionsRef.current.onOverviewRefreshNeeded?.(),
+  });
+}
+
+export function useStudySessionController(options: UseStudySessionControllerOptions): {
+  readonly state: StudySessionSnapshot;
+  readonly controller: StudySessionController;
+} {
   const latestOptionsRef = useRef(options);
   latestOptionsRef.current = options;
 
   const [controller, setController] = useState<StudySessionController>(() =>
-    createStudySessionController({
-      initialSession: options.initialSession,
-      initialOverviewRevision: options.overviewRevision,
-      transport: options.transport ?? httpStudySessionTransport,
-      onOverviewUpdated: (overview) => latestOptionsRef.current.onOverviewUpdated?.(overview),
-      onOverviewRefreshNeeded: () => latestOptionsRef.current.onOverviewRefreshNeeded?.(),
-    }),
+    createControllerFromHookOptions(latestOptionsRef),
   );
   const disposedControllerRef = useRef<StudySessionController | null>(null);
   const lastInitialSessionRef = useRef(options.initialSession);
 
   useEffect(() => {
     if (disposedControllerRef.current === controller) {
-      const latest = latestOptionsRef.current;
-      lastInitialSessionRef.current = latest.initialSession;
-      setController(
-        createStudySessionController({
-          initialSession: latest.initialSession,
-          initialOverviewRevision: latest.overviewRevision,
-          transport: latest.transport ?? httpStudySessionTransport,
-          onOverviewUpdated: (overview) => latestOptionsRef.current.onOverviewUpdated?.(overview),
-          onOverviewRefreshNeeded: () => latestOptionsRef.current.onOverviewRefreshNeeded?.(),
-        }),
-      );
+      lastInitialSessionRef.current = latestOptionsRef.current.initialSession;
+      setController(createControllerFromHookOptions(latestOptionsRef));
       return;
     }
     return () => {
