@@ -444,7 +444,56 @@ test.describe("local email verification and SMTP password reset E2E", () => {
     await reuseContext.close();
 
     // 8. Sign out and complete an emailed password reset end-to-end, including values entered
-    // before client scripts finish loading
+    // before client scripts finish loading. Submitting either form before hydration must use POST
+    // so entered values never leak into the URL query string (and ?token=... stays intact).
+    const preHydrationSubmitContext = await browser.newContext({ ignoreHTTPSErrors: true });
+    const preHydrationSubmitPage = await preHydrationSubmitContext.newPage();
+    const releasePreHydrationScripts = Promise.withResolvers<void>();
+    await preHydrationSubmitPage.route("**/assets/*.js", async (route) => {
+      await releasePreHydrationScripts.promise;
+      await route.continue();
+    });
+    try {
+      await preHydrationSubmitPage.goto(`${server.origin}/reset-password`, { waitUntil: "commit" });
+      await expect(
+        preHydrationSubmitPage.getByRole("heading", { name: "Reset password" }),
+      ).toBeVisible();
+      await preHydrationSubmitPage.getByLabel("Email").fill("prehydrate@openstudy.test");
+      const nativeEmailSubmit = preHydrationSubmitPage.waitForRequest(
+        (request) =>
+          request.isNavigationRequest() && new URL(request.url()).pathname === "/reset-password",
+      );
+      await preHydrationSubmitPage.getByRole("button", { name: "Send reset link" }).click();
+      const emailSubmitRequest = await nativeEmailSubmit;
+      expect(emailSubmitRequest.method()).toBe("POST");
+      expect(new URL(emailSubmitRequest.url()).search).toBe("");
+
+      await preHydrationSubmitPage.goto(
+        `${server.origin}/reset-password?token=prehydration-post-check`,
+        { waitUntil: "commit" },
+      );
+      await expect(
+        preHydrationSubmitPage.getByRole("heading", { name: "Reset password" }),
+      ).toBeVisible();
+      await preHydrationSubmitPage
+        .getByLabel("New password", { exact: true })
+        .fill("secret-prehydration-password");
+      await preHydrationSubmitPage
+        .getByLabel("Confirm new password", { exact: true })
+        .fill("secret-prehydration-password");
+      const nativeResetSubmit = preHydrationSubmitPage.waitForRequest(
+        (request) =>
+          request.isNavigationRequest() && new URL(request.url()).pathname === "/reset-password",
+      );
+      await preHydrationSubmitPage.getByRole("button", { name: "Update password" }).click();
+      const resetSubmitRequest = await nativeResetSubmit;
+      expect(resetSubmitRequest.method()).toBe("POST");
+      expect(new URL(resetSubmitRequest.url()).search).toBe("?token=prehydration-post-check");
+    } finally {
+      releasePreHydrationScripts.resolve();
+      await preHydrationSubmitContext.close();
+    }
+
     await learnerPage.goto(`${server.origin}/sign-out`);
     await expect(learnerPage).toHaveURL(`${server.origin}/sign-in`);
     await expect(learnerPage.getByRole("heading", { name: "Sign in" })).toBeVisible();

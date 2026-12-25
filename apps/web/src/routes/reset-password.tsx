@@ -150,7 +150,7 @@ function ResetPasswordPage() {
       ) : null}
 
       {token ? (
-        <form key="complete" onSubmit={handleCompleteReset} className="space-y-4">
+        <form key="complete" method="post" onSubmit={handleCompleteReset} className="space-y-4">
           <div className="space-y-1.5">
             <label htmlFor="reset-new-password" className="block text-sm font-medium">
               New password
@@ -184,7 +184,7 @@ function ResetPasswordPage() {
           </Button>
         </form>
       ) : (
-        <form key="request" onSubmit={handleRequestReset} className="space-y-4">
+        <form key="request" method="post" onSubmit={handleRequestReset} className="space-y-4">
           <div className="space-y-1.5">
             <label htmlFor="reset-email" className="block text-sm font-medium">
               Email
