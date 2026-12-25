@@ -341,6 +341,9 @@ export function CollectionBrowser({
   const handleInspectorLayoutChange = useCallback(
     (next: { readonly visible: boolean; readonly position: BrowserInspectorPosition }) => {
       setInspectorVisible(next.visible);
+      if (!next.visible) {
+        setMobileInspectorOpen(false);
+      }
       if (next.position !== inspectorPosition) {
         setInspectorPosition(next.position);
         onPreferencesChange({ inspectorPosition: next.position });

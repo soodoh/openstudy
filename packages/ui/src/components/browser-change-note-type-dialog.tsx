@@ -147,16 +147,24 @@ export function BrowserChangeNoteTypeDialog({
     [noteTypes, targetNoteTypeId],
   );
 
-  // Reset mappings when modal opens or target Note Type changes
+  const sourceNoteTypeId = sourceNoteType?.id ?? null;
+  const latestSourceRef = useRef<BrowserNoteTypeOption | null>(sourceNoteType);
+  latestSourceRef.current = sourceNoteType;
+  const latestTargetChoicesRef = useRef<readonly BrowserNoteTypeOption[]>(targetChoices);
+  latestTargetChoicesRef.current = targetChoices;
+
+  // Reset mappings only when the modal opens or the source Note Type ID changes,
+  // preserving target Note Type and field/template mappings across parent overview refreshes.
   useEffect(() => {
-    if (!open || !sourceNoteType) {
+    const currentSource = latestSourceRef.current;
+    if (!open || !sourceNoteTypeId || !currentSource) {
       return;
     }
-    const defaultTarget = targetChoices[0] ?? null;
+    const defaultTarget = latestTargetChoicesRef.current[0] ?? null;
     if (defaultTarget) {
       setTargetNoteTypeId(defaultTarget.id);
-      setFieldMapping(buildInitialFieldMapping(sourceNoteType, defaultTarget));
-      setTemplateMapping(buildInitialTemplateMapping(sourceNoteType, defaultTarget));
+      setFieldMapping(buildInitialFieldMapping(currentSource, defaultTarget));
+      setTemplateMapping(buildInitialTemplateMapping(currentSource, defaultTarget));
     } else {
       setTargetNoteTypeId("");
       setFieldMapping({});
@@ -165,7 +173,7 @@ export function BrowserChangeNoteTypeDialog({
     setConfirmOrphansChecked(false);
     setPreview(null);
     setPreviewError(null);
-  }, [open, sourceNoteType, targetChoices]);
+  }, [open, sourceNoteTypeId]);
 
   // Trigger live ADR-0005 preview whenever mapping changes
   useEffect(() => {

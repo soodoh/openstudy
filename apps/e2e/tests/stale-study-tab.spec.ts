@@ -1612,9 +1612,9 @@ test("Browser route (/app/browser) Note edit, bulk actions, and Save as Filtered
     ).json()) as { noteDetail: { note: { fields: { Front: string } } } };
     expect(serverDetail.noteDetail.note.fields.Front).toBe("Other tab browser edit");
 
-    // Closing and reopening the Inspector loads the latest version.
-    await harness.page.getByTestId("browser-inspector-close").click();
-    await editRow.click();
+    // Hiding and reopening via the desktop layout toggle also reloads the latest version.
+    await harness.page.getByTestId("browser-inspector-layout-hide").click();
+    await harness.page.getByTestId("browser-inspector-layout-right").click();
     await expect(frontInput).toContainText("Other tab browser edit");
 
     // 3. Same Note moved to Trash elsewhere: refuses save and preserves draft.
@@ -1644,6 +1644,38 @@ test("Browser route (/app/browser) Note edit, bulk actions, and Save as Filtered
     await harness.page.getByTestId("bulk-desktop-suspend").click();
     await expect(browserToast).toContainText(/Suspended|Updated/i);
 
+    // 4b. Change Note Type bulk dialog preserves non-default target and custom mapping across 409 refresh.
+    await harness.page.getByTestId("browser-mode-notes").click();
+    await harness.page.getByTestId("browser-select-row-browser-bulk-note").check();
+    await harness.page.getByTestId("bulk-desktop-change-note-type").click();
+    const changeNtDialog = harness.page.getByTestId("change-note-type-dialog");
+    await expect(changeNtDialog).toBeVisible();
+    const targetSelect = changeNtDialog.getByTestId("change-note-type-target-select");
+    const nonDefaultTarget = await targetSelect
+      .locator("option", { hasText: "Basic (type in the answer)" })
+      .getAttribute("value");
+    expect(nonDefaultTarget).toBeTruthy();
+    await targetSelect.selectOption(nonDefaultTarget ?? "");
+    const firstFieldMap = changeNtDialog
+      .locator('[data-testid^="change-note-type-field-map-"]')
+      .first();
+    await firstFieldMap.selectOption("Back");
+    const submitChangeNt = changeNtDialog.getByTestId("change-note-type-submit");
+    await expect(submitChangeNt).toBeEnabled();
+
+    await harness.addNoteInSecondTab("Browser before change note type", "Back");
+    await submitChangeNt.click();
+    const changeNtAlert = changeNtDialog.getByRole("alert").last();
+    await expect(changeNtAlert).toContainText("Your Collection changed elsewhere.");
+    await expect(changeNtAlert).not.toContainText(/revision|\d/i);
+    await expect(targetSelect).toHaveValue(nonDefaultTarget ?? "");
+    await expect(firstFieldMap).toHaveValue("Back");
+    await expect(submitChangeNt).toBeEnabled();
+
+    await submitChangeNt.click();
+    await expect(changeNtDialog).toHaveCount(0);
+    await expect(browserToast).toContainText(/Changed Note Type/i);
+
     // 5. Save as Filtered Deck recovers from stale revision, preserves dialog name, and succeeds on retry.
     await harness.page.getByTestId("browser-save-filtered-deck").click();
     const fdDialog = harness.page.getByTestId("filtered-deck-builder-dialog");
@@ -1662,7 +1694,7 @@ test("Browser route (/app/browser) Note edit, bulk actions, and Save as Filtered
     );
 
     expect(notePatchStatuses).toEqual([409, 200, 409, 409, 409]);
-    expect(bulkStatuses).toEqual([409, 200]);
+    expect(bulkStatuses).toEqual([409, 200, 409, 200]);
     expect(fdCreateStatuses).toEqual([409, 201]);
     harness.guard.assertClean();
   } finally {
