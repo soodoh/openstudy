@@ -17,6 +17,7 @@ import {
   OPENSTUDY_CARD_THEME_TOKENS,
   validateExternalHref,
 } from "../lib/card-sandbox";
+import { hasOpenModal, subscribeModalStackEmpty } from "../lib/focus-trap";
 import { useFrameFocused } from "../lib/frame-focus";
 import { loadMathJaxBundleBlob } from "../lib/mathjax";
 import type { ResolvedTheme } from "../lib/theme";
@@ -75,13 +76,6 @@ export interface CardStageHandle {
   toggleIoMasks(): void;
   revealNextHint(): void;
   scrollTypeInputIntoView(): void;
-  focusReadingTarget(): void;
-}
-
-export interface CardStageBackRenderedEvent {
-  readonly height: number;
-  readonly hasAnswerAnchor: boolean;
-  readonly answerOffsetTop: number | null;
 }
 
 export interface CardStageProps {
@@ -159,9 +153,13 @@ export interface CardStageProps {
    * Optional maximum iframe height in pixels (enables scrolling inside the iframe).
    */
   readonly maxHeight?: number;
+  /**
+   * Top offset in pixels (or dynamic getter) below which host scrolling aligns `#answer`
+   * after Back renders when `maxHeight` is unset. Omit to disable host scrolling.
+   */
+  readonly answerScrollOffsetTop?: number | (() => number);
   readonly className?: string;
   readonly onHeightChange?: (height: number) => void;
-  readonly onBackRendered?: (event: CardStageBackRenderedEvent) => void;
   readonly onTypeInputChange?: (value: string) => void;
   readonly onTypeSubmit?: (value: string) => void;
   readonly onExternalLink?: (event: CardStageExternalLinkEvent) => void;
@@ -245,7 +243,57 @@ function canDelegateReadingFocus(iframe: HTMLIFrameElement | null): boolean {
   if (!iframe || typeof document === "undefined") {
     return false;
   }
-  return !document.querySelector('[role="dialog"], [role="alertdialog"]');
+  return !hasOpenModal() && !document.querySelector('[role="dialog"], [role="alertdialog"]');
+}
+
+function scrollHostToAnswerAnchor(
+  iframe: HTMLIFrameElement,
+  answerOffsetTop: number,
+  scrollOffsetTop: number,
+): void {
+  const prefersReducedMotion =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const behavior: ScrollBehavior = prefersReducedMotion ? "auto" : "smooth";
+  const iframeRect = iframe.getBoundingClientRect();
+
+  let scrollContainer: HTMLElement | null = iframe.parentElement;
+  while (scrollContainer && scrollContainer !== document.documentElement) {
+    const style = window.getComputedStyle(scrollContainer);
+    const overflowY = style.overflowY;
+    if (
+      (overflowY === "auto" || overflowY === "scroll") &&
+      scrollContainer.scrollHeight > scrollContainer.clientHeight + 1
+    ) {
+      break;
+    }
+    scrollContainer = scrollContainer.parentElement;
+  }
+
+  if (scrollContainer && scrollContainer !== document.documentElement) {
+    const containerRect = scrollContainer.getBoundingClientRect();
+    const targetTop = Math.max(
+      0,
+      scrollContainer.scrollTop +
+        (iframeRect.top - containerRect.top) +
+        answerOffsetTop -
+        scrollOffsetTop,
+    );
+    scrollContainer.scrollTo({ top: targetTop, behavior });
+  } else {
+    const targetTop = Math.max(
+      0,
+      window.scrollY + iframeRect.top + answerOffsetTop - scrollOffsetTop,
+    );
+    window.scrollTo({ top: targetTop, behavior });
+  }
+}
+
+function cancelAnimationFrameRef(rafRef: { current: number | null }): void {
+  if (rafRef.current !== null && typeof window !== "undefined") {
+    window.cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+  }
 }
 
 function clampHeight(height: number, minHeight: number, maxHeight?: number): number {
@@ -302,9 +350,9 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       swipeGesturesEnabled = false,
       minHeight = 140,
       maxHeight,
+      answerScrollOffsetTop,
       className,
       onHeightChange,
-      onBackRendered,
       onTypeInputChange,
       onTypeSubmit,
       onExternalLink,
@@ -324,8 +372,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
     const [portReady, setPortReady] = useState(false);
     const [readingFocusActive, setReadingFocusActive] = useState(false);
     const [contentHeight, setContentHeight] = useState<number>(minHeight);
-    const [pendingBackRendered, setPendingBackRendered] =
-      useState<CardStageBackRenderedEvent | null>(null);
+    const answerScrollRafRef = useRef<number | null>(null);
 
     useImperativeHandle(
       ref,
@@ -352,16 +399,6 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
             return;
           }
           const msg: CardSandboxHostMessage = { type: "scrollTypeInputIntoView" };
-          port.postMessage(msg);
-        },
-        focusReadingTarget() {
-          const port = portRef.current;
-          const iframe = iframeRef.current;
-          if (!port || !iframe?.isConnected || !canDelegateReadingFocus(iframe)) {
-            return;
-          }
-          iframe.focus({ preventScroll: true });
-          const msg: CardSandboxHostMessage = { type: "focusReadingTarget" };
           port.postMessage(msg);
         },
       }),
@@ -411,8 +448,10 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       autoFocusFront,
       focusAnswerOnReveal,
       swipeGesturesEnabled,
+      minHeight,
+      maxHeight,
+      answerScrollOffsetTop,
       onHeightChange,
-      onBackRendered,
       onTypeInputChange,
       onTypeSubmit,
       onExternalLink,
@@ -437,8 +476,10 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       autoFocusFront,
       focusAnswerOnReveal,
       swipeGesturesEnabled,
+      minHeight,
+      maxHeight,
+      answerScrollOffsetTop,
       onHeightChange,
-      onBackRendered,
       onTypeInputChange,
       onTypeSubmit,
       onExternalLink,
@@ -499,14 +540,43 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           if (typeof msg.height === "number" && Number.isFinite(msg.height) && msg.height > 0) {
             setContentHeight(msg.height);
             callbacks.onHeightChange?.(msg.height);
+            // Apply the expanded iframe height directly on the DOM node before scheduling host
+            // scroll so document scroll height is never clamped by pre-reveal height and
+            // equal-height Front -> Back transitions still scroll cleanly.
+            if (iframeRef.current) {
+              iframeRef.current.style.height = `${clampHeight(msg.height, callbacks.minHeight, callbacks.maxHeight)}px`;
+            }
           }
-          // Defer onBackRendered until after React commits the expanded iframe height so host
-          // scrolling toward #answer is never clamped by pre-reveal document height.
-          setPendingBackRendered({
-            height: msg.height,
-            hasAnswerAnchor: msg.hasAnswerAnchor,
-            answerOffsetTop: msg.answerOffsetTop,
-          });
+          if (
+            callbacks.maxHeight === undefined &&
+            callbacks.answerScrollOffsetTop !== undefined &&
+            msg.hasAnswerAnchor &&
+            msg.answerOffsetTop !== null &&
+            typeof window !== "undefined"
+          ) {
+            cancelAnimationFrameRef(answerScrollRafRef);
+            const answerOffsetTop = msg.answerOffsetTop;
+            answerScrollRafRef.current = window.requestAnimationFrame(() => {
+              answerScrollRafRef.current = null;
+              const iframe = iframeRef.current;
+              const current = latestPropsRef.current;
+              if (
+                closed ||
+                !iframe?.isConnected ||
+                current.side !== "back" ||
+                current.maxHeight !== undefined ||
+                current.answerScrollOffsetTop === undefined
+              ) {
+                return;
+              }
+              const rawOffset =
+                typeof current.answerScrollOffsetTop === "function"
+                  ? current.answerScrollOffsetTop()
+                  : current.answerScrollOffsetTop;
+              const scrollOffsetTop = Number.isFinite(rawOffset) ? rawOffset : 0;
+              scrollHostToAnswerAnchor(iframe, answerOffsetTop, scrollOffsetTop);
+            });
+          }
         } else if (msg.type === "typeInput") {
           callbacks.onTypeInputChange?.(msg.value);
         } else if (msg.type === "typeSubmit") {
@@ -620,6 +690,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       return () => {
         closed = true;
         pendingInitialFrontFocusRef.current = false;
+        cancelAnimationFrameRef(answerScrollRafRef);
         window.removeEventListener("message", handleWindowMessage);
         if (portRef.current) {
           try {
@@ -635,8 +706,44 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       };
     }, [nonce]);
 
+    // Restore silent reading focus inside the opaque iframe after all modal dialogs close
+    // without overriding focus restored to a persistent host trigger.
+    useEffect(() => {
+      return subscribeModalStackEmpty(() => {
+        const port = portRef.current;
+        const iframe = iframeRef.current;
+        const current = latestPropsRef.current;
+        const ownsReadingFocus =
+          current.side === "back"
+            ? Boolean(current.focusAnswerOnReveal)
+            : Boolean(current.autoFocusFront) && !current.autoFocusTypeInput;
+        if (
+          !ownsReadingFocus ||
+          !port ||
+          !iframe?.isConnected ||
+          !canDelegateReadingFocus(iframe)
+        ) {
+          return;
+        }
+        const active = document.activeElement;
+        if (
+          !active ||
+          active === document.body ||
+          active === document.documentElement ||
+          active === iframe
+        ) {
+          iframe.focus({ preventScroll: true });
+          const msg: CardSandboxHostMessage = { type: "focusReadingTarget" };
+          port.postMessage(msg);
+        }
+      });
+    }, []);
+
     // Transmit Front updates (e.g. live preview edits) or Back reveal over the established port.
     useEffect(() => {
+      if (side === "front") {
+        cancelAnimationFrameRef(answerScrollRafRef);
+      }
       const port = portRef.current;
       if (!portReady || !port) {
         return;
@@ -845,15 +952,6 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
     }, [portReady, explicitTheme]);
 
     const appliedHeight = clampHeight(contentHeight, minHeight, maxHeight);
-
-    useEffect(() => {
-      if (!pendingBackRendered) {
-        return;
-      }
-      const event = pendingBackRendered;
-      setPendingBackRendered(null);
-      latestPropsRef.current.onBackRendered?.(event);
-    }, [pendingBackRendered]);
 
     return (
       <section

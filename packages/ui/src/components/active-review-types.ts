@@ -71,6 +71,11 @@ export interface ActiveReviewToast {
   readonly canUndo?: boolean;
 }
 
+export interface ActiveReviewLiveAnnouncement {
+  readonly id: string | number;
+  readonly message: string;
+}
+
 export interface ActiveReviewProps {
   readonly deckName: string;
   readonly deckPath: string;
@@ -87,8 +92,7 @@ export interface ActiveReviewProps {
   readonly busy?: boolean;
   readonly undoStack: readonly ActiveReviewUndoSummary[];
   readonly toast?: ActiveReviewToast | null;
-  readonly liveAnnouncement?: string | null;
-  readonly liveAnnouncementKey?: string | number | null;
+  readonly liveAnnouncement?: ActiveReviewLiveAnnouncement | null;
   readonly showRemainingCounts?: boolean;
   readonly showNextIntervals?: boolean;
   readonly defaultShowReviewTimer?: boolean;

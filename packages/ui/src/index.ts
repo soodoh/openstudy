@@ -3,6 +3,7 @@ export {
   type ActiveReviewCardAction,
   type ActiveReviewCardFront,
   type ActiveReviewCounts,
+  type ActiveReviewLiveAnnouncement,
   type ActiveReviewProps,
   type ActiveReviewRatingPreview,
   type ActiveReviewRatingPreviews,
@@ -103,7 +104,6 @@ export {
 export {
   CardStage,
   type CardStageAudioEvent,
-  type CardStageBackRenderedEvent,
   type CardStageBlockedLinkEvent,
   type CardStageExternalLinkEvent,
   type CardStageHandle,

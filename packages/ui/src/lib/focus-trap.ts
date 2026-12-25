@@ -27,22 +27,188 @@ export function getFocusableElements(container: HTMLElement): HTMLElement[] {
   });
 }
 
-// Track active modal stack so only the topmost open modal intercepts Tab and Escape.
-interface ActiveModalEntry {
+export interface ModalFocusTarget {
+  readonly isConnected: boolean;
+  focus(): void;
+}
+
+export interface ModalFocusStackEntry {
   readonly token: symbol;
   readonly tryDismissOnEscape: () => boolean;
+  readonly restoreFocus?: boolean;
+  readonly previouslyFocused?: ModalFocusTarget | null;
 }
-const activeModalStack: ActiveModalEntry[] = [];
+
+export interface ModalFocusStackOptions {
+  readonly scheduleFrame?: (callback: () => void) => number;
+  readonly cancelFrame?: (id: number) => void;
+  readonly scheduleMicrotask?: (callback: () => void) => void;
+}
+
+export interface ModalFocusStack {
+  push(entry: ModalFocusStackEntry): void;
+  remove(token: symbol): boolean;
+  isTopmost(token: symbol): boolean;
+  hasOpenModal(): boolean;
+  dismissTopmostOnEscape(): boolean;
+  subscribeEmpty(listener: () => void): () => void;
+}
+
+function defaultScheduleFrame(callback: () => void): number {
+  if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+    return window.requestAnimationFrame(callback);
+  }
+  return 0;
+}
+
+function defaultCancelFrame(id: number): void {
+  if (typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+    window.cancelAnimationFrame(id);
+  }
+}
+
+function defaultScheduleMicrotask(callback: () => void): void {
+  queueMicrotask(callback);
+}
+
+/**
+ * Tracks active modal dialogs, orders Escape/Tab dispatch to the topmost modal, and coordinates
+ * single-frame focus restoration before notifying empty-stack subscribers.
+ */
+export function createModalFocusStack(options?: ModalFocusStackOptions): ModalFocusStack {
+  const scheduleFrame = options?.scheduleFrame ?? defaultScheduleFrame;
+  const cancelFrame = options?.cancelFrame ?? defaultCancelFrame;
+  const scheduleMicrotask = options?.scheduleMicrotask ?? defaultScheduleMicrotask;
+
+  const entries: ModalFocusStackEntry[] = [];
+  const emptyListeners = new Set<() => void>();
+  const pendingRestoreTargets: ModalFocusTarget[] = [];
+  let emptyFrameId: number | null = null;
+  let emptyFrameSeq = 0;
+  let staleFlushScheduled = false;
+
+  const cancelPendingEmptyFrame = () => {
+    if (emptyFrameId !== null) {
+      cancelFrame(emptyFrameId);
+      emptyFrameId = null;
+    }
+    emptyFrameSeq += 1;
+  };
+
+  const scheduleStaleFlush = () => {
+    if (staleFlushScheduled) {
+      return;
+    }
+    staleFlushScheduled = true;
+    scheduleMicrotask(() => {
+      staleFlushScheduled = false;
+      if (entries.length > 0) {
+        pendingRestoreTargets.length = 0;
+      }
+    });
+  };
+
+  const scheduleEmptyFrame = () => {
+    cancelPendingEmptyFrame();
+    const seq = emptyFrameSeq;
+    emptyFrameId = scheduleFrame(() => {
+      if (seq !== emptyFrameSeq) {
+        return;
+      }
+      emptyFrameId = null;
+      if (entries.length > 0) {
+        pendingRestoreTargets.length = 0;
+        return;
+      }
+      const candidates = pendingRestoreTargets.splice(0, pendingRestoreTargets.length);
+      for (let i = candidates.length - 1; i >= 0; i -= 1) {
+        const target = candidates[i];
+        if (target?.isConnected) {
+          target.focus();
+          break;
+        }
+      }
+      if (entries.length > 0) {
+        return;
+      }
+      const snapshot = Array.from(emptyListeners);
+      for (const listener of snapshot) {
+        if (entries.length > 0) {
+          break;
+        }
+        if (emptyListeners.has(listener)) {
+          listener();
+        }
+      }
+    });
+  };
+
+  return {
+    push(entry) {
+      cancelPendingEmptyFrame();
+      pendingRestoreTargets.length = 0;
+      entries.push(entry);
+    },
+    remove(token) {
+      const idx = entries.findIndex((entry) => entry.token === token);
+      if (idx === -1) {
+        return false;
+      }
+      const [removed] = entries.splice(idx, 1);
+      if (removed && removed.restoreFocus !== false && removed.previouslyFocused) {
+        pendingRestoreTargets.push(removed.previouslyFocused);
+      }
+      if (entries.length === 0) {
+        scheduleEmptyFrame();
+      } else if (pendingRestoreTargets.length > 0) {
+        scheduleStaleFlush();
+      }
+      return true;
+    },
+    isTopmost(token) {
+      return entries[entries.length - 1]?.token === token;
+    },
+    hasOpenModal() {
+      return entries.length > 0;
+    },
+    dismissTopmostOnEscape() {
+      const top = entries[entries.length - 1];
+      if (!top) {
+        return false;
+      }
+      return top.tryDismissOnEscape();
+    },
+    subscribeEmpty(listener) {
+      emptyListeners.add(listener);
+      return () => {
+        emptyListeners.delete(listener);
+      };
+    },
+  };
+}
+
+const activeModalStack = createModalFocusStack();
+
+/**
+ * Reports whether any modal registered with `useModalFocusTrap` is currently open.
+ */
+export function hasOpenModal(): boolean {
+  return activeModalStack.hasOpenModal();
+}
+
+/**
+ * Subscribes to modal-stack-empty transitions, invoked synchronously in the same animation frame
+ * right after `useModalFocusTrap` restores focus to the closed modal's connected trigger.
+ */
+export function subscribeModalStackEmpty(listener: () => void): () => void {
+  return activeModalStack.subscribeEmpty(listener);
+}
 
 /**
  * Attempts to dismiss the topmost open modal (e.g. when `Escape` is forwarded from inside an opaque iframe).
  */
 export function dismissTopmostModalOnEscape(): boolean {
-  const top = activeModalStack[activeModalStack.length - 1];
-  if (!top) {
-    return false;
-  }
-  return top.tryDismissOnEscape();
+  return activeModalStack.dismissTopmostOnEscape();
 }
 
 export interface UseModalFocusTrapOptions {
@@ -94,10 +260,15 @@ export function useModalFocusTrap({
       return true;
     };
 
-    activeModalStack.push({ token, tryDismissOnEscape });
-
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    activeModalStack.push({
+      token,
+      tryDismissOnEscape,
+      restoreFocus,
+      previouslyFocused,
+    });
 
     const focusInitialTarget = () => {
       const container = containerRef.current;
@@ -130,7 +301,7 @@ export function useModalFocusTrap({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       // Only the topmost active modal handles Tab trapping and Escape
-      if (activeModalStack[activeModalStack.length - 1]?.token !== token) {
+      if (!activeModalStack.isTopmost(token)) {
         return;
       }
       const container = containerRef.current;
@@ -186,17 +357,7 @@ export function useModalFocusTrap({
     return () => {
       window.cancelAnimationFrame(focusTimer);
       document.removeEventListener("keydown", handleKeyDown, true);
-      const idx = activeModalStack.findIndex((entry) => entry.token === token);
-      if (idx !== -1) {
-        activeModalStack.splice(idx, 1);
-      }
-      if (restoreFocus && previouslyFocused?.isConnected) {
-        window.requestAnimationFrame(() => {
-          if (activeModalStack.length === 0 && previouslyFocused.isConnected) {
-            previouslyFocused.focus();
-          }
-        });
-      }
+      activeModalStack.remove(token);
     };
   }, [open, containerRef, initialFocusRef, closeOnEscape, yieldToAlertDialog, restoreFocus]);
 }
