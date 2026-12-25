@@ -834,7 +834,7 @@ async function checkUiComponentLineLimits(
 
 const ARIA_MODAL_TRUE_ATTR =
   /(?<!\[)\baria-modal\s*=\s*(?:"true"|'true'|\{\s*(?:true|"true"|'true')\s*\})/g;
-const USE_MODAL_FOCUS_TRAP_CALL = /\buseModalFocusTrap\s*\(/g;
+const USE_MODAL_FOCUS_TRAP_CALL = /(?<!\.)\buseModalFocusTrap\s*\(/g;
 
 /**
  * Every modal dialog rendered with `aria-modal="true"` in `@openstudy/ui` or `openstudy` must wire
@@ -871,7 +871,7 @@ async function checkModalFocusTraps(
       violations.push({
         packageName,
         file: relative(repoRoot, fullPath),
-        reason: `File renders ${modalCount} aria-modal="true" dialog(s) but calls useModalFocusTrap( ${trapCallCount} time(s); wire useModalFocusTrap into every modal dialog for Tab trapping, Escape dismissal, and focus restoration (packages/ui/src/lib/focus-trap.ts, CODING_STANDARDS.md)`,
+        reason: `File renders ${modalCount} aria-modal="true" dialog(s) but calls useModalFocusTrap() ${trapCallCount} time(s); wire useModalFocusTrap into every modal dialog for Tab trapping, Escape dismissal, and focus restoration (packages/ui/src/lib/focus-trap.ts, CODING_STANDARDS.md)`,
       });
     }
   }

@@ -853,6 +853,7 @@ describe("checkWorkspaceBoundaries", () => {
       "packages/ui/src/components/untrapped-alert.tsx": [
         `// Mentioning useModalFocusTrap( in a comment does not count`,
         `export function UntrappedAlert() {`,
+        `  foo.useModalFocusTrap({ open: true, containerRef });`,
         `  return <div role="alertdialog" aria-modal="true" />;`,
         `}`,
       ].join("\n"),
@@ -887,21 +888,21 @@ describe("checkWorkspaceBoundaries", () => {
         packageName: "openstudy",
         file: "apps/web/src/routes/untrapped-web.tsx",
         reason: expect.stringContaining(
-          '1 aria-modal="true" dialog(s) but calls useModalFocusTrap( 0 time(s)',
+          '1 aria-modal="true" dialog(s) but calls useModalFocusTrap() 0 time(s)',
         ),
       },
       {
         packageName: "@openstudy/ui",
         file: "packages/ui/src/components/partial-multi.tsx",
         reason: expect.stringContaining(
-          '2 aria-modal="true" dialog(s) but calls useModalFocusTrap( 1 time(s)',
+          '2 aria-modal="true" dialog(s) but calls useModalFocusTrap() 1 time(s)',
         ),
       },
       {
         packageName: "@openstudy/ui",
         file: "packages/ui/src/components/untrapped-alert.tsx",
         reason: expect.stringContaining(
-          '1 aria-modal="true" dialog(s) but calls useModalFocusTrap( 0 time(s)',
+          '1 aria-modal="true" dialog(s) but calls useModalFocusTrap() 0 time(s)',
         ),
       },
     ]);
