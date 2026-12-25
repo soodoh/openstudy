@@ -24,9 +24,6 @@ function ResetPasswordPage() {
   const { metadata } = Route.useLoaderData();
   const { token } = Route.useSearch();
 
-  const [email, setEmail] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,6 +50,8 @@ function ResetPasswordPage() {
     event.preventDefault();
     setError(null);
     setStatusMessage(null);
+    const formData = new FormData(event.currentTarget);
+    const email = formData.get("email");
     setSubmitting(true);
     try {
       const response = await fetch("/api/auth/request-password-reset", {
@@ -60,7 +59,7 @@ function ResetPasswordPage() {
         headers: { "content-type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({
-          email: email.trim(),
+          email: typeof email === "string" ? email.trim() : "",
           redirectTo: `${window.location.origin}/reset-password`,
         }),
       });
@@ -82,6 +81,12 @@ function ResetPasswordPage() {
     event.preventDefault();
     setError(null);
     setStatusMessage(null);
+
+    const formData = new FormData(event.currentTarget);
+    const newPasswordEntry = formData.get("newPassword");
+    const confirmPasswordEntry = formData.get("confirmPassword");
+    const newPassword = typeof newPasswordEntry === "string" ? newPasswordEntry : "";
+    const confirmPassword = typeof confirmPasswordEntry === "string" ? confirmPasswordEntry : "";
 
     if (newPassword.length < 12) {
       setError("Password must be at least 12 characters long.");
@@ -145,19 +150,18 @@ function ResetPasswordPage() {
       ) : null}
 
       {token ? (
-        <form onSubmit={handleCompleteReset} className="space-y-4">
+        <form key="complete" method="post" onSubmit={handleCompleteReset} className="space-y-4">
           <div className="space-y-1.5">
             <label htmlFor="reset-new-password" className="block text-sm font-medium">
               New password
             </label>
             <input
               id="reset-new-password"
+              name="newPassword"
               type="password"
               required
               minLength={12}
               autoComplete="new-password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs"
             />
           </div>
@@ -167,12 +171,11 @@ function ResetPasswordPage() {
             </label>
             <input
               id="reset-confirm-password"
+              name="confirmPassword"
               type="password"
               required
               minLength={12}
               autoComplete="new-password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs"
             />
           </div>
@@ -181,18 +184,17 @@ function ResetPasswordPage() {
           </Button>
         </form>
       ) : (
-        <form onSubmit={handleRequestReset} className="space-y-4">
+        <form key="request" method="post" onSubmit={handleRequestReset} className="space-y-4">
           <div className="space-y-1.5">
             <label htmlFor="reset-email" className="block text-sm font-medium">
               Email
             </label>
             <input
               id="reset-email"
+              name="email"
               type="email"
               required
               autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs"
             />
           </div>
