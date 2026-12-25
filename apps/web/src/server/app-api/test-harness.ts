@@ -2,6 +2,7 @@ import {
   createPublicApiHarnessTracker,
   PUBLIC_API_TEST_ORIGIN,
   type PublicApiHarness,
+  type SeedUserOptions,
 } from "../public-api/test-harness";
 import { type CreateInstanceRuntimeOptions, createInstanceRuntime } from "../runtime";
 import { type InstanceRuntimeHandle, registerGlobalInstanceRuntime } from "../runtime-registry";
@@ -33,11 +34,9 @@ export interface AppApiHarness extends PublicApiHarness {
    */
   call(method: AppApiMethod, path: string, options?: AppApiRequestOptions): Promise<Response>;
   /** Seeds a User with a password and returns its ID and a signed-in session cookie. */
-  signedInUser(options?: {
-    readonly role?: "admin" | "user";
-    readonly email?: string;
-    readonly choseTimezone?: boolean;
-  }): Promise<{ readonly userId: string; readonly cookie: string }>;
+  signedInUser(
+    options?: Omit<SeedUserOptions, "password">,
+  ): Promise<{ readonly userId: string; readonly cookie: string }>;
 }
 
 function matchTemplate(template: string, pathname: string): Record<string, string> | null {

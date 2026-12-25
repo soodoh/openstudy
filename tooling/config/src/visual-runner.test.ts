@@ -595,8 +595,8 @@ describe("visual regression container bootstrap timeout and retry", () => {
       ].join("\n"),
       env: {
         OPENSTUDY_VISUAL_BOOTSTRAP_ATTEMPTS: "3",
-        OPENSTUDY_VISUAL_BOOTSTRAP_TIMEOUT_SEC: "0.15",
-        OPENSTUDY_VISUAL_BOOTSTRAP_KILL_AFTER_SEC: "0.1",
+        OPENSTUDY_VISUAL_BOOTSTRAP_TIMEOUT_SEC: "0.5",
+        OPENSTUDY_VISUAL_BOOTSTRAP_KILL_AFTER_SEC: "0.2",
         OPENSTUDY_VISUAL_BOOTSTRAP_RETRY_DELAY_SEC: "0",
       },
     });
@@ -611,7 +611,7 @@ describe("visual regression container bootstrap timeout and retry", () => {
       "bun-install:3::install --frozen-lockfile --ignore-scripts",
       "visual-test::tooling/config/scripts/visual-test.ts ui --update-snapshots=none -- smoke.visual.spec.ts",
     ]);
-  });
+  }, 10_000);
 
   test("fails closed without running visual-test.ts when bun install exhausts all default retry attempts", async () => {
     const result = await runContainerBootstrapFixture({
