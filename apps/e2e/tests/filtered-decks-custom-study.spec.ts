@@ -403,7 +403,7 @@ test.describe("Materialised Filtered Decks (Reschedule & Cram) & Custom Study E2
         "1 Card",
       );
       await expect(page.getByTestId(`filtered-deck-held-${fdBody.filteredDeckId}`)).toHaveText(
-        "0 ready · 1 buried or suspended",
+        "0 eligible · 1 buried or suspended",
       );
       await expect(page.getByTestId(`filtered-deck-study-${fdBody.filteredDeckId}`)).toBeDisabled();
       await expect(page.getByTestId(`filtered-deck-empty-${fdBody.filteredDeckId}`)).toBeEnabled();

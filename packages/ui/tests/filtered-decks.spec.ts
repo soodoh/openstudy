@@ -109,7 +109,7 @@ test.describe("Filtered Decks, Builder Dialog, Custom Study & Cram Active Review
     // Buried/suspended-only row
     await expect(component.getByTestId("filtered-deck-remaining-fd-held")).toHaveText("1 Card");
     await expect(component.getByTestId("filtered-deck-held-fd-held")).toHaveText(
-      "0 ready · 1 buried or suspended",
+      "0 eligible · 1 buried or suspended",
     );
     await expect(component.getByTestId("filtered-deck-study-fd-held")).toBeDisabled();
     await expect(component.getByTestId("filtered-deck-empty-fd-held")).toBeEnabled();
@@ -130,7 +130,7 @@ test.describe("Filtered Decks, Builder Dialog, Custom Study & Cram Active Review
     // Mixed ready + waiting + held row
     await expect(component.getByTestId("filtered-deck-remaining-fd-mixed")).toHaveText("3 Cards");
     await expect(component.getByTestId("filtered-deck-held-fd-mixed")).toHaveText(
-      "2 ready · 1 buried or suspended",
+      "2 eligible · 1 buried or suspended",
     );
     await expect(component.getByTestId("filtered-deck-study-fd-mixed")).toBeEnabled();
     await expect(component.getByTestId("filtered-deck-empty-fd-mixed")).toBeEnabled();

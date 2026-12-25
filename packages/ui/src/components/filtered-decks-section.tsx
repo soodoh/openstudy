@@ -137,7 +137,7 @@ export function FilteredDecksSection({
                           data-testid={`filtered-deck-held-${fd.id}`}
                           className="rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground"
                         >
-                          {eligibleCount} ready · {heldCount} buried or suspended
+                          {eligibleCount} eligible · {heldCount} buried or suspended
                         </span>
                       ) : null}
                     </div>
