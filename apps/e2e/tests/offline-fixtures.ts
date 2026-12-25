@@ -258,9 +258,21 @@ export function offlineNoteById(page: Page, noteId: string) {
 export async function downloadOfflineCollection(page: Page): Promise<void> {
   const ready = page.getByRole("status").filter({ hasText: /^Ready offline$/ });
   const failed = page.getByRole("alert").filter({ hasText: /^Offline setup did not finish\./ });
+  // SyncHub's effect pulls once seeding creates a replica generation, which can finish after
+  // "Ready offline" renders. Arm before clicking so callers never race that IndexedDB commit.
+  const postDownloadPull = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/collection/sync" &&
+      response.request().method() === "GET",
+  );
+  // Avoid unhandled rejections if setup fails before postDownloadPull is awaited; awaiting the
+  // original promise below still fails loudly on the ready path.
+  postDownloadPull.catch(() => undefined);
   await page.getByRole("button", { name: "Download Collection" }).click();
   await expect(ready.or(failed)).toBeVisible();
   if (await failed.isVisible()) {
     throw new Error((await failed.textContent()) ?? "Offline setup did not finish.");
   }
+  await postDownloadPull;
+  await page.evaluate(() => navigator.locks?.request("openstudy-collection-sync", () => undefined));
 }
