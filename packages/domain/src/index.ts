@@ -357,6 +357,7 @@ export {
   isValidEntityId,
   isValidIanaTimezone,
   isValidStudyDay,
+  MAX_PENDING_CHANGE_DEPENDENCIES,
   type NoteTypeValidationInput,
   type ReviewValidationInput,
   type ValidationIssue,

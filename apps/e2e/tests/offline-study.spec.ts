@@ -12,6 +12,8 @@ import {
 test.use({ ignoreHTTPSErrors: true });
 
 const syncPath = "/api/collection/sync";
+/** `MAX_PENDING_CHANGES` in `@openstudy/domain`, which this package does not depend on. */
+const maxPendingChanges = 400;
 
 test("can Undo after a lost rating response and a second interrupted reconnect", async ({
   context,
@@ -688,4 +690,62 @@ test("holds a rating when another device reviewed the Card first", async ({
   } finally {
     await writer.close();
   }
+});
+
+test("a rating refused by a full queue names the limit and says reconnecting clears it", async ({
+  context,
+  httpsServer: { origin },
+  offlineAdmin,
+}) => {
+  const userId = await signInOfflineUser(context.request, origin, offlineAdmin);
+  const rated = await addOfflineNote(context.request, origin, "Rated before the limit");
+  const { deckId } = await addOfflineNote(context.request, origin, "Refused at the limit");
+  const page = await context.newPage();
+  await page.goto(`${origin}/app/sync`);
+  await downloadOfflineCollection(page);
+  await context.setOffline(true);
+  await page.goto(`${origin}/app/study?deckId=${rated.deckId}&offline=1`);
+  await page.getByRole("button", { name: "Show Answer" }).click();
+  await page.getByRole("button", { name: /^Easy/ }).click();
+  await expect(page.getByText("1 not yet verified", { exact: false })).toBeVisible();
+  // Fill the saved queue with held copies of that rating.
+  await page.evaluate(
+    ({ owner, limit }) =>
+      new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open("openstudy-offline");
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const transaction = db.transaction("collection", "readwrite");
+          const store = transaction.objectStore("collection");
+          const key = [owner, "pending-note-edit"];
+          const read = store.get(key);
+          read.onsuccess = () => {
+            const [entry] = read.result.pending;
+            const pending = Array.from({ length: limit }, (_, index) => ({
+              ...entry,
+              id: `held-${index}`,
+              edit: { ...entry.edit, operationId: `held-${index}` },
+              problem: { kind: "held", message: "Held for this test." },
+            }));
+            store.put({ ...read.result, pending }, key);
+          };
+          transaction.onerror = () => reject(transaction.error);
+          transaction.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+        };
+      }),
+    { owner: userId, limit: maxPendingChanges },
+  );
+  await page.goto(`${origin}/app/study?deckId=${deckId}&offline=1`);
+  const study = page.getByRole("region", { name: "Offline Deck study" });
+  await study.getByRole("button", { name: "Show Answer" }).click();
+  await study.getByRole("button", { name: /^Easy/ }).click();
+  await expect(study.getByRole("alert")).toHaveText(
+    `Not saved. This device can hold up to ${maxPendingChanges} Pending Changes. Reconnect to sync them and clear the queue, or resolve held ones in Sync Hub, then try again.`,
+  );
+  // The Card stays, so the User can rate it after reconnecting.
+  await expect(study.getByRole("button", { name: /^Easy/ })).toBeEnabled();
 });

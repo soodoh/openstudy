@@ -3,6 +3,7 @@ import { type FormEvent, useId, useMemo, useState } from "react";
 import { enqueuePendingChanges } from "./browser-pending-queue";
 import type { OfflineDeckInput } from "./deck-hierarchy";
 import { planDeckChange } from "./pending-plans";
+import { unavailableMessage } from "./pending-queue";
 import type { OfflineReplicaView } from "./replica";
 
 const topLevel = "";
@@ -117,7 +118,10 @@ export function OfflineDeckHierarchyEditor({
       } else if (result.status === "invalid") {
         setMessage({ kind: "error", text: result.message });
       } else if (result.status === "unavailable") {
-        setMessage({ kind: "error", text: "The Deck change was not saved. Try again." });
+        setMessage({
+          kind: "error",
+          text: unavailableMessage(result) ?? "The Deck change was not saved. Try again.",
+        });
       } else {
         setMessage({ kind: "saved", text: "Deck change saved on this device." });
         if (input.kind === "create") setCreateName("");
