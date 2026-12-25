@@ -15,7 +15,7 @@ import type {
   TrashOverviewData,
   UploadMediaAssetData,
 } from "../server/runtime-registry";
-import { ApiError } from "./http-error";
+import { ApiError, isStaleBaseRevisionError, STALE_COLLECTION_MESSAGE } from "./http-error";
 import { createOperationId } from "./operation-id";
 
 export const NOTE_EDITOR_CUSTOM_FIELD_EDITORS: NoteEditorCustomFieldRegistry = {
@@ -192,6 +192,62 @@ export async function fetchCollectionNoteDetailApi(noteId: string): Promise<Fetc
   }
 }
 
+export const STALE_NOTE_CHANGED_MESSAGE =
+  "This Note changed elsewhere. Close and reopen the editor to load the latest version.";
+export const STALE_NOTE_MISSING_MESSAGE =
+  "This Note was moved to Trash or removed elsewhere. Close the editor to continue.";
+
+export type StaleNoteRefreshOutcome =
+  | { readonly status: "refreshed"; readonly noteDetail: NoteDetailData; readonly message: string }
+  | { readonly status: "conflict"; readonly message: string };
+
+export function hasNoteContentChanged(previous: NoteDetailData, current: NoteDetailData): boolean {
+  if (previous.note.noteTypeId !== current.note.noteTypeId) {
+    return true;
+  }
+  const prevFields = previous.note.fields;
+  const nextFields = current.note.fields;
+  const prevKeys = Object.keys(prevFields);
+  const nextKeys = Object.keys(nextFields);
+  if (prevKeys.length !== nextKeys.length) {
+    return true;
+  }
+  for (const key of prevKeys) {
+    if (!Object.hasOwn(nextFields, key) || prevFields[key] !== nextFields[key]) {
+      return true;
+    }
+  }
+  if (previous.note.tags.length !== current.note.tags.length) {
+    return true;
+  }
+  return previous.note.tags.some((tag, index) => tag !== current.note.tags[index]);
+}
+
+export function resolveStaleNoteRefresh(
+  previous: NoteDetailData,
+  detailResult: FetchNoteDetailResult,
+): StaleNoteRefreshOutcome {
+  if (
+    detailResult.status === "not_found" ||
+    (detailResult.status === "ok" &&
+      previous.note.trashedAt === null &&
+      detailResult.noteDetail.note.trashedAt !== null)
+  ) {
+    return { status: "conflict", message: STALE_NOTE_MISSING_MESSAGE };
+  }
+  if (detailResult.status === "error") {
+    return { status: "conflict", message: STALE_COLLECTION_MESSAGE };
+  }
+  if (hasNoteContentChanged(previous, detailResult.noteDetail)) {
+    return { status: "conflict", message: STALE_NOTE_CHANGED_MESSAGE };
+  }
+  return {
+    status: "refreshed",
+    noteDetail: detailResult.noteDetail,
+    message: STALE_COLLECTION_MESSAGE,
+  };
+}
+
 export async function patchCollectionNoteApi(input: {
   readonly noteId: string;
   readonly fields: Readonly<Record<string, string>>;
@@ -244,4 +300,56 @@ export async function patchCollectionNoteApi(input: {
     trash: body?.trash,
     overview: body?.overview,
   };
+}
+
+export type PatchCollectionNoteWithStaleRecoveryResult =
+  | PatchCollectionNoteResult
+  | {
+      readonly status: "stale_refreshed";
+      readonly message: string;
+      readonly noteDetail: NoteDetailData;
+    }
+  | {
+      readonly status: "stale_conflict";
+      readonly message: string;
+    };
+
+export async function patchCollectionNoteWithStaleRecovery(input: {
+  readonly currentDetail: NoteDetailData;
+  readonly fields: Readonly<Record<string, string>>;
+  readonly tags: readonly string[];
+  readonly defaultDeckId?: string;
+  readonly confirmOrphanCards: boolean;
+  readonly refreshCollection?: () => Promise<unknown>;
+}): Promise<PatchCollectionNoteWithStaleRecoveryResult> {
+  try {
+    return await patchCollectionNoteApi({
+      noteId: input.currentDetail.note.id,
+      fields: input.fields,
+      tags: input.tags,
+      defaultDeckId: input.defaultDeckId,
+      confirmOrphanCards: input.confirmOrphanCards,
+      baseRevision: input.currentDetail.revision,
+    });
+  } catch (error) {
+    if (!isStaleBaseRevisionError(error)) {
+      throw error;
+    }
+    const [detailResult] = await Promise.all([
+      fetchCollectionNoteDetailApi(input.currentDetail.note.id),
+      input.refreshCollection ? input.refreshCollection().catch(() => null) : Promise.resolve(null),
+    ]);
+    const resolution = resolveStaleNoteRefresh(input.currentDetail, detailResult);
+    if (resolution.status === "refreshed") {
+      return {
+        status: "stale_refreshed",
+        message: resolution.message,
+        noteDetail: resolution.noteDetail,
+      };
+    }
+    return {
+      status: "stale_conflict",
+      message: resolution.message,
+    };
+  }
 }

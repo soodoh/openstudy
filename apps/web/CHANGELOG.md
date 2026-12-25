@@ -1,5 +1,17 @@
 # openstudy
 
+## 0.3.31
+
+### Patch Changes
+
+- 6bfc3b4: Trap keyboard focus inside the Delete Filtered Deck, Create/Delete Deck Preset, and mobile Browser Filter Sidebar dialogs, support Escape dismissal (ignored while submitting or deleting), and restore focus to the triggering button when closed.
+
+## 0.3.30
+
+### Patch Changes
+
+- 76b5081: Recover Custom Study, Decks, Deck Overview, Browser, and Trash actions from stale Collection revisions (`409 STALE_BASE_REVISION`) by refreshing revision/Note state and showing a plain-language notice so retries succeed without reloading.
+
 ## 0.3.29
 
 ### Patch Changes

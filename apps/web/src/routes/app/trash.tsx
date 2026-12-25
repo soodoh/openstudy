@@ -11,13 +11,18 @@ import {
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCollection } from "../../components/collection-context";
-import { getHttpErrorStatus } from "../../lib/http-error";
+import {
+  ApiError,
+  getHttpErrorStatus,
+  isStaleBaseRevisionError,
+  STALE_COLLECTION_MESSAGE,
+} from "../../lib/http-error";
 import {
   checkCollectionNoteDuplicateApi,
   extractOrphanedCardsForEditor,
   getCollectionNoteDetailApi,
   NOTE_EDITOR_CUSTOM_FIELD_EDITORS,
-  patchCollectionNoteApi,
+  patchCollectionNoteWithStaleRecovery,
   resolveCollectionMediaUrls,
   uploadCollectionMediaFile,
 } from "../../lib/note-editor-client";
@@ -56,7 +61,7 @@ interface EditOrphanNoteModalState {
 
 function TrashPage() {
   const loaderData = Route.useLoaderData();
-  const { overview, setOverview } = useCollection();
+  const { overview, setOverview, refreshOverview } = useCollection();
 
   const [trash, setTrash] = useState<TrashOverviewData>(loaderData.trash);
   const [busy, setBusy] = useState(false);
@@ -70,6 +75,29 @@ function TrashPage() {
 
   const currentTrashRevision = Math.max(trash.revision, overview?.collection.revision ?? 0);
 
+  const refreshTrashState = useCallback(async (): Promise<void> => {
+    const fetchFreshTrash = async (): Promise<TrashOverviewData | null> => {
+      const response = await fetch("/api/collection/trash", {
+        credentials: "same-origin",
+      });
+      if (!response.ok) {
+        return null;
+      }
+      const body = (await response.json().catch(() => null)) as {
+        trash?: TrashOverviewData;
+      } | null;
+      return body?.trash ?? null;
+    };
+
+    const [freshTrash] = await Promise.all([
+      fetchFreshTrash().catch(() => null),
+      refreshOverview().catch(() => null),
+    ]);
+    if (freshTrash) {
+      setTrash(freshTrash);
+    }
+  }, [refreshOverview]);
+
   // Escape closes Edit Note dialog unless an Orphaned Card confirmation alertdialog is open
   const editModalRef = useRef<HTMLDivElement | null>(null);
 
@@ -80,18 +108,23 @@ function TrashPage() {
     yieldToAlertDialog: true,
   });
 
-  const handleRestoreItems = useCallback(
-    async (payload: TrashRestorePayload) => {
+  const runTrashMutation = useCallback(
+    async (config: {
+      readonly path: string;
+      readonly payload: Record<string, unknown>;
+      readonly fallbackError: string;
+      readonly successMessage: string;
+    }) => {
       setErrorMessage(null);
       setStatusMessage(null);
       setBusy(true);
       try {
-        const response = await fetch("/api/collection/trash/restore", {
+        const response = await fetch(config.path, {
           method: "POST",
           headers: { "content-type": "application/json" },
           credentials: "same-origin",
           body: JSON.stringify({
-            ...payload,
+            ...config.payload,
             baseRevision: currentTrashRevision,
             operationId: createOperationId(),
           }),
@@ -99,11 +132,15 @@ function TrashPage() {
         const body = (await response.json().catch(() => null)) as {
           trash?: TrashOverviewData;
           overview?: CollectionOverviewData;
+          code?: string;
           error?: string;
         } | null;
 
         if (!response.ok) {
-          throw new Error(body?.error ?? "Could not restore selected items.");
+          throw new ApiError(body?.error ?? config.fallbackError, {
+            status: response.status,
+            code: body?.code,
+          });
         }
         if (body?.trash) {
           setTrash(body.trash);
@@ -111,65 +148,48 @@ function TrashPage() {
         if (body?.overview) {
           setOverview(body.overview);
         }
-        const total = payload.deckIds.length + payload.noteIds.length + payload.cardIds.length;
-        setStatusMessage(`Restored ${total} ${total === 1 ? "item" : "items"} from Trash.`);
+        setStatusMessage(config.successMessage);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Could not restore selected items.";
+        if (isStaleBaseRevisionError(error)) {
+          await refreshTrashState();
+          setStatusMessage(STALE_COLLECTION_MESSAGE);
+          throw new Error(STALE_COLLECTION_MESSAGE);
+        }
+        const msg = error instanceof Error ? error.message : config.fallbackError;
         setErrorMessage(msg);
         throw error;
       } finally {
         setBusy(false);
       }
     },
-    [setOverview, currentTrashRevision],
+    [currentTrashRevision, refreshTrashState, setOverview],
+  );
+
+  const handleRestoreItems = useCallback(
+    async (payload: TrashRestorePayload) => {
+      const total = payload.deckIds.length + payload.noteIds.length + payload.cardIds.length;
+      await runTrashMutation({
+        path: "/api/collection/trash/restore",
+        payload: { ...payload },
+        fallbackError: "Could not restore selected items.",
+        successMessage: `Restored ${total} ${total === 1 ? "item" : "items"} from Trash.`,
+      });
+    },
+    [runTrashMutation],
   );
 
   const handlePurgeItems = useCallback(
     async (payload: TrashPurgePayload) => {
-      setErrorMessage(null);
-      setStatusMessage(null);
-      setBusy(true);
-      try {
-        const response = await fetch("/api/collection/trash/purge", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            ...payload,
-            baseRevision: currentTrashRevision,
-            operationId: createOperationId(),
-          }),
-        });
-        const body = (await response.json().catch(() => null)) as {
-          trash?: TrashOverviewData;
-          overview?: CollectionOverviewData;
-          error?: string;
-        } | null;
-
-        if (!response.ok) {
-          throw new Error(body?.error ?? "Could not permanently purge Trash items.");
-        }
-        if (body?.trash) {
-          setTrash(body.trash);
-        }
-        if (body?.overview) {
-          setOverview(body.overview);
-        }
-        setStatusMessage(
-          payload.emptyAll
-            ? "Emptied Trash permanently. Historical Reviews and Attempts were preserved."
-            : "Permanently deleted selected items. Historical Reviews and Attempts were preserved.",
-        );
-      } catch (error) {
-        const msg =
-          error instanceof Error ? error.message : "Could not permanently purge Trash items.";
-        setErrorMessage(msg);
-        throw error;
-      } finally {
-        setBusy(false);
-      }
+      await runTrashMutation({
+        path: "/api/collection/trash/purge",
+        payload: { ...payload },
+        fallbackError: "Could not permanently purge Trash items.",
+        successMessage: payload.emptyAll
+          ? "Emptied Trash permanently. Historical Reviews and Attempts were preserved."
+          : "Permanently deleted selected items. Historical Reviews and Attempts were preserved.",
+      });
     },
-    [setOverview, currentTrashRevision],
+    [runTrashMutation],
   );
 
   const handleOpenEditOrphanNote = useCallback(async (item: TrashManagerOrphanedCardItem) => {
@@ -208,14 +228,26 @@ function TrashPage() {
         throw new Error("No Note is currently open for editing.");
       }
 
-      const result = await patchCollectionNoteApi({
-        noteId: editModal.noteDetail.note.id,
+      const result = await patchCollectionNoteWithStaleRecovery({
+        currentDetail: editModal.noteDetail,
         fields: payload.fields,
         tags: payload.tags,
         defaultDeckId: payload.deckId,
         confirmOrphanCards: payload.confirmOrphanCards,
-        baseRevision: editModal.noteDetail.revision,
+        refreshCollection: refreshTrashState,
       });
+
+      if (result.status === "stale_refreshed") {
+        setEditModal((prev) =>
+          prev && prev.noteDetail.note.id === result.noteDetail.note.id
+            ? { ...prev, noteDetail: result.noteDetail }
+            : prev,
+        );
+        throw new Error(result.message);
+      }
+      if (result.status === "stale_conflict") {
+        throw new Error(result.message);
+      }
 
       if (result.status === "orphan_confirmation_required") {
         return result;
@@ -237,7 +269,7 @@ function TrashPage() {
         cardCount: result.noteDetail?.cards.filter((c) => c.trashedAt === null).length ?? 0,
       };
     },
-    [editModal, setOverview],
+    [editModal, refreshTrashState, setOverview],
   );
 
   const deckOptions = useMemo(() => {

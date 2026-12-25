@@ -72,7 +72,7 @@ export function SetDueDateDialog({
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!parsed.ok || busy) {
+    if (!parsed.ok || busy || cardCount <= 0) {
       return;
     }
     void onConfirm({
@@ -216,7 +216,11 @@ export function SetDueDateDialog({
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy || !parsed.ok} data-testid="set-due-date-confirm">
+            <Button
+              type="submit"
+              disabled={busy || cardCount <= 0 || !parsed.ok}
+              data-testid="set-due-date-confirm"
+            >
               {busy ? "Scheduling…" : "Set Due Date"}
             </Button>
           </div>

@@ -339,8 +339,12 @@ export function TrashManager({
       });
       return;
     }
-    await onRestoreItems(buildRestorePayload(restorable));
-    setSelectedKeys(new Set());
+    try {
+      await onRestoreItems(buildRestorePayload(restorable));
+      setSelectedKeys(new Set());
+    } catch {
+      // Caller surfaces error feedback via statusMessage/errorMessage; preserve selection for retry.
+    }
   }
 
   function initiatePurge(targetItems: readonly TrashManagerItem[], emptyAll = false) {

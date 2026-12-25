@@ -142,4 +142,31 @@ test.describe("Filtered Decks, Builder Dialog, Custom Study & Cram Active Review
     await expect(component.getByTestId("filtered-deck-study-fd-held")).toBeDisabled();
     await expect(component.getByTestId("filtered-deck-empty-fd-held")).toBeDisabled();
   });
+
+  test("traps Tab/Shift+Tab inside the Delete Filtered Deck dialog, dismisses on Escape, and restores trigger focus (#314)", async ({
+    mount,
+    page,
+  }) => {
+    const component = await mount("components/filtered-decks/HeldFilteredDeckStory");
+
+    const deleteTrigger = component.getByTestId("filtered-deck-delete-fd-held");
+    await deleteTrigger.click();
+    const confirmDialog = component.getByTestId("delete-filtered-deck-confirm");
+    await expect(confirmDialog).toBeVisible();
+
+    const cancelButton = confirmDialog.getByRole("button", { name: "Cancel" });
+    const confirmButton = confirmDialog.getByTestId("confirm-delete-filtered-deck-button");
+    await expect(cancelButton).toBeFocused();
+
+    await page.keyboard.press("Tab");
+    await expect(confirmButton).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(cancelButton).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(confirmButton).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(confirmDialog).toHaveCount(0);
+    await expect(deleteTrigger).toBeFocused();
+  });
 });

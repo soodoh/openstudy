@@ -783,7 +783,11 @@ export function CollectionBrowserVisual() {
             ],
             onLoadNoteDetail,
             onLoadCardInfo,
-            onSaveNote: async (noteId) => ({ status: "saved", noteId, cardCount: 1 }),
+            onSaveNote: async (currentDetail) => ({
+              status: "saved",
+              noteId: currentDetail.note.id,
+              cardCount: 1,
+            }),
           }}
         />
       </div>

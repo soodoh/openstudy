@@ -1,6 +1,6 @@
 import { resolveCardTemplateName } from "@openstudy/card-runtime";
 import type { BrowserInspectorPosition, CardQueueState } from "@openstudy/domain";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/utils";
 import type { BrowserInspectorCallbacks, BrowserNoteDetailSnapshot } from "./browser-types";
 import { type CardInfoDetails, CardSchedulingInfoPanel } from "./card-scheduling-info-panel";
@@ -53,13 +53,20 @@ export function BrowserInspector({
   const [cardInfoLoading, setCardInfoLoading] = useState(false);
   const [cardInfoError, setCardInfoError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [editorVersion, setEditorVersion] = useState(0);
 
   const selectedNoteId = selection?.noteId ?? null;
   const selectedCardId = selection?.cardId ?? null;
+  const shouldRender = visibleOnDesktop || (mobileOpen && selection !== null);
 
-  // Load Note detail whenever the selected Note changes
+  const inspectorSessionRef = useRef(0);
+  const activeInspectorRef = useRef({ noteId: selectedNoteId, open: shouldRender });
+  activeInspectorRef.current = { noteId: selectedNoteId, open: shouldRender };
+
+  // Load Note detail whenever the selected Note changes or the Inspector reopens
   useEffect(() => {
-    if (!selectedNoteId) {
+    inspectorSessionRef.current += 1;
+    if (!shouldRender || !selectedNoteId) {
       setNoteDetail(null);
       setNoteError(null);
       setSaveNotice(null);
@@ -76,6 +83,7 @@ export function BrowserInspector({
       .then((detail) => {
         if (!cancelled) {
           setNoteDetail(detail);
+          setEditorVersion((v) => v + 1);
         }
       })
       .catch((error) => {
@@ -92,7 +100,7 @@ export function BrowserInspector({
     return () => {
       cancelled = true;
     };
-  }, [selectedNoteId, callbacks.onLoadNoteDetail]);
+  }, [shouldRender, selectedNoteId, callbacks.onLoadNoteDetail]);
 
   const effectiveCardId = useMemo(() => {
     if (selectedCardId) {
@@ -171,15 +179,35 @@ export function BrowserInspector({
       if (!noteDetail) {
         throw new Error("No Note loaded.");
       }
+      const savedNoteId = noteDetail.note.id;
+      const saveSession = inspectorSessionRef.current;
+      const isStillCurrent = () =>
+        activeInspectorRef.current.open &&
+        activeInspectorRef.current.noteId === savedNoteId &&
+        inspectorSessionRef.current === saveSession;
+
       setSaveNotice(null);
-      const result = await callbacks.onSaveNote(noteDetail.note.id, payload, noteDetail.revision);
+      const result = await callbacks.onSaveNote(noteDetail, payload);
       if (result.status === "orphan_confirmation_required") {
         return result;
       }
-      if (result.updatedDetail) {
-        setNoteDetail(result.updatedDetail);
+      if (result.status === "stale_refreshed") {
+        if (isStillCurrent()) {
+          setNoteDetail((prev) => (prev?.note.id === savedNoteId ? result.refreshedDetail : prev));
+        }
+        throw new Error(result.message);
       }
-      setSaveNotice("Saved Note changes.");
+      if (result.status === "conflict") {
+        throw new Error(result.message);
+      }
+      if (isStillCurrent()) {
+        const updatedDetail = result.updatedDetail;
+        if (updatedDetail) {
+          setNoteDetail((prev) => (prev?.note.id === savedNoteId ? updatedDetail : prev));
+          setEditorVersion((v) => v + 1);
+        }
+        setSaveNotice("Saved Note changes.");
+      }
       return result;
     },
     [noteDetail, callbacks.onSaveNote],
@@ -283,7 +311,7 @@ export function BrowserInspector({
                 </div>
               ) : null}
               <NoteEditor
-                key={`${noteDetail.note.id}-${noteDetail.revision}`}
+                key={`${noteDetail.note.id}-${editorVersion}`}
                 mode="edit"
                 heading="Edit Note"
                 subtitle={`${noteDetail.noteType.name} · ${noteDetail.cards.filter((c) => c.trashedAt === null).length} active ${noteDetail.cards.filter((c) => c.trashedAt === null).length === 1 ? "Card" : "Cards"}`}
@@ -446,7 +474,6 @@ export function BrowserInspector({
     </div>
   );
 
-  const shouldRender = visibleOnDesktop || (mobileOpen && selection !== null);
   if (!shouldRender) {
     return null;
   }
