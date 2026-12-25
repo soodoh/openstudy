@@ -1,5 +1,11 @@
 # openstudy
 
+## 0.3.29
+
+### Patch Changes
+
+- b108ddf: Fix the sign-in and invitation forms using GET when submitted before page scripts finish loading, preventing plaintext passwords from appearing in URL query strings.
+
 ## 0.3.28
 
 ### Patch Changes
