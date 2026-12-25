@@ -140,11 +140,9 @@ function resolveRequestedTimezone(
     readonly enforceAutomaticMonotonicity: boolean;
     readonly nextDayRolloverHour: number;
   },
-):
-  | { readonly status: "apply"; readonly timezone: string }
-  | { readonly status: "wait" | "unchanged" | "invalid" } {
+): string | undefined {
   if (!enforceAutomaticMonotonicity) {
-    return { status: "apply", timezone: requestedTimezone };
+    return requestedTimezone;
   }
   const decision = decideAutomaticTimezoneChange(
     now,
@@ -153,11 +151,11 @@ function resolveRequestedTimezone(
   );
   switch (decision.status) {
     case "apply":
-      return { status: "apply", timezone: decision.timezone };
+      return decision.timezone;
     case "wait":
     case "unchanged":
     case "invalid":
-      return { status: decision.status };
+      return undefined;
     default: {
       const exhaustive: never = decision;
       throw new Error(`Unhandled automatic timezone decision: ${String(exhaustive)}`);
@@ -181,24 +179,18 @@ export function applyOnlineCollectionPreferences(
   let timezoneChange: TimezoneChangeRecord | undefined;
 
   if (payload.timezone !== undefined) {
-    const resolved = resolveRequestedTimezone(ctx.now, row, {
+    const appliedTimezone = resolveRequestedTimezone(ctx.now, row, {
       requestedTimezone: payload.timezone,
       enforceAutomaticMonotonicity:
         payload.timezoneAutomatic === true && !row.timezoneAwaitingChoice,
       nextDayRolloverHour: payload.dayRolloverHour ?? row.dayRolloverHour,
     });
-    if (resolved.status === "apply") {
-      updates.timezone = resolved.timezone;
+    if (appliedTimezone !== undefined) {
+      updates.timezone = appliedTimezone;
       updates.timezoneAwaitingChoice = false;
       timezoneChange = ctx.serverTimezoneMove
-        ? { by: "server-move", timezone: resolved.timezone }
+        ? { by: "server-move", timezone: appliedTimezone }
         : { by: "user" };
-    } else if (resolved.status === "wait") {
-      timezoneChange = {
-        by: "automatic-deferred",
-        from: row.timezone,
-        timezone: payload.timezone,
-      };
     }
   }
   if (payload.timezoneAutomatic !== undefined) {
@@ -293,25 +285,28 @@ export function applyOfflineCollectionPreferences(
   let timezoneChange: TimezoneChangeRecord | undefined;
 
   if (requestedTimezone !== undefined) {
-    const resolved = resolveRequestedTimezone(ctx.now, row, {
+    const appliedTimezone = resolveRequestedTimezone(ctx.now, row, {
       requestedTimezone,
       enforceAutomaticMonotonicity,
       nextDayRolloverHour,
     });
-    if (resolved.status === "apply") {
-      updates.timezone = resolved.timezone;
+    if (appliedTimezone !== undefined) {
+      updates.timezone = appliedTimezone;
       updates.timezoneAwaitingChoice = false;
       timezoneChange = { by: "user" };
-    } else if (
-      resolved.status === "wait" ||
-      (resolved.status === "unchanged" && change.before.timezone !== change.after.timezone)
-    ) {
-      timezoneChange = {
-        by: "automatic-deferred",
-        from: change.before.timezone,
-        timezone: change.after.timezone,
-      };
     }
+  }
+
+  if (
+    enforceAutomaticMonotonicity &&
+    updates.timezone === undefined &&
+    change.before.timezone !== change.after.timezone
+  ) {
+    timezoneChange = {
+      by: "automatic-deferred",
+      from: change.before.timezone,
+      timezone: change.after.timezone,
+    };
   }
 
   const hasUpdates = Object.keys(updates).length > 0;
