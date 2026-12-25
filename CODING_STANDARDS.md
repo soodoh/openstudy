@@ -1,6 +1,6 @@
 # Coding Standards
 
-Judgement-call review rules for OpenStudy. Read during `/code-review`; mechanical checks (imports, licenses, Nitro bundle isolation, scheduler determinism, `setResponseStatus` loader narrowing, unambiguous `GLOSSARY.md` _Avoid_ compounds, `<= 1,000`-line UI component ceiling, `Modal` overlay seam (`checkModalSeam`), `method="post"` on password `<form>` elements, Pending Change version dispatch outside the offline kind table, IndexedDB outside the replica store adapter, formatting) live in `biome.json` and `tooling/config/src/workspace-boundaries.ts`. Stale `docs/…` citations, relative Markdown links and `#anchor`s fail `tooling/config/src/docs-links.test.ts`.
+Judgement-call review rules for OpenStudy. Read during `/code-review`; mechanical checks (imports, licenses, Nitro bundle isolation, scheduler determinism, `setResponseStatus` loader narrowing, unambiguous `GLOSSARY.md` _Avoid_ compounds, `<= 1,000`-line UI component ceiling, `Modal` overlay seam (`checkModalSeam`), `method="post"` on password `<form>` elements, Pending Change version dispatch outside the offline kind table, IndexedDB outside the replica store adapter, formatting) live in `biome.json`, `tooling/config/src/workspace-boundaries.ts`, and `tooling/config/src/ts-source-analysis.ts`. Stale `docs/…` citations, relative Markdown links and `#anchor`s fail `tooling/config/src/docs-links.test.ts`.
 
 ## Command-seam invariant ownership
 

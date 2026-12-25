@@ -3,6 +3,7 @@ import { type ParseResult, parse } from "@babel/parser";
 import {
   type Expression,
   type File,
+  isExpression,
   isIdentifier,
   isJSXAttribute,
   isJSXElement,
@@ -30,6 +31,7 @@ import type { BoundaryViolation } from "./workspace-boundaries";
 
 const MODAL_COMPONENT_PATH = "packages/ui/src/components/modal.tsx";
 const FOCUS_TRAP_MODULE_PATH = "packages/ui/src/lib/focus-trap.ts";
+const FOCUS_TRAP_HOOK_NAME = "useModalFocusTrap";
 const RAW_ARIA_MODAL = /(?<![[-\w])aria-modal(?![-\w])/g;
 
 function parseTsSource(source: string, filePath: string): ParseResult<File> {
@@ -178,6 +180,20 @@ function countNewlines(text: string): number {
   return count;
 }
 
+function isFocusTrapName(node: Node): boolean {
+  return (
+    isIdentifier(node, { name: FOCUS_TRAP_HOOK_NAME }) ||
+    isStringLiteral(node, { value: FOCUS_TRAP_HOOK_NAME })
+  );
+}
+
+function isStaticFocusTrapKey(node: Node, computed: boolean): boolean {
+  if (!computed) {
+    return isStringLiteral(node, { value: FOCUS_TRAP_HOOK_NAME });
+  }
+  return isExpression(node) && extractStaticStringLiteral(node) === FOCUS_TRAP_HOOK_NAME;
+}
+
 function isSkippedModalSeamFile(relInPkg: string): boolean {
   return (
     relInPkg.endsWith(".test.ts") ||
@@ -239,9 +255,7 @@ export async function checkModalSeam(
         if (node.type === "ImportSpecifier") {
           if (
             !allowFocusTrapRef &&
-            (isIdentifier(node.imported, { name: "useModalFocusTrap" }) ||
-              isStringLiteral(node.imported, { value: "useModalFocusTrap" }) ||
-              isIdentifier(node.local, { name: "useModalFocusTrap" }))
+            (isFocusTrapName(node.imported) || isFocusTrapName(node.local))
           ) {
             recordFocusTrap(getLine(node));
           }
@@ -250,18 +264,58 @@ export async function checkModalSeam(
         if (node.type === "ExportSpecifier") {
           if (
             !allowFocusTrapRef &&
-            (isIdentifier(node.local, { name: "useModalFocusTrap" }) ||
-              isIdentifier(node.exported, { name: "useModalFocusTrap" }) ||
-              isStringLiteral(node.exported, { value: "useModalFocusTrap" }))
+            (isFocusTrapName(node.local) || isFocusTrapName(node.exported))
           ) {
             recordFocusTrap(getLine(node));
           }
           return false;
         }
+        if (node.type === "ExportNamespaceSpecifier") {
+          if (!allowFocusTrapRef && isFocusTrapName(node.exported)) {
+            recordFocusTrap(getLine(node));
+          }
+          return false;
+        }
+        if (!allowFocusTrapRef) {
+          if (
+            (node.type === "MemberExpression" || node.type === "OptionalMemberExpression") &&
+            node.computed &&
+            isStaticFocusTrapKey(node.property, true)
+          ) {
+            recordFocusTrap(getLine(node));
+          } else if (
+            (node.type === "ObjectProperty" ||
+              node.type === "ObjectMethod" ||
+              node.type === "ClassProperty" ||
+              node.type === "ClassMethod" ||
+              node.type === "ClassAccessorProperty" ||
+              node.type === "TSPropertySignature" ||
+              node.type === "TSMethodSignature") &&
+            isStaticFocusTrapKey(node.key, Boolean(node.computed))
+          ) {
+            recordFocusTrap(getLine(node));
+          } else if (node.type === "TSIndexedAccessType") {
+            let indexType = node.indexType;
+            while (indexType.type === "TSParenthesizedType") {
+              indexType = indexType.typeAnnotation;
+            }
+            if (
+              indexType.type === "TSLiteralType" &&
+              readSimpleStringValue(indexType.literal) === FOCUS_TRAP_HOOK_NAME
+            ) {
+              recordFocusTrap(getLine(node));
+            }
+          } else if (
+            node.type === "TSEnumMember" &&
+            isStringLiteral(node.id, { value: FOCUS_TRAP_HOOK_NAME })
+          ) {
+            recordFocusTrap(getLine(node));
+          }
+        }
         if (parent?.type === "ObjectProperty" && parent.shorthand && key === "key") {
           return false;
         }
-        if (!allowFocusTrapRef && isIdentifier(node, { name: "useModalFocusTrap" })) {
+        if (!allowFocusTrapRef && isIdentifier(node, { name: FOCUS_TRAP_HOOK_NAME })) {
           recordFocusTrap(getLine(node));
           return false;
         }

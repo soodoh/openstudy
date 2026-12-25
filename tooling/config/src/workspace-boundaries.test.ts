@@ -1160,6 +1160,103 @@ describe("checkWorkspaceBoundaries", () => {
     expect(violations[0]?.reason).toContain("aria-modal");
   });
 
+  test("flags string-named exports/imports, computed member access, and string/computed keys for useModalFocusTrap without double-reporting", async () => {
+    const root = await createFixtureWorkspace({
+      "package.json": JSON.stringify({
+        name: "openstudy-workspace",
+        private: true,
+        license: "AGPL-3.0-only",
+        workspaces: ["packages/*"],
+      }),
+      "packages/ui/package.json": JSON.stringify({
+        name: "@openstudy/ui",
+        private: true,
+        license: "AGPL-3.0-only",
+      }),
+      "packages/ui/src/lib/reexport-string.ts": [
+        `export { "useModalFocusTrap" as trap } from "./focus-trap";`,
+        `export { type "useModalFocusTrap" as typeTrap } from "./focus-trap";`,
+        `export * as "useModalFocusTrap" from "./focus-trap";`,
+      ].join("\n"),
+      "packages/ui/src/lib/import-string.ts": [
+        `import { "useModalFocusTrap" as importedTrap } from "./focus-trap";`,
+        `export const x = importedTrap;`,
+      ].join("\n"),
+      "packages/ui/src/lib/computed-and-keys.ts": [
+        `import * as ft from "./focus-trap";`,
+        `export async function run(containerRef: unknown, obj: Record<string, Record<string, unknown>>) {`,
+        `  ft["useModalFocusTrap"]({ open: true, containerRef });`,
+        `  ft?.["useModalFocusTrap"]({ open: true, containerRef });`,
+        `  ft[\`useModalFocusTrap\`]({ open: true, containerRef });`,
+        `  ft[("useModalFocusTrap" as const)]({ open: true, containerRef });`,
+        `  const { "useModalFocusTrap": strKeyTrap } = ft;`,
+        `  const { ["useModalFocusTrap"]: computedTrap } = await import("./focus-trap");`,
+        `  const { [\`useModalFocusTrap\`]: templateTrap } = ft;`,
+        `  const { useModalFocusTrap } = ft;`,
+        `  const { useModalFocusTrap: renamed } = ft;`,
+        `  ft.useModalFocusTrap({ open: true, containerRef });`,
+        `  const { "useModalFocusTrap": { "aria-modal": m } } = obj;`,
+        `  const plain = { "useModalFocusTrap": strKeyTrap };`,
+        `  const methodObj = { "useModalFocusTrap"() {}, ["useModalFocusTrap"]() {} };`,
+        `  class Holder { "useModalFocusTrap" = 1; ["useModalFocusTrap"]() {} }`,
+        `  interface Shape { "useModalFocusTrap": () => void; ["useModalFocusTrap"](): void; }`,
+        `  type TrapType = (typeof ft)["useModalFocusTrap"];`,
+        `  type TplTrap = (typeof ft)[\`useModalFocusTrap\`];`,
+        `  type ParenTrap = (typeof ft)[("useModalFocusTrap")];`,
+        `  enum TrapEnum { "useModalFocusTrap" = 1 }`,
+        `  const msg = "Do not use useModalFocusTrap directly";`,
+        `  return { strKeyTrap, computedTrap, templateTrap, useModalFocusTrap, renamed, m, plain, methodObj, Holder, TrapEnum, msg } as unknown as Shape & TrapType & TplTrap & ParenTrap;`,
+        `}`,
+      ].join("\n"),
+    });
+
+    const violations = await checkWorkspaceBoundaries(root);
+    const summary = violations
+      .map(({ file, reason }) => ({
+        file,
+        kind: reason.includes("aria-modal")
+          ? "aria-modal"
+          : reason.includes("useModalFocusTrap")
+            ? "useModalFocusTrap"
+            : reason,
+        line: Number(reason.match(/^Line (\d+):/)?.[1] ?? 0),
+      }))
+      .sort(
+        (a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.kind.localeCompare(b.kind),
+      );
+
+    expect(summary).toEqual([
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 3, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 4, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 5, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 6, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 7, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 8, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 9, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 10, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 11, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 12, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 13, kind: "aria-modal" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 13, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 14, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 15, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 15, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 16, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 16, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 17, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 17, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 18, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 19, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 20, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 21, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/computed-and-keys.ts", line: 23, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/import-string.ts", line: 1, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/reexport-string.ts", line: 1, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/reexport-string.ts", line: 2, kind: "useModalFocusTrap" },
+      { file: "packages/ui/src/lib/reexport-string.ts", line: 3, kind: "useModalFocusTrap" },
+    ]);
+  });
+
   test("rejects the bare text-destructive class in apps and packages TypeScript sources", async () => {
     const root = await createFixtureWorkspace({
       "package.json": JSON.stringify({
